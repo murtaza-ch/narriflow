@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Grid, Stack } from "@chakra-ui/react";
-import { Plus } from "lucide-react";
+import { Flex, Grid, Stack } from "@chakra-ui/react";
+import { ArrowUpRight, Plus } from "lucide-react";
 import { DEFAULT_CAPTION_PRESET, type BrandTemplateSummary } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
+import { docsUrl } from "@/lib/docs-url";
 import { FeatureHero } from "../../_components/feature-hero";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { UpgradeHero, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
@@ -88,11 +89,21 @@ export function BrandsGallery({
           title="No brands yet"
           points={["Keep your logo, colors, fonts, and caption styles in one place.", "New projects with the brand start on brand, with its default look and music."]}
           visual={<BrandKitVisual />}
-          action={newBrand.kind === "create" ? (
-            <Button size="sm" onClick={() => setCreating(true)} aria-haspopup="dialog">
-              <Plus size={15} aria-hidden /> Create your first brand
-            </Button>
-          ) : undefined}
+          action={
+            <Flex align="center" gap="2" wrap="wrap">
+              {newBrand.kind === "create" ? (
+                <Button size="sm" onClick={() => setCreating(true)} aria-haspopup="dialog">
+                  <Plus size={15} aria-hidden /> Create your first brand
+                </Button>
+              ) : null}
+              <Button asChild size="sm" variant="ghost">
+                <a href={docsUrl("brand-kit")} target="_blank" rel="noreferrer">
+                  How brands work
+                  <ArrowUpRight size={14} aria-hidden />
+                </a>
+              </Button>
+            </Flex>
+          }
         />
         {dialog}
       </>

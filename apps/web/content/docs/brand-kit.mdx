@@ -1,0 +1,52 @@
+---
+title: Brand kit
+sidebarTitle: Brand kit
+description: Keep each brand's logo, colors, looks, intro and outro, music, fonts, voice and publishing rule in one place, so new clips start on brand.
+---
+
+A brand decides how your clips look. The API and these docs also call it a Brand Profile. A [Recipe](/docs/recipes) decides what runs. You pick one of each when you import a video.
+
+## Create a brand
+
+Open **Brand kit** and select **New brand**. Give it a name, set its three colors and, if you like, drop a logo on the mark. Narriflow creates the brand and opens its studio.
+
+The studio is one page. The rail on the left lists its sections and marks the ones you have filled in; the live preview sits beside them. Brand fields save as you change them, and the header shows **Saving…** then **Saved**. A look is edited as a draft that you save with **Save look** or **Save as new look**, because a look can be the default of an Autopilot rule that is already running.
+
+## What a brand holds
+
+- **Logo.** One logo per brand: PNG, SVG, JPEG or WebP, up to 2 MB. Place it on a nine-point grid and set its size and opacity.
+- **Colors.** A primary, a secondary and an accent color. They lead the color swatches of looks and scenes, and a new look starts from them. If the primary color on the secondary reads below 3:1, the studio says so.
+- **Looks.** The brand's caption styles. One is the default, which new Projects use. **New look** opens the look gallery, with categories and search. A look's menu has **Make default** and **Remove from brand**.
+- **Title.** Whether new clips get a title in the open look, and its style and position.
+- **Intro & outro.** Scenes that open and close a clip, made from a text card, an image or a video. Turn on **Use on every new clip** to make a scene the brand's default intro or outro.
+- **Music.** Tracks for the brand. The first music track is the default; **Make default** moves another one first.
+- **Fonts.** A font for each role: Display, Body, Caption and Fallback. Fonts in a role can be used on the brand's scenes and come first in the look editor's font list.
+- **Voice.** Audience, tone, preferred terms, blocked terms and hashtag guidance. AI post copy follows it, and auto-censor offers the blocked terms.
+- **Publishing.** **Direct publish**, or **Approval required**, which makes clips in new Projects with this brand wait for review approval before they publish.
+
+## The preview
+
+The preview plays the look you have open, or the default look, over sample footage in a phone frame, with the logo and the title. Switch the format between 9:16, 1:1, 16:9 and 4:5, and the background between sample shots.
+
+On 9:16 the preview can draw TikTok's, Reels' or Shorts' interface over the frame. When the captions, the title or the logo sit under part of it, a warning names the clash, for example "Captions sit under TikTok's caption". **Fix** moves that element to the nearest clear position, and appears only when one exists. The overlay is only a guide: exports never draw it and it doesn't move anything on its own.
+
+## How a brand reaches your clips
+
+**Choosing a brand.** On the import form the brand sits beside the Recipe. Select **Make default** in a brand's studio to make it the Workspace default. The import form starts with it, and API and assistant requests that don't name a Brand Profile use it. A Recipe names its own brand, or none.
+
+**Frozen at import.** A new Project keeps a copy of its brand as it was at import. That copy holds the logo, the default look and title, the colors, the default music, the voice and the publishing rule. Editing the brand later changes new Projects only.
+
+**What new clips start with.**
+
+- The brand's default look, unless the Recipe or the import picks a built-in look.
+- A title, on AI clips, when the look's title is on.
+- The default music track, as one bed under the whole clip.
+- The default intro at the start and the default outro at the end, on AI clips only. Captioned videos and clips added from library search get neither. These are read each time Narriflow makes clips, so a change to them reaches the next clips of any Project with the brand. A default that doesn't fit the clip, or whose image, video or font is gone, is left out and the clip is still made.
+
+**Updating a Project.** Select **Change brand** on the Project page to give it another brand, copied as it is now. New clips start from it, and clips that keep the Project's logo show the new one. Existing clips keep their captions: select them and choose **Apply project Brand Profile** to restyle them. Deleting a scene never changes clips that already use it.
+
+## Plans
+
+<PlanComparison group="Brand" />
+
+Applying a brand to new Projects needs a plan with Brand Profiles. After a downgrade your brands are kept and open read-only, and imports that don't name a brand get none. Default intros and outros are added to new clips only while the Workspace's plan includes them.

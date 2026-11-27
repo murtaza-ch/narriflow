@@ -10,6 +10,7 @@ import { H2, H3, H4 } from "./heading";
 import { InlineIcon } from "./icon";
 import { A } from "./link";
 import { Panel } from "./panel";
+import { PlanComparison } from "./plan-comparison";
 import { Step, Steps } from "./steps";
 import { Table } from "./table";
 import { Tab, Tabs } from "./tabs";
@@ -45,6 +46,7 @@ export const mdxComponents: MDXComponents = {
   Note,
   Panel,
   ParamField,
+  PlanComparison,
   RequestExample,
   ResponseExample,
   ResponseField,

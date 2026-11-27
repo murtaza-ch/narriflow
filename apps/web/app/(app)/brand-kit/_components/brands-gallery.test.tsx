@@ -130,6 +130,7 @@ describe("the Brands tab", () => {
     const html = render({ profiles: [] });
     expect(html).toContain("No brands yet");
     expect(html).toContain("Create your first brand");
+    expect(html).toContain('href="/docs/brand-kit"');
   });
 
   test("a plan without brands offers the upgrade", () => {

@@ -20,7 +20,7 @@ Anyone who can manage publishing can edit slots. An account with no slots has no
 
 A proposal is a clip, one of its finished exports, an account, and a draft caption. It takes no slot and never posts by itself. It can come from:
 
-- **Finishing.** Choose **Propose posts to my publishing queue** in a Recipe's Finishing settings, or send `"delivery": "propose_to_queue"` with `queueAccountIds` on a generation request. After the copy is ready, each picked clip is proposed to each account, using that platform's copy. An API key or connection needs the `publishing:write` scope to ask for this, and the settings are refused if an account isn't connected or none of the chosen export formats fits its platform.
+- **Finishing.** Choose **Propose to my publishing queue** in a Recipe's **Deliver** step, then import with that Recipe or let an Autopilot rule use it. Or send `"delivery": "propose_to_queue"` with `queueAccountIds` on a generation request. After the copy is ready, each picked clip is proposed to each account, using that platform's copy. An API key or connection needs the `publishing:write` scope to ask for this, and the settings are refused if an account isn't connected or none of the chosen export formats fits its platform.
 - **You.** Select **Propose to queue** under a post's description in the publishing drawer. Use it when someone else should check the post, or to line several up.
 - **The API.** `POST /social-posts/proposals`. See [below](#propose-from-the-api).
 - **Your assistants.** `narriflow_propose_social_post`. See [Tools](/docs/ai/tools).

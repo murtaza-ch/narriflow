@@ -6,6 +6,8 @@
  * disappear. Code blocks are never touched.
  */
 
+import { planTableMarkdown } from "./plan-table";
+
 type Attrs = Record<string, string | true>;
 
 interface Tag {
@@ -191,6 +193,8 @@ function render({ name, attrs }: Element, inner: string, steps: Steps): string {
       return `${inner} (${text(attrs.tip) ?? ""})`;
     case "Frame":
       return [inner, text(attrs.caption)].filter(Boolean).join("\n\n");
+    case "PlanComparison":
+      return planTableMarkdown(text(attrs.group) ?? "");
     default:
       return [titled(title, text(attrs.href)), inner].filter(Boolean).join("\n\n");
   }
