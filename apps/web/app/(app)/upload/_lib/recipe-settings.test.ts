@@ -4,6 +4,7 @@ import { buildUploadGenerationContext } from "./content-pack-form";
 import { blankFormSettings, blankSaveBase, formDiffers, recipeFormSettings, recipeInputFromForm } from "./recipe-settings";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
+const PRO = { finishingAvailable: true };
 
 describe("filling the setup form from a Recipe", () => {
   test("maps the Recipe's language, Brand Profile, and clip settings onto the form's fields", () => {
@@ -100,7 +101,7 @@ describe("saving the form as a Recipe", () => {
       brandProfileId: null,
       clip: { ...form.clip, clipCountTarget: 12, clipLengthPreset: "under_30s" as const, defaultAspectRatio: "16:9" as const, addEmojis: true, specificMoments: "the demo", toneConstraints: "calm, clear" },
     };
-    const result = recipeInputFromForm(edited, saved, saved.name);
+    const result = recipeInputFromForm(edited, saved, saved.name, PRO);
     if ("error" in result) throw new Error(result.error);
     const filledBack = recipeFormSettings({ ...result.input, languageCode: result.input.languageCode ?? null, brandProfileId: result.input.brandProfileId ?? null });
     expect(filledBack).toEqual(edited);
@@ -110,7 +111,7 @@ describe("saving the form as a Recipe", () => {
   test("what the form does not hold carries over from the Recipe being updated", () => {
     const saved = recipe();
     const form = recipeFormSettings(saved);
-    const result = recipeInputFromForm({ ...form, clip: { ...form.clip, addEmojis: true } }, saved, saved.name);
+    const result = recipeInputFromForm({ ...form, clip: { ...form.clip, addEmojis: true } }, saved, saved.name, PRO);
     if ("error" in result) throw new Error(result.error);
     expect(result.input.finishing).toEqual(saved.finishing);
     // The length did not change, so its hand-tuned range stays.
@@ -120,15 +121,34 @@ describe("saving the form as a Recipe", () => {
   });
 
   test("a new Recipe from a form with no Recipe has no Finishing and the name given", () => {
-    const result = recipeInputFromForm(blankFormSettings("caption_only", BRAND_PROFILE_ID), blankSaveBase(), "  Captions  ");
+    const result = recipeInputFromForm(blankFormSettings("caption_only", BRAND_PROFILE_ID), blankSaveBase(), "  Captions  ", PRO);
     if ("error" in result) throw new Error(result.error);
     expect(result.input).toMatchObject({ name: "Captions", brandProfileId: BRAND_PROFILE_ID, languageCode: null, finishing: null });
     expect(result.input.contentPack.mode).toBe("caption_only");
   });
 
+  test("below Pro a Recipe saved from the form has no Finishing, even from one that has it", () => {
+    const saved = recipe();
+    expect(saved.finishing).not.toBeNull();
+    const result = recipeInputFromForm(recipeFormSettings(saved), saved, "Weekly show (copy)", { finishingAvailable: false });
+    if ("error" in result) throw new Error(result.error);
+    expect(result.input.finishing).toBeNull();
+  });
+
+  test("a saved tone entry with a comma stays one entry while the form's tone is unchanged", () => {
+    const saved = recipe({ contentPack: { ...recipe().contentPack, toneConstraints: ["warm, but direct"] } });
+    const form = recipeFormSettings(saved);
+    const same = recipeInputFromForm({ ...form, clip: { ...form.clip, addEmojis: true } }, saved, saved.name, PRO);
+    if ("error" in same) throw new Error(same.error);
+    expect(same.input.contentPack.toneConstraints).toEqual(["warm, but direct"]);
+    const changed = recipeInputFromForm({ ...form, clip: { ...form.clip, toneConstraints: "warm, but direct, concise" } }, saved, saved.name, PRO);
+    if ("error" in changed) throw new Error(changed.error);
+    expect(changed.input.contentPack.toneConstraints).toEqual(["warm", "but direct", "concise"]);
+  });
+
   test("settings a Recipe cannot hold say what to fix instead of saving", () => {
     const form = blankFormSettings("clip", null);
-    const result = recipeInputFromForm({ ...form, clip: { ...form.clip, clipCountTarget: 40 } }, blankSaveBase(), "Too many");
+    const result = recipeInputFromForm({ ...form, clip: { ...form.clip, clipCountTarget: 40 } }, blankSaveBase(), "Too many", PRO);
     expect(result).toEqual({ error: "Clips per video must be between 3 and 30." });
   });
 });

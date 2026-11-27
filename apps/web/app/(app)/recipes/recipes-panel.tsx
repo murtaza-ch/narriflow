@@ -566,7 +566,8 @@ function StarterArt({ starter, pack, finishing, colors }: { starter: RecipeStart
             gap="3px"
             pb="20%"
             borderRadius="7px"
-            boxShadow="0 0 0 2px var(--chakra-colors-bg-soft)"
+            // The frames behind sit back by fill, not an outline: they fade toward the card.
+            opacity={slot === 0 ? 1 : 0.55}
             transition="transform 200ms ease"
             transform={`translateX(${slot * 18}px) rotate(${slot * 6}deg)`}
             _groupHover={{ transform: `translateX(${slot * 24}px) rotate(${slot * 9}deg)` }}

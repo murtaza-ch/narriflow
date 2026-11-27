@@ -10,9 +10,9 @@ import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { useWorkspaceScope } from "@/app/_components/api-provider";
 import { RecipeEditor, type RecipeEditorTarget } from "./recipe-editor";
 import RecipeEditorLoading from "./recipe-editor-loading";
-import { emptyRecipeDraft } from "./recipe-form";
 import { RecipesLoadFailure, useRecipesData } from "./recipes-data";
-import { findStarter, starterDraft } from "./starters";
+import { findStarter, newRecipeDraft } from "./starters";
+import { storedDraftKey } from "./stored-draft";
 
 /**
  * The Recipe editor at `/recipes/new` (optionally `?starter=<id>`) and
@@ -37,6 +37,7 @@ function RecipeEditorContent({ scope, mode }: { scope: WorkspaceScope; mode: "ne
 
   let target: RecipeEditorTarget;
   let key: string;
+  let draftKey: string;
   if (mode === "edit") {
     const recipe = data.recipes.find((candidate) => candidate.id === params.id);
     if (!recipe) {
@@ -55,19 +56,19 @@ function RecipeEditorContent({ scope, mode }: { scope: WorkspaceScope; mode: "ne
     }
     target = { kind: "edit", recipe };
     key = `${recipe.id}:${reloads}`;
+    draftKey = storedDraftKey(scope.workspaceId, { recipeId: recipe.id });
   } else {
-    const defaultBrandProfileId = data.brandProfiles.find((profile) => profile.isDefault)?.id ?? null;
     const starter = findStarter(search.get("starter"));
-    target = starter
-      ? { kind: "new", draft: starterDraft(starter, defaultBrandProfileId), base: starter.parsed.contentPack }
-      : { kind: "new", draft: emptyRecipeDraft(defaultBrandProfileId), base: undefined };
+    target = { kind: "new", ...newRecipeDraft(starter, data) };
     key = `new:${starter?.starter.id ?? "blank"}`;
+    draftKey = storedDraftKey(scope.workspaceId, { starterId: starter?.starter.id ?? null });
   }
 
   return (
     <RecipeEditor
       key={key}
       target={target}
+      draftKey={draftKey}
       brandProfiles={data.brandProfiles}
       brandLooks={data.brandLooks}
       defaultLook={data.defaultLook}
@@ -77,8 +78,10 @@ function RecipeEditorContent({ scope, mode }: { scope: WorkspaceScope; mode: "ne
       queueAccounts={data.queueAccounts}
       api={api}
       navigate={(href, how) => (how === "replace" ? router.replace(href) : router.push(href))}
-      onReload={() => {
-        void api.changed().then(() => setReloads((count) => count + 1));
+      onReload={async () => {
+        // Only a read that succeeded reopens the editor; a failed one keeps the draft.
+        await api.reload();
+        setReloads((count) => count + 1);
       }}
     />
   );

@@ -20,8 +20,22 @@ describe("Finishing section of the Recipe form", () => {
     const settings = finishingSettingsSchema.parse({ topClips: 2, resolution: "720p" });
     const draft = draftFromFinishing(settings);
     expect(draft.resolution).toBe("720p");
-    expect(finishingFromDraft(draft)).toEqual({ settings: { ...settings, aspectRatios: ["9:16"] } });
+    expect(finishingFromDraft(draft)).toEqual({ settings });
     expect(finishingFromDraft({ ...draft, resolution: "1080p" })).toMatchObject({ settings: { resolution: "1080p" } });
+  });
+
+  test("an omitted format list stays omitted when only the resolution changes", () => {
+    // Finishing that follows the Recipe's own format (a 16:9 Recipe exports 16:9).
+    const settings = finishingSettingsSchema.parse({ topClips: 2 });
+    expect(settings.aspectRatios).toBeUndefined();
+    const draft = draftFromFinishing(settings);
+    expect(draft.aspectRatios).toBeNull();
+    const result = finishingFromDraft({ ...draft, resolution: "720p" });
+    expect(result).toEqual({ settings: { ...settings, resolution: "720p" } });
+    if (!("settings" in result) || !result.settings) throw new Error("expected settings");
+    expect("aspectRatios" in result.settings).toBe(false);
+    // Picking formats is what writes a list.
+    expect(finishingFromDraft({ ...draft, aspectRatios: ["1:1"] })).toMatchObject({ settings: { aspectRatios: ["1:1"] } });
   });
 
   test("proposing to the queue keeps its accounts, and needs at least one", () => {
@@ -31,7 +45,7 @@ describe("Finishing section of the Recipe form", () => {
     expect(result).toEqual({ settings: finishingSettingsSchema.parse({ topClips: 3, aspectRatios: ["9:16"], copyPlatforms: ["tiktok"], delivery: "propose_to_queue", queueAccountIds: [account] }) });
     if (!("settings" in result) || !result.settings) throw new Error("expected settings");
     expect(draftFromFinishing(result.settings)).toMatchObject({ delivery: "propose_to_queue", queueAccountIds: [account] });
-    expect(describeFinishing(result.settings, (platform) => platform)).toContain("proposed to 1 queue account");
+    expect(describeFinishing(result.settings, (platform) => platform, "9:16")).toContain("proposed to 1 queue account");
     expect(finishingFromDraft({ ...draft, queueAccountIds: [] })).toEqual({ error: "Choose an account to propose posts to." });
     // Turning the queue off drops its accounts rather than saving settings the schema refuses.
     expect(finishingFromDraft({ ...draft, delivery: "ready_to_review" })).toEqual({ settings: finishingSettingsSchema.parse({ topClips: 3, aspectRatios: ["9:16"], copyPlatforms: ["tiktok"] }) });
@@ -43,7 +57,7 @@ describe("Finishing section of the Recipe form", () => {
     expect(result).toEqual({ settings: finishingSettingsSchema.parse({ topClips: 3, aspectRatios: ["9:16"], delivery: "send_review_round" }) });
     if (!("settings" in result) || !result.settings) throw new Error("expected settings");
     expect(draftFromFinishing(result.settings)).toMatchObject({ delivery: "send_review_round", queueAccountIds: [] });
-    expect(describeFinishing(result.settings, (platform) => platform)).toContain("sent for review under a grant");
+    expect(describeFinishing(result.settings, (platform) => platform, "9:16")).toContain("sent for review under a grant");
   });
 
   test("what the schema would refuse is explained before saving", () => {
@@ -57,8 +71,10 @@ describe("Finishing section of the Recipe form", () => {
 
   test("a card line names the clips, score, formats and copy platforms", () => {
     const label = (platform: string) => platform.toUpperCase();
-    expect(describeFinishing(finishingSettingsSchema.parse({ topClips: 1 }), label)).toBe("top 1 clip · 9:16");
-    expect(describeFinishing(finishingSettingsSchema.parse({ topClips: 3, minScore: 70, aspectRatios: ["1:1"], copyPlatforms: ["tiktok", "x"] }), label)).toBe(
+    expect(describeFinishing(finishingSettingsSchema.parse({ topClips: 1 }), label, "9:16")).toBe("top 1 clip · 9:16");
+    // No list exports in the Recipe's own format.
+    expect(describeFinishing(finishingSettingsSchema.parse({ topClips: 1 }), label, "16:9")).toBe("top 1 clip · 16:9");
+    expect(describeFinishing(finishingSettingsSchema.parse({ topClips: 3, minScore: 70, aspectRatios: ["1:1"], copyPlatforms: ["tiktok", "x"] }), label, "16:9")).toBe(
       "top 3 clips · score 70+ · 1:1 · copy for TIKTOK, X",
     );
   });

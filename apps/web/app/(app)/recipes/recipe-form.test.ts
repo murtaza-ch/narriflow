@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
-import { describeRecipeWarnings, draftFromRecipe, emptyRecipeDraft, recipeChanges, recipeFromDraft } from "./recipe-form";
+import { copyInput, describeRecipeWarnings, draftFromRecipe, emptyRecipeDraft, recipeChanges, recipeFromDraft } from "./recipe-form";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -113,13 +113,13 @@ describe("Recipe form", () => {
       },
     });
     const opened = draftFromRecipe(saved);
-    expect(opened).toMatchObject({ mode: "caption_only", specificMoments: "When they talk about pricing", platformTargets: ["tiktok", "facebook_reels"], toneConstraints: "energetic, funny", captionPreset: "headline" });
+    expect(opened).toMatchObject({ mode: "caption_only", specificMoments: "When they talk about pricing", platformTargets: ["tiktok", "facebook_reels"], toneConstraints: ["energetic", "funny"], captionPreset: "headline" });
     const same = recipeFromDraft(opened, saved.contentPack);
     if ("error" in same) throw new Error(same.error);
     expect(recipeChanges(same.input, saved, false)).toEqual({});
 
     const edited = recipeFromDraft(
-      { ...opened, mode: "clip", specificMoments: "  Bold claims  ", platformTargets: ["youtube_shorts"], toneConstraints: "serious, educational", captionPreset: "brand_default" },
+      { ...opened, mode: "clip", specificMoments: "  Bold claims  ", platformTargets: ["youtube_shorts"], toneConstraints: ["serious", "educational"], captionPreset: "brand_default" },
       saved.contentPack,
     );
     if ("error" in edited) throw new Error(edited.error);
@@ -143,6 +143,58 @@ describe("Recipe form", () => {
     expect(result.input.contentPack.toneConstraints).toEqual(["warm, but direct"]);
     expect(result.input.contentPack.specificMoments).toBe("pricing ");
     expect(recipeChanges(result.input, saved, false)).toEqual({ contentPack: result.input.contentPack });
+  });
+
+  test("toggling a tone adds or removes a whole entry; saved entries keep their commas", () => {
+    const saved = recipe({ contentPack: { ...buildGenerationContentPack(), toneConstraints: ["warm, but direct"] } });
+    const opened = draftFromRecipe(saved);
+    expect(opened.toneConstraints).toEqual(["warm, but direct"]);
+    // What the Concise chip does: one more entry, the saved one untouched.
+    const added = recipeFromDraft({ ...opened, toneConstraints: [...opened.toneConstraints, "concise"] }, saved.contentPack);
+    if ("error" in added) throw new Error(added.error);
+    expect(added.input.contentPack.toneConstraints).toEqual(["warm, but direct", "concise"]);
+    const removed = recipeFromDraft({ ...opened, toneConstraints: [] }, saved.contentPack);
+    if ("error" in removed) throw new Error(removed.error);
+    expect(removed.input.contentPack.toneConstraints).toEqual([]);
+  });
+
+  test("below Pro a Recipe saves without Finishing; the draft keeps the settings", () => {
+    const draft = { ...emptyRecipeDraft(null), name: "Ready", finishing: { ...draftFromRecipe(recipe({ finishing: finishingSettingsSchema.parse({ topClips: 3 }) })).finishing } };
+    expect(draft.finishing.enabled).toBe(true);
+    const below = recipeFromDraft(draft, undefined, { finishingAvailable: false });
+    if ("error" in below) throw new Error(below.error);
+    expect(below.input.finishing).toBeNull();
+    const pro = recipeFromDraft(draft, undefined, { finishingAvailable: true });
+    if ("error" in pro) throw new Error(pro.error);
+    expect(pro.input.finishing).toMatchObject({ topClips: 3 });
+    // Mid-edit Finishing the plan can't run doesn't block the save either.
+    expect("input" in recipeFromDraft({ ...draft, finishing: { ...draft.finishing, topClips: "" } }, undefined, { finishingAvailable: false })).toBe(true);
+  });
+
+  test("below Pro saved Finishing stays untouched on an edit, and turning it off removes it", () => {
+    const saved = recipe({ finishing: finishingSettingsSchema.parse({ topClips: 3 }) });
+    const opened = draftFromRecipe(saved);
+    const options = { finishingAvailable: false };
+    const renamed = recipeFromDraft({ ...opened, name: "Renamed" }, saved.contentPack, options);
+    if ("error" in renamed) throw new Error(renamed.error);
+    expect(recipeChanges(renamed.input, saved, false)).toEqual({ name: "Renamed" });
+    const off = recipeFromDraft({ ...opened, finishing: { ...opened.finishing, enabled: false } }, saved.contentPack, options);
+    if ("error" in off) throw new Error(off.error);
+    expect(recipeChanges(off.input, saved, true)).toEqual({ finishing: null });
+  });
+
+  test("Save as new copies Finishing exactly as stored unless it was edited", () => {
+    // Stored without a format list, and with a field the form would write back differently.
+    const finishing = finishingSettingsSchema.parse({ topClips: 2, resolution: "720p" });
+    const saved = recipe({ finishing, contentPack: buildGenerationContentPack({ defaultAspectRatio: "16:9" }) });
+    const result = recipeFromDraft(draftFromRecipe(saved), saved.contentPack);
+    if ("error" in result) throw new Error(result.error);
+    const copy = copyInput(result.input, saved, "Weekly show (copy)", false, { finishingAvailable: true });
+    expect(copy).toMatchObject({ name: "Weekly show (copy)" });
+    expect(copy.finishing).toBe(finishing);
+    const edited = { ...result.input, finishing: { ...finishing, topClips: 5 } };
+    expect(copyInput(edited, saved, "Copy", true, { finishingAvailable: true }).finishing).toMatchObject({ topClips: 5 });
+    expect(copyInput(result.input, saved, "Copy", false, { finishingAvailable: false }).finishing).toBeNull();
   });
 
   test("a Recipe needs at least one platform", () => {

@@ -1,5 +1,5 @@
 import { buildGenerationContentPack, type GenerationMode, type RecipeSnapshot } from "@narriflow/validators";
-import { draftFromRecipe, type ParsedRecipeInput, recipeFromDraft, toneWords } from "../../recipes/recipe-form";
+import { draftFromRecipe, type ParsedRecipeInput, recipeFromDraft, type RecipeSaveOptions, toneWords } from "../../recipes/recipe-form";
 import { DEFAULT_LINK_CONFIGURE_STATE, type LinkConfigureState } from "./link-content-pack";
 
 /** What choosing a Recipe fills into the setup form. The form still submits
@@ -86,16 +86,28 @@ export function blankSaveBase(): RecipeSaveBase {
   return { name: "", languageCode: null, brandProfileId: null, contentPack: buildGenerationContentPack(), finishing: null };
 }
 
+/** The form's tone as Recipe entries. The form holds tone as one comma list,
+ * so a saved entry with a comma in it ("warm, but direct") reads back as the
+ * same words; while the words are unchanged the saved entries are kept as
+ * they are. An empty list is the default the submit fills in. */
+function formTone(text: string, saved: string[]): string[] {
+  const words = toneWords(text);
+  if (words.length === 0) return SUBMITTED_TONE;
+  return JSON.stringify(words) === JSON.stringify(toneWords(saved.join(", "))) ? saved : words;
+}
+
 /**
  * The form as a Recipe input: the inverse of `recipeFormSettings`. It goes
  * through the Recipe editor's own mapping, so the picker and the editor save
  * the same way. What the form does not hold (Finishing, the duration range of
- * an unchanged length, other Content Pack fields) carries over from `base`.
+ * an unchanged length, other Content Pack fields) carries over from `base`;
+ * below the plan Finishing needs, the Recipe saves without it.
  */
 export function recipeInputFromForm(
   form: RecipeFormSettings,
   base: RecipeSaveBase,
   name: string,
+  options: RecipeSaveOptions,
 ): { input: ParsedRecipeInput } | { error: string } {
   const { clip } = form;
   const result = recipeFromDraft(
@@ -110,14 +122,15 @@ export function recipeInputFromForm(
       autoHook: clip.autoHook,
       specificMoments: clip.specificMoments,
       platformTargets: clip.platformTargets.length > 0 ? clip.platformTargets : SUBMITTED_PLATFORMS,
-      toneConstraints: toneWords(clip.toneConstraints).length > 0 ? clip.toneConstraints : SUBMITTED_TONE.join(", "),
+      toneConstraints: formTone(clip.toneConstraints, base.contentPack.toneConstraints),
       captionPreset: clip.captionPreset,
       removeSilences: clip.removeSilences,
       removeFillerWords: clip.removeFillerWords,
       addEmojis: clip.addEmojis,
     },
     base.contentPack,
+    options,
   );
   // The form never edits Finishing, so it is kept exactly as saved, not rebuilt through the editor's draft.
-  return "input" in result ? { input: { ...result.input, finishing: base.finishing } } : result;
+  return "input" in result ? { input: { ...result.input, finishing: options.finishingAvailable ? base.finishing : null } } : result;
 }

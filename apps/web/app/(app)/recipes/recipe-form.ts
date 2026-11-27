@@ -38,8 +38,8 @@ export interface RecipeDraft {
   /** "Moments to include": what the clip finder should look for. */
   specificMoments: string;
   platformTargets: ClipPlatformTarget[];
-  /** Tone words as the comma list the tone chips edit. */
-  toneConstraints: string;
+  /** Tone entries exactly as saved; the tone chips add or remove whole entries. */
+  toneConstraints: string[];
   /** A built-in caption style's catalog id, or `brand_default` for the brand's look. */
   captionPreset: CaptionPresetId;
   removeSilences: boolean;
@@ -48,7 +48,7 @@ export interface RecipeDraft {
   finishing: FinishingDraft;
 }
 
-/** Tone words as the tone chips write them. */
+/** Tone words from a typed comma list. */
 export function toneWords(value: string): string[] {
   return value
     .split(",")
@@ -56,7 +56,8 @@ export function toneWords(value: string): string[] {
     .filter(Boolean);
 }
 
-/** A blank Recipe: the default generation settings with the Workspace's default brand. */
+/** A blank Recipe: the default generation settings with the Workspace's default brand
+ * (null when the plan can't apply brand profiles). */
 export function emptyRecipeDraft(defaultBrandProfileId: string | null): RecipeDraft {
   const pack = buildGenerationContentPack();
   return {
@@ -78,7 +79,7 @@ export function draftFromRecipe(recipe: Pick<RecipeSnapshot, "name" | "brandProf
     autoHook: recipe.contentPack.autoHook,
     specificMoments: recipe.contentPack.specificMoments,
     platformTargets: recipe.contentPack.platformTargets,
-    toneConstraints: recipe.contentPack.toneConstraints.join(", "),
+    toneConstraints: [...recipe.contentPack.toneConstraints],
     captionPreset: recipe.contentPack.captionPreset,
     removeSilences: recipe.contentPack.removeSilences,
     removeFillerWords: recipe.contentPack.removeFillerWords,
@@ -87,10 +88,17 @@ export function draftFromRecipe(recipe: Pick<RecipeSnapshot, "name" | "brandProf
   };
 }
 
+/** Below the plan Finishing needs, a Recipe saves without it; the draft keeps
+ * the settings, so they are there again after an upgrade. */
+export interface RecipeSaveOptions {
+  finishingAvailable: boolean;
+}
+
 export function recipeFromDraft(
   draft: RecipeDraft,
   /** The pack being edited; a new Recipe starts from the defaults. */
   base: ContentPack = buildGenerationContentPack(),
+  options: RecipeSaveOptions = { finishingAvailable: true },
 ): { input: ParsedRecipeInput } | { error: string } {
   if (!draft.name.trim()) return { error: "Recipe name is required." };
   if (draft.platformTargets.length === 0) return { error: "Choose at least one platform." };
@@ -98,13 +106,11 @@ export function recipeFromDraft(
   if (!Number.isInteger(clipCountTarget) || clipCountTarget < 3 || clipCountTarget > 30) {
     return { error: "Clips per video must be between 3 and 30." };
   }
-  const finishing = finishingFromDraft(draft.finishing);
+  const finishing = options.finishingAvailable ? finishingFromDraft(draft.finishing) : { settings: null };
   if ("error" in finishing) return { error: finishing.error };
   // A new length preset replaces the duration range it implies; an unchanged
   // one keeps the range already saved, which may have been tuned by hand.
   const durations = draft.clipLengthPreset === base.clipLengthPreset ? {} : clipLengthPresetRanges[draft.clipLengthPreset];
-  // Unchanged tone text keeps the saved words exactly, even ones the chips would split.
-  const toneConstraints = draft.toneConstraints === base.toneConstraints.join(", ") ? base.toneConstraints : toneWords(draft.toneConstraints);
   const contentPack = contentPackSchema.safeParse({
     ...base,
     ...durations,
@@ -115,7 +121,7 @@ export function recipeFromDraft(
     autoHook: draft.autoHook,
     specificMoments: draft.specificMoments === base.specificMoments ? base.specificMoments : draft.specificMoments.trim(),
     platformTargets: draft.platformTargets,
-    toneConstraints,
+    toneConstraints: draft.toneConstraints,
     captionPreset: draft.captionPreset,
     removeSilences: draft.removeSilences,
     removeFillerWords: draft.removeFillerWords,
@@ -144,6 +150,14 @@ export function recipeChanges(input: ParsedRecipeInput, recipe: RecipeSnapshot, 
     ...(differs(input.contentPack, recipe.contentPack) && { contentPack: input.contentPack }),
     ...(finishingEdited && differs(input.finishing, recipe.finishing) && { finishing: input.finishing }),
   };
+}
+
+/** The input for Save as new recipe: the form's settings under `name`, with
+ * Finishing copied exactly as stored unless the person changed it. Below the
+ * plan the copy has none, as any save there does. */
+export function copyInput(input: ParsedRecipeInput, recipe: RecipeSnapshot, name: string, finishingEdited: boolean, options: RecipeSaveOptions): ParsedRecipeInput {
+  const finishing = !options.finishingAvailable ? null : finishingEdited ? input.finishing : recipe.finishing;
+  return { ...input, name, finishing };
 }
 
 /** What a save tells the person about rules that use the Recipe, or null. */

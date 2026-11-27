@@ -36,6 +36,20 @@ import { requirePrisma } from "./require-prisma";
 
 const FALLBACK_BUILT_IN_KEY = "karaoke";
 
+/**
+ * The template a clip with no brand starts in, as intake resolves it
+ * (`resolveSnapshotForUser`): the Workspace default when one is set, else the
+ * seeded fallback built-in that first use makes the default. A set default
+ * that is no longer listed resolves to no template, as at intake.
+ */
+export function effectiveDefaultTemplateId(
+  workspaceDefaultId: string | null,
+  templates: ReadonlyArray<{ id: string; isBuiltIn: boolean; builtInKey: string | null }>,
+): string | null {
+  if (workspaceDefaultId) return templates.some((template) => template.id === workspaceDefaultId) ? workspaceDefaultId : null;
+  return templates.find((template) => template.isBuiltIn && template.builtInKey === FALLBACK_BUILT_IN_KEY)?.id ?? null;
+}
+
 type BrandWorkspaceContext = { workspaceId: string; actorUserId: string };
 
 const brandTemplateFailureCatalog = {
@@ -246,7 +260,8 @@ export class BrandTemplateService {
     return {
       builtIns: builtIns.map(toSummary),
       mine: mine.map(toSummary),
-      defaultId: user?.defaultBrandTemplateId ?? null,
+      // What intake applies, so previews of "no brand" show the look clips get.
+      defaultId: effectiveDefaultTemplateId(user?.defaultBrandTemplateId ?? null, [...builtIns, ...mine]),
     };
   }
 

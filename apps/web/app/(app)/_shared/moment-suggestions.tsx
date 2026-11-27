@@ -12,6 +12,12 @@ const MOMENT_SUGGESTIONS = [
   { label: "Personal stories", text: "Personal stories" },
 ] as const;
 
+/** A suggestion on its own line after what is already written, which stays as typed. */
+export function appendMoment(value: string, text: string): string {
+  if (!value.trim()) return text;
+  return value.endsWith("\n") ? `${value}${text}` : `${value}\n${text}`;
+}
+
 /** Under "Find a specific moment": one tap writes a common ask, another takes it back out. */
 export function MomentSuggestions({
   value,
@@ -43,7 +49,7 @@ export function MomentSuggestions({
                       .split("\n")
                       .filter((line) => line.trim().toLowerCase() !== moment.text.toLowerCase())
                       .join("\n")
-                  : (value.trim() ? `${value.trim()}\n${moment.text}` : moment.text).slice(0, maxLength),
+                  : appendMoment(value, moment.text).slice(0, maxLength),
               )
             }
           >

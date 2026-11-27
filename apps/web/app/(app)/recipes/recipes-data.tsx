@@ -22,6 +22,8 @@ export interface RecipesApi {
   createIntent<TInput>(): Intent<TInput>;
   /** Refreshes what a created, changed, duplicated or deleted Recipe, or a new default, touches. */
   changed(): Promise<void>;
+  /** Reads the Recipes again now; rejects when the read fails, so the caller keeps what it has. */
+  reload(): Promise<void>;
 }
 
 export interface RecipeBrandProfile {
@@ -54,6 +56,8 @@ export interface RecipesData {
   access: WorkspaceAccess;
   /** Finishing needs the Pro plan; a Recipe below it still imports and generates clips. */
   finishingAvailable: boolean;
+  /** Whether the plan applies Brand Profiles; below it a new Recipe starts with No brand. */
+  brandProfilesAvailable: boolean;
   /** Active accounts a finished clip can be proposed to. */
   queueAccounts: QueueAccount[];
 }
@@ -77,6 +81,10 @@ export function useRecipesData(scope: WorkspaceScope) {
       actions: createRecipesActions(transport, scope),
       createIntent: () => runtime.createIntent(),
       changed: () => invalidateAfterRecipeChange(queryClient, scope),
+      // An invalidation resolves even when its refetch fails; a fetch says so.
+      reload: async () => {
+        await queryClient.fetchQuery({ ...recipesListQueryOptions({ transport, scope }), staleTime: 0 });
+      },
     }),
     [transport, scope, runtime, queryClient],
   );
@@ -111,6 +119,7 @@ export function useRecipesData(scope: WorkspaceScope) {
     canEdit: workspaceBootstrap.capabilities["content.edit"],
     access: workspaceBootstrap.workspace,
     finishingAvailable: hasFeature(workspaceBootstrap.usage.tier, "campaign.operations"),
+    brandProfilesAvailable: hasFeature(workspaceBootstrap.usage.tier, "brand.profiles"),
     queueAccounts: publishingAccounts.accounts
       .filter((account) => account.status === "active")
       .map(({ id, platform, displayName }) => ({ id, platform, displayName })),

@@ -753,7 +753,7 @@ export function AutopilotPanel({
                           </Box>
                           <Text fontSize="12.5px" color={finishingAvailable ? "fg" : "upgrade.fg"} lineHeight="1.45">
                             {finishingAvailable
-                              ? `Finishing: ${describeFinishing(recipe.finishing, (platform) => SOCIAL_PLATFORM_LABELS[platform])}`
+                              ? `Finishing: ${describeFinishing(recipe.finishing, (platform) => SOCIAL_PLATFORM_LABELS[platform], recipe.contentPack.defaultAspectRatio)}`
                               : "Finishing is off: it needs the Pro plan. New episodes still import and generate clips."}
                           </Text>
                         </Flex>

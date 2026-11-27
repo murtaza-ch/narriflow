@@ -13,7 +13,8 @@ export interface FinishingDraft {
   enabled: boolean;
   topClips: string;
   minScore: string;
-  aspectRatios: ClipAspectRatio[];
+  /** The export formats; null follows the Recipe's own format, as an omitted list does. */
+  aspectRatios: ClipAspectRatio[] | null;
   resolution: ClipRenderResolution;
   copyPlatforms: SocialPlatform[];
   delivery: FinishingSettings["delivery"];
@@ -37,7 +38,7 @@ export function draftFromFinishing(settings: FinishingSettings | null): Finishin
     enabled: true,
     topClips: String(settings.topClips),
     minScore: String(settings.minScore),
-    aspectRatios: settings.aspectRatios ?? ["9:16"],
+    aspectRatios: settings.aspectRatios ?? null,
     resolution: settings.resolution,
     copyPlatforms: settings.copyPlatforms,
     delivery: settings.delivery,
@@ -51,12 +52,12 @@ export function finishingFromDraft(draft: FinishingDraft): { settings: Finishing
   if (!Number.isInteger(topClips) || topClips < 1 || topClips > 10) return { error: "Finish between 1 and 10 clips per video." };
   const minScore = Number(draft.minScore);
   if (!Number.isInteger(minScore) || minScore < 0 || minScore > 100) return { error: "Minimum score must be between 0 and 100." };
-  if (draft.aspectRatios.length === 0) return { error: "Choose at least one export format." };
+  if (draft.aspectRatios?.length === 0) return { error: "Choose at least one export format." };
   if (draft.delivery === "propose_to_queue" && draft.queueAccountIds.length === 0) return { error: "Choose an account to propose posts to." };
   const parsed = finishingSettingsSchema.safeParse({
     topClips,
     minScore,
-    aspectRatios: draft.aspectRatios,
+    ...(draft.aspectRatios && { aspectRatios: draft.aspectRatios }),
     resolution: draft.resolution,
     copyPlatforms: draft.copyPlatforms,
     delivery: draft.delivery,
@@ -65,11 +66,12 @@ export function finishingFromDraft(draft: FinishingDraft): { settings: Finishing
   return parsed.success ? { settings: parsed.data } : { error: "Finishing settings are invalid." };
 }
 
-/** One line for a Recipe or rule card, such as "top 3 clips · 9:16 · copy for TikTok". */
-export function describeFinishing(settings: FinishingSettings, platformLabel: (platform: SocialPlatform) => string): string {
+/** One line for a Recipe or rule card, such as "top 3 clips · 9:16 · copy for TikTok".
+ * `format` is the Recipe's own format, which an omitted list exports in. */
+export function describeFinishing(settings: FinishingSettings, platformLabel: (platform: SocialPlatform) => string, format: ClipAspectRatio): string {
   const parts = [`top ${settings.topClips} clip${settings.topClips === 1 ? "" : "s"}`];
   if (settings.minScore > 0) parts.push(`score ${settings.minScore}+`);
-  parts.push((settings.aspectRatios ?? ["9:16"]).join(", "));
+  parts.push((settings.aspectRatios ?? [format]).join(", "));
   if (settings.copyPlatforms.length > 0) parts.push(`copy for ${settings.copyPlatforms.map(platformLabel).join(", ")}`);
   if (settings.delivery === "propose_to_queue") parts.push(`proposed to ${settings.queueAccountIds.length} queue account${settings.queueAccountIds.length === 1 ? "" : "s"}`);
   if (settings.delivery === "send_review_round") parts.push("sent for review under a grant");

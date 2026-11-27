@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { RecipeEditor, type EditorStepKey, type RecipeEditorTarget } from "./recipe-editor";
 import { emptyRecipeDraft } from "./recipe-form";
 import type { RecipesApi } from "./recipes-data";
-import { findStarter, starterDraft } from "./starters";
+import { findStarter, newRecipeDraft, starterDraft } from "./starters";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -36,6 +36,7 @@ const api: RecipesApi = {
   actions: { create: unused, duplicate: unused, update: unused, remove: unused, setDefault: unused },
   createIntent: () => createIntent(),
   changed: async () => {},
+  reload: async () => {},
 };
 
 function render(target: RecipeEditorTarget, options: { canEdit?: boolean; finishingAvailable?: boolean; open?: EditorStepKey[] } = {}) {
@@ -52,7 +53,7 @@ function render(target: RecipeEditorTarget, options: { canEdit?: boolean; finish
         queueAccounts={[]}
         api={api}
         navigate={() => {}}
-        onReload={() => {}}
+        onReload={async () => {}}
         initialOpen={options.open}
       />
     </ChakraProvider>,
@@ -80,7 +81,7 @@ describe("Recipe editor", () => {
   test("a starter opens filled from its settings, still a new Recipe", () => {
     const starter = findStarter("podcast-to-shorts");
     if (!starter) throw new Error("starter missing");
-    const html = render({ kind: "new", draft: starterDraft(starter, BRAND_PROFILE_ID), base: starter.parsed.contentPack });
+    const html = render({ kind: "new", draft: starterDraft(starter, BRAND_PROFILE_ID, { finishingAvailable: true }), base: starter.parsed.contentPack });
     expect(html).toContain('value="Podcast to Shorts"');
     expect(html).toContain("Create recipe");
     expect(html).toContain("Removes silences, then captions in the Acme look, 9:16.");
@@ -139,6 +140,37 @@ describe("Recipe editor", () => {
     expect(html).toContain("Update recipe");
   });
 
+  test("below Pro the Ready to post starter opens with Finishing off and the upgrade note", () => {
+    const starter = findStarter("ready-to-post");
+    if (!starter?.parsed.finishing) throw new Error("starter missing");
+    const opened = newRecipeDraft(starter, { brandProfiles: [], brandProfilesAvailable: true, finishingAvailable: false });
+    expect(opened.draft.finishing.enabled).toBe(false);
+    // The starter's settings stay in the draft for after an upgrade.
+    expect(opened.draft.finishing.topClips).toBe(String(starter.parsed.finishing.topClips));
+    const html = render({ kind: "new", ...opened }, { finishingAvailable: false });
+    expect(html).toContain("Finishing needs the Pro plan. Videos still import and generate clips without it.");
+    expect(html).toContain("Clips wait in the Project for you to review.");
+    expect(html).not.toContain("Saved, but off until the Pro plan");
+    // With Pro it opens on, as the starter wrote it.
+    expect(newRecipeDraft(starter, { brandProfiles: [], brandProfilesAvailable: true, finishingAvailable: true }).draft.finishing.enabled).toBe(true);
+  });
+
+  test("a new Recipe preselects the default brand only when the plan can apply brand profiles", () => {
+    const starter = findStarter("podcast-to-shorts");
+    const brandProfiles = [{ id: BRAND_PROFILE_ID, name: "Acme", isDefault: true }];
+    expect(newRecipeDraft(starter, { brandProfiles, brandProfilesAvailable: true, finishingAvailable: true }).draft.brandProfileId).toBe(BRAND_PROFILE_ID);
+    expect(newRecipeDraft(starter, { brandProfiles, brandProfilesAvailable: false, finishingAvailable: true }).draft.brandProfileId).toBeNull();
+    expect(newRecipeDraft(null, { brandProfiles, brandProfilesAvailable: false, finishingAvailable: true }).draft.brandProfileId).toBeNull();
+  });
+
+  test("below Pro saved Finishing shows its switch on, so it can be turned off", () => {
+    const finishing = finishingSettingsSchema.parse({ topClips: 3 });
+    const html = render({ kind: "edit", recipe: recipe({ finishing }) }, { finishingAvailable: false });
+    const finishSwitch = html.slice(html.lastIndexOf("<label", html.indexOf('aria-label="Finish new clips automatically"')), html.indexOf('aria-label="Finish new clips automatically"'));
+    expect(finishSwitch).toContain('data-state="checked"');
+    expect(finishSwitch).not.toContain("data-disabled");
+  });
+
   test("viewers read the editor without save actions or a name field", () => {
     const html = render({ kind: "edit", recipe: recipe() }, { canEdit: false, open: ["find"] });
     expect(html).not.toContain("Update recipe");
@@ -147,5 +179,12 @@ describe("Recipe editor", () => {
     expect(html).toContain("Weekly show");
     expect(html).toContain("to change this Recipe.");
     expect(html).not.toContain("Add your own");
+  });
+
+  test("viewers get the speech language picker disabled", () => {
+    // The picker's trigger, as its opening tag.
+    const trigger = (html: string) => html.match(/<button[^>]*aria-label="Speech language"[^>]*>/)?.[0] ?? "";
+    expect(trigger(render({ kind: "edit", recipe: recipe() }, { canEdit: false, open: ["source"] }))).toContain("disabled");
+    expect(trigger(render({ kind: "edit", recipe: recipe() }, { open: ["source"] }))).not.toContain("disabled");
   });
 });

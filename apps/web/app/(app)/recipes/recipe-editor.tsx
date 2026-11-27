@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { isApiError, type Intent } from "@narriflow/api-client/core";
 import { Box, chakra, Flex, Grid, Stack, Text } from "@chakra-ui/react";
@@ -11,6 +11,7 @@ import {
   Bot,
   Check,
   ChevronDown,
+  History,
   Languages,
   Palette,
   Plus,
@@ -62,9 +63,10 @@ import { describeRecipe } from "./describe-recipe";
 import { describeFinishing, finishingFromDraft } from "./finishing-form";
 import { DeliverFields, FinishFields, useFinishingUpgrade } from "./finishing-fields";
 import { useLeaveGuard } from "./leave-guard";
-import { describeRecipeWarnings, draftFromRecipe, type ParsedRecipeInput, recipeChanges, recipeFromDraft, type RecipeDraft, toneWords } from "./recipe-form";
+import { copyInput, describeRecipeWarnings, draftFromRecipe, type ParsedRecipeInput, recipeChanges, recipeFromDraft, type RecipeDraft } from "./recipe-form";
 import { LENGTH_LABELS, recipeLookLabel, recipeLookPreset } from "./recipe-pipeline";
 import type { QueueAccount, RecipeBrandLook, RecipeBrandProfile, RecipesApi } from "./recipes-data";
+import { clearStoredDraft, readStoredDraft, writeStoredDraft } from "./stored-draft";
 
 /** A failed Recipe command's sentence: the server's own text, or the network wording when nothing answered. */
 export function recipeFailureMessage(error: unknown): string {
@@ -79,6 +81,8 @@ export type RecipeEditorTarget =
 
 export interface RecipeEditorProps {
   target: RecipeEditorTarget;
+  /** Where this tab keeps the unsaved draft (see `stored-draft.ts`); none keeps nothing. */
+  draftKey?: string;
   brandProfiles: RecipeBrandProfile[];
   brandLooks: Record<string, RecipeBrandLook>;
   /** The Workspace default look, which clips with no brand get. */
@@ -90,8 +94,8 @@ export interface RecipeEditorProps {
   api: RecipesApi;
   /** Moves to another page; `replace` swaps this history entry. */
   navigate: (href: string, mode?: "push" | "replace") => void;
-  /** Reads the Recipe again after someone else changed it, and reopens the editor on it. */
-  onReload: () => void;
+  /** Reads the Recipe again after someone else changed it, and reopens the editor on it; rejects when the read fails. */
+  onReload: () => Promise<void>;
   /** Steps open on arrival; by default Find clips on a new Recipe, none on a saved one. */
   initialOpen?: EditorStepKey[];
 }
@@ -146,7 +150,7 @@ export function BuiltInLookSelect({ value, onChange, disabled }: { value: Captio
 }
 
 export function RecipeEditor(props: RecipeEditorProps) {
-  const { target, brandProfiles, brandLooks, defaultLook, canEdit, access, finishingAvailable, queueAccounts, api, navigate, onReload, initialOpen } = props;
+  const { target, draftKey, brandProfiles, brandLooks, defaultLook, canEdit, access, finishingAvailable, queueAccounts, api, navigate, onReload, initialOpen } = props;
   const { confirm, dialog: confirmDialog } = useConfirm();
   const readOnly = !canEdit;
   const opened = target.kind === "edit" ? draftFromRecipe(target.recipe) : target.draft;
@@ -155,7 +159,13 @@ export function RecipeEditor(props: RecipeEditorProps) {
     recipe: target.kind === "edit" ? target.recipe : null,
     draft: opened,
   }));
-  const [draft, setDraft] = useState<RecipeDraft>(opened);
+  // Changes this tab kept from an earlier visit, put back on arrival.
+  const [restored] = useState<RecipeDraft | null>(() =>
+    canEdit && draftKey ? readStoredDraft(draftKey, target.kind === "edit" ? target.recipe.revision : null, opened) : null,
+  );
+  const [draft, setDraft] = useState<RecipeDraft>(restored ?? opened);
+  const [showRestored, setShowRestored] = useState(restored !== null);
+  const [reloading, setReloading] = useState(false);
   const [expanded, setExpanded] = useState<Set<StepKey>>(() => new Set(initialOpen ?? (target.kind === "new" ? ["find"] : [])));
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -169,7 +179,10 @@ export function RecipeEditor(props: RecipeEditorProps) {
   const base = recipe?.contentPack ?? (target.kind === "new" ? target.base : undefined);
   const set = (patch: Partial<RecipeDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved.draft);
-  const result = recipeFromDraft(draft, base);
+  // While a save is in flight nothing changes, so its answer never overwrites newer edits.
+  const locked = readOnly || busy !== null;
+  const saveOptions = { finishingAvailable };
+  const result = recipeFromDraft(draft, base, saveOptions);
   const finishingEdited = JSON.stringify(draft.finishing) !== JSON.stringify(saved.draft.finishing);
   const changes = recipe && "input" in result ? recipeChanges(result.input, recipe, finishingEdited) : null;
   const contentChange = changes !== null && Object.keys(changes).some((key) => key !== "name");
@@ -179,13 +192,42 @@ export function RecipeEditor(props: RecipeEditorProps) {
   const preset: CaptionPreset = { ...recipeLookPreset(draft.captionPreset, brandLook), emojis: draft.addEmojis };
   const summary = describeRecipe(draft, { brandName: brand?.name ?? null, languageName, platformLabel, finishingAvailable });
 
-  const confirmLeave = () =>
-    confirm({
+  const revision = recipe?.revision ?? null;
+  useEffect(() => {
+    if (!draftKey || readOnly) return;
+    if (dirty) writeStoredDraft(draftKey, { draft, revision });
+    else clearStoredDraft(draftKey);
+  }, [draftKey, readOnly, dirty, draft, revision]);
+
+  const confirmLeave = async () => {
+    const leave = await confirm({
       title: "Leave without saving?",
       description: "Your changes to this Recipe will be lost.",
       confirmLabel: "Leave",
       destructive: true,
     });
+    // Leaving on purpose discards the draft, so it isn't put back next time.
+    if (leave && draftKey) clearStoredDraft(draftKey);
+    return leave;
+  };
+
+  function discardRestored() {
+    setDraft(saved.draft);
+    setShowRestored(false);
+    if (draftKey) clearStoredDraft(draftKey);
+  }
+
+  async function reload() {
+    setReloading(true);
+    setError(null);
+    try {
+      await onReload();
+    } catch {
+      setError("The Recipe could not be reloaded. Your changes are still here; try again.");
+    } finally {
+      setReloading(false);
+    }
+  }
   useLeaveGuard(dirty && !readOnly && busy === null, confirmLeave, (href) => navigate(href));
 
   async function back() {
@@ -218,9 +260,11 @@ export function RecipeEditor(props: RecipeEditorProps) {
     try {
       const created = await api.actions.create(result.input, createIntent.keyFor(result.input));
       createIntent.complete();
+      // The form was locked while this ran, so the draft is exactly what was created.
       setSaved((current) => ({ ...current, draft }));
+      if (draftKey) clearStoredDraft(draftKey);
       await api.changed();
-      toaster.create({ type: "success", title: "Recipe created", description: result.input.name });
+      toaster.create({ type: "success", title: "Recipe created", description: created.name });
       navigate(`/recipes/${created.id}`, "replace");
     } catch (failure) {
       failed(failure);
@@ -256,7 +300,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
     if ("error" in result || !recipe) return setError("error" in result ? result.error : null);
     // An unchanged name would make two Recipes read the same.
     const name = result.input.name === recipe.name ? `${recipe.name.slice(0, 112)} (copy)` : result.input.name;
-    const input = { ...result.input, name };
+    const input = copyInput(result.input, recipe, name, finishingEdited, saveOptions);
     setError(null);
     setBusy("copy");
     try {
@@ -264,8 +308,9 @@ export function RecipeEditor(props: RecipeEditorProps) {
       copyIntent.complete();
       // The edits went into the new Recipe; this one stays as saved.
       setDraft(saved.draft);
+      if (draftKey) clearStoredDraft(draftKey);
       await api.changed();
-      toaster.create({ type: "success", title: "Recipe created", description: name });
+      toaster.create({ type: "success", title: "Recipe created", description: created.name });
       navigate(`/recipes/${created.id}`, "replace");
     } catch (failure) {
       failed(failure);
@@ -287,7 +332,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
       summary: draft.languageCode === "auto" ? "Detects the spoken language" : `Spoken in ${languageName(draft.languageCode)}`,
       body: (
         <Box maxW="sm">
-          <LanguageSelect value={draft.languageCode} onChange={(languageCode) => !readOnly && set({ languageCode })} />
+          <LanguageSelect value={draft.languageCode} onChange={(languageCode) => set({ languageCode })} disabled={locked} />
         </Box>
       ),
     },
@@ -305,7 +350,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
           ]
             .filter(Boolean)
             .join(" · "),
-      body: <FindClipsFields draft={draft} set={set} readOnly={readOnly} />,
+      body: <FindClipsFields draft={draft} set={set} readOnly={readOnly} disabled={locked} />,
     },
     {
       key: "clean",
@@ -314,8 +359,8 @@ export function RecipeEditor(props: RecipeEditorProps) {
       summary: cleanups ? `Removes ${cleanups.toLowerCase()}` : "Keeps the audio as recorded",
       body: (
         <Stack gap="2">
-          <SwitchRow title="Remove silences" description="Cuts pauses where the audio is quiet." checked={draft.removeSilences} onChange={(removeSilences) => set({ removeSilences })} disabled={readOnly} />
-          <SwitchRow title="Remove filler words" description="Cuts um, uh and similar sounds." checked={draft.removeFillerWords} onChange={(removeFillerWords) => set({ removeFillerWords })} disabled={readOnly} />
+          <SwitchRow title="Remove silences" description="Cuts pauses where the audio is quiet." checked={draft.removeSilences} onChange={(removeSilences) => set({ removeSilences })} disabled={locked} />
+          <SwitchRow title="Remove filler words" description="Cuts um, uh and similar sounds." checked={draft.removeFillerWords} onChange={(removeFillerWords) => set({ removeFillerWords })} disabled={locked} />
         </Stack>
       ),
     },
@@ -326,7 +371,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
       summary: [brand?.name ?? (draft.brandProfileId ? "Unavailable brand" : "No brand"), recipeLookLabel(draft.captionPreset, brand?.name ?? null), draft.defaultAspectRatio, draft.addEmojis ? "emojis" : null]
         .filter(Boolean)
         .join(" · "),
-      body: <LookFields draft={draft} set={set} readOnly={readOnly} brandProfiles={brandProfiles} brandLooks={brandLooks} defaultLook={defaultLook} canEdit={canEdit} />,
+      body: <LookFields draft={draft} set={set} readOnly={locked} brandProfiles={brandProfiles} brandLooks={brandLooks} defaultLook={defaultLook} canEdit={canEdit} />,
     },
     {
       key: "finish",
@@ -339,7 +384,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
         : !draft.finishing.enabled
           ? "Off"
           : finishing
-            ? `Exports ${describeFinishing(finishing, platformLabel)}`
+            ? `Exports ${describeFinishing(finishing, platformLabel, draft.defaultAspectRatio)}`
             : `Exports the top ${draft.finishing.topClips || "…"} clips`,
       off: !finishOn,
       control: (
@@ -347,12 +392,12 @@ export function RecipeEditor(props: RecipeEditorProps) {
           draft={draft}
           set={set}
           available={finishingAvailable}
-          disabled={readOnly}
+          disabled={locked}
           onEnabled={() => setExpanded((current) => new Set([...current, "finish", "deliver"]))}
         />
       ),
       notice: finishingAvailable ? null : <FinishUpgradeNotice />,
-      body: <FinishFields idPrefix="recipe-finish" draft={draft.finishing} onChange={(finishing) => set({ finishing })} disabled={readOnly} />,
+      body: <FinishFields idPrefix="recipe-finish" draft={draft.finishing} format={draft.defaultAspectRatio} onChange={(finishing) => set({ finishing })} disabled={locked} />,
     },
     {
       key: "deliver",
@@ -360,7 +405,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
       title: "Deliver",
       summary: finishOn ? DELIVERY_LABELS[draft.finishing.delivery] : "Clips wait in the Project for you to review",
       off: !finishOn,
-      body: <DeliverFields draft={draft.finishing} onChange={(finishing) => set({ finishing })} queueAccounts={queueAccounts} disabled={readOnly} />,
+      body: <DeliverFields draft={draft.finishing} onChange={(finishing) => set({ finishing })} queueAccounts={queueAccounts} disabled={locked} />,
     },
   ];
 
@@ -430,6 +475,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
               onChange={(event) => set({ name: event.target.value })}
               placeholder="Name this recipe"
               maxLength={120}
+              disabled={busy !== null}
               h="11"
               px="2.5"
               fontSize={{ base: "20px", md: "24px" }}
@@ -445,7 +491,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
         {readOnly ? null : (
           <Flex gap="2" align="center" flexShrink={0}>
             {target.kind === "new" ? (
-              <Button loading={busy === "save"} onClick={() => void create()}>
+              <Button loading={busy === "save"} disabled={busy !== null} onClick={() => void create()}>
                 Create recipe
               </Button>
             ) : (
@@ -463,6 +509,18 @@ export function RecipeEditor(props: RecipeEditorProps) {
       </Flex>
 
       {readOnly ? <AccessNote access={access} capability="content.edit" action="change this Recipe" mt="-2" /> : null}
+      {showRestored && dirty && !readOnly ? (
+        <Flex align="center" gap="2" mt="-3" fontSize="12.5px" color="fg.muted" role="status">
+          <History size={13} aria-hidden />
+          <Text>Restored your unsaved changes</Text>
+          <Text aria-hidden color="fg.subtle">
+            ·
+          </Text>
+          <Button size="xs" variant="ghost" px="1.5" ms="-1" disabled={busy !== null} onClick={discardRestored}>
+            Discard
+          </Button>
+        </Flex>
+      ) : null}
 
       {conflict ? (
         <Flex role="alert" align="center" justify="space-between" gap="3" wrap="wrap" px="4" py="3" borderRadius="l2" bg="bg.subtle">
@@ -470,7 +528,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
             <AlertTriangle size={14} aria-hidden />
             <Text fontSize="13px">Someone else changed this Recipe. Reload it, then make your change again.</Text>
           </Flex>
-          <Button size="sm" variant="subtle" onClick={onReload}>
+          <Button size="sm" variant="subtle" loading={reloading} onClick={() => void reload()}>
             Reload recipe
           </Button>
         </Flex>
@@ -671,7 +729,8 @@ function FieldLabel({ htmlFor, children, aside }: { htmlFor?: string; children: 
   );
 }
 
-function FindClipsFields({ draft, set, readOnly }: { draft: RecipeDraft; set: (patch: Partial<RecipeDraft>) => void; readOnly: boolean }) {
+/** `readOnly` is a viewer, who reads the settings; `disabled` also covers a save in flight. */
+function FindClipsFields({ draft, set, readOnly, disabled }: { draft: RecipeDraft; set: (patch: Partial<RecipeDraft>) => void; readOnly: boolean; disabled: boolean }) {
   const momentsId = useId();
   const clipMode = draft.mode === "clip";
   function togglePlatform(platform: ClipPlatformTarget) {
@@ -690,7 +749,7 @@ function FindClipsFields({ draft, set, readOnly }: { draft: RecipeDraft; set: (p
         ]}
         value={draft.mode}
         onValueChange={(mode) => set({ mode: mode as RecipeDraft["mode"] })}
-        disabled={readOnly}
+        disabled={disabled}
         size="md"
         alignSelf="flex-start"
       />
@@ -698,7 +757,7 @@ function FindClipsFields({ draft, set, readOnly }: { draft: RecipeDraft; set: (p
         <>
           <Grid templateColumns={{ base: "1fr", md: "minmax(0, 1fr) minmax(0, 1fr)" }} gap="4" alignItems="end">
             <SliderField label="Clips per video" value={draft.clipCountTarget}>
-              <Slider aria-label={["Clips per video"]} min={3} max={30} step={1} value={Number(draft.clipCountTarget) || 10} onValueChange={(value) => set({ clipCountTarget: String(value) })} disabled={readOnly} />
+              <Slider aria-label={["Clips per video"]} min={3} max={30} step={1} value={Number(draft.clipCountTarget) || 10} onValueChange={(value) => set({ clipCountTarget: String(value) })} disabled={disabled} />
             </SliderField>
             <Select
               ariaLabel="Clip length"
@@ -706,7 +765,7 @@ function FindClipsFields({ draft, set, readOnly }: { draft: RecipeDraft; set: (p
               value={draft.clipLengthPreset}
               onValueChange={(value) => set({ clipLengthPreset: value as ClipLengthPreset })}
               startElement={<InlineLabel>Clip length</InlineLabel>}
-              disabled={readOnly}
+              disabled={disabled}
               size="md"
             />
           </Grid>
@@ -727,15 +786,15 @@ function FindClipsFields({ draft, set, readOnly }: { draft: RecipeDraft; set: (p
             >
               Moments to include
             </FieldLabel>
-            <Textarea id={momentsId} value={draft.specificMoments} onChange={(event) => set({ specificMoments: event.target.value })} placeholder="e.g. When they discuss pricing" rows={2} maxLength={500} fontSize="13px" readOnly={readOnly} />
-            {readOnly ? null : <MomentSuggestions value={draft.specificMoments} onChange={(specificMoments) => set({ specificMoments })} count={2} />}
+            <Textarea id={momentsId} value={draft.specificMoments} onChange={(event) => set({ specificMoments: event.target.value })} placeholder="e.g. When they discuss pricing" rows={2} maxLength={500} fontSize="13px" readOnly={disabled} />
+            {readOnly ? null : <MomentSuggestions value={draft.specificMoments} onChange={(specificMoments) => set({ specificMoments })} count={2} disabled={disabled} />}
           </Box>
-          <SwitchRow title="Start with a hook" description="Prefers clips that open on an attention-grabbing line." checked={draft.autoHook} onChange={(autoHook) => set({ autoHook })} disabled={readOnly} />
+          <SwitchRow title="Start with a hook" description="Prefers clips that open on an attention-grabbing line." checked={draft.autoHook} onChange={(autoHook) => set({ autoHook })} disabled={disabled} />
           <Box role="group" aria-label="Platforms">
             <FieldLabel>Platforms</FieldLabel>
             <Flex wrap="wrap" gap="1.5">
               {clipPlatformTargetSchema.options.map((platform) => (
-                <ChoiceChip key={platform} on={draft.platformTargets.includes(platform)} disabled={readOnly} icon={<SocialPlatformMark platform={platform} size="4" />} onToggle={() => togglePlatform(platform)}>
+                <ChoiceChip key={platform} on={draft.platformTargets.includes(platform)} disabled={disabled} icon={<SocialPlatformMark platform={platform} size="4" />} onToggle={() => togglePlatform(platform)}>
                   {SOCIAL_PLATFORM_LABELS[platform]}
                 </ChoiceChip>
               ))}
@@ -745,10 +804,10 @@ function FindClipsFields({ draft, set, readOnly }: { draft: RecipeDraft; set: (p
             <FieldLabel>Tone</FieldLabel>
             {readOnly ? (
               <Text fontSize="13px" color="fg.muted">
-                {toneWords(draft.toneConstraints).join(", ") || "No tone set"}
+                {draft.toneConstraints.join(", ") || "No tone set"}
               </Text>
             ) : (
-              <ToneChips value={draft.toneConstraints} onChange={(toneConstraints) => set({ toneConstraints })} />
+              <ToneChips value={draft.toneConstraints} onChange={(toneConstraints) => set({ toneConstraints })} disabled={disabled} />
             )}
           </Box>
         </>
@@ -909,7 +968,8 @@ function LookFields({
   );
 }
 
-/** The Finish step's switch. Below Pro it stays off and opens the upgrade instead. */
+/** The Finish step's switch. Below Pro turning it on opens the upgrade instead,
+ * while saved Finishing can always be turned off. */
 function FinishSwitch({
   draft,
   set,
@@ -928,8 +988,8 @@ function FinishSwitch({
     <Flex align="center" gap="2" flexShrink={0}>
       {upgrade?.tier ? <UpgradeGem label={`Needs ${PLAN_CATALOG[upgrade.tier].name}`} /> : null}
       <Switch
-        checked={draft.finishing.enabled && available}
-        disabled={disabled || (!available && !upgrade?.tier)}
+        checked={draft.finishing.enabled}
+        disabled={disabled || (!available && !draft.finishing.enabled && !upgrade?.tier)}
         onCheckedChange={(enabled) => {
           if (enabled && !available) {
             if (upgrade) openUpgrade(upgrade);

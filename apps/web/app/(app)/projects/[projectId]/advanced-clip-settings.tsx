@@ -22,7 +22,7 @@ import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { InlineLabel, SettingsSection as Section, SliderField, ToggleCard } from "../../_shared/settings-fields";
 import { ProcessingTimeframeFields } from "./processing-timeframe-fields";
 import { MomentSuggestions } from "../../_shared/moment-suggestions";
-import { ToneChips } from "../../_shared/tone-chips";
+import { ToneChips, toneWords } from "../../_shared/tone-chips";
 import { clipLengthItems as sharedClipLengthItems } from "../../upload/_components/format-settings";
 
 const platformOptions = [
@@ -431,7 +431,7 @@ export function AdvancedClipSettings({
                       <Field.Label fontSize="13px" fontWeight="500">
                         Tone
                       </Field.Label>
-                      <ToneChips value={toneConstraints} onChange={setToneConstraints} />
+                      <ToneChips value={toneWords(toneConstraints)} onChange={(tones) => setToneConstraints(tones.join(", "))} />
                     </Field.Root>
                   </Section>
                 )}

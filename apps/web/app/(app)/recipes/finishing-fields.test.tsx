@@ -11,7 +11,7 @@ const wrap = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider val
 
 describe("Finish and Deliver fields", () => {
   test("Finish shows the clip count, score, formats, resolution and copy platforms", () => {
-    const html = wrap(<FinishFields idPrefix="test" draft={{ ...on, copyPlatforms: ["tiktok"] }} onChange={() => {}} />);
+    const html = wrap(<FinishFields idPrefix="test" draft={{ ...on, copyPlatforms: ["tiktok"] }} format="9:16" onChange={() => {}} />);
     for (const text of ["Top clips", "Minimum score", "Export formats", "Vertical 9:16", "Resolution", "720p", "1080p", "Write copy for", "TikTok", "YouTube Shorts"]) expect(html).toContain(text);
   });
 

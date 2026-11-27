@@ -58,7 +58,8 @@ export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContex
     const top = Number(finishing.topClips);
     const score = Number(finishing.minScore);
     const picks = `the top ${Number.isInteger(top) && top > 0 ? plural(top, "clip") : "clips"}${Number.isInteger(score) && score > 0 ? ` scoring ${score}+` : ""}`;
-    const formats = finishing.aspectRatios.length > 0 ? ` in ${list(finishing.aspectRatios)}` : "";
+    const exported = finishing.aspectRatios ?? [draft.defaultAspectRatio];
+    const formats = exported.length > 0 ? ` in ${list(exported)}` : "";
     const copy = finishing.copyPlatforms.length > 0 ? ` with copy for ${list(finishing.copyPlatforms.map(context.platformLabel))}` : "";
     const delivery =
       finishing.delivery === "propose_to_queue"

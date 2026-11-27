@@ -36,7 +36,7 @@ const DELIVERY_LABELS: Record<FinishingSettings["delivery"], string> = {
   send_review_round: "Review round",
 };
 
-type PipelinePack = Pick<ContentPack, "mode" | "clipCountTarget" | "clipLengthPreset" | "removeSilences" | "removeFillerWords" | "autoHook">;
+type PipelinePack = Pick<ContentPack, "mode" | "clipCountTarget" | "clipLengthPreset" | "removeSilences" | "removeFillerWords" | "autoHook" | "defaultAspectRatio">;
 
 /**
  * A Recipe as one line of steps, only those that are on: Find · Clean up ·
@@ -73,7 +73,7 @@ export function recipePipeline(
 
   if (finishing) {
     const locked = !options.finishingAvailable;
-    steps.push({ key: "finish", label: `Finish top ${finishing.topClips}`, detail: `Exports ${describeFinishing(finishing, options.platformLabel)}`, locked });
+    steps.push({ key: "finish", label: `Finish top ${finishing.topClips}`, detail: `Exports ${describeFinishing(finishing, options.platformLabel, pack.defaultAspectRatio)}`, locked });
     steps.push({ key: "deliver", label: DELIVERY_LABELS[finishing.delivery], detail: DELIVERY_LABELS[finishing.delivery], locked });
   }
   return steps;

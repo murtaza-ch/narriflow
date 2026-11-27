@@ -44,15 +44,19 @@ export function useFinishingUpgrade(available: boolean) {
 export function FinishFields({
   idPrefix,
   draft,
+  format,
   onChange,
   disabled = false,
 }: {
   idPrefix: string;
   draft: FinishingDraft;
+  /** The Recipe's own format, which Finishing exports in until formats are picked. */
+  format: ClipAspectRatio;
   onChange: (draft: FinishingDraft) => void;
   disabled?: boolean;
 }) {
   const set = (patch: Partial<FinishingDraft>) => onChange({ ...draft, ...patch });
+  const formats = draft.aspectRatios ?? [format];
   return (
     <Stack gap="5">
       <SimpleGrid columns={{ base: 1, sm: 2 }} gap="3">
@@ -71,15 +75,20 @@ export function FinishFields({
         <Flex wrap="wrap" gap="1.5">
           {clipAspectRatioOptions.map((option) => {
             const ratio = option.value as ClipAspectRatio;
-            const on = draft.aspectRatios.includes(ratio);
+            const on = formats.includes(ratio);
             return (
-              <ChoiceChip key={ratio} on={on} disabled={disabled} showMark={false} onToggle={() => set({ aspectRatios: toggle(draft.aspectRatios, ratio, !on) })}>
+              <ChoiceChip key={ratio} on={on} disabled={disabled} showMark={false} onToggle={() => set({ aspectRatios: toggle(formats, ratio, !on) })}>
                 <RatioIcon ratio={ratio} />
                 {option.label}
               </ChoiceChip>
             );
           })}
         </Flex>
+        {draft.aspectRatios ? null : (
+          <Text fontSize="12px" color="fg.subtle">
+            Follows the recipe&apos;s format.
+          </Text>
+        )}
       </Stack>
 
       <Stack gap="2">

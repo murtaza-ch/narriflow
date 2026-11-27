@@ -11,6 +11,7 @@ import { toaster } from "@narriflow/ui/components/toaster";
 import {
   type BrandTemplateSummary,
   type CaptionPreset,
+  hasFeature,
   RECIPE_STARTERS,
   type RecipeSnapshot,
   recipeWarningSchema,
@@ -401,6 +402,7 @@ export function RecipeSetup({
   const { scope } = useIntake();
   const bootstrap = useWorkspaceBootstrap(scope);
   const canEdit = bootstrap.data?.capabilities["content.edit"] ?? false;
+  const saveOptions = { finishingAvailable: hasFeature(bootstrap.data?.usage.tier, "campaign.operations") };
   const [busy, setBusy] = useState(false);
   // One idempotency key per new Recipe, kept through a failed or lost attempt.
   const [createIntent, setCreateIntent] = useState<Intent<ParsedRecipeInput>>(() => runtime.createIntent<ParsedRecipeInput>());
@@ -412,7 +414,7 @@ export function RecipeSetup({
   async function update() {
     if (source?.kind !== "recipe") return;
     const recipe = source.recipe;
-    const result = recipeInputFromForm(form.state.settings, recipe, recipe.name);
+    const result = recipeInputFromForm(form.state.settings, recipe, recipe.name, saveOptions);
     if ("error" in result) return void toaster.create({ type: "error", title: "Recipe not saved", description: result.error });
     setBusy(true);
     try {
@@ -435,7 +437,7 @@ export function RecipeSetup({
   }
 
   async function saveAs(name: string): Promise<boolean> {
-    const result = recipeInputFromForm(form.state.settings, recipeSaveBase(source), name);
+    const result = recipeInputFromForm(form.state.settings, recipeSaveBase(source), name, saveOptions);
     if ("error" in result) {
       toaster.create({ type: "error", title: "Recipe not saved", description: result.error });
       return false;
