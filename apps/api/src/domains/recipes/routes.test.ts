@@ -78,8 +78,7 @@ describe("Recipe routes", () => {
 
   test("list, update and delete keep the service's answers", async () => {
     const recipeService = {
-      list: async () => [{ id: RECIPE_ID }],
-      getDefaultId: async () => RECIPE_ID,
+      listWithDefault: async () => ({ recipes: [{ id: RECIPE_ID }], defaultRecipeId: RECIPE_ID }),
       update: mock(async () => ({ id: RECIPE_ID, warnings: [] })),
       delete: mock(async () => undefined),
     };

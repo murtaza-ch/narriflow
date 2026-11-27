@@ -4,7 +4,8 @@ import { RecipeError, RecipeService } from "./recipe.service";
 import { workspaceService } from "./workspace.service";
 
 /** R1: the Workspace's default Recipe. A soft delete never fires the foreign
- * key's SET NULL, so delete clears the pointer itself under the row lock. */
+ * key's SET NULL, so delete clears the pointer itself. Every write locks the
+ * Workspace before any Recipe, the order Brand Profile delete takes too. */
 
 const WORKSPACE = "00000000-0000-4000-8000-000000000001";
 const OTHER_WORKSPACE = "00000000-0000-4000-8000-000000000002";
@@ -37,12 +38,27 @@ function fakeDatabase(options: { rulesUsing?: string[] } = {}) {
   const client = {
     async $queryRaw(strings: TemplateStringsArray, ...values: unknown[]) {
       const sql = strings.join("?");
+      if (sql.includes(`FROM "Workspace"`) && sql.includes("FOR NO KEY UPDATE")) {
+        inTx(`lock:workspace:${values[0]}`);
+        return [{ id: values[0] }];
+      }
       const [recipeId, workspaceId] = values as [string, string];
       const lock = sql.includes("FOR UPDATE") ? "update" : sql.includes("FOR SHARE") ? "share" : null;
       if (!lock || !sql.includes(`FROM "Recipe"`)) throw new Error(`unexpected raw query: ${sql}`);
       inTx(`lock:${lock}:${recipeId}`);
       const row = state.recipes.get(recipeId);
       return row && row.workspaceId === workspaceId && !row.deletedAt ? [{ id: row.id }] : [];
+    },
+    /** The conditional set-default: writes the pointer only where the Recipe is live in this Workspace. */
+    async $executeRaw(strings: TemplateStringsArray, ...values: unknown[]) {
+      const sql = strings.join("?");
+      if (!sql.includes(`UPDATE "Workspace" SET "defaultRecipeId"`) || !sql.includes(`EXISTS`)) throw new Error(`unexpected raw statement: ${sql}`);
+      const [recipeId, workspaceId] = values as [string, string];
+      inTx(`workspace.setIfLive:${recipeId}`);
+      const row = state.recipes.get(recipeId);
+      if (!row || row.workspaceId !== workspaceId || row.deletedAt) return 0;
+      state.defaults.set(workspaceId, recipeId);
+      return 1;
     },
     recipe: {
       async update({ where, data }: { where: { id: string }; data: Partial<RecipeRow> }) {
@@ -70,9 +86,7 @@ function fakeDatabase(options: { rulesUsing?: string[] } = {}) {
         return { count: 1 };
       },
       async findUnique({ where }: { where: { id: string } }) {
-        const id = state.defaults.get(where.id);
-        const recipe = id ? state.recipes.get(id) : undefined;
-        return { defaultRecipe: recipe ? { id: recipe.id, deletedAt: recipe.deletedAt } : null };
+        return { defaultRecipeId: state.defaults.get(where.id) ?? null };
       },
     },
     async $transaction<T>(body: (tx: unknown) => Promise<T>): Promise<T> {
@@ -107,11 +121,11 @@ describe("the default Recipe", () => {
   });
   afterEach(() => actor.mockRestore());
 
-  test("set-default takes the Recipe's row lock, then writes the pointer, and needs content.edit", async () => {
+  test("set-default locks the Workspace, then writes the pointer only if the Recipe is live, locking no Recipe, and needs content.edit", async () => {
     const db = fakeDatabase();
     expect(await db.run(() => service.setDefault(scope, RECIPE))).toEqual({ defaultRecipeId: RECIPE });
     expect(db.state.defaults.get(WORKSPACE)).toBe(RECIPE);
-    expect(db.log).toEqual([`tx:lock:share:${RECIPE}`, `tx:workspace.update:${RECIPE}`]);
+    expect(db.log).toEqual([`tx:lock:workspace:${WORKSPACE}`, `tx:workspace.setIfLive:${RECIPE}`]);
     expect(actor).toHaveBeenCalledWith(USER, WORKSPACE, "content.edit");
   });
 
@@ -133,7 +147,7 @@ describe("the default Recipe", () => {
     const db = fakeDatabase();
     await expect(db.run(() => service.setDefault(scope, GONE))).rejects.toEqual(refusal("recipe_not_found"));
     expect(db.state.defaults.get(WORKSPACE)).toBeNull();
-    expect(db.log).not.toContain(`tx:workspace.update:${GONE}`);
+    expect(db.log).toEqual([`tx:lock:workspace:${WORKSPACE}`, `tx:workspace.setIfLive:${GONE}`, "rollback"]);
   });
 
   test("an id that is not a UUID is refused before any query", async () => {
@@ -148,17 +162,17 @@ describe("the default Recipe", () => {
     db.log.length = 0;
     expect(await db.run(() => service.setDefault(scope, null))).toEqual({ defaultRecipeId: null });
     expect(db.state.defaults.get(WORKSPACE)).toBeNull();
-    expect(db.log).toEqual(["tx:workspace.update:null"]);
+    expect(db.log).toEqual(["workspace.update:null"]);
   });
 
-  test("deleting the default Recipe clears the pointer in the same transaction, after the row lock", async () => {
+  test("deleting the default Recipe locks the Workspace, then the Recipe, and clears the pointer in the same transaction", async () => {
     const db = fakeDatabase();
     await db.run(() => service.setDefault(scope, RECIPE));
     db.log.length = 0;
     await db.run(() => service.delete(scope, RECIPE));
     expect(db.state.recipes.get(RECIPE)?.deletedAt).toBeInstanceOf(Date);
     expect(db.state.defaults.get(WORKSPACE)).toBeNull();
-    expect(db.log).toEqual([`tx:lock:update:${RECIPE}`, `tx:recipe.update:${RECIPE}`, `tx:workspace.clearIf:${RECIPE}`]);
+    expect(db.log).toEqual([`tx:lock:workspace:${WORKSPACE}`, `tx:lock:update:${RECIPE}`, `tx:recipe.update:${RECIPE}`, `tx:workspace.clearIf:${RECIPE}`]);
   });
 
   test("deleting another Recipe leaves the default alone", async () => {
@@ -177,13 +191,18 @@ describe("the default Recipe", () => {
     expect(db.log).not.toContain(`tx:workspace.clearIf:${RECIPE}`);
   });
 
-  test("the read returns the live default, and a pointer at a deleted Recipe reads as null", async () => {
+  test("the read names the default only when it is in the list the same answer returns", async () => {
     const db = fakeDatabase();
-    expect(await db.run(() => service.getDefaultId(scope))).toBeNull();
+    const list = spyOn(service, "list").mockResolvedValue([{ id: RECIPE }, { id: SECOND }] as never);
+    expect(await db.run(() => service.listWithDefault(scope))).toEqual({ recipes: [{ id: RECIPE }, { id: SECOND }], defaultRecipeId: null });
     await db.run(() => service.setDefault(scope, RECIPE));
-    expect(await db.run(() => service.getDefaultId(scope))).toBe(RECIPE);
+    expect((await db.run(() => service.listWithDefault(scope))).defaultRecipeId).toBe(RECIPE);
+    // The list read after the default's soft delete committed: the pointer it
+    // still read names a Recipe the answer does not hold.
+    list.mockResolvedValue([{ id: SECOND }] as never);
+    expect(await db.run(() => service.listWithDefault(scope))).toEqual({ recipes: [{ id: SECOND }], defaultRecipeId: null });
     db.state.defaults.set(WORKSPACE, GONE);
-    expect(await db.run(() => service.getDefaultId(scope))).toBeNull();
-    expect(actor).toHaveBeenLastCalledWith(USER, WORKSPACE, "content.view");
+    expect((await db.run(() => service.listWithDefault(scope))).defaultRecipeId).toBeNull();
+    list.mockRestore();
   });
 });

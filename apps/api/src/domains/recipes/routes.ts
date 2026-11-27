@@ -19,9 +19,7 @@ export function createRecipesRoutes(deps: RecipesRouteDeps) {
 
   return createRouteApp(access)
     .get("/recipes", async (c) => {
-      const actor = getActor(c);
-      const [recipes, defaultRecipeId] = await Promise.all([recipeService.list(actor), recipeService.getDefaultId(actor)]);
-      return c.json({ recipes, defaultRecipeId }, 200);
+      return c.json(await recipeService.listWithDefault(getActor(c)), 200);
     })
 
     // The Recipe the upload form starts from; `recipeId: null` clears it. Setting the same value again is a no-op.

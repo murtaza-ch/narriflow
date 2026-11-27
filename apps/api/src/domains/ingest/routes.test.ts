@@ -243,7 +243,7 @@ describe("retry, resume and metadata", () => {
       brandTemplateService: { list: async () => ({ builtIns: [], mine: [], defaultId: null }) } as never,
       brandProfileService: { list, getApplicableDefaultId: async () => "profile-1" } as never,
       projectService: { getUsageSummary: async () => ({ remainingCredits: 5 }) } as never,
-      recipeService: { list: async () => [{ id: "recipe-1" }], getDefaultId: async () => "recipe-1" } as never,
+      recipeService: { listWithDefault: async () => ({ recipes: [{ id: "recipe-1" }], defaultRecipeId: "recipe-1" }) } as never,
       youtubeImportCapability: async () => ({ available: false, reason: "youtube_unavailable", deviceSetupAvailable: false }),
     });
     const response = await routes.request("/api/ingest/configuration", { headers: signedIn });
