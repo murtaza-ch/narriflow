@@ -5,6 +5,7 @@ import { Box, Flex, Text } from "@chakra-ui/react";
 import { Combine, Plus, Trash2 } from "lucide-react";
 import type { CaptionRowAddress } from "../subtitle-lines";
 import { RowTextField, textAttributes } from "./row-text-field";
+import type { SearchMatchRef } from "./transcript-search";
 import { formatCaptionTime, type CaptionRowModel } from "./transcript-rows";
 
 export interface CaptionRowActions {
@@ -53,6 +54,7 @@ export const CaptionRow = memo(function CaptionRow({
   readOnly,
   language,
   query,
+  activeMatch = null,
   actions,
   emoji,
 }: {
@@ -61,6 +63,8 @@ export const CaptionRow = memo(function CaptionRow({
   readOnly: boolean;
   language: string | null;
   query: string;
+  /** The current search occurrence's range in the row's text, when it is in this row. */
+  activeMatch?: readonly [number, number] | null;
   actions: CaptionRowActions;
   emoji: RowEmojiSlot;
 }) {
@@ -127,6 +131,7 @@ export const CaptionRow = memo(function CaptionRow({
           language={language}
           readOnly={readOnly}
           query={query}
+          activeMatch={activeMatch}
           lineHeight="1.6"
           submit="enter"
           beginEdit={beginEdit}
@@ -146,6 +151,7 @@ export function CaptionRowList({
   readOnly,
   language,
   query,
+  activeMatch = null,
   actions,
   emoji,
 }: {
@@ -155,6 +161,8 @@ export function CaptionRowList({
   readOnly: boolean;
   language: string | null;
   query: string;
+  /** The current search occurrence: its row's id and range. */
+  activeMatch?: SearchMatchRef | null;
   actions: CaptionRowActions;
   emoji: RowEmojiSlot;
 }) {
@@ -168,6 +176,7 @@ export function CaptionRowList({
           readOnly={readOnly}
           language={language}
           query={query}
+          activeMatch={activeMatch?.rowId === row.id ? activeMatch.range : null}
           actions={actions}
           emoji={emoji}
         />

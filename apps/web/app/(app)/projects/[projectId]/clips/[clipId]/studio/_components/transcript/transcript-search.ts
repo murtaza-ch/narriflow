@@ -53,7 +53,46 @@ export function searchMatches(text: string, query: string): [number, number][] {
   return ranges;
 }
 
-/** The rows whose text holds the query, in order; every row when the query is empty. */
-export function filterRows<T extends { readonly text: string }>(rows: readonly T[], query: string): readonly T[] {
-  return query ? rows.filter((row) => fold(row.text).text.includes(query)) : rows;
+/** One match of the query: a row's position in the list and the `[start, end)` range it covers in the row's text. */
+export interface SearchOccurrence {
+  readonly row: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The current occurrence as the row lists take it: its row's id and its range in the row's text. */
+export interface SearchMatchRef {
+  readonly rowId: string;
+  readonly range: readonly [number, number];
+}
+
+/** Every match of an already normalized query in the rows, in reading order; two in one row are two. */
+export function searchOccurrences(rows: readonly { readonly text: string }[], query: string): SearchOccurrence[] {
+  if (!query) return [];
+  return rows.flatMap((row, index) => searchMatches(row.text, query).map(([start, end]) => ({ row: index, start, end })));
+}
+
+/** `text` with each range replaced literally, spliced right to left so earlier ranges keep their offsets. */
+export function replaceRanges(text: string, ranges: readonly (readonly [number, number])[], replacement: string): string {
+  let result = text;
+  for (const [start, end] of [...ranges].sort((left, right) => right[0] - left[0])) {
+    result = result.slice(0, start) + replacement + result.slice(end);
+  }
+  return result;
+}
+
+/** Each row holding one of the occurrences, in list order, with its text after replacing them. */
+export function replacedRowTexts<T extends { readonly text: string }>(
+  rows: readonly T[],
+  occurrences: readonly SearchOccurrence[],
+  replacement: string,
+): { row: T; text: string }[] {
+  const byRow = new Map<number, [number, number][]>();
+  for (const { row, start, end } of occurrences) {
+    if (!rows[row]) continue;
+    byRow.set(row, [...(byRow.get(row) ?? []), [start, end]]);
+  }
+  return [...byRow.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([index, ranges]) => ({ row: rows[index]!, text: replaceRanges(rows[index]!.text, ranges, replacement) }));
 }

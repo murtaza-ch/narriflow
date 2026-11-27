@@ -4,7 +4,7 @@ import { captionWordKey } from "@narriflow/validators";
 import { replaceCaptionRowText, resolveCaptionRow } from "../subtitle-lines";
 import { transcriptFixtureDocument } from "./transcript-fixture";
 import { captionRows, formatCaptionTime, formatParagraphTime, paragraphRows } from "./transcript-rows";
-import { filterRows, normalizeSearchQuery, searchMatches } from "./transcript-search";
+import { normalizeSearchQuery, replaceRanges, replacedRowTexts, searchMatches, searchOccurrences } from "./transcript-search";
 import { activeRowAt } from "./use-active-row";
 
 describe("activeRowAt", () => {
@@ -43,7 +43,7 @@ describe("search", () => {
     const urdu = "پوری ٹیم کو یہ بہت پسند آیا";
     // Arabic yeh, heh and kaf in the queries; Farsi yeh, heh goal and keheh in the text.
     expect(searchMatches(urdu, normalizeSearchQuery("يه"))).toEqual([[12, 14]]);
-    expect(filterRows([{ text: urdu }, { text: "سچ کہوں" }], normalizeSearchQuery("كہوں"))).toEqual([{ text: "سچ کہوں" }]);
+    expect(searchOccurrences([{ text: urdu }, { text: "سچ کہوں" }], normalizeSearchQuery("كہوں"))).toEqual([{ row: 1, start: 3, end: 7 }]);
   });
 
   test("Arabic diacritics and tatweel do not stop a match, and the mark covers them", () => {
@@ -59,9 +59,23 @@ describe("search", () => {
     expect(searchMatches("यह क़िला है", normalizeSearchQuery("क़िला"))).toEqual([[3, 7]]);
   });
 
-  test("an empty query keeps every row", () => {
-    const rows = [{ text: "a" }, { text: "b" }];
-    expect(filterRows(rows, "")).toBe(rows);
+  test("occurrences count every hit, two in one row being two, in row order", () => {
+    const rows = [{ text: "Team work" }, { text: "no hit" }, { text: "team and team" }];
+    expect(searchOccurrences(rows, normalizeSearchQuery("team"))).toEqual([
+      { row: 0, start: 0, end: 4 },
+      { row: 2, start: 0, end: 4 },
+      { row: 2, start: 9, end: 13 },
+    ]);
+    expect(searchOccurrences(rows, "")).toEqual([]);
+  });
+
+  test("replacing splices the matched original ranges, whatever their order or the replacement's length", () => {
+    expect(replaceRanges("team and team", [[9, 13], [0, 4]], "big crew")).toBe("big crew and big crew");
+    expect(replaceRanges("team and team", [[0, 4]], "")).toBe(" and team");
+    const rows = [{ text: "Team work" }, { text: "no hit" }, { text: "team and team" }];
+    const occurrences = searchOccurrences(rows, normalizeSearchQuery("team"));
+    expect(replacedRowTexts(rows, occurrences, "crew").map(({ row, text }) => [rows.indexOf(row), text])).toEqual([[0, "crew work"], [2, "crew and crew"]]);
+    expect(replacedRowTexts(rows, [occurrences[2]!], "crew").map(({ text }) => text)).toEqual(["team and crew"]);
   });
 });
 
