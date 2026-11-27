@@ -22,8 +22,8 @@ category: guides            # guides | comparisons | product | data
 cover:
   src: /blog/word-by-word-captions/cover.jpg   # 16:9, 1600x900 JPEG or WebP
   alt: What the cover shows
-cta: { label: Try the Headline caption style, href: /docs/caption-styles }   # optional; default is "Try Narriflow free"
-video:                      # optional; the post's main clip, emitted as a VideoObject
+cta: { label: Try the Headline caption style, href: /docs/caption-styles }   # optional; default is "Try Narriflow free"; href "/" shows the paste-a-link form under the label
+video:                      # optional; the post's main clip, emitted as a VideoObject; the body must render it (a <Video> with this src or a <YouTube> with this id)
   title: ...
   description: ...
   thumbnail: /blog/<slug>/poster.webp
@@ -37,12 +37,12 @@ The schema is `packages/validators/src/blog-frontmatter.ts`. Unknown keys fail i
 
 ## Components
 
-No `h1` in the body; the title renders as the `h1`. Use `##` for sections and `###` under them. Three or more `##` headings add the "On this page" rail.
+No `h1` in the body; the title renders as the `h1`. Use `##` for sections and `###` under them. Three or more `##` headings add the "On this page" rail, which lists the `##` headings only.
 
-- `<Figure src="/blog/<slug>/still.jpg" alt="..." caption="..." width={720} height={480} />`: an image. `width` and `height` are the file's own pixels.
-- `<Video src="/blog/<slug>/clip.mp4" poster="/blog/<slug>/clip.webp" caption="..." loop width={400} height={500} />`: a self-hosted clip. `loop` makes a muted loop that plays only in view; without it the clip has controls. A portrait clip (9:16 or 4:5) sits in a phone-sized column.
+- `<Figure src="/blog/<slug>/still.jpg" alt="..." caption="..." width={720} height={480} />`: an image. `width` and `height` are the file's own pixels. Markdown image syntax (`![]()`) fails the content test: it carries no dimensions.
+- `<Video src="/blog/<slug>/clip.mp4" poster="/blog/<slug>/clip.webp" caption="..." loop width={400} height={500} />`: a self-hosted clip. `loop` makes a muted loop that plays only in view, with a pause button, and waits on its poster under reduced motion; without it the clip has controls. A portrait clip (9:16 or 4:5) sits in a phone-sized column.
 - `<Compare a="..." aPoster="..." aAlt="..." aLabel="Before" b="..." bPoster="..." bAlt="..." bLabel="After" caption="..." width={400} height={500} />`: two images or clips side by side, stacked on phones. Both sides share one size. A clip side needs its poster.
-- `<YouTube id="<11 characters>" title="..." />`: a click-to-load YouTube player, for anything longer than a short loop.
+- `<YouTube id="<11 characters>" title="..." />`: a click-to-load YouTube player, for anything longer than a short loop. Nothing loads from YouTube before the click; the placeholder shows the title.
 - `<Steps><Step title="...">...</Step></Steps>` for a procedure; a Markdown table for a comparison.
 - `<Note>`, `<Tip>`, `<Warning>`, `<Accordion title="...">` for asides. Use them sparingly.
 
@@ -65,4 +65,4 @@ No `h1` in the body; the title renders as the `h1`. Use `##` for sections and `#
 
 ## Checks
 
-Run `bun test apps/web/lib/blog` (frontmatter, slug, author, cover, alt text, media sizes and existence, internal links), then `bun run lint` and `bun run typecheck`. Look at the post in `next dev` at 1440 px and 390 px wide.
+Run `bun test apps/web/lib/blog` (frontmatter, slug, author, cover, alt text, no Markdown images, media sizes and existence, internal links and the `cta` link, the `video` embed), then `bun run lint` and `bun run typecheck`. Look at the post in `next dev` at 1440 px and 390 px wide.

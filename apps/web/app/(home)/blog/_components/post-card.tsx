@@ -14,7 +14,10 @@ export function PostMeta({ post }: { post: Pick<BlogPostMeta, "category" | "date
   );
 }
 
-/** One post as one ordinary link. The featured card is larger and carries the description. */
+/**
+ * One post as one ordinary link: cover, title, the description on the featured card,
+ * then category and date under it (no eyebrow above the title).
+ */
 export function PostCard({ post, featured = false }: { post: BlogPostMeta; featured?: boolean }) {
   return (
     <Link href={post.url} className={featured ? "lx-card lx-card--featured" : "lx-card"}>
@@ -29,9 +32,9 @@ export function PostCard({ post, featured = false }: { post: BlogPostMeta; featu
         decoding="async"
       />
       <div className="lx-card__text">
-        <PostMeta post={post} />
         <h2 className="lx-serif lx-card__title">{post.title}</h2>
         {featured ? <p className="lx-card__dek">{post.description}</p> : null}
+        <PostMeta post={post} />
       </div>
     </Link>
   );

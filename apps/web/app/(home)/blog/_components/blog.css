@@ -70,6 +70,14 @@ html:has(.lx-blog) body {
   margin-top: clamp(72px, 9vw, 120px);
 }
 
+/* On desktop, exactly two cards share the row instead of leaving a third column empty. */
+@media (min-width: 960px) {
+  .lx-blog__grid:has(> li:nth-child(2):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 48px;
+  }
+}
+
 /* ---------- Cards ---------- */
 
 .lx-card {
@@ -94,12 +102,12 @@ html:has(.lx-blog) body {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin-top: 12px;
   font-size: 13px;
   color: var(--lx-ink-mute);
 }
 
 .lx-card__title {
-  margin-top: 10px;
   font-size: 26px;
   line-height: 1.12;
   text-wrap: balance;
@@ -126,10 +134,13 @@ html:has(.lx-blog) body {
 }
 
 .lx-card--featured .lx-card__title {
-  margin-top: 16px;
   font-size: clamp(34px, 3.6vw, 52px);
   line-height: 1.04;
   letter-spacing: -0.025em;
+}
+
+.lx-card--featured .lx-card__meta {
+  margin-top: 22px;
 }
 
 .lx-card__dek {
@@ -510,6 +521,14 @@ html:has(.lx-blog) body {
   margin: 0 0 1.15em;
 }
 
+/*
+ * Running text keeps a reading measure of about 68 characters; tables, figures,
+ * clips and compares still take the full column.
+ */
+.lx-prose :where(p:not([class]), ul:not([class]), ol:not([class]), blockquote) {
+  max-inline-size: 32em;
+}
+
 .lx-prose :where(h2, h3, h4) {
   position: relative;
   scroll-margin-top: var(--lx-anchor-top);
@@ -723,6 +742,31 @@ html:has(.lx-blog) body {
 
   .lx-prose {
     font-size: 17px;
+  }
+
+  /*
+   * A table of four or more columns (a comparison) keeps readable columns and
+   * scrolls sideways in its region; its first column stays put on paper.
+   * Two- and three-column tables still fit the screen.
+   */
+  .lx-prose table:has(th:nth-child(4)) {
+    min-width: 660px;
+  }
+
+  .lx-prose table:has(th:nth-child(4)) :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    width: 128px;
+  }
+
+  .lx-prose table:has(th:nth-child(4)) th:first-child {
+    background: var(--lx-paper);
+  }
+
+  /* A paper strip on its right edge separates it from the cells scrolling under it. */
+  .lx-prose table:has(th:nth-child(4)) td:first-child {
+    box-shadow: 4px 0 0 var(--lx-paper);
   }
 
   .lx-post__cta {

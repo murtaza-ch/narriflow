@@ -53,9 +53,12 @@ function authorOf(post: BlogPost): BlogAuthor {
   return author;
 }
 
-/** The end-of-post next action: paste a link by default, or the post's own `cta`. */
+/**
+ * The end-of-post next action. A `cta` to the homepage (or none) is the paste-a-link
+ * form itself, so the reader can start right there; any other `cta` is a link.
+ */
 function PostCta({ cta }: { cta: BlogPost["cta"] }) {
-  if (cta) {
+  if (cta && cta.href !== "/") {
     return (
       <aside className="lx-post__cta">
         <Link href={cta.href} className="lx-serif lx-post__cta-link">
@@ -69,7 +72,7 @@ function PostCta({ cta }: { cta: BlogPost["cta"] }) {
   return (
     <aside className="lx-post__cta" aria-labelledby="post-cta">
       <h2 id="post-cta" className="lx-serif">
-        Try Narriflow free
+        {cta?.label ?? "Try Narriflow free"}
       </h2>
       <LinkForm hint={`${freeCredits} free credits every month, one per minute of video.`} />
     </aside>
@@ -87,8 +90,9 @@ export default async function BlogPostPage({ params }: PostRouteProps) {
     { name: "Blog", href: "/blog" },
     { name: post.title, href: post.url },
   ];
-  const toc = post.toc.filter((item) => item.depth <= 3);
-  const showToc = toc.filter((item) => item.depth === 2).length >= 3;
+  // The rail lists sections only; h3s (the FAQ questions) stay in the article.
+  const toc = post.toc.filter((item) => item.depth === 2);
+  const showToc = toc.length >= 3;
 
   return (
     <main className="lx-blog__main">
