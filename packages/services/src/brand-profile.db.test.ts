@@ -27,7 +27,6 @@ import { projectService } from "./project.service";
 import { createProductionReviewApprovalGate } from "./review-approval-gate.prisma";
 import { sceneTemplateService } from "./scene-template.service";
 import {
-  VisualAssetReferenceError,
   visualAssetService,
 } from "./visual-asset.service";
 
@@ -494,10 +493,6 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
         where: { profileId_assetId: { profileId: profile.id, assetId: original.id } },
       }),
     ).not.toBeNull();
-    await expect(visualAssetService.softDelete(first.scope, original.id, {})).rejects.toBeInstanceOf(VisualAssetReferenceError);
-    await expect(visualAssetService.softDelete(first.scope, original.id, {})).rejects.toMatchObject({
-      details: { usedIn: expect.stringMatching(/^brand profile /) },
-    });
     const sceneTemplate = await prisma.sceneTemplate.create({
       data: {
         profileId: profile.id,
@@ -528,6 +523,10 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     await visualAssetService.softDelete(first.scope, original.id, { replacementId: replacement.id });
     expect(await prisma.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: profile.id, assetId: replacement.id } } })).not.toBeNull();
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: original.id } })).deletedAt).not.toBeNull();
+    // A brand's library only lists an asset: deleting it without a replacement removes it from the library too.
+    await visualAssetService.softDelete(first.scope, replacement.id, {});
+    expect(await prisma.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: profile.id, assetId: replacement.id } } })).toBeNull();
+    expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: replacement.id } })).deletedAt).not.toBeNull();
   })));
 
   test("a clip in an expired Project no longer holds a visual asset; one in a live Project still does", bindServiceTestEnvironment(prismaGlobal.bind(async () => {

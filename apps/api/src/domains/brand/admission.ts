@@ -15,6 +15,7 @@ export const brandAdmission = {
   "POST /brand-profiles/logo/presign": { kind: "workspace", capability: "brand.manage", rate: { scope: "actor", prefix: "logo-presign", limit: 30 } },
   "PATCH /brand-profiles/:id": { kind: "workspace", capability: "brand.manage" },
   "PUT /brand-profiles/:id/membership": { kind: "workspace", capability: "brand.manage" },
+  "POST /brand-profiles/:id/audio/:audioId/make-default": { kind: "workspace", capability: "brand.manage" },
   "POST /brand-profiles/:id/set-default": { kind: "workspace", capability: "brand.manage" },
   "DELETE /brand-profiles/:id": { kind: "workspace", capability: "brand.manage" },
   "GET /brand-profiles/:id/scene-templates": { kind: "workspace", capability: "content.view" },

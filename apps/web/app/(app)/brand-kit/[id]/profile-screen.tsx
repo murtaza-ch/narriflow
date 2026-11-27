@@ -3,10 +3,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Box, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
-import { AudioLines, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { brandTitleOrDefault, planUpgradeHighlight, sceneTemplateDefinitionSchema, type LogoPosition } from "@narriflow/validators";
-import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { useWorkspaceBootstrap } from "../../_components/usage";
@@ -14,16 +13,16 @@ import { captionBackdropSrc, captionStyleBackdrop } from "../../_shared/caption-
 import { AccessNote } from "../../settings/_components/access-note";
 import { type BrandData, BrandLoadFailure, useBrandApi } from "../_components/brand-api";
 import { BrandApiProvider, useBrandScope } from "../_components/brand-api-provider";
-import { BrandLookPreview, type PreviewFixes, type PreviewLook } from "../_components/brand-look-preview";
-import { Panel, TabToolbar, plural } from "../_components/brand-kit-ui";
+import { BrandLookPreview, type PreviewFixes, type PreviewLook, type PreviewScenes } from "../_components/brand-look-preview";
+import { Panel } from "../_components/brand-kit-ui";
 import { ProfileAudioList } from "../_components/profile-audio-list";
 import { ProfileAudioPicker } from "../_components/profile-audio-picker";
 import { ProfileColorsPanel, ProfileEditorProvider, ProfilePublishingPanel, ProfileVoicePanel, useProfileEditor, type ProfileEditAccess } from "../_components/profile-editor";
 import { ProfileFontRoles } from "../_components/profile-font-roles";
 import { ProfileLogoPanel } from "../_components/profile-logo";
 import BrandProfileLoading from "./loading";
-import { SceneTemplateManager, type SceneTemplateCard } from "./scene-template-manager";
 import { StudioHeader } from "./studio-header";
+import { IntroOutroSection } from "./studio-scenes";
 import { LookSaveBar, LooksSection, TitleSection, useStudioLooks } from "./studio-looks";
 import { StudioChips, StudioRail, scrollToStudioSection, useCurrentStudioSection } from "./studio-rail";
 import { studioSectionElementId, studioSectionFromParam, studioSectionsDone, type StudioSectionId } from "./studio-sections";
@@ -112,7 +111,9 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
       ? { logo: (position: LogoPosition) => void editor.editIdentity((identity) => (identity.logo ? { ...identity, logo: { ...identity.logo, position } } : identity)) }
       : {}),
   };
-  const preview = <BrandLookPreview look={looks.preview} logo={editor.logo} fixes={fixes} />;
+  const definitionOf = (id: string | null) => detail.scenes.find((scene) => scene.id === id)?.definition;
+  const previewScenes: PreviewScenes = { introSec: durationOf(definitionOf(profile.defaultIntroSceneTemplateId)), outroSec: durationOf(definitionOf(profile.defaultOutroSceneTemplateId)) };
+  const preview = <BrandLookPreview look={looks.preview} logo={editor.logo} fixes={fixes} scenes={previewScenes} />;
 
   const done = studioSectionsDone({
     hasLogo: editor.identity.logo !== null,
@@ -165,14 +166,10 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
             <TitleSection ctl={looks} />
           </StudioSection>
           <StudioSection id="intro-outro">
-            <Panel title="Intro & outro">
-              <ScenesSection detail={detail} />
-            </Panel>
+            <IntroOutroSection detail={detail} />
           </StudioSection>
           <StudioSection id="music">
-            <Panel title="Music">
-              <AudioSection profile={profile} canRemove={canManageBrand} canAttach={canAttach} attachUpgrade={attachUpgrade} />
-            </Panel>
+            <MusicSection profile={profile} canRemove={canManageBrand} canAttach={canAttach} attachUpgrade={attachUpgrade} />
           </StudioSection>
           <StudioSection id="fonts">
             <FontsSection detail={detail} />
@@ -272,52 +269,29 @@ function PublishingSection({ detail, access }: { detail: Detail; access: Profile
   return <ProfilePublishingPanel approvalRule={detail.profile.approvalRule} access={access} governance={governance} />;
 }
 
-function ScenesSection({ detail }: { detail: Detail }) {
-  const { profile, plan } = detail;
-  const sceneCards: SceneTemplateCard[] = detail.scenes.flatMap((scene) => {
-    const definition = sceneTemplateDefinitionSchema.safeParse(scene.definition);
-    if (!definition.success || (scene.role !== "intro" && scene.role !== "inline" && scene.role !== "outro")) return [];
-    return [{ id: scene.id, name: scene.name, role: scene.role, revision: scene.revision, fingerprint: scene.fingerprint, definition: definition.data, isDefault: profile.defaultIntroSceneTemplateId === scene.id || profile.defaultOutroSceneTemplateId === scene.id }];
-  });
-  const scenesRequirement = plan.scenes;
-  const defaultsRequirement = plan.defaultScenes;
-  const createUpgrade: UpgradePrompt | null = scenesRequirement?.requiredTier
-    ? { tier: scenesRequirement.requiredTier, headline: "Upgrade to save reusable scenes", highlight: planUpgradeHighlight(scenesRequirement.requiredTier, "brand.scenes") }
-    : null;
-  const defaultsUpgrade: UpgradePrompt | null = defaultsRequirement?.requiredTier
-    ? { tier: defaultsRequirement.requiredTier, headline: "Upgrade to set default intros and outros", highlight: planUpgradeHighlight(defaultsRequirement.requiredTier, "brand.defaultScenes") }
-    : null;
-  return (
-    <SceneTemplateManager
-      profileId={profile.id}
-      scenes={sceneCards}
-      fonts={profile.fonts.map((font) => ({ id: font.id, family: font.family, fingerprint: font.fingerprint, missing: font.missing }))}
-      colors={profile.identity}
-      canManage={detail.access.canManageBrand}
-      canManageDefaults={defaultsRequirement === null}
-      createRequirement={scenesRequirement?.message ?? null}
-      createUpgrade={createUpgrade}
-      defaultsRequirement={defaultsRequirement?.message ?? null}
-      defaultsUpgrade={defaultsUpgrade}
-    />
-  );
-}
-
-function AudioSection({ profile, canRemove, canAttach, attachUpgrade }: { profile: Profile; canRemove: boolean; canAttach: boolean; attachUpgrade: UpgradePrompt | null }) {
+function MusicSection({ profile, canRemove, canAttach, attachUpgrade }: { profile: Profile; canRemove: boolean; canAttach: boolean; attachUpgrade: UpgradePrompt | null }) {
   const picker = canAttach
     ? <ProfileAudioPicker profileId={profile.id} attachedIds={profile.audio.map((audio) => audio.id)} nextPosition={profile.audio.reduce((max, audio) => Math.max(max, audio.position + 1), 0)} />
     : attachUpgrade
-      ? <LockedButton prompt={attachUpgrade}>Add audio</LockedButton>
+      ? <LockedButton size="sm" variant="subtle" prompt={attachUpgrade}>Add audio</LockedButton>
       : null;
-  // The picker keeps one place in the tree, so its dialog stays open while the first tracks arrive.
+  // The picker keeps one place in the tree (the header), so its dialog stays open while the first tracks arrive.
   return (
-    <Stack gap="5">
-      <TabToolbar summary={profile.audio.length ? `${plural(profile.audio.length, "track")} · new clips start with the first music track` : "Music and sound effects for this brand"} action={picker} />
+    <Panel title="Music" action={picker}>
       {profile.audio.length === 0 ? (
-        <EmptyState icon={<AudioLines size={18} />} title="No brand audio yet" description="Add music or sound effects. New clips with this profile start with its first music track." />
+        <Text fontSize="13px" color="fg.muted" mt="-2">
+          New clips start with the brand&apos;s default track.
+        </Text>
       ) : (
-        <ProfileAudioList profileId={profile.id} audio={profile.audio} canRemove={canRemove} />
+        <ProfileAudioList profileId={profile.id} audio={profile.audio} canRemove={canRemove} canMakeDefault={canAttach} />
       )}
-    </Stack>
+    </Panel>
   );
+}
+
+/** A scene's length from its stored definition; null without a scene or one the client can't read. */
+function durationOf(definition: unknown): number | null {
+  if (definition === undefined) return null;
+  const parsed = sceneTemplateDefinitionSchema.safeParse(definition);
+  return parsed.success ? parsed.data.durationSec : null;
 }

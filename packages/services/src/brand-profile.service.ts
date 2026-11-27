@@ -391,6 +391,7 @@ async function toAggregate(profile: ProfileAggregate, options: { signAccess?: bo
             position,
             width: asset.width,
             height: asset.height,
+            durationSec: asset.durationSec,
             fingerprint: asset.fingerprint,
             accessUrl,
             missing: signAccess && accessUrl === null,
@@ -757,6 +758,36 @@ export class BrandProfileService {
         await tx.brandProfileAudio.upsert({ where: { profileId_audioId: { profileId, audioId: resource.id } }, create: { profileId, audioId: resource.id, position: (last._max.position ?? -1) + 1 }, update: {} });
       }
       await tx.brandProfile.update({ where: { id: profileId }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
+    });
+    return this.get(scope, profileId);
+  }
+
+  /**
+   * Makes an attached, live music track the profile's default (`music[0]`):
+   * it moves first and every other track keeps its order behind it, ties
+   * included. The profile row is locked first, so two promotions cannot
+   * interleave. Projects keep the audio they already froze.
+   */
+  async promoteMusic(scope: BrandActorScope, profileId: string, audioId: string) {
+    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
+    const prisma = this.requirePrisma();
+    await prisma.$transaction(async (tx) => {
+      const locked = await tx.brandProfile.updateMany({
+        where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null },
+        data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
+      });
+      if (locked.count !== 1) throw new BrandProfileNotFoundError();
+      const memberships = await tx.brandProfileAudio.findMany({
+        where: { profileId },
+        orderBy: audioMembershipOrder,
+        select: { id: true, audioId: true, position: true, audio: { select: { kind: true, deletedAt: true } } },
+      });
+      const promoted = memberships.find((membership) => membership.audioId === audioId);
+      if (!promoted || promoted.audio.deletedAt || promoted.audio.kind !== "music") throw new BrandProfileMembershipError();
+      const order = [promoted, ...memberships.filter((membership) => membership !== promoted)];
+      for (const [position, membership] of order.entries()) {
+        if (membership.position !== position) await tx.brandProfileAudio.update({ where: { id: membership.id }, data: { position } });
+      }
     });
     return this.get(scope, profileId);
   }

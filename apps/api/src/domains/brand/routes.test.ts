@@ -72,6 +72,7 @@ function stubs(): Stubs {
       create: mock(async () => profile),
       update: mock(async () => profile),
       setMembership: mock(async () => profile),
+      promoteMusic: mock(async () => profile),
       setDefault: mock(async () => undefined),
       softDelete: mock(async () => undefined),
       getDefaultId: mock(async () => PROFILE_ID),
@@ -344,6 +345,17 @@ describe("literal paths and input", () => {
     const response = await request(`/visual-assets/${TEMPLATE_ID}`, { method: "DELETE" });
     expect(response.status).toBe(200);
     expect(services.visualAssets!.softDelete).toHaveBeenCalledWith(expect.anything(), TEMPLATE_ID, {});
+  });
+
+  test("making a music track the default is one call for managers, returning the profile", async () => {
+    const { services, request } = harness();
+    const response = await request(`/brand-profiles/${PROFILE_ID}/audio/${AUDIO_ID}/make-default`, { method: "POST" });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { id: string }).id).toBe(PROFILE_ID);
+    expect(services.profiles!.promoteMusic).toHaveBeenCalledWith(expect.anything(), PROFILE_ID, AUDIO_ID);
+    const viewer = harness({ role: "viewer" });
+    expect((await viewer.request(`/brand-profiles/${PROFILE_ID}/audio/${AUDIO_ID}/make-default`, { method: "POST" })).status).toBe(403);
+    expect(viewer.services.profiles!.promoteMusic).not.toHaveBeenCalled();
   });
 
   test("a profile delete carries its revision and replacement", async () => {

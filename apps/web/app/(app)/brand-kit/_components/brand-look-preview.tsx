@@ -41,6 +41,12 @@ export interface PreviewLook {
   seed: string;
 }
 
+/** Seconds of the brand's default intro and outro; null where there is none. */
+export interface PreviewScenes {
+  introSec: number | null;
+  outroSec: number | null;
+}
+
 /** Fix for each element, present only where the viewer may move it. */
 export interface PreviewFixes {
   captions?: (positionY: number) => void;
@@ -72,7 +78,7 @@ const OVERLAY_ITEMS = [...PLATFORM_SAFE_ZONES.map((platform) => ({ label: platfo
  * when a measured clear place exists. The overlay is a preview aid and changes no render rule. The
  * sample pauses off-screen and stays still under reduced motion.
  */
-export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: PreviewLook; logo: StudioLogo | null; fixes?: PreviewFixes; footer?: ReactNode }) {
+export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { look: PreviewLook; logo: StudioLogo | null; fixes?: PreviewFixes; footer?: ReactNode; /** The default intro and outro durations, marked around the clip (not played). */ scenes?: PreviewScenes }) {
   const [aspect, setAspect] = useState<Aspect>("9:16");
   const [overlay, setOverlay] = useState<Overlay>("tiktok");
   const [backdrop, setBackdrop] = useState<CaptionBackdrop | null>(null);
@@ -144,6 +150,7 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
         value={aspect}
         onValueChange={(value) => setAspect(value as Aspect)}
       />
+      {scenes && (scenes.introSec !== null || scenes.outroSec !== null) ? <SceneMarkers scenes={scenes} /> : null}
       <Flex w="full" justify="center" align="center">
         {aspect === "9:16" ? (
           <PhoneFrame width={frameWidth}>
@@ -325,4 +332,25 @@ function useMeasuredBoxes(frameRef: React.RefObject<HTMLDivElement | null>, key:
     };
   }, [frameRef, key]);
   return boxes;
+}
+
+/** "Intro 3 s → clip → Outro 5 s": where the brand's default scenes sit around every new clip. */
+function SceneMarkers({ scenes }: { scenes: PreviewScenes }) {
+  const marker = (label: string, seconds: number | null) =>
+    seconds === null ? null : (
+      <Flex align="center" gap="1" h="6" px="2" borderRadius="full" bg="bg.soft" fontSize="12px" fontWeight="500" color="fg.muted" flexShrink={0} fontVariantNumeric="tabular-nums">
+        {label} {Number.isInteger(seconds) ? seconds : seconds.toFixed(1)} s
+      </Flex>
+    );
+  return (
+    <Flex aria-label="Default intro and outro" role="group" align="center" gap="2" w="full" maxW="300px">
+      {marker("Intro", scenes.introSec)}
+      <Box flex="1" h="1px" bg="border.subtle" />
+      <Text fontSize="12px" color="fg.subtle" flexShrink={0}>
+        clip
+      </Text>
+      <Box flex="1" h="1px" bg="border.subtle" />
+      {marker("Outro", scenes.outroSec)}
+    </Flex>
+  );
 }

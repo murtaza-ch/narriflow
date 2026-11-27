@@ -167,9 +167,8 @@ describe("visual asset usage description", () => {
       describeVisualAssetUsage({
         clips: ["Clip A", "Clip B", "Clip C", "Clip D", "Clip E"],
         sceneTemplates: ["Hero"],
-        profiles: ["Acme", "Beta"],
       }),
-    ).toBe("clips Clip A, Clip B, Clip C and 2 more; scene template Hero; brand profiles Acme, Beta");
-    expect(describeVisualAssetUsage({ clips: ["Solo"], sceneTemplates: [], profiles: [] })).toBe("clip Solo");
+    ).toBe("clips Clip A, Clip B, Clip C and 2 more; scene template Hero");
+    expect(describeVisualAssetUsage({ clips: ["Solo"], sceneTemplates: [] })).toBe("clip Solo");
   });
 });

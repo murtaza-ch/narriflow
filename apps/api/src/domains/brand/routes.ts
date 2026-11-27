@@ -207,6 +207,11 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
           ),
       )
 
+      .post("/brand-profiles/:id/audio/:audioId/make-default", uuidParams("id", "audioId"), async (c) => {
+        const { id, audioId } = c.req.valid("param");
+        return c.json(await deps.profiles.promoteMusic(brandScope(c), id, audioId), 200);
+      })
+
       .post("/brand-profiles/:id/set-default", uuidParams("id"), async (c) => {
         await deps.profiles.setDefault(brandScope(c), c.req.valid("param").id);
         return c.json({ ok: true }, 200);

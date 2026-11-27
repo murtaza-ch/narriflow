@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, Flex, Grid, Menu, Portal, Stack, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
-import { Check, History, LayoutTemplate, MoreVertical, Plus, Shuffle, Star, Trash2, X } from "lucide-react";
+import { Check, History, MoreVertical, Plus, Shuffle, Star, Trash2, X } from "lucide-react";
 import type { CreateBrandTemplateInput } from "@narriflow/api-client/brand";
 import {
   CAPTION_PRESETS,
@@ -17,7 +17,6 @@ import {
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { Dialog, Portal as DialogPortal } from "@narriflow/ui/components/dialog";
-import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { LookGallery } from "../../_shared/look-gallery";
@@ -41,6 +40,7 @@ import { clearLookDraft, lookDraftKey, readLookDraft, writeLookDraft } from "../
 import { StyleAdder, useMembershipChange } from "../_components/profile-membership";
 import { useProfilePatch } from "../_components/profile-editor";
 import { TitleSettingsPanel } from "../_components/title-settings";
+import { scrollToStudioSection } from "./studio-rail";
 
 type Detail = BrandData<"profileDetail">;
 type Look = Detail["styles"]["templates"]["mine"][number];
@@ -384,13 +384,10 @@ export function LooksSection({ ctl, detail, attachUpgrade }: { ctl: StudioLooks;
 
   if (ctl.looks.length === 0 && !newDraft) {
     return (
-      <Panel title="Looks">
-        <EmptyState
-          icon={<LayoutTemplate size={18} />}
-          title="No looks yet"
-          description="A look is the brand's captions and title. New projects with this brand use its default look."
-          action={newLook || adder ? <Flex gap="2" wrap="wrap" justify="center">{newLook}{adder}</Flex> : undefined}
-        />
+      <Panel title="Looks" action={newLook || adder ? <Flex gap="2">{adder}{newLook}</Flex> : null}>
+        <Text fontSize="13px" color="fg.muted" mt="-2">
+          No looks yet. A look is the brand&apos;s captions and title; new projects use the default one.
+        </Text>
         {limitNote}
       </Panel>
     );
@@ -607,9 +604,14 @@ export function TitleSection({ ctl }: { ctl: StudioLooks }) {
   if (!current) {
     return (
       <Panel title="Title">
-        <Text fontSize="13px" color="fg.muted">
-          The title comes with a look. Add a look to set it.
-        </Text>
+        <Flex align="center" gap="2" wrap="wrap" mt="-2">
+          <Text fontSize="13px" color="fg.muted">
+            The title comes with a look.
+          </Text>
+          <Button size="xs" variant="ghost" onClick={() => scrollToStudioSection("looks")}>
+            Go to Looks
+          </Button>
+        </Flex>
       </Panel>
     );
   }

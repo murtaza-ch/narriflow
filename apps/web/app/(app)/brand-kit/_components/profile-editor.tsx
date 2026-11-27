@@ -260,9 +260,6 @@ export function ProfileVoicePanel({ voice, access }: { voice: VoiceDraft; access
       title="Voice"
       action={access.mode === "edit" ? <SaveBar dirty={dirty} saving={saving} label="Save voice" onReset={() => setDraft(saved)} onSave={() => void save()} /> : <LockedEdit access={access} label="Edit" />}
     >
-      <Text fontSize="13px" color="fg.muted" mt="-2">
-        Post copy written for you follows this voice. Blocked terms are also offered to auto-censor.
-      </Text>
       {access.mode === "edit" ? <VoiceFields value={draft} onChange={setDraft} /> : <VoiceSummary voice={saved} />}
     </Panel>
   );

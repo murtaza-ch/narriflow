@@ -44,9 +44,19 @@ const look = {
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
 
-type Overrides = { looks?: boolean; isDefault?: boolean; createRequirement?: { message: string; requiredTier: string | null } | null };
+type Requirement = { message: string; requiredTier: string | null };
+type Overrides = {
+  looks?: boolean;
+  isDefault?: boolean;
+  createRequirement?: Requirement | null;
+  scenes?: unknown[];
+  defaultIntro?: string | null;
+  defaultScenes?: Requirement | null;
+  audio?: { id: string; title: string; kind: string; position: number; durationSec: number }[];
+  assets?: unknown[];
+};
 
-function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null }: Overrides = {}): StudioProps["detail"] {
+function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null, scenes = [], defaultIntro = null, defaultScenes = null, audio = [], assets = [] }: Overrides = {}): StudioProps["detail"] {
   const editor = role === "editor";
   return {
     profile: {
@@ -59,23 +69,23 @@ function detail(role: "editor" | "viewer", { looks = true, isDefault = true, cre
       voice: { audience: "", tone: ["warm"], preferredTerms: [], blockedTerms: [], hashtagGuidance: "" },
       approvalRule: "none",
       defaultTemplateId: looks ? "t1" : null,
-      defaultIntroSceneTemplateId: null,
+      defaultIntroSceneTemplateId: defaultIntro,
       defaultOutroSceneTemplateId: null,
       createdAt: "2026-11-01T00:00:00.000Z",
       updatedAt: "2026-11-01T00:00:00.000Z",
       templates: looks ? [{ id: "t1", name: "Bold pop", position: 0, isBuiltIn: false, primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null }] : [],
-      assets: [],
+      assets,
       fonts: [],
-      audio: [],
+      audio,
     },
     defaultProfileId: isDefault ? "p1" : "p2",
     isDefault,
     access: { canManageBrand: editor, canManageBilling: editor, canAttach: editor },
-    plan: { profiles: null, customFonts: null, governance: null, scenes: null, defaultScenes: null },
+    plan: { profiles: null, customFonts: null, governance: null, scenes: null, defaultScenes },
     usage: editor ? { isDefault, recipes: [] } : null,
     replacements: [],
     fonts: [],
-    scenes: [],
+    scenes,
     styles: { templates: { builtIns: [], mine: looks ? [look] : [], defaultId: null }, available: [], createRequirement },
   } as unknown as StudioProps["detail"];
 }
@@ -245,6 +255,20 @@ describe("the brand look preview", () => {
     expect(html).toMatch(/<img[^>]*loading="eager"[^>]*caption-backdrops/);
   });
 
+  test("marks the default intro and outro around the clip, only where one is set", () => {
+    const marked = (scenes?: { introSec: number | null; outroSec: number | null }) =>
+      renderToStaticMarkup(
+        <ChakraProvider value={system}>
+          <BrandLookPreview look={{ preset: DEFAULT_CAPTION_PRESET, title: { enabled: false, durationSec: 5, positionX: 50, positionY: 12, widthPct: 86, style: {} as never }, seed: "Acme" }} logo={null} scenes={scenes} />
+        </ChakraProvider>,
+      );
+    const html = marked({ introSec: 3, outroSec: null });
+    expect(html).toContain('aria-label="Default intro and outro"');
+    expect(html).toContain("Intro 3 s");
+    expect(html).not.toContain("Outro");
+    expect(marked({ introSec: null, outroSec: null })).not.toContain('aria-label="Default intro and outro"');
+  });
+
   test("draws the logo where the composition plan puts it, at its size and opacity", () => {
     const html = renderPreview(true);
     expect(html).toContain('data-preview-part="logo"');
@@ -253,5 +277,103 @@ describe("the brand look preview", () => {
     // 24 px of a 1080 x 1920 export.
     expect(html).toContain(`left:${(24 / 1080) * 100}%`);
     expect(html).toContain(`top:${(24 / 1920) * 100}%`);
+  });
+});
+
+const textScene = (id: string, name: string, role: "intro" | "outro" | "inline", createdAt = "2026-11-02T00:00:00.000Z") => ({
+  id,
+  profileId: "p1",
+  name,
+  role,
+  revision: 1,
+  fingerprint: "f".repeat(64),
+  createdAt,
+  definition: { schemaVersion: 1, durationSec: 3, content: { kind: "text", text: `${name} card`, fontFamily: "Archivo", fontAsset: null, color: "#FFFFFF", backgroundColor: "#111522" }, motion: { entrance: "fade", exit: "fade", durationSec: 0.5 } },
+});
+const IMAGE_ID = "44444444-4444-4444-8444-444444444444";
+const imageScene = {
+  ...textScene("s-img", "Logo sting", "outro"),
+  definition: { schemaVersion: 1, durationSec: 5, content: { kind: "image", asset: { kind: "visual_asset", id: IMAGE_ID, fingerprint: "a".repeat(64) }, fit: "cover", backgroundColor: "#000000" }, motion: { entrance: "fade", exit: "fade", durationSec: 0.5 } },
+};
+const imageAsset = { id: IMAGE_ID, title: "Sting", kind: "image", role: "image", position: 0, width: 1080, height: 1920, durationSec: null, fingerprint: "a".repeat(64), accessUrl: "https://assets.test/sting.png", missing: false };
+
+describe("the Intro & outro section", () => {
+  const scenesOf = (html: string) => html.slice(html.indexOf('id="brand-intro-outro"'), html.indexOf('id="brand-music"'));
+
+  test("an empty brand shows two named slots to add, not a tall empty box", () => {
+    const section = scenesOf(render("editor"));
+    expect(section).toContain("Add intro");
+    expect(section).toContain("Add outro");
+    expect(section).not.toContain("More scenes");
+  });
+
+  test("a default intro fills its slot with the switch on; an image outro shows its file", () => {
+    const html = render("editor", { scenes: [textScene("s1", "Opener", "intro"), imageScene, textScene("s3", "Mid card", "inline")], defaultIntro: "s1", assets: [imageAsset] });
+    const section = scenesOf(html);
+    expect(section).toContain(">Opener<");
+    expect(section).toContain("Text card · 3 s");
+    expect(section).toContain("Use on every new clip");
+    expect(section).toContain('src="https://assets.test/sting.png"');
+    expect(section).toContain("More scenes");
+    expect(section).toContain(">Mid card<");
+  });
+
+  test("without default scenes on the plan, the switch opens the upgrade instead of being dead", () => {
+    const section = scenesOf(render("editor", { scenes: [textScene("s1", "Opener", "intro")], defaultScenes: { message: "Default intros and outros are on Business.", requiredTier: "business" } }));
+    expect(section).toContain(">Opener<");
+    expect(section).toMatch(/aria-haspopup="dialog"[^>]*>(?:(?!<\/label>).)*Use on every new clip/s);
+    expect(section).toContain("New intro");
+  });
+
+  test("a viewer sees the scenes without controls", () => {
+    const section = scenesOf(render("viewer", { scenes: [textScene("s1", "Opener", "intro")], defaultIntro: "s1" }));
+    expect(section).toContain(">Opener<");
+    expect(section).toContain("Used on every new clip");
+    expect(section).toContain("No outro");
+    expect(section).not.toContain("Add outro");
+    expect(section).not.toContain("Edit");
+    expect(section).not.toContain("New scene");
+  });
+});
+
+describe("the Music section", () => {
+  const musicOf = (html: string) => html.slice(html.indexOf('id="brand-music"'), html.indexOf('id="brand-fonts"'));
+  const audio = [
+    { id: "a1", title: "First beat", kind: "music", position: 0, durationSec: 90 },
+    { id: "a2", title: "Whoosh", kind: "sfx", position: 1, durationSec: 2 },
+    { id: "a3", title: "Second beat", kind: "music", position: 2, durationSec: 120 },
+  ];
+
+  test("an empty brand says what the default track does beside the one action", () => {
+    const music = musicOf(render("editor"));
+    expect(music).toContain("New clips start with the brand&#x27;s default track.");
+    expect(music).toContain("Add audio");
+  });
+
+  test("the first music track is marked Default; other music tracks offer Make default", () => {
+    const music = musicOf(render("editor", { audio }));
+    expect(music.match(/>Default</g)?.length).toBe(1);
+    expect(music.indexOf(">Default<")).toBeLessThan(music.indexOf("Whoosh"));
+    expect(music).toContain('aria-label="Make default: Second beat"');
+    expect(music).not.toContain('aria-label="Make default: First beat"');
+    expect(music).not.toContain('aria-label="Make default: Whoosh"');
+  });
+
+  test("a viewer hears the tracks but can't reorder or remove them", () => {
+    const music = musicOf(render("viewer", { audio }));
+    expect(music).toContain('aria-label="Play Second beat"');
+    expect(music).not.toContain("Make default");
+    expect(music).not.toContain('aria-label="Remove');
+    expect(music).not.toContain("Add audio");
+  });
+});
+
+describe("the Fonts section", () => {
+  test("says what roles do today and offers the upload in place", () => {
+    const html = render("editor");
+    const fonts = html.slice(html.indexOf('id="brand-fonts"'), html.indexOf('id="brand-voice"'));
+    expect(fonts).toContain("come first in the look editor");
+    expect(fonts).toContain("Upload font");
+    expect(fonts).not.toContain("System typography");
   });
 });

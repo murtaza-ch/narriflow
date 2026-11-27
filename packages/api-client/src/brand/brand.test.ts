@@ -163,6 +163,14 @@ describe("brand mutations", () => {
     expect(calls[1]!.body).toMatchObject({ identity: { logo } });
   });
 
+  test("making a music track the default is one POST naming the profile and track, with no body", async () => {
+    const { api, calls } = recording();
+    const TRACK = "22222222-2222-4222-8222-222222222222";
+    await brandMutations(api).makeDefaultMusic(ID, TRACK);
+    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([`POST /api/brand-profiles/${ID}/audio/${TRACK}/make-default`]);
+    expect(calls[0]!.body).toBeUndefined();
+  });
+
   test("deleting a profile sends its revision and replacement as the body", async () => {
     const { api, calls } = recording();
     await brandMutations(api).deleteProfile(ID, { revision: 3, replacementProfileId: ID });

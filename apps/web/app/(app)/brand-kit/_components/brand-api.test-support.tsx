@@ -7,7 +7,8 @@ export function StubBrandApi({ children }: { children: ReactNode }) {
   const queryClient = new QueryClient();
   const value = {
     scope: { userId: "user_1", workspaceId: "20000000-0000-4000-8000-000000000001" },
-    queries: {},
+    // Reads a component sets up at render (disabled until something is pending).
+    queries: { validationJob: (id: string) => ({ queryKey: ["brand", "validation", id], queryFn: async () => null }) },
     mutations: {},
     queryClient,
     invalidate: async () => {},

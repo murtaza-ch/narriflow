@@ -65,6 +65,12 @@ export function brandMutations(api: BrandApi) {
         client()["brand-profiles"][":id"].membership.$put({ param: { id: profileId }, json: input }),
       ),
 
+    /** Moves an attached music track first, making it the default for new clips; returns the profile. */
+    makeDefaultMusic: (profileId: string, audioId: string) =>
+      parseResponse(
+        client()["brand-profiles"][":id"].audio[":audioId"]["make-default"].$post({ param: { id: profileId, audioId } }),
+      ),
+
     setDefaultProfile: (profileId: string) =>
       parseResponse(
         client()["brand-profiles"][":id"]["set-default"].$post({ param: { id: profileId } }),

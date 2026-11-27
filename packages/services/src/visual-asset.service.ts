@@ -84,10 +84,10 @@ export class VisualAssetIntegrityError extends ExpectedDomainFailureError<Visual
   }
 }
 
+/** What holds a visual asset: live clips and live Scene templates. A brand's library does not. */
 export type VisualAssetUsage = {
   clips: readonly string[];
   sceneTemplates: readonly string[];
-  profiles: readonly string[];
 };
 
 const USAGE_NAMES_SHOWN = 3;
@@ -99,12 +99,11 @@ function namesWithMore(names: readonly string[]) {
   return rest > 0 ? `${shown} and ${rest} more` : shown;
 }
 
-/** Where the asset is used, as one readable line: "clips A, B and 2 more; brand profile Acme". */
+/** Where the asset is used, as one readable line: "clips A, B and 2 more; scene template Hero". */
 export function describeVisualAssetUsage(usage: VisualAssetUsage): string {
   return [
     usage.clips.length > 0 ? `${usage.clips.length === 1 ? "clip" : "clips"} ${namesWithMore(usage.clips)}` : null,
     usage.sceneTemplates.length > 0 ? `${usage.sceneTemplates.length === 1 ? "scene template" : "scene templates"} ${namesWithMore(usage.sceneTemplates)}` : null,
-    usage.profiles.length > 0 ? `${usage.profiles.length === 1 ? "brand profile" : "brand profiles"} ${namesWithMore(usage.profiles)}` : null,
   ].filter((part): part is string => part !== null).join("; ");
 }
 
@@ -114,7 +113,7 @@ export class VisualAssetReferenceError extends ExpectedDomainFailureError<"visua
       code: "visual_asset_in_use",
       kind: visualAssetIntegrityFailureCatalog.visual_asset_in_use,
       message:
-        "Remove this asset from every Clip, Brand Profile, and Scene template before deleting it",
+        "Remove this asset from every Clip and Scene template before deleting it",
       details: { usedIn: describeVisualAssetUsage(usage) },
     });
     this.name = "VisualAssetReferenceError";
@@ -399,8 +398,7 @@ export class VisualAssetService {
       const asset = await tx.visualAsset.findFirst({
         where: { id, ...brandOwnerWhere(scope), deletedAt: null },
         include: {
-          // Only live profiles hold an asset in use; a deleted profile never blocks cleanup.
-          profiles: { where: { profile: { deletedAt: null } }, include: { profile: { select: { name: true } } } },
+          profiles: { select: { id: true, profileId: true } },
           sceneTemplates: { where: { deletedAt: null, profile: { deletedAt: null } }, select: { id: true, name: true } },
         },
       });
@@ -415,15 +413,13 @@ export class VisualAssetService {
         WHERE p."workspaceId" = ${scope.workspaceId}::uuid AND ${accessibleProjectSql("p")} AND (
           c."studioEdits" @> jsonb_build_object('visualBroll', jsonb_build_array(jsonb_build_object('asset', jsonb_build_object('id', ${id}::text))))
           OR c."sceneBlocks" @> jsonb_build_array(jsonb_build_object('content', jsonb_build_object('asset', jsonb_build_object('id', ${id}::text)))))`;
-      // Clips and Scene templates always block; Brand Profiles only when no replacement takes over.
+      // Clips and Scene templates hold the asset. A brand's library only lists it:
+      // deleting removes it there too (or moves it to the replacement).
       const usage: VisualAssetUsage = {
         clips: clips.map((clip) => clip.title?.trim() || "Untitled clip"),
         sceneTemplates: asset.sceneTemplates.map((template) => template.name),
-        profiles: parsed.replacementId
-          ? []
-          : [...new Map(asset.profiles.map((membership) => [membership.profileId, membership.profile.name] as const)).values()],
       };
-      if (usage.clips.length + usage.sceneTemplates.length + usage.profiles.length > 0) {
+      if (usage.clips.length + usage.sceneTemplates.length > 0) {
         throw new VisualAssetReferenceError(usage);
       }
       const replacement = parsed.replacementId
@@ -436,6 +432,8 @@ export class VisualAssetService {
           if (existing) await tx.brandProfileAsset.delete({ where: { id: membership.id } });
           else await tx.brandProfileAsset.update({ where: { id: membership.id }, data: { assetId: replacement.id } });
         }
+      } else if (asset.profiles.length > 0) {
+        await tx.brandProfileAsset.deleteMany({ where: { assetId: asset.id } });
       }
       await tx.visualAsset.update({ where: { id }, data: { deletedAt: new Date() } });
     });

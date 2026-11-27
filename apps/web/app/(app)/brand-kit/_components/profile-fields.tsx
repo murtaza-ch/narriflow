@@ -159,7 +159,7 @@ export function VoiceFields({ value, onChange, stacked = false }: { value: Voice
       <FieldRow stacked={stacked} label="Preferred terms" hint="Words to use">
         <TermsInput label="Preferred terms" value={value.preferredTerms} onChange={(next) => set("preferredTerms", next)} placeholder="e.g. coffee bar, seasonal menu" />
       </FieldRow>
-      <FieldRow stacked={stacked} label="Blocked terms" hint="Words to never use">
+      <FieldRow stacked={stacked} label="Blocked terms" hint="Words to never use; also offered to auto-censor">
         <TermsInput label="Blocked terms" tone="blocked" value={value.blockedTerms} onChange={(next) => set("blockedTerms", next)} placeholder="e.g. cheap, viral hack" />
       </FieldRow>
       <FieldRow stacked={stacked} label="Hashtags" hint="How to tag posts">

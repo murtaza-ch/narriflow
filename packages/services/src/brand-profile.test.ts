@@ -462,3 +462,50 @@ describe("Brand Profile logo attachment", () => {
     });
   });
 });
+
+describe("making a music track the default", () => {
+  const track = (audioId: string, position: number, kind = "music", deletedAt: Date | null = null) => ({ id: `m-${audioId}`, audioId, position, audio: { kind, deletedAt } });
+
+  function promotable(memberships: ReturnType<typeof track>[], locked = 1) {
+    const moves: Array<{ id: string; position: number }> = [];
+    const tx = {
+      brandProfile: { updateMany: async () => ({ count: locked }) },
+      brandProfileAudio: {
+        findMany: async () => memberships,
+        update: async ({ where, data }: { where: { id: string }; data: { position: number } }) => moves.push({ id: where.id, position: data.position }),
+      },
+    };
+    const { service } = serviceWith({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) });
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    return { service, moves };
+  }
+
+  test("moves the track first and keeps every other track's order, ties included", async () => {
+    // Read in attachment order: the two tied at 0 stay in the order they were read.
+    const { service, moves } = promotable([track("a", 0), track("b", 0), track("s", 1, "sfx"), track("c", 2)]);
+    const already = promotable([track("a", 0), track("b", 1)]);
+    await already.service.promoteMusic(scope, profile.id, "a");
+    expect(already.moves).toEqual([]);
+    await expect(service.promoteMusic(scope, profile.id, "c")).resolves.toEqual({ id: profile.id });
+    expect(moves).toEqual([
+      { id: "m-c", position: 0 },
+      { id: "m-a", position: 1 },
+      { id: "m-b", position: 2 },
+      { id: "m-s", position: 3 },
+    ]);
+  });
+
+  test("refuses a track that is not attached, not music or deleted, and an unknown profile", async () => {
+    await expect(promotable([track("a", 0)]).service.promoteMusic(scope, profile.id, "z")).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    await expect(promotable([track("s", 0, "sfx")]).service.promoteMusic(scope, profile.id, "s")).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    await expect(promotable([track("d", 0, "music", new Date())]).service.promoteMusic(scope, profile.id, "d")).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    await expect(promotable([track("a", 0)], 0).service.promoteMusic(scope, profile.id, "a")).rejects.toMatchObject({ code: "brand_profile_not_found" });
+  });
+
+  test("is a profile edit: a viewer or a plan without Brand Profiles cannot reorder", async () => {
+    const { service, moves } = promotable([track("a", 0), track("b", 1)]);
+    await expect(service.promoteMusic({ ...scope, role: "viewer" }, profile.id, "b")).rejects.toMatchObject({ code: "brand_forbidden" });
+    await expect(service.promoteMusic({ ...scope, pricingTier: "free" }, profile.id, "b")).rejects.toMatchObject({ code: "plan_feature_required" });
+    expect(moves).toEqual([]);
+  });
+});

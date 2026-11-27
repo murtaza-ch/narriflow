@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Box, Flex, Stack, Text, chakra } from "@chakra-ui/react";
-import { AudioLines, Pause, Play } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { AudioLines, Check, Pause, Play } from "lucide-react";
+import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { formatDuration } from "@/lib/format";
@@ -103,37 +105,77 @@ export function PlayButton({ id, title, preview }: { id: string; title: string; 
   );
 }
 
+/** The track new clips start with: the first music track in attachment order. */
+export function defaultMusicId(audio: readonly { id: string; kind: string }[]): string | null {
+  return audio.find((track) => track.kind === "music")?.id ?? null;
+}
+
+/**
+ * The brand's tracks with play, the default music track marked, Make default
+ * on the other music tracks (one call moves it first) and remove.
+ */
 export function ProfileAudioList({
   profileId,
   audio,
   canRemove,
+  canMakeDefault,
 }: {
   profileId: string;
   audio: { id: string; title: string; kind: string; durationSec: number }[];
   canRemove: boolean;
+  /** Reordering is a profile edit: `brand.manage` on a plan with Brand Profiles. */
+  canMakeDefault: boolean;
 }) {
   const preview = useAudioPreview();
+  const { mutations, invalidate } = useBrandApi();
+  const defaultId = defaultMusicId(audio);
+  const promote = useMutation({
+    mutationFn: (audioId: string) => mutations.makeDefaultMusic(profileId, audioId),
+    onSuccess: () => invalidate(),
+    onError: (error) => toaster.create({ type: "error", title: "Couldn't change the default track", description: failureMessage(error) }),
+  });
   return (
-    <Stack gap="2">
+    <Stack gap="1.5">
       {audio.map((track) => {
         const active = preview.activeId === track.id;
+        const isDefault = track.id === defaultId;
         return (
-          <Flex key={track.id} align="center" gap="4" px="3" py="3" bg="bg.subtle" borderWidth="1px" borderColor="border.card" borderRadius="l2">
+          <Flex key={track.id} align="center" gap="3" px="3" py="2.5" bg="bg.soft" borderRadius="l2" minW="0" className="group">
             <PlayButton id={track.id} title={track.title} preview={preview} />
             <Stack gap="1.5" flex="1" minW="0">
               <Flex align="center" gap="2" minW="0">
                 <Text fontSize="14px" fontWeight="500" truncate>
                   {track.title}
                 </Text>
-                <Flex align="center" gap="1" flexShrink={0} px="1.5" h="5" borderRadius="6px" bg="bg.soft" color="fg.muted" fontSize="11px" fontWeight="500">
-                  <AudioLines size={11} />
-                  {track.kind === "sfx" ? "Sound effect" : "Music"}
-                </Flex>
+                {isDefault ? (
+                  <Flex align="center" gap="1" flexShrink={0} px="1.5" h="5" borderRadius="6px" bg="accent.subtle" color="accent.fg" fontSize="11px" fontWeight="500">
+                    <Check size={11} />
+                    Default
+                  </Flex>
+                ) : track.kind === "sfx" ? (
+                  <Flex align="center" gap="1" flexShrink={0} px="1.5" h="5" borderRadius="6px" bg="bg.subtle" color="fg.muted" fontSize="11px" fontWeight="500">
+                    <AudioLines size={11} />
+                    Sound effect
+                  </Flex>
+                ) : null}
               </Flex>
-              <Box h="3px" borderRadius="full" bg="bg.soft" overflow="hidden" opacity={active ? 1 : 0.6}>
+              <Box h="3px" borderRadius="full" bg="bg.subtle" overflow="hidden" opacity={active ? 1 : 0.6}>
                 <Box h="full" bg="accent.solid" borderRadius="full" transition="width 250ms linear" style={{ width: `${active ? preview.progress * 100 : 0}%` }} />
               </Box>
             </Stack>
+            {canMakeDefault && track.kind === "music" && !isDefault ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                flexShrink={0}
+                aria-label={`Make default: ${track.title}`}
+                loading={promote.isPending && promote.variables === track.id}
+                disabled={promote.isPending}
+                onClick={() => promote.mutate(track.id)}
+              >
+                Make default
+              </Button>
+            ) : null}
             <Text textStyle="data" fontSize="12px" color="fg.timecode" flexShrink={0}>
               {formatDuration(track.durationSec)}
             </Text>
