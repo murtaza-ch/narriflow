@@ -75,7 +75,46 @@ describe("Configure's draft saves", () => {
     expect(db.inFlight).toHaveLength(0);
   });
 
-  test("after a lost response the next save is refused as stale and sent again on the newer version", async () => {
+  test("a stale tab never overwrites a newer save: its save is refused and nothing is sent again", async () => {
+    const db = server();
+    // Both tabs show version 1. Tab A turns Finishing off; tab B, still on, saves later.
+    const tabA = createDraftSaveQueue(db.request, 1);
+    const tabB = createDraftSaveQueue(db.request, 1);
+    const a = tabA.save(draft("off"));
+    await db.landNext();
+    expect(await a).toEqual({ saved: true, version: 2 });
+    const b = tabB.save(draft("on"));
+    await db.landNext();
+    expect(await b).toEqual({ saved: false, reason: "stale", version: 2 });
+    await db.settle();
+    expect(db.inFlight).toHaveLength(0);
+    expect(db.state.draft?.finishing).toMatchObject({ state: "off" });
+    // Until tab B adopts the server's draft, every save it makes is refused the same way.
+    const again = tabB.save(draft("on"));
+    await db.landNext();
+    expect(await again).toEqual({ saved: false, reason: "stale", version: 2 });
+    expect(db.state.draft?.finishing).toMatchObject({ state: "off" });
+    // Once it shows version 2, its next change saves on top of it.
+    tabB.adopt(2);
+    const adopted = tabB.save(draft("on", 6));
+    await db.landNext();
+    expect(await adopted).toEqual({ saved: true, version: 3 });
+  });
+
+  test("saves waiting behind a stale one are answered stale too, not sent", async () => {
+    const db = server(2);
+    const queue = createDraftSaveQueue(db.request, 1);
+    const first = queue.save(draft("on"));
+    const waiting = queue.save(draft("off"));
+    await db.landNext();
+    expect(await first).toEqual({ saved: false, reason: "stale", version: 2 });
+    expect(await waiting).toEqual({ saved: false, reason: "stale", version: 2 });
+    await db.settle();
+    expect(db.inFlight).toHaveLength(0);
+    expect(db.state.draft).toBeNull();
+  });
+
+  test("after a lost response the next save is refused as stale, not sent over the draft it cannot see", async () => {
     const db = server();
     let lose = true;
     // The first answer never arrives, though the server applied it.
@@ -92,9 +131,8 @@ describe("Configure's draft saves", () => {
     await expect(queue.save(draft("on"))).rejects.toThrow("network");
     const retry = queue.save(draft("off"));
     await db.landNext();
-    await db.landNext();
-    expect(await retry).toEqual({ saved: true, version: 3 });
-    expect(db.state.draft?.finishing).toMatchObject({ state: "off" });
+    expect(await retry).toEqual({ saved: false, reason: "stale", version: 2 });
+    expect(db.state.draft?.finishing).toMatchObject({ state: "on" });
   });
 
   test("once the settings are committed a save says so and changes nothing", async () => {
@@ -105,5 +143,36 @@ describe("Configure's draft saves", () => {
     await db.landNext();
     expect(await save).toEqual({ saved: false, reason: "closed" });
     expect(db.state.draft).toBeNull();
+  });
+});
+
+describe("Finalize waits for this tab's own saves", () => {
+  test("idle answers once every save in flight or waiting has landed, with the version they reached", async () => {
+    const db = server();
+    const queue = createDraftSaveQueue(db.request, 1);
+    void queue.save(draft("off"));
+    void queue.save(draft("on", 4));
+    let idle = false;
+    const done = queue.idle().then(() => {
+      idle = true;
+    });
+    await db.landNext();
+    expect(idle).toBe(false);
+    await db.landNext();
+    await done;
+    expect(queue.version()).toBe(3);
+    // Nothing in flight: idle answers at once.
+    await queue.idle();
+  });
+
+  test("idle answers after a failed save too, so Finalize is never held", async () => {
+    let fail!: (error: Error) => void;
+    const queue = createDraftSaveQueue(() => new Promise((_resolve, reject) => (fail = reject)), 1);
+    const saved = queue.save(draft("off")).catch(() => "failed");
+    const idle = queue.idle();
+    await Promise.resolve();
+    fail(new Error("network"));
+    expect(await saved).toBe("failed");
+    await idle;
   });
 });

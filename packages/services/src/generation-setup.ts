@@ -1,5 +1,5 @@
 import type { ClipAspectRatio, ConfigureDraftRecord, ContentPack, FinishingSettings, StoredGenerationDraft } from "@narriflow/validators";
-import type { FinalizeFinishingOutcome, FinalizeSetupResult, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
+import type { FinalizeAnswer, FinalizeFinishingOutcome, FinalizeSetupResult, FinalizeStaleDraft, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
 import type { ActorScope } from "./actor-scope";
 import { isExpectedDomainFailure } from "./expected-domain-failure";
 
@@ -10,7 +10,9 @@ import { isExpectedDomainFailure } from "./expected-domain-failure";
  * - Commit writes the first draft with the Project. Every draft save names the
  *   draft version it was made against; the store bumps it on each accepted
  *   save and refuses an older one, so a late write never undoes a newer one.
- *   A save after the commit changes nothing.
+ *   A save after the commit changes nothing. Finalize names the version too:
+ *   one made from an older draft commits nothing and answers with the current
+ *   draft, so a tab never commits settings it is not showing.
  * - The first draft-to-committed transition wins. The Content Pack, language
  *   and Finishing commit together; every later finalizer (a double click, a
  *   lost response, another tab) adopts what was committed, even when its own
@@ -44,6 +46,10 @@ export interface SetupPack {
 
 export type DraftWrite = GenerationDraftSaveResult;
 
+/** What the commit did: `closed` when the latest pack is no longer an unbound
+ * draft (another transition won), `stale` when the draft moved past the version. */
+export type CommitWrite = { committed: true } | { committed: false; reason: "closed" | "stale" };
+
 export interface GenerationSetupStore {
   project(scope: ActorScope, projectId: string): Promise<SetupProject | null>;
   /** The Project's latest run, if any; a run means Configure already finished. */
@@ -54,9 +60,8 @@ export interface GenerationSetupStore {
    * `expectedVersion`, and bumps the version. */
   writeDraft(scope: ActorScope, projectId: string, draft: StoredGenerationDraft, expectedVersion: number): Promise<DraftWrite>;
   /** The draft-to-committed transition, with the language and `finishing` as
-   * the pack's Finishing, in one write. False when the latest pack is no longer
-   * an unbound draft: another transition won. */
-  commit(scope: ActorScope, projectId: string, draft: StoredGenerationDraft, finishing: FinishingSettings | null): Promise<boolean>;
+   * the pack's Finishing, in one write, while the draft is still at `expectedVersion`. */
+  commit(scope: ActorScope, projectId: string, draft: StoredGenerationDraft, finishing: FinishingSettings | null, expectedVersion: number): Promise<CommitWrite>;
   ingestStatus(projectId: string): Promise<string>;
   /** Freezes a committed pack's Finishing onto the generation started for it,
    * as the Project's creator, and applies the transition when that generation
@@ -82,6 +87,17 @@ export function committedFinishingOutcome(pack: Pick<SetupPack, "finishing" | "c
   return kept.state === "off" ? "skipped" : "dropped_not_creator";
 }
 
+/** The version of the draft a pack holds; a draft without Configure's record is version 0. */
+const draftVersion = (pack: Pick<SetupPack, "configure">) => pack.configure?.version ?? 0;
+
+/** The draft a finalize was not made from, as the tab shows it. */
+function staleAnswer(pack: SetupPack): FinalizeStaleDraft {
+  return {
+    stale: true,
+    draft: { contentPack: pack.contentPack, languageCode: pack.languageCode, finishing: pack.configure?.finishing ?? null, version: draftVersion(pack) },
+  };
+}
+
 export function createGenerationSetup(deps: GenerationSetupDependencies) {
   const { store } = deps;
 
@@ -93,25 +109,36 @@ export function createGenerationSetup(deps: GenerationSetupDependencies) {
     };
   }
 
-  /** Commits the draft unless another finalizer already has. */
-  async function commitOnce(scope: ActorScope, projectId: string, requested: StoredGenerationDraft, isCreator: boolean) {
+  /** Commits the draft unless another finalizer already has, or the draft moved past `expectedVersion`. */
+  async function commitOnce(
+    scope: ActorScope,
+    projectId: string,
+    requested: StoredGenerationDraft,
+    isCreator: boolean,
+    draft: SetupPack,
+    expectedVersion: number,
+  ): Promise<"committed" | "closed" | "stale"> {
+    if (draftVersion(draft) !== expectedVersion) return "stale";
     const finishing = requested.finishing?.state === "on" && isCreator ? requested.finishing.settings : null;
     if (finishing) {
       try {
         await deps.admitFinishing(scope, finishing, requested.contentPack.defaultAspectRatio);
       } catch (error) {
         // A losing finalizer adopts the winner instead of refusing settings the
-        // import already committed without.
+        // import already committed without. Only a refusal is adopted; any
+        // other failure is reported as it is.
+        if (!isExpectedDomainFailure(error)) throw error;
         const now = await store.latestPack(projectId);
-        if (now && !now.draft) return;
+        if (now && !now.draft) return "closed";
         throw error;
       }
     }
-    await store.commit(scope, projectId, requested, finishing);
+    const write = await store.commit(scope, projectId, requested, finishing, expectedVersion);
+    return write.committed ? "committed" : write.reason;
   }
 
   return {
-    async finalize(scope: ActorScope, projectId: string, requested: StoredGenerationDraft): Promise<FinalizeSetupResult> {
+    async finalize(scope: ActorScope, projectId: string, requested: StoredGenerationDraft, expectedVersion: number): Promise<FinalizeAnswer> {
       const project = await store.project(scope, projectId);
       if (!project) throw deps.notFound();
 
@@ -128,11 +155,15 @@ export function createGenerationSetup(deps: GenerationSetupDependencies) {
       const latest = await store.latestPack(projectId);
       // Commit writes the draft with the Project, so no pack means nothing to finalize.
       if (!latest) throw deps.notFound();
-      if (latest.draft) await commitOnce(scope, projectId, requested, project.createdByUserId === scope.actorUserId);
+      const outcome = latest.draft
+        ? await commitOnce(scope, projectId, requested, project.createdByUserId === scope.actorUserId, latest, expectedVersion)
+        : "closed";
 
       // Whichever transition won, continue with what it committed.
       const committed = await store.latestPack(projectId);
       if (!committed) throw deps.notFound();
+      // Still a draft, and a newer one than this tab's: show it instead.
+      if (outcome === "stale" && committed.draft) return staleAnswer(committed);
       if (committed.draft) {
         // Only a run binding the pack stops a commit of a draft.
         const boundRun = await store.latestRunId(projectId);

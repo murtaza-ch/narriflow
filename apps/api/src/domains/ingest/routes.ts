@@ -40,6 +40,12 @@ export interface IngestRouteDeps {
   ingestJobLifecycle(): Pick<IngestJobLifecycle, "retry">;
 }
 
+/** A browser Commit's answer: the Project and the Configure draft the server
+ * holds for it (on a replay, the first Commit's). */
+function commitAnswer(response: Awaited<ReturnType<typeof projectService.queueLinkIngest>>) {
+  return { project: response.project, queuedJobId: response.queuedJobId, draft: "draft" in response ? response.draft : null };
+}
+
 /** Every Brand Profile the picker can offer, not the default page of 24. */
 const PICKER_PROFILE_LIMIT = 100;
 
@@ -88,7 +94,7 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
       const { draft, ...input } = c.req.valid("json");
       const title = input.title?.trim() || (await projectService.fetchLinkTitle(input.url)) || undefined;
       const response = await projectService.queueLinkIngest(getActor(c), { ...input, title }, { draft });
-      return c.json(response, 202);
+      return c.json(commitAnswer(response), 202);
     })
 
     // The Drive access token is request data only: it is sealed on the Ingest Job and never returned or logged.
@@ -98,7 +104,7 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
         ...input,
         title: input.title?.trim() || undefined,
       }, { draft });
-      return c.json(response, 202);
+      return c.json(commitAnswer(response), 202);
     })
 
     .post("/ingest/rss/preview", validate("json", rssPreviewSchema), async (c) => {
@@ -141,7 +147,8 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     })
 
     // Draft and finalize are separate acceptances: a draft replaces the version it
-    // names, finalize commits once and always answers with the committed settings.
+    // names, finalize commits once and answers with the committed settings, or with
+    // the newer draft when it was made from an older one.
     .put("/projects/:id/generation/draft", validate("json", generationDraftSaveSchema), async (c) => {
       const { expectedVersion, ...draft } = c.req.valid("json");
       const result = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), draft, expectedVersion);
@@ -149,7 +156,8 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     })
 
     .post("/projects/:id/generation/finalize", validate("json", generationFinalizeSchema), async (c) => {
-      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), c.req.valid("json"));
+      const { expectedVersion, ...draft } = c.req.valid("json");
+      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), draft, expectedVersion);
       return c.json({ ok: true as const, ...result }, 200);
     })
 

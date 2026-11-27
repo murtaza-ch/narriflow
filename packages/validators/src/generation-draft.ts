@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { contentPackSchema } from "./content-pack";
+import { type ContentPack, contentPackSchema, parseStoredContentPack } from "./content-pack";
 import { finishingSettingsSchema } from "./finishing";
 import { sourceLanguageInputSchema } from "./language";
 
@@ -39,14 +39,33 @@ export const FIRST_CONFIGURE_DRAFT_VERSION = 1;
 
 /**
  * `ContentPack.configureDraft`: Configure's own record on a link or Drive
- * import's pack. While the pack is a draft it holds the draft version and the
- * Finishing switch; the commit keeps what it committed, so every finalize can
- * say what the import does with Finishing.
+ * import's pack. While the pack is a draft it holds the draft version, the
+ * language and the Finishing switch, so the pack row is the whole draft and
+ * one read returns a consistent one. The commit keeps what it committed, so
+ * every finalize can say what the import does with Finishing.
  */
 export const configureDraftRecordSchema = z
   .object({
     version: z.number().int().min(0),
+    /** As a Project stores it: null means detect the language. */
+    languageCode: z.string().min(1).nullable(),
     finishing: draftFinishingSchema.nullable(),
   })
   .strict();
 export type ConfigureDraftRecord = z.infer<typeof configureDraftRecordSchema>;
+
+/** A Configure draft as the server holds it: the settings and the version the next save is made against. */
+export type VersionedGenerationDraft = StoredGenerationDraft & { version: number };
+
+/** The settings a generation starts with: the Content Pack and the language as a Project stores it. */
+export type GenerationContentStart = { contentPack: ContentPack; languageCode: string | null };
+
+/**
+ * What a stored Content Pack row starts with: its settings and the language it
+ * runs in. Configure's pack keeps its own language (null detects it); any
+ * other pack runs in the Project's.
+ */
+export function storedPackStart(pack: { configureDraft?: unknown }, projectLanguageCode: string | null): GenerationContentStart {
+  const record = configureDraftRecordSchema.safeParse(pack.configureDraft);
+  return { contentPack: parseStoredContentPack(pack), languageCode: record.success ? record.data.languageCode : projectLanguageCode };
+}

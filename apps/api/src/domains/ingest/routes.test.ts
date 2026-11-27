@@ -173,10 +173,11 @@ describe("Configure step", () => {
     expect((saveGenerationDraft.mock.calls[0] as unknown[]).slice(2)).toEqual([expect.objectContaining({ finishing: null }), 2]);
     expect(finalizeGenerationSetup).not.toHaveBeenCalled();
 
-    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, setup);
+    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, expectedVersion: 3 });
     const finalized = await routes.request(finalize.path, finalize.init);
     expect(await finalized.json()).toEqual({ ok: true, ...committed });
     expect(finalizeGenerationSetup).toHaveBeenCalledTimes(1);
+    expect((finalizeGenerationSetup.mock.calls[0] as unknown[]).slice(2)).toEqual([expect.objectContaining({ finishing: null }), 3]);
     expect(saveGenerationDraft).toHaveBeenCalledTimes(1);
   });
 
@@ -191,18 +192,31 @@ describe("Configure step", () => {
     expect((saveGenerationDraft.mock.calls[0] as unknown[])[2]).toMatchObject({ finishing: { state: "off", settings: finishing } });
   });
 
+  test("a finalize names the draft version it was made from, and an older one is answered with the current draft", async () => {
+    const current = { ...setup, finishing: { ...draftFinishing, state: "on" }, version: 4 };
+    const finalizeGenerationSetup = mock(async () => ({ stale: true, draft: current }));
+    const routes = app({ projectService: { finalizeGenerationSetup } as never });
+    const unversioned = post(`/api/projects/${PROJECT_ID}/generation/finalize`, setup);
+    expect((await routes.request(unversioned.path, unversioned.init)).status).toBe(400);
+    const stale = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, expectedVersion: 2 });
+    const refused = await routes.request(stale.path, stale.init);
+    expect(refused.status).toBe(200);
+    expect(await refused.json()).toEqual({ ok: true, stale: true, draft: current });
+    expect((finalizeGenerationSetup.mock.calls[0] as unknown[])[3]).toBe(2);
+  });
+
   test("the Finishing switch rides with the finalize, and the answer carries the committed settings", async () => {
     const answer = { started: false, ingestStatus: "downloading", committed: configureDraft, finishing: "applied" };
     const finalizeGenerationSetup = mock(async () => answer);
     const routes = app({ projectService: { finalizeGenerationSetup } as never });
 
-    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, configureDraft);
+    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...configureDraft, expectedVersion: 1 });
     const finalized = await routes.request(finalize.path, finalize.init);
     expect(await finalized.json()).toEqual({ ok: true, ...answer });
     expect((finalizeGenerationSetup.mock.calls[0] as unknown[])[2]).toMatchObject({ finishing: draftFinishing });
 
     // Browser requests never name an Autopilot rule.
-    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...configureDraft, autopilotRuleId: PROJECT_ID });
+    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...configureDraft, expectedVersion: 1, autopilotRuleId: PROJECT_ID });
     expect((await routes.request(forged.path, forged.init)).status).toBe(400);
   });
 
@@ -211,12 +225,12 @@ describe("Configure step", () => {
     const routes = app({ projectService: { finalizeGenerationSetup } as never });
 
     for (const [languageCode, stored] of [["auto", null], ["", null], ["UR", "ur"]] as const) {
-      const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode, finishing: null });
+      const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode, finishing: null, expectedVersion: 1 });
       expect((await routes.request(finalize.path, finalize.init)).status).toBe(200);
       expect((finalizeGenerationSetup.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ languageCode: stored });
     }
 
-    const unknown = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode: "klingon", finishing: null });
+    const unknown = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode: "klingon", finishing: null, expectedVersion: 1 });
     expect((await routes.request(unknown.path, unknown.init)).status).toBe(400);
   });
 
@@ -230,10 +244,10 @@ describe("Configure step", () => {
       });
     });
     const routes = app({ projectService: { finalizeGenerationSetup } as never });
-    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, projectId: "other" });
+    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, expectedVersion: 1, projectId: "other" });
     expect((await routes.request(forged.path, forged.init)).status).toBe(400);
 
-    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, setup);
+    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, expectedVersion: 1 });
     const refused = await routes.request(finalize.path, finalize.init);
     expect(refused.status).toBe(402);
     expect(await refused.json()).toMatchObject({ error: "processing_video_too_long", details: { maxSeconds: 600 } });

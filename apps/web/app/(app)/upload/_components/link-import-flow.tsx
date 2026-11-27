@@ -2,18 +2,13 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  type BrandTemplateSummary,
-  type DraftFinishing,
-  FIRST_CONFIGURE_DRAFT_VERSION,
-  type GenerationMode,
-  type LinkProviderId,
-} from "@narriflow/validators";
+import { type BrandTemplateSummary, type DraftFinishing, type GenerationMode, type LinkProviderId } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
 import { useIntake } from "../_lib/intake-context";
 import { linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
 import type { ProcessingRange } from "../_lib/recipe-settings";
-import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { resumedRecipeForm, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { committedSetup } from "../_lib/configure-draft";
 import type { UploadBrandProfile } from "./brand-template-picker";
 import type { RecipeLooks } from "./recipe-picker";
 import type { DrivePick } from "../_lib/google-drive-picker";
@@ -95,7 +90,8 @@ export function LinkImportFlow({
   // Finishing is committed in Configure, never at Commit: a resumed draft keeps
   // the switch it was saved with, a fresh one takes the form's.
   const [finishing, setFinishing] = useState<DraftFinishing | null>(resumeData?.finishing ?? null);
-  const [draftVersion, setDraftVersion] = useState(resumeData?.draftVersion ?? FIRST_CONFIGURE_DRAFT_VERSION);
+  // Set from the server's draft: the resumed one, or the one Commit answers with.
+  const [draftVersion, setDraftVersion] = useState(resumeData?.draftVersion ?? 0);
   const [ingestStatus, setIngestStatus] = useState<IngestStageStatus>(
     resumeData?.ingestStatus ?? "queued",
   );
@@ -117,19 +113,19 @@ export function LinkImportFlow({
   }
 
   function handleCommitted(result: CommitStepResult) {
-    // Commit wrote the form's full settings and its Finishing switch as the
-    // first draft, so a reload reopens Configure as set. Which Recipe they
-    // came from stays in this tab.
-    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), {
-      applied: recipeForm.state.applied,
-      brandProfileId: recipeForm.state.settings.brandProfileId,
-    });
+    // Configure opens from the draft the server holds, as a reload would: on a
+    // replayed Commit that is the first Commit's, not this form's. Which
+    // Recipe the settings came from stays in this tab.
+    const kept = { applied: recipeForm.state.applied, brandProfileId: recipeForm.state.settings.brandProfileId };
+    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), kept);
+    const { draft } = result;
+    recipeForm.replace(resumedRecipeForm(draft, kept));
     setProjectId(result.projectId);
     setTitle(result.title);
-    setMode(result.mode);
-    setRange({ processingStartSec: result.processingStartSec, processingEndSec: result.processingEndSec });
-    setFinishing(result.finishing);
-    setDraftVersion(FIRST_CONFIGURE_DRAFT_VERSION);
+    setMode(draft.contentPack.mode);
+    setRange({ processingStartSec: draft.contentPack.processingStartSec, processingEndSec: draft.contentPack.processingEndSec });
+    setFinishing(draft.finishing);
+    setDraftVersion(draft.version);
     setSourceMediaUrl(linkUrl);
     setIngestStatus("queued");
     setIngestErrorCode(null);
@@ -174,6 +170,7 @@ export function LinkImportFlow({
       initialFinishing={finishing}
       draftVersion={draftVersion}
       canCommitFinishing={resumeData?.canCommitFinishing ?? true}
+      initialCommitted={resumeData ? committedSetup(resumeData) : null}
     />
   );
 }

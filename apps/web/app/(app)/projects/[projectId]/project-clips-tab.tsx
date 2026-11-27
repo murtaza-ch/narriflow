@@ -19,6 +19,8 @@ import { RenderStatusNotice } from "./render-status-notice";
 import { SourceHoverPreview } from "./source-hover-preview";
 import { SourceThumb } from "./source-thumb";
 import { useProjectGeneration } from "./use-project-generation";
+import { recipeLine } from "../../upload/_components/recipe-picker";
+import type { GenerationContentStart } from "@narriflow/validators";
 
 type CampaignPlan = ReturnType<typeof deriveCampaignActionPlan>;
 
@@ -114,13 +116,15 @@ export function ProjectClipsTab({
 	}
 
 	if (!view.transcriptReady) {
+		const committed = view.committedStart;
 		return (
 			<SetupCard
 				projectId={projectId}
 				kind="transcription"
+				committed={committed}
 				title="AI Transcription"
-				description="Queue transcription with the current clip preferences."
-				actionLabel={view.transcriptInFlight ? "Transcribing…" : "Start transcription"}
+				description={committed ? "This project starts with the settings it was submitted with." : "Queue transcription with the current clip preferences."}
+				actionLabel={view.transcriptInFlight ? "Transcribing…" : committed ? "Start with these settings" : "Start transcription"}
 				disabled={!view.isIngestReady || view.transcriptInFlight || view.planLimitMessage !== null}
 				canEdit={view.canEdit}
 				notice={
@@ -135,11 +139,17 @@ export function ProjectClipsTab({
 					</>
 				}
 				settings={
-					<AdvancedClipSettings
-						{...view.advancedSettings}
-						sourceLanguageEditable={true}
-						defaultSourceLanguageCode={project.languageCode}
-					/>
+					committed ? (
+						<Text fontSize="sm" color="fg.muted" px="3" py="2.5" borderRadius="l2" bg="bg.soft">
+							{recipeLine({ languageCode: committed.languageCode, contentPack: committed.contentPack, finishing: committed.finishing })}
+						</Text>
+					) : (
+						<AdvancedClipSettings
+							{...view.advancedSettings}
+							sourceLanguageEditable={true}
+							defaultSourceLanguageCode={project.languageCode}
+						/>
+					)
 				}
 			/>
 		);
@@ -203,6 +213,7 @@ export function ProjectClipsTab({
 function SetupCard({
 	projectId,
 	kind,
+	committed = null,
 	title,
 	description,
 	actionLabel,
@@ -213,6 +224,8 @@ function SetupCard({
 }: {
 	projectId: string;
 	kind: "transcription" | "detection";
+	/** A committed pack's settings: the start sends these, and the card shows them instead of a form. */
+	committed?: GenerationContentStart | null;
 	title: string;
 	description: string;
 	actionLabel: string;
@@ -221,7 +234,7 @@ function SetupCard({
 	notice?: ReactNode;
 	settings: ReactNode;
 }) {
-	const { pending, error, onSubmit } = useProjectGeneration(projectId, kind);
+	const { pending, error, onSubmit } = useProjectGeneration(projectId, kind, committed);
 	return (
 		<form onSubmit={onSubmit}>
 			<Stack gap="4">

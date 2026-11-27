@@ -7,6 +7,9 @@ import {
 	type CaptionPresetId,
 	defaultAspectRatioSchema,
 	deriveProjectPipeline,
+	finishingSettingsSchema,
+	type FinishingSettings,
+	type GenerationContentStart,
 	hasFeature,
 	isQuotaBlockedMidFlight,
 	MAX_INGEST_RETRY_ATTEMPTS,
@@ -14,6 +17,7 @@ import {
 	planFeatureRequirement,
 	planUpgradeHighlight,
 	type PricingTier,
+	storedPackStart,
 	workspaceAllowsCapability,
 } from "@narriflow/validators";
 import type { UpgradePrompt } from "../../_components/upgrade";
@@ -97,6 +101,16 @@ export function derivePlanFacts(pricingTier: PricingTier, isPersonalWorkspace: b
 }
 
 export type PlanFacts = ReturnType<typeof derivePlanFacts>;
+
+/** What a stored pack starts with, and the Finishing it runs; null when the row doesn't parse. */
+function committedPackStart(pack: unknown, projectLanguageCode: string | null) {
+	try {
+		const row = pack as { configureDraft?: unknown; finishing?: unknown };
+		return { ...storedPackStart(row, projectLanguageCode), finishing: finishingSettingsSchema.safeParse(row.finishing).data ?? null };
+	} catch {
+		return null;
+	}
+}
 
 export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord) {
 	const { access, usage, snapshot, clips, contentPack, creditUsage } = detail;
@@ -194,6 +208,11 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 	const isDraftPack = contentPack?.draft === true;
 	const hasCommittedPack = contentPack !== null && !isDraftPack;
 	const generationMode: "clip" | "caption_only" = contentPack?.mode === "caption_only" ? "caption_only" : "clip";
+	// A committed pack no run was started for (its start was refused) starts
+	// with its own settings: the page shows them read-only, never an editable
+	// form whose changes the start could not take.
+	const committedStart: (GenerationContentStart & { finishing: FinishingSettings | null }) | null =
+		hasCommittedPack && snapshot.activeRun === null ? committedPackStart(contentPack, project.languageCode) : null;
 
 	// Pipeline derivation from stored workflow and status data.
 	const activeRun = snapshot.activeRun;
@@ -281,6 +300,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		defaultAspectRatio,
 		advancedSettings,
 		isDraftPack,
+		committedStart,
 		generationMode,
 		activeRun,
 		runInFlight,

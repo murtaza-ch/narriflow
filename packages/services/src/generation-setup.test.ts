@@ -62,7 +62,7 @@ function fakeDatabase(options: { ingestStatus?: string }) {
       ...buildGenerationContentPack(),
       draft: true,
       finishing: null,
-      configureDraft: { version: FIRST_CONFIGURE_DRAFT_VERSION, finishing: on(FINISH_TOP_3) },
+      configureDraft: { version: FIRST_CONFIGURE_DRAFT_VERSION, languageCode: "en", finishing: on(FINISH_TOP_3) },
       createdAt: new Date(0),
     },
   ];
@@ -203,7 +203,7 @@ function harness(options: { ingestStatus?: string; admit?: (actorUserId: string,
 describe("Configure commits Finishing once", () => {
   test("Configure first: the pack, language and Finishing commit together, and the answer says what was committed", async () => {
     const h = harness();
-    const result = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8));
+    const result = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
     expect(result).toEqual({ started: false, ingestStatus: "downloading", committed: setup(on(FINISH_TOP_3), 8), finishing: "applied" });
     expect(h.latestPack()).toMatchObject({ draft: false, finishing: FINISH_TOP_3, clipCountTarget: 8, configureDraft: { finishing: on(FINISH_TOP_3) } });
     expect(h.project.languageCode).toBe("en");
@@ -215,7 +215,7 @@ describe("Configure commits Finishing once", () => {
 
   test("ingest first: finalize starts the generation and freezes its Finishing itself", async () => {
     const h = harness({ ingestStatus: "ready" });
-    const result = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)));
+    const result = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
     expect(result).toMatchObject({ started: true, ingestStatus: "ready", workflowRunId: "run-for-pack-1", finishing: "applied" });
     expect(h.triggers).toHaveLength(1);
     expect([...h.frozen.values()]).toEqual([{ actorUserId: CREATOR.actorUserId, settings: FINISH_TOP_3, settledOnFreeze: false }]);
@@ -227,13 +227,13 @@ describe("Configure commits Finishing once", () => {
 
   test("a generation that already ran without its Finishing gets it on the next finalize, transitioned at once", async () => {
     const h = harness();
-    await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)));
+    await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
     // The hand-off started the generation but never froze the Finishing, and the generation finished.
     await h.ingestReady({ freeze: false });
     h.runs[0]!.settled = true;
     expect(h.frozen.size).toBe(0);
 
-    const replay = await h.service.finalize(CREATOR, PROJECT, setup(null, 4));
+    const replay = await h.service.finalize(CREATOR, PROJECT, setup(null, 4), 1);
     expect(replay).toEqual({ started: true, ingestStatus: "ready", workflowRunId: "run-for-pack-1", committed: setup(on(FINISH_TOP_3)), finishing: "applied" });
     expect([...h.frozen.values()]).toEqual([{ actorUserId: CREATOR.actorUserId, settings: FINISH_TOP_3, settledOnFreeze: true }]);
     expect(h.triggers).toHaveLength(0);
@@ -241,15 +241,15 @@ describe("Configure commits Finishing once", () => {
 
   test("a retry after a lost response adopts what the first finalize committed, without accepting again", async () => {
     const h = harness();
-    const first = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8));
+    const first = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
     // The response is lost; the person tries again, even with other settings.
-    const retry = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_5), 4));
+    const retry = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_5), 4), 1);
     expect(retry).toEqual(first);
     expect(retry.committed.contentPack.clipCountTarget).toBe(8);
     expect(h.admitted).toHaveLength(1);
 
     await h.ingestReady();
-    const afterReady = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_5), 4));
+    const afterReady = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_5), 4), 1);
     expect(afterReady).toEqual({ ...first, started: true, ingestStatus: "ready", workflowRunId: "run-for-pack-1" });
   });
 
@@ -257,8 +257,8 @@ describe("Configure commits Finishing once", () => {
     const gate = deferred();
     const h = harness({ ingestStatus: "ready", admit: () => gate.promise });
     // Both read the draft and pass acceptance before either commits.
-    const a = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8));
-    const b = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_5), 4));
+    const a = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
+    const b = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_5), 4), 1);
     await Promise.resolve();
     gate.resolve();
     const [first, second] = await Promise.all([a, b]);
@@ -279,7 +279,7 @@ describe("Configure commits Finishing once", () => {
         if (refuse) throw new ExpectedDomainFailureError({ code: "credits_exhausted", kind: "payment_required", message: "No credits left", details: { remainingCredits: 0 } });
       },
     });
-    const refused = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8));
+    const refused = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
     expect(refused).toEqual({
       started: false,
       ingestStatus: "ready",
@@ -289,7 +289,7 @@ describe("Configure commits Finishing once", () => {
     });
     refuse = false;
     // Other settings on the retry change nothing: the commit stands.
-    const retry = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_5), 4));
+    const retry = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_5), 4), 1);
     expect(retry).toMatchObject({ started: true, committed: setup(on(FINISH_TOP_3), 8), finishing: "applied" });
     expect(h.frozen.size).toBe(1);
   });
@@ -303,7 +303,7 @@ describe("the Finishing switch in the draft", () => {
     // Nothing is accepted by a draft write.
     expect(h.admitted).toHaveLength(0);
 
-    const result = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_3), 6));
+    const result = await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_3), 6), 2);
     expect(result).toMatchObject({ started: false, committed: { finishing: off(FINISH_TOP_3) }, finishing: "skipped" });
     expect(h.latestPack()).toMatchObject({ draft: false, finishing: null });
     expect(h.admitted).toHaveLength(0);
@@ -311,7 +311,23 @@ describe("the Finishing switch in the draft", () => {
 
   test("an import with no Finishing says none", async () => {
     const h = harness();
-    expect(await h.service.finalize(CREATOR, PROJECT, setup(null))).toMatchObject({ committed: { finishing: null }, finishing: "none" });
+    expect(await h.service.finalize(CREATOR, PROJECT, setup(null), 1)).toMatchObject({ committed: { finishing: null }, finishing: "none" });
+  });
+});
+
+describe("the draft is one value on the pack", () => {
+  test("the language is saved and committed with the pack and its version, so one row says what the draft is", async () => {
+    const h = harness();
+    const spanish = { ...setup(off(FINISH_TOP_3), 6), languageCode: "es" };
+    expect(await h.service.saveDraft(CREATOR, PROJECT, spanish, 1)).toEqual({ saved: true, version: 2 });
+    expect(h.latestPack()).toMatchObject({ clipCountTarget: 6, configureDraft: { version: 2, languageCode: "es", finishing: off(FINISH_TOP_3) } });
+
+    await h.service.finalize(CREATOR, PROJECT, { ...setup(on(FINISH_TOP_3), 8), languageCode: null }, 2);
+    expect(h.latestPack()).toMatchObject({ draft: false, configureDraft: { version: 3, languageCode: null } });
+    // The Project's own column is only what runs read; the committed answer comes from the pack.
+    h.project.languageCode = "en";
+    h.runs.push({ id: "run-for-pack-1", projectId: PROJECT, contentPackId: "pack-1", stage: "stt", settled: false, updatedAt: 99 });
+    expect((await h.service.finalize(CREATOR, PROJECT, setup(null), 1)).committed.languageCode).toBeNull();
   });
 });
 
@@ -342,23 +358,61 @@ describe("draft saves apply in version order", () => {
     const late = deferred();
     h.gates.push(late.promise);
     const delayed = h.service.saveDraft(CREATOR, PROJECT, setup(null, 4), 1);
-    await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8));
+    await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
     late.resolve();
     expect(await delayed).toEqual({ saved: false, reason: "closed" });
     expect(h.latestPack()).toMatchObject({ draft: false, finishing: FINISH_TOP_3, clipCountTarget: 8 });
   });
 });
 
+describe("a finalize is made against the draft version it was made from", () => {
+  test("one made against an older draft commits nothing and answers with the current draft", async () => {
+    const h = harness({ ingestStatus: "ready" });
+    // Another tab switched Finishing off.
+    expect(await h.service.saveDraft(CREATOR, PROJECT, setup(off(FINISH_TOP_3), 6), 1)).toEqual({ saved: true, version: 2 });
+    const stale = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
+    expect(stale).toEqual({ stale: true, draft: { ...setup(off(FINISH_TOP_3), 6), version: 2 } });
+    expect(h.latestPack()).toMatchObject({ draft: true, configureDraft: { version: 2 } });
+    expect(h.admitted).toHaveLength(0);
+    expect(h.triggers).toHaveLength(0);
+    // Made against the draft it now shows, it commits.
+    expect(await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 2)).toMatchObject({ started: true, finishing: "applied" });
+  });
+
+  test("a save that lands while the finalize is being accepted makes the finalize stale, under the Project lock", async () => {
+    const checking = deferred();
+    const release = deferred();
+    const h = harness({
+      admit: async () => {
+        checking.resolve();
+        await release.promise;
+      },
+    });
+    const finalize = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
+    await checking.promise;
+    expect(await h.service.saveDraft(CREATOR, PROJECT, setup(off(FINISH_TOP_3), 6), 1)).toEqual({ saved: true, version: 2 });
+    release.resolve();
+    expect(await finalize).toEqual({ stale: true, draft: { ...setup(off(FINISH_TOP_3), 6), version: 2 } });
+    expect(h.latestPack()).toMatchObject({ draft: true, finishing: null, configureDraft: { version: 2, finishing: off(FINISH_TOP_3) } });
+  });
+
+  test("once committed, a replay with any version answers with what was committed", async () => {
+    const h = harness();
+    const first = await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3), 8), 1);
+    expect(await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_5), 4), 0)).toEqual(first);
+  });
+});
+
 describe("only the import's creator commits Finishing", () => {
   test("anyone else finalizing commits the import without it, and every answer says why", async () => {
     const h = harness({ ingestStatus: "ready" });
-    const result = await h.service.finalize(EDITOR, PROJECT, setup(on(FINISH_TOP_3)));
+    const result = await h.service.finalize(EDITOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
     expect(result).toMatchObject({ started: true, committed: { finishing: on(FINISH_TOP_3) }, finishing: "dropped_not_creator" });
     expect(h.latestPack()).toMatchObject({ draft: false, finishing: null });
     expect(h.admitted).toHaveLength(0);
     expect(h.frozen.size).toBe(0);
     // The creator's later finalize, in another tab, is told the same.
-    expect(await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)))).toEqual(result);
+    expect(await h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)), 1)).toEqual(result);
   });
 
   test("a creator whose acceptance fails after an editor committed adopts that commit instead of the refusal", async () => {
@@ -372,12 +426,30 @@ describe("only the import's creator commits Finishing", () => {
         throw new ExpectedDomainFailureError({ code: "queue_account_unavailable", kind: "conflict", message: "Reconnect the account" });
       },
     });
-    const creator = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)));
+    const creator = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
     await checking.promise;
-    const editor = await h.service.finalize(EDITOR, PROJECT, setup(on(FINISH_TOP_3)));
+    const editor = await h.service.finalize(EDITOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
     refuse.resolve();
     expect(await creator).toEqual(editor);
     expect(editor).toMatchObject({ started: true, finishing: "dropped_not_creator" });
+  });
+
+  test("an unexpected failure during acceptance is reported, even when another finalizer committed meanwhile", async () => {
+    const checking = deferred();
+    const fail = deferred();
+    const h = harness({
+      ingestStatus: "ready",
+      admit: async () => {
+        checking.resolve();
+        await fail.promise;
+        throw new Error("connection terminated");
+      },
+    });
+    const creator = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
+    await checking.promise;
+    await h.service.finalize(EDITOR, PROJECT, setup(on(FINISH_TOP_3)), 1);
+    fail.resolve();
+    await expect(creator).rejects.toThrow("connection terminated");
   });
 
   test("a refused acceptance with no other commit commits nothing, so the person can change the settings and try again", async () => {
@@ -386,8 +458,8 @@ describe("only the import's creator commits Finishing", () => {
         throw new ExpectedDomainFailureError({ code: "plan_feature_required", kind: "payment_required", message: "Finishing needs Pro" });
       },
     });
-    await expect(h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)))).rejects.toMatchObject({ code: "plan_feature_required" });
+    await expect(h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)), 1)).rejects.toMatchObject({ code: "plan_feature_required" });
     expect(h.latestPack()).toMatchObject({ draft: true, configureDraft: { version: 1 } });
-    expect(await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_3)))).toMatchObject({ finishing: "skipped" });
+    expect(await h.service.finalize(CREATOR, PROJECT, setup(off(FINISH_TOP_3)), 1)).toMatchObject({ finishing: "skipped" });
   });
 });

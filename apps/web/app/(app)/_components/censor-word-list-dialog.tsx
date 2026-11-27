@@ -756,7 +756,8 @@ export function CensorWordListDialog({
     setBusy(true);
     setProjectDraft(next);
     try {
-      onProjectTermsChange?.(await project.save(next));
+      const saved = await project.save(next);
+      onProjectTermsChange?.(saved);
       return true;
     } catch (error) {
       fail("Project words not saved", error instanceof Error ? error.message : UNCHANGED);

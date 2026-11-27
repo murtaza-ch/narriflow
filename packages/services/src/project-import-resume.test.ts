@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { buildGenerationContentPack, finishingSettingsSchema } from "@narriflow/validators";
 import { ProjectService } from "./project.service";
 
 const scope = { actorUserId: "user-test", workspaceId: "workspace-test" };
@@ -13,3 +14,62 @@ for (const sourceType of ["youtube", "upload", "rss"]) {
     expect(await ProjectService.prototype.getLinkResume.call(service, scope, "p1")).toEqual({ outcome: "open_project" });
   });
 }
+
+const FINISHING = finishingSettingsSchema.parse({ topClips: 3, minScore: 70 });
+const draftFinishing = { state: "on", settings: FINISHING, recipe: null, reviewRoundsOnlyInAutopilot: false };
+
+function linkImport(options: { ingestStatus: string; projectLanguage: string | null; pack: Record<string, unknown> }) {
+  return {
+    requireActor: async () => {},
+    getProjectSnapshot: async () => ({
+      project: {
+        id: "p1",
+        title: "Episode 12",
+        sourceType: "youtube",
+        sourceProvider: "youtube",
+        sourceMediaUrl: "https://www.youtube.com/watch?v=abc",
+        sourceInput: "https://youtu.be/abc",
+        // Read apart from the pack: it can lag a draft save that landed in between.
+        languageCode: options.projectLanguage,
+        ingestStatus: options.ingestStatus,
+        ingestErrorCode: null,
+        createdByUserId: scope.actorUserId,
+      },
+      activeRun: null,
+      ingestJobType: "youtube_import",
+    }),
+    getLatestContentPack: async () => ({ ...buildGenerationContentPack({ clipCountTarget: 7 }), finishing: null, ...options.pack }),
+  } as unknown as ProjectService;
+}
+
+test("a resumed draft's language, settings, switch and version all come from the pack row", async () => {
+  const service = linkImport({
+    ingestStatus: "downloading",
+    projectLanguage: "en",
+    pack: { draft: true, configureDraft: { version: 3, languageCode: "es", finishing: draftFinishing } },
+  });
+  const result = await ProjectService.prototype.getLinkResume.call(service, scope, "p1");
+  expect(result).toMatchObject({
+    outcome: "resume",
+    data: { languageCode: "es", draftVersion: 3, finishing: draftFinishing, contentPack: { clipCountTarget: 7 }, committed: null },
+  });
+});
+
+test("a link import committed but not started once ingest is ready reopens its committed settings read-only", async () => {
+  const service = linkImport({
+    ingestStatus: "ready",
+    projectLanguage: "en",
+    pack: { draft: false, finishing: FINISHING, configureDraft: { version: 4, languageCode: "en", finishing: draftFinishing } },
+  });
+  const result = await ProjectService.prototype.getLinkResume.call(service, scope, "p1");
+  expect(result).toMatchObject({ outcome: "resume", data: { committed: { finishing: "applied" }, finishing: draftFinishing, draftVersion: 4 } });
+});
+
+test("a committed link import still importing opens its Project, which continues it", async () => {
+  const service = linkImport({
+    ingestStatus: "downloading",
+    projectLanguage: "en",
+    pack: { draft: false, finishing: FINISHING, configureDraft: { version: 4, languageCode: "en", finishing: draftFinishing } },
+  });
+  expect(await ProjectService.prototype.getLinkResume.call(service, scope, "p1")).toEqual({ outcome: "open_project" });
+});

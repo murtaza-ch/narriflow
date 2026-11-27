@@ -138,7 +138,7 @@ describe("addEmojis generation setting", () => {
     expect(contentPackSchema.parse(on)).toEqual(on);
     expect(parseStoredContentPack({ ...on, id: "row", draft: false, createdAt: new Date() })).toEqual(on);
     expect(generateProjectRequestSchema.parse({ contentPack: on }).contentPack.addEmojis).toBe(true);
-    expect(generationFinalizeSchema.parse({ contentPack: on, languageCode: null, finishing: null }).contentPack.addEmojis).toBe(true);
+    expect(generationFinalizeSchema.parse({ contentPack: on, languageCode: null, finishing: null, expectedVersion: 1 }).contentPack.addEmojis).toBe(true);
     expect(rssImportRequestSchema.parse({ rssUrl: "https://example.com/feed.xml", episodeIds: ["e1"], commitToken: KEY, contentPack: on, languageCode: null }).contentPack.addEmojis).toBe(true);
     expect(regenerateClipsRequestSchema.parse({ contentPack: on }).contentPack.addEmojis).toBe(true);
     expect(recipeInputSchema.parse({ name: "Show", contentPack: on }).contentPack.addEmojis).toBe(true);

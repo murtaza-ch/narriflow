@@ -36,6 +36,7 @@ import {
   sourceRecipe,
   type UploadRecipeContext,
   type UploadRecipeForm,
+  type UploadRecipeFormState,
 } from "../_lib/upload-recipe-form";
 
 /** How a Recipe's clips look, drawn small: built-in style it names, else its brand's look, else the Workspace default look. */
@@ -452,12 +453,15 @@ export function RecipeSetup({
   looks,
   brand,
   variant,
+  onApplied,
 }: {
   form: UploadRecipeForm;
   context: UploadRecipeContext;
   looks: RecipeLooks;
   brand?: ReactNode;
   variant?: "pair" | "bar";
+  /** Called with the form a choice, Apply latest or Reset filled, for a step that keeps its own Finishing (Configure). */
+  onApplied?: (state: UploadRecipeFormState) => void;
 }) {
   const runtime = useApiRuntime();
   const { scope } = useIntake();
@@ -526,10 +530,12 @@ export function RecipeSetup({
     }
   }
 
-  const choose = (choice: RecipeChoice | null) => {
+  // Applying always runs; only then is a step that keeps its own Finishing told.
+  const applied = (state: UploadRecipeFormState) => {
     setConflict(false);
-    form.choose(choice);
+    onApplied?.(state);
   };
+  const choose = (choice: RecipeChoice | null) => applied(form.choose(choice));
 
   return (
     <RecipeSetupView
@@ -543,10 +549,7 @@ export function RecipeSetup({
       canEdit={canEdit}
       busy={busy}
       onChoose={choose}
-      onReset={() => {
-        setConflict(false);
-        form.reset();
-      }}
+      onReset={() => applied(form.reset())}
       onUpdate={() => void update()}
       onSaveAs={saveAs}
       brand={brand}

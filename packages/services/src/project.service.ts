@@ -37,6 +37,7 @@ import {
 } from "./processing-usage";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { ingestAcquisitionSchema } from "@narriflow/validators/execution";
 import type {
 	Project,
 	Transcript as PrismaTranscript,
@@ -82,13 +83,13 @@ import {
 	userErrorMessage,
 	type TranscriptExportFormat,
 	type TranscriptSnapshot,
-	configureDraftRecordSchema,
 	FIRST_CONFIGURE_DRAFT_VERSION,
+	storedPackStart,
 	type GenerationDraft,
 } from "@narriflow/validators";
 import {
 	RESUMABLE_INGEST_STATUSES,
-	type FinalizeSetupResult,
+	type FinalizeAnswer,
 	type GenerationDraftSaveResult,
 	type LinkResumeData,
 	type LinkResumeResult,
@@ -133,8 +134,8 @@ import {
 	settleFinishedGenerationFinishing,
 } from "./generation-finishing";
 import { admitFirstPartyFinishing } from "./first-party-finishing";
-import { createGenerationSetup } from "./generation-setup";
-import { createPrismaGenerationSetupStore } from "./generation-setup-runtime";
+import { committedFinishingOutcome, createGenerationSetup } from "./generation-setup";
+import { configureDraftRecord, createPrismaGenerationSetupStore, storedConfigureDraft } from "./generation-setup-runtime";
 
 type ProjectAccessResult = "owned" | "forbidden" | "missing";
 
@@ -208,6 +209,7 @@ export const projectFailureCatalog = {
 	idempotency_key_required: "invalid",
 	ingest_job_missing: "unavailable",
 	generation_settings_conflict: "conflict",
+	generation_settings_committed: "conflict",
 	link_unsupported_source: "unprocessable",
 	project_access_denied: "forbidden",
 	project_has_active_publication: "conflict",
@@ -390,6 +392,17 @@ async function freezeRequestedFinishing(
 		);
 	if (reused && frozen.created)
 		await settleFinishedGenerationFinishing(tx, projectId, originRunId);
+}
+
+/** The Project's latest pack when it is committed and no run was started for it, with what it starts with. */
+async function unboundCommittedPack(tx: Prisma.TransactionClient, projectId: string) {
+	const latest = await tx.contentPack.findFirst({
+		where: { projectId },
+		orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+		include: { project: { select: { languageCode: true } }, _count: { select: { workflowRuns: true } } },
+	});
+	if (!latest || latest.draft || latest._count.workflowRuns > 0) return null;
+	return { id: latest.id, start: storedPackStart(latest, latest.project.languageCode) };
 }
 
 export class ProjectService {
@@ -653,25 +666,27 @@ export class ProjectService {
 		const snapshot = await this.getProjectSnapshot(scope, projectId);
 		if (!snapshot.project) return { outcome: "restart" };
 		if (snapshot.activeRun) return { outcome: "open_project" };
-		const draftPack = await this.getLatestContentPack(scope, projectId);
-		// Finalize can commit settings while ingest is still queued. Refreshing
-		// then must resume processing, including file/RSS imports with no run yet.
-		if (draftPack?.draft === false) return { outcome: "open_project" };
-		if (
-			snapshot.project.sourceType !== "youtube" &&
-			snapshot.project.sourceType !== "link"
-		) {
+		const pack = await this.getLatestContentPack(scope, projectId);
+		const linkImport = snapshot.project.sourceType === "youtube" || snapshot.project.sourceType === "link";
+		// The whole draft (settings, language, switch, version) is this one row.
+		const draft = pack ? storedConfigureDraft(pack) : null;
+		if (pack?.draft === false) {
+			// Finalize can commit settings while ingest is still queued. Refreshing
+			// then must resume processing, including file/RSS imports with no run
+			// yet. A link import whose start was refused once ingest was ready
+			// reopens its committed settings read-only, with Try again.
+			if (!linkImport || !draft || snapshot.project.ingestStatus !== "ready") return { outcome: "open_project" };
+		} else if (!pack || !linkImport || !draft) {
+			// queueLinkIngest writes the draft pack atomically with the Project, so
+			// a missing one leaves nothing sane to rehydrate.
 			return { outcome: "restart" };
 		}
-		// queueLinkIngest writes the draft pack atomically with the Project, so a
-		// missing one leaves nothing sane to rehydrate.
-		if (!draftPack) return { outcome: "restart" };
 		const ingestStatus = (RESUMABLE_INGEST_STATUSES as readonly string[]).includes(
 			snapshot.project.ingestStatus,
 		)
 			? (snapshot.project.ingestStatus as LinkResumeData["ingestStatus"])
 			: "queued";
-		const configure = draftPack.configureDraft === null ? null : (configureDraftRecordSchema.safeParse(draftPack.configureDraft).data ?? null);
+		const committedFinishing = pack.finishing === null ? null : (finishingSettingsSchema.safeParse(pack.finishing).data ?? null);
 		return {
 			outcome: "resume",
 			data: {
@@ -680,14 +695,17 @@ export class ProjectService {
 				sourceProvider: snapshot.project.sourceProvider,
 				sourceMediaUrl: snapshot.project.sourceMediaUrl,
 				sourceInput: snapshot.project.sourceInput,
-				languageCode: snapshot.project.languageCode,
+				languageCode: draft.languageCode,
 				ingestStatus,
 				ingestErrorCode: snapshot.project.ingestErrorCode,
 				ingestFromDrivePicker: snapshot.ingestJobType === "drive_import",
-				contentPack: parseStoredContentPack(draftPack),
-				finishing: configure?.finishing ?? null,
-				draftVersion: configure?.version ?? 0,
+				contentPack: draft.contentPack,
+				finishing: draft.finishing,
+				draftVersion: draft.version,
 				canCommitFinishing: snapshot.project.createdByUserId === scope.actorUserId,
+				committed: pack.draft
+					? null
+					: { finishing: committedFinishingOutcome({ finishing: committedFinishing, configure: { version: draft.version, languageCode: draft.languageCode, finishing: draft.finishing } }) },
 			},
 		};
 	}
@@ -1157,7 +1175,22 @@ export class ProjectService {
 					return { workflowRunId: reusable.id, acceptedAt: reusable.updatedAt };
 				}
 			}
-			const contentPackId = options.existingContentPackId ?? null;
+			// A pack committed for this Project whose start was refused (Configure,
+			// an import hand-off) starts as committed, with its language and
+			// Finishing: the Project page's start never replaces it with a fresh
+			// pack built from the form.
+			const committed = options.existingContentPackId || parsed.forceRegenerate ? null : await unboundCommittedPack(tx, projectId);
+			// Its settings are fixed: a start that names others is refused, never run without them.
+			if (
+				committed &&
+				(operationFingerprint(committed.start.contentPack) !== operationFingerprint(parseStoredContentPack(parsed.contentPack)) ||
+					committed.start.languageCode !== storedLanguageCode(parsed.languageCode))
+			)
+				throw new ProjectServiceError(
+					"generation_settings_committed",
+					"This project already has its settings. Start it with those settings.",
+				);
+			const contentPackId = options.existingContentPackId ?? committed?.id ?? null;
 			assertExecutionAdmissionOpen(admission);
 			const admitted = await getWorkflowRunLifecycle().admitTranscript(
 				{
@@ -1167,7 +1200,7 @@ export class ProjectService {
 					contentPack: contentPackId
 						? undefined
 						: parseStoredContentPack(parsed.contentPack),
-					languageCode: storedLanguageCode(parsed.languageCode),
+					languageCode: committed ? undefined : storedLanguageCode(parsed.languageCode),
 					transcriptProvider: STT_PROVIDER,
 					transcriptProviderModel: STT_PROVIDER_MODEL,
 				},
@@ -1292,12 +1325,14 @@ export class ProjectService {
 		if (options.recipe && (!options.mutation || options.generationContext || parsed.brandProfileId !== undefined)) {
 			throw new Error("A Recipe replaces the generation context and Brand Profile of an integration request");
 		}
-		const replayExisting = async (existing: Project & { ingestJobs: Array<{ id: string }> }) => {
+		const replayExisting = async (existing: Project & { ingestJobs: Array<{ id: string; payload: Prisma.JsonValue }> }) => {
 			if (existing.workspaceId !== actor.workspaceId) throw new ProjectNotFoundError();
 			const job = existing.ingestJobs[0];
 			if (!job) throw new ProjectServiceError("ingest_job_missing", "The ingest job is unavailable.");
 			await prisma.$transaction(tx => getIngestJobLifecycle().queueExecutionWithinTransaction(tx, job.id));
-			return { project: toProjectSnapshot(existing), queuedJobId: job.id };
+			// A replayed Commit answers with the draft the first one stored (and any
+			// save since), never the retry's settings, which the server did not take.
+			return { project: toProjectSnapshot(existing), queuedJobId: job.id, draft: draft ? await this.storedLinkDraft(existing.id, job.payload) : null };
 		};
 
 		// Idempotent replay: the same commit token returns the already-created
@@ -1392,7 +1427,7 @@ export class ProjectService {
 					projectId: createdProject.id,
 					...(generationContext ? intakeContentPackData(generationContext) : parseStoredContentPack(pack)),
 					draft: !generationContext,
-					...(draft && { configureDraft: { version: FIRST_CONFIGURE_DRAFT_VERSION, finishing: draft.finishing } as Prisma.InputJsonValue }),
+					...(draft && { configureDraft: configureDraftRecord({ ...draft, languageCode: storedLanguageCode(draft.languageCode) }, FIRST_CONFIGURE_DRAFT_VERSION) as Prisma.InputJsonValue }),
 				},
 			});
 			const createdJob = await getIngestJobLifecycle().enqueue(tx, {
@@ -1401,7 +1436,7 @@ export class ProjectService {
 				acquisition: freezeIngestAcquisition({ id: createdPack.id, draft: createdPack.draft, captionedVideo: parseStoredContentPack(createdPack).captionedVideo ?? null }),
 			});
 
-			return { project: createdProject, jobId: createdJob.id };
+			return { project: createdProject, jobId: createdJob.id, draft: draft ? storedConfigureDraft(createdPack) : null };
 		};
 		if (options.mutation) {
 			const mutation = options.mutation;
@@ -1448,6 +1483,7 @@ export class ProjectService {
 			return {
 				project: toProjectSnapshot(created.project),
 				queuedJobId: created.jobId,
+				draft: created.draft,
 			};
 		} catch (error) {
 			if (isUniqueConstraintError(error) && parsed.commitToken) {
@@ -1859,6 +1895,21 @@ export class ProjectService {
 		});
 	}
 
+	/**
+	 * The Configure draft of the pack a link Commit wrote, named by its ingest
+	 * job's acquisition (a retried job keeps it). A later generation's pack,
+	 * which has no Configure record, never answers a replay.
+	 */
+	private async storedLinkDraft(projectId: string, jobPayload: Prisma.JsonValue) {
+		const acquisition = jobPayload && typeof jobPayload === "object" && !Array.isArray(jobPayload) ? jobPayload.acquisition : null;
+		const packId = ingestAcquisitionSchema.safeParse(acquisition).data?.contentPackId;
+		const pack = packId ? await this.requirePrisma().contentPack.findFirst({ where: { id: packId, projectId } }) : null;
+		const draft = pack ? storedConfigureDraft(pack) : null;
+		// Commit writes the draft with the Project and names it on its job, so a replay always finds it.
+		if (!draft) throw new Error("A link Commit's pack has no Configure draft");
+		return draft;
+	}
+
 	async getLatestContentPack(scope: ActorScope, projectId: string) {
 		await this.requireActor(scope, "content.view");
 		const prisma = this.requirePrisma();
@@ -2007,9 +2058,9 @@ export class ProjectService {
 	 * At least one side therefore sees both facts, and the deterministic
 	 * idempotency key collapses a double-claim to one run.
 	 */
-	async finalizeGenerationSetup(scope: ActorScope, projectId: string, draft: GenerationDraft): Promise<FinalizeSetupResult> {
+	async finalizeGenerationSetup(scope: ActorScope, projectId: string, draft: GenerationDraft, expectedVersion: number): Promise<FinalizeAnswer> {
 		await this.requireActor(scope, "processing.consume");
-		return this.generationSetup().finalize(scope, projectId, { ...draft, languageCode: storedLanguageCode(draft.languageCode) });
+		return this.generationSetup().finalize(scope, projectId, { ...draft, languageCode: storedLanguageCode(draft.languageCode) }, expectedVersion);
 	}
 
 	/**

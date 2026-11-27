@@ -6,22 +6,37 @@ import {
   type FinishingSettings,
   type StoredGenerationDraft,
   parseStoredContentPack,
+  type VersionedGenerationDraft,
 } from "@narriflow/validators";
 import type { ActorScope } from "./actor-scope";
 import { requireExecutionAdmissionOpen } from "./execution-admission";
 import { freezeCommittedPackOnItsGeneration } from "./generation-finishing";
 import type { GenerationSetupStore } from "./generation-setup";
+import { lockWorkspaceUsage, PROCESSING_USAGE_TRANSACTION } from "./processing-usage";
 import { accessibleProjectWhere } from "./project-access";
 
 type SetupPrisma = Pick<PrismaClient, "$transaction" | "project" | "workflowRun" | "contentPack">;
 
-function packData(draft: StoredGenerationDraft, isDraft: boolean, record: ConfigureDraftRecord) {
+/** Configure's record for `draft` at `version`: the language and switch travel with the pack. */
+export function configureDraftRecord(draft: StoredGenerationDraft, version: number): ConfigureDraftRecord {
+  return { version, languageCode: draft.languageCode, finishing: draft.finishing };
+}
+
+function packData(draft: StoredGenerationDraft, isDraft: boolean, version: number) {
   const parsed = parseStoredContentPack(draft.contentPack);
-  return { ...parsed, captionedVideo: parsed.captionedVideo ?? Prisma.DbNull, draft: isDraft, configureDraft: record as Prisma.InputJsonValue };
+  return { ...parsed, captionedVideo: parsed.captionedVideo ?? Prisma.DbNull, draft: isDraft, configureDraft: configureDraftRecord(draft, version) as Prisma.InputJsonValue };
 }
 
 function configureRecord(value: Prisma.JsonValue): ConfigureDraftRecord | null {
   return value === null ? null : (configureDraftRecordSchema.safeParse(value).data ?? null);
+}
+
+/** The Configure draft one pack row holds (settings, language, switch and
+ * version from the same row), or null when the pack is not Configure's. */
+export function storedConfigureDraft(pack: { configureDraft: Prisma.JsonValue }): VersionedGenerationDraft | null {
+  const record = configureRecord(pack.configureDraft);
+  if (!record) return null;
+  return { contentPack: parseStoredContentPack(pack), languageCode: record.languageCode, finishing: record.finishing, version: record.version };
 }
 
 /**
@@ -70,13 +85,15 @@ export function createPrismaGenerationSetupStore(
       });
       if (!pack) return null;
       const finishing = pack.finishing === null ? null : (finishingSettingsSchema.safeParse(pack.finishing).data ?? null);
+      const configure = configureRecord(pack.configureDraft);
       return {
         id: pack.id,
         draft: pack.draft,
         contentPack: parseStoredContentPack(pack),
-        languageCode: pack.project.languageCode,
+        // Configure's pack carries its own language; any other pack runs with the Project's.
+        languageCode: configure ? configure.languageCode : pack.project.languageCode,
         finishing,
-        configure: configureRecord(pack.configureDraft),
+        configure,
       };
     },
 
@@ -86,27 +103,41 @@ export function createPrismaGenerationSetupStore(
         if (!current) return { saved: false, reason: "closed" } as const;
         if (current.version !== expectedVersion) return { saved: false, reason: "stale", version: current.version } as const;
         const version = current.version + 1;
-        await writeLocked(tx, current.id, packData(draft, true, { version, finishing: draft.finishing }));
+        await writeLocked(tx, current.id, packData(draft, true, version));
         await tx.project.update({ where: projectWhere(scope, projectId), data: { languageCode: draft.languageCode, updatedByUserId: scope.actorUserId } });
         return { saved: true, version } as const;
       }),
 
-    commit: (scope, projectId, draft, finishing: FinishingSettings | null) =>
+    commit: (scope, projectId, draft, finishing: FinishingSettings | null, expectedVersion) =>
       prisma.$transaction(async (tx) => {
         await requireExecutionAdmissionOpen(tx);
         const current = await lockedDraft(tx, projectId);
-        if (!current) return false;
+        if (!current) return { committed: false, reason: "closed" } as const;
+        // A save landed after this finalize read the draft: commit nothing over it.
+        if (current.version !== expectedVersion) return { committed: false, reason: "stale" } as const;
         await writeLocked(tx, current.id, {
-          ...packData(draft, false, { version: current.version + 1, finishing: draft.finishing }),
+          ...packData(draft, false, current.version + 1),
           finishing: finishing ? (finishingSettingsSchema.parse(finishing) as Prisma.InputJsonValue) : Prisma.DbNull,
         });
         await tx.project.update({ where: projectWhere(scope, projectId), data: { languageCode: draft.languageCode, updatedByUserId: scope.actorUserId } });
-        return true;
+        return { committed: true } as const;
       }),
 
     ingestStatus: async (projectId) =>
       (await prisma.project.findUnique({ where: { id: projectId }, select: { ingestStatus: true } }))?.ingestStatus ?? "queued",
 
-    freezeFinishing: (projectId, packId) => prisma.$transaction((tx) => freezeOnGeneration(tx, { projectId, contentPackId: packId })),
+    // The ingest hand-off's fence, in its order: the Execution Epoch, the
+    // Workspace usage lock, then the Project generation lock. A generation's
+    // settlement holds the usage lock (shared) while it transitions Finishing,
+    // so it either sees the row this inserts or runs after and finds it.
+    freezeFinishing: (projectId, packId) =>
+      prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id" = 1 FOR SHARE`;
+        const project = await tx.project.findUnique({ where: { id: projectId }, select: { workspaceId: true } });
+        if (!project) return;
+        await lockWorkspaceUsage(tx, project.workspaceId);
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${projectId}, 0)) IS NULL AS "locked"`;
+        await freezeOnGeneration(tx, { projectId, contentPackId: packId });
+      }, PROCESSING_USAGE_TRANSACTION),
   };
 }

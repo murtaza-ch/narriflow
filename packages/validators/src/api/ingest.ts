@@ -4,7 +4,7 @@ import { driveIngestSchema, rssImportSchema } from "../ingest";
 import { sourceLanguageInputSchema } from "../language";
 import { detectLinkProvider, linkIngestSchema } from "../link-providers";
 import { finishingSettingsSchema } from "../finishing";
-import { type DraftFinishing, type GenerationDraftInput, generationDraftSchema, type StoredGenerationDraft } from "../generation-draft";
+import { type DraftFinishing, generationDraftSchema, type StoredGenerationDraft, type VersionedGenerationDraft } from "../generation-draft";
 
 // Commit token: the browser mints one per import before its first attempt. It is the
 // intake's native idempotency identity (a repeated submit collapses on the Project),
@@ -46,9 +46,10 @@ export type GenerationDraftSaveResult =
   | { saved: false; reason: "stale"; version: number }
   | { saved: false; reason: "closed" };
 
-/** `POST /api/projects/:id/generation/finalize`: Configure's settings, committed once. */
-export const generationFinalizeSchema = generationDraftSchema;
-export type GenerationFinalizeInput = GenerationDraftInput;
+/** `POST /api/projects/:id/generation/finalize`: Configure's settings,
+ * committed once, made from the draft version this tab last saw. */
+export const generationFinalizeSchema = generationDraftSchema.extend({ expectedVersion: z.number().int().min(0) }).strict();
+export type GenerationFinalizeInput = z.input<typeof generationFinalizeSchema>;
 
 /** `POST /api/ingest/rss/import`: the feed episode plus the generation settings chosen with it. */
 export const rssImportRequestSchema = rssImportSchema
@@ -91,6 +92,9 @@ export interface LinkResumeData {
   draftVersion: number;
   /** Only the person who started the import commits its Finishing. */
   canCommitFinishing: boolean;
+  /** Set once the settings are committed but their generation was not started
+   * (the start was refused): Configure shows them read-only with Try again. */
+  committed: { finishing: FinalizeFinishingOutcome } | null;
 }
 
 /** What the committed import does with Finishing, whoever committed it. */
@@ -127,6 +131,16 @@ export interface FinalizeSetupResult {
   finishing: FinalizeFinishingOutcome;
   startFailure?: FinalizeStartFailure;
 }
+
+/** A finalize made from an older draft than the server holds (another tab
+ * saved since): nothing was committed, and this is the draft to show instead. */
+export interface FinalizeStaleDraft {
+  stale: true;
+  draft: VersionedGenerationDraft;
+}
+
+/** What finalizing answers: the committed settings, or the newer draft it was not made from. */
+export type FinalizeAnswer = FinalizeSetupResult | FinalizeStaleDraft;
 
 /**
  * `GET /api/ingest/:projectId/resume`. `resume` carries the draft;
