@@ -120,7 +120,7 @@ function audioScope(c: Context<ApiEnv>) {
 /**
  * Brand Kit: profiles, caption styles, fonts, scenes, visual assets, Music/SFX,
  * generated media and applying a scene template to a Project's clips.
- * Literal paths (`/brand-profiles/default`, `/brand-templates/logo/presign`)
+ * Literal paths (`/brand-profiles/default`, `/brand-profiles/logo/presign`)
  * are registered before the parameter routes that could swallow them.
  */
 export function createBrandRoutes(deps: BrandRouteDeps) {
@@ -150,6 +150,13 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
           await readDefaultBrandProfile(deps, brandScope(c), c.req.valid("query").applicable === "1"),
           200,
         ),
+      )
+
+      .post(
+        "/brand-profiles/logo/presign",
+        validate("json", presignBrandLogoSchema),
+        async (c) =>
+          c.json(await deps.profiles.presignLogoUpload(brandScope(c), c.req.valid("json")), 200),
       )
 
       .get("/brand-profiles/:id", uuidParams("id"), async (c) =>
@@ -294,13 +301,6 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
       // --- Caption styles (brand templates) ---------------------------------
       .get("/brand-templates", async (c) => c.json(await deps.templates.list(brandScope(c)), 200))
 
-      .post(
-        "/brand-templates/logo/presign",
-        validate("json", presignBrandLogoSchema),
-        async (c) =>
-          c.json(await deps.templates.presignLogoUpload(brandScope(c), c.req.valid("json")), 200),
-      )
-
       .get("/brand-templates/:id", uuidParams("id"), async (c) =>
         c.json(await deps.templates.get(brandScope(c), c.req.valid("param").id), 200),
       )
@@ -315,12 +315,6 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
           200,
         ),
       )
-
-      .get("/brand-templates/:id/logo-url", uuidParams("id"), async (c) => {
-        const url = await deps.templates.getLogoDownloadUrl(brandScope(c), c.req.valid("param").id);
-        if (!url) return c.json({ error: "brand_template_logo_missing" }, 404);
-        return c.json({ url }, 200);
-      })
 
       .post(
         "/brand-templates",

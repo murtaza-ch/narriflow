@@ -54,7 +54,6 @@ export {
 	brandTemplateService,
 	BrandTemplateService,
 	BrandTemplateForbiddenError,
-	BrandTemplateError,
 	BrandTemplateNotFoundError,
 	type BrandTemplateFailureCode,
 } from "./brand-template.service";

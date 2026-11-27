@@ -16,10 +16,10 @@ import { type BrandData, BrandLoadFailure, useBrandApi } from "../_components/br
 import { BrandApiProvider, useBrandScope } from "../_components/brand-api-provider";
 import { BrandProfileDefaultButton } from "../_components/brand-profile-default-button";
 import { BrandProfileDeleteButton } from "../_components/brand-profile-delete-button";
-import { BrandMark, BrandTabs, CoverChip, PaletteDots, TabToolbar, plural } from "../_components/brand-kit-ui";
+import { BrandMark, BrandTabs, PaletteDots, TabToolbar, plural } from "../_components/brand-kit-ui";
 import { ProfileAudioList } from "../_components/profile-audio-list";
 import { ProfileAudioPicker } from "../_components/profile-audio-picker";
-import { ProfileColorsPanel, ProfileEditorProvider, ProfilePublishingPanel, ProfileVoicePanel, type ProfileEditAccess } from "../_components/profile-editor";
+import { ProfileColorsPanel, ProfileEditorProvider, ProfileLogoPanel, ProfilePublishingPanel, ProfileVoicePanel, type ProfileEditAccess } from "../_components/profile-editor";
 import { ProfileFontRoles } from "../_components/profile-font-roles";
 import { StyleAdder } from "../_components/profile-membership";
 import { ProfileStyleGrid } from "../_components/profile-styles";
@@ -68,7 +68,6 @@ function BrandProfileContent({ profileId }: { profileId: string }) {
     ? { tier: plan.profiles.requiredTier, headline: "Upgrade to build your brand kit", highlight: planUpgradeHighlight(plan.profiles.requiredTier, "brandProfiles"), canManageBilling }
     : null;
   const editAccess: ProfileEditAccess = canAttach ? { mode: "edit" } : attachUpgrade ? { mode: "locked", upgrade: attachUpgrade } : { mode: "read" };
-  const logo = profile.assets.find((asset) => asset.id === profile.identity.primaryLogoAssetId || asset.role === "logo");
 
   return (
     <ProfileEditorProvider profileId={profile.id} revision={profile.revision}>
@@ -79,7 +78,7 @@ function BrandProfileContent({ profileId }: { profileId: string }) {
               <IconButton asChild size="sm" variant="ghost" aria-label="Back to Brand kit" ms="-2">
                 <Link href="/brand-kit"><ArrowLeft size={16} /></Link>
               </IconButton>
-              <BrandMark colors={profile.identity} logoUrl={logo?.accessUrl ?? null} name={profile.name} size={56} />
+              <BrandMark colors={profile.identity} logoUrl={profile.logoUrl} name={profile.name} size={56} />
               <Stack gap="1.5" minW="0">
                 <Heading as="h1" textStyle="title" fontSize={{ base: "22px", md: "28px" }} truncate>
                   {profile.name}
@@ -156,6 +155,7 @@ function IdentitySection({ detail, access }: { detail: Detail; access: ProfileEd
   return (
     <Grid templateColumns={{ base: "1fr", lg: "minmax(0, 1.3fr) minmax(0, 1fr)" }} gap="5" alignItems="start">
       <Stack gap="5">
+        <ProfileLogoPanel identity={profile.identity} logoUrl={profile.logoUrl} access={access} canClear={detail.access.canManageBrand} />
         <ProfileColorsPanel name={profile.name} identity={profile.identity} access={access} />
         <ProfilePublishingPanel approvalRule={profile.approvalRule} access={access} governance={governance} />
       </Stack>
@@ -229,7 +229,6 @@ function AssetsSection({ profile }: { profile: Profile }) {
         <Stack key={asset.id} gap="2.5" minW="0">
           <MediaWell ratio={1} position="relative">
             {asset.accessUrl && asset.kind === "image" ? <Image src={asset.accessUrl} alt={asset.title} w="full" h="full" objectFit="cover" /> : <Flex w="full" h="full" align="center" justify="center" color="studio.fgMuted"><ImageIcon size={20} /></Flex>}
-            {asset.role === "logo" ? <Box position="absolute" top="2" left="2"><CoverChip>Logo</CoverChip></Box> : null}
           </MediaWell>
           <Stack gap="0.5" minW="0">
             <Text fontSize="13px" fontWeight="500" truncate>{asset.title}</Text>

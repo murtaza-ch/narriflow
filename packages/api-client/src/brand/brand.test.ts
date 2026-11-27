@@ -95,7 +95,7 @@ describe("brand queries", () => {
   test("signed links are never kept for reuse", () => {
     const { api } = recording();
     const queries = brandQueries(api);
-    for (const options of [queries.templateLogoUrl(ID), queries.audioPlaybackUrl(ID)]) {
+    for (const options of [queries.audioPlaybackUrl(ID)]) {
       expect(options.staleTime).toBe(0);
       expect(options.gcTime).toBeLessThanOrEqual(30_000);
     }
@@ -147,6 +147,20 @@ describe("brand mutations", () => {
     expect(calls[0]!.method).toBe("PATCH");
     expect(calls[0]!.headers["idempotency-key"]).toBeUndefined();
     expect(calls[0]!.body).toEqual({ revision: 2, name: "New" });
+  });
+
+  test("a logo is presigned on the profile and set through the revision-guarded edit", async () => {
+    const { api, calls } = recording();
+    const mutations = brandMutations(api);
+    await mutations.presignLogoUpload({ contentType: "image/svg+xml", sizeBytes: 2048 });
+    const logo = { storageKey: "workspaces/w/brand-logos/k.svg", position: "top-left" as const, opacity: 80, scalePct: 15 };
+    await mutations.updateProfile(ID, { revision: 2, identity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo } });
+    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([
+      "POST /api/brand-profiles/logo/presign",
+      `PATCH /api/brand-profiles/${ID}`,
+    ]);
+    expect(calls[0]!.body).toEqual({ contentType: "image/svg+xml", sizeBytes: 2048 });
+    expect(calls[1]!.body).toMatchObject({ identity: { logo } });
   });
 
   test("deleting a profile sends its revision and replacement as the body", async () => {

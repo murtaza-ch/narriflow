@@ -82,9 +82,7 @@ function RecipesContent({ scope }: { scope: WorkspaceScope }) {
           secondaryColor: profile.identity.secondaryColor,
           accentColor: profile.identity.accentColor,
         },
-        logoUrl:
-          profile.assets.find((asset) => asset.id === profile.identity.primaryLogoAssetId || asset.role === "logo")
-            ?.accessUrl ?? null,
+        logoUrl: profile.logoUrl,
       },
     ]),
   );

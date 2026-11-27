@@ -179,7 +179,6 @@ function BrandKitContent() {
                 {profiles.map((profile) => {
                   const defaultStyle = profile.templates.find((template) => template.id === profile.defaultTemplateId);
                   const displayFont = profile.fonts.find((font) => font.role === "display") ?? profile.fonts[0];
-                  const logo = profile.assets.find((asset) => asset.id === profile.identity.primaryLogoAssetId || asset.role === "logo");
                   const preset = defaultStyle ? presets.get(defaultStyle.id) : undefined;
                   return (
                     <ProfileCard
@@ -187,7 +186,7 @@ function BrandKitContent() {
                       href={`/brand-kit/${profile.id}`}
                       name={profile.name}
                       colors={profile.identity}
-                      logoUrl={logo?.accessUrl ?? null}
+                      logoUrl={profile.logoUrl}
                       preset={preset ?? null}
                       isDefault={profile.id === defaultProfileId}
                       approvalRequired={profile.approvalRule === "approval_required"}

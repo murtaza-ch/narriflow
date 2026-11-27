@@ -80,8 +80,7 @@ describe("review guest security primitives", () => {
 				primaryColor: "#101828",
 				secondaryColor: "#F2F4F7",
 				accentColor: "#155EEF",
-				primaryLogoAssetId: null,
-				alternateLogoAssetId: null,
+				logo: null,
 			},
 			voice: {
 				audience: "",

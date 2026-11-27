@@ -84,4 +84,13 @@ describe("selection-scoped campaign style", () => {
     expect(first.studioEdits.textLayers).toEqual(document.studioEdits.textLayers);
     expect(second).toBe(first);
   });
+
+  test("a logo-only brand's style keeps captions and only resets the logo to the Project's", () => {
+    const logoOnly = brandTemplateSnapshotSchema.parse({ ...style, templateId: null, captionPreset: DEFAULT_CAPTION_PRESET });
+    const applied = applyCampaignStyleChange(document, logoOnly, true);
+    expect(applied.captionPreset).toEqual(document.captionPreset);
+    expect(applied.studioEdits.logo).toEqual({ enabled: true, position: null, opacity: null, scalePct: null });
+    // Apply Style never touches per-clip logo overrides.
+    expect(applyCampaignStyleChange(document, style, false).studioEdits.logo).toEqual(document.studioEdits.logo);
+  });
 });

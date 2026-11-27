@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { validatedFontFaceSchema } from "@narriflow/validators/native-validation";
 import { Prisma, type BrandProfile, type BrandTemplate } from "@prisma/client";
 import {
+  BRAND_LOGO_MAX_BYTES,
   brandAudioSnapshotSchema,
+  brandLogoContentTypeSchema,
   brandPlanRequirement,
   brandProfileCreateSchema,
   brandProfileListSchema,
@@ -10,20 +13,26 @@ import {
   brandProfileUpdateSchema,
   brandVisualIdentitySchema,
   brandVoiceGuidanceSchema,
+  presignBrandLogoSchema,
   resolvePricingTier,
   type BrandAudioSnapshot,
+  type BrandLogo,
+  type BrandLogoContentType,
   type BrandProfileCreateInput,
   type BrandProfileListInput,
   type BrandProfileMembershipInput,
   type BrandProfileSoftDeleteInput,
   type BrandProfileUpdateInput,
+  type BrandTemplateSnapshot,
   type BrandVisualIdentity,
+  type PresignBrandLogoInput,
 } from "@narriflow/validators";
 import {
   assertBrandApplicationAllowed,
   assertBrandManageAllowed,
   assertBrandMutationAllowed,
   assertBrandMutationAllowedWithAnalytics,
+  brandOwnerStoragePrefix,
   brandOwnerWhere,
   lockBrandOwner,
   resolveBrandOwner,
@@ -36,7 +45,7 @@ import { workspaceService } from "./workspace.service";
 import { onRecipeContentChanged } from "./recipe-content-change";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { analyticsService } from "./analytics.service";
-import { headObject, presignDownloadUrl } from "./r2-storage";
+import { headObject, isR2Configured, presignDownloadUrl, presignSingleUploadUrl } from "./r2-storage";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -49,6 +58,8 @@ const brandProfileFailureCatalog = {
   brand_profile_conflict: "conflict",
   brand_profile_membership_invalid: "unprocessable",
   brand_profile_asset_missing: "unprocessable",
+  brand_profile_logo_invalid: "unprocessable",
+  brand_profile_storage_unavailable: "unavailable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 export type BrandProfileFailureCode = keyof typeof brandProfileFailureCatalog;
@@ -85,6 +96,22 @@ export class BrandProfileMissingAssetError extends ExpectedDomainFailureError<"b
   }
 }
 
+export class BrandProfileLogoError extends ExpectedDomainFailureError<"brand_profile_logo_invalid"> {
+  constructor() {
+    const code = "brand_profile_logo_invalid" satisfies BrandProfileFailureCode;
+    super({ code, kind: brandProfileFailureCatalog[code], message: "Upload the logo again: use a PNG, SVG, JPEG or WebP file up to 2 MB" });
+    this.name = "BrandProfileLogoError";
+  }
+}
+
+export class BrandProfileStorageError extends ExpectedDomainFailureError<"brand_profile_storage_unavailable"> {
+  constructor() {
+    const code = "brand_profile_storage_unavailable" satisfies BrandProfileFailureCode;
+    super({ code, kind: brandProfileFailureCatalog[code], message: "Brand storage is temporarily unavailable" });
+    this.name = "BrandProfileStorageError";
+  }
+}
+
 export interface BrandProfileUsage {
   /** The Workspace's (or personal) default for new projects. */
   isDefault: boolean;
@@ -103,7 +130,6 @@ type SnapshotProfile = Pick<
   approvalRule: string;
 };
 
-/** A profile's style is the same snapshot a Project freezes (`brandTemplateSnapshot`). */
 type SnapshotTemplate = BrandTemplateSnapshotSource;
 
 type SnapshotAudioMembership = {
@@ -127,20 +153,32 @@ export function brandAudioSnapshot(
   return brandAudioSnapshotSchema.parse({ music: byKind("music"), sfx: byKind("sfx") });
 }
 
+/**
+ * The style a Project freezes for a Brand Profile: the selected look's captions
+ * and title with the profile's logo. A profile with a logo and no look still
+ * has one (null `templateId`, the no-template look); with neither it is null.
+ */
+export function effectiveBrandStyle(template: SnapshotTemplate | null, logo: BrandLogo | null): BrandTemplateSnapshot | null {
+  return template || logo ? brandTemplateSnapshot(template, logo) : null;
+}
+
+/** The frozen profile. Its `style` is the one value a Project also stores as
+ * `brandSnapshot`; campaign checks compare the two as JSON. */
 export function buildBrandProfileSnapshot(
   profile: SnapshotProfile,
   template: SnapshotTemplate | null,
   audio: BrandAudioSnapshot,
 ) {
+  const identity = brandVisualIdentitySchema.parse(profile.visualIdentity);
   return {
     version: 1 as const,
     profileId: profile.id,
     profileRevision: profile.revision,
     name: profile.name,
-    identity: brandVisualIdentitySchema.parse(profile.visualIdentity),
+    identity,
     voice: brandVoiceGuidanceSchema.parse(profile.voiceGuidance),
     approvalRule: profile.approvalRule,
-    style: template ? brandTemplateSnapshot(template) : null,
+    style: effectiveBrandStyle(template, identity.logo),
     audio,
   };
 }
@@ -197,28 +235,60 @@ const profileInclude = {
 
 type ProfileAggregate = Prisma.BrandProfileGetPayload<{ include: typeof profileInclude }>;
 
-async function requireOwnedLogoAssets(
-  tx: Prisma.TransactionClient,
+const LOGO_EXTENSIONS: Record<BrandLogoContentType, string> = {
+  "image/png": "png",
+  "image/svg+xml": "svg",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
+/** Where this owner's logos are uploaded: one fresh key per upload, never reused. */
+function brandLogoKeyPattern(scope: BrandActorScope) {
+  const prefix = brandOwnerStoragePrefix(scope, "brand-logos").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${prefix}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(png|svg|jpg|webp)$`);
+}
+
+/** True when `key` is one this owner's logo presign could have issued. */
+export function isOwnedBrandLogoKey(scope: BrandActorScope, key: string): boolean {
+  return brandLogoKeyPattern(scope).test(key);
+}
+
+type LogoObjectInfo = { contentType: string | null; sizeBytes: number | null };
+
+async function brandLogoObjectInfo(key: string): Promise<LogoObjectInfo | null> {
+  try {
+    return await headObject(key);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Admits the logo a create or PATCH submits, before it is stored or ever
+ * signed. The logo already on the profile is kept as is. A new key must be one
+ * this owner's presign issued, and its uploaded object must exist with an
+ * allowed type and size. Replaced objects are kept: frozen Projects, Upload
+ * Sessions and accepted renders may still point at them.
+ */
+async function admitBrandLogo(
   scope: BrandActorScope,
-  identity: BrandVisualIdentity,
+  next: BrandLogo | null,
+  current: BrandLogo | null,
+  objectInfo: (key: string) => Promise<LogoObjectInfo | null>,
 ) {
-  const assetIds = [
-    identity.primaryLogoAssetId,
-    identity.alternateLogoAssetId,
-  ].filter((id): id is string => Boolean(id));
-  if (assetIds.length === 0) return [];
-  const uniqueIds = [...new Set(assetIds)];
-  const owned = await tx.visualAsset.findMany({
-    where: {
-      id: { in: uniqueIds },
-      ...brandOwnerWhere(scope),
-      deletedAt: null,
-      kind: "image",
-    },
-    select: { id: true },
-  });
-  if (owned.length !== uniqueIds.length) throw new BrandProfileMembershipError();
-  return uniqueIds;
+  if (!next || next.storageKey === current?.storageKey) return;
+  if (!isOwnedBrandLogoKey(scope, next.storageKey)) throw new BrandProfileMembershipError();
+  const object = await objectInfo(next.storageKey);
+  const type = brandLogoContentTypeSchema.safeParse(object?.contentType?.split(";")[0]?.trim().toLowerCase());
+  if (!object || !type.success || !object.sizeBytes || object.sizeBytes > BRAND_LOGO_MAX_BYTES) throw new BrandProfileLogoError();
+}
+
+/** Clearing the logo or moving it is a logo-only edit; only clearing is cleanup. */
+function identityOnlyClearsLogo(current: BrandVisualIdentity, next: BrandVisualIdentity) {
+  return next.logo === null &&
+    next.primaryColor === current.primaryColor &&
+    next.secondaryColor === current.secondaryColor &&
+    next.accentColor === current.accentColor;
 }
 
 /** Approval governance is a Business feature. Keeping an existing rule is
@@ -231,14 +301,6 @@ function assertApprovalRuleAllowed(
   if (next === "approval_required" && current !== "approval_required") {
     requirePlanFeature(scope.pricingTier, "brand.governance");
   }
-}
-
-const LOGO_FIELDS = new Set<keyof BrandVisualIdentity>(["primaryLogoAssetId", "alternateLogoAssetId"]);
-
-/** True when `next` keeps every identity field and only clears logos. */
-function identityOnlyClearsLogos(current: BrandVisualIdentity, next: BrandVisualIdentity) {
-  const keys = new Set([...Object.keys(current), ...Object.keys(next)] as (keyof BrandVisualIdentity)[]);
-  return [...keys].every((key) => next[key] === current[key] || (LOGO_FIELDS.has(key) && next[key] === null));
 }
 
 async function recordBrandEvent(
@@ -279,12 +341,15 @@ async function safeAccessUrl(key: string) {
 async function toAggregate(profile: ProfileAggregate, options: { signAccess?: boolean } = {}) {
   const signAccess = options.signAccess ?? true;
   const accessUrlOf = (key: string) => (signAccess ? safeAccessUrl(key) : Promise.resolve(null));
+  const identity = brandVisualIdentitySchema.parse(profile.visualIdentity);
   return {
     id: profile.id,
     name: profile.name,
     slug: profile.slug,
     revision: profile.revision,
-    identity: brandVisualIdentitySchema.parse(profile.visualIdentity),
+    identity,
+    /** A short-lived link to the profile's logo; null without one, or while its object is unreachable. */
+    logoUrl: identity.logo ? await accessUrlOf(identity.logo.storageKey) : null,
     voice: brandVoiceGuidanceSchema.parse(profile.voiceGuidance),
     approvalRule: profile.approvalRule as "none" | "approval_required",
     defaultTemplateId: profile.defaultTemplateId,
@@ -368,7 +433,12 @@ async function withFreshAccess(snapshot: ProfileAggregateView): Promise<ProfileA
         return { ...item, accessUrl, missing: accessUrl === null };
       }),
     );
-  return { ...snapshot, assets: await resolve(snapshot.assets, assets), fonts: await resolve(snapshot.fonts, fonts.filter(font => validatedFontFaceSchema.safeParse(font.face).success)) };
+  return {
+    ...snapshot,
+    logoUrl: snapshot.identity.logo ? await safeAccessUrl(snapshot.identity.logo.storageKey) : null,
+    assets: await resolve(snapshot.assets, assets),
+    fonts: await resolve(snapshot.fonts, fonts.filter(font => validatedFontFaceSchema.safeParse(font.face).success)),
+  };
 }
 
 const LIST_ALL_MAX_PAGES = 5;
@@ -376,6 +446,7 @@ const LIST_ALL_MAX_PAGES = 5;
 export class BrandProfileService {
   private requirePrisma = requirePrisma;
   private objectExists = brandObjectExists;
+  private logoObjectInfo = brandLogoObjectInfo;
 
   async list(scope: BrandActorScope, input?: BrandProfileListInput) {
     const parsed = brandProfileListSchema.parse(input ?? {});
@@ -485,14 +556,15 @@ export class BrandProfileService {
       assertApprovalRuleAllowed(scope, parsed.approvalRule, null);
     };
     if (!mutation) await assertNewWorkAllowed();
+    // The logo key is admitted before anything stores or signs it.
+    const identity = parsed.identity ?? brandVisualIdentitySchema.parse({});
+    await admitBrandLogo(scope, identity.logo, null, this.logoObjectInfo);
     const prisma = this.requirePrisma();
     const owner = resolveBrandOwner(scope);
     const createIn = async (tx: Prisma.TransactionClient) => {
       await lockBrandOwner(tx, "brand-profiles", owner);
       const active = await tx.brandProfile.count({ where: { ...brandOwnerWhere(scope), deletedAt: null } });
       requireWithinPlanLimit(scope.pricingTier, "brandProfiles", active);
-      const identity = parsed.identity ?? brandVisualIdentitySchema.parse({});
-      const logoAssetIds = await requireOwnedLogoAssets(tx, scope, identity);
       let template: BrandTemplate | null = null;
       if (parsed.defaultTemplateId) {
         template = await tx.brandTemplate.findFirst({ where: { id: parsed.defaultTemplateId, isBuiltIn: false, deletedAt: null, ...templateMembershipOwnerWhere(scope) } });
@@ -510,16 +582,6 @@ export class BrandProfileService {
         defaultTemplateId: template?.id ?? null,
       } });
       if (template) await tx.brandProfileTemplate.create({ data: { profileId: profile.id, templateId: template.id, position: 0 } });
-      if (logoAssetIds.length) {
-        await tx.brandProfileAsset.createMany({
-          data: logoAssetIds.map((assetId, position) => ({
-            profileId: profile.id,
-            assetId,
-            role: "logo" as const,
-            position,
-          })),
-        });
-      }
       return profile;
     };
     let aggregate: ProfileAggregateView;
@@ -584,13 +646,12 @@ export class BrandProfileService {
     });
     if (!current) throw new BrandProfileNotFoundError();
     const currentIdentity = brandVisualIdentitySchema.parse(current.visualIdentity);
-    if (mayOnlyClear && parsed.identity && !identityOnlyClearsLogos(currentIdentity, parsed.identity)) {
+    if (mayOnlyClear && parsed.identity && !identityOnlyClearsLogo(currentIdentity, parsed.identity)) {
       await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     }
     assertApprovalRuleAllowed(scope, parsed.approvalRule, current.approvalRule);
-    const nextLogoAssetIds = parsed.identity
-      ? await requireOwnedLogoAssets(prisma, scope, parsed.identity)
-      : null;
+    // The logo key is admitted before anything stores or signs it.
+    if (parsed.identity) await admitBrandLogo(scope, parsed.identity.logo, currentIdentity.logo, this.logoObjectInfo);
     const data: Prisma.BrandProfileUncheckedUpdateManyInput = { updatedByUserId: scope.actorUserId, revision: { increment: 1 } };
     if (parsed.name !== undefined) data.name = parsed.name;
     if (parsed.slug !== undefined) data.slug = parsed.slug;
@@ -611,28 +672,9 @@ export class BrandProfileService {
       }
       data.defaultTemplateId = parsed.defaultTemplateId;
     }
-    const result = await prisma.$transaction(async (tx) => {
-      const updated = await tx.brandProfile.updateMany({ where: { id, revision: parsed.revision, ...brandOwnerWhere(scope), deletedAt: null }, data });
-      if (updated.count === 0 || !nextLogoAssetIds) return updated;
-      const priorLogoIds = [
-        currentIdentity.primaryLogoAssetId,
-        currentIdentity.alternateLogoAssetId,
-      ].filter((assetId): assetId is string => Boolean(assetId));
-      const removedIds = priorLogoIds.filter((assetId) => !nextLogoAssetIds.includes(assetId));
-      if (removedIds.length) {
-        await tx.brandProfileAsset.deleteMany({
-          where: { profileId: id, assetId: { in: removedIds }, role: "logo" },
-        });
-      }
-      for (const [position, assetId] of nextLogoAssetIds.entries()) {
-        await tx.brandProfileAsset.upsert({
-          where: { profileId_assetId: { profileId: id, assetId } },
-          create: { profileId: id, assetId, role: "logo", position },
-          update: { role: "logo", position },
-        });
-      }
-      return updated;
-    });
+    // The revision guard makes this the one writer of the identity: a PATCH
+    // built on a stale read (another logo, say) is refused, never merged.
+    const result = await prisma.brandProfile.updateMany({ where: { id, revision: parsed.revision, ...brandOwnerWhere(scope), deletedAt: null }, data });
     if (result.count === 0) {
       const exists = await prisma.brandProfile.count({ where: { id, ...brandOwnerWhere(scope), deletedAt: null } });
       if (!exists) throw new BrandProfileNotFoundError();
@@ -800,36 +842,17 @@ export class BrandProfileService {
     const profile = await prisma.brandProfile.findFirst({ where: { id: input.profileId, ...brandOwnerWhere(scope), deletedAt: null }, include: { templates: { include: { template: true } }, audio: { orderBy: audioMembershipOrder, include: { audio: true } } } });
     if (!profile) throw new BrandProfileNotFoundError();
     const identity = brandVisualIdentitySchema.parse(profile.visualIdentity);
-    const logoAssetIds = [
-      identity.primaryLogoAssetId,
-      identity.alternateLogoAssetId,
-    ].filter((assetId): assetId is string => Boolean(assetId));
-    if (logoAssetIds.length > 0) {
-      const assets = await prisma.visualAsset.findMany({
-        where: {
-          id: { in: [...new Set(logoAssetIds)] },
-          ...brandOwnerWhere(scope),
-          deletedAt: null,
-          kind: "image",
-        },
-        select: { storageKey: true },
-      });
-      if (
-        assets.length !== new Set(logoAssetIds).size ||
-        (await Promise.all(
-          assets.map((asset) => this.objectExists(asset.storageKey)),
-        )).some((exists) => !exists)
-      ) {
-        throw new BrandProfileMissingAssetError();
-      }
-    }
+    if (identity.logo && !(await this.objectExists(identity.logo.storageKey))) throw new BrandProfileMissingAssetError();
     const selectedId = resolveProfileStyleSelection({ requestedTemplateId: input.templateId ?? null, defaultTemplateId: profile.defaultTemplateId, memberTemplateIds: profile.templates.map((membership) => membership.templateId) });
     const selected = selectedId ? profile.templates.find((membership) => membership.templateId === selectedId)?.template ?? null : null;
+    const profileSnapshot = buildBrandProfileSnapshot(profile, selected, brandAudioSnapshot(profile.audio));
     return {
       profileId: profile.id,
-      profileSnapshot: buildBrandProfileSnapshot(profile, selected, brandAudioSnapshot(profile.audio)),
+      profileSnapshot,
       templateId: selected?.id ?? null,
-      templateSnapshot: selected ? brandTemplateSnapshot(selected) : null,
+      // The same value as `profileSnapshot.style`: Project intake, Upload
+      // Session admission and applyToProject freeze both from here.
+      templateSnapshot: profileSnapshot.style,
     };
   }
 
@@ -874,6 +897,17 @@ export class BrandProfileService {
       });
     });
     return resolved;
+  }
+
+  /** A one-time upload link for a new logo under this owner's logo prefix.
+   * The key reaches the profile only through create or PATCH, which admit it. */
+  async presignLogoUpload(scope: BrandActorScope, input: PresignBrandLogoInput) {
+    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
+    const parsed = presignBrandLogoSchema.parse(input);
+    if (!isR2Configured()) throw new BrandProfileStorageError();
+    const key = `${brandOwnerStoragePrefix(scope, "brand-logos")}${randomUUID()}.${LOGO_EXTENSIONS[parsed.contentType]}`;
+    const uploadUrl = await presignSingleUploadUrl({ key, contentType: parsed.contentType });
+    return { key, uploadUrl, contentType: parsed.contentType };
   }
 
   async resolveProfileForTemplate(scope: BrandActorScope, templateId: string) {

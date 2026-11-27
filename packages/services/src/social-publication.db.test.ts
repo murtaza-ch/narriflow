@@ -635,8 +635,7 @@ dbDescribe("Social Publication PostgreSQL invariants", () => {
 						primaryColor: "#FFFFFF",
 						secondaryColor: "#111522",
 						accentColor: null,
-						primaryLogoAssetId: null,
-						alternateLogoAssetId: null,
+						logo: null,
 					},
 					voice: {
 						audience: "",

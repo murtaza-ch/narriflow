@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyBrandColorsToCaption, brandColorsFromCaption } from "./brand-template";
+import { applyBrandColorsToCaption, brandColorsFromCaption, brandTemplateInputSchema } from "./brand-template";
 import { CAPTION_DYNAMIC_STYLES, captionStyleDrawsHero, captionStyleUsesAccent, type CaptionDynamicStyle } from "./caption-dynamic";
 import { CAPTION_PRESETS, getCaptionPresetById, matchCaptionPreset } from "./caption-preset";
 import { CAPTION_SCENES, CAPTION_SCENE_NAMES, type CaptionSceneName, captionColourContrast } from "./caption-scene";
@@ -8,6 +8,16 @@ import { captionPresetSchema } from "./clip";
 
 const headline = getCaptionPresetById("headline")!.preset;
 const boldPop = getCaptionPresetById("bold-pop")!.preset;
+
+describe("a caption style carries no logo", () => {
+  test("the template input refuses logo fields", () => {
+    const input = { name: "Mine", captionPreset: headline };
+    expect(brandTemplateInputSchema.safeParse(input).success).toBe(true);
+    for (const field of ["logoStorageKey", "logoPosition", "logoOpacity", "logoScalePct"]) {
+      expect(brandTemplateInputSchema.safeParse({ ...input, [field]: null }).success).toBe(false);
+    }
+  });
+});
 
 describe("applyBrandColorsToCaption", () => {
   test("classic styles: primary is the text, secondary the highlight", () => {

@@ -356,7 +356,7 @@ An audited editor or operator choice to recheck the existing provider operation,
 _Avoid_: Retry flag, status edit, fabricated Provider Receipt
 
 **Brand Profile**:
-A workspace or personal collection of reusable identity, media, writing guidance, and style presets for one brand. A Brand Template is a style preset inside this broader identity.
+A workspace or personal collection of reusable identity, media, writing guidance, and style presets for one brand. Its identity holds the brand's one logo (an immutable storage key with position, opacity and size), which new Projects freeze into their style snapshot. A Brand Template is a style preset inside this broader identity and carries no logo.
 _Avoid_: Brand Template, client folder, workspace brand
 
 **Visual Asset**:

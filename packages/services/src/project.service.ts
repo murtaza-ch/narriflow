@@ -459,8 +459,8 @@ export class ProjectService {
 	 * The guards run under the same locks as that purge, so no work can start
 	 * between the check and the mark.
 	 *
-	 * Deliberately not deleted: BrandTemplate.logoStorageKey and any logo key
-	 * inside Project.brandSnapshot (other Projects may share them), Clip.brollUrl
+	 * Deliberately not deleted: the Brand Profile logo key inside
+	 * Project.brandSnapshot (the profile and other Projects share it), Clip.brollUrl
 	 * and studioEdits.music.blocks[].url (external URLs, not objects this Project owns).
 	 */
 	async deleteProject(scope: ActorScope, projectId: string): Promise<void> {

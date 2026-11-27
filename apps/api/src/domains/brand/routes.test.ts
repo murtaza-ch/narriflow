@@ -78,6 +78,7 @@ function stubs(): Stubs {
       usage: mock(async () => ({ [PROFILE_ID]: { isDefault: true, recipes: [{ id: "r1", name: "Weekly" }] } })),
       requireUsableId: mock(async () => PROFILE_ID),
       resolveProfileForTemplate: mock(async () => PROFILE_ID),
+      presignLogoUpload: mock(async () => ({ key: "k", uploadUrl: "https://upload.test/k", contentType: "image/png" })),
     },
     templates: {
       list: mock(async () => ({ builtIns: [], mine: [], defaultId: null })),
@@ -87,8 +88,6 @@ function stubs(): Stubs {
       softDelete: mock(async () => undefined),
       setDefault: mock(async () => undefined),
       duplicate: mock(async () => ({ id: TEMPLATE_ID })),
-      presignLogoUpload: mock(async () => ({ key: "k", uploadUrl: "https://upload.test/k", contentType: "image/png" })),
-      getLogoDownloadUrl: mock(async () => null),
     },
     scenes: {
       list: mock(async () => []),
@@ -201,8 +200,8 @@ describe("brand route registration", () => {
       (route) => `${route.method} ${route.path}`,
     );
     expect(order.indexOf("GET /brand-profiles/default")).toBeLessThan(order.indexOf("GET /brand-profiles/:id"));
-    expect(order.indexOf("POST /brand-templates/logo/presign")).toBeLessThan(
-      order.indexOf("POST /brand-templates/:id/duplicate"),
+    expect(order.indexOf("POST /brand-profiles/logo/presign")).toBeLessThan(
+      order.indexOf("POST /brand-profiles/:id/set-default"),
     );
   });
 
@@ -258,6 +257,22 @@ describe("admission", () => {
   test("the profile usage read is for managers, as the delete dialog is", async () => {
     const { request } = harness({ role: "viewer" });
     expect((await request(`/brand-profiles/${PROFILE_ID}/usage`)).status).toBe(403);
+  });
+
+  test("a logo upload link is the profile's, for managers, and a style has none", async () => {
+    const viewer = harness({ role: "viewer" });
+    const denied = await viewer.request("/brand-profiles/logo/presign", { method: "POST", json: { contentType: "image/png", sizeBytes: 1024 } });
+    expect(denied.status).toBe(403);
+    expect(viewer.services.profiles!.presignLogoUpload).not.toHaveBeenCalled();
+
+    const { services, request } = harness();
+    const signed = await request("/brand-profiles/logo/presign", { method: "POST", json: { contentType: "image/svg+xml", sizeBytes: 1024 } });
+    expect(signed.status).toBe(200);
+    expect(services.profiles!.presignLogoUpload).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID }), { contentType: "image/svg+xml", sizeBytes: 1024 });
+    const tooLarge = await request("/brand-profiles/logo/presign", { method: "POST", json: { contentType: "image/png", sizeBytes: 3 * 1024 * 1024 } });
+    expect(tooLarge.status).toBe(400);
+    expect(brandAdmission).not.toHaveProperty(["POST /brand-templates/logo/presign"]);
+    expect(brandAdmission).not.toHaveProperty(["GET /brand-templates/:id/logo-url"]);
   });
 
   test("setting the default style keeps its workspace.manage capability", async () => {

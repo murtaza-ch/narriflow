@@ -1,11 +1,12 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Flex, Stack, Text } from "@chakra-ui/react";
+import { Box, Flex, Image, Stack, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
-import { Pencil } from "lucide-react";
+import { ImageIcon, Pencil, Upload as UploadIcon, X } from "lucide-react";
 import { describeApiFailure } from "@narriflow/api-client";
-import type { BrandProfileUpdateInput } from "@narriflow/validators";
+import { brandLogoContentTypeSchema, type BrandProfileUpdateInput, type BrandVisualIdentity } from "@narriflow/validators";
+import { Spinner } from "@narriflow/ui/components/spinner";
 import { Button } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -94,8 +95,8 @@ export function ProfileColorsPanel({
   access,
 }: {
   name: string;
-  /** The whole identity: a PATCH replaces it, so logos travel along unchanged. */
-  identity: BrandColors & { primaryLogoAssetId: string | null; alternateLogoAssetId: string | null };
+  /** The whole identity: a PATCH replaces it, so the logo travels along unchanged. */
+  identity: BrandVisualIdentity;
   access: ProfileEditAccess;
 }) {
   const patch = useProfilePatch();
@@ -120,6 +121,94 @@ export function ProfileColorsPanel({
     >
       <BrandColorTiles colors={draft} onChange={access.mode === "edit" ? setDraft : undefined} />
       <BrandColorPreview colors={draft} name={name} />
+    </Panel>
+  );
+}
+
+/**
+ * The brand's logo: upload, replace or remove. Upload and replace need the
+ * plan; removing is cleanup any manager can do. The logo shows on new clips at
+ * its saved position, opacity and size (bottom right, 80 %, 15 % by default).
+ */
+export function ProfileLogoPanel({
+  identity,
+  logoUrl,
+  access,
+  canClear,
+}: {
+  identity: BrandVisualIdentity;
+  logoUrl: string | null;
+  access: ProfileEditAccess;
+  canClear: boolean;
+}) {
+  const { mutations } = useBrandApi();
+  const patch = useProfilePatch();
+  const [busy, setBusy] = useState(false);
+  const logo = identity.logo;
+
+  async function upload(file: File) {
+    const type = brandLogoContentTypeSchema.safeParse(file.type);
+    if (!type.success) {
+      toaster.create({ type: "error", title: "Use a PNG, SVG, JPEG or WebP file" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const { key, uploadUrl, contentType } = await mutations.presignLogoUpload({ contentType: type.data, sizeBytes: file.size });
+      const put = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: file });
+      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+      await patch({ identity: { ...identity, logo: { position: "bot-right", opacity: 80, scalePct: 15, ...logo, storageKey: key } } }, logo ? "Logo replaced" : "Logo added");
+    } catch (error) {
+      toaster.create({ type: "error", title: "Logo upload failed", description: failureMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clear() {
+    setBusy(true);
+    await patch({ identity: { ...identity, logo: null } }, "Logo removed");
+    setBusy(false);
+  }
+
+  const canUpload = access.mode === "edit";
+  return (
+    <Panel title="Logo" action={<LockedEdit access={access} label="Upload" />}>
+      <Flex align="center" gap="4" wrap="wrap">
+        <Flex boxSize="16" flexShrink={0} align="center" justify="center" borderRadius="l2" bg="bg.soft" overflow="hidden" color="fg.subtle">
+          {busy ? <Spinner size="sm" /> : logoUrl ? <Image src={logoUrl} alt="Brand logo" w="80%" h="80%" objectFit="contain" /> : <ImageIcon size={18} />}
+        </Flex>
+        <Stack gap="2" flex="1" minW="0">
+          <Text fontSize="13px" color="fg.muted">
+            {logo ? "Shown on new clips." : "PNG or SVG with a transparent background, up to 2 MB."}
+          </Text>
+          <Flex gap="2" wrap="wrap">
+            {canUpload ? (
+              <Button asChild size="sm" variant="subtle" disabled={busy}>
+                <Box as="label" cursor={busy ? "not-allowed" : "pointer"}>
+                  <chakra.input
+                    type="file"
+                    accept={brandLogoContentTypeSchema.options.join(",")}
+                    disabled={busy}
+                    srOnly
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.currentTarget.value = "";
+                      if (file) void upload(file);
+                    }}
+                  />
+                  <UploadIcon size={13} /> {logo ? "Replace logo" : "Upload logo"}
+                </Box>
+              </Button>
+            ) : null}
+            {logo && canClear ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>
+                <X size={13} /> Remove logo
+              </Button>
+            ) : null}
+          </Flex>
+        </Stack>
+      </Flex>
     </Panel>
   );
 }

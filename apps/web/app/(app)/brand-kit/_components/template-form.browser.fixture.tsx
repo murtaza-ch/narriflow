@@ -27,10 +27,6 @@ const template: BrandTemplateSummary = {
   isBuiltIn: false,
   builtInKey: null,
   captionPreset: DEFAULT_CAPTION_PRESET,
-  logoStorageKey: null,
-  logoPosition: "bot-right",
-  logoOpacity: 80,
-  logoScalePct: 15,
   primaryColor: "#FFFFFF",
   secondaryColor: "#00FF88",
   accentColor: null,
@@ -47,7 +43,7 @@ function brandApi(): BrandApiValue {
   const queryClient = new QueryClient();
   return {
     scope: { userId: "user_1", workspaceId: "20000000-0000-4000-8000-000000000001" },
-    queries: { templateLogoUrl: (id: string) => ({ queryKey: ["logo", id], queryFn: async () => ({ url: null }) }) },
+    queries: {},
     mutations: {
       updateTemplate: async (_id: string, input: BrandTemplateInput) => {
         saves.push(input);

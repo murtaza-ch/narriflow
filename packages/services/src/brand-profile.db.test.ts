@@ -407,32 +407,13 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     ).resolves.toMatchObject({ id: profile.id });
   })));
 
-  test("blocks new application when identity storage is missing", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("blocks new application when the logo's storage is missing", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const fixture = await workspaceFixture("missing-object");
-    const asset = await prisma.visualAsset.create({
-      data: {
-        workspaceId: fixture.workspace.id,
-        createdByUserId: fixture.user.id,
-        title: "Missing logo",
-        kind: "image",
-        storageKey: `workspaces/${fixture.workspace.id}/visual-assets/missing.png`,
-        contentType: "image/png",
-        sizeBytes: 128,
-        width: 64,
-        height: 64,
-        fingerprint: "d".repeat(64),
-      },
-    });
-    const profile = await brandProfileService.create(fixture.scope, {
-      name: "Missing storage",
-      slug: "missing-storage",
-      identity: {
-        primaryColor: "#FFFFFF",
-        secondaryColor: "#111522",
-        accentColor: null,
-        primaryLogoAssetId: asset.id,
-        alternateLogoAssetId: null,
-      },
+    const profile = await brandProfileService.create(fixture.scope, { name: "Missing storage", slug: "missing-storage" });
+    // Stored as an admitted logo would be; this test is about application.
+    await prisma.brandProfile.update({
+      where: { id: profile.id },
+      data: { visualIdentity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo: { storageKey: `workspaces/${fixture.workspace.id}/brand-logos/${randomUUID()}.png`, position: "bot-right", opacity: 80, scalePct: 15 } } },
     });
     const service = new BrandProfileService();
     (
@@ -511,29 +492,15 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
       where: { workspaceId: second.workspace.id, fingerprint },
     });
     await expect(
-      brandProfileService.create(first.scope, {
-        name: "Cross tenant logo",
-        slug: "cross-tenant-logo",
-        identity: {
-          primaryColor: "#FFFFFF",
-          secondaryColor: "#111522",
-          accentColor: null,
-          primaryLogoAssetId: otherTenantAsset.id,
-          alternateLogoAssetId: null,
-        },
+      brandProfileService.setMembership(first.scope, (await brandProfileService.create(first.scope, { name: "Cross tenant", slug: "cross-tenant" })).id, {
+        kind: "asset",
+        resourceId: otherTenantAsset.id,
+        role: "image",
+        position: 0,
       }),
     ).rejects.toBeInstanceOf(BrandProfileMembershipError);
-    const profile = await brandProfileService.create(first.scope, {
-      name: "Asset profile",
-      slug: "asset-profile",
-      identity: {
-        primaryColor: "#FFFFFF",
-        secondaryColor: "#111522",
-        accentColor: null,
-        primaryLogoAssetId: original.id,
-        alternateLogoAssetId: null,
-      },
-    });
+    const profile = await brandProfileService.create(first.scope, { name: "Asset profile", slug: "asset-profile" });
+    await brandProfileService.setMembership(first.scope, profile.id, { kind: "asset", resourceId: original.id, role: "image", position: 0 });
     expect(
       await prisma.brandProfileAsset.findUnique({
         where: { profileId_assetId: { profileId: profile.id, assetId: original.id } },
@@ -883,7 +850,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
       contentType: "image/png", sizeBytes: BigInt(1), width: 1, height: 1, fingerprint: randomUUID(),
     } });
     await prisma.brandProfileFont.create({ data: { profileId: profile.id, fontId: font.id, role: "display", position: 0 } });
-    await prisma.brandProfileAsset.create({ data: { profileId: profile.id, assetId: asset.id, role: "logo", position: 0 } });
+    await prisma.brandProfileAsset.create({ data: { profileId: profile.id, assetId: asset.id, role: "image", position: 0 } });
     f = await setTier(f, "free");
     await expect(brandFontService.softDelete(f.scope, font.id, {})).rejects.toMatchObject({ code: "brand_font_in_use" });
     await brandProfileService.softDelete(f.scope, profile.id, { revision: profile.revision });
@@ -1066,7 +1033,6 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     const refusal = { code: "plan_feature_required", details: { feature: "brand.customTemplates", requiredTier: "creator" } };
     await expect(brandTemplateService.create(scope, input as never)).rejects.toMatchObject(refusal);
     await expect(brandTemplateService.duplicate(scope, builtIn.id)).rejects.toMatchObject(refusal);
-    await expect(brandTemplateService.presignLogoUpload(scope, { contentType: "image/png" } as never)).rejects.toMatchObject(refusal);
     // Built-ins stay free to choose and apply.
     await brandTemplateService.setDefault(scope, builtIn.id);
     expect((await brandTemplateService.resolveSnapshotForUser(f.user.id, builtIn.id, scope))?.templateId).toBe(builtIn.id);
@@ -1144,26 +1110,23 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     let f = await workspaceFixture("clear-profile-logo", true);
     f = await setTier(f, "pro");
     const profile = await brandProfileService.create(f.scope, { name: "Logo", slug: "logo" });
-    const asset = await prisma.visualAsset.create({ data: {
-      ...resolveBrandOwner(f.scope), createdByUserId: f.user.id, title: "Logo", kind: "image", storageKey: `visual-assets/${f.user.id}/${randomUUID()}.png`,
-      contentType: "image/png", sizeBytes: BigInt(1), width: 1, height: 1, fingerprint: randomUUID(),
-    } });
-    const identity = { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, primaryLogoAssetId: asset.id, alternateLogoAssetId: null };
-    const withLogo = await brandProfileService.update(f.scope, profile.id, { revision: profile.revision, identity });
+    const logo = { storageKey: `brand-logos/${f.user.id}/${randomUUID()}.png`, position: "bot-right" as const, opacity: 80, scalePct: 15 };
+    const identity = { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo };
+    // Stored as an admitted upload would be.
+    const withLogo = await prisma.brandProfile.update({ where: { id: profile.id }, data: { visualIdentity: identity, revision: { increment: 1 } } });
     f = await setTier(f, "free");
     await expect(brandProfileService.update(f.scope, profile.id, { revision: withLogo.revision, identity: { ...identity, primaryColor: "#000000" } }))
       .rejects.toMatchObject({ code: "plan_feature_required" });
-    await expect(brandProfileService.update(f.scope, profile.id, { revision: withLogo.revision, identity: { ...identity, primaryLogoAssetId: null, alternateLogoAssetId: asset.id } }))
+    await expect(brandProfileService.update(f.scope, profile.id, { revision: withLogo.revision, identity: { ...identity, logo: { ...logo, position: "top-left" } } }))
       .rejects.toMatchObject({ code: "plan_feature_required" });
     await expect(brandProfileService.update(f.scope, profile.id, { revision: withLogo.revision, name: "Renamed" }))
       .rejects.toMatchObject({ code: "plan_feature_required" });
     await expect(brandProfileService.update({ ...f.scope, role: "viewer" }, profile.id, { revision: withLogo.revision, defaultTemplateId: null }))
       .rejects.toMatchObject({ code: "brand_forbidden" });
-    await brandProfileService.update(f.scope, profile.id, { revision: withLogo.revision, identity: { ...identity, primaryLogoAssetId: null }, defaultTemplateId: null });
+    await brandProfileService.update(f.scope, profile.id, { revision: withLogo.revision, identity: { ...identity, logo: null }, defaultTemplateId: null });
     const stored = await prisma.brandProfile.findUniqueOrThrow({ where: { id: profile.id } });
     expect(stored.defaultTemplateId).toBeNull();
-    expect((stored.visualIdentity as { primaryLogoAssetId: string | null }).primaryLogoAssetId).toBeNull();
-    expect(await prisma.brandProfileAsset.count({ where: { profileId: profile.id, role: "logo" } })).toBe(0);
+    expect((stored.visualIdentity as { logo: unknown }).logo).toBeNull();
   })));
 
   test("renaming a profile keeps its approval rule", bindServiceTestEnvironment(prismaGlobal.bind(async () => {

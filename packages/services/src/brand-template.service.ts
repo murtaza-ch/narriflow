@@ -1,28 +1,22 @@
 import type { ActorScope } from "./actor-scope";
 import { workspaceService } from "./workspace.service";
-import { randomUUID } from "node:crypto";
 import { Prisma, type BrandTemplate } from "@prisma/client";
 import {
   applyBrandColorsToCaption,
+  brandColorsFromCaption,
   brandTemplateInputSchema,
   brandTemplateSnapshotSchema,
   brandTemplateUpdateSchema,
   brandTitleSchema,
   captionPresetSchema,
-  logoPositionSchema,
-  presignBrandLogoSchema,
+  DEFAULT_CAPTION_PRESET,
+  type BrandLogo,
   type BrandTemplateInput,
   type BrandTemplateSnapshot,
   type BrandTemplateSummary,
   type BrandTemplateUpdate,
   type BrandTitle,
-  type PresignBrandLogoInput,
 } from "@narriflow/validators";
-import {
-  isR2Configured,
-  presignDownloadUrl,
-  presignSingleUploadUrl,
-} from "./r2-storage";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -41,17 +35,9 @@ type BrandWorkspaceContext = { workspaceId: string; actorUserId: string };
 const brandTemplateFailureCatalog = {
   brand_template_not_found: "missing",
   brand_template_forbidden: "forbidden",
-	brand_template_storage_unavailable: "unavailable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 export type BrandTemplateFailureCode = keyof typeof brandTemplateFailureCatalog;
-
-export class BrandTemplateError extends ExpectedDomainFailureError<BrandTemplateFailureCode> {
-  constructor(code: BrandTemplateFailureCode, message: string) {
-    super({ code, kind: brandTemplateFailureCatalog[code], message });
-    this.name = "BrandTemplateError";
-  }
-}
 
 function ownedTemplateWhere(userId: string, context?: BrandWorkspaceContext) {
   return context ? { workspaceId: context.workspaceId } : { userId };
@@ -87,35 +73,37 @@ function titleColumn(title: BrandTitle | null): Prisma.InputJsonValue | Prisma.N
 
 export type BrandTemplateSnapshotSource = Pick<
   BrandTemplate,
-  | "id"
-  | "captionPreset"
-  | "logoStorageKey"
-  | "logoPosition"
-  | "logoOpacity"
-  | "logoScalePct"
-  | "primaryColor"
-  | "secondaryColor"
-  | "accentColor"
-  | "title"
+  "id" | "captionPreset" | "primaryColor" | "secondaryColor" | "accentColor" | "title"
 >;
 
+/** The caption look of a brand without a saved look: what clips get with no template. */
+function noTemplateLook() {
+  return { id: null, captionPreset: DEFAULT_CAPTION_PRESET, ...brandColorsFromCaption(DEFAULT_CAPTION_PRESET), accentColor: null, title: null };
+}
+
 /**
- * The one template snapshot builder. Projects freeze it as `brandSnapshot` and
+ * The one style snapshot builder. Projects freeze it as `brandSnapshot` and
  * Brand Profiles as `style`; campaign checks compare the two as JSON, so both
- * go through this function and the schema's key order.
+ * go through this function and the schema's key order. The caption fields come
+ * from `template` (the no-template look when null) and the logo fields from the
+ * Brand Profile's `logo` (none when null).
  */
-export function brandTemplateSnapshot(template: BrandTemplateSnapshotSource): BrandTemplateSnapshot {
+export function brandTemplateSnapshot(
+  template: BrandTemplateSnapshotSource | null,
+  logo: BrandLogo | null = null,
+): BrandTemplateSnapshot {
+  const look = template ?? noTemplateLook();
   return brandTemplateSnapshotSchema.parse({
-    templateId: template.id,
-    captionPreset: template.captionPreset,
-    logoStorageKey: template.logoStorageKey,
-    logoPosition: template.logoPosition,
-    logoOpacity: template.logoOpacity,
-    logoScalePct: template.logoScalePct,
-    primaryColor: template.primaryColor,
-    secondaryColor: template.secondaryColor,
-    accentColor: template.accentColor,
-    title: storedTitle(template.title),
+    templateId: look.id,
+    captionPreset: look.captionPreset,
+    logoStorageKey: logo?.storageKey ?? null,
+    logoPosition: logo?.position ?? "bot-right",
+    logoOpacity: logo?.opacity ?? 80,
+    logoScalePct: logo?.scalePct ?? 15,
+    primaryColor: look.primaryColor,
+    secondaryColor: look.secondaryColor,
+    accentColor: look.accentColor,
+    title: storedTitle(look.title),
   });
 }
 
@@ -127,10 +115,6 @@ function toSummary(template: BrandTemplate): BrandTemplateSummary {
     isBuiltIn: template.isBuiltIn,
     builtInKey: template.builtInKey,
     captionPreset: captionPresetSchema.parse(template.captionPreset),
-    logoStorageKey: template.logoStorageKey,
-    logoPosition: logoPositionSchema.parse(template.logoPosition),
-    logoOpacity: template.logoOpacity,
-    logoScalePct: template.logoScalePct,
     primaryColor: template.primaryColor,
     secondaryColor: template.secondaryColor,
     accentColor: template.accentColor,
@@ -139,29 +123,6 @@ function toSummary(template: BrandTemplate): BrandTemplateSummary {
     updatedAt: template.updatedAt.toISOString(),
   };
 }
-
-/**
- * A client-supplied logo key must live under the caller's own presign prefix
- * (`brand-templates/{userId}/`). Without this, a user could point a template at
- * another tenant's R2 object and exfiltrate it via the logo download URL.
- */
-function assertOwnedLogoKey(userId: string, key: string | null | undefined, context?: BrandWorkspaceContext) {
-  if (!key) return;
-  const prefix = context
-    ? `workspaces/${context.workspaceId}/brand-templates/`
-    : `brand-templates/${userId}/`;
-  if (!key.startsWith(prefix)) {
-    throw new BrandTemplateForbiddenError();
-  }
-}
-
-/**
- * Brand-logo objects are immutable shared media references. A duplicate or a
- * persisted project brand snapshot may keep using an old key after its source
- * template is updated or soft-deleted, so those operations retain the object.
- * A future storage GC must inventory active/deleted templates and every project
- * snapshot, then apply a grace period before deleting an unreferenced logo.
- */
 
 export class BrandTemplateService {
   private requirePrisma = requirePrisma;
@@ -220,6 +181,7 @@ export class BrandTemplateService {
     return accepted.value;
   }
 
+  /** A template's own snapshot, without a logo: a caption look on its own. */
   buildSnapshot(template: BrandTemplateSnapshotSource): BrandTemplateSnapshot {
     return brandTemplateSnapshot(template);
   }
@@ -288,7 +250,6 @@ export class BrandTemplateService {
       const assetOwnerUserId = actor.workspaceOwnerUserId;
       await brandFontService.assertSelection(actor, parsed.captionPreset.fontAsset);
       await brandFontService.assertSelection(actor, parsed.title?.style.fontAsset);
-      assertOwnedLogoKey(assetOwnerUserId, parsed.logoStorageKey, scope);
       const captionPreset = applyBrandColorsToCaption(
         parsed.captionPreset,
         parsed.primaryColor,
@@ -303,10 +264,6 @@ export class BrandTemplateService {
         name: parsed.name,
         isBuiltIn: false,
         captionPreset: captionPreset as unknown as Prisma.InputJsonValue,
-        logoStorageKey: parsed.logoStorageKey ?? null,
-        logoPosition: parsed.logoPosition,
-        logoOpacity: parsed.logoOpacity,
-        logoScalePct: parsed.logoScalePct,
         primaryColor: parsed.primaryColor,
         secondaryColor: parsed.secondaryColor,
         accentColor: parsed.accentColor ?? null,
@@ -321,8 +278,6 @@ export class BrandTemplateService {
     input: BrandTemplateUpdate,
   ): Promise<BrandTemplateSummary> {
     const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "brand.manage");
-    const assetOwnerUserId = actor.workspaceOwnerUserId;
-    const context = scope;
     const parsed = brandTemplateUpdateSchema.parse(input);
     requirePlanFeature(actor.pricingTier, "brand.customTemplates");
     const prisma = this.requirePrisma();
@@ -349,13 +304,6 @@ export class BrandTemplateService {
 
     const data: Prisma.BrandTemplateUpdateInput = { updatedByUserId: scope.actorUserId };
     if (parsed.name !== undefined) data.name = parsed.name;
-    if (parsed.logoStorageKey !== undefined) {
-      assertOwnedLogoKey(assetOwnerUserId, parsed.logoStorageKey, context);
-      data.logoStorageKey = parsed.logoStorageKey;
-    }
-    if (parsed.logoPosition !== undefined) data.logoPosition = parsed.logoPosition;
-    if (parsed.logoOpacity !== undefined) data.logoOpacity = parsed.logoOpacity;
-    if (parsed.logoScalePct !== undefined) data.logoScalePct = parsed.logoScalePct;
     if (parsed.primaryColor !== undefined) data.primaryColor = parsed.primaryColor;
     if (parsed.secondaryColor !== undefined) {
       data.secondaryColor = parsed.secondaryColor;
@@ -451,10 +399,6 @@ export class BrandTemplateService {
         name: newName?.trim() || `${source.name} (Copy)`,
         isBuiltIn: false,
         captionPreset: source.captionPreset as Prisma.InputJsonValue,
-        logoStorageKey: source.logoStorageKey,
-        logoPosition: source.logoPosition,
-        logoOpacity: source.logoOpacity,
-        logoScalePct: source.logoScalePct,
         primaryColor: source.primaryColor,
         secondaryColor: source.secondaryColor,
         accentColor: source.accentColor,
@@ -522,44 +466,6 @@ export class BrandTemplateService {
     if (!template.isBuiltIn) requirePlanFeature(workspace?.pricingTier, "brand.customTemplates");
 
     return { snapshot: this.buildSnapshot(template), templateId: template.id };
-  }
-
-  async presignLogoUpload(scope: ActorScope, input: PresignBrandLogoInput) {
-    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "brand.manage");
-    requirePlanFeature(actor.pricingTier, "brand.customTemplates");
-    const parsed = presignBrandLogoSchema.parse(input);
-    if (!isR2Configured()) {
-      throw new BrandTemplateError(
-        "brand_template_storage_unavailable",
-        "Brand template storage is temporarily unavailable",
-      );
-    }
-    const ext = parsed.contentType === "image/svg+xml"
-      ? "svg"
-      : parsed.contentType === "image/png"
-        ? "png"
-        : parsed.contentType === "image/webp"
-          ? "webp"
-          : "jpg";
-
-    const key = `workspaces/${scope.workspaceId}/brand-templates/${randomUUID()}.${ext}`;
-    const uploadUrl = await presignSingleUploadUrl({
-      key,
-      contentType: parsed.contentType,
-    });
-    return { key, uploadUrl, contentType: parsed.contentType };
-  }
-
-  async getLogoDownloadUrl(
-    scope: ActorScope,
-    templateId: string,
-  ): Promise<string | null> {
-    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
-    const assetOwnerUserId = actor.workspaceOwnerUserId;
-    const context = scope;
-    const template = await this.getRaw(templateId, assetOwnerUserId, context);
-    if (!template?.logoStorageKey) return null;
-    return presignDownloadUrl({ key: template.logoStorageKey });
   }
 }
 

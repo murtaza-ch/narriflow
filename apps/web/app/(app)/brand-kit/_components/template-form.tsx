@@ -2,18 +2,17 @@
 
 import { brandFontReference, useBrandFontLibrary } from "./brand-fonts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Box, Flex, Grid, Stack, Text, chakra } from "@chakra-ui/react";
-import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, ImageIcon, Palette, Upload as UploadIcon, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, Palette } from "lucide-react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Select } from "@narriflow/ui/components/select";
 import { Slider } from "@narriflow/ui/components/slider";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { ColorSwatchField } from "@narriflow/ui/components/color-swatch-field";
 import { PhoneFrame } from "@narriflow/ui/components/phone-frame";
-import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
 import {
   CAPTION_PICKER_FONT_NAMES,
@@ -35,7 +34,6 @@ import {
   type CaptionFontName,
   type CaptionPreset,
   type CaptionShadow,
-  type LogoPosition,
 } from "@narriflow/validators";
 import { CaptionPresetPreview, CaptionSamplePreview } from "../../_shared/caption-preset-preview";
 import { CAPTION_BACKDROPS, captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "../../_shared/caption-preset-backdrops";
@@ -43,14 +41,6 @@ import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { Panel } from "./brand-kit-ui";
 import { failureMessage, useBrandApi, useIntent } from "./brand-api";
 import { TitlePreviewLayer, TitleSettingsPanel, titlePreviewLayer } from "./title-settings";
-
-type LogoContentType = Parameters<ReturnType<typeof useBrandApi>["mutations"]["presignLogoUpload"]>[0]["contentType"];
-
-const POSITION_GRID: LogoPosition[][] = [
-  ["top-left", "top-center", "top-right"],
-  ["mid-left", "center", "mid-right"],
-  ["bot-left", "bot-center", "bot-right"],
-];
 
 const ANIMATION_OPTIONS = Object.entries(CAPTION_MOTIONS).map(([value, spec]) => ({
   label: spec.label,
@@ -80,22 +70,6 @@ const BRAND_SWATCHES = [
   "#101318",
 ];
 
-/** 3x3 logo placement → flex alignment inside the phone frame. */
-const LOGO_PLACEMENT: Record<
-  LogoPosition,
-  { align: "flex-start" | "center" | "flex-end"; justify: "flex-start" | "center" | "flex-end" }
-> = {
-  "top-left": { align: "flex-start", justify: "flex-start" },
-  "top-center": { align: "flex-start", justify: "center" },
-  "top-right": { align: "flex-start", justify: "flex-end" },
-  "mid-left": { align: "center", justify: "flex-start" },
-  center: { align: "center", justify: "center" },
-  "mid-right": { align: "center", justify: "flex-end" },
-  "bot-left": { align: "flex-end", justify: "flex-start" },
-  "bot-center": { align: "flex-end", justify: "center" },
-  "bot-right": { align: "flex-end", justify: "flex-end" },
-};
-
 interface TemplateFormProps {
   mode: "create" | "edit";
   initialTemplate?: BrandTemplateSummary;
@@ -111,10 +85,6 @@ function defaultInput(): BrandTemplateInput {
   return {
     name: "Untitled style",
     captionPreset: defaultCaption(),
-    logoStorageKey: null,
-    logoPosition: "bot-right",
-    logoOpacity: 80,
-    logoScalePct: 15,
     primaryColor: "#FFFFFF",
     secondaryColor: "#00FF88",
     accentColor: null,
@@ -125,11 +95,9 @@ function defaultInput(): BrandTemplateInput {
 
 export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateFormProps) {
   const router = useRouter();
-  const { mutations, queries, invalidate } = useBrandApi();
+  const { mutations, invalidate } = useBrandApi();
   const createIntent = useIntent<BrandTemplateInput>();
   const [error, setError] = useState<string | null>(null);
-  const [logoUploading, setLogoUploading] = useState(false);
-  const [logoPreviewUrl, setLogoPreviewUrl] = useState<string | null>(null);
   const [backdrop, setBackdrop] = useState<CaptionBackdrop | null>(null);
 
   const [state, setState] = useState<BrandTemplateInput>(() => {
@@ -137,10 +105,6 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
       return {
         name: initialTemplate.name,
         captionPreset: initialTemplate.captionPreset,
-        logoStorageKey: initialTemplate.logoStorageKey,
-        logoPosition: initialTemplate.logoPosition,
-        logoOpacity: initialTemplate.logoOpacity,
-        logoScalePct: initialTemplate.logoScalePct,
         primaryColor: initialTemplate.primaryColor,
         secondaryColor: initialTemplate.secondaryColor,
         accentColor: initialTemplate.accentColor,
@@ -158,17 +122,6 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
       captionPreset: applyBrandColorsToCaption(prev.captionPreset, prev.primaryColor, prev.secondaryColor),
     }));
   }, [state.primaryColor, state.secondaryColor]);
-
-  // Edit mode: resolve the stored logo into a short-lived signed URL so the
-  // preview can composite it. A freshly-uploaded blob URL always wins over it.
-  const storedLogo = useQuery({
-    ...queries.templateLogoUrl(initialTemplate?.id ?? ""),
-    enabled: mode === "edit" && Boolean(initialTemplate?.logoStorageKey),
-  });
-  const storedLogoUrl = storedLogo.data?.url;
-  useEffect(() => {
-    if (storedLogoUrl) setLogoPreviewUrl((prev) => prev ?? storedLogoUrl);
-  }, [storedLogoUrl]);
 
   // Cmd/Ctrl+S saves, as in the Studio.
   const submitRef = useRef<() => void>(() => {});
@@ -203,43 +156,6 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
   /** A title change; the first one turns the built-in default (null) into the template's own settings. */
   function updateTitle(patch: Partial<BrandTitle>) {
     setState((prev) => ({ ...prev, title: { ...brandTitleOrDefault(prev.title), ...patch } }));
-  }
-
-  function setLogoPreview(url: string | null) {
-    setLogoPreviewUrl((prev) => {
-      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
-      return url;
-    });
-  }
-
-  async function handleLogoUpload(file: File) {
-    setLogoUploading(true);
-    setError(null);
-    try {
-      const { key, uploadUrl, contentType } = await mutations.presignLogoUpload({
-        // The server refuses anything but the listed image types.
-        contentType: (file.type || "image/png") as LogoContentType,
-        sizeBytes: file.size,
-      });
-      const putRes = await fetch(uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": contentType },
-        body: file,
-      });
-      if (!putRes.ok) {
-        throw new Error(`Upload failed (${putRes.status})`);
-      }
-      update("logoStorageKey", key);
-      setLogoPreview(URL.createObjectURL(file));
-    } catch (uploadError) {
-      toaster.create({
-        type: "error",
-        title: "Logo upload failed",
-        description: failureMessage(uploadError),
-      });
-    } finally {
-      setLogoUploading(false);
-    }
   }
 
   function handleSubmit() {
@@ -452,127 +368,6 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
 
           <TitleSettingsPanel value={brandTitleOrDefault(state.title)} onChange={updateTitle} />
 
-          <Panel title="Logo">
-            <Grid templateColumns={{ base: "1fr", md: "minmax(0, 1fr) auto" }} gap="6" alignItems="start">
-              <Stack gap="3">
-                <Box
-                  as="label"
-                  display="flex"
-                  alignItems="center"
-                  gap="4"
-                  bg="bg.soft"
-                  borderRadius="l2"
-                  p="4"
-                  cursor={logoUploading ? "not-allowed" : "pointer"}
-                  transition="background 120ms ease"
-                  _hover={logoUploading ? undefined : { bg: "bg.softHover" }}
-                >
-                  <chakra.input
-                    type="file"
-                    accept="image/png,image/svg+xml,image/jpeg,image/webp"
-                    disabled={logoUploading}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.currentTarget.value = "";
-                      if (file) void handleLogoUpload(file);
-                    }}
-                    srOnly
-                  />
-                  <Flex boxSize="14" flexShrink={0} align="center" justify="center" borderRadius="l2" bg="studio.subtle" overflow="hidden" color="studio.fgMuted">
-                    {logoUploading ? <Spinner size="sm" /> : logoPreviewUrl ? <chakra.img src={logoPreviewUrl} alt="Logo" w="80%" h="80%" objectFit="contain" /> : state.logoStorageKey ? <ImageIcon size={18} /> : <UploadIcon size={18} />}
-                  </Flex>
-                  <Stack gap="0.5" minW="0">
-                    <Text fontSize="13px" fontWeight="500">
-                      {logoUploading ? "Uploading…" : state.logoStorageKey ? "Replace logo" : "Upload a logo"}
-                    </Text>
-                    <Text fontSize="12px" color="fg.muted" truncate>
-                      {state.logoStorageKey ? state.logoStorageKey.split("/").pop() : "PNG or SVG with a transparent background"}
-                    </Text>
-                  </Stack>
-                </Box>
-                {state.logoStorageKey ? (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    alignSelf="flex-start"
-                    onClick={() => {
-                      update("logoStorageKey", null);
-                      setLogoPreview(null);
-                    }}
-                  >
-                    <X size={13} /> Remove logo
-                  </Button>
-                ) : null}
-                <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="5" opacity={state.logoStorageKey ? 1 : 0.5} transition="opacity 150ms ease">
-                  <Slider
-                    label="Opacity"
-                    showValueText
-                    min={10}
-                    max={100}
-                    disabled={!state.logoStorageKey}
-                    value={state.logoOpacity}
-                    onValueChange={(value) =>
-                      update("logoOpacity", Array.isArray(value) ? (value[0] ?? 10) : value)
-                    }
-                  />
-                  <Slider
-                    label="Size"
-                    showValueText
-                    min={5}
-                    max={40}
-                    disabled={!state.logoStorageKey}
-                    value={state.logoScalePct}
-                    onValueChange={(value) =>
-                      update("logoScalePct", Array.isArray(value) ? (value[0] ?? 5) : value)
-                    }
-                  />
-                </Grid>
-              </Stack>
-              <FieldGroup label="Placement">
-                <Grid
-                  role="radiogroup"
-                  aria-label="Logo position"
-                  templateColumns="repeat(3, 1fr)"
-                  gap="1"
-                  p="1"
-                  w="108px"
-                  h="192px"
-                  borderRadius="l2"
-                  bg="bg.soft"
-                >
-                  {POSITION_GRID.flat().map((position) => {
-                    const selected = state.logoPosition === position;
-                    return (
-                      <chakra.button
-                        key={position}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        aria-label={position}
-                        onClick={() => update("logoPosition", position)}
-                        borderRadius="6px"
-                        bg={selected ? "accent.subtle" : "transparent"}
-                        display="flex"
-                        alignItems="center"
-                        justifyContent="center"
-                        cursor="pointer"
-                        transition="background 120ms ease"
-                        _hover={{ bg: selected ? "accent.subtle" : "bg.softHover" }}
-                      >
-                        <Box
-                          boxSize={selected ? "2.5" : "1.5"}
-                          borderRadius={selected ? "3px" : "full"}
-                          bg={selected ? "accent.solid" : "fg.subtle"}
-                          transition="all 120ms ease"
-                        />
-                      </chakra.button>
-                    );
-                  })}
-                </Grid>
-              </FieldGroup>
-            </Grid>
-          </Panel>
-
           {error && (
             <Flex align="center" gap="2" color="danger.fg" role="alert">
               <AlertCircle size={15} />
@@ -585,7 +380,7 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
 
         {/* The live phone preview, sticky beside the controls */}
         <Box position={{ base: "static", lg: "sticky" }} top={{ lg: "6" }} justifySelf="center" w="full" maxW="340px">
-          <TemplatePreview input={state} logoUrl={logoPreviewUrl} backdrop={backdrop} onBackdrop={setBackdrop} />
+          <TemplatePreview input={state} backdrop={backdrop} onBackdrop={setBackdrop} />
         </Box>
       </Grid>
     </Stack>
@@ -741,17 +536,14 @@ function FontField({ preset, onChange }: { preset: CaptionPreset; onChange: (nex
 
 function TemplatePreview({
   input,
-  logoUrl,
   backdrop,
   onBackdrop,
 }: {
   input: BrandTemplateInput;
-  logoUrl: string | null;
   backdrop: CaptionBackdrop | null;
   onBackdrop: (backdrop: CaptionBackdrop) => void;
 }) {
   const { captionPreset } = input;
-  const placement = LOGO_PLACEMENT[input.logoPosition];
   const title = brandTitleOrDefault(input.title);
   const titleLayer = useMemo(() => (title.enabled ? titlePreviewLayer(title) : null), [title]);
   const frame = backdrop ?? captionStyleBackdrop(captionPreset, input.name);
@@ -770,23 +562,6 @@ function TemplatePreview({
           >
             {/* The clip title as a new clip opens with it, drawn by the real painter */}
             <TitlePreviewLayer layer={titleLayer} />
-            {/* Logo composited at its chosen position / opacity / scale */}
-            {input.logoStorageKey ? (
-              <Flex position="absolute" inset="0" p="3" pt="7" align={placement.align} justify={placement.justify} pointerEvents="none">
-                <Box w={`${input.logoScalePct}%`} opacity={input.logoOpacity / 100} flexShrink={0} transition="width 120ms ease, opacity 120ms ease">
-                  {logoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <chakra.img src={logoUrl} alt="Logo preview" w="full" h="auto" objectFit="contain" />
-                  ) : (
-                    <Flex aspectRatio={1} w="full" align="center" justify="center" borderRadius="l1" bg="studio.scrim">
-                      <Text color="studio.fgMuted" fontSize="8px" fontWeight="500">
-                        Logo
-                      </Text>
-                    </Flex>
-                  )}
-                </Box>
-              </Flex>
-            ) : null}
           </CaptionSamplePreview>
         </Box>
       </PhoneFrame>
@@ -821,7 +596,6 @@ function TemplatePreview({
         <Text fontSize="12px" color="fg.subtle">
           {CAPTION_MOTIONS[captionPreset.animation].label} · {captionPreset.position} · {captionPreset.fontAsset ? "custom font" : captionPreset.fontName}
           {title.enabled ? " · with title" : ""}
-          {input.logoStorageKey ? " · with logo" : ""}
         </Text>
       </Stack>
     </Stack>

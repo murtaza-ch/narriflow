@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { brandTemplateSnapshotSchema } from "./brand-template";
+import { logoPositionSchema } from "./logo-position";
 
 const idSchema = z.string().uuid();
 const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/i);
@@ -16,13 +17,26 @@ export const brandVoiceGuidanceSchema = z
   })
   .strict();
 
+/** The file types and size a brand logo may have. SVG is allowed here: a logo
+ * is not a Visual Asset and never goes through its validation. */
+export const brandLogoContentTypeSchema = z.enum(["image/png", "image/svg+xml", "image/jpeg", "image/webp"]);
+export const BRAND_LOGO_MAX_BYTES = 2 * 1024 * 1024;
+
+/** The brand's one logo: an immutable storage key under the owner's logo prefix
+ * and how it sits on a clip. New Projects freeze it into their style snapshot. */
+export const brandLogoSchema = z.strictObject({
+  storageKey: z.string().min(1).max(1024),
+  position: logoPositionSchema.default("bot-right"),
+  opacity: z.number().int().min(10).max(100).default(80),
+  scalePct: z.number().int().min(5).max(40).default(15),
+});
+
 export const brandVisualIdentitySchema = z
   .object({
     primaryColor: hexColorSchema.default("#FFFFFF"),
     secondaryColor: hexColorSchema.default("#111522"),
     accentColor: hexColorSchema.nullable().default(null),
-    primaryLogoAssetId: idSchema.nullable().default(null),
-    alternateLogoAssetId: idSchema.nullable().default(null),
+    logo: brandLogoSchema.nullable().default(null),
   })
   .strict();
 
@@ -116,6 +130,13 @@ export const visualAssetFinalizeSchema = z
   })
   .strict();
 
+export const presignBrandLogoSchema = z
+  .object({
+    contentType: brandLogoContentTypeSchema,
+    sizeBytes: z.number().int().positive().max(BRAND_LOGO_MAX_BYTES),
+  })
+  .strict();
+
 export const brandFontContentTypeSchema = z.enum([
   "font/ttf",
   "font/otf",
@@ -149,7 +170,7 @@ export const brandProfileMembershipSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("asset"),
     ...commonMembership,
-    role: z.enum(["logo", "image", "video", "thumbnail", "intro_source", "outro_source"]),
+    role: z.enum(["image", "video", "thumbnail", "intro_source", "outro_source"]),
   }).strict(),
   z.object({
     kind: z.literal("font"),
@@ -183,6 +204,9 @@ export type BrandAudioReference = z.infer<typeof brandAudioReferenceSchema>;
 export type BrandAudioSnapshot = z.infer<typeof brandAudioSnapshotSchema>;
 export type BrandVoiceGuidance = z.infer<typeof brandVoiceGuidanceSchema>;
 export type BrandVisualIdentity = z.infer<typeof brandVisualIdentitySchema>;
+export type BrandLogo = z.infer<typeof brandLogoSchema>;
+export type BrandLogoContentType = z.infer<typeof brandLogoContentTypeSchema>;
+export type PresignBrandLogoInput = z.infer<typeof presignBrandLogoSchema>;
 export type BrandProfileCreateInput = z.infer<typeof brandProfileCreateSchema>;
 export type BrandProfileUpdateInput = z.infer<typeof brandProfileUpdateSchema>;
 export type BrandProfileListInput = z.infer<typeof brandProfileListSchema>;

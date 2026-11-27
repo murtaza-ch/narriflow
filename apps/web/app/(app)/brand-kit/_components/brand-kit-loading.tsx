@@ -88,7 +88,7 @@ function SliderLoading({ label }: { label: string }) {
 
 /**
  * The caption style editor (`TemplateForm`) shared by /brand-kit/styles/new and
- * /brand-kit/styles/[id]: title row, the Look/Text/Colors/Logo panels, and the phone preview.
+ * /brand-kit/styles/[id]: title row, the Look/Text/Colors panels, and the phone preview.
  */
 export function StyleEditorLoading({ mode }: { mode: "create" | "edit" }) {
   const create = mode === "create";
@@ -167,27 +167,6 @@ export function StyleEditorLoading({ mode }: { mode: "create" | "edit" }) {
                 </FieldLoading>
               ))}
             </Flex>
-          </Panel>
-
-          <Panel title="Logo">
-            <Grid templateColumns={{ base: "1fr", md: "minmax(0, 1fr) auto" }} gap="6" alignItems="start">
-              <Stack gap="3">
-                <Flex align="center" gap="4" bg="bg.soft" borderRadius="l2" p="4">
-                  <Bone boxSize="14" borderRadius="l2" flexShrink={0} />
-                  <Stack gap="1.5" minW="0">
-                    <Bone h="4" w="28" />
-                    <Bone h="3" w="56" maxW="full" />
-                  </Stack>
-                </Flex>
-                <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="5">
-                  <SliderLoading label="Opacity" />
-                  <SliderLoading label="Size" />
-                </Grid>
-              </Stack>
-              <FieldLoading label="Placement">
-                <Bone w="108px" h="192px" borderRadius="l2" />
-              </FieldLoading>
-            </Grid>
           </Panel>
         </Stack>
 
