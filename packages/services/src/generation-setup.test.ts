@@ -62,7 +62,7 @@ function fakeDatabase(options: { ingestStatus?: string }) {
       ...buildGenerationContentPack(),
       draft: true,
       finishing: null,
-      configureDraft: { version: FIRST_CONFIGURE_DRAFT_VERSION, finishing: on(FINISH_TOP_3) },
+      configureDraft: { version: FIRST_CONFIGURE_DRAFT_VERSION, languageCode: "en", finishing: on(FINISH_TOP_3) },
       createdAt: new Date(0),
     },
   ];
@@ -315,6 +315,22 @@ describe("the Finishing switch in the draft", () => {
   });
 });
 
+describe("the draft is one value on the pack", () => {
+  test("the language is saved and committed with the pack and its version, so one row says what the draft is", async () => {
+    const h = harness();
+    const spanish = { ...setup(off(FINISH_TOP_3), 6), languageCode: "es" };
+    expect(await h.service.saveDraft(CREATOR, PROJECT, spanish, 1)).toEqual({ saved: true, version: 2 });
+    expect(h.latestPack()).toMatchObject({ clipCountTarget: 6, configureDraft: { version: 2, languageCode: "es", finishing: off(FINISH_TOP_3) } });
+
+    await h.service.finalize(CREATOR, PROJECT, { ...setup(on(FINISH_TOP_3), 8), languageCode: null });
+    expect(h.latestPack()).toMatchObject({ draft: false, configureDraft: { version: 3, languageCode: null } });
+    // The Project's own column is only what runs read; the committed answer comes from the pack.
+    h.project.languageCode = "en";
+    h.runs.push({ id: "run-for-pack-1", projectId: PROJECT, contentPackId: "pack-1", stage: "stt", settled: false, updatedAt: 99 });
+    expect((await h.service.finalize(CREATOR, PROJECT, setup(null))).committed.languageCode).toBeNull();
+  });
+});
+
 describe("draft saves apply in version order", () => {
   test("a save made against an older version is refused with the current one, and changes nothing", async () => {
     const h = harness();
@@ -378,6 +394,24 @@ describe("only the import's creator commits Finishing", () => {
     refuse.resolve();
     expect(await creator).toEqual(editor);
     expect(editor).toMatchObject({ started: true, finishing: "dropped_not_creator" });
+  });
+
+  test("an unexpected failure during acceptance is reported, even when another finalizer committed meanwhile", async () => {
+    const checking = deferred();
+    const fail = deferred();
+    const h = harness({
+      ingestStatus: "ready",
+      admit: async () => {
+        checking.resolve();
+        await fail.promise;
+        throw new Error("connection terminated");
+      },
+    });
+    const creator = h.service.finalize(CREATOR, PROJECT, setup(on(FINISH_TOP_3)));
+    await checking.promise;
+    await h.service.finalize(EDITOR, PROJECT, setup(on(FINISH_TOP_3)));
+    fail.resolve();
+    await expect(creator).rejects.toThrow("connection terminated");
   });
 
   test("a refused acceptance with no other commit commits nothing, so the person can change the settings and try again", async () => {

@@ -603,7 +603,8 @@ model ContentPack {
   recipe                  Json?
   /// Configure's record on a link or Drive import's pack
   /// (configureDraftRecordSchema): the draft version every accepted draft
-  /// save bumps, and the Finishing switch (on/off with its settings, or none).
+  /// save bumps, the language, and the Finishing switch (on/off with its
+  /// settings, or none), so this row alone is the whole draft.
   /// The commit keeps what it committed. Null on packs Configure never wrote.
   configureDraft          Json?
   createdAt               DateTime     @default(now())

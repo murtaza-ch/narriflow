@@ -91,6 +91,9 @@ export interface LinkResumeData {
   draftVersion: number;
   /** Only the person who started the import commits its Finishing. */
   canCommitFinishing: boolean;
+  /** Set once the settings are committed but their generation was not started
+   * (the start was refused): Configure shows them read-only with Try again. */
+  committed: { finishing: FinalizeFinishingOutcome } | null;
 }
 
 /** What the committed import does with Finishing, whoever committed it. */

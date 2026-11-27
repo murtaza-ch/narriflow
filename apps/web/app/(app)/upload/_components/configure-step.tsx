@@ -9,7 +9,7 @@ import { Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { detectLinkProvider, type DraftFinishing, type GenerationMode, sourceLanguageCodeFromFormValue } from "@narriflow/validators";
-import type { FinalizeSetupResult, FinalizeStartFailure } from "@narriflow/validators/api/ingest";
+import type { FinalizeSetupResult, FinalizeStartFailure, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
 import { ApiError, isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { UpgradePrompt } from "../../_components/upgrade";
@@ -25,7 +25,8 @@ import {
 import { ClipStyleSettings } from "./clip-style-settings";
 import { FinishingThenRow } from "./finishing-then-row";
 import { createDraftSaveQueue } from "../_lib/draft-save-queue";
-import { finalizedFinishing, finishingPlan, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { finalizedFinishing, finishingPlan, reappliedFinishing, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { adoptedDraft } from "../_lib/configure-draft";
 import { RecipeSetup, recipeLine, type RecipeLooks } from "./recipe-picker";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { ImportPill } from "./import-pill";
@@ -55,6 +56,8 @@ interface ConfigureStepProps {
   draftVersion: number;
   /** Only the person who started the import commits its Finishing. */
   canCommitFinishing: boolean;
+  /** The settings Finalize already committed when a start was refused; shown read-only with Try again. */
+  initialCommitted: FinalizeSetupResult | null;
 }
 
 const NOT_CREATOR_LINE = "Only the person who started this import can run its finishing. These clips will wait for review without it.";
@@ -89,6 +92,7 @@ export function ConfigureStep({
   initialFinishing,
   draftVersion,
   canCommitFinishing,
+  initialCommitted,
 }: ConfigureStepProps) {
   const router = useRouter();
   const intake = useIntake();
@@ -118,7 +122,9 @@ export function ConfigureStep({
     createDraftSaveQueue((draft, expectedVersion) => intake.actions.saveDraft(projectId, { ...draft, expectedVersion }), draftVersion),
   );
   // What the import committed, from the last finalize answer. Once set, Configure shows it read-only.
-  const [accepted, setAccepted] = useState<FinalizeSetupResult | null>(null);
+  const [accepted, setAccepted] = useState<FinalizeSetupResult | null>(initialCommitted);
+  // Set when this tab took the server's newer draft in place of its own changes.
+  const [draftNotice, setDraftNotice] = useState<string | null>(null);
 
   const [ctaPhase, setCtaPhase] = useState<CtaPhase>("idle");
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
@@ -150,13 +156,45 @@ export function ConfigureStep({
     };
   }
 
+  // A save refused as stale means another tab saved a newer draft. This tab
+  // never sends its settings over it: it shows the server's draft instead, and
+  // the person makes their change again if they still want it.
+  async function adoptServerDraft() {
+    let result: Awaited<ReturnType<typeof intake.actions.resume>>;
+    try {
+      result = await intake.actions.resume(projectId);
+    } catch {
+      setDraftNotice("These settings changed in another tab. Reload to see them.");
+      return;
+    }
+    if (result.outcome === "open_project") {
+      router.push(`/projects/${projectId}`);
+      return;
+    }
+    if (result.outcome !== "resume") {
+      setDraftNotice("These settings changed in another tab. Reload to see them.");
+      return;
+    }
+    const adopted = adoptedDraft(result.data, { applied: recipeForm.state.applied, brandProfileId: recipeForm.state.settings.brandProfileId });
+    recipeForm.replace(adopted.form);
+    setFinishing(adopted.finishing);
+    drafts.adopt(adopted.version);
+    if (adopted.committed) setAccepted(adopted.committed);
+    setDraftNotice("Updated in another tab.");
+  }
+
+  function afterSave(result: GenerationDraftSaveResult) {
+    if (!result.saved && result.reason === "stale") return adoptServerDraft();
+  }
+
   // A quiet draft write when the Finishing switch moves (Commit wrote the first
   // draft). "Save and finish later" is the explicit save, through the same queue.
   function setFinishingSkipped(skipped: boolean) {
     if (!finishing) return;
     const next: DraftFinishing = { ...finishing, state: skipped ? "off" : "on" };
     setFinishing(next);
-    void drafts.save(draftSetup(next)).catch(() => undefined);
+    setDraftNotice(null);
+    void drafts.save(draftSetup(next)).then(afterSave).catch(() => undefined);
   }
 
   // "Save settings and finish later" — used by both the failure band's link
@@ -174,7 +212,7 @@ export function ConfigureStep({
         const result = await drafts.save(draftSetup());
         if (!result.saved && result.reason === "stale") {
           setSavingDraft(false);
-          setSaveDraftError("These settings changed in another tab. Reload to see them.");
+          await adoptServerDraft();
           return;
         }
       } catch (error) {
@@ -344,7 +382,14 @@ export function ConfigureStep({
             {finalizeError && finalizeUpgrade && <UploadRefusalUpgrade prompt={finalizeUpgrade} />}
             {ctaPhase === "idle" && !committed ? (
               <Box w="full" maxW="400px" mx="auto">
-                <RecipeSetup form={recipeForm} context={recipeContext} looks={recipeLooks} variant="bar" />
+                <RecipeSetup
+                  form={recipeForm}
+                  context={recipeContext}
+                  looks={recipeLooks}
+                  variant="bar"
+                  // Applying a snapshot again replaces the Finishing with that snapshot's too.
+                  onApplied={(state) => setFinishing(reappliedFinishing(state, mode))}
+                />
               </Box>
             ) : null}
             <Button
@@ -395,6 +440,11 @@ export function ConfigureStep({
             {saveDraftError && (
               <Text fontSize="12px" color="danger.fg" textAlign="center">
                 {saveDraftError}
+              </Text>
+            )}
+            {draftNotice && !saveDraftError && (
+              <Text role="status" fontSize="12px" color="fg.muted" textAlign="center">
+                {draftNotice}
               </Text>
             )}
           </>

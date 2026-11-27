@@ -131,8 +131,8 @@ export function sameFinishingSettings(a: FrozenFinishingSettings, b: FrozenFinis
 /** Freezes the requested settings for one generation, in the transaction that
  * admits it. The origin run, which must be a generation's speech-to-text run,
  * keys the row, so retries and replays find it. The first freeze wins: `matches`
- * says whether an existing row asks for the same finishing, and `ended` whether
- * it already ran. */
+ * says whether an existing row asks for the same finishing, `ended` whether
+ * it already ran, and `waiting` whether it still waits for its generation. */
 export async function freezeGenerationFinishing(tx: Tx, input: {
   workspaceId: string;
   projectId: string;
@@ -145,7 +145,7 @@ export async function freezeGenerationFinishing(tx: Tx, input: {
   autopilotAuthority?: Prisma.JsonValue;
   /** The generation's own default, used when the settings name no format. */
   defaultAspectRatio: ClipAspectRatio;
-}): Promise<{ created: boolean; matches: boolean; ended: boolean }> {
+}): Promise<{ created: boolean; matches: boolean; ended: boolean; waiting: boolean }> {
   const { epoch } = await readExecutionAdmission(tx);
   const origin = await tx.workflowRun.findUnique({ where: { id: input.originRunId }, select: { stage: true, projectId: true } });
   // Only a speech-to-text run is a generation's origin; any other run never transitions.
@@ -168,21 +168,25 @@ export async function freezeGenerationFinishing(tx: Tx, input: {
     }],
     skipDuplicates: true,
   });
-  if (created.count === 1) return { created: true, matches: true, ended: false };
+  if (created.count === 1) return { created: true, matches: true, ended: false, waiting: true };
   const existing = await tx.generationFinishing.findUniqueOrThrow({ where: { originRunId: input.originRunId }, select: { settings: true, state: true } });
   return {
     created: false,
     matches: sameFinishingSettings(frozenFinishingSettingsSchema.parse(existing.settings), settings),
     ended: ["ready", "partial", "skipped"].includes(existing.state),
+    waiting: existing.state === "waiting",
   };
 }
 
 /** Freezes the Finishing a committed Content Pack carries onto the generation
  * admitted for it, as the Project's creator: the person whose import asked for
  * it (an Autopilot rule's import, or the browser, where only the creator
- * commits Finishing). True when this created the row. A generation that
- * another path already froze different Finishing onto keeps it; neither the
- * ingest hand-off nor Configure has a caller to refuse, so that is logged. */
+ * commits Finishing). True when the generation's row for these settings still
+ * waits for its settlement: created now, or found waiting, so a row an earlier
+ * unfenced freeze left behind a finished generation is transitioned too. A
+ * generation that another path already froze different Finishing onto keeps
+ * it; neither the ingest hand-off nor Configure has a caller to refuse, so
+ * that is logged. */
 export async function freezePackFinishing(
   tx: Tx,
   project: { id: string; workspaceId: string; createdByUserId: string | null },
@@ -202,7 +206,7 @@ export async function freezePackFinishing(
   });
   if (!frozen.created && !frozen.matches)
     console.warn(JSON.stringify({ level: "warn", message: "ingest_finishing_conflict_ignored", projectId: project.id, originRunId }));
-  return frozen.created;
+  return frozen.matches && frozen.waiting;
 }
 
 /** Configure's own start of a committed pack's generation: freezes the pack's

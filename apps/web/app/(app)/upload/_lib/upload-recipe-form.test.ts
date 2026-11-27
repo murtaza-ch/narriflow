@@ -18,6 +18,7 @@ import {
   finalizedFinishing,
   finishingPlan,
   formDraftFinishing,
+  reappliedFinishing,
   type UploadRecipeContext,
   type UploadRecipeFormState,
   unavailableRecipeBrand,
@@ -358,6 +359,27 @@ describe("the Then row", () => {
     expect(finalizedFinishing(on, false)).toBeNull();
     expect(finalizedFinishing(skipped, true)).toEqual(skipped);
     expect(formDraftFinishing(applyRecipeChoice(state, null, withFinishing()))).toBeNull();
+  });
+
+  test("Configure's Apply latest replaces the Finishing with the newer revision's, along with the clip settings", () => {
+    // Configure opened from revision 1, which proposes posts; the person changed a clip setting.
+    const opened = edit(initialRecipeForm(withFinishing()), { clipCountTarget: 4 });
+    const configureFinishing = formDraftFinishing(opened);
+    expect(configureFinishing?.settings.delivery).toBe("propose_to_queue");
+    // Someone saves revision 2, which stops ready to review; Update recipe conflicts and the person applies the latest.
+    const latest = { ...FINISHES, revision: 2, contentPack: buildGenerationContentPack({ clipCountTarget: 9 }), finishing: finishingSettingsSchema.parse({ topClips: 5, delivery: "ready_to_review" }) };
+    const refreshed = withFinishing({ recipes: [latest, REVIEW_ROUND, SQUARE] });
+    const applied = applyRecipeChoice(opened, appliedChoice(opened), refreshed);
+    expect(importGenerationContext(applied, NO_RANGE).contentPack.clipCountTarget).toBe(9);
+    // What Configure shows in the Then row and finalizes: revision 2's, nothing of revision 1's.
+    expect(reappliedFinishing(applied, "clip")).toEqual({
+      state: "on",
+      settings: latest.finishing,
+      recipe: { id: FINISHES.id, revision: 2 },
+      reviewRoundsOnlyInAutopilot: false,
+    });
+    // In the mode Commit fixed, even when the Recipe makes the other kind.
+    expect(reappliedFinishing(applied, "caption_only")?.settings.minScore).toBe(0);
   });
 
   test("the line says what happens after the clips are ready", () => {

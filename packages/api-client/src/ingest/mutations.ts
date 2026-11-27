@@ -50,6 +50,9 @@ export function createIngestActions(transport: ApiTransport, scope: WorkspaceSco
      * landed first (with the current version), `closed` once the settings are committed. */
     saveDraft: async (projectId: string, input: GenerationDraftSaveInput, signal?: AbortSignal) =>
       (await client.projects[":id"].generation.draft.$put({ param: { id: projectId }, json: input }, { init: { signal } })).json(),
+    /** Configure's current draft, read again when a save was refused as stale. */
+    resume: async (projectId: string, signal?: AbortSignal) =>
+      (await client.ingest[":projectId"].resume.$get({ param: { projectId } }, { init: { signal } })).json(),
     /** Commits the final settings and claims the run once; safe to repeat. Every
      * answer carries the settings the import committed. */
     finalize: async (projectId: string, input: GenerationFinalizeInput, signal?: AbortSignal) =>

@@ -316,6 +316,15 @@ export function formDraftFinishing(state: Pick<UploadRecipeFormState, "applied" 
   };
 }
 
+/**
+ * Configure's Finishing switch once the form applied a Recipe snapshot again
+ * (Apply latest, Reset): the snapshot's own, switched on, in the mode Commit
+ * fixed. Nothing of the Finishing the previous snapshot brought survives.
+ */
+export function reappliedFinishing(state: Pick<UploadRecipeFormState, "applied" | "settings">, mode: GenerationMode): DraftFinishing | null {
+  return formDraftFinishing({ ...state, skipFinishing: false, settings: { ...state.settings, clip: { ...state.settings.clip, mode } } });
+}
+
 /** The "Then" row for a draft's Finishing. */
 export function finishingPlan(draft: DraftFinishing | null, finishingAvailable: boolean): ImportFinishing {
   if (!draft) return { kind: "none" };
@@ -356,6 +365,11 @@ type ClipPatch = Partial<RecipeFormSettings["clip"]>;
 export function useUploadRecipeForm(context: UploadRecipeContext, opened?: () => UploadRecipeFormState) {
   const [state, setState] = useState<UploadRecipeFormState>(opened ?? (() => initialRecipeForm(context)));
   const finishing = importFinishing(state, context);
+  /** Applies a snapshot and returns the form it filled, for a step that keeps its own copy of the Finishing. */
+  const apply = (next: UploadRecipeFormState) => {
+    setState(next);
+    return next;
+  };
   return {
     state,
     choice: appliedChoice(state),
@@ -365,8 +379,10 @@ export function useUploadRecipeForm(context: UploadRecipeContext, opened?: () =>
     submittedFinishing: submittedFinishing(finishing),
     setSkipFinishing: (skipFinishing: boolean) => setState((current) => ({ ...current, skipFinishing })),
     unavailableBrand: unavailableRecipeBrand(state, context),
-    choose: (choice: RecipeChoice | null) => setState((current) => applyRecipeChoice(current, choice, context)),
-    reset: () => setState((current) => resetToApplied(current, context)),
+    choose: (choice: RecipeChoice | null) => apply(applyRecipeChoice(state, choice, context)),
+    reset: () => apply(resetToApplied(state, context)),
+    /** Shows `next` as it is: the server's draft, which this tab adopts. */
+    replace: (next: UploadRecipeFormState) => setState(next),
     adopt: (recipe: RecipeSnapshot) => setState((current) => adoptRecipe(current, recipe)),
     setLanguage: (languageCode: string) => setState((current) => ({ ...current, settings: { ...current.settings, languageCode } })),
     setClip: (patch: ClipPatch) =>

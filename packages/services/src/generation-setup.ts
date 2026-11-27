@@ -101,7 +101,9 @@ export function createGenerationSetup(deps: GenerationSetupDependencies) {
         await deps.admitFinishing(scope, finishing, requested.contentPack.defaultAspectRatio);
       } catch (error) {
         // A losing finalizer adopts the winner instead of refusing settings the
-        // import already committed without.
+        // import already committed without. Only a refusal is adopted; any
+        // other failure is reported as it is.
+        if (!isExpectedDomainFailure(error)) throw error;
         const now = await store.latestPack(projectId);
         if (now && !now.draft) return;
         throw error;

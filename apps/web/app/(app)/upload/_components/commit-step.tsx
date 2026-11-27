@@ -29,9 +29,8 @@ import {
   creditsForSourceSeconds,
   resolvePricingTier,
   type BrandTemplateSummary,
-  type DraftFinishing,
-  type GenerationMode,
   type LinkProviderId,
+  type VersionedGenerationDraft,
 } from "@narriflow/validators";
 import { formatDuration, formatTimecode } from "@/lib/format";
 import {
@@ -99,11 +98,9 @@ interface UsageSummary {
 export interface CommitStepResult {
   projectId: string;
   title: string;
-  mode: GenerationMode;
-  processingStartSec: number | null;
-  processingEndSec: number | null;
-  /** The Finishing switch the first draft was written with. */
-  finishing: DraftFinishing | null;
+  /** The draft the server holds for the Project: what this Commit wrote, or,
+   * on a replayed one, what the first Commit wrote (and any save since). */
+  draft: VersionedGenerationDraft;
 }
 
 interface CommitStepProps {
@@ -263,15 +260,14 @@ export function CommitStep({
       setSubmitting(false);
       return;
     }
+    // Browser Commit always answers with its draft.
+    if (!accepted.draft) {
+      setErrorMessage("Could not open this import's settings. Please try again.");
+      setSubmitting(false);
+      return;
+    }
     void intake.accepted();
-    onCommitted({
-      projectId: accepted.project.id,
-      title: accepted.project.title,
-      mode,
-      processingStartSec,
-      processingEndSec,
-      finishing,
-    });
+    onCommitted({ projectId: accepted.project.id, title: accepted.project.title, draft: accepted.draft });
   }
 
   return (
