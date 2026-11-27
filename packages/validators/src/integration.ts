@@ -113,7 +113,11 @@ export const recipeViewSchema = z.strictObject({
   recipeId: id, name: z.string().max(120), revision: z.number().int().positive(),
   brandProfileId: id.nullable().describe("Applied to intake; null applies no Brand Profile"),
   languageCode: z.string().max(30).nullable().describe("Source language; null detects it"),
-  generation: generationSettingsSchema.omit({ languageCode: true }),
+  // Output only: a Recipe stores these two, but inline generation settings don't take them.
+  generation: generationSettingsSchema.omit({ languageCode: true }).extend({
+    platformTargets: z.array(clipPlatformTargetSchema).min(1).describe("Platforms the clips are picked and written for"),
+    toneConstraints: z.array(z.string()).describe("Tone the clip copy keeps to, such as concise or conversational"),
+  }),
   finishing: finishingSettingsSchema.nullable(),
   updatedAt: date,
 });

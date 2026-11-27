@@ -209,7 +209,10 @@ A [Recipe](../../GLOSSARY.md) is a named, revisioned set of Workspace settings
 Writes stay in the browser (`/api/recipes`, the Recipes page). REST and MCP
 read them: `GET /recipes`, `GET /recipes/{id}`, and `narriflow_list_recipes`,
 all under the `list_recipes` command (`projects:read`). The view shows the
-generation settings an inline request would send, not Content Pack internals.
+generation settings an inline request would send, plus the stored
+`platformTargets` and `toneConstraints` (read-only: inline requests don't take
+them), not Content Pack internals. The Workspace's default Recipe is a browser
+prefill only; REST and MCP neither show nor use it.
 
 - `recipeId` is an alternative to inline settings on `POST /projects`,
   `POST /uploads`, and `POST /projects/{id}/generations`, and on

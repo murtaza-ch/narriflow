@@ -237,13 +237,13 @@ describe("retry, resume and metadata", () => {
     expect(fetchLinkTitle).toHaveBeenCalledTimes(1);
   });
 
-  test("configuration reads every picker choice at once, with the full Brand Profile page", async () => {
+  test("configuration reads every picker choice at once, with the full Brand Profile page and the default Recipe", async () => {
     const list = mock(async () => [{ id: "profile-1" }]);
     const routes = app({
       brandTemplateService: { list: async () => ({ builtIns: [], mine: [], defaultId: null }) } as never,
       brandProfileService: { list, getApplicableDefaultId: async () => "profile-1" } as never,
       projectService: { getUsageSummary: async () => ({ remainingCredits: 5 }) } as never,
-      recipeService: { list: async () => [{ id: "recipe-1" }] } as never,
+      recipeService: { list: async () => [{ id: "recipe-1" }], getDefaultId: async () => "recipe-1" } as never,
       youtubeImportCapability: async () => ({ available: false, reason: "youtube_unavailable", deviceSetupAvailable: false }),
     });
     const response = await routes.request("/api/ingest/configuration", { headers: signedIn });
@@ -252,7 +252,7 @@ describe("retry, resume and metadata", () => {
       brandTemplates: { builtIns: [], mine: [], defaultId: null },
       brandProfiles: { items: [{ id: "profile-1" }], defaultId: "profile-1" },
       usageSummary: { remainingCredits: 5 },
-      recipes: [{ id: "recipe-1" }],
+      recipes: { items: [{ id: "recipe-1" }], defaultId: "recipe-1" },
       youtubeImport: { available: false, reason: "youtube_unavailable", deviceSetupAvailable: false },
     });
     expect(list.mock.calls[0]?.[1]).toEqual({ limit: 100, includeDeleted: false });

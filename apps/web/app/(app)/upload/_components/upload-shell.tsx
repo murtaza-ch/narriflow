@@ -140,8 +140,9 @@ function ErrorNotice({ message }: { message: string }) {
 }
 
 interface UploadShellProps {
-  /** Saved Recipes the setup form can be filled from. */
-  recipes: RecipeSnapshot[];
+  /** Saved Recipes the setup form can be filled from, and the Workspace's
+   *  default Recipe (null when none). */
+  recipes: { items: RecipeSnapshot[]; defaultId: string | null };
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
@@ -1009,7 +1010,7 @@ export function UploadShell({
             linkProvider ??
             "youtube"
           }
-          recipes={recipes}
+          recipes={recipes.items}
           brandTemplates={brandTemplates}
           brandProfiles={brandProfiles}
           usageSummary={usageSummary}
@@ -1185,7 +1186,7 @@ export function UploadShell({
           }
           metadata={
             <Stack gap="4">
-              <RecipePicker recipes={recipes} onApply={applyRecipe} />
+              <RecipePicker recipes={recipes.items} onApply={applyRecipe} />
               <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="4">
                 <Box>
                   <Text textStyle="eyebrow" color="fg.muted" mb="2">

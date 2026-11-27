@@ -847,21 +847,21 @@ describe("REST v1 Recipes", () => {
   const url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
   const snapshot = (overrides: Record<string, unknown> = {}) => ({
     id: RECIPE_ID, workspaceId: WORKSPACE_ID, name: "Weekly show", revision: 3, brandProfileId: BRAND_ID, languageCode: "en",
-    contentPack: buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1" }), finishing: null, ruleCount: 1,
+    contentPack: { ...buildGenerationContentPack({ clipCountTarget: 6, defaultAspectRatio: "1:1" }), platformTargets: ["tiktok"], toneConstraints: ["playful"] }, finishing: null, ruleCount: 1,
     createdAt: "2026-10-01T00:00:00.000Z", updatedAt: "2026-10-02T00:00:00.000Z", ...overrides,
   });
   const resolved = (overrides: Record<string, unknown> = {}) => ({
     id: RECIPE_ID, revision: 3, brandProfileId: BRAND_ID, languageCode: "en", contentPack: buildGenerationContentPack(), finishing: null, ...overrides,
   });
 
-  test("lists Recipes and reads one at its current revision, without Content Pack internals", bindServiceTestEnvironment(async () => {
+  test("lists Recipes and reads one at its current revision, with the stored platforms and tone but without Content Pack internals", bindServiceTestEnvironment(async () => {
     spy(recipeService, "list").mockResolvedValue([snapshot()] as never);
     spy(recipeService, "get").mockResolvedValue(snapshot() as never);
     const { call } = harness();
     const listed = await (await call("/recipes")).json();
     expect(listed).toEqual({ recipes: [{
       recipeId: RECIPE_ID, name: "Weekly show", revision: 3, brandProfileId: BRAND_ID, languageCode: "en", finishing: null, updatedAt: "2026-10-02T00:00:00.000Z",
-      generation: { clipCountTarget: 6, clipLengthPreset: "auto", defaultAspectRatio: "1:1", captionPreset: "brand_default", mode: "clip", autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false, specificMoments: "", processingStartSec: null, processingEndSec: null },
+      generation: { clipCountTarget: 6, clipLengthPreset: "auto", defaultAspectRatio: "1:1", captionPreset: "brand_default", mode: "clip", autoHook: true, removeSilences: false, removeFillerWords: false, addEmojis: false, specificMoments: "", processingStartSec: null, processingEndSec: null, platformTargets: ["tiktok"], toneConstraints: ["playful"] },
     }] });
     expect(await (await call(`/recipes/${RECIPE_ID}`)).json()).toEqual({ recipe: listed.recipes[0] });
   }));

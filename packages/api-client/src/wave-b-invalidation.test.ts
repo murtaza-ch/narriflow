@@ -8,6 +8,7 @@ import { invalidateAfterAutomationChange } from "./automation/invalidation";
 import { invalidateBrand } from "./brand/queries";
 import { invalidateAfterIntake } from "./ingest/invalidation";
 import { clearProjectAccess, invalidateAfterProjectDeleted } from "./projects";
+import { invalidateAfterRecipeChange } from "./recipes/invalidation";
 import {
   invalidateAfterAccountChange,
   invalidateAfterPostChange,
@@ -184,6 +185,17 @@ describe("dependent aggregates follow their sources (Sol UI-2 R9)", () => {
     await invalidateBrand(queryClient, scope);
     expect(stale("grants")).toBe(true);
     expect(stale("otherWorkspaceGrants")).toBe(false);
+  });
+
+  test("a Recipe change, setting or clearing the default included, refreshes the Recipes list and the upload configuration", async () => {
+    const { queryClient, stale } = cache({
+      ...keys,
+      ingest: scopedKey(scope, "ingest", "configuration"),
+      otherWorkspaceRecipes: scopedKey(other, "recipes", "list"),
+    });
+    await invalidateAfterRecipeChange(queryClient, scope);
+    for (const name of ["recipes", "ingest"]) expect(stale(name)).toBe(true);
+    expect(stale("otherWorkspaceRecipes")).toBe(false);
   });
 
   test("an automation change refreshes the Recipes that show their rule use", async () => {

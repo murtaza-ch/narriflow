@@ -42,6 +42,7 @@ function render(recipes: RecipeSnapshot[], options: { canEdit?: boolean; finishi
     <ChakraProvider value={system}>
       <RecipesPanel
         recipes={recipes}
+        defaultRecipeId={null}
         brandProfiles={[{ id: BRAND_PROFILE_ID, name: "Acme", isDefault: true }]}
         canEdit={options.canEdit ?? true}
         finishingAvailable={options.finishingAvailable ?? true}

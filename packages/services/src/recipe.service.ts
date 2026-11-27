@@ -124,6 +124,8 @@ function toSnapshot(row: RecipeRow & { _count?: { autopilotRules: number } }): R
   };
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const withRuleCount = { _count: { select: { autopilotRules: true } } } as const;
 
 /** Locks a live Recipe so a rule can point at it without a concurrent delete
@@ -146,6 +148,33 @@ export class RecipeService {
       take: MAX_RECIPES_PER_WORKSPACE,
     });
     return rows.map(toSnapshot);
+  }
+
+  /** The Recipe the upload form starts from, or null. A pointer at a deleted
+   * Recipe reads as null. */
+  async getDefaultId(scope: ActorScope): Promise<string | null> {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
+    const workspace = await requirePrisma().workspace.findUnique({
+      where: { id: scope.workspaceId },
+      select: { defaultRecipe: { select: { id: true, deletedAt: true } } },
+    });
+    const recipe = workspace?.defaultRecipe;
+    return recipe && !recipe.deletedAt ? recipe.id : null;
+  }
+
+  /** Sets the Recipe the upload form starts from, or clears it with null. Only
+   * a live Recipe of this Workspace, locked like a rule save locks it so a
+   * concurrent delete either sees the new pointer or wins first. The default is
+   * a browser prefill: it changes no Recipe revision, grant, rule or
+   * integration request. */
+  async setDefault(scope: ActorScope, recipeId: string | null): Promise<{ defaultRecipeId: string | null }> {
+    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
+    if (recipeId !== null && !UUID.test(recipeId)) throw new RecipeError("recipe_not_found");
+    await requirePrisma().$transaction(async (tx) => {
+      if (recipeId !== null) await lockLiveRecipe(tx, scope.workspaceId, recipeId);
+      await tx.workspace.update({ where: { id: scope.workspaceId }, data: { defaultRecipeId: recipeId } });
+    });
+    return { defaultRecipeId: recipeId };
   }
 
   async get(scope: ActorScope, recipeId: string): Promise<RecipeSnapshot> {
@@ -317,11 +346,14 @@ export class RecipeService {
       if (locked.length === 0) throw new RecipeError("recipe_not_found");
       if ((await tx.autopilotRule.count({ where: { recipeId } })) > 0) throw new RecipeError("recipe_in_use");
       await tx.recipe.update({ where: { id: recipeId }, data: { deletedAt: new Date(), updatedByUserId: scope.actorUserId } });
+      // A soft delete does not fire the foreign key's SET NULL. Under the row
+      // lock, so a concurrent set-default either committed first or now refuses.
+      await tx.workspace.updateMany({ where: { id: scope.workspaceId, defaultRecipeId: recipeId }, data: { defaultRecipeId: null } });
     });
   }
 
   private async requireRow(workspaceId: string, recipeId: string) {
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recipeId)) throw new RecipeError("recipe_not_found");
+    if (!UUID.test(recipeId)) throw new RecipeError("recipe_not_found");
     const row = await requirePrisma().recipe.findFirst({
       where: { id: recipeId, workspaceId, deletedAt: null },
       include: withRuleCount,

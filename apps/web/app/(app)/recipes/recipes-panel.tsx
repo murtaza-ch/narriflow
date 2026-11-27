@@ -44,7 +44,7 @@ function recipeFailureMessage(error: unknown): string {
 export interface RecipesPanelApi {
   actions: RecipesActions;
   createIntent<TInput>(): Intent<TInput>;
-  /** Refreshes what a created, changed, duplicated or deleted Recipe touches. */
+  /** Refreshes what a created, changed, duplicated or deleted Recipe, or a new default, touches. */
   changed(): Promise<void>;
 }
 
@@ -88,6 +88,8 @@ export function RecipesPanel({
   api,
 }: {
   recipes: RecipeSnapshot[];
+  /** The Recipe the upload form starts from, or null. */
+  defaultRecipeId: string | null;
   brandProfiles: RecipeBrandProfile[];
   brandLooks?: Record<string, RecipeBrandLook>;
   /** Members who can edit content can save Recipes; others read them. */

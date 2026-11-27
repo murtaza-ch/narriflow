@@ -53,16 +53,23 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
   return createRouteApp(access)
     .get("/ingest/configuration", async (c) => {
       const actor = getActor(c);
-      const [brandTemplates, brandProfiles, defaultBrandProfileId, usageSummary, recipes] = await Promise.all([
+      const [brandTemplates, brandProfiles, defaultBrandProfileId, usageSummary, recipes, defaultRecipeId] = await Promise.all([
         brandTemplateService.list(actor),
         brandProfileService.list(actor, { limit: PICKER_PROFILE_LIMIT, includeDeleted: false }),
         brandProfileService.getApplicableDefaultId(actor),
         projectService.getUsageSummary(actor),
         recipeService.list(actor),
+        recipeService.getDefaultId(actor),
       ]);
       const youtubeImport = await deps.youtubeImportCapability(actor.workspaceId);
       return c.json(
-        { brandTemplates, brandProfiles: { items: brandProfiles, defaultId: defaultBrandProfileId }, usageSummary, recipes, youtubeImport },
+        {
+          brandTemplates,
+          brandProfiles: { items: brandProfiles, defaultId: defaultBrandProfileId },
+          usageSummary,
+          recipes: { items: recipes, defaultId: defaultRecipeId },
+          youtubeImport,
+        },
         200,
       );
     })

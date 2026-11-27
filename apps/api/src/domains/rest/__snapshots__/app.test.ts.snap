@@ -3316,6 +3316,20 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 ],
                 "type": "string",
               },
+              "platformTargets": {
+                "description": "Platforms the clips are picked and written for",
+                "items": {
+                  "enum": [
+                    "tiktok",
+                    "youtube_shorts",
+                    "instagram_reels",
+                    "facebook_reels",
+                  ],
+                  "type": "string",
+                },
+                "minItems": 1,
+                "type": "array",
+              },
               "processingEndSec": {
                 "default": null,
                 "minimum": 0,
@@ -3347,7 +3361,18 @@ exports[`REST v1 OpenAPI document the whole public document is snapshotted for r
                 "maxLength": 500,
                 "type": "string",
               },
+              "toneConstraints": {
+                "description": "Tone the clip copy keeps to, such as concise or conversational",
+                "items": {
+                  "type": "string",
+                },
+                "type": "array",
+              },
             },
+            "required": [
+              "platformTargets",
+              "toneConstraints",
+            ],
             "type": "object",
           },
           "languageCode": {

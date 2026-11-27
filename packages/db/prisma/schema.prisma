@@ -1122,6 +1122,10 @@ model Workspace {
   pricingTier            PricingTier     @default(free)
   defaultBrandTemplateId String?         @db.Uuid
   defaultBrandProfileId  String?         @db.Uuid
+  /// The Recipe the upload form starts from. Null means none. Recipe delete is
+  /// a soft delete, so it clears this itself; the foreign key only covers a
+  /// hard delete. API, MCP and Autopilot requests never read it.
+  defaultRecipeId        String?         @db.Uuid
   /// "Use my performance data to pick clips". Null means the default, which is
   /// on once the Workspace's guidance qualifies; false switches it off.
   usePerformanceGuidance Boolean?
@@ -1136,13 +1140,14 @@ model Workspace {
   personalOwner              User?                            @relation("PersonalWorkspaceOwner", fields: [personalOwnerUserId], references: [id], onDelete: Restrict)
   defaultBrandTemplate       BrandTemplate?                   @relation("WorkspaceDefaultBrandTemplate", fields: [defaultBrandTemplateId], references: [id], onDelete: SetNull)
   defaultBrandProfile        BrandProfile?                    @relation("WorkspaceDefaultBrandProfile", fields: [defaultBrandProfileId], references: [id], onDelete: SetNull)
+  defaultRecipe              Recipe?                          @relation("WorkspaceDefaultRecipe", fields: [defaultRecipeId], references: [id], onDelete: SetNull)
   members                    WorkspaceMember[]
   invites                    WorkspaceInvite[]
   projects                   Project[]
   uploadSessions             UploadSession[]
   folders                    WorkspaceFolder[]
   autopilotRules             AutopilotRule[]
-  recipes                    Recipe[]
+  recipes                    Recipe[]                         @relation("WorkspaceRecipes")
   apiKeys                    ApiKey[]
   socialAccounts             SocialAccount[]
   socialOAuthStates          SocialOAuthState[]
@@ -1513,11 +1518,12 @@ model Recipe {
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
 
-  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace      Workspace       @relation("WorkspaceRecipes", fields: [workspaceId], references: [id], onDelete: Cascade)
   brandProfile   BrandProfile?   @relation(fields: [brandProfileId], references: [id], onDelete: SetNull)
   createdBy      User?           @relation("RecipeCreatedBy", fields: [createdByUserId], references: [id], onDelete: SetNull)
   updatedBy      User?           @relation("RecipeUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: SetNull)
   autopilotRules AutopilotRule[]
+  defaultOf      Workspace[]     @relation("WorkspaceDefaultRecipe")
 
   @@index([workspaceId, deletedAt, createdAt])
   @@index([brandProfileId])

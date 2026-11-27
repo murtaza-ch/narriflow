@@ -66,7 +66,7 @@ function RecipesContent({ scope }: { scope: WorkspaceScope }) {
   }
   if (gate.status === "loading") return <RecipesLoading />;
 
-  const [recipeList, brandKit, publishingAccounts, workspaceBootstrap] = gate.data;
+  const [{ recipes: recipeList, defaultRecipeId }, brandKit, publishingAccounts, workspaceBootstrap] = gate.data;
 
   const brandProfiles = brandKit.profiles.map(({ id, name }) => ({
     id,
@@ -92,6 +92,7 @@ function RecipesContent({ scope }: { scope: WorkspaceScope }) {
   return (
     <RecipesPanel
       recipes={recipeList}
+      defaultRecipeId={defaultRecipeId}
       brandProfiles={brandProfiles}
       brandLooks={brandLooks}
       canEdit={workspaceBootstrap.capabilities["content.edit"]}

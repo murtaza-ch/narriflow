@@ -1,6 +1,6 @@
 import { type RecipesCommands } from "@narriflow/services/recipes-commands";
 import { recipeService } from "@narriflow/services/recipe.service";
-import { recipeInputSchema, recipeUpdateSchema } from "@narriflow/validators";
+import { recipeDefaultRequestSchema, recipeInputSchema, recipeUpdateSchema } from "@narriflow/validators";
 import { createRouteApp, getActor, getRecordedRateLimit } from "../../http/admission";
 import { getIdempotencyKey, requireIdempotencyKey } from "../../http/idempotency";
 import { enforceRecordedRateLimit } from "../../http/limits";
@@ -13,14 +13,21 @@ export interface RecipesRouteDeps {
   recipesCommands: Pick<RecipesCommands, "create" | "duplicate">;
 }
 
-/** Saved Recipes: list, create, update, duplicate and delete. Create and duplicate are receipt-backed. */
+/** Saved Recipes: list, set the default, create, update, duplicate and delete. Create and duplicate are receipt-backed. */
 export function createRecipesRoutes(deps: RecipesRouteDeps) {
   const { recipeService, recipesCommands } = deps;
 
   return createRouteApp(access)
     .get("/recipes", async (c) => {
-      const recipes = await recipeService.list(getActor(c));
-      return c.json({ recipes }, 200);
+      const actor = getActor(c);
+      const [recipes, defaultRecipeId] = await Promise.all([recipeService.list(actor), recipeService.getDefaultId(actor)]);
+      return c.json({ recipes, defaultRecipeId }, 200);
+    })
+
+    // The Recipe the upload form starts from; `recipeId: null` clears it. Setting the same value again is a no-op.
+    .put("/recipes/default", validate("json", recipeDefaultRequestSchema), async (c) => {
+      const result = await recipeService.setDefault(getActor(c), c.req.valid("json").recipeId);
+      return c.json(result, 200);
     })
 
     // A retried create with the same Idempotency-Key replays the Recipe the first attempt saved. An
