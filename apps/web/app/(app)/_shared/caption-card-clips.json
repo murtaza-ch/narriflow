@@ -96,6 +96,13 @@
         "Inter Tight Bold"
       ]
     },
+    "capsule": {
+      "hash": "378a0de791b88d18fd844bc942bd767c073b4fbbd14d806d11b85fb553268a41",
+      "assetHash": "33b41b28acc983e4d93fb80bb3c02999d254b9577ca024d26b3679cf8436cbe8",
+      "faces": [
+        "Gabarito ExtraBold"
+      ]
+    },
     "cascade": {
       "hash": "6ec26660b3fa1fd937ccb8c0943f0fb4182e3fd1d874d9a20e2f103d72aa28a0",
       "assetHash": "1b205d742bdce6e296e612471e18218c5a36080036c7b637db9804e46e2865f0",
@@ -178,6 +185,13 @@
         "Courier Prime"
       ]
     },
+    "drip": {
+      "hash": "e0b581ff7c30be06ab35ea3e7f0e0d03d02de2f2c425ba00339d44e9834b3962",
+      "assetHash": "9d97f46e445a70d0f33be36a401addc3304dc99b8a203290f2af468325e172de",
+      "faces": [
+        "Knewave"
+      ]
+    },
     "editorial": {
       "hash": "4703cb85bfe46e2e22a97c92b8a7929563df810aef05c6b002064daad33f8e90",
       "assetHash": "a12793d56e0eb62bac7480ebf96afc125944cc9240bc3ad4f681722606856c9d",
@@ -243,6 +257,14 @@
         "Pacifico"
       ]
     },
+    "handheld": {
+      "hash": "7f8cc9158d3eb6b226d1234fe4a693ed1d2ee296d0db29ae2076285be32de3ad",
+      "assetHash": "3df3232fe8645cd491b7f19c55e592da747ff893135d63997aa3e41c2b3d75fc",
+      "faces": [
+        "Pixelify Sans Bold",
+        "Silkscreen Bold"
+      ]
+    },
     "headline": {
       "hash": "f5b00a1c8c9174f11ad28abd4ed992b3d2df8ef864981744880ffd45b329e992",
       "assetHash": "e1e72cbee31ebd8749445695e5c940245c4a430e41a9dfa3d98cb8d8cc0bdf72",
@@ -254,6 +276,14 @@
       "faces": [
         "Lexend Exa Light",
         "Unbounded Black"
+      ]
+    },
+    "helium": {
+      "hash": "e7610716928073912a17da15d8116d2c7ce3725df253f8ac3f4ca449592b4b73",
+      "assetHash": "da9b4511200898321bdd0a110fba88a1da24b8b49cf0dbfa5e9cbbdb8aab32ac",
+      "faces": [
+        "Fredoka Bold",
+        "Fredoka SemiBold"
       ]
     },
     "hollow": {
@@ -297,6 +327,13 @@
         "Inter Tight Light Italic",
         "Inter Tight Medium",
         "Inter Tight Medium Italic"
+      ]
+    },
+    "keycap": {
+      "hash": "a2c0351146a85655dd19a9cf8635ea39748caa9cd554d044423845909ed2a3f5",
+      "assetHash": "39f412a7ca837f547ba8dabad594ba16b7f93576c3016e36edd880d9ca6cb07a",
+      "faces": [
+        "Space Grotesk Bold"
       ]
     },
     "labels": {
@@ -374,6 +411,13 @@
       "faces": [
         "Inter Tight Medium",
         "Inter Tight Regular"
+      ]
+    },
+    "pentool": {
+      "hash": "8a5d7b9abb9c286d60fb5de45adcb594d9e9e45238fdfc8e2e13bc0e34cae572",
+      "assetHash": "2f719affb50260d95eff14dc3cc70ee4699a498db136e42bc86b7fa6b46c2ba3",
+      "faces": [
+        "Sora ExtraBold"
       ]
     },
     "pills": {
@@ -500,6 +544,13 @@
         "JetBrains Mono Medium"
       ]
     },
+    "sketch": {
+      "hash": "c995b6afe215ad40f10f7688327b4b2ff0c7912fc9c3aca8eb9c1ae7c83f4669",
+      "assetHash": "a3186c8649e7f47c899577efaafe22c01ea2f2a02eb598ec96ae0abb8c5cdd46",
+      "faces": [
+        "Caveat Bold"
+      ]
+    },
     "slab": {
       "hash": "50b02192129b95818045b68efbf47eb808dd3d4c44d0e62f5264bfe4232f551e",
       "assetHash": "9c28841177921598d9bc92f76a6e7a575e3c878bcb428a1591f7c68086043e8b",
@@ -534,6 +585,13 @@
       "faces": [
         "Archivo Black",
         "Inter Tight Bold"
+      ]
+    },
+    "splat": {
+      "hash": "eb8c8b9a77d561226a4c0073aa1924b645fc6f14f54a5e6d36ccda3a61957e58",
+      "assetHash": "bd5a6f13a826c4d3a9e8d244912384baf8d2f108993ce2ba5aad1e07344570da",
+      "faces": [
+        "Chewy"
       ]
     },
     "squash": {
@@ -578,6 +636,13 @@
         "Barlow Condensed Medium"
       ]
     },
+    "swoosh": {
+      "hash": "a0f28c11682da91d2a8b24745c884ef3a2585771c8bac670a7571db246df816b",
+      "assetHash": "4cc30c87cac4706328129c166750b7f9272107a14aff647651a0d35495baf75e",
+      "faces": [
+        "Kaushan Script"
+      ]
+    },
     "tape": {
       "hash": "a29271485eee35425d8f5164147dff947c66eaa7f4416cfba209734ac1db5868",
       "assetHash": "fc09f7fbcf95e8da9c4d395ad9ab132e4791ebe6d2c23dc870acc664f2a66aa8",
@@ -606,6 +671,13 @@
       "assetHash": "101692a5e9ee39ecaeea17ba9c0c4bec396c1aa30414ac06c7e93cbba48f00b9",
       "faces": [
         "Lilita One"
+      ]
+    },
+    "toon": {
+      "hash": "a65097c545f7b9ef71f3094518215b9b2b5868ef6fab33ce4d38e39de17cdaec",
+      "assetHash": "d9fa04d6532b11f8641a441262516eeaded5c960633935040adc2826c63eae46",
+      "faces": [
+        "Bangers"
       ]
     },
     "trace": {
