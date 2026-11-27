@@ -418,14 +418,14 @@ export function RecipeEditor(props: RecipeEditorProps) {
           <StyleThumb preset={preset} seed={recipe?.id ?? "new-recipe"} aspectRatio={frame.ratio} boost={frame.boost} imageSizes="280px" />
         </Box>
       </Flex>
-      <Stack gap="2" aria-live="polite">
-        <Text as="h2" fontSize="14px" fontWeight="500" color="fg">
-          What this recipe does
+      <Stack as="section" aria-label="What this recipe does" gap="2" aria-live="polite">
+        <Text as="h2" fontSize="16px" fontWeight="500" color="fg" lineHeight="1.35">
+          {summary.outcome}
         </Text>
-        <Stack gap="1.5">
-          {summary.map((sentence) => (
-            <Text key={sentence} fontSize="13px" color="fg.muted" lineHeight="1.55">
-              {sentence}
+        <Stack as="ul" gap="1" listStyleType="none">
+          {summary.details.map((line) => (
+            <Text as="li" key={line} fontSize="13px" color="fg.muted" lineHeight="1.5">
+              {line}
             </Text>
           ))}
         </Stack>
@@ -584,7 +584,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
               <StyleThumb preset={preset} seed={recipe?.id ?? "new-recipe"} aspectRatio="9 / 16" boost={1.6} imageSizes="60px" />
             </Box>
             <Text fontSize="13px" color="fg.muted" lineClamp={2} flex="1" minW="0">
-              {summary[0]}
+              {summary.outcome}
             </Text>
             <Box color="fg.muted" transition="transform 150ms ease" transform={sideOpen ? "rotate(180deg)" : undefined} _motionReduce={{ transition: "none" }}>
               <ChevronDown size={16} aria-hidden />

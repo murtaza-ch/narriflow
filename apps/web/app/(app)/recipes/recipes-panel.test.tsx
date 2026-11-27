@@ -6,6 +6,7 @@ import { buildGenerationContentPack, finishingSettingsSchema, RECIPE_STARTERS, t
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { recipeCardActions, RecipesPanel } from "./recipes-panel";
+import { STARTER_ART } from "./starter-art";
 import type { RecipesApi } from "./recipes-data";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
@@ -129,6 +130,23 @@ describe("Recipes panel", () => {
     expect(empty).toContain("Starters");
     expect(empty).toContain("Captions only");
     expect(empty).toContain("Caption the whole video");
+  });
+
+  test("each starter has its own art, drawn on its cover", () => {
+    const html = render([]);
+    for (const starter of RECIPE_STARTERS) {
+      expect(STARTER_ART[starter.id]).toBeDefined();
+      expect(html).toContain(`data-starter="${starter.id}"`);
+    }
+    expect(new Set(RECIPE_STARTERS.map((starter) => STARTER_ART[starter.id])).size).toBe(RECIPE_STARTERS.length);
+  });
+
+  test("every step chip carries its own leading connector, so a wrapped line never starts on a loose chevron", () => {
+    const html = render([recipe({ finishing: finishingSettingsSchema.parse({ topClips: 3 }) })]);
+    const list = html.slice(html.indexOf('aria-label="What this Recipe does"'));
+    const items = list.slice(0, list.indexOf("</ol>")).split("<li").slice(1);
+    expect(items.length).toBe(4);
+    for (const item of items) expect(item).toContain("lucide-chevron-right");
   });
 
   test("viewers read Recipes and starters without edit controls", () => {

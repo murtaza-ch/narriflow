@@ -27,7 +27,7 @@ import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { ActionMenu, type ActionMenuItem } from "@narriflow/ui/components/menu";
 import { PageHeader } from "@narriflow/ui/components/page-header";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { type CaptionPreset, type ContentPack, type RecipeSnapshot, type RecipeStarter, type SocialPlatform } from "@narriflow/validators";
+import { type CaptionPreset, type ContentPack, type RecipeSnapshot, type SocialPlatform } from "@narriflow/validators";
 import { intentFor } from "@/lib/clip-media";
 import { docsUrl } from "@/lib/docs-url";
 import { SOCIAL_PLATFORM_LABELS } from "@/lib/social-post-status";
@@ -39,6 +39,7 @@ import { BrandMark, type BrandColors } from "../brand-kit/_components/brand-kit-
 import { recipeFailureMessage } from "./recipe-editor";
 import { recipeLookLabel, recipeLookPreset, recipePipeline, type RecipeStep, type RecipeStepKey } from "./recipe-pipeline";
 import type { RecipeBrandLook, RecipeBrandProfile, RecipesApi } from "./recipes-data";
+import { StarterArt } from "./starter-art";
 import { STARTERS, type StarterView } from "./starters";
 
 const languageName = (code: string | null) => (code ? (LANGUAGE_OPTIONS.find((option) => option.code === code)?.label.split(" · ")[0] ?? code) : null);
@@ -415,40 +416,48 @@ const STEP_ICONS: Record<RecipeStepKey, ReactNode> = {
   deliver: <Send size={12} />,
 };
 
-/** A Recipe's steps in order, as soft chips on one wrapping line. */
+/** Each chip's leading connector: the chevron and the gap after it. */
+const CONNECTOR_WIDTH = "16px";
+
+/**
+ * A Recipe's steps in order, as soft chips on wrapping lines. Every chip
+ * carries a leading chevron, and the list is pulled left by that width inside
+ * a clipping box, so the chevron of whichever chip starts a line falls outside
+ * it: connectors only ever sit between chips on the same line.
+ */
 function PipelineChips({ steps }: { steps: RecipeStep[] }) {
   return (
-    <Flex as="ol" aria-label="What this Recipe does" align="center" gap="1" wrap="wrap" listStyleType="none" minW="0">
-      {steps.map((step, index) => (
-        <Flex as="li" key={step.key} align="center" gap="1" minW="0" maxW="full">
-          {index > 0 ? (
-            <Box color="fg.subtle" display="inline-flex" aria-hidden>
+    <Box overflow="hidden" minW="0">
+      <Flex as="ol" aria-label="What this Recipe does" align="center" columnGap="1" rowGap="1.5" wrap="wrap" listStyleType="none" minW="0" style={{ marginInlineStart: `-${CONNECTOR_WIDTH}` }}>
+        {steps.map((step) => (
+          <Flex as="li" key={step.key} align="center" gap="1" minW="0" maxW="full">
+            <Box color="fg.subtle" display="inline-flex" flexShrink={0} aria-hidden>
               <ChevronRight size={12} />
             </Box>
-          ) : null}
-          <Flex
-            align="center"
-            gap="1.5"
-            h="7"
-            px="2.5"
-            minW="0"
-            borderRadius="8px"
-            bg={step.locked ? "upgrade.subtle" : "bg.soft"}
-            color={step.locked ? "upgrade.fg" : "fg"}
-            fontSize="12.5px"
-            fontWeight="500"
-            title={step.detail}
-          >
-            <Flex color={step.locked ? "upgrade.fg" : "fg.muted"} align="center" flexShrink={0}>
-              {STEP_ICONS[step.key]}
+            <Flex
+              align="center"
+              gap="1.5"
+              h="7"
+              px="2.5"
+              minW="0"
+              borderRadius="8px"
+              bg={step.locked ? "upgrade.subtle" : "bg.soft"}
+              color={step.locked ? "upgrade.fg" : "fg"}
+              fontSize="12.5px"
+              fontWeight="500"
+              title={step.detail}
+            >
+              <Flex color={step.locked ? "upgrade.fg" : "fg.muted"} align="center" flexShrink={0}>
+                {STEP_ICONS[step.key]}
+              </Flex>
+              <Text as="span" truncate>
+                {step.label}
+              </Text>
             </Flex>
-            <Text as="span" truncate>
-              {step.label}
-            </Text>
           </Flex>
-        </Flex>
-      ))}
-    </Flex>
+        ))}
+      </Flex>
+    </Box>
   );
 }
 
@@ -473,7 +482,7 @@ function StarterGallery({
       <Text as="h2" id="recipe-starters" fontSize="15px" fontWeight="500" color="fg">
         Starters
       </Text>
-      <Grid templateColumns="repeat(auto-fill, minmax(min(100%, 236px), 1fr))" gap="4">
+      <Grid templateColumns={{ base: "1fr", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" }} gap="4">
         {starters.map((view) => {
           const { starter, parsed } = view;
           const steps = recipePipeline(
@@ -482,7 +491,7 @@ function StarterGallery({
           );
           return (
             <Stack key={starter.id} as="article" aria-label={starter.name} gap="0" bg="bg.subtle" borderRadius="l3" overflow="hidden" minW="0" className="group">
-              <StarterArt starter={starter} pack={parsed.contentPack} finishing={Boolean(parsed.finishing)} colors={colors} />
+              <StarterArt starterId={starter.id} colors={colors} />
               <Stack gap="3" p="4" flex="1" minW="0">
                 <Stack gap="1">
                   <Text as="h3" fontSize="14.5px" fontWeight="500" color="fg">
@@ -508,85 +517,5 @@ function StarterGallery({
         })}
       </Grid>
     </Stack>
-  );
-}
-
-const ART_FRAMES: Record<ContentPack["defaultAspectRatio"], { w: number; h: number }> = {
-  "9:16": { w: 44, h: 78 },
-  "4:5": { w: 56, h: 70 },
-  "1:1": { w: 64, h: 64 },
-  "16:9": { w: 92, h: 52 },
-};
-
-/**
- * A starter drawn as its pipeline: a long source on the left becomes clips in
- * the starter's format on the right (one captioned frame for Captions only),
- * in the Workspace default brand's colors. A scissors mark means clean-up, a
- * spark means finishing. The fan opens a little on hover.
- */
-function StarterArt({ starter, pack, finishing, colors }: { starter: RecipeStarter; pack: ContentPack; finishing: boolean; colors: BrandColors | null }) {
-  const ground = colors?.secondaryColor ?? "var(--chakra-colors-studio-raised)";
-  const caption = colors?.primaryColor ?? "#FFFFFF";
-  const highlight = colors?.accentColor ?? "var(--chakra-colors-accent-solid)";
-  const frame = ART_FRAMES[pack.defaultAspectRatio];
-  const captionOnly = pack.mode === "caption_only";
-  const cleans = pack.removeSilences || pack.removeFillerWords;
-  const fan = captionOnly ? [0] : [-1, 0, 1];
-  // Silence and filler cuts show as gaps in the source's waveform.
-  const bars = [5, 9, 14, 8, 11, 16, 7, 12, 9, 15, 6, 10, 13, 7];
-
-  return (
-    <Flex position="relative" h="136px" align="center" justify="center" gap="4" px="5" bg="bg.soft" overflow="hidden" aria-hidden data-starter={starter.id}>
-      {captionOnly ? null : (
-        <>
-          <Flex position="relative" align="center" gap="2px" h="44px" px="2.5" borderRadius="10px" bg="bg.subtle" flexShrink={0}>
-            {bars.map((height, index) => (
-              <Box key={index} w="3px" borderRadius="full" bg="fg.subtle" opacity={cleans && index % 5 === 3 ? 0.18 : 0.75} style={{ height }} />
-            ))}
-            {cleans ? (
-              <Flex position="absolute" top="-2.5" right="-2" boxSize="5" align="center" justify="center" borderRadius="full" bg="bg.panel" color="fg.muted">
-                <Scissors size={11} />
-              </Flex>
-            ) : null}
-          </Flex>
-          <Box color="fg.subtle" flexShrink={0}>
-            <ChevronRight size={14} />
-          </Box>
-        </>
-      )}
-      <Box position="relative" flexShrink={0} style={{ width: frame.w + (fan.length - 1) * 18, height: frame.h + 8 }}>
-        {fan.map((slot) => (
-          <Flex
-            key={slot}
-            position="absolute"
-            top="4px"
-            direction="column"
-            justify="flex-end"
-            align="center"
-            gap="3px"
-            pb="20%"
-            borderRadius="7px"
-            // The frames behind sit back by fill, not an outline: they fade toward the card.
-            opacity={slot === 0 ? 1 : 0.55}
-            transition="transform 200ms ease"
-            transform={`translateX(${slot * 18}px) rotate(${slot * 6}deg)`}
-            _groupHover={{ transform: `translateX(${slot * 24}px) rotate(${slot * 9}deg)` }}
-            _motionReduce={{ transition: "none", _groupHover: { transform: `translateX(${slot * 18}px) rotate(${slot * 6}deg)` } }}
-            style={{ left: (fan.length - 1) * 9, width: frame.w, height: frame.h, background: ground, zIndex: slot === 0 ? 2 : 1 }}
-          >
-            <Flex gap="3px">
-              <Box h="4px" w="11px" borderRadius="full" style={{ background: caption }} />
-              <Box h="4px" w="9px" borderRadius="full" style={{ background: highlight }} />
-            </Flex>
-            <Box h="4px" w="16px" borderRadius="full" opacity={0.7} style={{ background: caption }} />
-          </Flex>
-        ))}
-        {finishing ? (
-          <Flex position="absolute" top="-1" right="-3" zIndex={3} boxSize="6" align="center" justify="center" borderRadius="full" bg="accent.solid" color="accent.contrast">
-            <Sparkles size={12} />
-          </Flex>
-        ) : null}
-      </Box>
-    </Flex>
   );
 }

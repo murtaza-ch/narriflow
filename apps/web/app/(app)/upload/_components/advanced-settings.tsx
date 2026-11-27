@@ -109,13 +109,8 @@ export function AdvancedSettings({
                   <ChoiceChip
                     key={option.value}
                     on={on}
-                   
                     onToggle={() => togglePlatform(option.value)}
-                    icon={
-                      <Box opacity={on ? 1 : 0.45} filter={on ? undefined : "grayscale(1)"} transition="opacity 120ms ease, filter 120ms ease">
-                        <SocialPlatformMark platform={option.value} size="5" />
-                      </Box>
-                    }
+                    icon={<SocialPlatformMark platform={option.value} size="5" />}
                   >
                     {option.label}
                   </ChoiceChip>

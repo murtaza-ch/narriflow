@@ -19,27 +19,55 @@ function list(parts: string[]): string {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/**
- * What a Recipe does, in two or three plain sentences, read from the draft as
- * the person edits it: what it finds, how the clips look, and what happens
- * after. Fields the draft has not made valid yet read as they will save.
- */
-export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContext): string[] {
-  const language = draft.languageCode === "auto" ? null : context.languageName(draft.languageCode);
-  const sentences: string[] = [];
+export interface RecipeDescription {
+  /** What comes out and where it goes, read first: "Top 3 clips, ready for review". */
+  outcome: string;
+  /** How it gets there, one short line each. */
+  details: string[];
+}
 
-  if (draft.mode === "caption_only") {
-    sentences.push(`Captions the whole video as one clip${language ? `, transcribed in ${language}` : ""}.`);
+/**
+ * What a Recipe does, read from the draft as the person edits it: the outcome
+ * first (how many clips and where they end up), then short lines for how it
+ * finds them, how they look, and what finishing exports. Fields the draft has
+ * not made valid yet read as they will save.
+ */
+export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContext): RecipeDescription {
+  const language = draft.languageCode === "auto" ? null : context.languageName(draft.languageCode);
+  const captionOnly = draft.mode === "caption_only";
+  const finishing = draft.finishing;
+  const finishes = finishing.enabled && context.finishingAvailable;
+  const count = Number(draft.clipCountTarget);
+  const clips = Number.isInteger(count) && count > 0 ? plural(count, "clip") : "clips";
+  const details: string[] = [];
+
+  let outcome: string;
+  if (finishes) {
+    const top = Number(finishing.topClips);
+    const picks = captionOnly ? "The captioned video" : `Top ${Number.isInteger(top) && top > 0 ? plural(top, "clip") : "clips"}`;
+    const delivery =
+      finishing.delivery === "propose_to_queue"
+        ? `proposed to ${plural(finishing.queueAccountIds.length, "queue account")}`
+        : finishing.delivery === "send_review_round"
+          ? "sent to reviewers"
+          : "ready for review";
+    outcome = `${picks}, ${delivery}`;
   } else {
-    const count = Number(draft.clipCountTarget);
-    const clips = Number.isInteger(count) && count > 0 ? plural(count, "clip") : "clips";
+    outcome = captionOnly ? "The whole video as one captioned clip" : `${capitalize(clips)}, waiting for your review`;
+  }
+
+  if (captionOnly) {
+    if (language) details.push(`Transcribed in ${language}.`);
+  } else {
     const length = draft.clipLengthPreset === "auto" ? null : LENGTH_LABELS[draft.clipLengthPreset];
     const moments = draft.specificMoments.trim() ? "that match the moments you described" : null;
     const hook = draft.autoHook ? "open on a hook" : null;
-    const traits = [moments, hook ? (moments ? `and ${hook}` : `that ${hook}`) : null].filter(Boolean).join(" ");
-    sentences.push(
-      `Finds ${clips}${length ? ` of ${length}` : ""}${traits ? ` ${traits}` : ""}${language ? ` in ${language} speech` : ""}.`,
-    );
+    const traits = [length ? `of ${length}` : null, moments, hook ? (moments ? `and ${hook}` : `that ${hook}`) : null, language ? `in ${language} speech` : null]
+      .filter(Boolean)
+      .join(" ");
+    // With finishing the outcome names the picks, so this line names the pool; without it the count is already in the outcome.
+    if (finishes) details.push(`Picked from ${clips}${traits ? ` ${traits}` : ""}.`);
+    else if (traits) details.push(`Clips ${traits}.`);
   }
 
   const cleanups = [draft.removeSilences ? "silences" : null, draft.removeFillerWords ? "filler words" : null].filter(
@@ -47,29 +75,18 @@ export function describeRecipe(draft: RecipeDraft, context: DescribeRecipeContex
   );
   const look = recipeLookLabel(draft.captionPreset, context.brandName);
   const lookPhrase = `${draft.captionPreset === "brand_default" && !context.brandName ? "the default look" : `the ${look}`}${draft.addEmojis ? " with emojis" : ""}, ${draft.defaultAspectRatio}`;
-  sentences.push(
-    cleanups.length > 0 ? `Removes ${list(cleanups)}, then captions in ${lookPhrase}.` : `Captions in ${lookPhrase}.`,
-  );
+  details.push(cleanups.length > 0 ? `Removes ${list(cleanups)}, then captions in ${lookPhrase}.` : `Captions in ${lookPhrase}.`);
 
-  const finishing = draft.finishing;
   if (finishing.enabled && !context.finishingAvailable) {
-    sentences.push("Finishing is saved but needs the Pro plan to run.");
-  } else if (finishing.enabled) {
-    const top = Number(finishing.topClips);
+    details.push("Finishing is saved but needs the Pro plan to run.");
+  } else if (finishes) {
     const score = Number(finishing.minScore);
-    const picks = `the top ${Number.isInteger(top) && top > 0 ? plural(top, "clip") : "clips"}${Number.isInteger(score) && score > 0 ? ` scoring ${score}+` : ""}`;
     const exported = finishing.aspectRatios ?? [draft.defaultAspectRatio];
     const formats = exported.length > 0 ? ` in ${list(exported)}` : "";
-    const copy = finishing.copyPlatforms.length > 0 ? ` with copy for ${list(finishing.copyPlatforms.map(context.platformLabel))}` : "";
-    const delivery =
-      finishing.delivery === "propose_to_queue"
-        ? `proposes them to ${plural(finishing.queueAccountIds.length, "queue account")}`
-        : finishing.delivery === "send_review_round"
-          ? "sends them to reviewers"
-          : "leaves them ready to review";
-    sentences.push(`Then exports ${picks}${formats}${copy}, and ${delivery}.`);
-  } else {
-    sentences.push("Clips wait in the Project for you to review.");
+    details.push(`Exports${formats || " them"}${Number.isInteger(score) && score > 0 ? `, only clips scoring ${score}+` : ""}.`);
+    if (finishing.copyPlatforms.length > 0) details.push(`Copy for ${list(finishing.copyPlatforms.map(context.platformLabel))}.`);
   }
-  return sentences;
+  return { outcome, details };
 }
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
