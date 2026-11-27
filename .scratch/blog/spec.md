@@ -132,6 +132,8 @@ Load the `frontend-design` skill before building the UI. Check 1440 px and 390 p
 3. [03 - Writing guide and fact sheet](issues/03-writing-guide.md)
 4. [04 - First three posts](issues/04-seed-posts.md) (text from the multi-model pipeline in [writing-brief.md](writing-brief.md))
 5. [05 - Site identity for search and AI assistants](issues/05-site-identity.md)
+6. [06 - Review fixes](issues/06-review-fixes.md)
+7. [07 - Replace illustrations with first-hand evidence](issues/07-first-hand-evidence.md) (deferred; needs a real project from the owner)
 
 Research notes: [repo map](research/repo-map.md), [competitor facts](research/competitor-facts.md), [AI visibility](research/ai-visibility.md).
 

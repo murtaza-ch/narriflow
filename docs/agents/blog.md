@@ -48,7 +48,8 @@ No `h1` in the body; the title renders as the `h1`. Use `##` for sections and `#
 
 ## Media
 
-- Body media is real product output: caption-card clips (`apps/web/public/caption-cards/<style>.{mp4,webp}`, 400x500), caption-style stills (`apps/web/public/docs/caption-styles/<style>.jpg`), real exports and annotated screenshots. Copy each file into the post's folder. Covers are generated in the cover system (`.scratch/blog/cover-brief.md`); nothing else is generated.
+- Covers and in-post images and loops are generated in one visual system (paper, graphite, ultramarine, caption yellow): see `.scratch/blog/cover-brief.md` and `.scratch/blog/asset-brief.md`. Generate people and scenes with an image model; set every caption, label and number in code so the text is exact. Caption an image that looks like the product as an illustration; never call a generated image a screenshot.
+- Stills are 16:9 at 1600x900 WebP with the subject filling about 90 percent of the frame and labels readable at 720 px wide. Loops are 4:5 at 1080x1350, 3 to 5 seconds, H.264 with a poster.
 - Look at a file before you describe it. Alt text says what is in the picture; the caption says what to notice.
 - Budgets, enforced by the content test: 500 KB per image, 4 MB per video. Re-encode with ffmpeg to fit. Anything longer than a short loop goes on YouTube.
 
@@ -61,7 +62,8 @@ No `h1` in the body; the title renders as the `h1`. Use `##` for sections and `#
 5. One post per search intent. Before writing, read the existing posts; extend one rather than near-duplicate it.
 6. End on one next action matched to the post, set in `cta`.
 7. Link to at least two docs pages, to `/pricing` where price comes up, and to related posts, with descriptive anchor text.
-8. Run the `unslop` skill over the draft.
+8. Never expose internal architecture: no vendors, models, hosting, databases, queues, internal service or code names, file paths, or how a feature is implemented. Describe what the reader sees and can do in the product, in the words the docs use.
+9. Run the `unslop` skill over the draft.
 
 ## Checks
 
