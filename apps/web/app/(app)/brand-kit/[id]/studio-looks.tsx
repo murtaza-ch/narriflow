@@ -36,7 +36,7 @@ import {
   type LookDraft,
   type LookInput,
 } from "../_components/look-draft";
-import { clearLookDraft, lookDraftKey, readLookDraft, writeLookDraft } from "../_components/look-stored-draft";
+import { clearLookDraft, lookDraftKey, readLookDraft, writeLookDraft, type PendingLookCreate } from "../_components/look-stored-draft";
 import { StyleAdder, useMembershipChange } from "../_components/profile-membership";
 import { useProfilePatch } from "../_components/profile-editor";
 import { TitleSettingsPanel } from "../_components/title-settings";
@@ -100,17 +100,18 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   const requested = highlightId ? looks.find((look) => look.id === highlightId) : undefined;
   const draftKey = lookDraftKey(scope.workspaceId, profile.id);
   // An unsaved look from this tab comes back, unless the page was opened on another look.
-  const [restoredDraft] = useState(() => {
+  const [restoredLook] = useState(() => {
     const stored = canEdit ? readLookDraft(draftKey, looks) : null;
-    return stored && (!requested || stored.templateId === requested.id) ? stored : null;
+    return stored && (!requested || stored.draft.templateId === requested.id) ? stored : null;
   });
+  const restoredDraft = restoredLook?.draft ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(restoredDraft?.templateId ?? requested?.id ?? profile.defaultTemplateId);
   const [draft, setDraft] = useState<LookDraft | null>(() => restoredDraft ?? (canEdit && requested ? draftOfLook(requested) : null));
   const [editorOpen, setEditorOpen] = useState(draft !== null);
   const [restored, setRestored] = useState(restoredDraft !== null);
   const [gallery, setGallery] = useState<"new" | "switch" | null>(null);
-  /** The first create sent for the current draft: a retry sends the same body under the same key. */
-  const [pendingCreate, setPendingCreate] = useState<{ fingerprint: string; body: CreateBrandTemplateInput } | null>(null);
+  /** The first create sent for the current draft: a retry sends the same body under the same key, also after a reload. */
+  const [pendingCreate, setPendingCreate] = useState<PendingLookCreate | null>(restoredLook?.pendingCreate ?? null);
   const savingRef = useRef(false);
 
   const selected = looks.find((look) => look.id === selectedId) ?? looks.find((look) => look.id === profile.defaultTemplateId) ?? null;
@@ -242,18 +243,19 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
       profileId: profile.id,
       ...(profile.defaultTemplateId ? {} : { makeDefault: true }),
     };
-    setPendingCreate({ fingerprint, body });
+    const key = replay?.key ?? createIntent.keyFor(body);
+    setPendingCreate({ fingerprint, body, key });
     savingRef.current = true;
-    saveMutation.mutate({ kind: "create", body, key: createIntent.keyFor(body) });
+    saveMutation.mutate({ kind: "create", body, key });
   }
 
   // The unsaved draft follows every change into this tab's storage, and leaves it once saved or dropped.
-  const mine = styles.templates.mine;
+  // It keeps the save it was made on and the create it already sent; a refetch changes neither.
   useEffect(() => {
     if (!canEdit) return;
-    if (draft && dirty) writeLookDraft(draftKey, draft, mine);
+    if (draft && dirty) writeLookDraft(draftKey, draft, pendingCreate);
     else clearLookDraft(draftKey);
-  }, [canEdit, draft, dirty, draftKey, mine]);
+  }, [canEdit, draft, dirty, draftKey, pendingCreate]);
 
   // Cmd/Ctrl+S saves the open draft, as in the Studio.
   const saveRef = useRef(save);

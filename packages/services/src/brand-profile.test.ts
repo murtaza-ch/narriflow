@@ -535,3 +535,49 @@ describe("making a music track the default", () => {
     expect(moves).toEqual([]);
   });
 });
+
+describe("membership writes take the profile lock first", () => {
+  const ASSET = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  function recorded(options: { assetLive?: boolean } = {}) {
+    const log: string[] = [];
+    const tx = {
+      brandProfile: {
+        updateMany: async () => { log.push("lock profile"); return { count: 1 }; },
+        findFirst: async () => { log.push("read profile"); return { id: profile.id }; },
+        update: async () => { log.push("lock profile"); return {}; },
+      },
+      // Behaves like the row lock: `deletedAt IS NULL` is re-checked once the lock is held.
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        log.push(sql.includes('"VisualAsset"') && sql.includes("FOR SHARE") ? "share asset" : `raw ${sql}`);
+        return options.assetLive === false ? [] : [{ id: ASSET }];
+      },
+      visualAsset: { findFirst: async () => { log.push("read asset"); return { id: ASSET }; } },
+      brandProfileAsset: { upsert: async () => { log.push("write membership"); return {}; } },
+      brandProfileAudio: { deleteMany: async () => { log.push("write membership"); return { count: 1 }; } },
+      generatedMediaJob: { updateMany: async () => ({ count: 0 }) },
+    };
+    const { service } = serviceWith({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) });
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    return { service, log };
+  }
+
+  test("removing a track locks the profile before its membership row, as promotion does", async () => {
+    const { service, log } = recorded();
+    await service.setMembership(scope, profile.id, { kind: "audio", resourceId: ASSET, position: 0, remove: true });
+    expect(log).toEqual(["lock profile", "write membership"]);
+  });
+
+  test("attaching an image holds a share lock on the asset before it writes the membership", async () => {
+    const { service, log } = recorded();
+    await service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 });
+    expect(log).toEqual(["lock profile", "share asset", "read asset", "write membership"]);
+  });
+
+  test("an asset deleted while the attach waited for its lock is refused", async () => {
+    const { service, log } = recorded({ assetLive: false });
+    await expect(service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 }))
+      .rejects.toBeInstanceOf(BrandProfileMembershipError);
+    expect(log).toEqual(["lock profile", "share asset"]);
+  });
+});

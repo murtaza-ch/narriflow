@@ -33,6 +33,8 @@ export interface LookDraft {
   templateId: string | null;
   /** The look as last saved; null for a look that is not saved yet. */
   saved: LookInput | null;
+  /** The saved look's `updatedAt` when editing started; a refetch never changes it. Null for a new look. */
+  savedAt: string | null;
   input: LookInput;
 }
 
@@ -48,7 +50,7 @@ export function lookInputOf(template: Pick<BrandTemplateSummary, "name" | "capti
 
 export function draftOfLook(template: BrandTemplateSummary): LookDraft {
   const input = lookInputOf(template);
-  return { templateId: template.id, saved: input, input };
+  return { templateId: template.id, saved: input, savedAt: template.updatedAt, input };
 }
 
 /** The look's colours, written into its caption's colour slots too, so the two never disagree. */
@@ -70,13 +72,13 @@ export function withCatalogLook(input: LookInput, named: NamedCaptionPreset, col
 }
 
 /**
- * Top, Center or Bottom always moves the captions: it drops a stored spot (a
- * drag, or the preview's Fix), which would otherwise win over the chip. A
- * Scene Style keeps its line in `positionY`, so it gets the chip's line there,
- * as in the Studio's caption panel.
+ * Top, Center or Bottom always moves the captions up or down: it drops a
+ * stored line (a drag, or the preview's Fix), which would otherwise win over
+ * the chip, and keeps the horizontal anchor. A Scene Style keeps its line in
+ * `positionY`, so it gets the chip's line there, as in the Studio's caption panel.
  */
 export function withCaptionPosition(preset: CaptionPreset, position: CaptionPreset["position"]): CaptionPreset {
-  return { ...preset, position, positionX: undefined, positionY: preset.scene ? CAPTION_POSITION_Y_DEFAULTS[position] : undefined };
+  return { ...preset, position, positionY: preset.scene ? CAPTION_POSITION_Y_DEFAULTS[position] : undefined };
 }
 
 /** A new, unsaved look from a catalog entry in the brand's colours. */
@@ -84,6 +86,7 @@ export function draftFromCatalog(named: NamedCaptionPreset, colors: LookColors):
   return {
     templateId: null,
     saved: null,
+    savedAt: null,
     input: withLookColors({ name: named.name, captionPreset: named.preset, ...colors, title: null }, colors),
   };
 }

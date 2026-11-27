@@ -201,8 +201,9 @@ export class BrandFontService {
         : null;
       if (parsed.replacementId && (!replacement || !validatedFontFaceSchema.safeParse(replacement.face).success)) throw new BrandFontIntegrityError("brand_font_replacement_invalid");
       if (replacement) {
+        // Profiles first, then their membership rows: the order every membership write takes.
+        await tx.brandProfile.updateMany({ where: { fonts: { some: { fontId: id } } }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
         await tx.brandProfileFont.updateMany({ where: { fontId: id }, data: { fontId: replacement.id } });
-        await tx.brandProfile.updateMany({ where: { fonts: { some: { fontId: replacement.id } } }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
       }
       await tx.brandFont.update({ where: { id }, data: { deletedAt: new Date() } });
     });

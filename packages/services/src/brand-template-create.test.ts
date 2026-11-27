@@ -79,18 +79,19 @@ describe("creating a look into a Brand Profile", () => {
     const prisma = fakePrisma([{ id: PROFILE, userId: OWNER, members: [0, 4] }]);
     const created = await serviceWith(prisma).create(scope, { name: "Bold", captionPreset: DEFAULT_CAPTION_PRESET, profileId: PROFILE, makeDefault: true });
     expect(prisma.transactions()).toBe(1);
+    // The profile row is locked before the membership row, like every membership write.
     expect(prisma.log).toEqual([
       "template.create",
-      `membership.create ${JSON.stringify({ profileId: PROFILE, templateId: created.id, position: 5 })}`,
       `profile.update ${JSON.stringify({ revision: { increment: 1 }, updatedByUserId: OWNER, defaultTemplateId: created.id })}`,
+      `membership.create ${JSON.stringify({ profileId: PROFILE, templateId: created.id, position: 5 })}`,
     ]);
   });
 
   test("without makeDefault the profile's default stays", async () => {
     const prisma = fakePrisma([{ id: PROFILE, userId: OWNER, members: [] }]);
     await serviceWith(prisma).create(scope, { name: "Bold", captionPreset: DEFAULT_CAPTION_PRESET, profileId: PROFILE });
-    expect(prisma.log[1]).toContain('"position":0');
-    expect(prisma.log[2]).not.toContain("defaultTemplateId");
+    expect(prisma.log[1]).not.toContain("defaultTemplateId");
+    expect(prisma.log[2]).toContain('"position":0');
   });
 
   test("a profile the actor does not own fails the whole create", async () => {

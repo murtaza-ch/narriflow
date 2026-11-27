@@ -35,8 +35,8 @@ export interface ProfileWriteQueueOptions {
  * rests; `flush` writes it now, when the screen goes away.
  *
  * Nothing reports saved unless the server acknowledged it: a refused write
- * drops what was queued behind it (built on the refused revision), and each
- * dropped write's promise resolves false. A response older than a refetch the
+ * drops what was queued behind it (built on the refused revision) and every
+ * change still settling, and each dropped write's promise resolves false. A response older than a refetch the
  * queue already adopted never becomes the base again.
  */
 /** A write dropped unsent because one queued before it was refused. */
@@ -155,6 +155,10 @@ export class ProfileWriteQueue {
       this.sending = [];
       this.queued = [];
       this.previews.clear();
+      // A change still settling was made on the refused profile too: its timer
+      // must not write it later on top of the refetched one.
+      for (const { timer } of this.settling.values()) clearTimeout(timer);
+      this.settling.clear();
       this.epoch += 1;
       // Edits from now on start a new write rather than join the dropped one.
       this.identityJob = null;

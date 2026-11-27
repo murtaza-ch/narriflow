@@ -48,6 +48,7 @@ import { flushWorkspaceEvents } from "./workspace-event";
 import { analyticsService } from "./analytics.service";
 import { copyObject, headObject, isR2Configured, presignDownloadUrl, presignSingleUploadUrl, readObjectPrefix } from "./r2-storage";
 import { requirePrisma } from "./require-prisma";
+import { withSerializableTransaction } from "./serializable-transaction";
 import {
   BrandProfileConflictError,
   BrandProfileLogoError,
@@ -481,6 +482,19 @@ async function withFreshAccess(snapshot: ProfileAggregateView): Promise<ProfileA
 
 const LIST_ALL_MAX_PAGES = 5;
 
+/**
+ * Every write to a profile's memberships locks the profile row first (its
+ * revision bump), then touches membership rows. One order means two writers on
+ * the same profile queue instead of deadlocking.
+ */
+async function lockProfileForMembershipWrite(tx: Prisma.TransactionClient, scope: BrandActorScope, profileId: string) {
+  const locked = await tx.brandProfile.updateMany({
+    where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null },
+    data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
+  });
+  if (locked.count !== 1) throw new BrandProfileNotFoundError();
+}
+
 export class BrandProfileService {
   private requirePrisma = requirePrisma;
   private logoStorage = r2BrandLogoStorage;
@@ -739,9 +753,8 @@ export class BrandProfileService {
       input.kind === "font" ? "font" : "profile",
     );
     const prisma = this.requirePrisma();
-    await prisma.$transaction(async (tx) => {
-      const profile = await tx.brandProfile.findFirst({ where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
-      if (!profile) throw new BrandProfileNotFoundError();
+    const write = async (tx: Prisma.TransactionClient) => {
+      await lockProfileForMembershipWrite(tx, scope, profileId);
       const owner = brandOwnerWhere(scope);
       if (parsed.kind === "template" && parsed.remove) {
         await tx.brandProfileTemplate.deleteMany({ where: { profileId, templateId: parsed.resourceId } });
@@ -761,7 +774,13 @@ export class BrandProfileService {
         }
         await tx.brandProfileTemplate.upsert({ where: { templateId: resource.id }, create: { profileId, templateId: resource.id, position: parsed.position }, update: { profileId, position: parsed.position } });
       } else if (parsed.kind === "asset") {
-        const resource = await tx.visualAsset.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true } });
+        // A library delete locks the asset FOR UPDATE before it moves memberships. The
+        // share lock makes this attach wait for that delete (and then find it deleted),
+        // or makes the delete wait until this membership is committed.
+        const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "VisualAsset" WHERE "id" = ${parsed.resourceId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
+        const resource = live.length === 1
+          ? await tx.visualAsset.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true } })
+          : null;
         if (!resource) throw new BrandProfileMembershipError();
         await tx.brandProfileAsset.upsert({ where: { profileId_assetId: { profileId, assetId: resource.id } }, create: { profileId, assetId: resource.id, role: parsed.role, position: parsed.position }, update: { role: parsed.role, position: parsed.position } });
         await tx.generatedMediaJob.updateMany({
@@ -786,8 +805,12 @@ export class BrandProfileService {
         const last = await tx.brandProfileAudio.aggregate({ where: { profileId }, _max: { position: true } });
         await tx.brandProfileAudio.upsert({ where: { profileId_audioId: { profileId, audioId: resource.id } }, create: { profileId, audioId: resource.id, position: (last._max.position ?? -1) + 1 }, update: {} });
       }
-      await tx.brandProfile.update({ where: { id: profileId }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
-    });
+    };
+    // An attach runs at the library delete's isolation. If the delete waited behind the
+    // share lock, its snapshot predates this membership; serializable checking aborts and
+    // retries it instead of letting it miss the row and leave a deleted asset attached.
+    if (parsed.kind === "asset") await withSerializableTransaction(prisma, write);
+    else await prisma.$transaction(write);
     return this.get(scope, profileId);
   }
 
@@ -801,11 +824,7 @@ export class BrandProfileService {
     await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     const prisma = this.requirePrisma();
     await prisma.$transaction(async (tx) => {
-      const locked = await tx.brandProfile.updateMany({
-        where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null },
-        data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
-      });
-      if (locked.count !== 1) throw new BrandProfileNotFoundError();
+      await lockProfileForMembershipWrite(tx, scope, profileId);
       const memberships = await tx.brandProfileAudio.findMany({
         where: { profileId },
         orderBy: audioMembershipOrder,

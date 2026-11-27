@@ -87,3 +87,14 @@ describe("the scene editor", () => {
     expect(render({ isNew: false })).not.toContain('aria-label="Scene content"');
   });
 });
+
+describe("a finished upload", () => {
+  test("selects itself only while the choice it started from is still current", async () => {
+    const { uploadStillChosen } = await import("./scene-dialog");
+    const started = { kind: "image" as const, selectedId: null };
+    expect(uploadStillChosen(started, { kind: "image", selectedId: null })).toBe(true);
+    // Switched to Video and picked a clip while the image was checked.
+    expect(uploadStillChosen(started, { kind: "video", selectedId: video.id })).toBe(false);
+    expect(uploadStillChosen(started, { kind: "image", selectedId: image.id })).toBe(false);
+  });
+});

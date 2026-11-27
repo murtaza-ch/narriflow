@@ -53,6 +53,45 @@ function useSampleCue(wordsPerCue: number, animate: boolean) {
   return { words, cueIndex };
 }
 
+/**
+ * A classic style's sample: the cue centred on the anchor export uses, the
+ * look's `positionX` across and the caller's line down, so the overlay check
+ * and Fix measure the box export draws.
+ */
+export function ClassicSample({
+  preset,
+  captionTopPct,
+  words,
+  scale,
+  frameWidth,
+  cueIndex,
+  reducedMotion,
+}: {
+  preset: CaptionPreset;
+  captionTopPct: number;
+  words: CaptionCueWord[];
+  scale: number;
+  frameWidth: number;
+  cueIndex: number;
+  reducedMotion: boolean;
+}) {
+  const anchor = captionSampleAnchor(preset, captionTopPct);
+  return (
+    <Box
+      position="absolute"
+      left={`${anchor.xPct}%`}
+      top={`${anchor.yPct}%`}
+      w="max-content"
+      transform="translate(-50%, -50%)"
+      display="flex"
+      justifyContent="center"
+      data-preview-part="caption"
+    >
+      <CaptionCue preset={preset} words={words} scale={scale} frameWidth={frameWidth} cueKey={cueIndex} cueIndex={cueIndex} reducedMotion={reducedMotion} />
+    </Box>
+  );
+}
+
 /** A settled sample: every word spoken and its entrance finished. */
 const SETTLED_SAMPLE = staticTimeSource(CAPTION_SAMPLE_LOOP_SEC - 0.1);
 
@@ -255,26 +294,15 @@ export function CaptionSamplePreview({
         <SceneSample preset={preset} width={width} height={height} captionTopPct={captionTopPct} boost={boost} animate={!reducedMotion && onScreen} timeSource={timeSource} onBuilt={onSceneBuilt} />
       )}
       {!dynamic && !scene && width > 0 && (
-        <Box
-          position="absolute"
-          left="0"
-          right="0"
-          top={`${captionTopPct}%`}
-          transform="translateY(-50%)"
-          display="flex"
-          justifyContent="center"
-          data-preview-part="caption"
-        >
-          <CaptionCue
-            preset={preset}
-            words={words}
-            scale={(width * boost) / 1080}
-            frameWidth={width}
-            cueKey={cueIndex}
-            cueIndex={cueIndex}
-            reducedMotion={reducedMotion}
-          />
-        </Box>
+        <ClassicSample
+          preset={preset}
+          captionTopPct={captionTopPct}
+          words={words}
+          scale={(width * boost) / 1080}
+          frameWidth={width}
+          cueIndex={cueIndex}
+          reducedMotion={reducedMotion}
+        />
       )}
       {children}
     </Box>

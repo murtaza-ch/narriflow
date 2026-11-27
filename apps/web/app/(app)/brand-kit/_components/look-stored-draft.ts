@@ -1,5 +1,23 @@
-import { brandTitleSchema, captionPresetSchema, type BrandTemplateSummary } from "@narriflow/validators";
+import type { CreateBrandTemplateInput } from "@narriflow/api-client/brand";
+import { brandTemplateCreateSchema, brandTitleSchema, captionPresetSchema, type BrandTemplateSummary } from "@narriflow/validators";
 import { isLookDraftDirty, lookInputOf, type LookDraft, type LookInput } from "./look-draft";
+
+/**
+ * A create already sent for the draft, kept with it: a retry after a lost
+ * response sends this exact body under this key, so the server replays the
+ * accepted create instead of making a second look, even after a reload.
+ */
+export interface PendingLookCreate {
+  /** Which draft the create was sent for (its look and contents). */
+  fingerprint: string;
+  body: CreateBrandTemplateInput;
+  key: string;
+}
+
+export interface RestoredLook {
+  draft: LookDraft;
+  pendingCreate: PendingLookCreate | null;
+}
 
 /**
  * The studio's unsaved look kept in this tab's session storage, so browser
@@ -12,6 +30,7 @@ interface StoredLookDraft {
   /** The saved look's `updatedAt` the draft was made on; null for a new look. */
   savedAt: string | null;
   input: LookInput;
+  pendingCreate?: PendingLookCreate | null;
 }
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -40,6 +59,14 @@ function isLookInput(value: unknown): value is LookInput {
   );
 }
 
+function pendingCreateOf(value: unknown): PendingLookCreate | null {
+  if (!value || typeof value !== "object") return null;
+  const pending = value as Record<string, unknown>;
+  return typeof pending.fingerprint === "string" && typeof pending.key === "string" && brandTemplateCreateSchema.safeParse(pending.body).success
+    ? { fingerprint: pending.fingerprint, key: pending.key, body: pending.body as CreateBrandTemplateInput }
+    : null;
+}
+
 /**
  * The stored draft, when it still applies: a new look, or an edit of a look
  * this brand still has, unchanged since the draft was made. A draft of a look
@@ -49,38 +76,38 @@ export function readLookDraft(
   key: string,
   looks: readonly BrandTemplateSummary[],
   storage: DraftStorage | null = sessionStore(),
-): LookDraft | null {
+): RestoredLook | null {
   try {
     const raw = storage?.getItem(key);
     if (!raw) return null;
     const stored = JSON.parse(raw) as Partial<StoredLookDraft>;
     let draft: LookDraft | null = null;
     if (isLookInput(stored.input)) {
-      if (stored.templateId === null) draft = { templateId: null, saved: null, input: stored.input };
+      if (stored.templateId === null) draft = { templateId: null, saved: null, savedAt: null, input: stored.input };
       else {
         const look = looks.find((item) => item.id === stored.templateId);
-        if (look && look.updatedAt === stored.savedAt) draft = { templateId: look.id, saved: lookInputOf(look), input: stored.input };
+        if (look && look.updatedAt === stored.savedAt) draft = { templateId: look.id, saved: lookInputOf(look), savedAt: look.updatedAt, input: stored.input };
       }
     }
     if (!draft || !isLookDraftDirty(draft)) {
       storage?.removeItem(key);
       return null;
     }
-    return draft;
+    return { draft, pendingCreate: pendingCreateOf(stored.pendingCreate) };
   } catch {
     return null;
   }
 }
 
+/** Stores the draft stamped with the save it was made on (never a later refetch's), and its sent create. */
 export function writeLookDraft(
   key: string,
   draft: LookDraft,
-  looks: readonly BrandTemplateSummary[],
+  pendingCreate: PendingLookCreate | null,
   storage: DraftStorage | null = sessionStore(),
 ) {
-  const savedAt = draft.templateId ? (looks.find((look) => look.id === draft.templateId)?.updatedAt ?? null) : null;
   try {
-    storage?.setItem(key, JSON.stringify({ templateId: draft.templateId, savedAt, input: draft.input } satisfies StoredLookDraft));
+    storage?.setItem(key, JSON.stringify({ templateId: draft.templateId, savedAt: draft.savedAt, input: draft.input, pendingCreate } satisfies StoredLookDraft));
   } catch {
     // Full or blocked storage only loses the convenience.
   }

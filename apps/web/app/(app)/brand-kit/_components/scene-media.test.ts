@@ -8,7 +8,9 @@ import {
   sceneDefinition,
   sceneDraftReady,
   sceneDurationRange,
+  sceneAssetProblem,
   sceneFailureMessage,
+  sceneUpdate,
   sceneUploadProblem,
   textContent,
   type SceneAsset,
@@ -96,6 +98,42 @@ describe("scene definitions", () => {
     const definition = sceneDefinition(draft({ kind: "image", media: mediaContent(image, "#000000") }), [image]);
     const opened = draftOfScene({ name: "Opener", role: "outro", isDefault: true, definition }, textContent(colors, null));
     expect(opened).toMatchObject({ name: "Opener", role: "outro", makeDefault: true, kind: "image", media: definition.content });
+  });
+});
+
+describe("picking a video", () => {
+  test("a video shorter than a tenth of a second can't become a scene", () => {
+    expect(sceneAssetProblem({ ...video, durationSec: 0.07 })).toBe("This video is too short to play as a scene. Choose a longer one.");
+    expect(sceneAssetProblem({ ...video, durationSec: 0.1 })).toBeNull();
+    expect(sceneAssetProblem(image)).toBeNull();
+  });
+});
+
+describe("editing a scene", () => {
+  const long: SceneAsset = { ...video, durationSec: 60 };
+  const stored = {
+    schemaVersion: 1 as const,
+    durationSec: 45,
+    content: { kind: "video" as const, asset: { kind: "visual_asset" as const, id: long.id, fingerprint: long.fingerprint }, sourceStartSec: 0, sourceEndSec: 45, fit: "cover" as const, backgroundColor: "#000000", muted: false, volume: 100 },
+    motion: { entrance: "none" as const, exit: "none" as const, durationSec: 0.5 },
+  };
+  const scene = { name: "Opener", role: "intro" as const, isDefault: false, definition: stored };
+  const opened = () => draftOfScene(scene, textContent(colors, null));
+
+  test("a rename sends only the name", () => {
+    expect(sceneUpdate({ ...opened(), name: "Launch" }, scene, [long])).toEqual({ name: "Launch" });
+    expect(sceneUpdate(opened(), scene, [long])).toEqual({});
+  });
+
+  test("another edit keeps the stored motion and the stored 45 s length", () => {
+    const edited = opened();
+    const update = sceneUpdate({ ...edited, media: { ...stored.content, fit: "contain" } }, scene, [long]);
+    expect(update.definition).toMatchObject({ durationSec: 45, motion: stored.motion, content: { fit: "contain", sourceEndSec: 45 } });
+    expect(sceneTemplateDefinitionSchema.safeParse(update.definition).success).toBe(true);
+  });
+
+  test("a new scene fades in and out", () => {
+    expect(sceneDefinition(draft(), []).motion).toEqual({ entrance: "fade", exit: "fade", durationSec: 0.5 });
   });
 });
 

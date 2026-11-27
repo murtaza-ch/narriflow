@@ -38,6 +38,15 @@ export function sceneUploadProblem(file: { type: string; size: number }, kind: S
   return null;
 }
 
+/** The shortest video a scene can play: the definition's minimum length. */
+const VIDEO_SCENE_MIN_SEC = 0.1;
+
+/** Why this brand asset can't become a scene; null when it can. */
+export function sceneAssetProblem(asset: SceneAsset): string | null {
+  if (asset.kind === "video" && asset.durationSec !== null && asset.durationSec < VIDEO_SCENE_MIN_SEC) return "This video is too short to play as a scene. Choose a longer one.";
+  return null;
+}
+
 /** A brand asset a scene can show. */
 export interface SceneAsset {
   id: string;
@@ -67,6 +76,17 @@ export interface SceneDraft {
   text: TextSceneContent;
   /** The chosen image or video; null until one is picked. */
   media: MediaSceneContent | null;
+  /** The saved definition an edit opened; its motion and length stay unless edited. */
+  stored?: SceneTemplateDefinition | null;
+}
+
+const NEW_SCENE_MOTION: SceneTemplateDefinition["motion"] = { entrance: "fade", exit: "fade", durationSec: 0.5 };
+
+/** The stored video length still applies while the draft plays the same file from the same point. */
+function storedVideoLength(draft: SceneDraft, content: SceneContent | null): number | null {
+  const stored = draft.stored?.content;
+  if (content?.kind !== "video" || stored?.kind !== "video") return null;
+  return stored.asset.id === content.asset.id && stored.sourceStartSec === content.sourceStartSec ? draft.stored!.durationSec : null;
 }
 
 /** What the draft shows now; null while Image or Video has nothing picked. */
@@ -84,17 +104,24 @@ export function pickedSceneAsset(draft: SceneDraft, assets: readonly SceneAsset[
 
 /**
  * How long the draft may last and what it lasts now: a video stops at its own
- * length (capped at 30 s), everything else runs 1–30 s.
+ * length (capped at 30 s), everything else runs 1–30 s. A saved video scene
+ * keeps the length it was saved with while it plays the same part of the file.
  */
 export function sceneDurationRange(draft: SceneDraft, assets: readonly SceneAsset[]): { min: number; max: number; value: number } {
   const content = draftContent(draft);
   let max: number = SCENE_DURATION.max;
+  let min: number = SCENE_DURATION.min;
   if (content?.kind === "video") {
     // The file's own end when the brand lists it, else the range the scene already plays.
     const end = pickedSceneAsset(draft, assets)?.durationSec ?? content.sourceEndSec;
-    max = Math.max(0.1, Math.min(VIDEO_SCENE_MAX_SEC, Math.floor((end - content.sourceStartSec) * 10) / 10));
+    max = Math.max(VIDEO_SCENE_MIN_SEC, Math.min(VIDEO_SCENE_MAX_SEC, Math.floor((end - content.sourceStartSec) * 10) / 10));
+    const stored = storedVideoLength(draft, content);
+    if (stored !== null) {
+      max = Math.max(max, stored);
+      min = Math.min(min, stored);
+    }
   }
-  const min = Math.min(SCENE_DURATION.min, max);
+  min = Math.min(min, max);
   return { min, max, value: Math.min(Math.max(draft.durationSec, min), max) };
 }
 
@@ -132,6 +159,7 @@ export function draftOfScene(scene: { name: string; role: SceneTemplateRole; isD
     kind: content.kind,
     text: content.kind === "text" ? content : fallbackText,
     media: content.kind === "text" ? null : content,
+    stored: scene.definition,
   };
 }
 
@@ -149,7 +177,31 @@ export function sceneDefinition(draft: SceneDraft, assets: readonly SceneAsset[]
       : content.kind === "text"
         ? { ...content, text: content.text.trim() }
         : content;
-  return { schemaVersion: 1, durationSec, content: saved, motion: { entrance: "fade", exit: "fade", durationSec: 0.5 } };
+  return { schemaVersion: 1, durationSec, content: saved, motion: draft.stored?.motion ?? NEW_SCENE_MOTION };
+}
+
+/** Equal as JSON values, whatever the key order. */
+function sameValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null || Array.isArray(left) !== Array.isArray(right)) return false;
+  const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => sameValue(a[key], b[key]));
+}
+
+/** What an edit changes: only the fields that differ from the saved scene. */
+export function sceneUpdate(
+  draft: SceneDraft,
+  scene: { name: string; role: SceneTemplateRole; definition: SceneTemplateDefinition },
+  assets: readonly SceneAsset[],
+): { name?: string; role?: SceneTemplateRole; definition?: SceneTemplateDefinition } {
+  const name = draft.name.trim();
+  const definition = sceneDefinition({ ...draft, stored: draft.stored ?? scene.definition }, assets);
+  return {
+    ...(name !== scene.name ? { name } : {}),
+    ...(draft.role !== scene.role ? { role: draft.role } : {}),
+    ...(sameValue(definition, scene.definition) ? {} : { definition }),
+  };
 }
 
 /** A draft is savable with a name and something to show. */

@@ -27,17 +27,17 @@ export function studioScenes(detail: Detail): StudioScene[] {
     const definition = sceneTemplateDefinitionSchema.safeParse(scene.definition);
     if (!definition.success || (scene.role !== "intro" && scene.role !== "inline" && scene.role !== "outro")) return [];
     const isDefault = profile.defaultIntroSceneTemplateId === scene.id || profile.defaultOutroSceneTemplateId === scene.id;
-    return [{ id: scene.id, name: scene.name, role: scene.role, revision: scene.revision, definition: definition.data, isDefault, createdAt: String(scene.createdAt) }];
+    return [{ id: scene.id, name: scene.name, role: scene.role, revision: scene.revision, definition: definition.data, isDefault }];
   });
 }
 
 /**
- * What sits in a slot: the role's default, else its newest scene (on a plan
- * without defaults that is the brand's intro, applied to clips by hand).
+ * What sits in a slot: the role's default, else nothing (an empty "Add" slot).
+ * Every other scene, including all of them on a plan without defaults, is
+ * listed under More scenes.
  */
 export function slotScene(scenes: readonly StudioScene[], role: SlotRole): StudioScene | null {
-  const ofRole = scenes.filter((scene) => scene.role === role);
-  return ofRole.find((scene) => scene.isDefault) ?? [...ofRole].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  return scenes.find((scene) => scene.role === role && scene.isDefault) ?? null;
 }
 
 /** The brand's assets a scene can show. */
@@ -66,8 +66,8 @@ interface SceneAccess {
 }
 
 /**
- * Intro and Outro as two named slots, each with the brand's scene for that
- * role (playing) or an empty slot to add one, and "Use on every new clip"
+ * Intro and Outro as two named slots, each with the brand's default scene for
+ * that role (playing) or an empty slot to add one, and "Use on every new clip"
  * beneath. Every other scene stays listed under More scenes.
  */
 export function IntroOutroSection({ detail }: { detail: Detail }) {

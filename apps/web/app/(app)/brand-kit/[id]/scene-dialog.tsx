@@ -32,8 +32,10 @@ import {
   sceneDraftReady,
   sceneDurationRange,
   pickedSceneAsset,
+  sceneAssetProblem,
   sceneFailureMessage,
   sceneSummary,
+  sceneUpdate,
   textContent,
   uploadSceneMedia,
   type SceneAsset,
@@ -50,7 +52,6 @@ export interface StudioScene {
   revision: number;
   definition: SceneTemplateDefinition;
   isDefault: boolean;
-  createdAt: string;
 }
 
 /** What the dialog opens for: a slot (choose or create its scene), a new scene of any role, or one scene's edit. */
@@ -110,18 +111,17 @@ export function SceneDialog({ target, context, onClosed }: { target: SceneDialog
 
   const save = useMutation({
     mutationFn: async () => {
-      const definition = sceneDefinition(draft, context.assets);
       const makeDefault = context.canManageDefaults && draft.role !== "inline" ? draft.makeDefault : undefined;
       if (editing) {
+        // Only what changed: a rename keeps the saved motion and length as they are.
         return mutations.updateScene(context.profileId, editing.id, {
           expectedRevision: editing.revision,
-          name: draft.name.trim(),
-          role: draft.role,
-          definition,
+          ...sceneUpdate(draft, editing, context.assets),
           // Clearing a default is allowed on every plan; setting one needs defaults.
           ...(makeDefault !== undefined ? { makeDefault } : editing.isDefault && draft.role === "inline" ? { makeDefault: false } : {}),
         });
       }
+      const definition = sceneDefinition(draft, context.assets);
       const body = { name: draft.name.trim(), role: draft.role, makeDefault: makeDefault ?? false, definition };
       // The same draft keeps its idempotency key through retries; a changed one is a new scene.
       const created = await mutations.createScene(context.profileId, body, createIntent.keyFor(body));
@@ -367,6 +367,13 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 }
 
 type UploadState = { phase: "uploading" | "checking"; name: string } | null;
+type SceneChoice = { kind: SceneMediaKind; selectedId: string | null };
+type PendingUpload = { id: string; startedWith: SceneChoice };
+
+/** A finished upload picks itself only while the choice it started from is still the current one. */
+export function uploadStillChosen(startedWith: SceneChoice, current: SceneChoice): boolean {
+  return startedWith.kind === current.kind && startedWith.selectedId === current.selectedId;
+}
 
 /**
  * The brand's images or videos as small tiles, an Upload tile, and delete per
@@ -380,24 +387,40 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
   const [upload, setUpload] = useState<UploadState>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [awaitingId, setAwaitingId] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState<PendingUpload | null>(null);
   const stop = useRef<AbortController | null>(null);
+  const choice = useRef<SceneChoice>({ kind, selectedId });
+  choice.current = { kind, selectedId };
   const assets = context.assets.filter((asset) => asset.kind === kind && !asset.missing);
   const word = kind === "image" ? "image" : "video";
 
   useEffect(() => () => stop.current?.abort(), []);
-  // A validated upload is picked once the refreshed brand lists it.
+  // A validated upload is picked once the refreshed brand lists it, unless the
+  // person chose something else meanwhile: the latest choice wins.
   useEffect(() => {
-    if (!awaitingId) return;
-    const arrived = context.assets.find((asset) => asset.id === awaitingId);
-    if (arrived) {
-      setAwaitingId(null);
-      onPick(arrived);
+    if (!awaiting) return;
+    if (!uploadStillChosen(awaiting.startedWith, { kind, selectedId })) {
+      setAwaiting(null);
+      return;
     }
-  }, [awaitingId, context.assets, onPick]);
+    const arrived = context.assets.find((asset) => asset.id === awaiting.id);
+    if (arrived) {
+      setAwaiting(null);
+      const refused = sceneAssetProblem(arrived);
+      setProblem(refused);
+      if (!refused) onPick(arrived);
+    }
+  }, [awaiting, context.assets, kind, selectedId, onPick]);
+
+  function choose(asset: SceneAsset) {
+    const refused = sceneAssetProblem(asset);
+    setProblem(refused);
+    if (!refused) onPick(asset);
+  }
 
   async function send(file: File) {
     setProblem(null);
+    const startedWith = choice.current;
     const controller = new AbortController();
     stop.current = controller;
     setUpload({ phase: "uploading", name: file.name });
@@ -406,7 +429,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
       setUpload({ phase: "checking", name: file.name });
       const validated = await awaitValidatedAsset(job, (id) => queryClient.fetchQuery({ ...queries.validationJob(id), staleTime: 0 }), { signal: controller.signal });
       await mutations.setProfileMembership(context.profileId, { kind: "asset", resourceId: validated.assetId, role: kind, position: context.assets.length });
-      setAwaitingId(validated.assetId);
+      setAwaiting({ id: validated.assetId, startedWith });
       await invalidate();
     } catch (error) {
       if (!controller.signal.aborted) setProblem(sceneFailureMessage(error, "The file could not be added."));
@@ -456,7 +479,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
           cursor={upload ? "progress" : "pointer"}
           transition="background 120ms ease"
           _hover={{ bg: "bg.softHover" }}
-          _focusWithin={{ outline: "2px solid", outlineColor: "accent.solid", outlineOffset: "2px" }}
+          _focusWithin={{ outline: "2px solid", outlineColor: "border.focus", outlineOffset: "2px" }}
         >
           {upload ? <Spinner size="sm" /> : <Plus size={16} />}
           <Text as="span" px="1" textAlign="center" lineClamp={2}>
@@ -482,7 +505,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
                 type="button"
                 aria-label={`Use ${asset.title}`}
                 aria-pressed={selected}
-                onClick={() => onPick(asset)}
+                onClick={() => choose(asset)}
                 display="block"
                 w="full"
                 aspectRatio={9 / 16}

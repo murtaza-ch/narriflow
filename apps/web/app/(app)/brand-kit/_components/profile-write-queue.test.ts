@@ -171,6 +171,20 @@ describe("what the queue reports as saved", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("a refused write cancels a colour still settling: it is never written later", async () => {
+    const { queue, sent, release, edit } = server();
+    edit({ revision: 5, identity: base });
+    const rename = queue.patch({ name: "Acme" });
+    queue.settleIdentity((identity) => ({ ...identity, primaryColor: "#FF3355" }), { key: "colors", delayMs: 20 });
+    await release();
+    expect(await rename).toBe(false);
+    expect(queue.view()).toEqual({ identity: base, status: "failed" });
+    queue.adopt({ revision: 5, identity: base });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    queue.flush();
+    expect(sent).toHaveLength(1);
+  });
+
   test("only a settling change's last value is written", async () => {
     const { queue, sent, release } = server();
     queue.settleIdentity((identity) => ({ ...identity, primaryColor: "#111111" }), { key: "colors", delayMs: 60_000 });

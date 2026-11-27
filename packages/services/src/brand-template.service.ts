@@ -145,10 +145,7 @@ async function joinProfile(
     select: { id: true },
   });
   if (!profile) throw new BrandProfileNotFoundError();
-  const last = await tx.brandProfileTemplate.aggregate({ where: { profileId: profile.id }, _max: { position: true } });
-  await tx.brandProfileTemplate.create({
-    data: { profileId: profile.id, templateId, position: (last._max.position ?? -1) + 1 },
-  });
+  // The profile row first, then the membership row: the order every membership write takes.
   await tx.brandProfile.update({
     where: { id: profile.id },
     data: {
@@ -156,6 +153,10 @@ async function joinProfile(
       updatedByUserId: actor.actorUserId,
       ...(join.makeDefault ? { defaultTemplateId: templateId } : {}),
     },
+  });
+  const last = await tx.brandProfileTemplate.aggregate({ where: { profileId: profile.id }, _max: { position: true } });
+  await tx.brandProfileTemplate.create({
+    data: { profileId: profile.id, templateId, position: (last._max.position ?? -1) + 1 },
   });
 }
 

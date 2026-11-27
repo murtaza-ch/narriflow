@@ -89,7 +89,11 @@ describe("the caption position chips", () => {
     const top = withCaptionPosition(fixed, "top");
     expect(top.position).toBe("top");
     expect(top.positionY).toBeUndefined();
-    expect(top.positionX).toBeUndefined();
+  });
+
+  test("a vertical chip keeps the look's horizontal anchor", () => {
+    const left = { ...DEFAULT_CAPTION_PRESET, position: "bottom" as const, positionX: 20, positionY: 61 };
+    expect(withCaptionPosition(left, "top")).toMatchObject({ position: "top", positionX: 20, positionY: undefined });
   });
 
   test("a Scene Style gets the chip's line as its stored Y", () => {
