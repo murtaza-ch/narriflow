@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { CAPTION_PRESETS, planLimits } from "@narriflow/validators";
+import { JsonLd } from "@/app/_components/json-ld";
+import { SITE_DESCRIPTION, siteIdentityJsonLd } from "@/lib/structured-data";
 import { Brand } from "./_components/brand";
 import { CaptionLab } from "./_components/caption-lab";
 import { buildCaptionStyles, type CaptionStyle } from "./_components/caption-styles";
@@ -20,8 +22,7 @@ import "./_components/closing-variants.css";
 
 export const metadata: Metadata = {
   title: { absolute: "Narriflow · Turn long videos into short clips" },
-  description:
-    "Narriflow finds the best moments in your podcast, webinar or stream, frames them vertical, captions every word and schedules them to six platforms.",
+  description: SITE_DESCRIPTION,
 };
 
 /** The styles a section needs, plus Bold Pop as its fallback. */
@@ -46,6 +47,7 @@ export default function HomePage() {
 
   return (
     <LandingShell className={`lx ${landingSerif.variable}`}>
+      <JsonLd data={siteIdentityJsonLd()} />
       <Nav />
       <main>
         <Intro styles={introStyles} freeCredits={freeCredits} />
