@@ -10,7 +10,6 @@ import { sceneTemplateService } from "@narriflow/services/scene-template.service
 import { visualAssetService } from "@narriflow/services/visual-asset.service";
 import { type BrandActorScope } from "@narriflow/services/brand-ownership";
 import {
-  brandProfileDetailQuerySchema,
   brandProfilesPageQuerySchema,
   defaultBrandProfileQuerySchema,
   generatedMediaJobsQuerySchema,
@@ -166,17 +165,8 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
       .get(
         "/brand-profiles/:id/detail",
         uuidParams("id"),
-        validate("query", brandProfileDetailQuerySchema),
         async (c) =>
-          c.json(
-            await readBrandProfileDetail(
-              deps,
-              brandScope(c),
-              c.req.valid("param").id,
-              c.req.valid("query").section ?? "identity",
-            ),
-            200,
-          ),
+          c.json(await readBrandProfileDetail(deps, brandScope(c), c.req.valid("param").id), 200),
       )
 
       .get("/brand-profiles/:id/usage", uuidParams("id"), async (c) =>

@@ -1,36 +1,52 @@
 "use client";
 
-import { Box, Flex, Grid, Heading, Image, Stack, Text } from "@chakra-ui/react";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, AudioLines, Check, ImageIcon, LayoutTemplate, ShieldCheck } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Box, Flex, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { AudioLines, ChevronDown, LayoutTemplate } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { planUpgradeHighlight, sceneTemplateDefinitionSchema, type CaptionPreset } from "@narriflow/validators";
-import { IconButton } from "@narriflow/ui/components/button";
+import {
+  DEFAULT_BRAND_TITLE,
+  DEFAULT_CAPTION_PRESET,
+  brandTitleOrDefault,
+  planUpgradeHighlight,
+  sceneTemplateDefinitionSchema,
+  type BrandTitle,
+  type CaptionPreset,
+  type LogoPosition,
+} from "@narriflow/validators";
+import { Button } from "@narriflow/ui/components/button";
 import { EmptyState } from "@narriflow/ui/components/empty-state";
-import { MediaWell } from "@narriflow/ui/components/media-well";
+import { toaster } from "@narriflow/ui/components/toaster";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { useWorkspaceBootstrap } from "../../_components/usage";
+import { captionBackdropSrc, captionStyleBackdrop } from "../../_shared/caption-preset-backdrops";
 import { AccessNote } from "../../settings/_components/access-note";
-import { type BrandData, BrandLoadFailure, useBrandApi } from "../_components/brand-api";
+import { type BrandData, BrandLoadFailure, failureMessage, useBrandApi } from "../_components/brand-api";
 import { BrandApiProvider, useBrandScope } from "../_components/brand-api-provider";
-import { BrandProfileDefaultButton } from "../_components/brand-profile-default-button";
-import { BrandProfileDeleteButton } from "../_components/brand-profile-delete-button";
-import { BrandMark, BrandTabs, PaletteDots, TabToolbar, plural } from "../_components/brand-kit-ui";
+import { BrandLookPreview, type PreviewFixes, type PreviewLook } from "../_components/brand-look-preview";
+import { Panel, TabToolbar, plural } from "../_components/brand-kit-ui";
 import { ProfileAudioList } from "../_components/profile-audio-list";
 import { ProfileAudioPicker } from "../_components/profile-audio-picker";
-import { ProfileColorsPanel, ProfileEditorProvider, ProfileLogoPanel, ProfilePublishingPanel, ProfileVoicePanel, type ProfileEditAccess } from "../_components/profile-editor";
+import { ProfileColorsPanel, ProfileEditorProvider, ProfilePublishingPanel, ProfileVoicePanel, useProfileEditor, type ProfileEditAccess } from "../_components/profile-editor";
 import { ProfileFontRoles } from "../_components/profile-font-roles";
+import { ProfileLogoPanel } from "../_components/profile-logo";
 import { StyleAdder } from "../_components/profile-membership";
 import { ProfileStyleGrid } from "../_components/profile-styles";
 import BrandProfileLoading from "./loading";
 import { SceneTemplateManager, type SceneTemplateCard } from "./scene-template-manager";
+import { StudioHeader } from "./studio-header";
+import { StudioChips, StudioRail, scrollToStudioSection, useCurrentStudioSection } from "./studio-rail";
+import { studioSectionElementId, studioSectionFromParam, studioSectionsDone, type StudioSectionId } from "./studio-sections";
 
-const SECTIONS = ["identity", "styles", "assets", "scenes", "audio", "voice"] as const;
-type Section = (typeof SECTIONS)[number];
-const SECTION_LABEL: Record<Section, string> = { identity: "Identity", styles: "Styles", assets: "Assets", scenes: "Scenes", audio: "Audio", voice: "Voice" };
+/** Wide enough for the section rail beside the sections and the preview (the app sidebar takes 256 px). */
+export const STUDIO_RAIL_QUERY = "(min-width: 1440px)";
+/** Wide enough for the sticky preview column; below it the preview is a strip above the sections. */
+export const STUDIO_PREVIEW_QUERY = "(min-width: 1280px)";
 
-/** One Brand Profile: its header and the active section, read as one aggregate for that section. */
+/** One brand: its studio page, read as one aggregate. */
 export function BrandProfileScreen() {
   const scope = useBrandScope();
   const { id: profileId } = useParams<{ id: string }>();
@@ -44,137 +60,298 @@ export function BrandProfileScreen() {
 
 function BrandProfileContent({ profileId }: { profileId: string }) {
   const { queries, scope } = useBrandApi();
-  const params = useSearchParams();
-  const requested = params.get("section");
-  const section: Section = SECTIONS.includes(requested as Section) ? (requested as Section) : "identity";
-  const detailQuery = useQuery(queries.profileDetail(profileId, section));
+  const detailQuery = useQuery(queries.profileDetail(profileId));
   const bootstrap = useWorkspaceBootstrap(scope);
 
   // A failed refetch keeps the last profile on screen; only a first load can fail the page.
   if (!detailQuery.data && detailQuery.isError) {
-    return <BrandLoadFailure what="This Brand Profile" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />;
+    return <BrandLoadFailure what="This brand" error={detailQuery.error} onRetry={() => void detailQuery.refetch()} />;
   }
   if (bootstrap.isError && !bootstrap.data) {
-    return <BrandLoadFailure what="This Brand Profile" error={bootstrap.error} onRetry={() => void bootstrap.refetch()} />;
+    return <BrandLoadFailure what="This brand" error={bootstrap.error} onRetry={() => void bootstrap.refetch()} />;
   }
   if (!detailQuery.data || !bootstrap.data) return <BrandProfileLoading />;
-  const detail = detailQuery.data;
-  const { workspace } = bootstrap.data;
-  const { profile, isDefault, access, plan, usage, replacements } = detail;
-  const { canManageBrand, canManageBilling, canAttach } = access;
-  const highlightId = params.get("template") ?? undefined;
-
-  const attachUpgrade: UpgradePrompt | null = canManageBrand && plan.profiles?.requiredTier
-    ? { tier: plan.profiles.requiredTier, headline: "Upgrade to build your brand kit", highlight: planUpgradeHighlight(plan.profiles.requiredTier, "brandProfiles"), canManageBilling }
-    : null;
-  const editAccess: ProfileEditAccess = canAttach ? { mode: "edit" } : attachUpgrade ? { mode: "locked", upgrade: attachUpgrade } : { mode: "read" };
-
+  const { profile } = detailQuery.data;
   return (
-    <ProfileEditorProvider profileId={profile.id} revision={profile.revision}>
-      <Stack gap="8">
-        <Box animation="fade-up" animationFillMode="backwards">
-          <Flex align="center" justify="space-between" gap="4" wrap="wrap">
-            <Flex align="center" gap={{ base: "3", md: "4" }} minW="0">
-              <IconButton asChild size="sm" variant="ghost" aria-label="Back to Brand kit" ms="-2">
-                <Link href="/brand-kit"><ArrowLeft size={16} /></Link>
-              </IconButton>
-              <BrandMark colors={profile.identity} logoUrl={profile.logoUrl} name={profile.name} size={56} />
-              <Stack gap="1.5" minW="0">
-                <Heading as="h1" textStyle="title" fontSize={{ base: "22px", md: "28px" }} truncate>
-                  {profile.name}
-                </Heading>
-                <Flex align="center" gap="3" fontSize="13px" color="fg.muted" wrap="wrap">
-                  {isDefault ? (
-                    <Flex align="center" gap="1" color="accent.fg" fontWeight="500"><Check size={13} /> Default profile</Flex>
-                  ) : null}
-                  <Flex align="center" gap="1"><ShieldCheck size={13} /> {profile.approvalRule === "approval_required" ? "Approval required" : "Direct publish"}</Flex>
-                  <PaletteDots colors={profile.identity} size={12} />
-                </Flex>
-              </Stack>
-            </Flex>
-            {canManageBrand ? (
-              <Flex gap="2" align="center">
-                {canAttach && !isDefault ? <BrandProfileDefaultButton profileId={profile.id} /> : null}
-                {/* Deleting is role-only on every plan; the dialog moves the default and Recipes to a replacement. */}
-                <BrandProfileDeleteButton
-                  profileId={profile.id}
-                  name={profile.name}
-                  revision={profile.revision}
-                  usage={usage ?? { isDefault, recipes: [] }}
-                  replacements={replacements}
-                />
-              </Flex>
-            ) : null}
-          </Flex>
-          <AccessNote access={workspace} capability="brand.manage" action="change this profile" mt="4" />
-        </Box>
-
-        <Stack gap="6" animation="fade-up" animationFillMode="backwards" style={{ animationDelay: "60ms" }}>
-          <BrandTabs
-            label="Brand Profile"
-            tabs={SECTIONS.map((item) => ({
-              label: SECTION_LABEL[item],
-              href: item === "identity" ? `/brand-kit/${profile.id}` : `/brand-kit/${profile.id}?section=${item}`,
-              active: section === item,
-              count: item === "styles" ? profile.templates.length : item === "assets" ? profile.assets.length : item === "audio" ? profile.audio.length : undefined,
-            }))}
-          />
-
-          <Box key={section} animation="fade-up" animationFillMode="backwards" style={{ animationDuration: "0.3s" }}>
-            {section === "identity" && <IdentitySection detail={detail} access={editAccess} />}
-            {section === "styles" && <StylesSection detail={detail} highlightId={highlightId} attachUpgrade={attachUpgrade} />}
-            {section === "assets" && <AssetsSection profile={profile} />}
-            {section === "scenes" && <ScenesSection detail={detail} />}
-            {section === "audio" && <AudioSection profile={profile} canRemove={canManageBrand} canAttach={canAttach} attachUpgrade={attachUpgrade} />}
-            {section === "voice" && <ProfileVoicePanel voice={profile.voice} access={editAccess} />}
-          </Box>
-        </Stack>
-      </Stack>
+    <ProfileEditorProvider profileId={profile.id} revision={profile.revision} identity={profile.identity} logoUrl={profile.logoUrl}>
+      <BrandStudio detail={detailQuery.data} workspace={bootstrap.data.workspace} />
     </ProfileEditorProvider>
   );
 }
 
 type Detail = BrandData<"profileDetail">;
 type Profile = Detail["profile"];
+type Workspace = NonNullable<ReturnType<typeof useWorkspaceBootstrap>["data"]>["workspace"];
 
-function IdentitySection({ detail, access }: { detail: Detail; access: ProfileEditAccess }) {
+/**
+ * The brand studio: header, the section rail, one column of sections and the
+ * live preview. Profile fields save as they change; the look shown is the
+ * brand's default, and a Fix in the preview edits a draft of it that is saved
+ * explicitly, since one look can be the default of live automation.
+ */
+export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: Workspace }) {
+  const params = useSearchParams();
+  const editor = useProfileEditor();
+  const { mutations, invalidate } = useBrandApi();
+  const { profile, isDefault, access, plan, usage, replacements } = detail;
+  const { canManageBrand, canManageBilling, canAttach } = access;
+  const highlightId = params.get("template") ?? undefined;
+  const showRail = useMediaQuery(STUDIO_RAIL_QUERY);
+  const showPreviewColumn = useMediaQuery(STUDIO_PREVIEW_QUERY);
+  const current = useCurrentStudioSection();
+
+  // `?section=` (new or old names) scrolls there once the page is drawn.
+  const requested = studioSectionFromParam(params.get("section"));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the section the page opened with.
+  useEffect(() => {
+    if (requested) scrollToStudioSection(requested, "auto");
+  }, []);
+
+  const attachUpgrade: UpgradePrompt | null = canManageBrand && plan.profiles?.requiredTier
+    ? { tier: plan.profiles.requiredTier, headline: "Upgrade to build your brand kit", highlight: planUpgradeHighlight(plan.profiles.requiredTier, "brandProfiles"), canManageBilling }
+    : null;
+  const editAccess: ProfileEditAccess = canAttach ? { mode: "edit" } : attachUpgrade ? { mode: "locked", upgrade: attachUpgrade } : { mode: "read" };
+
+  // The default look and its unsaved draft.
+  const templates = detail.styles.templates;
+  const defaultLook = [...templates.mine, ...templates.builtIns].find((template) => template.id === profile.defaultTemplateId) ?? null;
+  const lookKey = defaultLook ? `${defaultLook.id}:${defaultLook.updatedAt}` : "none";
+  const savedLook: PreviewLook = defaultLook
+    ? { preset: defaultLook.captionPreset, title: brandTitleOrDefault(defaultLook.title), seed: defaultLook.name }
+    : { preset: DEFAULT_CAPTION_PRESET, title: DEFAULT_BRAND_TITLE, seed: profile.name };
+  const [draft, setDraft] = useState<{ key: string; preset: CaptionPreset; title: BrandTitle } | null>(null);
+  const lookDirty = draft !== null && draft.key === lookKey;
+  const look: PreviewLook = lookDirty ? { ...savedLook, preset: draft.preset, title: draft.title } : savedLook;
+  const canEditLook = canAttach && defaultLook !== null && !defaultLook.isBuiltIn;
+  const saveLook = useMutation({
+    mutationFn: () => mutations.updateTemplate(defaultLook!.id, { captionPreset: look.preset, title: look.title }),
+    onSuccess: async () => {
+      setDraft(null);
+      await invalidate();
+    },
+    onError: (error) => toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) }),
+  });
+
+  const fixes: PreviewFixes = {
+    ...(canEditLook
+      ? {
+          captions: (positionY: number) => setDraft({ key: lookKey, preset: { ...look.preset, positionY }, title: look.title }),
+          title: (positionY: number) => setDraft({ key: lookKey, preset: look.preset, title: { ...look.title, positionY } }),
+        }
+      : {}),
+    ...(editAccess.mode === "edit" && editor.identity.logo
+      ? { logo: (position: LogoPosition) => void editor.editIdentity((identity) => (identity.logo ? { ...identity, logo: { ...identity.logo, position } } : identity)) }
+      : {}),
+  };
+  const lookBar = lookDirty ? (
+    <Flex w="full" align="center" gap="2" px="3" py="2" borderRadius="l2" bg="bg.subtle" fontSize="13px">
+      <Text flex="1" minW="0" color="fg.muted" truncate>
+        {defaultLook?.name} changed
+      </Text>
+      <Button size="xs" variant="ghost" disabled={saveLook.isPending} onClick={() => setDraft(null)}>
+        Reset
+      </Button>
+      <Button size="xs" loading={saveLook.isPending} onClick={() => saveLook.mutate()}>
+        Save look
+      </Button>
+    </Flex>
+  ) : null;
+  const preview = <BrandLookPreview look={look} logo={editor.logo} fixes={fixes} footer={lookBar} />;
+
+  const done = studioSectionsDone({
+    hasLogo: editor.identity.logo !== null,
+    defaultLook: defaultLook ? { title: defaultLook.title } : null,
+    defaultIntroSceneTemplateId: profile.defaultIntroSceneTemplateId,
+    defaultOutroSceneTemplateId: profile.defaultOutroSceneTemplateId,
+    audio: profile.audio,
+    fonts: profile.fonts,
+    voice: profile.voice,
+  });
+
+  return (
+    <Stack gap={{ base: "4", md: "6" }}>
+      <Box animation="fade-up" animationFillMode="backwards">
+        <StudioHeader
+          profile={profile}
+          isDefault={isDefault}
+          canRename={canAttach}
+          canMakeDefault={canAttach}
+          canDelete={canManageBrand}
+          usage={usage ?? { isDefault, recipes: [] }}
+          replacements={replacements}
+        />
+        <AccessNote access={workspace} capability="brand.manage" action="change this brand" mt="4" />
+      </Box>
+
+      {showRail ? null : <StudioChips done={done} current={current} />}
+
+      <Grid
+        templateColumns={showRail ? "168px minmax(0, 1fr) 300px" : showPreviewColumn ? "minmax(0, 1fr) 300px" : "minmax(0, 1fr)"}
+        gap={showPreviewColumn ? "8" : "5"}
+        alignItems="start"
+        animation="fade-up"
+        animationFillMode="backwards"
+        style={{ animationDelay: "60ms" }}
+      >
+        {showRail ? <StudioRail done={done} current={current} /> : null}
+        {showPreviewColumn ? null : <PreviewStrip look={look}>{preview}</PreviewStrip>}
+        <Stack gap="5" minW="0">
+          <StudioSection id="logo">
+            <ProfileLogoPanel access={editAccess} canClear={canManageBrand} />
+          </StudioSection>
+          <StudioSection id="colors">
+            <ProfileColorsPanel name={profile.name} access={editAccess} />
+          </StudioSection>
+          <StudioSection id="looks">
+            <Panel title="Looks">
+              <StylesSection detail={detail} highlightId={highlightId} attachUpgrade={attachUpgrade} />
+            </Panel>
+          </StudioSection>
+          <StudioSection id="title">
+            <TitleSection look={defaultLook} />
+          </StudioSection>
+          <StudioSection id="intro-outro">
+            <Panel title="Intro & outro">
+              <ScenesSection detail={detail} />
+            </Panel>
+          </StudioSection>
+          <StudioSection id="music">
+            <Panel title="Music">
+              <AudioSection profile={profile} canRemove={canManageBrand} canAttach={canAttach} attachUpgrade={attachUpgrade} />
+            </Panel>
+          </StudioSection>
+          <StudioSection id="fonts">
+            <FontsSection detail={detail} />
+          </StudioSection>
+          <StudioSection id="voice">
+            <ProfileVoicePanel voice={profile.voice} access={editAccess} />
+          </StudioSection>
+          <StudioSection id="publishing">
+            <PublishingSection detail={detail} access={editAccess} />
+          </StudioSection>
+        </Stack>
+        {showPreviewColumn ? (
+          <Box position="sticky" top="6" minW="0">
+            {preview}
+          </Box>
+        ) : null}
+      </Grid>
+    </Stack>
+  );
+}
+
+/** A section's anchor: the rail scrolls here, clear of the sticky chip row. */
+function StudioSection({ id, children }: { id: StudioSectionId; children: ReactNode }) {
+  return (
+    <Box id={studioSectionElementId(id)} scrollMarginTop={{ base: "112px", lg: "72px" }}>
+      {children}
+    </Box>
+  );
+}
+
+/** Narrow screens: the preview as a short strip above the sections; a tap opens it in place. */
+function PreviewStrip({ look, children }: { look: PreviewLook; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box bg="bg.subtle" borderRadius="l3" overflow="hidden">
+      <chakra.button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        display="flex"
+        alignItems="center"
+        gap="3"
+        w="full"
+        p="2.5"
+        pe="4"
+        textAlign="left"
+        cursor="pointer"
+        _focusVisible={{ outline: "2px solid", outlineColor: "border.focus", outlineOffset: "-2px" }}
+      >
+        <Box w="9" aspectRatio={9 / 16} borderRadius="6px" overflow="hidden" flexShrink={0} bg="studio.subtle">
+          <Image src={captionBackdropSrc(captionStyleBackdrop(look.preset, look.seed))} alt="" w="full" h="full" objectFit="cover" />
+        </Box>
+        <Text flex="1" fontSize="14px" fontWeight="500">
+          Preview
+        </Text>
+        <Box color="fg.muted" transition="transform 180ms ease" transform={open ? "rotate(180deg)" : undefined}>
+          <ChevronDown size={16} />
+        </Box>
+      </chakra.button>
+      {open ? (
+        <Box px="4" pb="5" pt="1">
+          {children}
+        </Box>
+      ) : null}
+    </Box>
+  );
+}
+
+/** The default look's title, found here; its controls stay in the look's editor until the look editor moves into the studio. */
+function TitleSection({ look }: { look: Detail["styles"]["templates"]["mine"][number] | null }) {
+  if (!look) {
+    return (
+      <Panel title="Title">
+        <Text fontSize="13px" color="fg.muted">
+          The title comes with a look. Make a look the default to set it.
+        </Text>
+      </Panel>
+    );
+  }
+  const title = brandTitleOrDefault(look.title);
+  const where = title.positionY <= 25 ? "top" : title.positionY >= 70 ? "bottom" : "middle";
+  return (
+    <Panel
+      title="Title"
+      action={
+        look.isBuiltIn ? null : (
+          <Button asChild size="sm" variant="subtle">
+            <Link href={`/brand-kit/styles/${look.id}`}>Edit title</Link>
+          </Button>
+        )
+      }
+    >
+      <Text fontSize="13px" color="fg.muted">
+        {title.enabled
+          ? `New clips open with their AI title at the ${where}, ${title.durationSec === null ? "for the whole clip" : `for ${title.durationSec} s`}.`
+          : "New clips open without a title."}
+      </Text>
+    </Panel>
+  );
+}
+
+function FontsSection({ detail }: { detail: Detail }) {
   const { profile, plan } = detail;
-  const fonts = "fonts" in detail ? detail.fonts : [];
-  const { canManageBrand: canManageFonts, canManageBilling } = detail.access;
   const fontRequirement = plan.customFonts;
+  return (
+    <ProfileFontRoles
+      profileId={profile.id}
+      memberships={profile.fonts}
+      fonts={detail.fonts}
+      canManage={detail.access.canManageBrand}
+      requirement={fontRequirement?.message ?? null}
+      upgrade={fontRequirement?.requiredTier ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", canManageBilling: detail.access.canManageBilling } : null}
+    />
+  );
+}
+
+function PublishingSection({ detail, access }: { detail: Detail; access: ProfileEditAccess }) {
   // Approval rules are a plan feature (brand-profile.service.ts); below it the panel explains the upgrade.
-  const governanceRequirement = plan.governance;
-  const governance = governanceRequirement
+  const requirement = detail.plan.governance;
+  const governance = requirement
     ? {
-        message: governanceRequirement.message,
-        upgrade: governanceRequirement.requiredTier
-          ? { tier: governanceRequirement.requiredTier, headline: "Upgrade to require approval before publishing", highlight: planUpgradeHighlight(governanceRequirement.requiredTier, "brand.governance"), canManageBilling }
+        message: requirement.message,
+        upgrade: requirement.requiredTier
+          ? { tier: requirement.requiredTier, headline: "Upgrade to require approval before publishing", highlight: planUpgradeHighlight(requirement.requiredTier, "brand.governance"), canManageBilling: detail.access.canManageBilling }
           : null,
       }
     : null;
-  return (
-    <Grid templateColumns={{ base: "1fr", lg: "minmax(0, 1.3fr) minmax(0, 1fr)" }} gap="5" alignItems="start">
-      <Stack gap="5">
-        <ProfileLogoPanel identity={profile.identity} logoUrl={profile.logoUrl} access={access} canClear={detail.access.canManageBrand} />
-        <ProfileColorsPanel name={profile.name} identity={profile.identity} access={access} />
-        <ProfilePublishingPanel approvalRule={profile.approvalRule} access={access} governance={governance} />
-      </Stack>
-      <ProfileFontRoles
-        profileId={profile.id}
-        memberships={profile.fonts}
-        fonts={fonts}
-        canManage={canManageFonts}
-        requirement={fontRequirement?.message ?? null}
-        upgrade={fontRequirement?.requiredTier ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", canManageBilling } : null}
-      />
-    </Grid>
-  );
+  return <ProfilePublishingPanel approvalRule={detail.profile.approvalRule} access={access} governance={governance} />;
 }
 
 function StylesSection({ detail, highlightId, attachUpgrade }: { detail: Detail; highlightId?: string; attachUpgrade: UpgradePrompt | null }) {
   const { profile, access } = detail;
   const { canManageBrand: canManage, canAttach, canManageBilling } = access;
-  if (!("styles" in detail)) return null;
   const { templates, available, createRequirement } = detail.styles;
   // Same gate as the Brand kit page's "New style".
   const createUpgrade: UpgradePrompt | null = createRequirement?.requiredTier
@@ -219,31 +396,9 @@ function StylesSection({ detail, highlightId, attachUpgrade }: { detail: Detail;
   );
 }
 
-function AssetsSection({ profile }: { profile: Profile }) {
-  if (profile.assets.length === 0) {
-    return <EmptyState icon={<ImageIcon size={18} />} title="No visual assets" description="Save a generated image to this profile from the Studio." />;
-  }
-  return (
-    <Grid templateColumns={{ base: "repeat(2, minmax(0, 1fr))", md: "repeat(3, minmax(0, 1fr))", xl: "repeat(5, minmax(0, 1fr))" }} gap="4" rowGap="5">
-      {profile.assets.map((asset) => (
-        <Stack key={asset.id} gap="2.5" minW="0">
-          <MediaWell ratio={1} position="relative">
-            {asset.accessUrl && asset.kind === "image" ? <Image src={asset.accessUrl} alt={asset.title} w="full" h="full" objectFit="cover" /> : <Flex w="full" h="full" align="center" justify="center" color="studio.fgMuted"><ImageIcon size={20} /></Flex>}
-          </MediaWell>
-          <Stack gap="0.5" minW="0">
-            <Text fontSize="13px" fontWeight="500" truncate>{asset.title}</Text>
-            <Text fontSize="12px" color="fg.subtle" fontVariantNumeric="tabular-nums">{asset.width}×{asset.height}</Text>
-          </Stack>
-        </Stack>
-      ))}
-    </Grid>
-  );
-}
-
 function ScenesSection({ detail }: { detail: Detail }) {
   const { profile, plan } = detail;
-  const sceneRows = "scenes" in detail ? detail.scenes : [];
-  const sceneCards: SceneTemplateCard[] = sceneRows.flatMap((scene) => {
+  const sceneCards: SceneTemplateCard[] = detail.scenes.flatMap((scene) => {
     const definition = sceneTemplateDefinitionSchema.safeParse(scene.definition);
     if (!definition.success || (scene.role !== "intro" && scene.role !== "inline" && scene.role !== "outro")) return [];
     return [{ id: scene.id, name: scene.name, role: scene.role, revision: scene.revision, fingerprint: scene.fingerprint, definition: definition.data, isDefault: profile.defaultIntroSceneTemplateId === scene.id || profile.defaultOutroSceneTemplateId === scene.id }];

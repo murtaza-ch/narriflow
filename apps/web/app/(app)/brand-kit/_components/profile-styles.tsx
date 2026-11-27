@@ -63,7 +63,7 @@ function ProfileStyleCard({ profileId, style, isDefault, highlighted, canSetDefa
   const editHref = `/brand-kit/styles/${style.id}`;
   async function makeDefault() {
     setPending(true);
-    await patch({ defaultTemplateId: style.id }, `New projects with this profile use "${style.name}"`);
+    await patch({ defaultTemplateId: style.id });
     setPending(false);
   }
   return (

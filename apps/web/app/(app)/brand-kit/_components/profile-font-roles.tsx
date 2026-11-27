@@ -81,7 +81,7 @@ export function ProfileFontRoles({
   return (
     <BrandFontsProvider fonts={fonts}>
       <Panel
-        title="Typography"
+        title="Fonts"
         action={noUploads ? (
           <Button size="sm" variant="subtle" asChild>
             <Link href="/brand-kit?tab=fonts"><Upload size={13} /> Upload a font</Link>

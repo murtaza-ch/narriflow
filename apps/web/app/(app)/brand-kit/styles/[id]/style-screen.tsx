@@ -43,7 +43,7 @@ function EditStyleContent({ templateId }: { templateId: string }) {
   if (gate.status === "loading") return <EditStyleLoading />;
 
   const [template, { profileId }, { fonts, access, plan }, { workspace }] = gate.data;
-  const returnHref = profileId ? `/brand-kit/${profileId}?section=styles&template=${templateId}` : "/brand-kit?tab=styles";
+  const returnHref = profileId ? `/brand-kit/${profileId}?section=looks&template=${templateId}` : "/brand-kit?tab=styles";
 
   if (template.isBuiltIn) {
     return (

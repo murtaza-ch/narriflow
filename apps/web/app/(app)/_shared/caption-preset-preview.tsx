@@ -90,7 +90,7 @@ function BlockSample({
   const canvas = useMemo(() => ({ width: canvasWidth, height: (canvasWidth * height) / width }), [canvasWidth, width, height]);
   if (!cue) return null;
   return (
-    <Box position="absolute" inset="0" pointerEvents="none">
+    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption">
       <CaptionBlockFrame
         cue={cue}
         canvas={canvas}
@@ -138,7 +138,7 @@ export function SceneSample({
     [clock, animate, demo, preset.scene],
   );
   return (
-    <Box position="absolute" inset="0" pointerEvents="none">
+    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption">
       <CaptionSceneFrame input={input} scale={width / canvasWidth} timeSource={timeSource} onBuilt={onBuilt} />
     </Box>
   );
@@ -259,6 +259,7 @@ export function CaptionSamplePreview({
           transform="translateY(-50%)"
           display="flex"
           justifyContent="center"
+          data-preview-part="caption"
         >
           <CaptionCue
             preset={preset}

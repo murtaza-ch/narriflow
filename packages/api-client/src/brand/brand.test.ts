@@ -54,7 +54,7 @@ describe("brand queries", () => {
       queries.kit(),
       queries.profiles({ limit: 10 }),
       queries.defaultProfile({ applicable: true }),
-      queries.profileDetail(ID, "scenes"),
+      queries.profileDetail(ID),
       queries.profileUsage(ID),
       queries.templateEditorAssets(ID),
       queries.audioAssets({ kind: "music" }),
@@ -69,7 +69,7 @@ describe("brand queries", () => {
     const queries = brandQueries(api);
     await run(queries.kit());
     await run(queries.defaultProfile({ applicable: true }));
-    await run(queries.profileDetail(ID, "styles"));
+    await run(queries.profileDetail(ID));
     await run(queries.profileUsage(ID));
     await run(queries.templateEditorAssets(ID));
     await run(queries.profiles({ limit: 50, query: "ac" }));
@@ -77,7 +77,7 @@ describe("brand queries", () => {
     expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}${new URL(call.url).search}`)).toEqual([
       "GET /api/brand-kit",
       "GET /api/brand-profiles/default?applicable=1",
-      `GET /api/brand-profiles/${ID}/detail?section=styles`,
+      `GET /api/brand-profiles/${ID}/detail`,
       `GET /api/brand-profiles/${ID}/usage`,
       `GET /api/brand-templates/${ID}/editor-assets`,
       "GET /api/brand-profiles?limit=50&query=ac",

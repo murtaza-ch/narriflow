@@ -10,7 +10,7 @@ mock.module("next/navigation", () => ({
 const { StubBrandApi } = await import("./brand-api.test-support");
 const { MembershipRemoveButton, StyleAdder } = await import("./profile-membership");
 const { ProfileAudioPicker } = await import("./profile-audio-picker");
-const { BrandProfileDeleteButton, describeBrandProfileUsage } = await import("./brand-profile-delete-button");
+const { describeBrandProfileUsage } = await import("./brand-profile-delete-dialog");
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}><StubBrandApi>{node}</StubBrandApi></ChakraProvider>);
 
@@ -40,10 +40,5 @@ describe("deleting a profile", () => {
       .toBe("Default for new projects · Used by 2 Recipes: Weekly, Daily");
     expect(describeBrandProfileUsage({ isDefault: false, recipes: [{ id: "1", name: "Weekly" }] })).toBe("Used by 1 Recipe: Weekly");
     expect(describeBrandProfileUsage({ isDefault: false, recipes: [] })).toBeNull();
-  });
-
-  test("every profile offers delete, including the default", () => {
-    const html = render(<BrandProfileDeleteButton profileId="p1" name="Main" revision={1} usage={{ isDefault: true, recipes: [] }} replacements={[]} />);
-    expect(html).toContain('aria-label="Delete Main"');
   });
 });

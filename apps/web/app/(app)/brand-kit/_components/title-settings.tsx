@@ -142,7 +142,7 @@ export function titlePreviewLayer(title: BrandTitle, text = SAMPLE_TITLE): Studi
   return { id: "title", role: "title", text, startSec: 0, endSec: title.durationSec, positionX: title.positionX, positionY: title.positionY, widthPct: title.widthPct, style: title.style };
 }
 
-/** The title drawn by the real painter on the form's phone preview (nothing while the title is off). */
-export function TitlePreviewLayer({ layer }: { layer: StudioTextLayer | null }) {
-  return layer ? <TextLayerFramePreview layer={layer} canvas={PORTRAIT_CANVAS} /> : null;
+/** The title drawn by the real painter on a preview of `canvas` (a 9:16 export by default; keep it stable), nothing while the title is off. */
+export function TitlePreviewLayer({ layer, canvas = PORTRAIT_CANVAS }: { layer: StudioTextLayer | null; canvas?: { width: number; height: number } }) {
+  return layer ? <TextLayerFramePreview layer={layer} canvas={canvas} /> : null;
 }

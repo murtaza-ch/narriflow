@@ -10,7 +10,6 @@ import {
   planFeatureRequirement,
   workspaceAllowsCapability,
 } from "@narriflow/validators";
-import type { BrandProfileSection } from "@narriflow/validators/api/brand";
 
 /**
  * Screen aggregates of the Brand Kit. Each one does the reads its page used to
@@ -113,11 +112,14 @@ export async function readBrandProfileUsage(
   return byProfile[profileId] ?? { isDefault: false, recipes: [] };
 }
 
+/**
+ * The brand studio: the profile and everything its one page shows (fonts,
+ * scenes, caption styles), usage and replacement choices, read together.
+ */
 export async function readBrandProfileDetail(
   services: BrandAggregateServices,
   scope: BrandActorScope,
   profileId: string,
-  section: BrandProfileSection,
 ) {
   const profile = await services.profiles.get(scope, profileId);
   const access = accessOf(scope);
@@ -125,18 +127,23 @@ export async function readBrandProfileDetail(
   const profilesRequirement = brandPlanRequirement(scope, "brand.profiles");
   const canAttach = access.canManageBrand && profilesRequirement === null;
 
-  const [defaultProfileId, usage, others, sectionData] = await Promise.all([
+  const [defaultProfileId, usage, profiles, fonts, scenes, templates] = await Promise.all([
     services.profiles.getDefaultId(scope),
     access.canManageBrand
       ? services.profiles.usage(scope, [profile.id])
       : Promise.resolve(null),
-    canAttach ? services.profiles.listAll(scope) : Promise.resolve(null),
-    readSection(services, scope, profile, section),
+    services.profiles.listAll(scope),
+    services.fonts.list(scope),
+    services.scenes.list(scope, profile.id),
+    services.templates.list(scope),
   ]);
   const isDefault = profile.id === defaultProfileId;
+  // Styles belong to one profile at a time, so only unassigned ones can be added.
+  const available = templates.mine
+    .filter((template) => !profiles.some((other) => other.templates.some((style) => style.id === template.id)))
+    .map(({ id, name }) => ({ id, name }));
   return {
     profile,
-    section,
     defaultProfileId,
     isDefault,
     access: { ...access, canAttach },
@@ -150,42 +157,17 @@ export async function readBrandProfileDetail(
     /** Present for a manager; what deleting this profile would affect. */
     usage: usage ? (usage[profile.id] ?? { isDefault, recipes: [] }) : null,
     /** Present when the actor can move defaults and Recipes elsewhere. */
-    replacements: others
-      ? others.filter((other) => other.id !== profile.id).map(({ id, name }) => ({ id, name }))
+    replacements: canAttach
+      ? profiles.filter((other) => other.id !== profile.id).map(({ id, name }) => ({ id, name }))
       : [],
-    ...sectionData,
+    fonts,
+    scenes,
+    styles: {
+      templates,
+      available,
+      createRequirement: styleCreateRequirement(scope, templates.mine.length),
+    },
   };
-}
-
-type Profile = Awaited<ReturnType<BrandAggregateServices["profiles"]["get"]>>;
-
-/** Only the active section's data is read, as the page did. */
-async function readSection(
-  services: BrandAggregateServices,
-  scope: BrandActorScope,
-  profile: Profile,
-  section: BrandProfileSection,
-) {
-  if (section === "identity") return { fonts: await services.fonts.list(scope) };
-  if (section === "scenes") return { scenes: await services.scenes.list(scope, profile.id) };
-  if (section === "styles") {
-    const [templates, profiles] = await Promise.all([
-      services.templates.list(scope),
-      services.profiles.listAll(scope),
-    ]);
-    // Styles belong to one profile at a time, so only unassigned ones can be added.
-    const available = templates.mine
-      .filter((template) => !profiles.some((other) => other.templates.some((style) => style.id === template.id)))
-      .map(({ id, name }) => ({ id, name }));
-    return {
-      styles: {
-        templates,
-        available,
-        createRequirement: styleCreateRequirement(scope, templates.mine.length),
-      },
-    };
-  }
-  return {};
 }
 
 export async function readBrandTemplateProfile(
