@@ -31,7 +31,6 @@ import {
   acceptedRecipe,
   acceptedRecipeSchema,
   buildRecipeGenerationContext,
-  recipeColumn,
   sourceLanguageInputSchema,
   type FinishingSettings,
   type OpenUploadSessionInput as ValidatedOpenUploadSessionInput,
@@ -67,7 +66,7 @@ import {
 } from "./r2-storage";
 import { workspaceService } from "./workspace.service";
 import { emitUploadIntakeFinished } from "./operation-finished";
-import { finishingColumn } from "./generation-finishing";
+import { intakeContentPackData } from "./generation-finishing";
 import { admitFirstPartyFinishing } from "./first-party-finishing";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { requirePrisma } from "./require-prisma";
@@ -3743,9 +3742,7 @@ export const prismaUploadSessionPersistence: UploadSessionPersistence = {
         const createdPack = await tx.contentPack.create({
           data: {
             projectId: current.preallocatedProjectId,
-            ...contentPack,
-            ...finishingColumn(generation),
-            ...recipeColumn(generation),
+            ...intakeContentPackData({ ...generation, contentPack }),
           },
         });
         const ingest = getIngestJobLifecycle();

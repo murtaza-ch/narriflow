@@ -33,6 +33,7 @@ export * from "./editor-document";
 export * from "./error-messages";
 export * from "./execution";
 export * from "./finishing";
+export * from "./generation-draft";
 export * from "./ingest";
 export * from "./generated-media";
 export * from "./language";

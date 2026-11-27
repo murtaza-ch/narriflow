@@ -29,6 +29,7 @@ import {
   creditsForSourceSeconds,
   resolvePricingTier,
   type BrandTemplateSummary,
+  type DraftFinishing,
   type GenerationMode,
   type LinkProviderId,
 } from "@narriflow/validators";
@@ -42,7 +43,7 @@ import { ProcessingTimeline } from "../../_shared/processing-timeline";
 import { BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
-import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { formDraftFinishing, importGenerationContext, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
 import { Switch } from "@narriflow/ui/components/switch";
 import { VideoPreview } from "./video-preview";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
@@ -101,6 +102,8 @@ export interface CommitStepResult {
   mode: GenerationMode;
   processingStartSec: number | null;
   processingEndSec: number | null;
+  /** The Finishing switch the first draft was written with. */
+  finishing: DraftFinishing | null;
 }
 
 interface CommitStepProps {
@@ -234,15 +237,15 @@ export function CommitStep({
     setRefusalUpgrade(null);
     const processingStartSec = hasCustomWindow ? Math.floor(startSec) : null;
     const processingEndSec = hasCustomWindow ? Math.floor(endSec) : null;
+    // The form's full settings and Finishing switch are the first draft,
+    // written with the Project.
+    const finishing = formDraftFinishing(recipeForm.state);
     const settings = {
       title: title.trim() || undefined,
       brandTemplateId,
       brandProfileId,
       commitToken,
-      languageCode: languageCode === "auto" ? null : languageCode,
-      mode,
-      processingStartSec,
-      processingEndSec,
+      draft: { ...importGenerationContext(recipeForm.state, { processingStartSec, processingEndSec }), finishing },
     };
     let accepted: Awaited<ReturnType<typeof intake.actions.commitLink>>;
     try {
@@ -267,6 +270,7 @@ export function CommitStep({
       mode,
       processingStartSec,
       processingEndSec,
+      finishing,
     });
   }
 

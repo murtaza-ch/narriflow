@@ -26,8 +26,12 @@ const contentPack = {
   mode: "clip",
 };
 
+const finishing = { topClips: 3, minScore: 0, resolution: "1080p", copyPlatforms: ["tiktok"], delivery: "ready_to_review", queueAccountIds: [] };
+const draftFinishing = { state: "on", settings: finishing, recipe: { id: PROJECT_ID, revision: 2 }, reviewRoundsOnlyInAutopilot: false };
+const configureDraft = { contentPack, languageCode: "en", finishing: draftFinishing };
+
 describe("link and Drive commits", () => {
-  const link = { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", commitToken: COMMIT_TOKEN };
+  const link = { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", commitToken: COMMIT_TOKEN, draft: configureDraft };
 
   test("a link commit needs its commit token, then looks up the title only when none was typed", async () => {
     const queueLinkIngest = mock(async (_actor: unknown, input: { title?: string }) => ({
@@ -37,7 +41,7 @@ describe("link and Drive commits", () => {
     const fetchLinkTitle = mock(async () => "Looked up");
     const routes = app({ projectService: { queueLinkIngest, fetchLinkTitle } as never });
 
-    const noToken = post("/api/ingest/link", { url: link.url });
+    const noToken = post("/api/ingest/link", { url: link.url, draft: configureDraft });
     const refused = await routes.request(noToken.path, noToken.init);
     expect(refused.status).toBe(400);
     expect(await refused.json()).toMatchObject({ error: "invalid_input" });
@@ -48,6 +52,11 @@ describe("link and Drive commits", () => {
     expect(accepted.status).toBe(202);
     expect(queueLinkIngest.mock.calls[0]?.[0]).toMatchObject({ actorUserId: "actor-user", workspaceId: "workspace-a" });
     expect(queueLinkIngest.mock.calls[0]?.[1]).toMatchObject({ title: "Looked up", commitToken: COMMIT_TOKEN });
+    // The Configure draft is written with the Project, beside the source, never as part of it.
+    expect(queueLinkIngest.mock.calls[0]?.[1]).not.toHaveProperty("draft");
+    expect((queueLinkIngest.mock.calls[0] as unknown[])[2]).toEqual({ draft: { ...configureDraft, contentPack: expect.objectContaining({ clipCountTarget: 10 }) } });
+    const noDraft = post("/api/ingest/link", { url: link.url, commitToken: COMMIT_TOKEN });
+    expect((await routes.request(noDraft.path, noDraft.init)).status).toBe(400);
 
     const typed = post("/api/ingest/link", { ...link, title: "  My title  " });
     await routes.request(typed.path, typed.init);
@@ -60,7 +69,7 @@ describe("link and Drive commits", () => {
       throw new ExpectedDomainFailureError({ code: "link_unsupported_source", kind: "unprocessable", message: "We can't import that link." });
     });
     const routes = app({ projectService: { queueLinkIngest, fetchLinkTitle: async () => null } as never });
-    const request = post("/api/ingest/link", { url: "https://vimeo.com/123456789", commitToken: COMMIT_TOKEN });
+    const request = post("/api/ingest/link", { url: "https://vimeo.com/123456789", commitToken: COMMIT_TOKEN, draft: configureDraft });
     const response = await routes.request(request.path, request.init);
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ error: "link_unsupported_source" });
@@ -88,12 +97,13 @@ describe("link and Drive commits", () => {
   test("a Drive commit sends the token to the service only and never echoes it", async () => {
     const queueDriveIngest = mock(async () => ({ project: { id: PROJECT_ID, title: "Clip" }, queuedJobId: "job-2" }));
     const routes = app({ projectService: { queueDriveIngest } as never });
-    const body = { fileId: "1AbCdEfGhIjKlMnOp", accessToken: "ya29.secret-drive-token", commitToken: COMMIT_TOKEN, title: "  Picked  " };
+    const body = { fileId: "1AbCdEfGhIjKlMnOp", accessToken: "ya29.secret-drive-token", commitToken: COMMIT_TOKEN, title: "  Picked  ", draft: configureDraft };
     const request = post("/api/ingest/drive", body);
     const response = await routes.request(request.path, request.init);
     expect(response.status).toBe(202);
     expect(JSON.stringify(await response.json())).not.toContain("ya29.secret-drive-token");
     expect(queueDriveIngest.mock.calls[0]?.[1]).toMatchObject({ fileId: body.fileId, accessToken: body.accessToken, title: "Picked" });
+    expect((queueDriveIngest.mock.calls[0] as unknown[])[2]).toMatchObject({ draft: { finishing: draftFinishing } });
 
     const missingToken = post("/api/ingest/drive", { ...body, commitToken: undefined });
     expect((await routes.request(missingToken.path, missingToken.init)).status).toBe(400);
@@ -108,7 +118,7 @@ describe("link and Drive commits", () => {
   test("an exhausted Drive limit refuses with 429 before the service runs", async () => {
     const queueDriveIngest = mock(async () => ({}));
     const routes = app({ projectService: { queueDriveIngest } as never }, false);
-    const request = post("/api/ingest/drive", { fileId: "1AbCdEfGhIjKlMnOp", accessToken: "t", commitToken: COMMIT_TOKEN });
+    const request = post("/api/ingest/drive", { fileId: "1AbCdEfGhIjKlMnOp", accessToken: "t", commitToken: COMMIT_TOKEN, draft: configureDraft });
     const response = await routes.request(request.path, request.init);
     expect(response.status).toBe(429);
     expect(queueDriveIngest).not.toHaveBeenCalled();
@@ -148,47 +158,51 @@ describe("RSS import", () => {
 });
 
 describe("Configure step", () => {
-  const setup = { contentPack, languageCode: null };
+  const setup = { contentPack, languageCode: null, finishing: null };
+  const committed = { started: true, ingestStatus: "ready", workflowRunId: "run-1", committed: setup, finishing: "none" };
 
   test("saving a draft and finalizing are separate acceptances", async () => {
-    const saveGenerationDraft = mock(async () => true);
-    const finalizeGenerationSetup = mock(async () => ({ started: true, ingestStatus: "ready", workflowRunId: "run-1" }));
+    const saveGenerationDraft = mock(async () => ({ saved: true, version: 3 }));
+    const finalizeGenerationSetup = mock(async () => committed);
     const routes = app({ projectService: { saveGenerationDraft, finalizeGenerationSetup } as never });
 
-    const draft = post(`/api/projects/${PROJECT_ID}/generation/draft`, setup, "PUT");
+    const draft = post(`/api/projects/${PROJECT_ID}/generation/draft`, { ...setup, expectedVersion: 2 }, "PUT");
     const saved = await routes.request(draft.path, draft.init);
     expect(saved.status).toBe(200);
-    expect(await saved.json()).toEqual({ ok: true, saved: true });
-    expect(saveGenerationDraft).toHaveBeenCalledTimes(1);
+    expect(await saved.json()).toEqual({ ok: true, saved: true, version: 3 });
+    expect((saveGenerationDraft.mock.calls[0] as unknown[]).slice(2)).toEqual([expect.objectContaining({ finishing: null }), 2]);
     expect(finalizeGenerationSetup).not.toHaveBeenCalled();
 
     const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, setup);
     const finalized = await routes.request(finalize.path, finalize.init);
-    expect(await finalized.json()).toEqual({ ok: true, started: true, ingestStatus: "ready", workflowRunId: "run-1" });
+    expect(await finalized.json()).toEqual({ ok: true, ...committed });
     expect(finalizeGenerationSetup).toHaveBeenCalledTimes(1);
     expect(saveGenerationDraft).toHaveBeenCalledTimes(1);
   });
 
-  test("Finishing rides with the draft and the finalize; a draft can clear it", async () => {
-    const saveGenerationDraft = mock(async () => true);
-    const finalizeGenerationSetup = mock(async () => ({ started: false, ingestStatus: "downloading", finishing: "committed" }));
-    const routes = app({ projectService: { saveGenerationDraft, finalizeGenerationSetup } as never });
-    const finishing = { topClips: 3, minScore: 0, resolution: "1080p", copyPlatforms: ["tiktok"], delivery: "ready_to_review", queueAccountIds: [] };
+  test("a draft save names the version it was made against, and the answer says when it is stale", async () => {
+    const saveGenerationDraft = mock(async () => ({ saved: false, reason: "stale", version: 4 }));
+    const routes = app({ projectService: { saveGenerationDraft } as never });
+    const unversioned = post(`/api/projects/${PROJECT_ID}/generation/draft`, setup, "PUT");
+    expect((await routes.request(unversioned.path, unversioned.init)).status).toBe(400);
+    const stale = post(`/api/projects/${PROJECT_ID}/generation/draft`, { ...setup, finishing: { ...draftFinishing, state: "off" }, expectedVersion: 2 }, "PUT");
+    const refused = await routes.request(stale.path, stale.init);
+    expect(await refused.json()).toEqual({ ok: true, saved: false, reason: "stale", version: 4 });
+    expect((saveGenerationDraft.mock.calls[0] as unknown[])[2]).toMatchObject({ finishing: { state: "off", settings: finishing } });
+  });
 
-    const draft = post(`/api/projects/${PROJECT_ID}/generation/draft`, { ...setup, finishing }, "PUT");
-    expect((await routes.request(draft.path, draft.init)).status).toBe(200);
-    expect((saveGenerationDraft.mock.calls[0] as unknown[])[4]).toEqual(finishing);
-    const cleared = post(`/api/projects/${PROJECT_ID}/generation/draft`, { ...setup, finishing: null }, "PUT");
-    expect((await routes.request(cleared.path, cleared.init)).status).toBe(200);
-    expect((saveGenerationDraft.mock.calls[1] as unknown[])[4]).toBeNull();
+  test("the Finishing switch rides with the finalize, and the answer carries the committed settings", async () => {
+    const answer = { started: false, ingestStatus: "downloading", committed: configureDraft, finishing: "applied" };
+    const finalizeGenerationSetup = mock(async () => answer);
+    const routes = app({ projectService: { finalizeGenerationSetup } as never });
 
-    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, finishing });
+    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, configureDraft);
     const finalized = await routes.request(finalize.path, finalize.init);
-    expect(await finalized.json()).toEqual({ ok: true, started: false, ingestStatus: "downloading", finishing: "committed" });
-    expect((finalizeGenerationSetup.mock.calls[0] as unknown[])[4]).toEqual(finishing);
+    expect(await finalized.json()).toEqual({ ok: true, ...answer });
+    expect((finalizeGenerationSetup.mock.calls[0] as unknown[])[2]).toMatchObject({ finishing: draftFinishing });
 
     // Browser requests never name an Autopilot rule.
-    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, finishing, autopilotRuleId: PROJECT_ID });
+    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...configureDraft, autopilotRuleId: PROJECT_ID });
     expect((await routes.request(forged.path, forged.init)).status).toBe(400);
   });
 
@@ -197,12 +211,12 @@ describe("Configure step", () => {
     const routes = app({ projectService: { finalizeGenerationSetup } as never });
 
     for (const [languageCode, stored] of [["auto", null], ["", null], ["UR", "ur"]] as const) {
-      const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode });
+      const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode, finishing: null });
       expect((await routes.request(finalize.path, finalize.init)).status).toBe(200);
-      expect(finalizeGenerationSetup.mock.calls.at(-1)?.[3]).toBe(stored);
+      expect((finalizeGenerationSetup.mock.calls.at(-1) as unknown[] | undefined)?.[2]).toMatchObject({ languageCode: stored });
     }
 
-    const unknown = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode: "klingon" });
+    const unknown = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { contentPack, languageCode: "klingon", finishing: null });
     expect((await routes.request(unknown.path, unknown.init)).status).toBe(400);
   });
 

@@ -15,6 +15,9 @@ import {
   resetToApplied,
   resumedRecipeForm,
   submittedFinishing,
+  finalizedFinishing,
+  finishingPlan,
+  formDraftFinishing,
   type UploadRecipeContext,
   type UploadRecipeFormState,
   unavailableRecipeBrand,
@@ -318,6 +321,43 @@ describe("the Then row", () => {
   test("no Recipe, or one without Finishing, has no row", () => {
     expect(importFinishing(applyRecipeChoice(initialRecipeForm(withFinishing()), null, withFinishing()), withFinishing())).toEqual({ kind: "none" });
     expect(importFinishing(initialRecipeForm(context()), context())).toEqual({ kind: "none" });
+  });
+
+  test("a caption-only import exports its one clip whatever the Recipe's minimum score", () => {
+    const scored = recipe("00000000-0000-4000-8000-0000000000e6", { finishing: finishingSettingsSchema.parse({ topClips: 3, minScore: 70 }) });
+    const ctx = withFinishing({ recipes: [scored], defaultRecipeId: scored.id });
+    const state = initialRecipeForm(ctx);
+    expect(submittedFinishing(importFinishing(state, ctx))).toMatchObject({ minScore: 70 });
+    // Get AI clips turned off: the import is captioned only.
+    const captioned = { ...state, settings: { ...state.settings, clip: { ...state.settings.clip, mode: "caption_only" as const } } };
+    expect(submittedFinishing(importFinishing(captioned, ctx))).toMatchObject({ minScore: 0, topClips: 3 });
+    expect(formDraftFinishing(captioned)?.settings.minScore).toBe(0);
+  });
+
+  test("Finishing comes from the applied snapshot: a refresh of the Recipe list changes neither it nor the clip settings", () => {
+    const state = initialRecipeForm(withFinishing());
+    const edited = { ...FINISHES, revision: 2, finishing: finishingSettingsSchema.parse({ topClips: 9, delivery: "ready_to_review" }) };
+    const refreshed = withFinishing({ recipes: [edited, REVIEW_ROUND, SQUARE] });
+    expect(submittedFinishing(importFinishing(state, refreshed))).toEqual(FINISHES.finishing);
+    expect(importGenerationContext(state, { processingStartSec: null, processingEndSec: null }).contentPack).toMatchObject({ clipCountTarget: FINISHES.contentPack.clipCountTarget });
+  });
+
+  test("a link import's draft keeps the switch on or off with the settings and where they came from", () => {
+    const state = initialRecipeForm(withFinishing());
+    const on = formDraftFinishing(state);
+    expect(on).toEqual({ state: "on", settings: FINISHES.finishing, recipe: { id: FINISHES.id, revision: FINISHES.revision }, reviewRoundsOnlyInAutopilot: false });
+    const skipped = formDraftFinishing({ ...state, skipFinishing: true });
+    expect(skipped).toMatchObject({ state: "off", settings: FINISHES.finishing });
+    // Reopened, an off switch still shows the row and can be turned back on.
+    expect(finishingPlan(skipped, true)).toMatchObject({ kind: "runs", skipped: true });
+    const reviewRound = formDraftFinishing(applyRecipeChoice(state, { kind: "recipe", id: REVIEW_ROUND.id }, withFinishing()));
+    expect(finishingPlan(reviewRound, true)).toMatchObject({ kind: "runs", skipped: false, reviewRoundsOnlyInAutopilot: true });
+    expect(finishingPlan(on, false)).toEqual({ kind: "upgrade" });
+    expect(finishingPlan(null, true)).toEqual({ kind: "none" });
+    // Below the plan the finalize carries none; the draft still keeps it for the upgrade line.
+    expect(finalizedFinishing(on, false)).toBeNull();
+    expect(finalizedFinishing(skipped, true)).toEqual(skipped);
+    expect(formDraftFinishing(applyRecipeChoice(state, null, withFinishing()))).toBeNull();
   });
 
   test("the line says what happens after the clips are ready", () => {

@@ -16,6 +16,9 @@ import {
   type FinishingReason,
   type FinishingSettings,
   type FinishingState,
+  type AcceptedRecipe,
+  parseStoredContentPack,
+  recipeColumn,
   type FrozenFinishingSettings,
   type SocialPlatform,
   workspaceAllowsCapability,
@@ -215,6 +218,18 @@ export async function freezeCommittedPackFinishing(tx: Tx, input: { projectId: s
   if (!pack?.finishing || pack.projectId !== input.projectId) return;
   if ((await freezePackFinishing(tx, pack.project, pack, input.originRunId)) && input.reused)
     await settleFinishedGenerationFinishing(tx, input.projectId, input.originRunId);
+}
+
+/** `freezeCommittedPackFinishing` onto whatever generation already exists for
+ * the pack (its speech-to-text origin), applying the transition when it has
+ * finished. Nothing happens before the pack has a generation. */
+export async function freezeCommittedPackOnItsGeneration(tx: Tx, input: { projectId: string; contentPackId: string }): Promise<void> {
+  const origin = await tx.workflowRun.findFirst({
+    where: { projectId: input.projectId, contentPackId: input.contentPackId, stage: "stt" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true },
+  });
+  if (origin) await freezeCommittedPackFinishing(tx, { ...input, originRunId: origin.id, reused: true });
 }
 
 type FinishedGenerationState = Exclude<OperationState, "working">;
@@ -777,8 +792,13 @@ export async function readProjectFinishing(db: Pick<PrismaClient, "generationFin
   };
 }
 
-/** The Content Pack column that carries requested finishing from acceptance
- * to the generation that freezes it. */
-export function finishingColumn(context?: { finishing?: FinishingSettings | null } | null) {
-  return context?.finishing ? { finishing: finishingSettingsSchema.parse(context.finishing) as Prisma.InputJsonValue } : {};
+/** The Content Pack an accepted intake writes from its generation context
+ * (link, RSS, Zoom and upload hand-offs): the pack's settings, the requested
+ * Finishing the generation freezes, and the Recipe it was read from. */
+export function intakeContentPackData(context: { contentPack: unknown; finishing?: FinishingSettings | null; recipe?: AcceptedRecipe | null }) {
+  return {
+    ...parseStoredContentPack(context.contentPack),
+    ...(context.finishing && { finishing: finishingSettingsSchema.parse(context.finishing) as Prisma.InputJsonValue }),
+    ...recipeColumn(context),
+  };
 }

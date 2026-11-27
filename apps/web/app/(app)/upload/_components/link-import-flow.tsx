@@ -2,22 +2,18 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type {
-  BrandTemplateSummary,
-  GenerationMode,
-  LinkProviderId,
+import {
+  type BrandTemplateSummary,
+  type DraftFinishing,
+  FIRST_CONFIGURE_DRAFT_VERSION,
+  type GenerationMode,
+  type LinkProviderId,
 } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
 import { useIntake } from "../_lib/intake-context";
 import { linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
 import type { ProcessingRange } from "../_lib/recipe-settings";
-import {
-  type ImportFinishing,
-  importGenerationContext,
-  submittedFinishing,
-  type UploadRecipeContext,
-  type UploadRecipeForm,
-} from "../_lib/upload-recipe-form";
+import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
 import type { UploadBrandProfile } from "./brand-template-picker";
 import type { RecipeLooks } from "./recipe-picker";
 import type { DrivePick } from "../_lib/google-drive-picker";
@@ -97,8 +93,9 @@ export function LinkImportFlow({
       : null,
   );
   // Finishing is committed in Configure, never at Commit: a resumed draft keeps
-  // the Finishing it was saved with, a fresh one takes the form's.
-  const [finishing, setFinishing] = useState<ImportFinishing>(() => resumedFinishing(resumeData, recipeContext.finishingAvailable));
+  // the switch it was saved with, a fresh one takes the form's.
+  const [finishing, setFinishing] = useState<DraftFinishing | null>(resumeData?.finishing ?? null);
+  const [draftVersion, setDraftVersion] = useState(resumeData?.draftVersion ?? FIRST_CONFIGURE_DRAFT_VERSION);
   const [ingestStatus, setIngestStatus] = useState<IngestStageStatus>(
     resumeData?.ingestStatus ?? "queued",
   );
@@ -119,15 +116,10 @@ export function LinkImportFlow({
     commitTokenRef.current = crypto.randomUUID();
   }
 
-  async function handleCommitted(result: CommitStepResult) {
-    const committedRange = { processingStartSec: result.processingStartSec, processingEndSec: result.processingEndSec };
-    // Commit seeds only a skeleton pack, so the form's full settings and its
-    // Finishing are saved as the draft before the page names the Project: a
-    // reload then reopens Configure as set. A failed write is retried by any
-    // later save. Which Recipe they came from stays in this tab.
-    await intake.actions
-      .saveDraft(result.projectId, { ...importGenerationContext(recipeForm.state, committedRange), finishing: submittedFinishing(recipeForm.finishing) })
-      .catch(() => undefined);
+  function handleCommitted(result: CommitStepResult) {
+    // Commit wrote the form's full settings and its Finishing switch as the
+    // first draft, so a reload reopens Configure as set. Which Recipe they
+    // came from stays in this tab.
     writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), {
       applied: recipeForm.state.applied,
       brandProfileId: recipeForm.state.settings.brandProfileId,
@@ -135,8 +127,9 @@ export function LinkImportFlow({
     setProjectId(result.projectId);
     setTitle(result.title);
     setMode(result.mode);
-    setRange(committedRange);
-    setFinishing(recipeForm.finishing);
+    setRange({ processingStartSec: result.processingStartSec, processingEndSec: result.processingEndSec });
+    setFinishing(result.finishing);
+    setDraftVersion(FIRST_CONFIGURE_DRAFT_VERSION);
     setSourceMediaUrl(linkUrl);
     setIngestStatus("queued");
     setIngestErrorCode(null);
@@ -159,7 +152,7 @@ export function LinkImportFlow({
         usageSummary={usageSummary}
         driveFile={driveFile}
         commitToken={commitTokenRef.current}
-        onCommitted={(result) => void handleCommitted(result)}
+        onCommitted={handleCommitted}
       />
     );
   }
@@ -179,14 +172,8 @@ export function LinkImportFlow({
       recipeContext={recipeContext}
       recipeLooks={recipeLooks}
       initialFinishing={finishing}
+      draftVersion={draftVersion}
       canCommitFinishing={resumeData?.canCommitFinishing ?? true}
     />
   );
-}
-
-/** The Finishing a resumed draft reopens with. */
-export function resumedFinishing(resumeData: LinkResumeData | null, finishingAvailable: boolean): ImportFinishing {
-  if (!resumeData?.finishing) return { kind: "none" };
-  if (!finishingAvailable) return { kind: "upgrade" };
-  return { kind: "runs", finishing: resumeData.finishing, skipped: false, reviewRoundsOnlyInAutopilot: false };
 }

@@ -8,8 +8,9 @@ import { Box, chakra, Flex, Stack, Text } from "@chakra-ui/react";
 import { Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import { detectLinkProvider, type GenerationMode, sourceLanguageCodeFromFormValue } from "@narriflow/validators";
-import { isApiError } from "@narriflow/api-client/core";
+import { detectLinkProvider, type DraftFinishing, type GenerationMode, sourceLanguageCodeFromFormValue } from "@narriflow/validators";
+import type { FinalizeSetupResult, FinalizeStartFailure } from "@narriflow/validators/api/ingest";
+import { ApiError, isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { useIntake } from "../_lib/intake-context";
@@ -23,8 +24,9 @@ import {
 } from "../_lib/use-ingest-stream";
 import { ClipStyleSettings } from "./clip-style-settings";
 import { FinishingThenRow } from "./finishing-then-row";
-import { type ImportFinishing, submittedFinishing, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
-import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
+import { createDraftSaveQueue } from "../_lib/draft-save-queue";
+import { finalizedFinishing, finishingPlan, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { RecipeSetup, recipeLine, type RecipeLooks } from "./recipe-picker";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { ImportPill } from "./import-pill";
 import { RetryImportBand } from "./retry-import-band";
@@ -47,13 +49,29 @@ interface ConfigureStepProps {
   recipeForm: UploadRecipeForm;
   recipeContext: UploadRecipeContext;
   recipeLooks: RecipeLooks;
-  /** What runs after the clips are ready, from the Recipe or the resumed draft. */
-  initialFinishing: ImportFinishing;
+  /** The Finishing switch, from the Recipe or the resumed draft. */
+  initialFinishing: DraftFinishing | null;
+  /** The version the next draft save is made against. */
+  draftVersion: number;
   /** Only the person who started the import commits its Finishing. */
   canCommitFinishing: boolean;
 }
 
 const NOT_CREATOR_LINE = "Only the person who started this import can run its finishing. These clips will wait for review without it.";
+
+type Setup = { contentPack: FinalizeSetupResult["committed"]["contentPack"]; languageCode: string | null; finishing: DraftFinishing | null };
+
+/** The committed settings in a line, to compare with what this tab sent and to show read-only. */
+function setupLine(setup: Setup) {
+  const finishing = setup.finishing?.state === "on" ? setup.finishing.settings : null;
+  return recipeLine({ languageCode: setup.languageCode, contentPack: setup.contentPack, finishing });
+}
+
+/** A start the server refused after committing the settings, as the failure the intake helpers read. */
+function startFailureError(failure: FinalizeStartFailure) {
+  // It arrived inside the finalize answer, not as a failed response.
+  return new ApiError({ ...failure, status: 200 });
+}
 
 export function ConfigureStep({
   projectId,
@@ -69,6 +87,7 @@ export function ConfigureStep({
   recipeContext,
   recipeLooks,
   initialFinishing,
+  draftVersion,
   canCommitFinishing,
 }: ConfigureStepProps) {
   const router = useRouter();
@@ -92,9 +111,14 @@ export function ConfigureStep({
     writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, projectId), { applied, brandProfileId });
   }, [intake.scope.workspaceId, projectId, applied, brandProfileId]);
 
-  const [finishingPlan, setFinishingPlan] = useState(initialFinishing);
-  // A draft keeps the Finishing whoever saves it; only the import's creator finalizes with it.
-  const draftFinishing = submittedFinishing(finishingPlan);
+  // A draft keeps the switch whoever saves it; only the import's creator commits Finishing.
+  const [finishing, setFinishing] = useState(initialFinishing);
+  // Draft saves go one at a time, latest first, against the version the last one returned.
+  const [drafts] = useState(() =>
+    createDraftSaveQueue((draft, expectedVersion) => intake.actions.saveDraft(projectId, { ...draft, expectedVersion }), draftVersion),
+  );
+  // What the import committed, from the last finalize answer. Once set, Configure shows it read-only.
+  const [accepted, setAccepted] = useState<FinalizeSetupResult | null>(null);
 
   const [ctaPhase, setCtaPhase] = useState<CtaPhase>("idle");
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
@@ -118,26 +142,21 @@ export function ConfigureStep({
   // resumed draft's values. The mode stays the one committed.
   const currentContentPack = importContentPack({ ...clip, mode }, recipeForm.state.basePack, processingRange);
 
-  function draftSetup(finishing = draftFinishing) {
+  function draftSetup(switched = finishing): Setup {
     return {
       contentPack: currentContentPack,
       languageCode: sourceLanguageCodeFromFormValue(recipeForm.state.settings.languageCode),
-      finishing,
+      finishing: switched,
     };
   }
 
-  // A quiet draft write when the Finishing switch moves (Commit saved the first
-  // draft). "Save and finish later" stays the explicit save; a write after
-  // finalize is a no-op.
-  function keepDraft(finishing = draftFinishing) {
-    void intake.actions.saveDraft(projectId, draftSetup(finishing)).catch(() => undefined);
-  }
-
+  // A quiet draft write when the Finishing switch moves (Commit wrote the first
+  // draft). "Save and finish later" is the explicit save, through the same queue.
   function setFinishingSkipped(skipped: boolean) {
-    if (finishingPlan.kind !== "runs") return;
-    const next = { ...finishingPlan, skipped };
-    setFinishingPlan(next);
-    keepDraft(submittedFinishing(next));
+    if (!finishing) return;
+    const next: DraftFinishing = { ...finishing, state: skipped ? "off" : "on" };
+    setFinishing(next);
+    void drafts.save(draftSetup(next)).catch(() => undefined);
   }
 
   // "Save settings and finish later" — used by both the failure band's link
@@ -149,12 +168,20 @@ export function ConfigureStep({
     if (savingDraft) return;
     setSavingDraft(true);
     setSaveDraftError(null);
-    try {
-      await intake.actions.saveDraft(projectId, draftSetup());
-    } catch (error) {
-      setSavingDraft(false);
-      setSaveDraftError(intakeFailureMessage(error, "Could not save your settings. Please try again."));
-      return;
+    // Committed settings are already kept: the Project page continues with them.
+    if (!accepted) {
+      try {
+        const result = await drafts.save(draftSetup());
+        if (!result.saved && result.reason === "stale") {
+          setSavingDraft(false);
+          setSaveDraftError("These settings changed in another tab. Reload to see them.");
+          return;
+        }
+      } catch (error) {
+        setSavingDraft(false);
+        setSaveDraftError(intakeFailureMessage(error, "Could not save your settings. Please try again."));
+        return;
+      }
     }
     void intake.accepted();
     router.push(`/projects/${projectId}`);
@@ -165,9 +192,10 @@ export function ConfigureStep({
     setFinalizeError(null);
     setFinalizeUpgrade(null);
 
-    let result: Awaited<ReturnType<typeof intake.actions.finalize>>;
+    const sent = draftSetup(finalizedFinishing(finishing, recipeContext.finishingAvailable));
+    let result: FinalizeSetupResult;
     try {
-      result = await intake.actions.finalize(projectId, draftSetup(canCommitFinishing ? draftFinishing : null));
+      result = await intake.actions.finalize(projectId, sent);
     } catch (error) {
       setCtaPhase("idle");
       setFinalizeError(intakeFailureMessage(error, "Could not start clip generation. Please try again."));
@@ -175,10 +203,26 @@ export function ConfigureStep({
       setFinalizeUpgrade(isApiError(error) ? upgradePromptFromFailure(failureFromApiError(error)) : null);
       return;
     }
-    if (result.finishing === "dropped_not_creator") {
-      toaster.create({ type: "info", title: "Started without finishing", description: NOT_CREATOR_LINE });
+    // The answer is what the import committed, whoever committed it first.
+    setAccepted(result);
+    if (result.startFailure) {
+      const error = startFailureError(result.startFailure);
+      setCtaPhase("idle");
+      setFinalizeError(intakeFailureMessage(error, "Could not start clip generation. Please try again."));
+      setFinalizeUpgrade(upgradePromptFromFailure(failureFromApiError(error)));
+      return;
     }
     if (result.started) {
+      // Another tab or person may have submitted first; their settings are the ones running.
+      const adopted =
+        setupLine(result.committed) !== setupLine(sent) ||
+        result.committed.finishing?.state !== sent.finishing?.state ||
+        (!canCommitFinishing && result.finishing === "applied");
+      if (result.finishing === "dropped_not_creator") {
+        toaster.create({ type: "info", title: "Started without finishing", description: NOT_CREATOR_LINE });
+      } else if (adopted) {
+        toaster.create({ type: "info", title: "Started with the settings submitted first", description: setupLine(result.committed) });
+      }
       void intake.accepted();
       router.push(`/projects/${projectId}`);
       return;
@@ -202,6 +246,9 @@ export function ConfigureStep({
   }, [ingestStream.ingestStatus, ctaPhase]);
 
   const ingestFailed = ingestStream.ingestStatus === "failed";
+  const committed = accepted?.committed ?? null;
+  const shownFinishing = committed ? committed.finishing : finishing;
+  const notCreator = committed ? accepted?.finishing === "dropped_not_creator" : !canCommitFinishing;
 
   return (
     <Stack gap="5" maxW="860px" mx="auto" animation="fade-up">
@@ -212,37 +259,48 @@ export function ConfigureStep({
         ingestStatus={ingestStream.ingestStatus}
       />
       <FinishingThenRow
-        plan={finishingPlan}
+        plan={finishingPlan(shownFinishing, recipeContext.finishingAvailable)}
         mode={mode}
         onSkippedChange={setFinishingSkipped}
-        blockedReason={canCommitFinishing ? null : NOT_CREATOR_LINE}
-        disabled={ctaPhase !== "idle"}
+        blockedReason={notCreator ? NOT_CREATOR_LINE : null}
+        disabled={ctaPhase !== "idle" || committed !== null}
       />
-      <ClipStyleSettings
-        mode={mode}
-        defaultAspectRatio={clip.defaultAspectRatio}
-        setDefaultAspectRatio={(defaultAspectRatio) => setClip({ defaultAspectRatio })}
-        clipLengthPreset={clip.clipLengthPreset}
-        setClipLengthPreset={(clipLengthPreset) => setClip({ clipLengthPreset })}
-        captionPreset={clip.captionPreset}
-        setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
-        autoHook={clip.autoHook}
-        setAutoHook={(autoHook) => setClip({ autoHook })}
-        removeSilences={clip.removeSilences}
-        setRemoveSilences={(removeSilences) => setClip({ removeSilences })}
-        removeFillerWords={clip.removeFillerWords}
-        setRemoveFillerWords={(removeFillerWords) => setClip({ removeFillerWords })}
-        addEmojis={clip.addEmojis}
-        setAddEmojis={(addEmojis) => setClip({ addEmojis })}
-        specificMoments={clip.specificMoments}
-        setSpecificMoments={(specificMoments) => setClip({ specificMoments })}
-        platformTargets={clip.platformTargets}
-        setPlatformTargets={(platformTargets) => setClip({ platformTargets })}
-        clipCountTarget={clip.clipCountTarget}
-        setClipCountTarget={(clipCountTarget) => setClip({ clipCountTarget })}
-        toneConstraints={clip.toneConstraints}
-        setToneConstraints={(toneConstraints) => setClip({ toneConstraints })}
-      />
+      {committed ? (
+        <Stack gap="1" px="3" py="2.5" borderRadius="l2" bg="bg.soft">
+          <Text fontSize="13px" color="fg">
+            This import continues with the settings it was submitted with.
+          </Text>
+          <Text fontSize="12px" color="fg.muted">
+            {setupLine(committed)}
+          </Text>
+        </Stack>
+      ) : (
+        <ClipStyleSettings
+          mode={mode}
+          defaultAspectRatio={clip.defaultAspectRatio}
+          setDefaultAspectRatio={(defaultAspectRatio) => setClip({ defaultAspectRatio })}
+          clipLengthPreset={clip.clipLengthPreset}
+          setClipLengthPreset={(clipLengthPreset) => setClip({ clipLengthPreset })}
+          captionPreset={clip.captionPreset}
+          setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
+          autoHook={clip.autoHook}
+          setAutoHook={(autoHook) => setClip({ autoHook })}
+          removeSilences={clip.removeSilences}
+          setRemoveSilences={(removeSilences) => setClip({ removeSilences })}
+          removeFillerWords={clip.removeFillerWords}
+          setRemoveFillerWords={(removeFillerWords) => setClip({ removeFillerWords })}
+          addEmojis={clip.addEmojis}
+          setAddEmojis={(addEmojis) => setClip({ addEmojis })}
+          specificMoments={clip.specificMoments}
+          setSpecificMoments={(specificMoments) => setClip({ specificMoments })}
+          platformTargets={clip.platformTargets}
+          setPlatformTargets={(platformTargets) => setClip({ platformTargets })}
+          clipCountTarget={clip.clipCountTarget}
+          setClipCountTarget={(clipCountTarget) => setClip({ clipCountTarget })}
+          toneConstraints={clip.toneConstraints}
+          setToneConstraints={(toneConstraints) => setClip({ toneConstraints })}
+        />
+      )}
       <Stack
         gap="2.5"
         position="sticky"
@@ -284,7 +342,7 @@ export function ConfigureStep({
               </Flex>
             )}
             {finalizeError && finalizeUpgrade && <UploadRefusalUpgrade prompt={finalizeUpgrade} />}
-            {ctaPhase === "idle" ? (
+            {ctaPhase === "idle" && !committed ? (
               <Box w="full" maxW="400px" mx="auto">
                 <RecipeSetup form={recipeForm} context={recipeContext} looks={recipeLooks} variant="bar" />
               </Box>
@@ -312,7 +370,7 @@ export function ConfigureStep({
               ) : (
                 <>
                   <Sparkles size={16} />
-                  {mode === "clip" ? "Get AI clips" : "Create captioned video"}
+                  {committed ? "Try again" : mode === "clip" ? "Get AI clips" : "Create captioned video"}
                   <ArrowRight size={16} />
                 </>
               )}

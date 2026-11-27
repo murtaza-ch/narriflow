@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   type ContentPack,
+  type DraftFinishing,
   type FinishingSettings,
   type GenerationMode,
   getRecipeStarter,
@@ -285,31 +286,55 @@ export function importGenerationContext(state: Pick<UploadRecipeFormState, "sett
 /**
  * What runs after this import's clips are ready, for the "Then" row and the
  * submit. The form never edits Finishing: it comes from the applied Recipe
- * even when other settings were changed for this import. Below the plan it
- * needs, the row offers the upgrade and nothing is sent. Review Rounds are
- * sent only by Autopilot rules, so such a Recipe's import stops ready to review.
+ * snapshot, the same one the clip settings came from, even when other
+ * settings were changed for this import. Below the plan it needs, the row
+ * offers the upgrade and nothing is sent. Review Rounds are sent only by
+ * Autopilot rules, so such a Recipe's import stops ready to review.
  */
 export type ImportFinishing =
   | { kind: "none" }
   | { kind: "upgrade" }
   | { kind: "runs"; finishing: FinishingSettings; skipped: boolean; reviewRoundsOnlyInAutopilot: boolean };
 
-export function importFinishing(state: UploadRecipeFormState, context: Pick<UploadRecipeContext, "finishingAvailable">): ImportFinishing {
-  const finishing = state.applied ? sourceRecipe(state.applied.source).finishing : null;
-  if (!finishing) return { kind: "none" };
-  if (!context.finishingAvailable) return { kind: "upgrade" };
+/** A caption-only import makes exactly one clip, which its Finishing exports whatever its score. */
+export function finishingForMode(settings: FinishingSettings, mode: GenerationMode): FinishingSettings {
+  return mode === "caption_only" ? { ...settings, minScore: 0 } : settings;
+}
+
+/** This import's Finishing switch, as a link import's draft keeps it: on or off with the applied Recipe's settings, or null when it has none. */
+export function formDraftFinishing(state: Pick<UploadRecipeFormState, "applied" | "settings" | "skipFinishing">): DraftFinishing | null {
+  const source = state.applied?.source;
+  const finishing = source ? sourceRecipe(source).finishing : null;
+  if (!source || !finishing) return null;
   const reviewRound = finishing.delivery === "send_review_round";
+  const runnable: FinishingSettings = reviewRound ? { ...finishing, delivery: "ready_to_review", queueAccountIds: [] } : finishing;
   return {
-    kind: "runs",
-    finishing: reviewRound ? { ...finishing, delivery: "ready_to_review", queueAccountIds: [] } : finishing,
-    skipped: state.skipFinishing,
+    state: state.skipFinishing ? "off" : "on",
+    settings: finishingForMode(runnable, state.settings.clip.mode),
+    recipe: source.kind === "recipe" ? { id: source.recipe.id, revision: source.recipe.revision } : null,
     reviewRoundsOnlyInAutopilot: reviewRound,
   };
 }
 
-/** The Finishing an import sends: null when there is none, it is skipped, or the plan lacks it. */
+/** The "Then" row for a draft's Finishing. */
+export function finishingPlan(draft: DraftFinishing | null, finishingAvailable: boolean): ImportFinishing {
+  if (!draft) return { kind: "none" };
+  if (!finishingAvailable) return { kind: "upgrade" };
+  return { kind: "runs", finishing: draft.settings, skipped: draft.state === "off", reviewRoundsOnlyInAutopilot: draft.reviewRoundsOnlyInAutopilot };
+}
+
+export function importFinishing(state: UploadRecipeFormState, context: Pick<UploadRecipeContext, "finishingAvailable">): ImportFinishing {
+  return finishingPlan(formDraftFinishing(state), context.finishingAvailable);
+}
+
+/** The Finishing a file or RSS import sends: null when there is none, it is skipped, or the plan lacks it. */
 export function submittedFinishing(plan: ImportFinishing): FinishingSettings | null {
   return plan.kind === "runs" && !plan.skipped ? plan.finishing : null;
+}
+
+/** The switch Configure finalizes with: below the plan the import has none. */
+export function finalizedFinishing(draft: DraftFinishing | null, finishingAvailable: boolean): DraftFinishing | null {
+  return finishingAvailable ? draft : null;
 }
 
 /** After a save the form already matches: the saved Recipe becomes the applied snapshot without re-filling. */

@@ -1,4 +1,3 @@
-import type { FinalizeFinishingOutcome } from "@narriflow/validators/api/ingest";
 /**
  * Link-first generation sequencing (docs/plans/link-to-clips-uiux.md, Phase 0).
  *
@@ -56,11 +55,3 @@ export function isUniqueConstraintError(error: unknown): boolean {
     (error as { code?: unknown }).code === "P2002"
   );
 }
-
-export type FinalizeSetupResult = {
-  started: boolean;
-  ingestStatus: string;
-  workflowRunId?: string;
-  /** Set when this request sent Finishing: whether the import carries it. */
-  finishing?: FinalizeFinishingOutcome;
-};

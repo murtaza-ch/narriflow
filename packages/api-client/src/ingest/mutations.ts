@@ -1,7 +1,8 @@
 import { afterRssProbe, waitForRssProbe } from "./rss-probe";
 import type {
   DriveCommitRequest,
-  GenerationSetupInput,
+  GenerationDraftSaveInput,
+  GenerationFinalizeInput,
   LinkCommitRequest,
   RssImportRequest,
 } from "@narriflow/validators/api/ingest";
@@ -45,11 +46,13 @@ export function createIngestActions(transport: ApiTransport, scope: WorkspaceSco
       afterRssProbe(transport, scope, async () => (await client.ingest.rss.import.$post({ json: input }, { init: { signal } })).json(), signal),
     retryIngest: async (projectId: string, signal?: AbortSignal) =>
       (await client.ingest[":projectId"].retry.$post({ param: { projectId } }, { init: { signal } })).json(),
-    /** "Save settings and finish later": replaces the draft; a no-op once a run exists. */
-    saveDraft: async (projectId: string, input: GenerationSetupInput, signal?: AbortSignal) =>
+    /** A Configure draft save against the version it names: `stale` when another save
+     * landed first (with the current version), `closed` once the settings are committed. */
+    saveDraft: async (projectId: string, input: GenerationDraftSaveInput, signal?: AbortSignal) =>
       (await client.projects[":id"].generation.draft.$put({ param: { id: projectId }, json: input }, { init: { signal } })).json(),
-    /** Commits the final settings and claims the run once; safe to repeat. */
-    finalize: async (projectId: string, input: GenerationSetupInput, signal?: AbortSignal) =>
+    /** Commits the final settings and claims the run once; safe to repeat. Every
+     * answer carries the settings the import committed. */
+    finalize: async (projectId: string, input: GenerationFinalizeInput, signal?: AbortSignal) =>
       (await client.projects[":id"].generation.finalize.$post({ param: { id: projectId }, json: input }, { init: { signal } })).json(),
     uploadSessions: {
       open: async (input: OpenUploadSessionInput, signal?: AbortSignal) => (await uploads.open.$post({ json: input }, { init: { signal } })).json(),

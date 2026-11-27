@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { generationModeSchema } from "./content-pack";
 
 export type LinkProviderId = "youtube" | "gdrive" | "dropbox";
 
@@ -89,13 +88,8 @@ export const linkIngestSchema = z.object({
   brandTemplateId: z.string().uuid().nullable().optional(),
   brandProfileId: z.string().uuid().nullable().optional(),
   // Link-first split (Step 1 · Commit). commitToken makes repeated submits
-  // collapse on the Project.commitToken unique; the draft fields seed the
-  // draft ContentPack so a refresh of Step 2 can rehydrate them.
+  // collapse on the Project.commitToken unique.
   commitToken: z.string().uuid().optional(),
-  languageCode: z.string().min(2).max(16).nullable().optional(),
-  mode: generationModeSchema.optional(),
-  processingStartSec: z.number().int().min(0).nullable().optional(),
-  processingEndSec: z.number().int().min(0).nullable().optional(),
 }).strict();
 
 export type LinkIngestInput = z.infer<typeof linkIngestSchema>;

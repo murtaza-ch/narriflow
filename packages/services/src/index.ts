@@ -220,7 +220,6 @@ export {
 	autoTriggerIdempotencyKey,
 	isUniqueConstraintError,
 	selectActionablePack,
-	type FinalizeSetupResult,
 } from "./generation-sequencing";
 export {
 	contentSuiteService,

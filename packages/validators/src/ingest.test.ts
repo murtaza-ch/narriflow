@@ -11,11 +11,10 @@ describe("driveIngestSchema", () => {
         title: "Weekly sync",
         brandProfileId: "bc25be61-113c-4fa0-b7a6-6e757270cd94",
         commitToken: "4ac4e6ad-9f29-4cb2-a9ea-35ec85efc332",
-        mode: "clip",
-        processingStartSec: 0,
-        processingEndSec: 90,
       }),
-    ).toMatchObject({ fileId: valid.fileId, mode: "clip" });
+    ).toMatchObject({ fileId: valid.fileId, title: "Weekly sync" });
+    // The generation settings travel as the Configure draft beside the source, never in it.
+    expect(driveIngestSchema.safeParse({ ...valid, mode: "clip" }).success).toBe(false);
   });
 
   test("keeps the file ID to Drive's alphabet so it can't alter the API path", () => {

@@ -601,6 +601,11 @@ model ContentPack {
   /// The Recipe ({ id, revision }) this generation's settings were read from,
   /// kept for audit. Null when the settings were sent explicitly.
   recipe                  Json?
+  /// Configure's record on a link or Drive import's pack
+  /// (configureDraftRecordSchema): the draft version every accepted draft
+  /// save bumps, and the Finishing switch (on/off with its settings, or none).
+  /// The commit keeps what it committed. Null on packs Configure never wrote.
+  configureDraft          Json?
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
 

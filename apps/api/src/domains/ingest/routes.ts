@@ -15,7 +15,8 @@ import {
 } from "@narriflow/validators";
 import {
   driveCommitRequestSchema,
-  generationSetupSchema,
+  generationDraftSaveSchema,
+  generationFinalizeSchema,
   linkCommitRequestSchema,
   linkMetadataQuerySchema,
   rssImportRequestSchema,
@@ -84,19 +85,19 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     // Step 1 (Commit). The commit token is the intake's own idempotency identity:
     // a repeated submit returns the Project the first one created.
     .post("/ingest/link", validate("json", linkCommitRequestSchema), async (c) => {
-      const input = c.req.valid("json");
+      const { draft, ...input } = c.req.valid("json");
       const title = input.title?.trim() || (await projectService.fetchLinkTitle(input.url)) || undefined;
-      const response = await projectService.queueLinkIngest(getActor(c), { ...input, title });
+      const response = await projectService.queueLinkIngest(getActor(c), { ...input, title }, { draft });
       return c.json(response, 202);
     })
 
     // The Drive access token is request data only: it is sealed on the Ingest Job and never returned or logged.
     .post("/ingest/drive", validate("json", driveCommitRequestSchema), async (c) => {
-      const input = c.req.valid("json");
+      const { draft, ...input } = c.req.valid("json");
       const response = await projectService.queueDriveIngest(getActor(c), {
         ...input,
         title: input.title?.trim() || undefined,
-      });
+      }, { draft });
       return c.json(response, 202);
     })
 
@@ -139,17 +140,16 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
       return c.json({ ok: true as const, ...retried }, 200);
     })
 
-    // Draft and finalize are separate acceptances: a draft is a naturally idempotent
-    // replacement, finalize claims the run once.
-    .put("/projects/:id/generation/draft", validate("json", generationSetupSchema), async (c) => {
-      const { contentPack, languageCode, finishing } = c.req.valid("json");
-      const saved = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), contentPack, languageCode, finishing ?? null);
-      return c.json({ ok: true as const, saved }, 200);
+    // Draft and finalize are separate acceptances: a draft replaces the version it
+    // names, finalize commits once and always answers with the committed settings.
+    .put("/projects/:id/generation/draft", validate("json", generationDraftSaveSchema), async (c) => {
+      const { expectedVersion, ...draft } = c.req.valid("json");
+      const result = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), draft, expectedVersion);
+      return c.json({ ok: true as const, ...result }, 200);
     })
 
-    .post("/projects/:id/generation/finalize", validate("json", generationSetupSchema), async (c) => {
-      const { contentPack, languageCode, finishing } = c.req.valid("json");
-      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), contentPack, languageCode, finishing ?? null);
+    .post("/projects/:id/generation/finalize", validate("json", generationFinalizeSchema), async (c) => {
+      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), c.req.valid("json"));
       return c.json({ ok: true as const, ...result }, 200);
     })
 
