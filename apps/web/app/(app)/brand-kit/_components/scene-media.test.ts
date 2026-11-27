@@ -8,7 +8,10 @@ import {
   sceneDefinition,
   sceneDraftReady,
   sceneDurationRange,
+  sceneAssetProblem,
+  sceneDefaultUpdate,
   sceneFailureMessage,
+  sceneUpdate,
   sceneUploadProblem,
   textContent,
   type SceneAsset,
@@ -96,6 +99,83 @@ describe("scene definitions", () => {
     const definition = sceneDefinition(draft({ kind: "image", media: mediaContent(image, "#000000") }), [image]);
     const opened = draftOfScene({ name: "Opener", role: "outro", isDefault: true, definition }, textContent(colors, null));
     expect(opened).toMatchObject({ name: "Opener", role: "outro", makeDefault: true, kind: "image", media: definition.content });
+  });
+});
+
+describe("picking a video", () => {
+  test("a video shorter than a tenth of a second can't become a scene", () => {
+    expect(sceneAssetProblem({ ...video, durationSec: 0.07 })).toBe("This video is too short to play as a scene. Choose a longer one.");
+    expect(sceneAssetProblem({ ...video, durationSec: 0.1 })).toBeNull();
+    expect(sceneAssetProblem(image)).toBeNull();
+  });
+});
+
+describe("editing a scene", () => {
+  const long: SceneAsset = { ...video, durationSec: 60 };
+  const stored = {
+    schemaVersion: 1 as const,
+    durationSec: 45,
+    content: { kind: "video" as const, asset: { kind: "visual_asset" as const, id: long.id, fingerprint: long.fingerprint }, sourceStartSec: 0, sourceEndSec: 45, fit: "cover" as const, backgroundColor: "#000000", muted: false, volume: 100 },
+    motion: { entrance: "none" as const, exit: "none" as const, durationSec: 0.5 },
+  };
+  const scene = { name: "Opener", role: "intro" as const, isDefault: false, definition: stored };
+  const opened = () => draftOfScene(scene, textContent(colors, null));
+
+  test("a rename sends only the name", () => {
+    expect(sceneUpdate({ ...opened(), name: "Launch" }, scene, [long])).toEqual({ name: "Launch" });
+    expect(sceneUpdate(opened(), scene, [long])).toEqual({});
+  });
+
+  test("another edit keeps the stored motion and the stored 45 s length", () => {
+    const edited = opened();
+    const update = sceneUpdate({ ...edited, media: { ...stored.content, fit: "contain" } }, scene, [long]);
+    expect(update.definition).toMatchObject({ durationSec: 45, motion: stored.motion, content: { fit: "contain", sourceEndSec: 45 } });
+    expect(sceneTemplateDefinitionSchema.safeParse(update.definition).success).toBe(true);
+  });
+
+  test("a stored fractional trim is never rounded: a rename sends only the name, and a fit change keeps 3.24 s", () => {
+    const trimmed = {
+      ...stored,
+      durationSec: 3.24,
+      content: { ...stored.content, sourceStartSec: 1.5, sourceEndSec: 4.74 },
+    };
+    const short = { ...scene, definition: trimmed };
+    const reopened = () => draftOfScene(short, textContent(colors, null));
+    expect(sceneUpdate({ ...reopened(), name: "Launch" }, short, [long])).toEqual({ name: "Launch" });
+    const refit = sceneUpdate({ ...reopened(), media: { ...trimmed.content, fit: "contain" } }, short, [long]);
+    expect(refit.definition).toMatchObject({ durationSec: 3.24, content: { fit: "contain", sourceStartSec: 1.5, sourceEndSec: 4.74 } });
+    // A length the person sets is the slider's tenth of a second.
+    const longer = sceneUpdate({ ...reopened(), durationSec: 5.04 }, short, [long]);
+    expect(longer.definition).toMatchObject({ durationSec: 5, content: { sourceEndSec: 6.5 } });
+  });
+
+  test("the default switch is sent only when the person changed it", () => {
+    const opener = { role: "intro" as const, isDefault: true };
+    // Another tab made a different intro the default since this opened: an untouched switch says nothing.
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, opener, true)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: false }, opener, true)).toEqual({ makeDefault: false });
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { role: "intro" as const, isDefault: false }, true)).toEqual({ makeDefault: true });
+    // Setting a default needs the plan; clearing one does not.
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { role: "intro" as const, isDefault: false }, false)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: false }, opener, false)).toEqual({ makeDefault: false });
+    // An inline scene is never a default.
+    expect(sceneDefaultUpdate({ ...opened(), role: "inline", makeDefault: true }, opener, true)).toEqual({ makeDefault: false });
+    expect(sceneDefaultUpdate({ ...opened(), role: "inline" }, { role: "intro" as const, isDefault: false }, true)).toEqual({});
+  });
+
+  test("moving a default scene to the other role sends the switch for its new slot", () => {
+    const opener = { role: "intro" as const, isDefault: true };
+    // The default intro becomes an outro with the switch on: it becomes the default outro.
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: true }, opener, true)).toEqual({ makeDefault: true });
+    // With the switch off, the role change alone takes it out of the intro slot.
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: false }, opener, true)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: true }, { role: "intro", isDefault: false }, true)).toEqual({ makeDefault: true });
+    // Setting a default still needs the plan.
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: true }, opener, false)).toEqual({});
+  });
+
+  test("a new scene fades in and out", () => {
+    expect(sceneDefinition(draft(), []).motion).toEqual({ entrance: "fade", exit: "fade", durationSec: 0.5 });
   });
 });
 

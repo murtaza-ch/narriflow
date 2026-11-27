@@ -52,9 +52,12 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       const visualIds = [...new Set([...doc.sceneBlocks.flatMap(block => block.content.kind === "image" || block.content.kind === "video" ? [block.content.asset.id] : []), ...doc.studioEdits.visualBroll.map(item => item.asset.id)])];
       const fontIds = [...new Set([...documentFontReferences(doc).map(font => font.id), ...doc.sceneBlocks.flatMap(block => block.content.kind === "text" && block.content.fontAsset ? [block.content.fontAsset.id] : [])])];
       const audioIds = [...new Set([...doc.studioEdits.music.blocks.map(block => block.assetId), ...doc.studioEdits.sfx.map(item => item.assetId)].filter((id): id is string => id !== null))];
+      // The frozen document names these exact library rows. Deleting an asset or font
+      // only hides it from the library and keeps its stored object, so accepted work
+      // still resolves it; `freeze` then checks the object against the row's fingerprint.
       const [visuals, fonts, audio] = await Promise.all([
-        visualIds.length ? tx.visualAsset.findMany({ where: { id: { in: visualIds }, ...owner, deletedAt: null } }) : [],
-        fontIds.length ? tx.brandFont.findMany({ where: { id: { in: fontIds }, ...owner, deletedAt: null } }) : [],
+        visualIds.length ? tx.visualAsset.findMany({ where: { id: { in: visualIds }, ...owner } }) : [],
+        fontIds.length ? tx.brandFont.findMany({ where: { id: { in: fontIds }, ...owner } }) : [],
         audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, deletedAt: null, OR: [{ userId: null, workspaceId: null }, { workspaceId: workspace.id }] } }) : [],
       ]);
       const broll = brollCuesArraySchema.safeParse(stored.brollCues);

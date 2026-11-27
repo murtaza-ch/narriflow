@@ -27,17 +27,17 @@ export function studioScenes(detail: Detail): StudioScene[] {
     const definition = sceneTemplateDefinitionSchema.safeParse(scene.definition);
     if (!definition.success || (scene.role !== "intro" && scene.role !== "inline" && scene.role !== "outro")) return [];
     const isDefault = profile.defaultIntroSceneTemplateId === scene.id || profile.defaultOutroSceneTemplateId === scene.id;
-    return [{ id: scene.id, name: scene.name, role: scene.role, revision: scene.revision, definition: definition.data, isDefault, createdAt: String(scene.createdAt) }];
+    return [{ id: scene.id, name: scene.name, role: scene.role, revision: scene.revision, definition: definition.data, isDefault }];
   });
 }
 
 /**
- * What sits in a slot: the role's default, else its newest scene (on a plan
- * without defaults that is the brand's intro, applied to clips by hand).
+ * What sits in a slot: the role's default, else nothing (an empty "Add" slot).
+ * Every other scene, including all of them on a plan without defaults, is
+ * listed under More scenes.
  */
 export function slotScene(scenes: readonly StudioScene[], role: SlotRole): StudioScene | null {
-  const ofRole = scenes.filter((scene) => scene.role === role);
-  return ofRole.find((scene) => scene.isDefault) ?? [...ofRole].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  return scenes.find((scene) => scene.role === role && scene.isDefault) ?? null;
 }
 
 /** The brand's assets a scene can show. */
@@ -66,8 +66,8 @@ interface SceneAccess {
 }
 
 /**
- * Intro and Outro as two named slots, each with the brand's scene for that
- * role (playing) or an empty slot to add one, and "Use on every new clip"
+ * Intro and Outro as two named slots, each with the brand's default scene for
+ * that role (playing) or an empty slot to add one, and "Use on every new clip"
  * beneath. Every other scene stays listed under More scenes.
  */
 export function IntroOutroSection({ detail }: { detail: Detail }) {
@@ -166,6 +166,17 @@ function SceneSlot({ role, scene, scenes, assets, profileId, access, onOpen }: {
         </Flex>
       );
     }
+    // A slot is the role's default: below the plan with defaults it offers that upgrade, in place.
+    if (!access.canManageDefaults) {
+      return (
+        <Stack gap="0" p="3" borderRadius="l2" bg="bg.soft" minH="20" justify="center">
+          <Text fontSize="14px" fontWeight="500">
+            {label}
+          </Text>
+          <PlanLimitNotice message={access.defaultsRequirement ?? `A default ${role} isn't on your plan.`} upgrade={access.defaultsUpgrade} canManageBilling={access.defaultsUpgrade?.canManageBilling} />
+        </Stack>
+      );
+    }
     const add = access.canCreate ? () => onOpen({ mode: "slot", role }) : access.createUpgrade ? () => openUpgrade(access.createUpgrade!) : null;
     if (!add) return null;
     return (
@@ -248,26 +259,19 @@ function SceneSlot({ role, scene, scenes, assets, profileId, access, onOpen }: {
         </Stack>
       </Flex>
       {access.canManage ? (
-        access.canManageDefaults || scene.isDefault ? (
-          // Turning a default off is cleanup, allowed on every plan.
+        <Stack gap="0">
+          {/* Turning a default off is cleanup, allowed on every plan. */}
           <Switch checked={scene.isDefault} disabled={busy} onCheckedChange={(on) => setDefault(profileId, scene, on)}>
             Use on every new clip
           </Switch>
-        ) : access.defaultsUpgrade ? (
-          <Switch checked={false} aria-haspopup="dialog" onCheckedChange={() => openUpgrade(access.defaultsUpgrade!)}>
-            <Flex as="span" align="center" gap="1.5">
-              Use on every new clip
-              <Box as="span" color="upgrade.fg" display="inline-flex">
-                <Gem size={12} aria-hidden />
-              </Box>
-            </Flex>
-          </Switch>
-        ) : null
-      ) : scene.isDefault ? (
+          {/* A default kept from a higher plan: new clips don't get it on this one. */}
+          {access.canManageDefaults ? null : <PlanLimitNotice message="Not applied on your plan." upgrade={access.defaultsUpgrade} canManageBilling={access.defaultsUpgrade?.canManageBilling} />}
+        </Stack>
+      ) : (
         <Text fontSize="12.5px" color="fg.muted">
-          Used on every new clip
+          {access.canManageDefaults ? "Used on every new clip" : "Not applied on your plan"}
         </Text>
-      ) : null}
+      )}
       {dialog}
     </Stack>
   );

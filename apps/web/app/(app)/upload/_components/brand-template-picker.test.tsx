@@ -48,6 +48,16 @@ describe("BrandTemplatePicker", () => {
     expect(markup).toContain("New brand");
   });
 
+  test("with no brands yet, New brand opens the New brand dialog", () => {
+    expect(render("creator")).toContain('href="/brand-kit?new=1"');
+  });
+
+  test("a brand with a logo and no default look shows its logo, not a placeholder", () => {
+    const markup = render("creator", [{ ...BRAND, name: "Acme", logoUrl: "https://assets.test/acme.png" }]);
+    expect(markup).toContain('src="https://assets.test/acme.png"');
+    expect(markup).toContain('alt="Acme logo"');
+  });
+
   test("the panel offers no brand, each brand, and the looks", () => {
     const markup = render("creator", [BRAND]);
     expect(markup).toContain("No brand");

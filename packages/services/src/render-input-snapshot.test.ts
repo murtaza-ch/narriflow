@@ -14,12 +14,17 @@ const object = { storageKey: "execution/source", etag: '"frozen"', byteLength: 1
 const requestHash = "d".repeat(64);
 
 /** The rows a render group of one export reads, as plain data behind the transaction. */
-async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown> }) {
-  const ids = { project: id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id() };
+async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null } }) {
+  const ids = { project: id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id(), image: id() };
+  const parsed = editorDocumentSchema.parse(documents.cases["solo-auto-vertical"].document);
+  const image = { id: ids.image, kind: "image", fingerprint: "b".repeat(64), storageKey: "assets/scene.png", sizeBytes: 90_000n, deletedAt: options.sceneImage?.deletedAt ?? null };
+  const document = options.sceneImage ? editorDocumentSchema.parse({ ...parsed, sceneBlocks: [{ id: id(), schemaVersion: 1, anchorSec: 0, durationSec: 1,
+    content: { kind: "image", asset: { kind: "visual_asset", id: image.id, fingerprint: image.fingerprint }, fit: "cover", backgroundColor: "#000000" },
+    motion: { entrance: "none", exit: "none" }, templateSnapshot: null }] }) : parsed;
   const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: id(), projectId: ids.project, clipId: ids.clip, sourceRevision: 1, editorRevision: 4,
     toolchainFingerprint: "b".repeat(64), engineHash: await clipPreparationEngineHash("b".repeat(64)), source: object,
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
-    document: editorDocumentSchema.parse(documents.cases["solo-auto-vertical"].document), wholeSource: false, llmModel: "fixture" };
+    document, wholeSource: false, llmModel: "fixture" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const ready = { preparationId: raw.preparationId, bindingHash: preparation.bindingHash, preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
     preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: { automatic: { state: "failed", reason: "analysis_unavailable" }, screen: null, split: null } } } as unknown as ReadyClipPreparation;
@@ -46,6 +51,9 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     clipDub: { findUnique: async () => { reads.push("dub"); return dubRow; } },
     executionArtifact: { findMany: async () => { reads.push("artifacts"); return artifacts; } },
     clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", brollCues: null }) },
+    // Behaves like the query: a `deletedAt: null` filter hides a soft-deleted row.
+    visualAsset: { findMany: async ({ where }: { where: { id: { in: string[] }; deletedAt?: null } }) =>
+      [image].filter(row => where.id.in.includes(row.id) && (where.deletedAt !== null || row.deletedAt === null)) },
   };
   const database = { $transaction: async (work: (value: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
   const timing = { version: 1, kind: "dubbing_checkpoint", dubId: ids.dub, requestHash, stage: "timing", segments: [
@@ -82,6 +90,13 @@ describe("a render group's frozen input", () => {
     expect(reads).toEqual([]);
     expect(headed).toEqual([]);
     expect(jsonRead).toEqual([]);
+  });
+
+  test("a scene image deleted from the library after the export was accepted still renders", async () => {
+    const { ids, headed, run } = await harness({ dub: false, sceneImage: { deletedAt: new Date() } });
+    const input = await run();
+    expect(input.assets.visuals.map(visual => visual.id)).toEqual([ids.image]);
+    expect(headed).toEqual(["assets/scene.png"]);
   });
 
   test.each([

@@ -395,6 +395,12 @@ export class VisualAssetService {
     const parsed = reusableAssetSoftDeleteSchema.parse(input);
     const prisma = this.requirePrisma();
     await withSerializableTransaction(prisma, async (tx) => {
+      // Lock the asset and its replacement, in id order, before reading memberships. An
+      // attach holds a share lock on its asset while it writes the membership, so it either
+      // finishes first (and this serializable transaction retries if it missed the row) or
+      // waits and then finds the asset deleted.
+      const lockIds = [...new Set([id, ...(parsed.replacementId ? [parsed.replacementId] : [])])].sort();
+      await tx.$queryRaw`SELECT "id" FROM "VisualAsset" WHERE "id" = ANY(${lockIds}::uuid[]) ORDER BY "id" FOR UPDATE`;
       const asset = await tx.visualAsset.findFirst({
         where: { id, ...brandOwnerWhere(scope), deletedAt: null },
         include: {

@@ -37,7 +37,8 @@ export function BrandKitScreen() {
 
 function BrandKitContent() {
   const { queries, scope } = useBrandApi();
-  const requested = useSearchParams().get("tab");
+  const params = useSearchParams();
+  const requested = params.get("tab");
   const tab: Tab = TABS.includes(requested as Tab) ? (requested as Tab) : "profiles";
   const kitQuery = useQuery(queries.kit());
   const bootstrap = useWorkspaceBootstrap(scope);
@@ -84,6 +85,21 @@ function BrandKitContent() {
         headline: "Upgrade to save your own caption styles",
         highlight: planUpgradeHighlight(styleRequirement.requiredTier, "brandTemplates"),
         canManageBilling,
+      }
+    : null;
+  // Use in a brand needs brands and room for one more style: the one tier that clears both.
+  const brandStyleRequirement = plan.brandStyleCreate;
+  const brandStyleTier = brandStyleRequirement?.requiredTier ?? null;
+  const brandUseBlocked = brandStyleRequirement
+    ? {
+        upgrade: brandStyleTier
+          ? {
+              tier: brandStyleTier,
+              headline: brandsRequirement ? "Upgrade to build your brand kit" : "Upgrade to save more looks",
+              highlight: planUpgradeHighlight(brandStyleTier, styleRequirement ? "brandTemplates" : "brandProfiles"),
+              canManageBilling,
+            }
+          : null,
       }
     : null;
   const customStylesUpgrade = featureUpgradePrompt(workspace.pricingTier, "brand.customTemplates", "Upgrade to use your own caption styles");
@@ -134,7 +150,7 @@ function BrandKitContent() {
         />
 
         {tab === "profiles" ? (
-          <BrandsGallery profiles={profiles} looks={templates.mine} defaultProfileId={defaultProfileId} newBrand={newBrand} planUpgrade={planUpgrade} />
+          <BrandsGallery profiles={profiles} looks={templates.mine} defaultProfileId={defaultProfileId} newBrand={newBrand} planUpgrade={planUpgrade} openNewBrand={params.get("new") === "1"} />
         ) : null}
 
         {tab === "styles" ? (
@@ -153,7 +169,7 @@ function BrandKitContent() {
               }}
               catalog={{
                 brands: catalogBrands,
-                access: { canManage: mayManageBrand, createBlocked: styleRequirement ? { upgrade: styleUpgrade } : null, brandUpgrade: planUpgrade },
+                access: { canManage: mayManageBrand, createBlocked: styleRequirement ? { upgrade: styleUpgrade } : null, brandUseBlocked },
               }}
             />
           </Stack>

@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { BrandProfileConflictError, BrandProfileNotFoundError } from "@narriflow/services/brand-profile.service";
+import { BrandTemplateConflictError } from "@narriflow/services/brand-template.service";
 import { GeneratedMediaJobError } from "@narriflow/services/generated-media";
 import { Hono } from "hono";
 import {
@@ -379,6 +380,21 @@ describe("literal paths and input", () => {
     const response = await request(`/brand-profiles/${PROFILE_ID}`, { method: "PATCH", json: { revision: 1, name: "New" } });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ error: "brand_profile_conflict" });
+  });
+
+  test("a look update names its revision, and a stale one is a 409", async () => {
+    const { services, request } = harness();
+    const patch = (json: unknown) => request(`/brand-templates/${TEMPLATE_ID}`, { method: "PATCH", json });
+    expect((await patch({ name: "New" })).status).toBe(400);
+    expect(services.templates!.update).not.toHaveBeenCalled();
+    expect((await patch({ name: "New", expectedRevision: 4 })).status).toBe(200);
+    expect(services.templates!.update).toHaveBeenCalledWith(expect.anything(), TEMPLATE_ID, { name: "New", expectedRevision: 4 });
+    services.templates!.update!.mockImplementation(async () => {
+      throw new BrandTemplateConflictError();
+    });
+    const stale = await patch({ name: "New", expectedRevision: 4 });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ error: "brand_template_revision_conflict" });
   });
 
   test("an unknown profile is a typed 404", async () => {

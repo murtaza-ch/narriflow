@@ -415,7 +415,7 @@ describe("Brand Profile logo attachment", () => {
     }
 
     /** The profile row and aggregate a create transaction writes and reads. */
-    function creatingTx(takenSlugs: string[] = []) {
+    function creatingTx(takenSlugs: string[] = [], racedSlugs: string[] = []) {
       const rows: Array<Record<string, unknown>> = [];
       const row = (data: Record<string, unknown>) => ({
         id: profile.id, revision: 1, defaultTemplateId: null, defaultIntroSceneTemplateId: null, defaultOutroSceneTemplateId: null,
@@ -429,9 +429,14 @@ describe("Brand Profile logo attachment", () => {
             count: async () => 0,
             findMany: async ({ where }: { where: { slug: { startsWith: string } } }) =>
               takenSlugs.filter((slug) => slug.startsWith(where.slug.startsWith)).map((slug) => ({ slug })),
-            create: async ({ data }: { data: Record<string, unknown> }) => {
+            // ON CONFLICT DO NOTHING: a slug another writer committed after the read inserts nothing.
+            createMany: async ({ data, skipDuplicates }: { data: Record<string, unknown>; skipDuplicates?: boolean }) => {
+              if (racedSlugs.includes(data.slug as string)) {
+                if (!skipDuplicates) throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+                return { count: 0 };
+              }
               rows.push(data);
-              return row(data);
+              return { count: 1 };
             },
             findFirstOrThrow: async () => row(rows[0]!),
           },
@@ -457,6 +462,22 @@ describe("Brand Profile logo attachment", () => {
       const { service } = serviceWith(tx);
       await service.create(scope, { name: "Acme" }, { clientIdempotencyKey: "k2" });
       expect(rows[0]!.slug).toBe("acme-3");
+    });
+
+    test("a slug another writer took after the read moves to the next suffix in the same create", async () => {
+      const { tx, rows } = creatingTx(["acme"], ["acme-2", "acme-3"]);
+      receipts(null, tx);
+      const { service } = serviceWith(tx);
+      await service.create(scope, { name: "Acme" }, { clientIdempotencyKey: "k3" });
+      expect(rows.map((row) => row.slug)).toEqual(["acme-4"]);
+    });
+
+    test("gives up with a conflict after five taken slugs", async () => {
+      const { tx, rows } = creatingTx([], ["acme", "acme-2", "acme-3", "acme-4", "acme-5"]);
+      receipts(null, tx);
+      const { service } = serviceWith(tx);
+      await expect(service.create(scope, { name: "Acme" }, { clientIdempotencyKey: "k4" })).rejects.toMatchObject({ code: "brand_profile_conflict" });
+      expect(rows).toEqual([]);
     });
 
     test("an accepted create replays from its receipt without touching storage", async () => {
@@ -533,5 +554,79 @@ describe("making a music track the default", () => {
     await expect(service.promoteMusic({ ...scope, role: "viewer" }, profile.id, "b")).rejects.toMatchObject({ code: "brand_forbidden" });
     await expect(service.promoteMusic({ ...scope, pricingTier: "free" }, profile.id, "b")).rejects.toMatchObject({ code: "plan_feature_required" });
     expect(moves).toEqual([]);
+  });
+});
+
+describe("membership writes take the profile lock first", () => {
+  const ASSET = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  const FONT = "9a0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+  const face = { name: "Brand Sans", file: "", assName: "Brand Sans", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 };
+  function recorded(options: { assetLive?: boolean; fontLive?: boolean } = {}) {
+    const log: string[] = [];
+    const isolation: unknown[] = [];
+    const tx = {
+      brandProfile: {
+        updateMany: async () => { log.push("lock profile"); return { count: 1 }; },
+        findFirst: async () => { log.push("read profile"); return { id: profile.id }; },
+        update: async () => { log.push("lock profile"); return {}; },
+      },
+      // Behaves like the row lock: `deletedAt IS NULL` is re-checked once the lock is held.
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        if (sql.includes('"BrandFont"') && sql.includes("FOR SHARE") && sql.includes('"deletedAt" IS NULL')) {
+          log.push("share font");
+          return options.fontLive === false ? [] : [{ id: FONT }];
+        }
+        log.push(sql.includes('"VisualAsset"') && sql.includes("FOR SHARE") ? "share asset" : `raw ${sql}`);
+        return options.assetLive === false ? [] : [{ id: ASSET }];
+      },
+      brandFont: { findFirst: async () => { log.push("read font"); return { id: FONT, face }; } },
+      brandProfileFont: { upsert: async () => { log.push("write membership"); return {}; } },
+      visualAsset: { findFirst: async () => { log.push("read asset"); return { id: ASSET }; } },
+      brandProfileAsset: { upsert: async () => { log.push("write membership"); return {}; } },
+      brandProfileAudio: { deleteMany: async () => { log.push("write membership"); return { count: 1 }; } },
+      generatedMediaJob: { updateMany: async () => ({ count: 0 }) },
+    };
+    const { service } = serviceWith({
+      $transaction: async (run: (client: typeof tx) => Promise<unknown>, transactionOptions?: { isolationLevel?: string }) => {
+        isolation.push(transactionOptions?.isolationLevel ?? "default");
+        return run(tx);
+      },
+    });
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    return { service, log, isolation };
+  }
+
+  test("removing a track locks the profile before its membership row, as promotion does", async () => {
+    const { service, log } = recorded();
+    await service.setMembership(scope, profile.id, { kind: "audio", resourceId: ASSET, position: 0, remove: true });
+    expect(log).toEqual(["lock profile", "write membership"]);
+  });
+
+  test("attaching an image holds a share lock on the asset before it writes the membership", async () => {
+    const { service, log } = recorded();
+    await service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 });
+    expect(log).toEqual(["lock profile", "share asset", "read asset", "write membership"]);
+  });
+
+  test("assigning a font holds a share lock on the live font before it writes the membership, at the font delete's isolation", async () => {
+    const { service, log, isolation } = recorded();
+    await service.setMembership(scope, profile.id, { kind: "font", resourceId: FONT, role: "display", position: 0 });
+    expect(log).toEqual(["lock profile", "share font", "read font", "write membership"]);
+    expect(isolation).toEqual(["Serializable"]);
+  });
+
+  test("a font deleted while the assignment waited for its lock is refused", async () => {
+    const { service, log } = recorded({ fontLive: false });
+    await expect(service.setMembership(scope, profile.id, { kind: "font", resourceId: FONT, role: "display", position: 0 }))
+      .rejects.toBeInstanceOf(BrandProfileMembershipError);
+    expect(log).toEqual(["lock profile", "share font"]);
+  });
+
+  test("an asset deleted while the attach waited for its lock is refused", async () => {
+    const { service, log } = recorded({ assetLive: false });
+    await expect(service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 }))
+      .rejects.toBeInstanceOf(BrandProfileMembershipError);
+    expect(log).toEqual(["lock profile", "share asset"]);
   });
 });

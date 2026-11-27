@@ -33,6 +33,12 @@ export interface LookDraft {
   templateId: string | null;
   /** The look as last saved; null for a look that is not saved yet. */
   saved: LookInput | null;
+  /**
+   * The saved look's `revision` the draft was made from; saving sends it, so a
+   * newer save elsewhere is refused instead of undone. A refetch never changes
+   * it; only `rebaseLookDraft` after a refused save does. Null for a new look.
+   */
+  savedRevision: number | null;
   input: LookInput;
 }
 
@@ -48,7 +54,22 @@ export function lookInputOf(template: Pick<BrandTemplateSummary, "name" | "capti
 
 export function draftOfLook(template: BrandTemplateSummary): LookDraft {
   const input = lookInputOf(template);
-  return { templateId: template.id, saved: input, input };
+  return { templateId: template.id, saved: input, savedRevision: template.revision, input };
+}
+
+/** The update a saved look's draft sends: its edits, against the revision it was made from. */
+export function lookUpdateOf(draft: LookDraft): LookInput & { expectedRevision: number } {
+  if (draft.savedRevision === null) throw new Error("A new look is created, not updated");
+  return { ...draft.input, expectedRevision: draft.savedRevision };
+}
+
+/**
+ * After a save was refused because the look changed elsewhere: the draft keeps
+ * its edits on top of the newer look, so Reset shows that look and saving
+ * again is a deliberate replace.
+ */
+export function rebaseLookDraft(draft: LookDraft, latest: BrandTemplateSummary): LookDraft {
+  return { ...draft, saved: lookInputOf(latest), savedRevision: latest.revision };
 }
 
 /** The look's colours, written into its caption's colour slots too, so the two never disagree. */
@@ -70,13 +91,13 @@ export function withCatalogLook(input: LookInput, named: NamedCaptionPreset, col
 }
 
 /**
- * Top, Center or Bottom always moves the captions: it drops a stored spot (a
- * drag, or the preview's Fix), which would otherwise win over the chip. A
- * Scene Style keeps its line in `positionY`, so it gets the chip's line there,
- * as in the Studio's caption panel.
+ * Top, Center or Bottom always moves the captions up or down: it drops a
+ * stored line (a drag, or the preview's Fix), which would otherwise win over
+ * the chip, and keeps the horizontal anchor. A Scene Style keeps its line in
+ * `positionY`, so it gets the chip's line there, as in the Studio's caption panel.
  */
 export function withCaptionPosition(preset: CaptionPreset, position: CaptionPreset["position"]): CaptionPreset {
-  return { ...preset, position, positionX: undefined, positionY: preset.scene ? CAPTION_POSITION_Y_DEFAULTS[position] : undefined };
+  return { ...preset, position, positionY: preset.scene ? CAPTION_POSITION_Y_DEFAULTS[position] : undefined };
 }
 
 /** A new, unsaved look from a catalog entry in the brand's colours. */
@@ -84,6 +105,7 @@ export function draftFromCatalog(named: NamedCaptionPreset, colors: LookColors):
   return {
     templateId: null,
     saved: null,
+    savedRevision: null,
     input: withLookColors({ name: named.name, captionPreset: named.preset, ...colors, title: null }, colors),
   };
 }

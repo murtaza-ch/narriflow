@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CreateBrandProfileInput } from "@narriflow/api-client/brand";
-import { createNewBrandSubmitter, NEW_BRAND_COLORS, type NewBrandDeps } from "./new-brand";
+import { createNewBrandSubmitter, NEW_BRAND_COLORS, newBrandDismissal, startNewBrand, type NewBrandDeps } from "./new-brand";
 
 function harness({ putStatus = 200, createFails = 0 }: { putStatus?: number; createFails?: number } = {}) {
   const calls: string[] = [];
@@ -67,5 +67,46 @@ describe("creating a brand from the dialog", () => {
     await submit(draft);
     expect(calls.filter((call) => call.startsWith("presign"))).toHaveLength(1);
     expect(created[0]!.identity?.logo?.storageKey).toBe("uploads/logo-1.png");
+  });
+});
+
+describe("the New brand dialog while a create is in flight", () => {
+  test("Escape, the backdrop and the close button cannot dismiss it", () => {
+    const changes: boolean[] = [];
+    const pending = newBrandDismissal(true, (open) => changes.push(open));
+    expect(pending.closeOnEscape).toBe(false);
+    expect(pending.closeOnInteractOutside).toBe(false);
+    pending.onOpenChange(false);
+    expect(changes).toEqual([]);
+    const idle = newBrandDismissal(false, (open) => changes.push(open));
+    expect([idle.closeOnEscape, idle.closeOnInteractOutside]).toEqual([true, true]);
+    idle.onOpenChange(false);
+    expect(changes).toEqual([false]);
+  });
+});
+
+describe("pressing Create brand", () => {
+  test("the dialog is locked before the create starts, so Escape can't close it in between", () => {
+    let busy = false;
+    const seen: Array<{ closeOnEscape: boolean; closeOnInteractOutside: boolean }> = [];
+    const started = startNewBrand({ name: "Acme", colors: NEW_BRAND_COLORS, logo: null }, busy, {
+      lock: () => {
+        busy = true;
+      },
+      start: () => {
+        const { closeOnEscape, closeOnInteractOutside } = newBrandDismissal(busy, () => {});
+        seen.push({ closeOnEscape, closeOnInteractOutside });
+      },
+    });
+    expect(started).toBe(true);
+    expect(seen).toEqual([{ closeOnEscape: false, closeOnInteractOutside: false }]);
+  });
+
+  test("an empty name or a create already in flight starts nothing", () => {
+    const calls: string[] = [];
+    const handlers = { lock: () => calls.push("lock"), start: () => calls.push("start") };
+    expect(startNewBrand({ name: "  ", colors: NEW_BRAND_COLORS, logo: null }, false, handlers)).toBe(false);
+    expect(startNewBrand({ name: "Acme", colors: NEW_BRAND_COLORS, logo: null }, true, handlers)).toBe(false);
+    expect(calls).toEqual([]);
   });
 });

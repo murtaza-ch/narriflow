@@ -6,6 +6,7 @@ import Link from "next/link";
 import { type BrandTemplateSummary, PLAN_CATALOG } from "@narriflow/validators";
 import { Ban, Check, ChevronDown, Plus, Search } from "lucide-react";
 import { StyleThumb } from "../../_shared/style-thumb";
+import { BrandMark } from "../../brand-kit/_components/brand-kit-ui";
 import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { useUpgrade } from "../../_components/upgrade";
@@ -18,6 +19,8 @@ export interface UploadBrandProfile {
   defaultTemplateId: string | null;
   templates: Array<{ id: string; name: string }>;
   identity: { primaryColor: string; secondaryColor: string; accentColor: string | null };
+  /** The profile's signed logo link; null without one. */
+  logoUrl?: string | null;
 }
 
 export interface BrandTemplatePickerProps {
@@ -151,7 +154,14 @@ export function BrandPanel({
               onProfileChange(profile.id, profile.defaultTemplateId);
               if (profileOnly) onClose();
             }}
-            thumb={<PickerThumb preset={templateById(profile.defaultTemplateId)?.captionPreset ?? null} seed={profile.id} empty="Aa" />}
+            thumb={
+              // A brand's own logo when it has one (logo-only brands included), else its default look.
+              profile.logoUrl ? (
+                <BrandMark colors={profile.identity} logoUrl={profile.logoUrl} name={profile.name} size={30} />
+              ) : (
+                <PickerThumb preset={templateById(profile.defaultTemplateId)?.captionPreset ?? null} seed={profile.id} empty="Aa" />
+              )
+            }
             name={profile.name}
             line={describe(profile)}
             trailing={<BrandPalette profile={profile} />}
@@ -163,7 +173,7 @@ export function BrandPanel({
           </Box>
         ) : (
           <Flex asChild align="center" gap="2" h="9" px="2.5" borderRadius="l1" fontSize="12px" color="fg.muted" _hover={{ bg: "bg.softHover", color: "fg" }}>
-            <Link href="/brand-kit">
+            <Link href="/brand-kit?new=1">
               <Plus size={13} aria-hidden />
               New brand
             </Link>

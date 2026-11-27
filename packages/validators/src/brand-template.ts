@@ -79,7 +79,17 @@ export const brandTemplateCreateSchema = brandTemplateInputSchema.extend({
 
 export type BrandTemplateCreateInput = z.infer<typeof brandTemplateCreateSchema>;
 
-export const brandTemplateUpdateSchema = brandTemplateInputSchema.partial();
+/**
+ * Editing a look: any of its fields, against the `revision` the edit was made
+ * from (409 when it moved on). A field left out keeps its value: the input's
+ * colour defaults do not apply here.
+ */
+export const brandTemplateUpdateSchema = brandTemplateInputSchema.extend({
+  primaryColor: hexColorSchema,
+  secondaryColor: hexColorSchema,
+}).partial().extend({
+  expectedRevision: z.number().int().positive(),
+}).strict();
 
 export type BrandTemplateUpdate = z.infer<typeof brandTemplateUpdateSchema>;
 
@@ -118,6 +128,8 @@ export const brandTemplateSummarySchema = z.object({
   accentColor: hexColorSchema.nullable(),
   /** Null is the built-in default. */
   title: brandTitleSchema.nullable().default(null),
+  /** Bumped by every update; built-ins stay at 1. */
+  revision: z.number().int().positive(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });

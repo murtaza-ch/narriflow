@@ -31,6 +31,7 @@ const saved: BrandTemplateSummary = {
   secondaryColor: "#111522",
   accentColor: null,
   title: null,
+  revision: 1,
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
@@ -69,7 +70,7 @@ function brandApi(): BrandApiValue {
         key: kind === "create" ? (second as string) : undefined,
         settle: (outcome) =>
           outcome === "ok"
-            ? resolve({ ...saved, ...body, id: kind === "create" ? "10000000-0000-4000-8000-000000000099" : (first as string), updatedAt: "2026-11-02T00:00:00.000Z" })
+            ? resolve({ ...saved, ...body, id: kind === "create" ? "10000000-0000-4000-8000-000000000099" : (first as string), revision: 2, updatedAt: "2026-11-02T00:00:00.000Z" })
             : reject(new Error("Network error")),
       });
     });
@@ -164,7 +165,7 @@ const settle = async (call: Call | undefined, outcome: "ok" | "fail") => {
 async function newDraft() {
   const { draftFromCatalog } = await import("../_components/look-draft");
   const draft = draftFromCatalog(CAPTION_PRESETS[0]!, { primaryColor: "#102A43", secondaryColor: "#F0B429" });
-  browser.sessionStorage.setItem(`narriflow:look-draft:${WORKSPACE}:${PROFILE}`, JSON.stringify({ templateId: null, savedAt: null, input: draft.input }));
+  browser.sessionStorage.setItem(`narriflow:look-draft:${WORKSPACE}:${PROFILE}`, JSON.stringify({ templateId: null, savedRevision: null, input: draft.input }));
 }
 
 test("a brand's first look is one create: into the brand, as its default", async () => {

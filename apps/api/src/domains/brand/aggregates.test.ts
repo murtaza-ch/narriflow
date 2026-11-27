@@ -79,6 +79,23 @@ describe("brand kit aggregate", () => {
     expect(kit.plan.profileCount).toBeNull();
   });
 
+  test("a look into a brand offers the lowest plan with brands and room for one more style", async () => {
+    const withStyles = (count: number) => {
+      const { stubs, deps } = services();
+      stubs.templates.list.mockImplementation(async () => ({ builtIns: [], mine: Array.from({ length: count }, (_, index) => style(`s${index}`, `Style ${index}`)), defaultId: null }));
+      return deps;
+    };
+    // Free keeps three styles from before: Creator has brands but only three styles, so Pro.
+    const free = await readBrandKit(withStyles(3), scope({ pricingTier: "free", isPersonalWorkspace: true }));
+    expect(free.plan.brandStyleCreate).toMatchObject({ requiredTier: "pro" });
+    expect(free.plan.profiles).toMatchObject({ requiredTier: "creator" });
+    // No plan holds a 31st style: nothing to offer.
+    const full = await readBrandKit(withStyles(30), scope({ pricingTier: "business" }));
+    expect(full.plan.brandStyleCreate).toMatchObject({ requiredTier: null });
+    const room = await readBrandKit(withStyles(2), scope({ pricingTier: "pro", isPersonalWorkspace: true }));
+    expect(room.plan.brandStyleCreate).toBeNull();
+  });
+
   test("a viewer is read-only and is not offered billing", async () => {
     const { deps } = services();
     const kit = await readBrandKit(deps, scope({ role: "viewer" }));

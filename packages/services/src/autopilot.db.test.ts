@@ -187,7 +187,7 @@ describeDb("Autopilot database concurrency and recovery", () => {
     const brand = await brandTemplateService.create(scope, brandTemplateInputSchema.parse({ name: "Member brand", captionPreset: DEFAULT_CAPTION_PRESET }));
     const savedBrand = await prisma.brandTemplate.findUniqueOrThrow({ where: { id: brand.id } });
     expect(savedBrand).toMatchObject({ userId, workspaceId, createdByUserId: editorId, updatedByUserId: editorId });
-    await brandTemplateService.update(scope, brand.id, { name: "Updated member brand" });
+    await brandTemplateService.update(scope, brand.id, { name: "Updated member brand", expectedRevision: brand.revision });
     expect((await brandTemplateService.get(scope, brand.id)).name).toBe("Updated member brand");
     const foreign = await prisma.workspace.create({ data: { name: "Other Workspace", ownerUserId: userId } });
     try {
@@ -207,7 +207,7 @@ describeDb("Autopilot database concurrency and recovery", () => {
       () => contentSuiteService.generate(scope, projectId),
       () => dubbingService.requestClipDub(scope, projectId, randomUUID(), { clipId: randomUUID(), aspectRatio: "9:16", targetLanguageCode: "es", voice: "marin" }),
       () => clipExportService.create(scope, projectId, randomUUID(), { expectedRevision: 0, aspectRatios: ["9:16"], resolution: "720p" }, randomUUID()),
-      () => brandTemplateService.update(scope, brand.id, { name: "Forbidden" }),
+      () => brandTemplateService.update(scope, brand.id, { name: "Forbidden", expectedRevision: brand.revision + 1 }),
       () => campaignOperationService.applyMotionSelected({ ...scope, projectId, pricingTier: "business", role: "owner", status: "active", idempotencyKey: randomUUID() }, {}),
     ]) await expect(mutation()).rejects.toMatchObject({ code: "workspace_access_denied" });
     await prisma.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId: editorId } } });

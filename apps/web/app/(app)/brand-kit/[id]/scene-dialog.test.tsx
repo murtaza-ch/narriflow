@@ -87,3 +87,33 @@ describe("the scene editor", () => {
     expect(render({ isNew: false })).not.toContain('aria-label="Scene content"');
   });
 });
+
+describe("a finished upload", () => {
+  test("selects itself only when no choice was made since it started", async () => {
+    const { SceneChoiceClock } = await import("./scene-dialog");
+    const clock = new SceneChoiceClock();
+    const untouched = clock.choose();
+    expect(clock.isLatest(untouched)).toBe(true);
+    // Picked another image while this one was checked.
+    clock.choose();
+    expect(clock.isLatest(untouched)).toBe(false);
+  });
+
+  test("returning to the choice it started from still counts as a newer choice", async () => {
+    const { SceneChoiceClock } = await import("./scene-dialog");
+    const clock = new SceneChoiceClock();
+    clock.choose(); // image A selected
+    const upload = clock.choose(); // the upload starts from A
+    clock.choose(); // B
+    clock.choose(); // A again, on purpose
+    expect(clock.isLatest(upload)).toBe(false);
+  });
+
+  test("a newer upload wins over an older one", async () => {
+    const { SceneChoiceClock } = await import("./scene-dialog");
+    const clock = new SceneChoiceClock();
+    const first = clock.choose();
+    const second = clock.choose();
+    expect([clock.isLatest(first), clock.isLatest(second)]).toEqual([false, true]);
+  });
+});

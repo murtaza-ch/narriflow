@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Flex, Grid, Stack } from "@chakra-ui/react";
 import { ArrowUpRight, Plus } from "lucide-react";
 import { DEFAULT_CAPTION_PRESET, type BrandTemplateSummary } from "@narriflow/validators";
@@ -50,7 +51,8 @@ export type NewBrandState = { kind: "create" } | { kind: "upgrade"; prompt: Upgr
 /**
  * The Brands tab: one large live card per brand, ending with the card that
  * makes another. Without brands it is the feature's hero; on a plan without
- * them, its upgrade.
+ * them, its upgrade. `/brand-kit?new=1` opens the New brand dialog on arrival
+ * when another brand can be made.
  */
 export function BrandsGallery({
   profiles,
@@ -58,6 +60,7 @@ export function BrandsGallery({
   defaultProfileId,
   newBrand,
   planUpgrade,
+  openNewBrand = false,
 }: {
   profiles: KitProfile[];
   looks: readonly BrandTemplateSummary[];
@@ -66,10 +69,18 @@ export function BrandsGallery({
   newBrand: NewBrandState;
   /** The upgrade when this plan has no brands at all; null when it has them. */
   planUpgrade: UpgradePrompt | null;
+  /** Arrived asking for a new brand (`?new=1`). */
+  openNewBrand?: boolean;
 }) {
+  const router = useRouter();
   const { openUpgrade } = useUpgrade();
-  const [creating, setCreating] = useState(false);
-  const dialog = <NewBrandDialog open={creating} onOpenChange={setCreating} />;
+  const [creating, setCreating] = useState(() => openNewBrand && !planUpgrade && newBrand.kind === "create");
+  // Closing drops `?new=1`, so a reload or Back doesn't reopen it.
+  const onCreatingChange = (open: boolean) => {
+    setCreating(open);
+    if (!open && openNewBrand) router.replace("/brand-kit", { scroll: false });
+  };
+  const dialog = <NewBrandDialog open={creating} onOpenChange={onCreatingChange} />;
 
   if (planUpgrade && profiles.length === 0) {
     return (

@@ -13,13 +13,15 @@ const scope = { actorUserId: OWNER, workspaceId: WORKSPACE };
 function fakePrisma() {
   const rows = new Map<string, Record<string, unknown>>();
   const writes: Array<Record<string, unknown>> = [];
+  /** Another tab's write landing right after this one commits. */
+  const concurrent: { afterWrite: ((id: string) => void) | null } = { afterWrite: null };
   const stored = (data: Record<string, unknown>) =>
     Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === Prisma.DbNull || value === Prisma.JsonNull ? null : value]));
   const brandTemplate = {
     async create({ data }: { data: Record<string, unknown> }) {
       writes.push(data);
       const now = new Date("2026-11-27T00:00:00Z");
-      const row = { id: `00000000-0000-4000-8000-0000000001${String(rows.size).padStart(2, "0")}`, builtInKey: null, deletedAt: null, createdAt: now, updatedAt: now, ...stored(data) };
+      const row = { id: `00000000-0000-4000-8000-0000000001${String(rows.size).padStart(2, "0")}`, builtInKey: null, deletedAt: null, revision: 1, createdAt: now, updatedAt: now, ...stored(data) };
       rows.set(row.id as string, row);
       return row;
     },
@@ -30,10 +32,22 @@ function fakePrisma() {
       rows.set(where.id, row);
       return row;
     },
-    async count() { return 0; },
+    /** The guarded write: only the row at `where.revision`, with the increment applied; it answers with the rows it wrote. */
+    async updateManyAndReturn({ where, data }: { where: { id: string; revision: number; workspaceId: string; deletedAt: null }; data: Record<string, unknown> }) {
+      const current = rows.get(where.id);
+      if (!current || current.revision !== where.revision || current.workspaceId !== where.workspaceId || current.deletedAt) return [];
+      writes.push(data);
+      const { revision, ...rest } = data as { revision: { increment: number } };
+      const row = { ...current, ...stored(rest), revision: (current.revision as number) + revision.increment };
+      rows.set(where.id, row);
+      concurrent.afterWrite?.(where.id);
+      return [row];
+    },
+    /** One look by id (live or not); the plan-limit count of a create sees none. */
+    async count({ where }: { where: { id?: string } }) { return where.id && rows.get(where.id) && !rows.get(where.id)!.deletedAt ? 1 : 0; },
   };
   const tx = { brandTemplate, $queryRaw: async () => [] };
-  return { rows, writes, client: { ...tx, $transaction: async (body: (client: typeof tx) => Promise<unknown>) => body(tx) } };
+  return { rows, writes, concurrent, client: { ...tx, $transaction: async (body: (client: typeof tx) => Promise<unknown>) => body(tx) } };
 }
 
 const input = { name: "Northstar", captionPreset: DEFAULT_CAPTION_PRESET };
@@ -58,10 +72,10 @@ describe("brand template title persistence", () => {
     expect(brandTemplateSnapshot(row as never).title).toEqual(brandTitle);
 
     const restyled = brandTitleSchema.parse({ ...brandTitle, enabled: true, durationSec: null });
-    const updated = await service.update(scope, created.id, { title: restyled });
+    const updated = await service.update(scope, created.id, { title: restyled, expectedRevision: created.revision });
     expect(updated.title).toEqual(restyled);
     // An update that leaves the title out keeps it.
-    expect((await service.update(scope, created.id, { name: "Renamed" })).title).toEqual(restyled);
+    expect((await service.update(scope, created.id, { name: "Renamed", expectedRevision: updated.revision })).title).toEqual(restyled);
 
     const copy = await service.duplicate(scope, created.id);
     expect(copy.title).toEqual(restyled);
@@ -72,12 +86,36 @@ describe("brand template title persistence", () => {
     const created = await service.create(scope, input);
     expect(created.title).toBeNull();
     expect(prisma.writes[0]!.title).toBe(Prisma.DbNull);
-    await service.update(scope, created.id, { title: brandTitle });
-    const cleared = await service.update(scope, created.id, { title: null });
+    const titled = await service.update(scope, created.id, { title: brandTitle, expectedRevision: created.revision });
+    const cleared = await service.update(scope, created.id, { title: null, expectedRevision: titled.revision });
     expect(cleared.title).toBeNull();
     expect(prisma.writes.at(-1)!.title).toBe(Prisma.DbNull);
     expect((await service.duplicate(scope, created.id)).title).toBeNull();
     expect(prisma.writes.at(-1)!.title).toBe(Prisma.DbNull);
+  });
+
+  test("an update names the revision it was made from, and a stale one is refused unchanged", async () => {
+    const created = await service.create(scope, input);
+    expect(created.revision).toBe(1);
+    const renamed = await service.update(scope, created.id, { name: "Renamed", expectedRevision: 1 });
+    expect(renamed.revision).toBe(2);
+    // A draft restored from before that save still names revision 1.
+    await expect(service.update(scope, created.id, { name: "Stale draft", expectedRevision: 1 })).rejects.toMatchObject({ code: "brand_template_revision_conflict", kind: "conflict" });
+    expect(prisma.rows.get(created.id)).toMatchObject({ name: "Renamed", revision: 2 });
+  });
+
+  test("an update answers with the row it wrote, not one another tab wrote right after it", async () => {
+    const created = await service.create(scope, input);
+    // Tab B reads revision 2 and saves a different colour before tab A's response is built.
+    prisma.concurrent.afterWrite = (id) => {
+      const row = prisma.rows.get(id)!;
+      prisma.rows.set(id, { ...row, primaryColor: "#00AA00", revision: (row.revision as number) + 1 });
+    };
+    const saved = await service.update(scope, created.id, { primaryColor: "#FF0000", expectedRevision: 1 });
+    expect(saved).toMatchObject({ revision: 2, primaryColor: "#FF0000" });
+    // Its next save names revision 2, so it is refused instead of overwriting tab B's colour.
+    prisma.concurrent.afterWrite = null;
+    await expect(service.update(scope, created.id, { primaryColor: "#FF0000", expectedRevision: saved.revision })).rejects.toMatchObject({ code: "brand_template_revision_conflict" });
   });
 
   test("a profile's style and a project's snapshot are the same JSON, title included", async () => {

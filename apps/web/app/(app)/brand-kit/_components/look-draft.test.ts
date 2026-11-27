@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_POSITION_Y_DEFAULTS, CAPTION_PRESETS, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, brandColorsFromCaption, captionPresetSchema, type BrandTemplateSummary } from "@narriflow/validators";
-import { draftFromCatalog, draftOfLook, isLookDraftDirty, nameForNewLook, withCaptionPosition, withCatalogLook, withLookColors } from "./look-draft";
+import { draftFromCatalog, draftOfLook, isLookDraftDirty, lookUpdateOf, nameForNewLook, rebaseLookDraft, withCaptionPosition, withCatalogLook, withLookColors } from "./look-draft";
 
 const look: BrandTemplateSummary = {
   id: "10000000-0000-4000-8000-000000000001",
@@ -13,11 +13,28 @@ const look: BrandTemplateSummary = {
   secondaryColor: "#00FF88",
   accentColor: "#123456",
   title: null,
+  revision: 3,
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
 const brand = { primaryColor: "#102A43", secondaryColor: "#F0B429" };
 const named = (id: string) => CAPTION_PRESETS.find((preset) => preset.id === id)!;
+
+describe("a look draft's revision", () => {
+  test("an update names the revision the draft was opened on", () => {
+    const draft = draftOfLook(look);
+    expect(lookUpdateOf({ ...draft, input: { ...draft.input, name: "Renamed" } })).toMatchObject({ name: "Renamed", expectedRevision: 3 });
+  });
+
+  test("after a refused save, the draft keeps its edits on top of the newer look, so saving again is a deliberate replace", () => {
+    const draft = { ...draftOfLook(look), input: { ...draftOfLook(look).input, name: "Mine" } };
+    const newer = { ...look, name: "Theirs", revision: 5 };
+    const rebased = rebaseLookDraft(draft, newer);
+    expect(rebased).toEqual({ templateId: look.id, saved: { ...draft.saved!, name: "Theirs" }, savedRevision: 5, input: draft.input });
+    expect(lookUpdateOf(rebased).expectedRevision).toBe(5);
+    expect(isLookDraftDirty(rebased)).toBe(true);
+  });
+});
 
 describe("a look draft", () => {
   test("an opened look is clean; any edit makes it Modified, and undoing the edit makes it clean again", () => {
@@ -89,7 +106,11 @@ describe("the caption position chips", () => {
     const top = withCaptionPosition(fixed, "top");
     expect(top.position).toBe("top");
     expect(top.positionY).toBeUndefined();
-    expect(top.positionX).toBeUndefined();
+  });
+
+  test("a vertical chip keeps the look's horizontal anchor", () => {
+    const left = { ...DEFAULT_CAPTION_PRESET, position: "bottom" as const, positionX: 20, positionY: 61 };
+    expect(withCaptionPosition(left, "top")).toMatchObject({ position: "top", positionX: 20, positionY: undefined });
   });
 
   test("a Scene Style gets the chip's line as its stored Y", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { applyBrandColorsToCaption, brandColorsFromCaption, brandTemplateInputSchema } from "./brand-template";
+import { applyBrandColorsToCaption, brandColorsFromCaption, brandTemplateInputSchema, brandTemplateUpdateSchema } from "./brand-template";
 import { CAPTION_DYNAMIC_STYLES, captionStyleDrawsHero, captionStyleUsesAccent, type CaptionDynamicStyle } from "./caption-dynamic";
 import { CAPTION_PRESETS, getCaptionPresetById, matchCaptionPreset } from "./caption-preset";
 import { CAPTION_SCENES, CAPTION_SCENE_NAMES, type CaptionSceneName, captionColourContrast } from "./caption-scene";
@@ -16,6 +16,19 @@ describe("a caption style carries no logo", () => {
     for (const field of ["logoStorageKey", "logoPosition", "logoOpacity", "logoScalePct"]) {
       expect(brandTemplateInputSchema.safeParse({ ...input, [field]: null }).success).toBe(false);
     }
+  });
+});
+
+describe("a look update", () => {
+  test("names the revision it was made from", () => {
+    expect(brandTemplateUpdateSchema.safeParse({ name: "Renamed" }).success).toBe(false);
+    expect(brandTemplateUpdateSchema.safeParse({ name: "Renamed", expectedRevision: 0 }).success).toBe(false);
+    expect(brandTemplateUpdateSchema.safeParse({ name: "Renamed", expectedRevision: 3 }).success).toBe(true);
+    expect(brandTemplateUpdateSchema.safeParse({ expectedRevision: 3, logoStorageKey: null }).success).toBe(false);
+  });
+
+  test("a rename leaves the colours alone", () => {
+    expect(brandTemplateUpdateSchema.parse({ name: "Renamed", expectedRevision: 3 })).toEqual({ name: "Renamed", expectedRevision: 3 });
   });
 });
 

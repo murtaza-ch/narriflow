@@ -48,3 +48,31 @@ export function createNewBrandSubmitter(deps: () => NewBrandDeps) {
     });
   };
 }
+
+/**
+ * How the New brand dialog may close: not at all while its create is in
+ * flight (upload or POST), so the form and its idempotency key stay with the
+ * write that may still commit and open the studio.
+ */
+export function newBrandDismissal(busy: boolean, onOpenChange: (open: boolean) => void) {
+  return {
+    closeOnEscape: !busy,
+    closeOnInteractOutside: !busy,
+    onOpenChange: (open: boolean) => {
+      if (open || !busy) onOpenChange(open);
+    },
+  };
+}
+
+/**
+ * Pressing Create brand: the dialog is locked (`lock`) before the create
+ * starts, in the same event, so Escape or a backdrop click right after the
+ * press can't close it while the write may commit. An empty name or a create
+ * already in flight starts nothing.
+ */
+export function startNewBrand(draft: NewBrandDraft, busy: boolean, handlers: { lock: () => void; start: (draft: NewBrandDraft) => void }): boolean {
+  if (!draft.name.trim() || busy) return false;
+  handlers.lock();
+  handlers.start(draft);
+  return true;
+}

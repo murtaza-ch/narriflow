@@ -49,7 +49,7 @@ function render(canManage: boolean, canSetDefault: boolean) {
           mine={[mine]}
           defaultId={null}
           access={{ canManage, canSetDefault, customUpgrade: null, duplicateBlocked: null }}
-          catalog={{ brands: [brand], access: { canManage, createBlocked: null, brandUpgrade: null } }}
+          catalog={{ brands: [brand], access: { canManage, createBlocked: null, brandUseBlocked: null } }}
         />
       </StubBrandApi>
     </ChakraProvider>,
