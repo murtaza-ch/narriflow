@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
-import { type BrandTemplateInput, type BrandTemplateSummary, type BrandTitle, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, type StudioTextLayer } from "@narriflow/validators";
+import { type BrandTemplateInput, type BrandTemplateSummary, type BrandTitle, CAPTION_PRESETS, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, matchCaptionPreset, type StudioTextLayer } from "@narriflow/validators";
 import type { BrandApiValue } from "./brand-api";
 
 const browser = new Window({ url: "http://localhost:3000/brand-kit/styles/1" });
@@ -18,6 +18,10 @@ mock.module("@/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/
 mock.module("@/app/(app)/_shared/caption-preset-preview", () => ({
   CaptionPresetPreview: () => <div />,
   CaptionSamplePreview: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+}));
+mock.module("@/app/(app)/_shared/caption-card-clip", () => ({
+  CaptionCardClip: () => <div />,
+  preloadCaptionCardFaces: () => {},
 }));
 
 const template: BrandTemplateSummary = {
@@ -152,7 +156,7 @@ test("a template without title settings shows the built-in default, labelled apa
 
 test("an untouched title saves as the built-in default (null)", async () => {
   const dom = await mount(template);
-  await click(button(dom, "Save changes"));
+  await click(button(dom, "Save style"));
   expect(saves).toHaveLength(1);
   expect(saves[0]?.title).toBeNull();
 }, 30_000);
@@ -166,7 +170,7 @@ test("a changed title style is saved through the update mutation and shows again
   await click(segment(dom, "Title position", "Bottom"));
   await click(segment(dom, "Title display duration", "Whole clip"));
   expect(preview(dom)).toMatchObject({ positionY: 80, endSec: null, style: { bold: false, textCase: "uppercase", background: null } });
-  await click(button(dom, "Save changes"));
+  await click(button(dom, "Save style"));
 
   const title = savedTitle();
   expect(title).toMatchObject({ enabled: true, durationSec: null, positionY: 80, style: { bold: false, textCase: "uppercase", background: null, stroke: { color: "#000000", width: 4 } } });
@@ -193,7 +197,7 @@ test("switching the title off keeps its style and duration; the preview draws no
   expect(dom.textContent).toContain("New clips open without a title");
   expect(byLabel(dom, "Italic")).toBeNull();
   expect(preview(dom)).toBeNull();
-  await click(button(dom, "Save changes"));
+  await click(button(dom, "Save style"));
   expect(savedTitle()).toMatchObject({ enabled: false, durationSec: 10, style: { italic: true } });
 
   await click(titleSwitch(dom));
@@ -212,7 +216,7 @@ test("custom seconds and a stored position the form did not set", async () => {
   // The stored value stays one tap away.
   await click(segment(dom, "Title position", "Custom"));
   expect(preview(dom)?.positionY).toBe(30);
-  await click(button(dom, "Save changes"));
+  await click(button(dom, "Save style"));
   expect(savedTitle()).toMatchObject({ durationSec: 42, positionY: 30 });
 }, 30_000);
 
@@ -222,4 +226,28 @@ test("a new style starts with the built-in title and saves it through the create
   await click(byLabel(dom, "Align left"));
   await click(button(dom, "Create style"));
   expect(savedTitle().style.align).toBe("left");
+}, 30_000);
+
+/** The look gallery's tiles: one pressed-state button per catalog look shown. */
+const galleryTiles = (dom: HTMLElement) =>
+  [...dom.querySelectorAll("button[aria-pressed]")].filter((node) => CAPTION_PRESETS.some((named) => named.name === node.getAttribute("aria-label")));
+// Search is covered by look-filter.test.ts: React reads input-event support when it loads, before this file has a DOM.
+test("the look gallery narrows by category; a chosen look restyles the captions and saves", async () => {
+  const dom = await mount(template);
+  expect(byLabel(dom, "Search looks")).not.toBeNull();
+  expect(galleryTiles(dom)).toHaveLength(CAPTION_PRESETS.length);
+  await click(button(dom, "Bold"));
+  expect(galleryTiles(dom).length).toBe(CAPTION_PRESETS.filter((named) => named.group === "Bold").length);
+  await click(byLabel(dom, "Bold Pop"));
+  expect(byLabel(dom, "Bold Pop")?.getAttribute("aria-pressed")).toBe("true");
+  await click(button(dom, "Save style"));
+  expect(matchCaptionPreset(saves.at(-1)!.captionPreset)?.id).toBe("bold-pop");
+}, 30_000);
+
+test("the style editor has no Accent colour and never sends the column", async () => {
+  const dom = await mount({ ...template, accentColor: "#123456" });
+  expect(dom.textContent).toContain("Highlight");
+  expect(dom.textContent).not.toContain("Accent");
+  await click(button(dom, "Save style"));
+  expect(saves.at(-1)).not.toHaveProperty("accentColor");
 }, 30_000);

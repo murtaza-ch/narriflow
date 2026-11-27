@@ -15,9 +15,14 @@ import { BrandApiProvider, useBrandScope } from "../../_components/brand-api-pro
 import { BrandFontsProvider } from "../../_components/brand-fonts";
 import { TemplateForm } from "../../_components/template-form";
 import EditStyleLoading from "./loading";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect } from "react";
 
-/** Edit a caption style: the style, the profile it belongs to and the fonts it can use, read together. */
+/**
+ * Edit a caption style that belongs to no brand: the style and the fonts it can
+ * use, read together. A brand's look opens in that brand's studio instead,
+ * selected there.
+ */
 export function EditStyleScreen() {
   const scope = useBrandScope();
   const { id: templateId } = useParams<{ id: string }>();
@@ -35,6 +40,13 @@ function EditStyleContent({ templateId }: { templateId: string }) {
   const profileQuery = useQuery(queries.templateProfile(templateId));
   const assetsQuery = useQuery(queries.templateEditorAssets(templateId));
   const bootstrap = useWorkspaceBootstrap(scope);
+  const router = useRouter();
+  const brandId = profileQuery.data?.profileId ?? null;
+  const studioHref = brandId ? `/brand-kit/${brandId}?section=looks&template=${templateId}` : null;
+  useEffect(() => {
+    if (studioHref) router.replace(studioHref);
+  }, [studioHref, router]);
+  if (studioHref) return <EditStyleLoading />;
 
   const gate = gateQueries([templateQuery, profileQuery, assetsQuery, bootstrap]);
   if (gate.status === "failed") {
@@ -42,8 +54,8 @@ function EditStyleContent({ templateId }: { templateId: string }) {
   }
   if (gate.status === "loading") return <EditStyleLoading />;
 
-  const [template, { profileId }, { fonts, access, plan }, { workspace }] = gate.data;
-  const returnHref = profileId ? `/brand-kit/${profileId}?section=looks&template=${templateId}` : "/brand-kit?tab=styles";
+  const [template, , { fonts, access, plan }, { workspace }] = gate.data;
+  const returnHref = "/brand-kit?tab=styles";
 
   if (template.isBuiltIn) {
     return (

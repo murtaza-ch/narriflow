@@ -5,12 +5,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DEFAULT_CAPTION_PRESET, type BrandVisualIdentity } from "@narriflow/validators";
 
 // Every export the app imports from next/navigation: module mocks are shared across test files.
+let search = new URLSearchParams();
 mock.module("next/navigation", () => ({
   RedirectType: { push: "push", replace: "replace" },
   redirect: () => {},
   useRouter: () => ({ push: () => {}, replace: () => {} }),
   useParams: () => ({ id: "p1" }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => search,
   usePathname: () => "/brand-kit/p1",
   notFound: () => {},
 }));
@@ -43,7 +44,9 @@ const look = {
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
 
-function detail(role: "editor" | "viewer"): StudioProps["detail"] {
+type Overrides = { looks?: boolean; createRequirement?: { message: string; requiredTier: string | null } | null };
+
+function detail(role: "editor" | "viewer", { looks = true, createRequirement = null }: Overrides = {}): StudioProps["detail"] {
   const editor = role === "editor";
   return {
     profile: {
@@ -55,12 +58,12 @@ function detail(role: "editor" | "viewer"): StudioProps["detail"] {
       logoUrl: "https://assets.test/logo.png",
       voice: { audience: "", tone: ["warm"], preferredTerms: [], blockedTerms: [], hashtagGuidance: "" },
       approvalRule: "none",
-      defaultTemplateId: "t1",
+      defaultTemplateId: looks ? "t1" : null,
       defaultIntroSceneTemplateId: null,
       defaultOutroSceneTemplateId: null,
       createdAt: "2026-11-01T00:00:00.000Z",
       updatedAt: "2026-11-01T00:00:00.000Z",
-      templates: [{ id: "t1", name: "Bold pop", position: 0, isBuiltIn: false, primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null }],
+      templates: looks ? [{ id: "t1", name: "Bold pop", position: 0, isBuiltIn: false, primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null }] : [],
       assets: [],
       fonts: [],
       audio: [],
@@ -73,12 +76,12 @@ function detail(role: "editor" | "viewer"): StudioProps["detail"] {
     replacements: [],
     fonts: [],
     scenes: [],
-    styles: { templates: { builtIns: [], mine: [look], defaultId: null }, available: [], createRequirement: null },
+    styles: { templates: { builtIns: [], mine: looks ? [look] : [], defaultId: null }, available: [], createRequirement },
   } as unknown as StudioProps["detail"];
 }
 
-function render(role: "editor" | "viewer") {
-  const data = detail(role);
+function render(role: "editor" | "viewer", overrides: Overrides = {}) {
+  const data = detail(role, overrides);
   return renderToStaticMarkup(
     <ChakraProvider value={system}>
       <StubBrandApi>
@@ -132,6 +135,75 @@ describe("the brand studio", () => {
     expect(html).not.toContain("Make default");
     expect(html).not.toContain('type="file"');
     expect(html).toContain("Bottom right · 15% wide · 80% opacity");
+  });
+});
+
+describe("the Looks and Title sections", () => {
+  /** The Looks section's markup, up to the Title section. */
+  const looksOf = (html: string) => html.slice(html.indexOf('id="brand-looks"'), html.indexOf('id="brand-title"'));
+  const titleOf = (html: string) => html.slice(html.indexOf('id="brand-title"'), html.indexOf('id="brand-intro-outro"'));
+
+  test("an editor sees the brand's looks playing, the default marked, a menu per look and New look", () => {
+    const looks = looksOf(render("editor"));
+    expect(looks).toContain('aria-label="Open Bold pop"');
+    expect(looks).toContain(">Default<");
+    expect(looks).toContain('aria-label="Actions for Bold pop"');
+    expect(looks).toContain("New look");
+    expect(looks).toContain("1 look · new projects use Bold pop");
+    // Nothing is edited yet: no editor, no Modified mark, no save bar.
+    expect(looks).not.toContain('aria-label="Look name"');
+    expect(looks).not.toContain(">Modified<");
+    expect(render("editor")).not.toContain("Save look");
+  });
+
+  test("the Title section edits the current look's title", () => {
+    const title = titleOf(render("editor"));
+    expect(title).toContain("Add the clip title to new clips");
+    expect(title).toContain(">Bold pop<");
+  });
+
+  test("a style opened from its old editor link arrives selected, its editor open", () => {
+    search = new URLSearchParams("section=looks&template=t1");
+    try {
+      const looks = looksOf(render("editor"));
+      expect(looks).toContain('aria-label="Look name"');
+      expect(looks).toContain('value="Bold pop"');
+      expect(looks).toContain("Change captions");
+      expect(looks).toContain("Font size");
+      expect(looks).not.toContain(">Accent<");
+    } finally {
+      search = new URLSearchParams();
+    }
+  });
+
+  test("a brand with no look starts one from the gallery", () => {
+    const html = render("editor", { looks: false });
+    const looks = looksOf(html);
+    expect(looks).toContain("No looks yet");
+    expect(looks).toContain("New look");
+    expect(titleOf(html)).toContain("The title comes with a look");
+  });
+
+  test("at the plan's look limit New look opens the upgrade, never a dead button", () => {
+    const looks = looksOf(render("editor", { createRequirement: { message: "Your plan includes 3 caption styles.", requiredTier: "business" } }));
+    expect(looks).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>New look/);
+    expect(looks).not.toMatch(/<button[^>]*disabled=""[^>]*>[^<]*New look/);
+  });
+
+  test("at the top plan's limit the section says why instead of offering New look", () => {
+    const looks = looksOf(render("editor", { createRequirement: { message: "Your plan includes 30 caption styles.", requiredTier: null } }));
+    expect(looks).not.toContain("New look");
+    expect(looks).toContain("Delete a look to add another.");
+  });
+
+  test("a viewer sees the looks and the title without controls", () => {
+    const html = render("viewer");
+    const looks = looksOf(html);
+    expect(looks).toContain('aria-label="Open Bold pop"');
+    expect(looks).not.toContain("New look");
+    expect(looks).not.toContain('aria-label="Actions for Bold pop"');
+    expect(titleOf(html)).toContain("New clips open with their AI title at the top");
+    expect(titleOf(html)).not.toContain("Add the clip title to new clips");
   });
 });
 

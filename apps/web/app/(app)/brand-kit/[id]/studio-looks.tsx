@@ -1,0 +1,613 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Box, Flex, Grid, Menu, Portal, Stack, Text, chakra } from "@chakra-ui/react";
+import { useMutation } from "@tanstack/react-query";
+import { Check, LayoutTemplate, MoreVertical, Plus, Shuffle, Star, Trash2, X } from "lucide-react";
+import {
+  CAPTION_PRESETS,
+  DEFAULT_BRAND_TITLE,
+  DEFAULT_CAPTION_PRESET,
+  brandTitleOrDefault,
+  matchCaptionPreset,
+  planUpgradeHighlight,
+  type BrandTitle,
+} from "@narriflow/validators";
+import { Button, IconButton } from "@narriflow/ui/components/button";
+import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
+import { Dialog, Portal as DialogPortal } from "@narriflow/ui/components/dialog";
+import { EmptyState } from "@narriflow/ui/components/empty-state";
+import { toaster } from "@narriflow/ui/components/toaster";
+import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
+import { LookGallery } from "../../_shared/look-gallery";
+import { StyleThumb } from "../../_shared/style-thumb";
+import { type BrandData, failureMessage, useBrandApi, useIntent } from "../_components/brand-api";
+import { BrandFontsProvider } from "../_components/brand-fonts";
+import { CoverChip, Panel, plural } from "../_components/brand-kit-ui";
+import type { PreviewLook } from "../_components/brand-look-preview";
+import { LookControls } from "../_components/look-controls";
+import {
+  draftFromCatalog,
+  draftOfLook,
+  isLookDraftDirty,
+  lookInputOf,
+  nameForNewLook,
+  withCatalogLook,
+  type LookDraft,
+  type LookInput,
+} from "../_components/look-draft";
+import { StyleAdder, useMembershipChange } from "../_components/profile-membership";
+import { useProfilePatch } from "../_components/profile-editor";
+import { TitleSettingsPanel } from "../_components/title-settings";
+
+type Detail = BrandData<"profileDetail">;
+type Look = Detail["styles"]["templates"]["mine"][number];
+
+/**
+ * The brand's looks and the one look being edited. A look (Brand Template) is
+ * edited as a draft and saved explicitly, because one look can be the default
+ * of live automation. The Looks section, the Title section, the preview's Fix
+ * and the save bar all edit the same draft.
+ */
+export interface StudioLooks {
+  looks: Look[];
+  defaultId: string | null;
+  /** The look the preview and the Title section show: the draft, else the selected look. */
+  current: LookInput | null;
+  /** Which look `current` is: a saved look's id, `new` for an unsaved one, null for none. */
+  currentKey: string | null;
+  preview: PreviewLook;
+  draft: LookDraft | null;
+  dirty: boolean;
+  editorOpen: boolean;
+  saving: boolean;
+  /** May edit and save looks (manage the brand on a plan with Brand Profiles). */
+  canEdit: boolean;
+  /** May remove and delete looks (role only: cleanup). */
+  canManage: boolean;
+  /** Null when another look may be saved; otherwise why not, with the upgrade when one lifts it. */
+  createBlocked: { message: string; upgrade: UpgradePrompt | null } | null;
+  open: (look: Look) => void;
+  openEditor: () => void;
+  edit: (change: (input: LookInput) => LookInput) => void;
+  chooseFromGallery: (purpose: "new" | "switch") => void;
+  closeEditor: () => void;
+  reset: () => void;
+  save: (asNew: boolean) => void;
+  forget: (lookId: string) => void;
+  /** The confirm and gallery dialogs; render once. */
+  dialogs: ReactNode;
+}
+
+export function useStudioLooks(detail: Detail, highlightId: string | undefined): StudioLooks {
+  const { profile, access, styles } = detail;
+  const { mutations, invalidate } = useBrandApi();
+  const createIntent = useIntent<LookInput>();
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const canEdit = access.canAttach;
+  const byId = new Map(styles.templates.mine.map((template) => [template.id, template]));
+  const looks = profile.templates.flatMap((membership) => byId.get(membership.id) ?? []);
+  const brandColors = { primaryColor: profile.identity.primaryColor, secondaryColor: profile.identity.secondaryColor };
+
+  const requested = highlightId ? looks.find((look) => look.id === highlightId) : undefined;
+  const [selectedId, setSelectedId] = useState<string | null>(requested?.id ?? profile.defaultTemplateId);
+  const [draft, setDraft] = useState<LookDraft | null>(() => (canEdit && requested ? draftOfLook(requested) : null));
+  const [editorOpen, setEditorOpen] = useState(draft !== null);
+  const [gallery, setGallery] = useState<"new" | "switch" | null>(null);
+
+  const selected = looks.find((look) => look.id === selectedId) ?? looks.find((look) => look.id === profile.defaultTemplateId) ?? null;
+  const current = draft?.input ?? (selected ? lookInputOf(selected) : null);
+  const currentKey = draft ? (draft.templateId ?? "new") : (selected?.id ?? null);
+  const dirty = isLookDraftDirty(draft);
+  const preview: PreviewLook = current
+    ? { preset: current.captionPreset, title: brandTitleOrDefault(current.title), seed: current.name }
+    : { preset: DEFAULT_CAPTION_PRESET, title: DEFAULT_BRAND_TITLE, seed: profile.name };
+
+  const requirement = styles.createRequirement;
+  const createBlocked = requirement
+    ? {
+        message: requirement.message,
+        upgrade: requirement.requiredTier
+          ? { tier: requirement.requiredTier, headline: "Upgrade to save more looks", highlight: planUpgradeHighlight(requirement.requiredTier, "brandTemplates"), canManageBilling: access.canManageBilling }
+          : null,
+      }
+    : null;
+
+  async function mayDiscard() {
+    if (!dirty || !draft) return true;
+    return confirm({
+      title: `Discard changes to ${draft.input.name.trim() || "this look"}?`,
+      description: "The look keeps what was last saved.",
+      confirmLabel: "Discard",
+      destructive: true,
+    });
+  }
+
+  async function open(look: Look) {
+    if (draft?.templateId === look.id) {
+      setEditorOpen(true);
+      return;
+    }
+    if (!(await mayDiscard())) return;
+    setSelectedId(look.id);
+    setDraft(canEdit ? draftOfLook(look) : null);
+    setEditorOpen(canEdit);
+  }
+
+  function edit(change: (input: LookInput) => LookInput) {
+    if (!canEdit) return;
+    setDraft((previous) => {
+      const base = previous ?? (selected ? draftOfLook(selected) : null);
+      return base ? { ...base, input: change(base.input) } : null;
+    });
+  }
+
+  async function pickFromGallery(id: string) {
+    const named = CAPTION_PRESETS.find((preset) => preset.id === id);
+    const purpose = gallery;
+    setGallery(null);
+    if (!named) return;
+    if (purpose === "switch") {
+      // The look keeps its own colours; only its captions change.
+      edit((input) => withCatalogLook(input, named, { primaryColor: input.primaryColor, secondaryColor: input.secondaryColor }));
+      return;
+    }
+    if (!(await mayDiscard())) return;
+    setDraft(draftFromCatalog(named, brandColors));
+    setEditorOpen(true);
+  }
+
+  function reset() {
+    setDraft((previous) => (previous?.saved ? { ...previous, input: previous.saved } : null));
+    if (!draft?.saved) setEditorOpen(false);
+  }
+
+  function closeEditor() {
+    setEditorOpen(false);
+    if (!dirty) setDraft(null);
+  }
+
+  function forget(lookId: string) {
+    if (draft?.templateId === lookId) {
+      setDraft(null);
+      setEditorOpen(false);
+    }
+    if (selectedId === lookId) setSelectedId(null);
+  }
+
+  const nextPosition = profile.templates.reduce((max, template) => Math.max(max, template.position + 1), 0);
+  const saveMutation = useMutation({
+    mutationFn: async ({ asNew, from }: { asNew: boolean; from: LookDraft }) => {
+      if (from.templateId && !asNew) return { look: await mutations.updateTemplate(from.templateId, from.input), created: false };
+      // A new look joins this brand and, when the brand has none, becomes its default.
+      const input = { ...from.input, name: nameForNewLook(from.input.name, looks.map((look) => look.name)) };
+      const created = await mutations.createTemplate(input, createIntent.keyFor(from.input));
+      const attached = await mutations.setProfileMembership(profile.id, { kind: "template", resourceId: created.id, position: nextPosition });
+      if (!attached.defaultTemplateId) await mutations.updateProfile(profile.id, { revision: attached.revision, defaultTemplateId: created.id });
+      return { look: created, created: true };
+    },
+    onSuccess: async ({ look, created }) => {
+      if (created) createIntent.complete();
+      setSelectedId(look.id);
+      setDraft(draftOfLook(look));
+      toaster.create({ type: "success", title: created ? `${look.name} added to the brand` : `${look.name} saved` });
+      await invalidate();
+    },
+    onError: (error) => toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) }),
+  });
+  const saving = saveMutation.isPending;
+  function save(asNew: boolean) {
+    if (!draft || saving) return;
+    if ((asNew || !draft.templateId) && createBlocked) return;
+    saveMutation.mutate({ asNew, from: draft });
+  }
+
+  // Cmd/Ctrl+S saves the open draft, as in the Studio.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!dirty) return;
+    function onKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveRef.current(false);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dirty]);
+  useLeaveGuard(dirty);
+
+  const switchValue = draft ? (matchCaptionPreset(draft.input.captionPreset)?.id ?? null) : null;
+  const dialogs = (
+    <>
+      {confirmDialog}
+      <Dialog.Root open={gallery !== null} onOpenChange={(details) => (details.open ? null : setGallery(null))} placement="center" size="xl" lazyMount unmountOnExit>
+        <DialogPortal>
+          <Dialog.Backdrop />
+          <Dialog.Positioner>
+            <Dialog.Content maxW="4xl" mx="4">
+              <Dialog.Header>
+                <Dialog.Title>{gallery === "switch" ? "Change captions" : "New look"}</Dialog.Title>
+              </Dialog.Header>
+              <Dialog.Body pb="6">
+                <LookGallery value={gallery === "switch" ? switchValue : null} onChange={(id) => void pickFromGallery(id)} maxH="min(60vh, 560px)" />
+              </Dialog.Body>
+              <Dialog.CloseTrigger asChild>
+                <IconButton size="sm" variant="ghost" aria-label="Close" position="absolute" top="3" right="3">
+                  <X size={16} />
+                </IconButton>
+              </Dialog.CloseTrigger>
+            </Dialog.Content>
+          </Dialog.Positioner>
+        </DialogPortal>
+      </Dialog.Root>
+    </>
+  );
+
+  return {
+    looks,
+    defaultId: profile.defaultTemplateId,
+    current,
+    currentKey,
+    preview,
+    draft,
+    dirty,
+    editorOpen: editorOpen && draft !== null,
+    saving,
+    canEdit,
+    canManage: access.canManageBrand,
+    createBlocked,
+    open: (look) => void open(look),
+    openEditor: () => setEditorOpen(true),
+    edit,
+    chooseFromGallery: setGallery,
+    closeEditor,
+    reset,
+    save,
+    forget,
+    dialogs,
+  };
+}
+
+/** Leaving the page with an unsaved look asks first: reload or close, and in-app links. */
+function useLeaveGuard(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    function onClick(event: MouseEvent) {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === "_blank" || anchor.hasAttribute("download")) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin || url.pathname === window.location.pathname) return;
+      if (!window.confirm("Leave without saving your look? Its changes will be lost.")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [dirty]);
+}
+
+/** The brand's looks as playing tiles, the inline editor of the open one, and the way to add more. */
+export function LooksSection({ ctl, detail, attachUpgrade }: { ctl: StudioLooks; detail: Detail; attachUpgrade: UpgradePrompt | null }) {
+  const { profile, styles } = detail;
+  const defaultLook = ctl.looks.find((look) => look.id === ctl.defaultId);
+  const newDraft = ctl.draft && ctl.draft.templateId === null ? ctl.draft : null;
+  const adder = ctl.canEdit && styles.available.length > 0
+    ? <StyleAdder profileId={profile.id} styles={styles.available} nextPosition={profile.templates.reduce((max, template) => Math.max(max, template.position + 1), 0)} />
+    : null;
+  const newLook = !ctl.canEdit ? (
+    attachUpgrade ? <LockedButton size="sm" variant="subtle" prompt={attachUpgrade}>New look</LockedButton> : null
+  ) : ctl.createBlocked ? (
+    ctl.createBlocked.upgrade ? <LockedButton size="sm" variant="subtle" prompt={ctl.createBlocked.upgrade}>New look</LockedButton> : null
+  ) : (
+    <Button size="sm" variant="subtle" onClick={() => ctl.chooseFromGallery("new")}>
+      <Plus size={14} /> New look
+    </Button>
+  );
+  const limitNote = ctl.canEdit && ctl.createBlocked && !ctl.createBlocked.upgrade ? (
+    <Text fontSize="13px" color="fg.muted">
+      {ctl.createBlocked.message} Delete a look to add another.
+    </Text>
+  ) : null;
+
+  if (ctl.looks.length === 0 && !newDraft) {
+    return (
+      <Panel title="Looks">
+        <EmptyState
+          icon={<LayoutTemplate size={18} />}
+          title="No looks yet"
+          description="A look is the brand's captions and title. New projects with this brand use its default look."
+          action={newLook || adder ? <Flex gap="2" wrap="wrap" justify="center">{newLook}{adder}</Flex> : undefined}
+        />
+        {limitNote}
+      </Panel>
+    );
+  }
+
+  return (
+    <Panel title="Looks" action={newLook || adder ? <Flex gap="2">{adder}{newLook}</Flex> : null}>
+      <Text fontSize="13px" color="fg.muted" mt="-2">
+        {plural(ctl.looks.length, "look")}
+        {defaultLook ? ` · new projects use ${defaultLook.name}` : ctl.canEdit ? " · make one the default from its menu" : ""}
+      </Text>
+      {limitNote}
+      <Grid templateColumns="repeat(auto-fill, minmax(104px, 1fr))" gap="3" rowGap="4">
+        {ctl.looks.map((look) => (
+          <LookTile key={look.id} ctl={ctl} look={look} profileId={profile.id} />
+        ))}
+        {newDraft ? (
+          <TileFrame
+            label={newDraft.input.name}
+            active
+            onOpen={ctl.openEditor}
+            chip={<CoverChip>New</CoverChip>}
+            thumb={<StyleThumb preset={newDraft.input.captionPreset} seed={newDraft.input.name} imageSizes="120px" />}
+          />
+        ) : null}
+      </Grid>
+      {ctl.editorOpen && ctl.draft ? <LookEditor ctl={ctl} draft={ctl.draft} detail={detail} /> : null}
+    </Panel>
+  );
+}
+
+function LookTile({ ctl, look, profileId }: { ctl: StudioLooks; look: Look; profileId: string }) {
+  const patch = useProfilePatch();
+  const { mutations, invalidate } = useBrandApi();
+  const { confirm, dialog } = useConfirm();
+  const { busy, run, put } = useMembershipChange(`Could not remove ${look.name}`);
+  const isDefault = look.id === ctl.defaultId;
+  const editing = ctl.draft?.templateId === look.id ? ctl.draft : null;
+  const preset = editing?.input.captionPreset ?? look.captionPreset;
+  const remove = useMutation({
+    mutationFn: () => mutations.deleteTemplate(look.id),
+    onSuccess: async () => {
+      ctl.forget(look.id);
+      toaster.create({ type: "success", title: `${look.name} deleted` });
+      await invalidate();
+    },
+    onError: (error) => toaster.create({ type: "error", title: "Could not delete the look", description: failureMessage(error) }),
+  });
+  async function confirmDelete() {
+    const confirmed = await confirm({
+      title: `Delete ${look.name}?`,
+      description: "Projects that already use it keep their captions. This can't be undone.",
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (confirmed) remove.mutate();
+  }
+  const actions = [
+    ctl.canEdit && !isDefault ? (
+      <Menu.Item key="default" value="default" onClick={() => void patch({ defaultTemplateId: look.id })}>
+        <Star size={14} /> Make default
+      </Menu.Item>
+    ) : null,
+    ctl.canManage ? (
+      <Menu.Item key="remove" value="remove" onClick={() => void run(() => put(profileId, { kind: "template", resourceId: look.id, position: 0, remove: true })).then((done) => done && ctl.forget(look.id))}>
+        <X size={14} /> Remove from brand
+      </Menu.Item>
+    ) : null,
+    ctl.canManage ? (
+      <Menu.Item key="delete" value="delete" color="danger.fg" onClick={() => void confirmDelete()}>
+        <Trash2 size={14} /> Delete
+      </Menu.Item>
+    ) : null,
+  ].filter(Boolean);
+  return (
+    <>
+      <TileFrame
+        label={look.name}
+        active={ctl.currentKey === look.id}
+        onOpen={() => ctl.open(look)}
+        chip={
+          <Stack gap="1" align="flex-start">
+            {isDefault ? <CoverChip icon={<Check size={12} />}>Default</CoverChip> : null}
+            {editing && isLookDraftDirty(editing) ? <CoverChip>Modified</CoverChip> : null}
+          </Stack>
+        }
+        thumb={<StyleThumb preset={preset} seed={look.id} imageSizes="120px" />}
+        menu={
+          actions.length > 0 ? (
+            <Menu.Root positioning={{ placement: "bottom-end", gutter: 4 }}>
+              <Menu.Trigger asChild>
+                <IconButton size="xs" variant="ghost" aria-label={`Actions for ${look.name}`} disabled={busy || remove.isPending}>
+                  <MoreVertical size={14} />
+                </IconButton>
+              </Menu.Trigger>
+              <Portal>
+                <Menu.Positioner>
+                  <Menu.Content>{actions}</Menu.Content>
+                </Menu.Positioner>
+              </Portal>
+            </Menu.Root>
+          ) : null
+        }
+      />
+      {dialog}
+    </>
+  );
+}
+
+function TileFrame({ label, active, onOpen, chip, thumb, menu }: { label: string; active: boolean; onOpen: () => void; chip: ReactNode; thumb: ReactNode; menu?: ReactNode }) {
+  return (
+    <Stack gap="1.5" minW="0" className="group">
+      <chakra.button
+        type="button"
+        aria-label={`Open ${label}`}
+        aria-pressed={active}
+        onClick={onOpen}
+        borderRadius="l2"
+        cursor="pointer"
+        textAlign="left"
+        _focusVisible={{ outline: "2px solid", outlineColor: "accent.solid", outlineOffset: "2px" }}
+      >
+        <Box position="relative" borderRadius="l2" overflow="hidden" outline="2px solid" outlineColor={active ? "accent.solid" : "transparent"} outlineOffset="2px" transition="outline-color 150ms ease">
+          {thumb}
+          <Box position="absolute" top="1.5" left="1.5" right="1.5" pointerEvents="none">
+            {chip}
+          </Box>
+        </Box>
+      </chakra.button>
+      <Flex align="center" justify="space-between" gap="1" minW="0" h="6">
+        <Text fontSize="13px" fontWeight="500" color={active ? "fg" : "fg.muted"} _groupHover={{ color: "fg" }} truncate>
+          {label}
+        </Text>
+        {menu}
+      </Flex>
+    </Stack>
+  );
+}
+
+/** The open look's controls, beside the live preview: its name, its catalog captions and every caption control. */
+function LookEditor({ ctl, draft, detail }: { ctl: StudioLooks; draft: LookDraft; detail: Detail }) {
+  const { profile, fonts, plan, access } = detail;
+  const fontRequirement = plan.customFonts;
+  return (
+    <Stack gap="5" pt="4">
+      <Flex align="center" gap="2" wrap="wrap">
+        <chakra.input
+          aria-label="Look name"
+          value={draft.input.name}
+          maxLength={60}
+          onChange={(event) => {
+            const name = event.target.value;
+            ctl.edit((input) => ({ ...input, name }));
+          }}
+          flex="1"
+          minW="160px"
+          h="9"
+          px="3"
+          bg="bg.soft"
+          color="fg"
+          fontSize="14px"
+          fontWeight="500"
+          borderWidth="1px"
+          borderColor="transparent"
+          borderRadius="control"
+          outline="none"
+          transition="background 120ms ease, border-color 120ms ease"
+          _hover={{ bg: "bg.softHover" }}
+          _focus={{ borderColor: "border.focus" }}
+        />
+        <Button size="sm" variant="subtle" onClick={() => ctl.chooseFromGallery("switch")}>
+          <Shuffle size={14} /> Change captions
+        </Button>
+        <IconButton size="sm" variant="ghost" aria-label="Close the look editor" onClick={ctl.closeEditor}>
+          <X size={16} />
+        </IconButton>
+      </Flex>
+      <BrandFontsProvider
+        fonts={fonts}
+        requirement={fontRequirement?.message ?? null}
+        upgrade={fontRequirement?.requiredTier ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", canManageBilling: access.canManageBilling } : null}
+      >
+        <LookControls
+          value={draft.input}
+          onChange={(next) => ctl.edit(() => next)}
+          palette={[profile.identity.primaryColor, profile.identity.secondaryColor, profile.identity.accentColor]}
+          preferredFontIds={profile.fonts.map((font) => font.id)}
+        />
+      </BrandFontsProvider>
+    </Stack>
+  );
+}
+
+/** The current look's title: its controls for an editor, where it sits for everyone else. */
+export function TitleSection({ ctl }: { ctl: StudioLooks }) {
+  const current = ctl.current;
+  if (!current) {
+    return (
+      <Panel title="Title">
+        <Text fontSize="13px" color="fg.muted">
+          The title comes with a look. Add a look to set it.
+        </Text>
+      </Panel>
+    );
+  }
+  const title = brandTitleOrDefault(current.title);
+  const lookName = (
+    <Text fontSize="12px" color="fg.muted" truncate maxW="200px">
+      {current.name}
+    </Text>
+  );
+  if (ctl.canEdit) {
+    return (
+      <TitleSettingsPanel
+        key={ctl.currentKey}
+        value={title}
+        action={lookName}
+        onChange={(change: Partial<BrandTitle>) => ctl.edit((input) => ({ ...input, title: { ...brandTitleOrDefault(input.title), ...change } }))}
+      />
+    );
+  }
+  const where = title.positionY <= 25 ? "top" : title.positionY >= 70 ? "bottom" : "middle";
+  return (
+    <Panel title="Title" action={lookName}>
+      <Text fontSize="13px" color="fg.muted">
+        {title.enabled
+          ? `New clips open with their AI title at the ${where}, ${title.durationSec === null ? "for the whole clip" : `for ${title.durationSec} s`}.`
+          : "New clips open without a title."}
+      </Text>
+    </Panel>
+  );
+}
+
+/** While a look has unsaved changes: its name, Reset, Save as new look and Save look, kept in view. */
+export function LookSaveBar({ ctl }: { ctl: StudioLooks }) {
+  const draft = ctl.draft;
+  if (!draft || !ctl.dirty) return null;
+  const isNew = draft.templateId === null;
+  const blocked = ctl.createBlocked;
+  const saveAsNew = isNew ? null : blocked ? (
+    blocked.upgrade ? <LockedButton size="sm" variant="subtle" prompt={blocked.upgrade}>Save as new look</LockedButton> : null
+  ) : (
+    <Button size="sm" variant="subtle" disabled={ctl.saving} onClick={() => ctl.save(true)}>
+      Save as new look
+    </Button>
+  );
+  const saveLook = isNew && blocked ? (
+    blocked.upgrade ? <LockedButton size="sm" prompt={blocked.upgrade}>Save look</LockedButton> : null
+  ) : (
+    <Button size="sm" loading={ctl.saving} onClick={() => ctl.save(false)}>
+      Save look
+    </Button>
+  );
+  return (
+    <Flex
+      position="sticky"
+      bottom="4"
+      zIndex="2"
+      align="center"
+      gap="2"
+      wrap="wrap"
+      px="4"
+      py="3"
+      borderRadius="l3"
+      bg="bg.raised"
+      animation="fade-up"
+      role="region"
+      aria-label="Unsaved look"
+    >
+      <Text flex="1" minW="120px" fontSize="13px" truncate>
+        <Text as="span" fontWeight="500">{draft.input.name.trim() || "New look"}</Text>
+        <Text as="span" color="fg.muted"> · {isNew ? "not saved yet" : "Modified"}</Text>
+      </Text>
+      <Button size="sm" variant="ghost" disabled={ctl.saving} onClick={ctl.reset}>
+        {isNew ? "Discard" : "Reset"}
+      </Button>
+      {saveAsNew}
+      {saveLook}
+    </Flex>
+  );
+}

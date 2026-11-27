@@ -1,27 +1,18 @@
 "use client";
 
-import { brandFontReference, useBrandFontLibrary } from "./brand-fonts";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Box, Flex, Grid, Stack, Text, chakra } from "@chakra-ui/react";
-import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, Palette } from "lucide-react";
+import { AlertCircle, ArrowLeft } from "lucide-react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
-import { Select } from "@narriflow/ui/components/select";
-import { Slider } from "@narriflow/ui/components/slider";
-import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
-import { ColorSwatchField } from "@narriflow/ui/components/color-swatch-field";
 import { PhoneFrame } from "@narriflow/ui/components/phone-frame";
 import { toaster } from "@narriflow/ui/components/toaster";
 import {
-  CAPTION_PICKER_FONT_NAMES,
   CAPTION_MOTIONS,
   CAPTION_POSITION_Y_DEFAULTS,
   CAPTION_PRESETS,
-  type NamedCaptionPreset,
-  applyBrandColorsToCaption,
-  applyCaptionPresetLook,
   brandColorsFromCaption,
   brandTitleOrDefault,
   brandTemplateInputSchema,
@@ -30,45 +21,15 @@ import {
   type BrandTemplateInput,
   type BrandTemplateSummary,
   type BrandTitle,
-  type CaptionAnimation,
-  type CaptionFontName,
-  type CaptionPreset,
-  type CaptionShadow,
 } from "@narriflow/validators";
-import { CaptionPresetPreview, CaptionSamplePreview } from "../../_shared/caption-preset-preview";
+import { CaptionSamplePreview } from "../../_shared/caption-preset-preview";
 import { CAPTION_BACKDROPS, captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "../../_shared/caption-preset-backdrops";
-import { PlanLimitNotice } from "../../_components/plan-limit-notice";
+import { LookGallery } from "../../_shared/look-gallery";
 import { Panel } from "./brand-kit-ui";
 import { failureMessage, useBrandApi, useIntent } from "./brand-api";
+import { LookControls } from "./look-controls";
+import { lookInputOf, withCatalogLook, type LookInput } from "./look-draft";
 import { TitlePreviewLayer, TitleSettingsPanel, titlePreviewLayer } from "./title-settings";
-
-const ANIMATION_OPTIONS = Object.entries(CAPTION_MOTIONS).map(([value, spec]) => ({
-  label: spec.label,
-  value: value as CaptionAnimation,
-}));
-
-const SHADOW_OPTIONS: { label: string; value: CaptionShadow }[] = [
-  { label: "None", value: "none" },
-  { label: "Soft", value: "soft" },
-  { label: "Hard", value: "hard" },
-  { label: "3D", value: "extrude" },
-];
-
-// Quick-pick swatches for caption colors — user color VALUES stay literal.
-const BRAND_SWATCHES = [
-  "#ffffff",
-  "#000000",
-  "#00ff88",
-  "#ffd400",
-  "#ff3355",
-  "#4a5af0",
-  "#00c2ff",
-  "#ff8a00",
-  "#b46bff",
-  "#1db954",
-  "#e5e5e5",
-  "#101318",
-];
 
 interface TemplateFormProps {
   mode: "create" | "edit";
@@ -77,51 +38,24 @@ interface TemplateFormProps {
   cancelHref: string;
 }
 
-function defaultCaption(): CaptionPreset {
-  return captionPresetSchema.parse({});
+function defaultInput(): LookInput {
+  const captionPreset = captionPresetSchema.parse({});
+  // Null is the built-in title default until the form changes it.
+  return { name: "Untitled style", captionPreset, ...brandColorsFromCaption(captionPreset), title: null };
 }
 
-function defaultInput(): BrandTemplateInput {
-  return {
-    name: "Untitled style",
-    captionPreset: defaultCaption(),
-    primaryColor: "#FFFFFF",
-    secondaryColor: "#00FF88",
-    accentColor: null,
-    // Null is the built-in title default until the form changes it.
-    title: null,
-  };
-}
-
+/**
+ * The style editor page for a caption style that belongs to no brand (a brand's
+ * looks are edited in its studio): the look gallery, the look's controls and
+ * its title beside a live phone preview.
+ */
 export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateFormProps) {
   const router = useRouter();
   const { mutations, invalidate } = useBrandApi();
   const createIntent = useIntent<BrandTemplateInput>();
   const [error, setError] = useState<string | null>(null);
   const [backdrop, setBackdrop] = useState<CaptionBackdrop | null>(null);
-
-  const [state, setState] = useState<BrandTemplateInput>(() => {
-    if (initialTemplate) {
-      return {
-        name: initialTemplate.name,
-        captionPreset: initialTemplate.captionPreset,
-        primaryColor: initialTemplate.primaryColor,
-        secondaryColor: initialTemplate.secondaryColor,
-        accentColor: initialTemplate.accentColor,
-        title: initialTemplate.title,
-      };
-    }
-    return defaultInput();
-  });
-
-  // Keep caption colors in sync with brand colors
-  // biome-ignore lint/correctness/useExhaustiveDependencies: brand colors intentionally drive the functional state update.
-  useEffect(() => {
-    setState((prev) => ({
-      ...prev,
-      captionPreset: applyBrandColorsToCaption(prev.captionPreset, prev.primaryColor, prev.secondaryColor),
-    }));
-  }, [state.primaryColor, state.secondaryColor]);
+  const [state, setState] = useState<LookInput>(() => (initialTemplate ? lookInputOf(initialTemplate) : defaultInput()));
 
   // Cmd/Ctrl+S saves, as in the Studio.
   const submitRef = useRef<() => void>(() => {});
@@ -135,23 +69,6 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  function update<K extends keyof BrandTemplateInput>(
-    key: K,
-    value: BrandTemplateInput[K],
-  ) {
-    setState((prev) => ({ ...prev, [key]: value }));
-  }
-
-  function updateCaption<K extends keyof CaptionPreset>(
-    key: K,
-    value: CaptionPreset[K],
-  ) {
-    setState((prev) => ({
-      ...prev,
-      captionPreset: { ...prev.captionPreset, [key]: value },
-    }));
-  }
 
   /** A title change; the first one turns the built-in default (null) into the template's own settings. */
   function updateTitle(patch: Partial<BrandTitle>) {
@@ -193,16 +110,12 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
   };
 
   /** A catalog look brings its own colors: they become the style's colors so the two never disagree. */
-  function applyLook(named: NamedCaptionPreset) {
-    setState((prev) => ({
-      ...prev,
-      ...brandColorsFromCaption(named.preset),
-      captionPreset: applyCaptionPresetLook(prev.captionPreset, named),
-    }));
+  function applyLook(id: string) {
+    const named = CAPTION_PRESETS.find((preset) => preset.id === id);
+    if (named) setState((prev) => withCatalogLook(prev, named, brandColorsFromCaption(named.preset)));
   }
 
-  const preset = state.captionPreset;
-  const matched = matchCaptionPreset(preset);
+  const matched = matchCaptionPreset(state.captionPreset);
 
   return (
     <Stack gap="8">
@@ -217,9 +130,9 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
               <chakra.input
                 aria-label="Style name"
                 value={state.name}
-                onChange={(event) => update("name", event.target.value)}
+                onChange={(event) => setState((prev) => ({ ...prev, name: event.target.value }))}
                 placeholder={mode === "create" ? "New style" : "Untitled style"}
-                maxLength={80}
+                maxLength={60}
                 textStyle="title"
                 fontSize={{ base: "22px", md: "28px" }}
                 w="full"
@@ -249,7 +162,7 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
             <Link href={cancelHref}>Cancel</Link>
           </Button>
           <Button loading={pending} onClick={handleSubmit}>
-            {mode === "create" ? "Create style" : "Save changes"}
+            {mode === "create" ? "Create style" : "Save style"}
           </Button>
         </Flex>
       </Flex>
@@ -264,106 +177,11 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
       >
         <Stack gap="5" minW="0">
           <Panel title="Caption look" action={<Text fontSize="12px" color={matched ? "fg.muted" : "accent.fg"} fontWeight="500">{matched ? matched.name : "Custom"}</Text>}>
-            <LookRail value={matched?.id ?? null} onChange={applyLook} />
+            <LookGallery value={matched?.id ?? null} onChange={applyLook} maxH="440px" />
           </Panel>
 
           <Panel title="Caption text">
-            <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="5">
-              {/* A Scene Style's template draws its own faces, which the list below does not carry. */}
-              {preset.scene ? null : <FontField preset={preset} onChange={(next) => update("captionPreset", next)} />}
-              <Select
-                label="Animation"
-                items={ANIMATION_OPTIONS}
-                value={preset.animation}
-                onValueChange={(value) => {
-                  if (value) updateCaption("animation", value as CaptionAnimation);
-                }}
-              />
-            </Grid>
-            <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="5">
-              <Slider
-                label="Font size"
-                showValueText
-                min={16}
-                max={200}
-                value={preset.fontSize}
-                onValueChange={(value) =>
-                  updateCaption(
-                    "fontSize",
-                    Array.isArray(value) ? (value[0] ?? 16) : value,
-                  )
-                }
-              />
-              <Slider
-                label="Outline"
-                showValueText
-                min={0}
-                max={16}
-                value={preset.outlineWidth}
-                onValueChange={(value) =>
-                  updateCaption(
-                    "outlineWidth",
-                    Array.isArray(value) ? (value[0] ?? 0) : value,
-                  )
-                }
-              />
-            </Grid>
-            <Flex gap="5" wrap="wrap">
-              <FieldGroup label="Position">
-                <SegmentedControl
-                  aria-label="Caption position"
-                  items={[{ label: "Top", value: "top" }, { label: "Center", value: "center" }, { label: "Bottom", value: "bottom" }]}
-                  value={preset.position}
-                  onValueChange={(value) =>
-                    updateCaption("position", value as "top" | "center" | "bottom")
-                  }
-                />
-              </FieldGroup>
-              <FieldGroup label="Shadow">
-                <SegmentedControl
-                  aria-label="Caption shadow"
-                  items={SHADOW_OPTIONS}
-                  value={preset.shadow}
-                  onValueChange={(value) => updateCaption("shadow", value as CaptionShadow)}
-                />
-              </FieldGroup>
-              <FieldGroup label="Case">
-                <SegmentedControl
-                  aria-label="Text transform"
-                  items={[{ label: "Aa", value: "none" }, { label: "AA", value: "uppercase" }, { label: "aa", value: "lowercase" }, { label: "Aa Bb", value: "capitalize" }]}
-                  value={preset.textTransform ?? "none"}
-                  onValueChange={(value) =>
-                    updateCaption(
-                      "textTransform",
-                      value as "none" | "uppercase" | "lowercase" | "capitalize",
-                    )
-                  }
-                />
-              </FieldGroup>
-            </Flex>
-          </Panel>
-
-          <Panel title="Colors">
-            <Flex gap="5" wrap="wrap">
-              <ColorSwatchField
-                label="Text"
-                value={state.primaryColor}
-                swatches={BRAND_SWATCHES}
-                onChange={(value) => update("primaryColor", value.toUpperCase())}
-              />
-              <ColorSwatchField
-                label="Highlight"
-                value={state.secondaryColor}
-                swatches={BRAND_SWATCHES}
-                onChange={(value) => update("secondaryColor", value.toUpperCase())}
-              />
-              <ColorSwatchField
-                label="Accent"
-                value={state.accentColor ?? "#000000"}
-                swatches={BRAND_SWATCHES}
-                onChange={(value) => update("accentColor", value.toUpperCase())}
-              />
-            </Flex>
+            <LookControls value={state} onChange={setState} />
           </Panel>
 
           <TitleSettingsPanel value={brandTitleOrDefault(state.title)} onChange={updateTitle} />
@@ -387,159 +205,12 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
   );
 }
 
-function FieldGroup({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <Stack gap="1.5" align="flex-start">
-      <Text fontSize="13px" fontWeight="500" color="fg">
-        {label}
-      </Text>
-      {children}
-    </Stack>
-  );
-}
-
-/** Every catalog look playing its sample; choosing one restyles the caption and its colors. */
-function LookRail({ value, onChange }: { value: string | null; onChange: (named: NamedCaptionPreset) => void }) {
-  const rail = useRef<HTMLDivElement>(null);
-  function scroll(direction: -1 | 1) {
-    rail.current?.scrollBy({
-      left: direction * 320,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-    });
-  }
-  return (
-    <Box position="relative">
-      <Flex
-        ref={rail}
-        gap="2.5"
-        overflowX="auto"
-        pb="1"
-        pt="1"
-        px="1"
-        mx="-1"
-        css={{ scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" }, scrollSnapType: "x proximity" }}
-      >
-        {CAPTION_PRESETS.map((named) => {
-          const selected = value === named.id;
-          return (
-            <chakra.button
-              key={named.id}
-              type="button"
-              aria-label={named.name}
-              aria-pressed={selected}
-              onClick={() => onChange(named)}
-              flexShrink={0}
-              w="84px"
-              textAlign="left"
-              cursor="pointer"
-              scrollSnapAlign="start"
-              className="group"
-            >
-              <Box
-                position="relative"
-                borderRadius="10px"
-                overflow="hidden"
-                outline="2px solid"
-                outlineColor={selected ? "accent.solid" : "transparent"}
-                outlineOffset="2px"
-                transition="outline-color 150ms ease"
-              >
-                <CaptionPresetPreview
-                  namedPreset={named}
-                  aspectRatio="9 / 16"
-                  captionTopPct={named.preset.positionY ?? CAPTION_POSITION_Y_DEFAULTS[named.preset.position]}
-                  boost={1.35}
-                  imageSizes="84px"
-                />
-                {selected ? (
-                  <Flex position="absolute" top="1.5" right="1.5" boxSize="4.5" borderRadius="full" bg="accent.solid" color="accent.contrast" align="center" justify="center">
-                    <Check size={11} strokeWidth={3} />
-                  </Flex>
-                ) : null}
-              </Box>
-              <Text mt="1.5" fontSize="12px" fontWeight="500" color={selected ? "fg" : "fg.muted"} _groupHover={{ color: "fg" }} truncate>
-                {named.name}
-              </Text>
-            </chakra.button>
-          );
-        })}
-      </Flex>
-      {([-1, 1] as const).map((direction) => (
-        <IconButton
-          key={direction}
-          size="xs"
-          variant="subtle"
-          borderRadius="full"
-          aria-label={direction === -1 ? "Previous looks" : "Next looks"}
-          position="absolute"
-          top="calc(50% - 22px)"
-          {...(direction === -1 ? { left: "-3" } : { right: "-3" })}
-          bg="bg.raised"
-          _hover={{ bg: "bg.raised", color: "fg" }}
-          display={{ base: "none", md: "inline-flex" }}
-          onClick={() => scroll(direction)}
-        >
-          {direction === -1 ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-        </IconButton>
-      ))}
-    </Box>
-  );
-}
-
-const BUILT_IN = "builtin:";
-const BRAND = "brand:";
-
-/** One font picker: the built-in faces and the workspace's uploaded fonts together. */
-function FontField({ preset, onChange }: { preset: CaptionPreset; onChange: (next: CaptionPreset) => void }) {
-  const { fonts, requirement, upgrade } = useBrandFontLibrary();
-  const choices = requirement ? [] : fonts.filter((font) => font.insertable !== false && font.accessUrl && font.face);
-  const current = preset.fontAsset ? fonts.find((font) => font.id === preset.fontAsset?.id && font.fingerprint === preset.fontAsset.fingerprint) : undefined;
-  const retained = preset.fontAsset && !choices.some((font) => font.id === preset.fontAsset?.id);
-  const items = [
-    ...CAPTION_PICKER_FONT_NAMES.map((name) => ({ label: name, value: `${BUILT_IN}${name}` })),
-    ...(retained && preset.fontAsset ? [{ label: `${current?.family ?? "Retained font"} · saved in this style`, value: `${BRAND}${preset.fontAsset.id}`, icon: <Palette size={13} /> }] : []),
-    ...choices.map((font) => ({ label: `${font.family} · ${font.style}`, value: `${BRAND}${font.id}`, icon: <Palette size={13} /> })),
-  ];
-  return (
-    <Stack gap="1.5">
-      <Select
-        label="Font"
-        items={items}
-        value={preset.fontAsset ? `${BRAND}${preset.fontAsset.id}` : `${BUILT_IN}${preset.fontName}`}
-        onValueChange={(value) => {
-          if (value.startsWith(BUILT_IN)) {
-            onChange({ ...preset, fontName: value.slice(BUILT_IN.length) as CaptionFontName, fontAsset: null });
-            return;
-          }
-          const font = choices.find((choice) => `${BRAND}${choice.id}` === value);
-          if (font) onChange({ ...preset, fontName: "Montserrat", fontAsset: brandFontReference(font) });
-        }}
-      />
-      {requirement ? (
-        <PlanLimitNotice message={requirement} upgrade={upgrade} />
-      ) : preset.fontAsset && !current?.accessUrl ? (
-        <Text fontSize="12px" color="fg.muted">Font file unavailable. The built-in font is used in preview and export.</Text>
-      ) : choices.length === 0 ? (
-        <Text fontSize="12px" color="fg.muted">
-          <Link href="/brand-kit?tab=fonts"><Text as="span" color="fg" fontWeight="500" textDecoration="underline" textUnderlineOffset="3px">Upload a font</Text></Link> to use your own.
-        </Text>
-      ) : null}
-    </Stack>
-  );
-}
-
 function TemplatePreview({
   input,
   backdrop,
   onBackdrop,
 }: {
-  input: BrandTemplateInput;
+  input: LookInput;
   backdrop: CaptionBackdrop | null;
   onBackdrop: (backdrop: CaptionBackdrop) => void;
 }) {

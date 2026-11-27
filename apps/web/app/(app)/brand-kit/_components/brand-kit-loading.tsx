@@ -88,7 +88,7 @@ function SliderLoading({ label }: { label: string }) {
 
 /**
  * The caption style editor (`TemplateForm`) shared by /brand-kit/styles/new and
- * /brand-kit/styles/[id]: title row, the Look/Text/Colors panels, and the phone preview.
+ * /brand-kit/styles/[id]: title row, the look gallery and caption text panels, and the phone preview.
  */
 export function StyleEditorLoading({ mode }: { mode: "create" | "edit" }) {
   const create = mode === "create";
@@ -120,20 +120,28 @@ export function StyleEditorLoading({ mode }: { mode: "create" | "edit" }) {
 
       <Grid templateColumns={{ base: "1fr", lg: "minmax(0, 1fr) 340px" }} gap={{ base: "8", lg: "10" }} alignItems="start">
         <Stack gap="5" minW="0">
-          <Panel title="Look" action={<Bone h="3" w="16" />}>
-            <Flex gap="2.5" overflow="hidden" py="1">
-              {Array.from({ length: 10 }, (_, index) => (
-                <Box key={index} flexShrink={0} w="84px">
-                  <Bone aspectRatio={9 / 16} borderRadius="10px" />
-                  <Flex h="4.5" mt="1.5" align="center">
-                    <Bone h="3" w="12" />
-                  </Flex>
-                </Box>
-              ))}
-            </Flex>
+          <Panel title="Caption look" action={<Bone h="3" w="16" />}>
+            <Stack gap="3">
+              <Bone h="8" borderRadius="control" />
+              <Flex gap="1.5" overflow="hidden">
+                {Array.from({ length: 7 }, (_, index) => (
+                  <Bone key={index} h="7" w="16" flexShrink={0} borderRadius="full" />
+                ))}
+              </Flex>
+              <Grid templateColumns="repeat(auto-fill, minmax(112px, 1fr))" gap="3" rowGap="4" maxH="440px" overflow="hidden">
+                {Array.from({ length: 8 }, (_, index) => (
+                  <Box key={index}>
+                    <Bone aspectRatio={4 / 5} borderRadius="l2" />
+                    <Flex h="4.5" mt="1.5" align="center">
+                      <Bone h="3" w="12" />
+                    </Flex>
+                  </Box>
+                ))}
+              </Grid>
+            </Stack>
           </Panel>
 
-          <Panel title="Text">
+          <Panel title="Caption text">
             <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="5">
               <FieldLoading label="Font">
                 <Bone h="9" borderRadius="control" />
@@ -157,11 +165,8 @@ export function StyleEditorLoading({ mode }: { mode: "create" | "edit" }) {
                 <Bone h="9" w="52" borderRadius="control" />
               </FieldLoading>
             </Flex>
-          </Panel>
-
-          <Panel title="Colors">
             <Flex gap="5" wrap="wrap">
-              {["Text", "Highlight", "Accent"].map((label) => (
+              {["Text", "Highlight"].map((label) => (
                 <FieldLoading key={label} label={label}>
                   <Bone h="9" w="32" borderRadius="control" />
                 </FieldLoading>

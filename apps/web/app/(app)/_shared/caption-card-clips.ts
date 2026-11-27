@@ -21,3 +21,11 @@ export const CAPTION_CARD_CLIPS: Readonly<Record<string, CaptionCardClipEntry>> 
 export function presetHasCardClip(preset: CaptionPreset): boolean {
   return preset.dynamic !== undefined || preset.scene !== undefined;
 }
+
+/**
+ * Whether this preset's card has a recorded clip to play. A carded style whose clip is not recorded yet (a style
+ * added before `cards:render` ran) draws its sample live instead, which pauses off-screen like every live sample.
+ */
+export function hasRecordedCardClip(named: { id: string; preset: CaptionPreset }): boolean {
+  return presetHasCardClip(named.preset) && CAPTION_CARD_CLIPS[named.id] !== undefined;
+}

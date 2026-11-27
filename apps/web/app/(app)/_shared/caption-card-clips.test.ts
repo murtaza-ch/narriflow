@@ -32,3 +32,14 @@ describe("caption card clips", () => {
     expect(mismatched.map((named) => named.id), `update the manifest: ${RENDER}`).toEqual([]);
   });
 });
+
+describe("a look without a recorded clip", () => {
+  test("plays its live sample: only a recorded carded style plays a clip", async () => {
+    const { hasRecordedCardClip } = await import("./caption-card-clips");
+    const carded = CAPTION_PRESETS.find((named) => presetHasCardClip(named.preset) && CAPTION_CARD_CLIPS[named.id])!;
+    const classic = CAPTION_PRESETS.find((named) => !presetHasCardClip(named.preset))!;
+    expect(hasRecordedCardClip(carded)).toBe(true);
+    expect(hasRecordedCardClip({ ...carded, id: "not-recorded-yet" })).toBe(false);
+    expect(hasRecordedCardClip(classic)).toBe(false);
+  });
+});

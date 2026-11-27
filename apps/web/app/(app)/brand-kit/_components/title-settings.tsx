@@ -30,7 +30,7 @@ const isChoice = (durationSec: number | null) => durationSec === null || (DURATI
 const positionOf = (positionY: number): TitlePosition | null =>
   (Object.keys(TITLE_POSITIONS) as TitlePosition[]).find((key) => TITLE_POSITIONS[key] === positionY) ?? null;
 
-export function TitleSettingsPanel({ value, onChange }: { value: BrandTitle; onChange: (patch: Partial<BrandTitle>) => void }) {
+export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTitle; onChange: (patch: Partial<BrandTitle>) => void; action?: ReactNode }) {
   // "Custom" stays chosen while a typed duration happens to equal a choice; a stored odd value opens on it.
   const [customDuration, setCustomDuration] = useState(() => !isChoice(value.durationSec));
   // A position the form did not set (stored by another client) stays selectable as "Custom".
@@ -39,7 +39,7 @@ export function TitleSettingsPanel({ value, onChange }: { value: BrandTitle; onC
   const positionKey = positionOf(value.positionY) ?? "custom";
 
   return (
-    <Panel title="Title">
+    <Panel title="Title" action={action}>
       <Text fontSize="13px" color="fg.muted" mt="-3">
         The clip&apos;s AI title, drawn over its opening seconds. Separate from captions; editable per clip in the Studio.
       </Text>
