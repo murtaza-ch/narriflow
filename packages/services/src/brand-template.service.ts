@@ -10,6 +10,7 @@ import {
   brandTitleSchema,
   captionPresetSchema,
   DEFAULT_CAPTION_PRESET,
+  hasFeature,
   type BrandLogo,
   type BrandTemplateCreateInput,
   type BrandTemplateSnapshot,
@@ -30,6 +31,30 @@ import { getOperationReceiptExecutor } from "./operation-receipt-runtime";
 import { requirePrisma } from "./require-prisma";
 
 const FALLBACK_BUILT_IN_KEY = "karaoke";
+
+/**
+ * The Workspace default look, read two ways. `defaultId` is the stored
+ * default (null until someone sets one, or once it is deleted): what the
+ * gallery marks and the default setter changes. `effectiveDefaultId` is what
+ * intake would apply to a clip with no brand (`resolveSnapshotForUser`): the
+ * stored default, else the seeded fallback built-in that first use makes the
+ * default. A custom default the plan no longer applies is refused at intake,
+ * so it is no effective default. Previews read `effectiveDefaultId` only; an
+ * import never submits it, so a later default still applies.
+ */
+export function templateDefaults(
+  storedDefaultId: string | null,
+  templates: ReadonlyArray<{ id: string; isBuiltIn: boolean; builtInKey: string | null }>,
+  customTemplatesAllowed: boolean,
+): { defaultId: string | null; effectiveDefaultId: string | null } {
+  if (storedDefaultId) {
+    const stored = templates.find((template) => template.id === storedDefaultId);
+    if (!stored) return { defaultId: null, effectiveDefaultId: null };
+    return { defaultId: stored.id, effectiveDefaultId: stored.isBuiltIn || customTemplatesAllowed ? stored.id : null };
+  }
+  const fallback = templates.find((template) => template.isBuiltIn && template.builtInKey === FALLBACK_BUILT_IN_KEY);
+  return { defaultId: null, effectiveDefaultId: fallback?.id ?? null };
+}
 
 type BrandWorkspaceContext = { workspaceId: string; actorUserId: string };
 
@@ -228,8 +253,9 @@ export class BrandTemplateService {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
     defaultId: string | null;
+    effectiveDefaultId: string | null;
   }> {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
     const prisma = this.requirePrisma();
     const [builtIns, mine, user] = await Promise.all([
       prisma.brandTemplate.findMany({
@@ -246,7 +272,7 @@ export class BrandTemplateService {
     return {
       builtIns: builtIns.map(toSummary),
       mine: mine.map(toSummary),
-      defaultId: user?.defaultBrandTemplateId ?? null,
+      ...templateDefaults(user?.defaultBrandTemplateId ?? null, [...builtIns, ...mine], hasFeature(actor.pricingTier, "brand.customTemplates")),
     };
   }
 

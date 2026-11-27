@@ -31,7 +31,6 @@ import {
   acceptedRecipe,
   acceptedRecipeSchema,
   buildRecipeGenerationContext,
-  recipeColumn,
   sourceLanguageInputSchema,
   type FinishingSettings,
   type OpenUploadSessionInput as ValidatedOpenUploadSessionInput,
@@ -67,7 +66,8 @@ import {
 } from "./r2-storage";
 import { workspaceService } from "./workspace.service";
 import { emitUploadIntakeFinished } from "./operation-finished";
-import { finishingColumn } from "./generation-finishing";
+import { intakeContentPackData } from "./generation-finishing";
+import { admitFirstPartyFinishing } from "./first-party-finishing";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { requirePrisma } from "./require-prisma";
 
@@ -543,6 +543,10 @@ export interface OpenUploadSessionInput {
    * it once, after the replay lookup, and freezes its settings onto the
    * session. The Recipe's ID is fingerprinted, never its revision. */
   recipe?: RecipeUse;
+  /** Acceptance checks for a new session only: run after the replay lookup
+   * finds none and before anything is reserved. A resumed session keeps what
+   * it was opened with. Not part of the fingerprint. */
+  admitNew?: () => Promise<void>;
   /** Browser media metadata; reserved at admission, never trusted to settle. */
   declaredDurationSeconds?: number | null;
   transfer?: "auto" | "single";
@@ -1755,7 +1759,8 @@ export function createUploadSessionModule(
         return resumeExisting(existing);
       }
 
-      // A named Recipe is read only now that no session exists for this key.
+      // A named Recipe is read, and new-acceptance checks run, only now that no session exists for this key.
+      await requested.admitNew?.();
       const recipe = requested.recipe ? await requested.recipe.resolve() : null;
       const input: OpenUploadSessionInput = recipe
         ? {
@@ -3737,9 +3742,7 @@ export const prismaUploadSessionPersistence: UploadSessionPersistence = {
         const createdPack = await tx.contentPack.create({
           data: {
             projectId: current.preallocatedProjectId,
-            ...contentPack,
-            ...finishingColumn(generation),
-            ...recipeColumn(generation),
+            ...intakeContentPackData({ ...generation, contentPack }),
           },
         });
         const ingest = getIngestJobLifecycle();
@@ -4421,10 +4424,14 @@ export class UploadSessionService {
   async open(
     scope: ActorScope,
     input: ValidatedOpenUploadSessionInput,
-    options: { recipe?: RecipeUse } = {},
+    /** `firstParty`: the browser's own upload form, whose Finishing is admitted here.
+     * Integrations admit theirs under their own transport rules first. */
+    options: { recipe?: RecipeUse; firstParty?: boolean } = {},
   ) {
     const startedAt = performance.now();
     const parsed = openUploadSessionSchema.parse(input);
+    const finishing = options.firstParty ? parsed.generationContext?.finishing : undefined;
+    const contentPack = parsed.generationContext?.contentPack;
     // Only integrations name a Recipe; the browser always sends its settings.
     if (parsed.recipeId !== options.recipe?.id) {
       throw new ExpectedDomainFailureError({
@@ -4452,6 +4459,7 @@ export class UploadSessionService {
       generation: parsed.generationContext ?? null,
       notifyOnComplete: parsed.notifyOnComplete,
       ...(options.recipe && { recipe: options.recipe }),
+      ...(finishing && contentPack && { admitNew: () => admitFirstPartyFinishing(scope, finishing, contentPack.defaultAspectRatio) }),
       declaredDurationSeconds: parsed.declaredDurationSeconds ?? null,
       transfer: parsed.transfer,
     });

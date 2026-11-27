@@ -15,7 +15,8 @@ import {
 } from "@narriflow/validators";
 import {
   driveCommitRequestSchema,
-  generationSetupSchema,
+  generationDraftSaveSchema,
+  generationFinalizeSchema,
   linkCommitRequestSchema,
   linkMetadataQuerySchema,
   rssImportRequestSchema,
@@ -53,16 +54,22 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
   return createRouteApp(access)
     .get("/ingest/configuration", async (c) => {
       const actor = getActor(c);
-      const [brandTemplates, brandProfiles, defaultBrandProfileId, usageSummary, recipes] = await Promise.all([
+      const [brandTemplates, brandProfiles, defaultBrandProfileId, usageSummary, { recipes, defaultRecipeId }] = await Promise.all([
         brandTemplateService.list(actor),
         brandProfileService.list(actor, { limit: PICKER_PROFILE_LIMIT, includeDeleted: false }),
         brandProfileService.getApplicableDefaultId(actor),
         projectService.getUsageSummary(actor),
-        recipeService.list(actor),
+        recipeService.listWithDefault(actor),
       ]);
       const youtubeImport = await deps.youtubeImportCapability(actor.workspaceId);
       return c.json(
-        { brandTemplates, brandProfiles: { items: brandProfiles, defaultId: defaultBrandProfileId }, usageSummary, recipes, youtubeImport },
+        {
+          brandTemplates,
+          brandProfiles: { items: brandProfiles, defaultId: defaultBrandProfileId },
+          usageSummary,
+          recipes: { items: recipes, defaultId: defaultRecipeId },
+          youtubeImport,
+        },
         200,
       );
     })
@@ -78,19 +85,19 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     // Step 1 (Commit). The commit token is the intake's own idempotency identity:
     // a repeated submit returns the Project the first one created.
     .post("/ingest/link", validate("json", linkCommitRequestSchema), async (c) => {
-      const input = c.req.valid("json");
+      const { draft, ...input } = c.req.valid("json");
       const title = input.title?.trim() || (await projectService.fetchLinkTitle(input.url)) || undefined;
-      const response = await projectService.queueLinkIngest(getActor(c), { ...input, title });
+      const response = await projectService.queueLinkIngest(getActor(c), { ...input, title }, { draft });
       return c.json(response, 202);
     })
 
     // The Drive access token is request data only: it is sealed on the Ingest Job and never returned or logged.
     .post("/ingest/drive", validate("json", driveCommitRequestSchema), async (c) => {
-      const input = c.req.valid("json");
+      const { draft, ...input } = c.req.valid("json");
       const response = await projectService.queueDriveIngest(getActor(c), {
         ...input,
         title: input.title?.trim() || undefined,
-      });
+      }, { draft });
       return c.json(response, 202);
     })
 
@@ -105,8 +112,8 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     })
 
     .post("/ingest/rss/import", validate("json", rssImportRequestSchema), async (c) => {
-      const { contentPack, languageCode, ...episode } = c.req.valid("json");
-      const response = await projectService.importFromRss(getActor(c), episode, { contentPack, languageCode });
+      const { contentPack, languageCode, finishing, ...episode } = c.req.valid("json");
+      const response = await projectService.importFromRss(getActor(c), episode, { contentPack, languageCode, finishing });
       return c.json(response, 202);
     })
 
@@ -133,24 +140,24 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
       return c.json({ ok: true as const, ...retried }, 200);
     })
 
-    // Draft and finalize are separate acceptances: a draft is a naturally idempotent
-    // replacement, finalize claims the run once.
-    .put("/projects/:id/generation/draft", validate("json", generationSetupSchema), async (c) => {
-      const { contentPack, languageCode } = c.req.valid("json");
-      const saved = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), contentPack, languageCode);
-      return c.json({ ok: true as const, saved }, 200);
+    // Draft and finalize are separate acceptances: a draft replaces the version it
+    // names, finalize commits once and always answers with the committed settings.
+    .put("/projects/:id/generation/draft", validate("json", generationDraftSaveSchema), async (c) => {
+      const { expectedVersion, ...draft } = c.req.valid("json");
+      const result = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), draft, expectedVersion);
+      return c.json({ ok: true as const, ...result }, 200);
     })
 
-    .post("/projects/:id/generation/finalize", validate("json", generationSetupSchema), async (c) => {
-      const { contentPack, languageCode } = c.req.valid("json");
-      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), contentPack, languageCode);
+    .post("/projects/:id/generation/finalize", validate("json", generationFinalizeSchema), async (c) => {
+      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), c.req.valid("json"));
       return c.json({ ok: true as const, ...result }, 200);
     })
 
     // Upload Sessions keep their native client key, multipart bounds and resume;
     // reconciliation and compensation answer 202 with Retry-After.
     .post("/upload-sessions/open", validate("json", openUploadSessionSchema), async (c) => {
-      const outcome = await uploadSessionService.open(getActor(c), c.req.valid("json"));
+      // The browser's own form: its Finishing is admitted with the new session.
+      const outcome = await uploadSessionService.open(getActor(c), c.req.valid("json"), { firstParty: true });
       if (outcome.outcome === "reconciling") {
         c.header("Retry-After", String(outcome.retryAfterSeconds));
         return c.json(outcome, 202);

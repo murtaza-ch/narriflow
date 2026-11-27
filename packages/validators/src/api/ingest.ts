@@ -3,17 +3,22 @@ import { type ContentPack, contentPackSchema } from "../content-pack";
 import { driveIngestSchema, rssImportSchema } from "../ingest";
 import { sourceLanguageInputSchema } from "../language";
 import { detectLinkProvider, linkIngestSchema } from "../link-providers";
+import { finishingSettingsSchema } from "../finishing";
+import { type DraftFinishing, type GenerationDraftInput, generationDraftSchema, type StoredGenerationDraft } from "../generation-draft";
 
 // Commit token: the browser mints one per import before its first attempt. It is the
 // intake's native idempotency identity (a repeated submit collapses on the Project),
 // so the first-party routes require it instead of accepting an unprotected create.
 
+// Commit carries the full Configure draft, so the first draft is written with
+// the Project: a reload right after Commit reopens Configure as it was set.
+
 /** `POST /api/ingest/link`: Step 1 (Commit) of a pasted link. */
-export const linkCommitRequestSchema = linkIngestSchema.required({ commitToken: true });
+export const linkCommitRequestSchema = linkIngestSchema.required({ commitToken: true }).extend({ draft: generationDraftSchema });
 export type LinkCommitRequest = z.infer<typeof linkCommitRequestSchema>;
 
 /** `POST /api/ingest/drive`: Step 1 (Commit) of a Google Drive Picker file. The access token is request data only. */
-export const driveCommitRequestSchema = driveIngestSchema.required({ commitToken: true });
+export const driveCommitRequestSchema = driveIngestSchema.required({ commitToken: true }).extend({ draft: generationDraftSchema });
 export type DriveCommitRequest = z.infer<typeof driveCommitRequestSchema>;
 
 /** `GET /api/ingest/link/metadata`: the link whose title the Commit step shows. */
@@ -30,14 +35,20 @@ export const linkMetadataQuerySchema = z
   .strict();
 export type LinkMetadataQuery = z.infer<typeof linkMetadataQuerySchema>;
 
-/** The Step 2 (Configure) settings, sent to save a draft or to finalize. The Project is the path. */
-export const generationSetupSchema = z
-  .object({
-    contentPack: contentPackSchema,
-    languageCode: sourceLanguageInputSchema,
-  })
-  .strict();
-export type GenerationSetupInput = z.infer<typeof generationSetupSchema>;
+/** `PUT /api/projects/:id/generation/draft`: a Configure draft save, made
+ * against the draft version this tab last saw. The Project is the path. */
+export const generationDraftSaveSchema = generationDraftSchema.extend({ expectedVersion: z.number().int().min(0) }).strict();
+export type GenerationDraftSaveInput = z.input<typeof generationDraftSaveSchema>;
+
+/** What a draft save did. `stale`: another save landed first; `closed`: the settings are committed. */
+export type GenerationDraftSaveResult =
+  | { saved: true; version: number }
+  | { saved: false; reason: "stale"; version: number }
+  | { saved: false; reason: "closed" };
+
+/** `POST /api/projects/:id/generation/finalize`: Configure's settings, committed once. */
+export const generationFinalizeSchema = generationDraftSchema;
+export type GenerationFinalizeInput = GenerationDraftInput;
 
 /** `POST /api/ingest/rss/import`: the feed episode plus the generation settings chosen with it. */
 export const rssImportRequestSchema = rssImportSchema
@@ -45,6 +56,7 @@ export const rssImportRequestSchema = rssImportSchema
   .extend({
     contentPack: contentPackSchema,
     languageCode: sourceLanguageInputSchema,
+    finishing: finishingSettingsSchema.optional(),
   })
   .strict();
 export type RssImportRequest = z.infer<typeof rssImportRequestSchema>;
@@ -73,6 +85,47 @@ export interface LinkResumeData {
   /** The ingest is a Google Drive Picker import, which can't be retried. */
   ingestFromDrivePicker: boolean;
   contentPack: ContentPack;
+  /** The draft's Finishing switch, on or off; null when the import has none. */
+  finishing: DraftFinishing | null;
+  /** The version the next draft save is made against. */
+  draftVersion: number;
+  /** Only the person who started the import commits its Finishing. */
+  canCommitFinishing: boolean;
+}
+
+/** What the committed import does with Finishing, whoever committed it. */
+export type FinalizeFinishingOutcome =
+  /** It runs once the clips are ready. */
+  | "applied"
+  /** Someone other than the person who started the import committed it, so it runs without Finishing. */
+  | "dropped_not_creator"
+  /** The person switched it off for this import. */
+  | "skipped"
+  /** The import has no Finishing. */
+  | "none";
+
+/** A start refused after the settings were committed, as the API's failure body states it. */
+export interface FinalizeStartFailure {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+  retryAfterSeconds?: number;
+}
+
+/**
+ * What finalizing Configure answers, on the first call and on every replay:
+ * the settings the import committed (which can be another finalizer's), what
+ * it does with Finishing, and whether the generation started. `startFailure`
+ * is a refusal of the start itself; the settings stay committed and a retry
+ * starts them.
+ */
+export interface FinalizeSetupResult {
+  started: boolean;
+  ingestStatus: string;
+  workflowRunId?: string;
+  committed: StoredGenerationDraft;
+  finishing: FinalizeFinishingOutcome;
+  startFailure?: FinalizeStartFailure;
 }
 
 /**

@@ -474,8 +474,33 @@
                 ],
                 "minimum": 0,
                 "default": null
+              },
+              "platformTargets": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "youtube_shorts",
+                    "instagram_reels",
+                    "facebook_reels"
+                  ]
+                },
+                "minItems": 1,
+                "description": "Platforms the clips are picked and written for"
+              },
+              "toneConstraints": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Tone the clip copy keeps to, such as concise or conversational"
               }
             },
+            "required": [
+              "platformTargets",
+              "toneConstraints"
+            ],
             "additionalProperties": false
           },
           "finishing": {

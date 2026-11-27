@@ -4,9 +4,9 @@ import { socialPlatformSchema } from "./social";
 
 /** Finishing: when a generation completes, export its best clips with the
  * Brand Profile applied and write assisted copy for chosen platforms, then
- * leave the Project ready to review. One schema serves Autopilot rules (saved
- * on the rule) and REST/MCP requests (passed inline); both are frozen at
- * generation admission. */
+ * leave the Project ready to review. One schema serves Recipes (and so
+ * Autopilot rules), REST/MCP requests and browser imports (passed inline); all
+ * are frozen at generation admission. */
 
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
 

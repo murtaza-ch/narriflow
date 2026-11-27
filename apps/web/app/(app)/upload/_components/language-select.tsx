@@ -52,10 +52,11 @@ const languageItems = LANGUAGE_OPTIONS.map((option) => {
 interface LanguageSelectProps {
   value: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 }
 
 /** Speech-language picker with an accessible name and leading language icon. */
-export function LanguageSelect({ value, onChange }: LanguageSelectProps) {
+export function LanguageSelect({ value, onChange, disabled = false }: LanguageSelectProps) {
   return (
     <Select
       ariaLabel="Speech language"
@@ -66,6 +67,7 @@ export function LanguageSelect({ value, onChange }: LanguageSelectProps) {
         if (next) onChange(next);
       }}
       placeholder="Select language"
+      disabled={disabled}
       size="md"
     />
   );

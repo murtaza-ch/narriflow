@@ -7,7 +7,7 @@ const now = new Date("2026-10-30T00:00:00Z");
 function empty(): Row {
   return {
     status: "pending_payment", pricingTier: "free", ownerUserId: "creator", personalOwnerUserId: null,
-    avatarStorageKey: null, defaultBrandProfileId: null, defaultBrandTemplateId: null,
+    avatarStorageKey: null, defaultBrandProfileId: null, defaultBrandTemplateId: null, defaultRecipeId: null,
     members: [{ userId: "creator", role: "owner" }], _count: Object.fromEntries(Object.keys(pendingBusinessWorkspaceSelection._count.select).map((key) => [key, 0])), createdAt: now,
     performanceGuidance: null, workspaceEventCounter: null,
     billingAccount: { canonicalSubscriptionId: null, providerStatus: null,
@@ -24,6 +24,7 @@ describe("pending Business workspace removal policy", () => {
       personalOwner: "personalOwnerUserId must be null.",
       defaultBrandTemplate: "defaultBrandTemplateId must be null.",
       defaultBrandProfile: "defaultBrandProfileId must be null.",
+      defaultRecipe: "defaultRecipeId must be null; a default Recipe is also counted under recipes.",
       members: "Exactly the creator with the owner role is required.",
       billingAccount: "Unpaid account, attempts and all billing history are checked separately.",
     };
@@ -63,7 +64,7 @@ describe("pending Business workspace removal policy", () => {
     expect(canRemovePendingBusinessWorkspace(empty())).toBe(true);
     for (const change of [
       { status: "active" }, { pricingTier: "business" }, { personalOwnerUserId: "creator" },
-      { avatarStorageKey: "brand-logo" }, { defaultBrandProfileId: "brand" },
+      { avatarStorageKey: "brand-logo" }, { defaultBrandProfileId: "brand" }, { defaultRecipeId: "recipe" },
       { members: [{ userId: "someone-else", role: "owner" }] }, { members: [] },
       { _count: { brandProfiles: 1 } }, { _count: { projects: 1 } },
       { billingAccount: null },

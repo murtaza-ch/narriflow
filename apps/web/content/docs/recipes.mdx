@@ -8,12 +8,14 @@ A Recipe is a named set of settings: a Brand Profile, the speech language, how m
 
 ## Create and edit a Recipe
 
-1. Open **Recipes**, then select **New Recipe**.
-2. Name it, choose a Brand Profile (or none), a format, a clip length and the speech language.
-3. Turn on Finishing if new videos should be exported and given copy automatically. Finishing needs the Pro plan.
-4. Select **Create Recipe**.
+1. Open **Recipes**, then select **New Recipe**, or **Use** on a starter to begin from its settings.
+2. Name it, then work down its steps: **Source** (the speech language), **Find clips** (AI clips or caption only, how many, how long, moments to include, platforms and tone), **Clean up**, **Look** (the brand, the caption style, the format and emojis), **Finish** and **Deliver**. The preview and the summary beside the steps follow your changes.
+3. Turn on **Finish** if new videos should be exported and given copy automatically, and choose in **Deliver** what happens next. Finishing needs the Pro plan.
+4. Select **Create recipe**.
 
-Anyone who can edit content can create, edit, duplicate and delete Recipes. Everyone else can read them. Duplicate a Recipe to try a variation without touching the original.
+Open a Recipe to edit it, then select **Update recipe**, or **Save as new recipe** to keep the original as it was. Anyone who can edit content can create, edit, duplicate and delete Recipes. Everyone else can read them.
+
+The caption style is either **Brand default**, the brand's own look, or a **Built-in look** that every clip starts in whatever the brand. A saved look of your own is chosen through the brand.
 
 If two people edit the same Recipe at once, the second save is refused so nobody overwrites the other. Reload and apply the edit again.
 
@@ -21,7 +23,7 @@ A Recipe that an Autopilot rule uses can't be deleted. Move the rule to another 
 
 ## Use a Recipe
 
-- **Importing in Narriflow.** Choose a Recipe at the top of the import form. It fills in the language, Brand Profile and clip settings. You can still change any of them, and the import uses what the form shows.
+- **Importing in Narriflow.** The Recipe and the brand sit side by side at the top of the import form; the Workspace's default Recipe is already chosen. A Recipe fills in the language, Brand Profile, format and clip settings, and you can start from a starter too. You can still change any of them, and the import uses what the form shows. When you change a setting the Recipe reads **Modified**: **Update recipe** saves only what you changed into it, **Save as new recipe** keeps the original, and **Reset** puts back the settings you applied. Changing only the brand doesn't count as a change to the Recipe. If someone saved the Recipe after you applied it, **Update recipe** doesn't overwrite their change: choose **Apply latest** to start from their version, or **Save as new recipe**. A new Recipe saved here leaves out finishing your plan or role can't use: below Pro it has none, and a delivery you can't use stops ready to review, which the save dialog says. For a pasted link or a Drive file, the same row sits above the button in the second step. A paused upload continues with the settings it started with when you pick the same file again, so the form shows those instead of editable settings. If the Recipe has finishing, a **Then** line under the Recipe and brand says what happens once the clips are ready, with a switch to skip it for this import. For a pasted link or a Drive file, finishing is set in the second step and runs only when the person who started the import finishes the setup; skipping it is kept if you leave and come back. Once the setup is submitted, the second step shows the settings the import runs with. A captioned video's finishing exports it whatever the Recipe's minimum score. Imports started in Narriflow stop ready to review or propose to the queue; a Recipe that sends review rounds does that only from Autopilot, so its imports here end ready to review.
 - **Autopilot.** Every rule uses one Recipe. Pick it when you create or edit the rule. Editing the Recipe changes what the rule imports next; episodes it already imported are untouched. If the Recipe's Brand Profile can't be applied, the rule pauses and says why. Choose another Recipe, or fix the profile and turn the rule back on.
 - **The API and your assistants.** Send `recipeId` instead of `brandProfileId`, `generation` and `finishing` when you submit a video, open an upload or generate clips. List Recipes with `GET /recipes` or `narriflow_list_recipes`. Sending a Recipe together with those settings is refused.
 
@@ -29,7 +31,7 @@ Narriflow reads the Recipe when it accepts your request and tells you which revi
 
 Saving a Recipe, and choosing one for a rule, checks the same things saving the settings directly would. The Brand Profile must apply on your plan, and Finishing needs the Pro plan and, to propose posts to a [publishing queue](/docs/publishing-queue), the right to manage publishing. An API key that proposes posts also needs the `publishing:write` scope.
 
-Rules run as the member who created them. If a Recipe proposes posts to a queue and a rule's member can't manage publishing, that rule still exports clips and writes copy but proposes nothing, and its finishing reports `actor_lacks_publishing`. Saving the Recipe tells you which rules that affects. Generating clips for an existing Project with a Recipe uses its language, clip settings and finishing; the Project keeps its own Brand Profile. Choosing a Recipe on the import form doesn't apply its finishing; Autopilot, the API and assistants do.
+Rules run as the member who created them. If a Recipe proposes posts to a queue and a rule's member can't manage publishing, that rule still exports clips and writes copy but proposes nothing, and its finishing reports `actor_lacks_publishing`. Saving the Recipe tells you which rules that affects. Generating clips for an existing Project with a Recipe uses its language, clip settings and finishing; the Project keeps its own Brand Profile.
 
 API keys and assistants only read Recipes. Create and edit them in Narriflow.
 

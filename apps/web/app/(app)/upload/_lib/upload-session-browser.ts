@@ -629,6 +629,14 @@ async function transferUploadSession(
     ? loadUploadResume(input.storage, fingerprint)
     : null;
   const clientIdempotencyKey = existing?.clientIdempotencyKey ?? input.createClientKey?.() ?? globalThis.crypto.randomUUID();
+  const setup = input.recipeId
+    ? { recipeId: input.recipeId }
+    : {
+        brandTemplateId: input.brandTemplateId,
+        // Omitted (not null) lets an assistant handoff use the Workspace default.
+        ...(input.brandProfileId === undefined ? {} : { brandProfileId: input.brandProfileId }),
+        generationContext: input.generationContext,
+      };
   const openRequest = {
     clientIdempotencyKey,
     title: input.title,
@@ -638,30 +646,27 @@ async function transferUploadSession(
       contentType,
       browserFingerprint: fingerprint,
     },
-    ...(input.recipeId
-      ? { recipeId: input.recipeId }
-      : {
-          brandTemplateId: input.brandTemplateId,
-          // Omitted (not null) lets an assistant handoff use the Workspace default.
-          ...(input.brandProfileId === undefined ? {} : { brandProfileId: input.brandProfileId }),
-          generationContext: input.generationContext,
-        }),
+    ...setup,
     ...(input.declaredDurationSeconds
       ? { declaredDurationSeconds: input.declaredDurationSeconds }
       : {}),
   };
+  // A saved open under this key is replayed as it was, so the reselected file
+  // continues with the settings it started with, which the form showed.
   let resume: UploadResumeRecord = existing?.sessionId
     ? existing
-    : {
-        ...(existing ??
-          createPendingUploadResume({
+    : existing
+      ? { ...existing, openRequest: existing.openRequest ?? openRequest, setup: existing.setup ?? setup }
+      : {
+          ...createPendingUploadResume({
             clientIdempotencyKey,
             fingerprint,
             fileName: input.file.name,
             title: input.title,
-          })),
-        openRequest,
-      };
+          }),
+          openRequest,
+          setup,
+        };
   const clock = input.now ?? Date.now;
   if (input.storage) {
     saveUploadResume(input.storage, { ...resume, transferActiveAt: clock() });

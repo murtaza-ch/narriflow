@@ -19,7 +19,6 @@ import {
   Link2,
   ArrowRight,
   ChevronDown,
-  Palette,
   Sparkles,
 } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
@@ -30,9 +29,9 @@ import {
   creditsForSourceSeconds,
   resolvePricingTier,
   type BrandTemplateSummary,
+  type DraftFinishing,
   type GenerationMode,
   type LinkProviderId,
-  type RecipeSnapshot,
 } from "@narriflow/validators";
 import { formatDuration, formatTimecode } from "@/lib/format";
 import {
@@ -41,10 +40,10 @@ import {
   youtubeThumbnailUrl,
 } from "../../projects/_lib/youtube";
 import { ProcessingTimeline } from "../../_shared/processing-timeline";
-import { BrandTemplatePicker } from "./brand-template-picker";
+import { BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
 import { LanguageSelect } from "./language-select";
-import { RecipePicker } from "./recipe-picker";
-import type { RecipeFormSettings } from "../_lib/recipe-settings";
+import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
+import { formDraftFinishing, importGenerationContext, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
 import { Switch } from "@narriflow/ui/components/switch";
 import { VideoPreview } from "./video-preview";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
@@ -100,33 +99,26 @@ interface UsageSummary {
 export interface CommitStepResult {
   projectId: string;
   title: string;
-  languageCode: string;
   mode: GenerationMode;
   processingStartSec: number | null;
   processingEndSec: number | null;
+  /** The Finishing switch the first draft was written with. */
+  finishing: DraftFinishing | null;
 }
 
 interface CommitStepProps {
   linkUrl: string;
   linkProvider: LinkProviderId;
-  /** Saved Recipes this form can be filled from. */
-  recipes: RecipeSnapshot[];
-  /** The Recipe's clip settings, which the Configure step starts from. */
-  onRecipeApplied: (clip: RecipeFormSettings["clip"]) => void;
+  /** The upload form: Commit edits its language, mode and brand; Configure starts from its clip settings. */
+  recipeForm: UploadRecipeForm;
+  recipeContext: UploadRecipeContext;
+  recipeLooks: RecipeLooks;
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
-    defaultId: string | null;
+    effectiveDefaultId: string | null;
   };
-  brandProfiles: {
-    items: Array<{
-      id: string;
-      name: string;
-      defaultTemplateId: string | null;
-      templates: Array<{ id: string; name: string }>;
-    }>;
-    defaultId: string | null;
-  };
+  brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   usageSummary: UsageSummary;
   /** A Google Drive Picker file; imported through its token instead of `linkUrl`. */
   driveFile: DrivePick | null;
@@ -142,8 +134,9 @@ function driveTitle(driveFile: DrivePick | null) {
 export function CommitStep({
   linkUrl,
   linkProvider,
-  recipes,
-  onRecipeApplied,
+  recipeForm,
+  recipeContext,
+  recipeLooks,
   brandTemplates,
   brandProfiles,
   usageSummary,
@@ -159,32 +152,9 @@ export function CommitStep({
   useEffect(() => {
     if (driveFile && !titleTouchedRef.current) setTitle(driveTitle(driveFile));
   }, [driveFile]);
-  const [languageCode, setLanguageCode] = useState("auto");
-  const [mode, setMode] = useState<GenerationMode>("clip");
-  const defaultBrandProfile = brandProfiles.items.find(
-    (profile) => profile.id === brandProfiles.defaultId,
-  );
-  const [brandTemplateId, setBrandTemplateId] = useState<string | null>(
-    defaultBrandProfile
-      ? defaultBrandProfile.defaultTemplateId
-      : brandTemplates.defaultId,
-  );
-  const [brandProfileId, setBrandProfileId] = useState<string | null>(
-    brandProfiles.defaultId,
-  );
-
-  /** A Recipe only fills the form in; the form's own values are what is submitted. */
-  function applyRecipe(settings: RecipeFormSettings) {
-    setLanguageCode(settings.languageCode);
-    setMode(settings.clip.mode);
-    // A profile that is no longer there leaves the current choice alone.
-    const profile = brandProfiles.items.find((candidate) => candidate.id === settings.brandProfileId);
-    if (settings.brandProfileId === null || profile) {
-      setBrandProfileId(settings.brandProfileId);
-      setBrandTemplateId(profile?.defaultTemplateId ?? null);
-    }
-    onRecipeApplied(settings.clip);
-  }
+  const { settings, brandTemplateId } = recipeForm.state;
+  const { languageCode, brandProfileId } = settings;
+  const { mode } = settings.clip;
 
   const [durationSec, setDurationSec] = useState<number | null>(null);
   const [startSec, setStartSec] = useState(0);
@@ -227,15 +197,6 @@ export function CommitStep({
   const creditsLeft = usageSummary.remainingCredits;
   // An explicit locale so the server render and the browser agree.
   const credits = (value: number) => value.toLocaleString("en-US");
-  // What "Brand preferences" holds right now, so it reads without opening.
-  const brandSummary =
-    [
-      brandProfiles.items.find((profile) => profile.id === brandProfileId)?.name,
-      [...brandTemplates.mine, ...brandTemplates.builtIns].find((template) => template.id === brandTemplateId)?.name,
-    ]
-      .filter(Boolean)
-      .join(" · ") || "System default";
-
   const overUploadCap =
     hasKnownDuration && (durationSec as number) > usageSummary.maxUploadSeconds;
   // Guidance only; Processing Usage decides at admission and settlement.
@@ -276,15 +237,15 @@ export function CommitStep({
     setRefusalUpgrade(null);
     const processingStartSec = hasCustomWindow ? Math.floor(startSec) : null;
     const processingEndSec = hasCustomWindow ? Math.floor(endSec) : null;
+    // The form's full settings and Finishing switch are the first draft,
+    // written with the Project.
+    const finishing = formDraftFinishing(recipeForm.state);
     const settings = {
       title: title.trim() || undefined,
       brandTemplateId,
       brandProfileId,
       commitToken,
-      languageCode: languageCode === "auto" ? null : languageCode,
-      mode,
-      processingStartSec,
-      processingEndSec,
+      draft: { ...importGenerationContext(recipeForm.state, { processingStartSec, processingEndSec }), finishing },
     };
     let accepted: Awaited<ReturnType<typeof intake.actions.commitLink>>;
     try {
@@ -306,10 +267,10 @@ export function CommitStep({
     onCommitted({
       projectId: accepted.project.id,
       title: accepted.project.title,
-      languageCode,
       mode,
       processingStartSec,
       processingEndSec,
+      finishing,
     });
   }
 
@@ -461,11 +422,27 @@ export function CommitStep({
         </Box>
 
         <Stack gap="3">
-          <RecipePicker recipes={recipes} onApply={applyRecipe} />
-          <LanguageSelect value={languageCode} onChange={setLanguageCode} />
+          <RecipeSetup
+            form={recipeForm}
+            context={recipeContext}
+            looks={recipeLooks}
+            brand={
+              <BrandTemplatePicker
+                builtIns={brandTemplates.builtIns}
+                mine={brandTemplates.mine}
+                profiles={brandProfiles.items}
+                profileValue={brandProfileId}
+                value={brandTemplateId}
+                onProfileChange={recipeForm.setBrand}
+                onChange={recipeForm.setBrandTemplateId}
+                noBrandTemplateId={brandTemplates.effectiveDefaultId}
+              />
+            }
+          />
+          <LanguageSelect value={languageCode} onChange={recipeForm.setLanguage} />
           <Switch
             checked={mode === "clip"}
-            onCheckedChange={(checked) => setMode(checked ? "clip" : "caption_only")}
+            onCheckedChange={(checked) => recipeForm.setClip({ mode: checked ? "clip" : "caption_only" })}
             inputProps={{ "aria-label": "Get AI clips" }}
             display="flex"
             flexDirection="row-reverse"
@@ -488,44 +465,6 @@ export function CommitStep({
             </Flex>
           </Switch>
         </Stack>
-
-        <chakra.details css={{ "&[open] .brand-chevron": { transform: "rotate(180deg)" } }}>
-          <chakra.summary
-            display="flex"
-            alignItems="center"
-            gap="2.5"
-            minH="44px"
-            px="3"
-            borderRadius="l2"
-            bg="bg.soft"
-            cursor="pointer"
-            fontSize="14px"
-            listStyleType="none"
-            transition="background 120ms ease"
-            _hover={{ bg: "bg.softHover" }}
-            css={{ "&::-webkit-details-marker": { display: "none" } }}
-          >
-            <Palette size={16} strokeWidth={1.75} aria-hidden="true" />
-            Brand
-            <Text as="span" ms="auto" fontSize="13px" color="fg.muted" truncate>
-              {brandSummary}
-            </Text>
-            <Box as="span" className="brand-chevron" color="fg.muted" transition="transform 150ms ease" flexShrink={0}>
-              <ChevronDown size={15} />
-            </Box>
-          </chakra.summary>
-          <Box pt="4">
-            <BrandTemplatePicker
-              builtIns={brandTemplates.builtIns}
-              mine={brandTemplates.mine}
-              value={brandTemplateId}
-              onChange={setBrandTemplateId}
-              profiles={brandProfiles.items}
-              profileValue={brandProfileId}
-              onProfileChange={setBrandProfileId}
-            />
-          </Box>
-        </chakra.details>
 
         <Stack gap="2.5">
           {planLimitMessage && (

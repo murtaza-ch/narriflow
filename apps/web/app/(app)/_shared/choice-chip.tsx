@@ -1,13 +1,15 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { chakra } from "@chakra-ui/react";
+import { Box, chakra } from "@chakra-ui/react";
 import { Check, Plus } from "lucide-react";
 
 /**
  * A toggle chip (platforms, tones, suggested moments, presets), in the app's
  * own roles: resting is the soft control fill, picked is the accent's
  * selected state (`accent.subtle`, hovering to `accent.muted`) with a check.
+ * A leading icon (a platform logo) keeps the mark beside it and greys out
+ * while unpicked, so a colorful logo never reads as picked.
  */
 export function ChoiceChip({
   on,
@@ -19,7 +21,7 @@ export function ChoiceChip({
 }: {
   on: boolean;
   onToggle: () => void;
-  /** Leading visual, such as a platform logo; replaces the check/plus mark. */
+  /** Leading visual, such as a platform logo, shown after the check/plus mark. */
   icon?: ReactNode;
   showMark?: boolean;
   disabled?: boolean;
@@ -35,7 +37,7 @@ export function ChoiceChip({
       alignItems="center"
       gap="1.5"
       h={icon ? "9" : "7"}
-      ps={icon ? "2" : "2.5"}
+      ps="2.5"
       pe={icon ? "3" : "2.5"}
       borderRadius="full"
       bg={on ? "accent.subtle" : "bg.soft"}
@@ -45,14 +47,18 @@ export function ChoiceChip({
       transition="background 120ms ease, color 120ms ease"
       _hover={disabled ? undefined : { bg: on ? "accent.muted" : "bg.softHover", color: on ? "accent.fg" : "fg" }}
     >
-      {icon ??
-        (showMark ? (
-          on ? (
-            <Check size={12} strokeWidth={2.5} aria-hidden />
-          ) : (
-            <Plus size={12} aria-hidden />
-          )
-        ) : null)}
+      {showMark ? on ? <Check size={12} strokeWidth={2.5} aria-hidden /> : <Plus size={12} aria-hidden /> : null}
+      {icon ? (
+        <Box
+          display="inline-flex"
+          opacity={on ? 1 : 0.5}
+          filter={on ? undefined : "grayscale(1)"}
+          transition="opacity 120ms ease, filter 120ms ease"
+          _motionReduce={{ transition: "none" }}
+        >
+          {icon}
+        </Box>
+      ) : null}
       {children}
     </chakra.button>
   );

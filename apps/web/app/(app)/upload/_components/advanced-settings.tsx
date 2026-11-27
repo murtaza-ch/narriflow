@@ -7,7 +7,7 @@ import { IconButton } from "@narriflow/ui/components/button";
 import type { ClipPlatformTarget } from "@narriflow/validators";
 import { SocialPlatformMark } from "@/lib/social-platform-mark";
 import { ChoiceChip } from "../../_shared/choice-chip";
-import { ToneChips } from "../../_shared/tone-chips";
+import { ToneChips, toneWords } from "../../_shared/tone-chips";
 
 const platformOptions = [
   { value: "tiktok", label: "TikTok", short: "TikTok" },
@@ -109,13 +109,8 @@ export function AdvancedSettings({
                   <ChoiceChip
                     key={option.value}
                     on={on}
-                   
                     onToggle={() => togglePlatform(option.value)}
-                    icon={
-                      <Box opacity={on ? 1 : 0.45} filter={on ? undefined : "grayscale(1)"} transition="opacity 120ms ease, filter 120ms ease">
-                        <SocialPlatformMark platform={option.value} size="5" />
-                      </Box>
-                    }
+                    icon={<SocialPlatformMark platform={option.value} size="5" />}
                   >
                     {option.label}
                   </ChoiceChip>
@@ -170,7 +165,7 @@ export function AdvancedSettings({
                 Tone preferences
               </Text>
               <input type="hidden" name="toneConstraints" value={toneConstraints} />
-              <ToneChips value={toneConstraints} onChange={onToneConstraintsChange} />
+              <ToneChips value={toneWords(toneConstraints)} onChange={(tones) => onToneConstraintsChange(tones.join(", "))} />
             </Box>
           </Grid>
         </Stack>

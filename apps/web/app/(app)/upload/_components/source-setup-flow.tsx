@@ -5,9 +5,7 @@ import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { ArrowRight, Play, X } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Input } from "@narriflow/ui/components/input";
-import type { ContentPack, GenerationMode } from "@narriflow/validators";
-
-type AspectRatio = ContentPack["defaultAspectRatio"];
+import type { GenerationMode } from "@narriflow/validators";
 
 /** File and RSS setup stays in the browser until the final upload action. */
 export function SourceSetupFlow({
@@ -37,16 +35,12 @@ export function SourceSetupFlow({
   blockedReason?: string | null;
   locked: boolean;
   onChangeSource: () => void;
-  configuration: (
-    ratio: AspectRatio,
-    onRatioChange: (ratio: AspectRatio) => void,
-  ) => ReactNode;
-  actions: (ratio: AspectRatio) => ReactNode;
+  configuration: ReactNode;
+  actions: ReactNode;
 }) {
   const previewRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<2 | 3>(2);
   const [expandedPreview, setExpandedPreview] = useState(false);
-  const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   function changeStep(next: 2 | 3) {
     previewRef.current?.querySelector("video")?.pause();
     setExpandedPreview(false);
@@ -173,7 +167,7 @@ export function SourceSetupFlow({
             inert={locked || undefined}
             style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}
           >
-            {configuration(aspectRatio, setAspectRatio)}
+            {configuration}
           </fieldset>
           <Stack
             gap="3"
@@ -183,7 +177,7 @@ export function SourceSetupFlow({
             bg="bg"
             py="4"
           >
-            {actions(aspectRatio)}
+            {actions}
           </Stack>
         </>
       )}

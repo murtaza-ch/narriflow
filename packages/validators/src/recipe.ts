@@ -54,6 +54,11 @@ export const recipeSnapshotSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 
+/** Sets the Recipe the upload form starts from; null clears it. The default is
+ * a browser prefill only: API, MCP and Autopilot requests never read it. */
+export const recipeDefaultRequestSchema = z.object({ recipeId: z.string().uuid().nullable() }).strict();
+export type RecipeDefaultRequest = z.infer<typeof recipeDefaultRequestSchema>;
+
 /** Something a saved Recipe change leaves for a person to look at. */
 export const recipeWarningSchema = z.object({
   code: z.literal("rules_cannot_propose"),

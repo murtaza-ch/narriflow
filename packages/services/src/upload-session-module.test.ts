@@ -770,6 +770,38 @@ describe("Upload Session", () => {
     expect(harness.facts.quotaChecks).toBe(0);
   });
 
+  test("a browser upload's Finishing is accepted once for a new session, after the replay lookup and before any reservation", async () => {
+    const harness = createInMemoryUploadSessionHarness();
+    const module = createUploadSessionModule({ ...harness.adapters, config: defaultUploadSessionConfig({ smallFileThresholdBytes: 1 }) });
+    const finishing = { topClips: 3, minScore: 0, resolution: "1080p", copyPlatforms: ["tiktok"], delivery: "ready_to_review", queueAccountIds: [] };
+    const input = {
+      ...ACTOR,
+      clientIdempotencyKey: "5a5a5a5a-5a5a-45a5-85a5-5a5a5a5a5a5a",
+      title: "Finished upload",
+      source: { fileName: "finish.mp4", sizeBytes: 33_554_432, contentType: "video/mp4", browserFingerprint: '["finish.mp4",33554432,"video/mp4",5a]' },
+      brandTemplateId: null,
+      brandProfileId: null,
+      generation: { languageCode: "en", contentPack: CONTENT_PACK, finishing },
+    };
+
+    // A refusal leaves nothing behind: no session, no reservation.
+    const refused = { code: "plan_feature_required" };
+    await expect(module.open({ ...input, admitNew: async () => { throw Object.assign(new Error("Finishing needs Pro"), refused); } })).rejects.toMatchObject(refused);
+    expect(harness.facts.sessions).toHaveLength(0);
+    expect(harness.facts.quotaChecks).toBe(0);
+
+    let admissions = 0;
+    const admitNew = async () => { admissions++; };
+    const first = await module.open({ ...input, admitNew });
+    expect(admissions).toBe(1);
+    // The Finishing is frozen with the session's settings, which its hand-off copies to the Content Pack.
+    expect(harness.facts.sessions[0]?.generation).toEqual({ languageCode: "en", contentPack: CONTENT_PACK, finishing });
+    // A resumed session keeps what it was opened with; nothing is accepted again.
+    expect(await module.open({ ...input, admitNew: async () => { throw new Error("must not run on resume"); } })).toEqual(first);
+    // The Finishing is part of the request's identity.
+    await expect(module.open({ ...input, generation: { ...input.generation, finishing: { ...finishing, topClips: 5 } } })).rejects.toMatchObject({ code: "upload_session_idempotency_conflict" });
+  });
+
   test("active multipart replay returns completed-part facts without another provider start", async () => {
     const harness = createInMemoryUploadSessionHarness();
     const module = createUploadSessionModule({

@@ -27,7 +27,7 @@ const contentCounts = {
 export const pendingBusinessWorkspaceSelection = {
   id: true, ownerUserId: true, personalOwnerUserId: true, status: true, pricingTier: true,
   createdAt: true, updatedAt: true, avatarStorageKey: true,
-  defaultBrandProfileId: true, defaultBrandTemplateId: true,
+  defaultBrandProfileId: true, defaultBrandTemplateId: true, defaultRecipeId: true,
   members: { select: { userId: true, role: true }, take: 2 },
   _count: { select: contentCounts },
   performanceGuidance: { select: { workspaceId: true } },
@@ -47,7 +47,7 @@ export function canRemovePendingBusinessWorkspace(row: PendingWorkspace): boolea
   const account = row.billingAccount;
   return row.status === "pending_payment" && row.pricingTier === "free" &&
     row.personalOwnerUserId === null && row.avatarStorageKey === null &&
-    row.defaultBrandProfileId === null && row.defaultBrandTemplateId === null &&
+    row.defaultBrandProfileId === null && row.defaultBrandTemplateId === null && row.defaultRecipeId === null &&
     row.performanceGuidance === null && row.workspaceEventCounter === null &&
     row.members.length === 1 && row.members[0]?.userId === row.ownerUserId &&
     row.members[0]?.role === "owner" && Object.values(row._count).every((count) => count === 0) &&

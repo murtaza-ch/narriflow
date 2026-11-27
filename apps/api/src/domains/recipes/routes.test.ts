@@ -78,15 +78,32 @@ describe("Recipe routes", () => {
 
   test("list, update and delete keep the service's answers", async () => {
     const recipeService = {
-      list: async () => [{ id: RECIPE_ID }],
+      listWithDefault: async () => ({ recipes: [{ id: RECIPE_ID }], defaultRecipeId: RECIPE_ID }),
       update: mock(async () => ({ id: RECIPE_ID, warnings: [] })),
       delete: mock(async () => undefined),
     };
     const routes = app({ recipeService: recipeService as never });
-    expect(await (await routes.request("/api/recipes", { headers: signedIn })).json()).toEqual({ recipes: [{ id: RECIPE_ID }] });
+    expect(await (await routes.request("/api/recipes", { headers: signedIn })).json()).toEqual({ recipes: [{ id: RECIPE_ID }], defaultRecipeId: RECIPE_ID });
     const patched = await routes.request(`/api/recipes/${RECIPE_ID}`, { method: "PATCH", headers: signedIn, body: JSON.stringify({ name: "Renamed", expectedRevision: 1 }) });
     expect(patched.status).toBe(200);
     const deleted = await routes.request(`/api/recipes/${RECIPE_ID}`, { method: "DELETE", headers: signedIn });
     expect(await deleted.json()).toEqual({ ok: true });
+  });
+
+  test("the default is set or cleared with content.edit and a UUID or null", async () => {
+    expect(recipesAdmission["PUT /recipes/default"]).toEqual({ kind: "workspace", capability: "content.edit" });
+    const setDefault = mock(async (_actor: unknown, recipeId: string | null) => ({ defaultRecipeId: recipeId }));
+    const routes = app({ recipeService: { setDefault } as never });
+    const put = (body: unknown) => routes.request("/api/recipes/default", { method: "PUT", headers: signedIn, body: JSON.stringify(body) });
+
+    const set = await put({ recipeId: RECIPE_ID });
+    expect(set.status).toBe(200);
+    expect(await set.json()).toEqual({ defaultRecipeId: RECIPE_ID });
+    expect(setDefault.mock.calls[0]?.[0]).toMatchObject({ actorUserId: "actor-user", workspaceId: "workspace-a" });
+
+    expect(await (await put({ recipeId: null })).json()).toEqual({ defaultRecipeId: null });
+    expect((await put({ recipeId: "not-a-uuid" })).status).toBe(400);
+    expect((await put({})).status).toBe(400);
+    expect(setDefault).toHaveBeenCalledTimes(2);
   });
 });

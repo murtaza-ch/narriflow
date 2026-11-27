@@ -1,11 +1,8 @@
 import {appendProjectNotificationIntent} from "./notification-execution";
-import { autopilotFinishingAuthoritySchema } from "@narriflow/validators/autopilot-finishing-authority";
 import { appendProgressEventDispatch, flushProjectProgressDrains, queueProjectProgressCatchup } from "./progress-outbox";
 import { requireExecutionAdmissionOpen, readExecutionAdmission } from "./execution-admission";
 import { Prisma, type PrismaClient, type IngestJob, type SourceAudio, type Project } from "@prisma/client";
 import {
-  defaultAspectRatioSchema,
-  finishingSettingsSchema,
   sourceLanguageCodeSchema,
   MAX_INGEST_RETRY_ATTEMPTS,
   SCRIBE_MODEL_ID,
@@ -19,7 +16,7 @@ import {
   SINGLE_PUT_CLEANUP_DELAY_MS,
 } from "@narriflow/validators";
 import { ExpectedDomainFailureError } from "./expected-domain-failure";
-import { freezeGenerationFinishing, queueSettledGenerationFinishing } from "./generation-finishing";
+import { freezePackFinishing, queueSettledGenerationFinishing } from "./generation-finishing";
 import { accessibleProjectWhere } from "./project-access";
 import { autoTriggerIdempotencyKey } from "./generation-sequencing";
 import {
@@ -932,7 +929,7 @@ export class IngestJobLifecycle {
         }
         const language = sourceLanguageCodeSchema.safeParse(project.languageCode);
         const admitted = await this.deps.workflow.admitWithHandoff({ projectId: project.id, idempotencyKey: autoTriggerIdempotencyKey(project.id, pack.id), stage: "stt", contentPackId: pack.id }, async (tx, run) => {
-          await this.freezePackFinishing(tx, project, pack, run.id);
+          await freezePackFinishing(tx, project, pack, run.id);
           await this.acknowledgeHandoff(tx, job, run.id);
           if (run.created) await tx.transcript.upsert({ where: { projectId: project.id },
             create: { projectId: project.id, status: "queued", provider: "elevenlabs", providerModel: PENDING_STT_PROVIDER_MODEL,
@@ -1113,37 +1110,12 @@ export class IngestJobLifecycle {
         where: { id: contentPackId },
         include: { project: { select: { id: true, workspaceId: true, createdByUserId: true } } },
       });
-      if (pack?.finishing && (await this.freezePackFinishing(tx, pack.project, pack, existing.id)))
+      if (pack?.finishing && (await freezePackFinishing(tx, pack.project, pack, existing.id)))
         await queueSettledGenerationFinishing(tx, job.projectId, existing.id);
       return true;
     } catch (error) {
       if (error instanceof IngestJobClaimLost) return false;
       throw error;
     }
-  }
-  /** Freezes the finishing a Content Pack carries onto the generation the
-   * intake handed off to. True when this created the row. A generation that
-   * another path already froze different finishing onto keeps it; the intake
-   * has no caller to refuse, so that is logged. */
-  private async freezePackFinishing(
-    tx: Tx,
-    project: { id: string; workspaceId: string; createdByUserId: string | null },
-    pack: { finishing: Prisma.JsonValue; defaultAspectRatio: string; autopilotRuleId: string | null; autopilotAuthority: Prisma.JsonValue },
-    originRunId: string,
-  ): Promise<boolean> {
-    if (!pack.finishing) return false;
-    const frozen = await freezeGenerationFinishing(tx, {
-      workspaceId: project.workspaceId,
-      projectId: project.id,
-      originRunId,
-      actorUserId: project.createdByUserId,
-      settings: finishingSettingsSchema.parse(pack.finishing),
-      autopilotRuleId: pack.autopilotRuleId,
-      autopilotAuthority: pack.autopilotAuthority === null ? undefined : autopilotFinishingAuthoritySchema.parse(pack.autopilotAuthority),
-      defaultAspectRatio: defaultAspectRatioSchema.catch("9:16").parse(pack.defaultAspectRatio),
-    });
-    if (!frozen.created && !frozen.matches)
-      console.warn(JSON.stringify({ level: "warn", message: "ingest_finishing_conflict_ignored", projectId: project.id, originRunId }));
-    return frozen.created;
   }
 }

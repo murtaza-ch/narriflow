@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type GenerationFinishing } from "@prisma/client";
 import {
   clipExportDurationSec,
+  defaultAspectRatioSchema,
   finishingPicksSchema,
   finishingReasonMessage,
   finishingSettingsSchema,
@@ -15,6 +16,9 @@ import {
   type FinishingReason,
   type FinishingSettings,
   type FinishingState,
+  type AcceptedRecipe,
+  parseStoredContentPack,
+  recipeColumn,
   type FrozenFinishingSettings,
   type SocialPlatform,
   workspaceAllowsCapability,
@@ -171,6 +175,61 @@ export async function freezeGenerationFinishing(tx: Tx, input: {
     matches: sameFinishingSettings(frozenFinishingSettingsSchema.parse(existing.settings), settings),
     ended: ["ready", "partial", "skipped"].includes(existing.state),
   };
+}
+
+/** Freezes the Finishing a committed Content Pack carries onto the generation
+ * admitted for it, as the Project's creator: the person whose import asked for
+ * it (an Autopilot rule's import, or the browser, where only the creator
+ * commits Finishing). True when this created the row. A generation that
+ * another path already froze different Finishing onto keeps it; neither the
+ * ingest hand-off nor Configure has a caller to refuse, so that is logged. */
+export async function freezePackFinishing(
+  tx: Tx,
+  project: { id: string; workspaceId: string; createdByUserId: string | null },
+  pack: { finishing: Prisma.JsonValue; defaultAspectRatio: string; autopilotRuleId: string | null; autopilotAuthority: Prisma.JsonValue },
+  originRunId: string,
+): Promise<boolean> {
+  if (!pack.finishing) return false;
+  const frozen = await freezeGenerationFinishing(tx, {
+    workspaceId: project.workspaceId,
+    projectId: project.id,
+    originRunId,
+    actorUserId: project.createdByUserId,
+    settings: finishingSettingsSchema.parse(pack.finishing),
+    autopilotRuleId: pack.autopilotRuleId,
+    autopilotAuthority: pack.autopilotAuthority === null ? undefined : autopilotFinishingAuthoritySchema.parse(pack.autopilotAuthority),
+    defaultAspectRatio: defaultAspectRatioSchema.catch("9:16").parse(pack.defaultAspectRatio),
+  });
+  if (!frozen.created && !frozen.matches)
+    console.warn(JSON.stringify({ level: "warn", message: "ingest_finishing_conflict_ignored", projectId: project.id, originRunId }));
+  return frozen.created;
+}
+
+/** Configure's own start of a committed pack's generation: freezes the pack's
+ * Finishing in the admitting transaction, only onto a run of that pack. A run
+ * that already existed (and may have finished) has its transition applied now. */
+export async function freezeCommittedPackFinishing(tx: Tx, input: { projectId: string; contentPackId: string; originRunId: string; reused: boolean }): Promise<void> {
+  const run = await tx.workflowRun.findUnique({ where: { id: input.originRunId }, select: { contentPackId: true } });
+  if (run?.contentPackId !== input.contentPackId) return;
+  const pack = await tx.contentPack.findUnique({
+    where: { id: input.contentPackId },
+    include: { project: { select: { id: true, workspaceId: true, createdByUserId: true } } },
+  });
+  if (!pack?.finishing || pack.projectId !== input.projectId) return;
+  if ((await freezePackFinishing(tx, pack.project, pack, input.originRunId)) && input.reused)
+    await settleFinishedGenerationFinishing(tx, input.projectId, input.originRunId);
+}
+
+/** `freezeCommittedPackFinishing` onto whatever generation already exists for
+ * the pack (its speech-to-text origin), applying the transition when it has
+ * finished. Nothing happens before the pack has a generation. */
+export async function freezeCommittedPackOnItsGeneration(tx: Tx, input: { projectId: string; contentPackId: string }): Promise<void> {
+  const origin = await tx.workflowRun.findFirst({
+    where: { projectId: input.projectId, contentPackId: input.contentPackId, stage: "stt" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true },
+  });
+  if (origin) await freezeCommittedPackFinishing(tx, { ...input, originRunId: origin.id, reused: true });
 }
 
 type FinishedGenerationState = Exclude<OperationState, "working">;
@@ -733,8 +792,13 @@ export async function readProjectFinishing(db: Pick<PrismaClient, "generationFin
   };
 }
 
-/** The Content Pack column that carries requested finishing from acceptance
- * to the generation that freezes it. */
-export function finishingColumn(context?: { finishing?: FinishingSettings | null } | null) {
-  return context?.finishing ? { finishing: finishingSettingsSchema.parse(context.finishing) as Prisma.InputJsonValue } : {};
+/** The Content Pack an accepted intake writes from its generation context
+ * (link, RSS, Zoom and upload hand-offs): the pack's settings, the requested
+ * Finishing the generation freezes, and the Recipe it was read from. */
+export function intakeContentPackData(context: { contentPack: unknown; finishing?: FinishingSettings | null; recipe?: AcceptedRecipe | null }) {
+  return {
+    ...parseStoredContentPack(context.contentPack),
+    ...(context.finishing && { finishing: finishingSettingsSchema.parse(context.finishing) as Prisma.InputJsonValue }),
+    ...recipeColumn(context),
+  };
 }

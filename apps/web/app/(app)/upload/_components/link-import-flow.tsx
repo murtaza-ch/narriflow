@@ -2,18 +2,20 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import type {
-  BrandTemplateSummary,
-  GenerationMode,
-  LinkProviderId,
-  RecipeSnapshot,
+import {
+  type BrandTemplateSummary,
+  type DraftFinishing,
+  FIRST_CONFIGURE_DRAFT_VERSION,
+  type GenerationMode,
+  type LinkProviderId,
 } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
-import {
-  DEFAULT_LINK_CONFIGURE_STATE,
-  linkConfigureStateFromContentPack,
-  type LinkConfigureState,
-} from "../_lib/link-content-pack";
+import { useIntake } from "../_lib/intake-context";
+import { linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
+import type { ProcessingRange } from "../_lib/recipe-settings";
+import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
+import type { UploadBrandProfile } from "./brand-template-picker";
+import type { RecipeLooks } from "./recipe-picker";
 import type { DrivePick } from "../_lib/google-drive-picker";
 import type { IngestStageStatus } from "../_lib/use-ingest-stream";
 import { CommitStep, type CommitStepResult } from "./commit-step";
@@ -33,24 +35,18 @@ export interface UploadUsageSummary {
 }
 
 interface LinkImportFlowProps {
-  /** Saved Recipes the first step can fill its form from. */
-  recipes: RecipeSnapshot[];
+  /** The upload form, filled from a Recipe; Commit edits it and Configure starts from it. */
+  recipeForm: UploadRecipeForm;
+  recipeContext: UploadRecipeContext;
+  recipeLooks: RecipeLooks;
   linkUrl: string;
   linkProvider: LinkProviderId;
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
-    defaultId: string | null;
+    effectiveDefaultId: string | null;
   };
-  brandProfiles: {
-    items: Array<{
-      id: string;
-      name: string;
-      defaultTemplateId: string | null;
-      templates: Array<{ id: string; name: string }>;
-    }>;
-    defaultId: string | null;
-  };
+  brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   usageSummary: UploadUsageSummary;
   /** Present when the page mounted with `?project=<id>` — skips Step 1
    *  entirely and rehydrates Step 2 from the resumed draft. */
@@ -67,7 +63,9 @@ interface LinkImportFlowProps {
  * upload-shell state used by the untouched file/RSS flows.
  */
 export function LinkImportFlow({
-  recipes,
+  recipeForm,
+  recipeContext,
+  recipeLooks,
   linkUrl,
   linkProvider,
   brandTemplates,
@@ -78,6 +76,7 @@ export function LinkImportFlow({
   onCommitted,
 }: LinkImportFlowProps) {
   const router = useRouter();
+  const intake = useIntake();
   const [step, setStep] = useState<"commit" | "configure">(
     resumeData ? "configure" : "commit",
   );
@@ -85,18 +84,18 @@ export function LinkImportFlow({
     resumeData?.projectId ?? null,
   );
   const [title, setTitle] = useState(resumeData?.title ?? "");
-  const [languageCode, setLanguageCode] = useState(resumeData?.languageCode ?? "auto");
   const [mode, setMode] = useState<GenerationMode>(resumeData?.contentPack.mode ?? "clip");
-  const [step2State, setStep2State] = useState<LinkConfigureState>(() =>
+  // The source's processing range, set at Commit. The clip settings live in the
+  // shared form: a resumed draft opened it with its own pack.
+  const [range, setRange] = useState<ProcessingRange | null>(() =>
     resumeData
-      ? linkConfigureStateFromContentPack(resumeData.contentPack)
-      : {
-          ...DEFAULT_LINK_CONFIGURE_STATE,
-          mode: "clip",
-          processingStartSec: null,
-          processingEndSec: null,
-        },
+      ? { processingStartSec: resumeData.contentPack.processingStartSec, processingEndSec: resumeData.contentPack.processingEndSec }
+      : null,
   );
+  // Finishing is committed in Configure, never at Commit: a resumed draft keeps
+  // the switch it was saved with, a fresh one takes the form's.
+  const [finishing, setFinishing] = useState<DraftFinishing | null>(resumeData?.finishing ?? null);
+  const [draftVersion, setDraftVersion] = useState(resumeData?.draftVersion ?? FIRST_CONFIGURE_DRAFT_VERSION);
   const [ingestStatus, setIngestStatus] = useState<IngestStageStatus>(
     resumeData?.ingestStatus ?? "queued",
   );
@@ -118,16 +117,19 @@ export function LinkImportFlow({
   }
 
   function handleCommitted(result: CommitStepResult) {
+    // Commit wrote the form's full settings and its Finishing switch as the
+    // first draft, so a reload reopens Configure as set. Which Recipe they
+    // came from stays in this tab.
+    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), {
+      applied: recipeForm.state.applied,
+      brandProfileId: recipeForm.state.settings.brandProfileId,
+    });
     setProjectId(result.projectId);
     setTitle(result.title);
-    setLanguageCode(result.languageCode);
     setMode(result.mode);
-    setStep2State((current) => ({
-      ...current,
-      mode: result.mode,
-      processingStartSec: result.processingStartSec,
-      processingEndSec: result.processingEndSec,
-    }));
+    setRange({ processingStartSec: result.processingStartSec, processingEndSec: result.processingEndSec });
+    setFinishing(result.finishing);
+    setDraftVersion(FIRST_CONFIGURE_DRAFT_VERSION);
     setSourceMediaUrl(linkUrl);
     setIngestStatus("queued");
     setIngestErrorCode(null);
@@ -137,13 +139,14 @@ export function LinkImportFlow({
     router.replace(`/upload?project=${result.projectId}`, { scroll: false });
   }
 
-  if (step === "commit" || !projectId) {
+  if (step === "commit" || !projectId || !range) {
     return (
       <CommitStep
         linkUrl={linkUrl}
         linkProvider={linkProvider}
-        recipes={recipes}
-        onRecipeApplied={(clip) => setStep2State((current) => ({ ...current, ...clip }))}
+        recipeForm={recipeForm}
+        recipeContext={recipeContext}
+        recipeLooks={recipeLooks}
         brandTemplates={brandTemplates}
         brandProfiles={brandProfiles}
         usageSummary={usageSummary}
@@ -164,8 +167,13 @@ export function LinkImportFlow({
       initialIngestErrorCode={ingestErrorCode}
       ingestFromDrivePicker={fromDrivePicker}
       mode={mode}
-      languageCode={languageCode}
-      initialStep2={step2State}
+      processingRange={range}
+      recipeForm={recipeForm}
+      recipeContext={recipeContext}
+      recipeLooks={recipeLooks}
+      initialFinishing={finishing}
+      draftVersion={draftVersion}
+      canCommitFinishing={resumeData?.canCommitFinishing ?? true}
     />
   );
 }

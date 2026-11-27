@@ -125,7 +125,7 @@ export function RecipeSelect({
         <Text fontSize="13px" color="fg.muted">
           Rules import with a Recipe.{" "}
           <chakra.span asChild color="fg.accent" fontWeight="600" textDecoration="underline" textUnderlineOffset="3px">
-            <Link href="/recipes">Create one first</Link>
+            <Link href="/recipes/new">Create one first</Link>
           </chakra.span>
           .
         </Text>
@@ -681,7 +681,7 @@ export function AutopilotPanel({
             action={
               !canEdit ? undefined : recipes.length === 0 ? (
                 <Button asChild size="sm">
-                  <Link href="/recipes">
+                  <Link href="/recipes/new">
                     Create a Recipe <ArrowRight size={14} aria-hidden />
                   </Link>
                 </Button>
@@ -753,7 +753,7 @@ export function AutopilotPanel({
                           </Box>
                           <Text fontSize="12.5px" color={finishingAvailable ? "fg" : "upgrade.fg"} lineHeight="1.45">
                             {finishingAvailable
-                              ? `Finishing: ${describeFinishing(recipe.finishing, (platform) => SOCIAL_PLATFORM_LABELS[platform])}`
+                              ? `Finishing: ${describeFinishing(recipe.finishing, (platform) => SOCIAL_PLATFORM_LABELS[platform], recipe.contentPack.defaultAspectRatio)}`
                               : "Finishing is off: it needs the Pro plan. New episodes still import and generate clips."}
                           </Text>
                         </Flex>

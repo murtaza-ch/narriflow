@@ -111,7 +111,7 @@ describe("Compact MCP workflow", () => {
     mocks.push(list);
     const result = await (await connect()).callTool({ name: "narriflow_list_recipes", arguments: { workspaceId } });
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({ data: { recipes: [{ recipeId, name: "Weekly show", revision: 3, languageCode: "en", finishing: null, generation: { clipCountTarget: 6, defaultAspectRatio: "9:16" } }] } });
+    expect(result.structuredContent).toMatchObject({ data: { recipes: [{ recipeId, name: "Weekly show", revision: 3, languageCode: "en", finishing: null, generation: { clipCountTarget: 6, defaultAspectRatio: "9:16", platformTargets: ["tiktok", "youtube_shorts", "instagram_reels"], toneConstraints: ["concise", "conversational"] } }] } });
     expect(JSON.stringify(result.structuredContent)).not.toContain("platformPlaybookVersion");
   }));
 

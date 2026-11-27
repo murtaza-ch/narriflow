@@ -28,19 +28,15 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import { Radio, RadioGroup } from "@narriflow/ui/components/radio";
 import { toaster } from "@narriflow/ui/components/toaster";
 import type {
-  CaptionPresetId,
   BrandTemplateSummary,
-  ClipLengthPreset,
-  ClipPlatformTarget,
   GenerationMode,
-  ContentPack,
   LinkProviderId,
   RecipeSnapshot,
 } from "@narriflow/validators";
 import {
-  BRAND_DEFAULT_CAPTION_PRESET_ID,
   detectLinkProvider,
   googleDriveFileViewUrl,
+  hasFeature,
   LINK_PROVIDERS,
   MAX_UPLOAD_SIZE_BYTES,
   uploadMimeTypeByExtension,
@@ -57,24 +53,25 @@ import {
 } from "@/lib/authenticated-request-browser";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { LanguageSelect } from "./language-select";
-import { RecipePicker } from "./recipe-picker";
-import type { RecipeFormSettings } from "../_lib/recipe-settings";
+import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
+import { importGenerationContext, resumedRecipeForm, type UploadRecipeContext, useUploadRecipeForm } from "../_lib/upload-recipe-form";
+import { linkRecipeDraftKey, readLinkRecipeDraft } from "../_lib/link-recipe-draft";
 import { ModeTabs } from "./mode-tabs";
 import { ProcessingTimeline } from "../../_shared/processing-timeline";
 import { ClipStyleSettings } from "./clip-style-settings";
 import { SourceSetupFlow } from "./source-setup-flow";
 import { VideoPreview } from "./video-preview";
-import { BrandTemplatePicker } from "./brand-template-picker";
+import { BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
+import { FrozenUploadSetup } from "./frozen-upload-setup";
 import {
   focusUploadSessionStatusForPhase,
   UploadRefusalUpgrade,
   UploadSessionSecondaryActions,
   UploadSessionStatusPanel,
 } from "./upload-session-status";
-import { buildUploadGenerationContext } from "../_lib/content-pack-form";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError } from "../_lib/intake-failure";
-import { safelyGetUploadResumeStorage } from "../_lib/upload-resume";
+import { safelyGetUploadResumeStorage, savedUploadSetup } from "../_lib/upload-resume";
 import { createUploadSessionBrowserAdapter } from "../_lib/upload-session-browser";
 import type { DrivePick } from "../_lib/google-drive-picker";
 import type { SourcePickerConfig } from "../_lib/source-pickers";
@@ -140,22 +137,16 @@ function ErrorNotice({ message }: { message: string }) {
 }
 
 interface UploadShellProps {
-  /** Saved Recipes the setup form can be filled from. */
-  recipes: RecipeSnapshot[];
+  /** Saved Recipes the setup form can be filled from, and the Workspace's
+   *  default Recipe (null when none). */
+  recipes: { items: RecipeSnapshot[]; defaultId: string | null };
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
-    defaultId: string | null;
+    /** The look an import with no brand gets now; previews only, never submitted. */
+    effectiveDefaultId: string | null;
   };
-  brandProfiles: {
-    items: Array<{
-      id: string;
-      name: string;
-      defaultTemplateId: string | null;
-      templates: Array<{ id: string; name: string }>;
-    }>;
-    defaultId: string | null;
-  };
+  brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   /** Pre-fills the smart paste field (dashboard links to /upload?url=…). */
   initialUrl?: string | null;
   initialSource?: PasteOverride;
@@ -273,41 +264,36 @@ export function UploadShell({
   const [pasteOverride, setPasteOverride] =
     useState<PasteOverride>(initialSource);
 
-  // Settings state
-  const [languageCode, setLanguageCode] = useState("auto");
-  const [mode, setMode] = useState<GenerationMode>(initialMode);
-  const [clipLength, setClipLength] = useState<ClipLengthPreset>("auto");
-  const [autoHook, setAutoHook] = useState(true);
-  const [removeSilences, setRemoveSilences] = useState(false);
-  const [removeFillerWords, setRemoveFillerWords] = useState(false);
-  const [addEmojis, setAddEmojis] = useState(false);
-  const [specificMoments, setSpecificMoments] = useState("");
-  const [captionPreset, setCaptionPreset] = useState<CaptionPresetId>(
-    BRAND_DEFAULT_CAPTION_PRESET_ID,
+  // Settings: one form, filled from the default Recipe once when the page
+  // opens, or from a resumed link draft. Below the plan for Brand Profiles no
+  // brand is offered, so the picker explains the upgrade instead.
+  const brandProfilesAvailable = hasFeature(usageSummary.tier, "brand.profiles");
+  const offeredProfiles = brandProfilesAvailable ? brandProfiles.items : [];
+  const recipeContext: UploadRecipeContext = {
+    recipes: recipes.items,
+    defaultRecipeId: recipes.defaultId,
+    brandProfiles: offeredProfiles,
+    brandProfilesAvailable,
+    defaultBrandProfileId: brandProfiles.defaultId,
+    initialMode,
+    finishingAvailable: hasFeature(usageSummary.tier, "campaign.operations"),
+  };
+  const recipeForm = useUploadRecipeForm(
+    recipeContext,
+    resumeData ? () => resumedRecipeForm(resumeData, readLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, resumeData.projectId))) : undefined,
   );
+  const { settings, brandTemplateId } = recipeForm.state;
+  const { languageCode, brandProfileId, clip } = settings;
+  const { mode } = clip;
+  const recipeLooks: RecipeLooks = {
+    templates: [...brandTemplates.mine, ...brandTemplates.builtIns],
+    brandProfiles: offeredProfiles,
+    defaultTemplateId: brandTemplates.effectiveDefaultId,
+    defaultBrandProfileId: brandProfiles.defaultId,
+  };
   const [durationSec, setDurationSec] = useState<number | null>(null);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(0);
-  const defaultBrandProfile = brandProfiles.items.find(
-    (profile) => profile.id === brandProfiles.defaultId,
-  );
-  const [brandTemplateId, setBrandTemplateId] = useState<string | null>(
-    defaultBrandProfile
-      ? defaultBrandProfile.defaultTemplateId
-      : brandTemplates.defaultId,
-  );
-  const [brandProfileId, setBrandProfileId] = useState<string | null>(
-    brandProfiles.defaultId,
-  );
-  const [platformTargets, setPlatformTargets] = useState<ClipPlatformTarget[]>([
-    "tiktok",
-    "youtube_shorts",
-    "instagram_reels",
-  ]);
-  const [clipCountTarget, setClipCountTarget] = useState(10);
-  const [toneConstraints, setToneConstraints] = useState(
-    "concise, conversational",
-  );
 
   // Submit / progress
   const [submitting, setSubmitting] = useState(false);
@@ -473,6 +459,16 @@ export function UploadShell({
     };
   }, [busy, uploadSourceLocked, acceptFile]);
 
+  // A file picked again while its earlier upload is still open continues that
+  // Upload Session, whose settings the server froze: the form shows those,
+  // read-only. Read again as the session moves, so a discard frees the form.
+  const uploadPhase = uploadSnapshot.phase;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the saved record changes with the session's phase.
+  const frozenSetup = useMemo(
+    () => (activeTab === "file" && file ? savedUploadSetup(safelyGetUploadResumeStorage(() => window.localStorage), file) : null),
+    [activeTab, file, uploadPhase],
+  );
+
   const hasSource =
     (activeTab === "file" && file) ||
     (activeTab === "link" && linkUrl.trim().length > 0) ||
@@ -558,31 +554,8 @@ export function UploadShell({
     setActiveTab("file");
   }
 
-  /** A Recipe only fills the form in; the form's own values are what is submitted. */
-  function applyRecipe(settings: RecipeFormSettings) {
-    setLanguageCode(settings.languageCode);
-    setMode(settings.clip.mode);
-    setClipLength(settings.clip.clipLengthPreset);
-    setCaptionPreset(settings.clip.captionPreset);
-    setAutoHook(settings.clip.autoHook);
-    setRemoveSilences(settings.clip.removeSilences);
-    setRemoveFillerWords(settings.clip.removeFillerWords);
-    setAddEmojis(settings.clip.addEmojis);
-    setSpecificMoments(settings.clip.specificMoments);
-    setPlatformTargets(settings.clip.platformTargets);
-    setClipCountTarget(settings.clip.clipCountTarget);
-    setToneConstraints(settings.clip.toneConstraints);
-    // A profile that is no longer there leaves the current choice alone.
-    const profile = brandProfiles.items.find((candidate) => candidate.id === settings.brandProfileId);
-    if (settings.brandProfileId === null || profile) {
-      setBrandProfileId(settings.brandProfileId);
-      setBrandTemplateId(profile?.defaultTemplateId ?? null);
-    }
-  }
-
-  function getFormValues(
-    defaultAspectRatio: ContentPack["defaultAspectRatio"],
-  ) {
+  /** This source's processing range: null unless part of a known duration is chosen. */
+  function processingRange() {
     const hasKnownDuration = typeof durationSec === "number" && durationSec > 0;
     const nextStartSec = Math.max(0, Math.floor(startSec));
     const nextEndSec = hasKnownDuration
@@ -594,28 +567,12 @@ export function UploadShell({
       (nextStartSec > 0 || nextEndSec < durationSec);
 
     return {
-      languageCode,
-      mode,
-      clipLengthPreset: clipLength,
-      defaultAspectRatio,
-      autoHook,
-      removeSilences,
-      removeFillerWords,
-      addEmojis,
-      specificMoments,
       processingStartSec: hasCustomWindow ? nextStartSec : null,
       processingEndSec: hasCustomWindow ? nextEndSec : null,
-      captionPreset,
-      brandTemplateId,
-      clipCountTarget,
-      platformTargets,
-      toneConstraints,
     };
   }
 
-  async function handleFileUploadAndGenerate(
-    ratio: ContentPack["defaultAspectRatio"],
-  ) {
+  async function handleFileUploadAndGenerate() {
     if (!file || !title.trim()) {
       setErrorMessage("Add a title and choose a file.");
       return;
@@ -637,7 +594,7 @@ export function UploadShell({
       title: title.trim(),
       brandTemplateId,
       brandProfileId,
-      generationContext: buildUploadGenerationContext(getFormValues(ratio)),
+      generationContext: { ...importGenerationContext(recipeForm.state, processingRange()), ...(recipeForm.submittedFinishing && { finishing: recipeForm.submittedFinishing }) },
       declaredDurationSeconds: durationSec,
     });
   }
@@ -672,9 +629,7 @@ export function UploadShell({
     }
   }
 
-  async function handleRssImportAndGenerate(
-    ratio: ContentPack["defaultAspectRatio"],
-  ) {
+  async function handleRssImportAndGenerate() {
     setRefusalUpgrade(null);
     if (!rssUrl.trim() || selectedEpisodes.length === 0) {
       setErrorMessage("Select at least one episode to import.");
@@ -686,7 +641,7 @@ export function UploadShell({
 
     try {
       rssCommitTokenRef.current ??= crypto.randomUUID();
-      const { contentPack, languageCode } = buildUploadGenerationContext(getFormValues(ratio));
+      const { contentPack, languageCode } = importGenerationContext(recipeForm.state, processingRange());
       const imported = await intake.actions.importRss({
         rssUrl: rssUrl.trim(),
         titlePrefix: title.trim() || undefined,
@@ -695,6 +650,7 @@ export function UploadShell({
         brandProfileId,
         contentPack,
         languageCode,
+        ...(recipeForm.submittedFinishing && { finishing: recipeForm.submittedFinishing }),
       });
       void intake.accepted();
       const projectId = imported.projects?.[0]?.project.id;
@@ -726,9 +682,9 @@ export function UploadShell({
 
   // Link path has its own Commit → Configure CTAs inside LinkImportFlow —
   // this shared submit zone now only serves the unchanged file/RSS flows.
-  function handleSubmit(ratio: ContentPack["defaultAspectRatio"]) {
-    if (activeTab === "file") return handleFileUploadAndGenerate(ratio);
-    if (activeTab === "rss") return handleRssImportAndGenerate(ratio);
+  function handleSubmit() {
+    if (activeTab === "file") return handleFileUploadAndGenerate();
+    if (activeTab === "rss") return handleRssImportAndGenerate();
   }
 
   const submitLabel =
@@ -1009,9 +965,11 @@ export function UploadShell({
             linkProvider ??
             "youtube"
           }
-          recipes={recipes}
+          recipeForm={recipeForm}
+          recipeContext={recipeContext}
+          recipeLooks={recipeLooks}
           brandTemplates={brandTemplates}
-          brandProfiles={brandProfiles}
+          brandProfiles={{ ...brandProfiles, items: offeredProfiles }}
           usageSummary={usageSummary}
           resumeData={resumeData}
           driveFile={driveFile}
@@ -1184,8 +1142,28 @@ export function UploadShell({
             )
           }
           metadata={
+            frozenSetup ? (
+              <FrozenUploadSetup setup={frozenSetup} profiles={brandProfiles.items} />
+            ) : (
             <Stack gap="4">
-              <RecipePicker recipes={recipes} onApply={applyRecipe} />
+              <RecipeSetup
+                form={recipeForm}
+                context={recipeContext}
+                looks={recipeLooks}
+                brand={
+                  <BrandTemplatePicker
+                    builtIns={brandTemplates.builtIns}
+                    mine={brandTemplates.mine}
+                    profiles={offeredProfiles}
+                    profileValue={brandProfileId}
+                    value={brandTemplateId}
+                    onProfileChange={recipeForm.setBrand}
+                    onChange={recipeForm.setBrandTemplateId}
+                    noBrandTemplateId={brandTemplates.effectiveDefaultId}
+                    profileOnly={activeTab === "rss"}
+                  />
+                }
+              />
               <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="4">
                 <Box>
                   <Text textStyle="eyebrow" color="fg.muted" mb="2">
@@ -1193,14 +1171,14 @@ export function UploadShell({
                   </Text>
                   <LanguageSelect
                     value={languageCode}
-                    onChange={setLanguageCode}
+                    onChange={recipeForm.setLanguage}
                   />
                 </Box>
                 <Box>
                   <Text textStyle="eyebrow" color="fg.muted" mb="2">
                     Mode
                   </Text>
-                  <ModeTabs value={mode} onChange={setMode} />
+                  <ModeTabs value={mode} onChange={(next) => recipeForm.setClip({ mode: next })} />
                 </Box>
               </Grid>
               {durationSec ? (
@@ -1238,61 +1216,41 @@ export function UploadShell({
                   Duration and processing usage will be confirmed after upload.
                 </Text>
               )}
-              <chakra.details>
-                <chakra.summary
-                  display="flex"
-                  justifyContent="space-between"
-                  alignItems="center"
-                  cursor="pointer"
-                  fontSize="13px"
-                  fontWeight="500"
-                >
-                  Brand preferences
-                  <ChevronDown size={15} />
-                </chakra.summary>
-                <Box pt="4">
-                  <BrandTemplatePicker
-                    builtIns={brandTemplates.builtIns}
-                    mine={brandTemplates.mine}
-                    value={brandTemplateId}
-                    onChange={setBrandTemplateId}
-                    profiles={brandProfiles.items}
-                    profileValue={brandProfileId}
-                    onProfileChange={setBrandProfileId}
-                    profileOnly={activeTab === "rss"}
-                  />
-                </Box>
-              </chakra.details>
             </Stack>
+            )
           }
-          configuration={(ratio, setRatio) => (
+          configuration={
+            frozenSetup ? (
+              <FrozenUploadSetup setup={frozenSetup} profiles={brandProfiles.items} />
+            ) : (
             <ClipStyleSettings
               mode={mode}
-              defaultAspectRatio={ratio}
-              setDefaultAspectRatio={setRatio}
-              clipLengthPreset={clipLength}
-              setClipLengthPreset={setClipLength}
-              captionPreset={captionPreset}
-              setCaptionPreset={setCaptionPreset}
-              autoHook={autoHook}
-              setAutoHook={setAutoHook}
-              removeSilences={removeSilences}
-              setRemoveSilences={setRemoveSilences}
-              removeFillerWords={removeFillerWords}
-              setRemoveFillerWords={setRemoveFillerWords}
-              addEmojis={addEmojis}
-              setAddEmojis={setAddEmojis}
-              specificMoments={specificMoments}
-              setSpecificMoments={setSpecificMoments}
-              platformTargets={platformTargets}
-              setPlatformTargets={setPlatformTargets}
-              clipCountTarget={clipCountTarget}
-              setClipCountTarget={setClipCountTarget}
-              toneConstraints={toneConstraints}
-              setToneConstraints={setToneConstraints}
+              defaultAspectRatio={clip.defaultAspectRatio}
+              setDefaultAspectRatio={(defaultAspectRatio) => recipeForm.setClip({ defaultAspectRatio })}
+              clipLengthPreset={clip.clipLengthPreset}
+              setClipLengthPreset={(clipLengthPreset) => recipeForm.setClip({ clipLengthPreset })}
+              captionPreset={clip.captionPreset}
+              setCaptionPreset={(captionPreset) => recipeForm.setClip({ captionPreset })}
+              autoHook={clip.autoHook}
+              setAutoHook={(autoHook) => recipeForm.setClip({ autoHook })}
+              removeSilences={clip.removeSilences}
+              setRemoveSilences={(removeSilences) => recipeForm.setClip({ removeSilences })}
+              removeFillerWords={clip.removeFillerWords}
+              setRemoveFillerWords={(removeFillerWords) => recipeForm.setClip({ removeFillerWords })}
+              addEmojis={clip.addEmojis}
+              setAddEmojis={(addEmojis) => recipeForm.setClip({ addEmojis })}
+              specificMoments={clip.specificMoments}
+              setSpecificMoments={(specificMoments) => recipeForm.setClip({ specificMoments })}
+              platformTargets={clip.platformTargets}
+              setPlatformTargets={(platformTargets) => recipeForm.setClip({ platformTargets })}
+              clipCountTarget={clip.clipCountTarget}
+              setClipCountTarget={(clipCountTarget) => recipeForm.setClip({ clipCountTarget })}
+              toneConstraints={clip.toneConstraints}
+              setToneConstraints={(toneConstraints) => recipeForm.setClip({ toneConstraints })}
             />
-          )}
-          actions={(ratio) => (
+            )
+          }
+          actions={
             <Stack gap="3" pt="1">
               {activeTab === "file" && (
                 <UploadSessionStatusPanel
@@ -1310,6 +1268,11 @@ export function UploadShell({
               )}
               {errorMessage && <ErrorNotice message={errorMessage} />}
               {errorMessage && refusalUpgrade && <UploadRefusalUpgrade prompt={refusalUpgrade} />}
+              {uploadSnapshot.phase === "idle" && !submitting && !frozenSetup ? (
+                <Box w="full" maxW="480px" mx="auto">
+                  <RecipeSetup form={recipeForm} context={recipeContext} looks={recipeLooks} variant="bar" />
+                </Box>
+              ) : null}
               <HStack gap="2" w="full" maxW="480px" mx="auto">
                 <Button
                   disabled={submitDisabled}
@@ -1318,7 +1281,7 @@ export function UploadShell({
                       void uploadAdapter.startFresh();
                       return;
                     }
-                    void handleSubmit(ratio);
+                    void handleSubmit();
                   }}
                   type="button"
                   size="md"
@@ -1326,7 +1289,7 @@ export function UploadShell({
                   h="46px"
                 >
                   {activeTab === "file"
-                    ? uploadSnapshot.phase === "paused"
+                    ? uploadSnapshot.phase === "paused" || (uploadSnapshot.phase === "idle" && frozenSetup)
                       ? "Resume upload"
                       : uploadSnapshot.canStartFresh
                         ? "Start fresh upload"
@@ -1353,7 +1316,7 @@ export function UploadShell({
               </HStack>
 
             </Stack>
-          )}
+          }
         />
       )}
     </Box>

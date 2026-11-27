@@ -12,24 +12,36 @@ const MOMENT_SUGGESTIONS = [
   { label: "Personal stories", text: "Personal stories" },
 ] as const;
 
+/** A suggestion on its own line after what is already written, which stays as typed. */
+export function appendMoment(value: string, text: string): string {
+  if (!value.trim()) return text;
+  return value.endsWith("\n") ? `${value}${text}` : `${value}\n${text}`;
+}
+
 /** Under "Find a specific moment": one tap writes a common ask, another takes it back out. */
 export function MomentSuggestions({
   value,
   onChange,
   maxLength = 500,
+  count = MOMENT_SUGGESTIONS.length,
+  disabled = false,
 }: {
   value: string;
   onChange: (value: string) => void;
   maxLength?: number;
+  /** How many of the common asks to offer, from the first. */
+  count?: number;
+  disabled?: boolean;
 }) {
   return (
     <Flex gap="1.5" wrap="wrap" mt="2">
-      {MOMENT_SUGGESTIONS.map((moment) => {
+      {MOMENT_SUGGESTIONS.slice(0, count).map((moment) => {
         const added = value.toLowerCase().includes(moment.text.toLowerCase());
         return (
           <ChoiceChip
             key={moment.label}
             on={added}
+            disabled={disabled}
             onToggle={() =>
               onChange(
                 added
@@ -37,7 +49,7 @@ export function MomentSuggestions({
                       .split("\n")
                       .filter((line) => line.trim().toLowerCase() !== moment.text.toLowerCase())
                       .join("\n")
-                  : (value.trim() ? `${value.trim()}\n${moment.text}` : moment.text).slice(0, maxLength),
+                  : appendMoment(value, moment.text).slice(0, maxLength),
               )
             }
           >

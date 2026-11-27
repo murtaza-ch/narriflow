@@ -8,7 +8,8 @@ import { ChoiceChip } from "./choice-chip";
 /** One tap adds a common tone to the free-text preference, or takes it out. */
 const TONE_SUGGESTIONS = ["Concise", "Conversational", "Energetic", "Educational", "Funny", "Serious"];
 
-function toneWords(value: string) {
+/** Tone words from a typed comma list, as a form that holds tone as text submits them. */
+export function toneWords(value: string) {
   return value
     .split(",")
     .map((word) => word.trim())
@@ -16,12 +17,13 @@ function toneWords(value: string) {
 }
 
 /**
- * Tone as chips over the same comma list the pipeline reads: suggestions
- * toggle, typed words become removable chips (Enter or a comma adds them).
+ * Tone as chips over the list the pipeline reads. Each entry is kept exactly
+ * as written: suggestions add or remove a whole entry, typed words become
+ * removable chips (Enter or a comma adds them).
  */
-export function ToneChips({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function ToneChips({ value, onChange, disabled = false }: { value: string[]; onChange: (value: string[]) => void; disabled?: boolean }) {
   const [draft, setDraft] = useState("");
-  const tones = toneWords(value);
+  const tones = value;
   const hasTone = (tone: string) => tones.some((word) => word.toLowerCase() === tone.toLowerCase());
   const presetTones = new Set(TONE_SUGGESTIONS.map((tone) => tone.toLowerCase()));
   // Words someone typed that aren't one of the suggestions, kept as their own chips.
@@ -29,7 +31,7 @@ export function ToneChips({ value, onChange }: { value: string; onChange: (value
   const without = (tone: string) => tones.filter((word) => word.toLowerCase() !== tone.toLowerCase());
   const addOwn = (text: string = draft) => {
     const words = toneWords(text).filter((word) => !hasTone(word));
-    if (words.length > 0) onChange([...tones, ...words].join(", "));
+    if (words.length > 0) onChange([...tones, ...words]);
     setDraft("");
   };
 
@@ -39,7 +41,8 @@ export function ToneChips({ value, onChange }: { value: string; onChange: (value
         <ChoiceChip
           key={tone}
           on={hasTone(tone)}
-          onToggle={() => onChange((hasTone(tone) ? without(tone) : [...tones, tone.toLowerCase()]).join(", "))}
+          disabled={disabled}
+          onToggle={() => onChange(hasTone(tone) ? without(tone) : [...tones, tone.toLowerCase()])}
         >
           {tone}
         </ChoiceChip>
@@ -50,7 +53,8 @@ export function ToneChips({ value, onChange }: { value: string; onChange: (value
           <chakra.button
             type="button"
             aria-label={`Remove ${tone}`}
-            onClick={() => onChange(without(tone).join(", "))}
+            disabled={disabled}
+            onClick={() => onChange(without(tone))}
             display="grid"
             placeItems="center"
             boxSize="5"
@@ -79,16 +83,22 @@ export function ToneChips({ value, onChange }: { value: string; onChange: (value
         onBlur={() => addOwn()}
         placeholder="Add your own"
         aria-label="Add a tone"
+        disabled={disabled}
         h="7"
         w="120px"
         px="2.5"
         borderRadius="full"
+        borderWidth="1px"
+        borderColor="transparent"
         bg="transparent"
         outline="none"
         fontSize="12px"
         color="fg"
+        transition="background-color 150ms ease, border-color 150ms ease"
         _placeholder={{ color: "fg.subtle" }}
-        _focus={{ bg: "bg.soft" }}
+        _focus={{ bg: "bg.soft", borderColor: "border.focus" }}
+        _disabled={{ cursor: "default", opacity: 0.6 }}
+        _motionReduce={{ transition: "none" }}
       />
     </Flex>
   );
