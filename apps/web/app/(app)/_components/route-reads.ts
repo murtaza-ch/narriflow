@@ -5,6 +5,7 @@ import { automationOverviewQueryOptions } from "@narriflow/api-client/automation
 import { brandQueries } from "@narriflow/api-client/brand";
 import { integrationsOverviewQuery } from "@narriflow/api-client/developer";
 import { createProjectsClient, projectQueries } from "@narriflow/api-client/projects";
+import { recipesListQueryOptions } from "@narriflow/api-client/recipes";
 import { projectTabFromSearchParam } from "@narriflow/validators/api/projects";
 import { type PointerEvent, useCallback, useEffect, useRef } from "react";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
@@ -63,6 +64,14 @@ const ROUTES: ReadonlyArray<{
   {
     pattern: /^\/brand-kit$/,
     reads: (runtime, scope) => [brandQueries({ transport: runtime.transport, scope }).kit()],
+  },
+  {
+    pattern: /^\/recipes$/,
+    reads: (runtime, scope) => [
+      recipesListQueryOptions({ transport: runtime.transport, scope }),
+      brandQueries({ transport: runtime.transport, scope }).kit(),
+      publishingQueries.accounts(runtime, scope),
+    ],
   },
 ];
 

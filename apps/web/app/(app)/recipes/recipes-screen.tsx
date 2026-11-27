@@ -3,20 +3,20 @@
 import { Stack, Text } from "@chakra-ui/react";
 import { brandQueries } from "@narriflow/api-client/brand";
 import { CONNECTION_FAILURE_MESSAGE, describeApiFailure, type WorkspaceScope } from "@narriflow/api-client/core";
-import { createPublishingClient, publishingKeys, publishingReads } from "@narriflow/api-client/publishing";
 import { createRecipesActions, invalidateAfterRecipeChange, recipesListQueryOptions } from "@narriflow/api-client/recipes";
 import { Button } from "@narriflow/ui/components/button";
 import { PageHeader } from "@narriflow/ui/components/page-header";
-import { hasFeature } from "@narriflow/validators";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { type CaptionPreset, hasFeature } from "@narriflow/validators";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { gateQueries } from "@/app/_components/query-gate";
+import { publishingQueries } from "@/lib/publishing-client";
 import { useWorkspaceBootstrap } from "../_components/usage";
 import RecipesLoading from "./loading";
 import { type RecipeBrandLook, RecipesPanel, type RecipesPanelApi } from "./recipes-panel";
 
-/** Recipes for the selected Workspace: four reads run together, no server data. */
+/** Recipes for the selected Workspace: four reads run together (and start with the session, see `route-reads.ts`), no server data. */
 export function RecipesScreen() {
   const scope = useWorkspaceScope();
   if (!scope) return <RecipesLoading />;
@@ -29,13 +29,7 @@ function RecipesContent({ scope }: { scope: WorkspaceScope }) {
   const recipes = useQuery(recipesListQueryOptions({ transport, scope }));
   // Every Brand Profile, with the colors and logo each Recipe's clips are drawn in.
   const kit = useQuery(brandQueries({ transport, scope }).kit());
-  const accounts = useQuery(
-    queryOptions({
-      queryKey: publishingKeys.accounts(scope),
-      queryFn: () => publishingReads(createPublishingClient(transport.scoped(scope))).accounts(),
-      staleTime: 60_000,
-    }),
-  );
+  const accounts = useQuery(publishingQueries.accounts(runtime, scope));
   const bootstrap = useWorkspaceBootstrap(scope);
 
   const api = useMemo<RecipesPanelApi>(
@@ -73,10 +67,15 @@ function RecipesContent({ scope }: { scope: WorkspaceScope }) {
     name,
     isDefault: id === brandKit.defaultProfileId,
   }));
+  // Every caption style the Workspace can see, for drawing each brand's default look.
+  const presets = new Map<string, CaptionPreset>(
+    [...brandKit.templates.builtIns, ...brandKit.templates.mine].map((template) => [template.id, template.captionPreset]),
+  );
   const brandLooks: Record<string, RecipeBrandLook> = Object.fromEntries(
     brandKit.profiles.map((profile) => [
       profile.id,
       {
+        preset: (profile.defaultTemplateId && presets.get(profile.defaultTemplateId)) || null,
         colors: {
           primaryColor: profile.identity.primaryColor,
           secondaryColor: profile.identity.secondaryColor,
@@ -95,6 +94,7 @@ function RecipesContent({ scope }: { scope: WorkspaceScope }) {
       defaultRecipeId={defaultRecipeId}
       brandProfiles={brandProfiles}
       brandLooks={brandLooks}
+      defaultLook={(brandKit.templates.defaultId && presets.get(brandKit.templates.defaultId)) || null}
       canEdit={workspaceBootstrap.capabilities["content.edit"]}
       finishingAvailable={hasFeature(workspaceBootstrap.usage.tier, "campaign.operations")}
       queueAccounts={publishingAccounts.accounts

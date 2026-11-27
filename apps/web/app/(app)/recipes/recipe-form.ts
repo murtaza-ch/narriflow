@@ -53,7 +53,8 @@ export function emptyRecipeDraft(defaultBrandProfileId: string | null): RecipeDr
   };
 }
 
-export function draftFromRecipe(recipe: RecipeSnapshot): RecipeDraft {
+/** A saved Recipe, or a starter's parsed input, as the form edits it. */
+export function draftFromRecipe(recipe: Pick<RecipeSnapshot, "name" | "brandProfileId" | "languageCode" | "contentPack" | "finishing">): RecipeDraft {
   return {
     name: recipe.name,
     brandProfileId: recipe.brandProfileId,

@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { createIntent } from "@narriflow/api-client/core";
 import { system } from "@narriflow/ui/theme";
-import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
+import { buildGenerationContentPack, finishingSettingsSchema, RECIPE_STARTERS, type RecipeSnapshot } from "@narriflow/validators";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RecipesPanel, type RecipesPanelApi } from "./recipes-panel";
+import { recipeCardActions, RecipesPanel, type RecipesPanelApi } from "./recipes-panel";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -31,18 +31,18 @@ const unused = async (): Promise<never> => {
   throw new Error("not used while rendering");
 };
 const api: RecipesPanelApi = {
-  actions: { create: unused, duplicate: unused, update: unused, remove: unused },
+  actions: { create: unused, duplicate: unused, update: unused, remove: unused, setDefault: unused },
   createIntent: () => createIntent(),
   changed: async () => {},
 };
 
-function render(recipes: RecipeSnapshot[], options: { canEdit?: boolean; finishingAvailable?: boolean } = {}) {
+function render(recipes: RecipeSnapshot[], options: { canEdit?: boolean; finishingAvailable?: boolean; defaultRecipeId?: string | null } = {}) {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
     <ChakraProvider value={system}>
       <RecipesPanel
         recipes={recipes}
-        defaultRecipeId={null}
+        defaultRecipeId={options.defaultRecipeId ?? null}
         brandProfiles={[{ id: BRAND_PROFILE_ID, name: "Acme", isDefault: true }]}
         canEdit={options.canEdit ?? true}
         finishingAvailable={options.finishingAvailable ?? true}
@@ -54,45 +54,86 @@ function render(recipes: RecipeSnapshot[], options: { canEdit?: boolean; finishi
   );
 }
 
+const noop = () => {};
+const handlers = { onEdit: noop, onDuplicate: noop, onToggleDefault: noop, onDelete: noop };
+
 describe("Recipes panel", () => {
-  test("lists each Recipe with its settings, Brand Profile, and where it is used", () => {
-    const html = render([recipe({ ruleCount: 2 })]);
+  test("each card shows its look playing, its brand, its steps in order, and where it is used", () => {
+    const contentPack = buildGenerationContentPack({ clipLengthPreset: "30_to_60s", removeSilences: true });
+    const finishing = finishingSettingsSchema.parse({ topClips: 3 });
+    const html = render([recipe({ ruleCount: 2, contentPack, finishing })]);
     expect(html).toContain("Weekly show");
-    for (const setting of ["10 clips", "9:16", "English"]) expect(html).toContain(setting);
-    expect(html).toContain("Brand: Acme");
+    expect(html).toContain("Acme · English");
+    // The pipeline reads in order: Find · Clean up · Look · Finish · Deliver.
+    const order = ["Find 10 clips · 30–60 s", "Clean up", "Acme look", "Finish top 3", "Ready to review"].map((label) => html.indexOf(label));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain('title="Exports top 3 clips · 9:16"');
     expect(html).toContain("Used by 2 Autopilot rules");
-    expect(html).toContain("Edit Recipe Weekly show");
-    expect(html).toContain("Duplicate Recipe Weekly show");
+    // The cover opens the editor; the menu holds the rest.
+    expect(html).toContain('aria-label="Edit Recipe Weekly show"');
+    expect(html).toContain('aria-label="Actions for Weekly show"');
   });
 
-  test("a Recipe an Autopilot rule uses can't be deleted; an unused one can", () => {
+  test("the default Recipe carries the Default mark and comes first", () => {
+    const other = recipe({ id: "00000000-0000-4000-8000-0000000000e2", name: "Clips daily" });
+    const html = render([other, recipe()], { defaultRecipeId: recipe().id });
+    expect(html.indexOf("Weekly show")).toBeLessThan(html.indexOf("Clips daily"));
+    expect(html.match(/>Default</g)?.length).toBe(1);
+    expect(render([other, recipe()])).not.toMatch(/>Default</);
+  });
+
+  test("the menu makes a Recipe default or clears it", () => {
+    expect(recipeCardActions(recipe(), { isDefault: false, busy: undefined, ...handlers }).map((item) => item.label)).toEqual(["Edit", "Duplicate", "Make default", "Delete"]);
+    expect(recipeCardActions(recipe(), { isDefault: true, busy: undefined, ...handlers }).find((item) => item.value === "default")?.label).toBe("Clear default");
+    // One action at a time per card.
+    const busy = recipeCardActions(recipe(), { isDefault: false, busy: "default", ...handlers });
+    expect(busy.find((item) => item.value === "default")?.busy).toBe(true);
+    expect(busy.find((item) => item.value === "duplicate")?.disabled).toBe(true);
+  });
+
+  test("a Recipe an Autopilot rule uses can't be deleted, and the card says why; an unused one can", () => {
+    const usedActions = recipeCardActions(recipe({ ruleCount: 1 }), { isDefault: false, busy: undefined, ...handlers });
+    expect(usedActions.find((item) => item.value === "delete")?.disabled).toBe(true);
     const used = render([recipe({ ruleCount: 1 })]);
-    expect(used).toMatch(/<button[^>]*aria-label="Delete Recipe Weekly show"[^>]*disabled/);
     // The reason is visible text, not just a tooltip, and the rules are a link away.
     expect(used).toContain("move it to another Recipe to delete this one");
     expect(used).toContain('href="/autopilot"');
-    const unused = render([recipe({ ruleCount: 0 })]);
-    expect(unused).not.toMatch(/<button[^>]*aria-label="Delete Recipe Weekly show"[^>]*disabled/);
-    expect(unused).toContain("Not used by an Autopilot rule");
+    const unusedActions = recipeCardActions(recipe({ ruleCount: 0 }), { isDefault: false, busy: undefined, ...handlers });
+    expect(unusedActions.find((item) => item.value === "delete")?.disabled).toBe(false);
+    expect(render([recipe({ ruleCount: 0 })])).toContain("Not used by an Autopilot rule");
   });
 
-  test("a Recipe whose Brand Profile is gone says so, and finishing says it is off below Pro", () => {
+  test("a Recipe whose brand is gone says so, and finishing says it is off below Pro", () => {
     const finishing = finishingSettingsSchema.parse({ topClips: 3 });
     const html = render([recipe({ brandProfileId: "00000000-0000-4000-8000-0000000000b2", finishing })], { finishingAvailable: false });
-    expect(html).toContain("Brand: Unavailable Brand Profile");
+    expect(html).toContain("Unavailable brand");
     expect(html).toContain("Finishing is off: it needs the Pro plan.");
-    expect(render([recipe({ finishing })])).toContain("Finishing: top 3 clips");
+    expect(render([recipe({ finishing })])).not.toContain("Finishing is off");
+    expect(render([recipe({ brandProfileId: null })])).toContain("No brand");
   });
 
-  test("viewers read Recipes without edit controls, and an empty Workspace is invited to make one", () => {
-    const viewer = render([recipe()], { canEdit: false });
-    expect(viewer).toContain("Weekly show");
-    expect(viewer).not.toContain("Edit Recipe Weekly show");
-    expect(viewer).not.toContain("New Recipe");
+  test("starters show under the Workspace's Recipes and as the empty state", () => {
+    const withRecipes = render([recipe()]);
+    for (const starter of RECIPE_STARTERS) expect(withRecipes).toContain(starter.name);
+    expect(withRecipes).toContain('aria-label="Use Podcast to Shorts"');
     const empty = render([]);
     expect(empty).toContain("Reuse your settings on every new video");
     expect(empty).toContain("Create your first Recipe");
     expect(empty).toContain('href="/docs/recipes"');
+    expect(empty).toContain("Start from a starter");
+    expect(empty).toContain("Captions only");
+    expect(empty).toContain("Caption the whole video");
+  });
+
+  test("viewers read Recipes and starters without edit controls", () => {
+    const viewer = render([recipe()], { canEdit: false });
+    expect(viewer).toContain("Weekly show");
+    expect(viewer).not.toContain("Edit Recipe Weekly show");
+    expect(viewer).not.toContain("Actions for Weekly show");
+    expect(viewer).not.toContain("New Recipe");
+    expect(viewer).toContain("Podcast to Shorts");
+    expect(viewer).not.toContain("Use Podcast to Shorts");
     // A viewer still learns what Recipes are, with no create action.
     const emptyViewer = render([], { canEdit: false });
     expect(emptyViewer).toContain("How Recipes work");
