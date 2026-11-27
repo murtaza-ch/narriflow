@@ -6,7 +6,7 @@ BEGIN;
 -- 1. Each profile's logo: its live default look's logo, else the first live
 --    member look with one by membership position then id, else null. Only a
 --    look with the profile's own owner counts (a legacy membership may cross
---    Workspaces of one owner), and only a key within the schema's 1024 bound
+--    Workspaces of one owner; a personal profile owns its personal Workspace), and only a key within the schema's 1024 bound
 --    (octet_length, so it also holds in UTF-16 code units). The old asset-id
 --    keys are dropped. Bounds are clamped to the schema's so a stored profile
 --    always parses.
@@ -32,7 +32,17 @@ SET "visualIdentity" = (p."visualIdentity" - 'primaryLogoAssetId' - 'alternateLo
       AND octet_length(t."logoStorageKey") <= 1024
       AND (
         (p."workspaceId" IS NOT NULL AND t."workspaceId" = p."workspaceId")
-        OR (p."workspaceId" IS NULL AND t."workspaceId" IS NULL AND t."userId" = p."userId")
+        -- A personal profile (no Workspace) owns its user's personal-Workspace
+        -- looks, which carry that Workspace's id, and any legacy look with no
+        -- Workspace. This is the service's membership rule for a personal
+        -- owner (`templateMembershipOwnerWhere`).
+        OR (p."workspaceId" IS NULL AND (
+          (t."workspaceId" IS NULL AND t."userId" = p."userId")
+          OR EXISTS (
+            SELECT 1 FROM "Workspace" AS w
+            WHERE w."id" = t."workspaceId" AND w."personalOwnerUserId" = p."userId"
+          )
+        ))
       )
     ORDER BY CASE WHEN t."id" = p."defaultTemplateId" THEN 0 ELSE 1 END, m."position", t."id"
     LIMIT 1

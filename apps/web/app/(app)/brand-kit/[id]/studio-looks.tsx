@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, Flex, Grid, Menu, Portal, Stack, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
-import { Check, LayoutTemplate, MoreVertical, Plus, Shuffle, Star, Trash2, X } from "lucide-react";
+import { Check, History, LayoutTemplate, MoreVertical, Plus, Shuffle, Star, Trash2, X } from "lucide-react";
+import type { CreateBrandTemplateInput } from "@narriflow/api-client/brand";
 import {
   CAPTION_PRESETS,
   DEFAULT_BRAND_TITLE,
@@ -36,6 +37,7 @@ import {
   type LookDraft,
   type LookInput,
 } from "../_components/look-draft";
+import { clearLookDraft, lookDraftKey, readLookDraft, writeLookDraft } from "../_components/look-stored-draft";
 import { StyleAdder, useMembershipChange } from "../_components/profile-membership";
 import { useProfilePatch } from "../_components/profile-editor";
 import { TitleSettingsPanel } from "../_components/title-settings";
@@ -60,7 +62,12 @@ export interface StudioLooks {
   draft: LookDraft | null;
   dirty: boolean;
   editorOpen: boolean;
+  /** A save is in flight: the draft is read-only until it settles, so its response can't overwrite a newer edit. */
   saving: boolean;
+  /** The draft came back from this tab's storage (browser Back, a crash) and is still unsaved. */
+  restored: boolean;
+  /** The draft's create already went out once: saving again replays it, so a full plan can't block it. */
+  replayPending: boolean;
   /** May edit and save looks (manage the brand on a plan with Brand Profiles). */
   canEdit: boolean;
   /** May remove and delete looks (role only: cleanup). */
@@ -75,14 +82,15 @@ export interface StudioLooks {
   reset: () => void;
   save: (asNew: boolean) => void;
   forget: (lookId: string) => void;
+  discardRestored: () => void;
   /** The confirm and gallery dialogs; render once. */
   dialogs: ReactNode;
 }
 
 export function useStudioLooks(detail: Detail, highlightId: string | undefined): StudioLooks {
   const { profile, access, styles } = detail;
-  const { mutations, invalidate } = useBrandApi();
-  const createIntent = useIntent<LookInput>();
+  const { mutations, invalidate, scope } = useBrandApi();
+  const createIntent = useIntent<CreateBrandTemplateInput>();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const canEdit = access.canAttach;
   const byId = new Map(styles.templates.mine.map((template) => [template.id, template]));
@@ -90,15 +98,26 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   const brandColors = { primaryColor: profile.identity.primaryColor, secondaryColor: profile.identity.secondaryColor };
 
   const requested = highlightId ? looks.find((look) => look.id === highlightId) : undefined;
-  const [selectedId, setSelectedId] = useState<string | null>(requested?.id ?? profile.defaultTemplateId);
-  const [draft, setDraft] = useState<LookDraft | null>(() => (canEdit && requested ? draftOfLook(requested) : null));
+  const draftKey = lookDraftKey(scope.workspaceId, profile.id);
+  // An unsaved look from this tab comes back, unless the page was opened on another look.
+  const [restoredDraft] = useState(() => {
+    const stored = canEdit ? readLookDraft(draftKey, looks) : null;
+    return stored && (!requested || stored.templateId === requested.id) ? stored : null;
+  });
+  const [selectedId, setSelectedId] = useState<string | null>(restoredDraft?.templateId ?? requested?.id ?? profile.defaultTemplateId);
+  const [draft, setDraft] = useState<LookDraft | null>(() => restoredDraft ?? (canEdit && requested ? draftOfLook(requested) : null));
   const [editorOpen, setEditorOpen] = useState(draft !== null);
+  const [restored, setRestored] = useState(restoredDraft !== null);
   const [gallery, setGallery] = useState<"new" | "switch" | null>(null);
+  /** The first create sent for the current draft: a retry sends the same body under the same key. */
+  const [pendingCreate, setPendingCreate] = useState<{ fingerprint: string; body: CreateBrandTemplateInput } | null>(null);
+  const savingRef = useRef(false);
 
   const selected = looks.find((look) => look.id === selectedId) ?? looks.find((look) => look.id === profile.defaultTemplateId) ?? null;
   const current = draft?.input ?? (selected ? lookInputOf(selected) : null);
   const currentKey = draft ? (draft.templateId ?? "new") : (selected?.id ?? null);
   const dirty = isLookDraftDirty(draft);
+  const replayPending = draft !== null && pendingCreate?.fingerprint === draftFingerprint(draft);
   const preview: PreviewLook = current
     ? { preset: current.captionPreset, title: brandTitleOrDefault(current.title), seed: current.name }
     : { preset: DEFAULT_CAPTION_PRESET, title: DEFAULT_BRAND_TITLE, seed: profile.name };
@@ -124,6 +143,7 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   }
 
   async function open(look: Look) {
+    if (savingRef.current) return;
     if (draft?.templateId === look.id) {
       setEditorOpen(true);
       return;
@@ -135,7 +155,7 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   }
 
   function edit(change: (input: LookInput) => LookInput) {
-    if (!canEdit) return;
+    if (!canEdit || savingRef.current) return;
     setDraft((previous) => {
       const base = previous ?? (selected ? draftOfLook(selected) : null);
       return base ? { ...base, input: change(base.input) } : null;
@@ -152,17 +172,25 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
       edit((input) => withCatalogLook(input, named, { primaryColor: input.primaryColor, secondaryColor: input.secondaryColor }));
       return;
     }
-    if (!(await mayDiscard())) return;
+    if (savingRef.current || !(await mayDiscard())) return;
     setDraft(draftFromCatalog(named, brandColors));
     setEditorOpen(true);
   }
 
   function reset() {
+    if (savingRef.current) return;
     setDraft((previous) => (previous?.saved ? { ...previous, input: previous.saved } : null));
     if (!draft?.saved) setEditorOpen(false);
+    setRestored(false);
+  }
+
+  function discardRestored() {
+    reset();
+    clearLookDraft(draftKey);
   }
 
   function closeEditor() {
+    if (savingRef.current) return;
     setEditorOpen(false);
     if (!dirty) setDraft(null);
   }
@@ -175,32 +203,57 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     if (selectedId === lookId) setSelectedId(null);
   }
 
-  const nextPosition = profile.templates.reduce((max, template) => Math.max(max, template.position + 1), 0);
   const saveMutation = useMutation({
-    mutationFn: async ({ asNew, from }: { asNew: boolean; from: LookDraft }) => {
-      if (from.templateId && !asNew) return { look: await mutations.updateTemplate(from.templateId, from.input), created: false };
-      // A new look joins this brand and, when the brand has none, becomes its default.
-      const input = { ...from.input, name: nameForNewLook(from.input.name, looks.map((look) => look.name)) };
-      const created = await mutations.createTemplate(input, createIntent.keyFor(from.input));
-      const attached = await mutations.setProfileMembership(profile.id, { kind: "template", resourceId: created.id, position: nextPosition });
-      if (!attached.defaultTemplateId) await mutations.updateProfile(profile.id, { revision: attached.revision, defaultTemplateId: created.id });
-      return { look: created, created: true };
-    },
+    mutationFn: async (request: { kind: "update"; templateId: string; input: LookInput } | { kind: "create"; body: CreateBrandTemplateInput; key: string }) =>
+      request.kind === "update"
+        ? { look: await mutations.updateTemplate(request.templateId, request.input), created: false }
+        : { look: await mutations.createTemplate(request.body, request.key), created: true },
     onSuccess: async ({ look, created }) => {
-      if (created) createIntent.complete();
+      if (created) {
+        createIntent.complete();
+        setPendingCreate(null);
+      }
       setSelectedId(look.id);
       setDraft(draftOfLook(look));
+      setRestored(false);
       toaster.create({ type: "success", title: created ? `${look.name} added to the brand` : `${look.name} saved` });
       await invalidate();
     },
     onError: (error) => toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) }),
+    onSettled: () => {
+      savingRef.current = false;
+    },
   });
   const saving = saveMutation.isPending;
   function save(asNew: boolean) {
-    if (!draft || saving) return;
-    if ((asNew || !draft.templateId) && createBlocked) return;
-    saveMutation.mutate({ asNew, from: draft });
+    if (!draft || savingRef.current) return;
+    if (draft.templateId && !asNew) {
+      savingRef.current = true;
+      saveMutation.mutate({ kind: "update", templateId: draft.templateId, input: draft.input });
+      return;
+    }
+    // One call: the look is created into this brand, and becomes its default when the brand has none.
+    const fingerprint = draftFingerprint(draft);
+    const replay = pendingCreate?.fingerprint === fingerprint ? pendingCreate : null;
+    if (createBlocked && !replay) return;
+    const body: CreateBrandTemplateInput = replay?.body ?? {
+      ...draft.input,
+      name: nameForNewLook(draft.input.name, looks.map((look) => look.name)),
+      profileId: profile.id,
+      ...(profile.defaultTemplateId ? {} : { makeDefault: true }),
+    };
+    setPendingCreate({ fingerprint, body });
+    savingRef.current = true;
+    saveMutation.mutate({ kind: "create", body, key: createIntent.keyFor(body) });
   }
+
+  // The unsaved draft follows every change into this tab's storage, and leaves it once saved or dropped.
+  const mine = styles.templates.mine;
+  useEffect(() => {
+    if (!canEdit) return;
+    if (draft && dirty) writeLookDraft(draftKey, draft, mine);
+    else clearLookDraft(draftKey);
+  }, [canEdit, draft, dirty, draftKey, mine]);
 
   // Cmd/Ctrl+S saves the open draft, as in the Studio.
   const saveRef = useRef(save);
@@ -255,6 +308,8 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     dirty,
     editorOpen: editorOpen && draft !== null,
     saving,
+    restored: restored && dirty,
+    replayPending,
     canEdit,
     canManage: access.canManageBrand,
     createBlocked,
@@ -266,8 +321,14 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     reset,
     save,
     forget,
+    discardRestored,
     dialogs,
   };
+}
+
+/** Which draft a create was sent for: the look it came from and what it holds. */
+function draftFingerprint(draft: LookDraft): string {
+  return JSON.stringify({ templateId: draft.templateId, input: draft.input });
 }
 
 /** Leaving the page with an unsaved look asks first: reload or close, and in-app links. */
@@ -342,6 +403,7 @@ export function LooksSection({ ctl, detail, attachUpgrade }: { ctl: StudioLooks;
         {defaultLook ? ` · new projects use ${defaultLook.name}` : ctl.canEdit ? " · make one the default from its menu" : ""}
       </Text>
       {limitNote}
+      {ctl.restored ? <RestoredNote onDiscard={ctl.discardRestored} disabled={ctl.saving} /> : null}
       <Grid templateColumns="repeat(auto-fill, minmax(104px, 1fr))" gap="3" rowGap="4">
         {ctl.looks.map((look) => (
           <LookTile key={look.id} ctl={ctl} look={look} profileId={profile.id} />
@@ -358,6 +420,22 @@ export function LooksSection({ ctl, detail, attachUpgrade }: { ctl: StudioLooks;
       </Grid>
       {ctl.editorOpen && ctl.draft ? <LookEditor ctl={ctl} draft={ctl.draft} detail={detail} /> : null}
     </Panel>
+  );
+}
+
+/** One quiet line under the Looks heading: the draft is back, and one click drops it. */
+function RestoredNote({ onDiscard, disabled }: { onDiscard: () => void; disabled: boolean }) {
+  return (
+    <Flex align="center" gap="2" mt="-2" fontSize="12.5px" color="fg.muted" role="status">
+      <History size={13} aria-hidden />
+      <Text>Restored your unsaved changes</Text>
+      <Text aria-hidden color="fg.subtle">
+        ·
+      </Text>
+      <Button size="xs" variant="ghost" px="1.5" ms="-1" disabled={disabled} onClick={onDiscard}>
+        Discard
+      </Button>
+    </Flex>
   );
 }
 
@@ -474,7 +552,7 @@ function LookEditor({ ctl, draft, detail }: { ctl: StudioLooks; draft: LookDraft
   const { profile, fonts, plan, access } = detail;
   const fontRequirement = plan.customFonts;
   return (
-    <Stack gap="5" pt="4">
+    <Stack gap="5" pt="4" inert={ctl.saving || undefined} opacity={ctl.saving ? 0.6 : 1} transition="opacity 150ms ease" aria-busy={ctl.saving || undefined}>
       <Flex align="center" gap="2" wrap="wrap">
         <chakra.input
           aria-label="Look name"
@@ -543,12 +621,14 @@ export function TitleSection({ ctl }: { ctl: StudioLooks }) {
   );
   if (ctl.canEdit) {
     return (
-      <TitleSettingsPanel
-        key={ctl.currentKey}
-        value={title}
-        action={lookName}
-        onChange={(change: Partial<BrandTitle>) => ctl.edit((input) => ({ ...input, title: { ...brandTitleOrDefault(input.title), ...change } }))}
-      />
+      <Box inert={ctl.saving || undefined} opacity={ctl.saving ? 0.6 : 1} transition="opacity 150ms ease">
+        <TitleSettingsPanel
+          key={ctl.currentKey}
+          value={title}
+          action={lookName}
+          onChange={(change: Partial<BrandTitle>) => ctl.edit((input) => ({ ...input, title: { ...brandTitleOrDefault(input.title), ...change } }))}
+        />
+      </Box>
     );
   }
   const where = title.positionY <= 25 ? "top" : title.positionY >= 70 ? "bottom" : "middle";
@@ -568,7 +648,8 @@ export function LookSaveBar({ ctl }: { ctl: StudioLooks }) {
   const draft = ctl.draft;
   if (!draft || !ctl.dirty) return null;
   const isNew = draft.templateId === null;
-  const blocked = ctl.createBlocked;
+  // A create that already went out once replays; the plan limit can't block it.
+  const blocked = ctl.replayPending ? null : ctl.createBlocked;
   const saveAsNew = isNew ? null : blocked ? (
     blocked.upgrade ? <LockedButton size="sm" variant="subtle" prompt={blocked.upgrade}>Save as new look</LockedButton> : null
   ) : (

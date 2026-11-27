@@ -2,6 +2,7 @@ import {
   applyBrandColorsToCaption,
   applyCaptionPresetLook,
   brandTitleOrDefault,
+  CAPTION_POSITION_Y_DEFAULTS,
   type BrandTemplateSummary,
   type CaptionPreset,
   type BrandTitle,
@@ -66,6 +67,16 @@ export function withLookColors(input: LookInput, colors: LookColors): LookInput 
  */
 export function withCatalogLook(input: LookInput, named: NamedCaptionPreset, colors: LookColors): LookInput {
   return withLookColors({ ...input, captionPreset: applyCaptionPresetLook(input.captionPreset, named) }, colors);
+}
+
+/**
+ * Top, Center or Bottom always moves the captions: it drops a stored spot (a
+ * drag, or the preview's Fix), which would otherwise win over the chip. A
+ * Scene Style keeps its line in `positionY`, so it gets the chip's line there,
+ * as in the Studio's caption panel.
+ */
+export function withCaptionPosition(preset: CaptionPreset, position: CaptionPreset["position"]): CaptionPreset {
+  return { ...preset, position, positionX: undefined, positionY: preset.scene ? CAPTION_POSITION_Y_DEFAULTS[position] : undefined };
 }
 
 /** A new, unsaved look from a catalog entry in the brand's colours. */

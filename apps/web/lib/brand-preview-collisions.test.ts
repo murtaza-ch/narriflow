@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   collisionMessage,
   findPreviewCollisions,
+  frameBox,
   freeLogoCell,
   logoRect,
   nearestClearAnchorY,
@@ -95,5 +96,35 @@ describe("Fix positions", () => {
     const centre = logoRect("center", { w: 0.2, h: 0.1 }, margin);
     expect(centre.x).toBeCloseTo(0.4);
     expect(centre.y).toBeCloseTo(0.45);
+  });
+});
+
+describe("measured boxes", () => {
+  const frame = { left: 0, top: 0, width: 300, height: 533 };
+  const px = (x: number, y: number, w: number, h: number) => ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h });
+
+  test("a box drawn past the frame's edge keeps its whole size", () => {
+    // A title centred on 100 % whose box spans 84–116 % of the height.
+    const box = frameBox([px(30, 0.84 * 533, 240, 0.32 * 533)], frame)!;
+    expect(box.y).toBeCloseTo(0.84);
+    expect(box.h).toBeCloseTo(0.32);
+  });
+
+  test("Fix for a box past the edge lands clear, never on the clipped slice's answer", () => {
+    const zones = tiktok.zones.map((zone) => zone.rect);
+    // Clear of the button rail, 84–116 % tall. Clipped to 84–100 % the solver said 75, where the
+    // whole title spans 59–91 % and still sits under TikTok's caption at 76 %.
+    const box = frameBox([px(30, 0.84 * 533, 200, 0.32 * 533)], frame)!;
+    const anchor = nearestClearAnchorY({ box, anchorPct: 100, range: [0, 100], obstacles: zones });
+    expect(anchor).toBe(59);
+    const moved = { ...box, y: box.y + (anchor! - 100) / 100 };
+    expect(moved.y).toBeGreaterThanOrEqual(0);
+    expect(moved.y + moved.h).toBeLessThanOrEqual(1);
+    expect(findPreviewCollisions({ title: moved }, tiktok)).toEqual([]);
+  });
+
+  test("pieces under a pixel are ignored and nothing drawn is no box", () => {
+    expect(frameBox([px(10, 10, 0.5, 20)], frame)).toBeNull();
+    expect(frameBox([], frame)).toBeNull();
   });
 });

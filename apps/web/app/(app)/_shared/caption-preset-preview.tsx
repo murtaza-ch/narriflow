@@ -18,7 +18,7 @@ import {
 import { captionSceneDemo, captionSceneStillMs } from "@narriflow/caption-scene";
 import { CaptionSceneFrame, type MeasuredScene } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
 import { captionPresetBackdropSrc } from "./caption-preset-backdrops";
-import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleBlockCue } from "./caption-sample-cue";
+import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleAnchor, captionSampleBlockCue } from "./caption-sample-cue";
 
 const SAMPLE = CAPTION_SAMPLE_WORDS.map((word) => ({
   word: word.text,
@@ -83,7 +83,7 @@ function BlockSample({
   timeSource?: CaptionTimeSource;
 }) {
   const cue = useMemo(
-    () => captionSampleBlockCue(preset, { xPct: preset.positionX ?? 50, yPct: captionTopPct }),
+    () => captionSampleBlockCue(preset, captionSampleAnchor(preset, captionTopPct)),
     [preset, captionTopPct],
   );
   const canvasWidth = 1080 / boost;
@@ -130,7 +130,7 @@ export function SceneSample({
   const canvasWidth = 1080 / boost;
   const canvas = useMemo(() => ({ width: canvasWidth, height: (canvasWidth * height) / width }), [canvasWidth, width, height]);
   const input = useMemo(
-    () => ({ preset, cues: demo.cues, canvas, anchor: { xPct: preset.positionX ?? 50, yPct: captionTopPct }, language: "en" }),
+    () => ({ preset, cues: demo.cues, canvas, anchor: captionSampleAnchor(preset, captionTopPct), language: "en" }),
     [preset, demo, canvas, captionTopPct],
   );
   const timeSource = useMemo(

@@ -13,18 +13,36 @@ function clipUrls(presetId: string) {
 
 /**
  * A preset's sample as its pre-rendered clip: the poster shows at once, the clip plays only while the card is on
- * screen, and with reduced motion the poster (the sample's settled still) stays.
+ * screen, and with reduced motion the poster (the sample's settled still) stays. A clip or poster that fails to load
+ * (the manifest lists it but the file is gone) calls `onUnavailable`, so the card can draw its sample live instead.
  */
-export function CaptionCardClip({ presetId }: { presetId: string }) {
+export function CaptionCardClip({ presetId, onUnavailable }: { presetId: string; onUnavailable: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const reducedMotion = useReducedMotion() ?? false;
   const { video, poster } = clipUrls(presetId);
+  const unavailable = useRef(onUnavailable);
+  unavailable.current = onUnavailable;
+
+  // The poster is what shows first (and the only thing under reduced motion): check it loads.
+  useEffect(() => {
+    const probe = new Image();
+    probe.onerror = () => unavailable.current();
+    probe.src = poster;
+    return () => {
+      probe.onerror = null;
+    };
+  }, [poster]);
 
   useEffect(() => {
     const element = ref.current;
     if (!element || reducedMotion) return;
     const observer = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting) void element.play().catch(() => undefined);
+      if (entries[0]?.isIntersecting) {
+        void element.play().catch((error: unknown) => {
+          // Autoplay refusals keep the poster; a source the browser cannot load means the file is missing.
+          if (error instanceof Error && error.name === "NotSupportedError") unavailable.current();
+        });
+      }
       else element.pause();
     });
     observer.observe(element);
@@ -45,6 +63,7 @@ export function CaptionCardClip({ presetId }: { presetId: string }) {
       preload="none"
       disablePictureInPicture
       disableRemotePlayback
+      onError={() => unavailable.current()}
       aria-hidden
       style={{ display: "block", width: "100%", aspectRatio: PRESET_CARD_FRAME.aspectRatio, objectFit: "cover" }}
     />

@@ -439,6 +439,18 @@ describe("retryable creates", () => {
     );
   });
 
+  test("a new look can join a profile as its default in the same create", async () => {
+    const { services, request } = harness();
+    const post = (json: unknown) => request("/brand-templates", { method: "POST", json, headers: { "idempotency-key": "intent-look" } });
+    expect((await post({ name: "Style", captionPreset: {}, profileId: PROFILE_ID, makeDefault: true })).status).toBe(201);
+    expect(services.templates!.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ name: "Style", profileId: PROFILE_ID, makeDefault: true }),
+      expect.objectContaining({ clientIdempotencyKey: "intent-look" }),
+    );
+    expect((await post({ name: "Style", captionPreset: {}, makeDefault: true })).status).toBe(400);
+  });
+
   test.each([
     ["profile", "/brand-profiles", { name: "Acme", slug: "acme" }, "profiles", "create"],
     ["style", "/brand-templates", { name: "Style", captionPreset: {} }, "templates", "create"],

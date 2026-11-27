@@ -64,6 +64,21 @@ export const brandTemplateInputSchema = z.object({
 
 export type BrandTemplateInput = z.infer<typeof brandTemplateInputSchema>;
 
+/**
+ * Creating a look. With `profileId` the new look joins that Brand Profile in
+ * the same transaction (last position), and with `makeDefault` it also becomes
+ * the profile's default, so a first look can never be left half-attached.
+ */
+export const brandTemplateCreateSchema = brandTemplateInputSchema.extend({
+  profileId: z.string().uuid().optional(),
+  makeDefault: z.boolean().optional(),
+}).strict().refine((input) => !input.makeDefault || input.profileId !== undefined, {
+  message: "makeDefault needs a profileId",
+  path: ["makeDefault"],
+});
+
+export type BrandTemplateCreateInput = z.infer<typeof brandTemplateCreateSchema>;
+
 export const brandTemplateUpdateSchema = brandTemplateInputSchema.partial();
 
 export type BrandTemplateUpdate = z.infer<typeof brandTemplateUpdateSchema>;

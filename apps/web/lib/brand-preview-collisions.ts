@@ -17,6 +17,25 @@ export interface PreviewCollision {
   zone: InterfaceZone;
 }
 
+type ClientRect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+
+/**
+ * The union of `rects` (client pixels) in fractions of `frame`, NOT clipped to
+ * the frame: an element drawn partly past the edge keeps its whole size, so a
+ * Fix that moves it checks the box that will actually land. Pieces under a
+ * pixel are ignored; null when nothing is drawn.
+ */
+export function frameBox(rects: readonly ClientRect[], frame: Pick<ClientRect, "left" | "top" | "width" | "height">): FrameRect | null {
+  if (frame.width <= 0 || frame.height <= 0) return null;
+  const drawn = rects.filter((rect) => rect.width >= 1 && rect.height >= 1);
+  if (drawn.length === 0) return null;
+  const left = Math.min(...drawn.map((rect) => rect.left));
+  const top = Math.min(...drawn.map((rect) => rect.top));
+  const right = Math.max(...drawn.map((rect) => rect.right));
+  const bottom = Math.max(...drawn.map((rect) => rect.bottom));
+  return { x: (left - frame.left) / frame.width, y: (top - frame.top) / frame.height, w: (right - left) / frame.width, h: (bottom - top) / frame.height };
+}
+
 const ELEMENTS: readonly PreviewElement[] = ["captions", "title", "logo"];
 
 /** Overlap below this share of the frame on either axis is an edge touch, not a collision. */

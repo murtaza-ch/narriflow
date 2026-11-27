@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Flex, Stack, Text, chakra } from "@chakra-ui/react";
 import { TriangleAlert } from "lucide-react";
+import { captionAnchorPct } from "@narriflow/composition-plan";
 import {
-  CAPTION_POSITION_Y_DEFAULTS,
   clipAspectRatioOptions,
   type BrandTitle,
   type CaptionPreset,
@@ -16,6 +16,7 @@ import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import {
   collisionMessage,
   findPreviewCollisions,
+  frameBox,
   freeLogoCell,
   nearestClearAnchorY,
   type PreviewBoxes,
@@ -78,7 +79,8 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
   const option = clipAspectRatioOptions.find((item) => item.value === aspect)!;
   const canvas = useMemo(() => ({ width: option.width, height: option.height }), [option]);
   const frame = backdrop ?? captionStyleBackdrop(look.preset, look.seed);
-  const captionTopPct = look.preset.positionY ?? CAPTION_POSITION_Y_DEFAULTS[look.preset.position];
+  // Export's anchor for this look, so the overlay check and Fix judge what renders.
+  const captionTopPct = captionAnchorPct(look.preset).yPct;
   const titleLayer = useMemo(() => (look.title.enabled ? titlePreviewLayer(look.title) : null), [look.title]);
   const platform = aspect === "9:16" && overlay !== "off" ? platformSafeZones(overlay) : null;
   const frameWidth = `min(100%, ${aspect === "16:9" ? "100%" : "300px"}, calc(${PREVIEW_FRAME_MAX_HEIGHT} * ${option.width} / ${option.height}))`;
@@ -254,29 +256,18 @@ function LogoLayer({ logo, canvas }: { logo: StudioLogo; canvas: { width: number
   );
 }
 
-/** The union of the visible pieces of `root`, in fractions of `frame`. */
+/**
+ * The union of the visible pieces of `root`, in fractions of `frame`, not
+ * clipped to it: Fix moves the whole element, so a part drawn past the edge
+ * still has to fit where it goes.
+ */
 function inkBox(root: Element | null, frame: DOMRect): FrameRect | null {
-  if (!root || frame.width <= 0 || frame.height <= 0) return null;
-  let left = Number.POSITIVE_INFINITY;
-  let top = Number.POSITIVE_INFINITY;
-  let right = Number.NEGATIVE_INFINITY;
-  let bottom = Number.NEGATIVE_INFINITY;
+  if (!root) return null;
   const pieces = root.matches("img") ? [root] : Array.from(root.querySelectorAll("span, svg, img"));
-  for (const piece of pieces) {
-    const rect = piece.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) continue;
-    if (getComputedStyle(piece).visibility === "hidden") continue;
-    left = Math.min(left, rect.left);
-    top = Math.min(top, rect.top);
-    right = Math.max(right, rect.right);
-    bottom = Math.max(bottom, rect.bottom);
-  }
-  if (!Number.isFinite(left)) return null;
-  const x = Math.max(0, (left - frame.left) / frame.width);
-  const y = Math.max(0, (top - frame.top) / frame.height);
-  const x2 = Math.min(1, (right - frame.left) / frame.width);
-  const y2 = Math.min(1, (bottom - frame.top) / frame.height);
-  return x2 > x && y2 > y ? { x, y, w: x2 - x, h: y2 - y } : null;
+  const rects = pieces
+    .filter((piece) => getComputedStyle(piece).visibility !== "hidden")
+    .map((piece) => piece.getBoundingClientRect());
+  return frameBox(rects, frame);
 }
 
 function union(a: FrameRect | null | undefined, b: FrameRect | null): FrameRect | null {

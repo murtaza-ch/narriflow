@@ -114,6 +114,73 @@ describe("the profile write queue", () => {
   });
 });
 
+describe("what the queue reports as saved", () => {
+  test("a delayed response never rolls the base back below a newer refetch", async () => {
+    const { queue, sent, release, edit } = server();
+    const rename = queue.patch({ name: "Acme" });
+    for (let tick = 0; tick < 3; tick += 1) await Promise.resolve();
+    // The rename lands (revision 2) and another session saves (revision 3); the refetch arrives first.
+    queue.adopt({ revision: 3, identity: { ...base, secondaryColor: "#2438E8" } });
+    await release();
+    expect(await rename).toBe(true);
+    edit({ revision: 3, identity: { ...base, secondaryColor: "#2438E8" } });
+    const next = queue.patch({ approvalRule: "approval_required" });
+    await release();
+    expect(await next).toBe(true);
+    expect(sent[1]!.revision).toBe(3);
+    expect(queue.view().identity.secondaryColor).toBe("#2438E8");
+  });
+
+  test("a logo attachment queued behind a refused rename is refused too, never reported saved", async () => {
+    const { queue, sent, release, edit, failures } = server();
+    edit({ revision: 4, identity: base });
+    const rename = queue.patch({ name: "Acme" });
+    const attach = queue.editIdentity((identity) => ({ ...identity, logo }));
+    await release();
+    expect(await rename).toBe(false);
+    expect(await attach).toBe(false);
+    expect(sent).toHaveLength(1);
+    expect(failures).toHaveLength(1);
+    expect(queue.view().status).toBe("failed");
+  });
+
+  test("an edit made after the refusal starts a new write instead of joining the dropped one", async () => {
+    const { queue, sent, release, edit } = server();
+    edit({ revision: 4, identity: base });
+    const rename = queue.patch({ name: "Acme" });
+    const dropped = queue.editIdentity((identity) => ({ ...identity, primaryColor: "#000000" }));
+    await release();
+    expect(await rename).toBe(false);
+    expect(await dropped).toBe(false);
+    queue.adopt({ revision: 4, identity: base });
+    const fresh = queue.editIdentity((identity) => ({ ...identity, logo }));
+    await release();
+    expect(await fresh).toBe(true);
+    expect(sent.at(-1)).toEqual({ revision: 4, identity: { ...base, logo } });
+  });
+
+  test("a settling change is written at once when the screen goes away", async () => {
+    const { queue, sent, release } = server();
+    queue.settleIdentity((identity) => ({ ...identity, primaryColor: "#FF3355" }), { key: "colors", delayMs: 60_000 });
+    expect(queue.view().identity.primaryColor).toBe("#FF3355");
+    expect(sent).toHaveLength(0);
+    queue.flush();
+    await release();
+    expect(sent).toEqual([{ revision: 1, identity: { ...base, primaryColor: "#FF3355" } }]);
+    queue.flush();
+    expect(sent).toHaveLength(1);
+  });
+
+  test("only a settling change's last value is written", async () => {
+    const { queue, sent, release } = server();
+    queue.settleIdentity((identity) => ({ ...identity, primaryColor: "#111111" }), { key: "colors", delayMs: 60_000 });
+    queue.settleIdentity((identity) => ({ ...identity, primaryColor: "#222222" }), { key: "colors", delayMs: 60_000 });
+    queue.flush();
+    await release();
+    expect(sent.map((body) => body.identity?.primaryColor)).toEqual(["#222222"]);
+  });
+});
+
 describe("previews per control", () => {
   test("a colour being picked and a logo slider being dragged show together", async () => {
     const { queue, sent } = server({ revision: 1, identity: { ...base, logo } });

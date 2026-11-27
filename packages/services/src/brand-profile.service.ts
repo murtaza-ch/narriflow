@@ -46,62 +46,24 @@ import { onRecipeContentChanged } from "./recipe-content-change";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { analyticsService } from "./analytics.service";
 import { copyObject, headObject, isR2Configured, presignDownloadUrl, presignSingleUploadUrl, readObjectPrefix } from "./r2-storage";
-import {
-  ExpectedDomainFailureError,
-  type ExpectedDomainFailureCatalog,
-} from "./expected-domain-failure";
 import { requirePrisma } from "./require-prisma";
+import {
+  BrandProfileConflictError,
+  BrandProfileLogoError,
+  BrandProfileMembershipError,
+  BrandProfileNotFoundError,
+  BrandProfileStorageError,
+} from "./brand-profile-failures";
 import { brandTemplateSnapshot, type BrandTemplateSnapshotSource } from "./brand-template.service";
 
-const brandProfileFailureCatalog = {
-  brand_profile_not_found: "missing",
-  brand_profile_conflict: "conflict",
-  brand_profile_membership_invalid: "unprocessable",
-  brand_profile_logo_invalid: "unprocessable",
-  brand_profile_storage_unavailable: "unavailable",
-} as const satisfies ExpectedDomainFailureCatalog<string>;
-
-export type BrandProfileFailureCode = keyof typeof brandProfileFailureCatalog;
-
-export class BrandProfileNotFoundError extends ExpectedDomainFailureError<"brand_profile_not_found"> {
-  constructor() {
-    const code = "brand_profile_not_found" satisfies BrandProfileFailureCode;
-    super({ code, kind: brandProfileFailureCatalog[code], message: "Brand Profile not found" });
-    this.name = "BrandProfileNotFoundError";
-  }
-}
-
-export class BrandProfileConflictError extends ExpectedDomainFailureError<"brand_profile_conflict"> {
-  constructor(message = "This Brand Profile changed in another session") {
-    const code = "brand_profile_conflict" satisfies BrandProfileFailureCode;
-    super({ code, kind: brandProfileFailureCatalog[code], message });
-    this.name = "BrandProfileConflictError";
-  }
-}
-
-export class BrandProfileMembershipError extends ExpectedDomainFailureError<"brand_profile_membership_invalid"> {
-  constructor() {
-    const code = "brand_profile_membership_invalid" satisfies BrandProfileFailureCode;
-    super({ code, kind: brandProfileFailureCatalog[code], message: "The selected resource does not belong to this Brand Profile owner" });
-    this.name = "BrandProfileMembershipError";
-  }
-}
-
-export class BrandProfileLogoError extends ExpectedDomainFailureError<"brand_profile_logo_invalid"> {
-  constructor() {
-    const code = "brand_profile_logo_invalid" satisfies BrandProfileFailureCode;
-    super({ code, kind: brandProfileFailureCatalog[code], message: "Upload the logo again: use a PNG, SVG, JPEG or WebP file up to 2 MB" });
-    this.name = "BrandProfileLogoError";
-  }
-}
-
-export class BrandProfileStorageError extends ExpectedDomainFailureError<"brand_profile_storage_unavailable"> {
-  constructor() {
-    const code = "brand_profile_storage_unavailable" satisfies BrandProfileFailureCode;
-    super({ code, kind: brandProfileFailureCatalog[code], message: "Brand storage is temporarily unavailable" });
-    this.name = "BrandProfileStorageError";
-  }
-}
+export {
+  BrandProfileConflictError,
+  BrandProfileLogoError,
+  BrandProfileMembershipError,
+  BrandProfileNotFoundError,
+  BrandProfileStorageError,
+  type BrandProfileFailureCode,
+} from "./brand-profile-failures";
 
 export interface BrandProfileUsage {
   /** The Workspace's (or personal) default for new projects. */

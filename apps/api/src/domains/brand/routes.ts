@@ -23,7 +23,7 @@ import {
   brandProfileMembershipSchema,
   brandProfileSoftDeleteSchema,
   brandProfileUpdateSchema,
-  brandTemplateInputSchema,
+  brandTemplateCreateSchema,
   brandTemplateUpdateSchema,
   createGeneratedImageSchema,
   duplicateBrandTemplateSchema,
@@ -309,7 +309,7 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
       .post(
         "/brand-templates",
         requireIdempotencyKey(),
-        validate("json", brandTemplateInputSchema),
+        validate("json", brandTemplateCreateSchema),
         async (c) =>
           c.json(await deps.templates.create(brandScope(c), c.req.valid("json"), receiptOf(c)), 201),
       )

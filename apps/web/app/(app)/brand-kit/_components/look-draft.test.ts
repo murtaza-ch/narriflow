@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { CAPTION_PRESETS, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, brandColorsFromCaption, captionPresetSchema, type BrandTemplateSummary } from "@narriflow/validators";
-import { draftFromCatalog, draftOfLook, isLookDraftDirty, nameForNewLook, withCatalogLook, withLookColors } from "./look-draft";
+import { CAPTION_POSITION_Y_DEFAULTS, CAPTION_PRESETS, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, brandColorsFromCaption, captionPresetSchema, type BrandTemplateSummary } from "@narriflow/validators";
+import { draftFromCatalog, draftOfLook, isLookDraftDirty, nameForNewLook, withCaptionPosition, withCatalogLook, withLookColors } from "./look-draft";
 
 const look: BrandTemplateSummary = {
   id: "10000000-0000-4000-8000-000000000001",
@@ -80,5 +80,20 @@ describe("naming a new look", () => {
     expect(nameForNewLook("Bold pop", ["bold pop", "Bold pop 2"])).toBe("Bold pop 3");
     expect(nameForNewLook("  ", [])).toBe("Untitled look");
     expect(nameForNewLook("x".repeat(60), ["x".repeat(60)]).length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("the caption position chips", () => {
+  test("after Fix stored a Y, Top moves the captions to the top", () => {
+    const fixed = { ...DEFAULT_CAPTION_PRESET, position: "bottom" as const, positionY: 61 };
+    const top = withCaptionPosition(fixed, "top");
+    expect(top.position).toBe("top");
+    expect(top.positionY).toBeUndefined();
+    expect(top.positionX).toBeUndefined();
+  });
+
+  test("a Scene Style gets the chip's line as its stored Y", () => {
+    const lyrics = { ...named("lyrics").preset, positionY: 40 };
+    expect(withCaptionPosition(lyrics, "top").positionY).toBe(CAPTION_POSITION_Y_DEFAULTS.top);
   });
 });

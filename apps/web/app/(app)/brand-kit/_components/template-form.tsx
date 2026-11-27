@@ -1,5 +1,6 @@
 "use client";
 
+import { captionAnchorPct } from "@narriflow/composition-plan";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import Link from "next/link";
@@ -11,7 +12,6 @@ import { PhoneFrame } from "@narriflow/ui/components/phone-frame";
 import { toaster } from "@narriflow/ui/components/toaster";
 import {
   CAPTION_MOTIONS,
-  CAPTION_POSITION_Y_DEFAULTS,
   CAPTION_PRESETS,
   brandColorsFromCaption,
   brandTitleOrDefault,
@@ -227,7 +227,7 @@ function TemplatePreview({
             preset={captionPreset}
             backdropSrc={captionBackdropSrc(frame)}
             aspectRatio="9 / 16"
-            captionTopPct={captionPreset.positionY ?? CAPTION_POSITION_Y_DEFAULTS[captionPreset.position]}
+            captionTopPct={captionAnchorPct(captionPreset).yPct}
             boost={1}
             imageSizes="300px"
           >

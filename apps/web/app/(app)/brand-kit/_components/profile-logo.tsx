@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type DragEvent } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import { Box, Flex, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
 import { ImageOff, ImageUp, Upload as UploadIcon, X } from "lucide-react";
-import { BRAND_LOGO_MAX_BYTES, brandLogoContentTypeSchema, type BrandLogo, type BrandVisualIdentity, type LogoPosition } from "@narriflow/validators";
+import { brandLogoContentTypeSchema, type BrandLogo, type BrandVisualIdentity, type LogoPosition } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
 import { Slider } from "@narriflow/ui/components/slider";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { LOGO_GRID } from "@/lib/brand-preview-collisions";
-import { failureMessage, useBrandApi } from "./brand-api";
+import { useBrandApi } from "./brand-api";
+import { createLogoUploader, type LogoUploadDeps } from "./logo-upload";
 import { Panel } from "./brand-kit-ui";
 import { DEFAULT_LOGO_PLACEMENT, LockedEdit, useProfileEditor, type ProfileEditAccess } from "./profile-editor";
 
@@ -45,31 +46,17 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
   const canEdit = access.mode === "edit";
   const settings = identity.logo;
 
-  async function upload(file: File) {
-    const type = brandLogoContentTypeSchema.safeParse(file.type);
-    if (!type.success) {
-      toaster.create({ type: "error", title: "Use a PNG, SVG, JPEG or WebP file" });
-      return;
-    }
-    if (file.size > BRAND_LOGO_MAX_BYTES) {
-      toaster.create({ type: "error", title: "Logos can be up to 2 MB" });
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    showLocalLogo({ url, key: null });
-    try {
-      const { key, uploadUrl, contentType } = await mutations.presignLogoUpload({ contentType: type.data, sizeBytes: file.size });
-      const put = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: file });
-      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
-      showLocalLogo({ url, key });
-      // Only the logo changes: placement carries over from the logo it replaces.
-      const saved = await editIdentity((current) => ({ ...current, logo: { ...DEFAULT_LOGO_PLACEMENT, ...current.logo, storageKey: key } }));
-      if (!saved) showLocalLogo(null);
-    } catch (error) {
-      showLocalLogo(null);
-      toaster.create({ type: "error", title: "Logo upload failed", description: failureMessage(error) });
-    }
-  }
+  const deps = useRef<LogoUploadDeps | null>(null);
+  deps.current = {
+    presign: (input) => mutations.presignLogoUpload(input),
+    put: (uploadUrl, contentType, file) => fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: file }),
+    showLocalLogo,
+    editIdentity: (change) => editIdentity(change),
+    objectUrl: (file) => URL.createObjectURL(file),
+    notify: (title, description) => toaster.create({ type: "error", title, description }),
+  };
+  // The latest drop or pick wins over an upload still in flight.
+  const [upload] = useState(() => createLogoUploader(() => deps.current!, DEFAULT_LOGO_PLACEMENT));
 
   function remove() {
     showLocalLogo(null);

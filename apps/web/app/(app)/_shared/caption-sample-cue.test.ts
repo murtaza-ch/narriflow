@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_PRESETS, captionPresetSchema, getCaptionPresetById } from "@narriflow/validators";
-import { CAPTION_SAMPLE_WORDS, captionSampleBlockCue } from "./caption-sample-cue";
+import { captionAnchorPct } from "@narriflow/composition-plan";
+import { CAPTION_SAMPLE_WORDS, captionSampleAnchor, captionSampleBlockCue } from "./caption-sample-cue";
 
 describe("captionSampleBlockCue", () => {
   test("a classic preset has no block sample", () => {
@@ -35,5 +36,17 @@ describe("captionSampleBlockCue", () => {
     const cue = captionSampleBlockCue(preset, { xPct: 50, yPct: 60 })!;
     expect(cue.block.texts).toEqual(["it", "pop"]);
     expect(cue.block.roles).toContain("hero");
+  });
+});
+
+describe("captionSampleAnchor", () => {
+  // Export places captions with `captionAnchorPct`; the brand preview's overlay check and Fix judge the same place.
+  test.each(["marker", "lyrics", "bold-pop"])("the %s sample sits where export puts it", (id) => {
+    const preset = getCaptionPresetById(id)!.preset;
+    expect(captionSampleAnchor(preset)).toEqual(captionAnchorPct(preset));
+  });
+
+  test("a caller's line keeps export's horizontal anchor", () => {
+    expect(captionSampleAnchor(getCaptionPresetById("marker")!.preset, 30)).toEqual({ xPct: 8, yPct: 30 });
   });
 });

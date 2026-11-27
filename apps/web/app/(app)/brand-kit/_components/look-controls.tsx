@@ -18,7 +18,7 @@ import {
 } from "@narriflow/validators";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { brandFontReference, useBrandFontLibrary } from "./brand-fonts";
-import { withLookColors, type LookInput } from "./look-draft";
+import { withCaptionPosition, withLookColors, type LookInput } from "./look-draft";
 
 const ANIMATION_OPTIONS = Object.entries(CAPTION_MOTIONS).map(([value, spec]) => ({
   label: spec.label,
@@ -91,7 +91,7 @@ export function LookControls({
             aria-label="Caption position"
             items={[{ label: "Top", value: "top" }, { label: "Center", value: "center" }, { label: "Bottom", value: "bottom" }]}
             value={preset.position}
-            onValueChange={(next) => updateCaption({ position: next as CaptionPreset["position"] })}
+            onValueChange={(next) => onChange({ ...value, captionPreset: withCaptionPosition(preset, next as CaptionPreset["position"]) })}
           />
         </FieldGroup>
         <FieldGroup label="Shadow">

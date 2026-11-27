@@ -1,7 +1,8 @@
 "use client";
 
+import { captionAnchorPct } from "@narriflow/composition-plan";
 import type { ReactNode } from "react";
-import { CAPTION_POSITION_Y_DEFAULTS, type CaptionPreset } from "@narriflow/validators";
+import type { CaptionPreset } from "@narriflow/validators";
 import { CaptionSamplePreview } from "./caption-preset-preview";
 import { captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "./caption-preset-backdrops";
 
@@ -31,7 +32,7 @@ export function StyleThumb({
       preset={preset}
       backdropSrc={captionBackdropSrc(backdrop ?? captionStyleBackdrop(preset, seed))}
       aspectRatio={aspectRatio}
-      captionTopPct={captionTopPct ?? preset.positionY ?? CAPTION_POSITION_Y_DEFAULTS[preset.position]}
+      captionTopPct={captionTopPct ?? captionAnchorPct(preset).yPct}
       boost={boost}
       imageSizes={imageSizes}
     >

@@ -39,6 +39,7 @@ interface ProfileEditor {
   uploadingLogo: boolean;
   patch: (body: ProfilePatch) => Promise<boolean>;
   editIdentity: ProfileWriteQueue["editIdentity"];
+  settleIdentity: ProfileWriteQueue["settleIdentity"];
   discardPreview: ProfileWriteQueue["discardPreview"];
   showLocalLogo: (logo: LocalLogo | null) => void;
 }
@@ -92,6 +93,8 @@ export function ProfileEditorProvider({
       ),
   );
   useEffect(() => queue.adopt({ revision, identity }), [queue, revision, identity]);
+  // Leaving the studio (Back, an in-app link) writes a colour still settling.
+  useEffect(() => () => queue.flush(), [queue]);
   const view = useSyncExternalStore(queue.subscribe, () => queue.view(), () => queue.view());
 
   const localUrl = local?.url;
@@ -110,6 +113,7 @@ export function ProfileEditorProvider({
     uploadingLogo,
     patch: (body) => queue.patch(body),
     editIdentity: (change: IdentityChange, options) => queue.editIdentity(change, options),
+    settleIdentity: (change, options) => queue.settleIdentity(change, options),
     discardPreview: (key) => queue.discardPreview(key),
     showLocalLogo: setLocal,
   };
@@ -162,18 +166,12 @@ const COLOR_SETTLE_MS = 500;
 
 /** The three brand colours; each pick shows at once and saves when the picker rests. */
 export function ProfileColorsPanel({ name, access }: { name: string; access: ProfileEditAccess }) {
-  const { identity, editIdentity } = useProfileEditor();
+  const { identity, settleIdentity } = useProfileEditor();
   const colors: BrandColors = { primaryColor: identity.primaryColor, secondaryColor: identity.secondaryColor, accentColor: identity.accentColor };
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
 
   function change(next: BrandColors) {
     const apply = (current: BrandVisualIdentity) => ({ ...current, primaryColor: next.primaryColor, secondaryColor: next.secondaryColor, accentColor: next.accentColor });
-    void editIdentity(apply, { commit: false, key: "colors" });
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => void editIdentity(apply, { key: "colors" }), COLOR_SETTLE_MS);
+    settleIdentity(apply, { key: "colors", delayMs: COLOR_SETTLE_MS });
   }
   const ratio = contrastRatio(colors.primaryColor, colors.secondaryColor);
   return (

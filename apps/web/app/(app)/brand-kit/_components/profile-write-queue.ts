@@ -31,7 +31,22 @@ export interface ProfileWriteQueueOptions {
  *
  * A change may also be shown without committing it (a slider being dragged);
  * the same control's next change, its commit or `discardPreview` replaces it.
+ * A settling change (a colour picker) is shown at once and written once it
+ * rests; `flush` writes it now, when the screen goes away.
+ *
+ * Nothing reports saved unless the server acknowledged it: a refused write
+ * drops what was queued behind it (built on the refused revision), and each
+ * dropped write's promise resolves false. A response older than a refetch the
+ * queue already adopted never becomes the base again.
  */
+/** A write dropped unsent because one queued before it was refused. */
+export class ProfileWriteDroppedError extends Error {
+  constructor() {
+    super("Not saved: an earlier change to this brand was refused");
+    this.name = "ProfileWriteDroppedError";
+  }
+}
+
 export class ProfileWriteQueue {
   private acknowledged: AcknowledgedProfile;
   private queued: IdentityChange[] = [];
@@ -41,6 +56,9 @@ export class ProfileWriteQueue {
   /** The identity write that queued changes will join, until it starts sending. */
   private identityJob: Promise<boolean> | null = null;
   private batchFailed = false;
+  /** Bumped by each refused write: a job enqueued before it is dropped unsent. */
+  private epoch = 0;
+  private settling = new Map<string, { change: IdentityChange; timer: ReturnType<typeof setTimeout> }>();
   private chain: Promise<void> = Promise.resolve();
   private outstanding = 0;
   private status: SaveStatus = "idle";
@@ -74,6 +92,27 @@ export class ProfileWriteQueue {
     this.publish();
   }
 
+  /** Shows a change at once and commits it after `delayMs` without a newer one under `key`. */
+  settleIdentity(change: IdentityChange, { key, delayMs }: { key: string; delayMs: number }) {
+    const pending = this.settling.get(key);
+    if (pending) clearTimeout(pending.timer);
+    const timer = setTimeout(() => {
+      this.settling.delete(key);
+      void this.editIdentity(change, { key });
+    }, delayMs);
+    this.settling.set(key, { change, timer });
+    void this.editIdentity(change, { commit: false, key });
+  }
+
+  /** Commits every settling change now. */
+  flush() {
+    for (const [key, { change, timer }] of this.settling) {
+      clearTimeout(timer);
+      this.settling.delete(key);
+      void this.editIdentity(change, { key });
+    }
+  }
+
   /** Shows a change at once; `commit: false` only previews it (no write) under the control's `key`. */
   editIdentity(change: IdentityChange, { commit = true, key = "edit" }: { commit?: boolean; key?: string } = {}) {
     if (!commit) {
@@ -89,8 +128,6 @@ export class ProfileWriteQueue {
       this.identityJob = null;
       this.sending = this.queued;
       this.queued = [];
-      // A refused write before this one dropped its changes.
-      if (this.sending.length === 0) return;
       const identity = this.sending.reduce((current, next) => next(current), this.acknowledged.identity);
       await this.write({ identity, revision: this.acknowledged.revision });
     });
@@ -108,7 +145,9 @@ export class ProfileWriteQueue {
 
   private async write(body: BrandProfileUpdateInput) {
     try {
-      this.acknowledged = await this.options.send(body);
+      const kept = await this.options.send(body);
+      // A refetch that arrived first may already hold a newer revision.
+      if (kept.revision >= this.acknowledged.revision) this.acknowledged = kept;
       this.sending = [];
     } catch (error) {
       // The refused write and everything queued behind it were built on the
@@ -116,6 +155,9 @@ export class ProfileWriteQueue {
       this.sending = [];
       this.queued = [];
       this.previews.clear();
+      this.epoch += 1;
+      // Edits from now on start a new write rather than join the dropped one.
+      this.identityJob = null;
       this.options.onFailure(error);
       throw error;
     }
@@ -125,7 +167,12 @@ export class ProfileWriteQueue {
     if (this.outstanding === 0) this.batchFailed = false;
     this.outstanding += 1;
     this.publish();
-    const run = this.chain.then(job);
+    const epoch = this.epoch;
+    const run = this.chain.then(() => {
+      // Queued behind a write the server refused: dropped, never sent.
+      if (epoch !== this.epoch) throw new ProfileWriteDroppedError();
+      return job();
+    });
     this.chain = run.then(
       () => undefined,
       () => undefined,

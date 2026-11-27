@@ -1,4 +1,4 @@
-import { captionCueBlock } from "@narriflow/composition-plan";
+import { captionAnchorPct, captionCueBlock } from "@narriflow/composition-plan";
 import {
   assignCaptionRoles,
   captionBlockWordsPerCue,
@@ -22,6 +22,15 @@ export const CAPTION_SAMPLE_LOOP_SEC = 2.1;
 
 /** The sample cue stays on screen until just before the loop restarts. */
 const SAMPLE_CUE_END_SEC = 2.05;
+
+/**
+ * Where a sample's caption is anchored: export's horizontal anchor for the
+ * look (a left-aligned style's left guide) at the caller's line, which is
+ * export's default line unless the caller places it.
+ */
+export function captionSampleAnchor(preset: CaptionPreset, captionTopPct: number = captionAnchorPct(preset).yPct): { xPct: number; yPct: number } {
+  return { xPct: captionAnchorPct(preset).xPct, yPct: captionTopPct };
+}
 
 /**
  * The sample phrase as a Caption Block, built by the plan's own builder
