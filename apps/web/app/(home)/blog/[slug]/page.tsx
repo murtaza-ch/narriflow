@@ -92,7 +92,7 @@ export default async function BlogPostPage({ params }: PostRouteProps) {
 
   return (
     <main className="lx-blog__main">
-      <JsonLd data={[blogPostingJsonLd(post, author), breadcrumbJsonLd(crumbs)]} />
+      <JsonLd data={[blogPostingJsonLd(post, author, await post.getText("raw")), breadcrumbJsonLd(crumbs)]} />
       <article className="lx-post">
         <header className="lx-post__head">
           <nav aria-label="Breadcrumb">

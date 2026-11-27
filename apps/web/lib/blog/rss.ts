@@ -1,6 +1,6 @@
 import { BLOG_CATEGORY_LABELS } from "@narriflow/validators/blog-frontmatter";
 import { absoluteUrl } from "@/lib/docs/site";
-import { type BlogPostMeta, isoInstant } from "./posts";
+import { type BlogPostMeta, isoInstant, lastModified } from "./posts";
 
 export const BLOG_TITLE = "Narriflow blog";
 export const BLOG_DESCRIPTION = "Guides, product notes and tests on turning long videos into short, captioned clips.";
@@ -28,7 +28,8 @@ export function rssXml(posts: readonly BlogPostMeta[]): string {
       "    </item>",
     ].join("\n");
   });
-  const newest = feed[0];
+  // The feed changed last when its most recently published or updated post did.
+  const lastBuild = feed.map(lastModified).sort().at(-1);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
@@ -38,7 +39,7 @@ export function rssXml(posts: readonly BlogPostMeta[]): string {
     `    <description>${escapeXml(BLOG_DESCRIPTION)}</description>`,
     "    <language>en</language>",
     `    <atom:link href="${escapeXml(absoluteUrl("/blog/rss.xml"))}" rel="self" type="application/rss+xml"/>`,
-    ...(newest ? [`    <lastBuildDate>${rfc822(newest.updated ?? newest.date)}</lastBuildDate>`] : []),
+    ...(lastBuild ? [`    <lastBuildDate>${rfc822(lastBuild)}</lastBuildDate>`] : []),
     ...items,
     "  </channel>",
     "</rss>",

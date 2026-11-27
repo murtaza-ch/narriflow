@@ -12,6 +12,7 @@ export const BLOG_AUTHORS = {
   narriflow: { kind: "organization", name: "Narriflow", url: absoluteUrl("/") },
 } as const satisfies Record<string, BlogAuthor>;
 
+/** Own keys only: `constructor` and other inherited names are not authors. */
 export function blogAuthor(id: string): BlogAuthor | undefined {
-  return (BLOG_AUTHORS as Record<string, BlogAuthor>)[id];
+  return Object.hasOwn(BLOG_AUTHORS, id) ? (BLOG_AUTHORS as Record<string, BlogAuthor>)[id] : undefined;
 }

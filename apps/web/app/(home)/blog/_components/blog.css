@@ -359,6 +359,47 @@ html:has(.lx-blog) body {
   color: var(--lx-ink-fg);
 }
 
+.lx-loop {
+  position: relative;
+}
+
+/* Pause/play for a loop: a small paper chip in the clip's corner, clear of centred captions. */
+.lx-loop__toggle {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(236, 235, 231, 0.86);
+  color: var(--lx-ink-fg);
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.lx-loop__toggle:hover {
+  background: var(--lx-paper);
+  color: var(--lx-blue);
+}
+
+.lx-loop__toggle:focus-visible {
+  outline: 2px solid var(--lx-blue);
+  outline-offset: 2px;
+}
+
+.lx-loop__toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
 .lx-yt {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -368,16 +409,39 @@ html:has(.lx-blog) body {
 }
 
 .lx-yt button,
-.lx-yt iframe,
-.lx-yt img {
+.lx-yt iframe {
   display: block;
   width: 100%;
   height: 100%;
   border: 0;
 }
 
-.lx-yt img {
-  object-fit: cover;
+/* The facade is local: nothing loads from YouTube until the reader presses play. */
+.lx-yt button {
+  position: relative;
+  padding: clamp(18px, 3.5vw, 30px);
+  background: var(--lx-ink);
+  color: #f4f3ef;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lx-yt__title {
+  position: absolute;
+  inset: auto clamp(18px, 3.5vw, 30px) clamp(18px, 3.5vw, 30px);
+  max-width: 30ch;
+  font-size: clamp(20px, 2.6vw, 28px);
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.lx-yt__note {
+  position: absolute;
+  top: clamp(18px, 3.5vw, 30px);
+  left: clamp(18px, 3.5vw, 30px);
+  font-size: 13px;
+  color: rgba(244, 243, 239, 0.6);
 }
 
 .lx-yt__play {
@@ -389,7 +453,7 @@ html:has(.lx-blog) body {
   width: 68px;
   height: 68px;
   border-radius: 50%;
-  background: rgba(11, 11, 12, 0.82);
+  background: rgba(244, 243, 239, 0.14);
   transform: translate(-50%, -50%);
   transition: background-color 0.2s ease;
 }

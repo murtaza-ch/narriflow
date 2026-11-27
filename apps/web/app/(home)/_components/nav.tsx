@@ -33,9 +33,13 @@ export function Logo() {
   );
 }
 
-/** Section links scroll smoothly in place; page links navigate. */
+/**
+ * Section links scroll smoothly in place; page links navigate. Both report to
+ * `onGo`, which closes the menu sheet (the blog layout keeps the header mounted
+ * across its pages, so navigation alone would leave it open).
+ */
 function NavLink({ href, onGo, ...props }: ComponentProps<"a"> & { href: string; onGo: (href: string) => void }) {
-  if (!href.startsWith("#")) return <Link href={href} {...props} />;
+  if (!href.startsWith("#")) return <Link href={href} {...props} onClick={() => onGo(href)} />;
   return (
     <a
       href={href}

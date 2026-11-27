@@ -5,6 +5,7 @@ import { frontmatter } from "fumadocs-core/content/md/frontmatter";
 import { blogFrontmatterSchema } from "@narriflow/validators/blog-frontmatter";
 import { apiOperations } from "@/lib/docs/openapi";
 import { blogAuthor } from "./authors";
+import { bodyRendersVideo } from "./posts";
 
 /**
  * Guards every post the way the build would see it. The fumadocs macro throws in a
@@ -50,11 +51,26 @@ const docsHrefs = new Set([
   ...apiOperations.map((operation) => operation.href),
 ]);
 
+/** A site path without its query or hash, or nothing for external, protocol-relative and media hrefs. */
+function pagePath(href: string): string | undefined {
+  if (!href.startsWith("/") || href.startsWith("//")) return undefined;
+  const path = href.replace(/[?#].*$/, "");
+  return path !== "" && extname(path) === "" ? path : undefined;
+}
+
 /** Every page path the post links to, in Markdown links and JSX `href`s (media files are checked separately). */
 function internalLinks(body: string): string[] {
   const markdown = [...body.matchAll(/\]\((\/[^)\s]*)\)/g)].map((match) => match[1]!);
   const jsx = [...body.matchAll(/\bhref=["'](\/[^"']*)["']/g)].map((match) => match[1]!);
-  return [...markdown, ...jsx].map((href) => href.replace(/[?#].*$/, "")).filter((href) => href !== "" && !href.startsWith("//") && extname(href) === "");
+  return [...markdown, ...jsx].flatMap((href) => pagePath(href) ?? []);
+}
+
+/** A `/blog/...` or `/docs/...` path that doesn't resolve, as `from` (a post slug) would see it. Other site pages pass. */
+function isBroken(href: string, from: string): boolean {
+  const blog = /^\/blog\/([^/]+)$/.exec(href);
+  if (blog) return !existsSync(join(BLOG, `${blog[1]}.mdx`)) || (drafts.has(blog[1]!) && !drafts.has(from));
+  if (href === "/docs" || href.startsWith("/docs/")) return !docsHrefs.has(href);
+  return false;
 }
 
 /** A JSX attribute's string or number value: `width={720}` or `alt="..."`. */
@@ -99,11 +115,14 @@ describe("blog content", () => {
         expect(missing).toEqual([]);
       });
 
+      test("uses <Figure> for images, not Markdown image syntax (which carries no dimensions)", () => {
+        expect([...post.body.matchAll(/!\[[^\]]*\]\([^)]*\)/g)].map((match) => match[0])).toEqual([]);
+      });
+
       test("every image has alt text", () => {
-        const markdown = [...post.body.matchAll(/!\[([^\]]*)\]\(/g)].filter((match) => match[1]!.trim() === "").map((match) => match[0]);
         const tags = [...post.body.matchAll(/<(?:Figure|img)\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !/\balt=(?:"[^"\s][^"]*"|'[^'\s][^']*'|\{)/.test(tag));
         const compares = [...post.body.matchAll(/<Compare\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !/\baAlt="[^"\s]/.test(tag) || !/\bbAlt="[^"\s]/.test(tag));
-        expect([...markdown, ...tags, ...compares]).toEqual([]);
+        expect([...tags, ...compares]).toEqual([]);
       });
 
       test("media components state their size, and clips their poster", () => {
@@ -120,14 +139,18 @@ describe("blog content", () => {
       });
 
       test("internal links resolve", () => {
-        const broken = internalLinks(post.body).filter((href) => {
-          const blog = /^\/blog\/([^/]+)$/.exec(href);
-          if (blog) return !existsSync(join(BLOG, `${blog[1]}.mdx`)) || (drafts.has(blog[1]!) && !drafts.has(post.slug));
-          if (href === "/blog") return false;
-          if (href === "/docs" || href.startsWith("/docs/")) return !docsHrefs.has(href);
-          return false;
-        });
-        expect(broken).toEqual([]);
+        expect(internalLinks(post.body).filter((href) => isBroken(href, post.slug))).toEqual([]);
+      });
+
+      test("the end-of-post cta links to a page that resolves", () => {
+        const href = post.result.data?.cta?.href;
+        const path = href === undefined ? undefined : pagePath(href);
+        expect(path !== undefined && isBroken(path, post.slug) ? [href] : []).toEqual([]);
+      });
+
+      test("the frontmatter video is rendered in the body", () => {
+        const video = post.result.data?.video;
+        expect(video === undefined || bodyRendersVideo(post.body, video)).toBe(true);
       });
     });
   }

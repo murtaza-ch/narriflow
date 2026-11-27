@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { absoluteUrl } from "@/lib/docs/site";
 import { sitemapEntries } from "@/lib/sitemap";
 import { blogPostingJsonLd, breadcrumbJsonLd, serializeJsonLd } from "@/lib/structured-data";
-import { BLOG_AUTHORS, type BlogAuthor } from "./authors";
-import { type BlogPostMeta, formatDay, relatedPosts, visiblePosts } from "./posts";
+import { BLOG_AUTHORS, type BlogAuthor, blogAuthor } from "./authors";
+import { type BlogPostMeta, bodyRendersVideo, formatDay, relatedPosts, visiblePosts } from "./posts";
 import { rssXml } from "./rss";
 
 function post(slug: string, overrides: Partial<BlogPostMeta> = {}): BlogPostMeta {
@@ -69,7 +69,7 @@ describe("blogPostingJsonLd", () => {
   const author = BLOG_AUTHORS.narriflow;
 
   test("carries the page's own data and no dateModified or video unless set", () => {
-    const data = blogPostingJsonLd(post("hello"), author);
+    const data = blogPostingJsonLd(post("hello"), author, "Some text.");
     expect(data).toMatchObject({
       "@type": "BlogPosting",
       headline: "Title of hello",
@@ -90,6 +90,7 @@ describe("blogPostingJsonLd", () => {
         video: { title: "The clip", description: "A clip.", thumbnail: "/blog/clip/poster.jpg", uploadDate: "2026-11-02", src: "/blog/clip/clip.mp4" },
       }),
       person,
+      '<Video src="/blog/clip/clip.mp4" poster="/blog/clip/poster.jpg" width={400} height={500} />',
     );
     expect(data).toMatchObject({
       dateModified: "2026-11-20T00:00:00Z",
@@ -109,15 +110,43 @@ describe("blogPostingJsonLd", () => {
     const data = blogPostingJsonLd(
       post("yt", { video: { title: "T", description: "D", thumbnail: "/blog/yt/poster.jpg", uploadDate: "2026-11-02", youtubeId: "dQw4w9WgXcQ" } }),
       author,
+      '<YouTube id="dQw4w9WgXcQ" title="T" />',
     );
     expect(data.video).toMatchObject({ embedUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ" });
     expect(data.video).not.toHaveProperty("contentUrl");
   });
 
+  test("leaves out the VideoObject when the body does not render that video", () => {
+    const withVideo = post("gone", { video: { title: "T", description: "D", thumbnail: "/blog/gone/poster.jpg", uploadDate: "2026-11-02", src: "/blog/gone/clip.mp4" } });
+    expect(blogPostingJsonLd(withVideo, author, "No video here.")).not.toHaveProperty("video");
+    expect(blogPostingJsonLd(withVideo, author, '<Video src="/blog/gone/other.mp4" poster="/p.jpg" />')).not.toHaveProperty("video");
+  });
+
   test("never emits an empty string", () => {
-    const data = blogPostingJsonLd(post("x", { description: "" }), author);
+    const data = blogPostingJsonLd(post("x", { description: "" }), author, "");
     expect(strings(data)).not.toContain("");
     expect(data).not.toHaveProperty("description");
+  });
+});
+
+describe("bodyRendersVideo", () => {
+  const video = { title: "T", description: "D", thumbnail: "/t.jpg", uploadDate: "2026-11-02" };
+
+  test("matches a Video by src and a YouTube by id, nothing else", () => {
+    const body = 'Text.\n\n<Video src="/blog/a/clip.mp4" poster="/blog/a/p.webp" loop width={400} height={500} />\n\n<YouTube id="abc123" title="Talk" />';
+    expect(bodyRendersVideo(body, { ...video, src: "/blog/a/clip.mp4" })).toBe(true);
+    expect(bodyRendersVideo(body, { ...video, youtubeId: "abc123" })).toBe(true);
+    expect(bodyRendersVideo(body, { ...video, src: "/blog/a/other.mp4" })).toBe(false);
+    expect(bodyRendersVideo(body, { ...video, youtubeId: "zzz" })).toBe(false);
+    expect(bodyRendersVideo('<Figure src="/blog/a/clip.mp4" alt="x" />', { ...video, src: "/blog/a/clip.mp4" })).toBe(false);
+  });
+});
+
+describe("blogAuthor", () => {
+  test("finds registered authors and nothing inherited", () => {
+    expect(blogAuthor("narriflow")).toEqual(BLOG_AUTHORS.narriflow);
+    expect(blogAuthor("constructor")).toBeUndefined();
+    expect(blogAuthor("toString")).toBeUndefined();
   });
 });
 
@@ -161,6 +190,11 @@ describe("rssXml", () => {
     expect(xml).toContain(`<link>${absoluteUrl("/blog/tags")}</link>`);
     expect(xml).toContain(`<guid isPermaLink="true">${absoluteUrl("/blog/tags")}</guid>`);
     expect(xml).toContain("<pubDate>Sun, 01 Nov 2026 00:00:00 GMT</pubDate>");
+  });
+
+  test("dates lastBuildDate from the latest publication or update in the feed", () => {
+    const xml = rssXml([post("new", { date: "2026-11-20" }), post("old", { date: "2026-10-01", updated: "2026-11-25" })]);
+    expect(xml).toContain("<lastBuildDate>Wed, 25 Nov 2026 00:00:00 GMT</lastBuildDate>");
   });
 
   test("keeps the newest 30 posts and renders an empty feed", () => {

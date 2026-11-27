@@ -33,3 +33,22 @@ const DAY_FORMAT = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZon
 export function formatDay(day: string): string {
   return DAY_FORMAT.format(new Date(isoInstant(day)));
 }
+
+/** Every JSX tag of one component in MDX source, e.g. all `<Video ... />` tags. */
+function tags(source: string, component: string): string[] {
+  return [...source.matchAll(new RegExp(`<${component}\\b[^>]*>`, "g"))].map((match) => match[0]);
+}
+
+const stringAttribute = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+
+/**
+ * Whether the post body renders its frontmatter `video`: a `<Video>` with the same
+ * `src` or a `<YouTube>` with the same `id`. `VideoObject` is emitted only then.
+ */
+export function bodyRendersVideo(source: string, video: NonNullable<BlogPostMeta["video"]>): boolean {
+  const { src, youtubeId } = video;
+  return (
+    (src !== undefined && tags(source, "Video").some((tag) => stringAttribute(tag, "src") === src)) ||
+    (youtubeId !== undefined && tags(source, "YouTube").some((tag) => stringAttribute(tag, "id") === youtubeId))
+  );
+}

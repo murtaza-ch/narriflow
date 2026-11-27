@@ -1,6 +1,6 @@
 import { PLAN_CATALOG, PRICING_TIER_ORDER, type PlanDefinition } from "@narriflow/validators";
 import type { BlogAuthor } from "./blog/authors";
-import { type BlogPostMeta, isoInstant } from "./blog/posts";
+import { type BlogPostMeta, bodyRendersVideo, isoInstant } from "./blog/posts";
 import { absoluteUrl } from "./docs/site";
 
 /**
@@ -99,8 +99,14 @@ function videoObject(video: NonNullable<BlogPostMeta["video"]>): JsonLd {
   };
 }
 
-export function blogPostingJsonLd(post: BlogPostMeta, postAuthor: BlogAuthor): JsonLd {
+/**
+ * The post as a BlogPosting. `body` is the post's MDX source: the frontmatter video
+ * becomes a `VideoObject` only when the body renders it, so the markup never
+ * describes a video the page doesn't show.
+ */
+export function blogPostingJsonLd(post: BlogPostMeta, postAuthor: BlogAuthor, body: string): JsonLd {
   const url = absoluteUrl(post.url);
+  const video = post.video && bodyRendersVideo(body, post.video) ? post.video : undefined;
   return compact({
     "@context": "https://schema.org",
     "@type": "BlogPosting",
@@ -112,7 +118,7 @@ export function blogPostingJsonLd(post: BlogPostMeta, postAuthor: BlogAuthor): J
     author: author(postAuthor),
     publisher: organization(),
     mainEntityOfPage: { "@type": "WebPage", "@id": url },
-    video: post.video ? videoObject(post.video) : undefined,
+    video: video ? videoObject(video) : undefined,
   });
 }
 
