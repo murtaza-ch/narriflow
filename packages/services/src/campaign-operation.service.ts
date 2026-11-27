@@ -19,6 +19,7 @@ import {
   createExportBundleSchema,
   exportBundleManifestSchema,
   previewCampaignEditorActionSchema,
+  sceneBoundaryAnchorSec,
   sceneTemplateDefinitionSchema,
   type ClipAspectRatio,
   type ClipRenderResolution,
@@ -1629,19 +1630,7 @@ export class CampaignOperationService {
         let equivalent = false;
         let ineligibleCode: string | null = null;
         if (sceneTemplate && placement) {
-          const sourceDurationSec = buildEditedTimeMap(
-            current.document.deletedRanges,
-            {
-              startSec: current.document.clipStartSec,
-              endSec: current.document.clipEndSec,
-            },
-          ).editedDurationSec;
-          const totalDurationSec =
-            sourceDurationSec +
-            current.document.sceneBlocks.reduce(
-              (total, scene) => total + scene.durationSec,
-              0,
-            );
+          const totalDurationSec = sceneBoundaryAnchorSec(current.document, "end");
           equivalent = current.document.sceneBlocks.some((scene) =>
             scene.templateSnapshot?.fingerprint ===
               sceneTemplate?.templateSnapshot?.fingerprint &&
@@ -1933,11 +1922,7 @@ export class CampaignOperationService {
           projectId: scope.projectId,
           clipId: requested.clipId,
         });
-        const sourceDuration = buildEditedTimeMap(current.document.deletedRanges, {
-            startSec: current.document.clipStartSec,
-            endSec: current.document.clipEndSec,
-          }).editedDurationSec;
-        const totalDurationSec = sourceDuration + current.document.sceneBlocks.reduce((total, scene) => total + scene.durationSec, 0);
+        const totalDurationSec = sceneBoundaryAnchorSec(current.document, "end");
         const existing = current.document.sceneBlocks.find((scene) =>
             scene.templateSnapshot?.fingerprint === input.templateFingerprint &&
             (input.placement === "start"

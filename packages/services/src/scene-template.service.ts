@@ -52,9 +52,10 @@ function sourceAssetId(definition: SceneTemplateDefinition) {
 
 type SceneTemplateReferenceReader = Pick<Prisma.TransactionClient, "brandFont" | "visualAsset">;
 
-async function assertDefinitionAsset(
+/** Throws a `SceneTemplateError` unless the definition's asset or font is live, owned and unchanged. Default scene seeding shares it. */
+export async function assertDefinitionAsset(
   db: SceneTemplateReferenceReader,
-  scope: BrandActorScope,
+  scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
   profileId: string,
   definition: SceneTemplateDefinition,
 ) {
@@ -215,16 +216,22 @@ export class SceneTemplateService {
     if (!template) throw new SceneTemplateError("scene_template_not_found", "Scene template was not found");
     const definition = sceneTemplateDefinitionSchema.parse(template.definition);
     await assertDefinitionAsset(prisma, scope, profileId, definition);
-    return {
-      id: input.id,
-      schemaVersion: 1,
-      anchorSec: input.anchorSec,
-      durationSec: definition.durationSec,
-      content: structuredClone(definition.content),
-      motion: structuredClone(definition.motion),
-      templateSnapshot: { templateId: template.id, templateRevision: template.revision, fingerprint: template.fingerprint, name: template.name },
-    };
+    return freezeSceneTemplate(template, definition, input);
   }
+}
+
+/** The Scene Block a template inserts, frozen from its current definition. */
+export function freezeSceneTemplate(template: { id: string; revision: number; fingerprint: string; name: string }, definition: SceneTemplateDefinition,
+  input: { id: string; anchorSec: number }): SceneBlock {
+  return {
+    id: input.id,
+    schemaVersion: 1,
+    anchorSec: input.anchorSec,
+    durationSec: definition.durationSec,
+    content: structuredClone(definition.content),
+    motion: structuredClone(definition.motion),
+    templateSnapshot: { templateId: template.id, templateRevision: template.revision, fingerprint: template.fingerprint, name: template.name },
+  };
 }
 
 export const sceneTemplateService = new SceneTemplateService();

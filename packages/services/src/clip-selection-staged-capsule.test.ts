@@ -11,7 +11,7 @@ const capsule = (title: ClipSelectionInput["editor"]["title"]): ClipSelectionInp
   planning: { projectTitle: "Lisbon weekend", contentPack: contentPackSchema.parse({ outputTypes: ["short_clip"], clipCountTarget: 3, clipDurationSecTarget: 45, platformPlaybookVersion: "platform-playbook-v1" }),
     sourceDurationSec: 300, sourceProbeDurationSec: 300, utterances: [], fullText: "x", speakerCount: 1, sourceLanguageCode: "en", audienceDataLine: null },
   editor: { captionPreset: DEFAULT_CAPTION_PRESET, studioEdits: studioEditsSchema.parse({}), sourceDurationSec: 300, wholeSource: false,
-    cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title },
+    cleanup: { removeSilences: false, removeFillerWords: false, quietRanges: null, languageCode: "en", aiFillers: null }, emojiPicks: null, title, defaultScenes: { intro: null, outro: null } },
   provider: { model: "gpt-6-luna", reasoningEffort: "medium", maxOutputTokens: 32000 }, systemPrompt: "p", responseSchemaHash: "c".repeat(64),
 });
 

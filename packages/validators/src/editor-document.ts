@@ -1183,3 +1183,37 @@ export function clipExportDurationSec(clip: {
   }).editedDurationSec;
   return sourceDurationSec + (scenes.success ? scenes.data.reduce((sum, scene) => sum + scene.durationSec, 0) : 0);
 }
+
+/**
+ * Where a Scene Block placed at a clip's start or end anchors: zero, or the
+ * retained source duration from the canonical cut plan plus every Scene Block
+ * already inserted. The raw edit map can keep sub-100 ms fragments the cut plan
+ * discards, so an end anchor from it can lie past the timeline (ADR 0004).
+ */
+export function sceneBoundaryAnchorSec(
+  document: Pick<EditorDocument, "clipStartSec" | "clipEndSec" | "deletedRanges" | "sceneBlocks">,
+  placement: "start" | "end",
+): number {
+  if (placement === "start") return 0;
+  return buildClipCutPlan(document.deletedRanges, { startSec: document.clipStartSec, endSec: document.clipEndSec }).editedDurationSec
+    + document.sceneBlocks.reduce((sum, scene) => sum + scene.durationSec, 0);
+}
+
+/** A clip's default intro and outro, frozen once per generation; null when there is none. */
+export interface DefaultSceneBlocks { intro: SceneBlock | null; outro: SceneBlock | null }
+
+export const NO_DEFAULT_SCENE_BLOCKS: DefaultSceneBlocks = Object.freeze({ intro: null, outro: null });
+
+/**
+ * Inserts the frozen defaults through the Editor Document action: the intro at
+ * zero, then the outro at the end including the intro. A block the action
+ * refuses (it does not fit the document's duration cap) is skipped; the rest of
+ * the document is unchanged.
+ */
+export function insertDefaultSceneBlocks(document: EditorDocument, scenes: DefaultSceneBlocks): EditorDocument {
+  let next = document;
+  for (const [scene, placement] of [[scenes.intro, "start"], [scenes.outro, "end"]] as const) {
+    if (scene) next = applyEditorAction(next, { type: "insertSceneBlock", scene: { ...scene, anchorSec: sceneBoundaryAnchorSec(next, placement) } });
+  }
+  return next;
+}

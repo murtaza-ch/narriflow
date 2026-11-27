@@ -7,6 +7,7 @@ import { clipDetectionLlmResponseSchema } from "./clip";
 import { contentPackSchema } from "./content-pack";
 import { studioEditsSchema } from "./studio-edits";
 import { brandTitleSchema } from "./text-layer";
+import { sceneBlockSchema } from "./timed-edits";
 import { transcriptUtteranceSchema } from "./transcript";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -27,7 +28,9 @@ export const clipSelectionInputSchema = z.strictObject({
     /** AI emoji picks over the whole source, frozen at preparation when the pack adds emojis; null when tagging did not run or did not fit. */
     emojiPicks: captionEmojiPicksSchema.nullable().default(null),
     /** The project's brand title settings, frozen at preparation; null is the built-in default. */
-    title: brandTitleSchema.nullable().default(null) }),
+    title: brandTitleSchema.nullable().default(null),
+    /** The Brand Profile's default intro and outro, frozen at preparation when the Workspace has `brand.defaultScenes`; anchors are set per clip. */
+    defaultScenes: z.strictObject({ intro: sceneBlockSchema.nullable(), outro: sceneBlockSchema.nullable() }) }),
   provider: z.strictObject({ model: z.string().min(1).max(100), reasoningEffort: z.string().min(1).max(40), maxOutputTokens: z.number().int().positive() }),
   systemPrompt: z.string().min(1), responseSchemaHash: hash,
 });

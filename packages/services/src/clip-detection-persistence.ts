@@ -1,11 +1,12 @@
 import { Prisma } from "@prisma/client";
-import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_CAPTION_EMOJI_DENSITY, DEFAULT_CAPTION_PRESET, EDITOR_DOCUMENT_VERSION, brandProfileSnapshotSchema, brandTemplateSnapshotSchema,
+import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_CAPTION_EMOJI_DENSITY, DEFAULT_CAPTION_PRESET, EDITOR_DOCUMENT_VERSION, NO_DEFAULT_SCENE_BLOCKS, brandProfileSnapshotSchema, brandTemplateSnapshotSchema,
+  insertDefaultSceneBlocks, type DefaultSceneBlocks,
   brandTitleOrDefault, captionPresetSchema, titleTextLayer,
   captionWordKey, captionedVideoFramingEdits, clipEmphasisWords, clipSourceEdgeSec, decodeQuietRanges, detectClipCleanupRanges, encodedQuietRangesSchema, getCaptionPresetById,
   isBrandDefaultCaptionPresetId, replaceCaptionEmojis, selectCaptionEmojiPicks, studioEditsSchema, studioMusicBlockSchema,
   type BrollCue, type CaptionEmojiPick, type CaptionPreset, type ClipCategory, type ClipPlatformTarget, type ContentPack, type EncodedQuietRanges,
   type BrandTitle, type FillerTaggingOutcome, type SourceRange, type StudioEdits, type TranscriptUtterance } from "@narriflow/validators";
-import { encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
+import { canonicalizeDocument, encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
 import { clipEmojiWords } from "./clip-emoji-suggestion";
 import { clipEditedDurationSec, clipTitleWords } from "./clip-title-text";
 
@@ -15,7 +16,9 @@ export interface DetectedClipSeed { captionPreset: CaptionPreset; studioEdits: S
   /** AI emoji picks over the whole source by Word Key; null when the generation adds none. */
   emojiPicks: CaptionEmojiPick[] | null;
   /** The project's brand title settings (its template snapshot's); null is the built-in default. */
-  title: BrandTitle | null }
+  title: BrandTitle | null;
+  /** The Brand Profile's default intro and outro, frozen at preparation; none for whole-source clips. */
+  defaultScenes: DefaultSceneBlocks }
 export interface DetectedClip {
   startSec: number;
   endSec: number;
@@ -115,7 +118,8 @@ function runCaptionStyle(brandSnapshot: unknown, captionPresetId: string | null 
 }
 
 export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brandProfileSnapshot: unknown; sourceDurationSeconds: number | null; sourceProbe?: unknown } | null,
-  contentPack: ContentPack | null, source: { quietRanges: unknown; languageCode: string | null; aiFillers?: FillerTaggingOutcome | null; emojiPicks?: CaptionEmojiPick[] | null }): DetectedClipSeed {
+  contentPack: ContentPack | null, source: { quietRanges: unknown; languageCode: string | null; aiFillers?: FillerTaggingOutcome | null; emojiPicks?: CaptionEmojiPick[] | null;
+    defaultScenes?: DefaultSceneBlocks | null }): DetectedClipSeed {
     const resolvedCaptionPreset = runDefaultCaptionPreset(project?.brandSnapshot, contentPack);
     // A caption-only generation's clip is its whole source (see
     // clipDurationBounds). Preserve its whole frame unless it explicitly asks
@@ -135,7 +139,7 @@ export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brand
     const cleanup = { removeSilences: contentPack?.removeSilences ?? false, removeFillerWords: contentPack?.removeFillerWords ?? false,
       quietRanges: quietRanges.success ? quietRanges.data : null, languageCode: source.languageCode, aiFillers: source.aiFillers ?? null };
     return { captionPreset: resolvedCaptionPreset, studioEdits, sourceDurationSec: project ? clipSourceEdgeSec(project) : null, wholeSource, cleanup, emojiPicks: source.emojiPicks ?? null,
-      title: projectBrandTitle(project?.brandSnapshot) };
+      title: projectBrandTitle(project?.brandSnapshot), defaultScenes: wholeSource ? NO_DEFAULT_SCENE_BLOCKS : source.defaultScenes ?? NO_DEFAULT_SCENE_BLOCKS };
 }
 
 /** The title settings of the project's template snapshot; null (the built-in default) when it has none or does not parse. */
@@ -185,7 +189,10 @@ export function buildDetectedClipRows(input: { projectId: string; workflowRunId:
       const emphasisWords = clipEmphasisWords(clip.emphasisWords ?? [], clip.transcriptSlice);
       const deletedRanges = detectClipCleanupRanges(clip.transcriptSlice, { startSec: clip.startSec, endSec: clip.endSec },
         { removeSilences: cleanup.removeSilences, removeFillerWords: cleanup.removeFillerWords, quietRanges, languageCode: cleanup.languageCode, aiFillerKeys });
-		const editorDocument = encodeClipEditorDocumentForStorage(
+      const source = { durationSec: seed.sourceDurationSec, wholeSource: seed.wholeSource };
+      // Default scenes go in through the Editor Document action on the canonical document, so the
+      // outro lands on the cut plan's end; a block that does not fit is skipped and the clip is kept.
+      const document = insertDefaultSceneBlocks(canonicalizeDocument(
 			{
 				version: EDITOR_DOCUMENT_VERSION,
 				clipStartSec: clip.startSec,
@@ -200,8 +207,9 @@ export function buildDetectedClipRows(input: { projectId: string; workflowRunId:
 				mediaMotions: [],
 				...(emphasisWords.length > 0 ? { emphasisWords } : {}),
 			},
-        { durationSec: seed.sourceDurationSec, wholeSource: seed.wholeSource },
-      );
+        source,
+      ), seed.defaultScenes);
+      const editorDocument = encodeClipEditorDocumentForStorage(document, source);
       return {
             projectId,
             workflowRunId,
