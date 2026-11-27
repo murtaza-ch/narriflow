@@ -1,3 +1,4 @@
+import { PLAN_CATALOG, PRICING_TIER_ORDER, type PlanDefinition } from "@narriflow/validators";
 import type { BlogAuthor } from "./blog/authors";
 import { type BlogPostMeta, isoInstant } from "./blog/posts";
 import { absoluteUrl } from "./docs/site";
@@ -29,9 +30,52 @@ export function serializeJsonLd(data: JsonLd | JsonLd[]): string {
 
 export const SITE_NAME = "Narriflow";
 
-/** Narriflow as publisher; the full Organization object lives on the homepage. */
-function publisher(): JsonLd {
+/**
+ * The one category sentence: the homepage meta description, the Organization and the
+ * pricing page's SoftwareApplication use it, and the docs introduction's description
+ * must match it (structured-data.test.ts). Name only what exists today.
+ */
+export const SITE_DESCRIPTION =
+  "Narriflow is an AI video clipping tool that turns long videos into short, captioned clips, scores each one, and helps you edit, export and publish them.";
+
+/** Narriflow as an Organization. No `sameAs`: add an official profile only once one exists. */
+function organization(): JsonLd {
   return { "@type": "Organization", name: SITE_NAME, url: absoluteUrl("/"), logo: { "@type": "ImageObject", url: absoluteUrl("/icon.svg") } };
+}
+
+/** The homepage's site identity: who Narriflow is, and the site itself. */
+export function siteIdentityJsonLd(): JsonLd[] {
+  return [
+    compact({ "@context": "https://schema.org", ...organization(), description: SITE_DESCRIPTION }),
+    compact({ "@context": "https://schema.org", "@type": "WebSite", name: SITE_NAME, url: absoluteUrl("/"), description: SITE_DESCRIPTION }),
+  ];
+}
+
+/** USD cents as a schema.org price: `1900` → `"19.00"`. */
+function usd(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+/** The pricing page: the app with one monthly Offer per public plan, from the plan catalog. No ratings: none exist. */
+export function softwareApplicationJsonLd(plans: readonly PlanDefinition[] = PRICING_TIER_ORDER.map((tier) => PLAN_CATALOG[tier])): JsonLd {
+  const url = absoluteUrl("/pricing");
+  return compact({
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: SITE_NAME,
+    applicationCategory: "MultimediaApplication",
+    operatingSystem: "Web",
+    description: SITE_DESCRIPTION,
+    url: absoluteUrl("/"),
+    offers: plans.map((plan) => ({
+      "@type": "Offer",
+      name: plan.name,
+      price: usd(plan.monthlyPriceCents),
+      priceCurrency: "USD",
+      priceSpecification: { "@type": "UnitPriceSpecification", price: usd(plan.monthlyPriceCents), priceCurrency: "USD", unitText: "month" },
+      url,
+    })),
+  });
 }
 
 function author(person: BlogAuthor): JsonLd {
@@ -66,7 +110,7 @@ export function blogPostingJsonLd(post: BlogPostMeta, postAuthor: BlogAuthor): J
     datePublished: isoInstant(post.date),
     dateModified: post.updated ? isoInstant(post.updated) : undefined,
     author: author(postAuthor),
-    publisher: publisher(),
+    publisher: organization(),
     mainEntityOfPage: { "@type": "WebPage", "@id": url },
     video: post.video ? videoObject(post.video) : undefined,
   });
