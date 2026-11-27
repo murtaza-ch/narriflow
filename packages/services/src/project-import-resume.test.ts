@@ -34,6 +34,8 @@ function linkImport(options: { ingestStatus: string; projectLanguage: string | n
         ingestStatus: options.ingestStatus,
         ingestErrorCode: null,
         createdByUserId: scope.actorUserId,
+        brandProfileId: "brand-a",
+        brandTemplateId: "look-a",
       },
       activeRun: null,
       ingestJobType: "youtube_import",
@@ -53,6 +55,16 @@ test("a resumed draft's language, settings, switch and version all come from the
     outcome: "resume",
     data: { languageCode: "es", draftVersion: 3, finishing: draftFinishing, contentPack: { clipCountTarget: 7 }, committed: null },
   });
+});
+
+test("a resumed draft carries the brand its Project froze at Commit", async () => {
+  const service = linkImport({
+    ingestStatus: "queued",
+    projectLanguage: null,
+    pack: { draft: true, configureDraft: { version: 1, languageCode: null, finishing: null } },
+  });
+  const result = await ProjectService.prototype.getLinkResume.call(service, scope, "p1");
+  expect(result).toMatchObject({ outcome: "resume", data: { brandProfileId: "brand-a", brandTemplateId: "look-a" } });
 });
 
 test("a link import committed but not started once ingest is ready reopens its committed settings read-only", async () => {

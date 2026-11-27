@@ -108,7 +108,7 @@ describe("Recipe editor", () => {
     const html = render({ kind: "edit", recipe: recipe({ contentPack: buildGenerationContentPack({ captionPreset: "headline" }) }) }, { open: ["look"] });
     expect(html).toContain('aria-label="No brand"');
     expect(html).toContain('aria-label="Acme"');
-    expect(html).toContain('href="/brand-kit"');
+    expect(html).toContain('href="/brand-kit?new=1"');
     expect(html).toContain("Brand default");
     expect(html).toContain("Built-in look");
     expect(html).toContain("Every clip starts in this look, whatever the brand.");

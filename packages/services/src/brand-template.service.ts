@@ -425,6 +425,15 @@ export class BrandTemplateService {
         where: { id },
         data: { deletedAt: new Date(), revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
       });
+      // The Brand Profile holding the look loses it as a member and as its
+      // default here, so no later import applies a deleted look. Profile rows
+      // are locked before their membership row, as every membership write does.
+      await tx.brandProfile.updateMany({
+        where: { OR: [{ defaultTemplateId: id }, { templates: { some: { templateId: id } } }] },
+        data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
+      });
+      await tx.brandProfile.updateMany({ where: { defaultTemplateId: id }, data: { defaultTemplateId: null } });
+      await tx.brandProfileTemplate.deleteMany({ where: { templateId: id } });
       await tx.workspace.updateMany({
         where: { id: scope.workspaceId, defaultBrandTemplateId: id },
         data: { defaultBrandTemplateId: null },

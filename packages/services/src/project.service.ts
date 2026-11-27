@@ -696,6 +696,8 @@ export class ProjectService {
 				sourceMediaUrl: snapshot.project.sourceMediaUrl,
 				sourceInput: snapshot.project.sourceInput,
 				languageCode: draft.languageCode,
+				brandProfileId: snapshot.project.brandProfileId,
+				brandTemplateId: snapshot.project.brandTemplateId,
 				ingestStatus,
 				ingestErrorCode: snapshot.project.ingestErrorCode,
 				ingestFromDrivePicker: snapshot.ingestJobType === "drive_import",

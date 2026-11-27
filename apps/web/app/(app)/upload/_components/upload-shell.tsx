@@ -55,7 +55,7 @@ import type { UpgradePrompt } from "../../_components/upgrade";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
 import { importGenerationContext, resumedRecipeForm, type UploadRecipeContext, useUploadRecipeForm } from "../_lib/upload-recipe-form";
-import { linkRecipeDraftKey, readLinkRecipeDraft } from "../_lib/link-recipe-draft";
+import { linkRecipeDraftKey, resumedLinkRecipe } from "../_lib/link-recipe-draft";
 import { ModeTabs } from "./mode-tabs";
 import { ProcessingTimeline } from "../../_shared/processing-timeline";
 import { ClipStyleSettings } from "./clip-style-settings";
@@ -280,7 +280,7 @@ export function UploadShell({
   };
   const recipeForm = useUploadRecipeForm(
     recipeContext,
-    resumeData ? () => resumedRecipeForm(resumeData, readLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, resumeData.projectId))) : undefined,
+    resumeData ? () => resumedRecipeForm(resumeData, resumedLinkRecipe(linkRecipeDraftKey(intake.scope.workspaceId, resumeData.projectId), resumeData.brandProfileId)) : undefined,
   );
   const { settings, brandTemplateId } = recipeForm.state;
   const { languageCode, brandProfileId, clip } = settings;

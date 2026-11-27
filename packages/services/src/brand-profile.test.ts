@@ -216,6 +216,17 @@ describe("Brand Profile project resolution with a logo", () => {
     expect(resolved.profileSnapshot.style).toBeNull();
   });
 
+  test("a deleted default look is never applied: the profile resolves with its logo alone", async () => {
+    const row = profileRow(identityWith(logo), true);
+    const deleted = { ...row, templates: [{ templateId: template.id, template: { ...template, deletedAt: new Date("2026-11-28T00:00:00Z") } }] };
+    const { service } = serviceWith({ brandProfile: { findFirst: async () => deleted } });
+    const resolved = await service.resolveForProject(scope, { profileId: profile.id });
+    expect(resolved.templateId).toBeNull();
+    expect(resolved.templateSnapshot).toEqual(effectiveBrandStyle(null, logo));
+    // Naming the deleted look outright is refused, as for any look the profile does not hold.
+    await expect(service.resolveForProject(scope, { profileId: profile.id, templateId: template.id })).rejects.toBeInstanceOf(BrandProfileMembershipError);
+  });
+
   test("intake makes no storage call: a logo whose object is gone is still frozen, and render omits it", async () => {
     const head = spyOn(storage, "headObject").mockRejectedValue(new Error("NotFound"));
     try {

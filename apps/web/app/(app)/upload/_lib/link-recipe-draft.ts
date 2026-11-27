@@ -62,3 +62,9 @@ export function readLinkRecipeDraft(key: string, storage: Storage | null = sessi
     return null;
   }
 }
+
+/** What a resumed Configure keeps: this tab's record, or, with none stored,
+ * no Recipe and the brand the Project froze at Commit. */
+export function resumedLinkRecipe(key: string, frozenBrandProfileId: string | null, storage: Storage | null = sessionStore()): KeptLinkRecipe {
+  return readLinkRecipeDraft(key, storage) ?? { applied: null, brandProfileId: frozenBrandProfileId };
+}

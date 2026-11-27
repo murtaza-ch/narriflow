@@ -114,7 +114,7 @@ export function useRecipesData(scope: WorkspaceScope) {
         },
       ]),
     ),
-    defaultLook: (brandKit.templates.defaultId && presets.get(brandKit.templates.defaultId)) || null,
+    defaultLook: (brandKit.templates.effectiveDefaultId && presets.get(brandKit.templates.effectiveDefaultId)) || null,
     canEdit: workspaceBootstrap.capabilities["content.edit"],
     access: workspaceBootstrap.workspace,
     finishingAvailable: hasFeature(workspaceBootstrap.usage.tier, "campaign.operations"),

@@ -273,7 +273,7 @@ describe("a resumed link draft", () => {
     expect(resumed.settings).toEqual(recipeFormSettings({ languageCode: "en", brandProfileId: BRAND_B, contentPack: draftPack }));
     expect(recipeDrift(resumed, context()).kind).toBe("applied");
     expect(recipeUpdate(edit(resumed, { clipCountTarget: 9 }))?.patch).toEqual({ contentPack: { ...SQUARE.contentPack, clipCountTarget: 9 }, expectedRevision: 1 });
-    expect(resumedRecipeForm({ languageCode: null, contentPack: draftPack }, null).applied).toBeNull();
+    expect(resumedRecipeForm({ languageCode: null, contentPack: draftPack }, { applied: null, brandProfileId: null }).applied).toBeNull();
   });
 });
 

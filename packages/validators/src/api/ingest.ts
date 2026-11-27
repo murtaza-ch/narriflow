@@ -81,6 +81,9 @@ export interface LinkResumeData {
   /** The link as pasted; a stored media URL doesn't always say which video it is. */
   sourceInput: string | null;
   languageCode: string | null;
+  /** The Brand Profile and look the Project froze at Commit; Configure keeps them. */
+  brandProfileId: string | null;
+  brandTemplateId: string | null;
   ingestStatus: ResumableIngestStatus;
   ingestErrorCode: string | null;
   /** The ingest is a Google Drive Picker import, which can't be retried. */

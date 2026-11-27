@@ -948,8 +948,13 @@ export class BrandProfileService {
     if (!profile) throw new BrandProfileNotFoundError();
     // No storage call: attaching verified the logo, and render omits one
     // whose object is gone or does not decode.
-    const selectedId = resolveProfileStyleSelection({ requestedTemplateId: input.templateId ?? null, defaultTemplateId: profile.defaultTemplateId, memberTemplateIds: profile.templates.map((membership) => membership.templateId) });
-    const selected = selectedId ? profile.templates.find((membership) => membership.templateId === selectedId)?.template ?? null : null;
+    // Deleting a look detaches it; a membership left behind (an attach that
+    // raced the delete) is still never applied, and a default naming it is ignored.
+    const live = profile.templates.filter((membership) => !membership.template.deletedAt);
+    const memberTemplateIds = live.map((membership) => membership.templateId);
+    const defaultTemplateId = memberTemplateIds.includes(profile.defaultTemplateId ?? "") ? profile.defaultTemplateId : null;
+    const selectedId = resolveProfileStyleSelection({ requestedTemplateId: input.templateId ?? null, defaultTemplateId, memberTemplateIds });
+    const selected = selectedId ? live.find((membership) => membership.templateId === selectedId)?.template ?? null : null;
     const profileSnapshot = buildBrandProfileSnapshot(profile, selected, brandAudioSnapshot(profile.audio));
     return {
       profileId: profile.id,

@@ -900,7 +900,7 @@ function LookFields({
               _hover={{ bg: "bg.softHover", color: "fg" }}
               _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "2px" }}
             >
-              <Link href="/brand-kit">
+              <Link href="/brand-kit?new=1">
                 <Plus size={15} aria-hidden />
                 New brand
               </Link>

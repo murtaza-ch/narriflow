@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { buildGenerationContentPack, type RecipeSnapshot } from "@narriflow/validators";
-import { linkRecipeDraftKey, readLinkRecipeDraft, writeLinkRecipeDraft } from "./link-recipe-draft";
+import { linkRecipeDraftKey, readLinkRecipeDraft, resumedLinkRecipe, writeLinkRecipeDraft } from "./link-recipe-draft";
 import { recipeFormSettings } from "./recipe-settings";
-import { resolveRecipeChoice } from "./upload-recipe-form";
+import { recipeCopy, resolveRecipeChoice, resumedRecipeForm } from "./upload-recipe-form";
 
 const BRAND = "00000000-0000-4000-8000-0000000000b1";
 const RECIPE: RecipeSnapshot = {
@@ -46,5 +46,21 @@ describe("the Recipe a link import was set up from", () => {
     storage.setItem("broken", "{nope");
     expect(readLinkRecipeDraft("broken", storage)).toBeNull();
     expect(linkRecipeDraftKey("w2", "p1")).not.toBe(linkRecipeDraftKey("w1", "p1"));
+  });
+});
+
+describe("a resumed Configure in a tab with nothing stored", () => {
+  test("keeps the brand the Project froze at Commit, so Save as recipe saves it", () => {
+    const kept = resumedLinkRecipe("missing", BRAND, memoryStorage());
+    expect(kept).toEqual({ applied: null, brandProfileId: BRAND });
+    const form = resumedRecipeForm({ languageCode: "en", contentPack: RECIPE.contentPack }, kept);
+    const copy = recipeCopy(form, "From Configure", { finishingAvailable: false, canManagePublishing: false, reviewRoundsAvailable: false });
+    expect("input" in copy && copy.input.brandProfileId).toBe(BRAND);
+  });
+
+  test("this tab's stored record still wins", () => {
+    const storage = memoryStorage();
+    writeLinkRecipeDraft("p1", { applied: null, brandProfileId: null }, storage);
+    expect(resumedLinkRecipe("p1", BRAND, storage)).toEqual({ applied: null, brandProfileId: null });
   });
 });

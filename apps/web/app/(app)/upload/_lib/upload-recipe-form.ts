@@ -204,14 +204,15 @@ export function initialRecipeForm(context: UploadRecipeContext): UploadRecipeFor
 
 /**
  * The form a resumed link import's Configure reopens with: the draft's own
- * settings, and the Recipe it was applied from when this browser kept it.
+ * settings, the Recipe it was applied from when this browser kept it, and the
+ * brand chosen at Commit.
  */
 export function resumedRecipeForm(
   draft: { languageCode: string | null; contentPack: ContentPack },
-  kept: { applied: AppliedRecipe | null; brandProfileId: string | null } | null,
+  kept: { applied: AppliedRecipe | null; brandProfileId: string | null },
 ): UploadRecipeFormState {
-  const settings = recipeFormSettings({ languageCode: draft.languageCode, brandProfileId: kept?.brandProfileId ?? null, contentPack: draft.contentPack });
-  return { applied: kept?.applied ?? null, settings, basePack: draft.contentPack, brandTemplateId: null, skipFinishing: false };
+  const settings = recipeFormSettings({ languageCode: draft.languageCode, brandProfileId: kept.brandProfileId, contentPack: draft.contentPack });
+  return { applied: kept.applied, settings, basePack: draft.contentPack, brandTemplateId: null, skipFinishing: false };
 }
 
 /** Where the form stands against its Recipe, for the picker. */
