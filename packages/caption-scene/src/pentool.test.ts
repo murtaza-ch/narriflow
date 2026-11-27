@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { describeSpeechConformance, fastRun, staccatoRun } from "./conformance-support";
 import { demoCues, sceneEdgeDemo } from "./demo";
-import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes } from "./frame-grid";
+import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "./frame-grid";
 import type { SceneCue } from "./input";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds } from "./scene";
-import { pentoolChipLabel, pentoolProgram } from "./templates/pentool";
+import { pentoolChipLabel, pentoolChipMinFrames, pentoolProgram } from "./templates/pentool";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 describeSpeechConformance("pentool", pentoolProgram, { anchorLineY: 1290 });
@@ -138,7 +138,7 @@ describe("pentool", () => {
     expect(paths).toBeGreaterThanOrEqual(cues.length - 1);
   });
 
-  test("a key word that ends a fast cue keeps its chip, pinned still on the onset, while four painted frames remain", () => {
+  test("a key word that ends a fast cue keeps its chip, pinned still on the onset, for at least five frames at 30 fps", () => {
     const cues = script(["so:m here:b is:m the:m thing:h@100", "nobody:b tells:b you:m this"], "en", { gap: 0, cueGap: 60 });
     const own = build(cues).filter((piece) => cueOf(piece) === 0);
     const hero = cues[0]!.words[4]!;
@@ -147,17 +147,73 @@ describe("pentool", () => {
     const chip = own.find((piece) => /:chip$/.test(piece.id))!;
     expect(chip).toBeDefined();
     expect(chip.fromMs).toBe(exportFrameAtOrAfter(hero.startMs, 30));
+    expect(paintedFrameCount(chip.fromMs, chip.toMs, 30)).toBeGreaterThanOrEqual(5);
     // The still pose: no pen travel, no spring.
     expect(own.some((piece) => /:pen$/.test(piece.id))).toBe(false);
     expect(chip.track.sx).toEqual([[chip.fromMs, 1]]);
   });
 
-  test("the chip is dropped only when fewer than four painted frames remain; the curve and anchors stay", () => {
-    const cues = script(["so:m here:b is:m the:m thing:h@70", "nobody:b tells:b you:m this"], "en", { gap: 0, cueGap: 0 });
-    const own = build(cues).filter((piece) => cueOf(piece) === 0);
-    expect(own.some((piece) => /:curve$/.test(piece.id))).toBe(true);
-    expect(own.some((piece) => /:chip$/.test(piece.id))).toBe(false);
-    expect(own.some((piece) => /:pen$/.test(piece.id))).toBe(false);
+  test("every chip that shows stays its minimum in painted frames (167 ms simple scripts, 200 ms complex) at 24, 25, 30 and 60 fps", () => {
+    expect(pentoolChipMinFrames("#say", 30)).toBe(5);
+    expect(pentoolChipMinFrames("#नहीं", 30)).toBe(6);
+    expect(pentoolChipMinFrames("#اچھا", 30)).toBe(6);
+    expect(pentoolChipMinFrames("#很重要", 30)).toBe(5);
+    expect(pentoolChipMinFrames("#say", 24)).toBe(4);
+    expect(pentoolChipMinFrames("#say", 25)).toBe(5);
+    expect(pentoolChipMinFrames("#say", 60)).toBe(10);
+    expect(pentoolChipMinFrames("#नहीं", 60)).toBe(12);
+    let chips = 0;
+    for (const fps of [24, 25, 30, 60]) {
+      for (const run of [
+        fastRun(0), fastRun(60), staccatoRun(0), staccatoRun(60),
+        script(["so:m here:b is:m the:m thing:h@100", "nobody:b tells:b you:m this"], "en", { gap: 0, cueGap: 60 }),
+        script(["देखो:b तो:m नहीं:h@110", "इतना:b ही:m कम:b है।:b"], "hi", { gap: 0, cueGap: 40 }),
+      ]) {
+        const pieces = build(run, { fps });
+        for (const label of pieces.filter((piece) => /:chiptext$/.test(piece.id))) {
+          const chip = pieces.find((piece) => piece.id === label.id.replace(/text$/, ""))!;
+          const shown = exportFrameTimes(chip.fromMs, chip.toMs, fps).filter((t) => pieceBounds(chip, t, fakeMeasure) && evaluatePiece(chip, t).o > 0.3).length;
+          expect(shown, `${label.id} at ${fps} fps`).toBeGreaterThanOrEqual(pentoolChipMinFrames(label.kind === "text" ? label.text : "", fps));
+          // A chip held past its cue never meets anything a later cue draws.
+          for (const t of exportFrameTimes(chip.fromMs, chip.toMs, fps)) {
+            const box = pieceBounds(chip, t, fakeMeasure);
+            if (!box) continue;
+            for (const other of pieces.filter((piece) => cueOf(piece) > cueOf(chip))) {
+              const otherBox = pieceBounds(other, t, fakeMeasure);
+              if (otherBox) expect(meets(box, otherBox), `${chip.id} meets ${other.id} at ${t} (${fps} fps)`).toBe(false);
+            }
+          }
+          chips++;
+        }
+      }
+    }
+    expect(chips).toBeGreaterThan(20);
+  });
+
+  test("a chip that cannot reach its minimum even by holding is dropped; the curve and anchors stay", () => {
+    for (const fps of [24, 25, 30, 60]) {
+      // The key word ends the clip 110 ms after it starts: nothing to hold into.
+      const cues = script(["wait:b now:h@80"], "en", { gap: 0, tail: 30 });
+      const own = build(cues, { fps });
+      expect(own.some((piece) => /:curve$/.test(piece.id)), `${fps} fps`).toBe(true);
+      expect(own.some((piece) => /:chip$/.test(piece.id)), `${fps} fps`).toBe(false);
+      expect(own.some((piece) => /:pen$/.test(piece.id)), `${fps} fps`).toBe(false);
+    }
+  });
+
+  test("a chip that pops in fades out over at least two frames, never a one-frame cut", () => {
+    const cues = script(["it's:b time:b to:m say:h@420", "goodbye:b to:m the:m waveform:b"], "en", { gap: 0, cueGap: 0 });
+    for (const fps of [24, 25, 30, 60]) {
+      const pieces = build(cues, { fps });
+      const chip = pieces.find((piece) => piece.id === "pentool:0:chip")!;
+      expect(chip.track.sx!.length, `${fps} fps`).toBeGreaterThan(1);
+      const frames = exportFrameTimes(chip.fromMs, chip.toMs, fps);
+      const tail = frames.slice(-2).map((t) => evaluatePiece(chip, t).o);
+      for (const o of tail) {
+        expect(o, `${fps} fps`).toBeGreaterThan(0);
+        expect(o, `${fps} fps`).toBeLessThan(1);
+      }
+    }
   });
 
   test("the chip pins inside its key word's spoken window, never before it, at 24, 25, 30 and 60 fps", () => {
