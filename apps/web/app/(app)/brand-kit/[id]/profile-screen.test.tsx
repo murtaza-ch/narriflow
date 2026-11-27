@@ -44,9 +44,9 @@ const look = {
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
 
-type Overrides = { looks?: boolean; createRequirement?: { message: string; requiredTier: string | null } | null };
+type Overrides = { looks?: boolean; isDefault?: boolean; createRequirement?: { message: string; requiredTier: string | null } | null };
 
-function detail(role: "editor" | "viewer", { looks = true, createRequirement = null }: Overrides = {}): StudioProps["detail"] {
+function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null }: Overrides = {}): StudioProps["detail"] {
   const editor = role === "editor";
   return {
     profile: {
@@ -68,11 +68,11 @@ function detail(role: "editor" | "viewer", { looks = true, createRequirement = n
       fonts: [],
       audio: [],
     },
-    defaultProfileId: "p1",
-    isDefault: true,
+    defaultProfileId: isDefault ? "p1" : "p2",
+    isDefault,
     access: { canManageBrand: editor, canManageBilling: editor, canAttach: editor },
     plan: { profiles: null, customFonts: null, governance: null, scenes: null, defaultScenes: null },
-    usage: editor ? { isDefault: true, recipes: [] } : null,
+    usage: editor ? { isDefault, recipes: [] } : null,
     replacements: [],
     fonts: [],
     scenes: [],
@@ -111,6 +111,13 @@ describe("the brand studio", () => {
     expect(html).toContain('aria-label="Logo position"');
     expect(html).toContain("Replace");
     expect(html).toContain("Default");
+  });
+
+  test("on a narrow screen the name keeps the header row and Make default waits in the brand menu", () => {
+    // Server markup renders the narrow layout (no media query matches before hydration).
+    const html = render("editor", { isDefault: false });
+    expect(html).toContain('aria-label="More brand actions"');
+    expect(html).not.toContain("Make default");
   });
 
   test("progress counts the sections with real content", () => {
@@ -222,6 +229,20 @@ describe("the brand look preview", () => {
     const html = renderPreview(false);
     for (const label of ["9:16", "1:1", "16:9", "4:5", "TikTok", "Reels", "Shorts", "Off"]) expect(html).toContain(`>${label}<`);
     expect(html).toContain('aria-label="Platform overlay"');
+    expect(html).toContain('data-platform-chrome="tiktok"');
+    for (const label of ["Following", "For You", "@northwind"]) expect(html).toContain(`>${label}<`);
+  });
+
+  test("shows a zone's edge only while something sits under it", () => {
+    const html = renderPreview(false);
+    expect(html.match(/data-zone-edge=/g)?.length).toBe(3);
+    expect(html).not.toContain("data-collided");
+  });
+
+  test("sizes the frame from the viewport's height and loads the speaker frame at once", () => {
+    const html = renderPreview(false);
+    expect(html).toContain("calc(clamp(320px, calc(100dvh - 372px), 533px) * 1080 / 1920)");
+    expect(html).toMatch(/<img[^>]*loading="eager"[^>]*caption-backdrops/);
   });
 
   test("draws the logo where the composition plan puts it, at its size and opacity", () => {

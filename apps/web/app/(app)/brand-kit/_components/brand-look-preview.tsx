@@ -21,9 +21,10 @@ import {
   type PreviewBoxes,
   type PreviewElement,
 } from "@/lib/brand-preview-collisions";
-import { PLATFORM_SAFE_ZONES, platformSafeZones, type FrameRect, type InterfaceZone, type PlatformId } from "@/lib/platform-safe-zones";
+import { PLATFORM_SAFE_ZONES, platformSafeZones, type FrameRect, type PlatformId } from "@/lib/platform-safe-zones";
 import { CaptionSamplePreview } from "../../_shared/caption-preset-preview";
 import { CAPTION_BACKDROPS, captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "../../_shared/caption-preset-backdrops";
+import { PlatformChrome } from "./platform-chrome";
 import type { StudioLogo } from "./profile-editor";
 import { TitlePreviewLayer, titlePreviewLayer } from "./title-settings";
 
@@ -51,14 +52,23 @@ const LOGO_MARGIN_PX = 24;
 const LOGO_MIN_WIDTH_PX = 40;
 /** How often the sample is measured while it plays. */
 const MEASURE_MS = 200;
+/**
+ * The tallest the frame may be: the viewport less what sits around it at the
+ * top of the studio (the app bar, the page header, the format switch above the
+ * frame, the overlay switch and backdrop row below it), so the whole preview
+ * and its controls fit on a 1512 x 945 screen without scrolling. A 9:16 frame
+ * is never wider than 300 px.
+ */
+export const PREVIEW_FRAME_MAX_HEIGHT = "clamp(320px, calc(100dvh - 372px), 533px)";
 const OVERLAY_ITEMS = [...PLATFORM_SAFE_ZONES.map((platform) => ({ label: platform.name, value: platform.id })), { label: "Off", value: "off" }];
 
 /**
- * The brand on a clip: the real caption painter over footage with the logo and
- * the look's title, at any export ratio. On 9:16 a platform's interface can be
- * drawn over it; the caption, title and logo of this one sample are measured,
- * and an element under the interface is named, with Fix when a measured clear
- * place exists. The overlay is a preview aid and changes no render rule. The
+ * The brand on a clip: the real caption painter over a speaker's frame with the
+ * logo and the look's title, at any export ratio, sized from the viewport's
+ * height so the frame and its controls stay in view. On 9:16 a platform's
+ * interface can be drawn over it; the caption, title and logo of this one
+ * sample are measured, and an element under the interface is named, with Fix
+ * when a measured clear place exists. The overlay is a preview aid and changes no render rule. The
  * sample pauses off-screen and stays still under reduced motion.
  */
 export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: PreviewLook; logo: StudioLogo | null; fixes?: PreviewFixes; footer?: ReactNode }) {
@@ -71,6 +81,7 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
   const captionTopPct = look.preset.positionY ?? CAPTION_POSITION_Y_DEFAULTS[look.preset.position];
   const titleLayer = useMemo(() => (look.title.enabled ? titlePreviewLayer(look.title) : null), [look.title]);
   const platform = aspect === "9:16" && overlay !== "off" ? platformSafeZones(overlay) : null;
+  const frameWidth = `min(100%, ${aspect === "16:9" ? "100%" : "300px"}, calc(${PREVIEW_FRAME_MAX_HEIGHT} * ${option.width} / ${option.height}))`;
 
   const frameRef = useRef<HTMLDivElement>(null);
   const measureKey = `${JSON.stringify(look.preset)}|${aspect}`;
@@ -112,12 +123,13 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
         captionTopPct={captionTopPct}
         boost={1080 / option.width}
         imageSizes="320px"
+        imageLoading="eager"
       >
         <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="title">
           <TitlePreviewLayer layer={titleLayer} canvas={canvas} />
         </Box>
         {logo ? <LogoLayer logo={logo} canvas={canvas} /> : null}
-        {platform ? <InterfaceOverlay zones={platform.zones} collided={collided} /> : null}
+        {platform ? <PlatformChrome platform={platform} collided={collided} /> : null}
       </CaptionSamplePreview>
     </Box>
   );
@@ -130,15 +142,15 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
         value={aspect}
         onValueChange={(value) => setAspect(value as Aspect)}
       />
-      <Flex w="full" justify="center" minH={{ lg: "540px" }} align="center">
+      <Flex w="full" justify="center" align="center">
         {aspect === "9:16" ? (
-          <PhoneFrame width="100%" maxW="300px">
+          <PhoneFrame width={frameWidth}>
             <Box position="absolute" inset="0">
               {sample}
             </Box>
           </PhoneFrame>
         ) : (
-          <Box w="full" maxW={aspect === "16:9" ? "full" : "300px"} borderRadius="14px" overflow="hidden" bg="studio.subtle">
+          <Box w={frameWidth} borderRadius="14px" overflow="hidden" bg="studio.subtle">
             {sample}
           </Box>
         )}
@@ -158,6 +170,34 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
           </Text>
         ) : null}
       </Stack>
+
+      <Flex role="radiogroup" aria-label="Preview background" gap="1.5" wrap="wrap" justify="center">
+        {CAPTION_BACKDROPS.slice(0, 6).map((item) => {
+          const selected = item === frame;
+          return (
+            <chakra.button
+              key={item}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={`Preview over ${item.replace("-", " ")}`}
+              boxSize="7"
+              borderRadius="full"
+              overflow="hidden"
+              bg="studio.subtle"
+              cursor="pointer"
+              outline="2px solid"
+              outlineColor={selected ? "accent.solid" : "transparent"}
+              outlineOffset="2px"
+              transition="outline-color 120ms ease, transform 120ms ease"
+              _hover={{ transform: "scale(1.08)" }}
+              onClick={() => setBackdrop(item)}
+            >
+              <chakra.img src={captionBackdropSrc(item)} alt="" w="full" h="full" objectFit="cover" />
+            </chakra.button>
+          );
+        })}
+      </Flex>
 
       {platform && collisions.length > 0 ? (
         <Stack gap="1.5" w="full" role="status" aria-live="polite">
@@ -181,33 +221,6 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer }: { look: Pre
       ) : null}
 
       {footer}
-
-      <Flex role="radiogroup" aria-label="Preview background" gap="1.5" wrap="wrap" justify="center">
-        {CAPTION_BACKDROPS.slice(0, 6).map((item) => {
-          const selected = item === frame;
-          return (
-            <chakra.button
-              key={item}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              aria-label={`Preview over ${item.replace("-", " ")}`}
-              boxSize="7"
-              borderRadius="full"
-              overflow="hidden"
-              cursor="pointer"
-              outline="2px solid"
-              outlineColor={selected ? "accent.solid" : "transparent"}
-              outlineOffset="2px"
-              transition="outline-color 120ms ease, transform 120ms ease"
-              _hover={{ transform: "scale(1.08)" }}
-              onClick={() => setBackdrop(item)}
-            >
-              <chakra.img src={captionBackdropSrc(item)} alt="" w="full" h="full" objectFit="cover" />
-            </chakra.button>
-          );
-        })}
-      </Flex>
     </Stack>
   );
 }
@@ -238,59 +251,6 @@ function LogoLayer({ logo, canvas }: { logo: StudioLogo; canvas: { width: number
         transform: `translate(${horizontal === "left" || horizontal === "right" ? "0" : "-50%"}, ${vertical === "top" || vertical === "bot" ? "0" : "-50%"})`,
       }}
     />
-  );
-}
-
-const pct = (value: number) => `${value * 100}%`;
-
-/** A platform's interface as translucent shapes; a zone something sits under is tinted. */
-function InterfaceOverlay({ zones, collided }: { zones: readonly InterfaceZone[]; collided: ReadonlySet<InterfaceZone> }) {
-  return (
-    <Box position="absolute" inset="0" pointerEvents="none" aria-hidden>
-      {zones.map((zone) => (
-        <Box
-          key={zone.kind}
-          position="absolute"
-          borderRadius="6px"
-          bg={collided.has(zone) ? "rgba(255, 176, 32, 0.28)" : "rgba(0, 0, 0, 0.16)"}
-          transition="background 160ms ease"
-          style={{ left: pct(zone.rect.x), top: pct(zone.rect.y), width: pct(zone.rect.w), height: pct(zone.rect.h) }}
-        >
-          <ZoneGlyphs kind={zone.kind} />
-        </Box>
-      ))}
-    </Box>
-  );
-}
-
-const GLYPH = "rgba(255, 255, 255, 0.72)";
-
-function ZoneGlyphs({ kind }: { kind: InterfaceZone["kind"] }) {
-  if (kind === "top") {
-    return (
-      <Flex h="full" align="center" justify="center" gap="6%" position="relative">
-        <Box w="18%" h="18%" borderRadius="full" bg={GLYPH} opacity={0.6} />
-        <Box w="18%" h="22%" borderRadius="full" bg={GLYPH} />
-        <Box position="absolute" right="5%" boxSize="6%" style={{ aspectRatio: "1" }} borderRadius="full" bg={GLYPH} opacity={0.7} />
-      </Flex>
-    );
-  }
-  if (kind === "rail") {
-    return (
-      <Flex h="full" direction="column" align="center" justify="space-around" py="4%">
-        {[0.62, 0.42, 0.42, 0.42, 0.42, 0.5].map((size, index) => (
-          <Box key={index} w={`${size * 100}%`} style={{ aspectRatio: "1" }} borderRadius="full" bg={GLYPH} opacity={index === 0 ? 0.9 : 0.7} />
-        ))}
-      </Flex>
-    );
-  }
-  return (
-    <Flex h="full" direction="column" justify="center" gap="5%" px="6%">
-      <Box w="34%" h="7%" borderRadius="full" bg={GLYPH} />
-      <Box w="82%" h="6%" borderRadius="full" bg={GLYPH} opacity={0.7} />
-      <Box w="64%" h="6%" borderRadius="full" bg={GLYPH} opacity={0.7} />
-      <Box w="46%" h="6%" borderRadius="full" bg={GLYPH} opacity={0.55} />
-    </Flex>
   );
 }
 

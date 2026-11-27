@@ -1,8 +1,8 @@
 /**
  * Where each platform draws its interface over a 9:16 video, in fractions of
  * the frame (x and w of the width, y and h of the height, origin top left).
- * The brand studio's preview draws these as translucent shapes and warns when
- * a caption, title or logo sits under one. It is a preview aid: no render rule
+ * The brand studio's preview draws each platform's interface inside these and
+ * warns when a caption, title or logo sits under one. It is a preview aid: no render rule
  * reads this file.
  *
  * None of the three platforms publishes pixel margins for organic posts, so

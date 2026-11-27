@@ -180,6 +180,7 @@ export function CaptionSamplePreview({
   captionTopPct,
   boost,
   imageSizes,
+  imageLoading,
   backdropFocusYPct = 30,
   timeSource,
   onSceneBuilt,
@@ -191,6 +192,8 @@ export function CaptionSamplePreview({
   captionTopPct: number;
   boost: number;
   imageSizes: string;
+  /** "eager" for a preview that is the page's subject, so its frame never waits on lazy loading; galleries keep the lazy default. */
+  imageLoading?: "eager" | "lazy";
   /** Vertical crop position of the backdrop; cards wider than the 9:16 frame pick which band of it shows. */
   backdropFocusYPct?: number;
   /** A Dynamic or Scene Style's sample plays from this clock instead of the shared loop (the card renderer). */
@@ -232,6 +235,7 @@ export function CaptionSamplePreview({
         alt=""
         fill
         sizes={imageSizes}
+        loading={imageLoading}
         style={{ objectFit: "cover", objectPosition: `50% ${backdropFocusYPct}%` }}
       />
       <Box position="absolute" inset="0" bg="linear-gradient(180deg, rgba(0,0,0,.05) 30%, rgba(0,0,0,.35) 100%)" />
