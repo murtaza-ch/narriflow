@@ -24,7 +24,8 @@ import { useStudioApi } from "../use-studio-api";
 interface BrandTemplateResponse {
   builtIns: BrandTemplateSummary[];
   mine: BrandTemplateSummary[];
-  defaultId: string | null;
+  /** The look a clip with no brand gets now: the panel opens on it as a preview, which still needs Apply. */
+  effectiveDefaultId: string | null;
 }
 
 /** 3x3 position grid, laid out to match the enum's own vertical-then-
@@ -344,7 +345,7 @@ export function BrandTemplatePanel() {
         )) as unknown as BrandTemplateResponse;
         if (canceled) return;
         setTemplates(payload);
-        setSelectedId(payload.defaultId ?? payload.mine[0]?.id ?? payload.builtIns[0]?.id ?? null);
+        setSelectedId(payload.effectiveDefaultId ?? payload.mine[0]?.id ?? payload.builtIns[0]?.id ?? null);
         setLoadState("ready");
       } catch {
         if (!canceled) setLoadState("error");

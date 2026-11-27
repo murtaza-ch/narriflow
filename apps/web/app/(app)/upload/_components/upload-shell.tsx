@@ -54,23 +54,24 @@ import {
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { LanguageSelect } from "./language-select";
 import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
-import { type UploadRecipeContext, useUploadRecipeForm } from "../_lib/upload-recipe-form";
+import { importGenerationContext, resumedRecipeForm, type UploadRecipeContext, useUploadRecipeForm } from "../_lib/upload-recipe-form";
+import { linkRecipeDraftKey, readLinkRecipeDraft } from "../_lib/link-recipe-draft";
 import { ModeTabs } from "./mode-tabs";
 import { ProcessingTimeline } from "../../_shared/processing-timeline";
 import { ClipStyleSettings } from "./clip-style-settings";
 import { SourceSetupFlow } from "./source-setup-flow";
 import { VideoPreview } from "./video-preview";
 import { BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
+import { FrozenUploadSetup } from "./frozen-upload-setup";
 import {
   focusUploadSessionStatusForPhase,
   UploadRefusalUpgrade,
   UploadSessionSecondaryActions,
   UploadSessionStatusPanel,
 } from "./upload-session-status";
-import { buildUploadGenerationContext } from "../_lib/content-pack-form";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError } from "../_lib/intake-failure";
-import { safelyGetUploadResumeStorage } from "../_lib/upload-resume";
+import { safelyGetUploadResumeStorage, savedUploadSetup } from "../_lib/upload-resume";
 import { createUploadSessionBrowserAdapter } from "../_lib/upload-session-browser";
 import type { DrivePick } from "../_lib/google-drive-picker";
 import type { SourcePickerConfig } from "../_lib/source-pickers";
@@ -142,7 +143,8 @@ interface UploadShellProps {
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
-    defaultId: string | null;
+    /** The look an import with no brand gets now; previews only, never submitted. */
+    effectiveDefaultId: string | null;
   };
   brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   /** Pre-fills the smart paste field (dashboard links to /upload?url=…). */
@@ -262,24 +264,31 @@ export function UploadShell({
   const [pasteOverride, setPasteOverride] =
     useState<PasteOverride>(initialSource);
 
-  // Settings: one form, filled from the default Recipe once when the page opens.
+  // Settings: one form, filled from the default Recipe once when the page
+  // opens, or from a resumed link draft. Below the plan for Brand Profiles no
+  // brand is offered, so the picker explains the upgrade instead.
+  const brandProfilesAvailable = hasFeature(usageSummary.tier, "brand.profiles");
+  const offeredProfiles = brandProfilesAvailable ? brandProfiles.items : [];
   const recipeContext: UploadRecipeContext = {
     recipes: recipes.items,
     defaultRecipeId: recipes.defaultId,
-    brandProfiles: brandProfiles.items,
+    brandProfiles: offeredProfiles,
+    brandProfilesAvailable,
     defaultBrandProfileId: brandProfiles.defaultId,
-    defaultTemplateId: brandTemplates.defaultId,
     initialMode,
     finishingAvailable: hasFeature(usageSummary.tier, "campaign.operations"),
   };
-  const recipeForm = useUploadRecipeForm(recipeContext);
+  const recipeForm = useUploadRecipeForm(
+    recipeContext,
+    resumeData ? () => resumedRecipeForm(resumeData, readLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, resumeData.projectId))) : undefined,
+  );
   const { settings, brandTemplateId } = recipeForm.state;
   const { languageCode, brandProfileId, clip } = settings;
   const { mode } = clip;
   const recipeLooks: RecipeLooks = {
     templates: [...brandTemplates.mine, ...brandTemplates.builtIns],
-    brandProfiles: brandProfiles.items,
-    defaultTemplateId: brandTemplates.defaultId,
+    brandProfiles: offeredProfiles,
+    defaultTemplateId: brandTemplates.effectiveDefaultId,
     defaultBrandProfileId: brandProfiles.defaultId,
   };
   const [durationSec, setDurationSec] = useState<number | null>(null);
@@ -450,6 +459,16 @@ export function UploadShell({
     };
   }, [busy, uploadSourceLocked, acceptFile]);
 
+  // A file picked again while its earlier upload is still open continues that
+  // Upload Session, whose settings the server froze: the form shows those,
+  // read-only. Read again as the session moves, so a discard frees the form.
+  const uploadPhase = uploadSnapshot.phase;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the saved record changes with the session's phase.
+  const frozenSetup = useMemo(
+    () => (activeTab === "file" && file ? savedUploadSetup(safelyGetUploadResumeStorage(() => window.localStorage), file) : null),
+    [activeTab, file, uploadPhase],
+  );
+
   const hasSource =
     (activeTab === "file" && file) ||
     (activeTab === "link" && linkUrl.trim().length > 0) ||
@@ -535,7 +554,8 @@ export function UploadShell({
     setActiveTab("file");
   }
 
-  function getFormValues() {
+  /** This source's processing range: null unless part of a known duration is chosen. */
+  function processingRange() {
     const hasKnownDuration = typeof durationSec === "number" && durationSec > 0;
     const nextStartSec = Math.max(0, Math.floor(startSec));
     const nextEndSec = hasKnownDuration
@@ -547,11 +567,8 @@ export function UploadShell({
       (nextStartSec > 0 || nextEndSec < durationSec);
 
     return {
-      ...clip,
-      languageCode,
       processingStartSec: hasCustomWindow ? nextStartSec : null,
       processingEndSec: hasCustomWindow ? nextEndSec : null,
-      brandTemplateId,
     };
   }
 
@@ -577,7 +594,7 @@ export function UploadShell({
       title: title.trim(),
       brandTemplateId,
       brandProfileId,
-      generationContext: { ...buildUploadGenerationContext(getFormValues()), ...(recipeForm.submittedFinishing && { finishing: recipeForm.submittedFinishing }) },
+      generationContext: { ...importGenerationContext(recipeForm.state, processingRange()), ...(recipeForm.submittedFinishing && { finishing: recipeForm.submittedFinishing }) },
       declaredDurationSeconds: durationSec,
     });
   }
@@ -624,7 +641,7 @@ export function UploadShell({
 
     try {
       rssCommitTokenRef.current ??= crypto.randomUUID();
-      const { contentPack, languageCode } = buildUploadGenerationContext(getFormValues());
+      const { contentPack, languageCode } = importGenerationContext(recipeForm.state, processingRange());
       const imported = await intake.actions.importRss({
         rssUrl: rssUrl.trim(),
         titlePrefix: title.trim() || undefined,
@@ -952,7 +969,7 @@ export function UploadShell({
           recipeContext={recipeContext}
           recipeLooks={recipeLooks}
           brandTemplates={brandTemplates}
-          brandProfiles={brandProfiles}
+          brandProfiles={{ ...brandProfiles, items: offeredProfiles }}
           usageSummary={usageSummary}
           resumeData={resumeData}
           driveFile={driveFile}
@@ -1125,6 +1142,9 @@ export function UploadShell({
             )
           }
           metadata={
+            frozenSetup ? (
+              <FrozenUploadSetup setup={frozenSetup} profiles={brandProfiles.items} />
+            ) : (
             <Stack gap="4">
               <RecipeSetup
                 form={recipeForm}
@@ -1134,12 +1154,12 @@ export function UploadShell({
                   <BrandTemplatePicker
                     builtIns={brandTemplates.builtIns}
                     mine={brandTemplates.mine}
-                    profiles={brandProfiles.items}
+                    profiles={offeredProfiles}
                     profileValue={brandProfileId}
                     value={brandTemplateId}
                     onProfileChange={recipeForm.setBrand}
                     onChange={recipeForm.setBrandTemplateId}
-                    noBrandTemplateId={brandTemplates.defaultId}
+                    noBrandTemplateId={brandTemplates.effectiveDefaultId}
                     profileOnly={activeTab === "rss"}
                   />
                 }
@@ -1197,8 +1217,12 @@ export function UploadShell({
                 </Text>
               )}
             </Stack>
+            )
           }
           configuration={
+            frozenSetup ? (
+              <FrozenUploadSetup setup={frozenSetup} profiles={brandProfiles.items} />
+            ) : (
             <ClipStyleSettings
               mode={mode}
               defaultAspectRatio={clip.defaultAspectRatio}
@@ -1224,6 +1248,7 @@ export function UploadShell({
               toneConstraints={clip.toneConstraints}
               setToneConstraints={(toneConstraints) => recipeForm.setClip({ toneConstraints })}
             />
+            )
           }
           actions={
             <Stack gap="3" pt="1">
@@ -1243,7 +1268,7 @@ export function UploadShell({
               )}
               {errorMessage && <ErrorNotice message={errorMessage} />}
               {errorMessage && refusalUpgrade && <UploadRefusalUpgrade prompt={refusalUpgrade} />}
-              {uploadSnapshot.phase === "idle" && !submitting ? (
+              {uploadSnapshot.phase === "idle" && !submitting && !frozenSetup ? (
                 <Box w="full" maxW="480px" mx="auto">
                   <RecipeSetup form={recipeForm} context={recipeContext} looks={recipeLooks} variant="bar" />
                 </Box>
@@ -1264,7 +1289,7 @@ export function UploadShell({
                   h="46px"
                 >
                   {activeTab === "file"
-                    ? uploadSnapshot.phase === "paused"
+                    ? uploadSnapshot.phase === "paused" || (uploadSnapshot.phase === "idle" && frozenSetup)
                       ? "Resume upload"
                       : uploadSnapshot.canStartFresh
                         ? "Start fresh upload"

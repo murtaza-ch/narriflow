@@ -47,6 +47,7 @@ describe("Upload Session browser resume records", () => {
       fileName: "source.mp4",
       title: "Source",
       openRequest: null,
+      setup: null,
       transferActiveAt: null,
     }]);
   });

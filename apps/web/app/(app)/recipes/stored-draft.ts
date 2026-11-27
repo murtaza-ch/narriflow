@@ -27,10 +27,13 @@ function sessionStore(): DraftStorage | null {
   }
 }
 
-/** Same fields with the same kinds of value as the draft the editor opened, or it is not one we wrote. */
+/** Same fields with the same kinds of value as the draft the editor opened, or it is not one we wrote.
+ * A nullable value can be null on either side (No brand, the Recipe's own export format):
+ * that is an edit, so only a group of fields that turned null fails the check. */
 function sameShape(value: unknown, like: unknown): boolean {
-  if (Array.isArray(like)) return Array.isArray(value);
   if (like === null) return true;
+  if (value === null) return typeof like !== "object" || Array.isArray(like);
+  if (Array.isArray(like)) return Array.isArray(value);
   if (typeof like !== "object") return typeof value === typeof like;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const likeKeys = Object.keys(like);

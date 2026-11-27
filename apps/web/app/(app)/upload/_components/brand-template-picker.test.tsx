@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
-import type { PricingTier } from "@narriflow/validators";
+import type { BrandTemplateSummary, PricingTier } from "@narriflow/validators";
 import { renderToStaticMarkup } from "react-dom/server";
 import { UpgradeProvider } from "../../_components/upgrade";
-import { BrandPanel, BrandTemplatePicker, type UploadBrandProfile } from "./brand-template-picker";
+import { BrandPanel, BrandTemplatePicker, type BrandTemplatePickerProps, type UploadBrandProfile } from "./brand-template-picker";
 
 const BRAND: UploadBrandProfile = {
   id: "00000000-0000-4000-8000-0000000000b1",
@@ -14,9 +14,9 @@ const BRAND: UploadBrandProfile = {
   identity: { primaryColor: "#111111", secondaryColor: "#eeeeee", accentColor: null },
 };
 
-function render(tier: PricingTier, profiles: UploadBrandProfile[] = [], panel = true) {
+function render(tier: PricingTier, profiles: UploadBrandProfile[] = [], panel = true, extra: Partial<BrandTemplatePickerProps> = {}) {
   const props = {
-    builtIns: [],
+    builtIns: [] as BrandTemplateSummary[],
     mine: [],
     profiles,
     profileValue: profiles[0]?.id ?? null,
@@ -24,6 +24,7 @@ function render(tier: PricingTier, profiles: UploadBrandProfile[] = [], panel = 
     onProfileChange: () => {},
     onChange: () => {},
     noBrandTemplateId: null,
+    ...extra,
   };
   return renderToStaticMarkup(
     <ChakraProvider value={system}>
@@ -51,12 +52,18 @@ describe("BrandTemplatePicker", () => {
     const markup = render("creator", [BRAND]);
     expect(markup).toContain("No brand");
     expect(markup).toContain("Nightly");
-    expect(markup).toContain("Standard");
+    expect(markup).toContain("Default");
   });
 
   test("the tile shows the chosen brand and its colors", () => {
     const markup = render("creator", [BRAND], false);
     expect(markup).toContain("Nightly");
     expect(markup).toContain("Standard captions");
+  });
+
+  test("no brand on the default look names the look intake will apply, without choosing it", () => {
+    const karaoke = { id: "00000000-0000-4000-8000-00000000aa01", name: "Karaoke", captionPreset: "karaoke" } as BrandTemplateSummary;
+    const markup = render("free", [], false, { builtIns: [karaoke], value: null, noBrandTemplateId: karaoke.id });
+    expect(markup).toContain("Karaoke look");
   });
 });

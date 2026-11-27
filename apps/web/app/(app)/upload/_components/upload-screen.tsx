@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Stack, Text } from "@chakra-ui/react";
+import { Box, chakra, Stack, Text } from "@chakra-ui/react";
 import { CONNECTION_FAILURE_MESSAGE, describeApiFailure, type WorkspaceScope } from "@narriflow/api-client/core";
 import { createIngestActions, ingestConfigurationQueryOptions, linkResumeQueryOptions } from "@narriflow/api-client/ingest";
 import { Button } from "@narriflow/ui/components/button";
@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { saveBlob } from "@/lib/download";
+import { configurationState } from "../_lib/configuration-state";
 import { IntakeProvider } from "../_lib/intake-context";
 import { decideResume, decideResumeFailure, deniedImportDestination, type ResumeDecision } from "../_lib/resume-decision";
 import { type SourcePickerConfig, sourcePickerConfig } from "../_lib/source-pickers";
@@ -104,7 +105,8 @@ function UploadContent({ scope }: { scope: WorkspaceScope }) {
     );
   }
   if (denied) return <UploadLoading />;
-  if (configuration.isError || decision.kind === "failed") {
+  const options = configurationState(configuration);
+  if (options === "failed" || decision.kind === "failed") {
     const failure = describeApiFailure(configuration.error ?? (decision.kind === "failed" ? decision.error : null));
     return (
       <Notice
@@ -132,7 +134,7 @@ function UploadContent({ scope }: { scope: WorkspaceScope }) {
       />
     );
   }
-  if (!configuration.data || decision.kind === "pending" || decision.kind === "open_project") {
+  if (options === "loading" || !configuration.data || decision.kind === "pending" || decision.kind === "open_project") {
     return <UploadLoading />;
   }
 
@@ -151,6 +153,14 @@ function UploadContent({ scope }: { scope: WorkspaceScope }) {
           }}>Create development fetch session</Button>
           <Text fontSize="sm" color="fg.muted">{deviceSessionState === "saved" ? "Session file saved. Start the development fetch agent with this file, then refresh this page." : deviceSessionState === "failed" ? "Device session could not be created. Try again." : "A session lasts two hours and replaces the connected development device."}</Text>
         </Box>}
+        {options === "stale" ? (
+          <Text role="status" fontSize="12px" color="fg.muted">
+            Your upload options could not be refreshed.{" "}
+            <chakra.button type="button" color="fg" textDecoration="underline" textUnderlineOffset="2px" cursor="pointer" onClick={() => void configuration.refetch()}>
+              Try again
+            </chakra.button>
+          </Text>
+        ) : null}
         <Box animation="fade-up" style={{ animationDelay: "60ms" }} animationFillMode="backwards">
           <UploadShell
             recipes={recipes}

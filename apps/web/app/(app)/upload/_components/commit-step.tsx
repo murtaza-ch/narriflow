@@ -98,7 +98,6 @@ interface UsageSummary {
 export interface CommitStepResult {
   projectId: string;
   title: string;
-  languageCode: string;
   mode: GenerationMode;
   processingStartSec: number | null;
   processingEndSec: number | null;
@@ -114,7 +113,7 @@ interface CommitStepProps {
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
-    defaultId: string | null;
+    effectiveDefaultId: string | null;
   };
   brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   usageSummary: UsageSummary;
@@ -265,7 +264,6 @@ export function CommitStep({
     onCommitted({
       projectId: accepted.project.id,
       title: accepted.project.title,
-      languageCode,
       mode,
       processingStartSec,
       processingEndSec,
@@ -433,7 +431,7 @@ export function CommitStep({
                 value={brandTemplateId}
                 onProfileChange={recipeForm.setBrand}
                 onChange={recipeForm.setBrandTemplateId}
-                noBrandTemplateId={brandTemplates.defaultId}
+                noBrandTemplateId={brandTemplates.effectiveDefaultId}
               />
             }
           />

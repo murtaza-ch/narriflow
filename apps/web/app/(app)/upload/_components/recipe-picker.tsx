@@ -20,17 +20,20 @@ import { AlertTriangle, Ban, ChevronDown } from "lucide-react";
 import { useApiRuntime } from "@/app/_components/api-provider";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { useWorkspaceBootstrap } from "../../_components/usage";
-import { describeRecipeWarnings, type ParsedRecipeInput, recipeChanges } from "../../recipes/recipe-form";
+import { describeRecipeWarnings, type ParsedRecipeInput } from "../../recipes/recipe-form";
 import { LENGTH_LABELS, recipeLookPreset } from "../../recipes/recipe-pipeline";
 import { useIntake } from "../_lib/intake-context";
 import { FinishingThenRow } from "./finishing-then-row";
 import { PICKER_TRIGGER_PROPS, PickerLink, PickerRow, PickerThumb } from "./picker-tiles";
-import { recipeInputFromForm, type RecipeFormSettings } from "../_lib/recipe-settings";
+import type { FinishingRights, RecipeFormSettings } from "../_lib/recipe-settings";
 import {
   type RecipeChoice,
+  recipeCopy,
   type RecipeDrift,
-  recipeSaveBase,
+  type RecipeSource,
+  recipeUpdate,
   resolveRecipeChoice,
+  sourceRecipe,
   type UploadRecipeContext,
   type UploadRecipeForm,
 } from "../_lib/upload-recipe-form";
@@ -103,6 +106,18 @@ export function recipeOptions(recipes: RecipeSnapshot[], defaultRecipeId: string
   return { own, starters };
 }
 
+/** The applied Recipe drawn from its snapshot, for when the list no longer has it. */
+function appliedOption(source: RecipeSource): RecipeOption {
+  const recipe = sourceRecipe(source);
+  return {
+    choice: source.kind === "recipe" ? { kind: "recipe", id: source.recipe.id } : { kind: "starter", id: source.starter.id },
+    name: recipe.name,
+    line: recipeLine(recipe),
+    preset: recipeLookPreset(recipe.contentPack.captionPreset, null),
+    isDefault: false,
+  };
+}
+
 const sameChoice = (a: RecipeChoice | null, b: RecipeChoice | null) => a?.kind === b?.kind && a?.id === b?.id;
 
 function PickerSection({ title, children }: { title: string; children: ReactNode }) {
@@ -168,8 +183,14 @@ export interface RecipeSetupViewProps {
   options: { own: RecipeOption[]; starters: RecipeOption[] };
   value: RecipeChoice | null;
   drift: RecipeDrift;
-  /** The Recipe names a brand the Workspace does not offer. */
-  brandUnavailable: boolean;
+  /** Why the applied Recipe's brand is not on this import: the plan can't apply brands, or it is gone. */
+  brandUnavailable: "plan" | "missing" | null;
+  /** Update recipe was refused: the Recipe changed since this form applied it. */
+  conflict?: boolean;
+  /** Re-applies the Recipe as it is now, after a conflict. */
+  onApplyLatest?: () => void;
+  /** What Save as new leaves out of the copy, shown before saving. */
+  saveNote?: string | null;
   /** Members who can edit content can save Recipes. */
   canEdit: boolean;
   busy: boolean;
@@ -196,6 +217,9 @@ export function RecipeSetupView({
   value,
   drift,
   brandUnavailable,
+  conflict = false,
+  onApplyLatest,
+  saveNote = null,
   canEdit,
   busy,
   onChoose,
@@ -208,12 +232,31 @@ export function RecipeSetupView({
 }: RecipeSetupViewProps) {
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState(false);
-  const chosen = drift.kind === "none" ? null : [...options.own, ...options.starters].find((option) => sameChoice(option.choice, value)) ?? null;
+  // A Recipe deleted since it was applied is no longer listed, but the form still holds it.
+  const chosen =
+    drift.kind === "none"
+      ? null
+      : ([...options.own, ...options.starters].find((option) => sameChoice(option.choice, value)) ?? appliedOption(drift.source));
   const modified = drift.kind === "modified";
   const isStarter = drift.kind !== "none" && drift.source.kind === "starter";
   const offerSaveNew = canEdit && (modified || (drift.kind === "none" && drift.changed));
-  const driftRow =
-    modified || offerSaveNew ? (
+  const conflictRow =
+    conflict && chosen ? (
+      <Flex role="status" align="center" gap="1" wrap="wrap" px="3" py="1.5" borderRadius="l2" bg="bg.soft">
+        <Text fontSize="12px" color="fg.muted" me="auto">
+          {`${chosen.name} changed since you applied it.`}
+        </Text>
+        {canEdit ? (
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => setNaming(true)}>
+            Save as new recipe
+          </Button>
+        ) : null}
+        <Button size="xs" variant="subtle" disabled={busy} onClick={onApplyLatest}>
+          Apply latest
+        </Button>
+      </Flex>
+    ) : null;
+  const driftRow = conflictRow ? conflictRow : modified || offerSaveNew ? (
       <Flex align="center" gap="1" wrap="wrap" px="3" py="1.5" borderRadius="l2" bg="bg.soft">
         <Text fontSize="12px" color="fg.muted" me="auto">
           {modified && chosen ? `You changed ${chosen.name} for this import.` : "Keep these settings for next time."}
@@ -235,7 +278,7 @@ export function RecipeSetupView({
         ) : null}
       </Flex>
     ) : null;
-  const dialog = <SaveAsRecipeDialog open={naming} onOpenChange={setNaming} busy={busy} onSave={onSaveAs} />;
+  const dialog = <SaveAsRecipeDialog open={naming} onOpenChange={setNaming} busy={busy} note={saveNote} onSave={onSaveAs} />;
 
   if (variant === "bar") {
     return (
@@ -245,7 +288,6 @@ export function RecipeSetupView({
       </>
     );
   }
-
 
   return (
     <Stack gap="2.5">
@@ -311,7 +353,11 @@ export function RecipeSetupView({
       {brandUnavailable ? (
         <Flex role="status" align="center" gap="2" px="3" py="2" borderRadius="l2" bg="warning.subtle" color="warning.fg">
           <AlertTriangle size={13} aria-hidden />
-          <Text fontSize="12px">This recipe's brand is no longer available. The brand above stays as it was.</Text>
+          <Text fontSize="12px">
+            {brandUnavailable === "plan"
+              ? "Your plan doesn't include brands, so this import has no brand."
+              : "This recipe's brand is no longer available. The brand above stays as it was."}
+          </Text>
         </Flex>
       ) : null}
 
@@ -326,11 +372,13 @@ function SaveAsRecipeDialog({
   open,
   onOpenChange,
   busy,
+  note,
   onSave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   busy: boolean;
+  note: string | null;
   onSave: (name: string) => Promise<boolean>;
 }) {
   const [name, setName] = useState("");
@@ -361,6 +409,11 @@ function SaveAsRecipeDialog({
                   maxLength={120}
                   onChange={(event) => setName(event.target.value)}
                 />
+                {note ? (
+                  <Text mt="2.5" fontSize="12px" color="fg.muted">
+                    {note}
+                  </Text>
+                ) : null}
               </Dialog.Body>
               <Dialog.Footer>
                 <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
@@ -388,8 +441,10 @@ function failureMessage(error: unknown): string {
 
 /**
  * The Recipe picker wired to the form and the Recipes API. Saving never starts
- * or blocks the import: it shows a toast, and the refreshed Recipe matches the
- * form, so Modified clears.
+ * or blocks the import: it shows a toast, and the saved Recipe becomes the
+ * applied snapshot, so Modified clears. Update recipe sends only what changed
+ * against the revision this form applied; when someone saved a newer one, it
+ * says so and offers Apply latest or Save as new instead of overwriting.
  */
 export function RecipeSetup({
   form,
@@ -408,32 +463,37 @@ export function RecipeSetup({
   const { scope } = useIntake();
   const bootstrap = useWorkspaceBootstrap(scope);
   const canEdit = bootstrap.data?.capabilities["content.edit"] ?? false;
-  const saveOptions = { finishingAvailable: hasFeature(bootstrap.data?.usage.tier, "campaign.operations") };
+  const tier = bootstrap.data?.usage.tier;
+  const rights: FinishingRights = {
+    finishingAvailable: hasFeature(tier, "campaign.operations"),
+    canManagePublishing: bootstrap.data?.capabilities["publishing.manage"] ?? false,
+    reviewRoundsAvailable: hasFeature(tier, "review.rooms"),
+  };
   const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
   // One idempotency key per new Recipe, kept through a failed or lost attempt.
   const [createIntent, setCreateIntent] = useState<Intent<ParsedRecipeInput>>(() => runtime.createIntent<ParsedRecipeInput>());
   const actions = createRecipesActions(runtime.transport, scope);
   const refresh = () => invalidateAfterRecipeChange(runtime.queryClient, scope);
-  const { drift } = form;
-  const source = drift.kind === "none" ? null : drift.source;
+  const copyPreview = recipeCopy(form.state, "Copy", rights);
+  const saveNote = "note" in copyPreview ? copyPreview.note : null;
 
   async function update() {
-    if (source?.kind !== "recipe") return;
-    const recipe = source.recipe;
-    const result = recipeInputFromForm(form.state.settings, recipe, recipe.name, saveOptions);
-    if ("error" in result) return void toaster.create({ type: "error", title: "Recipe not saved", description: result.error });
+    const pending = recipeUpdate(form.state);
+    if (!pending) return;
     setBusy(true);
     try {
-      const updated = await actions.update(recipe.id, { ...recipeChanges(result.input, recipe, false), expectedRevision: recipe.revision });
+      const { warnings, ...updated } = await actions.update(pending.recipeId, pending.patch);
+      form.adopt(updated);
       await refresh();
       toaster.create({ type: "success", title: "Recipe updated", description: updated.name });
-      const warnings = recipeWarningSchema.array().safeParse(updated.warnings);
-      const warning = warnings.success ? describeRecipeWarnings(warnings.data) : null;
+      const parsed = recipeWarningSchema.array().safeParse(warnings);
+      const warning = parsed.success ? describeRecipeWarnings(parsed.data) : null;
       if (warning) toaster.create({ type: "warning", title: "Some rules can't propose posts", description: warning });
     } catch (error) {
       if (isApiError(error) && error.code === "recipe_revision_conflict") {
+        setConflict(true);
         await refresh();
-        toaster.create({ type: "error", title: "Recipe changed elsewhere", description: "It has been reloaded. Check your settings and update it again." });
       } else {
         toaster.create({ type: "error", title: "Recipe not saved", description: failureMessage(error) });
       }
@@ -443,7 +503,7 @@ export function RecipeSetup({
   }
 
   async function saveAs(name: string): Promise<boolean> {
-    const result = recipeInputFromForm(form.state.settings, recipeSaveBase(source), name, saveOptions);
+    const result = recipeCopy(form.state, name, rights);
     if ("error" in result) {
       toaster.create({ type: "error", title: "Recipe not saved", description: result.error });
       return false;
@@ -453,8 +513,9 @@ export function RecipeSetup({
       const created = await actions.create(result.input, createIntent.keyFor(result.input));
       createIntent.complete();
       setCreateIntent(runtime.createIntent<ParsedRecipeInput>());
+      form.adopt(created);
+      setConflict(false);
       await refresh();
-      form.adopt({ kind: "recipe", id: created.id });
       toaster.create({ type: "success", title: "Recipe created", description: created.name });
       return true;
     } catch (error) {
@@ -465,16 +526,27 @@ export function RecipeSetup({
     }
   }
 
+  const choose = (choice: RecipeChoice | null) => {
+    setConflict(false);
+    form.choose(choice);
+  };
+
   return (
     <RecipeSetupView
       options={recipeOptions(context.recipes, context.defaultRecipeId, looks)}
-      value={form.state.choice}
-      drift={drift}
-      brandUnavailable={form.unavailableBrandId !== null}
+      value={form.choice}
+      drift={form.drift}
+      brandUnavailable={form.unavailableBrand?.reason ?? null}
+      conflict={conflict}
+      onApplyLatest={() => choose(form.choice)}
+      saveNote={saveNote}
       canEdit={canEdit}
       busy={busy}
-      onChoose={form.choose}
-      onReset={() => form.choose(form.state.choice)}
+      onChoose={choose}
+      onReset={() => {
+        setConflict(false);
+        form.reset();
+      }}
       onUpdate={() => void update()}
       onSaveAs={saveAs}
       brand={brand}

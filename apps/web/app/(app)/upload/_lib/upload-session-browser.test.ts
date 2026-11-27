@@ -14,6 +14,7 @@ import {
   createUploadFileFingerprint,
   loadUploadResume,
   parseStoredUploadResumes,
+  savedUploadSetup,
   saveUploadResume,
   UPLOAD_ACTIVE_WINDOW_MS,
   UPLOAD_RESUME_STORAGE_KEY,
@@ -2416,6 +2417,37 @@ describe("Upload Session browser adapter", () => {
       expect(await transfer(source, storage, server(calls))).toEqual({ projectId: PROJECT });
       expect(calls.map((call) => call.action)).toEqual(["open", "finalize"]);
       expect(calls[0]?.body.clientIdempotencyKey).toBe(KEY);
+    });
+
+    test("the settings an upload opened with stay saved for the file, so picking it again shows them", async () => {
+      const storage = memoryStorage();
+      const source = file();
+      const finalizing = Promise.withResolvers<Response>(), finalizeReached = Promise.withResolvers<void>();
+      const slowFinalize: typeof fetch = async (request, init) => {
+        if (String(request).endsWith("/finalize")) {
+          finalizeReached.resolve();
+          return finalizing.promise;
+        }
+        return server([])(request, init);
+      };
+      const generationContext = { contentPack: { defaultAspectRatio: "1:1" }, languageCode: "en" };
+      const running = transfer(source, storage, slowFinalize, { generationContext });
+      await finalizeReached.promise;
+      expect(loadUploadResume(storage, createUploadFileFingerprint(source))?.sessionId).toBe(SESSION);
+      expect(savedUploadSetup(storage, source)).toEqual({ brandTemplateId: null, generationContext });
+      finalizing.resolve(Response.json({ outcome: "queued_for_ingest", sessionId: SESSION, projectId: PROJECT }));
+      await running;
+      expect(savedUploadSetup(storage, source)).toBeNull();
+    });
+
+    test("a first open of this file that never answered replays its saved settings, not today's form", async () => {
+      const storage = memoryStorage(), calls: Array<{ action: string; body: Record<string, unknown> }> = [];
+      const source = file();
+      const first = { brandTemplateId: null, generationContext: { contentPack: { defaultAspectRatio: "1:1" }, languageCode: null } };
+      const openRequest = { clientIdempotencyKey: KEY, title: "Talk", ...first };
+      saveUploadResume(storage, createPendingUploadResume({ clientIdempotencyKey: KEY, fingerprint: createUploadFileFingerprint(source), fileName: source.name, title: "Talk", openRequest, setup: first }));
+      await transfer(source, storage, server(calls), { generationContext: { contentPack: { defaultAspectRatio: "9:16" }, languageCode: null } });
+      expect(calls[0]?.body).toEqual(openRequest);
     });
 
     test("choosing another file discards the abandoned session before opening, so its credits come back", async () => {

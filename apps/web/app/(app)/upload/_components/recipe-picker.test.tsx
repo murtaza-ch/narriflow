@@ -38,7 +38,7 @@ function render(overrides: Partial<RecipeSetupViewProps>) {
         options={options}
         value={{ kind: "recipe", id: WEEKLY.id }}
         drift={applied}
-        brandUnavailable={false}
+        brandUnavailable={null}
         canEdit
         busy={false}
         onChoose={() => {}}
@@ -103,8 +103,24 @@ describe("Recipe picker", () => {
     expect(render({ value: null, drift: { kind: "none", changed: true }, canEdit: false })).not.toContain("Save as recipe");
   });
 
-  test("a Recipe whose brand is gone says so", () => {
-    expect(render({ brandUnavailable: true })).toContain("This recipe&#x27;s brand is no longer available");
+  test("a Recipe whose brand is gone, or that the plan can't brand, says so", () => {
+    expect(render({ brandUnavailable: "missing" })).toContain("This recipe&#x27;s brand is no longer available");
+    expect(render({ brandUnavailable: "plan" })).toContain("Your plan doesn&#x27;t include brands, so this import has no brand.");
+  });
+
+  test("an Update refused because the Recipe changed offers Apply latest and Save as new, not another Update", () => {
+    const markup = render({ drift: modified, conflict: true });
+    expect(markup).toContain("Weekly show changed since you applied it.");
+    expect(markup).toContain("Apply latest");
+    expect(markup).toContain("Save as new recipe");
+    expect(markup).not.toContain("Update recipe");
+    expect(render({ drift: modified, conflict: true, canEdit: false })).not.toContain("Save as new recipe");
+  });
+
+  test("a Recipe deleted since it was applied still shows by name", () => {
+    const gone = recipe("00000000-0000-4000-8000-0000000000e9", "Old show");
+    const markup = render({ value: { kind: "recipe", id: gone.id }, drift: { kind: "applied", source: { kind: "recipe", recipe: gone } } });
+    expect(markup).toContain("Old show");
   });
 
   test("the bar for the settings step shows only the save-back row", () => {

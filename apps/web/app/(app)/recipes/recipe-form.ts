@@ -152,6 +152,18 @@ export function recipeChanges(input: ParsedRecipeInput, recipe: RecipeSnapshot, 
   };
 }
 
+/**
+ * What an editor save sends. Below Pro the input maps Finishing to null, and a
+ * content save sends that, so it clears what was saved. A rename is a partial
+ * PATCH of `name` alone and keeps it: sending Finishing there would be a
+ * content change that pauses standing grants (ADR 0016).
+ */
+export function editorChanges(input: ParsedRecipeInput, recipe: RecipeSnapshot, finishingEdited: boolean, options: RecipeSaveOptions) {
+  const other = recipeChanges(input, recipe, false);
+  const contentEdit = Object.keys(other).some((key) => key !== "name");
+  return recipeChanges(input, recipe, finishingEdited || (!options.finishingAvailable && contentEdit));
+}
+
 /** The input for Save as new recipe: the form's settings under `name`, with
  * Finishing copied exactly as stored unless the person changed it. Below the
  * plan the copy has none, as any save there does. */

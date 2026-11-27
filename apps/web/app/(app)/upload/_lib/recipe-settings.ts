@@ -1,17 +1,44 @@
-import { buildGenerationContentPack, type GenerationMode, type RecipeSnapshot } from "@narriflow/validators";
-import { draftFromRecipe, type ParsedRecipeInput, recipeFromDraft, type RecipeSaveOptions, toneWords } from "../../recipes/recipe-form";
-import { DEFAULT_LINK_CONFIGURE_STATE, type LinkConfigureState } from "./link-content-pack";
+import {
+  buildGenerationContentPack,
+  type CaptionPresetId,
+  type ClipLengthPreset,
+  type ClipPlatformTarget,
+  clipLengthPresetRanges,
+  type ContentPack,
+  contentPackSchema,
+  type FinishingSettings,
+  type GenerationMode,
+  type RecipeSnapshot,
+  type SourceLanguageCode,
+  sourceLanguageCodeFromFormValue,
+} from "@narriflow/validators";
+import { toneWords } from "../../recipes/recipe-form";
 
-/** What choosing a Recipe fills into the setup form. The form still submits
- * its own explicit settings, so every field stays editable afterwards; the
- * Recipe is never sent. The processing range is a property of one source, and
- * the project title belongs to the source, so neither is filled. */
+/** The clip settings the upload form shows, in every source's setup and in Configure. */
+export interface RecipeClipSettings {
+  mode: GenerationMode;
+  clipLengthPreset: ClipLengthPreset;
+  captionPreset: CaptionPresetId;
+  defaultAspectRatio: ContentPack["defaultAspectRatio"];
+  autoHook: boolean;
+  removeSilences: boolean;
+  removeFillerWords: boolean;
+  addEmojis: boolean;
+  specificMoments: string;
+  platformTargets: ClipPlatformTarget[];
+  clipCountTarget: number;
+  /** Comma-separated, matching the tone input's plain-text shape. */
+  toneConstraints: string;
+}
+
+/** What choosing a Recipe fills into the setup form. Every field stays
+ * editable afterwards. The processing range belongs to one source and the
+ * project title to the source, so neither is filled. */
 export interface RecipeFormSettings {
   /** "auto" detects the source language. */
   languageCode: string;
   brandProfileId: string | null;
-  /** The clip settings, in the shape the link flow's Configure step holds. */
-  clip: Omit<LinkConfigureState, "processingStartSec" | "processingEndSec">;
+  clip: RecipeClipSettings;
 }
 
 /** The parts of a Recipe the form reads; a starter's parsed input has the same shape. */
@@ -39,98 +66,119 @@ export function recipeFormSettings(recipe: RecipeFormSource): RecipeFormSettings
   };
 }
 
+/** The Content Pack an import with no Recipe starts from. */
+export function blankContentPack(mode: GenerationMode): ContentPack {
+  return buildGenerationContentPack({ mode });
+}
+
 /** The form with no Recipe: the settings an import starts from on its own. */
 export function blankFormSettings(mode: GenerationMode, brandProfileId: string | null): RecipeFormSettings {
-  return { languageCode: "auto", brandProfileId, clip: { ...DEFAULT_LINK_CONFIGURE_STATE, mode } };
+  return recipeFormSettings({ languageCode: null, brandProfileId, contentPack: blankContentPack(mode) });
 }
 
-const SUBMITTED_PLATFORMS = DEFAULT_LINK_CONFIGURE_STATE.platformTargets;
-const SUBMITTED_TONE = toneWords(DEFAULT_LINK_CONFIGURE_STATE.toneConstraints);
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((value) => b.includes(value));
 
-/**
- * The Recipe fields the form holds, as an import would submit them: tone as
- * words, an empty list as the default the submit fills in, moments trimmed,
- * platforms as a set. The brand is left out: it sets the look of this import
- * and never marks the Recipe changed on its own.
- */
-function comparable(settings: RecipeFormSettings) {
-  const { clip } = settings;
-  const tone = toneWords(clip.toneConstraints);
-  const platforms = clip.platformTargets.length > 0 ? clip.platformTargets : SUBMITTED_PLATFORMS;
-  return {
-    languageCode: settings.languageCode,
-    ...clip,
-    specificMoments: clip.specificMoments.trim(),
-    platformTargets: [...platforms].sort(),
-    toneConstraints: tone.length > 0 ? tone : SUBMITTED_TONE,
-  };
-}
-
-/** Whether the form has drifted from what a Recipe fills in. The same rule
- * decides Modified, what Reset restores, and when a save clears the drift. */
-export function formDiffers(form: RecipeFormSettings, recipe: RecipeFormSettings): boolean {
-  return JSON.stringify(comparable(form)) !== JSON.stringify(comparable(recipe));
-}
-
-/** A saved Recipe, a starter's parsed input, or nothing: what a save builds on. */
-export interface RecipeSaveBase {
-  name: string;
-  languageCode: string | null;
-  brandProfileId: string | null;
-  contentPack: RecipeSnapshot["contentPack"];
-  finishing: RecipeSnapshot["finishing"];
-}
-
-/** No Recipe yet: the default generation settings and no Finishing. */
-export function blankSaveBase(): RecipeSaveBase {
-  return { name: "", languageCode: null, brandProfileId: null, contentPack: buildGenerationContentPack(), finishing: null };
-}
-
-/** The form's tone as Recipe entries. The form holds tone as one comma list,
- * so a saved entry with a comma in it ("warm, but direct") reads back as the
- * same words; while the words are unchanged the saved entries are kept as
- * they are. An empty list is the default the submit fills in. */
-function formTone(text: string, saved: string[]): string[] {
+/** The form's tone as Content Pack entries. The form holds tone as one comma
+ * list, so a saved entry with a comma in it ("warm, but direct") reads back as
+ * the same words; while the words are unchanged the saved entries are kept. */
+function packTone(text: string, saved: string[]): string[] {
   const words = toneWords(text);
-  if (words.length === 0) return SUBMITTED_TONE;
   return JSON.stringify(words) === JSON.stringify(toneWords(saved.join(", "))) ? saved : words;
 }
 
+export interface ProcessingRange {
+  processingStartSec: number | null;
+  processingEndSec: number | null;
+}
+
 /**
- * The form as a Recipe input: the inverse of `recipeFormSettings`. It goes
- * through the Recipe editor's own mapping, so the picker and the editor save
- * the same way. What the form does not hold (Finishing, the duration range of
- * an unchanged length, other Content Pack fields) carries over from `base`;
- * below the plan Finishing needs, the Recipe saves without it.
+ * The Content Pack an import submits: the form's fields over `base`, the pack
+ * they were filled from (the applied Recipe's, a resumed draft's, or the
+ * defaults). What the form does not show carries over from `base`, so an
+ * untouched Recipe submits exactly its own settings: a length preset that did
+ * not change keeps the base's duration range, tone and platforms written the
+ * same way keep the base's entries and order, and an empty platform list keeps
+ * the base's platforms. The processing range belongs to the source.
  */
-export function recipeInputFromForm(
-  form: RecipeFormSettings,
-  base: RecipeSaveBase,
-  name: string,
-  options: RecipeSaveOptions,
-): { input: ParsedRecipeInput } | { error: string } {
-  const { clip } = form;
-  const result = recipeFromDraft(
-    {
-      ...draftFromRecipe({ ...base, name }),
-      brandProfileId: form.brandProfileId,
-      languageCode: form.languageCode,
-      mode: clip.mode,
-      clipCountTarget: String(clip.clipCountTarget),
-      clipLengthPreset: clip.clipLengthPreset,
-      defaultAspectRatio: clip.defaultAspectRatio,
-      autoHook: clip.autoHook,
-      specificMoments: clip.specificMoments,
-      platformTargets: clip.platformTargets.length > 0 ? clip.platformTargets : SUBMITTED_PLATFORMS,
-      toneConstraints: formTone(clip.toneConstraints, base.contentPack.toneConstraints),
-      captionPreset: clip.captionPreset,
-      removeSilences: clip.removeSilences,
-      removeFillerWords: clip.removeFillerWords,
-      addEmojis: clip.addEmojis,
-    },
-    base.contentPack,
-    options,
-  );
-  // The form never edits Finishing, so it is kept exactly as saved, not rebuilt through the editor's draft.
-  return "input" in result ? { input: { ...result.input, finishing: options.finishingAvailable ? base.finishing : null } } : result;
+export function importContentPack(clip: RecipeClipSettings, base: ContentPack, range: ProcessingRange): ContentPack {
+  const durations = clip.clipLengthPreset === base.clipLengthPreset ? {} : clipLengthPresetRanges[clip.clipLengthPreset];
+  const platforms = clip.platformTargets.length === 0 || sameSet(clip.platformTargets, base.platformTargets) ? base.platformTargets : clip.platformTargets;
+  const moments = clip.specificMoments.trim() === base.specificMoments.trim() ? base.specificMoments : clip.specificMoments.trim().slice(0, 500);
+  return contentPackSchema.parse({
+    ...base,
+    ...durations,
+    mode: clip.mode,
+    clipCountTarget: clip.clipCountTarget,
+    clipLengthPreset: clip.clipLengthPreset,
+    defaultAspectRatio: clip.defaultAspectRatio,
+    autoHook: clip.autoHook,
+    removeSilences: clip.removeSilences,
+    removeFillerWords: clip.removeFillerWords,
+    addEmojis: clip.addEmojis,
+    specificMoments: moments,
+    platformTargets: platforms,
+    toneConstraints: packTone(clip.toneConstraints, base.toneConstraints),
+    captionPreset: clip.captionPreset,
+    // A captioned video's own settings only fit a caption-only pack.
+    captionedVideo: clip.mode === "caption_only" ? base.captionedVideo : undefined,
+    ...range,
+  });
+}
+
+/** The form's language as a Recipe or an import stores it: "auto" is null. */
+export function formLanguage(languageCode: string): SourceLanguageCode {
+  return sourceLanguageCodeFromFormValue(languageCode);
+}
+
+/** The Recipe fields the form changes, as a Recipe would save them. */
+export interface RecipeEdits {
+  languageCode?: SourceLanguageCode;
+  contentPack?: ContentPack;
+}
+
+/**
+ * What the form changes on `recipe`: only fields whose saved value would
+ * differ, so a language-only edit never rewrites the pack, and an unchanged
+ * tone or platform order is never sent. The brand is left out: it sets the
+ * look of this import and never marks the Recipe changed on its own.
+ */
+export function recipeEdits(form: RecipeFormSettings, recipe: Pick<RecipeFormSource, "languageCode" | "contentPack">): RecipeEdits {
+  const language = formLanguage(form.languageCode);
+  const pack = recipe.contentPack;
+  const next = importContentPack(form.clip, pack, { processingStartSec: pack.processingStartSec, processingEndSec: pack.processingEndSec });
+  return {
+    ...(language !== (recipe.languageCode ?? null) && { languageCode: language }),
+    ...(JSON.stringify(next) !== JSON.stringify(pack) && { contentPack: next }),
+  };
+}
+
+export function hasRecipeEdits(edits: RecipeEdits): boolean {
+  return Object.keys(edits).length > 0;
+}
+
+/** What the person may save as a new Recipe's Finishing, by the same rules the editor and the API apply. */
+export interface FinishingRights {
+  /** The plan includes Finishing (`campaign.operations`). */
+  finishingAvailable: boolean;
+  /** The member can manage publishing, which proposing to the queue acts in. */
+  canManagePublishing: boolean;
+  /** The plan includes Review Rooms, which review-round delivery sends. */
+  reviewRoundsAvailable: boolean;
+}
+
+/**
+ * The Finishing a copy saves, and a line saying what was left out. Below the
+ * plan a content save has no Finishing at all. A delivery the person can't use
+ * stops at review instead, so the rest of the Finishing still runs.
+ */
+export function copyFinishing(finishing: FinishingSettings | null, rights: FinishingRights): { finishing: FinishingSettings | null; note: string | null } {
+  if (!finishing || !rights.finishingAvailable) return { finishing: null, note: null };
+  const toReview = { ...finishing, delivery: "ready_to_review" as const, queueAccountIds: [] };
+  if (finishing.delivery === "propose_to_queue" && !rights.canManagePublishing) {
+    return { finishing: toReview, note: "It will leave clips ready to review instead of proposing them to the queue, because you can't manage publishing." };
+  }
+  if (finishing.delivery === "send_review_round" && !rights.reviewRoundsAvailable) {
+    return { finishing: toReview, note: "It will leave clips ready to review instead of sending a review round, because your plan doesn't include review rooms." };
+  }
+  return { finishing, note: null };
 }

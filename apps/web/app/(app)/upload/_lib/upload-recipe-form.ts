@@ -1,26 +1,59 @@
 import { useState } from "react";
-import { type FinishingSettings, type GenerationMode, getRecipeStarter, type RecipeSnapshot, recipeInputSchema, type RecipeStarter } from "@narriflow/validators";
 import {
+  type ContentPack,
+  type FinishingSettings,
+  type GenerationMode,
+  getRecipeStarter,
+  type RecipeSnapshot,
+  recipeInputSchema,
+  type RecipeStarter,
+  type RecipeUpdate,
+} from "@narriflow/validators";
+import type { ParsedRecipeInput } from "../../recipes/recipe-form";
+import {
+  blankContentPack,
   blankFormSettings,
-  blankSaveBase,
-  formDiffers,
+  copyFinishing,
+  type FinishingRights,
+  formLanguage,
+  hasRecipeEdits,
+  importContentPack,
+  type ProcessingRange,
   type RecipeFormSettings,
+  recipeEdits,
   recipeFormSettings,
-  type RecipeSaveBase,
 } from "./recipe-settings";
 
 /** The Recipe the form was filled from: one of the Workspace's, or a starter. */
 export type RecipeChoice = { kind: "recipe"; id: string } | { kind: "starter"; id: string };
 
+/** A Recipe or starter exactly as it was when applied. A starter has no brand of its own. */
+export type RecipeSource =
+  | { kind: "recipe"; recipe: RecipeSnapshot }
+  | { kind: "starter"; starter: RecipeStarter; base: Pick<RecipeSnapshot, "name" | "languageCode" | "brandProfileId" | "contentPack" | "finishing"> };
+
+/** The applied Recipe, kept as it was when applied (revision included), and what applying it filled in. */
+export interface AppliedRecipe {
+  source: RecipeSource;
+  /** The form as applying filled it, with the brand the form could take. */
+  settings: RecipeFormSettings;
+}
+
 /**
- * The upload form's settings and where they came from. The look inside a brand
- * (`brandTemplateId`) is not a Recipe field but moves with the brand.
- * `skipFinishing` is this import's choice to stop at the clips even though the
- * Recipe finishes; choosing a Recipe again clears it.
+ * The upload form's settings and where they came from. `applied` never
+ * follows later reads of the Recipe list: Modified, Update recipe and what an
+ * import submits are all measured against the exact snapshot that was
+ * applied. `basePack` is the pack the form was filled from (the applied
+ * Recipe's, a resumed draft's, or the defaults); the fields the form does not
+ * show are submitted from it. The look inside a brand (`brandTemplateId`) is
+ * not a Recipe field but moves with the brand; null is the default look (the
+ * brand's own, or the Workspace's), which intake resolves. `skipFinishing` is
+ * this import's choice to stop at the clips; choosing a Recipe again clears it.
  */
 export interface UploadRecipeFormState {
-  choice: RecipeChoice | null;
+  applied: AppliedRecipe | null;
   settings: RecipeFormSettings;
+  basePack: ContentPack;
   brandTemplateId: string | null;
   skipFinishing: boolean;
 }
@@ -30,20 +63,15 @@ export interface UploadRecipeContext {
   recipes: RecipeSnapshot[];
   defaultRecipeId: string | null;
   brandProfiles: Array<{ id: string; defaultTemplateId: string | null }>;
+  /** The plan can apply Brand Profiles (`brand.profiles`). Below it a Recipe's brand is not applied. */
+  brandProfilesAvailable: boolean;
   /** The Workspace default Brand Profile, which starters use. */
   defaultBrandProfileId: string | null;
-  /** The Workspace default look, which an import with no brand gets. */
-  defaultTemplateId: string | null;
   /** What the page was opened for; "None" returns to it. */
   initialMode: GenerationMode;
   /** The plan includes Finishing (`campaign.operations`). */
   finishingAvailable: boolean;
 }
-
-/** A chosen Recipe or starter, resolved against what the Workspace has now. */
-export type RecipeSource =
-  | { kind: "recipe"; recipe: RecipeSnapshot }
-  | { kind: "starter"; starter: RecipeStarter; base: RecipeSaveBase };
 
 export function resolveRecipeChoice(choice: RecipeChoice | null, recipes: RecipeSnapshot[]): RecipeSource | null {
   if (!choice) return null;
@@ -67,42 +95,97 @@ export function resolveRecipeChoice(choice: RecipeChoice | null, recipes: Recipe
   };
 }
 
-/** The Brand Profile the Recipe names but the Workspace does not offer, or null. */
-export function unavailableRecipeBrand(source: RecipeSource | null, context: Pick<UploadRecipeContext, "brandProfiles">) {
-  if (source?.kind !== "recipe" || !source.recipe.brandProfileId) return null;
-  const id = source.recipe.brandProfileId;
-  return context.brandProfiles.some((profile) => profile.id === id) ? null : id;
+export function sourceChoice(source: RecipeSource): RecipeChoice {
+  return source.kind === "recipe" ? { kind: "recipe", id: source.recipe.id } : { kind: "starter", id: source.starter.id };
+}
+
+/** The applied choice, for the picker. */
+export function appliedChoice(state: Pick<UploadRecipeFormState, "applied">): RecipeChoice | null {
+  return state.applied ? sourceChoice(state.applied.source) : null;
+}
+
+/** The saved settings a source carries. */
+export function sourceRecipe(source: RecipeSource) {
+  return source.kind === "recipe" ? source.recipe : source.base;
+}
+
+function canUseBrand(id: string, context: Pick<UploadRecipeContext, "brandProfiles" | "brandProfilesAvailable">) {
+  return context.brandProfilesAvailable && context.brandProfiles.some((profile) => profile.id === id);
+}
+
+/** Why the applied Recipe's brand is not on this import: the plan can't apply brands, or the brand is gone. */
+export function unavailableRecipeBrand(
+  state: Pick<UploadRecipeFormState, "applied">,
+  context: Pick<UploadRecipeContext, "brandProfiles" | "brandProfilesAvailable">,
+): { id: string; reason: "plan" | "missing" } | null {
+  const id = state.applied ? sourceRecipe(state.applied.source).brandProfileId : null;
+  if (state.applied?.source.kind !== "recipe" || !id || canUseBrand(id, context)) return null;
+  return { id, reason: context.brandProfilesAvailable ? "missing" : "plan" };
 }
 
 /** What a source fills in. A starter has no brand of its own, so it takes the Workspace default, as creating one would. */
-export function sourceFormSettings(source: RecipeSource, context: Pick<UploadRecipeContext, "defaultBrandProfileId">): RecipeFormSettings {
+function sourceFormSettings(source: RecipeSource, context: Pick<UploadRecipeContext, "defaultBrandProfileId">): RecipeFormSettings {
   if (source.kind === "recipe") return recipeFormSettings(source.recipe);
   return recipeFormSettings({ ...source.base, brandProfileId: context.defaultBrandProfileId });
 }
 
-function withBrand(state: UploadRecipeFormState, settings: RecipeFormSettings, context: UploadRecipeContext): UploadRecipeFormState {
-  const offered = settings.brandProfileId === null || context.brandProfiles.some((profile) => profile.id === settings.brandProfileId);
-  // A brand the Workspace no longer offers keeps the current one; the picker says so.
-  if (!offered) return { ...state, settings: { ...settings, brandProfileId: state.settings.brandProfileId } };
-  const profile = context.brandProfiles.find((candidate) => candidate.id === settings.brandProfileId);
+/**
+ * The brand the form takes from `settings`. Below the plan for Brand Profiles
+ * a Recipe's brand is not applied and the import has no brand; a brand the
+ * Workspace no longer offers keeps the current one. Either way the picker
+ * says so.
+ */
+function withBrand(state: UploadRecipeFormState, settings: RecipeFormSettings, context: UploadRecipeContext) {
+  const id = settings.brandProfileId;
+  if (id !== null && !canUseBrand(id, context)) {
+    if (!context.brandProfilesAvailable) return { settings: { ...settings, brandProfileId: null }, brandTemplateId: null };
+    return { settings: { ...settings, brandProfileId: state.settings.brandProfileId }, brandTemplateId: state.brandTemplateId };
+  }
+  const profile = context.brandProfiles.find((candidate) => candidate.id === id);
+  return { settings, brandTemplateId: profile?.defaultTemplateId ?? null };
+}
+
+function applySource(state: UploadRecipeFormState, source: RecipeSource, context: UploadRecipeContext): UploadRecipeFormState {
+  const filled = withBrand(state, sourceFormSettings(source, context), context);
   return {
     ...state,
-    settings,
-    brandTemplateId: profile ? profile.defaultTemplateId : context.defaultTemplateId,
+    ...filled,
+    applied: { source, settings: filled.settings },
+    basePack: sourceRecipe(source).contentPack,
+    skipFinishing: false,
   };
 }
 
-/** Fills the form from a choice; "None" (null) returns to the plain settings and keeps the brand. */
-export function applyRecipeChoice(
-  state: UploadRecipeFormState,
-  choice: RecipeChoice | null,
-  context: UploadRecipeContext,
-): UploadRecipeFormState {
+/** Fills the form from a choice, as the Recipe list has it now; "None" (null) returns to the plain settings and keeps the brand. */
+export function applyRecipeChoice(state: UploadRecipeFormState, choice: RecipeChoice | null, context: UploadRecipeContext): UploadRecipeFormState {
   const source = resolveRecipeChoice(choice, context.recipes);
   if (!source) {
-    return { ...state, choice: null, skipFinishing: false, settings: blankFormSettings(context.initialMode, state.settings.brandProfileId) };
+    return {
+      ...state,
+      applied: null,
+      skipFinishing: false,
+      settings: blankFormSettings(context.initialMode, state.settings.brandProfileId),
+      basePack: blankContentPack(context.initialMode),
+    };
   }
-  return { ...withBrand(state, sourceFormSettings(source, context), context), choice, skipFinishing: false };
+  return applySource(state, source, context);
+}
+
+/** Puts the applied snapshot back, as it was applied. */
+export function resetToApplied(state: UploadRecipeFormState, context: UploadRecipeContext): UploadRecipeFormState {
+  return state.applied ? applySource(state, state.applied.source, context) : applyRecipeChoice(state, null, context);
+}
+
+/** The plain form: no Recipe, the Workspace default brand when the plan can apply it. */
+function plainForm(context: UploadRecipeContext): UploadRecipeFormState {
+  const brand = context.brandProfilesAvailable ? (context.brandProfiles.find((profile) => profile.id === context.defaultBrandProfileId) ?? null) : null;
+  return {
+    applied: null,
+    settings: blankFormSettings(context.initialMode, brand?.id ?? null),
+    basePack: blankContentPack(context.initialMode),
+    brandTemplateId: brand?.defaultTemplateId ?? null,
+    skipFinishing: false,
+  };
 }
 
 /**
@@ -111,17 +194,23 @@ export function applyRecipeChoice(
  * a default Recipe that makes clips.
  */
 export function initialRecipeForm(context: UploadRecipeContext): UploadRecipeFormState {
-  const brand = context.brandProfiles.find((profile) => profile.id === context.defaultBrandProfileId) ?? null;
-  const plain: UploadRecipeFormState = {
-    choice: null,
-    settings: blankFormSettings(context.initialMode, brand?.id ?? null),
-    brandTemplateId: brand ? brand.defaultTemplateId : context.defaultTemplateId,
-    skipFinishing: false,
-  };
+  const plain = plainForm(context);
   const recipe = context.recipes.find((entry) => entry.id === context.defaultRecipeId);
   if (!recipe) return plain;
   if (context.initialMode === "caption_only" && recipe.contentPack.mode !== "caption_only") return plain;
-  return applyRecipeChoice(plain, { kind: "recipe", id: recipe.id }, context);
+  return applySource(plain, { kind: "recipe", recipe }, context);
+}
+
+/**
+ * The form a resumed link import's Configure reopens with: the draft's own
+ * settings, and the Recipe it was applied from when this browser kept it.
+ */
+export function resumedRecipeForm(
+  draft: { languageCode: string | null; contentPack: ContentPack },
+  kept: { applied: AppliedRecipe | null; brandProfileId: string | null } | null,
+): UploadRecipeFormState {
+  const settings = recipeFormSettings({ languageCode: draft.languageCode, brandProfileId: kept?.brandProfileId ?? null, contentPack: draft.contentPack });
+  return { applied: kept?.applied ?? null, settings, basePack: draft.contentPack, brandTemplateId: null, skipFinishing: false };
 }
 
 /** Where the form stands against its Recipe, for the picker. */
@@ -131,40 +220,82 @@ export type RecipeDrift =
   /** No Recipe; `changed` when the settings differ from the plain ones. */
   | { kind: "none"; changed: boolean };
 
-export function recipeDrift(state: UploadRecipeFormState, context: UploadRecipeContext): RecipeDrift {
-  const source = resolveRecipeChoice(state.choice, context.recipes);
-  if (!source) {
-    return { kind: "none", changed: formDiffers(state.settings, blankFormSettings(context.initialMode, null)) };
+export function recipeDrift(state: UploadRecipeFormState, context: Pick<UploadRecipeContext, "initialMode">): RecipeDrift {
+  if (!state.applied) {
+    const changed = hasRecipeEdits(recipeEdits(state.settings, { languageCode: null, contentPack: blankContentPack(context.initialMode) }));
+    return { kind: "none", changed };
   }
-  return { kind: formDiffers(state.settings, sourceFormSettings(source, context)) ? "modified" : "applied", source };
+  const { source } = state.applied;
+  return { kind: hasRecipeEdits(recipeEdits(state.settings, sourceRecipe(source))) ? "modified" : "applied", source };
 }
 
-/** What a save from the picker builds on: the Recipe being updated, the starter, or nothing. */
-export function recipeSaveBase(source: RecipeSource | null): RecipeSaveBase {
-  if (!source) return blankSaveBase();
-  return source.kind === "starter" ? source.base : source.recipe;
+/**
+ * Update recipe: only the fields the person changed against the applied
+ * snapshot, sent with that snapshot's revision. A newer revision on the
+ * server refuses it as a conflict instead of overwriting someone's save.
+ * Finishing is never sent: the form doesn't edit it.
+ */
+export function recipeUpdate(state: UploadRecipeFormState): { recipeId: string; patch: RecipeUpdate } | null {
+  if (state.applied?.source.kind !== "recipe") return null;
+  const { recipe } = state.applied.source;
+  const brandChanged = state.settings.brandProfileId !== state.applied.settings.brandProfileId;
+  return {
+    recipeId: recipe.id,
+    patch: {
+      ...recipeEdits(state.settings, recipe),
+      ...(brandChanged && { brandProfileId: state.settings.brandProfileId }),
+      expectedRevision: recipe.revision,
+    },
+  };
 }
 
-/** The Finishing a source carries, as saved. */
-function sourceFinishing(source: RecipeSource | null): FinishingSettings | null {
-  if (!source) return null;
-  return source.kind === "recipe" ? source.recipe.finishing : source.base.finishing;
+/**
+ * Save as new recipe: the applied snapshot (or the defaults) with the form's
+ * fields over it, under `name`. Finishing follows the same plan rules as the
+ * editor; what was left out comes back as a note to show before saving.
+ */
+export function recipeCopy(state: UploadRecipeFormState, name: string, rights: FinishingRights): { input: ParsedRecipeInput; note: string | null } | { error: string } {
+  if (!name.trim()) return { error: "Recipe name is required." };
+  const base = state.applied ? sourceRecipe(state.applied.source) : null;
+  const finishing = copyFinishing(base?.finishing ?? null, rights);
+  let contentPack: ContentPack;
+  try {
+    contentPack = importContentPack(state.settings.clip, base?.contentPack ?? state.basePack, { processingStartSec: null, processingEndSec: null });
+  } catch {
+    return { error: "These generation settings are not valid together." };
+  }
+  const input = recipeInputSchema.safeParse({
+    name: name.trim(),
+    brandProfileId: state.settings.brandProfileId,
+    languageCode: formLanguage(state.settings.languageCode),
+    contentPack,
+    finishing: finishing.finishing,
+  });
+  return input.success ? { input: input.data, note: finishing.note } : { error: "Recipe settings are invalid." };
+}
+
+/** What an import submits: the form's fields over the pack it was filled from, and this source's range. */
+export function importGenerationContext(state: Pick<UploadRecipeFormState, "settings" | "basePack">, range: ProcessingRange) {
+  return {
+    contentPack: importContentPack(state.settings.clip, state.basePack, range),
+    languageCode: formLanguage(state.settings.languageCode),
+  };
 }
 
 /**
  * What runs after this import's clips are ready, for the "Then" row and the
- * submit. The form never edits Finishing: it comes from the chosen Recipe even
- * when other settings were changed for this import. Below the plan it needs,
- * the row offers the upgrade and nothing is sent. Review Rounds are sent only
- * by Autopilot rules, so such a Recipe's import stops ready to review.
+ * submit. The form never edits Finishing: it comes from the applied Recipe
+ * even when other settings were changed for this import. Below the plan it
+ * needs, the row offers the upgrade and nothing is sent. Review Rounds are
+ * sent only by Autopilot rules, so such a Recipe's import stops ready to review.
  */
 export type ImportFinishing =
   | { kind: "none" }
   | { kind: "upgrade" }
   | { kind: "runs"; finishing: FinishingSettings; skipped: boolean; reviewRoundsOnlyInAutopilot: boolean };
 
-export function importFinishing(state: UploadRecipeFormState, context: Pick<UploadRecipeContext, "recipes" | "finishingAvailable">): ImportFinishing {
-  const finishing = sourceFinishing(resolveRecipeChoice(state.choice, context.recipes));
+export function importFinishing(state: UploadRecipeFormState, context: Pick<UploadRecipeContext, "finishingAvailable">): ImportFinishing {
+  const finishing = state.applied ? sourceRecipe(state.applied.source).finishing : null;
   if (!finishing) return { kind: "none" };
   if (!context.finishingAvailable) return { kind: "upgrade" };
   const reviewRound = finishing.delivery === "send_review_round";
@@ -181,26 +312,37 @@ export function submittedFinishing(plan: ImportFinishing): FinishingSettings | n
   return plan.kind === "runs" && !plan.skipped ? plan.finishing : null;
 }
 
+/** After a save the form already matches: the saved Recipe becomes the applied snapshot without re-filling. */
+export function adoptRecipe(state: UploadRecipeFormState, recipe: RecipeSnapshot): UploadRecipeFormState {
+  return {
+    ...state,
+    applied: { source: { kind: "recipe", recipe }, settings: { ...recipeFormSettings(recipe), brandProfileId: state.settings.brandProfileId } },
+    basePack: recipe.contentPack,
+  };
+}
+
 type ClipPatch = Partial<RecipeFormSettings["clip"]>;
 
 /**
  * The upload form's state, opened once from the context. Later refetches of
- * the context never re-apply a Recipe, so an explicit choice or edit stays.
+ * the context never re-apply a Recipe or move the applied snapshot, so an
+ * explicit choice or edit stays and is measured against what was applied.
  */
 export function useUploadRecipeForm(context: UploadRecipeContext, opened?: () => UploadRecipeFormState) {
   const [state, setState] = useState<UploadRecipeFormState>(opened ?? (() => initialRecipeForm(context)));
   const finishing = importFinishing(state, context);
   return {
     state,
+    choice: appliedChoice(state),
     drift: recipeDrift(state, context),
     finishing,
     /** What a submit sends as this import's Finishing. */
     submittedFinishing: submittedFinishing(finishing),
     setSkipFinishing: (skipFinishing: boolean) => setState((current) => ({ ...current, skipFinishing })),
-    unavailableBrandId: unavailableRecipeBrand(resolveRecipeChoice(state.choice, context.recipes), context),
+    unavailableBrand: unavailableRecipeBrand(state, context),
     choose: (choice: RecipeChoice | null) => setState((current) => applyRecipeChoice(current, choice, context)),
-    /** After a save the form already matches: point at the saved Recipe without re-filling. */
-    adopt: (choice: RecipeChoice) => setState((current) => ({ ...current, choice })),
+    reset: () => setState((current) => resetToApplied(current, context)),
+    adopt: (recipe: RecipeSnapshot) => setState((current) => adoptRecipe(current, recipe)),
     setLanguage: (languageCode: string) => setState((current) => ({ ...current, settings: { ...current.settings, languageCode } })),
     setClip: (patch: ClipPatch) =>
       setState((current) => ({ ...current, settings: { ...current.settings, clip: { ...current.settings.clip, ...patch } } })),

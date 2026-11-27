@@ -1,36 +1,34 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { linkMetadataQueryOptions } from "@narriflow/api-client/ingest";
 import { useQuery } from "@tanstack/react-query";
-import { chakra, Flex, Stack, Text } from "@chakra-ui/react";
+import { Box, chakra, Flex, Stack, Text } from "@chakra-ui/react";
 import { Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import { type CaptionPresetId, type ClipLengthPreset, type ClipPlatformTarget, type ContentPack, detectLinkProvider, type GenerationMode, sourceLanguageCodeFromFormValue } from "@narriflow/validators";
+import { detectLinkProvider, type GenerationMode, sourceLanguageCodeFromFormValue } from "@narriflow/validators";
 import { isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { UpgradePrompt } from "../../_components/upgrade";
 import { useIntake } from "../_lib/intake-context";
 import { failureFromApiError, intakeFailureMessage } from "../_lib/intake-failure";
 import { UploadRefusalUpgrade } from "./upload-session-status";
-import {
-  buildLinkContentPack,
-  type LinkConfigureState,
-} from "../_lib/link-content-pack";
+import { linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
+import { importContentPack, type ProcessingRange } from "../_lib/recipe-settings";
 import {
   useIngestStream,
   type IngestStageStatus,
 } from "../_lib/use-ingest-stream";
 import { ClipStyleSettings } from "./clip-style-settings";
 import { FinishingThenRow } from "./finishing-then-row";
-import { type ImportFinishing, submittedFinishing } from "../_lib/upload-recipe-form";
+import { type ImportFinishing, submittedFinishing, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
+import { RecipeSetup, type RecipeLooks } from "./recipe-picker";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { ImportPill } from "./import-pill";
 import { RetryImportBand } from "./retry-import-band";
 
-type DefaultAspectRatio = ContentPack["defaultAspectRatio"];
 type CtaPhase = "idle" | "submitting" | "waiting";
 
 interface ConfigureStepProps {
@@ -42,15 +40,17 @@ interface ConfigureStepProps {
   initialIngestErrorCode: string | null;
   /** The ingest is a Google Drive Picker import, which can't be retried. */
   ingestFromDrivePicker: boolean;
+  /** The mode committed at Commit; Configure doesn't change it. */
   mode: GenerationMode;
-  languageCode: string;
-  initialStep2: LinkConfigureState;
+  processingRange: ProcessingRange;
+  /** The upload form: Configure edits its clip settings and can save them back to the Recipe. */
+  recipeForm: UploadRecipeForm;
+  recipeContext: UploadRecipeContext;
+  recipeLooks: RecipeLooks;
   /** What runs after the clips are ready, from the Recipe or the resumed draft. */
   initialFinishing: ImportFinishing;
   /** Only the person who started the import commits its Finishing. */
   canCommitFinishing: boolean;
-  /** Save the settings as the draft once on arrival, so a reload restores them. */
-  saveDraftOnEnter: boolean;
 }
 
 const NOT_CREATOR_LINE = "Only the person who started this import can run its finishing. These clips will wait for review without it.";
@@ -64,11 +64,12 @@ export function ConfigureStep({
   initialIngestErrorCode,
   ingestFromDrivePicker,
   mode,
-  languageCode,
-  initialStep2,
+  processingRange,
+  recipeForm,
+  recipeContext,
+  recipeLooks,
   initialFinishing,
   canCommitFinishing,
-  saveDraftOnEnter,
 }: ConfigureStepProps) {
   const router = useRouter();
   const intake = useIntake();
@@ -81,30 +82,15 @@ export function ConfigureStep({
   const [retryAttempt, setRetryAttempt] = useState(0);
   const ingestStream = useIngestStream(projectId, ingestStart, { attempt: retryAttempt });
 
-  const [clipLengthPreset, setClipLengthPreset] = useState<ClipLengthPreset>(
-    initialStep2.clipLengthPreset,
-  );
-  const [captionPreset, setCaptionPreset] = useState<CaptionPresetId>(
-    initialStep2.captionPreset,
-  );
-  const [defaultAspectRatio, setDefaultAspectRatio] =
-    useState<DefaultAspectRatio>(initialStep2.defaultAspectRatio);
-  const [autoHook, setAutoHook] = useState(initialStep2.autoHook);
-  const [removeSilences, setRemoveSilences] = useState(initialStep2.removeSilences);
-  const [removeFillerWords, setRemoveFillerWords] = useState(initialStep2.removeFillerWords);
-  const [addEmojis, setAddEmojis] = useState(initialStep2.addEmojis);
-  const [specificMoments, setSpecificMoments] = useState(
-    initialStep2.specificMoments,
-  );
-  const [platformTargets, setPlatformTargets] = useState<ClipPlatformTarget[]>(
-    initialStep2.platformTargets,
-  );
-  const [clipCountTarget, setClipCountTarget] = useState(
-    initialStep2.clipCountTarget,
-  );
-  const [toneConstraints, setToneConstraints] = useState(
-    initialStep2.toneConstraints,
-  );
+  const { clip } = recipeForm.state.settings;
+  const setClip = recipeForm.setClip;
+
+  // Which Recipe these settings came from stays in this tab, so a reload keeps the save-back row.
+  const { applied } = recipeForm.state;
+  const brandProfileId = recipeForm.state.settings.brandProfileId;
+  useEffect(() => {
+    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, projectId), { applied, brandProfileId });
+  }, [intake.scope.workspaceId, projectId, applied, brandProfileId]);
 
   const [finishingPlan, setFinishingPlan] = useState(initialFinishing);
   // A draft keeps the Finishing whoever saves it; only the import's creator finalizes with it.
@@ -127,63 +113,25 @@ export function ConfigureStep({
     if (metadata?.title) setDisplayTitle(metadata.title);
   }, [metadata?.title]);
 
-  // Same builder finalize uses, kept as one ContentPack the "finish later"
-  // paths and the CTA both read from — a user who never touches these
-  // fields still gets `initialStep2`'s resumed/default values saved, not an
-  // empty pack.
-  const currentContentPack = useMemo(
-    () =>
-      buildLinkContentPack({
-        mode,
-        clipLengthPreset,
-        captionPreset,
-        defaultAspectRatio,
-        autoHook,
-        removeSilences,
-        removeFillerWords,
-        addEmojis,
-        specificMoments,
-        platformTargets,
-        clipCountTarget,
-        toneConstraints,
-        processingStartSec: initialStep2.processingStartSec,
-        processingEndSec: initialStep2.processingEndSec,
-      }),
-    [
-      mode,
-      clipLengthPreset,
-      captionPreset,
-      defaultAspectRatio,
-      autoHook,
-      removeSilences,
-      removeFillerWords,
-      addEmojis,
-      specificMoments,
-      platformTargets,
-      clipCountTarget,
-      toneConstraints,
-      initialStep2.processingStartSec,
-      initialStep2.processingEndSec,
-    ],
-  );
+  // What drafts and finalize send: the form's fields over the pack it was
+  // filled from, so fields Configure doesn't show keep the Recipe's or the
+  // resumed draft's values. The mode stays the one committed.
+  const currentContentPack = importContentPack({ ...clip, mode }, recipeForm.state.basePack, processingRange);
 
   function draftSetup(finishing = draftFinishing) {
     return {
       contentPack: currentContentPack,
-      languageCode: sourceLanguageCodeFromFormValue(languageCode),
+      languageCode: sourceLanguageCodeFromFormValue(recipeForm.state.settings.languageCode),
       finishing,
     };
   }
 
-  // Quiet draft writes: on arrival, and when the Finishing switch moves. "Save
-  // and finish later" stays the explicit save; a write after finalize is a no-op.
+  // A quiet draft write when the Finishing switch moves (Commit saved the first
+  // draft). "Save and finish later" stays the explicit save; a write after
+  // finalize is a no-op.
   function keepDraft(finishing = draftFinishing) {
     void intake.actions.saveDraft(projectId, draftSetup(finishing)).catch(() => undefined);
   }
-  const keepDraftOnEnter = useEffectEvent(() => {
-    if (saveDraftOnEnter) keepDraft();
-  });
-  useEffect(() => keepDraftOnEnter(), []);
 
   function setFinishingSkipped(skipped: boolean) {
     if (finishingPlan.kind !== "runs") return;
@@ -272,28 +220,28 @@ export function ConfigureStep({
       />
       <ClipStyleSettings
         mode={mode}
-        defaultAspectRatio={defaultAspectRatio}
-        setDefaultAspectRatio={setDefaultAspectRatio}
-        clipLengthPreset={clipLengthPreset}
-        setClipLengthPreset={setClipLengthPreset}
-        captionPreset={captionPreset}
-        setCaptionPreset={setCaptionPreset}
-        autoHook={autoHook}
-        setAutoHook={setAutoHook}
-        removeSilences={removeSilences}
-        setRemoveSilences={setRemoveSilences}
-        removeFillerWords={removeFillerWords}
-        setRemoveFillerWords={setRemoveFillerWords}
-        addEmojis={addEmojis}
-        setAddEmojis={setAddEmojis}
-        specificMoments={specificMoments}
-        setSpecificMoments={setSpecificMoments}
-        platformTargets={platformTargets}
-        setPlatformTargets={setPlatformTargets}
-        clipCountTarget={clipCountTarget}
-        setClipCountTarget={setClipCountTarget}
-        toneConstraints={toneConstraints}
-        setToneConstraints={setToneConstraints}
+        defaultAspectRatio={clip.defaultAspectRatio}
+        setDefaultAspectRatio={(defaultAspectRatio) => setClip({ defaultAspectRatio })}
+        clipLengthPreset={clip.clipLengthPreset}
+        setClipLengthPreset={(clipLengthPreset) => setClip({ clipLengthPreset })}
+        captionPreset={clip.captionPreset}
+        setCaptionPreset={(captionPreset) => setClip({ captionPreset })}
+        autoHook={clip.autoHook}
+        setAutoHook={(autoHook) => setClip({ autoHook })}
+        removeSilences={clip.removeSilences}
+        setRemoveSilences={(removeSilences) => setClip({ removeSilences })}
+        removeFillerWords={clip.removeFillerWords}
+        setRemoveFillerWords={(removeFillerWords) => setClip({ removeFillerWords })}
+        addEmojis={clip.addEmojis}
+        setAddEmojis={(addEmojis) => setClip({ addEmojis })}
+        specificMoments={clip.specificMoments}
+        setSpecificMoments={(specificMoments) => setClip({ specificMoments })}
+        platformTargets={clip.platformTargets}
+        setPlatformTargets={(platformTargets) => setClip({ platformTargets })}
+        clipCountTarget={clip.clipCountTarget}
+        setClipCountTarget={(clipCountTarget) => setClip({ clipCountTarget })}
+        toneConstraints={clip.toneConstraints}
+        setToneConstraints={(toneConstraints) => setClip({ toneConstraints })}
       />
       <Stack
         gap="2.5"
@@ -336,6 +284,11 @@ export function ConfigureStep({
               </Flex>
             )}
             {finalizeError && finalizeUpgrade && <UploadRefusalUpgrade prompt={finalizeUpgrade} />}
+            {ctaPhase === "idle" ? (
+              <Box w="full" maxW="400px" mx="auto">
+                <RecipeSetup form={recipeForm} context={recipeContext} looks={recipeLooks} variant="bar" />
+              </Box>
+            ) : null}
             <Button
               onClick={submitFinalize}
               disabled={ctaPhase !== "idle"}

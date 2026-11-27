@@ -26,12 +26,12 @@ export interface BrandTemplatePickerProps {
   profiles: UploadBrandProfile[];
   /** The chosen Brand Profile, or null for no brand. */
   profileValue: string | null;
-  /** The chosen look (caption style). */
+  /** The chosen look (caption style); null is the default look, which intake resolves at import. */
   value: string | null;
-  /** A brand brings its own default look; no brand brings the Workspace default look. */
+  /** A brand brings its own default look; no brand brings the default look (null). */
   onProfileChange: (profileId: string | null, templateId: string | null) => void;
   onChange: (templateId: string | null) => void;
-  /** The Workspace default look, which an import with no brand starts in. */
+  /** The look an import with no brand gets now, for previews only; it is never submitted. */
   noBrandTemplateId: string | null;
   /** Hides the look: the intake applies the brand's default look. */
   profileOnly?: boolean;
@@ -60,7 +60,8 @@ export function BrandTemplatePicker(props: BrandTemplatePickerProps) {
   const [open, setOpen] = useState(false);
   const profile = profiles.find((candidate) => candidate.id === profileValue) ?? null;
   const templates = [...mine, ...builtIns];
-  const look = templates.find((template) => template.id === (profileOnly ? (profile?.defaultTemplateId ?? props.noBrandTemplateId) : value)) ?? null;
+  const defaultLookId = profile ? profile.defaultTemplateId : props.noBrandTemplateId;
+  const look = templates.find((template) => template.id === (profileOnly ? defaultLookId : (value ?? defaultLookId))) ?? null;
 
   return (
     <Popover.Root
@@ -134,7 +135,7 @@ export function BrandPanel({
           label="No brand"
           selected={profileValue === null}
           onSelect={() => {
-            onProfileChange(null, noBrandTemplateId);
+            onProfileChange(null, null);
             if (profileOnly) onClose();
           }}
           thumb={<PickerThumb preset={null} seed="none" empty={<Ban size={13} aria-hidden />} />}
@@ -174,6 +175,7 @@ export function BrandPanel({
         <LookGrid
           mine={offeredMine}
           builtIns={offeredBuiltIns}
+          defaultLook={templateById(activeProfile ? activeProfile.defaultTemplateId : noBrandTemplateId)}
           value={value}
           onChange={(id) => {
             onChange(id);
@@ -190,11 +192,14 @@ export function BrandPanel({
 function LookGrid({
   mine,
   builtIns,
+  defaultLook,
   value,
   onChange,
 }: {
   mine: BrandTemplateSummary[];
   builtIns: BrandTemplateSummary[];
+  /** What the Default tile resolves to now; choosing it keeps following the default. */
+  defaultLook: BrandTemplateSummary | null;
   value: string | null;
   onChange: (id: string | null) => void;
 }) {
@@ -216,9 +221,11 @@ function LookGrid({
           px="3"
           borderRadius="l2"
           bg="bg.soft"
+          borderWidth="1px"
+          borderColor="transparent"
           color="fg.subtle"
-          transition="background 120ms ease, color 120ms ease"
-          _focusWithin={{ bg: "bg.softHover", color: "fg.muted" }}
+          transition="background 120ms ease, color 120ms ease, border-color 120ms ease"
+          _focusWithin={{ bg: "bg.softHover", color: "fg.muted", borderColor: "border.focus" }}
         >
           <Search size={14} aria-hidden />
           <chakra.input
@@ -244,10 +251,14 @@ function LookGrid({
           </Text>
           <Grid templateColumns="repeat(auto-fill, minmax(84px, 1fr))" gap="3">
             {index === 0 && !needle ? (
-              <LookTile name="Standard" selected={value === null} onSelect={() => onChange(null)}>
-                <Flex aspectRatio={9 / 16} w="full" align="center" justify="center" bg="bg.muted" color="fg.muted" fontSize="18px" fontWeight="600">
-                  Aa
-                </Flex>
+              <LookTile name="Default" selected={value === null} onSelect={() => onChange(null)}>
+                {defaultLook ? (
+                  <StyleThumb preset={defaultLook.captionPreset} seed={`default-${defaultLook.id}`} boost={1.5} imageSizes="120px" />
+                ) : (
+                  <Flex aspectRatio={9 / 16} w="full" align="center" justify="center" bg="bg.muted" color="fg.muted" fontSize="18px" fontWeight="600">
+                    Aa
+                  </Flex>
+                )}
               </LookTile>
             ) : null}
             {section.templates.map((template) => (

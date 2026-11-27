@@ -63,7 +63,7 @@ import { describeRecipe } from "./describe-recipe";
 import { describeFinishing, finishingFromDraft } from "./finishing-form";
 import { DeliverFields, FinishFields, useFinishingUpgrade } from "./finishing-fields";
 import { useLeaveGuard } from "./leave-guard";
-import { copyInput, describeRecipeWarnings, draftFromRecipe, type ParsedRecipeInput, recipeChanges, recipeFromDraft, type RecipeDraft } from "./recipe-form";
+import { copyInput, describeRecipeWarnings, draftFromRecipe, editorChanges, type ParsedRecipeInput, recipeFromDraft, type RecipeDraft } from "./recipe-form";
 import { LENGTH_LABELS, recipeLookLabel, recipeLookPreset } from "./recipe-pipeline";
 import type { QueueAccount, RecipeBrandLook, RecipeBrandProfile, RecipesApi } from "./recipes-data";
 import { clearStoredDraft, readStoredDraft, writeStoredDraft } from "./stored-draft";
@@ -184,7 +184,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
   const saveOptions = { finishingAvailable };
   const result = recipeFromDraft(draft, base, saveOptions);
   const finishingEdited = JSON.stringify(draft.finishing) !== JSON.stringify(saved.draft.finishing);
-  const changes = recipe && "input" in result ? recipeChanges(result.input, recipe, finishingEdited) : null;
+  const changes = recipe && "input" in result ? editorChanges(result.input, recipe, finishingEdited, saveOptions) : null;
   const contentChange = changes !== null && Object.keys(changes).some((key) => key !== "name");
 
   const brand = draft.brandProfileId ? (brandProfiles.find((profile) => profile.id === draft.brandProfileId) ?? null) : null;

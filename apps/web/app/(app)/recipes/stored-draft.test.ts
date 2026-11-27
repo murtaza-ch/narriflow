@@ -38,6 +38,22 @@ describe("the unsaved Recipe draft kept for this tab", () => {
     expect(storage.items.has("k")).toBe(false);
   });
 
+  test("a nullable field cleared or filled is an edit, not a draft to discard", () => {
+    const storage = memoryStorage();
+    const branded = { ...emptyRecipeDraft("00000000-0000-4000-8000-0000000000b1"), name: "Weekly show" };
+    // Changing a saved Brand to No brand, plus an unrelated rename.
+    const noBrand = { ...branded, brandProfileId: null, name: "Renamed" };
+    writeStoredDraft("brand", { draft: noBrand, revision: 3 }, storage);
+    expect(readStoredDraft("brand", 3, branded, storage)).toEqual(noBrand);
+    // The export formats follow the Recipe's own (null) instead of a list.
+    const ownFormat = { ...opened, finishing: { ...opened.finishing, enabled: true, aspectRatios: null } };
+    writeStoredDraft("formats", { draft: ownFormat, revision: 3 }, storage);
+    expect(readStoredDraft("formats", 3, opened, storage)).toEqual(ownFormat);
+    // A null where the draft holds a group of fields is still not a draft we wrote.
+    writeStoredDraft("bad", { draft: { ...opened, finishing: null } as never, revision: 3 }, storage);
+    expect(readStoredDraft("bad", 3, opened, storage)).toBeNull();
+  });
+
   test("what isn't a draft, or matches what opened, restores nothing", () => {
     const storage = memoryStorage();
     storage.setItem("broken", "{not json");

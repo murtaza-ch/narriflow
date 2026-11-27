@@ -8,11 +8,16 @@ import type {
   LinkProviderId,
 } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
+import { useIntake } from "../_lib/intake-context";
+import { linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
+import type { ProcessingRange } from "../_lib/recipe-settings";
 import {
-  linkConfigureStateFromContentPack,
-  type LinkConfigureState,
-} from "../_lib/link-content-pack";
-import type { ImportFinishing, UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
+  type ImportFinishing,
+  importGenerationContext,
+  submittedFinishing,
+  type UploadRecipeContext,
+  type UploadRecipeForm,
+} from "../_lib/upload-recipe-form";
 import type { UploadBrandProfile } from "./brand-template-picker";
 import type { RecipeLooks } from "./recipe-picker";
 import type { DrivePick } from "../_lib/google-drive-picker";
@@ -43,7 +48,7 @@ interface LinkImportFlowProps {
   brandTemplates: {
     builtIns: BrandTemplateSummary[];
     mine: BrandTemplateSummary[];
-    defaultId: string | null;
+    effectiveDefaultId: string | null;
   };
   brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   usageSummary: UploadUsageSummary;
@@ -75,6 +80,7 @@ export function LinkImportFlow({
   onCommitted,
 }: LinkImportFlowProps) {
   const router = useRouter();
+  const intake = useIntake();
   const [step, setStep] = useState<"commit" | "configure">(
     resumeData ? "configure" : "commit",
   );
@@ -82,11 +88,13 @@ export function LinkImportFlow({
     resumeData?.projectId ?? null,
   );
   const [title, setTitle] = useState(resumeData?.title ?? "");
-  const [languageCode, setLanguageCode] = useState(resumeData?.languageCode ?? "auto");
   const [mode, setMode] = useState<GenerationMode>(resumeData?.contentPack.mode ?? "clip");
-  // A resumed draft reopens as saved; a fresh one is set from the form at Commit.
-  const [step2State, setStep2State] = useState<LinkConfigureState | null>(() =>
-    resumeData ? linkConfigureStateFromContentPack(resumeData.contentPack) : null,
+  // The source's processing range, set at Commit. The clip settings live in the
+  // shared form: a resumed draft opened it with its own pack.
+  const [range, setRange] = useState<ProcessingRange | null>(() =>
+    resumeData
+      ? { processingStartSec: resumeData.contentPack.processingStartSec, processingEndSec: resumeData.contentPack.processingEndSec }
+      : null,
   );
   // Finishing is committed in Configure, never at Commit: a resumed draft keeps
   // the Finishing it was saved with, a fresh one takes the form's.
@@ -111,17 +119,23 @@ export function LinkImportFlow({
     commitTokenRef.current = crypto.randomUUID();
   }
 
-  function handleCommitted(result: CommitStepResult) {
+  async function handleCommitted(result: CommitStepResult) {
+    const committedRange = { processingStartSec: result.processingStartSec, processingEndSec: result.processingEndSec };
+    // Commit seeds only a skeleton pack, so the form's full settings and its
+    // Finishing are saved as the draft before the page names the Project: a
+    // reload then reopens Configure as set. A failed write is retried by any
+    // later save. Which Recipe they came from stays in this tab.
+    await intake.actions
+      .saveDraft(result.projectId, { ...importGenerationContext(recipeForm.state, committedRange), finishing: submittedFinishing(recipeForm.finishing) })
+      .catch(() => undefined);
+    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), {
+      applied: recipeForm.state.applied,
+      brandProfileId: recipeForm.state.settings.brandProfileId,
+    });
     setProjectId(result.projectId);
     setTitle(result.title);
-    setLanguageCode(result.languageCode);
     setMode(result.mode);
-    setStep2State({
-      ...recipeForm.state.settings.clip,
-      mode: result.mode,
-      processingStartSec: result.processingStartSec,
-      processingEndSec: result.processingEndSec,
-    });
+    setRange(committedRange);
     setFinishing(recipeForm.finishing);
     setSourceMediaUrl(linkUrl);
     setIngestStatus("queued");
@@ -132,7 +146,7 @@ export function LinkImportFlow({
     router.replace(`/upload?project=${result.projectId}`, { scroll: false });
   }
 
-  if (step === "commit" || !projectId || !step2State) {
+  if (step === "commit" || !projectId || !range) {
     return (
       <CommitStep
         linkUrl={linkUrl}
@@ -145,7 +159,7 @@ export function LinkImportFlow({
         usageSummary={usageSummary}
         driveFile={driveFile}
         commitToken={commitTokenRef.current}
-        onCommitted={handleCommitted}
+        onCommitted={(result) => void handleCommitted(result)}
       />
     );
   }
@@ -160,12 +174,12 @@ export function LinkImportFlow({
       initialIngestErrorCode={ingestErrorCode}
       ingestFromDrivePicker={fromDrivePicker}
       mode={mode}
-      languageCode={languageCode}
-      initialStep2={step2State}
+      processingRange={range}
+      recipeForm={recipeForm}
+      recipeContext={recipeContext}
+      recipeLooks={recipeLooks}
       initialFinishing={finishing}
       canCommitFinishing={resumeData?.canCommitFinishing ?? true}
-      // A fresh Configure keeps the form's prefill and Finishing as the draft, so a reload restores them.
-      saveDraftOnEnter={!resumeData}
     />
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
-import { copyInput, describeRecipeWarnings, draftFromRecipe, emptyRecipeDraft, recipeChanges, recipeFromDraft } from "./recipe-form";
+import { copyInput, describeRecipeWarnings, draftFromRecipe, editorChanges, emptyRecipeDraft, recipeChanges, recipeFromDraft } from "./recipe-form";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -47,6 +47,21 @@ describe("Recipe form", () => {
     const edited = recipeFromDraft({ ...opened, finishing: { ...opened.finishing, topClips: "4" } }, saved.contentPack);
     if ("error" in edited) throw new Error(edited.error);
     expect(recipeChanges(edited.input, saved, true)).toMatchObject({ finishing: { topClips: 4 } });
+  });
+
+  test("below Pro a content save clears saved Finishing, but a rename keeps it", () => {
+    const saved = recipe({ finishing: finishingSettingsSchema.parse({ topClips: 2 }) });
+    const below = { finishingAvailable: false };
+    const renamed = recipeFromDraft({ ...draftFromRecipe(saved), name: "Renamed" }, saved.contentPack, below);
+    if ("error" in renamed) throw new Error(renamed.error);
+    expect(editorChanges(renamed.input, saved, false, below)).toEqual({ name: "Renamed" });
+    const content = recipeFromDraft({ ...draftFromRecipe(saved), addEmojis: true }, saved.contentPack, below);
+    if ("error" in content) throw new Error(content.error);
+    expect(editorChanges(content.input, saved, false, below)).toMatchObject({ finishing: null });
+    // On Pro an unedited Finishing is never sent.
+    const pro = recipeFromDraft({ ...draftFromRecipe(saved), addEmojis: true }, saved.contentPack);
+    if ("error" in pro) throw new Error(pro.error);
+    expect(editorChanges(pro.input, saved, false, { finishingAvailable: true })).not.toHaveProperty("finishing");
   });
 
   test("changing the clip length replaces the duration range; leaving it keeps a hand-tuned one", () => {

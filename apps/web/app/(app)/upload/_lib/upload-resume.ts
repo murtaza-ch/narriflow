@@ -22,6 +22,9 @@ export interface UploadResumeRecord {
   title: string;
   /** The open request while no session is known, so an unanswered open can be replayed under its key. */
   openRequest: Record<string, unknown> | null;
+  /** The settings the session was opened with (brand, look, generation context), which the
+   * server freezes: a reselected file continues with these, so the form shows them read-only. */
+  setup: Record<string, unknown> | null;
   /** When a tab last vouched for this transfer. Null when no tab is running it. */
   transferActiveAt: number | null;
 }
@@ -57,6 +60,7 @@ export function createPendingUploadResume(input: {
   fileName: string;
   title: string;
   openRequest?: Record<string, unknown>;
+  setup?: Record<string, unknown>;
 }): UploadResumeRecord {
   if (!isUuid(input.clientIdempotencyKey)) {
     throw new Error("Upload client key must be a UUID");
@@ -70,6 +74,7 @@ export function createPendingUploadResume(input: {
     fileName: input.fileName,
     title: input.title,
     openRequest: input.openRequest ?? null,
+    setup: input.setup ?? null,
     transferActiveAt: null,
   };
 }
@@ -86,6 +91,7 @@ function parseRecord(value: unknown): UploadResumeRecord | null {
     !isNonEmptyString(value.fileName) ||
     !isNonEmptyString(value.title) ||
     !(value.openRequest === null || isRecord(value.openRequest)) ||
+    !(value.setup === undefined || value.setup === null || isRecord(value.setup)) ||
     !(value.transferActiveAt === null || typeof value.transferActiveAt === "number")
   ) {
     return null;
@@ -99,6 +105,7 @@ function parseRecord(value: unknown): UploadResumeRecord | null {
     fileName: value.fileName,
     title: value.title,
     openRequest: value.openRequest,
+    setup: value.setup ?? null,
     transferActiveAt: value.transferActiveAt,
   };
 }
@@ -145,6 +152,11 @@ function writeRecords(storage: UploadResumeStorage, records: UploadResumeRecord[
 
 export function loadUploadResume(storage: UploadResumeStorage, fingerprint: string) {
   return readRecords(storage).find((record) => record.fingerprint === fingerprint) ?? null;
+}
+
+/** The settings a saved upload of this file was opened with; picking the file again continues it with them. */
+export function savedUploadSetup(storage: UploadResumeStorage | null, file: Parameters<typeof createUploadFileFingerprint>[0]) {
+  return storage ? (loadUploadResume(storage, createUploadFileFingerprint(file))?.setup ?? null) : null;
 }
 
 export function saveUploadResume(storage: UploadResumeStorage, record: UploadResumeRecord) {
