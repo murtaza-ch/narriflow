@@ -1,105 +1,476 @@
 "use client";
 
-import { useState } from "react";
-import Link from "next/link";
-import { Box, Flex, Stack, Text } from "@chakra-ui/react";
-import { BookMarked, Captions, Info } from "lucide-react";
-import { Select } from "@narriflow/ui/components/select";
-import type { RecipeSnapshot } from "@narriflow/validators";
+import { type FormEvent, type ReactNode, useState } from "react";
+import { Box, chakra, Flex, Grid, Popover, Portal, Stack, Text } from "@chakra-ui/react";
+import { type Intent, isApiError } from "@narriflow/api-client/core";
+import { createRecipesActions, invalidateAfterRecipeChange } from "@narriflow/api-client/recipes";
+import { Button } from "@narriflow/ui/components/button";
+import { CloseButton, Dialog } from "@narriflow/ui/components/dialog";
+import { Input } from "@narriflow/ui/components/input";
+import { toaster } from "@narriflow/ui/components/toaster";
+import {
+  type BrandTemplateSummary,
+  type CaptionPreset,
+  RECIPE_STARTERS,
+  type RecipeSnapshot,
+  recipeWarningSchema,
+} from "@narriflow/validators";
+import { AlertTriangle, Ban, ChevronDown } from "lucide-react";
+import { useApiRuntime } from "@/app/_components/api-provider";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
-import { recipeFormSettings, type RecipeFormSettings } from "../_lib/recipe-settings";
-import { RatioIcon } from "./format-settings";
+import { useWorkspaceBootstrap } from "../../_components/usage";
+import { describeRecipeWarnings, type ParsedRecipeInput, recipeChanges } from "../../recipes/recipe-form";
+import { LENGTH_LABELS, recipeLookPreset } from "../../recipes/recipe-pipeline";
+import { useIntake } from "../_lib/intake-context";
+import { PICKER_TRIGGER_PROPS, PickerLink, PickerRow, PickerThumb } from "./picker-tiles";
+import { recipeInputFromForm, type RecipeFormSettings } from "../_lib/recipe-settings";
+import {
+  type RecipeChoice,
+  type RecipeDrift,
+  recipeSaveBase,
+  resolveRecipeChoice,
+  type UploadRecipeContext,
+  type UploadRecipeForm,
+} from "../_lib/upload-recipe-form";
 
-type PickerRecipe = Pick<RecipeSnapshot, "id" | "name" | "languageCode" | "brandProfileId" | "contentPack" | "finishing">;
+/** How a Recipe's clips look, drawn small: built-in style it names, else its brand's look, else the Workspace default look. */
+export interface RecipeLooks {
+  templates: BrandTemplateSummary[];
+  brandProfiles: Array<{ id: string; defaultTemplateId: string | null }>;
+  defaultTemplateId: string | null;
+  defaultBrandProfileId: string | null;
+}
+
+function lookPreset(settings: Pick<RecipeFormSettings, "brandProfileId"> & { captionPreset: string }, looks: RecipeLooks): CaptionPreset {
+  const templateId = settings.brandProfileId
+    ? (looks.brandProfiles.find((profile) => profile.id === settings.brandProfileId)?.defaultTemplateId ?? null)
+    : looks.defaultTemplateId;
+  const brandLook = looks.templates.find((template) => template.id === templateId)?.captionPreset ?? null;
+  return recipeLookPreset(settings.captionPreset, brandLook);
+}
 
 function languageName(code: string | null) {
-  const option = LANGUAGE_OPTIONS.find((entry) => entry.code === (code ?? "auto"));
-  return option?.label.split(" · ")[0] ?? code ?? "Auto-detect";
+  if (!code) return null;
+  return LANGUAGE_OPTIONS.find((entry) => entry.code === code)?.label.split(" · ")[0] ?? code;
 }
 
-/** What a Recipe fills in, in one line: its language and what it makes. */
-function recipeSummary(recipe: PickerRecipe) {
+/** What a Recipe makes, in one line: "10 clips · 30–60 s · 9:16". */
+export function recipeLine(recipe: Pick<RecipeSnapshot, "languageCode" | "contentPack"> & { finishing: { topClips: number } | null }): string {
   const pack = recipe.contentPack;
-  return [
-    languageName(recipe.languageCode),
-    pack.mode === "clip" ? `AI clips · ${pack.defaultAspectRatio}` : "Caption only",
-  ].join(" · ");
+  const makes =
+    pack.mode === "caption_only"
+      ? ["Captions only"]
+      : [`${pack.clipCountTarget} clips`, pack.clipLengthPreset === "auto" ? null : LENGTH_LABELS[pack.clipLengthPreset]];
+  return [languageName(recipe.languageCode), ...makes, pack.defaultAspectRatio, recipe.finishing ? `Finishes top ${recipe.finishing.topClips}` : null]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-/** The Recipe's output drawn small: its format's shape for clips, a caption mark otherwise. */
-function RecipeMark({ recipe }: { recipe: PickerRecipe }) {
+/** One option of the picker: a Workspace Recipe or a starter, in the shape the tiles draw. */
+export interface RecipeOption {
+  choice: RecipeChoice;
+  name: string;
+  line: string;
+  preset: CaptionPreset;
+  isDefault: boolean;
+}
+
+export function recipeOptions(recipes: RecipeSnapshot[], defaultRecipeId: string | null, looks: RecipeLooks) {
+  const own = [...recipes]
+    .sort((a, b) => Number(b.id === defaultRecipeId) - Number(a.id === defaultRecipeId))
+    .map<RecipeOption>((recipe) => ({
+      choice: { kind: "recipe", id: recipe.id },
+      name: recipe.name,
+      line: recipeLine(recipe),
+      preset: lookPreset({ brandProfileId: recipe.brandProfileId, captionPreset: recipe.contentPack.captionPreset }, looks),
+      isDefault: recipe.id === defaultRecipeId,
+    }));
+  const starters = RECIPE_STARTERS.flatMap<RecipeOption>((starter) => {
+    const source = resolveRecipeChoice({ kind: "starter", id: starter.id }, []);
+    if (source?.kind !== "starter") return [];
+    return [
+      {
+        choice: { kind: "starter", id: starter.id },
+        name: starter.name,
+        line: recipeLine(source.base),
+        preset: lookPreset({ brandProfileId: looks.defaultBrandProfileId, captionPreset: source.base.contentPack.captionPreset }, looks),
+        isDefault: false,
+      },
+    ];
+  });
+  return { own, starters };
+}
+
+const sameChoice = (a: RecipeChoice | null, b: RecipeChoice | null) => a?.kind === b?.kind && a?.id === b?.id;
+
+function PickerSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <Box w="32px" h="26px" display="flex" alignItems="center" justifyContent="center" color="fg.muted">
-      {recipe.contentPack.mode === "clip" ? (
-        <RatioIcon ratio={recipe.contentPack.defaultAspectRatio} />
-      ) : (
-        <Captions size={16} strokeWidth={1.75} />
-      )}
-    </Box>
+    <Stack gap="0.5" role="group" aria-label={title}>
+      <Text textStyle="eyebrow" color="fg.muted" px="2" pt="2" pb="1">
+        {title}
+      </Text>
+      {children}
+    </Stack>
   );
 }
 
-const linkStyle = {
-  color: "accent.fg",
-  fontWeight: "500",
-  textDecoration: "underline",
-  textDecorationColor: "transparent",
-  textUnderlineOffset: "3px",
-  transition: "text-decoration-color 120ms ease",
-  _hover: { textDecorationColor: "currentColor" },
-} as const;
-
-/** Fills the setup form from a saved Recipe. It only prefills: the form below
- * stays editable, and what is submitted is the form's own settings. */
-export function RecipePicker({
-  recipes,
-  onApply,
+/** The popover's options: no Recipe, the Workspace's own (default first), then the starters. */
+export function RecipeOptionList({
+  own,
+  starters,
+  value,
+  onChoose,
 }: {
-  recipes: PickerRecipe[];
-  onApply: (settings: RecipeFormSettings) => void;
+  own: RecipeOption[];
+  starters: RecipeOption[];
+  value: RecipeChoice | null;
+  onChoose: (choice: RecipeChoice | null) => void;
 }) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  if (recipes.length === 0) return null;
-  const recipe = recipes.find((entry) => entry.id === chosen);
+  const row = (option: RecipeOption) => (
+    <PickerRow
+      key={`${option.choice.kind}:${option.choice.id}`}
+      label={option.name}
+      selected={sameChoice(option.choice, value)}
+      onSelect={() => onChoose(option.choice)}
+      thumb={<PickerThumb preset={option.preset} seed={option.choice.id} />}
+      name={
+        <>
+          {option.name}
+          {option.isDefault ? (
+            <Text as="span" ms="2" fontSize="11px" fontWeight="500" color="fg.muted">
+              Default
+            </Text>
+          ) : null}
+        </>
+      }
+      line={option.line}
+    />
+  );
   return (
-    <Stack gap="2">
-      <Select
-        ariaLabel="Recipe"
-        startElement={<BookMarked size={16} strokeWidth={1.75} />}
-        items={recipes.map((entry) => ({
-          label: entry.name,
-          value: entry.id,
-          description: recipeSummary(entry),
-          icon: <RecipeMark recipe={entry} />,
-        }))}
-        value={chosen ?? undefined}
-        onValueChange={(id) => {
-          const next = recipes.find((entry) => entry.id === id);
-          if (!next) return;
-          setChosen(id);
-          onApply(recipeFormSettings(next));
-        }}
-        placeholder="Start from a Recipe"
-        size="md"
+    <Stack gap="1">
+      <PickerRow
+        label="No recipe"
+        selected={value === null}
+        onSelect={() => onChoose(null)}
+        thumb={<PickerThumb preset={null} seed="none" empty={<Ban size={13} aria-hidden />} />}
+        name="No recipe"
+        line="Set everything for this import yourself"
       />
-      <Text fontSize="12px" color="fg.muted" lineHeight="1.5">
-        {recipe ? `Settings filled in from ${recipe.name}. Change anything before you start. ` : "Fill in your saved settings. "}
-        <Link href="/recipes">
-          <Text as="span" {...linkStyle}>
-            Manage Recipes
-          </Text>
-        </Link>
+      {own.length > 0 ? <PickerSection title="Your recipes">{own.map(row)}</PickerSection> : null}
+      <PickerSection title="Starters">{starters.map(row)}</PickerSection>
+    </Stack>
+  );
+}
+
+export interface RecipeSetupViewProps {
+  options: { own: RecipeOption[]; starters: RecipeOption[] };
+  value: RecipeChoice | null;
+  drift: RecipeDrift;
+  /** The Recipe names a brand the Workspace does not offer. */
+  brandUnavailable: boolean;
+  /** Members who can edit content can save Recipes. */
+  canEdit: boolean;
+  busy: boolean;
+  onChoose: (choice: RecipeChoice | null) => void;
+  onReset: () => void;
+  onUpdate: () => void;
+  /** Saves the form as a new Recipe with this name; resolves true when it saved. */
+  onSaveAs: (name: string) => Promise<boolean>;
+  /** The brand picker, beside the Recipe picker. */
+  brand?: ReactNode;
+  /** "bar" shows only the save-back row, for a later step where the settings are edited. */
+  variant?: "pair" | "bar";
+}
+
+/**
+ * The Recipe and Brand pair at the top of the upload settings: the Recipe sets
+ * what runs, the brand sets the look. Under them, when the form has drifted
+ * from its Recipe, the way to save it back or reset.
+ */
+export function RecipeSetupView({
+  options,
+  value,
+  drift,
+  brandUnavailable,
+  canEdit,
+  busy,
+  onChoose,
+  onReset,
+  onUpdate,
+  onSaveAs,
+  brand,
+  variant = "pair",
+}: RecipeSetupViewProps) {
+  const [open, setOpen] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const chosen = drift.kind === "none" ? null : [...options.own, ...options.starters].find((option) => sameChoice(option.choice, value)) ?? null;
+  const modified = drift.kind === "modified";
+  const isStarter = drift.kind !== "none" && drift.source.kind === "starter";
+  const offerSaveNew = canEdit && (modified || (drift.kind === "none" && drift.changed));
+  const driftRow =
+    modified || offerSaveNew ? (
+      <Flex align="center" gap="1" wrap="wrap" px="3" py="1.5" borderRadius="l2" bg="bg.soft">
+        <Text fontSize="12px" color="fg.muted" me="auto">
+          {modified && chosen ? `You changed ${chosen.name} for this import.` : "Keep these settings for next time."}
+        </Text>
+        {modified ? (
+          <Button size="xs" variant="ghost" disabled={busy} onClick={onReset}>
+            Reset
+          </Button>
+        ) : null}
+        {offerSaveNew ? (
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => setNaming(true)}>
+            {modified ? "Save as new recipe" : "Save as recipe"}
+          </Button>
+        ) : null}
+        {modified && canEdit && !isStarter ? (
+          <Button size="xs" variant="subtle" disabled={busy} onClick={onUpdate}>
+            Update recipe
+          </Button>
+        ) : null}
+      </Flex>
+    ) : null;
+  const dialog = <SaveAsRecipeDialog open={naming} onOpenChange={setNaming} busy={busy} onSave={onSaveAs} />;
+
+  if (variant === "bar") {
+    return (
+      <>
+        {driftRow}
+        {dialog}
+      </>
+    );
+  }
+
+
+  return (
+    <Stack gap="2.5">
+      <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="2">
+        <Popover.Root
+          open={open}
+          onOpenChange={(details) => setOpen(details.open)}
+          positioning={{ placement: "bottom-start", offset: { mainAxis: 6 }, fitViewport: true }}
+          lazyMount
+          unmountOnExit
+        >
+          <Popover.Trigger asChild>
+            <chakra.button type="button" aria-label={`Recipe: ${chosen?.name ?? "none"}${modified ? ", modified" : ""}`} {...PICKER_TRIGGER_PROPS}>
+              <PickerThumb preset={chosen?.preset ?? null} seed={chosen?.choice.id ?? "none"} empty={<Ban size={13} aria-hidden />} />
+              <Stack gap="0" flex="1" minW="0">
+                <Flex align="center" gap="2" minW="0">
+                  <Text fontSize="13px" fontWeight="500" color="fg" truncate>
+                    {chosen?.name ?? "Start from a recipe"}
+                  </Text>
+                  {modified ? (
+                    <Text as="span" flexShrink={0} fontSize="11px" fontWeight="500" color="accent.fg">
+                      Modified
+                    </Text>
+                  ) : null}
+                </Flex>
+                <Text fontSize="12px" color="fg.muted" truncate>
+                  {chosen?.line ?? "Your saved settings, or a starter"}
+                </Text>
+              </Stack>
+              <Box color="fg.muted" flexShrink={0}>
+                <ChevronDown size={15} />
+              </Box>
+            </chakra.button>
+          </Popover.Trigger>
+          <Portal>
+            <Popover.Positioner>
+              <Popover.Content display="block" w="min(380px, calc(100vw - 24px))" maxH="min(480px, var(--available-height, 60vh))" overflowY="auto" p="1.5">
+                <RecipeOptionList
+                  own={options.own}
+                  starters={options.starters}
+                  value={value}
+                  onChoose={(choice) => {
+                    onChoose(choice);
+                    setOpen(false);
+                  }}
+                />
+                <Box mt="1.5">
+                  <PickerLink href="/recipes">Manage recipes</PickerLink>
+                </Box>
+              </Popover.Content>
+            </Popover.Positioner>
+          </Portal>
+        </Popover.Root>
+        {brand}
+      </Grid>
+
+      <Text fontSize="12px" color="fg.muted">
+        The recipe sets what runs. The brand sets the look.
       </Text>
-      {recipe?.finishing ? (
-        <Flex align="flex-start" gap="2" px="3" py="2.5" borderRadius="l2" bg="bg.soft" color="fg.muted">
-          <Box mt="0.5" flexShrink={0}>
-            <Info size={13} aria-hidden />
-          </Box>
-          <Text fontSize="12px" lineHeight="1.5">
-            This Recipe also finishes new clips automatically. Imports started here don't do that; Autopilot, the API and your assistants do.
-          </Text>
+
+      {brandUnavailable ? (
+        <Flex role="status" align="center" gap="2" px="3" py="2" borderRadius="l2" bg="warning.subtle" color="warning.fg">
+          <AlertTriangle size={13} aria-hidden />
+          <Text fontSize="12px">This recipe's brand is no longer available. The brand above stays as it was.</Text>
         </Flex>
       ) : null}
+
+      {driftRow}
+
+      {dialog}
     </Stack>
+  );
+}
+
+function SaveAsRecipeDialog({
+  open,
+  onOpenChange,
+  busy,
+  onSave,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  busy: boolean;
+  onSave: (name: string) => Promise<boolean>;
+}) {
+  const [name, setName] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    if (await onSave(name.trim())) {
+      setName("");
+      onOpenChange(false);
+    }
+  }
+  return (
+    <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)} placement="center" lazyMount unmountOnExit>
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner px="4">
+          <Dialog.Content maxW="400px">
+            <form onSubmit={submit}>
+              <Dialog.Header>
+                <Dialog.Title>New recipe</Dialog.Title>
+              </Dialog.Header>
+              <Dialog.Body>
+                <Input
+                  autoFocus
+                  aria-label="Recipe name"
+                  placeholder="Name this recipe"
+                  value={name}
+                  maxLength={120}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Dialog.Body>
+              <Dialog.Footer>
+                <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy || !name.trim()}>
+                  Save recipe
+                </Button>
+              </Dialog.Footer>
+            </form>
+            <Dialog.CloseTrigger asChild>
+              <CloseButton size="sm" />
+            </Dialog.CloseTrigger>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
+    </Dialog.Root>
+  );
+}
+
+function failureMessage(error: unknown): string {
+  if (isApiError(error)) return error.code === "network_error" ? "Network error. Please try again." : error.message;
+  return error instanceof Error && error.message ? error.message : "The recipe could not be saved.";
+}
+
+/**
+ * The Recipe picker wired to the form and the Recipes API. Saving never starts
+ * or blocks the import: it shows a toast, and the refreshed Recipe matches the
+ * form, so Modified clears.
+ */
+export function RecipeSetup({
+  form,
+  context,
+  looks,
+  brand,
+  variant,
+}: {
+  form: UploadRecipeForm;
+  context: UploadRecipeContext;
+  looks: RecipeLooks;
+  brand?: ReactNode;
+  variant?: "pair" | "bar";
+}) {
+  const runtime = useApiRuntime();
+  const { scope } = useIntake();
+  const bootstrap = useWorkspaceBootstrap(scope);
+  const canEdit = bootstrap.data?.capabilities["content.edit"] ?? false;
+  const [busy, setBusy] = useState(false);
+  // One idempotency key per new Recipe, kept through a failed or lost attempt.
+  const [createIntent, setCreateIntent] = useState<Intent<ParsedRecipeInput>>(() => runtime.createIntent<ParsedRecipeInput>());
+  const actions = createRecipesActions(runtime.transport, scope);
+  const refresh = () => invalidateAfterRecipeChange(runtime.queryClient, scope);
+  const { drift } = form;
+  const source = drift.kind === "none" ? null : drift.source;
+
+  async function update() {
+    if (source?.kind !== "recipe") return;
+    const recipe = source.recipe;
+    const result = recipeInputFromForm(form.state.settings, recipe, recipe.name);
+    if ("error" in result) return void toaster.create({ type: "error", title: "Recipe not saved", description: result.error });
+    setBusy(true);
+    try {
+      const updated = await actions.update(recipe.id, { ...recipeChanges(result.input, recipe, false), expectedRevision: recipe.revision });
+      await refresh();
+      toaster.create({ type: "success", title: "Recipe updated", description: updated.name });
+      const warnings = recipeWarningSchema.array().safeParse(updated.warnings);
+      const warning = warnings.success ? describeRecipeWarnings(warnings.data) : null;
+      if (warning) toaster.create({ type: "warning", title: "Some rules can't propose posts", description: warning });
+    } catch (error) {
+      if (isApiError(error) && error.code === "recipe_revision_conflict") {
+        await refresh();
+        toaster.create({ type: "error", title: "Recipe changed elsewhere", description: "It has been reloaded. Check your settings and update it again." });
+      } else {
+        toaster.create({ type: "error", title: "Recipe not saved", description: failureMessage(error) });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAs(name: string): Promise<boolean> {
+    const result = recipeInputFromForm(form.state.settings, recipeSaveBase(source), name);
+    if ("error" in result) {
+      toaster.create({ type: "error", title: "Recipe not saved", description: result.error });
+      return false;
+    }
+    setBusy(true);
+    try {
+      const created = await actions.create(result.input, createIntent.keyFor(result.input));
+      createIntent.complete();
+      setCreateIntent(runtime.createIntent<ParsedRecipeInput>());
+      await refresh();
+      form.adopt({ kind: "recipe", id: created.id });
+      toaster.create({ type: "success", title: "Recipe created", description: created.name });
+      return true;
+    } catch (error) {
+      toaster.create({ type: "error", title: "Recipe not saved", description: failureMessage(error) });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <RecipeSetupView
+      options={recipeOptions(context.recipes, context.defaultRecipeId, looks)}
+      value={form.state.choice}
+      drift={drift}
+      brandUnavailable={form.unavailableBrandId !== null}
+      canEdit={canEdit}
+      busy={busy}
+      onChoose={form.choose}
+      onReset={() => form.choose(form.state.choice)}
+      onUpdate={() => void update()}
+      onSaveAs={saveAs}
+      brand={brand}
+      variant={variant}
+    />
   );
 }

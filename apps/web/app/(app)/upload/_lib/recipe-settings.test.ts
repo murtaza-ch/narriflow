@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildGenerationContentPack } from "@narriflow/validators";
+import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
 import { buildUploadGenerationContext } from "./content-pack-form";
-import { recipeFormSettings } from "./recipe-settings";
+import { blankFormSettings, blankSaveBase, formDiffers, recipeFormSettings, recipeInputFromForm } from "./recipe-settings";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -36,5 +36,99 @@ describe("filling the setup form from a Recipe", () => {
     });
     expect(submitted.languageCode).toBe("en");
     expect(submitted.contentPack).toMatchObject({ clipCountTarget: 8, clipLengthPreset: "30_to_60s", autoHook: false, removeSilences: true, removeFillerWords: false, addEmojis: true, defaultAspectRatio: "9:16" });
+  });
+});
+
+function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
+  return {
+    id: "00000000-0000-4000-8000-0000000000e1",
+    workspaceId: "00000000-0000-4000-8000-0000000000c1",
+    name: "Weekly show",
+    revision: 2,
+    brandProfileId: BRAND_PROFILE_ID,
+    languageCode: "en",
+    contentPack: {
+      ...buildGenerationContentPack({ clipCountTarget: 6, clipLengthPreset: "30_to_60s", defaultAspectRatio: "1:1", removeSilences: true }),
+      // Tuned by hand outside the form: a save must keep it.
+      maxDurationSec: 75,
+      toneConstraints: ["punchy", "warm"],
+    },
+    finishing: finishingSettingsSchema.parse({ topClips: 3, delivery: "ready_to_review" }),
+    ruleCount: 0,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("drift between the form and its Recipe", () => {
+  test("an untouched form matches the Recipe it was filled from", () => {
+    const settings = recipeFormSettings(recipe());
+    expect(formDiffers(settings, recipeFormSettings(recipe()))).toBe(false);
+  });
+
+  test("any Recipe field the form holds marks it changed, including the format", () => {
+    const base = recipeFormSettings(recipe());
+    expect(formDiffers({ ...base, languageCode: "fr" }, base)).toBe(true);
+    expect(formDiffers({ ...base, clip: { ...base.clip, defaultAspectRatio: "9:16" } }, base)).toBe(true);
+    expect(formDiffers({ ...base, clip: { ...base.clip, clipCountTarget: 7 } }, base)).toBe(true);
+    expect(formDiffers({ ...base, clip: { ...base.clip, mode: "caption_only" } }, base)).toBe(true);
+  });
+
+  test("the brand never marks the Recipe changed on its own", () => {
+    const base = recipeFormSettings(recipe());
+    expect(formDiffers({ ...base, brandProfileId: null }, base)).toBe(false);
+  });
+
+  test("writing the same settings differently is no change: tone spacing, platform order, trailing spaces, empty lists the submit fills in", () => {
+    const base = recipeFormSettings(recipe());
+    expect(formDiffers({ ...base, clip: { ...base.clip, toneConstraints: "punchy,warm " } }, base)).toBe(false);
+    expect(formDiffers({ ...base, clip: { ...base.clip, platformTargets: [...base.clip.platformTargets].reverse() } }, base)).toBe(false);
+    expect(formDiffers({ ...base, clip: { ...base.clip, specificMoments: "  " } }, base)).toBe(false);
+    const plain = blankFormSettings("clip", null);
+    expect(formDiffers({ ...plain, clip: { ...plain.clip, toneConstraints: "", platformTargets: [] } }, plain)).toBe(false);
+  });
+});
+
+describe("saving the form as a Recipe", () => {
+  test("round trip: the saved input fills the form back exactly as it was", () => {
+    const saved = recipe();
+    const form = recipeFormSettings(saved);
+    const edited = {
+      ...form,
+      languageCode: "es",
+      brandProfileId: null,
+      clip: { ...form.clip, clipCountTarget: 12, clipLengthPreset: "under_30s" as const, defaultAspectRatio: "16:9" as const, addEmojis: true, specificMoments: "the demo", toneConstraints: "calm, clear" },
+    };
+    const result = recipeInputFromForm(edited, saved, saved.name);
+    if ("error" in result) throw new Error(result.error);
+    const filledBack = recipeFormSettings({ ...result.input, languageCode: result.input.languageCode ?? null, brandProfileId: result.input.brandProfileId ?? null });
+    expect(filledBack).toEqual(edited);
+    expect(formDiffers(filledBack, edited)).toBe(false);
+  });
+
+  test("what the form does not hold carries over from the Recipe being updated", () => {
+    const saved = recipe();
+    const form = recipeFormSettings(saved);
+    const result = recipeInputFromForm({ ...form, clip: { ...form.clip, addEmojis: true } }, saved, saved.name);
+    if ("error" in result) throw new Error(result.error);
+    expect(result.input.finishing).toEqual(saved.finishing);
+    // The length did not change, so its hand-tuned range stays.
+    expect(result.input.contentPack.maxDurationSec).toBe(75);
+    expect(result.input.contentPack.toneConstraints).toEqual(["punchy", "warm"]);
+    expect(result.input.name).toBe("Weekly show");
+  });
+
+  test("a new Recipe from a form with no Recipe has no Finishing and the name given", () => {
+    const result = recipeInputFromForm(blankFormSettings("caption_only", BRAND_PROFILE_ID), blankSaveBase(), "  Captions  ");
+    if ("error" in result) throw new Error(result.error);
+    expect(result.input).toMatchObject({ name: "Captions", brandProfileId: BRAND_PROFILE_ID, languageCode: null, finishing: null });
+    expect(result.input.contentPack.mode).toBe("caption_only");
+  });
+
+  test("settings a Recipe cannot hold say what to fix instead of saving", () => {
+    const form = blankFormSettings("clip", null);
+    const result = recipeInputFromForm({ ...form, clip: { ...form.clip, clipCountTarget: 40 } }, blankSaveBase(), "Too many");
+    expect(result).toEqual({ error: "Clips per video must be between 3 and 30." });
   });
 });

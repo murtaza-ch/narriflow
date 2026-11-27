@@ -23,7 +23,7 @@ A Recipe that an Autopilot rule uses can't be deleted. Move the rule to another 
 
 ## Use a Recipe
 
-- **Importing in Narriflow.** Choose a Recipe at the top of the import form. It fills in the language, Brand Profile and clip settings. You can still change any of them, and the import uses what the form shows.
+- **Importing in Narriflow.** The Recipe and the brand sit side by side at the top of the import form; the Workspace's default Recipe is already chosen. A Recipe fills in the language, Brand Profile, format and clip settings, and you can start from a starter too. You can still change any of them, and the import uses what the form shows. When you change a setting the Recipe reads **Modified**: **Update recipe** saves the change into it, **Save as new recipe** keeps the original, and **Reset** puts the Recipe's settings back. Changing only the brand doesn't count as a change to the Recipe.
 - **Autopilot.** Every rule uses one Recipe. Pick it when you create or edit the rule. Editing the Recipe changes what the rule imports next; episodes it already imported are untouched. If the Recipe's Brand Profile can't be applied, the rule pauses and says why. Choose another Recipe, or fix the profile and turn the rule back on.
 - **The API and your assistants.** Send `recipeId` instead of `brandProfileId`, `generation` and `finishing` when you submit a video, open an upload or generate clips. List Recipes with `GET /recipes` or `narriflow_list_recipes`. Sending a Recipe together with those settings is refused.
 

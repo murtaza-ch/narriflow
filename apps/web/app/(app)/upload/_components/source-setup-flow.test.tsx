@@ -18,8 +18,8 @@ function render(canContinue: boolean, blockedReason: string | null) {
         blockedReason={blockedReason}
         locked={false}
         onChangeSource={() => {}}
-        configuration={() => null}
-        actions={() => null}
+        configuration={null}
+        actions={null}
       />
     </ChakraProvider>,
   );

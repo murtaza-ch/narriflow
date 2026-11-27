@@ -6,14 +6,15 @@ import type {
   BrandTemplateSummary,
   GenerationMode,
   LinkProviderId,
-  RecipeSnapshot,
 } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
 import {
-  DEFAULT_LINK_CONFIGURE_STATE,
   linkConfigureStateFromContentPack,
   type LinkConfigureState,
 } from "../_lib/link-content-pack";
+import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
+import type { UploadBrandProfile } from "./brand-template-picker";
+import type { RecipeLooks } from "./recipe-picker";
 import type { DrivePick } from "../_lib/google-drive-picker";
 import type { IngestStageStatus } from "../_lib/use-ingest-stream";
 import { CommitStep, type CommitStepResult } from "./commit-step";
@@ -33,8 +34,10 @@ export interface UploadUsageSummary {
 }
 
 interface LinkImportFlowProps {
-  /** Saved Recipes the first step can fill its form from. */
-  recipes: RecipeSnapshot[];
+  /** The upload form, filled from a Recipe; Commit edits it and Configure starts from it. */
+  recipeForm: UploadRecipeForm;
+  recipeContext: UploadRecipeContext;
+  recipeLooks: RecipeLooks;
   linkUrl: string;
   linkProvider: LinkProviderId;
   brandTemplates: {
@@ -42,15 +45,7 @@ interface LinkImportFlowProps {
     mine: BrandTemplateSummary[];
     defaultId: string | null;
   };
-  brandProfiles: {
-    items: Array<{
-      id: string;
-      name: string;
-      defaultTemplateId: string | null;
-      templates: Array<{ id: string; name: string }>;
-    }>;
-    defaultId: string | null;
-  };
+  brandProfiles: { items: UploadBrandProfile[]; defaultId: string | null };
   usageSummary: UploadUsageSummary;
   /** Present when the page mounted with `?project=<id>` — skips Step 1
    *  entirely and rehydrates Step 2 from the resumed draft. */
@@ -67,7 +62,9 @@ interface LinkImportFlowProps {
  * upload-shell state used by the untouched file/RSS flows.
  */
 export function LinkImportFlow({
-  recipes,
+  recipeForm,
+  recipeContext,
+  recipeLooks,
   linkUrl,
   linkProvider,
   brandTemplates,
@@ -87,15 +84,9 @@ export function LinkImportFlow({
   const [title, setTitle] = useState(resumeData?.title ?? "");
   const [languageCode, setLanguageCode] = useState(resumeData?.languageCode ?? "auto");
   const [mode, setMode] = useState<GenerationMode>(resumeData?.contentPack.mode ?? "clip");
-  const [step2State, setStep2State] = useState<LinkConfigureState>(() =>
-    resumeData
-      ? linkConfigureStateFromContentPack(resumeData.contentPack)
-      : {
-          ...DEFAULT_LINK_CONFIGURE_STATE,
-          mode: "clip",
-          processingStartSec: null,
-          processingEndSec: null,
-        },
+  // A resumed draft reopens as saved; a fresh one is set from the form at Commit.
+  const [step2State, setStep2State] = useState<LinkConfigureState | null>(() =>
+    resumeData ? linkConfigureStateFromContentPack(resumeData.contentPack) : null,
   );
   const [ingestStatus, setIngestStatus] = useState<IngestStageStatus>(
     resumeData?.ingestStatus ?? "queued",
@@ -122,12 +113,12 @@ export function LinkImportFlow({
     setTitle(result.title);
     setLanguageCode(result.languageCode);
     setMode(result.mode);
-    setStep2State((current) => ({
-      ...current,
+    setStep2State({
+      ...recipeForm.state.settings.clip,
       mode: result.mode,
       processingStartSec: result.processingStartSec,
       processingEndSec: result.processingEndSec,
-    }));
+    });
     setSourceMediaUrl(linkUrl);
     setIngestStatus("queued");
     setIngestErrorCode(null);
@@ -137,13 +128,14 @@ export function LinkImportFlow({
     router.replace(`/upload?project=${result.projectId}`, { scroll: false });
   }
 
-  if (step === "commit" || !projectId) {
+  if (step === "commit" || !projectId || !step2State) {
     return (
       <CommitStep
         linkUrl={linkUrl}
         linkProvider={linkProvider}
-        recipes={recipes}
-        onRecipeApplied={(clip) => setStep2State((current) => ({ ...current, ...clip }))}
+        recipeForm={recipeForm}
+        recipeContext={recipeContext}
+        recipeLooks={recipeLooks}
         brandTemplates={brandTemplates}
         brandProfiles={brandProfiles}
         usageSummary={usageSummary}
