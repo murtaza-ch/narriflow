@@ -13,8 +13,8 @@ import { sampleFrames } from "../frames";
  * its right half with a hard black shadow; a cue without a hero gets a slim black tape tilted the
  * other way with the words in white. The tape wipes away toward the right as the next cue starts.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`
- * and a scratch probe of `offsetLeft/Top`): the band is 1420 px wide (170 px past each frame edge) and
+ * Geometry is the sample's, read from its layout in Chrome
+ * (and a scratch probe of `offsetLeft/Top`): the band is 1420 px wide (170 px past each frame edge) and
  * 1.5 cap heights tall (155 px at 150 px Archivo Black), tilted -4 degrees about its centre, which sits on the
  * anchor line (y 1300); the hero's baseline is half a cap height under the band's centre; the lead row's
  * bottom is 22 px above the band and starts 440 px left of centre, the tail row's top is 34 px below it and ends

@@ -4,7 +4,7 @@ import { CAPTION_SCENE_NAMES } from "@narriflow/validators";
 import { demoCues, parseDemoScript, sceneEdgeDemo, SCENE_EDGE_DEMOS } from "./demo";
 import { CAPTION_SCENE_PROGRAMS, captionSceneDemo, captionSceneStillMs } from "./registry";
 
-const HARNESS = new URL("../../../.scratch/caption-templates-v2/samples/harness.js", import.meta.url).pathname;
+const HARNESS = new URL("../../../.scratch/caption-game-samples/samples/harness.js", import.meta.url).pathname;
 
 describe("demo script parser", () => {
   test("Reveal's sample timings, to the ms (the sample player's own numbers)", () => {

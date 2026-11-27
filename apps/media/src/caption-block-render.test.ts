@@ -26,7 +26,7 @@ import { captionBlockGeometry, renderCaptionTrack } from "./caption-ass";
  * Caption Block words over the real ffmpeg/libass (spec section 11). Every
  * word of every fixture case must be drawn where the shared geometry put it,
  * settled and 100 ms into its entrance. The method is the ticket 02 parity
- * method (`.scratch/dynamic-captions/references/proof/parity.ts`):
+ * method of the dynamic captions look proof:
  *
  * - Baseline, from the event and the pose, not from pixels. libass's baseline
  *   comes from the word's text event alone: `\an5` centres the line box on

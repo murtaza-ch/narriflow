@@ -1,5 +1,5 @@
 /**
- * Gate G1 for caption emphasis (spec `.scratch/dynamic-captions/spec.md`):
+ * Gate G1 for caption emphasis (dynamic captions spec):
  * blind pick sheets from real transcripts, then agreement of the scorer and
  * the baseline with the labels.
  *

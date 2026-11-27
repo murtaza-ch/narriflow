@@ -13,7 +13,7 @@ import { sampleFrames } from "../frames";
  * drumroll through the pause, then the line slams onto a yellow starburst with a shock ring. The signal is
  * read from timings alone (`detectPunchlines`).
  *
- * Geometry is the sample's, read in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): a word is a
+ * Geometry is the sample's, read in Chrome: a word is a
  * `line-height: 1.06` block (its baseline `lineBaseline(size)` below the top), a row is a baseline-aligned flex
  * row with a gap of 0.24 of the row's size (rounded), rows stack with 2 px between them (none on a punchline)
  * and the stack is centred on the anchor line (y 1290). The burst, the ring, the dots and the group's kick all

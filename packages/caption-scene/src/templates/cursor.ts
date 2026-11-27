@@ -13,7 +13,7 @@ import { arcPath, ellipsePath, pathBounds, polylinePath, rectPath, roundedRectPa
  * yellow chip that a mouse pointer drags open; and one UI sticker (a power toggle or a pointer tile) pops on the card's
  * corner.
  *
- * Geometry is the sample's, read in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): a flex-wrap card of
+ * Geometry is the sample's, read in Chrome: a flex-wrap card of
  * `max-width 920` padded 58 / 50 / 40 / 50 px, words 20 px apart in rows 6 px apart, Inter Tight ExtraBold 76 px
  * (-0.035 em) in 96 px slits (baseline 66 px into the line box), the hero Instrument Serif italic 112 px (-0.015 em,
  * `line-height: .92`) on a chip that is the box 20 px wider each side and 4 px under its top, the card centred on y 1290.

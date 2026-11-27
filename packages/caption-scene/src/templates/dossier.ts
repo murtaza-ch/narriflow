@@ -12,7 +12,7 @@ import { sampleFrames } from "../frames";
  * a red rubber stamp, a pause before a word makes its bar blink like a cursor, and the strips roll in and
  * out behind a shared vertical edge.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * a strip is the row's words in Courier Prime Bold 72 px (uppercase, 0.02 em tracking, a 0.62 em gap, each
  * word's box 0.02 em narrower than its advance) padded 17 x 11 px; a second strip sits 12 px lower and 22 px
  * to the right; the sample left-aligns the block at x 92, Narriflow centres it on the anchor (x 540, the line y 1300). A bar covers its

@@ -12,7 +12,7 @@ import { sampleFrames } from "../frames";
  * and two sliced bands, four brackets lock onto it, a scanline reads it once, and on exit everything
  * collapses vertically (the hero to a 4 px line, then gone).
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * a support row is JetBrains Mono at 52 px (64 px when the cue has no hero) in cells of 0.6 em, centred
  * on its final width so typing never shifts it; the hero's "cap box" is a fixed 0.165 / 0.705 em slice of
  * a Chakra Petch line box (the sample's own constants), centred on y 1340, and its baseline sits

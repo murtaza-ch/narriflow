@@ -12,8 +12,8 @@ import { pathBounds } from "../shapes";
  * pointing at it; a cue without a hero gets an underline. Every mark is revealed by a wipe, and the
  * whole cue fades in 120 ms.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`
- * and a probe of the marks' paths): a word's wipe box is its box padded 0.2 em on every side; rows are
+ * Geometry is the sample's, read from its layout in Chrome
+ * (and a probe of the marks' paths): a word's wipe box is its box padded 0.2 em on every side; rows are
  * flex rows with a 0.3 em gap and sit at the sample's `cy` lines; a `line-height: 1` box puts the
  * baseline at 0.83 em (Caveat Brush) and 0.896 em (Permanent Marker, from the face's ascent and
  * descent). All of it is computed in the sample's 1080 x 1920 px and mapped through `sceneSpace`.

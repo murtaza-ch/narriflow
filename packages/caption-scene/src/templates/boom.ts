@@ -13,7 +13,7 @@ import { sampleFrames } from "../frames";
  * the support words pop around it like lettering (Lilita One, a thick black outline and a hard shadow). A cue
  * without a hero is two rows of bigger lettering with a smaller burst behind its last word.
  *
- * Geometry is the sample's, read in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): the hero is sized
+ * Geometry is the sample's, read in Chrome: the hero is sized
  * so its glyphs span 790 px (at most 230 px), its baseline 0.7045 em below the top of its `line-height: 1` box,
  * the box dropped 0.06 em under the hero's centre line; the burst is an ellipse of `min(470, w / 2 + 130)` by
  * `0.62 F + 118` px; the lead row sits `ry - 6` above the hero's centre and the tail `ry - 2` below, the block

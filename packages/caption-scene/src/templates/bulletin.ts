@@ -11,7 +11,7 @@ import { rectPath } from "../shapes";
  * grows down the block's left side, stacked square plates wipe in beside it, and every word rises inside its plate on
  * its spoken beat. A number hero counts up from zero while a white rule draws under it.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * the block's left edge is x 84, the bar is 14 wide and 8 clear of the plates, a plate is its row padded 28 px at the
  * sides (hero 34) and 0.22 / 0.26 em above and below (hero 26 / 28 around a cap-tight box), words in a plate are
  * 0.26 em apart, plates touch, and the block is centred on y 1320. A word rises 140 % of its box out of the plate's

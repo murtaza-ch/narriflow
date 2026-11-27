@@ -14,7 +14,7 @@ import { pathBounds, polylinePath } from "../shapes";
  * that stacks two fading echoes below itself, and a lime asterisk spins in at its corner. A cue without a key word stays light
  * and gets lime angle brackets.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): light words
+ * Geometry is the sample's, read from its layout in Chrome: light words
  * 74 px with a 1.12 line box (baseline 68 px into it, 0.9189 em), 0.01 em letter spacing, 0.42 em apart, wrapped greedily at
  * 760 px; the key word fits 880 px (at most 170 px, baseline 0.8706 em into its `line-height: 1` box, -0.02 em), its stack is
  * `0.84 em x 3 + 0.12 em` tall so the echoes' room is part of the block, 14 px under a lead row and 6 px over a tail; the block

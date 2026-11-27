@@ -11,7 +11,7 @@ import { sampleFrames } from "../frames";
  * Aura (`samples/templates/44-aura.js`): dark plum words drift into focus on three soft orbs of pink, periwinkle and
  * peach light that sit behind the caption, drift, swell with each word and draw together behind the hero.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): support
+ * Geometry is the sample's, read from its layout in Chrome: support
  * words Inter Tight Medium 58 px (74 px in a cue without a hero, two rows by count), the hero Instrument Serif Regular
  * 210 px fitted to 760 px, rows 1.22 em apart, words 0.27 em apart; a word's baseline is 0.862 em (Inter Tight) and
  * 0.838 em (Instrument Serif) below the top of its `line-height: 1` box.

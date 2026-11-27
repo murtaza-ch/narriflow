@@ -2,10 +2,10 @@
  * Sample | export | Studio, side by side, for a Scene Style at chosen times, and how far the export
  * and the Studio are from each other.
  *
- *   bun .scratch/motion-captions/tools/triptych.ts <sceneId> <tMs...> [--studio http://localhost:3290] [--no-studio] [--edge <kind>] [--out <dir>]
+ *   bun apps/media/scripts/caption-scene-triptych.ts <sceneId> <tMs...> [--studio http://localhost:3290] [--no-studio] [--edge <kind>] [--out <dir>]
  *
  * Columns (each 540x960, the 1080x1920 frame halved):
- *   sample  the sample template frozen at t (`.scratch/caption-templates-v2/samples/shot.sh`)
+ *   sample  the sample template frozen at t, when its HTML sample still exists
  *   export  the real ASS writer + ffmpeg/libass over the sample's background (`caption-scene-frames.ts`)
  *   studio  the real `CaptionScenePainter` on `/prototype/caption-parity?scene=` over the Studio's copy
  *           of that background; needs `bunx next dev` in apps/web (default http://localhost:3290)
@@ -145,7 +145,9 @@ export async function triptych(input: {
   const bg = meta.backdrop;
   const file = SAMPLE_FILES[scene];
   const edge = input.edge;
-  if (!edge) {
+  // The HTML samples were removed once every style shipped; the sample panel stays blank when its file is gone.
+  const hasSample = !edge && existsSync(join(SAMPLES, "templates", `${file}.js`));
+  if (hasSample) {
     const run = spawnSync(join(SAMPLES, "shot.sh"), [`${file}.js`, ...times.map(String)], { encoding: "utf8" });
     if (run.status !== 0) throw new Error(`shot.sh failed: ${run.stderr}`);
   }
@@ -157,7 +159,7 @@ export async function triptych(input: {
     const exportPng = join(work, `export-${t}.png`);
     burnSceneFrame({ ass: assPath, background: bg, canvas: demo.canvas, tMs: t, output: exportPng });
     const panels: OverlayOptions[] = [];
-    const sample = edge ? null : join(SAMPLES, "../shots", `${file}-${t}.png`);
+    const sample = hasSample ? join(SAMPLES, "../shots", `${file}-${t}.png`) : null;
     const cell = async (path: string | null, left: number) => {
       const input = path ? await sharp(path).resize(540, 960).toBuffer() : await sharp({ create: { width: 540, height: 960, channels: 3, background: "#222" } }).png().toBuffer();
       panels.push({ input, left, top: 0 });

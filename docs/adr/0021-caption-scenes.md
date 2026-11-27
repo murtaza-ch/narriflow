@@ -1,6 +1,6 @@
 # Scene Styles are programs; both renderers only measure and paint a shared Caption Scene
 
-**Status:** accepted by the owner, 2026-11-20, with the motion captions specification (`.scratch/motion-captions/spec.md`).
+**Status:** accepted by the owner, 2026-11-20, with the motion captions specification (the working spec was removed once the styles shipped).
 
 Dynamic Styles are data (`CAPTION_DYNAMIC_STYLES`): a Caption Block lays out one cue, and two painters read the same table. The sixteen templates of the second caption wave are not data. They are shapes that travel between words, per-letter pieces, cue exits, the previous and next cue on screen, speaker sides, and detectors over the words (pauses, lists, numbers, speech rate). Writing each effect twice, once as ASS and once as DOM, would never stay in sync (ADR 0020 named this cost and kept effects few).
 

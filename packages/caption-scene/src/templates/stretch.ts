@@ -10,7 +10,7 @@ import type { Piece, TextPiece } from "../scene";
  * up out of the floor, squashed flat and wide, stretching to full height with a little overshoot and shoving the line
  * above it out of the way. On exit everything squashes back into the floor.
  *
- * Geometry is the sample's, read in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): Dela Gothic One, the line
+ * Geometry is the sample's, read in Chrome: Dela Gothic One, the line
  * 66 px (84 px without a hero), centred words that wrap inside a 920 px zone, 0.26 em between words and 0.08 em between
  * rows; the hero at most 270 px, fitted to 880 px, its `line-height: 0.86` box pivoting at 88 % of its height; the line
  * rides 22 px above the hero's cap line on the hero's current height; the finished block is centred on y 1290.

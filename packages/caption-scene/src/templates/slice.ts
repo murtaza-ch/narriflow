@@ -12,7 +12,7 @@ import { pathBounds, roundedRectPath, starPath } from "../shapes";
  * an acid-lime "pixel staircase" plate that snakes in one rounded cell at a time, each letter turning from white to ink as
  * the snake passes under it. A cue with no hero ends on a slowly turning lime starburst sticker.
  *
- * Geometry is the sample's, read in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): Inter Tight ExtraBold 106 px
+ * Geometry is the sample's, read in Chrome: Inter Tight ExtraBold 106 px
  * (-0.035 em), a word is two stacked copies (top and bottom half) in a 1.28 em box (0.14 em padding), lines 97 px apart
  * (150 px for a hero line), each 66 px further along; the plate is `ceil((word + 84) / 62)` cells of 62 px in two rows,
  * one step out at each end, centred on the word's cap middle; the starburst is a 12-point star (66 / 42 px) at the last
