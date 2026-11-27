@@ -37,7 +37,8 @@ export function BrandKitScreen() {
 
 function BrandKitContent() {
   const { queries, scope } = useBrandApi();
-  const requested = useSearchParams().get("tab");
+  const params = useSearchParams();
+  const requested = params.get("tab");
   const tab: Tab = TABS.includes(requested as Tab) ? (requested as Tab) : "profiles";
   const kitQuery = useQuery(queries.kit());
   const bootstrap = useWorkspaceBootstrap(scope);
@@ -149,7 +150,7 @@ function BrandKitContent() {
         />
 
         {tab === "profiles" ? (
-          <BrandsGallery profiles={profiles} looks={templates.mine} defaultProfileId={defaultProfileId} newBrand={newBrand} planUpgrade={planUpgrade} />
+          <BrandsGallery profiles={profiles} looks={templates.mine} defaultProfileId={defaultProfileId} newBrand={newBrand} planUpgrade={planUpgrade} openNewBrand={params.get("new") === "1"} />
         ) : null}
 
         {tab === "styles" ? (

@@ -63,3 +63,16 @@ export function newBrandDismissal(busy: boolean, onOpenChange: (open: boolean) =
     },
   };
 }
+
+/**
+ * Pressing Create brand: the dialog is locked (`lock`) before the create
+ * starts, in the same event, so Escape or a backdrop click right after the
+ * press can't close it while the write may commit. An empty name or a create
+ * already in flight starts nothing.
+ */
+export function startNewBrand(draft: NewBrandDraft, busy: boolean, handlers: { lock: () => void; start: (draft: NewBrandDraft) => void }): boolean {
+  if (!draft.name.trim() || busy) return false;
+  handlers.lock();
+  handlers.start(draft);
+  return true;
+}

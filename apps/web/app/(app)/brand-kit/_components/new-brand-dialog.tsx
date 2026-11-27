@@ -9,25 +9,27 @@ import { brandLogoContentTypeSchema } from "@narriflow/validators";
 import type { CreateBrandProfileInput } from "@narriflow/api-client/brand";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
+import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { Input } from "@narriflow/ui/components/input";
 import { failureMessage, useBrandApi, useIntent } from "./brand-api";
 import { BrandMark } from "./brand-kit-ui";
 import { logoFileProblem } from "./logo-upload";
-import { createNewBrandSubmitter, NEW_BRAND_COLORS, newBrandDismissal, type NewBrandDeps, type NewBrandDraft } from "./new-brand";
+import { createNewBrandSubmitter, NEW_BRAND_COLORS, newBrandDismissal, startNewBrand, type NewBrandDeps, type NewBrandDraft } from "./new-brand";
 import { BrandColorTiles } from "./profile-fields";
 
 const ACCEPT = brandLogoContentTypeSchema.options.join(",");
 
 /**
  * New brand: a name, three colours and an optional logo. Create makes the
- * brand and opens its studio, where everything else is set.
+ * brand and opens its studio, where everything else is set. It may mount
+ * already open (`/brand-kit?new=1`).
  */
 export function NewBrandDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [busy, setBusy] = useState(false);
   const dismissal = newBrandDismissal(busy, onOpenChange);
   return (
     <Dialog.Root
-      open={open}
+      open={useOpenAfterMount(open)}
       onOpenChange={(details) => dismissal.onOpenChange(details.open)}
       closeOnEscape={dismissal.closeOnEscape}
       closeOnInteractOutside={dismissal.closeOnInteractOutside}
@@ -80,10 +82,13 @@ export function NewBrandForm({ onCancel, onBusyChange }: { onCancel: () => void;
       router.push(`/brand-kit/${created.id}`);
       void invalidate();
     },
-    onError: (error) => setProblem(failureMessage(error, "The brand could not be created.")),
+    onError: (error) => {
+      setProblem(failureMessage(error, "The brand could not be created."));
+      onBusyChange?.(false);
+    },
   });
+  // The studio opens once the brand exists, so a success stays busy.
   const busy = create.isPending || opening;
-  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
 
   function pick(file: File | undefined) {
     if (!file || busy) return;
@@ -98,9 +103,13 @@ export function NewBrandForm({ onCancel, onBusyChange }: { onCancel: () => void;
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!name.trim() || busy) return;
-    setProblem(null);
-    create.mutate({ name, colors, logo: logo?.file ?? null });
+    startNewBrand({ name, colors, logo: logo?.file ?? null }, busy, {
+      lock: () => {
+        setProblem(null);
+        onBusyChange?.(true);
+      },
+      start: (draft) => create.mutate(draft),
+    });
   }
 
   const dropProps = {
@@ -195,7 +204,7 @@ export function NewBrandForm({ onCancel, onBusyChange }: { onCancel: () => void;
             </Field.Root>
           </Flex>
           <Text fontSize="12px" color="fg.subtle" mt="-3">
-            {logo ? logo.file.name : "Drop a logo on the mark, or click it. PNG or SVG, up to 2 MB."}
+            {logo ? logo.file.name : "Drop a logo on the mark, or click it. PNG, SVG, JPEG or WebP, up to 2 MB."}
           </Text>
           <BrandColorTiles colors={colors} onChange={(next) => setColors({ ...next, accentColor: next.accentColor ?? NEW_BRAND_COLORS.accentColor })} disabled={busy} portalled={false} />
           {problem ? (

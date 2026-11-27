@@ -23,12 +23,12 @@ function templatePrisma() {
       return row;
     },
     async findFirst({ where }: { where: { id: string } }) { return rows.get(where.id) ?? null; },
-    async findFirstOrThrow({ where }: { where: { id: string } }) { return rows.get(where.id)!; },
-    async updateMany({ where, data }: { where: { id: string; revision: number }; data: Record<string, unknown> }) {
+    async updateManyAndReturn({ where, data }: { where: { id: string; revision: number }; data: Record<string, unknown> }) {
       const current = rows.get(where.id);
-      if (!current || current.revision !== where.revision) return { count: 0 };
-      rows.set(where.id, { ...current, ...data, revision: (current.revision as number) + 1 });
-      return { count: 1 };
+      if (!current || current.revision !== where.revision) return [];
+      const row = { ...current, ...data, revision: (current.revision as number) + 1 };
+      rows.set(where.id, row);
+      return [row];
     },
     async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
       const row = { ...rows.get(where.id)!, ...data };

@@ -69,7 +69,7 @@ export function BrandTemplatePicker({
         ) : !profileUpgrade?.tier ? (
           // The plan has profiles, the workspace has none yet: say where they come from.
           <Flex asChild align="center" gap="2" h="10" px="3" borderRadius="l2" bg="bg.soft" fontSize="13px" color="fg.muted" _hover={{ bg: "bg.softHover", color: "fg" }}>
-            <Link href="/brand-kit">
+            <Link href="/brand-kit?new=1">
               <Plus size={14} aria-hidden />
               Create a Brand Profile
             </Link>

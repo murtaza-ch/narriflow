@@ -35,4 +35,8 @@ describe("BrandTemplatePicker", () => {
   test("a plan with Brand Profiles shows no upgrade notice", () => {
     expect(render("creator")).not.toContain("need the");
   });
+
+  test("with no brands yet, Create a Brand Profile opens the New brand dialog", () => {
+    expect(render("creator")).toContain('href="/brand-kit?new=1"');
+  });
 });

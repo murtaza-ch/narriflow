@@ -50,15 +50,25 @@ export interface SentCatalogCreate {
  * now lists the name it made; otherwise a new one.
  */
 export function catalogCreate(
-  sent: SentCatalogCreate | null,
+  sent: readonly SentCatalogCreate[],
   target: string,
   presetId: CaptionPresetId,
   body: () => CreateBrandTemplateInput,
   key: (body: CreateBrandTemplateInput) => string,
 ): SentCatalogCreate {
-  if (sent && sent.target === target && sent.presetId === presetId) return sent;
+  const retry = sent.find((attempt) => attempt.target === target && attempt.presetId === presetId);
+  if (retry) return retry;
   const fresh = body();
   return { target, presetId, body: fresh, key: key(fresh) };
+}
+
+/**
+ * Whether a failed create was definitely refused (a 4xx), so nothing was
+ * accepted and nothing is left to replay. A lost connection or response
+ * (status 0), a server failure or an unreadable reply may have committed it.
+ */
+export function wasRefused(error: unknown): boolean {
+  return isApiError(error) && error.status >= 400 && error.status < 500;
 }
 
 type CatalogAction<Open> = Open | { upgrade: UpgradePrompt } | "blocked";
@@ -70,10 +80,10 @@ type CatalogAction<Open> = Open | { upgrade: UpgradePrompt } | "blocked";
  */
 export function catalogActions(
   access: CatalogLooksAccess,
-  sent: SentCatalogCreate | null,
+  sent: readonly SentCatalogCreate[],
   presetId: CaptionPresetId,
 ): { brandUse: CatalogAction<"menu">; duplicate: CatalogAction<"ok"> } {
-  const retrying = (duplicate: boolean) => sent !== null && sent.presetId === presetId && (sent.target === "duplicate") === duplicate;
+  const retrying = (duplicate: boolean) => sent.some((attempt) => attempt.presetId === presetId && (attempt.target === "duplicate") === duplicate);
   const action = <Open,>(blocked: { upgrade: UpgradePrompt | null } | null, open: Open, retry: boolean): CatalogAction<Open> =>
     retry || !blocked ? open : blocked.upgrade ? { upgrade: blocked.upgrade } : "blocked";
   return {
@@ -112,8 +122,9 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
   const [selectedId, setSelectedId] = useState<CaptionPresetId | null>(null);
   // The new look's page opens once it exists; the bar stays busy until then.
   const [opening, setOpening] = useState(false);
-  /** The create sent and not yet confirmed: kept through failures, so its retry replays it. */
-  const [sent, setSent] = useState<SentCatalogCreate | null>(null);
+  /** Creates sent and not yet confirmed: each is kept until it succeeds or is refused, so its retry replays it. */
+  const [sent, setSent] = useState<readonly SentCatalogCreate[]>([]);
+  const forget = (attempt: SentCatalogCreate) => setSent((list) => list.filter((entry) => entry !== attempt));
   const selected = selectedId ? CAPTION_PRESETS.find((named) => named.id === selectedId) ?? null : null;
 
   const create = useMutation({
@@ -121,16 +132,15 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
       const look = await mutations.createTemplate(request.sent.body, request.sent.key);
       return { look, href: request.href(look.id) };
     },
-    onSuccess: ({ href }) => {
+    onSuccess: ({ href }, request) => {
       intent.complete();
-      setSent(null);
+      forget(request.sent);
       setOpening(true);
       router.push(href);
       void invalidate();
     },
-    onError: (error) => {
-      // A refusal was not accepted, so nothing is left to replay; a lost response keeps the create to retry.
-      if (isApiError(error) && error.status < 500) setSent(null);
+    onError: (error, request) => {
+      if (wasRefused(error)) forget(request.sent);
       if (isApiError(error) && error.code === "brand_profile_not_found") {
         toaster.create({ type: "error", title: "That brand is gone", description: "It was deleted in another tab. Choose another brand." });
         void invalidate();
@@ -145,7 +155,7 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
   function send(target: string, body: () => CreateBrandTemplateInput, href: (id: string) => string) {
     if (!selected) return;
     const next = catalogCreate(sent, target, selected.id, body, (fresh) => intent.keyFor(fresh));
-    setSent(next);
+    setSent((list) => (list.includes(next) ? list : [...list, next]));
     create.mutate({ sent: next, href });
   }
 

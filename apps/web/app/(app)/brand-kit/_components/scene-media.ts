@@ -214,12 +214,19 @@ export function sceneUpdate(
 /**
  * What an edit says about the role's default: only a switch the person
  * changed, so a rename can't take the default back from a scene another tab
- * made the default. Clearing a default works on every plan; setting one needs
- * defaults. An inline scene is never a default.
+ * made the default. A new role is a slot the scene doesn't hold yet, so a
+ * checked switch asks for it (the server takes it out of the old slot).
+ * Clearing a default works on every plan; setting one needs defaults. An
+ * inline scene is never a default.
  */
-export function sceneDefaultUpdate(draft: Pick<SceneDraft, "role" | "makeDefault">, scene: { isDefault: boolean }, canManageDefaults: boolean): { makeDefault?: boolean } {
+export function sceneDefaultUpdate(
+  draft: Pick<SceneDraft, "role" | "makeDefault">,
+  scene: { role: SceneTemplateRole; isDefault: boolean },
+  canManageDefaults: boolean,
+): { makeDefault?: boolean } {
   if (draft.role === "inline") return scene.isDefault ? { makeDefault: false } : {};
-  if (draft.makeDefault === scene.isDefault || (draft.makeDefault && !canManageDefaults)) return {};
+  const holdsSlot = draft.role === scene.role && scene.isDefault;
+  if (draft.makeDefault === holdsSlot || (draft.makeDefault && !canManageDefaults)) return {};
   return { makeDefault: draft.makeDefault };
 }
 

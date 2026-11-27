@@ -365,17 +365,19 @@ export class BrandTemplateService {
     data.captionPreset = nextCaption as unknown as Prisma.InputJsonValue;
 
     // The revision guard: an edit made from an older read (a restored draft,
-    // another tab) is refused instead of undoing the newer save.
-    const written = await prisma.brandTemplate.updateMany({
+    // another tab) is refused instead of undoing the newer save. The answer is
+    // the row this statement wrote (`UPDATE … RETURNING`), never a later read
+    // that could carry another tab's revision with this editor's values.
+    const [written] = await prisma.brandTemplate.updateManyAndReturn({
       where: { id, revision: parsed.expectedRevision, workspaceId: scope.workspaceId, deletedAt: null },
       data,
     });
-    if (written.count === 0) {
+    if (!written) {
       const live = await prisma.brandTemplate.count({ where: { id, workspaceId: scope.workspaceId, deletedAt: null } });
       if (!live) throw new BrandTemplateNotFoundError();
       throw new BrandTemplateConflictError();
     }
-    return toSummary(await prisma.brandTemplate.findFirstOrThrow({ where: { id } }));
+    return toSummary(written);
   }
 
   async softDelete(scope: ActorScope, id: string): Promise<void> {

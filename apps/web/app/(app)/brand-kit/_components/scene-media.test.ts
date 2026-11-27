@@ -150,17 +150,28 @@ describe("editing a scene", () => {
   });
 
   test("the default switch is sent only when the person changed it", () => {
-    const opener = { isDefault: true };
+    const opener = { role: "intro" as const, isDefault: true };
     // Another tab made a different intro the default since this opened: an untouched switch says nothing.
     expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, opener, true)).toEqual({});
     expect(sceneDefaultUpdate({ ...opened(), makeDefault: false }, opener, true)).toEqual({ makeDefault: false });
-    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { isDefault: false }, true)).toEqual({ makeDefault: true });
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { role: "intro" as const, isDefault: false }, true)).toEqual({ makeDefault: true });
     // Setting a default needs the plan; clearing one does not.
-    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { isDefault: false }, false)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { role: "intro" as const, isDefault: false }, false)).toEqual({});
     expect(sceneDefaultUpdate({ ...opened(), makeDefault: false }, opener, false)).toEqual({ makeDefault: false });
     // An inline scene is never a default.
     expect(sceneDefaultUpdate({ ...opened(), role: "inline", makeDefault: true }, opener, true)).toEqual({ makeDefault: false });
-    expect(sceneDefaultUpdate({ ...opened(), role: "inline" }, { isDefault: false }, true)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), role: "inline" }, { role: "intro" as const, isDefault: false }, true)).toEqual({});
+  });
+
+  test("moving a default scene to the other role sends the switch for its new slot", () => {
+    const opener = { role: "intro" as const, isDefault: true };
+    // The default intro becomes an outro with the switch on: it becomes the default outro.
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: true }, opener, true)).toEqual({ makeDefault: true });
+    // With the switch off, the role change alone takes it out of the intro slot.
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: false }, opener, true)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: true }, { role: "intro", isDefault: false }, true)).toEqual({ makeDefault: true });
+    // Setting a default still needs the plan.
+    expect(sceneDefaultUpdate({ ...opened(), role: "outro", makeDefault: true }, opener, false)).toEqual({});
   });
 
   test("a new scene fades in and out", () => {
