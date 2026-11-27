@@ -507,9 +507,10 @@ const INHERITED_STUDIO_LOGO = {
 /**
  * Applies the exact Brand Template reducer policy used by single-clip Studio:
  * template caption fields win, while the clip's hand-positioned caption X/Y
- * and font size remain local. Applying the Project Brand Profile additionally
- * clears per-clip logo presentation overrides so the Project's frozen logo
- * snapshot is authoritative again.
+ * and font size remain local. A style without a saved look (a logo-only
+ * brand, null `templateId`) leaves captions alone. Applying the Project Brand
+ * Profile additionally clears per-clip logo presentation overrides so the
+ * Project's frozen logo snapshot is authoritative again; Apply Style keeps them.
  */
 export function applyCampaignStyleChange(
   document: EditorDocument,
@@ -517,7 +518,7 @@ export function applyCampaignStyleChange(
   resetLogoToProject: boolean,
 ): EditorDocument {
   let next = document;
-  if (style) {
+  if (style?.templateId) {
     const captionPreset = {
       ...document.captionPreset,
       ...style.captionPreset,
@@ -1499,7 +1500,8 @@ export class CampaignOperationService {
             name: frozenProfile.name,
             fingerprint: fingerprint(frozenProfile),
             styleFingerprint: frozenStyle ? fingerprint(frozenStyle) : null,
-            currentStyle: frozenStyle
+            // A logo-only brand has a frozen style but no saved look.
+            currentStyle: frozenStyle?.templateId
               ? {
                   id: frozenStyle.templateId,
                   name: currentStyleName,

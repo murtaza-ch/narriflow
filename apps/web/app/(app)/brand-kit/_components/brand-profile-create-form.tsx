@@ -58,7 +58,7 @@ export function BrandProfileCreateForm({
     create.mutate({
       name,
       slug: slug || slugify(name),
-      identity: { ...colors, primaryLogoAssetId: null, alternateLogoAssetId: null },
+      identity: { ...colors, logo: null },
       voice: { ...voice, audience: voice.audience.trim(), hashtagGuidance: voice.hashtagGuidance.trim() },
       approvalRule: approvalRule as CreateBrandProfileInput["approvalRule"],
     });

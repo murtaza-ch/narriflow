@@ -51,6 +51,14 @@ export function brandMutations(api: BrandApi) {
         client()["brand-profiles"][":id"].$patch({ param: { id: profileId }, json: input }),
       ),
 
+    /**
+     * Presigned: the browser uploads the logo straight to storage, without Clerk
+     * credentials. The returned key reaches the profile through `updateProfile`
+     * (`identity.logo`), the one revision-guarded writer; `identity.logo: null` clears it.
+     */
+    presignLogoUpload: (input: JsonOf<BrandClient["brand-profiles"]["logo"]["presign"]["$post"]>) =>
+      parseResponse(client()["brand-profiles"].logo.presign.$post({ json: input })),
+
     setProfileMembership: (profileId: string, input: BrandProfileMembership) =>
       parseResponse(
         client()["brand-profiles"][":id"].membership.$put({ param: { id: profileId }, json: input }),
@@ -117,10 +125,6 @@ export function brandMutations(api: BrandApi) {
           keyed(idempotencyKey),
         ),
       ),
-
-    /** Presigned: the browser uploads the logo straight to storage, without Clerk credentials. */
-    presignLogoUpload: (input: JsonOf<BrandClient["brand-templates"]["logo"]["presign"]["$post"]>) =>
-      parseResponse(client()["brand-templates"].logo.presign.$post({ json: input })),
 
     // --- Visual assets and fonts (direct-to-storage uploads) -----------
     presignVisualUpload: (input: JsonOf<BrandClient["visual-assets"]["presign-upload"]["$post"]>) =>

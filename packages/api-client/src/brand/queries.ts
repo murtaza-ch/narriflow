@@ -200,21 +200,6 @@ export function brandQueries(api: BrandApi) {
         ...configuration,
       }),
 
-    /** A short-lived signed link; refetched on demand and never kept. */
-    templateLogoUrl: (templateId: string) =>
-      queryOptions({
-        queryKey: key("template-logo-url", templateId),
-        queryFn: ({ signal }) =>
-          parseResponse(
-            client()["brand-templates"][":id"]["logo-url"].$get(
-              { param: { id: templateId } },
-              { init: { signal } },
-            ),
-          ),
-        staleTime: 0,
-        gcTime: GRANT_GC_MS,
-      }),
-
     visualAssets: () =>
       queryOptions({
         queryKey: key("visual-assets"),

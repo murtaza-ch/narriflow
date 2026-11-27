@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Prisma, VisualAsset } from "@prisma/client";
+import type { VisualAsset } from "@prisma/client";
 import {
   reusableAssetSoftDeleteSchema,
   resolvePricingTier,
@@ -415,27 +415,13 @@ export class VisualAssetService {
         WHERE p."workspaceId" = ${scope.workspaceId}::uuid AND ${accessibleProjectSql("p")} AND (
           c."studioEdits" @> jsonb_build_object('visualBroll', jsonb_build_array(jsonb_build_object('asset', jsonb_build_object('id', ${id}::text))))
           OR c."sceneBlocks" @> jsonb_build_array(jsonb_build_object('content', jsonb_build_object('asset', jsonb_build_object('id', ${id}::text)))))`;
-      const identityReferences = await tx.brandProfile.findMany({
-        where: {
-          ...brandOwnerWhere(scope),
-          deletedAt: null,
-          OR: [
-            { visualIdentity: { path: ["primaryLogoAssetId"], equals: id } },
-            { visualIdentity: { path: ["alternateLogoAssetId"], equals: id } },
-          ],
-        },
-        select: { id: true, name: true, visualIdentity: true },
-      });
       // Clips and Scene templates always block; Brand Profiles only when no replacement takes over.
       const usage: VisualAssetUsage = {
         clips: clips.map((clip) => clip.title?.trim() || "Untitled clip"),
         sceneTemplates: asset.sceneTemplates.map((template) => template.name),
         profiles: parsed.replacementId
           ? []
-          : [...new Map([
-              ...asset.profiles.map((membership) => [membership.profileId, membership.profile.name] as const),
-              ...identityReferences.map((profile) => [profile.id, profile.name] as const),
-            ]).values()],
+          : [...new Map(asset.profiles.map((membership) => [membership.profileId, membership.profile.name] as const)).values()],
       };
       if (usage.clips.length + usage.sceneTemplates.length + usage.profiles.length > 0) {
         throw new VisualAssetReferenceError(usage);
@@ -449,15 +435,6 @@ export class VisualAssetService {
           const existing = await tx.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: membership.profileId, assetId: replacement.id } }, select: { id: true } });
           if (existing) await tx.brandProfileAsset.delete({ where: { id: membership.id } });
           else await tx.brandProfileAsset.update({ where: { id: membership.id }, data: { assetId: replacement.id } });
-        }
-        for (const profile of identityReferences) {
-          const identity = profile.visualIdentity as Record<string, unknown>;
-          const nextIdentity = {
-            ...identity,
-            ...(identity.primaryLogoAssetId === id ? { primaryLogoAssetId: replacement.id } : {}),
-            ...(identity.alternateLogoAssetId === id ? { alternateLogoAssetId: replacement.id } : {}),
-          };
-          await tx.brandProfile.update({ where: { id: profile.id }, data: { visualIdentity: nextIdentity as Prisma.InputJsonValue, revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
         }
       }
       await tx.visualAsset.update({ where: { id }, data: { deletedAt: new Date() } });

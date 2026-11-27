@@ -412,7 +412,6 @@ enum GeneratedMediaPromptOrigin {
 }
 
 enum BrandProfileAssetRole {
-  logo
   image
   video
   thumbnail
@@ -2341,11 +2340,6 @@ model BrandTemplate {
   builtInKey      String? @unique
 
   captionPreset Json
-
-  logoStorageKey String?
-  logoPosition   String  @default("bot-right")
-  logoOpacity    Int     @default(80)
-  logoScalePct   Int     @default(15)
 
   primaryColor   String  @default("#FFFFFF")
   secondaryColor String  @default("#00FF88")

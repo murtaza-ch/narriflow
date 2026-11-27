@@ -86,7 +86,7 @@ export function brandOwnerWhere(
 
 export function brandOwnerStoragePrefix(
   scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
-  collection: "visual-assets" | "brand-fonts",
+  collection: "visual-assets" | "brand-fonts" | "brand-logos",
 ): string {
   const owner = resolveBrandOwner(scope);
   return owner.workspaceId

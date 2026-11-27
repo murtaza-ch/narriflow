@@ -58,7 +58,7 @@ const claimConfig = {
 
 const APPROVAL_REQUIRED_SNAPSHOT = {
 	version: 1, profileId: randomUUID(), profileRevision: 1, name: "Approval required",
-	identity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, primaryLogoAssetId: null, alternateLogoAssetId: null },
+	identity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo: null },
 	voice: { audience: "", tone: [], preferredTerms: [], blockedTerms: [], hashtagGuidance: "" },
 	approvalRule: "approval_required", style: null, audio: { music: [], sfx: [] },
 };

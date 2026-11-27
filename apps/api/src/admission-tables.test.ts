@@ -43,7 +43,7 @@ const PRESERVED_LIMITS: ReadonlyArray<readonly [string, "actor" | "workspace", s
   ["POST /projects/:id/content-suite", "actor", "content-suite", 30, 60, "processing.consume"],
   ["POST /social/oauth/facebook-selection/:token", "actor", "facebook-page-selection", 10, 900, "social.manage"],
   ["POST /projects/:id/dubs", "actor", "dubs", 20, 60, "processing.consume"],
-  ["POST /brand-templates/logo/presign", "actor", "logo-presign", 30, 60, "brand.manage"],
+  ["POST /brand-profiles/logo/presign", "actor", "logo-presign", 30, 60, "brand.manage"],
   ["POST /audio-assets/presign-upload", "actor", "audio-asset-presign", 30, 60, "brand.manage"],
   ["POST /upload-sessions/open", "actor", "upload-session-open", 60, 60, "processing.consume"],
   ["POST /upload-sessions/finalize", "actor", "upload-session-finalize", 60, 60, "processing.consume"],

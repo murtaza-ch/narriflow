@@ -156,10 +156,7 @@ async function readBrandChoices(deps: ProjectReadDeps, actor: BrowserActorScope)
     id: profile.id,
     name: profile.name,
     colors: profile.identity,
-    logoUrl:
-      profile.assets.find(
-        (asset) => asset.id === profile.identity.primaryLogoAssetId || asset.role === "logo",
-      )?.accessUrl ?? null,
+    logoUrl: profile.logoUrl,
   }));
 }
 

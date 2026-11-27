@@ -12,6 +12,7 @@ export const brandAdmission = {
   // Only managers see what deleting a profile would affect (the delete dialog).
   "GET /brand-profiles/:id/usage": { kind: "workspace", capability: "brand.manage" },
   "POST /brand-profiles": { kind: "workspace", capability: "brand.manage", deferRateRefusal: true },
+  "POST /brand-profiles/logo/presign": { kind: "workspace", capability: "brand.manage", rate: { scope: "actor", prefix: "logo-presign", limit: 30 } },
   "PATCH /brand-profiles/:id": { kind: "workspace", capability: "brand.manage" },
   "PUT /brand-profiles/:id/membership": { kind: "workspace", capability: "brand.manage" },
   "POST /brand-profiles/:id/set-default": { kind: "workspace", capability: "brand.manage" },
@@ -42,8 +43,6 @@ export const brandAdmission = {
   "DELETE /brand-templates/:id": { kind: "workspace", capability: "brand.manage" },
   "POST /brand-templates/:id/set-default": { kind: "workspace", capability: "workspace.manage" },
   "POST /brand-templates/:id/duplicate": { kind: "workspace", capability: "brand.manage", deferRateRefusal: true },
-  "POST /brand-templates/logo/presign": { kind: "workspace", capability: "brand.manage", rate: { scope: "actor", prefix: "logo-presign", limit: 30 } },
-  "GET /brand-templates/:id/logo-url": { kind: "workspace", capability: "content.view" },
   "GET /audio-assets": { kind: "workspace", capability: "content.view" },
   "POST /audio-assets/presign-upload": { kind: "workspace", capability: "brand.manage", rate: { scope: "actor", prefix: "audio-asset-presign", limit: 30 } },
   "POST /audio-assets": { kind: "workspace", capability: "brand.manage" },

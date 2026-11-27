@@ -56,8 +56,9 @@ function fakes(overrides: Record<string, unknown> = {}) {
         {
           id: "b1",
           name: "Brand",
-          identity: { primaryLogoAssetId: "asset-1" },
-          assets: [{ id: "asset-1", role: "logo", accessUrl: "https://assets/logo.png" }],
+          identity: { primaryColor: "#FFFFFF" },
+          logoUrl: "https://assets/logo.png",
+          assets: [{ id: "asset-1", role: "image", accessUrl: "https://assets/photo.png" }],
         },
       ]),
     },
@@ -155,7 +156,7 @@ describe("project detail aggregate", () => {
     expect(calls).not.toContain("dubs");
     expect(detail?.transcript.view).toBe("status");
     expect(detail?.tabData.brandChoices).toEqual([
-      { id: "b1", name: "Brand", colors: { primaryLogoAssetId: "asset-1" }, logoUrl: "https://assets/logo.png" },
+      { id: "b1", name: "Brand", colors: { primaryColor: "#FFFFFF" }, logoUrl: "https://assets/logo.png" },
     ]);
     expect(detail?.tabData.sourceVideo?.url).toBe("https://storage.example/source.mp4");
     expect(detail?.tabData.socialAccounts).toEqual([{ id: "a1" }]);
