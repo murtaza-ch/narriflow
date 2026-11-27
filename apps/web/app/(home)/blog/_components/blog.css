@@ -296,7 +296,7 @@ html:has(.lx-blog) body {
   margin-top: clamp(96px, 12vw, 150px);
 }
 
-.lx-related h2 {
+.lx-related > h2 {
   font-size: clamp(32px, 3.6vw, 44px);
   letter-spacing: -0.02em;
 }
