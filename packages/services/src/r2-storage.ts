@@ -456,6 +456,31 @@ export async function readObjectBytes(
   return bytes;
 }
 
+/** The object's first `length` bytes (fewer when it is shorter), through a
+ * ranged GET. With `ifMatch` the read fails unless the object still has that
+ * ETag, so it reads the same bytes a HEAD just described. */
+export async function readObjectPrefix(
+  key: string,
+  length: number,
+  options?: { ifMatch?: string; signal?: AbortSignal },
+): Promise<Uint8Array> {
+  await projectStorageDeadline(key);
+  const client = getClient();
+  const { bucket } = getR2Config();
+  const response = await client.send(
+    new GetObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Range: `bytes=0-${length - 1}`,
+      ...(options?.ifMatch ? { IfMatch: options.ifMatch } : {}),
+    }),
+    { abortSignal: options?.signal },
+  );
+  const body = response.Body as { transformToByteArray?: () => Promise<Uint8Array> } | undefined;
+  if (!body?.transformToByteArray) throw new Error("R2 object body cannot be buffered");
+  return (await body.transformToByteArray()).subarray(0, length);
+}
+
 /** Reads a deliberately small JSON object directly from R2. This is used for
  * metadata artifacts such as waveform peaks that browsers cannot reliably
  * fetch from a private bucket without bucket-level CORS configuration. The

@@ -45,7 +45,7 @@ import { workspaceService } from "./workspace.service";
 import { onRecipeContentChanged } from "./recipe-content-change";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { analyticsService } from "./analytics.service";
-import { headObject, isR2Configured, presignDownloadUrl, presignSingleUploadUrl } from "./r2-storage";
+import { copyObject, headObject, isR2Configured, presignDownloadUrl, presignSingleUploadUrl, readObjectPrefix } from "./r2-storage";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -57,7 +57,6 @@ const brandProfileFailureCatalog = {
   brand_profile_not_found: "missing",
   brand_profile_conflict: "conflict",
   brand_profile_membership_invalid: "unprocessable",
-  brand_profile_asset_missing: "unprocessable",
   brand_profile_logo_invalid: "unprocessable",
   brand_profile_storage_unavailable: "unavailable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
@@ -85,14 +84,6 @@ export class BrandProfileMembershipError extends ExpectedDomainFailureError<"bra
     const code = "brand_profile_membership_invalid" satisfies BrandProfileFailureCode;
     super({ code, kind: brandProfileFailureCatalog[code], message: "The selected resource does not belong to this Brand Profile owner" });
     this.name = "BrandProfileMembershipError";
-  }
-}
-
-export class BrandProfileMissingAssetError extends ExpectedDomainFailureError<"brand_profile_asset_missing"> {
-  constructor() {
-    const code = "brand_profile_asset_missing" satisfies BrandProfileFailureCode;
-    super({ code, kind: brandProfileFailureCatalog[code], message: "Replace missing Brand Profile assets before applying this profile" });
-    this.name = "BrandProfileMissingAssetError";
   }
 }
 
@@ -242,45 +233,104 @@ const LOGO_EXTENSIONS: Record<BrandLogoContentType, string> = {
   "image/webp": "webp",
 };
 
-/** Where this owner's logos are uploaded: one fresh key per upload, never reused. */
-function brandLogoKeyPattern(scope: BrandActorScope) {
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+/**
+ * This owner's two kinds of logo key. The presign signs an `upload` key under
+ * `<owner logo prefix>uploads/`; attaching copies the verified object to a
+ * fresh `attached` key directly under the prefix, which is never signed for
+ * upload, so the bytes a Project froze cannot be replaced. Null for any
+ * other key.
+ */
+export function brandLogoKeyKind(scope: BrandActorScope, key: string): "upload" | "attached" | null {
   const prefix = brandOwnerStoragePrefix(scope, "brand-logos").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${prefix}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.(png|svg|jpg|webp)$`);
+  const match = new RegExp(`^${prefix}(uploads/)?${UUID}\\.(png|svg|jpg|webp)$`).exec(key);
+  if (!match) return null;
+  return match[1] ? "upload" : "attached";
 }
 
-/** True when `key` is one this owner's logo presign could have issued. */
-export function isOwnedBrandLogoKey(scope: BrandActorScope, key: string): boolean {
-  return brandLogoKeyPattern(scope).test(key);
+function brandLogoUploadKey(scope: BrandActorScope, type: BrandLogoContentType) {
+  return `${brandOwnerStoragePrefix(scope, "brand-logos")}uploads/${randomUUID()}.${LOGO_EXTENSIONS[type]}`;
 }
 
-type LogoObjectInfo = { contentType: string | null; sizeBytes: number | null };
+function brandLogoAttachedKey(scope: BrandActorScope, type: BrandLogoContentType) {
+  return `${brandOwnerStoragePrefix(scope, "brand-logos")}${randomUUID()}.${LOGO_EXTENSIONS[type]}`;
+}
 
-async function brandLogoObjectInfo(key: string): Promise<LogoObjectInfo | null> {
-  try {
-    return await headObject(key);
-  } catch {
-    return null;
+/** How many leading bytes the signature check reads. */
+export const LOGO_SIGNATURE_BYTES = 16;
+
+const startsWith = (bytes: Uint8Array, signature: readonly number[], offset = 0) =>
+  bytes.length >= offset + signature.length && signature.every((byte, index) => bytes[offset + index] === byte);
+
+/**
+ * True when a logo's first bytes carry the signature of its declared type:
+ * PNG and JPEG magic numbers, a RIFF/WEBP header, or an SVG's `<` after an
+ * optional UTF-8 BOM and whitespace. Not a decode: the media worker still
+ * omits a logo that does not decode.
+ */
+export function logoBytesMatchType(type: BrandLogoContentType, bytes: Uint8Array): boolean {
+  switch (type) {
+    case "image/png":
+      return startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    case "image/jpeg":
+      return startsWith(bytes, [0xff, 0xd8, 0xff]);
+    case "image/webp":
+      return startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, [0x57, 0x45, 0x42, 0x50], 8);
+    case "image/svg+xml": {
+      let index = startsWith(bytes, [0xef, 0xbb, 0xbf]) ? 3 : 0;
+      while (index < bytes.length && [0x20, 0x09, 0x0a, 0x0d].includes(bytes[index]!)) index += 1;
+      return bytes[index] === 0x3c;
+    }
   }
 }
 
+/** The storage calls attaching a logo makes; a seam for tests. */
+export interface BrandLogoStorage {
+  /** The object's type, size and ETag, or null when it cannot be read. */
+  head(key: string): Promise<{ contentType: string | null; sizeBytes: number | null; etag: string | null } | null>;
+  /** The first bytes of the object with this ETag. */
+  readPrefix(key: string, etag: string): Promise<Uint8Array>;
+  /** A server-side copy of the object with this ETag. */
+  copy(sourceKey: string, destinationKey: string, etag: string): Promise<void>;
+}
+
+const r2BrandLogoStorage: BrandLogoStorage = {
+  head: (key) => headObject(key).catch(() => null),
+  readPrefix: (key, etag) => readObjectPrefix(key, LOGO_SIGNATURE_BYTES, { ifMatch: etag }),
+  copy: async (sourceKey, destinationKey, etag) => {
+    await copyObject({ sourceKey, destinationKey, sourceIfMatch: etag });
+  },
+};
+
 /**
- * Admits the logo a create or PATCH submits, before it is stored or ever
- * signed. The logo already on the profile is kept as is. A new key must be one
- * this owner's presign issued, and its uploaded object must exist with an
- * allowed type and size. Replaced objects are kept: frozen Projects, Upload
- * Sessions and accepted renders may still point at them.
+ * The logo a create or PATCH stores. The logo already on the profile is kept
+ * as is, without a storage call. Anything else must be a fresh upload from
+ * this owner's presign: its object must exist with an allowed type, size and
+ * signature, and is then copied to a new attached key, which is what the
+ * profile stores. HEAD, read and copy are pinned to one ETag, so the copy
+ * holds the bytes that were checked. Replaced objects are kept: frozen
+ * Projects, Upload Sessions and accepted renders may still point at them.
  */
-async function admitBrandLogo(
+async function attachBrandLogo(
   scope: BrandActorScope,
   next: BrandLogo | null,
   current: BrandLogo | null,
-  objectInfo: (key: string) => Promise<LogoObjectInfo | null>,
-) {
-  if (!next || next.storageKey === current?.storageKey) return;
-  if (!isOwnedBrandLogoKey(scope, next.storageKey)) throw new BrandProfileMembershipError();
-  const object = await objectInfo(next.storageKey);
+  storage: BrandLogoStorage,
+): Promise<BrandLogo | null> {
+  if (!next || next.storageKey === current?.storageKey) return next;
+  if (brandLogoKeyKind(scope, next.storageKey) !== "upload") throw new BrandProfileMembershipError();
+  const object = await storage.head(next.storageKey);
   const type = brandLogoContentTypeSchema.safeParse(object?.contentType?.split(";")[0]?.trim().toLowerCase());
-  if (!object || !type.success || !object.sizeBytes || object.sizeBytes > BRAND_LOGO_MAX_BYTES) throw new BrandProfileLogoError();
+  if (!object?.etag || !type.success || !object.sizeBytes || object.sizeBytes > BRAND_LOGO_MAX_BYTES) throw new BrandProfileLogoError();
+  const etag = object.etag;
+  const prefix = await storage.readPrefix(next.storageKey, etag).catch(() => null);
+  if (!prefix || !logoBytesMatchType(type.data, prefix)) throw new BrandProfileLogoError();
+  const storageKey = brandLogoAttachedKey(scope, type.data);
+  await storage.copy(next.storageKey, storageKey, etag).catch(() => {
+    throw new BrandProfileLogoError();
+  });
+  return { ...next, storageKey };
 }
 
 /** Clearing the logo or moving it is a logo-only edit; only clearing is cleanup. */
@@ -445,8 +495,7 @@ const LIST_ALL_MAX_PAGES = 5;
 
 export class BrandProfileService {
   private requirePrisma = requirePrisma;
-  private objectExists = brandObjectExists;
-  private logoObjectInfo = brandLogoObjectInfo;
+  private logoStorage = r2BrandLogoStorage;
 
   async list(scope: BrandActorScope, input?: BrandProfileListInput) {
     const parsed = brandProfileListSchema.parse(input ?? {});
@@ -549,16 +598,19 @@ export class BrandProfileService {
    */
   async create(scope: BrandActorScope, input: BrandProfileCreateInput, mutation?: IntegrationMutation) {
     const parsed = brandProfileCreateSchema.parse(input);
-    // Entitlement for new work. With a receipt it runs after the replay lookup, so a plan
-    // change or downgrade since the acceptance cannot hide it or replace a body-conflict 409.
-    const assertNewWorkAllowed = async () => {
+    const requested = parsed.identity ?? brandVisualIdentitySchema.parse({});
+    let identity = requested;
+    // Entitlement for new work, then the logo upload becomes an attached copy
+    // before anything stores or signs it. With a receipt this runs after the
+    // replay lookup, so a plan change since the acceptance cannot hide it or
+    // replace a body-conflict 409, and an accepted create replays without
+    // touching storage.
+    const prepareNewWork = async () => {
       await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
       assertApprovalRuleAllowed(scope, parsed.approvalRule, null);
+      identity = { ...requested, logo: await attachBrandLogo(scope, requested.logo, null, this.logoStorage) };
     };
-    if (!mutation) await assertNewWorkAllowed();
-    // The logo key is admitted before anything stores or signs it.
-    const identity = parsed.identity ?? brandVisualIdentitySchema.parse({});
-    await admitBrandLogo(scope, identity.logo, null, this.logoObjectInfo);
+    if (!mutation) await prepareNewWork();
     const prisma = this.requirePrisma();
     const owner = resolveBrandOwner(scope);
     const createIn = async (tx: Prisma.TransactionClient) => {
@@ -600,9 +652,9 @@ export class BrandProfileService {
         authorize: async () => {
           await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "brand.manage");
         },
+        prepare: prepareNewWork,
         beforeAccept: mutation.beforeAccept,
         mutate: async (tx) => {
-          await assertNewWorkAllowed();
           const profile = await createIn(tx);
           const created = await tx.brandProfile.findFirstOrThrow({ where: { id: profile.id }, include: profileInclude });
           return { resourceType: "brand_profile", resourceId: profile.id, value: await toAggregate(created, { signAccess: false }) };
@@ -650,12 +702,14 @@ export class BrandProfileService {
       await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     }
     assertApprovalRuleAllowed(scope, parsed.approvalRule, current.approvalRule);
-    // The logo key is admitted before anything stores or signs it.
-    if (parsed.identity) await admitBrandLogo(scope, parsed.identity.logo, currentIdentity.logo, this.logoObjectInfo);
+    // A logo upload becomes an attached copy before anything stores or signs it.
+    const identity = parsed.identity
+      ? { ...parsed.identity, logo: await attachBrandLogo(scope, parsed.identity.logo, currentIdentity.logo, this.logoStorage) }
+      : undefined;
     const data: Prisma.BrandProfileUncheckedUpdateManyInput = { updatedByUserId: scope.actorUserId, revision: { increment: 1 } };
     if (parsed.name !== undefined) data.name = parsed.name;
     if (parsed.slug !== undefined) data.slug = parsed.slug;
-    if (parsed.identity !== undefined) data.visualIdentity = parsed.identity as Prisma.InputJsonValue;
+    if (identity !== undefined) data.visualIdentity = identity as Prisma.InputJsonValue;
     if (parsed.voice !== undefined) data.voiceGuidance = parsed.voice as Prisma.InputJsonValue;
     if (parsed.approvalRule !== undefined) data.approvalRule = parsed.approvalRule;
     if (parsed.defaultTemplateId !== undefined) {
@@ -841,8 +895,8 @@ export class BrandProfileService {
     const prisma = this.requirePrisma();
     const profile = await prisma.brandProfile.findFirst({ where: { id: input.profileId, ...brandOwnerWhere(scope), deletedAt: null }, include: { templates: { include: { template: true } }, audio: { orderBy: audioMembershipOrder, include: { audio: true } } } });
     if (!profile) throw new BrandProfileNotFoundError();
-    const identity = brandVisualIdentitySchema.parse(profile.visualIdentity);
-    if (identity.logo && !(await this.objectExists(identity.logo.storageKey))) throw new BrandProfileMissingAssetError();
+    // No storage call: attaching verified the logo, and render omits one
+    // whose object is gone or does not decode.
     const selectedId = resolveProfileStyleSelection({ requestedTemplateId: input.templateId ?? null, defaultTemplateId: profile.defaultTemplateId, memberTemplateIds: profile.templates.map((membership) => membership.templateId) });
     const selected = selectedId ? profile.templates.find((membership) => membership.templateId === selectedId)?.template ?? null : null;
     const profileSnapshot = buildBrandProfileSnapshot(profile, selected, brandAudioSnapshot(profile.audio));
@@ -899,13 +953,13 @@ export class BrandProfileService {
     return resolved;
   }
 
-  /** A one-time upload link for a new logo under this owner's logo prefix.
-   * The key reaches the profile only through create or PATCH, which admit it. */
+  /** An upload link for a new logo, signed for an upload key. Create or PATCH
+   * verifies the upload and stores an attached copy, never this key. */
   async presignLogoUpload(scope: BrandActorScope, input: PresignBrandLogoInput) {
     await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     const parsed = presignBrandLogoSchema.parse(input);
     if (!isR2Configured()) throw new BrandProfileStorageError();
-    const key = `${brandOwnerStoragePrefix(scope, "brand-logos")}${randomUUID()}.${LOGO_EXTENSIONS[parsed.contentType]}`;
+    const key = brandLogoUploadKey(scope, parsed.contentType);
     const uploadUrl = await presignSingleUploadUrl({ key, contentType: parsed.contentType });
     return { key, uploadUrl, contentType: parsed.contentType };
   }

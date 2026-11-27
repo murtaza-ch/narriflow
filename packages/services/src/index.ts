@@ -62,7 +62,6 @@ export {
 	BrandProfileService,
 	BrandProfileConflictError,
 	BrandProfileMembershipError,
-	BrandProfileMissingAssetError,
 	BrandProfileNotFoundError,
 	buildBrandProfileSnapshot,
 	resolveProfileStyleSelection,

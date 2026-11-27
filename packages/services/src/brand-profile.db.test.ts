@@ -10,9 +10,7 @@ import { Pool } from "pg";
 import {
   BrandProfileConflictError,
   BrandProfileMembershipError,
-  BrandProfileMissingAssetError,
   BrandProfileNotFoundError,
-  BrandProfileService,
   brandProfileService,
 } from "./brand-profile.service";
 import {
@@ -407,27 +405,17 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     ).resolves.toMatchObject({ id: profile.id });
   })));
 
-  test("blocks new application when the logo's storage is missing", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("applies a profile whose logo object is gone: intake makes no storage call", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const fixture = await workspaceFixture("missing-object");
     const profile = await brandProfileService.create(fixture.scope, { name: "Missing storage", slug: "missing-storage" });
-    // Stored as an admitted logo would be; this test is about application.
+    const storageKey = `workspaces/${fixture.workspace.id}/brand-logos/${randomUUID()}.png`;
+    // Stored as an attached logo would be; its object never existed.
     await prisma.brandProfile.update({
       where: { id: profile.id },
-      data: { visualIdentity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo: { storageKey: `workspaces/${fixture.workspace.id}/brand-logos/${randomUUID()}.png`, position: "bot-right", opacity: 80, scalePct: 15 } } },
+      data: { visualIdentity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo: { storageKey, position: "bot-right", opacity: 80, scalePct: 15 } } },
     });
-    const service = new BrandProfileService();
-    (
-      service as unknown as {
-        requirePrisma: () => PrismaClient;
-        objectExists: () => Promise<boolean>;
-      }
-    ).requirePrisma = () => prisma;
-    (
-      service as unknown as { objectExists: () => Promise<boolean> }
-    ).objectExists = async () => false;
-    await expect(
-      service.resolveForProject(fixture.scope, { profileId: profile.id }),
-    ).rejects.toBeInstanceOf(BrandProfileMissingAssetError);
+    const resolved = await brandProfileService.resolveForProject(fixture.scope, { profileId: profile.id });
+    expect(resolved.templateSnapshot).toMatchObject({ logoStorageKey: storageKey });
   })));
 
   test("records entitlement-blocked profile mutations", bindServiceTestEnvironment(prismaGlobal.bind(async () => {

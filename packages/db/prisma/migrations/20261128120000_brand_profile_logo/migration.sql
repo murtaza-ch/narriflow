@@ -4,9 +4,12 @@
 BEGIN;
 
 -- 1. Each profile's logo: its live default look's logo, else the first live
---    member look with one by membership position then id, else null. The old
---    asset-id keys are dropped. Bounds are clamped to the schema's so a stored
---    profile always parses.
+--    member look with one by membership position then id, else null. Only a
+--    look with the profile's own owner counts (a legacy membership may cross
+--    Workspaces of one owner), and only a key within the schema's 1024 bound
+--    (octet_length, so it also holds in UTF-16 code units). The old asset-id
+--    keys are dropped. Bounds are clamped to the schema's so a stored profile
+--    always parses.
 UPDATE "BrandProfile" AS p
 SET "visualIdentity" = (p."visualIdentity" - 'primaryLogoAssetId' - 'alternateLogoAssetId')
   || jsonb_build_object('logo', (
@@ -26,6 +29,11 @@ SET "visualIdentity" = (p."visualIdentity" - 'primaryLogoAssetId' - 'alternateLo
       AND t."deletedAt" IS NULL
       AND t."logoStorageKey" IS NOT NULL
       AND t."logoStorageKey" <> ''
+      AND octet_length(t."logoStorageKey") <= 1024
+      AND (
+        (p."workspaceId" IS NOT NULL AND t."workspaceId" = p."workspaceId")
+        OR (p."workspaceId" IS NULL AND t."workspaceId" IS NULL AND t."userId" = p."userId")
+      )
     ORDER BY CASE WHEN t."id" = p."defaultTemplateId" THEN 0 ELSE 1 END, m."position", t."id"
     LIMIT 1
   ))

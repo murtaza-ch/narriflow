@@ -5,7 +5,7 @@ import { getOutboundProbeService } from "./outbound-probe-runtime";
 import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
 import { projectService } from "./project.service";
 import { ProcessingUsageError } from "./processing-usage";
-import { BrandProfileMembershipError, BrandProfileMissingAssetError, BrandProfileNotFoundError } from "./brand-profile.service";
+import { BrandProfileMembershipError, BrandProfileNotFoundError } from "./brand-profile.service";
 import { isBrandAccessRefusal } from "./brand-ownership";
 
 export function getAutopilotExecution():AutopilotExecution {
@@ -27,7 +27,7 @@ export function createAutopilotExecutionRuntime(options:Omit<AutopilotExecutionD
           confirmIngest: options.register,
         });
       } catch (error) {
-        if (input.plan.recipe.brandProfileId && (error instanceof BrandProfileNotFoundError || error instanceof BrandProfileMissingAssetError || error instanceof BrandProfileMembershipError || isBrandAccessRefusal(error))) return { count: 0, refusal: "brand_profile" };
+        if (input.plan.recipe.brandProfileId && (error instanceof BrandProfileNotFoundError || error instanceof BrandProfileMembershipError || isBrandAccessRefusal(error))) return { count: 0, refusal: "brand_profile" };
         if (error instanceof ProcessingUsageError) return { count: 0, refusal: error.code === "upload_too_long" ? "too_long" : "deferred" };
         throw error;
       }

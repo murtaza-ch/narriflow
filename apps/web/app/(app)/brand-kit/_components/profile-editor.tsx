@@ -27,7 +27,7 @@ export interface StudioLogo extends Omit<BrandLogo, "storageKey"> {
 /** A file picked in this session: shown from memory while it uploads and until the profile's signed link arrives. */
 interface LocalLogo {
   url: string;
-  /** The storage key once uploaded; null while uploading. */
+  /** The upload's key once uploaded, then the attached key the profile stores; null while uploading. */
   key: string | null;
 }
 
@@ -68,6 +68,7 @@ export function ProfileEditorProvider({
   const api = useBrandApi();
   const latest = useRef(api);
   latest.current = api;
+  const [local, setLocal] = useState<LocalLogo | null>(null);
   const [queue] = useState(
     () =>
       new ProfileWriteQueue(
@@ -75,6 +76,10 @@ export function ProfileEditorProvider({
         {
           send: async (body) => {
             const updated = await latest.current.mutations.updateProfile(profileId, body);
+            // Attaching an upload stores a copy under a new key: the file on screen is now that key.
+            const sent = body.identity?.logo?.storageKey;
+            const kept = updated.identity.logo?.storageKey;
+            if (sent && kept && sent !== kept) setLocal((shown) => (shown?.key === sent ? { ...shown, key: kept } : shown));
             void latest.current.invalidate();
             return { revision: updated.revision, identity: updated.identity };
           },
@@ -89,7 +94,6 @@ export function ProfileEditorProvider({
   useEffect(() => queue.adopt({ revision, identity }), [queue, revision, identity]);
   const view = useSyncExternalStore(queue.subscribe, () => queue.view(), () => queue.view());
 
-  const [local, setLocal] = useState<LocalLogo | null>(null);
   const localUrl = local?.url;
   useEffect(() => () => {
     if (localUrl) URL.revokeObjectURL(localUrl);

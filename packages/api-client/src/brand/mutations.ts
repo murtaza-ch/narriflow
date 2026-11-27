@@ -53,8 +53,9 @@ export function brandMutations(api: BrandApi) {
 
     /**
      * Presigned: the browser uploads the logo straight to storage, without Clerk
-     * credentials. The returned key reaches the profile through `updateProfile`
-     * (`identity.logo`), the one revision-guarded writer; `identity.logo: null` clears it.
+     * credentials. The returned upload key goes to `updateProfile` (`identity.logo`),
+     * the one revision-guarded writer, which verifies it and stores an attached
+     * copy under a new key; `identity.logo: null` clears it.
      */
     presignLogoUpload: (input: JsonOf<BrandClient["brand-profiles"]["logo"]["presign"]["$post"]>) =>
       parseResponse(client()["brand-profiles"].logo.presign.$post({ json: input })),
