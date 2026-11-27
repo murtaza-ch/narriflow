@@ -1,0 +1,547 @@
+/*
+ * Blog. The homepage's paper, ink, Newsreader and Geist, scoped under .lx-blog
+ * on top of landing.css. No borders, no card shadows, no gradients: space and
+ * soft fills separate things. Blue marks links and the one primary action.
+ */
+
+html:has(.lx-blog),
+html:has(.lx-blog) body {
+  background: #ecebe7;
+}
+
+.lx-blog {
+  --lx-prose-w: 720px;
+  --lx-rail-w: 220px;
+  --lx-article-w: 1012px;
+  --lx-anchor-top: calc(var(--lx-header-h) + 24px);
+}
+
+.lx-blog__main {
+  padding: calc(var(--lx-header-h) + 56px) 0 clamp(96px, 14vh, 150px);
+  background: var(--lx-paper);
+  color: var(--lx-ink-fg);
+}
+
+.lx-blog .lx-tag {
+  vertical-align: 1px;
+}
+
+/* ---------- Index ---------- */
+
+/* The hero's dotted paper; posts stay plain for reading. */
+.lx-blog__main:has(.lx-blog__index) {
+  background-image: var(--lx-dots-light);
+}
+
+.lx-blog__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: clamp(36px, 5vw, 64px);
+}
+
+.lx-blog__head h1 {
+  font-size: clamp(64px, 9vw, 128px);
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+}
+
+.lx-blog__rss {
+  font-size: 14px;
+  color: var(--lx-ink-mute);
+  transition: color 0.2s ease;
+}
+
+.lx-blog__rss:hover {
+  color: var(--lx-blue);
+}
+
+.lx-blog__empty {
+  padding: 72px 0;
+  font-size: 17px;
+  color: var(--lx-ink-mute);
+}
+
+.lx-blog__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 64px 32px;
+  margin-top: clamp(72px, 9vw, 120px);
+}
+
+/* ---------- Cards ---------- */
+
+.lx-card {
+  display: block;
+}
+
+.lx-card__cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 14px;
+  background: var(--lx-card-light);
+}
+
+.lx-card__text {
+  margin-top: 18px;
+}
+
+.lx-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lx-ink-mute);
+}
+
+.lx-card__title {
+  margin-top: 10px;
+  font-size: 26px;
+  line-height: 1.12;
+  text-wrap: balance;
+  transition: color 0.2s ease;
+}
+
+.lx-card:hover .lx-card__title {
+  color: var(--lx-blue);
+}
+
+.lx-card--featured {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(32px, 4vw, 64px);
+}
+
+.lx-card--featured .lx-card__cover {
+  border-radius: 20px;
+}
+
+.lx-card--featured .lx-card__text {
+  margin-top: 0;
+}
+
+.lx-card--featured .lx-card__title {
+  margin-top: 16px;
+  font-size: clamp(34px, 3.6vw, 52px);
+  line-height: 1.04;
+  letter-spacing: -0.025em;
+}
+
+.lx-card__dek {
+  max-width: 44ch;
+  margin-top: 18px;
+  font-size: 17px;
+  line-height: 1.55;
+  color: var(--lx-ink-mute);
+  text-wrap: pretty;
+}
+
+/* ---------- Post ---------- */
+
+.lx-post,
+.lx-related {
+  width: min(100% - 40px, var(--lx-article-w));
+  margin-inline: auto;
+}
+
+.lx-crumbs {
+  display: flex;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--lx-ink-mute);
+}
+
+.lx-crumbs li {
+  flex: none;
+  white-space: nowrap;
+}
+
+.lx-crumbs li + li::before {
+  content: "/";
+  margin: 0 9px;
+  color: #b3b2ac;
+}
+
+.lx-crumbs li[aria-current] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--lx-ink-fg);
+}
+
+.lx-crumbs a {
+  transition: color 0.2s ease;
+}
+
+.lx-crumbs a:hover {
+  color: var(--lx-blue);
+}
+
+.lx-post__title {
+  max-width: 900px;
+  margin-top: 28px;
+  font-size: clamp(40px, 5.4vw, 74px);
+  line-height: 1.03;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.lx-post__dek {
+  max-width: 640px;
+  margin-top: 22px;
+  font-size: 20px;
+  line-height: 1.5;
+  color: var(--lx-ink-mute);
+  text-wrap: pretty;
+}
+
+.lx-post__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  margin-top: 26px;
+  font-size: 14px;
+  color: var(--lx-ink-mute);
+}
+
+.lx-post__meta a {
+  color: var(--lx-ink-fg);
+  text-decoration: underline;
+  text-decoration-color: rgba(0, 0, 0, 0.2);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s ease;
+}
+
+.lx-post__meta a:hover {
+  text-decoration-color: currentColor;
+}
+
+.lx-post__cover {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  margin: clamp(36px, 5vw, 56px) 0 clamp(44px, 6vw, 72px);
+  object-fit: cover;
+  border-radius: 20px;
+  background: var(--lx-card-light);
+}
+
+.lx-post__body {
+  max-width: var(--lx-prose-w);
+}
+
+.lx-post__rail {
+  display: none;
+}
+
+@media (min-width: 1100px) {
+  .lx-post__body.has-toc {
+    display: grid;
+    grid-template-columns: minmax(0, var(--lx-prose-w)) var(--lx-rail-w);
+    justify-content: space-between;
+    max-width: none;
+  }
+
+  .lx-post__rail {
+    position: sticky;
+    top: var(--lx-anchor-top);
+    display: block;
+    align-self: start;
+  }
+}
+
+.lx-post__cta {
+  max-width: var(--lx-prose-w);
+  margin-top: clamp(64px, 9vw, 104px);
+  padding: clamp(28px, 4vw, 48px);
+  border-radius: 24px;
+  background: var(--lx-card-light);
+}
+
+.lx-post__cta h2 {
+  margin-bottom: 22px;
+  font-size: clamp(30px, 3.4vw, 42px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.lx-post__cta .lx-linkform {
+  max-width: 540px;
+}
+
+.lx-post__cta-link {
+  font-size: clamp(26px, 3vw, 36px);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--lx-blue);
+}
+
+.lx-post__cta-link span {
+  display: inline-block;
+  transition: transform 0.3s var(--lx-ease);
+}
+
+.lx-post__cta-link:hover span {
+  transform: translateX(4px);
+}
+
+.lx-related {
+  margin-top: clamp(96px, 12vw, 150px);
+}
+
+.lx-related h2 {
+  font-size: clamp(32px, 3.6vw, 44px);
+  letter-spacing: -0.02em;
+}
+
+.lx-related .lx-blog__grid {
+  margin-top: 36px;
+}
+
+/* ---------- Not found ---------- */
+
+.lx-blog__missing {
+  padding: 48px 0 24px;
+}
+
+.lx-blog__missing h1 {
+  font-size: clamp(48px, 6vw, 80px);
+  letter-spacing: -0.03em;
+}
+
+.lx-blog__missing p {
+  margin: 18px 0 30px;
+  font-size: 18px;
+  color: var(--lx-ink-mute);
+}
+
+/* ---------- Prose ---------- */
+
+/*
+ * Markdown output carries no class, so `:not([class])` keeps these rules off the
+ * reused docs components (steps, cards, callouts) while lifting landing.css's
+ * list and link resets for the article.
+ */
+.lx-prose {
+  min-width: 0;
+  font-size: 18px;
+  line-height: 1.7;
+  color: #1f1f1d;
+  overflow-wrap: break-word;
+}
+
+.lx-prose > :first-child {
+  margin-top: 0;
+}
+
+.lx-prose :where(p:not([class])) {
+  margin: 0 0 1.15em;
+}
+
+.lx-prose :where(h2, h3, h4) {
+  position: relative;
+  scroll-margin-top: var(--lx-anchor-top);
+  color: var(--lx-ink-fg);
+  text-wrap: balance;
+}
+
+.lx-prose :where(h2) {
+  margin: 2.1em 0 0.55em;
+  font: 400 clamp(29px, 3vw, 36px) / 1.12 var(--lx-serif);
+  letter-spacing: -0.02em;
+}
+
+.lx-prose :where(h3) {
+  margin: 1.8em 0 0.45em;
+  font: 400 25px / 1.2 var(--lx-serif);
+  letter-spacing: -0.015em;
+}
+
+.lx-prose :where(h4) {
+  margin: 1.6em 0 0.4em;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.lx-prose :where(h2, h3, h4) + :where(h3, h4) {
+  margin-top: 0.6em;
+}
+
+.lx-prose [data-anchor] {
+  display: none;
+  margin-left: 10px;
+  vertical-align: middle;
+  color: var(--lx-ink-mute);
+}
+
+@media (hover: hover) {
+  .lx-prose [data-anchor] {
+    display: inline-flex;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  .lx-prose :is(h2, h3, h4):hover > [data-anchor],
+  .lx-prose [data-anchor]:focus-visible {
+    opacity: 1;
+  }
+}
+
+.lx-prose :where(a:not([class]):not([data-anchor])) {
+  color: var(--lx-blue);
+  text-decoration: underline;
+  text-decoration-color: rgba(74, 90, 240, 0.35);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.2s ease;
+}
+
+.lx-prose :where(a:not([class]):not([data-anchor])):hover {
+  text-decoration-color: currentColor;
+}
+
+.lx-prose :where(strong) {
+  font-weight: 600;
+  color: var(--lx-ink-fg);
+}
+
+.lx-prose :where(ul:not([class]), ol:not([class])) {
+  margin: 0 0 1.15em;
+  padding-left: 1.35em;
+}
+
+.lx-prose :where(ul:not([class])) {
+  list-style: disc;
+}
+
+.lx-prose :where(ol:not([class])) {
+  list-style: decimal;
+}
+
+.lx-prose :where(li:not([class])) {
+  margin-bottom: 0.4em;
+  padding-left: 0.2em;
+}
+
+.lx-prose :where(li:not([class]))::marker {
+  color: #9a9993;
+}
+
+.lx-prose :where(li > ul, li > ol) {
+  margin: 0.4em 0 0;
+}
+
+.lx-prose :where(blockquote) {
+  margin: 1.6em 0;
+  padding: 18px 22px;
+  border-radius: 14px;
+  background: var(--lx-card-light);
+  color: var(--lx-ink-mute);
+}
+
+.lx-prose :where(blockquote > :last-child) {
+  margin-bottom: 0;
+}
+
+.lx-prose :where(code:not(pre code)) {
+  padding: 0.12em 0.38em;
+  border-radius: 6px;
+  background: rgba(20, 20, 20, 0.06);
+  font-family: var(--lx-mono);
+  font-size: 0.84em;
+}
+
+.lx-prose :where(hr) {
+  height: 0;
+  margin: 2.6em 0;
+  border: 0;
+}
+
+.lx-prose :where(table) {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 3px;
+  font-size: 15.5px;
+  line-height: 1.55;
+}
+
+.lx-prose :where(th) {
+  padding: 6px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: start;
+  color: var(--lx-ink-mute);
+}
+
+.lx-prose :where(td) {
+  padding: 11px 14px;
+  vertical-align: top;
+  background: var(--lx-card-light);
+}
+
+.lx-prose :where(td:first-child) {
+  border-radius: 10px 0 0 10px;
+}
+
+.lx-prose :where(td:last-child) {
+  border-radius: 0 10px 10px 0;
+}
+
+/* Reused docs pieces, adjusted for paper: no hairlines, and code keeps its light palette. */
+.lx-prose [data-card] {
+  border-width: 0;
+}
+
+.lx.lx-blog.light .lx-prose pre .line span {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style);
+}
+
+@media (max-width: 959px) {
+  .lx-blog__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lx-card--featured {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+}
+
+@media (max-width: 639px) {
+  .lx-blog__main {
+    padding-top: calc(var(--lx-header-h) + 28px);
+  }
+
+  .lx-blog__grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+  }
+
+  .lx-post__title {
+    margin-top: 22px;
+  }
+
+  .lx-post__dek {
+    font-size: 18px;
+  }
+
+  .lx-post__cover {
+    border-radius: 14px;
+  }
+
+  .lx-prose {
+    font-size: 17px;
+  }
+
+  .lx-post__cta {
+    border-radius: 18px;
+  }
+}

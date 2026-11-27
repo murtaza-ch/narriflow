@@ -48,13 +48,14 @@ const BACKEND_DIRECTORIES = [
   "packages/email",
 ] as const;
 
-/** Route handlers that stay in web: docs content (search, Markdown, llms text). */
+/** Route handlers that stay in web: docs content (search, Markdown, llms text) and the blog feed. */
 const ALLOWED_ROUTE_HANDLERS = [
   "app/api/docs/search/route.ts",
   "app/(docs)/docs-markdown/[[...slug]]/route.ts",
   "app/(docs)/docs-og/[[...slug]]/route.tsx",
   "app/(docs)/docs/llms-full.txt/route.ts",
   "app/(docs)/docs/llms.txt/route.ts",
+  "app/(home)/blog/rss.xml/route.ts",
 ] as const;
 
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?)$/;
@@ -123,7 +124,7 @@ export function checkRouteHandlers(webRoot: string, repositoryRoot: string): Vio
     .map(({ file, relativeToWeb }) => ({
       rule: "route-handler",
       file: relative(repositoryRoot, file),
-      detail: `${relativeToWeb} is a backend route handler; only docs content handlers may live in web`,
+      detail: `${relativeToWeb} is a backend route handler; only docs and blog content handlers may live in web`,
     }));
 }
 

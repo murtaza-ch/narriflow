@@ -1,0 +1,130 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { extname, join, relative } from "node:path";
+import { frontmatter } from "fumadocs-core/content/md/frontmatter";
+import { blogFrontmatterSchema } from "@narriflow/validators/blog-frontmatter";
+import { apiOperations } from "@/lib/docs/openapi";
+import { blogAuthor } from "./authors";
+
+/**
+ * Guards every post the way the build would see it. The fumadocs macro throws in a
+ * plain Bun test, so this reads the files and parses frontmatter with fumadocs' own parser.
+ */
+const WEB = join(import.meta.dir, "../..");
+const BLOG = join(WEB, "content/blog");
+const DOCS = join(WEB, "content/docs");
+const PUBLIC = join(WEB, "public");
+const MEDIA = join(PUBLIC, "blog");
+
+const KB = 1024;
+const BUDGETS: Record<string, number> = {
+  ".jpg": 500 * KB,
+  ".jpeg": 500 * KB,
+  ".png": 500 * KB,
+  ".webp": 500 * KB,
+  ".avif": 500 * KB,
+  ".mp4": 4 * KB * KB,
+  ".webm": 4 * KB * KB,
+};
+
+const files = readdirSync(BLOG).filter((name) => name.endsWith(".mdx"));
+const posts = files.map((name) => {
+  const source = readFileSync(join(BLOG, name), "utf8");
+  const parsed = frontmatter(source);
+  return { name, slug: name.slice(0, -".mdx".length), source, body: parsed.content, data: parsed.data, result: blogFrontmatterSchema.safeParse(parsed.data) };
+});
+const drafts = new Set(posts.filter((post) => post.result.success && post.result.data.draft).map((post) => post.slug));
+
+function walk(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
+}
+
+const docsHrefs = new Set([
+  ...walk(DOCS)
+    .filter((path) => path.endsWith(".mdx"))
+    .map((path) => `/docs/${relative(DOCS, path).slice(0, -".mdx".length)}`.replace(/\/index$/, "").replace(/^\/docs\/index$/, "/docs")),
+  ...apiOperations.map((operation) => operation.href),
+]);
+
+/** Every page path the post links to, in Markdown links and JSX `href`s (media files are checked separately). */
+function internalLinks(body: string): string[] {
+  const markdown = [...body.matchAll(/\]\((\/[^)\s]*)\)/g)].map((match) => match[1]!);
+  const jsx = [...body.matchAll(/\bhref=["'](\/[^"']*)["']/g)].map((match) => match[1]!);
+  return [...markdown, ...jsx].map((href) => href.replace(/[?#].*$/, "")).filter((href) => href !== "" && !href.startsWith("//") && extname(href) === "");
+}
+
+/** Every `/blog/...` media path the post mentions, in frontmatter or body. */
+function mediaPaths(source: string): string[] {
+  return [...source.matchAll(/\/blog\/[\w./-]+\.(?:jpe?g|png|webp|avif|gif|mp4|webm)\b/gi)].map((match) => match[0]);
+}
+
+describe("blog content", () => {
+  test("has no index.mdx (the loader would make it the collection root)", () => {
+    expect(existsSync(join(BLOG, "index.mdx"))).toBe(false);
+  });
+
+  for (const post of posts) {
+    describe(post.name, () => {
+      test("frontmatter is valid", () => {
+        expect(post.result.error?.issues ?? []).toEqual([]);
+      });
+
+      test("slug is kebab-case", () => {
+        expect(post.slug).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      });
+
+      test("author is in the registry", () => {
+        expect(blogAuthor(String(post.data.author))).toBeDefined();
+      });
+
+      test("cover lives with the post", () => {
+        const cover = post.result.data?.cover.src ?? "";
+        expect(cover.startsWith(`/blog/${post.slug}/`)).toBe(true);
+      });
+
+      test("every referenced media file exists", () => {
+        const missing = mediaPaths(post.source).filter((path) => !existsSync(join(PUBLIC, path)));
+        expect(missing).toEqual([]);
+      });
+
+      test("every image has alt text", () => {
+        const markdown = [...post.body.matchAll(/!\[([^\]]*)\]\(/g)].filter((match) => match[1]!.trim() === "").map((match) => match[0]);
+        const tags = [...post.body.matchAll(/<(?:Figure|img)\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !/\balt=(?:"[^"\s][^"]*"|'[^'\s][^']*'|\{)/.test(tag));
+        const compares = [...post.body.matchAll(/<Compare\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !/\baAlt="[^"\s]/.test(tag) || !/\bbAlt="[^"\s]/.test(tag));
+        expect([...markdown, ...tags, ...compares]).toEqual([]);
+      });
+
+      test("internal links resolve", () => {
+        const broken = internalLinks(post.body).filter((href) => {
+          const blog = /^\/blog\/([^/]+)$/.exec(href);
+          if (blog) return !existsSync(join(BLOG, `${blog[1]}.mdx`)) || (drafts.has(blog[1]!) && !drafts.has(post.slug));
+          if (href === "/blog") return false;
+          if (href === "/docs" || href.startsWith("/docs/")) return !docsHrefs.has(href);
+          return false;
+        });
+        expect(broken).toEqual([]);
+      });
+    });
+  }
+});
+
+describe("blog media", () => {
+  const media = walk(MEDIA);
+
+  test("is under budget: 500 KB per image, 4 MB per video, nothing else", () => {
+    const over = media.filter((path) => {
+      const budget = BUDGETS[extname(path).toLowerCase()];
+      return budget === undefined || statSync(path).size > budget;
+    });
+    expect(over.map((path) => relative(PUBLIC, path))).toEqual([]);
+  });
+
+  test("every folder belongs to a post", () => {
+    const folders = existsSync(MEDIA) ? readdirSync(MEDIA).filter((name) => statSync(join(MEDIA, name)).isDirectory()) : [];
+    expect(folders.filter((name) => !existsSync(join(BLOG, `${name}.mdx`)))).toEqual([]);
+  });
+});
