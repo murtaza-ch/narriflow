@@ -200,6 +200,23 @@ describe("handheld layout", () => {
       expect(piece.kind === "text" ? piece.sizePx : 40).toBeGreaterThan(30);
     }
   });
+
+  test("a half-size canvas lays every word out at exactly half the 1080 layout, so words never overlap on a small canvas", () => {
+    const { cues } = demoCues(HANDHELD_DEMO);
+    const full = handheldProgram.build(input(cues, { measure: fakeMeasure })).pieces;
+    const half = handheldProgram.build(input(cues, { canvas: { width: 540, height: 960 }, measure: fakeMeasure })).pieces;
+    const words = (pieces: readonly Piece[]) => pieces.filter(isFace);
+    expect(words(half).length).toBe(words(full).length);
+    for (const cue of cues) {
+      const t = cue.endMs - 1;
+      for (const [i, piece] of words(full).entries()) {
+        const a = box(piece, t, fakeMeasure);
+        const b = box(words(half)[i]!, t, fakeMeasure);
+        if (!a || !b) continue;
+        for (const edge of ["x1", "y1", "x2", "y2"] as const) expect(b[edge]).toBeCloseTo(a[edge] / 2, 0);
+      }
+    }
+  });
 });
 
 describe("handheld motion", () => {

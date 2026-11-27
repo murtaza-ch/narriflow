@@ -201,8 +201,9 @@ function layoutCue(cue: SceneCue, measure: Measure, u: number, column: number, i
     const key = `${face}\u0000${text}`;
     let m = memo.get(key);
     if (!m) {
+      // Per canvas px of size: measured at 100 sample px, which is 100 * u canvas px.
       const r = measure(text, face, 100 * u, 0);
-      m = { advance: r.advance / 100, inkTop: r.inkTop / 100, inkBottom: r.inkBottom / 100 };
+      m = { advance: r.advance / (100 * u), inkTop: r.inkTop / (100 * u), inkBottom: r.inkBottom / (100 * u) };
       memo.set(key, m);
     }
     return m;
