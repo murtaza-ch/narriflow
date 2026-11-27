@@ -4,7 +4,7 @@
 
 **Blocked by:** [03 - Writing guide and fact sheet](03-writing-guide.md)
 
-**Status:** ready-for-agent
+**Status:** done (2026-11-28)
 
 Changed 2026-11-28 by owner decision: covers are generated images in one Narriflow cover system (see [../cover-brief.md](../cover-brief.md)); the text comes from a multi-model pipeline (see [../writing-brief.md](../writing-brief.md)): three models draft, blind judges rank, the orchestrator merges and edits, a web-capable model fact-checks.
 

@@ -1,6 +1,6 @@
 # Blog at `/blog`
 
-**Status:** in progress (2026-11-27)
+**Status:** done on branch t3/build-public-blog-1 (2026-11-28), not merged
 
 ## Goal
 
