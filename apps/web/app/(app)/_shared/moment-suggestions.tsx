@@ -17,19 +17,25 @@ export function MomentSuggestions({
   value,
   onChange,
   maxLength = 500,
+  count = MOMENT_SUGGESTIONS.length,
+  disabled = false,
 }: {
   value: string;
   onChange: (value: string) => void;
   maxLength?: number;
+  /** How many of the common asks to offer, from the first. */
+  count?: number;
+  disabled?: boolean;
 }) {
   return (
     <Flex gap="1.5" wrap="wrap" mt="2">
-      {MOMENT_SUGGESTIONS.map((moment) => {
+      {MOMENT_SUGGESTIONS.slice(0, count).map((moment) => {
         const added = value.toLowerCase().includes(moment.text.toLowerCase());
         return (
           <ChoiceChip
             key={moment.label}
             on={added}
+            disabled={disabled}
             onToggle={() =>
               onChange(
                 added

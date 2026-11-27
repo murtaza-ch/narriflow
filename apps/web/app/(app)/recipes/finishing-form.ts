@@ -1,6 +1,7 @@
 import {
   finishingSettingsSchema,
   type ClipAspectRatio,
+  type ClipRenderResolution,
   type FinishingSettings,
   type SocialPlatform,
 } from "@narriflow/validators";
@@ -13,6 +14,7 @@ export interface FinishingDraft {
   topClips: string;
   minScore: string;
   aspectRatios: ClipAspectRatio[];
+  resolution: ClipRenderResolution;
   copyPlatforms: SocialPlatform[];
   delivery: FinishingSettings["delivery"];
   queueAccountIds: string[];
@@ -23,6 +25,7 @@ export const EMPTY_FINISHING_DRAFT: FinishingDraft = {
   topClips: "3",
   minScore: "0",
   aspectRatios: ["9:16"],
+  resolution: "1080p",
   copyPlatforms: [],
   delivery: "ready_to_review",
   queueAccountIds: [],
@@ -35,6 +38,7 @@ export function draftFromFinishing(settings: FinishingSettings | null): Finishin
     topClips: String(settings.topClips),
     minScore: String(settings.minScore),
     aspectRatios: settings.aspectRatios ?? ["9:16"],
+    resolution: settings.resolution,
     copyPlatforms: settings.copyPlatforms,
     delivery: settings.delivery,
     queueAccountIds: settings.queueAccountIds,
@@ -53,6 +57,7 @@ export function finishingFromDraft(draft: FinishingDraft): { settings: Finishing
     topClips,
     minScore,
     aspectRatios: draft.aspectRatios,
+    resolution: draft.resolution,
     copyPlatforms: draft.copyPlatforms,
     delivery: draft.delivery,
     queueAccountIds: draft.delivery === "propose_to_queue" ? draft.queueAccountIds : [],

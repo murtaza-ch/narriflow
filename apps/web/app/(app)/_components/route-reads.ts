@@ -66,7 +66,7 @@ const ROUTES: ReadonlyArray<{
     reads: (runtime, scope) => [brandQueries({ transport: runtime.transport, scope }).kit()],
   },
   {
-    pattern: /^\/recipes$/,
+    pattern: /^\/recipes(?:\/[^/]+)?$/,
     reads: (runtime, scope) => [
       recipesListQueryOptions({ transport: runtime.transport, scope }),
       brandQueries({ transport: runtime.transport, scope }).kit(),

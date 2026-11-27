@@ -1,13 +1,11 @@
 "use client";
 
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { isApiError, type Intent } from "@narriflow/api-client/core";
-import type { RecipesActions } from "@narriflow/api-client/recipes";
+import type { Intent } from "@narriflow/api-client/core";
 import { useMutation } from "@tanstack/react-query";
 import { Box, chakra, Flex, Grid, Stack, Text } from "@chakra-ui/react";
 import {
-  AlertTriangle,
   ArrowUpRight,
   AudioLines,
   Bot,
@@ -25,100 +23,29 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
-import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
-import { Input } from "@narriflow/ui/components/input";
 import { ActionMenu, type ActionMenuItem } from "@narriflow/ui/components/menu";
 import { PageHeader } from "@narriflow/ui/components/page-header";
-import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
-import { Select } from "@narriflow/ui/components/select";
-import { Slider } from "@narriflow/ui/components/slider";
-import { Switch } from "@narriflow/ui/components/switch";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
-import {
-  type CaptionPreset,
-  clipAspectRatioOptions,
-  type ClipLengthPreset,
-  type ContentPack,
-  RECIPE_STARTERS,
-  recipeInputSchema,
-  type RecipeSnapshot,
-  type RecipeStarter,
-  recipeWarningSchema,
-  type SocialPlatform,
-} from "@narriflow/validators";
+import { type CaptionPreset, type ContentPack, type RecipeSnapshot, type RecipeStarter, type SocialPlatform } from "@narriflow/validators";
 import { intentFor } from "@/lib/clip-media";
 import { docsUrl } from "@/lib/docs-url";
 import { SOCIAL_PLATFORM_LABELS } from "@/lib/social-post-status";
 import { FeatureHero } from "../_components/feature-hero";
 import { RecipeVisual } from "../_components/upgrade-visuals";
 import { LANGUAGE_OPTIONS } from "../_shared/languages";
-import { InlineLabel, SettingsSection, SliderField, ToggleCard } from "../_shared/settings-fields";
 import { StyleThumb } from "../_shared/style-thumb";
-import { clipLengthItems, RatioIcon } from "../upload/_components/format-settings";
-import { LanguageSelect } from "../upload/_components/language-select";
-import { BrandProfileSelect, type RecipeBrandProfile } from "./brand-profile-select";
-import { FinishingFields } from "./finishing-fields";
-import { describeRecipeWarnings, draftFromRecipe, emptyRecipeDraft, recipeChanges, recipeFromDraft, type ParsedRecipeInput, type RecipeDraft } from "./recipe-form";
-import { recipeLookLabel, recipeLookPreset, recipePipeline, type RecipeStep, type RecipeStepKey } from "./recipe-pipeline";
 import { BrandMark, type BrandColors } from "../brand-kit/_components/brand-kit-ui";
-
-/** A failed Recipe command's sentence: the server's own text, or the network wording when nothing answered. */
-function recipeFailureMessage(error: unknown): string {
-  if (isApiError(error)) return error.code === "network_error" ? "Network error — please try again." : error.message;
-  return error instanceof Error && error.message ? error.message : "Request failed";
-}
-
-/** What the panel needs to change Recipes: the commands, one idempotency intent per create or duplicate, and the cache refresh. */
-export interface RecipesPanelApi {
-  actions: RecipesActions;
-  createIntent<TInput>(): Intent<TInput>;
-  /** Refreshes what a created, changed, duplicated or deleted Recipe, or a new default, touches. */
-  changed(): Promise<void>;
-}
+import { recipeFailureMessage } from "./recipe-editor";
+import { recipeLookLabel, recipeLookPreset, recipePipeline, type RecipeStep, type RecipeStepKey } from "./recipe-pipeline";
+import type { RecipeBrandLook, RecipeBrandProfile, RecipesApi } from "./recipes-data";
+import { STARTERS, type StarterView } from "./starters";
 
 const languageName = (code: string | null) => (code ? (LANGUAGE_OPTIONS.find((option) => option.code === code)?.label.split(" · ")[0] ?? code) : null);
 
 const platformLabel = (platform: SocialPlatform) => SOCIAL_PLATFORM_LABELS[platform];
 
-const ratioItems = clipAspectRatioOptions.map((option) => ({
-  value: option.value,
-  label: (
-    <Flex align="center" gap="1.5">
-      <RatioIcon ratio={option.value} />
-      {option.value}
-    </Flex>
-  ),
-}));
-
-/** The starters with their inputs parsed once, so cards read the same defaults a created Recipe gets. */
-const STARTERS = RECIPE_STARTERS.map((starter) => ({ starter, parsed: recipeInputSchema.parse(starter.input) }));
-type StarterView = (typeof STARTERS)[number];
-
-function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
-  return (
-    <Box>
-      <chakra.label htmlFor={htmlFor} display="block" fontSize="13px" fontWeight="500" color="fg" mb="1.5">
-        {label}
-      </chakra.label>
-      {children}
-    </Box>
-  );
-}
-
-/** How a Brand Profile looks, for drawing a Recipe's clips in it. */
-export interface RecipeBrandLook {
-  colors: BrandColors;
-  logoUrl: string | null;
-  /** The brand's default look (caption style), or null when it has none. */
-  preset: CaptionPreset | null;
-}
-
 type CardAction = "duplicate" | "delete" | "default";
-
-/** What the Recipe form opens on: a blank Recipe, a saved one, or a starter. */
-type DialogTarget = RecipeSnapshot | "new" | { starter: StarterView } | null;
 
 export function RecipesPanel({
   recipes,
@@ -128,8 +55,8 @@ export function RecipesPanel({
   defaultLook = null,
   canEdit,
   finishingAvailable,
-  queueAccounts,
   api,
+  navigate,
 }: {
   recipes: RecipeSnapshot[];
   /** The Recipe the upload form starts from, or null. */
@@ -142,11 +69,11 @@ export function RecipesPanel({
   canEdit: boolean;
   /** Finishing needs the Pro plan; a Recipe below it still imports and generates clips. */
   finishingAvailable: boolean;
-  queueAccounts: Array<{ id: string; platform: SocialPlatform; displayName: string }>;
-  api: RecipesPanelApi;
+  api: RecipesApi;
+  /** Opens another page, such as a Recipe's editor. */
+  navigate: (href: string) => void;
 }) {
   const { confirm, dialog: confirmDialog } = useConfirm();
-  const [editing, setEditing] = useState<DialogTarget>(null);
   const [pending, setPending] = useState<Record<string, CardAction | undefined>>({});
   const defaultBrand = brandProfiles.find((profile) => profile.isDefault) ?? null;
   // The default Recipe first, then the rest in the order the API lists them.
@@ -210,7 +137,7 @@ export function RecipesPanel({
       lookLabel={recipeLookLabel("brand_default", defaultBrand?.name ?? null)}
       colors={defaultBrand ? (brandLooks[defaultBrand.id]?.colors ?? null) : null}
       finishingAvailable={finishingAvailable}
-      onUse={canEdit ? (starter) => setEditing({ starter }) : undefined}
+      canUse={canEdit}
     />
   );
 
@@ -221,9 +148,11 @@ export function RecipesPanel({
           title="Recipes"
           actions={
             canEdit ? (
-              <Button onClick={() => setEditing("new")}>
-                <Plus size={15} strokeWidth={2} aria-hidden />
-                New Recipe
+              <Button asChild>
+                <Link href="/recipes/new">
+                  <Plus size={15} strokeWidth={2} aria-hidden />
+                  New Recipe
+                </Link>
               </Button>
             ) : undefined
           }
@@ -242,9 +171,11 @@ export function RecipesPanel({
             action={
               <Flex align="center" gap="2" wrap="wrap">
                 {canEdit ? (
-                  <Button size="sm" onClick={() => setEditing("new")}>
-                    <Plus size={15} strokeWidth={2} aria-hidden />
-                    Create your first Recipe
+                  <Button asChild size="sm">
+                    <Link href="/recipes/new">
+                      <Plus size={15} strokeWidth={2} aria-hidden />
+                      Create your first Recipe
+                    </Link>
                   </Button>
                 ) : null}
                 <Button asChild size="sm" variant="ghost">
@@ -276,14 +207,15 @@ export function RecipesPanel({
                       ? recipeCardActions(recipe, {
                           isDefault,
                           busy: pending[recipe.id],
-                          onEdit: () => setEditing(recipe),
+                          onEdit: () => navigate(`/recipes/${recipe.id}`),
                           onDuplicate: () => void act(recipe, "duplicate"),
                           onToggleDefault: () => void act(recipe, "default"),
                           onDelete: () => void remove(recipe),
                         })
                       : null
                   }
-                  onEdit={canEdit ? () => setEditing(recipe) : undefined}
+                  href={`/recipes/${recipe.id}`}
+                  canEdit={canEdit}
                 />
               );
             })}
@@ -295,17 +227,6 @@ export function RecipesPanel({
         {starters}
       </Box>
 
-      <RecipeDialog
-        key={editing === null ? "closed" : editing === "new" ? "new" : "starter" in editing ? `starter:${editing.starter.starter.id}` : editing.id}
-        target={editing}
-        brandProfiles={brandProfiles}
-        defaultBrandProfileId={defaultBrand?.id ?? null}
-        finishingAvailable={finishingAvailable}
-        queueAccounts={queueAccounts}
-        api={api}
-        onClose={() => setEditing(null)}
-        onSaved={() => setEditing(null)}
-      />
       {confirmDialog}
     </Stack>
   );
@@ -363,7 +284,8 @@ function RecipeCard({
   isDefault,
   finishingAvailable,
   actions,
-  onEdit,
+  href,
+  canEdit,
 }: {
   recipe: RecipeSnapshot;
   /** The Recipe's brand, "unavailable" when it names one that is gone, or null for none. */
@@ -372,7 +294,9 @@ function RecipeCard({
   isDefault: boolean;
   finishingAvailable: boolean;
   actions: ActionMenuItem[] | null;
-  onEdit?: () => void;
+  /** The Recipe's editor; viewers open it read-only. */
+  href: string;
+  canEdit: boolean;
 }) {
   const { contentPack } = recipe;
   const brandName = brand === null ? null : brand === "unavailable" ? "Unavailable brand" : brand.name;
@@ -411,13 +335,11 @@ function RecipeCard({
 
   return (
     <Stack as="article" aria-label={recipe.name} gap="0" bg="bg.subtle" borderRadius="l3" overflow="hidden" minW="0" className="group">
-      {onEdit ? (
-        <chakra.button type="button" onClick={onEdit} aria-label={`Edit Recipe ${recipe.name}`} display="block" w="full" cursor="pointer" _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "-2px" }}>
+      <Box asChild display="block" w="full" _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "-2px" }}>
+        <Link href={href} aria-label={`${canEdit ? "Edit" : "View"} Recipe ${recipe.name}`}>
           {cover}
-        </chakra.button>
-      ) : (
-        cover
-      )}
+        </Link>
+      </Box>
 
       <Stack gap="3.5" p="4" flex="1" minW="0">
         <Flex align="center" gap="2" minW="0">
@@ -536,15 +458,15 @@ function StarterGallery({
   lookLabel,
   colors,
   finishingAvailable,
-  onUse,
+  canUse,
 }: {
   starters: StarterView[];
   /** A starter has no brand, so its Recipe gets the Workspace default brand's look. */
   lookLabel: string;
   colors: BrandColors | null;
   finishingAvailable: boolean;
-  /** Absent for viewers. */
-  onUse?: (starter: StarterView) => void;
+  /** Viewers read the starters without a Use action. */
+  canUse: boolean;
 }) {
   return (
     <Stack as="section" aria-labelledby="recipe-starters" gap="4">
@@ -571,10 +493,12 @@ function StarterGallery({
                   </Text>
                 </Stack>
                 <PipelineChips steps={steps} />
-                {onUse ? (
+                {canUse ? (
                   <Box mt="auto" pt="1">
-                    <Button size="sm" variant="subtle" onClick={() => onUse(view)} aria-label={`Use ${starter.name}`}>
-                      Use
+                    <Button asChild size="sm" variant="subtle">
+                      <Link href={`/recipes/new?starter=${starter.id}`} aria-label={`Use ${starter.name}`}>
+                        Use
+                      </Link>
                     </Button>
                   </Box>
                 ) : null}
@@ -663,202 +587,5 @@ function StarterArt({ starter, pack, finishing, colors }: { starter: RecipeStart
         ) : null}
       </Box>
     </Flex>
-  );
-}
-
-function RecipeDialog({
-  target,
-  brandProfiles,
-  defaultBrandProfileId,
-  finishingAvailable,
-  queueAccounts,
-  api,
-  onClose,
-  onSaved,
-}: {
-  target: DialogTarget;
-  brandProfiles: RecipeBrandProfile[];
-  defaultBrandProfileId: string | null;
-  finishingAvailable: boolean;
-  queueAccounts: Array<{ id: string; platform: SocialPlatform; displayName: string }>;
-  api: RecipesPanelApi;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const recipe = target !== null && target !== "new" && !("starter" in target) ? target : null;
-  // A starter opens as a new Recipe filled from its settings; settings the form doesn't show carry over from its pack.
-  const starter = target !== null && target !== "new" && "starter" in target ? target.starter : null;
-  const hookLabelId = useId();
-  const silencesLabelId = useId();
-  const fillerLabelId = useId();
-  const emojisLabelId = useId();
-  // The parent keys this dialog by Recipe, so every open starts a fresh draft.
-  const [opened] = useState<RecipeDraft>(() =>
-    recipe
-      ? draftFromRecipe(recipe)
-      : starter
-        ? draftFromRecipe({
-            name: starter.starter.name,
-            brandProfileId: defaultBrandProfileId,
-            languageCode: starter.parsed.languageCode ?? null,
-            contentPack: starter.parsed.contentPack,
-            finishing: starter.parsed.finishing ?? null,
-          })
-        : emptyRecipeDraft(defaultBrandProfileId),
-  );
-  const [draft, setDraft] = useState<RecipeDraft>(opened);
-  const [error, setError] = useState<string | null>(null);
-  // One idempotency key for this dialog's create, kept through a failed or lost attempt.
-  const [createIntent] = useState(() => api.createIntent<ParsedRecipeInput>());
-  const saveRecipe = useMutation({
-    mutationFn: ({ input, changes }: { input: ParsedRecipeInput; changes: ReturnType<typeof recipeChanges> | null }) =>
-      recipe && changes
-        ? api.actions.update(recipe.id, { ...changes, expectedRevision: recipe.revision })
-        : api.actions.create(input, createIntent.keyFor(input)),
-    onSuccess: async () => {
-      if (!recipe) createIntent.complete();
-      await api.changed();
-    },
-  });
-  const saving = saveRecipe.isPending;
-  const set = (patch: Partial<RecipeDraft>) => setDraft((current) => ({ ...current, ...patch }));
-
-  async function save() {
-    const result = recipeFromDraft(draft, recipe?.contentPack ?? starter?.parsed.contentPack);
-    if ("error" in result) {
-      setError(result.error);
-      return;
-    }
-    // Send only what changed, on top of the revision this form was opened at.
-    const changes = recipe ? recipeChanges(result.input, recipe, JSON.stringify(draft.finishing) !== JSON.stringify(opened.finishing)) : null;
-    if (changes && Object.keys(changes).length === 0) {
-      onClose();
-      return;
-    }
-    setError(null);
-    let saved: Awaited<ReturnType<typeof saveRecipe.mutateAsync>>;
-    try {
-      saved = await saveRecipe.mutateAsync({ input: result.input, changes });
-    } catch (failure) {
-      setError(recipeFailureMessage(failure));
-      return;
-    }
-    toaster.create({ type: "success", title: recipe ? "Recipe updated" : "Recipe created", description: draft.name.trim() });
-    // The save went through; this says which rules won't do everything it asks.
-    const warnings = recipeWarningSchema.array().safeParse("warnings" in saved ? saved.warnings : []);
-    const warning = recipe && warnings.success ? describeRecipeWarnings(warnings.data) : null;
-    if (warning) toaster.create({ type: "warning", title: "Some rules can't propose posts", description: warning });
-    onSaved();
-  }
-
-  // A target opens this dialog already open (its key changes with the target); see useOpenAfterMount.
-  const open = useOpenAfterMount(target !== null);
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(details) => {
-        if (saving || details.open) return;
-        onClose();
-      }}
-      placement="center"
-      scrollBehavior="inside"
-    >
-      <Portal>
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content maxW="520px">
-            <Dialog.Header px="6" pt="5" pb="4">
-              <Stack gap="0.5">
-                <Dialog.Title textStyle="title" fontSize="18px" color="fg">
-                  {recipe ? "Edit Recipe" : "New Recipe"}
-                </Dialog.Title>
-                <Text fontSize="13px" color="fg.muted">
-                  New videos start from these settings.
-                </Text>
-              </Stack>
-            </Dialog.Header>
-            <Dialog.CloseTrigger asChild>
-              <CloseButton size="sm" borderRadius="full" aria-label="Close" />
-            </Dialog.CloseTrigger>
-            <Dialog.Body px="6" py="1">
-              <Stack gap="7">
-                <Field label="Name" htmlFor="recipe-name">
-                  <Input id="recipe-name" value={draft.name} onChange={(event) => set({ name: event.target.value })} placeholder="e.g. Weekly podcast" fontSize="14px" />
-                </Field>
-
-                <SettingsSection title="Clips">
-                  <BrandProfileSelect profiles={brandProfiles} value={draft.brandProfileId} onChange={(brandProfileId) => set({ brandProfileId })} />
-                  <SegmentedControl
-                    aria-label="Format"
-                    items={ratioItems}
-                    value={draft.defaultAspectRatio}
-                    onValueChange={(value) => set({ defaultAspectRatio: value as ContentPack["defaultAspectRatio"] })}
-                    size="md"
-                    w="full"
-                    css={{ "& > [data-part=item]": { flex: "1", justifyContent: "center" } }}
-                  />
-                  <Select
-                    ariaLabel="Clip length"
-                    items={clipLengthItems}
-                    value={draft.clipLengthPreset}
-                    onValueChange={(value) => set({ clipLengthPreset: value as ClipLengthPreset })}
-                    startElement={<InlineLabel>Clip length</InlineLabel>}
-                    size="md"
-                  />
-                  <LanguageSelect value={draft.languageCode} onChange={(languageCode) => set({ languageCode })} />
-                  <Box pt="1">
-                    <SliderField label="Clips per video" value={draft.clipCountTarget}>
-                      <Slider
-                        aria-label={["Clips per video"]}
-                        min={3}
-                        max={30}
-                        step={1}
-                        value={Number(draft.clipCountTarget) || 10}
-                        onValueChange={(value) => set({ clipCountTarget: String(value) })}
-                      />
-                    </SliderField>
-                  </Box>
-                  <ToggleCard labelId={emojisLabelId} title="Add emojis" description="AI adds emojis that match what is said.">
-                    <Switch checked={draft.addEmojis} onCheckedChange={(addEmojis) => set({ addEmojis })} inputProps={{ "aria-labelledby": emojisLabelId }} />
-                  </ToggleCard>
-                  <ToggleCard labelId={hookLabelId} title="Start with a hook" description="Prioritize attention-grabbing openings.">
-                    <Switch checked={draft.autoHook} onCheckedChange={(autoHook) => set({ autoHook })} inputProps={{ "aria-labelledby": hookLabelId }} />
-                  </ToggleCard>
-                  <ToggleCard labelId={silencesLabelId} title="Remove silences" description="Cuts pauses where the audio is quiet.">
-                    <Switch checked={draft.removeSilences} onCheckedChange={(removeSilences) => set({ removeSilences })} inputProps={{ "aria-labelledby": silencesLabelId }} />
-                  </ToggleCard>
-                  <ToggleCard labelId={fillerLabelId} title="Remove filler words" description="Cuts um, uh and similar sounds.">
-                    <Switch checked={draft.removeFillerWords} onCheckedChange={(removeFillerWords) => set({ removeFillerWords })} inputProps={{ "aria-labelledby": fillerLabelId }} />
-                  </ToggleCard>
-                </SettingsSection>
-
-                <SettingsSection title="Finishing">
-                  <FinishingFields idPrefix="recipe-finishing" draft={draft.finishing} onChange={(finishing) => set({ finishing })} available={finishingAvailable} queueAccounts={queueAccounts} />
-                </SettingsSection>
-
-                {error ? (
-                  <Flex align="center" gap="2" color="danger.fg">
-                    <AlertTriangle size={13} strokeWidth={2} aria-hidden />
-                    <Text fontSize="12.5px" fontWeight="500">
-                      {error}
-                    </Text>
-                  </Flex>
-                ) : null}
-              </Stack>
-            </Dialog.Body>
-            <Dialog.Footer px="6" pt="5" pb="5" gap="2">
-              <Dialog.ActionTrigger asChild>
-                <Button variant="subtle" size="sm" disabled={saving}>
-                  Cancel
-                </Button>
-              </Dialog.ActionTrigger>
-              <Button size="sm" loading={saving} onClick={() => void save()}>
-                {recipe ? "Save" : "Create Recipe"}
-              </Button>
-            </Dialog.Footer>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Portal>
-    </Dialog.Root>
   );
 }

@@ -5,7 +5,8 @@ import { system } from "@narriflow/ui/theme";
 import { buildGenerationContentPack, finishingSettingsSchema, RECIPE_STARTERS, type RecipeSnapshot } from "@narriflow/validators";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { recipeCardActions, RecipesPanel, type RecipesPanelApi } from "./recipes-panel";
+import { recipeCardActions, RecipesPanel } from "./recipes-panel";
+import type { RecipesApi } from "./recipes-data";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -30,7 +31,7 @@ function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
 const unused = async (): Promise<never> => {
   throw new Error("not used while rendering");
 };
-const api: RecipesPanelApi = {
+const api: RecipesApi = {
   actions: { create: unused, duplicate: unused, update: unused, remove: unused, setDefault: unused },
   createIntent: () => createIntent(),
   changed: async () => {},
@@ -46,8 +47,8 @@ function render(recipes: RecipeSnapshot[], options: { canEdit?: boolean; finishi
         brandProfiles={[{ id: BRAND_PROFILE_ID, name: "Acme", isDefault: true }]}
         canEdit={options.canEdit ?? true}
         finishingAvailable={options.finishingAvailable ?? true}
-        queueAccounts={[]}
         api={api}
+        navigate={() => {}}
       />
     </ChakraProvider>
     </QueryClientProvider>,
@@ -70,8 +71,9 @@ describe("Recipes panel", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toContain('title="Exports top 3 clips · 9:16"');
     expect(html).toContain("Used by 2 Autopilot rules");
-    // The cover opens the editor; the menu holds the rest.
+    // The cover opens the editor page; the menu holds the rest.
     expect(html).toContain('aria-label="Edit Recipe Weekly show"');
+    expect(html).toContain(`href="/recipes/${recipe().id}"`);
     expect(html).toContain('aria-label="Actions for Weekly show"');
   });
 
@@ -117,6 +119,9 @@ describe("Recipes panel", () => {
     const withRecipes = render([recipe()]);
     for (const starter of RECIPE_STARTERS) expect(withRecipes).toContain(starter.name);
     expect(withRecipes).toContain('aria-label="Use Podcast to Shorts"');
+    // New Recipe and Use open the editor page, a starter prefilled and unsaved.
+    expect(withRecipes).toContain('href="/recipes/new"');
+    expect(withRecipes).toContain('href="/recipes/new?starter=podcast-to-shorts"');
     const empty = render([]);
     expect(empty).toContain("Reuse your settings on every new video");
     expect(empty).toContain("Create your first Recipe");
@@ -130,6 +135,8 @@ describe("Recipes panel", () => {
     const viewer = render([recipe()], { canEdit: false });
     expect(viewer).toContain("Weekly show");
     expect(viewer).not.toContain("Edit Recipe Weekly show");
+    // Viewers open the editor read-only.
+    expect(viewer).toContain('aria-label="View Recipe Weekly show"');
     expect(viewer).not.toContain("Actions for Weekly show");
     expect(viewer).not.toContain("New Recipe");
     expect(viewer).toContain("Podcast to Shorts");

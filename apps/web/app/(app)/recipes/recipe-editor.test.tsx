@@ -1,0 +1,151 @@
+import { describe, expect, test } from "bun:test";
+import { ChakraProvider } from "@chakra-ui/react";
+import { createIntent } from "@narriflow/api-client/core";
+import { system } from "@narriflow/ui/theme";
+import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RecipeEditor, type EditorStepKey, type RecipeEditorTarget } from "./recipe-editor";
+import { emptyRecipeDraft } from "./recipe-form";
+import type { RecipesApi } from "./recipes-data";
+import { findStarter, starterDraft } from "./starters";
+
+const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
+
+function recipe(overrides: Partial<RecipeSnapshot> = {}): RecipeSnapshot {
+  return {
+    id: "00000000-0000-4000-8000-0000000000e1",
+    workspaceId: "00000000-0000-4000-8000-0000000000c1",
+    name: "Weekly show",
+    revision: 3,
+    brandProfileId: BRAND_PROFILE_ID,
+    languageCode: "en",
+    contentPack: buildGenerationContentPack({ clipLengthPreset: "30_to_60s" }),
+    finishing: null,
+    ruleCount: 0,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+/** Nothing here is called while the editor is only rendered. */
+const unused = async (): Promise<never> => {
+  throw new Error("not used while rendering");
+};
+const api: RecipesApi = {
+  actions: { create: unused, duplicate: unused, update: unused, remove: unused, setDefault: unused },
+  createIntent: () => createIntent(),
+  changed: async () => {},
+};
+
+function render(target: RecipeEditorTarget, options: { canEdit?: boolean; finishingAvailable?: boolean; open?: EditorStepKey[] } = {}) {
+  return renderToStaticMarkup(
+    <ChakraProvider value={system}>
+      <RecipeEditor
+        target={target}
+        brandProfiles={[{ id: BRAND_PROFILE_ID, name: "Acme", isDefault: true }]}
+        brandLooks={{}}
+        defaultLook={null}
+        canEdit={options.canEdit ?? true}
+        access={{ role: options.canEdit === false ? "viewer" : "editor", status: "active" }}
+        finishingAvailable={options.finishingAvailable ?? true}
+        queueAccounts={[]}
+        api={api}
+        navigate={() => {}}
+        onReload={() => {}}
+        initialOpen={options.open}
+      />
+    </ChakraProvider>,
+  );
+}
+
+const blank = (): RecipeEditorTarget => ({ kind: "new", draft: emptyRecipeDraft(BRAND_PROFILE_ID), base: undefined });
+
+describe("Recipe editor", () => {
+  test("a new Recipe offers Create recipe, draws the six steps in order, and opens Find clips", () => {
+    const html = render(blank());
+    expect(html).toContain("Create recipe");
+    expect(html).not.toContain("Update recipe");
+    expect(html).toContain('aria-label="Recipe name"');
+    const order = ["Source", "Find clips", "Clean up", "Look", "Finish", "Deliver"].map((title) => html.indexOf(`>${title}</h3>`));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    for (const field of ["Moments to include", "Start with a hook", "Platforms", "Tone", "Facebook Reels"]) expect(html).toContain(field);
+    // The side says what the Recipe does, live from the draft.
+    expect(html).toContain("What this recipe does");
+    expect(html).toContain("Finds 10 clips that open on a hook.");
+    expect(html).toContain("Captions in the Acme look, 9:16.");
+  });
+
+  test("a starter opens filled from its settings, still a new Recipe", () => {
+    const starter = findStarter("podcast-to-shorts");
+    if (!starter) throw new Error("starter missing");
+    const html = render({ kind: "new", draft: starterDraft(starter, BRAND_PROFILE_ID), base: starter.parsed.contentPack });
+    expect(html).toContain('value="Podcast to Shorts"');
+    expect(html).toContain("Create recipe");
+    expect(html).toContain("Removes silences, then captions in the Acme look, 9:16.");
+  });
+
+  test("a saved Recipe offers Update recipe and Save as new recipe, with its steps summarized and its usage", () => {
+    const html = render({ kind: "edit", recipe: recipe({ ruleCount: 2 }) });
+    expect(html).toContain("Update recipe");
+    expect(html).toContain("Save as new recipe");
+    expect(html).not.toContain("Create recipe");
+    expect(html).toContain('value="Weekly show"');
+    expect(html).toContain("Spoken in English");
+    expect(html).toContain("10 clips · 30–60 s · hook first");
+    expect(html).toContain("Used by 2 Autopilot rules");
+    expect(html).toContain('href="/autopilot"');
+    // Nothing changed yet, so no warning about pausing approvals.
+    expect(html).not.toContain("Saving pauses automation approvals");
+    // Steps start closed on a saved Recipe.
+    expect(html).not.toContain("Moments to include");
+  });
+
+  test("the Look step offers the brands, No brand, a new brand, and Brand default or a built-in look", () => {
+    const html = render({ kind: "edit", recipe: recipe({ contentPack: buildGenerationContentPack({ captionPreset: "headline" }) }) }, { open: ["look"] });
+    expect(html).toContain('aria-label="No brand"');
+    expect(html).toContain('aria-label="Acme"');
+    expect(html).toContain('href="/brand-kit/new"');
+    expect(html).toContain("Brand default");
+    expect(html).toContain("Built-in look");
+    expect(html).toContain("Every clip starts in this look, whatever the brand.");
+    expect(html).toContain("Acme · Headline style · 9:16");
+  });
+
+  test("caption only hides the clip-only fields, and the summary says so", () => {
+    const html = render({ kind: "edit", recipe: recipe({ contentPack: buildGenerationContentPack({ mode: "caption_only" }) }) }, { open: ["find"] });
+    expect(html).toContain("Caption the whole video as one clip");
+    expect(html).toContain("Captions the whole video as one clip, transcribed in English.");
+    for (const field of ["Moments to include", "Start with a hook", "Clips per video"]) expect(html).not.toContain(field);
+  });
+
+  test("Finish and Deliver open with their fields when finishing is on", () => {
+    const finishing = finishingSettingsSchema.parse({ topClips: 3, resolution: "720p" });
+    const html = render({ kind: "edit", recipe: recipe({ finishing }) }, { open: ["finish", "deliver"] });
+    for (const field of ["Top clips", "Minimum score", "Export formats", "Resolution", "Write copy for", "Ready to review", "Send a review round"]) expect(html).toContain(field);
+    expect(html).toContain("Exports top 3 clips · 9:16");
+  });
+
+  test("below Pro the Finish step stays off and says why; the Recipe still saves", () => {
+    const finishing = finishingSettingsSchema.parse({ topClips: 3 });
+    const html = render({ kind: "edit", recipe: recipe({ finishing }) }, { finishingAvailable: false, open: ["finish", "deliver"] });
+    expect(html).toContain("Finishing needs the Pro plan. Videos still import and generate clips without it.");
+    expect(html).toContain("Saved, but off until the Pro plan");
+    expect(html).toContain('aria-label="Needs Pro"');
+    // Off steps don't open.
+    expect(html).not.toContain("Top clips");
+    expect(html).toContain("Finishing is saved but needs the Pro plan to run.");
+    expect(html).toContain("Update recipe");
+  });
+
+  test("viewers read the editor without save actions or a name field", () => {
+    const html = render({ kind: "edit", recipe: recipe() }, { canEdit: false, open: ["find"] });
+    expect(html).not.toContain("Update recipe");
+    expect(html).not.toContain("Save as new recipe");
+    expect(html).not.toContain('aria-label="Recipe name"');
+    expect(html).toContain("Weekly show");
+    expect(html).toContain("to change this Recipe.");
+    expect(html).not.toContain("Add your own");
+  });
+});

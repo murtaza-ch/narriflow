@@ -7,9 +7,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const { AutopilotPanel, RecipeSelect } = await import("./autopilot-panel");
-const { BrandProfileSelect } = await import("../recipes/brand-profile-select");
-const { FinishingFields } = await import("../recipes/finishing-fields");
-const { EMPTY_FINISHING_DRAFT } = await import("../recipes/finishing-form");
 type AutopilotRuleGrant = import("./autopilot-panel").AutopilotRuleGrant;
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
@@ -173,24 +170,7 @@ describe("Autopilot panel ownership and Recipe", () => {
     expect(unchosen).toContain("Choose a Recipe");
     const none = pick([]);
     expect(none).toContain("Create one first");
-    expect(none).toContain('href="/recipes"');
-  });
-
-  test("the Brand Profile picker offers none, each profile, and flags a profile that is gone", () => {
-    const profiles = [{ id: BRAND_PROFILE_ID, name: "Acme", isDefault: true }];
-    const pick = (value: string | null, available = profiles) =>
-      renderToStaticMarkup(
-        <ChakraProvider value={system}>
-          <BrandProfileSelect profiles={available} value={value} onChange={() => {}} />
-        </ChakraProvider>,
-      );
-    const chosen = pick(BRAND_PROFILE_ID);
-    expect(chosen).toContain("No Brand Profile");
-    expect(chosen).toContain("Acme");
-    expect(chosen).not.toContain("Unavailable Brand Profile");
-    expect(pick("00000000-0000-4000-8000-0000000000b2")).toContain("Unavailable Brand Profile");
-    // A Workspace with no profiles gets no picker.
-    expect(pick(null, [])).not.toContain("No Brand Profile");
+    expect(none).toContain('href="/recipes/new"');
   });
 
   test("a rule summarizes its Recipe's finishing, and says finishing is off when the plan lacks it", () => {
@@ -243,41 +223,5 @@ describe("Autopilot panel ownership and Recipe", () => {
     const pro = render([rule({})], true, true, undefined, [], { newRuleRequirement: "This plan includes 3 active Autopilot rules. Business includes more.", newRuleUpgradeTier: "business" });
     expect(pro).toContain("(needs Business)");
     expect(pro).not.toContain("Pause or delete");
-  });
-});
-
-describe("Finishing fields", () => {
-  const fields = (draft: typeof EMPTY_FINISHING_DRAFT, available: boolean) =>
-    renderToStaticMarkup(
-      <ChakraProvider value={system}>
-        <FinishingFields idPrefix="test" draft={draft} onChange={() => {}} available={available} />
-      </ChakraProvider>,
-    );
-
-  test("off shows only the switch; on shows the clip count, score, formats and copy platforms", () => {
-    const off = fields(EMPTY_FINISHING_DRAFT, true);
-    expect(off).toContain("Finish new clips automatically");
-    expect(off).not.toContain("Top clips");
-    const on = fields({ ...EMPTY_FINISHING_DRAFT, enabled: true, copyPlatforms: ["tiktok"] }, true);
-    for (const text of ["Top clips", "Minimum score", "Export formats", "Vertical 9:16", "Write copy for", "TikTok", "YouTube Shorts"]) expect(on).toContain(text);
-    expect(on).not.toContain("needs the Pro plan");
-  });
-
-  test("below Pro the switch offers the upgrade and the reason is shown, even for a Recipe that had it on", () => {
-    const creator = fields(EMPTY_FINISHING_DRAFT, false);
-    expect(creator).toContain("Finishing needs the Pro plan. Videos still import and generate clips without it.");
-    expect(creator).toContain('aria-label="Needs Pro"');
-    expect(creator).not.toMatch(/<input[^>]*aria-label="Finish new clips automatically"[^>]*disabled/);
-    // A downgraded Recipe's saved settings stay hidden until the plan returns.
-    expect(fields({ ...EMPTY_FINISHING_DRAFT, enabled: true }, false)).not.toContain("Top clips");
-  });
-
-  test("with no connected account the queue option says how to get one; review rounds name their plan", () => {
-    const on = fields({ ...EMPTY_FINISHING_DRAFT, enabled: true }, true);
-    expect(on).toContain('href="/settings/social-accounts"');
-    expect(on).not.toContain("Propose posts to my publishing queue");
-    // The test has no plan context, so it reads as Free: review rounds need Business.
-    expect(on).toContain("Review rounds need the Business plan");
-    expect(on).toContain('aria-label="Needs Business"');
   });
 });

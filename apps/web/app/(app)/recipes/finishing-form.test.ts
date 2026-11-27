@@ -9,11 +9,19 @@ describe("Finishing section of the Recipe form", () => {
   });
 
   test("a draft becomes the shared settings, and settings open as the same draft", () => {
-    const draft = { enabled: true, topClips: "4", minScore: "55", aspectRatios: ["9:16" as const, "4:5" as const], copyPlatforms: ["tiktok" as const], delivery: "ready_to_review" as const, queueAccountIds: [] };
+    const draft = { enabled: true, topClips: "4", minScore: "55", aspectRatios: ["9:16" as const, "4:5" as const], resolution: "1080p" as const, copyPlatforms: ["tiktok" as const], delivery: "ready_to_review" as const, queueAccountIds: [] };
     const result = finishingFromDraft(draft);
     expect(result).toEqual({ settings: finishingSettingsSchema.parse({ topClips: 4, minScore: 55, aspectRatios: ["9:16", "4:5"], copyPlatforms: ["tiktok"] }) });
     if (!("settings" in result) || !result.settings) throw new Error("expected settings");
     expect(draftFromFinishing(result.settings)).toEqual(draft);
+  });
+
+  test("resolution round-trips, so a 720p Recipe stays 720p on save", () => {
+    const settings = finishingSettingsSchema.parse({ topClips: 2, resolution: "720p" });
+    const draft = draftFromFinishing(settings);
+    expect(draft.resolution).toBe("720p");
+    expect(finishingFromDraft(draft)).toEqual({ settings: { ...settings, aspectRatios: ["9:16"] } });
+    expect(finishingFromDraft({ ...draft, resolution: "1080p" })).toMatchObject({ settings: { resolution: "1080p" } });
   });
 
   test("proposing to the queue keeps its accounts, and needs at least one", () => {

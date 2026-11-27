@@ -23,7 +23,7 @@ export interface RecipeStep {
   locked: boolean;
 }
 
-const LENGTH_LABELS: Record<Exclude<ClipLengthPreset, "auto">, string> = {
+export const LENGTH_LABELS: Record<Exclude<ClipLengthPreset, "auto">, string> = {
   under_30s: "under 30 s",
   "30_to_60s": "30–60 s",
   "60_to_120s": "60–120 s",

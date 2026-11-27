@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
-import { describeRecipeGeneration, describeRecipeWarnings, draftFromRecipe, emptyRecipeDraft, recipeChanges, recipeFromDraft } from "./recipe-form";
+import { describeRecipeWarnings, draftFromRecipe, emptyRecipeDraft, recipeChanges, recipeFromDraft } from "./recipe-form";
 
 const BRAND_PROFILE_ID = "00000000-0000-4000-8000-0000000000b1";
 
@@ -104,9 +104,48 @@ describe("Recipe form", () => {
     expect(message).toContain("still export clips and write copy");
   });
 
-  test("a card line names the clip count, format, length, and language", () => {
-    const label = (code: string | null) => (code === "en" ? "English" : "Auto-detect language");
-    expect(describeRecipeGeneration(recipe(), label)).toBe("6 clips · 1:1 · English");
-    expect(describeRecipeGeneration(recipe({ languageCode: null, contentPack: buildGenerationContentPack({ clipLengthPreset: "30_to_60s" }) }), label)).toBe("10 clips · 9:16 · 30 to 60s · Auto-detect language");
+  test("moments, platforms, tone, caption style and mode round-trip through the draft", () => {
+    const saved = recipe({
+      contentPack: {
+        ...buildGenerationContentPack({ mode: "caption_only", specificMoments: "When they talk about pricing", captionPreset: "headline" }),
+        platformTargets: ["tiktok", "facebook_reels"],
+        toneConstraints: ["energetic", "funny"],
+      },
+    });
+    const opened = draftFromRecipe(saved);
+    expect(opened).toMatchObject({ mode: "caption_only", specificMoments: "When they talk about pricing", platformTargets: ["tiktok", "facebook_reels"], toneConstraints: "energetic, funny", captionPreset: "headline" });
+    const same = recipeFromDraft(opened, saved.contentPack);
+    if ("error" in same) throw new Error(same.error);
+    expect(recipeChanges(same.input, saved, false)).toEqual({});
+
+    const edited = recipeFromDraft(
+      { ...opened, mode: "clip", specificMoments: "  Bold claims  ", platformTargets: ["youtube_shorts"], toneConstraints: "serious, educational", captionPreset: "brand_default" },
+      saved.contentPack,
+    );
+    if ("error" in edited) throw new Error(edited.error);
+    expect(edited.input.contentPack).toMatchObject({ mode: "clip", specificMoments: "Bold claims", platformTargets: ["youtube_shorts"], toneConstraints: ["serious", "educational"], captionPreset: "brand_default" });
+  });
+
+  test("settings the form doesn't show carry over from a Recipe made by the API", () => {
+    const saved = recipe({
+      contentPack: {
+        ...buildGenerationContentPack({ specificMoments: "pricing " }),
+        toneConstraints: ["warm, but direct"],
+        processingStartSec: 30,
+        processingEndSec: 600,
+        outputTypes: ["short_clip", "quote_cards"],
+      },
+    });
+    const result = recipeFromDraft({ ...draftFromRecipe(saved), clipCountTarget: "12" }, saved.contentPack);
+    if ("error" in result) throw new Error(result.error);
+    expect(result.input.contentPack).toMatchObject({ processingStartSec: 30, processingEndSec: 600, outputTypes: saved.contentPack.outputTypes, clipCountTarget: 12 });
+    // Text the form would rewrite stays exactly as saved while untouched.
+    expect(result.input.contentPack.toneConstraints).toEqual(["warm, but direct"]);
+    expect(result.input.contentPack.specificMoments).toBe("pricing ");
+    expect(recipeChanges(result.input, saved, false)).toEqual({ contentPack: result.input.contentPack });
+  });
+
+  test("a Recipe needs at least one platform", () => {
+    expect(recipeFromDraft({ ...emptyRecipeDraft(null), name: "Show", platformTargets: [] })).toEqual({ error: "Choose at least one platform." });
   });
 });
