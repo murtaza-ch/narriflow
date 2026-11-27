@@ -51,6 +51,7 @@ import { PlanLimitNotice } from "../_components/plan-limit-notice";
 import { UpgradeGem } from "../_components/upgrade";
 import { ChoiceChip } from "../_shared/choice-chip";
 import { LANGUAGE_OPTIONS } from "../_shared/languages";
+import { LookGallery } from "../_shared/look-gallery";
 import { MomentSuggestions } from "../_shared/moment-suggestions";
 import { InlineLabel, SliderField } from "../_shared/settings-fields";
 import { StyleThumb } from "../_shared/style-thumb";
@@ -129,25 +130,6 @@ const ratioItems = clipAspectRatioOptions.map((option) => ({
     </Flex>
   ),
 }));
-
-/**
- * The built-in look a Recipe names, from the code catalog. Shaped like the
- * shared look gallery (a catalog id in, a catalog id out) so the gallery can
- * replace it without touching the editor.
- */
-export function BuiltInLookSelect({ value, onChange, disabled }: { value: CaptionPresetId; onChange: (id: CaptionPresetId) => void; disabled?: boolean }) {
-  return (
-    <Select
-      ariaLabel="Built-in look"
-      startElement={<InlineLabel>Look</InlineLabel>}
-      items={CAPTION_PRESETS.map((preset) => ({ value: preset.id, label: preset.name, description: preset.group }))}
-      value={value}
-      onValueChange={(next) => onChange(next as CaptionPresetId)}
-      disabled={disabled}
-      size="md"
-    />
-  );
-}
 
 export function RecipeEditor(props: RecipeEditorProps) {
   const { target, draftKey, brandProfiles, brandLooks, defaultLook, canEdit, access, finishingAvailable, queueAccounts, api, navigate, onReload, initialOpen } = props;
@@ -942,7 +924,7 @@ function LookFields({
             size="md"
             alignSelf="flex-start"
           />
-          {builtIn ? <BuiltInLookSelect value={draft.captionPreset} onChange={(captionPreset) => set({ captionPreset })} disabled={readOnly} /> : null}
+          {builtIn ? <LookGallery value={draft.captionPreset} onChange={(captionPreset) => set({ captionPreset })} disabled={readOnly} maxH="440px" /> : null}
           <Text fontSize="12px" color="fg.subtle">
             {builtIn ? "Every clip starts in this look, whatever the brand." : "Clips start in the brand's default look. Pick a saved look in the brand."}
           </Text>

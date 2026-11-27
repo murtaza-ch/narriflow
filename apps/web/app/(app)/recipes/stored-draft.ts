@@ -1,10 +1,7 @@
+import { type DraftStorage, removeDraftItem, sessionDraftStorage as sessionStore, writeDraftItem } from "../_shared/session-draft-storage";
 import type { RecipeDraft } from "./recipe-form";
 
-/**
- * An unsaved Recipe draft kept in this tab's session storage, so browser Back,
- * a Workspace switch or a crash doesn't lose it. A per-viewer convenience:
- * storage may be missing or throw, and the editor works the same without it.
- */
+/** An unsaved Recipe draft kept in session storage (`session-draft-storage.ts`). */
 export interface StoredDraft {
   draft: RecipeDraft;
   /** The saved Recipe's revision the draft was made on; null for a new Recipe. */
@@ -15,16 +12,6 @@ export interface StoredDraft {
 export function storedDraftKey(workspaceId: string, target: { recipeId: string } | { starterId: string | null }): string {
   const recipe = "recipeId" in target ? target.recipeId : `new:${target.starterId ?? "blank"}`;
   return `narriflow:recipe-draft:${workspaceId}:${recipe}`;
-}
-
-type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-function sessionStore(): DraftStorage | null {
-  try {
-    return typeof window === "undefined" ? null : window.sessionStorage;
-  } catch {
-    return null;
-  }
 }
 
 /** Same fields with the same kinds of value as the draft the editor opened, or it is not one we wrote.
@@ -64,17 +51,9 @@ export function readStoredDraft(key: string, revision: number | null, opened: Re
 }
 
 export function writeStoredDraft(key: string, value: StoredDraft, storage: DraftStorage | null = sessionStore()) {
-  try {
-    storage?.setItem(key, JSON.stringify(value));
-  } catch {
-    // Full or blocked storage only loses the convenience.
-  }
+  writeDraftItem(key, value, storage);
 }
 
 export function clearStoredDraft(key: string, storage: DraftStorage | null = sessionStore()) {
-  try {
-    storage?.removeItem(key);
-  } catch {
-    // Nothing to clear.
-  }
+  removeDraftItem(key, storage);
 }

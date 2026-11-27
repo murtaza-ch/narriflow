@@ -1,11 +1,10 @@
 import { brandTitleSchema, captionPresetSchema, type BrandTemplateSummary } from "@narriflow/validators";
+import { type DraftStorage, removeDraftItem, sessionDraftStorage as sessionStore, writeDraftItem } from "../../_shared/session-draft-storage";
 import { isLookDraftDirty, lookInputOf, type LookDraft, type LookInput } from "./look-draft";
 
 /**
- * The studio's unsaved look kept in this tab's session storage, so browser
- * Back, a Workspace switch or a crash doesn't lose it. A per-viewer
- * convenience: storage may be missing or throw, and the studio works the same
- * without it. One draft per brand, as the studio edits one look at a time.
+ * The studio's unsaved look kept in session storage (`session-draft-storage.ts`).
+ * One draft per brand, as the studio edits one look at a time.
  */
 interface StoredLookDraft {
   templateId: string | null;
@@ -14,18 +13,8 @@ interface StoredLookDraft {
   input: LookInput;
 }
 
-type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
 export function lookDraftKey(workspaceId: string, profileId: string): string {
   return `narriflow:look-draft:${workspaceId}:${profileId}`;
-}
-
-function sessionStore(): DraftStorage | null {
-  try {
-    return typeof window === "undefined" ? null : window.sessionStorage;
-  } catch {
-    return null;
-  }
 }
 
 function isLookInput(value: unknown): value is LookInput {
@@ -79,17 +68,9 @@ export function writeLookDraft(
   storage: DraftStorage | null = sessionStore(),
 ) {
   const savedAt = draft.templateId ? (looks.find((look) => look.id === draft.templateId)?.updatedAt ?? null) : null;
-  try {
-    storage?.setItem(key, JSON.stringify({ templateId: draft.templateId, savedAt, input: draft.input } satisfies StoredLookDraft));
-  } catch {
-    // Full or blocked storage only loses the convenience.
-  }
+  writeDraftItem(key, { templateId: draft.templateId, savedAt, input: draft.input } satisfies StoredLookDraft, storage);
 }
 
 export function clearLookDraft(key: string, storage: DraftStorage | null = sessionStore()) {
-  try {
-    storage?.removeItem(key);
-  } catch {
-    // Nothing to clear.
-  }
+  removeDraftItem(key, storage);
 }
