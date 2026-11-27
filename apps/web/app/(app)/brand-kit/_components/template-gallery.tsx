@@ -11,8 +11,9 @@ import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { toaster } from "@narriflow/ui/components/toaster";
-import type { BrandTemplateSummary } from "@narriflow/validators";
+import { CAPTION_PRESETS, type BrandTemplateSummary } from "@narriflow/validators";
 import { CoverChip } from "./brand-kit-ui";
+import { CatalogLooks, type CatalogBrand, type CatalogLooksAccess } from "./catalog-looks";
 import { StyleThumb } from "../../_shared/style-thumb";
 import { failureMessage, useBrandApi, useIntent } from "./brand-api";
 import { useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
@@ -32,39 +33,40 @@ export interface TemplateGalleryAccess {
 }
 
 interface TemplateGalleryProps {
-  builtIns: BrandTemplateSummary[];
   mine: BrandTemplateSummary[];
+  /** The stored workspace default style. */
   defaultId: string | null;
   /** The Brand Profile each style belongs to, by style id. */
   profileByStyle?: Record<string, string>;
   access: TemplateGalleryAccess;
+  /** The built-in catalog's targets and gates. */
+  catalog: { brands: CatalogBrand[]; access: CatalogLooksAccess };
 }
 
-export function TemplateGallery({
-  builtIns,
-  mine,
-  defaultId,
-  profileByStyle = {},
-  access,
-}: TemplateGalleryProps) {
+/** "Your styles" (saved caption styles, one of them the workspace default), then the built-in catalog. */
+export function TemplateGallery({ mine, defaultId, profileByStyle = {}, access, catalog }: TemplateGalleryProps) {
   return (
-    <Stack gap="10" role="radiogroup" aria-label="Default style">
-      <Section
-        title="Your styles"
-        templates={mine}
-        defaultId={defaultId}
-        profileByStyle={profileByStyle}
-        ownership="mine"
-        access={access}
-      />
-      <Section
-        title="Built-in"
-        templates={builtIns}
-        defaultId={defaultId}
-        profileByStyle={profileByStyle}
-        ownership="built-in"
-        access={access}
-      />
+    <Stack gap="10">
+      <Stack role="radiogroup" aria-label="Default style">
+        <Section
+          title="Your styles"
+          templates={mine}
+          defaultId={defaultId}
+          profileByStyle={profileByStyle}
+          access={access}
+        />
+      </Stack>
+      <Stack as="section" gap="4">
+        <Flex align="baseline" gap="2">
+          <Text as="h2" fontSize="15px" fontWeight="500">
+            Built-in
+          </Text>
+          <Text fontSize="13px" color="fg.subtle" fontVariantNumeric="tabular-nums">
+            {CAPTION_PRESETS.length}
+          </Text>
+        </Flex>
+        <CatalogLooks brands={catalog.brands} myStyleNames={mine.map((template) => template.name)} access={catalog.access} />
+      </Stack>
     </Stack>
   );
 }
@@ -74,14 +76,13 @@ interface SectionProps {
   templates: BrandTemplateSummary[];
   defaultId: string | null;
   profileByStyle: Record<string, string>;
-  ownership: "mine" | "built-in";
   access: TemplateGalleryAccess;
 }
 
 /** Thumbnails share one grid so built-ins and saved styles line up. */
 export const STYLE_GRID_COLUMNS = { base: "repeat(2, minmax(0, 1fr))", sm: "repeat(3, minmax(0, 1fr))", md: "repeat(4, minmax(0, 1fr))", lg: "repeat(5, minmax(0, 1fr))", xl: "repeat(6, minmax(0, 1fr))" };
 
-function Section({ title, templates, defaultId, profileByStyle, ownership, access }: SectionProps) {
+function Section({ title, templates, defaultId, profileByStyle, access }: SectionProps) {
   return (
     <Stack as="section" gap="4">
       <Flex align="baseline" gap="2">
@@ -98,7 +99,7 @@ function Section({ title, templates, defaultId, profileByStyle, ownership, acces
         <EmptyState
           icon={<LayoutTemplate size={18} />}
           title="No saved styles yet"
-          description={access.canManage ? "Duplicate a built-in below to make it yours." : "Saved styles appear here."}
+          description={access.canManage ? "Pick a built-in look below and duplicate it to make it yours." : "Saved styles appear here."}
         />
       ) : (
         <Grid templateColumns={STYLE_GRID_COLUMNS} gap="4" rowGap="5">
@@ -108,7 +109,6 @@ function Section({ title, templates, defaultId, profileByStyle, ownership, acces
               template={template}
               isDefault={defaultId === template.id}
               profileName={profileByStyle[template.id] ?? null}
-              ownership={ownership}
               access={access}
             />
           ))}
@@ -122,7 +122,6 @@ interface TemplateCardProps {
   template: BrandTemplateSummary;
   isDefault: boolean;
   profileName: string | null;
-  ownership: "mine" | "built-in";
   access: TemplateGalleryAccess;
 }
 
@@ -134,10 +133,10 @@ function UpgradeMark() {
   );
 }
 
-function TemplateCard({ template, isDefault, profileName, ownership, access }: TemplateCardProps) {
+function TemplateCard({ template, isDefault, profileName, access }: TemplateCardProps) {
   const { openUpgrade } = useUpgrade();
   // A kept custom style on a plan without custom styles: editing and choosing it open the upgrade.
-  const lockedCustom = ownership === "mine" ? access.customUpgrade : null;
+  const lockedCustom = access.customUpgrade;
   const canDuplicate = access.canManage && !(access.duplicateBlocked && !access.duplicateBlocked.upgrade);
   const router = useRouter();
   const { mutations, invalidate } = useBrandApi();
@@ -211,7 +210,7 @@ function TemplateCard({ template, isDefault, profileName, ownership, access }: T
   }
 
   const preset = template.captionPreset;
-  const editHref = access.canManage && ownership === "mine" && !lockedCustom ? `/brand-kit/styles/${template.id}` : null;
+  const editHref = access.canManage && !lockedCustom ? `/brand-kit/styles/${template.id}` : null;
   const thumb = (
     <Box
       position="relative"
@@ -327,7 +326,7 @@ function TemplateCard({ template, isDefault, profileName, ownership, access }: T
                     {access.duplicateBlocked?.upgrade ? <UpgradeMark /> : null}
                   </Menu.Item>
                 ) : null}
-                {access.canManage && ownership === "mine" ? (
+                {access.canManage ? (
                   lockedCustom ? (
                     <Menu.Item value="edit" onClick={() => openUpgrade(lockedCustom)}>
                       <Pencil size={13} />
@@ -343,7 +342,7 @@ function TemplateCard({ template, isDefault, profileName, ownership, access }: T
                     </Menu.Item>
                   )
                 ) : null}
-                {access.canManage && ownership === "mine" ? (
+                {access.canManage ? (
                   <>
                     <Menu.Separator />
                     <Menu.Item

@@ -47,6 +47,8 @@ export interface ColorSwatchFieldProps {
   variant?: "field" | "tile"
   /** Shown under the label on a tile, e.g. what the color is used for. */
   hint?: string
+  /** False keeps the picker inside the field's own layer, e.g. in a dialog, whose focus trap a portal would leave. */
+  portalled?: boolean
 }
 
 /**
@@ -58,7 +60,7 @@ export const ColorSwatchField = React.forwardRef<
   HTMLButtonElement,
   ColorSwatchFieldProps
 >(function ColorSwatchField(props, ref) {
-  const { label, value, onChange, swatches = [], disabled, variant = "field", hint } = props
+  const { label, value, onChange, swatches = [], disabled, variant = "field", hint, portalled = true } = props
   const [color, setColor] = React.useState(() => parseColor(normalizeHex(value) ?? "#000000"))
 
   // Follow external changes; keep the picker's own color (and hue) while it drives the value.
@@ -163,7 +165,7 @@ export const ColorSwatchField = React.forwardRef<
           </ColorPicker.Trigger>
         )}
       </ColorPicker.Control>
-      <Portal>
+      <Portal disabled={!portalled}>
         <ColorPicker.Positioner>
           <ColorPicker.Content
             w="248px"

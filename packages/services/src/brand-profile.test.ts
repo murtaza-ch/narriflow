@@ -11,6 +11,8 @@ import {
   brandLogoKeyKind,
   logoBytesMatchType,
   resolveProfileStyleSelection,
+  brandProfileSlugBase,
+  firstFreeSlug,
 } from "./brand-profile.service";
 import { brandProfileCreateSchema } from "@narriflow/validators";
 import { createOperationReceiptExecutor, operationFingerprint, type OperationReceipt } from "./operation-receipt";
@@ -413,7 +415,7 @@ describe("Brand Profile logo attachment", () => {
     }
 
     /** The profile row and aggregate a create transaction writes and reads. */
-    function creatingTx() {
+    function creatingTx(takenSlugs: string[] = []) {
       const rows: Array<Record<string, unknown>> = [];
       const row = (data: Record<string, unknown>) => ({
         id: profile.id, revision: 1, defaultTemplateId: null, defaultIntroSceneTemplateId: null, defaultOutroSceneTemplateId: null,
@@ -425,6 +427,8 @@ describe("Brand Profile logo attachment", () => {
           $queryRaw: async () => [],
           brandProfile: {
             count: async () => 0,
+            findMany: async ({ where }: { where: { slug: { startsWith: string } } }) =>
+              takenSlugs.filter((slug) => slug.startsWith(where.slug.startsWith)).map((slug) => ({ slug })),
             create: async ({ data }: { data: Record<string, unknown> }) => {
               rows.push(data);
               return row(data);
@@ -447,6 +451,14 @@ describe("Brand Profile logo attachment", () => {
       expect(result.identity.logo?.storageKey).toBe(attached);
     });
 
+    test("derives the slug from the name and suffixes one the owner already used, deleted rows included", async () => {
+      const { tx, rows } = creatingTx(["acme", "acme-2", "acme-coffee"]);
+      receipts(null, tx);
+      const { service } = serviceWith(tx);
+      await service.create(scope, { name: "Acme" }, { clientIdempotencyKey: "k2" });
+      expect(rows[0]!.slug).toBe("acme-3");
+    });
+
     test("an accepted create replays from its receipt without touching storage", async () => {
       const value = { id: profile.id, identity: identityWith({ ...logo, storageKey: ownKey }), logoUrl: null, assets: [], fonts: [] };
       receipts({
@@ -460,6 +472,20 @@ describe("Brand Profile logo attachment", () => {
       expect(calls).toEqual([]);
       expect(result).toMatchObject({ id: profile.id, logoUrl: null, identity: { logo: { storageKey: ownKey } } });
     });
+  });
+});
+
+describe("Brand Profile slugs", () => {
+  test("a name becomes lowercase ASCII words joined by hyphens", () => {
+    expect(brandProfileSlugBase("  Northstar Coffee!  ")).toBe("northstar-coffee");
+    expect(brandProfileSlugBase("Café Crème")).toBe("cafe-creme");
+    expect(brandProfileSlugBase("اردو")).toBe("brand");
+    expect(brandProfileSlugBase("a".repeat(120))).toHaveLength(72);
+  });
+
+  test("a taken slug gets the first free number", () => {
+    expect(firstFreeSlug("acme", new Set())).toBe("acme");
+    expect(firstFreeSlug("acme", new Set(["acme", "acme-2"]))).toBe("acme-3");
   });
 });
 

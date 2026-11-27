@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_BRAND_TITLE } from "@narriflow/validators";
-import { STUDIO_SECTIONS, studioSectionFromParam, studioSectionsDone, type StudioProgressInput } from "./studio-sections";
+import { STUDIO_SECTIONS, studioSectionFromParam, studioSectionsDone, studioSetSummary, type StudioProgressInput } from "./studio-sections";
 
 const empty: StudioProgressInput = {
   hasLogo: false,
@@ -59,5 +59,13 @@ describe("brand studio sections", () => {
     expect(done.title).toBe(false);
     expect(done.music).toBe(false);
     expect(done.voice).toBe(false);
+  });
+
+  test("a card's line names what is set, in rail order", () => {
+    expect(studioSetSummary({ ...empty, lookCount: 0 })).toBe("Colors only");
+    const offTitle = { ...DEFAULT_BRAND_TITLE, enabled: false };
+    expect(studioSetSummary({ ...empty, hasLogo: true, defaultLook: { title: offTitle }, lookCount: 2, defaultIntroSceneTemplateId: "scene-1", audio: [{ kind: "music" }] })).toBe("Logo · 2 looks · Intro · Music");
+    expect(studioSetSummary({ ...empty, defaultLook: { title: null }, lookCount: 1, defaultIntroSceneTemplateId: "a", defaultOutroSceneTemplateId: "b", fonts: [{}], voice: { ...empty.voice, tone: ["warm"] } })).toBe("1 look · Title · Intro & outro · 1 font · Voice");
+    expect(studioSetSummary({ ...empty, defaultOutroSceneTemplateId: "b", audio: [{ kind: "sfx" }], lookCount: 0 })).toBe("Outro");
   });
 });

@@ -1,6 +1,6 @@
 import { BRAND_LOGO_MAX_BYTES, brandLogoContentTypeSchema, type BrandLogo, type BrandVisualIdentity } from "@narriflow/validators";
 
-type LogoContentType = (typeof brandLogoContentTypeSchema.options)[number];
+export type LogoContentType = (typeof brandLogoContentTypeSchema.options)[number];
 
 export interface LogoUploadDeps {
   presign: (input: { contentType: LogoContentType; sizeBytes: number }) => Promise<{ key: string; uploadUrl: string; contentType: string }>;
@@ -13,6 +13,13 @@ export interface LogoUploadDeps {
   notify: (title: string, description?: string) => void;
 }
 
+/** Why a file can't be a logo (its type or size), or null when it can. */
+export function logoFileProblem(file: Pick<File, "type" | "size">): string | null {
+  if (!brandLogoContentTypeSchema.safeParse(file.type).success) return "Use a PNG, SVG, JPEG or WebP file";
+  if (file.size > BRAND_LOGO_MAX_BYTES) return "Logos can be up to 2 MB";
+  return null;
+}
+
 /**
  * Uploads a dropped or picked logo. The latest file wins: an earlier upload
  * still in flight when another starts is dropped at its next step, so a slow
@@ -23,15 +30,15 @@ export function createLogoUploader(deps: () => LogoUploadDeps, placement: Omit<B
   let latest = 0;
   return async function upload(file: File): Promise<void> {
     const { notify } = deps();
-    const type = brandLogoContentTypeSchema.safeParse(file.type);
-    if (!type.success) return notify("Use a PNG, SVG, JPEG or WebP file");
-    if (file.size > BRAND_LOGO_MAX_BYTES) return notify("Logos can be up to 2 MB");
+    const problem = logoFileProblem(file);
+    if (problem) return notify(problem);
+    const type = file.type as LogoContentType;
     const run = ++latest;
     const current = () => run === latest;
     const url = deps().objectUrl(file);
     deps().showLocalLogo({ url, key: null });
     try {
-      const { key, uploadUrl, contentType } = await deps().presign({ contentType: type.data, sizeBytes: file.size });
+      const { key, uploadUrl, contentType } = await deps().presign({ contentType: type, sizeBytes: file.size });
       if (!current()) return;
       const put = await deps().put(uploadUrl, contentType, file);
       if (!put.ok) throw new Error(`Upload failed (${put.status})`);

@@ -65,3 +65,26 @@ export function studioSectionsDone(input: StudioProgressInput): Record<StudioSec
     publishing: true,
   };
 }
+
+const counted = (count: number, word: string) => `${count} ${count === 1 ? word : `${word}s`}`;
+
+/**
+ * One line of what a brand has set, from the same rules as the studio rail:
+ * "Logo · 2 looks · Intro · Music". Colors and Publishing always hold a
+ * choice, so they are left out.
+ */
+export function studioSetSummary(input: StudioProgressInput & { lookCount: number }): string {
+  const done = studioSectionsDone(input);
+  const intro = Boolean(input.defaultIntroSceneTemplateId);
+  const outro = Boolean(input.defaultOutroSceneTemplateId);
+  const parts = [
+    done.logo && "Logo",
+    input.lookCount > 0 && counted(input.lookCount, "look"),
+    done.title && "Title",
+    intro && outro ? "Intro & outro" : intro ? "Intro" : outro && "Outro",
+    done.music && "Music",
+    done.fonts && counted(input.fonts.length, "font"),
+    done.voice && "Voice",
+  ].filter((part): part is string => Boolean(part));
+  return parts.length > 0 ? parts.join(" · ") : "Colors only";
+}

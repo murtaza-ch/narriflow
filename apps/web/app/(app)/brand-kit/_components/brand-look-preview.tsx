@@ -235,7 +235,7 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
 }
 
 /** The logo where the composition plan puts it: `LOGO_MARGIN_PX` in from the edges, `scalePct` of the export's width. */
-function LogoLayer({ logo, canvas }: { logo: StudioLogo; canvas: { width: number; height: number } }) {
+export function LogoLayer({ logo, canvas }: { logo: StudioLogo; canvas: { width: number; height: number } }) {
   const [vertical, horizontal] = logo.position.split("-");
   const marginX = `${(LOGO_MARGIN_PX / canvas.width) * 100}%`;
   const marginY = `${(LOGO_MARGIN_PX / canvas.height) * 100}%`;

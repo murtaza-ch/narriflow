@@ -76,7 +76,8 @@ export const brandProfileSnapshotSchema = z.strictObject({
 export const brandProfileCreateSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
-    slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    /** Derived from the name when omitted; either way the service adds a `-N` suffix when it is taken. */
+    slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
     identity: brandVisualIdentitySchema.optional(),
     voice: brandVoiceGuidanceSchema.optional(),
     approvalRule: brandApprovalRuleSchema.default("none"),

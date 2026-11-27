@@ -34,6 +34,7 @@ import {
   assertBrandMutationAllowedWithAnalytics,
   brandOwnerStoragePrefix,
   brandOwnerWhere,
+  brandOwnerWhereFor,
   lockBrandOwner,
   resolveBrandOwner,
   type BrandActorScope,
@@ -194,6 +195,30 @@ const LOGO_EXTENSIONS: Record<BrandLogoContentType, string> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
 };
+
+/** Room left after a slug's base for a `-N` suffix, inside the 80-character limit. */
+const SLUG_BASE_MAX = 72;
+
+/** A slug base for a name: lowercase ASCII words joined by hyphens, accents folded; "brand" when nothing is left. */
+export function brandProfileSlugBase(value: string): string {
+  const base = value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, SLUG_BASE_MAX)
+    .replace(/^-+|-+$/g, "");
+  return base || "brand";
+}
+
+/** `base`, or `base-2`, `base-3`, … : the first one not `taken`. */
+export function firstFreeSlug(base: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(base)) return base;
+  for (let index = 2; ; index += 1) {
+    const candidate = `${base}-${index}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
@@ -580,6 +605,10 @@ export class BrandProfileService {
       await lockBrandOwner(tx, "brand-profiles", owner);
       const active = await tx.brandProfile.count({ where: { ...brandOwnerWhere(scope), deletedAt: null } });
       requireWithinPlanLimit(scope.pricingTier, "brandProfiles", active);
+      // Slugs stay unique per owner across deleted rows too (the unique index keeps them), so a taken one gets a suffix.
+      const base = brandProfileSlugBase(parsed.slug ?? parsed.name);
+      const taken = await tx.brandProfile.findMany({ where: { ...brandOwnerWhereFor(owner), slug: { startsWith: base } }, select: { slug: true } });
+      const slug = firstFreeSlug(base, new Set(taken.map((row) => row.slug)));
       let template: BrandTemplate | null = null;
       if (parsed.defaultTemplateId) {
         template = await tx.brandTemplate.findFirst({ where: { id: parsed.defaultTemplateId, isBuiltIn: false, deletedAt: null, ...templateMembershipOwnerWhere(scope) } });
@@ -590,7 +619,7 @@ export class BrandProfileService {
         createdByUserId: scope.actorUserId,
         updatedByUserId: scope.actorUserId,
         name: parsed.name,
-        slug: parsed.slug,
+        slug,
         visualIdentity: identity as Prisma.InputJsonValue,
         voiceGuidance: (parsed.voice ?? brandVoiceGuidanceSchema.parse({})) as Prisma.InputJsonValue,
         approvalRule: parsed.approvalRule,
