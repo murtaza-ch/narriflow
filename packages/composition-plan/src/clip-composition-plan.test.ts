@@ -9,6 +9,7 @@ import {
   clipAutoLayoutAnalysisSchema,
   editorDocumentSchema,
   getCaptionPresetById,
+  insertDefaultSceneBlocks,
   MAX_DUCKING_WINDOWS,
   studioEditsSchema,
 } from "@narriflow/validators";
@@ -1536,6 +1537,52 @@ describe("Clip Composition Plan", () => {
       [0, 2], [2, 6], [6, 7], [7, 11],
     ]);
     expect(scenes.filter((scene) => scene.layers[0]?.kind === "inserted-scene")).toHaveLength(2);
+  });
+
+  describe("a default intro and outro land on the exact source boundaries", () => {
+    const colorScene = (id: string, durationSec: number) => ({
+      id, schemaVersion: 1 as const, anchorSec: 0, durationSec,
+      content: { kind: "color" as const, color: "#112233" },
+      motion: { entrance: "none" as const, exit: "none" as const }, templateSnapshot: null,
+    });
+    const intro = colorScene("5ce4e000-0000-4000-8000-000000000001", 3);
+    const outro = colorScene("5ce4e000-0000-4000-8000-000000000002", 2);
+    const scenesFor = (clipEndSec: number, defaults: Parameters<typeof insertDefaultSceneBlocks>[1]) => {
+      const document = insertDefaultSceneBlocks(editorDocumentSchema.parse({
+        version: 1, clipStartSec: 0, clipEndSec, captionPreset: captionPresetSchema.parse({}), transcriptSlice: [],
+        studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      }), defaults);
+      const result = planClipComposition({
+        document,
+        source: { identity: "source:defaults", kind: "video", width: 1920, height: 1080 },
+        evidence: { automaticLayout: { state: "missing" } },
+        assets: { backgroundImage: { state: "missing" } },
+        capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
+        targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
+      });
+      if (result.status === "invalid") throw new Error(result.error.code);
+      return result.plan.targets[0]!.scenes;
+    };
+
+    test("a 30.002 s clip with an intro and outro splits off no zero-length source scene", () => {
+      // 30.002 + 3 - 3 rounds to 30.001999999999995 when the outro anchor is recovered.
+      const scenes = scenesFor(30.002, { intro, outro });
+      expect(scenes.map((scene) => scene.sourceRange)).toEqual([null, { startSec: 0, endSec: 30.002 }, null]);
+      expect(scenes.every((scene) => scene.endSec > scene.startSec)).toBe(true);
+      expect(scenes[1]!.endSec).toBeCloseTo(scenes[2]!.startSec, 9);
+    });
+
+    test("an intro alone keeps the whole source after it", () => {
+      const scenes = scenesFor(30.002, { intro, outro: null });
+      expect(scenes.map((scene) => [scene.startSec, scene.sourceRange])).toEqual([
+        [0, null], [3, { startSec: 0, endSec: 30.002 }],
+      ]);
+    });
+
+    test("an outro alone keeps the whole source before it", () => {
+      const scenes = scenesFor(30.002, { intro: null, outro });
+      expect(scenes.map((scene) => scene.sourceRange)).toEqual([{ startSec: 0, endSec: 30.002 }, null]);
+    });
   });
 
   test("fits inserted Scene text into target-specific plan geometry", () => {

@@ -66,6 +66,18 @@ describe("default scenes at selection preparation", () => {
     expect((await changed.resolve()).outro).toBeNull();
   });
 
+  test("a default video whose selected range lies outside its asset is skipped; the other is kept", async () => {
+    const outOfRange = world();
+    outOfRange.templates[1]!.definition = { schemaVersion: 1, durationSec: 1,
+      content: { kind: "video", asset: { kind: "visual_asset", id: ASSET, fingerprint: hex("e") }, sourceStartSec: 5, sourceEndSec: 6,
+        fit: "cover", backgroundColor: "#000000", muted: false, volume: 100 },
+      motion: { entrance: "none", exit: "none" } } as never;
+    Object.assign(outOfRange.assets[0]!, { kind: "video", durationSec: 2 });
+    expect(await outOfRange.resolve()).toMatchObject({ intro: { id: DEFAULT_INTRO_SCENE_BLOCK_ID }, outro: null });
+    Object.assign(outOfRange.assets[0]!, { durationSec: 6 });
+    expect((await outOfRange.resolve()).outro).toMatchObject({ id: DEFAULT_OUTRO_SCENE_BLOCK_ID, content: { kind: "video", sourceEndSec: 6 } });
+  });
+
   test("a deleted template, a deleted profile or a role mismatch is skipped", async () => {
     const deleted = world();
     deleted.templates[0]!.deletedAt = new Date();

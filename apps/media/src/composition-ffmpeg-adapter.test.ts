@@ -19,6 +19,7 @@ import {
 	captionPresetSchema,
 	clipAutoLayoutAnalysisSchema,
 	editorDocumentSchema,
+	insertDefaultSceneBlocks,
 	studioEditsSchema,
 	type SceneLayoutPreset,
 } from "@narriflow/validators";
@@ -1265,6 +1266,54 @@ describe("composition FFmpeg adapter", () => {
 		expect(graph).toContain("concat=n=3:v=1:a=0");
 		expect(graph).toContain("anullsrc=channel_layout=stereo");
 		expect(args.slice(-20)).toContain("6.000");
+	});
+
+	test("compiles a clip whose default outro anchor rounds below the source end", () => {
+		const colorScene = (id: string, durationSec: number) => ({
+			id,
+			schemaVersion: 1 as const,
+			anchorSec: 0,
+			durationSec,
+			content: { kind: "color" as const, color: "#112233" },
+			motion: { entrance: "none" as const, exit: "none" as const },
+			templateSnapshot: null,
+		});
+		const document = insertDefaultSceneBlocks(
+			editorDocumentSchema.parse({
+				version: 1,
+				clipStartSec: 0,
+				clipEndSec: 30.002,
+				captionPreset: captionPresetSchema.parse({}),
+				transcriptSlice: [],
+				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				brollUrl: null,
+				deletedRanges: [],
+			}),
+			{
+				intro: colorScene("5ce4e000-0000-4000-8000-000000000001", 3),
+				outro: colorScene("5ce4e000-0000-4000-8000-000000000002", 2),
+			},
+		);
+		const result = planClipComposition({
+			document,
+			source: { identity: "source:defaults", kind: "video", width: 1920, height: 1080 },
+			evidence: { automaticLayout: { state: "missing" } },
+			assets: { backgroundImage: { state: "missing" } },
+			capabilities: {
+				automaticSpeakerLayout: true,
+				automaticSpeakerEngineVersion: "shot-layout-v1",
+			},
+			targets: [{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 }],
+		});
+		if (result.status === "invalid") throw new Error(result.error.code);
+		const compiled = compileCompositionPlanVideo({
+			plan: result.plan,
+			targetId: "variant-1",
+			videoInputLabel: "[0:v]",
+			outputLabel: "[outv]",
+			fps: 30,
+		});
+		expect(compiled.filterParts.join(";")).toContain("concat=n=3:v=1:a=0");
 	});
 
 	test("translates the shared audio schedule into normalized render requests", () => {

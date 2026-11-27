@@ -2176,17 +2176,28 @@ function sceneTextRenderKey(targetId: string, sceneBlockId: string): string {
   return `${targetId}:${sceneBlockId}`;
 }
 
+const SCENE_ANCHOR_BOUNDARY_TOLERANCE_SEC = 0.001;
+
 function addInsertedSceneBlocks(
   target: CompositionBaseTargetPlan,
   blocks: readonly SceneBlock[],
   textRenders: ReadonlyMap<string, CompositionSceneTextRender>,
 ): CompositionBaseTargetPlan {
   if (blocks.length === 0) return target;
+  // Recovering a source time by subtracting earlier blocks rounds, so an anchor
+  // within this of the source start or end is that exact boundary; otherwise a
+  // zero-length source scene would be split off.
+  const sourceStartSec = Math.min(...target.scenes.map((scene) => scene.startSec));
+  const sourceEndSec = Math.max(...target.scenes.map((scene) => scene.endSec));
+  const snapToSourceBoundary = (sec: number) =>
+    Math.abs(sec - sourceStartSec) <= SCENE_ANCHOR_BOUNDARY_TOLERANCE_SEC ? sourceStartSec
+      : Math.abs(sec - sourceEndSec) <= SCENE_ANCHOR_BOUNDARY_TOLERANCE_SEC ? sourceEndSec
+        : sec;
   let insertedBeforeSec = 0;
   const anchored = [...blocks]
     .sort((left, right) => left.anchorSec - right.anchorSec || left.id.localeCompare(right.id))
     .map((block) => {
-      const baseAnchorSec = block.anchorSec - insertedBeforeSec;
+      const baseAnchorSec = snapToSourceBoundary(block.anchorSec - insertedBeforeSec);
       insertedBeforeSec += block.durationSec;
       return { block, baseAnchorSec };
     });

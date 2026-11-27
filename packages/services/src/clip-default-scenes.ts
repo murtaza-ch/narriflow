@@ -14,9 +14,11 @@ type BrandScope = Parameters<typeof assertDefinitionAsset>[1];
  * The Project's Brand Profile defaults as frozen Scene Blocks (anchor 0), read
  * once per selection preparation. Only a Workspace with `brand.defaultScenes`
  * gets them. A default that is gone, changed, or references an asset or font
- * that is no longer available is skipped, never a failed generation. The
- * capsule's final input check calls this again, so a change in between is
- * caught by the staged-capsule hash.
+ * that is no longer available, or a video range outside its asset, is skipped,
+ * never a failed generation. The capsule's final input check calls this again,
+ * so a change in between is caught by the staged-capsule hash. New generations
+ * use the defaults read at selection preparation; a change that races that read
+ * applies to the next generation.
  */
 export async function resolveDefaultSceneBlocks(db: DefaultScenesReader, project: { workspaceId: string; brandProfileId: string | null }): Promise<DefaultSceneBlocks> {
   if (!project.brandProfileId) return NO_DEFAULT_SCENE_BLOCKS;

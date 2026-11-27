@@ -24,6 +24,7 @@ import { requirePrisma } from "./require-prisma";
 const sceneTemplateFailureCatalog = {
   brand_profile_not_found: "missing",
   scene_template_asset_invalid: "unprocessable",
+  scene_template_asset_range_invalid: "unprocessable",
   scene_template_default_role_invalid: "invalid",
   scene_template_font_invalid: "unprocessable",
   scene_template_not_found: "missing",
@@ -52,7 +53,11 @@ function sourceAssetId(definition: SceneTemplateDefinition) {
 
 type SceneTemplateReferenceReader = Pick<Prisma.TransactionClient, "brandFont" | "visualAsset">;
 
-/** Throws a `SceneTemplateError` unless the definition's asset or font is live, owned and unchanged. Default scene seeding shares it. */
+/**
+ * Throws a `SceneTemplateError` unless the definition's asset or font is live,
+ * owned and unchanged, and a video's selected range lies within the stored
+ * asset's duration. Default scene seeding shares it.
+ */
 export async function assertDefinitionAsset(
   db: SceneTemplateReferenceReader,
   scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
@@ -72,9 +77,12 @@ export async function assertDefinitionAsset(
     return;
   }
   const reference = definition.content.kind === "image" || definition.content.kind === "video" ? definition.content.asset : null;
-  const asset = await db.visualAsset.findFirst({ where: { id: assetId, ...brandOwnerWhere(scope), deletedAt: null }, select: { fingerprint: true, kind: true } });
+  const asset = await db.visualAsset.findFirst({ where: { id: assetId, ...brandOwnerWhere(scope), deletedAt: null }, select: { fingerprint: true, kind: true, durationSec: true } });
   if (!asset || !reference || asset.fingerprint !== reference.fingerprint || asset.kind !== definition.content.kind) {
     throw new SceneTemplateError("scene_template_asset_invalid", "Scene template asset is missing or changed");
+  }
+  if (definition.content.kind === "video" && (asset.durationSec === null || definition.content.sourceEndSec > asset.durationSec + 0.001)) {
+    throw new SceneTemplateError("scene_template_asset_range_invalid", "Scene template video range is outside its asset");
   }
 }
 
