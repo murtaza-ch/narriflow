@@ -57,9 +57,17 @@ function internalLinks(body: string): string[] {
   return [...markdown, ...jsx].map((href) => href.replace(/[?#].*$/, "")).filter((href) => href !== "" && !href.startsWith("//") && extname(href) === "");
 }
 
-/** Every `/blog/...` media path the post mentions, in frontmatter or body. */
+/** A JSX attribute's string or number value: `width={720}` or `alt="..."`. */
+function attribute(tag: string, name: string): string | undefined {
+  const match = new RegExp(`\\s${name}=(?:"([^"]*)"|\\{(\\d+)\\})`).exec(tag);
+  return (match?.[1] ?? match?.[2])?.trim() || undefined;
+}
+
+const isClip = (src: string | undefined) => src !== undefined && /\.(?:mp4|webm)$/i.test(src);
+
+/** Every site media path the post mentions, in frontmatter, Markdown or JSX (`/blog/<slug>/clip.mp4`). */
 function mediaPaths(source: string): string[] {
-  return [...source.matchAll(/\/blog\/[\w./-]+\.(?:jpe?g|png|webp|avif|gif|mp4|webm)\b/gi)].map((match) => match[0]);
+  return [...source.matchAll(/(?<=["'(\s])\/(?!\/)[\w./-]+\.(?:jpe?g|png|webp|avif|gif|mp4|webm)\b/gi)].map((match) => match[0]);
 }
 
 describe("blog content", () => {
@@ -96,6 +104,19 @@ describe("blog content", () => {
         const tags = [...post.body.matchAll(/<(?:Figure|img)\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !/\balt=(?:"[^"\s][^"]*"|'[^'\s][^']*'|\{)/.test(tag));
         const compares = [...post.body.matchAll(/<Compare\b[^>]*>/g)].map((match) => match[0]).filter((tag) => !/\baAlt="[^"\s]/.test(tag) || !/\bbAlt="[^"\s]/.test(tag));
         expect([...markdown, ...tags, ...compares]).toEqual([]);
+      });
+
+      test("media components state their size, and clips their poster", () => {
+        const bad = [...post.body.matchAll(/<(Figure|Video|Compare)\b[^>]*>/g)]
+          .filter(([tag, name]) => {
+            const value = (key: string) => attribute(tag, key);
+            if (!value("width") || !value("height")) return true;
+            if (name === "Video") return !value("poster");
+            if (name === "Compare") return ["a", "b"].some((side) => isClip(value(side)) && !value(`${side}Poster`));
+            return false;
+          })
+          .map(([tag]) => tag);
+        expect(bad).toEqual([]);
       });
 
       test("internal links resolve", () => {

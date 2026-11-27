@@ -305,6 +305,107 @@ html:has(.lx-blog) body {
   margin-top: 36px;
 }
 
+/* ---------- Media ---------- */
+
+.lx-media {
+  margin: 2.1em 0;
+}
+
+.lx-media__img,
+.lx-media__video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  background: var(--lx-card-light);
+}
+
+.lx-media__video {
+  object-fit: cover;
+}
+
+.lx-media figcaption {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--lx-ink-mute);
+  text-wrap: pretty;
+}
+
+/* A 9:16 clip is the product's output: show it at phone size, not full bleed. */
+.lx-media.is-portrait {
+  max-width: 340px;
+  margin-inline: auto;
+}
+
+.lx-media.is-portrait figcaption {
+  text-align: center;
+}
+
+.lx-compare.is-portrait {
+  max-width: 600px;
+}
+
+.lx-compare__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.lx-compare__label {
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--lx-ink-fg);
+}
+
+.lx-yt {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--lx-ink);
+}
+
+.lx-yt button,
+.lx-yt iframe,
+.lx-yt img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.lx-yt img {
+  object-fit: cover;
+}
+
+.lx-yt__play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(11, 11, 12, 0.82);
+  transform: translate(-50%, -50%);
+  transition: background-color 0.2s ease;
+}
+
+.lx-yt button:hover .lx-yt__play,
+.lx-yt button:focus-visible .lx-yt__play {
+  background: var(--lx-blue);
+}
+
+.lx-yt__play svg {
+  width: 26px;
+  height: 26px;
+  margin-left: 3px;
+  fill: #fff;
+}
+
 /* ---------- Not found ---------- */
 
 .lx-blog__missing {
@@ -494,6 +595,25 @@ html:has(.lx-blog) body {
   border-radius: 0 10px 10px 0;
 }
 
+/* Steps: numbered markers on a soft fill, no thread between them; titles at body size. */
+.lx-prose .lx-steps li:not(:last-child)::before {
+  content: none;
+}
+
+.lx-prose .lx-steps li > div:first-child {
+  background: var(--lx-card-light);
+}
+
+.lx-prose .lx-steps li > div:last-child > :first-child {
+  font-size: inherit;
+}
+
+/* Accordions take the warm card fill, like tables, instead of the docs' cool grey. */
+.lx-prose details[class] {
+  scroll-margin-top: var(--lx-anchor-top);
+  background: var(--lx-card-light);
+}
+
 /* Reused docs pieces, adjusted for paper: no hairlines, and code keeps its light palette. */
 .lx-prose [data-card] {
   border-width: 0;
@@ -543,5 +663,16 @@ html:has(.lx-blog) body {
 
   .lx-post__cta {
     border-radius: 18px;
+  }
+}
+
+@media (max-width: 519px) {
+  .lx-compare__grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .lx-compare.is-portrait {
+    max-width: 300px;
   }
 }

@@ -10,16 +10,85 @@ cover:
 draft: true
 ---
 
+{/* Development fixture: exercises every blog component until ticket 04's final text replaces it. Facts are from the docs quickstart. */}
+
 Narriflow takes a long video, finds its strongest moments, cuts them into vertical clips and captions every word. You review the clips, edit them in Studio, then export or schedule them.
+
+<Video
+  src="/blog/introducing-narriflow/headline.mp4"
+  poster="/blog/introducing-narriflow/headline.webp"
+  width={400}
+  height={500}
+  loop
+  caption="A clip captioned in the Headline style."
+/>
 
 ## Add a video
 
-Drop in a file, paste a YouTube or Dropbox link, choose a file from Google Drive, or paste a podcast feed and pick an episode.
+Drop in a video or audio file up to 5 GB, paste a YouTube or Dropbox link, choose a file from Google Drive, or paste a podcast feed and pick an episode.
+
+<Steps>
+  <Step title="Add a video">
+    Select **New project** in the sidebar, then choose a source.
+  </Step>
+  <Step title="Choose settings">
+    Pick **AI clipping** to get short clips, or **Caption only** to caption the whole video.
+  </Step>
+  <Step title="Get the clips">
+    Select **Upload & get AI clips**. For a link, Narriflow imports it first.
+  </Step>
+</Steps>
+
+<Note>
+  Leave the language on **Auto-detect** unless you know it. Captions are drawn in the language's own script, right to left for Arabic, Hebrew, Persian and Urdu.
+</Note>
 
 ## Review the clips
 
-Each clip gets a virality score with sub-scores for hook, emotional intensity, story completeness, pacing and duration.
+Each clip gets a virality score with sub-scores. Sort by virality, hook strength, duration or timeline order, and use the scissors button to trim or extend a clip.
+
+<Figure
+  src="/blog/introducing-narriflow/headline-style.jpg"
+  alt="A speaker's hands under the caption 'stop wasting time NOW', with NOW large and green"
+  width={720}
+  height={480}
+  caption="The Headline style sets the key word large, in its highlight colour."
+/>
+
+## Pick a caption style
+
+The same words read differently in each style. Here are two of the Dynamic styles on the same kind of clip.
+
+<Compare
+  a="/blog/introducing-narriflow/headline.mp4"
+  aPoster="/blog/introducing-narriflow/headline.webp"
+  aAlt="A clip captioned in the Headline style"
+  aLabel="Headline"
+  b="/blog/introducing-narriflow/editorial.mp4"
+  bPoster="/blog/introducing-narriflow/editorial.webp"
+  bAlt="A clip captioned in the Editorial style"
+  bLabel="Editorial"
+  width={400}
+  height={500}
+/>
 
 ## Export or publish
 
-Exports render in 720p or 1080p. Publishing covers TikTok, YouTube Shorts, Instagram Reels, Facebook Reels, LinkedIn and X.
+In Studio, open **Export**, choose one or more formats and a resolution, then confirm. Exports render in the background and appear on the **Exports** page.
+
+| Plan | Export resolution | Watermark |
+| --- | --- | --- |
+| Free | 720p | Narriflow watermark |
+| Creator, Pro and Business | 1080p | None |
+
+Publishing covers TikTok, YouTube Shorts, Instagram Reels, Facebook Reels, LinkedIn and X. Read the [quickstart](/docs/quickstart) for every step.
+
+## Questions
+
+### Which sources can I import?
+
+A video or audio file, a YouTube or Dropbox link, a file from Google Drive, or an episode from a podcast feed.
+
+### Can I schedule posts?
+
+On Creator and higher plans. Select **Publish** on a clip, choose the accounts, write the description, and either publish now or pick a time. Scheduled posts appear on **Calendar**.
