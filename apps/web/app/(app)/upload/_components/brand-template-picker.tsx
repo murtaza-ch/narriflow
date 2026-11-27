@@ -6,6 +6,7 @@ import Link from "next/link";
 import { PLAN_CATALOG, type BrandTemplateSummary } from "@narriflow/validators";
 import { ArrowUpRight, Check, ChevronDown, Plus, Search } from "lucide-react";
 import { StyleThumb } from "../../_shared/style-thumb";
+import { BrandMark } from "../../brand-kit/_components/brand-kit-ui";
 import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { useUpgrade } from "../../_components/upgrade";
@@ -22,6 +23,9 @@ interface BrandTemplatePickerProps {
     name: string;
     defaultTemplateId: string | null;
     templates: Array<{ id: string; name: string }>;
+    /** The profile's signed logo link; null without one. */
+    logoUrl?: string | null;
+    identity?: { primaryColor: string; secondaryColor: string; accentColor?: string | null };
   }>;
   profileValue?: string | null;
   onProfileChange?: (id: string | null) => void;
@@ -145,7 +149,7 @@ function ProfilePicker({
     >
       <Popover.Trigger asChild>
         <chakra.button type="button" aria-label={`Brand profile: ${selected?.name ?? "No Brand Profile"}`} {...TRIGGER_PROPS}>
-          <ProfileThumb style={selected ? defaultStyle(selected) : null} />
+          <ProfileThumb profile={selected} style={selected ? defaultStyle(selected) : null} />
           <Stack gap="0" flex="1" minW="0">
             <Text fontSize="13px" fontWeight="500" color="fg" truncate>
               {selected?.name ?? "No Brand Profile"}
@@ -185,7 +189,7 @@ function ProfilePicker({
                     transition="background 120ms ease"
                     _hover={{ bg: isSelected ? "accent.subtle" : "bg.softHover" }}
                   >
-                    <ProfileThumb style={profile ? defaultStyle(profile) : null} />
+                    <ProfileThumb profile={profile} style={profile ? defaultStyle(profile) : null} />
                     <Stack gap="0" flex="1" minW="0">
                       <Text fontSize="13px" fontWeight="500" color="fg" truncate>
                         {profile?.name ?? "No Brand Profile"}
@@ -223,7 +227,16 @@ function ManageLink({ href, children }: { href: string; children: ReactNode }) {
 }
 
 /** A profile's default style playing small, or the neutral stand-in. */
-function ProfileThumb({ style }: { style: BrandTemplateSummary | null }) {
+/** A brand's own logo when it has one (logo-only brands included), else its default style, else the neutral stand-in. */
+function ProfileThumb({ profile, style }: { profile: BrandProfileOption | null; style: BrandTemplateSummary | null }) {
+  if (profile?.logoUrl) {
+    const colors = {
+      primaryColor: profile.identity?.primaryColor ?? style?.primaryColor ?? "#FFFFFF",
+      secondaryColor: profile.identity?.secondaryColor ?? style?.secondaryColor ?? "#111522",
+      accentColor: profile.identity?.accentColor ?? null,
+    };
+    return <BrandMark colors={colors} logoUrl={profile.logoUrl} name={profile.name} size={30} />;
+  }
   return (
     <Box w="30px" flexShrink={0} borderRadius="6px" overflow="hidden">
       {style ? (

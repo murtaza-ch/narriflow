@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CreateBrandProfileInput } from "@narriflow/api-client/brand";
-import { createNewBrandSubmitter, NEW_BRAND_COLORS, type NewBrandDeps } from "./new-brand";
+import { createNewBrandSubmitter, NEW_BRAND_COLORS, newBrandDismissal, type NewBrandDeps } from "./new-brand";
 
 function harness({ putStatus = 200, createFails = 0 }: { putStatus?: number; createFails?: number } = {}) {
   const calls: string[] = [];
@@ -67,5 +67,20 @@ describe("creating a brand from the dialog", () => {
     await submit(draft);
     expect(calls.filter((call) => call.startsWith("presign"))).toHaveLength(1);
     expect(created[0]!.identity?.logo?.storageKey).toBe("uploads/logo-1.png");
+  });
+});
+
+describe("the New brand dialog while a create is in flight", () => {
+  test("Escape, the backdrop and the close button cannot dismiss it", () => {
+    const changes: boolean[] = [];
+    const pending = newBrandDismissal(true, (open) => changes.push(open));
+    expect(pending.closeOnEscape).toBe(false);
+    expect(pending.closeOnInteractOutside).toBe(false);
+    pending.onOpenChange(false);
+    expect(changes).toEqual([]);
+    const idle = newBrandDismissal(false, (open) => changes.push(open));
+    expect([idle.closeOnEscape, idle.closeOnInteractOutside]).toEqual([true, true]);
+    idle.onOpenChange(false);
+    expect(changes).toEqual([false]);
   });
 });

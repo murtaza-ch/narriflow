@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, Flex, Grid, Menu, Portal, Stack, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
 import { Check, History, MoreVertical, Plus, Shuffle, Star, Trash2, X } from "lucide-react";
-import type { CreateBrandTemplateInput } from "@narriflow/api-client/brand";
+import { describeApiFailure } from "@narriflow/api-client";
+import type { CreateBrandTemplateInput, UpdateBrandTemplateInput } from "@narriflow/api-client/brand";
 import {
   CAPTION_PRESETS,
   DEFAULT_BRAND_TITLE,
@@ -31,7 +32,9 @@ import {
   draftOfLook,
   isLookDraftDirty,
   lookInputOf,
+  lookUpdateOf,
   nameForNewLook,
+  rebaseLookDraft,
   withCatalogLook,
   type LookDraft,
   type LookInput,
@@ -89,7 +92,7 @@ export interface StudioLooks {
 
 export function useStudioLooks(detail: Detail, highlightId: string | undefined): StudioLooks {
   const { profile, access, styles } = detail;
-  const { mutations, invalidate, scope } = useBrandApi();
+  const { mutations, invalidate, scope, queries, queryClient } = useBrandApi();
   const createIntent = useIntent<CreateBrandTemplateInput>();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const canEdit = access.canAttach;
@@ -204,8 +207,20 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     if (selectedId === lookId) setSelectedId(null);
   }
 
+  /**
+   * A save refused because the look changed elsewhere: load the newer look and
+   * keep the draft's edits on top of it, so the person sees what changed and
+   * saving again is a deliberate replace.
+   */
+  async function rebaseOnLatest(templateId: string) {
+    const latest = await queryClient.fetchQuery({ ...queries.profileDetail(profile.id), staleTime: 0 }).catch(() => null);
+    const look = latest?.styles.templates.mine.find((item) => item.id === templateId);
+    if (look) setDraft((previous) => (previous?.templateId === templateId ? rebaseLookDraft(previous, look) : previous));
+    await invalidate();
+  }
+
   const saveMutation = useMutation({
-    mutationFn: async (request: { kind: "update"; templateId: string; input: LookInput } | { kind: "create"; body: CreateBrandTemplateInput; key: string }) =>
+    mutationFn: async (request: { kind: "update"; templateId: string; input: UpdateBrandTemplateInput } | { kind: "create"; body: CreateBrandTemplateInput; key: string }) =>
       request.kind === "update"
         ? { look: await mutations.updateTemplate(request.templateId, request.input), created: false }
         : { look: await mutations.createTemplate(request.body, request.key), created: true },
@@ -220,7 +235,10 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
       toaster.create({ type: "success", title: created ? `${look.name} added to the brand` : `${look.name} saved` });
       await invalidate();
     },
-    onError: (error) => toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) }),
+    onError: (error, request) => {
+      toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) });
+      if (request.kind === "update" && describeApiFailure(error).kind === "conflict") void rebaseOnLatest(request.templateId);
+    },
     onSettled: () => {
       savingRef.current = false;
     },
@@ -230,7 +248,7 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     if (!draft || savingRef.current) return;
     if (draft.templateId && !asNew) {
       savingRef.current = true;
-      saveMutation.mutate({ kind: "update", templateId: draft.templateId, input: draft.input });
+      saveMutation.mutate({ kind: "update", templateId: draft.templateId, input: lookUpdateOf(draft) });
       return;
     }
     // One call: the look is created into this brand, and becomes its default when the brand has none.

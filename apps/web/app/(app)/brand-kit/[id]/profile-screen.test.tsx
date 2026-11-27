@@ -40,6 +40,7 @@ const look = {
   secondaryColor: "#111522",
   accentColor: null,
   title: null,
+  revision: 1,
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
@@ -327,14 +328,27 @@ describe("the Intro & outro section", () => {
     expect(section).not.toContain("New intro");
   });
 
-  test("without default scenes on the plan, the slots stay empty and a leftover default can still be switched off", () => {
+  test("without default scenes on the plan, an empty slot offers the upgrade inline instead of adding a scene", () => {
     const plan = { defaultScenes: { message: "Default intros and outros are on Business.", requiredTier: "business" } };
     const empty = scenesOf(render("editor", { scenes: [textScene("s1", "Opener", "intro")], ...plan }));
-    expect(empty).toContain("Add intro");
+    expect(empty).not.toContain("Add intro");
+    expect(empty).not.toContain("Add outro");
+    expect(empty.match(/Default intros and outros are on Business\./g)).toHaveLength(2);
+    expect(empty).toContain("Upgrade");
     expect(empty).toContain("More scenes");
+    // Scenes are still made from the section's New scene.
+    expect(empty).toContain("New scene");
+  });
+
+  test("a default kept from a higher plan stays visible, says it isn't applied, and can still be switched off", () => {
+    const plan = { defaultScenes: { message: "Default intros and outros are on Business.", requiredTier: "business" } };
     const leftover = scenesOf(render("editor", { scenes: [textScene("s1", "Opener", "intro")], defaultIntro: "s1", ...plan }));
     expect(leftover).toContain(">Opener<");
     expect(leftover).toContain("Use on every new clip");
+    expect(leftover).toContain("Not applied on your plan");
+    const viewed = scenesOf(render("viewer", { scenes: [textScene("s1", "Opener", "intro")], defaultIntro: "s1", ...plan }));
+    expect(viewed).toContain("Not applied on your plan");
+    expect(viewed).not.toContain("Used on every new clip");
   });
 
   test("a viewer sees the scenes without controls", () => {

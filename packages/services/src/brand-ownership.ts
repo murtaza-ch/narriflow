@@ -12,6 +12,7 @@ import {
 } from "@narriflow/validators";
 import { PlanRequirementError, type PlanFeature } from "./plan-features";
 import { analyticsService } from "./analytics.service";
+import { BrandProfileNotFoundError } from "./brand-profile-failures";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -92,6 +93,26 @@ export function brandOwnerStoragePrefix(
   return owner.workspaceId
     ? `workspaces/${owner.workspaceId}/${collection}/`
     : `${collection}/${owner.userId}/`;
+}
+
+/**
+ * Every write to a profile's memberships locks the profile row first (its
+ * revision bump), then touches membership rows. One order means two writers on
+ * the same profile queue instead of deadlocking. Only a live profile is
+ * locked: a write that waited behind a delete re-checks `deletedAt` on the
+ * committed row and finds nothing, so nothing joins a deleted brand.
+ */
+export async function lockProfileForMembershipWrite(
+  tx: Prisma.TransactionClient,
+  scope: BrandActorScope,
+  profileId: string,
+  data: Pick<Prisma.BrandProfileUncheckedUpdateManyInput, "defaultTemplateId"> = {},
+): Promise<void> {
+  const locked = await tx.brandProfile.updateMany({
+    where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null },
+    data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId, ...data },
+  });
+  if (locked.count !== 1) throw new BrandProfileNotFoundError();
 }
 
 /** Serializes count-limited creation for one owner and collection inside `tx`. */

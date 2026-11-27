@@ -6,6 +6,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Box, Flex, Menu, Portal, Stack, Text } from "@chakra-ui/react";
 import { ChevronDown, Copy, Gem, X } from "lucide-react";
 import { brandColorsFromCaption, CAPTION_PRESETS, type CaptionPresetId, type NamedCaptionPreset } from "@narriflow/validators";
+import { isApiError } from "@narriflow/api-client";
 import type { CreateBrandTemplateInput } from "@narriflow/api-client/brand";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -28,10 +29,57 @@ export interface CatalogBrand {
 
 export interface CatalogLooksAccess {
   canManage: boolean;
-  /** Why a new look can't be saved: an upgrade when a plan lifts it, else `null` (the page explains). */
+  /** Duplicate: why one more style can't be saved; an upgrade when a plan lifts it, else `null` (the page explains). */
   createBlocked: { upgrade: UpgradePrompt | null } | null;
-  /** Why looks can't join a brand on this plan, with its upgrade. */
-  brandUpgrade: UpgradePrompt | null;
+  /** Use in a brand: why a look can't be created into a brand (brands on the plan and room for one more style, together). */
+  brandUseBlocked: { upgrade: UpgradePrompt | null } | null;
+}
+
+/** A create already sent and not yet confirmed: a retry sends this exact body under this key. */
+export interface SentCatalogCreate {
+  /** The brand's id, or `duplicate` for a style of no brand. */
+  target: string;
+  presetId: CaptionPresetId;
+  body: CreateBrandTemplateInput;
+  key: string;
+}
+
+/**
+ * The create to send for a look and target: the one already sent for them, so
+ * a retry after a lost response replays it even though the refreshed brand
+ * now lists the name it made; otherwise a new one.
+ */
+export function catalogCreate(
+  sent: SentCatalogCreate | null,
+  target: string,
+  presetId: CaptionPresetId,
+  body: () => CreateBrandTemplateInput,
+  key: (body: CreateBrandTemplateInput) => string,
+): SentCatalogCreate {
+  if (sent && sent.target === target && sent.presetId === presetId) return sent;
+  const fresh = body();
+  return { target, presetId, body: fresh, key: key(fresh) };
+}
+
+type CatalogAction<Open> = Open | { upgrade: UpgradePrompt } | "blocked";
+
+/**
+ * What each action offers for the selected look. A retry of a create already
+ * sent for it is always offered: the server replays it whatever the plan
+ * shows now, so a quota that refreshed full can't strand it.
+ */
+export function catalogActions(
+  access: CatalogLooksAccess,
+  sent: SentCatalogCreate | null,
+  presetId: CaptionPresetId,
+): { brandUse: CatalogAction<"menu">; duplicate: CatalogAction<"ok"> } {
+  const retrying = (duplicate: boolean) => sent !== null && sent.presetId === presetId && (sent.target === "duplicate") === duplicate;
+  const action = <Open,>(blocked: { upgrade: UpgradePrompt | null } | null, open: Open, retry: boolean): CatalogAction<Open> =>
+    retry || !blocked ? open : blocked.upgrade ? { upgrade: blocked.upgrade } : "blocked";
+  return {
+    brandUse: action(access.brandUseBlocked, "menu", retrying(false)),
+    duplicate: action(access.createBlocked, "ok", retrying(true)),
+  };
 }
 
 /** "Use in a brand": the catalog look in that brand's colours, named apart from its looks. */
@@ -64,41 +112,54 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
   const [selectedId, setSelectedId] = useState<CaptionPresetId | null>(null);
   // The new look's page opens once it exists; the bar stays busy until then.
   const [opening, setOpening] = useState(false);
+  /** The create sent and not yet confirmed: kept through failures, so its retry replays it. */
+  const [sent, setSent] = useState<SentCatalogCreate | null>(null);
   const selected = selectedId ? CAPTION_PRESETS.find((named) => named.id === selectedId) ?? null : null;
 
   const create = useMutation({
-    mutationFn: async (request: { body: CreateBrandTemplateInput; href: (id: string) => string }) => {
-      const look = await mutations.createTemplate(request.body, intent.keyFor(request.body));
+    mutationFn: async (request: { sent: SentCatalogCreate; href: (id: string) => string }) => {
+      const look = await mutations.createTemplate(request.sent.body, request.sent.key);
       return { look, href: request.href(look.id) };
     },
     onSuccess: ({ href }) => {
       intent.complete();
+      setSent(null);
       setOpening(true);
       router.push(href);
       void invalidate();
     },
-    onError: (error) => toaster.create({ type: "error", title: "Could not add the look", description: failureMessage(error) }),
+    onError: (error) => {
+      // A refusal was not accepted, so nothing is left to replay; a lost response keeps the create to retry.
+      if (isApiError(error) && error.status < 500) setSent(null);
+      if (isApiError(error) && error.code === "brand_profile_not_found") {
+        toaster.create({ type: "error", title: "That brand is gone", description: "It was deleted in another tab. Choose another brand." });
+        void invalidate();
+        return;
+      }
+      toaster.create({ type: "error", title: "Could not add the look", description: failureMessage(error) });
+    },
   });
   const busy = create.isPending || opening;
+  const actions = selected ? catalogActions(access, sent, selected.id) : null;
 
-  function guarded(run: () => void) {
-    if (access.createBlocked?.upgrade) return openUpgrade(access.createBlocked.upgrade);
-    run();
+  function send(target: string, body: () => CreateBrandTemplateInput, href: (id: string) => string) {
+    if (!selected) return;
+    const next = catalogCreate(sent, target, selected.id, body, (fresh) => intent.keyFor(fresh));
+    setSent(next);
+    create.mutate({ sent: next, href });
   }
 
   function addToBrand(brand: CatalogBrand) {
     if (!selected) return;
-    guarded(() => create.mutate({ body: lookForBrand(selected, brand), href: (id) => `/brand-kit/${brand.id}?section=looks&template=${id}` }));
+    send(brand.id, () => lookForBrand(selected, brand), (id) => `/brand-kit/${brand.id}?section=looks&template=${id}`);
   }
 
   function duplicate() {
-    if (!selected) return;
-    guarded(() => create.mutate({ body: styleFromCatalog(selected, myStyleNames), href: (id) => `/brand-kit/styles/${id}` }));
+    if (!selected || !actions) return;
+    if (typeof actions.duplicate === "object") return openUpgrade(actions.duplicate.upgrade);
+    send("duplicate", () => styleFromCatalog(selected, myStyleNames), (id) => `/brand-kit/styles/${id}`);
   }
 
-  // A plan without brands, or without room for another look, offers its upgrade instead of the brand list.
-  const lockedBrandUse = access.brandUpgrade ?? access.createBlocked?.upgrade ?? null;
-  const blockedWithoutUpgrade = access.createBlocked !== null && access.createBlocked.upgrade === null;
   const upgradeMark = (
     <Box as="span" color="upgrade.fg" display="inline-flex">
       <Gem size={12} aria-hidden />
@@ -108,7 +169,7 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
   return (
     <Stack gap="4">
       <LookGallery value={selectedId} onChange={(id) => setSelectedId((current) => (current === id ? null : id))} disabled={busy} />
-      {selected && access.canManage ? (
+      {selected && actions && access.canManage ? (
         <Flex
           position="sticky"
           bottom="4"
@@ -127,15 +188,15 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
           <Text fontSize="14px" fontWeight="500" flex="1" minW="0" truncate>
             {selected.name}
           </Text>
-          {lockedBrandUse ? (
-            <Button size="sm" onClick={() => openUpgrade(lockedBrandUse)} aria-haspopup="dialog">
+          {typeof actions.brandUse === "object" ? (
+            <Button size="sm" onClick={() => typeof actions.brandUse === "object" && openUpgrade(actions.brandUse.upgrade)} aria-haspopup="dialog">
               Use in a brand
               {upgradeMark}
             </Button>
           ) : (
             <Menu.Root positioning={{ placement: "top-end", gutter: 6 }}>
               <Menu.Trigger asChild>
-                <Button size="sm" disabled={busy || blockedWithoutUpgrade || brands.length === 0} loading={busy && create.variables?.body.profileId !== undefined}>
+                <Button size="sm" disabled={busy || actions.brandUse === "blocked" || brands.length === 0} loading={busy && create.variables?.sent.target !== "duplicate"}>
                   Use in a brand
                   <ChevronDown size={14} aria-hidden />
                 </Button>
@@ -154,10 +215,10 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
               </Portal>
             </Menu.Root>
           )}
-          <Button size="sm" variant="subtle" onClick={duplicate} disabled={busy || blockedWithoutUpgrade} loading={busy && create.variables?.body.profileId === undefined}>
+          <Button size="sm" variant="subtle" onClick={duplicate} disabled={busy || actions.duplicate === "blocked"} loading={busy && create.variables?.sent.target === "duplicate"}>
             <Copy size={14} aria-hidden />
             Duplicate
-            {access.createBlocked?.upgrade ? upgradeMark : null}
+            {typeof actions.duplicate === "object" ? upgradeMark : null}
           </Button>
           <IconButton size="sm" variant="ghost" aria-label="Clear the selection" onClick={() => setSelectedId(null)} disabled={busy}>
             <X size={14} />

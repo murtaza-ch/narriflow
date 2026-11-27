@@ -20,7 +20,7 @@ const actor = {
 
 /** The rows a create touches. `transactions` counts `$transaction` calls: a
  * first look must be one of them, never three requests that can half-succeed. */
-function fakePrisma(profiles: Array<{ id: string; userId: string; members: number[] }>) {
+function fakePrisma(profiles: Array<{ id: string; userId: string; members: number[]; deletedAt?: Date }>) {
   const log: string[] = [];
   let transactions = 0;
   const tx = {
@@ -34,11 +34,19 @@ function fakePrisma(profiles: Array<{ id: string; userId: string; members: numbe
       },
     },
     brandProfile: {
+      // A read that ran before a concurrent delete committed: it still sees the profile live.
       findFirst: async ({ where }: { where: { id: string; userId?: string } }) =>
         profiles.find((profile) => profile.id === where.id && profile.userId === where.userId) ?? null,
       update: async ({ data }: { data: Record<string, unknown> }) => {
         log.push(`profile.update ${JSON.stringify(data)}`);
         return {};
+      },
+      // A row write re-checks its predicate on the committed row, as PostgreSQL does after waiting for the lock.
+      updateMany: async ({ where, data }: { where: { id: string; userId?: string; deletedAt?: null }; data: Record<string, unknown> }) => {
+        const live = profiles.find((profile) => profile.id === where.id && profile.userId === where.userId && (where.deletedAt !== null || !profile.deletedAt));
+        if (!live) return { count: 0 };
+        log.push(`profile.update ${JSON.stringify(data)}`);
+        return { count: 1 };
       },
     },
     brandProfileTemplate: {
@@ -96,6 +104,14 @@ describe("creating a look into a Brand Profile", () => {
 
   test("a profile the actor does not own fails the whole create", async () => {
     const prisma = fakePrisma([{ id: PROFILE, userId: "someone-else", members: [] }]);
+    await expect(
+      serviceWith(prisma).create(scope, { name: "Bold", captionPreset: DEFAULT_CAPTION_PRESET, profileId: PROFILE }),
+    ).rejects.toBeInstanceOf(BrandProfileNotFoundError);
+    expect(prisma.log).toEqual(["template.create"]);
+  });
+
+  test("a profile deleted after the look was admitted fails the whole create", async () => {
+    const prisma = fakePrisma([{ id: PROFILE, userId: OWNER, members: [], deletedAt: new Date() }]);
     await expect(
       serviceWith(prisma).create(scope, { name: "Bold", captionPreset: DEFAULT_CAPTION_PRESET, profileId: PROFILE }),
     ).rejects.toBeInstanceOf(BrandProfileNotFoundError);

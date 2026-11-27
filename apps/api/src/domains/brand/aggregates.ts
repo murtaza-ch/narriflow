@@ -5,6 +5,7 @@ import { type BrandTemplateService } from "@narriflow/services/brand-template.se
 import { type SceneTemplateService } from "@narriflow/services/scene-template.service";
 import {
   brandPlanRequirement,
+  lowestTier,
   planCountRequirement,
   type BrandPlanRequirement,
   planFeatureRequirement,
@@ -56,6 +57,20 @@ function styleCreateRequirement(scope: BrandActorScope, customStyleCount: number
   );
 }
 
+/**
+ * A look created into a brand ("Use in a brand"): it needs the brand plan rule
+ * and room for one more style, so the tier to offer is the lowest that clears
+ * both; null tier when no plan does.
+ */
+function brandStyleCreateRequirement(scope: BrandActorScope, customStyleCount: number): Requirement {
+  const blocked = styleCreateRequirement(scope, customStyleCount) ?? brandPlanRequirement(scope, "brand.profiles");
+  if (!blocked) return null;
+  const requiredTier = lowestTier((plan) =>
+    brandPlanRequirement({ ...scope, pricingTier: plan.tier }, "brand.profiles") === null &&
+    styleCreateRequirement({ ...scope, pricingTier: plan.tier }, customStyleCount) === null);
+  return { requiredTier, message: blocked.message };
+}
+
 export async function readBrandKit(services: BrandAggregateServices, scope: BrandActorScope) {
   const [profiles, defaultProfileId, templates, fonts] = await Promise.all([
     services.profiles.listAll(scope),
@@ -81,6 +96,8 @@ export async function readBrandKit(services: BrandAggregateServices, scope: Bran
       customFonts: brandPlanRequirement(scope, "brand.customFonts"),
       /** Creating one more caption style. */
       styleCreate: styleCreateRequirement(scope, templates.mine.length),
+      /** Creating one more style into a brand. */
+      brandStyleCreate: brandStyleCreateRequirement(scope, templates.mine.length),
       /** Using caption styles at all (the empty-state prompt). */
       customTemplates: planFeatureRequirement(scope.pricingTier, "brand.customTemplates"),
       governance: planFeatureRequirement(scope.pricingTier, "brand.governance"),
@@ -165,7 +182,8 @@ export async function readBrandProfileDetail(
     styles: {
       templates,
       available,
-      createRequirement: styleCreateRequirement(scope, templates.mine.length),
+      // A look made in the studio joins this brand.
+      createRequirement: brandStyleCreateRequirement(scope, templates.mine.length),
     },
   };
 }

@@ -166,14 +166,21 @@ export function draftOfScene(scene: { name: string; role: SceneTemplateRole; isD
 /**
  * The definition a draft saves. A video's selected range is exactly what it
  * plays (its start plus the duration), so the range never runs past the file.
+ * A length the person sets is the slider's tenth of a second; a stored length
+ * they left alone is saved exactly as stored, with a video's stored end, so
+ * another edit never trims it.
  */
 export function sceneDefinition(draft: SceneDraft, assets: readonly SceneAsset[]): SceneTemplateDefinition {
   const content = draftContent(draft);
   if (!content) throw new Error("Choose an image or a video first.");
-  const durationSec = Math.round(sceneDurationRange(draft, assets).value * 10) / 10;
+  const length = sceneDurationRange(draft, assets).value;
+  const stored = draft.stored;
+  const keptLength = stored && draft.durationSec === stored.durationSec && length === stored.durationSec;
+  const durationSec = keptLength ? stored.durationSec : Math.round(length * 10) / 10;
+  const keptVideoEnd = keptLength && stored.content.kind === "video" && storedVideoLength(draft, content) !== null ? stored.content.sourceEndSec : null;
   const saved: SceneContent =
     content.kind === "video"
-      ? { ...content, sourceEndSec: Math.round((content.sourceStartSec + durationSec) * 1000) / 1000 }
+      ? { ...content, sourceEndSec: keptVideoEnd ?? Math.round((content.sourceStartSec + durationSec) * 1000) / 1000 }
       : content.kind === "text"
         ? { ...content, text: content.text.trim() }
         : content;
@@ -202,6 +209,18 @@ export function sceneUpdate(
     ...(draft.role !== scene.role ? { role: draft.role } : {}),
     ...(sameValue(definition, scene.definition) ? {} : { definition }),
   };
+}
+
+/**
+ * What an edit says about the role's default: only a switch the person
+ * changed, so a rename can't take the default back from a scene another tab
+ * made the default. Clearing a default works on every plan; setting one needs
+ * defaults. An inline scene is never a default.
+ */
+export function sceneDefaultUpdate(draft: Pick<SceneDraft, "role" | "makeDefault">, scene: { isDefault: boolean }, canManageDefaults: boolean): { makeDefault?: boolean } {
+  if (draft.role === "inline") return scene.isDefault ? { makeDefault: false } : {};
+  if (draft.makeDefault === scene.isDefault || (draft.makeDefault && !canManageDefaults)) return {};
+  return { makeDefault: draft.makeDefault };
 }
 
 /** A draft is savable with a name and something to show. */

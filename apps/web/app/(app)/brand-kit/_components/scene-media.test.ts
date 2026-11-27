@@ -9,6 +9,7 @@ import {
   sceneDraftReady,
   sceneDurationRange,
   sceneAssetProblem,
+  sceneDefaultUpdate,
   sceneFailureMessage,
   sceneUpdate,
   sceneUploadProblem,
@@ -130,6 +131,36 @@ describe("editing a scene", () => {
     const update = sceneUpdate({ ...edited, media: { ...stored.content, fit: "contain" } }, scene, [long]);
     expect(update.definition).toMatchObject({ durationSec: 45, motion: stored.motion, content: { fit: "contain", sourceEndSec: 45 } });
     expect(sceneTemplateDefinitionSchema.safeParse(update.definition).success).toBe(true);
+  });
+
+  test("a stored fractional trim is never rounded: a rename sends only the name, and a fit change keeps 3.24 s", () => {
+    const trimmed = {
+      ...stored,
+      durationSec: 3.24,
+      content: { ...stored.content, sourceStartSec: 1.5, sourceEndSec: 4.74 },
+    };
+    const short = { ...scene, definition: trimmed };
+    const reopened = () => draftOfScene(short, textContent(colors, null));
+    expect(sceneUpdate({ ...reopened(), name: "Launch" }, short, [long])).toEqual({ name: "Launch" });
+    const refit = sceneUpdate({ ...reopened(), media: { ...trimmed.content, fit: "contain" } }, short, [long]);
+    expect(refit.definition).toMatchObject({ durationSec: 3.24, content: { fit: "contain", sourceStartSec: 1.5, sourceEndSec: 4.74 } });
+    // A length the person sets is the slider's tenth of a second.
+    const longer = sceneUpdate({ ...reopened(), durationSec: 5.04 }, short, [long]);
+    expect(longer.definition).toMatchObject({ durationSec: 5, content: { sourceEndSec: 6.5 } });
+  });
+
+  test("the default switch is sent only when the person changed it", () => {
+    const opener = { isDefault: true };
+    // Another tab made a different intro the default since this opened: an untouched switch says nothing.
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, opener, true)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: false }, opener, true)).toEqual({ makeDefault: false });
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { isDefault: false }, true)).toEqual({ makeDefault: true });
+    // Setting a default needs the plan; clearing one does not.
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: true }, { isDefault: false }, false)).toEqual({});
+    expect(sceneDefaultUpdate({ ...opened(), makeDefault: false }, opener, false)).toEqual({ makeDefault: false });
+    // An inline scene is never a default.
+    expect(sceneDefaultUpdate({ ...opened(), role: "inline", makeDefault: true }, opener, true)).toEqual({ makeDefault: false });
+    expect(sceneDefaultUpdate({ ...opened(), role: "inline" }, { isDefault: false }, true)).toEqual({});
   });
 
   test("a new scene fades in and out", () => {

@@ -86,6 +86,21 @@ function BrandKitContent() {
         canManageBilling,
       }
     : null;
+  // Use in a brand needs brands and room for one more style: the one tier that clears both.
+  const brandStyleRequirement = plan.brandStyleCreate;
+  const brandStyleTier = brandStyleRequirement?.requiredTier ?? null;
+  const brandUseBlocked = brandStyleRequirement
+    ? {
+        upgrade: brandStyleTier
+          ? {
+              tier: brandStyleTier,
+              headline: brandsRequirement ? "Upgrade to build your brand kit" : "Upgrade to save more looks",
+              highlight: planUpgradeHighlight(brandStyleTier, styleRequirement ? "brandTemplates" : "brandProfiles"),
+              canManageBilling,
+            }
+          : null,
+      }
+    : null;
   const customStylesUpgrade = featureUpgradePrompt(workspace.pricingTier, "brand.customTemplates", "Upgrade to use your own caption styles");
   const newStyleAction = !mayManageBrand ? null : styleRequirement === null ? (
     <Button asChild><Link href="/brand-kit/styles/new">New style</Link></Button>
@@ -153,7 +168,7 @@ function BrandKitContent() {
               }}
               catalog={{
                 brands: catalogBrands,
-                access: { canManage: mayManageBrand, createBlocked: styleRequirement ? { upgrade: styleUpgrade } : null, brandUpgrade: planUpgrade },
+                access: { canManage: mayManageBrand, createBlocked: styleRequirement ? { upgrade: styleUpgrade } : null, brandUseBlocked },
               }}
             />
           </Stack>

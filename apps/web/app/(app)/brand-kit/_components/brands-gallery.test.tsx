@@ -109,6 +109,12 @@ describe("the Brands tab", () => {
     expect(html).toContain("lucide-plus");
   });
 
+  test("the cover's hover zoom takes 200 ms, within the motion limit", () => {
+    const html = render();
+    expect(html).toContain("transform 200ms");
+    expect(html).not.toContain("transform 400ms");
+  });
+
   test("at a limit an upgrade lifts, the last card opens the upgrade", () => {
     const html = render({ newBrand: { kind: "upgrade", prompt: { tier: "business", headline: "Upgrade to add more brands" } } });
     expect(html).toContain("New brand");

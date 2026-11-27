@@ -36,6 +36,7 @@ import {
   brandOwnerWhere,
   brandOwnerWhereFor,
   lockBrandOwner,
+  lockProfileForMembershipWrite,
   resolveBrandOwner,
   type BrandActorScope,
 } from "./brand-ownership";
@@ -481,19 +482,8 @@ async function withFreshAccess(snapshot: ProfileAggregateView): Promise<ProfileA
 }
 
 const LIST_ALL_MAX_PAGES = 5;
-
-/**
- * Every write to a profile's memberships locks the profile row first (its
- * revision bump), then touches membership rows. One order means two writers on
- * the same profile queue instead of deadlocking.
- */
-async function lockProfileForMembershipWrite(tx: Prisma.TransactionClient, scope: BrandActorScope, profileId: string) {
-  const locked = await tx.brandProfile.updateMany({
-    where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null },
-    data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
-  });
-  if (locked.count !== 1) throw new BrandProfileNotFoundError();
-}
+/** Slugs a create tries when concurrent renames keep taking the next free one. */
+const SLUG_ATTEMPTS = 5;
 
 export class BrandProfileService {
   private requirePrisma = requirePrisma;
@@ -619,28 +609,42 @@ export class BrandProfileService {
       await lockBrandOwner(tx, "brand-profiles", owner);
       const active = await tx.brandProfile.count({ where: { ...brandOwnerWhere(scope), deletedAt: null } });
       requireWithinPlanLimit(scope.pricingTier, "brandProfiles", active);
-      // Slugs stay unique per owner across deleted rows too (the unique index keeps them), so a taken one gets a suffix.
-      const base = brandProfileSlugBase(parsed.slug ?? parsed.name);
-      const taken = await tx.brandProfile.findMany({ where: { ...brandOwnerWhereFor(owner), slug: { startsWith: base } }, select: { slug: true } });
-      const slug = firstFreeSlug(base, new Set(taken.map((row) => row.slug)));
       let template: BrandTemplate | null = null;
       if (parsed.defaultTemplateId) {
         template = await tx.brandTemplate.findFirst({ where: { id: parsed.defaultTemplateId, isBuiltIn: false, deletedAt: null, ...templateMembershipOwnerWhere(scope) } });
         if (!template) throw new BrandProfileMembershipError();
       }
-      const profile = await tx.brandProfile.create({ data: {
-        ...owner,
-        createdByUserId: scope.actorUserId,
-        updatedByUserId: scope.actorUserId,
-        name: parsed.name,
-        slug,
-        visualIdentity: identity as Prisma.InputJsonValue,
-        voiceGuidance: (parsed.voice ?? brandVoiceGuidanceSchema.parse({})) as Prisma.InputJsonValue,
-        approvalRule: parsed.approvalRule,
-        defaultTemplateId: template?.id ?? null,
-      } });
-      if (template) await tx.brandProfileTemplate.create({ data: { profileId: profile.id, templateId: template.id, position: 0 } });
-      return profile;
+      // Slugs stay unique per owner across deleted rows too (the unique index keeps them), so a taken one gets a suffix.
+      const base = brandProfileSlugBase(parsed.slug ?? parsed.name);
+      const taken = new Set((await tx.brandProfile.findMany({ where: { ...brandOwnerWhereFor(owner), slug: { startsWith: base } }, select: { slug: true } })).map((row) => row.slug));
+      const id = crypto.randomUUID();
+      // A rename (PATCH) does not take the owner lock, so it can commit the
+      // chosen slug after the read. The insert skips on that conflict instead
+      // of aborting the transaction, and the next suffix is tried.
+      for (let attempt = 0; attempt < SLUG_ATTEMPTS; attempt += 1) {
+        const slug = firstFreeSlug(base, taken);
+        const inserted = await tx.brandProfile.createMany({
+          skipDuplicates: true,
+          data: {
+            id,
+            ...owner,
+            createdByUserId: scope.actorUserId,
+            updatedByUserId: scope.actorUserId,
+            name: parsed.name,
+            slug,
+            visualIdentity: identity as Prisma.InputJsonValue,
+            voiceGuidance: (parsed.voice ?? brandVoiceGuidanceSchema.parse({})) as Prisma.InputJsonValue,
+            approvalRule: parsed.approvalRule,
+            defaultTemplateId: template?.id ?? null,
+          },
+        });
+        if (inserted.count === 1) {
+          if (template) await tx.brandProfileTemplate.create({ data: { profileId: id, templateId: template.id, position: 0 } });
+          return { id };
+        }
+        taken.add(slug);
+      }
+      throw new BrandProfileConflictError("Another brand took this name at the same time. Try again.");
     };
     let aggregate: ProfileAggregateView;
     let createdId: string;
@@ -791,7 +795,12 @@ export class BrandProfileService {
         if (parsed.remove) {
           await tx.brandProfileFont.deleteMany({ where: { profileId, fontId: parsed.resourceId, role: parsed.role } });
         } else {
-          const resource = await tx.brandFont.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true, face: true } });
+          // As with an asset: a font delete waits for this share lock, or this
+          // assignment waits for the delete and then finds the font gone.
+          const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "BrandFont" WHERE "id" = ${parsed.resourceId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
+          const resource = live.length === 1
+            ? await tx.brandFont.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true, face: true } })
+            : null;
           if (!resource || !validatedFontFaceSchema.safeParse(resource.face).success) throw new BrandProfileMembershipError();
           await tx.brandProfileFont.upsert({ where: { profileId_role: { profileId, role: parsed.role } }, create: { profileId, fontId: resource.id, role: parsed.role, position: parsed.position }, update: { fontId: resource.id, position: parsed.position } });
         }
@@ -806,10 +815,11 @@ export class BrandProfileService {
         await tx.brandProfileAudio.upsert({ where: { profileId_audioId: { profileId, audioId: resource.id } }, create: { profileId, audioId: resource.id, position: (last._max.position ?? -1) + 1 }, update: {} });
       }
     };
-    // An attach runs at the library delete's isolation. If the delete waited behind the
-    // share lock, its snapshot predates this membership; serializable checking aborts and
-    // retries it instead of letting it miss the row and leave a deleted asset attached.
-    if (parsed.kind === "asset") await withSerializableTransaction(prisma, write);
+    // An asset attach or font assignment runs at the library delete's isolation. If the
+    // delete waited behind the share lock, its snapshot predates this membership;
+    // serializable checking aborts and retries it instead of letting it miss the row and
+    // leave a deleted asset or font attached.
+    if (parsed.kind === "asset" || (parsed.kind === "font" && !parsed.remove)) await withSerializableTransaction(prisma, write);
     else await prisma.$transaction(write);
     return this.get(scope, profileId);
   }

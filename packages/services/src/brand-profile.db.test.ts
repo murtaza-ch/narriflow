@@ -1036,7 +1036,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     expect(race.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect((race.find((result) => result.status === "rejected") as PromiseRejectedResult).reason)
       .toMatchObject({ code: "plan_limit_reached", details: { limit: "brandTemplates", used: 3, max: 3, requiredTier: "pro" } });
-    const updated = await brandTemplateService.update(scope, made[0]!.id, { name: "Renamed" } as never);
+    const updated = await brandTemplateService.update(scope, made[0]!.id, { name: "Renamed", expectedRevision: made[0]!.revision });
     expect(updated.name).toBe("Renamed");
     await brandTemplateService.setDefault(scope, made[0]!.id);
 
@@ -1044,7 +1044,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     // Applying a custom template, requested or as the default, needs the plan again.
     await expect(brandTemplateService.resolveSnapshotForUser(f.user.id, made[1]!.id, scope)).rejects.toMatchObject(refusal);
     await expect(brandTemplateService.resolveSnapshotForUser(f.user.id, null, scope)).rejects.toMatchObject(refusal);
-    await expect(brandTemplateService.update(scope, made[0]!.id, { name: "No" } as never)).rejects.toMatchObject(refusal);
+    await expect(brandTemplateService.update(scope, made[0]!.id, { name: "No", expectedRevision: updated.revision })).rejects.toMatchObject(refusal);
     expect((await brandTemplateService.list(scope)).mine).toHaveLength(3);
     for (const template of (await brandTemplateService.list(scope)).mine) await brandTemplateService.softDelete(scope, template.id);
     expect((await brandTemplateService.list(scope)).mine).toEqual([]);
@@ -1160,7 +1160,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     const style = await brandTemplateService.create(f.scope, styleInput);
     expect(style.captionPreset.fontAsset).toEqual({ kind: "brand_font", ...ref });
     await expect(service.softDelete(f.scope, font.id, {})).rejects.toMatchObject({ code: "brand_font_in_use" });
-    await brandTemplateService.update(f.scope, style.id, { captionPreset: { ...style.captionPreset, fontAsset: null } });
+    await brandTemplateService.update(f.scope, style.id, { captionPreset: { ...style.captionPreset, fontAsset: null }, expectedRevision: style.revision });
     const profile = await brandProfileService.create(f.scope, { name: "Typography", slug: "typography" });
     await prisma.brandProfileFont.create({ data: { profileId: profile.id, fontId: font.id, role: "caption", position: 0 } });
     await expect(service.softDelete(f.scope, font.id, {})).rejects.toMatchObject({ code: "brand_font_in_use" });

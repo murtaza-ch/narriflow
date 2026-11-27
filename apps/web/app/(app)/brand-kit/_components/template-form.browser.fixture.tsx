@@ -35,6 +35,7 @@ const template: BrandTemplateSummary = {
   secondaryColor: "#00FF88",
   accentColor: null,
   title: null,
+  revision: 1,
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
@@ -51,7 +52,7 @@ function brandApi(): BrandApiValue {
     mutations: {
       updateTemplate: async (_id: string, input: BrandTemplateInput) => {
         saves.push(input);
-        stored = { ...stored, ...input, title: input.title ?? null };
+        stored = { ...stored, ...input, title: input.title ?? null, revision: stored.revision + 1 };
         return stored;
       },
       createTemplate: async (input: BrandTemplateInput) => {

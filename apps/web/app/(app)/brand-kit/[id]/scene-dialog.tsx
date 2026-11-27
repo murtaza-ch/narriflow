@@ -33,6 +33,7 @@ import {
   sceneDurationRange,
   pickedSceneAsset,
   sceneAssetProblem,
+  sceneDefaultUpdate,
   sceneFailureMessage,
   sceneSummary,
   sceneUpdate,
@@ -111,18 +112,17 @@ export function SceneDialog({ target, context, onClosed }: { target: SceneDialog
 
   const save = useMutation({
     mutationFn: async () => {
-      const makeDefault = context.canManageDefaults && draft.role !== "inline" ? draft.makeDefault : undefined;
       if (editing) {
-        // Only what changed: a rename keeps the saved motion and length as they are.
+        // Only what changed: a rename keeps the saved motion, length and default as they are.
         return mutations.updateScene(context.profileId, editing.id, {
           expectedRevision: editing.revision,
           ...sceneUpdate(draft, editing, context.assets),
-          // Clearing a default is allowed on every plan; setting one needs defaults.
-          ...(makeDefault !== undefined ? { makeDefault } : editing.isDefault && draft.role === "inline" ? { makeDefault: false } : {}),
+          ...sceneDefaultUpdate(draft, editing, context.canManageDefaults),
         });
       }
+      const makeDefault = context.canManageDefaults && draft.role !== "inline" && draft.makeDefault;
       const definition = sceneDefinition(draft, context.assets);
-      const body = { name: draft.name.trim(), role: draft.role, makeDefault: makeDefault ?? false, definition };
+      const body = { name: draft.name.trim(), role: draft.role, makeDefault, definition };
       // The same draft keeps its idempotency key through retries; a changed one is a new scene.
       const created = await mutations.createScene(context.profileId, body, createIntent.keyFor(body));
       createIntent.complete();
@@ -367,12 +367,23 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 }
 
 type UploadState = { phase: "uploading" | "checking"; name: string } | null;
-type SceneChoice = { kind: SceneMediaKind; selectedId: string | null };
-type PendingUpload = { id: string; startedWith: SceneChoice };
+type PendingUpload = { id: string; choice: number };
 
-/** A finished upload picks itself only while the choice it started from is still the current one. */
-export function uploadStillChosen(startedWith: SceneChoice, current: SceneChoice): boolean {
-  return startedWith.kind === current.kind && startedWith.selectedId === current.selectedId;
+/**
+ * Counts the person's choices in the picker: a tile, a switch of kind, a
+ * delete, a new upload. A finished upload picks itself only when it was the
+ * last choice. Counting, not comparing values, so going back to the earlier
+ * pick while the upload runs still wins over it.
+ */
+export class SceneChoiceClock {
+  private count = 0;
+  choose(): number {
+    this.count += 1;
+    return this.count;
+  }
+  isLatest(choice: number): boolean {
+    return choice === this.count;
+  }
 }
 
 /**
@@ -389,17 +400,22 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
   const [deleting, setDeleting] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<PendingUpload | null>(null);
   const stop = useRef<AbortController | null>(null);
-  const choice = useRef<SceneChoice>({ kind, selectedId });
-  choice.current = { kind, selectedId };
+  const [choices] = useState(() => new SceneChoiceClock());
+  // Switching between Image and Video is a choice too.
+  const shownKind = useRef(kind);
+  if (shownKind.current !== kind) {
+    shownKind.current = kind;
+    choices.choose();
+  }
   const assets = context.assets.filter((asset) => asset.kind === kind && !asset.missing);
   const word = kind === "image" ? "image" : "video";
 
   useEffect(() => () => stop.current?.abort(), []);
   // A validated upload is picked once the refreshed brand lists it, unless the
-  // person chose something else meanwhile: the latest choice wins.
+  // person made another choice meanwhile: the latest choice wins.
   useEffect(() => {
     if (!awaiting) return;
-    if (!uploadStillChosen(awaiting.startedWith, { kind, selectedId })) {
+    if (!choices.isLatest(awaiting.choice)) {
       setAwaiting(null);
       return;
     }
@@ -410,9 +426,10 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
       setProblem(refused);
       if (!refused) onPick(arrived);
     }
-  }, [awaiting, context.assets, kind, selectedId, onPick]);
+  }, [awaiting, context.assets, onPick, choices]);
 
   function choose(asset: SceneAsset) {
+    choices.choose();
     const refused = sceneAssetProblem(asset);
     setProblem(refused);
     if (!refused) onPick(asset);
@@ -420,7 +437,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
 
   async function send(file: File) {
     setProblem(null);
-    const startedWith = choice.current;
+    const choice = choices.choose();
     const controller = new AbortController();
     stop.current = controller;
     setUpload({ phase: "uploading", name: file.name });
@@ -429,7 +446,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
       setUpload({ phase: "checking", name: file.name });
       const validated = await awaitValidatedAsset(job, (id) => queryClient.fetchQuery({ ...queries.validationJob(id), staleTime: 0 }), { signal: controller.signal });
       await mutations.setProfileMembership(context.profileId, { kind: "asset", resourceId: validated.assetId, role: kind, position: context.assets.length });
-      setAwaiting({ id: validated.assetId, startedWith });
+      setAwaiting({ id: validated.assetId, choice });
       await invalidate();
     } catch (error) {
       if (!controller.signal.aborted) setProblem(sceneFailureMessage(error, "The file could not be added."));
@@ -446,6 +463,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
       destructive: true,
     });
     if (!confirmed) return;
+    choices.choose();
     setProblem(null);
     setDeleting(asset.id);
     try {

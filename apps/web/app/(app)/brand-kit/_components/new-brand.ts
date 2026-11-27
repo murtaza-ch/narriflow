@@ -48,3 +48,18 @@ export function createNewBrandSubmitter(deps: () => NewBrandDeps) {
     });
   };
 }
+
+/**
+ * How the New brand dialog may close: not at all while its create is in
+ * flight (upload or POST), so the form and its idempotency key stay with the
+ * write that may still commit and open the studio.
+ */
+export function newBrandDismissal(busy: boolean, onOpenChange: (open: boolean) => void) {
+  return {
+    closeOnEscape: !busy,
+    closeOnInteractOutside: !busy,
+    onOpenChange: (open: boolean) => {
+      if (open || !busy) onOpenChange(open);
+    },
+  };
+}

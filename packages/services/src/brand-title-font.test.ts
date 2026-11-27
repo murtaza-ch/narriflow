@@ -18,11 +18,18 @@ function templatePrisma() {
   const brandTemplate = {
     async create({ data }: { data: Record<string, unknown> }) {
       const now = new Date("2026-11-27T00:00:00Z");
-      const row = { id: `00000000-0000-4000-8000-0000000001${String(rows.size).padStart(2, "0")}`, builtInKey: null, deletedAt: null, createdAt: now, updatedAt: now, ...data };
+      const row = { id: `00000000-0000-4000-8000-0000000001${String(rows.size).padStart(2, "0")}`, builtInKey: null, deletedAt: null, revision: 1, createdAt: now, updatedAt: now, ...data };
       rows.set(row.id as string, row);
       return row;
     },
     async findFirst({ where }: { where: { id: string } }) { return rows.get(where.id) ?? null; },
+    async findFirstOrThrow({ where }: { where: { id: string } }) { return rows.get(where.id)!; },
+    async updateMany({ where, data }: { where: { id: string; revision: number }; data: Record<string, unknown> }) {
+      const current = rows.get(where.id);
+      if (!current || current.revision !== where.revision) return { count: 0 };
+      rows.set(where.id, { ...current, ...data, revision: (current.revision as number) + 1 });
+      return { count: 1 };
+    },
     async update({ where, data }: { where: { id: string }; data: Record<string, unknown> }) {
       const row = { ...rows.get(where.id)!, ...data };
       rows.set(where.id, row);
@@ -68,11 +75,11 @@ describe("brand template title font", () => {
     const scope = { actorUserId: OWNER, workspaceId: WORKSPACE };
     const created = await service.create(scope, { name: "N", captionPreset: DEFAULT_CAPTION_PRESET, title: titleWith(FONT) });
     assertion.mockClear();
-    await service.update(scope, created.id, { title: titleWith(FONT) });
+    await service.update(scope, created.id, { title: titleWith(FONT), expectedRevision: 1 });
     expect(checked()).toEqual([]);
-    await service.update(scope, created.id, { title: titleWith(OTHER) });
+    await service.update(scope, created.id, { title: titleWith(OTHER), expectedRevision: 2 });
     expect(checked()).toEqual([OTHER]);
-    await service.update(scope, created.id, { title: titleWith(null) });
+    await service.update(scope, created.id, { title: titleWith(null), expectedRevision: 3 });
     expect(checked()).toEqual([OTHER]);
   });
 });

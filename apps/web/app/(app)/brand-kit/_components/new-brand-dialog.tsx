@@ -13,7 +13,7 @@ import { Input } from "@narriflow/ui/components/input";
 import { failureMessage, useBrandApi, useIntent } from "./brand-api";
 import { BrandMark } from "./brand-kit-ui";
 import { logoFileProblem } from "./logo-upload";
-import { createNewBrandSubmitter, NEW_BRAND_COLORS, type NewBrandDeps, type NewBrandDraft } from "./new-brand";
+import { createNewBrandSubmitter, NEW_BRAND_COLORS, newBrandDismissal, type NewBrandDeps, type NewBrandDraft } from "./new-brand";
 import { BrandColorTiles } from "./profile-fields";
 
 const ACCEPT = brandLogoContentTypeSchema.options.join(",");
@@ -23,13 +23,24 @@ const ACCEPT = brandLogoContentTypeSchema.options.join(",");
  * brand and opens its studio, where everything else is set.
  */
 export function NewBrandDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const dismissal = newBrandDismissal(busy, onOpenChange);
   return (
-    <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)} placement="center" lazyMount unmountOnExit>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(details) => dismissal.onOpenChange(details.open)}
+      closeOnEscape={dismissal.closeOnEscape}
+      closeOnInteractOutside={dismissal.closeOnInteractOutside}
+      onExitComplete={() => setBusy(false)}
+      placement="center"
+      lazyMount
+      unmountOnExit
+    >
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
           <Dialog.Content maxW="440px" mx="4">
-            <NewBrandForm onCancel={() => onOpenChange(false)} />
+            <NewBrandForm onCancel={() => dismissal.onOpenChange(false)} onBusyChange={setBusy} />
           </Dialog.Content>
         </Dialog.Positioner>
       </Portal>
@@ -37,7 +48,7 @@ export function NewBrandDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   );
 }
 
-export function NewBrandForm({ onCancel }: { onCancel: () => void }) {
+export function NewBrandForm({ onCancel, onBusyChange }: { onCancel: () => void; onBusyChange?: (busy: boolean) => void }) {
   const router = useRouter();
   const { mutations, invalidate } = useBrandApi();
   const intent = useIntent<CreateBrandProfileInput>();
@@ -72,6 +83,7 @@ export function NewBrandForm({ onCancel }: { onCancel: () => void }) {
     onError: (error) => setProblem(failureMessage(error, "The brand could not be created.")),
   });
   const busy = create.isPending || opening;
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
 
   function pick(file: File | undefined) {
     if (!file || busy) return;

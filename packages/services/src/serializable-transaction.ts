@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
-import { getPrismaClient } from "@narriflow/db/client";
+import type { getPrismaClient } from "@narriflow/db/client";
+import { transactionConflict } from "./transaction-conflict";
 
 type NarriflowPrismaClient = NonNullable<ReturnType<typeof getPrismaClient>>;
 
@@ -17,9 +18,8 @@ export async function withSerializableTransaction<T>(
       });
     } catch (error) {
       lastError = error;
-      const retryable =
-        error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
-      if (!retryable || attempt === 2) throw error;
+      // A serialization failure or deadlock, also one PostgreSQL raised on a raw lock (`FOR UPDATE`, `FOR SHARE`).
+      if (!transactionConflict(error) || attempt === 2) throw error;
     }
   }
   throw lastError;

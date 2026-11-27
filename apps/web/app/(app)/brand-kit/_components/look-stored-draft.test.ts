@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_PRESETS, DEFAULT_CAPTION_PRESET, type BrandTemplateSummary } from "@narriflow/validators";
-import { draftFromCatalog, draftOfLook } from "./look-draft";
+import { draftFromCatalog, draftOfLook, lookUpdateOf } from "./look-draft";
 import { clearLookDraft, lookDraftKey, readLookDraft, writeLookDraft } from "./look-stored-draft";
 
 function memoryStorage() {
@@ -24,6 +24,7 @@ const look: BrandTemplateSummary = {
   secondaryColor: "#00FF88",
   accentColor: null,
   title: null,
+  revision: 3,
   createdAt: "2026-11-01T00:00:00.000Z",
   updatedAt: "2026-11-01T00:00:00.000Z",
 };
@@ -49,7 +50,7 @@ describe("the unsaved look kept for this tab", () => {
   test("a look saved again since, or gone, drops the draft so it can't undo that save", () => {
     const storage = memoryStorage();
     writeLookDraft("k", edited, null, storage);
-    expect(readLookDraft("k", [{ ...look, updatedAt: "2026-11-02T00:00:00.000Z" }], storage)).toBeNull();
+    expect(readLookDraft("k", [{ ...look, revision: 4 }], storage)).toBeNull();
     expect(storage.items.has("k")).toBe(false);
     writeLookDraft("k", edited, null, storage);
     expect(readLookDraft("k", [], storage)).toBeNull();
@@ -57,10 +58,18 @@ describe("the unsaved look kept for this tab", () => {
 
   test("a refetch carrying another tab's save never restamps the draft as based on it", () => {
     const storage = memoryStorage();
-    const renamed = { ...look, name: "Renamed elsewhere", updatedAt: "2026-11-02T00:00:00.000Z" };
+    const renamed = { ...look, name: "Renamed elsewhere", revision: 4 };
     // The draft is written again after the refetch: it still names the save it was made on.
     writeLookDraft("k", edited, null, storage);
     expect(readLookDraft("k", [renamed], storage)).toBeNull();
+  });
+
+  test("a draft restored from a stale cached look is saved against the revision it was made from", () => {
+    const storage = memoryStorage();
+    writeLookDraft("k", edited, null, storage);
+    // The cache still shows revision 3 while another tab already saved revision 4.
+    const restored = readLookDraft("k", [look], storage)!;
+    expect(lookUpdateOf(restored.draft)).toEqual({ ...edited.input, expectedRevision: 3 });
   });
 
   test("a new look from the catalog comes back unsaved", () => {
@@ -84,7 +93,7 @@ describe("the unsaved look kept for this tab", () => {
     const storage = memoryStorage();
     storage.setItem("broken", "{not json");
     expect(readLookDraft("broken", [look], storage)).toBeNull();
-    storage.setItem("other", JSON.stringify({ templateId: null, savedAt: null, input: { name: 1 } }));
+    storage.setItem("other", JSON.stringify({ templateId: null, savedRevision: null, input: { name: 1 } }));
     expect(readLookDraft("other", [look], storage)).toBeNull();
     writeLookDraft("same", draftOfLook(look), null, storage);
     expect(readLookDraft("same", [look], storage)).toBeNull();

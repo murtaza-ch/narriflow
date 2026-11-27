@@ -27,8 +27,8 @@ export interface RestoredLook {
  */
 interface StoredLookDraft {
   templateId: string | null;
-  /** The saved look's `updatedAt` the draft was made on; null for a new look. */
-  savedAt: string | null;
+  /** The saved look's `revision` the draft was made from; null for a new look. */
+  savedRevision: number | null;
   input: LookInput;
   pendingCreate?: PendingLookCreate | null;
 }
@@ -83,10 +83,12 @@ export function readLookDraft(
     const stored = JSON.parse(raw) as Partial<StoredLookDraft>;
     let draft: LookDraft | null = null;
     if (isLookInput(stored.input)) {
-      if (stored.templateId === null) draft = { templateId: null, saved: null, savedAt: null, input: stored.input };
+      if (stored.templateId === null) draft = { templateId: null, saved: null, savedRevision: null, input: stored.input };
       else {
+        // The look as this tab has it may be a stale cache: saving still names
+        // the draft's revision, and the server refuses it if the look moved on.
         const look = looks.find((item) => item.id === stored.templateId);
-        if (look && look.updatedAt === stored.savedAt) draft = { templateId: look.id, saved: lookInputOf(look), savedAt: look.updatedAt, input: stored.input };
+        if (look && look.revision === stored.savedRevision) draft = { templateId: look.id, saved: lookInputOf(look), savedRevision: look.revision, input: stored.input };
       }
     }
     if (!draft || !isLookDraftDirty(draft)) {
@@ -99,7 +101,7 @@ export function readLookDraft(
   }
 }
 
-/** Stores the draft stamped with the save it was made on (never a later refetch's), and its sent create. */
+/** Stores the draft stamped with the revision it was made from (never a later refetch's), and its sent create. */
 export function writeLookDraft(
   key: string,
   draft: LookDraft,
@@ -107,7 +109,7 @@ export function writeLookDraft(
   storage: DraftStorage | null = sessionStore(),
 ) {
   try {
-    storage?.setItem(key, JSON.stringify({ templateId: draft.templateId, savedAt: draft.savedAt, input: draft.input, pendingCreate } satisfies StoredLookDraft));
+    storage?.setItem(key, JSON.stringify({ templateId: draft.templateId, savedRevision: draft.savedRevision, input: draft.input, pendingCreate } satisfies StoredLookDraft));
   } catch {
     // Full or blocked storage only loses the convenience.
   }

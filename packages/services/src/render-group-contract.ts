@@ -4,6 +4,7 @@ import type {
   RenderGroupStatus,
   RenderGroupVariantResult,
 } from "@prisma/client";
+import { transactionConflict } from "./transaction-conflict";
 
 // Pure contracts for the service protocol and worker adapter. No DB ownership
 // decision may use a process clock; callers supply time read inside their txn.
@@ -305,13 +306,13 @@ export interface FinishRenderGroupExecution extends RenderGroupAttemptRef {
   readonly failureDisposition: ClipRenderFailureDisposition | null;
 }
 
-/** Workflow and render group transactions retry the same conflicts. */
+/** Workflow and render group transactions retry the same conflicts, and a racing WorkflowEvent insert. */
 export function retryableTransactionFailure(error: unknown): boolean {
+  if (transactionConflict(error)) return true;
   let current = error;
   for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
-    const detail = current as { code?: string; originalCode?: string; cause?: unknown; meta?: { modelName?: string } };
-    if (["P2034", "40001", "40P01"].includes(detail.code ?? "") || ["40001", "40P01"].includes(detail.originalCode ?? "") ||
-      (detail.code === "P2002" && detail.meta?.modelName === "WorkflowEvent")) return true;
+    const detail = current as { code?: string; cause?: unknown; meta?: { modelName?: string } };
+    if (detail.code === "P2002" && detail.meta?.modelName === "WorkflowEvent") return true;
     current = detail.cause;
   }
   return false;

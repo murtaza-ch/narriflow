@@ -33,8 +33,12 @@ export interface LookDraft {
   templateId: string | null;
   /** The look as last saved; null for a look that is not saved yet. */
   saved: LookInput | null;
-  /** The saved look's `updatedAt` when editing started; a refetch never changes it. Null for a new look. */
-  savedAt: string | null;
+  /**
+   * The saved look's `revision` the draft was made from; saving sends it, so a
+   * newer save elsewhere is refused instead of undone. A refetch never changes
+   * it; only `rebaseLookDraft` after a refused save does. Null for a new look.
+   */
+  savedRevision: number | null;
   input: LookInput;
 }
 
@@ -50,7 +54,22 @@ export function lookInputOf(template: Pick<BrandTemplateSummary, "name" | "capti
 
 export function draftOfLook(template: BrandTemplateSummary): LookDraft {
   const input = lookInputOf(template);
-  return { templateId: template.id, saved: input, savedAt: template.updatedAt, input };
+  return { templateId: template.id, saved: input, savedRevision: template.revision, input };
+}
+
+/** The update a saved look's draft sends: its edits, against the revision it was made from. */
+export function lookUpdateOf(draft: LookDraft): LookInput & { expectedRevision: number } {
+  if (draft.savedRevision === null) throw new Error("A new look is created, not updated");
+  return { ...draft.input, expectedRevision: draft.savedRevision };
+}
+
+/**
+ * After a save was refused because the look changed elsewhere: the draft keeps
+ * its edits on top of the newer look, so Reset shows that look and saving
+ * again is a deliberate replace.
+ */
+export function rebaseLookDraft(draft: LookDraft, latest: BrandTemplateSummary): LookDraft {
+  return { ...draft, saved: lookInputOf(latest), savedRevision: latest.revision };
 }
 
 /** The look's colours, written into its caption's colour slots too, so the two never disagree. */
@@ -86,7 +105,7 @@ export function draftFromCatalog(named: NamedCaptionPreset, colors: LookColors):
   return {
     templateId: null,
     saved: null,
-    savedAt: null,
+    savedRevision: null,
     input: withLookColors({ name: named.name, captionPreset: named.preset, ...colors, title: null }, colors),
   };
 }

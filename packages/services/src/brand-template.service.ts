@@ -21,8 +21,7 @@ import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
-import { assertBrandMutationAllowed, brandOwnerWhere, lockBrandOwner, type BrandActorScope } from "./brand-ownership";
-import { BrandProfileNotFoundError } from "./brand-profile-failures";
+import { assertBrandMutationAllowed, lockBrandOwner, lockProfileForMembershipWrite, type BrandActorScope } from "./brand-ownership";
 import { requirePlanFeature, requireWithinPlanLimit } from "./plan-features";
 import { brandFontService } from "./brand-font.service";
 import type { IntegrationMutation } from "./operation-receipt";
@@ -36,6 +35,7 @@ type BrandWorkspaceContext = { workspaceId: string; actorUserId: string };
 const brandTemplateFailureCatalog = {
   brand_template_not_found: "missing",
   brand_template_forbidden: "forbidden",
+  brand_template_revision_conflict: "conflict",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 export type BrandTemplateFailureCode = keyof typeof brandTemplateFailureCatalog;
@@ -57,6 +57,14 @@ export class BrandTemplateForbiddenError extends ExpectedDomainFailureError<"bra
     const code = "brand_template_forbidden" satisfies BrandTemplateFailureCode;
     super({ code, kind: brandTemplateFailureCatalog[code], message: "Brand template is read-only" });
     this.name = "BrandTemplateForbiddenError";
+  }
+}
+
+export class BrandTemplateConflictError extends ExpectedDomainFailureError<"brand_template_revision_conflict"> {
+  constructor() {
+    const code = "brand_template_revision_conflict" satisfies BrandTemplateFailureCode;
+    super({ code, kind: brandTemplateFailureCatalog[code], message: "This look changed in another tab. Your changes are still here: save again to replace it." });
+    this.name = "BrandTemplateConflictError";
   }
 }
 
@@ -120,6 +128,7 @@ function toSummary(template: BrandTemplate): BrandTemplateSummary {
     secondaryColor: template.secondaryColor,
     accentColor: template.accentColor,
     title: storedTitle(template.title),
+    revision: template.revision,
     createdAt: template.createdAt.toISOString(),
     updatedAt: template.updatedAt.toISOString(),
   };
@@ -140,23 +149,12 @@ async function joinProfile(
   join: ProfileJoin,
 ): Promise<void> {
   assertBrandMutationAllowed(actor, "brand.profiles");
-  const profile = await tx.brandProfile.findFirst({
-    where: { id: join.profileId, ...brandOwnerWhere(actor), deletedAt: null },
-    select: { id: true },
-  });
-  if (!profile) throw new BrandProfileNotFoundError();
-  // The profile row first, then the membership row: the order every membership write takes.
-  await tx.brandProfile.update({
-    where: { id: profile.id },
-    data: {
-      revision: { increment: 1 },
-      updatedByUserId: actor.actorUserId,
-      ...(join.makeDefault ? { defaultTemplateId: templateId } : {}),
-    },
-  });
-  const last = await tx.brandProfileTemplate.aggregate({ where: { profileId: profile.id }, _max: { position: true } });
+  // The profile row first, then the membership row: the order every membership
+  // write takes. A profile deleted meanwhile is not found.
+  await lockProfileForMembershipWrite(tx, actor, join.profileId, join.makeDefault ? { defaultTemplateId: templateId } : {});
+  const last = await tx.brandProfileTemplate.aggregate({ where: { profileId: join.profileId }, _max: { position: true } });
   await tx.brandProfileTemplate.create({
-    data: { profileId: profile.id, templateId, position: (last._max.position ?? -1) + 1 },
+    data: { profileId: join.profileId, templateId, position: (last._max.position ?? -1) + 1 },
   });
 }
 
@@ -345,7 +343,7 @@ export class BrandTemplateService {
       await brandFontService.assertSelection(actor, titleFont);
     }
 
-    const data: Prisma.BrandTemplateUpdateInput = { updatedByUserId: scope.actorUserId };
+    const data: Prisma.BrandTemplateUpdateManyMutationInput = { updatedByUserId: scope.actorUserId, revision: { increment: 1 } };
     if (parsed.name !== undefined) data.name = parsed.name;
     if (parsed.primaryColor !== undefined) data.primaryColor = parsed.primaryColor;
     if (parsed.secondaryColor !== undefined) {
@@ -366,12 +364,18 @@ export class BrandTemplateService {
     );
     data.captionPreset = nextCaption as unknown as Prisma.InputJsonValue;
 
-    const updated = await prisma.brandTemplate.update({
-      where: { id },
+    // The revision guard: an edit made from an older read (a restored draft,
+    // another tab) is refused instead of undoing the newer save.
+    const written = await prisma.brandTemplate.updateMany({
+      where: { id, revision: parsed.expectedRevision, workspaceId: scope.workspaceId, deletedAt: null },
       data,
     });
-
-    return toSummary(updated);
+    if (written.count === 0) {
+      const live = await prisma.brandTemplate.count({ where: { id, workspaceId: scope.workspaceId, deletedAt: null } });
+      if (!live) throw new BrandTemplateNotFoundError();
+      throw new BrandTemplateConflictError();
+    }
+    return toSummary(await prisma.brandTemplate.findFirstOrThrow({ where: { id } }));
   }
 
   async softDelete(scope: ActorScope, id: string): Promise<void> {
@@ -391,7 +395,7 @@ export class BrandTemplateService {
     await prisma.$transaction(async (tx) => {
       await tx.brandTemplate.update({
         where: { id },
-        data: { deletedAt: new Date(), updatedByUserId: scope.actorUserId },
+        data: { deletedAt: new Date(), revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
       });
       await tx.workspace.updateMany({
         where: { id: scope.workspaceId, defaultBrandTemplateId: id },

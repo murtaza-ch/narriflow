@@ -46,7 +46,7 @@ export function BrandCard({ href, name, colors, logo, preset, isDefault, approva
     >
       <Link href={href} aria-label={`Open ${name}`}>
         <Box position="relative" overflow="hidden" bg="studio.canvas">
-          <Box transition="transform 400ms cubic-bezier(0.22, 1, 0.36, 1)" _groupHover={{ transform: "scale(1.03)" }} _motionReduce={{ transition: "none", transform: "none" }}>
+          <Box transition="transform 200ms cubic-bezier(0.22, 1, 0.36, 1)" _groupHover={{ transform: "scale(1.03)" }} _motionReduce={{ transition: "none", transform: "none" }}>
             <StyleThumb preset={preset} seed={href} aspectRatio="16 / 9" boost={0.95} captionTopPct={62} imageSizes={COVER_IMAGE_SIZES}>
               {logo ? <LogoLayer logo={logo} canvas={COVER_CANVAS} /> : null}
             </StyleThumb>

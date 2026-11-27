@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Box, Flex, Grid, Stack, Text, chakra } from "@chakra-ui/react";
 import { AlertCircle, ArrowLeft } from "lucide-react";
+import { describeApiFailure } from "@narriflow/api-client";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { PhoneFrame } from "@narriflow/ui/components/phone-frame";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -51,11 +52,13 @@ function defaultInput(): LookInput {
  */
 export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateFormProps) {
   const router = useRouter();
-  const { mutations, invalidate } = useBrandApi();
+  const { mutations, invalidate, queries, queryClient } = useBrandApi();
   const createIntent = useIntent<BrandTemplateInput>();
   const [error, setError] = useState<string | null>(null);
   const [backdrop, setBackdrop] = useState<CaptionBackdrop | null>(null);
   const [state, setState] = useState<LookInput>(() => (initialTemplate ? lookInputOf(initialTemplate) : defaultInput()));
+  /** The revision this edit is made from: saving names it, so a newer save elsewhere is refused instead of undone. */
+  const [revision, setRevision] = useState(initialTemplate?.revision ?? 1);
 
   // Cmd/Ctrl+S saves, as in the Studio.
   const submitRef = useRef<() => void>(() => {});
@@ -89,8 +92,9 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
     mutationFn: (input: BrandTemplateInput) =>
       mode === "create"
         ? mutations.createTemplate(input, createIntent.keyFor(input))
-        : mutations.updateTemplate(initialTemplate?.id ?? "", input),
+        : mutations.updateTemplate(initialTemplate?.id ?? "", { ...input, expectedRevision: revision }),
     onSuccess: (saved) => {
+      setRevision(saved.revision);
       if (mode === "create") {
         createIntent.complete();
         toaster.create({ type: "success", title: "Style created" });
@@ -100,8 +104,15 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
       }
       return invalidate();
     },
-    onError: (submitError) =>
-      toaster.create({ type: "error", title: "Save failed", description: failureMessage(submitError) }),
+    onError: async (submitError) => {
+      toaster.create({ type: "error", title: "Save failed", description: failureMessage(submitError) });
+      // Changed elsewhere: the form keeps its edits, and saving again replaces the newer style.
+      if (mode === "edit" && initialTemplate && describeApiFailure(submitError).kind === "conflict") {
+        const latest = await queryClient.fetchQuery({ ...queries.template(initialTemplate.id), staleTime: 0 }).catch(() => null);
+        if (latest) setRevision(latest.revision);
+        await invalidate();
+      }
+    },
   });
   const pending = save.isPending;
 

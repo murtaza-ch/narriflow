@@ -2348,6 +2348,9 @@ model BrandTemplate {
   /// Title settings for new clips (`brandTitleSchema`); NULL is the built-in default.
   title Json?
 
+  /// Bumped by every update; a look update sends the revision it was made from.
+  revision Int @default(1)
+
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
