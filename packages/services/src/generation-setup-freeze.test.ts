@@ -125,7 +125,7 @@ function setupOver(db: ReturnType<typeof fakeDatabase>) {
 describe("Configure's own Finishing freeze, as production wires it", () => {
   test("a finalize after the generation started freezes the committed Finishing onto it, as the Project's creator", async () => {
     const db = fakeDatabase();
-    const result = await setupOver(db).finalize(CREATOR, PROJECT, DRAFT);
+    const result = await setupOver(db).finalize(CREATOR, PROJECT, DRAFT, 2);
     expect(result).toMatchObject({ started: true, workflowRunId: RUN, finishing: "applied" });
     expect(db.finishing).toHaveLength(1);
     expect(db.finishing[0]).toMatchObject({ originRunId: RUN, projectId: PROJECT, actorUserId: CREATOR.actorUserId, state: "waiting", settings: { topClips: 3, delivery: "ready_to_review" } });
@@ -133,7 +133,7 @@ describe("Configure's own Finishing freeze, as production wires it", () => {
 
   test("the freeze holds the ingest hand-off's fence: epoch, then usage, then the Project generation lock, before it writes", async () => {
     const db = fakeDatabase();
-    await setupOver(db).finalize(CREATOR, PROJECT, DRAFT);
+    await setupOver(db).finalize(CREATOR, PROJECT, DRAFT, 2);
     const freeze = db.log.slice(db.log.lastIndexOf("tx:begin"));
     expect(freeze.slice(0, 4)).toEqual(["tx:begin", "lock:epoch", "lock:usage", `lock:project:${PROJECT}`]);
     expect(freeze.indexOf("finishing:insert")).toBeGreaterThan(3);
@@ -143,11 +143,11 @@ describe("Configure's own Finishing freeze, as production wires it", () => {
   test("a row an earlier freeze left waiting on a generation that has since ended is transitioned on the next finalize", async () => {
     const db = fakeDatabase();
     const setup = setupOver(db);
-    await setup.finalize(CREATOR, PROJECT, DRAFT);
+    await setup.finalize(CREATOR, PROJECT, DRAFT, 2);
     // The generation failed, and its settlement ran before it could see the row.
     db.run.status = "failed";
     db.run.errorCode = "transcription_failed" as never;
-    await setup.finalize(CREATOR, PROJECT, DRAFT);
+    await setup.finalize(CREATOR, PROJECT, DRAFT, 2);
     expect(db.finishing).toHaveLength(1);
     expect(db.finishing[0]).toMatchObject({ state: "skipped", reason: "generation_failed" });
   });

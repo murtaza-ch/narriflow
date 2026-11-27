@@ -9,7 +9,7 @@ import { Sparkles, ArrowRight } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { detectLinkProvider, type DraftFinishing, type GenerationMode, sourceLanguageCodeFromFormValue } from "@narriflow/validators";
-import type { FinalizeSetupResult, FinalizeStartFailure, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
+import type { FinalizeAnswer, FinalizeSetupResult, FinalizeStartFailure, GenerationDraftSaveResult } from "@narriflow/validators/api/ingest";
 import { ApiError, isApiError } from "@narriflow/api-client/core";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { UpgradePrompt } from "../../_components/upgrade";
@@ -26,7 +26,7 @@ import { ClipStyleSettings } from "./clip-style-settings";
 import { FinishingThenRow } from "./finishing-then-row";
 import { createDraftSaveQueue } from "../_lib/draft-save-queue";
 import { finalizedFinishing, finishingPlan, reappliedFinishing, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
-import { adoptedDraft } from "../_lib/configure-draft";
+import { adoptedDraft, createServerDraftReads } from "../_lib/configure-draft";
 import { RecipeSetup, recipeLine, type RecipeLooks } from "./recipe-picker";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { ImportPill } from "./import-pill";
@@ -121,6 +121,8 @@ export function ConfigureStep({
   const [drafts] = useState(() =>
     createDraftSaveQueue((draft, expectedVersion) => intake.actions.saveDraft(projectId, { ...draft, expectedVersion }), draftVersion),
   );
+  // Which server draft this tab may take: only the latest read, and only a newer draft than it knows.
+  const [reads] = useState(() => createServerDraftReads(drafts.version));
   // What the import committed, from the last finalize answer. Once set, Configure shows it read-only.
   const [accepted, setAccepted] = useState<FinalizeSetupResult | null>(initialCommitted);
   // Set when this tab took the server's newer draft in place of its own changes.
@@ -156,10 +158,23 @@ export function ConfigureStep({
     };
   }
 
+  /** Shows the server's newer draft in place of this tab's settings, when `adoptable` still allows it. */
+  function adopt(draft: Parameters<typeof adoptedDraft>[0], adoptable: (version: number) => boolean) {
+    const adopted = adoptedDraft(draft, { applied: recipeForm.state.applied, brandProfileId: recipeForm.state.settings.brandProfileId });
+    // A later read, or a change this tab saved since, wins over this answer.
+    if (!adoptable(adopted.version)) return;
+    recipeForm.replace(adopted.form);
+    setFinishing(adopted.finishing);
+    drafts.adopt(adopted.version);
+    if (adopted.committed) setAccepted(adopted.committed);
+    setDraftNotice("Updated in another tab.");
+  }
+
   // A save refused as stale means another tab saved a newer draft. This tab
   // never sends its settings over it: it shows the server's draft instead, and
   // the person makes their change again if they still want it.
   async function adoptServerDraft() {
+    const adoptable = reads.begin();
     let result: Awaited<ReturnType<typeof intake.actions.resume>>;
     try {
       result = await intake.actions.resume(projectId);
@@ -175,12 +190,7 @@ export function ConfigureStep({
       setDraftNotice("These settings changed in another tab. Reload to see them.");
       return;
     }
-    const adopted = adoptedDraft(result.data, { applied: recipeForm.state.applied, brandProfileId: recipeForm.state.settings.brandProfileId });
-    recipeForm.replace(adopted.form);
-    setFinishing(adopted.finishing);
-    drafts.adopt(adopted.version);
-    if (adopted.committed) setAccepted(adopted.committed);
-    setDraftNotice("Updated in another tab.");
+    adopt(result.data, adoptable);
   }
 
   function afterSave(result: GenerationDraftSaveResult) {
@@ -231,14 +241,24 @@ export function ConfigureStep({
     setFinalizeUpgrade(null);
 
     const sent = draftSetup(finalizedFinishing(finishing, recipeContext.finishingAvailable));
-    let result: FinalizeSetupResult;
+    let result: FinalizeAnswer;
     try {
-      result = await intake.actions.finalize(projectId, sent);
+      // Made from this tab's own latest draft: its saves land first.
+      await drafts.idle();
+      result = await intake.actions.finalize(projectId, { ...sent, expectedVersion: drafts.version() });
     } catch (error) {
       setCtaPhase("idle");
       setFinalizeError(intakeFailureMessage(error, "Could not start clip generation. Please try again."));
       // Same refusal shape as Commit, so Configure can offer the plan that admits the source.
       setFinalizeUpgrade(isApiError(error) ? upgradePromptFromFailure(failureFromApiError(error)) : null);
+      return;
+    }
+    // Another tab saved a newer draft than this one was made from: nothing was
+    // committed, and this tab shows that draft before anything is finalized.
+    if ("stale" in result) {
+      setCtaPhase("idle");
+      const { version, ...draft } = result.draft;
+      adopt({ ...draft, draftVersion: version, committed: null, ingestStatus: ingestStream.ingestStatus }, reads.begin());
       return;
     }
     // The answer is what the import committed, whoever committed it first.

@@ -147,7 +147,8 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     })
 
     // Draft and finalize are separate acceptances: a draft replaces the version it
-    // names, finalize commits once and always answers with the committed settings.
+    // names, finalize commits once and answers with the committed settings, or with
+    // the newer draft when it was made from an older one.
     .put("/projects/:id/generation/draft", validate("json", generationDraftSaveSchema), async (c) => {
       const { expectedVersion, ...draft } = c.req.valid("json");
       const result = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), draft, expectedVersion);
@@ -155,7 +156,8 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     })
 
     .post("/projects/:id/generation/finalize", validate("json", generationFinalizeSchema), async (c) => {
-      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), c.req.valid("json"));
+      const { expectedVersion, ...draft } = c.req.valid("json");
+      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), draft, expectedVersion);
       return c.json({ ok: true as const, ...result }, 200);
     })
 

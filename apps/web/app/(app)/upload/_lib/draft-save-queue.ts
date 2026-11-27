@@ -19,6 +19,7 @@ export function createDraftSaveQueue(request: DraftSaveRequest, version: number)
   type Waiter = { resolve: (result: GenerationDraftSaveResult) => void; reject: (error: unknown) => void };
   let waiting: { draft: GenerationDraftInput; settle: Waiter[] } | null = null;
   let sending = false;
+  let idleWaiters: Array<() => void> = [];
 
   async function drain() {
     sending = true;
@@ -40,6 +41,9 @@ export function createDraftSaveQueue(request: DraftSaveRequest, version: number)
       }
     }
     sending = false;
+    const done = idleWaiters;
+    idleWaiters = [];
+    for (const resolve of done) resolve();
   }
 
   return {
@@ -56,6 +60,11 @@ export function createDraftSaveQueue(request: DraftSaveRequest, version: number)
     },
     /** The version the next save is made against. */
     version: () => known,
+    /** Answers once every save asked for so far has landed or failed, so Finalize is made from this tab's own latest draft. */
+    idle(): Promise<void> {
+      if (!sending && !waiting) return Promise.resolve();
+      return new Promise((resolve) => idleWaiters.push(resolve));
+    },
   };
 }
 

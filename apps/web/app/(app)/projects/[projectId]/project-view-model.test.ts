@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { buildGenerationContentPack, finishingSettingsSchema } from "@narriflow/validators";
 import {
 	brandApplyRequirement,
 	derivePlanFacts,
@@ -97,6 +98,23 @@ describe("Project view model", () => {
 		const restrictedOwner = view({ role: "owner", status: "restricted" });
 		expect(restrictedOwner.canEdit).toBe(false);
 		expect(restrictedOwner.viewOnlyNote?.billingAction).toBe("Manage billing");
+	});
+
+	test("a committed pack with no run starts with its own settings, shown read-only", () => {
+		const finishing = finishingSettingsSchema.parse({ topClips: 3 });
+		const pack = {
+			id: "pack-1",
+			draft: false,
+			finishing,
+			...buildGenerationContentPack({ clipCountTarget: 6 }),
+			configureDraft: { version: 2, languageCode: "fr", finishing: null },
+		};
+		const refused = view({ pack, transcriptStatus: null, project: { languageCode: "en" } });
+		expect(refused.committedStart).toEqual({ contentPack: buildGenerationContentPack({ clipCountTarget: 6 }), languageCode: "fr", finishing });
+		// Once a run exists, or while the pack is a draft, the page's own form applies.
+		expect(view({ pack, transcriptStatus: null, run: { status: "failed", stage: "stt" } }).committedStart).toBeNull();
+		expect(view({ pack: { ...pack, draft: true }, transcriptStatus: null }).committedStart).toBeNull();
+		expect(view({ pack: null, transcriptStatus: null }).committedStart).toBeNull();
 	});
 
 	test("a source over the plan length shows the limit before the click, until settlement", () => {

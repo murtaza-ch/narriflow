@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { contentPackSchema } from "./content-pack";
+import { type ContentPack, contentPackSchema, parseStoredContentPack } from "./content-pack";
 import { finishingSettingsSchema } from "./finishing";
 import { sourceLanguageInputSchema } from "./language";
 
@@ -56,3 +56,16 @@ export type ConfigureDraftRecord = z.infer<typeof configureDraftRecordSchema>;
 
 /** A Configure draft as the server holds it: the settings and the version the next save is made against. */
 export type VersionedGenerationDraft = StoredGenerationDraft & { version: number };
+
+/** The settings a generation starts with: the Content Pack and the language as a Project stores it. */
+export type GenerationContentStart = { contentPack: ContentPack; languageCode: string | null };
+
+/**
+ * What a stored Content Pack row starts with: its settings and the language it
+ * runs in. Configure's pack keeps its own language (null detects it); any
+ * other pack runs in the Project's.
+ */
+export function storedPackStart(pack: { configureDraft?: unknown }, projectLanguageCode: string | null): GenerationContentStart {
+  const record = configureDraftRecordSchema.safeParse(pack.configureDraft);
+  return { contentPack: parseStoredContentPack(pack), languageCode: record.success ? record.data.languageCode : projectLanguageCode };
+}

@@ -32,3 +32,19 @@ export function adoptedDraft(
 ): { form: UploadRecipeFormState; finishing: DraftFinishing | null; version: number; committed: FinalizeSetupResult | null } {
   return { form: resumedRecipeForm(draft, kept), finishing: draft.finishing, version: draft.draftVersion, committed: committedSetup(draft) };
 }
+
+/**
+ * The server-draft reads a tab makes after a stale save or finalize. Only the
+ * latest read may be adopted, and only when its draft is newer than the
+ * version this tab knows: a delayed answer never undoes a change made since.
+ */
+export function createServerDraftReads(knownVersion: () => number) {
+  let latest = 0;
+  return {
+    /** Starts a read; the check says whether a draft at `version` may still be adopted. */
+    begin() {
+      const read = ++latest;
+      return (version: number) => read === latest && version > knownVersion();
+    },
+  };
+}

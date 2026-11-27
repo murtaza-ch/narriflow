@@ -108,17 +108,19 @@ export function createPrismaGenerationSetupStore(
         return { saved: true, version } as const;
       }),
 
-    commit: (scope, projectId, draft, finishing: FinishingSettings | null) =>
+    commit: (scope, projectId, draft, finishing: FinishingSettings | null, expectedVersion) =>
       prisma.$transaction(async (tx) => {
         await requireExecutionAdmissionOpen(tx);
         const current = await lockedDraft(tx, projectId);
-        if (!current) return false;
+        if (!current) return { committed: false, reason: "closed" } as const;
+        // A save landed after this finalize read the draft: commit nothing over it.
+        if (current.version !== expectedVersion) return { committed: false, reason: "stale" } as const;
         await writeLocked(tx, current.id, {
           ...packData(draft, false, current.version + 1),
           finishing: finishing ? (finishingSettingsSchema.parse(finishing) as Prisma.InputJsonValue) : Prisma.DbNull,
         });
         await tx.project.update({ where: projectWhere(scope, projectId), data: { languageCode: draft.languageCode, updatedByUserId: scope.actorUserId } });
-        return true;
+        return { committed: true } as const;
       }),
 
     ingestStatus: async (projectId) =>

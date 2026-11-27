@@ -84,6 +84,9 @@ function projectRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The Commit's ingest job: its acquisition names the pack the Commit wrote. */
+const commitJob = { id: "job-1", payload: { acquisition: { audioPolicy: "pending_pack", contentPackId: PACK } } };
+
 describe("a replayed browser Commit", () => {
   test("answers with the draft the first Commit stored, never the retry's settings", async () => {
     member();
@@ -91,7 +94,7 @@ describe("a replayed browser Commit", () => {
     // The first Commit stored a portrait clip import with Finishing on; its answer was lost.
     const stored = { contentPack: buildGenerationContentPack({ defaultAspectRatio: "9:16", clipCountTarget: 6 }), languageCode: "en", finishing: { state: "on", settings: FINISHING, recipe: RECIPE, reviewRoundsOnlyInAutopilot: false } };
     const client = {
-      project: { findUnique: async () => ({ ...projectRow(), ingestJobs: [{ id: "job-1" }] }) },
+      project: { findUnique: async () => ({ ...projectRow(), ingestJobs: [commitJob] }) },
       contentPack: { findFirst: async () => ({ id: PACK, projectId: PROJECT, ...stored.contentPack, draft: true, finishing: null, configureDraft: { version: 1, languageCode: "en", finishing: stored.finishing } }) },
       $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({ $queryRaw: rawQuery }),
     };
@@ -104,8 +107,35 @@ describe("a replayed browser Commit", () => {
   });
 });
 
-describe("the Project page's start", () => {
-  test("starts a committed pack whose start was refused as committed, with its Finishing, instead of a fresh pack", async () => {
+describe("a replayed browser Commit after a newer generation", () => {
+  test("answers with the draft of the pack that Commit wrote, not the Project's latest pack", async () => {
+    member();
+    stub(IngestJobLifecycle.prototype, "queueExecutionWithinTransaction", (async () => null) as never);
+    const stored = { contentPack: buildGenerationContentPack({ clipCountTarget: 6 }), languageCode: "en", finishing: null };
+    const committedPack = { id: PACK, projectId: PROJECT, ...stored.contentPack, draft: false, finishing: null, configureDraft: { version: 2, languageCode: "en", finishing: null } };
+    // An explicit generation through REST since wrote a newer pack, with no Configure record.
+    const newerPack = { id: "00000000-0000-4000-8000-0000000000d2", projectId: PROJECT, ...buildGenerationContentPack({ clipCountTarget: 3 }), draft: false, finishing: null, configureDraft: null };
+    const reads: unknown[] = [];
+    const client = {
+      project: { findUnique: async () => ({ ...projectRow(), ingestJobs: [commitJob] }) },
+      contentPack: {
+        findFirst: async (query: { where: { id?: string; projectId: string } }) => {
+          reads.push(query.where);
+          return query.where.id === PACK ? committedPack : newerPack;
+        },
+      },
+      $transaction: async (work: (tx: unknown) => Promise<unknown>) => work({ $queryRaw: rawQuery }),
+    };
+    const answer = await inDatabase(client, () =>
+      projectService.queueLinkIngest(SCOPE, { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", commitToken: "00000000-0000-4000-8000-0000000000f1" }, { draft: { ...stored, languageCode: "en" } }),
+    );
+    expect("draft" in answer && answer.draft).toEqual({ ...stored, version: 2 });
+    expect(reads).toEqual([{ id: PACK, projectId: PROJECT }]);
+  });
+});
+
+/** The Project page's start over a pack committed at 6 clips in French whose start was refused; `form` is what the page sends. */
+async function startCommittedPack(form: { contentPack: ReturnType<typeof buildGenerationContentPack>; languageCode: string | null }) {
     member();
     stub(ProcessingUsage.prototype, "settle", (async () => ({ outcome: "settled" })) as never);
     const admitted: unknown[] = [];
@@ -114,7 +144,17 @@ describe("the Project page's start", () => {
       return { id: RUN, created: true };
     }) as never);
     const frozen: unknown[] = [];
-    const pack = { id: PACK, projectId: PROJECT, ...buildGenerationContentPack({ clipCountTarget: 6 }), draft: false, finishing: FINISHING, defaultAspectRatio: "9:16", autopilotRuleId: null, autopilotAuthority: null };
+    const pack = {
+      id: PACK,
+      projectId: PROJECT,
+      ...buildGenerationContentPack({ clipCountTarget: 6 }),
+      draft: false,
+      finishing: FINISHING,
+      defaultAspectRatio: "9:16",
+      autopilotRuleId: null,
+      autopilotAuthority: null,
+      configureDraft: { version: 2, languageCode: "fr", finishing: { state: "on", settings: FINISHING, recipe: RECIPE, reviewRoundsOnlyInAutopilot: false } },
+    };
     const tx = {
       $queryRaw: rawQuery,
       project: {
@@ -127,7 +167,7 @@ describe("the Project page's start", () => {
         findUnique: async () => ({ contentPackId: PACK, stage: "stt", projectId: PROJECT }),
       },
       contentPack: {
-        findFirst: async () => ({ id: PACK, draft: false, _count: { workflowRuns: 0 } }),
+        findFirst: async () => ({ ...pack, project: { languageCode: "fr" }, _count: { workflowRuns: 0 } }),
         findUnique: async () => ({ ...pack, project: { id: PROJECT, workspaceId: SCOPE.workspaceId, createdByUserId: SCOPE.actorUserId } }),
       },
       generationFinishing: {
@@ -141,12 +181,29 @@ describe("the Project page's start", () => {
       $transaction: async (work: (client: unknown) => Promise<unknown>) => work(tx),
       workflowEvent: { aggregate: async () => ({ _max: { seq: 4 } }) },
     };
-    // The Project page's form, which would otherwise become a fresh pack.
-    const form = { contentPack: buildGenerationContentPack({ clipCountTarget: 4 }), forceRegenerate: false, languageCode: "fr" } as const;
-    const result = await inDatabase(client, () => projectService.triggerGeneration(SCOPE, PROJECT, form, "page-start-1"));
-    expect(result).toMatchObject({ workflowRunId: RUN });
+    const start = inDatabase(client, () => projectService.triggerGeneration(SCOPE, PROJECT, { ...form, forceRegenerate: false }, "page-start-1"));
+    return { start, admitted, frozen };
+}
+
+describe("the Project page's start", () => {
+  test("starts a committed pack whose start was refused as committed, with its Finishing, when the page sends those settings", async () => {
+    const { start, admitted, frozen } = await startCommittedPack({ contentPack: buildGenerationContentPack({ clipCountTarget: 6 }), languageCode: "fr" });
+    expect(await start).toMatchObject({ workflowRunId: RUN });
     expect(admitted).toEqual([expect.objectContaining({ contentPackId: PACK, contentPack: undefined, languageCode: undefined })]);
     expect(frozen).toEqual([expect.objectContaining({ originRunId: RUN, actorUserId: SCOPE.actorUserId, settings: expect.objectContaining({ topClips: 3, copyPlatforms: ["tiktok"] }) })]);
+  });
+
+  test("refuses other settings for a committed pack instead of starting it without them", async () => {
+    for (const form of [
+      { contentPack: buildGenerationContentPack({ clipCountTarget: 4 }), languageCode: "fr" },
+      { contentPack: buildGenerationContentPack({ clipCountTarget: 6 }), languageCode: "en" },
+    ]) {
+      const { start, admitted, frozen } = await startCommittedPack(form);
+      await expect(start).rejects.toMatchObject({ code: "generation_settings_committed", kind: "conflict" });
+      expect(admitted).toHaveLength(0);
+      expect(frozen).toHaveLength(0);
+      for (const spy of restores.splice(0)) spy.mockRestore();
+    }
   });
 });
 

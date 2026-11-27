@@ -145,3 +145,34 @@ describe("Configure's draft saves", () => {
     expect(db.state.draft).toBeNull();
   });
 });
+
+describe("Finalize waits for this tab's own saves", () => {
+  test("idle answers once every save in flight or waiting has landed, with the version they reached", async () => {
+    const db = server();
+    const queue = createDraftSaveQueue(db.request, 1);
+    void queue.save(draft("off"));
+    void queue.save(draft("on", 4));
+    let idle = false;
+    const done = queue.idle().then(() => {
+      idle = true;
+    });
+    await db.landNext();
+    expect(idle).toBe(false);
+    await db.landNext();
+    await done;
+    expect(queue.version()).toBe(3);
+    // Nothing in flight: idle answers at once.
+    await queue.idle();
+  });
+
+  test("idle answers after a failed save too, so Finalize is never held", async () => {
+    let fail!: (error: Error) => void;
+    const queue = createDraftSaveQueue(() => new Promise((_resolve, reject) => (fail = reject)), 1);
+    const saved = queue.save(draft("off")).catch(() => "failed");
+    const idle = queue.idle();
+    await Promise.resolve();
+    fail(new Error("network"));
+    expect(await saved).toBe("failed");
+    await idle;
+  });
+});
