@@ -14,6 +14,8 @@ A public blog at `/blog` in `apps/web` whose job is search traffic and being cit
 - **Routes sit beside the homepage:** `apps/web/app/(home)/blog/`. The blog uses the homepage header, footer, fonts and paper look, not the older `(marketing)` header and not the docs shell. Delete the stub in `app/(marketing)/blog`.
 - **One accessor** (`publishedPosts()` and `publishedPost(slug)` in `lib/blog/source.ts`) feeds the index, post route, static params, metadata, sitemap and feed. Nothing else reads the collection. Drafts (`draft: true`) are excluded when `NODE_ENV === "production"` and shown with a "Draft" tag in development.
 - **Media.** Images and short video loops live in `apps/web/public/blog/<slug>/`. Budget: 500 KB per image, 4 MB per video file; a test enforces it. Anything longer is a YouTube embed. Covers are 16:9, at least 1200 px wide (1600x900 preferred), `.jpg` or `.webp`.
+- **Covers are generated; body media is real** (owner, 2026-11-28). Covers are generated images in one Narriflow cover system ([cover-brief.md](cover-brief.md)). Images and clips inside a post that show what the product does are real product output, never generated.
+- **Portrait media** is 9:16 or 4:5 (the caption-card clips in `public/caption-cards` are 400x500). Both sit in a phone-sized column. Do not change app code to re-render clips at another shape.
 - **Author.** One registry, `apps/web/lib/blog/authors.ts`, keyed by id. It ships with one entry, `narriflow` (an Organization whose URL is the site origin). The registry also supports Person entries (name, role, profile URL, avatar); the owner adds real people later. Never invent a person or a bio.
 - **No llms.txt and no Markdown twins for the blog.** Google states it ignores `llms.txt`, and no assistant documents using it. Not built.
 - **No FAQ or HowTo structured data.** Google retired both rich results. A visible FAQ is fine when real questions remain.
@@ -128,7 +130,7 @@ Load the `frontend-design` skill before building the UI. Check 1440 px and 390 p
 1. [01 - Blog system](issues/01-blog-system.md)
 2. [02 - Media components](issues/02-media-components.md)
 3. [03 - Writing guide and fact sheet](issues/03-writing-guide.md)
-4. [04 - Seed posts](issues/04-seed-posts.md)
+4. [04 - First three posts](issues/04-seed-posts.md) (text from the multi-model pipeline in [writing-brief.md](writing-brief.md))
 5. [05 - Site identity for search and AI assistants](issues/05-site-identity.md)
 
 Research notes: [repo map](research/repo-map.md), [competitor facts](research/competitor-facts.md), [AI visibility](research/ai-visibility.md).

@@ -1,32 +1,32 @@
-# 04 - Seed posts
+# 04 - First three posts
 
-**What to build:** Two real, publishable posts that use only media and facts already in this repository, so the blog launches with true content and every component is exercised.
+**What to build:** Three publishable posts with generated covers and real product media in the body, so the blog launches with true content and every component is exercised.
 
 **Blocked by:** [03 - Writing guide and fact sheet](03-writing-guide.md)
 
 **Status:** ready-for-agent
 
-Follow `docs/agents/blog.md`. Remove the placeholder post from ticket 01.
+Changed 2026-11-28 by owner decision: covers are generated images in one Narriflow cover system (see [../cover-brief.md](../cover-brief.md)); the text comes from a multi-model pipeline (see [../writing-brief.md](../writing-brief.md)): three models draft, blind judges rank, the orchestrator merges and edits, a web-capable model fact-checks.
 
 ## Posts
 
-1. **Introducing Narriflow** (`category: product`). What it does, from a long video to a published, captioned clip. Name only capabilities that exist today: check each against `apps/web/content/docs`, the homepage copy in `app/(home)/_components/landing-data.ts`, and `packages/validators/src/pricing.ts`. Query: `Narriflow AI video clipping`.
-2. **How to make word-by-word captions readable on a phone** (`category: guides`). The same idea shown in several real caption styles, with line length, emphasis and placement advice that matches how Narriflow's caption styles work (`apps/web/content/docs/caption-styles.mdx`). Query: `how to add word by word captions to video`.
+| Slug | Category | Primary query |
+|---|---|---|
+| `introducing-narriflow` | product | Narriflow AI video clipping |
+| `word-by-word-captions` | guides | how to add word by word captions to a video |
+| `opusclip-vs-vizard` | comparisons | OpusClip vs Vizard |
 
-## Media
+## Integration (the builder's part)
 
-Use real product output already in the repo: `apps/web/public/caption-cards`, `apps/web/public/docs/caption-styles`, `apps/web/public/landing`. Copy what a post uses into `apps/web/public/blog/<slug>/` within budget (re-encode or resize with ffmpeg if needed). Covers must be 16:9 and at least 1200 px wide, composed from real product media. No stock images, no AI-generated pictures, no invented screenshots.
+The final text arrives as `.scratch/blog/final/<slug>.mdx` and the covers as `.scratch/blog/covers/<slug>/cover.jpg` in the main checkout.
 
-## Rules
-
-- No competitor claims in these two posts.
-- No invented numbers, customers, quotes or benchmarks.
-- No pricing figure that is not in the plan catalog.
-- Author `narriflow`, date `2026-11-27`.
+- Copy each post to `apps/web/content/blog/<slug>.mdx`. Remove the placeholder post.
+- Copy every media file a post references into `apps/web/public/blog/<slug>/` and rewrite the paths. Stay inside the budgets (500 KB per image, 4 MB per video); re-encode with ffmpeg if needed. Covers are 1600x900 JPEG.
+- Do not rewrite the prose. Fix only what the content test rejects, and report each such fix.
 
 ## Acceptance
 
-- [ ] Both posts pass the content test and read as a person would write them (run the `unslop` skill over each).
-- [ ] Each post uses at least one image and one video, and between them they use `Figure`, `Video` (one 9:16 loop), `Compare` and a table or steps.
-- [ ] Every product claim has a source in the repo; list claim and source in a comment at the bottom of this ticket.
-- [ ] Screenshots of the index and both posts at 1440 px and 390 px are saved in `.scratch/blog/evidence/`.
+- [ ] All three posts pass the content test.
+- [ ] Each post has a cover, at least one image and one looping clip; between them they use `Figure`, `Video`, `Compare` and a table or steps.
+- [ ] Every competitor fact in `opusclip-vs-vizard` links to its source and carries the date it was checked.
+- [ ] Screenshots of the index and all three posts at 1440 px and 390 px are saved in `.scratch/blog/evidence/`.
