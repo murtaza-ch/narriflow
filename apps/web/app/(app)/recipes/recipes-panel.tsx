@@ -549,7 +549,7 @@ function StarterGallery({
   return (
     <Stack as="section" aria-labelledby="recipe-starters" gap="4">
       <Text as="h2" id="recipe-starters" fontSize="15px" fontWeight="500" color="fg">
-        Start from a starter
+        Starters
       </Text>
       <Grid templateColumns="repeat(auto-fill, minmax(min(100%, 236px), 1fr))" gap="4">
         {starters.map((view) => {

@@ -121,7 +121,7 @@ describe("Recipes panel", () => {
     expect(empty).toContain("Reuse your settings on every new video");
     expect(empty).toContain("Create your first Recipe");
     expect(empty).toContain('href="/docs/recipes"');
-    expect(empty).toContain("Start from a starter");
+    expect(empty).toContain("Starters");
     expect(empty).toContain("Captions only");
     expect(empty).toContain("Caption the whole video");
   });
