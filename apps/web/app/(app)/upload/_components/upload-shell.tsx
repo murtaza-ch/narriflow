@@ -36,6 +36,7 @@ import type {
 import {
   detectLinkProvider,
   googleDriveFileViewUrl,
+  hasFeature,
   LINK_PROVIDERS,
   MAX_UPLOAD_SIZE_BYTES,
   uploadMimeTypeByExtension,
@@ -269,6 +270,7 @@ export function UploadShell({
     defaultBrandProfileId: brandProfiles.defaultId,
     defaultTemplateId: brandTemplates.defaultId,
     initialMode,
+    finishingAvailable: hasFeature(usageSummary.tier, "campaign.operations"),
   };
   const recipeForm = useUploadRecipeForm(recipeContext);
   const { settings, brandTemplateId } = recipeForm.state;
@@ -575,7 +577,7 @@ export function UploadShell({
       title: title.trim(),
       brandTemplateId,
       brandProfileId,
-      generationContext: buildUploadGenerationContext(getFormValues()),
+      generationContext: { ...buildUploadGenerationContext(getFormValues()), ...(recipeForm.submittedFinishing && { finishing: recipeForm.submittedFinishing }) },
       declaredDurationSeconds: durationSec,
     });
   }
@@ -631,6 +633,7 @@ export function UploadShell({
         brandProfileId,
         contentPack,
         languageCode,
+        ...(recipeForm.submittedFinishing && { finishing: recipeForm.submittedFinishing }),
       });
       void intake.accepted();
       const projectId = imported.projects?.[0]?.project.id;

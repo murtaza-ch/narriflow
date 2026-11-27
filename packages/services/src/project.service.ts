@@ -125,9 +125,12 @@ import { getWorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { appendWorkspaceEvent } from "./workspace-event";
 import {
 	finishingColumn,
+	freezeCommittedPackFinishing,
 	freezeGenerationFinishing,
 	settleFinishedGenerationFinishing,
 } from "./generation-finishing";
+import { admitFirstPartyFinishing } from "./first-party-finishing";
+import { createGenerationSetup, type GenerationSetup } from "./generation-setup";
 
 type ProjectAccessResult = "owned" | "forbidden" | "missing";
 
@@ -682,6 +685,8 @@ export class ProjectService {
 				ingestErrorCode: snapshot.project.ingestErrorCode,
 				ingestFromDrivePicker: snapshot.ingestJobType === "drive_import",
 				contentPack: parseStoredContentPack(draftPack),
+				finishing: draftPack.finishing === null ? null : (finishingSettingsSchema.safeParse(draftPack.finishing).data ?? null),
+				canCommitFinishing: snapshot.project.createdByUserId === scope.actorUserId,
 			},
 		};
 	}
@@ -1163,6 +1168,9 @@ export class ProjectService {
 				},
 				tx,
 			);
+			// Configure committed this pack: its Finishing is frozen with the run it
+			// admits, as the ingest hand-off would, whichever reaches it first.
+			if (contentPackId) await freezeCommittedPackFinishing(tx, { projectId, contentPackId, originRunId: admitted.id, reused: !admitted.created });
 			return { workflowRunId: admitted.id, acceptedAt: new Date() };
 		}, PROCESSING_USAGE_TRANSACTION);
 		if ("refusal" in outcome) throw outcome.refusal;
@@ -1492,7 +1500,13 @@ export class ProjectService {
 				brandProfileId: parsed.brandProfileId,
 				commitToken: parsed.commitToken,
 			},
-			{ generationContext },
+			{
+				generationContext,
+				// The browser's Finishing is accepted for new work, after the commit-token replay.
+				...(generationContext?.finishing && {
+					admitNew: () => admitFirstPartyFinishing(scope, generationContext.finishing!, generationContext.contentPack.defaultAspectRatio),
+				}),
+			},
 		);
 	}
 
@@ -1544,6 +1558,7 @@ export class ProjectService {
 			autopilotSource?: AutopilotImportSource;
 			beforeAutopilotAdmit?: (tx: Prisma.TransactionClient) => Promise<void>;
     confirmIngest?: (ids: readonly string[]) => Promise<void>;
+			admitNew?: () => Promise<void>;
 		} = {},
 	) {
 		const { rssUrl, ...media } = input;
@@ -1572,6 +1587,8 @@ export class ProjectService {
 			beforeAutopilotAdmit?: (tx: Prisma.TransactionClient) => Promise<void>;
     confirmIngest?: (ids: readonly string[]) => Promise<void>;
 			zoom?: { connectionId: string; meetingUuid: string; recordingId: string };
+			/** Acceptance checks for new work, run after the replay lookups. */
+			admitNew?: () => Promise<void>;
 		} = {},
 	) {
 		if (input.episodes.length < 1 || input.episodes.length > 10) {
@@ -1637,6 +1654,7 @@ export class ProjectService {
 				};
 			}
 		}
+		await options.admitNew?.();
 
     const sourceOwner = options.zoom ? await prisma.zoomConnection.findUnique({where:{id:options.zoom.connectionId},select:{userId:true}}) : null;
 		const brand = await resolveIntakeBrand(actor, {
@@ -1981,9 +1999,10 @@ export class ProjectService {
 	}
 
 	/**
-	 * Step 2 (Configure) commit for the link-first split. Persists the final
-	 * ContentPack — upserting the project's single draft row to committed —
-	 * then attempts the same idempotent run-claim the ingest worker uses.
+	 * Step 2 (Configure) commit for the link-first split (`generation-setup.ts`).
+	 * The first finalize turns the draft into the committed Content Pack, with
+	 * its language and any Finishing, then attempts the same idempotent
+	 * run-claim the ingest worker uses.
 	 *
 	 * ORDERING INVARIANT: the pack commit lands BEFORE ingestStatus is read;
 	 * the ingest worker commits ingestStatus = ready BEFORE reading the pack.
@@ -1995,178 +2014,99 @@ export class ProjectService {
 		projectId: string,
 		contentPack: ContentPack,
 		languageCode: string | null,
+		finishing: FinishingSettings | null = null,
 	): Promise<FinalizeSetupResult> {
 		await this.requireActor(scope, "processing.consume");
-		const prisma = this.requirePrisma();
-
-		const project = await prisma.project.findFirst({
-			where: {
-				id: projectId,
-				workspaceId: scope.workspaceId,
-				...accessibleProjectWhere(),
-			},
-			select: { id: true, workspaceId: true, ingestStatus: true },
-		});
-		if (!project) {
-			throw new ProjectNotFoundError();
-		}
-
-		const existingRun = await prisma.workflowRun.findFirst({
-			where: { projectId },
-			orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-			select: { id: true },
-		});
-		if (existingRun) {
-			// Re-invoked after a successful start (refresh, double-click, SSE
-			// re-fire): idempotent success.
-			return {
-				started: true,
-				ingestStatus: project.ingestStatus,
-				workflowRunId: existingRun.id,
-			};
-		}
-
-		const packData = storedPackData(contentPack, false);
-
-		// Upsert-in-place: repeated Configure updates the same row, never
-		// inserts. A pack already bound to a WorkflowRun is immutable — a
-		// concurrent finalize that lost the claim race must not rewrite the
-		// settings the running claim was made with.
-		const committedPack = await prisma.$transaction(async (tx) => {
-			await requireExecutionAdmissionOpen(tx);
-			const latest = await tx.contentPack.findFirst({
-				where: { projectId },
-				orderBy: { createdAt: "desc" },
-				select: { id: true },
-			});
-			if (latest) {
-				const guarded = await tx.contentPack.updateMany({
-					where: { id: latest.id, workflowRuns: { none: {} } },
-					data: packData,
-				});
-				return guarded.count === 0 ? null : { id: latest.id };
-			}
-			return tx.contentPack.create({
-				data: { projectId, ...packData },
-				select: { id: true },
-			});
-		});
-
-		if (!committedPack) {
-			// The latest pack is already bound to a run (concurrent finalize won).
-			const boundRun = await prisma.workflowRun.findFirst({
-				where: { projectId },
-				orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-				select: { id: true },
-			});
-			return {
-				started: true,
-				ingestStatus: project.ingestStatus,
-				workflowRunId: boundRun?.id,
-			};
-		}
-
-		await prisma.project.update({
-			where: {
-				id: projectId,
-				workspaceId: scope.workspaceId,
-				...accessibleProjectWhere(),
-			},
-			data: { languageCode: storedLanguageCode(languageCode), updatedByUserId: scope.actorUserId },
-		});
-
-		// Pack committed — NOW read ingest state (the ordering invariant).
-		const fresh = await prisma.project.findUnique({
-			where: {
-				id: projectId,
-				workspaceId: scope.workspaceId,
-				...accessibleProjectWhere(),
-			},
-			select: { ingestStatus: true },
-		});
-		const ingestStatus = fresh?.ingestStatus ?? project.ingestStatus;
-
-		if (ingestStatus !== "ready") {
-			return { started: false, ingestStatus };
-		}
-
-		const parsedLanguage = sourceLanguageCodeSchema.safeParse(languageCode);
-		const result = await this.triggerGeneration(
-			scope,
-			projectId,
-			{
-				contentPack,
-				forceRegenerate: false,
-				languageCode: parsedLanguage.success ? parsedLanguage.data : null,
-			},
-			autoTriggerIdempotencyKey(projectId, committedPack.id),
-			{
-				existingContentPackId: committedPack.id,
-			},
-		);
-
-		return {
-			started: true,
-			ingestStatus,
-			workflowRunId: result.workflowRunId,
-		};
+		return this.generationSetup().finalize(scope, projectId, { contentPack, languageCode: storedLanguageCode(languageCode), finishing });
 	}
 
 	/**
-	 * "Save settings and finish later": persist the user's Step-2 choices as
-	 * the project's draft pack without starting anything. No-op (returns
-	 * false) once a run exists — the settings already fed a claim.
+	 * "Save settings and finish later": persist the user's Step-2 choices,
+	 * including the Finishing switch, as the project's draft pack without
+	 * starting anything. No-op (returns false) once the settings are committed
+	 * or a run exists.
 	 */
 	async saveGenerationDraft(
 		scope: ActorScope,
 		projectId: string,
 		contentPack: ContentPack,
 		languageCode: string | null,
+		finishing: FinishingSettings | null = null,
 	): Promise<boolean> {
 		await this.requireActor(scope, "processing.consume");
+		return this.generationSetup().saveDraft(scope, projectId, { contentPack, languageCode: storedLanguageCode(languageCode), finishing });
+	}
+
+	private generationSetup() {
 		const prisma = this.requirePrisma();
-		const project = await prisma.project.findFirst({
-			where: {
-				id: projectId,
-				workspaceId: scope.workspaceId,
-				...accessibleProjectWhere(),
-			},
-			select: { id: true },
+		const projectWhere = (scope: ActorScope, projectId: string) => ({ id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() });
+		const packData = (setup: GenerationSetup, draft: boolean) => ({
+			...storedPackData(setup.contentPack, draft),
+			finishing: setup.finishing ? (finishingSettingsSchema.parse(setup.finishing) as Prisma.InputJsonValue) : Prisma.DbNull,
 		});
-		if (!project) throw new ProjectNotFoundError();
-
-		const existingRun = await prisma.workflowRun.findFirst({
-			where: { projectId },
-			select: { id: true },
-		});
-		if (existingRun) return false;
-
-		const draftData = storedPackData(contentPack, true);
-
-		await prisma.$transaction(async (tx) => {
-			const latest = await tx.contentPack.findFirst({
-				where: { projectId },
-				orderBy: { createdAt: "desc" },
-				select: { id: true },
-			});
-			if (latest) {
-				await tx.contentPack.updateMany({
-					where: { id: latest.id, workflowRuns: { none: {} } },
-					data: draftData,
+		const latestPackRow = (tx: Prisma.TransactionClient, projectId: string) =>
+			tx.contentPack.findFirst({ where: { projectId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true } });
+		// Writes the pack while the latest one is still an unbound draft, and the
+		// language with it; the predicate makes the first commit win.
+		const writeWhileDraft = (scope: ActorScope, projectId: string, setup: GenerationSetup, draft: boolean) =>
+			prisma.$transaction(async (tx) => {
+				if (!draft) await requireExecutionAdmissionOpen(tx);
+				const latest = await latestPackRow(tx, projectId);
+				if (latest) {
+					const guarded = await tx.contentPack.updateMany({
+						where: { id: latest.id, draft: true, workflowRuns: { none: {} } },
+						data: packData(setup, draft),
+					});
+					if (guarded.count === 0) return false;
+				} else {
+					await tx.contentPack.create({ data: { projectId, ...packData(setup, draft) } });
+				}
+				await tx.project.update({
+					where: projectWhere(scope, projectId),
+					data: { languageCode: setup.languageCode, updatedByUserId: scope.actorUserId },
 				});
-			} else {
-				await tx.contentPack.create({ data: { projectId, ...draftData } });
-			}
-			await tx.project.update({
-				where: {
-					id: projectId,
-					workspaceId: scope.workspaceId,
-					...accessibleProjectWhere(),
-				},
-				data: { languageCode: storedLanguageCode(languageCode), updatedByUserId: scope.actorUserId },
+				return true;
 			});
+		return createGenerationSetup({
+			notFound: () => new ProjectNotFoundError(),
+			admitFinishing: admitFirstPartyFinishing,
+			store: {
+				project: (scope, projectId) =>
+					prisma.project.findFirst({ where: projectWhere(scope, projectId), select: { ingestStatus: true, createdByUserId: true } }),
+				latestRunId: async (projectId) =>
+					(await prisma.workflowRun.findFirst({ where: { projectId }, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], select: { id: true } }))?.id ?? null,
+				async latestPack(projectId) {
+					const pack = await prisma.contentPack.findFirst({
+						where: { projectId },
+						orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+						include: { project: { select: { languageCode: true } } },
+					});
+					if (!pack) return null;
+					const finishing = finishingSettingsSchema.safeParse(pack.finishing);
+					return {
+						id: pack.id,
+						draft: pack.draft,
+						contentPack: parseStoredContentPack(pack),
+						languageCode: storedLanguageCode(pack.project.languageCode),
+						finishing: pack.finishing !== null && finishing.success ? finishing.data : null,
+					};
+				},
+				writeDraft: (scope, projectId, setup) => writeWhileDraft(scope, projectId, setup, true),
+				commit: (scope, projectId, setup) => writeWhileDraft(scope, projectId, setup, false),
+				ingestStatus: async (projectId) =>
+					(await prisma.project.findUnique({ where: { id: projectId }, select: { ingestStatus: true } }))?.ingestStatus ?? "queued",
+			},
+			trigger: (scope, projectId, pack) => {
+				const language = sourceLanguageCodeSchema.safeParse(pack.languageCode);
+				return this.triggerGeneration(
+					scope,
+					projectId,
+					{ contentPack: pack.contentPack, forceRegenerate: false, languageCode: language.success ? language.data : null },
+					autoTriggerIdempotencyKey(projectId, pack.id),
+					{ existingContentPackId: pack.id },
+				);
+			},
 		});
-		return true;
 	}
 
 	/** A worker reads only the committed ContentPack bound to its claimed run. */

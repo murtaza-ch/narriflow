@@ -23,6 +23,7 @@ import { useWorkspaceBootstrap } from "../../_components/usage";
 import { describeRecipeWarnings, type ParsedRecipeInput, recipeChanges } from "../../recipes/recipe-form";
 import { LENGTH_LABELS, recipeLookPreset } from "../../recipes/recipe-pipeline";
 import { useIntake } from "../_lib/intake-context";
+import { FinishingThenRow } from "./finishing-then-row";
 import { PICKER_TRIGGER_PROPS, PickerLink, PickerRow, PickerThumb } from "./picker-tiles";
 import { recipeInputFromForm, type RecipeFormSettings } from "../_lib/recipe-settings";
 import {
@@ -179,6 +180,8 @@ export interface RecipeSetupViewProps {
   onSaveAs: (name: string) => Promise<boolean>;
   /** The brand picker, beside the Recipe picker. */
   brand?: ReactNode;
+  /** What runs after the clips are ready (the "Then" row), under the pair. */
+  then?: ReactNode;
   /** "bar" shows only the save-back row, for a later step where the settings are edited. */
   variant?: "pair" | "bar";
 }
@@ -200,6 +203,7 @@ export function RecipeSetupView({
   onUpdate,
   onSaveAs,
   brand,
+  then,
   variant = "pair",
 }: RecipeSetupViewProps) {
   const [open, setOpen] = useState(false);
@@ -301,6 +305,8 @@ export function RecipeSetupView({
       <Text fontSize="12px" color="fg.muted">
         The recipe sets what runs. The brand sets the look.
       </Text>
+
+      {then}
 
       {brandUnavailable ? (
         <Flex role="status" align="center" gap="2" px="3" py="2" borderRadius="l2" bg="warning.subtle" color="warning.fg">
@@ -472,6 +478,7 @@ export function RecipeSetup({
       onUpdate={() => void update()}
       onSaveAs={saveAs}
       brand={brand}
+      then={<FinishingThenRow plan={form.finishing} mode={form.state.settings.clip.mode} onSkippedChange={form.setSkipFinishing} />}
       variant={variant}
     />
   );

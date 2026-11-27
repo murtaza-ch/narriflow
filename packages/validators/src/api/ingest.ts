@@ -3,6 +3,7 @@ import { type ContentPack, contentPackSchema } from "../content-pack";
 import { driveIngestSchema, rssImportSchema } from "../ingest";
 import { sourceLanguageInputSchema } from "../language";
 import { detectLinkProvider, linkIngestSchema } from "../link-providers";
+import { type FinishingSettings, finishingSettingsSchema } from "../finishing";
 
 // Commit token: the browser mints one per import before its first attempt. It is the
 // intake's native idempotency identity (a repeated submit collapses on the Project),
@@ -30,11 +31,13 @@ export const linkMetadataQuerySchema = z
   .strict();
 export type LinkMetadataQuery = z.infer<typeof linkMetadataQuerySchema>;
 
-/** The Step 2 (Configure) settings, sent to save a draft or to finalize. The Project is the path. */
+/** The Step 2 (Configure) settings, sent to save a draft or to finalize. The Project is the path.
+ * `finishing` is what runs after the clips are ready; null or omitted means none. */
 export const generationSetupSchema = z
   .object({
     contentPack: contentPackSchema,
     languageCode: sourceLanguageInputSchema,
+    finishing: finishingSettingsSchema.nullable().optional(),
   })
   .strict();
 export type GenerationSetupInput = z.infer<typeof generationSetupSchema>;
@@ -45,6 +48,7 @@ export const rssImportRequestSchema = rssImportSchema
   .extend({
     contentPack: contentPackSchema,
     languageCode: sourceLanguageInputSchema,
+    finishing: finishingSettingsSchema.optional(),
   })
   .strict();
 export type RssImportRequest = z.infer<typeof rssImportRequestSchema>;
@@ -73,7 +77,18 @@ export interface LinkResumeData {
   /** The ingest is a Google Drive Picker import, which can't be retried. */
   ingestFromDrivePicker: boolean;
   contentPack: ContentPack;
+  /** The draft's Finishing, or null when it has none or it was switched off. */
+  finishing: FinishingSettings | null;
+  /** Only the person who started the import commits its Finishing. */
+  canCommitFinishing: boolean;
 }
+
+/** What finalizing Configure did with the Finishing it was sent. */
+export type FinalizeFinishingOutcome =
+  /** The import runs this Finishing once its clips are ready. */
+  | "committed"
+  /** Someone other than the person who started the import finalized it, so it runs without Finishing. */
+  | "dropped_not_creator";
 
 /**
  * `GET /api/ingest/:projectId/resume`. `resume` carries the draft;

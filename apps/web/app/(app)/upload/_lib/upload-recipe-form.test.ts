@@ -1,7 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { buildGenerationContentPack, type RecipeSnapshot } from "@narriflow/validators";
+import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
 import { blankFormSettings } from "./recipe-settings";
-import { applyRecipeChoice, initialRecipeForm, recipeDrift, type UploadRecipeContext, unavailableRecipeBrand, resolveRecipeChoice } from "./upload-recipe-form";
+import { describeImportFinishing } from "./import-finishing";
+import {
+  applyRecipeChoice,
+  importFinishing,
+  initialRecipeForm,
+  recipeDrift,
+  submittedFinishing,
+  type UploadRecipeContext,
+  unavailableRecipeBrand,
+  resolveRecipeChoice,
+} from "./upload-recipe-form";
 
 const BRAND_A = "00000000-0000-4000-8000-0000000000a1";
 const BRAND_B = "00000000-0000-4000-8000-0000000000b1";
@@ -45,6 +55,7 @@ function context(overrides: Partial<UploadRecipeContext> = {}): UploadRecipeCont
     defaultBrandProfileId: BRAND_A,
     defaultTemplateId: WORKSPACE_LOOK,
     initialMode: "clip",
+    finishingAvailable: true,
     ...overrides,
   };
 }
@@ -130,5 +141,61 @@ describe("drift", () => {
   test("a chosen Recipe deleted elsewhere reads as no Recipe, with the settings kept", () => {
     const opened = initialRecipeForm(context());
     expect(recipeDrift(opened, context({ recipes: [CAPTIONS] }))).toEqual({ kind: "none", changed: true });
+  });
+});
+
+describe("the Then row", () => {
+  const ACCOUNT = "00000000-0000-4000-8000-0000000000d1";
+  const FINISHES = recipe("00000000-0000-4000-8000-0000000000e4", {
+    finishing: finishingSettingsSchema.parse({ topClips: 3, copyPlatforms: ["tiktok", "instagram_reels"], delivery: "propose_to_queue", queueAccountIds: [ACCOUNT] }),
+  });
+  const REVIEW_ROUND = recipe("00000000-0000-4000-8000-0000000000e5", {
+    finishing: finishingSettingsSchema.parse({ topClips: 2, delivery: "send_review_round" }),
+  });
+  const withFinishing = (overrides: Partial<UploadRecipeContext> = {}) => context({ recipes: [FINISHES, REVIEW_ROUND, SQUARE], defaultRecipeId: FINISHES.id, ...overrides });
+
+  test("a Recipe with Finishing runs it, even after other settings change, and the import sends it", () => {
+    const state = initialRecipeForm(withFinishing());
+    const plan = importFinishing(state, withFinishing());
+    expect(plan).toMatchObject({ kind: "runs", skipped: false, reviewRoundsOnlyInAutopilot: false });
+    expect(submittedFinishing(plan)).toEqual(FINISHES.finishing);
+    const edited = { ...state, settings: { ...state.settings, clip: { ...state.settings.clip, clipCountTarget: 4 } } };
+    expect(submittedFinishing(importFinishing(edited, withFinishing()))).toEqual(FINISHES.finishing);
+  });
+
+  test("skipping sends no Finishing for this import, and choosing a Recipe again clears the skip", () => {
+    const state = { ...initialRecipeForm(withFinishing()), skipFinishing: true };
+    const plan = importFinishing(state, withFinishing());
+    expect(plan).toMatchObject({ kind: "runs", skipped: true });
+    expect(submittedFinishing(plan)).toBeNull();
+    const again = applyRecipeChoice(state, { kind: "recipe", id: FINISHES.id }, withFinishing());
+    expect(again.skipFinishing).toBe(false);
+  });
+
+  test("below the plan it needs, the row offers the upgrade and nothing is sent", () => {
+    const below = withFinishing({ finishingAvailable: false });
+    const plan = importFinishing(initialRecipeForm(below), below);
+    expect(plan).toEqual({ kind: "upgrade" });
+    expect(submittedFinishing(plan)).toBeNull();
+  });
+
+  test("a Recipe that sends review rounds says so and the import falls back to ready to review", () => {
+    const state = applyRecipeChoice(initialRecipeForm(withFinishing()), { kind: "recipe", id: REVIEW_ROUND.id }, withFinishing());
+    const plan = importFinishing(state, withFinishing());
+    expect(plan).toMatchObject({ kind: "runs", reviewRoundsOnlyInAutopilot: true });
+    expect(submittedFinishing(plan)).toMatchObject({ topClips: 2, delivery: "ready_to_review", queueAccountIds: [] });
+  });
+
+  test("no Recipe, or one without Finishing, has no row", () => {
+    expect(importFinishing(applyRecipeChoice(initialRecipeForm(withFinishing()), null, withFinishing()), withFinishing())).toEqual({ kind: "none" });
+    expect(importFinishing(initialRecipeForm(context()), context())).toEqual({ kind: "none" });
+  });
+
+  test("the line says what happens after the clips are ready", () => {
+    const label = (platform: string) => ({ tiktok: "TikTok", instagram_reels: "Instagram Reels" })[platform] ?? platform;
+    expect(describeImportFinishing(FINISHES.finishing!, "clip", label)).toBe("Then: export the top 3 at 1080p, write copy for TikTok and Instagram Reels, propose to the queue");
+    const single = finishingSettingsSchema.parse({ topClips: 1, minScore: 70, aspectRatios: ["9:16", "1:1"], resolution: "720p" });
+    expect(describeImportFinishing(single, "clip", label)).toBe("Then: export the top clip scoring 70+ at 720p in 9:16 and 1:1, leave them ready to review");
+    expect(describeImportFinishing(single, "caption_only", label)).toBe("Then: export the captioned video at 720p in 9:16 and 1:1, leave it ready to review");
   });
 });

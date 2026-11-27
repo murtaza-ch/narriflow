@@ -24,6 +24,9 @@ import {
   type IngestStageStatus,
 } from "../_lib/use-ingest-stream";
 import { ClipStyleSettings } from "./clip-style-settings";
+import { FinishingThenRow } from "./finishing-then-row";
+import { type ImportFinishing, submittedFinishing } from "../_lib/upload-recipe-form";
+import { toaster } from "@narriflow/ui/components/toaster";
 import { ImportPill } from "./import-pill";
 import { RetryImportBand } from "./retry-import-band";
 
@@ -42,7 +45,15 @@ interface ConfigureStepProps {
   mode: GenerationMode;
   languageCode: string;
   initialStep2: LinkConfigureState;
+  /** What runs after the clips are ready, from the Recipe or the resumed draft. */
+  initialFinishing: ImportFinishing;
+  /** Only the person who started the import commits its Finishing. */
+  canCommitFinishing: boolean;
+  /** Save the settings as the draft once on arrival, so a reload restores them. */
+  saveDraftOnEnter: boolean;
 }
+
+const NOT_CREATOR_LINE = "Only the person who started this import can run its finishing. These clips will wait for review without it.";
 
 export function ConfigureStep({
   projectId,
@@ -55,6 +66,9 @@ export function ConfigureStep({
   mode,
   languageCode,
   initialStep2,
+  initialFinishing,
+  canCommitFinishing,
+  saveDraftOnEnter,
 }: ConfigureStepProps) {
   const router = useRouter();
   const intake = useIntake();
@@ -91,6 +105,10 @@ export function ConfigureStep({
   const [toneConstraints, setToneConstraints] = useState(
     initialStep2.toneConstraints,
   );
+
+  const [finishingPlan, setFinishingPlan] = useState(initialFinishing);
+  // A draft keeps the Finishing whoever saves it; only the import's creator finalizes with it.
+  const draftFinishing = submittedFinishing(finishingPlan);
 
   const [ctaPhase, setCtaPhase] = useState<CtaPhase>("idle");
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
@@ -149,6 +167,31 @@ export function ConfigureStep({
     ],
   );
 
+  function draftSetup(finishing = draftFinishing) {
+    return {
+      contentPack: currentContentPack,
+      languageCode: sourceLanguageCodeFromFormValue(languageCode),
+      finishing,
+    };
+  }
+
+  // Quiet draft writes: on arrival, and when the Finishing switch moves. "Save
+  // and finish later" stays the explicit save; a write after finalize is a no-op.
+  function keepDraft(finishing = draftFinishing) {
+    void intake.actions.saveDraft(projectId, draftSetup(finishing)).catch(() => undefined);
+  }
+  const keepDraftOnEnter = useEffectEvent(() => {
+    if (saveDraftOnEnter) keepDraft();
+  });
+  useEffect(() => keepDraftOnEnter(), []);
+
+  function setFinishingSkipped(skipped: boolean) {
+    if (finishingPlan.kind !== "runs") return;
+    const next = { ...finishingPlan, skipped };
+    setFinishingPlan(next);
+    keepDraft(submittedFinishing(next));
+  }
+
   // "Save settings and finish later" — used by both the failure band's link
   // and the plain CTA-area link below. Persists the current form values as
   // a draft ContentPack (never triggers generation) before navigating away;
@@ -159,10 +202,7 @@ export function ConfigureStep({
     setSavingDraft(true);
     setSaveDraftError(null);
     try {
-      await intake.actions.saveDraft(projectId, {
-        contentPack: currentContentPack,
-        languageCode: sourceLanguageCodeFromFormValue(languageCode),
-      });
+      await intake.actions.saveDraft(projectId, draftSetup());
     } catch (error) {
       setSavingDraft(false);
       setSaveDraftError(intakeFailureMessage(error, "Could not save your settings. Please try again."));
@@ -179,16 +219,16 @@ export function ConfigureStep({
 
     let result: Awaited<ReturnType<typeof intake.actions.finalize>>;
     try {
-      result = await intake.actions.finalize(projectId, {
-        contentPack: currentContentPack,
-        languageCode: sourceLanguageCodeFromFormValue(languageCode),
-      });
+      result = await intake.actions.finalize(projectId, draftSetup(canCommitFinishing ? draftFinishing : null));
     } catch (error) {
       setCtaPhase("idle");
       setFinalizeError(intakeFailureMessage(error, "Could not start clip generation. Please try again."));
       // Same refusal shape as Commit, so Configure can offer the plan that admits the source.
       setFinalizeUpgrade(isApiError(error) ? upgradePromptFromFailure(failureFromApiError(error)) : null);
       return;
+    }
+    if (result.finishing === "dropped_not_creator") {
+      toaster.create({ type: "info", title: "Started without finishing", description: NOT_CREATOR_LINE });
     }
     if (result.started) {
       void intake.accepted();
@@ -222,6 +262,13 @@ export function ConfigureStep({
         sourceMediaUrl={sourceMediaUrl}
         sourceInput={sourceInput}
         ingestStatus={ingestStream.ingestStatus}
+      />
+      <FinishingThenRow
+        plan={finishingPlan}
+        mode={mode}
+        onSkippedChange={setFinishingSkipped}
+        blockedReason={canCommitFinishing ? null : NOT_CREATOR_LINE}
+        disabled={ctaPhase !== "idle"}
       />
       <ClipStyleSettings
         mode={mode}

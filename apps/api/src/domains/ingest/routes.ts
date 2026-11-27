@@ -111,8 +111,8 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     })
 
     .post("/ingest/rss/import", validate("json", rssImportRequestSchema), async (c) => {
-      const { contentPack, languageCode, ...episode } = c.req.valid("json");
-      const response = await projectService.importFromRss(getActor(c), episode, { contentPack, languageCode });
+      const { contentPack, languageCode, finishing, ...episode } = c.req.valid("json");
+      const response = await projectService.importFromRss(getActor(c), episode, { contentPack, languageCode, finishing });
       return c.json(response, 202);
     })
 
@@ -142,21 +142,22 @@ export function createIngestRoutes(deps: IngestRouteDeps) {
     // Draft and finalize are separate acceptances: a draft is a naturally idempotent
     // replacement, finalize claims the run once.
     .put("/projects/:id/generation/draft", validate("json", generationSetupSchema), async (c) => {
-      const { contentPack, languageCode } = c.req.valid("json");
-      const saved = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), contentPack, languageCode);
+      const { contentPack, languageCode, finishing } = c.req.valid("json");
+      const saved = await projectService.saveGenerationDraft(getActor(c), c.req.param("id"), contentPack, languageCode, finishing ?? null);
       return c.json({ ok: true as const, saved }, 200);
     })
 
     .post("/projects/:id/generation/finalize", validate("json", generationSetupSchema), async (c) => {
-      const { contentPack, languageCode } = c.req.valid("json");
-      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), contentPack, languageCode);
+      const { contentPack, languageCode, finishing } = c.req.valid("json");
+      const result = await projectService.finalizeGenerationSetup(getActor(c), c.req.param("id"), contentPack, languageCode, finishing ?? null);
       return c.json({ ok: true as const, ...result }, 200);
     })
 
     // Upload Sessions keep their native client key, multipart bounds and resume;
     // reconciliation and compensation answer 202 with Retry-After.
     .post("/upload-sessions/open", validate("json", openUploadSessionSchema), async (c) => {
-      const outcome = await uploadSessionService.open(getActor(c), c.req.valid("json"));
+      // The browser's own form: its Finishing is admitted with the new session.
+      const outcome = await uploadSessionService.open(getActor(c), c.req.valid("json"), { firstParty: true });
       if (outcome.outcome === "reconciling") {
         c.header("Retry-After", String(outcome.retryAfterSeconds));
         return c.json(outcome, 202);

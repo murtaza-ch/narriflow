@@ -12,7 +12,7 @@ import {
   linkConfigureStateFromContentPack,
   type LinkConfigureState,
 } from "../_lib/link-content-pack";
-import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
+import type { ImportFinishing, UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
 import type { UploadBrandProfile } from "./brand-template-picker";
 import type { RecipeLooks } from "./recipe-picker";
 import type { DrivePick } from "../_lib/google-drive-picker";
@@ -88,6 +88,9 @@ export function LinkImportFlow({
   const [step2State, setStep2State] = useState<LinkConfigureState | null>(() =>
     resumeData ? linkConfigureStateFromContentPack(resumeData.contentPack) : null,
   );
+  // Finishing is committed in Configure, never at Commit: a resumed draft keeps
+  // the Finishing it was saved with, a fresh one takes the form's.
+  const [finishing, setFinishing] = useState<ImportFinishing>(() => resumedFinishing(resumeData, recipeContext.finishingAvailable));
   const [ingestStatus, setIngestStatus] = useState<IngestStageStatus>(
     resumeData?.ingestStatus ?? "queued",
   );
@@ -119,6 +122,7 @@ export function LinkImportFlow({
       processingStartSec: result.processingStartSec,
       processingEndSec: result.processingEndSec,
     });
+    setFinishing(recipeForm.finishing);
     setSourceMediaUrl(linkUrl);
     setIngestStatus("queued");
     setIngestErrorCode(null);
@@ -158,6 +162,17 @@ export function LinkImportFlow({
       mode={mode}
       languageCode={languageCode}
       initialStep2={step2State}
+      initialFinishing={finishing}
+      canCommitFinishing={resumeData?.canCommitFinishing ?? true}
+      // A fresh Configure keeps the form's prefill and Finishing as the draft, so a reload restores them.
+      saveDraftOnEnter={!resumeData}
     />
   );
+}
+
+/** The Finishing a resumed draft reopens with. */
+export function resumedFinishing(resumeData: LinkResumeData | null, finishingAvailable: boolean): ImportFinishing {
+  if (!resumeData?.finishing) return { kind: "none" };
+  if (!finishingAvailable) return { kind: "upgrade" };
+  return { kind: "runs", finishing: resumeData.finishing, skipped: false, reviewRoundsOnlyInAutopilot: false };
 }

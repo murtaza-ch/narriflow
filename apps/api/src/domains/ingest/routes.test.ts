@@ -134,6 +134,13 @@ describe("RSS import", () => {
     expect(episode).toMatchObject({ rssUrl: body.rssUrl, episodeIds: ["ep-1"], commitToken: COMMIT_TOKEN });
     expect(episode).not.toHaveProperty("contentPack");
     expect(generation).toMatchObject({ languageCode: "en" });
+    expect(generation.finishing).toBeUndefined();
+
+    // A Recipe's Finishing rides with the episode's settings to the pack write.
+    const finishing = { topClips: 3, minScore: 0, resolution: "1080p", copyPlatforms: [], delivery: "ready_to_review", queueAccountIds: [] };
+    const finished = post("/api/ingest/rss/import", { ...body, finishing });
+    expect((await routes.request(finished.path, finished.init)).status).toBe(202);
+    expect((importFromRss.mock.calls[1] as unknown as [unknown, unknown, Record<string, unknown>])[2]).toMatchObject({ finishing });
 
     const withoutSettings = post("/api/ingest/rss/import", { rssUrl: body.rssUrl, episodeIds: ["ep-1"], commitToken: COMMIT_TOKEN });
     expect((await routes.request(withoutSettings.path, withoutSettings.init)).status).toBe(400);
@@ -160,6 +167,29 @@ describe("Configure step", () => {
     expect(await finalized.json()).toEqual({ ok: true, started: true, ingestStatus: "ready", workflowRunId: "run-1" });
     expect(finalizeGenerationSetup).toHaveBeenCalledTimes(1);
     expect(saveGenerationDraft).toHaveBeenCalledTimes(1);
+  });
+
+  test("Finishing rides with the draft and the finalize; a draft can clear it", async () => {
+    const saveGenerationDraft = mock(async () => true);
+    const finalizeGenerationSetup = mock(async () => ({ started: false, ingestStatus: "downloading", finishing: "committed" }));
+    const routes = app({ projectService: { saveGenerationDraft, finalizeGenerationSetup } as never });
+    const finishing = { topClips: 3, minScore: 0, resolution: "1080p", copyPlatforms: ["tiktok"], delivery: "ready_to_review", queueAccountIds: [] };
+
+    const draft = post(`/api/projects/${PROJECT_ID}/generation/draft`, { ...setup, finishing }, "PUT");
+    expect((await routes.request(draft.path, draft.init)).status).toBe(200);
+    expect((saveGenerationDraft.mock.calls[0] as unknown[])[4]).toEqual(finishing);
+    const cleared = post(`/api/projects/${PROJECT_ID}/generation/draft`, { ...setup, finishing: null }, "PUT");
+    expect((await routes.request(cleared.path, cleared.init)).status).toBe(200);
+    expect((saveGenerationDraft.mock.calls[1] as unknown[])[4]).toBeNull();
+
+    const finalize = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, finishing });
+    const finalized = await routes.request(finalize.path, finalize.init);
+    expect(await finalized.json()).toEqual({ ok: true, started: false, ingestStatus: "downloading", finishing: "committed" });
+    expect((finalizeGenerationSetup.mock.calls[0] as unknown[])[4]).toEqual(finishing);
+
+    // Browser requests never name an Autopilot rule.
+    const forged = post(`/api/projects/${PROJECT_ID}/generation/finalize`, { ...setup, finishing, autopilotRuleId: PROJECT_ID });
+    expect((await routes.request(forged.path, forged.init)).status).toBe(400);
   });
 
   test("the picker's auto language is stored as automatic detection, and unknown codes are refused", async () => {
@@ -284,6 +314,8 @@ describe("Upload Sessions", () => {
     expect(response.headers.get("retry-after")).toBe("7");
     expect(service.open.mock.calls[0]?.[0]).toMatchObject({ actorUserId: "actor-user", workspaceId: "workspace-a" });
     expect(service.open.mock.calls[0]?.[1]).toMatchObject({ clientIdempotencyKey: open.clientIdempotencyKey });
+    // The browser's own form: the service admits its Finishing with the new session.
+    expect((service.open.mock.calls[0] as unknown[])[2]).toEqual({ firstParty: true });
 
     const discard = post("/api/upload-sessions/discard", { sessionId: SESSION_ID });
     const discarded = await routes.request(discard.path, discard.init);

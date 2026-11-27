@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type PrismaClient, type GenerationFinishing } from "@prisma/client";
 import {
   clipExportDurationSec,
+  defaultAspectRatioSchema,
   finishingPicksSchema,
   finishingReasonMessage,
   finishingSettingsSchema,
@@ -171,6 +172,49 @@ export async function freezeGenerationFinishing(tx: Tx, input: {
     matches: sameFinishingSettings(frozenFinishingSettingsSchema.parse(existing.settings), settings),
     ended: ["ready", "partial", "skipped"].includes(existing.state),
   };
+}
+
+/** Freezes the Finishing a committed Content Pack carries onto the generation
+ * admitted for it, as the Project's creator: the person whose import asked for
+ * it (an Autopilot rule's import, or the browser, where only the creator
+ * commits Finishing). True when this created the row. A generation that
+ * another path already froze different Finishing onto keeps it; neither the
+ * ingest hand-off nor Configure has a caller to refuse, so that is logged. */
+export async function freezePackFinishing(
+  tx: Tx,
+  project: { id: string; workspaceId: string; createdByUserId: string | null },
+  pack: { finishing: Prisma.JsonValue; defaultAspectRatio: string; autopilotRuleId: string | null; autopilotAuthority: Prisma.JsonValue },
+  originRunId: string,
+): Promise<boolean> {
+  if (!pack.finishing) return false;
+  const frozen = await freezeGenerationFinishing(tx, {
+    workspaceId: project.workspaceId,
+    projectId: project.id,
+    originRunId,
+    actorUserId: project.createdByUserId,
+    settings: finishingSettingsSchema.parse(pack.finishing),
+    autopilotRuleId: pack.autopilotRuleId,
+    autopilotAuthority: pack.autopilotAuthority === null ? undefined : autopilotFinishingAuthoritySchema.parse(pack.autopilotAuthority),
+    defaultAspectRatio: defaultAspectRatioSchema.catch("9:16").parse(pack.defaultAspectRatio),
+  });
+  if (!frozen.created && !frozen.matches)
+    console.warn(JSON.stringify({ level: "warn", message: "ingest_finishing_conflict_ignored", projectId: project.id, originRunId }));
+  return frozen.created;
+}
+
+/** Configure's own start of a committed pack's generation: freezes the pack's
+ * Finishing in the admitting transaction, only onto a run of that pack. A run
+ * that already existed (and may have finished) has its transition applied now. */
+export async function freezeCommittedPackFinishing(tx: Tx, input: { projectId: string; contentPackId: string; originRunId: string; reused: boolean }): Promise<void> {
+  const run = await tx.workflowRun.findUnique({ where: { id: input.originRunId }, select: { contentPackId: true } });
+  if (run?.contentPackId !== input.contentPackId) return;
+  const pack = await tx.contentPack.findUnique({
+    where: { id: input.contentPackId },
+    include: { project: { select: { id: true, workspaceId: true, createdByUserId: true } } },
+  });
+  if (!pack?.finishing || pack.projectId !== input.projectId) return;
+  if ((await freezePackFinishing(tx, pack.project, pack, input.originRunId)) && input.reused)
+    await settleFinishedGenerationFinishing(tx, input.projectId, input.originRunId);
 }
 
 type FinishedGenerationState = Exclude<OperationState, "working">;
