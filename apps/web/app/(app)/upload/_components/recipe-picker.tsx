@@ -530,10 +530,12 @@ export function RecipeSetup({
     }
   }
 
-  const choose = (choice: RecipeChoice | null) => {
+  // Applying always runs; only then is a step that keeps its own Finishing told.
+  const applied = (state: UploadRecipeFormState) => {
     setConflict(false);
-    onApplied?.(form.choose(choice));
+    onApplied?.(state);
   };
+  const choose = (choice: RecipeChoice | null) => applied(form.choose(choice));
 
   return (
     <RecipeSetupView
@@ -547,10 +549,7 @@ export function RecipeSetup({
       canEdit={canEdit}
       busy={busy}
       onChoose={choose}
-      onReset={() => {
-        setConflict(false);
-        onApplied?.(form.reset());
-      }}
+      onReset={() => applied(form.reset())}
       onUpdate={() => void update()}
       onSaveAs={saveAs}
       brand={brand}
