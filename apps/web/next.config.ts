@@ -73,6 +73,8 @@ const nextConfig: NextConfig = {
     return [
       { source: "/settings", destination: "/settings/profile", permanent: true },
       { source: "/developers/api", destination: "/docs/api/introduction", permanent: true },
+      // A brand is created in a dialog on the gallery.
+      { source: "/brand-kit/new", destination: "/brand-kit", permanent: true },
     ];
   },
   // PostHog's API paths end in a slash, so the proxy must not redirect them.

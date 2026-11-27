@@ -18,7 +18,7 @@ import {
 import { captionSceneDemo, captionSceneStillMs } from "@narriflow/caption-scene";
 import { CaptionSceneFrame, type MeasuredScene } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
 import { captionPresetBackdropSrc } from "./caption-preset-backdrops";
-import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleBlockCue } from "./caption-sample-cue";
+import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleAnchor, captionSampleBlockCue } from "./caption-sample-cue";
 
 const SAMPLE = CAPTION_SAMPLE_WORDS.map((word) => ({
   word: word.text,
@@ -83,14 +83,14 @@ function BlockSample({
   timeSource?: CaptionTimeSource;
 }) {
   const cue = useMemo(
-    () => captionSampleBlockCue(preset, { xPct: preset.positionX ?? 50, yPct: captionTopPct }),
+    () => captionSampleBlockCue(preset, captionSampleAnchor(preset, captionTopPct)),
     [preset, captionTopPct],
   );
   const canvasWidth = 1080 / boost;
   const canvas = useMemo(() => ({ width: canvasWidth, height: (canvasWidth * height) / width }), [canvasWidth, width, height]);
   if (!cue) return null;
   return (
-    <Box position="absolute" inset="0" pointerEvents="none">
+    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption">
       <CaptionBlockFrame
         cue={cue}
         canvas={canvas}
@@ -130,7 +130,7 @@ export function SceneSample({
   const canvasWidth = 1080 / boost;
   const canvas = useMemo(() => ({ width: canvasWidth, height: (canvasWidth * height) / width }), [canvasWidth, width, height]);
   const input = useMemo(
-    () => ({ preset, cues: demo.cues, canvas, anchor: { xPct: preset.positionX ?? 50, yPct: captionTopPct }, language: "en" }),
+    () => ({ preset, cues: demo.cues, canvas, anchor: captionSampleAnchor(preset, captionTopPct), language: "en" }),
     [preset, demo, canvas, captionTopPct],
   );
   const timeSource = useMemo(
@@ -138,7 +138,7 @@ export function SceneSample({
     [clock, animate, demo, preset.scene],
   );
   return (
-    <Box position="absolute" inset="0" pointerEvents="none">
+    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption">
       <CaptionSceneFrame input={input} scale={width / canvasWidth} timeSource={timeSource} onBuilt={onBuilt} />
     </Box>
   );
@@ -180,6 +180,7 @@ export function CaptionSamplePreview({
   captionTopPct,
   boost,
   imageSizes,
+  imageLoading,
   backdropFocusYPct = 30,
   timeSource,
   onSceneBuilt,
@@ -191,6 +192,8 @@ export function CaptionSamplePreview({
   captionTopPct: number;
   boost: number;
   imageSizes: string;
+  /** "eager" for a preview that is the page's subject, so its frame never waits on lazy loading; galleries keep the lazy default. */
+  imageLoading?: "eager" | "lazy";
   /** Vertical crop position of the backdrop; cards wider than the 9:16 frame pick which band of it shows. */
   backdropFocusYPct?: number;
   /** A Dynamic or Scene Style's sample plays from this clock instead of the shared loop (the card renderer). */
@@ -232,6 +235,7 @@ export function CaptionSamplePreview({
         alt=""
         fill
         sizes={imageSizes}
+        loading={imageLoading}
         style={{ objectFit: "cover", objectPosition: `50% ${backdropFocusYPct}%` }}
       />
       <Box position="absolute" inset="0" bg="linear-gradient(180deg, rgba(0,0,0,.05) 30%, rgba(0,0,0,.35) 100%)" />
@@ -259,6 +263,7 @@ export function CaptionSamplePreview({
           transform="translateY(-50%)"
           display="flex"
           justifyContent="center"
+          data-preview-part="caption"
         >
           <CaptionCue
             preset={preset}

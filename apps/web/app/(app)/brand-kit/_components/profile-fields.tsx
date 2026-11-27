@@ -16,7 +16,7 @@ export const COLOR_ROLES = [
 ] as const;
 
 /** The three brand colors as large tiles, each opening a picker. */
-export function BrandColorTiles({ colors, onChange, disabled }: { colors: BrandColors; onChange?: (next: BrandColors) => void; disabled?: boolean }) {
+export function BrandColorTiles({ colors, onChange, disabled, portalled }: { colors: BrandColors; onChange?: (next: BrandColors) => void; disabled?: boolean; portalled?: boolean }) {
   return (
     <Grid templateColumns="repeat(3, minmax(0, 1fr))" gap={{ base: "3", md: "4" }}>
       {COLOR_ROLES.map((role) => (
@@ -27,6 +27,7 @@ export function BrandColorTiles({ colors, onChange, disabled }: { colors: BrandC
           value={colors[role.key] ?? "#000000"}
           swatches={BRAND_SWATCHES}
           disabled={disabled || !onChange}
+          portalled={portalled}
           onChange={(hex) => onChange?.({ ...colors, [role.key]: hex.toUpperCase() })}
         />
       ))}
@@ -159,7 +160,7 @@ export function VoiceFields({ value, onChange, stacked = false }: { value: Voice
       <FieldRow stacked={stacked} label="Preferred terms" hint="Words to use">
         <TermsInput label="Preferred terms" value={value.preferredTerms} onChange={(next) => set("preferredTerms", next)} placeholder="e.g. coffee bar, seasonal menu" />
       </FieldRow>
-      <FieldRow stacked={stacked} label="Blocked terms" hint="Words to never use">
+      <FieldRow stacked={stacked} label="Blocked terms" hint="Words to never use; also offered to auto-censor">
         <TermsInput label="Blocked terms" tone="blocked" value={value.blockedTerms} onChange={(next) => set("blockedTerms", next)} placeholder="e.g. cheap, viral hack" />
       </FieldRow>
       <FieldRow stacked={stacked} label="Hashtags" hint="How to tag posts">

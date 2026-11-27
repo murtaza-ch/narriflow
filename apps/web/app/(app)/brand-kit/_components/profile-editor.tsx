@@ -1,63 +1,133 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Box, Flex, Image, Stack, Text, chakra } from "@chakra-ui/react";
-import { useMutation } from "@tanstack/react-query";
-import { ImageIcon, Pencil, Upload as UploadIcon, X } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Flex, Stack, Text } from "@chakra-ui/react";
+import { Pencil } from "lucide-react";
 import { describeApiFailure } from "@narriflow/api-client";
-import { brandLogoContentTypeSchema, type BrandProfileUpdateInput, type BrandVisualIdentity } from "@narriflow/validators";
-import { Spinner } from "@narriflow/ui/components/spinner";
+import type { BrandLogo, BrandVisualIdentity } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { toaster } from "@narriflow/ui/components/toaster";
+import { contrastRatio } from "@/lib/color-contrast";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { failureMessage, useBrandApi } from "./brand-api";
 import { Panel, type BrandColors } from "./brand-kit-ui";
 import { BrandColorPreview, BrandColorTiles, EMPTY_VOICE, VoiceFields, type VoiceDraft } from "./profile-fields";
+import { ProfileWriteQueue, type IdentityChange, type ProfilePatch, type SaveStatus } from "./profile-write-queue";
 
-type Patch = Omit<BrandProfileUpdateInput, "revision">;
+/** How a logo sits on a clip until the brand says otherwise (the snapshot's defaults). */
+export const DEFAULT_LOGO_PLACEMENT = { position: "bot-right", opacity: 80, scalePct: 15 } as const satisfies Omit<BrandLogo, "storageKey">;
 
-const ProfilePatchContext = createContext<((patch: Patch, title: string) => Promise<boolean>) | null>(null);
+/** The brand's logo as the studio shows it: its image and how it sits. */
+export interface StudioLogo extends Omit<BrandLogo, "storageKey"> {
+  url: string;
+}
+
+/** A file picked in this session: shown from memory while it uploads and until the profile's signed link arrives. */
+interface LocalLogo {
+  url: string;
+  /** The upload's key once uploaded, then the attached key the profile stores; null while uploading. */
+  key: string | null;
+}
+
+interface ProfileEditor {
+  identity: BrandVisualIdentity;
+  status: SaveStatus;
+  /** The logo on screen, or null without one. */
+  logo: StudioLogo | null;
+  uploadingLogo: boolean;
+  patch: (body: ProfilePatch) => Promise<boolean>;
+  editIdentity: ProfileWriteQueue["editIdentity"];
+  settleIdentity: ProfileWriteQueue["settleIdentity"];
+  discardPreview: ProfileWriteQueue["discardPreview"];
+  showLocalLogo: (logo: LocalLogo | null) => void;
+}
+
+const ProfileEditorContext = createContext<ProfileEditor | null>(null);
 
 /**
- * One writer for the profile's `PATCH`: it sends the latest revision it knows
- * (the response's, until the refetched profile arrives), so saving two panels
- * in a row doesn't conflict with itself.
+ * The profile's one writer (`ProfileWriteQueue`): writes go out one at a time
+ * at the last acknowledged revision, and the screen shows every queued edit at
+ * once. A refetched profile (another session's edit) becomes the base; a
+ * refused write refreshes the profile, as a revision conflict always did.
  */
-export function ProfileEditorProvider({ profileId, revision, children }: { profileId: string; revision: number; children: ReactNode }) {
-  const { mutations, invalidate } = useBrandApi();
-  const latest = useRef(revision);
-  useEffect(() => {
-    latest.current = Math.max(latest.current, revision);
-  }, [revision]);
+export function ProfileEditorProvider({
+  profileId,
+  revision,
+  identity,
+  logoUrl,
+  children,
+}: {
+  profileId: string;
+  revision: number;
+  identity: BrandVisualIdentity;
+  /** The profile's signed logo link. */
+  logoUrl: string | null;
+  children: ReactNode;
+}) {
+  const api = useBrandApi();
+  const latest = useRef(api);
+  latest.current = api;
+  const [local, setLocal] = useState<LocalLogo | null>(null);
+  const [queue] = useState(
+    () =>
+      new ProfileWriteQueue(
+        { revision, identity },
+        {
+          send: async (body) => {
+            const updated = await latest.current.mutations.updateProfile(profileId, body);
+            // Attaching an upload stores a copy under a new key: the file on screen is now that key.
+            const sent = body.identity?.logo?.storageKey;
+            const kept = updated.identity.logo?.storageKey;
+            if (sent && kept && sent !== kept) setLocal((shown) => (shown?.key === sent ? { ...shown, key: kept } : shown));
+            void latest.current.invalidate();
+            return { revision: updated.revision, identity: updated.identity };
+          },
+          onFailure: (error) => {
+            // Changed elsewhere: load the latest revision so the next save can succeed.
+            if (describeApiFailure(error).kind === "conflict") void latest.current.invalidate();
+            toaster.create({ type: "error", title: "Could not save the brand", description: failureMessage(error) });
+          },
+        },
+      ),
+  );
+  useEffect(() => queue.adopt({ revision, identity }), [queue, revision, identity]);
+  // Leaving the studio (Back, an in-app link) writes a colour still settling.
+  useEffect(() => () => queue.flush(), [queue]);
+  const view = useSyncExternalStore(queue.subscribe, () => queue.view(), () => queue.view());
 
-  const save = useMutation({
-    mutationFn: ({ body }: { body: Patch; title: string }) =>
-      mutations.updateProfile(profileId, { ...body, revision: latest.current }),
-    onSuccess: async (updated, { title }) => {
-      if (updated.revision) latest.current = updated.revision;
-      toaster.create({ type: "success", title });
-      await invalidate();
-    },
-    onError: async (error) => {
-      // Changed elsewhere: load the latest revision so the next save can succeed.
-      if (describeApiFailure(error).kind === "conflict") await invalidate();
-      toaster.create({ type: "error", title: "Could not save the profile", description: failureMessage(error) });
-    },
-  });
-  const patch = (body: Patch, title: string) =>
-    save.mutateAsync({ body, title }).then(
-      () => true,
-      () => false,
-    );
-  return <ProfilePatchContext.Provider value={patch}>{children}</ProfilePatchContext.Provider>;
+  const localUrl = local?.url;
+  useEffect(() => () => {
+    if (localUrl) URL.revokeObjectURL(localUrl);
+  }, [localUrl]);
+  const settings = view.identity.logo;
+  const uploadingLogo = local !== null && local.key === null;
+  const url = local && (uploadingLogo || settings?.storageKey === local.key) ? local.url : settings ? logoUrl : null;
+  const logo: StudioLogo | null = url ? { ...DEFAULT_LOGO_PLACEMENT, ...(settings ? { position: settings.position, opacity: settings.opacity, scalePct: settings.scalePct } : {}), url } : null;
+
+  const value: ProfileEditor = {
+    identity: view.identity,
+    status: view.status,
+    logo,
+    uploadingLogo,
+    patch: (body) => queue.patch(body),
+    editIdentity: (change: IdentityChange, options) => queue.editIdentity(change, options),
+    settleIdentity: (change, options) => queue.settleIdentity(change, options),
+    discardPreview: (key) => queue.discardPreview(key),
+    showLocalLogo: setLocal,
+  };
+  return <ProfileEditorContext.Provider value={value}>{children}</ProfileEditorContext.Provider>;
+}
+
+export function useProfileEditor(): ProfileEditor {
+  const editor = useContext(ProfileEditorContext);
+  if (!editor) throw new Error("useProfileEditor needs a ProfileEditorProvider");
+  return editor;
 }
 
 export function useProfilePatch() {
-  const patch = useContext(ProfilePatchContext);
-  if (!patch) throw new Error("useProfilePatch needs a ProfileEditorProvider");
-  return patch;
+  return useProfileEditor().patch;
 }
 
 /** What the viewer may do with the profile's own fields. */
@@ -81,7 +151,7 @@ function SaveBar({ dirty, saving, onReset, onSave, label }: { dirty: boolean; sa
   );
 }
 
-function LockedEdit({ access, label }: { access: ProfileEditAccess; label: string }) {
+export function LockedEdit({ access, label }: { access: ProfileEditAccess; label: string }) {
   return access.mode === "locked" ? (
     <LockedButton size="sm" variant="subtle" prompt={access.upgrade}>
       <Pencil size={13} /> {label}
@@ -89,126 +159,30 @@ function LockedEdit({ access, label }: { access: ProfileEditAccess; label: strin
   ) : null;
 }
 
-export function ProfileColorsPanel({
-  name,
-  identity,
-  access,
-}: {
-  name: string;
-  /** The whole identity: a PATCH replaces it, so the logo travels along unchanged. */
-  identity: BrandVisualIdentity;
-  access: ProfileEditAccess;
-}) {
-  const patch = useProfilePatch();
-  const saved: BrandColors = { primaryColor: identity.primaryColor, secondaryColor: identity.secondaryColor, accentColor: identity.accentColor };
-  const [draft, setDraft] = useState(saved);
-  const [saving, setSaving] = useState(false);
-  const savedKey = JSON.stringify(saved);
-  // A refresh after saving (or another editor's change) becomes the new baseline.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the serialized key tracks the saved colors.
-  useEffect(() => setDraft(saved), [savedKey]);
-  const dirty = JSON.stringify(draft) !== savedKey;
+/** Text on a ground under this ratio is hard to read (WCAG's floor for large text). */
+const MIN_CONTRAST = 3;
+/** A colour picker is dragged; the brand saves once it rests. */
+const COLOR_SETTLE_MS = 500;
 
-  async function save() {
-    setSaving(true);
-    await patch({ identity: { ...identity, ...draft } }, "Colors saved");
-    setSaving(false);
+/** The three brand colours; each pick shows at once and saves when the picker rests. */
+export function ProfileColorsPanel({ name, access }: { name: string; access: ProfileEditAccess }) {
+  const { identity, settleIdentity } = useProfileEditor();
+  const colors: BrandColors = { primaryColor: identity.primaryColor, secondaryColor: identity.secondaryColor, accentColor: identity.accentColor };
+
+  function change(next: BrandColors) {
+    const apply = (current: BrandVisualIdentity) => ({ ...current, primaryColor: next.primaryColor, secondaryColor: next.secondaryColor, accentColor: next.accentColor });
+    settleIdentity(apply, { key: "colors", delayMs: COLOR_SETTLE_MS });
   }
+  const ratio = contrastRatio(colors.primaryColor, colors.secondaryColor);
   return (
-    <Panel
-      title="Colors"
-      action={access.mode === "edit" ? <SaveBar dirty={dirty} saving={saving} label="Save colors" onReset={() => setDraft(saved)} onSave={() => void save()} /> : <LockedEdit access={access} label="Edit" />}
-    >
-      <BrandColorTiles colors={draft} onChange={access.mode === "edit" ? setDraft : undefined} />
-      <BrandColorPreview colors={draft} name={name} />
-    </Panel>
-  );
-}
-
-/**
- * The brand's logo: upload, replace or remove. Upload and replace need the
- * plan; removing is cleanup any manager can do. The logo shows on new clips at
- * its saved position, opacity and size (bottom right, 80 %, 15 % by default).
- */
-export function ProfileLogoPanel({
-  identity,
-  logoUrl,
-  access,
-  canClear,
-}: {
-  identity: BrandVisualIdentity;
-  logoUrl: string | null;
-  access: ProfileEditAccess;
-  canClear: boolean;
-}) {
-  const { mutations } = useBrandApi();
-  const patch = useProfilePatch();
-  const [busy, setBusy] = useState(false);
-  const logo = identity.logo;
-
-  async function upload(file: File) {
-    const type = brandLogoContentTypeSchema.safeParse(file.type);
-    if (!type.success) {
-      toaster.create({ type: "error", title: "Use a PNG, SVG, JPEG or WebP file" });
-      return;
-    }
-    setBusy(true);
-    try {
-      const { key, uploadUrl, contentType } = await mutations.presignLogoUpload({ contentType: type.data, sizeBytes: file.size });
-      const put = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": contentType }, body: file });
-      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
-      await patch({ identity: { ...identity, logo: { position: "bot-right", opacity: 80, scalePct: 15, ...logo, storageKey: key } } }, logo ? "Logo replaced" : "Logo added");
-    } catch (error) {
-      toaster.create({ type: "error", title: "Logo upload failed", description: failureMessage(error) });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function clear() {
-    setBusy(true);
-    await patch({ identity: { ...identity, logo: null } }, "Logo removed");
-    setBusy(false);
-  }
-
-  const canUpload = access.mode === "edit";
-  return (
-    <Panel title="Logo" action={<LockedEdit access={access} label="Upload" />}>
-      <Flex align="center" gap="4" wrap="wrap">
-        <Flex boxSize="16" flexShrink={0} align="center" justify="center" borderRadius="l2" bg="bg.soft" overflow="hidden" color="fg.subtle">
-          {busy ? <Spinner size="sm" /> : logoUrl ? <Image src={logoUrl} alt="Brand logo" w="80%" h="80%" objectFit="contain" /> : <ImageIcon size={18} />}
-        </Flex>
-        <Stack gap="2" flex="1" minW="0">
-          <Text fontSize="13px" color="fg.muted">
-            {logo ? "Shown on new clips." : "PNG or SVG with a transparent background, up to 2 MB."}
-          </Text>
-          <Flex gap="2" wrap="wrap">
-            {canUpload ? (
-              <Button asChild size="sm" variant="subtle" disabled={busy}>
-                <Box as="label" cursor={busy ? "not-allowed" : "pointer"}>
-                  <chakra.input
-                    type="file"
-                    accept={brandLogoContentTypeSchema.options.join(",")}
-                    disabled={busy}
-                    srOnly
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.currentTarget.value = "";
-                      if (file) void upload(file);
-                    }}
-                  />
-                  <UploadIcon size={13} /> {logo ? "Replace logo" : "Upload logo"}
-                </Box>
-              </Button>
-            ) : null}
-            {logo && canClear ? (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>
-                <X size={13} /> Remove logo
-              </Button>
-            ) : null}
-          </Flex>
-        </Stack>
-      </Flex>
+    <Panel title="Colors" action={<LockedEdit access={access} label="Edit" />}>
+      <BrandColorTiles colors={colors} onChange={access.mode === "edit" ? change : undefined} />
+      <BrandColorPreview colors={colors} name={name} />
+      {ratio < MIN_CONTRAST ? (
+        <Text fontSize="13px" color="fg.muted" mt="-1">
+          Primary on secondary reads at {ratio.toFixed(1)}:1. Text needs 3:1 to stay legible.
+        </Text>
+      ) : null}
     </Panel>
   );
 }
@@ -239,7 +213,7 @@ export function ProfilePublishingPanel({
     if (rule === value) return;
     setValue(rule);
     setSaving(true);
-    const ok = await patch({ approvalRule: rule }, rule === "approval_required" ? "Posts now need approval" : "Posts publish directly");
+    const ok = await patch({ approvalRule: rule });
     if (!ok) setValue(approvalRule);
     setSaving(false);
   }
@@ -278,7 +252,7 @@ export function ProfileVoicePanel({ voice, access }: { voice: VoiceDraft; access
 
   async function save() {
     setSaving(true);
-    await patch({ voice: { ...draft, audience: draft.audience.trim(), hashtagGuidance: draft.hashtagGuidance.trim() } }, "Voice saved");
+    await patch({ voice: { ...draft, audience: draft.audience.trim(), hashtagGuidance: draft.hashtagGuidance.trim() } });
     setSaving(false);
   }
   return (
@@ -286,9 +260,6 @@ export function ProfileVoicePanel({ voice, access }: { voice: VoiceDraft; access
       title="Voice"
       action={access.mode === "edit" ? <SaveBar dirty={dirty} saving={saving} label="Save voice" onReset={() => setDraft(saved)} onSave={() => void save()} /> : <LockedEdit access={access} label="Edit" />}
     >
-      <Text fontSize="13px" color="fg.muted" mt="-2">
-        Post copy written for you follows this voice. Blocked terms are also offered to auto-censor.
-      </Text>
       {access.mode === "edit" ? <VoiceFields value={draft} onChange={setDraft} /> : <VoiceSummary voice={saved} />}
     </Panel>
   );

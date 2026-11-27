@@ -10,7 +10,6 @@ import { sceneTemplateService } from "@narriflow/services/scene-template.service
 import { visualAssetService } from "@narriflow/services/visual-asset.service";
 import { type BrandActorScope } from "@narriflow/services/brand-ownership";
 import {
-  brandProfileDetailQuerySchema,
   brandProfilesPageQuerySchema,
   defaultBrandProfileQuerySchema,
   generatedMediaJobsQuerySchema,
@@ -24,7 +23,7 @@ import {
   brandProfileMembershipSchema,
   brandProfileSoftDeleteSchema,
   brandProfileUpdateSchema,
-  brandTemplateInputSchema,
+  brandTemplateCreateSchema,
   brandTemplateUpdateSchema,
   createGeneratedImageSchema,
   duplicateBrandTemplateSchema,
@@ -166,17 +165,8 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
       .get(
         "/brand-profiles/:id/detail",
         uuidParams("id"),
-        validate("query", brandProfileDetailQuerySchema),
         async (c) =>
-          c.json(
-            await readBrandProfileDetail(
-              deps,
-              brandScope(c),
-              c.req.valid("param").id,
-              c.req.valid("query").section ?? "identity",
-            ),
-            200,
-          ),
+          c.json(await readBrandProfileDetail(deps, brandScope(c), c.req.valid("param").id), 200),
       )
 
       .get("/brand-profiles/:id/usage", uuidParams("id"), async (c) =>
@@ -216,6 +206,11 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
             200,
           ),
       )
+
+      .post("/brand-profiles/:id/audio/:audioId/make-default", uuidParams("id", "audioId"), async (c) => {
+        const { id, audioId } = c.req.valid("param");
+        return c.json(await deps.profiles.promoteMusic(brandScope(c), id, audioId), 200);
+      })
 
       .post("/brand-profiles/:id/set-default", uuidParams("id"), async (c) => {
         await deps.profiles.setDefault(brandScope(c), c.req.valid("param").id);
@@ -319,7 +314,7 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
       .post(
         "/brand-templates",
         requireIdempotencyKey(),
-        validate("json", brandTemplateInputSchema),
+        validate("json", brandTemplateCreateSchema),
         async (c) =>
           c.json(await deps.templates.create(brandScope(c), c.req.valid("json"), receiptOf(c)), 201),
       )

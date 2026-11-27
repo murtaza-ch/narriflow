@@ -1,0 +1,89 @@
+import { describe, expect, mock, test } from "bun:test";
+import { ChakraProvider } from "@chakra-ui/react";
+import { system } from "@narriflow/ui/theme";
+import { renderToStaticMarkup } from "react-dom/server";
+
+mock.module("next/navigation", () => ({
+  RedirectType: { push: "push", replace: "replace" },
+  redirect: () => {},
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  useParams: () => ({ id: "p1" }),
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/brand-kit/p1",
+  notFound: () => {},
+}));
+const { StubBrandApi } = await import("../_components/brand-api.test-support");
+const { SceneEditor } = await import("./scene-dialog");
+const { mediaContent, textContent } = await import("../_components/scene-media");
+
+type EditorProps = Parameters<typeof SceneEditor>[0];
+
+const colors = { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: "#2438E8" };
+const image = { id: "11111111-1111-4111-8111-111111111111", title: "Sting", kind: "image", fingerprint: "a".repeat(64), accessUrl: "https://assets.test/sting.png", durationSec: null, missing: false };
+const video = { id: "22222222-2222-4222-8222-222222222222", title: "Reel", kind: "video", fingerprint: "b".repeat(64), accessUrl: "https://assets.test/reel.mp4", durationSec: 8, missing: false };
+
+function context(overrides: Partial<EditorProps["context"]> = {}): EditorProps["context"] {
+  return { profileId: "p1", scenes: [], assets: [image, video], colors, font: null, canManageDefaults: true, defaultsNotice: null, ...overrides };
+}
+
+const render = (props: Partial<EditorProps>) =>
+  renderToStaticMarkup(
+    <ChakraProvider value={system}>
+      <StubBrandApi>
+        <SceneEditor
+          draft={{ name: "Intro", role: "intro", durationSec: 3, makeDefault: true, kind: "text", text: textContent(colors, null), media: null }}
+          onChange={() => {}}
+          context={context()}
+          isNew
+          heading={null}
+          {...props}
+        />
+      </StubBrandApi>
+    </ChakraProvider>,
+  );
+
+describe("the scene editor", () => {
+  test("a new text card: content kinds, card text, brand swatches, role, duration and the default switch", () => {
+    const html = render({});
+    for (const label of ["Text card", "Image", "Video"]) expect(html).toContain(`>${label}<`);
+    expect(html).toContain("Card text");
+    expect(html).toContain('value="Opening title"');
+    expect(html).toContain('aria-label="Background #111522"');
+    expect(html).toContain('aria-label="Text #2438E8"');
+    expect(html).toContain('aria-label="Scene role"');
+    expect(html).toContain("Duration");
+    expect(html).toContain("Use on every new clip");
+  });
+
+  test("an image scene picks from the brand's images, with upload and delete; videos are not offered", () => {
+    const html = render({ draft: { name: "Intro", role: "intro", durationSec: 3, makeDefault: true, kind: "image", text: textContent(colors, null), media: mediaContent(image, "#000000") } });
+    expect(html).toContain('aria-label="Use Sting"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('aria-label="Delete Sting"');
+    expect(html).toContain('aria-label="Upload an image"');
+    expect(html).toContain('accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"');
+    expect(html).not.toContain('aria-label="Use Reel"');
+    expect(html).not.toContain("Card text");
+    expect(html).toContain('src="https://assets.test/sting.png"');
+  });
+
+  test("Image with nothing picked asks for one; a video scene plays its first seconds with its sound kept", () => {
+    expect(render({ draft: { name: "Intro", role: "intro", durationSec: 3, makeDefault: true, kind: "image", text: textContent(colors, null), media: null } })).toContain("Pick or upload an image");
+    const html = render({ draft: { name: "Outro", role: "outro", durationSec: 5, makeDefault: false, kind: "video", text: textContent(colors, null), media: mediaContent(video, "#000000") } });
+    expect(html).toContain('aria-label="Use Reel"');
+    expect(html).toContain("Plays the first");
+    expect(html).toContain("Keep its sound");
+  });
+
+  test("on a plan without defaults the switch is replaced by the upgrade notice; an inline scene has neither", () => {
+    const html = render({ context: context({ canManageDefaults: false, defaultsNotice: { message: "Default intros and outros are on Business.", upgrade: { tier: "business", headline: "Upgrade" } } }) });
+    expect(html).not.toContain("Use on every new clip");
+    expect(html).toContain("Default intros and outros are on Business.");
+    const inline = render({ draft: { name: "Mid", role: "inline", durationSec: 3, makeDefault: false, kind: "text", text: textContent(colors, null), media: null } });
+    expect(inline).not.toContain("Use on every new clip");
+  });
+
+  test("editing keeps the scene's kind: no kind switch", () => {
+    expect(render({ isNew: false })).not.toContain('aria-label="Scene content"');
+  });
+});

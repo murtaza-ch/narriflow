@@ -4,14 +4,14 @@ import { Prisma, type BrandTemplate } from "@prisma/client";
 import {
   applyBrandColorsToCaption,
   brandColorsFromCaption,
-  brandTemplateInputSchema,
+  brandTemplateCreateSchema,
   brandTemplateSnapshotSchema,
   brandTemplateUpdateSchema,
   brandTitleSchema,
   captionPresetSchema,
   DEFAULT_CAPTION_PRESET,
   type BrandLogo,
-  type BrandTemplateInput,
+  type BrandTemplateCreateInput,
   type BrandTemplateSnapshot,
   type BrandTemplateSummary,
   type BrandTemplateUpdate,
@@ -21,7 +21,8 @@ import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
-import { lockBrandOwner } from "./brand-ownership";
+import { assertBrandMutationAllowed, brandOwnerWhere, lockBrandOwner, type BrandActorScope } from "./brand-ownership";
+import { BrandProfileNotFoundError } from "./brand-profile-failures";
 import { requirePlanFeature, requireWithinPlanLimit } from "./plan-features";
 import { brandFontService } from "./brand-font.service";
 import type { IntegrationMutation } from "./operation-receipt";
@@ -124,6 +125,40 @@ function toSummary(template: BrandTemplate): BrandTemplateSummary {
   };
 }
 
+type ProfileJoin = { profileId: string; makeDefault: boolean };
+
+/**
+ * A new look joins a Brand Profile inside its create transaction: last
+ * position, and the profile's default when asked. Joining is a Brand Profiles
+ * mutation, so its plan and role gate apply here too, under the same
+ * transaction as the count limit.
+ */
+async function joinProfile(
+  tx: Prisma.TransactionClient,
+  actor: BrandActorScope,
+  templateId: string,
+  join: ProfileJoin,
+): Promise<void> {
+  assertBrandMutationAllowed(actor, "brand.profiles");
+  const profile = await tx.brandProfile.findFirst({
+    where: { id: join.profileId, ...brandOwnerWhere(actor), deletedAt: null },
+    select: { id: true },
+  });
+  if (!profile) throw new BrandProfileNotFoundError();
+  const last = await tx.brandProfileTemplate.aggregate({ where: { profileId: profile.id }, _max: { position: true } });
+  await tx.brandProfileTemplate.create({
+    data: { profileId: profile.id, templateId, position: (last._max.position ?? -1) + 1 },
+  });
+  await tx.brandProfile.update({
+    where: { id: profile.id },
+    data: {
+      revision: { increment: 1 },
+      updatedByUserId: actor.actorUserId,
+      ...(join.makeDefault ? { defaultTemplateId: templateId } : {}),
+    },
+  });
+}
+
 export class BrandTemplateService {
   private requirePrisma = requirePrisma;
 
@@ -147,6 +182,7 @@ export class BrandTemplateService {
       command: "create_brand_template" | "duplicate_brand_template";
       input: unknown;
     },
+    join?: ProfileJoin,
   ): Promise<BrandTemplateSummary> {
     const { workspaceId } = scope;
     const createIn = async (tx: Prisma.TransactionClient) => {
@@ -157,7 +193,9 @@ export class BrandTemplateService {
         where: { workspaceId, isBuiltIn: false, deletedAt: null },
       });
       requireWithinPlanLimit(actor.pricingTier, "brandTemplates", active);
-      return toSummary(await tx.brandTemplate.create({ data }));
+      const created = await tx.brandTemplate.create({ data });
+      if (join) await joinProfile(tx, actor, created.id, join);
+      return toSummary(created);
     };
     if (!receipt) return prisma.$transaction(createIn);
     const accepted = await getOperationReceiptExecutor().execute({
@@ -239,12 +277,16 @@ export class BrandTemplateService {
     return template;
   }
 
+  /** Creates a look; with `profileId` it joins that Brand Profile in the same
+   * transaction, and with `makeDefault` becomes its default (see
+   * `brandTemplateCreateSchema`). A retry with the same key replays all of it. */
   async create(
     scope: ActorScope,
-    input: BrandTemplateInput,
+    input: BrandTemplateCreateInput,
     mutation?: IntegrationMutation,
   ): Promise<BrandTemplateSummary> {
-    const parsed = brandTemplateInputSchema.parse(input);
+    const { profileId, makeDefault, ...parsed } = brandTemplateCreateSchema.parse(input);
+    const join = profileId ? { profileId, makeDefault: makeDefault ?? false } : undefined;
     const prisma = this.requirePrisma();
     return this.createCounted(prisma, scope, async (actor) => {
       const assetOwnerUserId = actor.workspaceOwnerUserId;
@@ -269,7 +311,7 @@ export class BrandTemplateService {
         accentColor: parsed.accentColor ?? null,
         title: titleColumn(parsed.title ?? null),
       };
-    }, mutation && { mutation, command: "create_brand_template", input: parsed });
+    }, mutation && { mutation, command: "create_brand_template", input: { ...parsed, ...(join ?? {}) } }, join);
   }
 
   async update(

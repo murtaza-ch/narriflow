@@ -4,8 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { NativeSelect, Stack, Text } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
-import { Button, IconButton } from "@narriflow/ui/components/button";
+import { Button } from "@narriflow/ui/components/button";
 import { Dialog, Portal } from "@narriflow/ui/components/dialog";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { failureMessage, useBrandApi } from "./brand-api";
@@ -30,13 +29,17 @@ export function describeBrandProfileUsage(usage: BrandProfileUsage): string | nu
 
 /** Deleting stays possible on every plan and for the default. What used the
  * profile moves to the chosen replacement, or to no profile. */
-export function BrandProfileDeleteButton({
+export function BrandProfileDeleteDialog({
+  open,
+  onOpenChange,
   profileId,
   name,
   revision,
   usage,
   replacements,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   profileId: string;
   name: string;
   revision: number;
@@ -46,8 +49,8 @@ export function BrandProfileDeleteButton({
 }) {
   const router = useRouter();
   const { mutations, invalidate } = useBrandApi();
-  const [open, setOpen] = useState(false);
   const [replacement, setReplacement] = useState(NO_PROFILE);
+  const setOpen = onOpenChange;
   const usageText = describeBrandProfileUsage(usage);
 
   const removal = useMutation({
@@ -73,25 +76,12 @@ export function BrandProfileDeleteButton({
   const pending = removal.isPending;
 
   return (
-    <>
-      <IconButton
-        size="sm"
-        variant="subtle"
-        color="fg.muted"
-        _hover={{ color: "danger.fg" }}
-        aria-label={`Delete ${name}`}
-        onClick={() => {
-          setReplacement(NO_PROFILE);
-          setOpen(true);
-        }}
-      >
-        <Trash2 size={14} />
-      </IconButton>
       <Dialog.Root
         open={open}
         onOpenChange={(details) => {
           if (!pending) setOpen(details.open);
         }}
+        onExitComplete={() => setReplacement(NO_PROFILE)}
         role="alertdialog"
         placement="center"
       >
@@ -142,6 +132,5 @@ export function BrandProfileDeleteButton({
           </Dialog.Positioner>
         </Portal>
       </Dialog.Root>
-    </>
   );
 }

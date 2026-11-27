@@ -10,9 +10,7 @@ import { Pool } from "pg";
 import {
   BrandProfileConflictError,
   BrandProfileMembershipError,
-  BrandProfileMissingAssetError,
   BrandProfileNotFoundError,
-  BrandProfileService,
   brandProfileService,
 } from "./brand-profile.service";
 import {
@@ -29,7 +27,6 @@ import { projectService } from "./project.service";
 import { createProductionReviewApprovalGate } from "./review-approval-gate.prisma";
 import { sceneTemplateService } from "./scene-template.service";
 import {
-  VisualAssetReferenceError,
   visualAssetService,
 } from "./visual-asset.service";
 
@@ -407,27 +404,17 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     ).resolves.toMatchObject({ id: profile.id });
   })));
 
-  test("blocks new application when the logo's storage is missing", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("applies a profile whose logo object is gone: intake makes no storage call", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const fixture = await workspaceFixture("missing-object");
     const profile = await brandProfileService.create(fixture.scope, { name: "Missing storage", slug: "missing-storage" });
-    // Stored as an admitted logo would be; this test is about application.
+    const storageKey = `workspaces/${fixture.workspace.id}/brand-logos/${randomUUID()}.png`;
+    // Stored as an attached logo would be; its object never existed.
     await prisma.brandProfile.update({
       where: { id: profile.id },
-      data: { visualIdentity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo: { storageKey: `workspaces/${fixture.workspace.id}/brand-logos/${randomUUID()}.png`, position: "bot-right", opacity: 80, scalePct: 15 } } },
+      data: { visualIdentity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: null, logo: { storageKey, position: "bot-right", opacity: 80, scalePct: 15 } } },
     });
-    const service = new BrandProfileService();
-    (
-      service as unknown as {
-        requirePrisma: () => PrismaClient;
-        objectExists: () => Promise<boolean>;
-      }
-    ).requirePrisma = () => prisma;
-    (
-      service as unknown as { objectExists: () => Promise<boolean> }
-    ).objectExists = async () => false;
-    await expect(
-      service.resolveForProject(fixture.scope, { profileId: profile.id }),
-    ).rejects.toBeInstanceOf(BrandProfileMissingAssetError);
+    const resolved = await brandProfileService.resolveForProject(fixture.scope, { profileId: profile.id });
+    expect(resolved.templateSnapshot).toMatchObject({ logoStorageKey: storageKey });
   })));
 
   test("records entitlement-blocked profile mutations", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
@@ -506,10 +493,6 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
         where: { profileId_assetId: { profileId: profile.id, assetId: original.id } },
       }),
     ).not.toBeNull();
-    await expect(visualAssetService.softDelete(first.scope, original.id, {})).rejects.toBeInstanceOf(VisualAssetReferenceError);
-    await expect(visualAssetService.softDelete(first.scope, original.id, {})).rejects.toMatchObject({
-      details: { usedIn: expect.stringMatching(/^brand profile /) },
-    });
     const sceneTemplate = await prisma.sceneTemplate.create({
       data: {
         profileId: profile.id,
@@ -540,6 +523,10 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     await visualAssetService.softDelete(first.scope, original.id, { replacementId: replacement.id });
     expect(await prisma.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: profile.id, assetId: replacement.id } } })).not.toBeNull();
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: original.id } })).deletedAt).not.toBeNull();
+    // A brand's library only lists an asset: deleting it without a replacement removes it from the library too.
+    await visualAssetService.softDelete(first.scope, replacement.id, {});
+    expect(await prisma.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: profile.id, assetId: replacement.id } } })).toBeNull();
+    expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: replacement.id } })).deletedAt).not.toBeNull();
   })));
 
   test("a clip in an expired Project no longer holds a visual asset; one in a live Project still does", bindServiceTestEnvironment(prismaGlobal.bind(async () => {

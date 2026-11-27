@@ -5,7 +5,7 @@ import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
 import { projectService } from "./project.service";
 import { zoomService } from "./zoom.service";
 import { ProcessingUsageError } from "./processing-usage";
-import { BrandProfileMembershipError, BrandProfileMissingAssetError, BrandProfileNotFoundError } from "./brand-profile.service";
+import { BrandProfileMembershipError, BrandProfileNotFoundError } from "./brand-profile.service";
 import { isBrandAccessRefusal } from "./brand-ownership";
 export function getZoomNotificationExecution():ZoomNotificationExecution {
   const database=getPrismaClient();if(!database)throw Error("zoom_notification_database_unavailable");
@@ -21,7 +21,7 @@ export function createZoomNotificationExecutionRuntime(options:{database:PrismaC
           beforeAutopilotAdmit:tx=>driver.assertIntakeWithinTransaction(tx,input),confirmIngest:options.register,
         });
       }catch(error){
-        if(input.target.plan.recipe.brandProfileId&&(error instanceof BrandProfileNotFoundError||error instanceof BrandProfileMissingAssetError||error instanceof BrandProfileMembershipError||isBrandAccessRefusal(error)))return {count:0,refusal:"brand_profile"};
+        if(input.target.plan.recipe.brandProfileId&&(error instanceof BrandProfileNotFoundError||error instanceof BrandProfileMembershipError||isBrandAccessRefusal(error)))return {count:0,refusal:"brand_profile"};
         if(error instanceof ProcessingUsageError)return {count:0,refusal:error.code==="upload_too_long"?"too_long":"deferred"};
         throw error;
       }

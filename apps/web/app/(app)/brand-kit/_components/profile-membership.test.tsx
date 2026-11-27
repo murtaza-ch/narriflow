@@ -10,17 +10,15 @@ mock.module("next/navigation", () => ({
 const { StubBrandApi } = await import("./brand-api.test-support");
 const { MembershipRemoveButton, StyleAdder } = await import("./profile-membership");
 const { ProfileAudioPicker } = await import("./profile-audio-picker");
-const { BrandProfileDeleteButton, describeBrandProfileUsage } = await import("./brand-profile-delete-button");
+const { describeBrandProfileUsage } = await import("./brand-profile-delete-dialog");
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}><StubBrandApi>{node}</StubBrandApi></ChakraProvider>);
 
 describe("profile membership controls", () => {
-  test("adding a style opens a menu of the styles still free to add", () => {
-    for (const variant of ["tile", "button"] as const) {
-      const html = render(<StyleAdder variant={variant} profileId="p1" nextPosition={0} styles={[{ id: "s1", name: "Editorial" }]} createHref="/brand-kit/styles/new" />);
-      expect(html).toContain("Add style");
-      expect(html).toContain('aria-haspopup="menu"');
-    }
+  test("adding a saved style opens a menu of the styles still free to add", () => {
+    const html = render(<StyleAdder profileId="p1" nextPosition={0} styles={[{ id: "s1", name: "Editorial" }]} />);
+    expect(html).toContain("Add saved style");
+    expect(html).toContain('aria-haspopup="menu"');
   });
 
   test("a member can be removed by name", () => {
@@ -40,10 +38,5 @@ describe("deleting a profile", () => {
       .toBe("Default for new projects · Used by 2 Recipes: Weekly, Daily");
     expect(describeBrandProfileUsage({ isDefault: false, recipes: [{ id: "1", name: "Weekly" }] })).toBe("Used by 1 Recipe: Weekly");
     expect(describeBrandProfileUsage({ isDefault: false, recipes: [] })).toBeNull();
-  });
-
-  test("every profile offers delete, including the default", () => {
-    const html = render(<BrandProfileDeleteButton profileId="p1" name="Main" revision={1} usage={{ isDefault: true, recipes: [] }} replacements={[]} />);
-    expect(html).toContain('aria-label="Delete Main"');
   });
 });

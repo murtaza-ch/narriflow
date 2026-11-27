@@ -30,7 +30,7 @@ const isChoice = (durationSec: number | null) => durationSec === null || (DURATI
 const positionOf = (positionY: number): TitlePosition | null =>
   (Object.keys(TITLE_POSITIONS) as TitlePosition[]).find((key) => TITLE_POSITIONS[key] === positionY) ?? null;
 
-export function TitleSettingsPanel({ value, onChange }: { value: BrandTitle; onChange: (patch: Partial<BrandTitle>) => void }) {
+export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTitle; onChange: (patch: Partial<BrandTitle>) => void; action?: ReactNode }) {
   // "Custom" stays chosen while a typed duration happens to equal a choice; a stored odd value opens on it.
   const [customDuration, setCustomDuration] = useState(() => !isChoice(value.durationSec));
   // A position the form did not set (stored by another client) stays selectable as "Custom".
@@ -39,7 +39,7 @@ export function TitleSettingsPanel({ value, onChange }: { value: BrandTitle; onC
   const positionKey = positionOf(value.positionY) ?? "custom";
 
   return (
-    <Panel title="Title">
+    <Panel title="Title" action={action}>
       <Text fontSize="13px" color="fg.muted" mt="-3">
         The clip&apos;s AI title, drawn over its opening seconds. Separate from captions; editable per clip in the Studio.
       </Text>
@@ -142,7 +142,7 @@ export function titlePreviewLayer(title: BrandTitle, text = SAMPLE_TITLE): Studi
   return { id: "title", role: "title", text, startSec: 0, endSec: title.durationSec, positionX: title.positionX, positionY: title.positionY, widthPct: title.widthPct, style: title.style };
 }
 
-/** The title drawn by the real painter on the form's phone preview (nothing while the title is off). */
-export function TitlePreviewLayer({ layer }: { layer: StudioTextLayer | null }) {
-  return layer ? <TextLayerFramePreview layer={layer} canvas={PORTRAIT_CANVAS} /> : null;
+/** The title drawn by the real painter on a preview of `canvas` (a 9:16 export by default; keep it stable), nothing while the title is off. */
+export function TitlePreviewLayer({ layer, canvas = PORTRAIT_CANVAS }: { layer: StudioTextLayer | null; canvas?: { width: number; height: number } }) {
+  return layer ? <TextLayerFramePreview layer={layer} canvas={canvas} /> : null;
 }

@@ -2882,6 +2882,24 @@ function captionLayersForTarget(input: CaptionCuesInput): CompositionCaptionVisu
     : [];
 }
 
+/**
+ * Where a caption is anchored, in percent of the frame: a stored position,
+ * else the look's own default (a left-aligned Dynamic Style's left guide, a
+ * Scene Style's anchor line, the grid's Y for Top, Center and Bottom). Every
+ * preview that places captions reads this, so it shows what export draws.
+ */
+export function captionAnchorPct(
+  preset: Pick<CaptionPreset, "positionX" | "positionY" | "position" | "dynamic" | "scene">,
+): { xPct: number; yPct: number } {
+  const dynamicStyle = preset.dynamic ? captionDynamicStyle(preset.dynamic) : null;
+  return {
+    xPct: preset.positionX ?? (dynamicStyle?.align === "left" ? dynamicStyle.leftGuidePct ?? 50 : 50),
+    yPct:
+      preset.positionY ??
+      (preset.scene ? captionSceneDefaultPositionY(preset.scene) : CAPTION_POSITION_Y_DEFAULTS[preset.position ?? "bottom"]),
+  };
+}
+
 /** The one grouping of words into cues (`groupCaptionTokens` per utterance or dub segment); null when captions are off. */
 function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   const { document, target, editedTimeMap, captionOverride } = input;
@@ -2892,12 +2910,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   // A Scene Style groups by its own cue length; only a Dynamic Style bounds it for its rows.
   const wordsPerCue = dynamicStyle ? captionBlockWordsPerCue(preset.wordsPerCue) : preset.wordsPerCue;
   const destination = { x: 0, y: 0, width: target.width, height: target.height };
-  const anchor = {
-    xPct: preset.positionX ?? (dynamicStyle?.align === "left" ? dynamicStyle.leftGuidePct ?? 50 : 50),
-    yPct:
-      preset.positionY ??
-      (preset.scene ? captionSceneDefaultPositionY(preset.scene) : CAPTION_POSITION_Y_DEFAULTS[preset.position ?? "bottom"]),
-  };
+  const anchor = captionAnchorPct(preset);
   const punctuation = preset.punctuation !== false;
   const layers: CompositionCaptionVisualLayer[] = [];
   const sources: (CaptionLineSource | null)[] = [];

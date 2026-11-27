@@ -116,7 +116,7 @@ describe("profile usage", () => {
 describe("profile detail aggregate", () => {
   test("a manager gets usage and replacement choices without the profile itself", async () => {
     const { deps } = services();
-    const detail = await readBrandProfileDetail(deps, scope(), "p1", "identity");
+    const detail = await readBrandProfileDetail(deps, scope(), "p1");
     expect(detail.usage).toMatchObject({ isDefault: true });
     expect(detail.replacements).toEqual([{ id: "p2", name: "Profile p2" }]);
     expect(detail.access).toEqual({ canManageBrand: true, canManageBilling: true, canAttach: true });
@@ -125,42 +125,39 @@ describe("profile detail aggregate", () => {
 
   test("a viewer's role-gated reads are not made", async () => {
     const { stubs, deps } = services();
-    const detail = await readBrandProfileDetail(deps, scope({ role: "viewer" }), "p1", "identity");
+    const detail = await readBrandProfileDetail(deps, scope({ role: "viewer" }), "p1");
     expect(detail.usage).toBeNull();
     expect(detail.replacements).toEqual([]);
     expect(stubs.profiles.usage).not.toHaveBeenCalled();
   });
 
   test("replacements need a plan that includes profiles", async () => {
-    const { stubs, deps } = services();
+    const { deps } = services();
     const detail = await readBrandProfileDetail(
       deps,
       scope({ pricingTier: "free", isPersonalWorkspace: true }),
       "p1",
-      "identity",
     );
     expect(detail.replacements).toEqual([]);
-    expect(stubs.profiles.listAll).not.toHaveBeenCalled();
     expect(detail.access.canAttach).toBe(false);
   });
 
-  test("only the active section's data is read", async () => {
+  test("the one page's data rides with the profile", async () => {
     const { stubs, deps } = services();
-    const scenes = await readBrandProfileDetail(deps, scope(), "p1", "scenes");
-    expect(scenes).toHaveProperty("scenes");
-    expect(scenes).not.toHaveProperty("fonts");
-    expect(stubs.fonts.list).not.toHaveBeenCalled();
-    const voice = await readBrandProfileDetail(deps, scope(), "p1", "voice");
-    expect(voice).not.toHaveProperty("scenes");
-    expect(voice).not.toHaveProperty("styles");
+    const detail = await readBrandProfileDetail(deps, scope(), "p1");
+    expect(detail).toHaveProperty("fonts");
+    expect(detail).toHaveProperty("scenes");
+    expect(detail).toHaveProperty("styles");
+    // One profile list serves both the free styles and the replacements.
+    expect(stubs.profiles.listAll).toHaveBeenCalledTimes(1);
   });
 
   test("styles offer only the ones no profile holds, and the create boundary", async () => {
     const { deps } = services();
-    const detail = await readBrandProfileDetail(deps, scope(), "p2", "styles");
+    const detail = await readBrandProfileDetail(deps, scope(), "p2");
     // s1 belongs to p1; s2 is free.
-    expect(detail.styles?.available).toEqual([{ id: "s2", name: "Free" }]);
-    expect(detail.styles?.createRequirement).toBeNull();
+    expect(detail.styles.available).toEqual([{ id: "s2", name: "Free" }]);
+    expect(detail.styles.createRequirement).toBeNull();
   });
 });
 

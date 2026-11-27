@@ -34,7 +34,7 @@ export function ProfileAudioPicker({
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button onClick={() => setOpen(true)}>
+      <Button size="sm" variant="subtle" onClick={() => setOpen(true)}>
         <Plus size={14} /> {label}
       </Button>
       <Dialog.Root open={open} onOpenChange={(details) => setOpen(details.open)} placement="center" size="lg">

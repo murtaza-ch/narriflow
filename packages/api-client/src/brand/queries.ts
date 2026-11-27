@@ -1,9 +1,6 @@
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import type {
-  BrandProfileSection,
-  BrandProfilesPageQuery,
-} from "@narriflow/validators/api/brand";
+import type { BrandProfilesPageQuery } from "@narriflow/validators/api/brand";
 import { type ApiTransport, scopedKey, type WorkspaceScope } from "../core";
 import { type BrandClient, createBrandClient } from "./client";
 
@@ -110,14 +107,14 @@ export function brandQueries(api: BrandApi) {
         ...configuration,
       }),
 
-    /** The profile plus its active section's data, usage and replacement choices. */
-    profileDetail: (profileId: string, section: BrandProfileSection = "identity") =>
+    /** The brand studio: the profile and all its page shows, usage and replacement choices. */
+    profileDetail: (profileId: string) =>
       queryOptions({
-        queryKey: key("profile-detail", { id: profileId, section }),
+        queryKey: key("profile-detail", profileId),
         queryFn: ({ signal }) =>
           parseResponse(
             client()["brand-profiles"][":id"].detail.$get(
-              { param: { id: profileId }, query: { section } },
+              { param: { id: profileId } },
               { init: { signal } },
             ),
           ),

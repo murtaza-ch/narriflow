@@ -22,7 +22,7 @@ test("next/font loads every vendored face with the shared libass metrics", () =>
 
 test("the classic font chips and the brand kit list leave out the template-only faces", () => {
   const panel = readFileSync(new URL("./(app)/projects/[projectId]/clips/[clipId]/studio/_components/tool-panels/captions-panel.tsx", import.meta.url), "utf8");
-  const brandKit = readFileSync(new URL("./(app)/brand-kit/_components/template-form.tsx", import.meta.url), "utf8");
+  const brandKit = readFileSync(new URL("./(app)/brand-kit/_components/look-controls.tsx", import.meta.url), "utf8");
   for (const source of [panel, brandKit]) {
     expect(source).toContain("CAPTION_PICKER_FONT_NAMES");
     expect(source).not.toMatch(/CAPTION_FONT_NAMES(?!\w)/);

@@ -8,9 +8,18 @@ import {
   brandAudioSnapshot,
   buildBrandProfileSnapshot,
   effectiveBrandStyle,
-  isOwnedBrandLogoKey,
+  brandLogoKeyKind,
+  logoBytesMatchType,
   resolveProfileStyleSelection,
+  brandProfileSlugBase,
+  firstFreeSlug,
 } from "./brand-profile.service";
+import { brandProfileCreateSchema } from "@narriflow/validators";
+import { createOperationReceiptExecutor, operationFingerprint, type OperationReceipt } from "./operation-receipt";
+import * as receiptRuntime from "./operation-receipt-runtime";
+import * as prismaModule from "./require-prisma";
+import { workspaceService } from "./workspace.service";
+import { analyticsService } from "./analytics.service";
 import * as storage from "./r2-storage";
 
 const profile = {
@@ -99,6 +108,7 @@ const scope: BrandActorScope = {
   isPersonalWorkspace: false,
 };
 const ownKey = `workspaces/${WORKSPACE}/brand-logos/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.svg`;
+const uploadKey = `workspaces/${WORKSPACE}/brand-logos/uploads/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`;
 const logo = { storageKey: ownKey, position: "top-left" as const, opacity: 60, scalePct: 20 };
 const identityWith = (value: typeof logo | null) => ({ primaryColor: "#102A43", secondaryColor: "#F0B429", accentColor: null, logo: value });
 
@@ -140,18 +150,50 @@ function profileRow(visualIdentity: unknown, withLook: boolean) {
   };
 }
 
-function serviceWith(prisma: Record<string, unknown>, objects: { exists?: boolean; info?: { contentType: string | null; sizeBytes: number | null } | null } = {}) {
+const SVG_BYTES = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>');
+
+type FakeObject = { contentType: string | null; sizeBytes: number | null; etag: string | null; bytes: Uint8Array };
+
+/** A logo store holding `objects`; records every call. */
+function fakeLogoStorage(objects: Record<string, FakeObject>) {
+  const calls: string[] = [];
+  const copies: Array<{ sourceKey: string; destinationKey: string; etag: string }> = [];
+  return {
+    calls,
+    copies,
+    storage: {
+      head: async (key: string) => {
+        calls.push(`head ${key}`);
+        const object = objects[key];
+        return object ? { contentType: object.contentType, sizeBytes: object.sizeBytes, etag: object.etag } : null;
+      },
+      readPrefix: async (key: string, etag: string) => {
+        calls.push(`read ${key}`);
+        const object = objects[key];
+        if (!object || object.etag !== etag) throw new Error("PreconditionFailed");
+        return object.bytes.subarray(0, 16);
+      },
+      copy: async (sourceKey: string, destinationKey: string, etag: string) => {
+        calls.push(`copy ${sourceKey}`);
+        if (objects[sourceKey]?.etag !== etag) throw new Error("PreconditionFailed");
+        copies.push({ sourceKey, destinationKey, etag });
+      },
+    },
+  };
+}
+
+const uploadedSvg = (): Record<string, FakeObject> => ({
+  [uploadKey]: { contentType: "image/svg+xml", sizeBytes: 2048, etag: '"e1"', bytes: SVG_BYTES },
+});
+
+function serviceWith(prisma: Record<string, unknown>, objects: Record<string, FakeObject> = uploadedSvg()) {
   const service = new BrandProfileService();
-  const seen: string[] = [];
+  const logo = fakeLogoStorage(objects);
   Object.assign(service as unknown as Record<string, unknown>, {
     requirePrisma: () => prisma,
-    objectExists: async () => objects.exists ?? true,
-    logoObjectInfo: async (key: string) => {
-      seen.push(key);
-      return objects.info === undefined ? { contentType: "image/svg+xml", sizeBytes: 2048 } : objects.info;
-    },
+    logoStorage: logo.storage,
   });
-  return { service, seen };
+  return { service, calls: logo.calls, copies: logo.copies };
 }
 
 describe("Brand Profile project resolution with a logo", () => {
@@ -174,97 +216,158 @@ describe("Brand Profile project resolution with a logo", () => {
     expect(resolved.profileSnapshot.style).toBeNull();
   });
 
-  test("a logo whose object is gone refuses application", async () => {
-    const { service } = serviceWith({ brandProfile: { findFirst: async () => profileRow(identityWith(logo), false) } }, { exists: false });
-    await expect(service.resolveForProject(scope, { profileId: profile.id })).rejects.toMatchObject({ code: "brand_profile_asset_missing" });
+  test("intake makes no storage call: a logo whose object is gone is still frozen, and render omits it", async () => {
+    const head = spyOn(storage, "headObject").mockRejectedValue(new Error("NotFound"));
+    try {
+      const { service, calls } = serviceWith({ brandProfile: { findFirst: async () => profileRow(identityWith(logo), false) } }, {});
+      const resolved = await service.resolveForProject(scope, { profileId: profile.id });
+      expect(resolved.templateSnapshot).toMatchObject({ logoStorageKey: ownKey });
+      expect(calls).toEqual([]);
+      expect(head).not.toHaveBeenCalled();
+    } finally {
+      head.mockRestore();
+    }
   });
 });
 
-describe("Brand Profile logo admission", () => {
+describe("logo signatures", () => {
+  const bytes = (...values: number[]) => Uint8Array.from(values);
+  const text = (value: string) => new TextEncoder().encode(value);
+  test("each declared type needs its own signature", () => {
+    expect(logoBytesMatchType("image/png", bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0))).toBe(true);
+    expect(logoBytesMatchType("image/png", bytes(0x89, 0x50, 0x4e, 0x47))).toBe(false);
+    expect(logoBytesMatchType("image/jpeg", bytes(0xff, 0xd8, 0xff, 0xe0))).toBe(true);
+    expect(logoBytesMatchType("image/jpeg", bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toBe(false);
+    expect(logoBytesMatchType("image/webp", text("RIFF\x10\x00\x00\x00WEBPVP8 "))).toBe(true);
+    expect(logoBytesMatchType("image/webp", text("RIFF\x10\x00\x00\x00WAVEfmt "))).toBe(false);
+  });
+
+  test("an SVG starts with < after an optional BOM and whitespace", () => {
+    expect(logoBytesMatchType("image/svg+xml", text("<?xml version"))).toBe(true);
+    expect(logoBytesMatchType("image/svg+xml", text("\uFEFF \n\t<svg"))).toBe(true);
+    expect(logoBytesMatchType("image/svg+xml", text("  hello <svg"))).toBe(false);
+    expect(logoBytesMatchType("image/svg+xml", text(" ".repeat(16)))).toBe(false);
+    expect(logoBytesMatchType("image/svg+xml", bytes())).toBe(false);
+  });
+});
+
+describe("Brand Profile logo attachment", () => {
   const spies: Array<{ mockRestore: () => void }> = [];
   afterEach(() => {
     for (const spy of spies.splice(0)) spy.mockRestore();
   });
 
-  test("owner logo keys are this owner's presigned keys only", () => {
-    expect(isOwnedBrandLogoKey(scope, ownKey)).toBe(true);
-    expect(isOwnedBrandLogoKey(scope, ownKey.replace(WORKSPACE, OTHER_WORKSPACE))).toBe(false);
-    expect(isOwnedBrandLogoKey(scope, `workspaces/${WORKSPACE}/visual-assets/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBe(false);
-    expect(isOwnedBrandLogoKey(scope, `workspaces/${WORKSPACE}/brand-logos/../../${OTHER_WORKSPACE}/brand-logos/x.png`)).toBe(false);
-    expect(isOwnedBrandLogoKey({ ...scope, isPersonalWorkspace: true }, `brand-logos/${OWNER}/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBe(true);
+  /** A profile row PATCH reads and writes, starting from `initial`. */
+  function patchablePrisma(initial: unknown) {
+    const writes: Array<{ data: { visualIdentity?: unknown } }> = [];
+    let stored = initial;
+    return {
+      writes,
+      prisma: {
+        brandProfile: {
+          findFirst: async () => ({ visualIdentity: stored, approvalRule: "none" }),
+          updateMany: async (input: { data: { visualIdentity?: unknown } }) => {
+            writes.push(input);
+            stored = input.data.visualIdentity ?? stored;
+            return { count: 1 };
+          },
+        },
+      },
+    };
+  }
+
+  test("an owner's keys are upload keys or attached keys; nothing else is", () => {
+    expect(brandLogoKeyKind(scope, uploadKey)).toBe("upload");
+    expect(brandLogoKeyKind(scope, ownKey)).toBe("attached");
+    expect(brandLogoKeyKind(scope, ownKey.replace(WORKSPACE, OTHER_WORKSPACE))).toBeNull();
+    expect(brandLogoKeyKind(scope, uploadKey.replace(WORKSPACE, OTHER_WORKSPACE))).toBeNull();
+    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/visual-assets/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBeNull();
+    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/brand-logos/../../${OTHER_WORKSPACE}/brand-logos/x.png`)).toBeNull();
+    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/brand-logos/uploads/uploads/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`)).toBeNull();
+    expect(brandLogoKeyKind({ ...scope, isPersonalWorkspace: true }, `brand-logos/${OWNER}/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBe("attached");
+    expect(brandLogoKeyKind({ ...scope, isPersonalWorkspace: true }, `brand-logos/${OWNER}/uploads/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBe("upload");
   });
 
   test("a create naming another owner's key is refused before anything is stored or signed", async () => {
     const sign = spyOn(storage, "presignDownloadUrl");
     spies.push(sign);
     const touched: string[] = [];
-    const { service, seen } = serviceWith(new Proxy({}, { get: (_target, name) => { touched.push(String(name)); return undefined; } }));
-    const foreign = { ...logo, storageKey: ownKey.replace(WORKSPACE, OTHER_WORKSPACE) };
+    const { service, calls } = serviceWith(new Proxy({}, { get: (_target, name) => { touched.push(String(name)); return undefined; } }));
+    const foreign = { ...logo, storageKey: uploadKey.replace(WORKSPACE, OTHER_WORKSPACE) };
     await expect(service.create(scope, { name: "Acme", slug: "acme", identity: identityWith(foreign) })).rejects.toBeInstanceOf(BrandProfileMembershipError);
-    expect(seen).toEqual([]);
+    expect(calls).toEqual([]);
     expect(touched).toEqual([]);
     expect(sign).not.toHaveBeenCalled();
   });
 
-  test("a PATCH naming another owner's key is refused before it is stored or signed", async () => {
-    const sign = spyOn(storage, "presignDownloadUrl");
-    spies.push(sign);
-    const writes: unknown[] = [];
-    const { service, seen } = serviceWith({
-      brandProfile: {
-        findFirst: async () => ({ visualIdentity: identityWith(null), approvalRule: "none" }),
-        updateMany: async (input: unknown) => { writes.push(input); return { count: 1 }; },
-      },
-    });
-    const foreign = { ...logo, storageKey: ownKey.replace(WORKSPACE, OTHER_WORKSPACE) };
-    await expect(service.update(scope, profile.id, { revision: 3, identity: identityWith(foreign) })).rejects.toBeInstanceOf(BrandProfileMembershipError);
-    expect(seen).toEqual([]);
-    expect(writes).toEqual([]);
-    expect(sign).not.toHaveBeenCalled();
-  });
-
-  for (const [label, info] of [
-    ["is missing", null],
-    ["is not an image the logo accepts", { contentType: "text/html", sizeBytes: 100 }],
-    ["is over 2 MB", { contentType: "image/png", sizeBytes: 3 * 1024 * 1024 }],
+  for (const [label, key] of [
+    ["another owner's upload key", uploadKey.replace(WORKSPACE, OTHER_WORKSPACE)],
+    ["an attached key that is not the profile's logo", ownKey],
   ] as const) {
-    test(`an owned key whose object ${label} is refused`, async () => {
-      const writes: unknown[] = [];
-      const { service, seen } = serviceWith({
-        brandProfile: {
-          findFirst: async () => ({ visualIdentity: identityWith(null), approvalRule: "none" }),
-          updateMany: async (input: unknown) => { writes.push(input); return { count: 1 }; },
-        },
-      }, { info });
-      await expect(service.update(scope, profile.id, { revision: 3, identity: identityWith(logo) })).rejects.toBeInstanceOf(BrandProfileLogoError);
-      expect(seen).toEqual([ownKey]);
+    test(`a PATCH naming ${label} is refused before it is stored or signed`, async () => {
+      const sign = spyOn(storage, "presignDownloadUrl");
+      spies.push(sign);
+      const { prisma, writes } = patchablePrisma(identityWith(null));
+      const { service, calls } = serviceWith(prisma);
+      await expect(service.update(scope, profile.id, { revision: 3, identity: identityWith({ ...logo, storageKey: key }) })).rejects.toBeInstanceOf(BrandProfileMembershipError);
+      expect(calls).toEqual([]);
+      expect(writes).toEqual([]);
+      expect(sign).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const [label, object] of [
+    ["is missing", null],
+    ["is not an image the logo accepts", { contentType: "text/html", sizeBytes: 100, etag: '"e1"', bytes: SVG_BYTES }],
+    ["is over 2 MB", { contentType: "image/png", sizeBytes: 3 * 1024 * 1024, etag: '"e1"', bytes: SVG_BYTES }],
+    ["has bytes that are not its declared type", { contentType: "image/png", sizeBytes: 2048, etag: '"e1"', bytes: SVG_BYTES }],
+    ["is an SVG that does not start with <", { contentType: "image/svg+xml", sizeBytes: 2048, etag: '"e1"', bytes: new TextEncoder().encode("hello <svg/>") }],
+  ] as const) {
+    test(`an upload whose object ${label} is refused and nothing is copied`, async () => {
+      const { prisma, writes } = patchablePrisma(identityWith(null));
+      const { service, copies } = serviceWith(prisma, object ? { [uploadKey]: object } : {});
+      await expect(service.update(scope, profile.id, { revision: 3, identity: identityWith({ ...logo, storageKey: uploadKey }) })).rejects.toBeInstanceOf(BrandProfileLogoError);
+      expect(copies).toEqual([]);
       expect(writes).toEqual([]);
     });
   }
 
-  test("an owned, verified upload is stored; the logo already on the profile is kept without a check", async () => {
-    const writes: Array<{ data: { visualIdentity?: unknown } }> = [];
-    let stored: unknown = identityWith(null);
-    const { service, seen } = serviceWith({
-      brandProfile: {
-        findFirst: async () => ({ visualIdentity: stored, approvalRule: "none" }),
-        updateMany: async (input: { data: { visualIdentity?: unknown } }) => { writes.push(input); stored = input.data.visualIdentity ?? stored; return { count: 1 }; },
-      },
-    });
+  test("an upload replaced after its HEAD is refused: read and copy are pinned to the checked ETag", async () => {
+    const objects = uploadedSvg();
+    const { prisma, writes } = patchablePrisma(identityWith(null));
+    const { service, copies } = serviceWith(prisma, objects);
+    const head = (service as unknown as { logoStorage: { head: (key: string) => Promise<unknown> } }).logoStorage;
+    const original = head.head;
+    head.head = async (key) => {
+      const info = await original(key);
+      objects[uploadKey] = { ...objects[uploadKey]!, etag: '"e2"', bytes: new Uint8Array(16) };
+      return info;
+    };
+    await expect(service.update(scope, profile.id, { revision: 3, identity: identityWith({ ...logo, storageKey: uploadKey }) })).rejects.toBeInstanceOf(BrandProfileLogoError);
+    expect(copies).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  test("a verified upload is stored as a fresh attached copy; the logo already on the profile is kept without a storage call", async () => {
+    const { prisma, writes } = patchablePrisma(identityWith(null));
+    const { service, calls, copies } = serviceWith(prisma);
     (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
-    await service.update(scope, profile.id, { revision: 3, identity: identityWith(logo) });
-    expect(writes[0]!.data.visualIdentity).toEqual(identityWith(logo));
-    await service.update(scope, profile.id, { revision: 4, identity: identityWith({ ...logo, opacity: 90 }) });
-    expect(seen).toEqual([ownKey]);
+    await service.update(scope, profile.id, { revision: 3, identity: identityWith({ ...logo, storageKey: uploadKey }) });
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatchObject({ sourceKey: uploadKey, etag: '"e1"' });
+    const attached = copies[0]!.destinationKey;
+    expect(brandLogoKeyKind(scope, attached)).toBe("attached");
+    expect(attached.endsWith(".svg")).toBe(true);
+    expect(writes[0]!.data.visualIdentity).toEqual(identityWith({ ...logo, storageKey: attached }));
+    calls.length = 0;
+    await service.update(scope, profile.id, { revision: 4, identity: identityWith({ ...logo, storageKey: attached, opacity: 90 }) });
+    expect(calls).toEqual([]);
+    expect(writes[1]!.data.visualIdentity).toEqual(identityWith({ ...logo, storageKey: attached, opacity: 90 }));
   });
 
   test("clearing the logo is cleanup a downgraded plan can still do; moving it is not", async () => {
-    const { service } = serviceWith({
-      brandProfile: {
-        findFirst: async () => ({ visualIdentity: identityWith(logo), approvalRule: "none" }),
-        updateMany: async () => ({ count: 1 }),
-      },
-    });
+    const { prisma } = patchablePrisma(identityWith(logo));
+    const { service } = serviceWith(prisma);
     (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
     const free = { ...scope, pricingTier: "free" };
     await expect(service.update(free, profile.id, { revision: 3, identity: identityWith(null) })).resolves.toEqual({ id: profile.id });
@@ -272,18 +375,163 @@ describe("Brand Profile logo admission", () => {
     await expect(service.update({ ...free, role: "viewer" }, profile.id, { revision: 3, identity: identityWith(null) })).rejects.toMatchObject({ code: "brand_forbidden" });
   });
 
-  test("the presign issues a fresh key under the owner's logo prefix, on the profile plan", async () => {
+  test("the presign signs a fresh upload key, never an attached one, on the profile plan", async () => {
     spies.push(spyOn(storage, "isR2Configured").mockReturnValue(true));
     const put = spyOn(storage, "presignSingleUploadUrl").mockResolvedValue("https://upload.test/put");
     spies.push(put);
     const service = new BrandProfileService();
     const first = await service.presignLogoUpload(scope, { contentType: "image/svg+xml", sizeBytes: 2048 });
     const second = await service.presignLogoUpload(scope, { contentType: "image/png", sizeBytes: 2048 });
-    expect(isOwnedBrandLogoKey(scope, first.key)).toBe(true);
+    expect(brandLogoKeyKind(scope, first.key)).toBe("upload");
     expect(first.key.endsWith(".svg")).toBe(true);
     expect(second.key).not.toBe(first.key);
     expect(put).toHaveBeenCalledWith({ key: first.key, contentType: "image/svg+xml" });
     await expect(service.presignLogoUpload({ ...scope, pricingTier: "free" }, { contentType: "image/png", sizeBytes: 2048 })).rejects.toMatchObject({ code: "plan_feature_required" });
     await expect(service.presignLogoUpload({ ...scope, role: "viewer" }, { contentType: "image/png", sizeBytes: 2048 })).rejects.toMatchObject({ code: "brand_forbidden" });
+  });
+
+  describe("a create with a receipt", () => {
+    const input = { name: "Acme", slug: "acme", identity: identityWith({ ...logo, storageKey: uploadKey }) };
+
+    function receipts(existing: OperationReceipt | null, tx: unknown = {}) {
+      const created: OperationReceipt[] = [];
+      spies.push(spyOn(receiptRuntime, "getOperationReceiptExecutor").mockReturnValue(createOperationReceiptExecutor({
+        read: async () => existing ?? created[0] ?? null,
+        transaction: async (run) => run(tx),
+        lock: async () => {},
+        readInTransaction: async () => existing,
+        create: async (_tx, receipt) => {
+          created.push(receipt);
+        },
+      })));
+      spies.push(spyOn(workspaceService, "requireActor").mockResolvedValue({} as never));
+      spies.push(spyOn(analyticsService, "recordBrandProgramEvent").mockResolvedValue(undefined as never));
+      spies.push(spyOn(prismaModule, "requirePrisma").mockReturnValue({
+        visualAsset: { findMany: async () => [] },
+        brandFont: { findMany: async () => [] },
+      } as never));
+      spies.push(spyOn(storage, "headObject").mockRejectedValue(new Error("storage down")));
+      return created;
+    }
+
+    /** The profile row and aggregate a create transaction writes and reads. */
+    function creatingTx(takenSlugs: string[] = []) {
+      const rows: Array<Record<string, unknown>> = [];
+      const row = (data: Record<string, unknown>) => ({
+        id: profile.id, revision: 1, defaultTemplateId: null, defaultIntroSceneTemplateId: null, defaultOutroSceneTemplateId: null,
+        createdAt: new Date(0), updatedAt: new Date(0), voiceGuidance: {}, approvalRule: "none", templates: [], assets: [], fonts: [], audio: [], ...data,
+      });
+      return {
+        rows,
+        tx: {
+          $queryRaw: async () => [],
+          brandProfile: {
+            count: async () => 0,
+            findMany: async ({ where }: { where: { slug: { startsWith: string } } }) =>
+              takenSlugs.filter((slug) => slug.startsWith(where.slug.startsWith)).map((slug) => ({ slug })),
+            create: async ({ data }: { data: Record<string, unknown> }) => {
+              rows.push(data);
+              return row(data);
+            },
+            findFirstOrThrow: async () => row(rows[0]!),
+          },
+        },
+      };
+    }
+
+    test("verifies and copies the upload after the replay lookup and stores the attached key", async () => {
+      const { tx, rows } = creatingTx();
+      const created = receipts(null, tx);
+      const { service, copies } = serviceWith(tx);
+      const result = await service.create(scope, input, { clientIdempotencyKey: "k1" });
+      expect(copies).toHaveLength(1);
+      const attached = copies[0]!.destinationKey;
+      expect((rows[0]!.visualIdentity as { logo: { storageKey: string } }).logo.storageKey).toBe(attached);
+      expect((created[0]!.result as { identity: { logo: { storageKey: string } } }).identity.logo.storageKey).toBe(attached);
+      expect(result.identity.logo?.storageKey).toBe(attached);
+    });
+
+    test("derives the slug from the name and suffixes one the owner already used, deleted rows included", async () => {
+      const { tx, rows } = creatingTx(["acme", "acme-2", "acme-coffee"]);
+      receipts(null, tx);
+      const { service } = serviceWith(tx);
+      await service.create(scope, { name: "Acme" }, { clientIdempotencyKey: "k2" });
+      expect(rows[0]!.slug).toBe("acme-3");
+    });
+
+    test("an accepted create replays from its receipt without touching storage", async () => {
+      const value = { id: profile.id, identity: identityWith({ ...logo, storageKey: ownKey }), logoUrl: null, assets: [], fonts: [] };
+      receipts({
+        id: "r1", workspaceId: WORKSPACE, actorUserId: OWNER, command: "create_brand_profile", clientIdempotencyKey: "k1",
+        fingerprint: operationFingerprint(brandProfileCreateSchema.parse(input)), resourceType: "brand_profile", resourceId: profile.id, result: value,
+      });
+      const { service, calls } = serviceWith(new Proxy({}, { get: () => { throw new Error("no database write on replay"); } }));
+      let replayed = false;
+      const result = await service.create(scope, input, { clientIdempotencyKey: "k1", onReplay: () => { replayed = true; } });
+      expect(replayed).toBe(true);
+      expect(calls).toEqual([]);
+      expect(result).toMatchObject({ id: profile.id, logoUrl: null, identity: { logo: { storageKey: ownKey } } });
+    });
+  });
+});
+
+describe("Brand Profile slugs", () => {
+  test("a name becomes lowercase ASCII words joined by hyphens", () => {
+    expect(brandProfileSlugBase("  Northstar Coffee!  ")).toBe("northstar-coffee");
+    expect(brandProfileSlugBase("Café Crème")).toBe("cafe-creme");
+    expect(brandProfileSlugBase("اردو")).toBe("brand");
+    expect(brandProfileSlugBase("a".repeat(120))).toHaveLength(72);
+  });
+
+  test("a taken slug gets the first free number", () => {
+    expect(firstFreeSlug("acme", new Set())).toBe("acme");
+    expect(firstFreeSlug("acme", new Set(["acme", "acme-2"]))).toBe("acme-3");
+  });
+});
+
+describe("making a music track the default", () => {
+  const track = (audioId: string, position: number, kind = "music", deletedAt: Date | null = null) => ({ id: `m-${audioId}`, audioId, position, audio: { kind, deletedAt } });
+
+  function promotable(memberships: ReturnType<typeof track>[], locked = 1) {
+    const moves: Array<{ id: string; position: number }> = [];
+    const tx = {
+      brandProfile: { updateMany: async () => ({ count: locked }) },
+      brandProfileAudio: {
+        findMany: async () => memberships,
+        update: async ({ where, data }: { where: { id: string }; data: { position: number } }) => moves.push({ id: where.id, position: data.position }),
+      },
+    };
+    const { service } = serviceWith({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) });
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    return { service, moves };
+  }
+
+  test("moves the track first and keeps every other track's order, ties included", async () => {
+    // Read in attachment order: the two tied at 0 stay in the order they were read.
+    const { service, moves } = promotable([track("a", 0), track("b", 0), track("s", 1, "sfx"), track("c", 2)]);
+    const already = promotable([track("a", 0), track("b", 1)]);
+    await already.service.promoteMusic(scope, profile.id, "a");
+    expect(already.moves).toEqual([]);
+    await expect(service.promoteMusic(scope, profile.id, "c")).resolves.toEqual({ id: profile.id });
+    expect(moves).toEqual([
+      { id: "m-c", position: 0 },
+      { id: "m-a", position: 1 },
+      { id: "m-b", position: 2 },
+      { id: "m-s", position: 3 },
+    ]);
+  });
+
+  test("refuses a track that is not attached, not music or deleted, and an unknown profile", async () => {
+    await expect(promotable([track("a", 0)]).service.promoteMusic(scope, profile.id, "z")).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    await expect(promotable([track("s", 0, "sfx")]).service.promoteMusic(scope, profile.id, "s")).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    await expect(promotable([track("d", 0, "music", new Date())]).service.promoteMusic(scope, profile.id, "d")).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    await expect(promotable([track("a", 0)], 0).service.promoteMusic(scope, profile.id, "a")).rejects.toMatchObject({ code: "brand_profile_not_found" });
+  });
+
+  test("is a profile edit: a viewer or a plan without Brand Profiles cannot reorder", async () => {
+    const { service, moves } = promotable([track("a", 0), track("b", 1)]);
+    await expect(service.promoteMusic({ ...scope, role: "viewer" }, profile.id, "b")).rejects.toMatchObject({ code: "brand_forbidden" });
+    await expect(service.promoteMusic({ ...scope, pricingTier: "free" }, profile.id, "b")).rejects.toMatchObject({ code: "plan_feature_required" });
+    expect(moves).toEqual([]);
   });
 });

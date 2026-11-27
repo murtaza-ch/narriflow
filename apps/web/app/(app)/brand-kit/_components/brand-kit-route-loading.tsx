@@ -2,18 +2,16 @@
 
 import { usePathname } from "next/navigation";
 import BrandProfileLoading from "../[id]/loading";
-import NewBrandProfileLoading from "../new/loading";
 import NewStyleLoading from "../styles/new/loading";
 import EditStyleLoading from "../styles/[id]/loading";
 import { BrandKitListLoading } from "./brand-kit-list-loading";
 
-export type BrandKitRoute = "list" | "profile" | "new-profile" | "style" | "new-style";
+export type BrandKitRoute = "list" | "profile" | "style" | "new-style";
 
 /** Which page under /brand-kit a pathname opens. */
 export function brandKitRouteFor(pathname: string): BrandKitRoute {
   const [, first, second] = pathname.split("/").filter(Boolean);
   if (!first) return "list";
-  if (first === "new") return "new-profile";
   if (first === "styles") return second === "new" ? "new-style" : "style";
   return "profile";
 }
@@ -31,8 +29,6 @@ export function BrandKitRouteLoading() {
       return <BrandKitListLoading />;
     case "profile":
       return <BrandProfileLoading />;
-    case "new-profile":
-      return <NewBrandProfileLoading />;
     case "style":
       return <EditStyleLoading />;
     case "new-style":

@@ -7,23 +7,23 @@ export interface PhoneFrameProps extends BoxProps {
 
 /**
  * PhoneFrame — a 9:16 phone-shaped well for caption/brand previews.
- * Graphite ground in both modes (like MediaWell), 18px outer radius with a
- * 2px emphasized frame, and a subtle notch bar. Server-component friendly.
+ * The device is drawn with fill contrast only, never a stroke: a graphite
+ * bezel (studio.raised) around a darker screen (studio.subtle), the same in
+ * both modes like MediaWell, 18px outer radius and a subtle notch bar.
+ * Children fill the 9:16 screen. Server-component friendly.
  */
 export function PhoneFrame({ width = "220px", children, ...rest }: PhoneFrameProps) {
   return (
     <Box
       w={width}
+      p="1"
       borderRadius="18px"
-      borderWidth="2px"
-      borderColor="border.emphasized"
-      bg="studio.subtle"
-      overflow="hidden"
+      bg="studio.raised"
       position="relative"
       flexShrink={0}
       {...rest}
     >
-      <Box position="relative" aspectRatio={9 / 16} w="full">
+      <Box position="relative" aspectRatio={9 / 16} w="full" borderRadius="14px" overflow="hidden" bg="studio.subtle">
         {children}
         {/* Notch bar */}
         <Box

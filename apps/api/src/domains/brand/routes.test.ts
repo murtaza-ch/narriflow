@@ -72,6 +72,7 @@ function stubs(): Stubs {
       create: mock(async () => profile),
       update: mock(async () => profile),
       setMembership: mock(async () => profile),
+      promoteMusic: mock(async () => profile),
       setDefault: mock(async () => undefined),
       softDelete: mock(async () => undefined),
       getDefaultId: mock(async () => PROFILE_ID),
@@ -346,6 +347,17 @@ describe("literal paths and input", () => {
     expect(services.visualAssets!.softDelete).toHaveBeenCalledWith(expect.anything(), TEMPLATE_ID, {});
   });
 
+  test("making a music track the default is one call for managers, returning the profile", async () => {
+    const { services, request } = harness();
+    const response = await request(`/brand-profiles/${PROFILE_ID}/audio/${AUDIO_ID}/make-default`, { method: "POST" });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { id: string }).id).toBe(PROFILE_ID);
+    expect(services.profiles!.promoteMusic).toHaveBeenCalledWith(expect.anything(), PROFILE_ID, AUDIO_ID);
+    const viewer = harness({ role: "viewer" });
+    expect((await viewer.request(`/brand-profiles/${PROFILE_ID}/audio/${AUDIO_ID}/make-default`, { method: "POST" })).status).toBe(403);
+    expect(viewer.services.profiles!.promoteMusic).not.toHaveBeenCalled();
+  });
+
   test("a profile delete carries its revision and replacement", async () => {
     const { services, request } = harness();
     const response = await request(`/brand-profiles/${PROFILE_ID}`, {
@@ -437,6 +449,18 @@ describe("retryable creates", () => {
       expect.objectContaining({ name: "Acme", slug: "acme" }),
       expect.objectContaining({ clientIdempotencyKey: "intent-123" }),
     );
+  });
+
+  test("a new look can join a profile as its default in the same create", async () => {
+    const { services, request } = harness();
+    const post = (json: unknown) => request("/brand-templates", { method: "POST", json, headers: { "idempotency-key": "intent-look" } });
+    expect((await post({ name: "Style", captionPreset: {}, profileId: PROFILE_ID, makeDefault: true })).status).toBe(201);
+    expect(services.templates!.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ name: "Style", profileId: PROFILE_ID, makeDefault: true }),
+      expect.objectContaining({ clientIdempotencyKey: "intent-look" }),
+    );
+    expect((await post({ name: "Style", captionPreset: {}, makeDefault: true })).status).toBe(400);
   });
 
   test.each([
