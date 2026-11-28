@@ -17,12 +17,15 @@ export type CaptionRowCommand =
   | { readonly type: "edit"; readonly row: CaptionRowAddress; readonly text: string }
   | { readonly type: "add-after"; readonly row: CaptionRowAddress }
   | { readonly type: "delete"; readonly row: CaptionRowAddress }
-  | { readonly type: "merge-next"; readonly row: CaptionRowAddress; readonly next: CaptionRowAddress };
+  | { readonly type: "merge-next"; readonly row: CaptionRowAddress; readonly next: CaptionRowAddress }
+  /** Find and replace: each row's whole new text, in list order (Apply holds one row, Apply to all every row with a match). */
+  | { readonly type: "replace"; readonly rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[] };
 
 type RowsDocument = Pick<EditorDocument, "transcriptSlice" | "censorSegments" | "studioEdits">;
 
 /** The actions of one row command; empty when its rows are gone or nothing changes. */
 export function captionRowCommandActions(document: RowsDocument, command: CaptionRowCommand): TranscriptEditAction[] {
+  if (command.type === "replace") return replaceRowsActions(document, command.rows);
   const slice = document.transcriptSlice;
   const row = resolveCaptionRow(slice, command.row);
   if (!row) return [];
@@ -46,6 +49,27 @@ export function captionRowCommandActions(document: RowsDocument, command: Captio
       return transcriptEditActions(document, merged.lines, new Map(), studioEdits);
     }
   }
+}
+
+/**
+ * Several row edits as one: each row's text is rewritten (`replaceCaptionRowText`) on one working
+ * slice, last row first so an emptied utterance going never shifts a row still to come. An address
+ * that no longer resolves is skipped. Merged captions follow their rows as a single edit's do.
+ */
+function replaceRowsActions(document: RowsDocument, rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[]): TranscriptEditAction[] {
+  let slice = document.transcriptSlice;
+  let merges = document.studioEdits.captionMerges;
+  const movedKeys = new Map<string, string>();
+  for (const { row: address, text } of [...rows].reverse()) {
+    const row = resolveCaptionRow(slice, address);
+    if (!row) continue;
+    const edit = replaceCaptionRowText(slice, row, text);
+    merges = followMergedRow(merges, address.keys, edit.rowKeys);
+    for (const [from, to] of edit.movedKeys) movedKeys.set(from, to);
+    slice = edit.lines;
+  }
+  const studioEdits = merges === document.studioEdits.captionMerges ? document.studioEdits : withMerges(document.studioEdits, merges);
+  return transcriptEditActions(document, slice, movedKeys, studioEdits);
 }
 
 /**

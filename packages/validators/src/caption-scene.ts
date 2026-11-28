@@ -1,7 +1,7 @@
 import type { CaptionFontName } from "./caption-font";
 
 /**
- * Scene Styles (ADR 0021, `.scratch/motion-captions/spec.md`): caption looks drawn by a program
+ * Scene Styles (ADR 0021): caption looks drawn by a program
  * that builds a Caption Scene across a clip's cues. This file is the data side that the preset
  * catalogue, the plan and the panel read without importing the programs themselves
  * (`@narriflow/caption-scene` holds those). Every number here is the sample's own.

@@ -12,7 +12,7 @@ import { ellipsePath, pathBounds, polygonPath, roundedRectPath } from "../shapes
  * title bar, three dots) that cascades into a stack of two copies; inside, the hero pops in letter by letter in
  * alternating pastels over a pink starburst, with three sparkles, and bobs gently while it holds.
  *
- * Geometry is the sample's, read in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): body words are Lilita One
+ * Geometry is the sample's, read in Chrome: body words are Lilita One
  * 92 px (outline 8, shadow 6 / 8) in rows 6 / 14 px padded and 26 px apart; the hero is Chango at the size that makes its
  * letters 640 px long (130 px at most), in a window 0.84 em plus 10 px wider than them and 60 px plus 1.52 em tall
  * (5 px violet border, 50 px title bar); the block is centred on y 1290.

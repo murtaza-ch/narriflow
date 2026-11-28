@@ -11,9 +11,13 @@ const LINKS = [
   { label: "Captions", href: "#captions" },
   { label: "Pricing", href: "#pricing" },
   { label: "Docs", href: "/docs" },
+  { label: "Blog", href: "/blog" },
 ];
 
 const SECTIONS = LINKS.flatMap((item) => (item.href.startsWith("#") ? [item.href] : []));
+
+/** Off the homepage, section links go back to their section on it. */
+const hrefOn = (href: string, home: boolean) => (home || !href.startsWith("#") ? href : `/${href}`);
 
 /** The app icon's three bars (app/icon.svg) beside the wordmark. */
 export function Logo() {
@@ -29,9 +33,13 @@ export function Logo() {
   );
 }
 
-/** Section links scroll smoothly in place; page links navigate. */
+/**
+ * Section links scroll smoothly in place; page links navigate. Both report to
+ * `onGo`, which closes the menu sheet (the blog layout keeps the header mounted
+ * across its pages, so navigation alone would leave it open).
+ */
 function NavLink({ href, onGo, ...props }: ComponentProps<"a"> & { href: string; onGo: (href: string) => void }) {
-  if (!href.startsWith("#")) return <Link href={href} {...props} />;
+  if (!href.startsWith("#")) return <Link href={href} {...props} onClick={() => onGo(href)} />;
   return (
     <a
       href={href}
@@ -84,12 +92,17 @@ function useScrollState() {
 /**
  * A floating capsule fixed to the top. It sits open on the hero's paper and
  * tightens into dark glass once the page scrolls. A lens slides between the
- * links: it follows the pointer and otherwise rests on the current section.
+ * links: it follows the pointer and otherwise rests on the current section,
+ * or on the current page (`current`) away from the homepage.
  */
-export function Nav() {
+export function Nav({ current }: { current?: "/blog" } = {}) {
+  const home = current === undefined;
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
-  const { scrolled, section } = useScrollState();
+  const scroll = useScrollState();
+  const scrolled = scroll.scrolled;
+  const section = current ?? scroll.section;
+  const ariaCurrent = current ? "page" : "location";
   const lensRef = useRef<HTMLSpanElement>(null);
   const linkRefs = useRef(new Map<string, HTMLAnchorElement>());
   const target = hovered ?? section;
@@ -142,7 +155,7 @@ export function Nav() {
             {LINKS.map((item) => (
               <NavLink
                 key={item.href}
-                href={item.href}
+                href={hrefOn(item.href, home)}
                 onGo={go}
                 ref={(node) => {
                   if (node) linkRefs.current.set(item.href, node);
@@ -151,7 +164,7 @@ export function Nav() {
                   };
                 }}
                 className={item.href === target ? "is-lit" : undefined}
-                aria-current={item.href === section ? "location" : undefined}
+                aria-current={item.href === section ? ariaCurrent : undefined}
                 onPointerEnter={() => setHovered(item.href)}
                 onFocus={() => setHovered(item.href)}
                 onBlur={() => setHovered(null)}
@@ -183,9 +196,9 @@ export function Nav() {
             {LINKS.map((item, index) => (
               <NavLink
                 key={item.href}
-                href={item.href}
+                href={hrefOn(item.href, home)}
                 onGo={go}
-                aria-current={item.href === section ? "location" : undefined}
+                aria-current={item.href === section ? ariaCurrent : undefined}
                 style={{ "--i": index } as CSSProperties}
               >
                 {item.label}

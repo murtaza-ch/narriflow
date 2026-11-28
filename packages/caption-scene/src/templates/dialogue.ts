@@ -12,7 +12,7 @@ import { ellipsePath, roundedRectPath } from "../shapes";
  * (lifts, shrinks to 0.94, dims its words to 0.6) and the one before that fades out upward. A pause of
  * more than 500 ms before a cue shows that speaker typing. The hero word gets a marker block that wipes in.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * the newest bubble's bottom edge is the anchor line (y 1560), A's left edge sits at x 84 and B's right
  * edge at x 996; a bubble is its longest balanced row plus 40 px of padding each side (26 above, 30
  * below), rows are 1.2 em apart and the last baseline is 14.59 px above the bottom padding at 58 px.

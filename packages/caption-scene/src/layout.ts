@@ -48,10 +48,32 @@ export function cueDirection(cue: Pick<SceneCue, "words" | "language">): Caption
   return captionTextDirection(cue.words.map((word) => word.text).join(" "), cue.language ? languageDirection(cue.language) : undefined);
 }
 
-/** Word indices of a row in the order the viewer reads them from the left edge: logical for LTR, bidi visual for RTL. */
+/** The direction of the first strong letter of `text`, or null when it has none (numbers, punctuation). */
+function strongDirection(text: string): CaptionDirection | null {
+  const ltr = textDirection(text, "ltr");
+  return ltr === textDirection(text, "rtl") ? ltr : null;
+}
+
+const DIRECTION_MARK: Record<CaptionDirection, string> = { ltr: "‎", rtl: "‏" };
+
+/**
+ * Word indices of a row in the order the viewer reads them from the left edge: logical for LTR, bidi visual for RTL.
+ *
+ * A row is one line of a wrapped cue, and a line break does not end an embedded run: when the row's first (or last)
+ * strong letter runs against the cue's direction, the words before it (after it) continue that run, as they did on
+ * the line above (below). So "میں آپ iPhone 18 Pro" wrapped after "iPhone" keeps "18 Pro" left to right on its row,
+ * where the row alone would let the weak "18" take the cue's direction and read "Pro 18". The row is ordered as if a
+ * mark of the run's direction stood at that edge; a row whose edges agree with the cue is ordered exactly as before.
+ */
 export function rowVisualOrder(texts: readonly string[], direction: CaptionDirection): number[] {
   if (direction === "ltr" && texts.every((text) => textDirection(text, "ltr") === "ltr")) return texts.map((_, index) => index);
-  return [...captionWordVisualOrder(texts.map((text) => ({ text, space: true })), direction).wordOrder];
+  const words = texts.map((text) => ({ text, space: true }));
+  const last = words.length - 1;
+  const lead = strongDirection(texts.join(" "));
+  const trail = strongDirection(Array.from(texts.join(" ")).reverse().join(""));
+  if (lead && lead !== direction) words[0] = { text: DIRECTION_MARK[lead] + words[0]!.text, space: true };
+  if (trail && trail !== direction) words[last] = { text: words[last]!.text + DIRECTION_MARK[trail], space: true };
+  return [...captionWordVisualOrder(words, direction).wordOrder];
 }
 
 /** Rows of the word indices before the hero, the hero span and the words after it, as the Reveal sample reads a cue. */

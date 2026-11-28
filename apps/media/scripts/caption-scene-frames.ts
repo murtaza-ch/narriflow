@@ -1,7 +1,7 @@
 /**
  * Scene Style frames: a template's own sample script, built by its program, written by the real ASS
  * writer and burned with the real ffmpeg/libass over the sample's background, so the export column of
- * the triptych (`.scratch/motion-captions/tools/triptych.ts`) is the export itself.
+ * the triptych (`caption-scene-triptych.ts`) is the export itself.
  *
  *   bun apps/media/scripts/caption-scene-frames.ts <outDir> <sceneId> <tMs...> [--bg dark|bright|busy] [--size 1080x1920]
  *

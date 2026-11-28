@@ -13,8 +13,9 @@ Channel both "measure twice, cut once" and YAGNI. Fight scope creep. Honor the d
 
 ## Monorepo layout (Bun + Turborepo)
 
-- `apps/web` — Next.js 16 App Router UI + Clerk sign-in. A client of the API: no database, storage, billing or provider access, no Server Actions, no backend route handlers (only docs content: search, Markdown, llms text, OG images). Biome and `bun run check:web-split` ban importing `@narriflow/{services,db,auth,mcp-core,email,api}`.
+- `apps/web` — Next.js 16 App Router UI + Clerk sign-in. A client of the API: no database, storage, billing or provider access, no Server Actions, no backend route handlers (only docs and blog content: search, Markdown, llms text, OG images, the blog RSS feed). Biome and `bun run check:web-split` ban importing `@narriflow/{services,db,auth,mcp-core,email,api}`.
   Public docs live at `/docs`: pages in `content/docs/**.mdx` (Mintlify component names), navigation in `lib/docs/navigation.ts`, UI in `app/(docs)`. The API reference renders from the generated public OpenAPI document (`@narriflow/api-client/openapi`), never from a live API. Write the API origin in pages as `https://api.narriflow.example` (`lib/docs/api-origin.ts`); the MDX build replaces it with `NEXT_PUBLIC_API_URL`. In-app links go through `lib/docs-url.ts`.
+  The public blog lives at `/blog`: posts in `content/blog/<slug>.mdx`, media in `public/blog/<slug>/`, UI in `app/(home)/blog`, read only through `lib/blog/source.ts`.
 - `apps/api` — Hono API on Cloudflare Workers at its own origin: first-party `/api/*` routes per domain (`src/domains/<domain>/{routes,admission,runtime}.ts`), public REST `/api/v1/*`, remote `/mcp`, provider webhooks, hibernating progress sockets. Each domain's `admission.ts` declares every route's capability, rate scope or independent trust; `bun run --cwd apps/api test:inventory` fails on an undeclared route or a phantom declaration. HTTP modules admit, validate, call services and serialize; business logic stays in `packages/services`.
 - `apps/media` — one-shot Modal Functions and the outbound laptop fetch agent. Pinned Python/Bun images own FFmpeg/ffprobe/yt-dlp and media transfer. Executors have no database credential; signed API commands fence every mutation.
 - `apps/mcp` — authenticated stdio bridge to remote `/mcp`; no local database or provider access.
@@ -66,6 +67,7 @@ Channel both "measure twice, cut once" and YAGNI. Fight scope creep. Honor the d
 
 - Issues and specs use the local Markdown tracker in `.scratch/`. See `docs/agents/issue-tracker.md` for ticket dependencies, claims, and completion.
 - Domain docs use one root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md` for consumer rules.
+- Blog posts: writing, editing or fact-checking one follows `docs/agents/blog.md`.
 
 ## Env
 

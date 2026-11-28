@@ -12,7 +12,7 @@ import { sampleFrames } from "../frames";
  * catches a travelling glint and throws one four-point sparkle off its corner. Support words are small,
  * wide and quiet.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * a support row is a wrapping flex row (900 px, 0.3 em gaps) of 1.18 em lines whose baseline sits 50 px
  * (52 px) / 61 px (64 px) below the box top; the hero's box is exactly its cap height (0.75 em) with the
  * baseline on its bottom edge; rows stack with 30 px between a support row and the badge and 4 px under

@@ -12,7 +12,7 @@ import { sampleFrames } from "../frames";
  * timestamp in the clip. Upcoming words wait as ghosts; a hero is bigger, gets a "KEY" tag on its
  * readout and a scanline that sweeps its ink once.
  *
- * Geometry is the sample's (probed with `.scratch/motion-captions/tools/probe-sample.ts`): body
+ * Geometry is the sample's (probed with ): body
  * 84 px Inter SemiBold, hero 134 px Inter ExtraBold, a 29 px gap, rows of at most 880 px and a 55 px
  * gap between the two rows a cue may take, the block centred on y 1290. A word's tracker box is its
  * ink (cap height, or x-height without ascenders, plus a descender where it has one) padded 17 px

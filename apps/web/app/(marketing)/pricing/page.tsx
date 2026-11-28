@@ -3,6 +3,8 @@ import Link from "next/link";
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { PageHeader } from "@narriflow/ui/components/page-header";
 import { planLimits } from "@narriflow/validators";
+import { JsonLd } from "@/app/_components/json-ld";
+import { softwareApplicationJsonLd } from "@/lib/structured-data";
 import { PlanComparison } from "./plan-comparison";
 import { PricingTable } from "./pricing-table";
 
@@ -24,6 +26,7 @@ export default function PricingPage() {
       pb="24"
       gap="10"
     >
+      <JsonLd data={softwareApplicationJsonLd()} />
       <Box animation="fade-up" animationFillMode="backwards">
         <PageHeader
           eyebrow="Pricing"

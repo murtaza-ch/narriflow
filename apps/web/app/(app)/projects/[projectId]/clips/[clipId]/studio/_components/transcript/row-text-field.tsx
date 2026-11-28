@@ -49,15 +49,43 @@ const textMetrics = {
   letterSpacing: "inherit",
 } as const;
 
-function SearchMarks({ text, query, lineHeight, attributes }: { text: string; query: string; lineHeight: string; attributes: ReturnType<typeof textAttributes> }) {
+/** A search match's highlight; the current occurrence is solid accent with dark text. */
+const MATCH_BG = "rgba(255, 255, 255, 0.16)";
+
+/**
+ * Highlights drawn over the field's text, glyph for glyph: other matches are a faint fill the text
+ * shows through, the current one covers its letters with the accent and repeats them in dark text.
+ */
+function SearchMarks({
+  text,
+  query,
+  active,
+  lineHeight,
+  attributes,
+}: {
+  text: string;
+  query: string;
+  active: readonly [number, number] | null;
+  lineHeight: string;
+  attributes: ReturnType<typeof textAttributes>;
+}) {
   const ranges = searchMatches(text, query);
   if (ranges.length === 0) return null;
   const parts: React.ReactNode[] = [];
   let at = 0;
   for (const [start, end] of ranges) {
     if (start > at) parts.push(text.slice(at, start));
+    const current = active !== null && active[0] === start && active[1] === end;
     parts.push(
-      <Box as="mark" key={start} bg="studio.accentSubtle" color="transparent" borderRadius="3px" boxShadow="0 0 0 1px var(--chakra-colors-studio-accent-subtle)">
+      <Box
+        as="mark"
+        key={start}
+        data-current={current || undefined}
+        bg={current ? "studio.accent" : MATCH_BG}
+        color={current ? "studio.canvas" : "transparent"}
+        borderRadius="3px"
+        css={{ boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" }}
+      >
         {text.slice(start, end)}
       </Box>,
     );
@@ -65,7 +93,7 @@ function SearchMarks({ text, query, lineHeight, attributes }: { text: string; qu
   }
   if (at < text.length) parts.push(text.slice(at));
   return (
-    <Box aria-hidden position="absolute" inset="0" color="transparent" pointerEvents="none" lineHeight={lineHeight} {...attributes} {...textMetrics}>
+    <Box aria-hidden position="absolute" inset="0" zIndex={1} color="transparent" pointerEvents="none" lineHeight={lineHeight} {...attributes} {...textMetrics}>
       {parts}
     </Box>
   );
@@ -78,6 +106,8 @@ export interface RowTextFieldProps {
   readonly readOnly: boolean;
   /** Normalized search query; its matches are marked while the field is not being edited. */
   readonly query: string;
+  /** The current search occurrence's `[start, end)` in `value`, when it is in this row. */
+  readonly activeMatch?: readonly [number, number] | null;
   readonly lineHeight: string;
   /** Enter commits (a caption), or ⌘/Ctrl+Enter does and Enter breaks nothing (a paragraph). */
   readonly submit: "enter" | "mod-enter";
@@ -93,7 +123,7 @@ export interface RowTextFieldProps {
  * A row's text, edited in place: it reads like text until focused, commits on blur or Enter, and
  * Escape restores it. A row keeps its draft while focused, whatever the document does under it.
  */
-export const RowTextField = memo(function RowTextField({ value, label, language, readOnly, query, lineHeight, submit, beginEdit, onEditingChange }: RowTextFieldProps) {
+export const RowTextField = memo(function RowTextField({ value, label, language, readOnly, query, activeMatch = null, lineHeight, submit, beginEdit, onEditingChange }: RowTextFieldProps) {
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
   const edit = useRef<{ commit: (text: string) => void; start: string } | null>(null);
@@ -113,7 +143,7 @@ export const RowTextField = memo(function RowTextField({ value, label, language,
   };
   return (
     <Box position="relative" mx="-8px" borderRadius="8px" transition="background 120ms ease" _hover={readOnly ? undefined : { bg: "studio.subtle" }} _focusWithin={{ bg: "studio.raised" }}>
-      {query && !editing ? <SearchMarks text={draft} query={query} lineHeight={lineHeight} attributes={attributes} /> : null}
+      {query && !editing ? <SearchMarks text={draft} query={query} active={activeMatch} lineHeight={lineHeight} attributes={attributes} /> : null}
       <Textarea
         ref={ref}
         rows={1}

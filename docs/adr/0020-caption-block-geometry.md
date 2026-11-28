@@ -1,6 +1,6 @@
 # Caption Blocks keep both renderers; shared geometry places every word
 
-**Status:** accepted by the owner, 2026-11-19, with the dynamic captions specification (`.scratch/dynamic-captions/spec.md`, decisions 1 and 2).
+**Status:** accepted by the owner, 2026-11-19, with the dynamic captions specification (decisions 1 and 2; the working spec was removed once the styles shipped).
 
 Dynamic Styles draw a cue as a Caption Block: one to three rows in which one word, the hero, is several times the size of the rest, in its own face and colour. Narriflow already renders every caption twice. The worker writes ASS and burns it in with libass (`apps/media/src/caption-ass.ts`). The Studio paints the same caption layers as DOM (`caption-style-engine.tsx`). For classic presets the worker lets libass lay out the whole line and the Studio uses inline CSS flow. The two agree only because each line has one font and one size.
 

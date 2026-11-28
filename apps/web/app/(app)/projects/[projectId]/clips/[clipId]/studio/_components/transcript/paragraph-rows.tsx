@@ -3,6 +3,7 @@
 import { memo, useCallback } from "react";
 import { Box, Flex, Text } from "@chakra-ui/react";
 import { RowTextField, textAttributes } from "./row-text-field";
+import type { SearchMatchRef } from "./transcript-search";
 import { formatParagraphTime, type ParagraphRowModel } from "./transcript-rows";
 
 export interface ParagraphRowActions {
@@ -21,6 +22,7 @@ export const ParagraphRow = memo(function ParagraphRow({
   readOnly,
   language,
   query,
+  activeMatch = null,
   actions,
   emoji,
 }: {
@@ -29,6 +31,8 @@ export const ParagraphRow = memo(function ParagraphRow({
   readOnly: boolean;
   language: string | null;
   query: string;
+  /** The current search occurrence's range in the row's text, when it is in this row. */
+  activeMatch?: readonly [number, number] | null;
   actions: ParagraphRowActions;
   emoji: ParagraphEmojiSlot;
 }) {
@@ -82,6 +86,7 @@ export const ParagraphRow = memo(function ParagraphRow({
           language={language}
           readOnly={readOnly}
           query={query}
+          activeMatch={activeMatch}
           lineHeight="1.8"
           submit="mod-enter"
           beginEdit={beginEdit}
@@ -102,6 +107,7 @@ export function ParagraphRowList({
   readOnly,
   language,
   query,
+  activeMatch = null,
   actions,
   emoji,
 }: {
@@ -111,13 +117,15 @@ export function ParagraphRowList({
   readOnly: boolean;
   language: string | null;
   query: string;
+  /** The current search occurrence: its row's id and range. */
+  activeMatch?: SearchMatchRef | null;
   actions: ParagraphRowActions;
   emoji: ParagraphEmojiSlot;
 }) {
   return (
     <Box role="list" aria-label="Paragraphs">
       {rows.map((row) => (
-        <ParagraphRow key={row.id} row={row} active={row.id === active} readOnly={readOnly} language={language} query={query} actions={actions} emoji={emoji} />
+        <ParagraphRow key={row.id} row={row} active={row.id === active} readOnly={readOnly} language={language} query={query} activeMatch={activeMatch?.rowId === row.id ? activeMatch.range : null} actions={actions} emoji={emoji} />
       ))}
     </Box>
   );

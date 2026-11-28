@@ -7,7 +7,7 @@ import { fakeMeasure, sceneInput } from "./test-support";
 
 /**
  * The speech-timing contract every Motion template owes on real cues, as one reusable suite
- * (`.scratch/motion-captions/gallery3-brief.md`, "Cue handoff rule" and "Ship-check additions").
+ * (the batch briefs' "Cue handoff rule" and "Ship-check additions").
  * Gallery 3's first ports each wrote their own version of these checks and each missed a different
  * clause; a template's test file calls `describeSpeechConformance` instead.
  *

@@ -626,6 +626,8 @@ interface StudioFields extends StudioState {
   /** Rewrites one caption row's words (`replaceCaptionRowText`) as one undo step, carrying censor
    *  marks, emojis and emphasis of the words it did not rewrite. An empty text deletes the row's words. */
   editCaptionRow: (row: CaptionRowAddress, text: string) => void;
+  /** Find and replace: rewrites several caption rows (each to its whole new text) as one undo step. */
+  replaceCaptionRows: (rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[]) => void;
   /** Adds a placeholder caption after a row, splitting its utterance there when needed. */
   addCaptionRowAfter: (row: CaptionRowAddress) => void;
   /** Deletes a row's words from the subtitles; the footage is not cut. */
@@ -1656,6 +1658,10 @@ export function StudioShell({
   }, [getStudioDocument, studioSession]);
 
   const editCaptionRow = useCallback((row: CaptionRowAddress, text: string) => runCaptionRowCommand({ type: "edit", row, text }), [runCaptionRowCommand]);
+  const replaceCaptionRows = useCallback(
+    (rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[]) => runCaptionRowCommand({ type: "replace", rows }),
+    [runCaptionRowCommand],
+  );
   const addCaptionRowAfter = useCallback((row: CaptionRowAddress) => runCaptionRowCommand({ type: "add-after", row }), [runCaptionRowCommand]);
   const deleteCaptionRow = useCallback((row: CaptionRowAddress) => runCaptionRowCommand({ type: "delete", row }), [runCaptionRowCommand]);
 
@@ -2546,7 +2552,7 @@ export function StudioShell({
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
     brandLogo, quietRanges, layoutAnalysis, layoutAnalysisFailure, autoLayoutAnalysis, splitLayoutAnalysis, splitLayoutFailure, autoLayoutAnalysisStatus, utterances,
-    updateParagraphText, editCaptionRow, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
+    updateParagraphText, editCaptionRow, replaceCaptionRows, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,
     reportLayoutScene, setShowShortcuts, setTimelineZoom,

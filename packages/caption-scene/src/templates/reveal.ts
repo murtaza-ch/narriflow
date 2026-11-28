@@ -10,7 +10,7 @@ import { sampleFrames } from "../frames";
  * the same way it came. The hero is a big italic serif. The sample's hairline under the lead row is left
  * out (owner's call): the rows stack without it.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * a word's slit is its box padded 0.12 em at the sides, 0.1 em above and 0.2 em (hero 0.32 em)
  * below; a row is 1.3 em tall (hero 1.42 em) with a 0.24 em gap between words; the hero row sits 18 px
  * up and takes 56 px less below. The block is centred on

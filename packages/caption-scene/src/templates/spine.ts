@@ -12,7 +12,7 @@ import { sampleFrames } from "../frames";
  * column of support words on white plates that wipe in as they are spoken. The column wipes away left to right at the cue's end
  * while the hero keeps rising out of the top.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * the plates start at y 1311 from the column's x (330 beside a hero, 96 without) to 996, Inter Tight Bold 58 px
  * (72 px without a hero, -0.02 em) padded 9 / 16 / 13 px, 8 px apart, packed into the fewest rows at the narrowest width that keeps
  * that count. The hero is Archivo Black at the size that makes it 660 px long (150 to 250 px, -0.01 em), its

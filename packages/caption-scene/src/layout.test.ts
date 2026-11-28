@@ -45,6 +45,30 @@ describe("layout helpers", () => {
     expect(cueDirection({ language: "en", words: [{ text: "hi", startMs: 0, endMs: 1, role: "body", key: null }] })).toBe("ltr");
   });
 
+  test("a left-to-right run that wraps inside a right-to-left cue keeps its reading order on every row", () => {
+    const read = (texts: string[], direction: "ltr" | "rtl") => rowVisualOrder(texts, direction).map((at) => texts[at]);
+    // "میں آپ iPhone 18 Pro" wrapped after "iPhone": the weak "18" continues the Latin run of the row above.
+    expect(read(["میں", "آپ", "iPhone"], "rtl")).toEqual(["iPhone", "آپ", "میں"]);
+    expect(read(["18", "Pro"], "rtl")).toEqual(["18", "Pro"]);
+    // Kept on one row, the run reads left to right inside the right-to-left row.
+    expect(read(["میں", "آپ", "iPhone", "18", "Pro"], "rtl")).toEqual(["iPhone", "18", "Pro", "آپ", "میں"]);
+    expect(read(["5G", "network", "والا"], "rtl")).toEqual(["والا", "5G", "network"]);
+    expect(read(["COVID", "19"], "rtl")).toEqual(["COVID", "19"]);
+    // A number between two right-to-left words, or before one, stays in the right-to-left run.
+    expect(read(["میں", "18", "آپ"], "rtl")).toEqual(["آپ", "18", "میں"]);
+    expect(read(["19", "کے", "بعد"], "rtl")).toEqual(["بعد", "کے", "19"]);
+    // Arabic and Hebrew.
+    expect(read(["15", "Pro", "جديد"], "rtl")).toEqual(["جديد", "15", "Pro"]);
+    expect(read(["iPhone", "15"], "rtl")).toEqual(["iPhone", "15"]);
+    expect(read(["18", "Pro", "גדול"], "rtl")).toEqual(["גדול", "18", "Pro"]);
+    expect(read(["בעוד", "5", "דקות"], "rtl")).toEqual(["דקות", "5", "בעוד"]);
+    // A neutral at the end of a wrapped Latin run stays with it.
+    expect(read(["Tom", "&"], "rtl")).toEqual(["Tom", "&"]);
+    // Pure rows are unchanged.
+    expect(read(["the", "18", "Pro", "is", "here"], "ltr")).toEqual(["the", "18", "Pro", "is", "here"]);
+    expect(read(["یہ", "بہت", "اچھا", "۱۸"], "rtl")).toEqual(["۱۸", "اچھا", "بہت", "یہ"]);
+  });
+
   test("scene cue direction follows mixed speech independently on each cue", () => {
     const cue = (text: string, language: string) => ({ language, words: text.split(" ").map((text) => ({ text, startMs: 0, endMs: 1, role: "body" as const, key: null })) });
     expect(cueDirection(cue("45 degrees ہو یا 90 فون", "ur"))).toBe("rtl");

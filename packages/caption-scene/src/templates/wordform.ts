@@ -12,7 +12,7 @@ import { sampleFrames } from "../frames";
  * colour), a flat dot where the speaker breathes, and a playhead that lights them as the line plays. The strip
  * grows in as a left-to-right wave and folds away right to left; the words fade in out of a small blur.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`): a
+ * Geometry is the sample's, read from its layout in Chrome: a
  * row is a flex row of `line-height: 1.18` boxes aligned on their baselines with a 17 px gap, centred; the
  * block's last row is placed so its baseline falls 1.02 em of its biggest word under 1262 and earlier rows stack
  * above it (the sample's own approximation of the baseline, kept because the sample is the design). A 64 px Inter

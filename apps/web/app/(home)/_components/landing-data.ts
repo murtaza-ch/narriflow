@@ -234,7 +234,7 @@ export const MOMENTS = [
 export const STEPS = [
   {
     title: "Paste a link or upload",
-    body: "A YouTube or Dropbox link, a podcast feed or a file from your drive. Narriflow transcribes it in any of 99 languages.",
+    body: "A YouTube or Dropbox link, a podcast feed or a file from your drive. Narriflow transcribes it in more than 100 languages.",
   },
   {
     title: "Get the moments that land",
@@ -288,7 +288,7 @@ export const FAQS = [
   },
   {
     q: "Which languages does it understand?",
-    a: "Transcription covers 99 languages, and captions follow the language you recorded in. Pro adds voiceover dubbing so a clip can reach viewers in another language.",
+    a: "Transcription covers more than 100 languages, and captions follow the language you recorded in. Pro adds voiceover dubbing so a clip can reach viewers in another language.",
   },
   {
     q: "Where can I publish?",

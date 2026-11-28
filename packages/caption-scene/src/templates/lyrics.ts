@@ -13,7 +13,7 @@ import { sampleFrames } from "../frames";
  * bright wipe with a feathered edge, the hero in the highlight colour with a glow); a pause longer
  * than 700 ms shows three breathing dots in the current slot.
  *
- * Geometry is the sample's, read from its layout in Chrome (`.scratch/motion-captions/tools/probe-sample.ts`):
+ * Geometry is the sample's, read from its layout in Chrome:
  * a cue is a flex row wrap at x 96, 880 wide, words 0.24 em apart (22 px), lines 1.1 em tall; the current cue's
  * top edge never moves (y 1226); neighbours are the same text scaled 0.8 from the left edge, 34 px away.
  *

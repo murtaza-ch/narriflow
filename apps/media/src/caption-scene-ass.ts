@@ -548,7 +548,9 @@ function layerEvent(
   if (!uniform(rxs) || rxs[0] !== 0) tags.push(chain("frx", rel, rxs, SCENE_TOLERANCE.degrees, num));
   const rys = at((pose) => SCENE_ASS.rySign * pose.ry);
   if (!uniform(rys) || rys[0] !== 0) tags.push(chain("fry", rel, rys, SCENE_TOLERANCE.degrees, num));
-  const faxs = at((pose) => SCENE_ASS.faxSign * Math.tan((pose.skx * Math.PI) / 180));
+  // libass shears before it scales (a lean of fax * sx / sy per scaled px); the model scales first, then shears.
+  // Pre-dividing by sx / sy gives the model's lean on a piece whose two scales differ.
+  const faxs = at((pose) => (pose.sx === 0 ? 0 : SCENE_ASS.faxSign * Math.tan((pose.skx * Math.PI) / 180) * (pose.sy / pose.sx)));
   if (!uniform(faxs) || faxs[0] !== 0) tags.push(chain("fax", rel, faxs, 0.0005, (value) => String(Math.round(value * 10000) / 10000)));
 
   // Blur: a layer's own sigma and the piece's add in quadrature (CSS nests the two filters).

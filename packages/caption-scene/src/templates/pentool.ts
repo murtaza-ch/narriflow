@@ -1,9 +1,9 @@
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionLowerCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, kf, lerp, prog } from "../ease";
-import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
-import type { SceneCue, SceneWord } from "../input";
-import type { Box, Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
+import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount, SCENE_DEFAULT_FPS, sceneSampleRate } from "../frame-grid";
+import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
+import { type Box, type Clip, type PathCmd, type Piece, pieceBounds, type ShapePiece, type TextPiece } from "../scene";
 import { ellipsePath, rectPath, roundedRectPath } from "../shapes";
 import { galleryScene, rowBounds, rowsOf } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
@@ -43,8 +43,10 @@ import type { SpeechCell } from "./speech-layout";
  *   Short cues get a compact static pose (curve, anchors, chip) instead of the full draw.
  * - **Chip timing (review round 1).** The pin lands inside the key word's spoken window: the pen starts during the words
  *   before it, and a key word that opens its cue gets a shorter draw from the cue's lead. The chip itself never paints before
- *   its key word's onset at any frame rate, and is left out (curve and anchors kept) when it could not stay 300 ms before
- *   the cue ends. A word typed letter by letter is first checked row by row: if any row of a wrapped word would be missing
+ *   its key word's onset at any frame rate. It stays at least 167 ms (simple scripts) or 200 ms (joined and complex
+ *   scripts), counted in painted frames: on a key word that ends a fast cue it is pinned still on the onset and may hold
+ *   past the cue where no later cue draws, within the shared reading hold; only if that cannot reach the minimum is it left
+ *   out (still curve and anchors kept), so it never flashes. A chip that pops in leaves with a two-frame fade. A word typed letter by letter is first checked row by row: if any row of a wrapped word would be missing
  *   on the onset frame, the whole word lands white at once. The curve, handles and closing path carry explicit position
  *   tracks so a lane or safe-area shift moves them with their anchors; handle tips are filled dots so libass and the Studio
  *   draw them alike. The text outline is solid, so the 3:1 guard is against the ink as drawn. One word breaks into at most
@@ -89,6 +91,8 @@ const BODY_FLOOR = BODY * 0.64;
 const MAX_FRAGMENTS = 8;
 /** How early a cue's window opens before its first word (the conformance limit is 100). */
 const LEAD = 96;
+/** The shared reading hold after a cue's speech (`gallery-layout.ts`): a held chip never outstays it. */
+const READING_HOLD = 150;
 const GREY_LEAD = 40;
 const PREVIEW_MAX = 100;
 
@@ -109,10 +113,19 @@ const PEN_AWAY = 24;
 const DRAW_LEAD = 310;
 /** The shortest drop-to-click that still reads as drawing (five frames at 30 fps): the pin waits for it only past the onset. */
 const DRAW_MIN = 150;
-/** The pen draws to the chip only when the chip then stays this long before its cue ends (six frames at 30 fps). */
-const CHIP_MIN_SHOW = 200;
-/** Otherwise the chip is pinned still on the key word's onset when this many painted frames remain, else left out. */
-const CHIP_MIN_FRAMES = 4;
+/**
+ * The shortest a chip may stay to read as a deliberate tag rather than a flash at phone size (Sol, review round 2): 167 ms
+ * (five frames at 30 fps) for labels in simple scripts, 200 ms for joined and complex scripts (Devanagari, Arabic, Thai …).
+ */
+const CHIP_MIN_MS = 167;
+const CHIP_MIN_MS_COMPLEX = 200;
+const SIMPLE_LABEL = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}\s]+$/u;
+
+/** How many painted export frames a chip with `label` must stay at `fps`. */
+export function pentoolChipMinFrames(label: string, fps: number): number {
+  const ms = SIMPLE_LABEL.test(label) ? CHIP_MIN_MS : CHIP_MIN_MS_COMPLEX;
+  return Math.ceil((ms * Math.min(60, Math.max(1, fps))) / 1000 - 0.05);
+}
 
 /** Scripts typed letter by letter; everything else types a whole word at a time. They can also break across rows. */
 const TYPED = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}]+$/u;
@@ -192,7 +205,7 @@ interface WordPlan {
   typing: boolean;
 }
 
-export const pentoolProgram = galleryScene("pentool", ANCHOR, (ctx) => {
+const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
   const { cue, index, to, bounds } = ctx.window;
   const { exit, exitAt, fps, space, rtl } = ctx;
   const c = ctx.input.colours;
@@ -546,17 +559,18 @@ export const pentoolProgram = galleryScene("pentool", ANCHOR, (ctx) => {
     const leaveTo = Math.min(decoLimit, arrive + 360);
     const leaveFrom = Math.min(arrive + 60, arrive + 0.2 * (leaveTo - arrive));
     // The chip never paints before its key word is spoken (the onset floor holds on the chip itself). The pen draws to it
-    // when the chip then stays CHIP_MIN_SHOW before the cue ends; otherwise (a key word that ends a fast cue) the chip is
-    // pinned still on the onset with the still pose of the curve, for whatever is left, and dropped only when fewer than
-    // CHIP_MIN_FRAMES painted frames remain. A cue without a chip keeps the still curve (no pen draws to an empty pin).
+    // when the chip then stays its minimum (`pentoolChipMinFrames`) and a frame for its fade before the cue ends; otherwise
+    // (a key word that ends a fast cue) the chip is pinned still on the onset with the still pose of the curve. After the
+    // whole scene is built, a still chip short of its minimum may hold past its cue where no later cue draws (see
+    // `holdShortChips`), and is dropped only when even that cannot reach it. A cue without a chip keeps the still curve.
     // The arrival cap (the key word's last frame) can shorten the draw below DRAW_MIN on a key word that opens its cue:
     // then the still pose, never a rushed draw.
     const drawn = arrive - td0 >= DRAW_MIN && paintedFrameCount(drawFrom, arrive, fps) >= 3 && paintedFrameCount(arrive, leaveTo, fps) >= 2;
     const drawnPin = Math.max(hs, exportFrameAtOrAfter(arrive - 20, fps));
     const canChip = showChip && label.length > 1;
-    const animated = drawn && canChip && to - drawnPin >= CHIP_MIN_SHOW;
+    const animated = drawn && canChip && paintedFrameCount(drawnPin, to, fps) >= pentoolChipMinFrames(label, fps) + 1;
     const pinAt = animated ? drawnPin : hs;
-    const chipOn = canChip && (animated || paintedFrameCount(hs, to, fps) >= CHIP_MIN_FRAMES);
+    const chipOn = canChip;
     const staticFrom = Math.max(ctx.window.from, Math.min(hs, decoLimit - 2 * frame));
     const deco = (suffix: string, z: number, from: number, path: readonly PathCmd[], fill: string | undefined, extra: Partial<ShapePiece> = {}, track: ShapePiece["track"] = {}): void => {
       if (paintedFrameCount(from, to, fps) < 2) return;
@@ -727,6 +741,74 @@ export const pentoolProgram = galleryScene("pentool", ANCHOR, (ctx) => {
   }
   return pieces;
 }, undefined, LEAD);
+
+export const pentoolProgram: SceneProgram = {
+  build(input) {
+    const scene = pentoolScene.build(input);
+    return { ...scene, pieces: holdShortChips(scene.pieces, input) };
+  },
+};
+
+/**
+ * Chips are judged on the whole scene, where the later cues are known. A chip short of its minimum (a still chip on a key
+ * word that ends a fast cue) holds past its cue's end, frame by frame, while no piece of a later cue meets it and within
+ * the shared reading hold (150 ms after the cue's speech) and the clip; a chip that still cannot reach its minimum is
+ * dropped (the still curve and anchors stay). A chip that popped in leaves with a two-frame fade, never a one-frame cut.
+ */
+function holdShortChips(pieces: readonly Piece[], input: SceneInput): Piece[] {
+  const fps = input.fps ?? SCENE_DEFAULT_FPS;
+  const step = 1000 / sceneSampleRate(fps);
+  const cueOf = (piece: Piece) => Number(piece.id.split(":")[1]);
+  const clipEnd = Math.max(...input.cues.map((cue) => cue.endMs));
+  const out = [...pieces];
+  const replace = (piece: Piece, next: Piece | null) => {
+    const at = out.indexOf(piece);
+    if (next) out[at] = next;
+    else out.splice(at, 1);
+  };
+  for (const label of pieces.filter((piece) => /:chiptext$/.test(piece.id))) {
+    if (label.kind !== "text") continue;
+    const n = cueOf(label);
+    const chip = pieces.find((piece) => piece.id === `pentool:${n}:chip`);
+    if (!chip) continue;
+    const need = pentoolChipMinFrames(label.text, fps);
+    const popped = (chip.track.sx?.length ?? 0) > 1;
+    const o = chip.track.o ?? [];
+    const fadesOut = o.length > 0 && o.at(-1)![1] <= 0;
+    let to = chip.toMs;
+    if (paintedFrameCount(chip.fromMs, to, fps) < need && !fadesOut) {
+      const cue = input.cues[n];
+      const spokenEnd = cue ? Math.max(...cue.words.map((word) => word.endMs)) : to;
+      const limit = Math.min(clipEnd, Math.max(to, spokenEnd + READING_HOLD));
+      const later = pieces.filter((piece) => cueOf(piece) > n);
+      for (const t of exportFrameTimes(to, limit, fps)) {
+        if (paintedFrameCount(chip.fromMs, to, fps) >= need) break;
+        const boxes = [chip, label].map((piece) => pieceBounds({ ...piece, toMs: t + 1 }, t, input.measure)).filter((box): box is Box => box !== null);
+        const blocked = later.some((piece) => {
+          const other = pieceBounds(piece, t, input.measure);
+          return other !== null && boxes.some((box) => box.x1 < other.x2 && other.x1 < box.x2 && box.y1 < other.y2 && other.y1 < box.y2);
+        });
+        if (blocked) break;
+        to = t + 1;
+      }
+    }
+    if (paintedFrameCount(chip.fromMs, to, fps) < need) {
+      replace(chip, null);
+      replace(label, null);
+      continue;
+    }
+    let track = chip.track;
+    if (popped && !fadesOut) {
+      const frames = exportFrameTimes(chip.fromMs, to, fps);
+      const from = frames[Math.max(0, frames.length - 3)]!;
+      const kept = o.filter((frame) => frame[0] < from);
+      track = { ...track, o: [...kept, [from, 1], [from + 3 * step, 0]] };
+    }
+    replace(chip, { ...chip, toMs: to, track });
+    replace(label, { ...label, toMs: to, track });
+  }
+  return out;
+}
 
 function rectClipOf(at: number, box: Box): Clip {
   return { x1: [[at, box.x1]], x2: [[at, box.x2]], y1: [[at, box.y1]], y2: [[at, box.y2]] };

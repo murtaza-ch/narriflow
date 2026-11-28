@@ -1,166 +1,400 @@
 "use client";
 
-import { Box, Button, Flex, Input, Text } from "@chakra-ui/react";
-import { Search, ShieldCheck, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Box, chakra, Flex, Input, Menu, Portal, Text, Tooltip, VisuallyHidden } from "@chakra-ui/react";
+import { toaster } from "@narriflow/ui/components/toaster";
+import { ArrowLeftRight, Check, ChevronDown, ChevronUp, Copy, Download, Search, SlidersHorizontal, X } from "lucide-react";
+import { PanelSegmented } from "../tool-panels/panel-ui";
+import type { TranscriptFileFormat } from "./transcript-export";
+import { TranscriptSettings } from "./transcript-settings";
+
+// The transcript panel's header, after Vizard's Transcript tab: the view switch on top; under it a
+// quiet Search with Copy, Download and Subtitle settings. Using Search turns that row into one soft
+// find block (count, previous, next, Replace, close); Replace adds a second line to it.
 
 export type TranscriptViewMode = "word" | "sentence" | "paragraph";
 
-const VIEW_LABELS: Record<TranscriptViewMode, string> = { word: "Word", sentence: "Sentence", paragraph: "Paragraph" };
+const VIEWS: readonly { value: TranscriptViewMode; label: string }[] = [
+  { value: "word", label: "Word" },
+  { value: "sentence", label: "Sentence" },
+  { value: "paragraph", label: "Paragraph" },
+];
 
-function ViewModeButton({ mode, current, onSelect }: { mode: TranscriptViewMode; current: TranscriptViewMode; onSelect: (mode: TranscriptViewMode) => void }) {
-  const selected = mode === current;
+export interface TranscriptFindState {
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  /** The query holds something to look for (not only spaces). */
+  readonly hasQuery: boolean;
+  /** Occurrences of the query, and the current one (0-based; -1 before the first navigation). */
+  readonly total: number;
+  readonly current: number;
+  readonly onStep: (direction: 1 | -1) => void;
+  /** Clears the query and closes Replace. */
+  readonly onClose: () => void;
+}
+
+export interface TranscriptReplaceState {
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly onApply: () => void;
+  readonly onApplyAll: () => void;
+}
+
+export interface TranscriptTools {
+  /** The clip has caption words to copy or download. */
+  readonly hasWords: boolean;
+  readonly copyText: () => string;
+  readonly download: (format: TranscriptFileFormat) => void;
+}
+
+/** A 30 px header icon button, named by `label` (its tooltip says the same). Spreads trigger props (menus, popovers, tooltips). */
+function HeaderIconButton({ label, children, disabled = false, ...rest }: { label: string; children: ReactNode; disabled?: boolean } & ComponentProps<typeof chakra.button>) {
   return (
-    <Box
-      as="button"
-      position="relative"
-      h="26px"
-      bg="transparent"
-      color={selected ? "studio.fg" : "studio.fgSubtle"}
-      fontSize="13px"
-      fontWeight={selected ? "600" : "500"}
-      aria-pressed={selected}
-      onClick={() => onSelect(mode)}
-      transition="color 120ms ease"
-      _hover={{ color: "studio.fg" }}
+    <chakra.button
+      type="button"
+      display="flex"
+      aria-label={label}
+      alignItems="center"
+      justifyContent="center"
+      boxSize="30px"
+      flexShrink={0}
+      borderRadius="8px"
+      color="studio.fgMuted"
+      transition="background 120ms ease, color 120ms ease"
+      _hover={disabled ? undefined : { bg: "studio.subtle", color: "studio.fg" }}
+      _expanded={{ bg: "studio.subtle", color: "studio.fg" }}
+      _disabled={{ opacity: 0.4, cursor: "default" }}
+      focusVisibleRing="none"
+      _focusVisible={{ bg: "studio.subtle", color: "studio.fg" }}
+      disabled={disabled}
+      {...rest}
     >
-      {VIEW_LABELS[mode]}
-      {/* Underline marks the active view — no box around it */}
-      {selected ? <Box position="absolute" left="0" right="0" bottom="-1px" h="2px" borderRadius="full" bg="studio.accent" /> : null}
-    </Box>
+      {children}
+    </chakra.button>
   );
 }
 
-export interface TranscriptSearchState {
-  readonly value: string;
-  /** Rows holding the query, and which one Enter went to last (0-based; -1 before the first Enter). */
-  readonly matches: number;
-  readonly cursor: number;
-  readonly onChange: (value: string) => void;
-  readonly onNext: () => void;
-}
-
-/** Narriflow's borderless soft field: a fill step on focus, never a ring. */
-function SearchField({ search }: { search: TranscriptSearchState }) {
-  const { value, matches, cursor, onChange, onNext } = search;
+/** A 24 px button inside the find block. */
+function FindButton({ label, onClick, pressed, children }: { label: string; onClick: () => void; pressed?: boolean; children: ReactNode }) {
   return (
     <Flex
+      as="button"
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
       align="center"
-      gap="8px"
-      h="34px"
-      px="10px"
-      flex="1"
-      minW="0"
-      bg="studio.subtle"
-      borderRadius="10px"
-      color="studio.fgSubtle"
-      transition="background 120ms ease"
-      _focusWithin={{ bg: "studio.raised" }}
+      justify="center"
+      boxSize="24px"
+      flexShrink={0}
+      borderRadius="6px"
+      bg={pressed ? "studio.accentSubtle" : "transparent"}
+      color={pressed ? "studio.accentFg" : "studio.fgMuted"}
+      _hover={pressed ? undefined : { bg: "studio.borderStrong", color: "studio.fg" }}
+      onClick={onClick}
     >
-      <Search size={14} style={{ flexShrink: 0 }} />
-      <Input
-        aria-label="Search captions"
-        placeholder="Search"
-        value={value}
-        maxLength={120}
-        onChange={(event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value)}
-        onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
-          event.stopPropagation();
-          if (event.key === "Enter") {
-            event.preventDefault();
-            onNext();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            onChange("");
-          }
-        }}
-        h="full"
-        p="0"
-        border="0"
-        outline="0"
-        bg="transparent"
-        fontSize="13px"
-        color="studio.fg"
-        focusVisibleRing="none"
-        _focusVisible={{ boxShadow: "none" }}
-        _placeholder={{ color: "studio.fgSubtle" }}
-      />
-      {value ? (
-        <>
-          <Text
-            as="span"
-            fontSize="12px"
-            color="studio.fgSubtle"
-            whiteSpace="nowrap"
-            fontVariantNumeric="tabular-nums"
-            aria-live="polite"
-            aria-label={matches === 0 ? "No matches" : cursor >= 0 ? `Match ${cursor + 1} of ${matches}` : `${matches} ${matches === 1 ? "match" : "matches"}`}
-          >
-            {matches === 0 ? "None" : cursor >= 0 ? `${cursor + 1}/${matches}` : matches}
-          </Text>
-          <Flex
-            as="button"
-            aria-label="Clear search"
-            align="center"
-            justify="center"
-            boxSize="22px"
-            flexShrink={0}
-            borderRadius="6px"
-            color="studio.fgSubtle"
-            onClick={() => onChange("")}
-            _hover={{ bg: "studio.borderStrong", color: "studio.fg" }}
-          >
-            <X size={13} />
-          </Flex>
-        </>
-      ) : null}
+      {children}
     </Flex>
   );
 }
 
-/** View switch, quiet language, search (Sentence and Paragraph) and Auto-censor. */
+function ApplyButton({ children, onClick, disabled, strong = false }: { children: ReactNode; onClick: () => void; disabled: boolean; strong?: boolean }) {
+  return (
+    <chakra.button
+      type="button"
+      h="28px"
+      px="10px"
+      flexShrink={0}
+      borderRadius="8px"
+      fontSize="12.5px"
+      fontWeight="550"
+      whiteSpace="nowrap"
+      bg={strong ? "studio.borderStrong" : "transparent"}
+      color={strong ? "studio.fg" : "studio.fgMuted"}
+      transition="background 120ms ease, color 120ms ease"
+      _hover={disabled ? undefined : strong ? { filter: "brightness(1.15)" } : { bg: "studio.borderStrong", color: "studio.fg" }}
+      _disabled={{ opacity: 0.4, cursor: "default" }}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+    </chakra.button>
+  );
+}
+
+const fieldInputProps = {
+  h: "full",
+  flex: "1",
+  minW: "0",
+  p: "0",
+  border: "0",
+  outline: "0",
+  bg: "transparent",
+  fontSize: "13px",
+  color: "studio.fg",
+  dir: "auto",
+  maxLength: 120,
+  focusVisibleRing: "none",
+  _focusVisible: { boxShadow: "none" },
+  _placeholder: { color: "studio.fgSubtle" },
+} as const;
+
+const menuItemProps = { h: "36px", px: "2.5", borderRadius: "8px", fontSize: "13px", color: "studio.fg", bg: "transparent", cursor: "pointer", _hover: { bg: "studio.raised" }, _highlighted: { bg: "studio.raised" } } as const;
+
+const COPIED_MS = 1200;
+
+/**
+ * The header's hover label: a small dark-Studio bubble under the button. `triggerId` lets it share its
+ * trigger with a menu or popover (Chakra's pattern for a tooltip on a menu trigger).
+ */
+function HeaderTooltip({ label, triggerId, children }: { label: string; triggerId?: string; children: ReactNode }) {
+  return (
+    <Tooltip.Root openDelay={300} closeDelay={0} positioning={{ placement: "bottom" }} ids={triggerId ? { trigger: triggerId } : undefined}>
+      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      <Portal>
+        <Tooltip.Positioner className="dark" data-theme="dark">
+          <Tooltip.Content bg="studio.raised" color="studio.fg" px="2.5" py="1.5" borderRadius="8px" fontSize="12px" fontWeight="500" boxShadow="none" css={{ "--tooltip-bg": "var(--chakra-colors-studio-raised)" }}>
+            <Tooltip.Arrow>
+              <Tooltip.ArrowTip />
+            </Tooltip.Arrow>
+            {label}
+          </Tooltip.Content>
+        </Tooltip.Positioner>
+      </Portal>
+    </Tooltip.Root>
+  );
+}
+
+function Tools({ tools }: { tools: TranscriptTools }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(tools.copyText());
+      setCopied(true);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), COPIED_MS);
+    } catch {
+      toaster.create({ type: "error", title: "Couldn't copy the transcript" });
+    }
+  };
+  const downloadId = useId();
+  return (
+    <Flex align="center" gap="2px" flexShrink={0}>
+      <HeaderTooltip label={copied ? "Copied" : "Copy transcript"}>
+        <HeaderIconButton label="Copy transcript" disabled={!tools.hasWords} onClick={() => void copy()}>
+          {copied ? <Check size={15} /> : <Copy size={15} />}
+        </HeaderIconButton>
+      </HeaderTooltip>
+      <VisuallyHidden aria-live="polite">{copied ? "Transcript copied" : ""}</VisuallyHidden>
+      <Menu.Root ids={{ trigger: downloadId }} positioning={{ placement: "bottom-end", gutter: 6 }} lazyMount onSelect={({ value }) => tools.download(value as TranscriptFileFormat)}>
+        <HeaderTooltip label="Download transcript" triggerId={downloadId}>
+          <Menu.Trigger asChild>
+            <HeaderIconButton label="Download transcript" disabled={!tools.hasWords}>
+              <Download size={15} />
+            </HeaderIconButton>
+          </Menu.Trigger>
+        </HeaderTooltip>
+        <Portal>
+          <Menu.Positioner className="dark" data-theme="dark">
+            <Menu.Content p="1" minW="170px" bg="studio.surface" color="studio.fg" borderWidth="0" borderRadius="12px" boxShadow="none">
+              <Menu.Item value="txt" {...menuItemProps}>Text (.txt)</Menu.Item>
+              <Menu.Item value="srt" {...menuItemProps}>SubRip (.srt)</Menu.Item>
+              <Menu.Item value="vtt" {...menuItemProps}>WebVTT (.vtt)</Menu.Item>
+            </Menu.Content>
+          </Menu.Positioner>
+        </Portal>
+      </Menu.Root>
+      <TranscriptSettings
+        trigger={(triggerId, trigger) => (
+          <HeaderTooltip label="Subtitle settings" triggerId={triggerId}>
+            {trigger(
+              <HeaderIconButton label="Subtitle settings">
+                <SlidersHorizontal size={15} />
+              </HeaderIconButton>,
+            )}
+          </HeaderTooltip>
+        )}
+      />
+    </Flex>
+  );
+}
+
+function countLabel(find: TranscriptFindState): { text: string; spoken: string } {
+  if (find.total === 0) return { text: "No results", spoken: "No results" };
+  if (find.current < 0) return { text: String(find.total), spoken: `${find.total} ${find.total === 1 ? "result" : "results"}` };
+  return { text: `${find.current + 1}/${find.total}`, spoken: `Result ${find.current + 1} of ${find.total}` };
+}
+
+/**
+ * Row 2: a quiet Search beside the tools at rest; while finding (focused or holding text) one soft
+ * block of find controls, plus the Replace line when it is open. The find input stays the same
+ * element across both, so focus never jumps.
+ */
+function FindRow({ find, replace, tools }: { find: TranscriptFindState; replace: TranscriptReplaceState | null; tools: TranscriptTools }) {
+  const [focused, setFocused] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const replaceOpen = replace?.open === true;
+  const finding = focused || find.value !== "" || replaceOpen;
+  // Opening Replace (from the toggle or the Paragraph view) focuses its input.
+  useEffect(() => {
+    if (replaceOpen) replaceInput.current?.focus();
+  }, [replaceOpen]);
+  const close = () => {
+    find.onClose();
+    setFocused(false);
+    findInput.current?.blur();
+  };
+  const count = countLabel(find);
+  const hasMatches = find.total > 0;
+  return (
+    <Box
+      m={finding ? "-4px" : "0"}
+      p={finding ? "4px" : "0"}
+      bg={finding ? "studio.subtle" : "transparent"}
+      borderRadius="12px"
+      onBlur={(event: React.FocusEvent<HTMLDivElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
+    >
+      <Flex align="center" gap="2px" h="32px">
+        <Flex
+          flex="1"
+          minW="0"
+          h="32px"
+          align="center"
+          gap="7px"
+          ps="9px"
+          pe="4px"
+          borderRadius="9px"
+          color="studio.fgSubtle"
+          transition="background 120ms ease"
+          _hover={finding ? undefined : { bg: "studio.subtle" }}
+          _focusWithin={{ bg: "studio.raised" }}
+          // Only the find field starts finding: Copy, Download and Settings share this row, and their
+          // menus' focus bubbles through React portals, so a focus handler on the whole row would close them.
+          onFocus={() => setFocused(true)}
+          onClick={(event: React.MouseEvent) => {
+            // The field's padding focuses the input; its buttons (close, Replace) keep their own focus.
+            if (!(event.target instanceof Element && event.target.closest("button"))) findInput.current?.focus();
+          }}
+        >
+          <Search size={15} style={{ flexShrink: 0 }} />
+          <Input
+            ref={findInput}
+            aria-label="Search captions"
+            placeholder="Search"
+            value={find.value}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => find.onChange(event.target.value)}
+            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+              // Keep the Studio's shortcuts (Space plays) away from typing.
+              event.stopPropagation();
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                find.onStep(event.shiftKey ? -1 : 1);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                if (replaceOpen) replace?.onToggle();
+                else close();
+              }
+            }}
+            {...fieldInputProps}
+          />
+          {finding && find.hasQuery ? (
+            <Text as="span" fontSize="12px" color="studio.fgMuted" whiteSpace="nowrap" fontVariantNumeric="tabular-nums" aria-live="polite" aria-label={count.spoken}>
+              {count.text}
+            </Text>
+          ) : null}
+          {finding && hasMatches ? (
+            <>
+              <FindButton label="Previous result" onClick={() => find.onStep(-1)}>
+                <ChevronUp size={15} />
+              </FindButton>
+              <FindButton label="Next result" onClick={() => find.onStep(1)}>
+                <ChevronDown size={15} />
+              </FindButton>
+            </>
+          ) : null}
+          {finding && replace && (hasMatches || replaceOpen) ? (
+            <FindButton label="Replace" pressed={replaceOpen} onClick={replace.onToggle}>
+              <ArrowLeftRight size={15} />
+            </FindButton>
+          ) : null}
+          {finding ? (
+            <FindButton label="Close search" onClick={close}>
+              <X size={15} />
+            </FindButton>
+          ) : null}
+        </Flex>
+        {finding ? null : <Tools tools={tools} />}
+      </Flex>
+      {finding && replace && replaceOpen ? (
+        <Flex mt="2px" h="32px" align="center" gap="6px" ps="9px" pe="2px" borderRadius="9px" color="studio.fgSubtle" transition="background 120ms ease" _focusWithin={{ bg: "studio.raised" }}>
+          <ArrowLeftRight size={15} style={{ flexShrink: 0 }} />
+          <Input
+            ref={replaceInput}
+            aria-label="Replace with"
+            placeholder="Replace with"
+            value={replace.value}
+            onChange={(event: React.ChangeEvent<HTMLInputElement>) => replace.onChange(event.target.value)}
+            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => {
+              event.stopPropagation();
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (hasMatches) replace.onApply();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                replace.onToggle();
+                findInput.current?.focus();
+              }
+            }}
+            {...fieldInputProps}
+          />
+          <ApplyButton disabled={!hasMatches} onClick={replace.onApply}>
+            Apply
+          </ApplyButton>
+          <ApplyButton strong disabled={!hasMatches} onClick={replace.onApplyAll}>
+            Apply to all
+          </ApplyButton>
+        </Flex>
+      ) : null}
+    </Box>
+  );
+}
+
+/** View switch on top; under it Search (Sentence and Paragraph) and the transcript's tools. */
 export function TranscriptHeader({
   view,
   onViewChange,
-  languageLabel,
-  search,
-  onAutoCensor,
+  find,
+  replace,
+  tools,
 }: {
   view: TranscriptViewMode;
   onViewChange: (mode: TranscriptViewMode) => void;
-  languageLabel: string | null;
-  /** Null in the Word view, which has no rows to filter. */
-  search: TranscriptSearchState | null;
-  onAutoCensor: () => void;
+  /** Null in the Word view, which has no search. */
+  find: TranscriptFindState | null;
+  /** Null when Replace is not offered (read-only). */
+  replace: TranscriptReplaceState | null;
+  tools: TranscriptTools;
 }) {
   return (
     <Flex px="20px" pt="10px" pb="8px" direction="column" align="stretch" flexShrink={0} gap="10px">
-      <Flex align="center" justify="space-between" gap="3">
-        <Flex role="group" aria-label="Transcript editing view" gap="4">
-          <ViewModeButton mode="word" current={view} onSelect={onViewChange} />
-          <ViewModeButton mode="sentence" current={view} onSelect={onViewChange} />
-          <ViewModeButton mode="paragraph" current={view} onSelect={onViewChange} />
+      <PanelSegmented items={VIEWS} value={view} onChange={onViewChange} ariaLabel="Transcript editing view" size="sm" />
+      {find ? (
+        <FindRow find={find} replace={replace} tools={tools} />
+      ) : (
+        <Flex h="32px" align="center" justify="flex-end">
+          <Tools tools={tools} />
         </Flex>
-        {languageLabel ? (
-          <Text fontSize="12px" color="studio.fgSubtle" truncate>
-            {languageLabel}
-          </Text>
-        ) : null}
-      </Flex>
-      <Flex align="center" gap="2">
-        {search ? <SearchField search={search} /> : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          color="studio.fg"
-          px="2"
-          ms={search ? undefined : "-2"}
-          flexShrink={0}
-          _hover={{ bg: "studio.subtle" }}
-          onClick={onAutoCensor}
-        >
-          <ShieldCheck size={15} /> Auto-censor
-        </Button>
-      </Flex>
+      )}
     </Flex>
   );
 }

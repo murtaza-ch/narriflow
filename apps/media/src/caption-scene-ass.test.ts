@@ -214,6 +214,19 @@ describe.skipIf(!hasLibass)("against real libass (the primitives sheet's calibra
     expect(Math.abs(bounds.x2 - (pose.x + 120 + shift))).toBeLessThan(2);
   });
 
+  test("a piece sheared while its two scales differ leans as the model says (scale, then shear), as the Studio draws it", () => {
+    const [piece] = primitivesSheet().scene.pieces.filter((candidate) => candidate.id === "shape-tilt-x-50");
+    expect(piece).toBeDefined();
+    // Half as wide, full height, sheared 20 degrees: the model scales the 240 x 80 drawing to 120 x 80, then leans it.
+    const sheared: Piece = { ...piece!, track: { ...piece!.track, rx: undefined, sx: [[0, 0.5]], sy: [[0, 1]], skx: [[0, 20]] } };
+    const frame = renderAssRaw({ ass: assScript(sceneEvents({ pieces: [sheared] }, new SceneMeasurer({ notices: new Map(), omitted: new Map() }, new Set(), null), { canvas: SHEET_CANVAS, fps: FPS }), SHEET_CANVAS, DEFAULT_CAPTION_PRESET), width: SHEET_CANVAS.width, height: SHEET_CANVAS.height, tMs: 33, background: "black" });
+    const bounds = inkBounds(frame, 40)!;
+    const pose = evaluatePiece(sheared, 33);
+    const shift = 40 * Math.tan((20 * Math.PI) / 180);
+    expect(Math.abs(bounds.x1 - (pose.x - 60 - shift))).toBeLessThan(2);
+    expect(Math.abs(bounds.x2 - (pose.x + 60 + shift))).toBeLessThan(2);
+  });
+
   test("a stroked open path is one centred band with round joins: a retraced drawing's border", () => {
     const piece = primitivesSheet().scene.pieces.find((candidate) => candidate.id === "shape-polyline-round")!;
     const events = eventsOf([piece]);

@@ -142,7 +142,7 @@ export interface CaptionScene {
 /**
  * The camera distance, canvas px, of `rx` and `ry`: the Studio's CSS `perspective()` of a turned
  * piece. libass has no setting for it, so this is libass's own, measured in the primitives sheet
- * (`.scratch/motion-captions/spec.md` section 5, "Calibration"), and the Studio follows it.
+ * (the motion captions spec's calibration), and the Studio follows it.
  */
 export const SCENE_PERSPECTIVE_PX = 326;
 
