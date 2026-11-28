@@ -420,6 +420,10 @@ export class BrandTemplateService {
       throw new BrandTemplateForbiddenError();
     }
 
+    // Lock order: template, then profiles, then memberships. Attaching a look
+    // share-locks the live template before its profile in the same order, so an
+    // attach either waits for this delete and is refused, or commits first and
+    // this transaction's sweep below sees its membership and default.
     await prisma.$transaction(async (tx) => {
       await tx.brandTemplate.update({
         where: { id },

@@ -150,6 +150,20 @@ export function resolveProfileStyleSelection(input: {
   return selected;
 }
 
+/**
+ * Holds a share lock on a live look until the transaction ends, or refuses a
+ * missing or deleted one. Lock order, the same as a look's delete: template,
+ * then profile, then membership. A delete that already holds the template row
+ * makes this wait and then find it deleted; a delete that starts later waits
+ * for this attach to commit, and its READ COMMITTED sweep of profiles and
+ * memberships then sees the new membership and default and clears them.
+ * Taking this lock after the profile lock would invert the delete's order.
+ */
+async function shareLockLiveTemplate(tx: Prisma.TransactionClient, templateId: string): Promise<void> {
+  const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "BrandTemplate" WHERE "id" = ${templateId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
+  if (live.length !== 1) throw new BrandProfileMembershipError();
+}
+
 function templateMembershipOwnerWhere(
   scope: BrandActorScope,
 ): Prisma.BrandTemplateWhereInput {
@@ -611,6 +625,7 @@ export class BrandProfileService {
       requireWithinPlanLimit(scope.pricingTier, "brandProfiles", active);
       let template: BrandTemplate | null = null;
       if (parsed.defaultTemplateId) {
+        await shareLockLiveTemplate(tx, parsed.defaultTemplateId);
         template = await tx.brandTemplate.findFirst({ where: { id: parsed.defaultTemplateId, isBuiltIn: false, deletedAt: null, ...templateMembershipOwnerWhere(scope) } });
         if (!template) throw new BrandProfileMembershipError();
       }
@@ -758,6 +773,8 @@ export class BrandProfileService {
     );
     const prisma = this.requirePrisma();
     const write = async (tx: Prisma.TransactionClient) => {
+      // A look is locked before the profile, in the order its delete takes them.
+      if (parsed.kind === "template" && !parsed.remove) await shareLockLiveTemplate(tx, parsed.resourceId);
       await lockProfileForMembershipWrite(tx, scope, profileId);
       const owner = brandOwnerWhere(scope);
       if (parsed.kind === "template" && parsed.remove) {

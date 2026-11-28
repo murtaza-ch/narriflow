@@ -491,6 +491,53 @@ describe("Brand Profile logo attachment", () => {
       expect(rows).toEqual([]);
     });
 
+    /** A create naming an initial default look, logging its locks and writes in order. */
+    function creatingWithLook(templateLive: boolean) {
+      const base = creatingTx();
+      const log: string[] = [];
+      const tx = {
+        ...base.tx,
+        $queryRaw: async (strings: TemplateStringsArray) => {
+          const sql = strings.join("?");
+          if (sql.includes('"BrandTemplate"') && sql.includes("FOR SHARE") && sql.includes('"deletedAt" IS NULL')) {
+            log.push("share template");
+            return templateLive ? [{ id: template.id }] : [];
+          }
+          log.push(sql.includes("pg_advisory_xact_lock") ? "lock owner" : `raw ${sql}`);
+          return [];
+        },
+        brandTemplate: { findFirst: async () => { log.push("read template"); return { ...template, deletedAt: null }; } },
+        brandProfile: {
+          ...base.tx.brandProfile,
+          createMany: async (args: { data: Record<string, unknown>; skipDuplicates?: boolean }) => {
+            log.push("insert profile");
+            return base.tx.brandProfile.createMany(args);
+          },
+        },
+        brandProfileTemplate: { create: async () => { log.push("write membership"); return {}; } },
+      };
+      return { tx, log, rows: base.rows };
+    }
+
+    test("a create with an initial default look share-locks the live template before it inserts the profile", async () => {
+      const { tx, log, rows } = creatingWithLook(true);
+      receipts(null, tx);
+      const { service } = serviceWith(tx);
+      await service.create(scope, { name: "Acme", defaultTemplateId: template.id }, { clientIdempotencyKey: "k5" });
+      expect(log).toEqual(["lock owner", "share template", "read template", "insert profile", "write membership"]);
+      expect(rows[0]!.defaultTemplateId).toBe(template.id);
+    });
+
+    test("a create naming a look deleted while it waited for the lock is refused and inserts nothing", async () => {
+      const { tx, log, rows } = creatingWithLook(false);
+      receipts(null, tx);
+      const { service } = serviceWith(tx);
+      await expect(service.create(scope, { name: "Acme", defaultTemplateId: template.id }, { clientIdempotencyKey: "k6" }))
+        .rejects.toBeInstanceOf(BrandProfileMembershipError);
+      expect(log).toEqual(["lock owner", "share template"]);
+      expect(rows).toEqual([]);
+    });
+
     test("an accepted create replays from its receipt without touching storage", async () => {
       const value = { id: profile.id, identity: identityWith({ ...logo, storageKey: ownKey }), logoUrl: null, assets: [], fonts: [] };
       receipts({
@@ -572,7 +619,7 @@ describe("membership writes take the profile lock first", () => {
   const ASSET = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   const FONT = "9a0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   const face = { name: "Brand Sans", file: "", assName: "Brand Sans", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 };
-  function recorded(options: { assetLive?: boolean; fontLive?: boolean } = {}) {
+  function recorded(options: { assetLive?: boolean; fontLive?: boolean; templateLive?: boolean } = {}) {
     const log: string[] = [];
     const isolation: unknown[] = [];
     const tx = {
@@ -584,12 +631,21 @@ describe("membership writes take the profile lock first", () => {
       // Behaves like the row lock: `deletedAt IS NULL` is re-checked once the lock is held.
       $queryRaw: async (strings: TemplateStringsArray) => {
         const sql = strings.join("?");
+        if (sql.includes('"BrandTemplate"') && sql.includes("FOR SHARE") && sql.includes('"deletedAt" IS NULL')) {
+          log.push("share template");
+          return options.templateLive === false ? [] : [{ id: template.id }];
+        }
         if (sql.includes('"BrandFont"') && sql.includes("FOR SHARE") && sql.includes('"deletedAt" IS NULL')) {
           log.push("share font");
           return options.fontLive === false ? [] : [{ id: FONT }];
         }
         log.push(sql.includes('"VisualAsset"') && sql.includes("FOR SHARE") ? "share asset" : `raw ${sql}`);
         return options.assetLive === false ? [] : [{ id: ASSET }];
+      },
+      brandTemplate: { findFirst: async () => { log.push("read template"); return { id: template.id }; } },
+      brandProfileTemplate: {
+        findUnique: async () => null,
+        upsert: async () => { log.push("write membership"); return {}; },
       },
       brandFont: { findFirst: async () => { log.push("read font"); return { id: FONT, face }; } },
       brandProfileFont: { upsert: async () => { log.push("write membership"); return {}; } },
@@ -632,6 +688,19 @@ describe("membership writes take the profile lock first", () => {
     await expect(service.setMembership(scope, profile.id, { kind: "font", resourceId: FONT, role: "display", position: 0 }))
       .rejects.toBeInstanceOf(BrandProfileMembershipError);
     expect(log).toEqual(["lock profile", "share font"]);
+  });
+
+  test("attaching a look share-locks the live template before the profile, in the order its delete takes them", async () => {
+    const { service, log } = recorded();
+    await service.setMembership(scope, profile.id, { kind: "template", resourceId: template.id, position: 0 });
+    expect(log).toEqual(["share template", "lock profile", "read template", "write membership"]);
+  });
+
+  test("a look deleted while the attach waited for its lock is refused before the profile is locked", async () => {
+    const { service, log } = recorded({ templateLive: false });
+    await expect(service.setMembership(scope, profile.id, { kind: "template", resourceId: template.id, position: 0 }))
+      .rejects.toBeInstanceOf(BrandProfileMembershipError);
+    expect(log).toEqual(["share template"]);
   });
 
   test("an asset deleted while the attach waited for its lock is refused", async () => {
