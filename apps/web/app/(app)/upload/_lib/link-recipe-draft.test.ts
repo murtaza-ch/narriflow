@@ -6,6 +6,7 @@ import {
   applyRecipeChoice,
   initialRecipeForm,
   recipeCopy,
+  recipeDrift,
   recipeUpdate,
   resetToApplied,
   resolveRecipeChoice,
@@ -136,12 +137,39 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
     expect(recipeUpdate(edit(opened.form))?.patch).toEqual({ contentPack: { ...RECIPE.contentPack, clipCountTarget: 9 }, expectedRevision: RECIPE.revision });
   });
 
-  test("a fresh Commit that changed the applied Recipe's brand keeps the Recipe, so Update recipe can save the brand", () => {
+  test("a fresh Commit that changed only the applied Recipe's brand opens Modified, through Resume and Reset, and Update recipe saves the brand", () => {
+    const storage = memoryStorage();
+    const otherProject = { brandProfileId: OTHER_BRAND, brandTemplateId: OTHER_LOOK };
+    const savesBrand = { brandProfileId: OTHER_BRAND, expectedRevision: RECIPE.revision };
     const first = initialRecipeForm(context());
     const changed = { ...first, settings: { ...first.settings, brandProfileId: OTHER_BRAND }, brandTemplateId: OTHER_LOOK };
-    const opened = committedConfigure(changed, draft, { brandProfileId: OTHER_BRAND, brandTemplateId: OTHER_LOOK });
+    // The picker shows Update recipe only for a Modified form, and Update recipe sends `recipeUpdate`.
+    const shown = (form: UploadRecipeFormState) => [recipeDrift(form, context()).kind, recipeUpdate(form)?.patch];
+    const opened = committedConfigure(changed, draft, otherProject);
     expect(opened.form.applied?.source).toEqual({ kind: "recipe", recipe: RECIPE });
-    expect(recipeUpdate(opened.form)?.patch).toEqual({ brandProfileId: OTHER_BRAND, expectedRevision: RECIPE.revision });
+    expect(shown(opened.form)).toEqual(["modified", savesBrand]);
+    expect(shown(resetToApplied(opened.form, context()))).toEqual(["modified", savesBrand]);
+    // A reload in the same tab, as Configure writes the record and Resume reads it.
+    writeLinkRecipeDraft("p", opened.kept, storage);
+    const resumed = resumedRecipeForm(draft, { ...resumedLinkRecipe("p", OTHER_BRAND, storage), brandTemplateId: OTHER_LOOK });
+    expect(resumed.applied?.source).toEqual({ kind: "recipe", recipe: RECIPE });
+    expect(shown(resumed)).toEqual(["modified", savesBrand]);
+    const reset = resetToApplied(resumed, context());
+    expect([reset.settings.brandProfileId, reset.brandTemplateId]).toEqual([OTHER_BRAND, OTHER_LOOK]);
+    expect(shown(reset)).toEqual(["modified", savesBrand]);
+    // Reset writes its form back to the tab, and a second reload still has the Recipe's own brand to measure against.
+    writeLinkRecipeDraft("p", { applied: reset.applied, brandProfileId: reset.settings.brandProfileId }, storage);
+    expect(shown(resumedRecipeForm(draft, resumedLinkRecipe("p", OTHER_BRAND, storage)))).toEqual(["modified", savesBrand]);
+  });
+
+  test("a Configure whose brand matches the Recipe stays Applied after Resume and Reset", () => {
+    const storage = memoryStorage();
+    const opened = committedConfigure(initialRecipeForm(context()), draft, project);
+    expect(recipeDrift(opened.form, context()).kind).toBe("applied");
+    writeLinkRecipeDraft("p", opened.kept, storage);
+    const resumed = resumedRecipeForm(draft, resumedLinkRecipe("p", BRAND, storage));
+    expect(recipeDrift(resumed, context()).kind).toBe("applied");
+    expect(recipeDrift(resetToApplied(edit(resumed), context()), context()).kind).toBe("applied");
   });
 
   test("Reset, Apply latest and choosing another Recipe keep the frozen brand and look", () => {
@@ -150,10 +178,12 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
     const reset = resetToApplied(edit(form), context());
     expect([reset.settings.brandProfileId, reset.brandTemplateId, reset.settings.clip.clipCountTarget]).toEqual([BRAND, LOOK, RECIPE.contentPack.clipCountTarget]);
     // The Recipe moved to the other brand since it was applied: Apply latest takes its settings, not its brand.
+    // The latest revision is the new baseline, so the Project's brand now differs from it and Update recipe would write it back.
     const latest = applyRecipeChoice(form, { kind: "recipe", id: RECIPE.id }, context([MOVED, OTHER]));
     expect(latest.applied?.source).toEqual({ kind: "recipe", recipe: MOVED });
     expect([latest.settings.brandProfileId, latest.brandTemplateId]).toEqual([BRAND, LOOK]);
-    expect(recipeUpdate(edit(latest))?.patch.brandProfileId).toBeUndefined();
+    expect(recipeDrift(latest, context()).kind).toBe("modified");
+    expect(recipeUpdate(latest)?.patch).toEqual({ brandProfileId: BRAND, expectedRevision: MOVED.revision });
     const other = applyRecipeChoice(form, { kind: "recipe", id: OTHER.id }, context());
     expect([other.settings.brandProfileId, other.brandTemplateId]).toEqual([BRAND, LOOK]);
     const copy = recipeCopy(other, "Copy", rights);

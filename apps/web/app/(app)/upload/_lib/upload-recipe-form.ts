@@ -36,7 +36,11 @@ export type RecipeSource =
 /** The applied Recipe, kept as it was when applied (revision included), and what applying it filled in. */
 export interface AppliedRecipe {
   source: RecipeSource;
-  /** The form as applying filled it, with the brand the form could take. */
+  /**
+   * The form as the Recipe fills it, with the Recipe's own brand as far as
+   * this Workspace can take it. Configure keeps the Project's frozen brand in
+   * the form instead, so its brand is measured against this one.
+   */
   settings: RecipeFormSettings;
 }
 
@@ -150,14 +154,14 @@ function withBrand(state: UploadRecipeFormState, settings: RecipeFormSettings, c
 }
 
 function applySource(state: UploadRecipeFormState, source: RecipeSource, context: UploadRecipeContext): UploadRecipeFormState {
-  const sourceSettings = sourceFormSettings(source, context);
+  const sourceFilled = withBrand(state, sourceFormSettings(source, context), context);
   const filled = state.brandFrozen
-    ? { settings: { ...sourceSettings, brandProfileId: state.settings.brandProfileId }, brandTemplateId: state.brandTemplateId }
-    : withBrand(state, sourceSettings, context);
+    ? { settings: { ...sourceFilled.settings, brandProfileId: state.settings.brandProfileId }, brandTemplateId: state.brandTemplateId }
+    : sourceFilled;
   return {
     ...state,
     ...filled,
-    applied: { source, settings: filled.settings },
+    applied: { source, settings: sourceFilled.settings },
     basePack: sourceRecipe(source).contentPack,
     skipFinishing: false,
   };
@@ -228,13 +232,20 @@ export type RecipeDrift =
   /** No Recipe; `changed` when the settings differ from the plain ones. */
   | { kind: "none"; changed: boolean };
 
+/**
+ * Modified when the form's fields differ from the applied snapshot. Before
+ * Commit a brand change never counts. In Configure the brand is the one the
+ * Project froze, which can differ from the applied Recipe's own brand: that is
+ * a change Update recipe saves, so it counts. A starter has no brand of its own.
+ */
 export function recipeDrift(state: UploadRecipeFormState, context: Pick<UploadRecipeContext, "initialMode">): RecipeDrift {
   if (!state.applied) {
     const changed = hasRecipeEdits(recipeEdits(state.settings, { languageCode: null, contentPack: blankContentPack(context.initialMode) }));
     return { kind: "none", changed };
   }
-  const { source } = state.applied;
-  return { kind: hasRecipeEdits(recipeEdits(state.settings, sourceRecipe(source))) ? "modified" : "applied", source };
+  const { source, settings } = state.applied;
+  const brandChanged = state.brandFrozen === true && source.kind === "recipe" && state.settings.brandProfileId !== settings.brandProfileId;
+  return { kind: brandChanged || hasRecipeEdits(recipeEdits(state.settings, sourceRecipe(source))) ? "modified" : "applied", source };
 }
 
 /**

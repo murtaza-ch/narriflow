@@ -5,10 +5,11 @@ import { type AppliedRecipe, resolveRecipeChoice, resumedRecipeForm, sourceRecip
 /**
  * The Recipe a link import was set up from, kept in this tab's session
  * storage beside the server's draft pack. The draft holds the settings; this
- * holds which Recipe revision they came from and the brand chosen at Commit,
- * so a reloaded Configure still offers Modified, Reset, Update recipe and
- * Save as new. A per-viewer convenience: storage may be missing or throw, and
- * Configure then reopens with no Recipe.
+ * holds which Recipe revision they came from, the brand that Recipe filled in
+ * (what Configure's frozen brand is measured against), and the brand chosen at
+ * Commit, so a reloaded Configure still offers Modified, Reset, Update recipe
+ * and Save as new. A per-viewer convenience: storage may be missing or throw,
+ * and Configure then reopens with no Recipe.
  */
 export interface KeptLinkRecipe {
   applied: AppliedRecipe | null;
@@ -33,6 +34,7 @@ export function writeLinkRecipeDraft(key: string, kept: KeptLinkRecipe, storage:
   const source = kept.applied?.source;
   const value = {
     brandProfileId: kept.brandProfileId,
+    appliedBrandProfileId: kept.applied?.settings.brandProfileId ?? null,
     recipe: source?.kind === "recipe" ? source.recipe : null,
     starterId: source?.kind === "starter" ? source.starter.id : null,
   };
@@ -47,16 +49,16 @@ export function readLinkRecipeDraft(key: string, storage: Storage | null = sessi
   try {
     const raw = storage?.getItem(key);
     if (!raw) return null;
-    const value = JSON.parse(raw) as { brandProfileId?: unknown; recipe?: unknown; starterId?: unknown };
+    const value = JSON.parse(raw) as { brandProfileId?: unknown; appliedBrandProfileId?: unknown; recipe?: unknown; starterId?: unknown };
     const brandProfileId = typeof value.brandProfileId === "string" ? value.brandProfileId : null;
+    const appliedBrandProfileId = typeof value.appliedBrandProfileId === "string" ? value.appliedBrandProfileId : null;
     const recipe = value.recipe ? recipeSnapshotSchema.safeParse(value.recipe) : null;
     const source = recipe?.success
       ? ({ kind: "recipe", recipe: recipe.data } as const)
       : typeof value.starterId === "string"
         ? resolveRecipeChoice({ kind: "starter", id: value.starterId }, [])
         : null;
-    // Configure doesn't change the brand, so it is the one the Recipe was applied with.
-    const applied = source ? { source, settings: { ...recipeFormSettings(sourceRecipe(source)), brandProfileId } } : null;
+    const applied = source ? { source, settings: { ...recipeFormSettings(sourceRecipe(source)), brandProfileId: appliedBrandProfileId } } : null;
     return { applied, brandProfileId };
   } catch {
     return null;
