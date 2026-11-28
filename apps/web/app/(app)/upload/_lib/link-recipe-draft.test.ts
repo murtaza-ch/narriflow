@@ -61,6 +61,26 @@ describe("the Recipe a link import was set up from", () => {
   });
 });
 
+describe("a record written by the previous build", () => {
+  test("has no applied brand, so it is dropped and Configure resumes from the server draft and the frozen brand", () => {
+    const storage = memoryStorage();
+    // The literal shape the previous build wrote: no `appliedBrandProfileId`.
+    storage.setItem("old", JSON.stringify({ brandProfileId: BRAND, recipe: RECIPE, starterId: null }));
+    expect(readLinkRecipeDraft("old", storage)).toBeNull();
+    const kept = resumedLinkRecipe("old", BRAND, storage);
+    expect(kept).toEqual({ applied: null, brandProfileId: BRAND });
+    const form = resumedRecipeForm({ languageCode: "en", contentPack: RECIPE.contentPack }, kept);
+    expect([form.settings.brandProfileId, form.applied, recipeUpdate(form)]).toEqual([BRAND, null, null]);
+    expect(recipeDrift(form, { initialMode: "clip" }).kind).toBe("none");
+    // An applied brand of the wrong type is no better.
+    storage.setItem("bad", JSON.stringify({ brandProfileId: BRAND, appliedBrandProfileId: 7, recipe: RECIPE, starterId: null }));
+    expect(readLinkRecipeDraft("bad", storage)).toBeNull();
+    // The current shape still round-trips, a null applied brand included.
+    writeLinkRecipeDraft("new", { applied: { source: { kind: "recipe", recipe: RECIPE }, settings: { ...recipeFormSettings(RECIPE), brandProfileId: null } }, brandProfileId: BRAND }, storage);
+    expect(readLinkRecipeDraft("new", storage)?.applied?.settings.brandProfileId).toBeNull();
+  });
+});
+
 describe("a resumed Configure in a tab with nothing stored", () => {
   test("keeps the brand the Project froze at Commit, so Save as recipe saves it", () => {
     const kept = resumedLinkRecipe("missing", BRAND, memoryStorage());
@@ -188,6 +208,34 @@ describe("Configure after a Commit, with the accepted Project's brand", () => {
     expect([other.settings.brandProfileId, other.brandTemplateId]).toEqual([BRAND, LOOK]);
     const copy = recipeCopy(other, "Copy", rights);
     expect("input" in copy && copy.input.brandProfileId).toBe(BRAND);
+  });
+
+  test("Reset keeps the applied baseline after the Recipe's brand stops being offered", () => {
+    const otherProject = { brandProfileId: OTHER_BRAND, brandTemplateId: OTHER_LOOK };
+    const first = initialRecipeForm(context());
+    const changed = { ...first, settings: { ...first.settings, brandProfileId: OTHER_BRAND }, brandTemplateId: OTHER_LOOK };
+    const opened = committedConfigure(changed, draft, otherProject);
+    // BRAND, the Recipe's own, is gone from the Workspace's brands.
+    const gone = { ...context(), brandProfiles: [{ id: OTHER_BRAND, defaultTemplateId: OTHER_LOOK }] };
+    const reset = resetToApplied(edit(opened.form), gone);
+    expect(reset.applied).toEqual(opened.form.applied);
+    expect([reset.settings.brandProfileId, reset.settings.clip.clipCountTarget]).toEqual([OTHER_BRAND, RECIPE.contentPack.clipCountTarget]);
+    expect(recipeDrift(reset, gone).kind).toBe("modified");
+    expect(recipeUpdate(reset)?.patch).toEqual({ brandProfileId: OTHER_BRAND, expectedRevision: RECIPE.revision });
+  });
+
+  test("Apply latest after a downgrade measures against the latest Recipe's own brand", () => {
+    const { form } = committedConfigure(initialRecipeForm(context()), draft, project);
+    expect(recipeDrift(form, context()).kind).toBe("applied");
+    // The plan no longer applies Brand Profiles; the Recipe and the Project are both still on BRAND.
+    const latestRecipe = { ...RECIPE, revision: 6 };
+    const downgraded = { ...context([latestRecipe, OTHER]), brandProfilesAvailable: false };
+    const latest = applyRecipeChoice(form, { kind: "recipe", id: RECIPE.id }, downgraded);
+    expect(latest.applied?.source).toEqual({ kind: "recipe", recipe: latestRecipe });
+    expect(latest.applied?.settings.brandProfileId).toBe(BRAND);
+    expect([latest.settings.brandProfileId, latest.brandTemplateId]).toEqual([BRAND, LOOK]);
+    expect(recipeDrift(latest, downgraded).kind).toBe("applied");
+    expect(recipeUpdate(latest)?.patch).toEqual({ expectedRevision: latestRecipe.revision });
   });
 
   test("the upload form before Commit still takes a Recipe's brand", () => {

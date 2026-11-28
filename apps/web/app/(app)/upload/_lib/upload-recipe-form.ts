@@ -37,9 +37,10 @@ export type RecipeSource =
 export interface AppliedRecipe {
   source: RecipeSource;
   /**
-   * The form as the Recipe fills it, with the Recipe's own brand as far as
-   * this Workspace can take it. Configure keeps the Project's frozen brand in
-   * the form instead, so its brand is measured against this one.
+   * The form as the Recipe fills it, with the Recipe's own brand: as far as
+   * this Workspace can take it before Commit, and as saved when Configure
+   * applies it. Configure keeps the Project's frozen brand in the form
+   * instead, so its brand is measured against this one.
    */
   settings: RecipeFormSettings;
 }
@@ -153,15 +154,22 @@ function withBrand(state: UploadRecipeFormState, settings: RecipeFormSettings, c
   return { settings, brandTemplateId: profile?.defaultTemplateId ?? null };
 }
 
+/**
+ * Fills the form from `source`. Before Commit the form and the baseline take the Recipe's brand as
+ * far as the Workspace can (`withBrand`). In Configure the frozen brand stays, and the baseline is
+ * the Recipe's own saved brand, whatever the Workspace offers now: the frozen brand is measured
+ * against what Update recipe would overwrite.
+ */
 function applySource(state: UploadRecipeFormState, source: RecipeSource, context: UploadRecipeContext): UploadRecipeFormState {
   const sourceFilled = withBrand(state, sourceFormSettings(source, context), context);
   const filled = state.brandFrozen
     ? { settings: { ...sourceFilled.settings, brandProfileId: state.settings.brandProfileId }, brandTemplateId: state.brandTemplateId }
     : sourceFilled;
+  const baseline = state.brandFrozen && source.kind === "recipe" ? { ...sourceFilled.settings, brandProfileId: source.recipe.brandProfileId } : sourceFilled.settings;
   return {
     ...state,
     ...filled,
-    applied: { source, settings: sourceFilled.settings },
+    applied: { source, settings: baseline },
     basePack: sourceRecipe(source).contentPack,
     skipFinishing: false,
   };
@@ -182,9 +190,11 @@ export function applyRecipeChoice(state: UploadRecipeFormState, choice: RecipeCh
   return applySource(state, source, context);
 }
 
-/** Puts the applied snapshot back, as it was applied. */
+/** Puts the applied snapshot back, as it was applied. In Configure its baseline stays as it is. */
 export function resetToApplied(state: UploadRecipeFormState, context: UploadRecipeContext): UploadRecipeFormState {
-  return state.applied ? applySource(state, state.applied.source, context) : applyRecipeChoice(state, null, context);
+  if (!state.applied) return applyRecipeChoice(state, null, context);
+  const reset = applySource(state, state.applied.source, context);
+  return state.brandFrozen ? { ...reset, applied: state.applied } : reset;
 }
 
 /** The plain form: no Recipe, the Workspace default brand when the plan can apply it. */

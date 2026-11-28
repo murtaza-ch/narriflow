@@ -9,7 +9,8 @@ import { type AppliedRecipe, resolveRecipeChoice, resumedRecipeForm, sourceRecip
  * (what Configure's frozen brand is measured against), and the brand chosen at
  * Commit, so a reloaded Configure still offers Modified, Reset, Update recipe
  * and Save as new. A per-viewer convenience: storage may be missing or throw,
- * and Configure then reopens with no Recipe.
+ * or hold a record without the applied brand, and Configure then reopens with
+ * no Recipe.
  */
 export interface KeptLinkRecipe {
   applied: AppliedRecipe | null;
@@ -50,8 +51,11 @@ export function readLinkRecipeDraft(key: string, storage: Storage | null = sessi
     const raw = storage?.getItem(key);
     if (!raw) return null;
     const value = JSON.parse(raw) as { brandProfileId?: unknown; appliedBrandProfileId?: unknown; recipe?: unknown; starterId?: unknown };
+    // A record without the applied Recipe's own brand (the previous build wrote none) cannot say what
+    // Configure is measured against: it is dropped, and Configure resumes from the server's draft.
+    const { appliedBrandProfileId } = value;
+    if (typeof appliedBrandProfileId !== "string" && appliedBrandProfileId !== null) return null;
     const brandProfileId = typeof value.brandProfileId === "string" ? value.brandProfileId : null;
-    const appliedBrandProfileId = typeof value.appliedBrandProfileId === "string" ? value.appliedBrandProfileId : null;
     const recipe = value.recipe ? recipeSnapshotSchema.safeParse(value.recipe) : null;
     const source = recipe?.success
       ? ({ kind: "recipe", recipe: recipe.data } as const)
