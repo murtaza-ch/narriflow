@@ -22,6 +22,9 @@ import { WordView } from "./word-view";
 const captionEmoji: RowEmojiSlot = (row, direction) => <StudioRowEmojiButtons spans={row.spans} direction={direction} />;
 const paragraphEmoji: ParagraphEmojiSlot = (row, direction, part) => <StudioParagraphEmojis spans={row.spans} direction={direction} part={part} />;
 
+/** Shown under Replace when the transcript changed between the search and the replace. */
+const STALE_REPLACE_NOTICE = "The transcript changed. Search again to replace.";
+
 /** A gap between captions shorter than this keeps the caption before it highlighted. */
 const CAPTION_GAP_HOLD_SEC = 1;
 
@@ -94,6 +97,8 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const [cursor, setCursor] = useState(-1);
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [replacement, setReplacement] = useState("");
+  // Set when a replace read a transcript that changed before it landed; the next edit of either field clears it.
+  const [replaceNotice, setReplaceNotice] = useState<string | null>(null);
   /** Reveal the current occurrence once the rows have caught up with an edit or a view change. */
   const revealPending = useRef(false);
   const query = normalizeSearchQuery(search);
@@ -146,7 +151,13 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const onSearchChange = useCallback((value: string) => {
     setSearch(value);
     setCursor(-1);
+    setReplaceNotice(null);
     revealPending.current = false;
+  }, []);
+
+  const onReplacementChange = useCallback((value: string) => {
+    setReplacement(value);
+    setReplaceNotice(null);
   }, []);
 
   const onStep = useCallback(
@@ -171,6 +182,7 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
     setSearch("");
     setCursor(-1);
     setReplaceOpen(false);
+    setReplaceNotice(null);
     revealPending.current = false;
   }, []);
 
@@ -203,14 +215,23 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
       reveal(next % occurrences.length);
       return;
     }
+    // A stale replace changed nothing: the query, the replacement and the current match stay.
+    if (replaceCaptionWords(slice, edits) === "stale") {
+      setReplaceNotice(STALE_REPLACE_NOTICE);
+      return;
+    }
+    setReplaceNotice(null);
     setCursor(next);
     revealPending.current = true;
-    replaceCaptionWords(slice, edits);
   }, [current, editsFor, occurrences, query, replaceCaptionWords, replacement, reveal, slice, view]);
 
   const onApplyAll = useCallback(() => {
     if (view !== "sentence" || occurrences.length === 0) return;
-    replaceCaptionWords(slice, editsFor(occurrences));
+    if (replaceCaptionWords(slice, editsFor(occurrences)) === "stale") {
+      setReplaceNotice(STALE_REPLACE_NOTICE);
+      return;
+    }
+    setReplaceNotice(null);
     setCursor(-1);
   }, [editsFor, occurrences, replaceCaptionWords, slice, view]);
 
@@ -246,7 +267,7 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
         replace={
           editingElsewhere
             ? null
-            : { open: replaceOpen, onToggle: onToggleReplace, value: replacement, onChange: setReplacement, onApply, onApplyAll }
+            : { open: replaceOpen, onToggle: onToggleReplace, value: replacement, onChange: onReplacementChange, onApply, onApplyAll, notice: replaceNotice }
         }
         tools={tools}
       />

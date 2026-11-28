@@ -628,7 +628,8 @@ interface StudioFields extends StudioState {
    *  marks, emojis and emphasis of the words it did not rewrite. An empty text deletes the row's words. */
   editCaptionRow: (row: CaptionRowAddress, text: string) => void;
   /** Find and replace: rewrites the source words each match covers (`sourceSpanEdits`, read from `slice`) as one undo step. */
-  replaceCaptionWords: (slice: readonly TranscriptUtterance[], edits: readonly { readonly row: CaptionRow; readonly text: string }[]) => void;
+  /** "stale" when `slice` is no longer the document's transcript: nothing was applied. */
+  replaceCaptionWords: (slice: readonly TranscriptUtterance[], edits: readonly { readonly row: CaptionRow; readonly text: string }[]) => "applied" | "stale";
   /** Adds a placeholder caption after a row, splitting its utterance there when needed. */
   addCaptionRowAfter: (row: CaptionRowAddress) => void;
   /** Deletes a row's words from the subtitles; the footage is not cut. */
@@ -1650,12 +1651,14 @@ export function StudioShell({
 
   // A row command is one undo step: its actions (the slice, then the censor marks and Word-Keyed
   // edits that follow its words) dispatched under one coalesce key.
-  const runCaptionRowCommand = useCallback((command: CaptionRowCommand) => {
+  const runCaptionRowCommand = useCallback((command: CaptionRowCommand): "applied" | "stale" => {
     const actions = captionRowCommandActions(getStudioDocument(), command);
-    if (actions.length === 0) return;
+    if (actions === "stale") return "stale";
+    if (actions.length === 0) return "applied";
     const coalesceKey = `caption-row:${crypto.randomUUID()}`;
     for (const action of actions) studioSession.dispatch({ type: "document.edit", action, coalesceKey });
     studioSession.dispatch({ type: "gesture.end" });
+    return "applied";
   }, [getStudioDocument, studioSession]);
 
   const editCaptionRow = useCallback((row: CaptionRowAddress, text: string) => runCaptionRowCommand({ type: "edit", row, text }), [runCaptionRowCommand]);

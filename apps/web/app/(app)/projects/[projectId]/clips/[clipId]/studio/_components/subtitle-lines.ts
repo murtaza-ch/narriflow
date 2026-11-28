@@ -143,19 +143,26 @@ function rowUnits(text: string, old: readonly TranscriptWord[]): { units: Paragr
 /**
  * The time a row's new words share: its words' own spans, plus the gap between two of them when no
  * other word (a cut or hidden one) sits between them. Without such words it is one span from the
- * first word's start to the last word's end, so a new word never lands inside a cut.
+ * first word's start to the last word's end, so a new word never lands inside a cut. Each span ends
+ * by the next kept word's start (`nextStartSec` after the row), so the new words stay before it, in
+ * order, and composition never bounds one of their cues to nothing.
  */
-function rowSpans(words: readonly TranscriptWord[], indices: readonly number[]): [number, number][] {
-  const spans: [number, number][] = [];
+function rowSpans(words: readonly TranscriptWord[], indices: readonly number[], nextStartSec: number): [number, number][] {
+  const spans: { start: number; end: number; last: number }[] = [];
   indices.forEach((at, position) => {
     const word = words[at]!;
     const last = spans.at(-1);
     const joins = position > 0 && indices[position - 1] === at - 1 && last !== undefined;
-    if (joins) last[1] = Math.max(last[1], word.endSec);
-    else spans.push([word.startSec, Math.max(word.startSec, word.endSec)]);
+    if (joins) {
+      last.end = Math.max(last.end, word.endSec);
+      last.last = at;
+    } else spans.push({ start: word.startSec, end: Math.max(word.startSec, word.endSec), last: at });
   });
-  return spans;
+  return spans.map(({ start, end, last }) => [start, Math.max(start, Math.min(end, words[last + 1]?.startSec ?? nextStartSec))]);
 }
+
+/** The shortest share a new word gets; with less, the row's new text stays one timed word. */
+const MIN_NEW_WORD_SEC = 0.05;
 
 /** `count` even shares of the spans' total time; a share never crosses from one span into the next. */
 function evenTimes(spans: readonly [number, number][], count: number): { startSec: number; endSec: number }[] {
@@ -220,8 +227,14 @@ export function replaceCaptionRowText(lines: TranscriptUtterance[], row: Caption
     });
     return UNCHANGED(lines.map((line, index) => (index === row.utterance ? withWords(line, words) : line)), keysOf(old));
   }
-  const times = evenTimes(rowSpans(utterance.words, row.words), units.length);
-  const created: TranscriptWord[] = units.map((unit, position) => {
+  const next = lines[row.utterance + 1];
+  const nextStartSec = next ? Math.min(next.startSec, next.words[0]?.startSec ?? next.startSec) : Number.POSITIVE_INFINITY;
+  const spans = rowSpans(utterance.words, row.words, nextStartSec);
+  const total = spans.reduce((sum, [start, end]) => sum + (end - start), 0);
+  // Too little time for each new word to show: the text is one word over it, so no cue is lost.
+  const shown = total / units.length < MIN_NEW_WORD_SEC ? [{ word: joinTranscriptWords(units) }] : units;
+  const times = evenTimes(spans, shown.length);
+  const created: TranscriptWord[] = shown.map((unit, position) => {
     const spaceBefore = position === 0 ? old[0]!.spaceBefore : unit.spaceBefore;
     return { word: unit.word, ...(spaceBefore === undefined ? {} : { spaceBefore }), ...times[position]!, confidence: null };
   });
@@ -351,9 +364,11 @@ export function mergeCaptionRowWithNext(
 
 /**
  * A merged caption's entry after an edit rewrote some of its words (`replaceCaptionRowText` on
- * `row`, whose words were `words` before it): an end that was one of those words moves to the first
- * or last word now there, or to the caption's next kept word when they were deleted. A caption left
- * with one word is no longer merged. The same object when no entry changes.
+ * `row`, whose words were `words` before it). An end is the word composition resolves its Word Key
+ * to (the last word with that key, as `mergedCaptionRanges` reads it); only an end that is one of the
+ * edited words moves: to the first or last word now there, or, when they were deleted, to the
+ * caption's next kept word. A caption left with one word is no longer merged. The same object when
+ * no entry changes.
  */
 export function followMergedWords(
   merges: CaptionMerges | undefined,
@@ -361,20 +376,38 @@ export function followMergedWords(
   row: CaptionRow,
   after: readonly string[],
 ): CaptionMerges | undefined {
-  const [first, last] = [row.words[0], row.words.at(-1)];
-  if (!merges || first === undefined || last === undefined) return merges;
-  const [fromKey, toKey] = [captionWordKey(words[first]!.startSec), captionWordKey(words[last]!.startSec)];
-  const outside = (at: number) => (words[at] ? captionWordKey(words[at].startSec) : undefined);
+  if (!merges || row.words.length === 0) return merges;
+  const keyAt = (at: number) => captionWordKey(words[at]!.startSec);
+  // Rewritten in place: every word keeps its key.
+  if (after.length === row.words.length && after.every((key, position) => key === keyAt(row.words[position]!))) return merges;
+  const indexByKey = new Map(words.map((word, index) => [captionWordKey(word.startSec), index]));
+  const edited = new Set(row.words);
+  const kept = (from: number, step: 1 | -1) => {
+    for (let at = from + step; at >= 0 && at < words.length; at += step) if (!edited.has(at)) return at;
+    return undefined;
+  };
   let changed = false;
   const next: Record<string, string> = {};
   for (const [from, to] of Object.entries(merges)) {
-    const start = from === fromKey ? (after[0] ?? (to === toKey ? undefined : outside(last + 1))) : from;
-    const end = to === toKey ? (after.at(-1) ?? (from === fromKey ? undefined : outside(first - 1))) : to;
-    if (start === from && end === to) next[from] = to;
-    else {
-      changed = true;
-      if (start !== undefined && end !== undefined && start !== end) next[start] = end;
+    const [first, last] = [indexByKey.get(from), indexByKey.get(to)];
+    const [startEdited, endEdited] = [first !== undefined && edited.has(first), last !== undefined && edited.has(last)];
+    if (first === undefined || last === undefined || (!startEdited && !endEdited)) {
+      next[from] = to;
+      continue;
     }
+    changed = true;
+    let start: string | undefined = from;
+    let end: string | undefined = to;
+    if (after.length > 0) {
+      if (startEdited) start = after[0];
+      if (endEdited) end = after.at(-1);
+    } else {
+      const startAt = startEdited ? kept(first, 1) : first;
+      const endAt = endEdited ? kept(last, -1) : last;
+      if (startAt === undefined || endAt === undefined || startAt >= endAt) continue;
+      [start, end] = [keyAt(startAt), keyAt(endAt)];
+    }
+    if (start !== undefined && end !== undefined && start !== end) next[start] = end;
   }
   return changed ? next : merges;
 }

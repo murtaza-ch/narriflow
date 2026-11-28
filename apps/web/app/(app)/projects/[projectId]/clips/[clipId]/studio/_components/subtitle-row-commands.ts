@@ -27,8 +27,11 @@ export type CaptionRowCommand =
 
 type RowsDocument = Pick<EditorDocument, "transcriptSlice" | "censorSegments" | "studioEdits">;
 
-/** The actions of one row command; empty when its rows are gone or nothing changes. */
-export function captionRowCommandActions(document: RowsDocument, command: CaptionRowCommand): TranscriptEditAction[] {
+/**
+ * The actions of one row command; empty when its rows are gone or nothing changes. A replace read
+ * from another transcript than the document's is "stale": nothing is applied, and the panel says so.
+ */
+export function captionRowCommandActions(document: RowsDocument, command: CaptionRowCommand): TranscriptEditAction[] | "stale" {
   if (command.type === "replace") return replaceWordsActions(document, command.slice, command.edits);
   const slice = document.transcriptSlice;
   const row = resolveCaptionRow(slice, command.row);
@@ -57,14 +60,15 @@ export function captionRowCommandActions(document: RowsDocument, command: Captio
 /**
  * Several word edits as one: each edit rewrites exactly its words (`replaceCaptionRowText`) on one
  * working slice, last first, so an edit never moves the words of one still to come. Words outside the
- * edits keep their times. Edits read from another transcript than the document's are no action.
+ * edits keep their times. Edits read from another transcript than the document's are stale.
  */
 function replaceWordsActions(
   document: RowsDocument,
   base: readonly TranscriptUtterance[],
   edits: readonly { readonly row: CaptionRow; readonly text: string }[],
-): TranscriptEditAction[] {
-  if (base !== document.transcriptSlice || edits.length === 0) return [];
+): TranscriptEditAction[] | "stale" {
+  if (base !== document.transcriptSlice) return "stale";
+  if (edits.length === 0) return [];
   let slice = document.transcriptSlice;
   let merges = document.studioEdits.captionMerges;
   const movedKeys = new Map<string, string>();

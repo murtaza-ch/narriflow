@@ -40,6 +40,8 @@ export interface TranscriptReplaceState {
   readonly onChange: (value: string) => void;
   readonly onApply: () => void;
   readonly onApplyAll: () => void;
+  /** Why the last Apply changed nothing, shown under the field until either field changes. */
+  readonly notice?: string | null;
 }
 
 export interface TranscriptTools {
@@ -364,6 +366,11 @@ function FindRow({ find, replace, tools }: { find: TranscriptFindState; replace:
             Apply to all
           </ApplyButton>
         </Flex>
+      ) : null}
+      {finding && replace && replaceOpen ? (
+        <Text role="status" aria-live="polite" fontSize="12px" color="studio.fgMuted" ps="33px" pe="8px" pb={replace.notice ? "4px" : "0"}>
+          {replace.notice ?? ""}
+        </Text>
       ) : null}
     </Box>
   );
