@@ -130,7 +130,7 @@ describe("Replace", () => {
   test("a merged caption stays merged, as a row edit keeps it", () => {
     const document = documentOf(PARTY);
     const rows = captionRows(document, "en");
-    const merged = run(document, { type: "merge-next", row: rows[1]!.address, next: rows[1]!.next! });
+    const merged = run(document, { type: "merge-next", slice: document.transcriptSlice, row: rows[1]!.source, next: rows[1]!.next! });
     expect(texts(merged)).toEqual(["We threw", "a huge party for the whole team.", "Everyone came."]);
     const replaced = run(merged, replaceAll(merged, "huge", "really huge"));
     expect(texts(replaced)).toEqual(["We threw", "a really huge party for the whole team.", "Everyone came."]);

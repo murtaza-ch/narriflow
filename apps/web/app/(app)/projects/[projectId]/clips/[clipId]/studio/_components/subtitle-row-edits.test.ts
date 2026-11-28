@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { deriveCaptionLines } from "@narriflow/composition-plan";
 import {
+  applyEditorAction,
   applyWithHistory,
   autoCensorWordId,
   buildClipCutPlan,
@@ -18,12 +19,12 @@ import {
 import { captionEmojiWords, placeCaptionEmojis } from "./emoji/caption-emoji-words";
 import {
   addCaptionRowAfter,
-  captionRowAddress,
   deleteCaptionRow,
   replaceCaptionRowText,
-  resolveCaptionRow,
   type CaptionRow,
 } from "./subtitle-lines";
+import { captionRowCommandActions } from "./subtitle-row-commands";
+import { captionRows } from "./transcript/transcript-rows";
 import { carryCensorWordIds, moveWordKeyedEdits, transcriptEditActions } from "./subtitle-word-carry";
 
 type Word = [word: string, startSec: number, endSec: number];
@@ -161,27 +162,54 @@ describe("caption row edits", () => {
     }
   });
 
-  test("an address taken before a neighbour's edit still finds the row's words", () => {
-    const address = captionRowAddress(lines, { utterance: 0, words: [6, 7, 8] });
-    const { lines: edited } = replaceCaptionRowText(lines, middle, "big party just for");
-    expect(resolveCaptionRow(edited, address)).toEqual({ utterance: 0, words: [7, 8, 9] });
-    const split = addCaptionRowAfter(edited, { utterance: 0, words: [0, 1, 2] });
-    expect(resolveCaptionRow(split, address)).toEqual({ utterance: 2, words: [4, 5, 6] });
-    expect(resolveCaptionRow(deleteCaptionRow(lines, { utterance: 0, words: [6, 7, 8] }), address)).toBeNull();
+  test("a row command read from another transcript is stale: nothing is applied", () => {
+    const document = editorDocumentSchema.parse({
+      version: 1, clipStartSec: 0, clipEndSec: 6, captionPreset: captionPresetSchema.parse({ wordsPerCue: 3 }),
+      transcriptSlice: lines, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    });
+    const slice = document.transcriptSlice;
+    const row = { utterance: 0, words: [6, 7, 8] };
+    // A neighbour's edit landed after the row was shown: its indices no longer name the same words.
+    const neighbour = { ...document, transcriptSlice: replaceCaptionRowText(slice, middle, "big party just for").lines };
+    for (const command of [
+      { type: "edit", slice, row, text: "x" },
+      { type: "add-after", slice, row },
+      { type: "delete", slice, row },
+      { type: "merge-next", slice, row, next: { utterance: 1, words: [0, 1] } },
+    ] as const) {
+      expect(captionRowCommandActions(neighbour, command)).toBe("stale");
+      expect(captionRowCommandActions(document, command)).not.toBe("stale");
+    }
   });
 
-  test("a row of words that share a Word Key resolves to each of them, and its edit rewrites both", () => {
-    // A zero-length word and the next at the same start: one caption, two words, one key.
+  test("a row that holds only the later of two tied words, after a scene, edits that word", () => {
+    // "Yeah" is zero-length and "Listen" starts with it: one cue, which a scene at 1.08 s cuts so the
+    // row after the scene shows only "Listen". Both words have one Word Key.
+    const tied = [utterance(0, [["Yeah", 1.0, 1.0], ["Listen", 1.0, 1.3]])];
+    const document = editorDocumentSchema.parse({
+      version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
+      transcriptSlice: tied, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      sceneBlocks: [{
+        schemaVersion: 1, id: "8ab9d330-688f-4574-932c-27ac66124500", anchorSec: 1.08, durationSec: 1,
+        content: { kind: "color", color: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,
+      }],
+    });
+    const rows = captionRows(document, "en");
+    expect(rows.map((row) => [row.text, row.source.words])).toEqual([["Yeah Listen", [0, 1]], ["Listen", [1]]]);
+    const actions = captionRowCommandActions(document, { type: "edit", slice: document.transcriptSlice, row: rows[1]!.source, text: "Look" });
+    if (actions === "stale") throw new Error("stale");
+    const edited = actions.reduce(applyEditorAction, document);
+    expect(edited.transcriptSlice[0]!.words.map((word) => word.word)).toEqual(["Yeah", "Look"]);
+  });
+
+  test("a row of words that share a Word Key edits each of them", () => {
     const tied = [utterance(0, [["is", 1.0, 1.2], ["pathetic.", 1.5, 1.5], ["That's", 1.5, 1.8], ["it", 1.9, 2.2]])];
     const rows = deriveCaptionLines(editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1 }),
       transcriptSlice: tied, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
     }));
     expect(rows.map((row) => row.words)).toEqual([[0], [1, 2], [3]]);
-    const address = captionRowAddress(tied, { utterance: 0, words: [1, 2] });
-    expect(address.keys).toEqual([key(1.5), key(1.5)]);
-    expect(resolveCaptionRow(tied, address)).toEqual({ utterance: 0, words: [1, 2] });
-    const { lines: edited } = replaceCaptionRowText(tied, resolveCaptionRow(tied, address)!, "sad. This");
+    const { lines: edited } = replaceCaptionRowText(tied, { utterance: 0, words: rows[1]!.words }, "sad. This");
     expect(edited[0]!.words.map((word) => word.word)).toEqual(["is", "sad.", "This", "it"]);
   });
 });

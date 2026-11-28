@@ -5,37 +5,43 @@ import {
   followMergedWords,
   mergeCaptionRowWithNext,
   replaceCaptionRowText,
-  resolveCaptionRow,
   type CaptionRow,
-  type CaptionRowAddress,
 } from "./subtitle-lines";
 import { transcriptEditActions, type TranscriptEditAction } from "./subtitle-word-carry";
 
 // The Sentence view's row commands as document actions. The Studio and the prototype dispatch
 // them the same way: under one coalesce key, so each command is one undo step.
 
+/**
+ * Each command names its rows by index into `slice`, the transcript they were read from, as the rows
+ * on screen show them (`captionRows`).
+ */
 export type CaptionRowCommand =
-  | { readonly type: "edit"; readonly row: CaptionRowAddress; readonly text: string }
-  | { readonly type: "add-after"; readonly row: CaptionRowAddress }
-  | { readonly type: "delete"; readonly row: CaptionRowAddress }
-  | { readonly type: "merge-next"; readonly row: CaptionRowAddress; readonly next: CaptionRowAddress }
-  /**
-   * Find and replace (`sourceSpanEdits`): the source words each match covers and their new text, in
-   * source order, by index into `slice`, the transcript they were read from.
-   */
+  | { readonly type: "edit"; readonly slice: readonly TranscriptUtterance[]; readonly row: CaptionRow; readonly text: string }
+  | { readonly type: "add-after"; readonly slice: readonly TranscriptUtterance[]; readonly row: CaptionRow }
+  | { readonly type: "delete"; readonly slice: readonly TranscriptUtterance[]; readonly row: CaptionRow }
+  | { readonly type: "merge-next"; readonly slice: readonly TranscriptUtterance[]; readonly row: CaptionRow; readonly next: CaptionRow }
+  /** Find and replace (`sourceSpanEdits`): the source words each match covers and their new text, in source order. */
   | { readonly type: "replace"; readonly slice: readonly TranscriptUtterance[]; readonly edits: readonly { readonly row: CaptionRow; readonly text: string }[] };
 
 type RowsDocument = Pick<EditorDocument, "transcriptSlice" | "censorSegments" | "studioEdits">;
 
+/** The row, when every word it names is in the slice. */
+const inSlice = (slice: readonly TranscriptUtterance[], row: CaptionRow) => {
+  const words = slice[row.utterance]?.words;
+  return words !== undefined && (row.words.length === 0) === (words.length === 0) && row.words.every((at) => words[at] !== undefined);
+};
+
 /**
- * The actions of one row command; empty when its rows are gone or nothing changes. A replace read
+ * The actions of one row command; empty when its rows are gone or nothing changes. A command read
  * from another transcript than the document's is "stale": nothing is applied, and the panel says so.
  */
 export function captionRowCommandActions(document: RowsDocument, command: CaptionRowCommand): TranscriptEditAction[] | "stale" {
-  if (command.type === "replace") return replaceWordsActions(document, command.slice, command.edits);
+  if (command.slice !== document.transcriptSlice) return "stale";
+  if (command.type === "replace") return replaceWordsActions(document, command.edits);
   const slice = document.transcriptSlice;
-  const row = resolveCaptionRow(slice, command.row);
-  if (!row) return [];
+  const { row } = command;
+  if (!inSlice(slice, row)) return [];
   switch (command.type) {
     case "edit": {
       const edit = replaceCaptionRowText(slice, row, command.text);
@@ -48,8 +54,7 @@ export function captionRowCommandActions(document: RowsDocument, command: Captio
     case "delete":
       return transcriptEditActions(document, deleteCaptionRow(slice, row), new Map());
     case "merge-next": {
-      const next = resolveCaptionRow(slice, command.next);
-      const merged = next && mergeCaptionRowWithNext(slice, row, next, document.studioEdits.captionMerges);
+      const merged = inSlice(slice, command.next) && mergeCaptionRowWithNext(slice, row, command.next, document.studioEdits.captionMerges);
       if (!merged) return [];
       const studioEdits = merged.merges === document.studioEdits.captionMerges ? document.studioEdits : withMerges(document.studioEdits, merged.merges);
       return transcriptEditActions(document, merged.lines, new Map(), studioEdits);
@@ -60,14 +65,9 @@ export function captionRowCommandActions(document: RowsDocument, command: Captio
 /**
  * Several word edits as one: each edit rewrites exactly its words (`replaceCaptionRowText`) on one
  * working slice, last first, so an edit never moves the words of one still to come. Words outside the
- * edits keep their times. Edits read from another transcript than the document's are stale.
+ * edits keep their times.
  */
-function replaceWordsActions(
-  document: RowsDocument,
-  base: readonly TranscriptUtterance[],
-  edits: readonly { readonly row: CaptionRow; readonly text: string }[],
-): TranscriptEditAction[] | "stale" {
-  if (base !== document.transcriptSlice) return "stale";
+function replaceWordsActions(document: RowsDocument, edits: readonly { readonly row: CaptionRow; readonly text: string }[]): TranscriptEditAction[] {
   if (edits.length === 0) return [];
   let slice = document.transcriptSlice;
   let merges = document.studioEdits.captionMerges;
@@ -90,18 +90,16 @@ function replaceWordsActions(
  */
 export function mergeCrossesSceneSplit(
   slice: readonly TranscriptUtterance[],
-  row: CaptionRowAddress,
-  next: CaptionRowAddress,
+  row: CaptionRow,
+  next: CaptionRow,
   segments: readonly { readonly id: string; readonly startSec: number }[],
   clipStartSec: number,
 ): boolean {
-  const first = resolveCaptionRow(slice, row);
-  const second = resolveCaptionRow(slice, next);
-  if (!first || !second) return false;
-  const firstLine = slice[first.utterance]!;
-  const secondLine = slice[second.utterance]!;
-  const seamStart = (firstLine.words[first.words.at(-1) ?? -1]?.endSec ?? firstLine.endSec) - clipStartSec;
-  const seamEnd = (secondLine.words[second.words[0] ?? -1]?.startSec ?? secondLine.startSec) - clipStartSec;
+  const firstLine = slice[row.utterance];
+  const secondLine = slice[next.utterance];
+  if (!firstLine || !secondLine) return false;
+  const seamStart = (firstLine.words[row.words.at(-1) ?? -1]?.endSec ?? firstLine.endSec) - clipStartSec;
+  const seamEnd = (secondLine.words[next.words[0] ?? -1]?.startSec ?? secondLine.startSec) - clipStartSec;
   return segments.some((segment) => segment.id.includes("-b") && segment.startSec >= seamStart - 0.02 && segment.startSec <= seamEnd + 0.02);
 }
 

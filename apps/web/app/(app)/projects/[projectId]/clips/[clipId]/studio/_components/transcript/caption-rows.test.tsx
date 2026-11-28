@@ -12,7 +12,7 @@ import { transcriptFixtureDocument, type TranscriptFixtureOptions } from "./tran
 import { captionRows } from "./transcript-rows";
 
 const noop = () => undefined;
-const actions: CaptionRowActions = { seek: noop, edit: noop, addAfter: noop, remove: noop };
+const actions: CaptionRowActions = { seek: noop, edit: () => noop, addAfter: noop, remove: noop, mergeNext: noop };
 
 /** The emoji store the panel publishes, over a fixture document. */
 function emojiSlot(document: EditorDocument, readOnly: boolean): RowEmojiSlot {

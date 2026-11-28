@@ -116,7 +116,6 @@ import {
   labelForTimelineSegment,
   replaceSubtitleParagraphText,
   type CaptionRow,
-  type CaptionRowAddress,
 } from "./subtitle-lines";
 import { captionRowCommandActions, mergeCrossesSceneSplit, type CaptionRowCommand } from "./subtitle-row-commands";
 import type { TimelineSegment } from "./studio-types";
@@ -624,18 +623,19 @@ interface StudioFields extends StudioState {
   autoLayoutAnalysisStatus: "available" | "pending" | "failed";
   utterances: TranscriptUtterance[];
   updateParagraphText: (indices: number[], newText: string) => void;
+  // The caption row commands name rows by index into `slice`, the transcript they were read from. Each
+  // returns "stale" when `slice` is no longer the document's transcript: nothing was applied.
   /** Rewrites one caption row's words (`replaceCaptionRowText`) as one undo step, carrying censor
    *  marks, emojis and emphasis of the words it did not rewrite. An empty text deletes the row's words. */
-  editCaptionRow: (row: CaptionRowAddress, text: string) => void;
-  /** Find and replace: rewrites the source words each match covers (`sourceSpanEdits`, read from `slice`) as one undo step. */
-  /** "stale" when `slice` is no longer the document's transcript: nothing was applied. */
+  editCaptionRow: (slice: readonly TranscriptUtterance[], row: CaptionRow, text: string) => "applied" | "stale";
+  /** Find and replace: rewrites the source words each match covers (`sourceSpanEdits`) as one undo step. */
   replaceCaptionWords: (slice: readonly TranscriptUtterance[], edits: readonly { readonly row: CaptionRow; readonly text: string }[]) => "applied" | "stale";
   /** Adds a placeholder caption after a row, splitting its utterance there when needed. */
-  addCaptionRowAfter: (row: CaptionRowAddress) => void;
+  addCaptionRowAfter: (slice: readonly TranscriptUtterance[], row: CaptionRow) => "applied" | "stale";
   /** Deletes a row's words from the subtitles; the footage is not cut. */
-  deleteCaptionRow: (row: CaptionRowAddress) => void;
+  deleteCaptionRow: (slice: readonly TranscriptUtterance[], row: CaptionRow) => "applied" | "stale";
   /** Makes a row and the next one a single caption (`mergeCaptionRowWithNext`); refused across a manual scene split. */
-  mergeCaptionRowWithNext: (row: CaptionRowAddress, next: CaptionRowAddress) => void;
+  mergeCaptionRowWithNext: (slice: readonly TranscriptUtterance[], row: CaptionRow, next: CaptionRow) => "applied" | "stale";
   /** Word-level Correct (vizard-parity.md Phase B step 10) — changes only
    *  this one word's text, no proportional retiming. `utteranceIndex`/
    *  `wordIndex` are indices into the displayed `utterances` array, which
@@ -1661,25 +1661,35 @@ export function StudioShell({
     return "applied";
   }, [getStudioDocument, studioSession]);
 
-  const editCaptionRow = useCallback((row: CaptionRowAddress, text: string) => runCaptionRowCommand({ type: "edit", row, text }), [runCaptionRowCommand]);
+  const editCaptionRow = useCallback(
+    (slice: readonly TranscriptUtterance[], row: CaptionRow, text: string) => runCaptionRowCommand({ type: "edit", slice, row, text }),
+    [runCaptionRowCommand],
+  );
   const replaceCaptionWords = useCallback(
     (slice: readonly TranscriptUtterance[], edits: readonly { readonly row: CaptionRow; readonly text: string }[]) =>
       runCaptionRowCommand({ type: "replace", slice, edits }),
     [runCaptionRowCommand],
   );
-  const addCaptionRowAfter = useCallback((row: CaptionRowAddress) => runCaptionRowCommand({ type: "add-after", row }), [runCaptionRowCommand]);
-  const deleteCaptionRow = useCallback((row: CaptionRowAddress) => runCaptionRowCommand({ type: "delete", row }), [runCaptionRowCommand]);
+  const addCaptionRowAfter = useCallback(
+    (slice: readonly TranscriptUtterance[], row: CaptionRow) => runCaptionRowCommand({ type: "add-after", slice, row }),
+    [runCaptionRowCommand],
+  );
+  const deleteCaptionRow = useCallback(
+    (slice: readonly TranscriptUtterance[], row: CaptionRow) => runCaptionRowCommand({ type: "delete", slice, row }),
+    [runCaptionRowCommand],
+  );
 
-  const mergeCaptionRowWithNext = useCallback((row: CaptionRowAddress, next: CaptionRowAddress) => {
-    if (mergeCrossesSceneSplit(getStudioDocument().transcriptSlice, row, next, segments, effectiveClipStartSec)) {
+  const mergeCaptionRowWithNext = useCallback((slice: readonly TranscriptUtterance[], row: CaptionRow, next: CaptionRow): "applied" | "stale" => {
+    if (slice !== getStudioDocument().transcriptSlice) return "stale";
+    if (mergeCrossesSceneSplit(slice, row, next, segments, effectiveClipStartSec)) {
       toaster.create({
         type: "error",
         title: "Subtitles cannot be merged across scenes",
         description: "Remove the scene split first, then merge these subtitle lines.",
       });
-      return;
+      return "applied";
     }
-    runCaptionRowCommand({ type: "merge-next", row, next });
+    return runCaptionRowCommand({ type: "merge-next", slice, row, next });
   }, [effectiveClipStartSec, getStudioDocument, runCaptionRowCommand, segments]);
 
   const setPlaybackRate = useCallback((rate: number) => {

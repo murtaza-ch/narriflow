@@ -319,3 +319,37 @@ describe("classic preset snapshot", () => {
     expect(ass).toMatchSnapshot();
   });
 });
+
+test("a classic caption after cues that start together stays inside the clip", () => {
+  // A zero-length "Yeah" and "Go" start together in two utterances; the clip ends 10 ms after "on".
+  const utterance = (index: number, words: Array<[string, number, number]>) => ({
+    index, speaker: index, speakerLabel: `Speaker ${index + 1}`, startSec: words[0]![1], endSec: words.at(-1)![2],
+    text: words.map(([word]) => word).join(" "), confidence: 1,
+    words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
+  });
+  const document = editorDocumentSchema.parse({
+    version: 1, clipStartSec: 0, clipEndSec: 8.09,
+    captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
+    transcriptSlice: [utterance(0, [["Yeah", 8, 8]]), utterance(1, [["Go", 8, 8.04], ["on", 8.04, 8.08]])],
+    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+  });
+  const planned = planClipComposition({
+    document, source: { identity: "source:ass-ties", kind: "video", width: 1920, height: 1080 },
+    evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
+    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
+    targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
+  });
+  if (planned.status === "invalid") throw new Error(planned.error.code);
+  const layers = planned.plan.targets[0]!.visualLayers.filter((layer): layer is CompositionCaptionVisualLayer => layer.kind === "caption");
+  const ass = renderCaptionTrack({ layers, canvas: { width: 1080, height: 1920 } }).ass;
+  const seconds = (value: string) => { const [h, m, s] = value.split(":"); return Number(h) * 3600 + Number(m) * 60 + Number(s); };
+  const events = ass.split("\n").filter((line) => line.startsWith("Dialogue:"))
+    .map((line) => ({ startSec: seconds(line.split(",")[1]!), endSec: seconds(line.split(",")[2]!), text: line.split(",").slice(9).join(",").replace(/\{[^}]*\}/g, "").trim() }));
+  for (const word of ["Yeah", "Go", "on"]) expect(events.some((event) => event.text === word)).toBe(true);
+  // Every event starts inside the clip (the last cue's minimum window may run past its end, as before).
+  for (const event of events) {
+    expect(event.startSec).toBeLessThan(8.09);
+    expect(event.endSec).toBeGreaterThan(event.startSec);
+  }
+  expect([...new Set(events.filter((event) => event.text === "on").map((event) => event.startSec))]).toEqual([8.04]);
+});

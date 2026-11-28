@@ -13,7 +13,7 @@ import {
   type EditorDocument,
   type TranscriptUtterance,
 } from "@narriflow/validators";
-import { captionRowAddress, mergeSubtitleLineWithNext } from "./subtitle-lines";
+import { mergeSubtitleLineWithNext } from "./subtitle-lines";
 import { captionRowCommandActions, mergeCrossesSceneSplit, type CaptionRowCommand } from "./subtitle-row-commands";
 import { transcriptFixtureDocument } from "./transcript/transcript-fixture";
 import { captionRows } from "./transcript/transcript-rows";
@@ -49,7 +49,12 @@ const run = (document: EditorDocument, command: CaptionRowCommand) => captionRow
 const texts = (document: EditorDocument) => captionRows(document, "en").map((row) => row.text);
 const mergeAt = (document: EditorDocument, at: number): CaptionRowCommand => {
   const rows = captionRows(document, "en");
-  return { type: "merge-next", row: rows[at]!.address, next: rows[at]!.next! };
+  return { type: "merge-next", slice: document.transcriptSlice, row: rows[at]!.source, next: rows[at]!.next! };
+};
+/** `base()` with its second and third captions merged. */
+const mergedOnce = () => {
+  const document = base();
+  return run(document, mergeAt(document, 1));
 };
 
 describe("Merge with next", () => {
@@ -81,30 +86,30 @@ describe("Merge with next", () => {
       const rows = captionRows(document, "en");
       const before = rows.map((row) => row.text);
       rows.slice(0, -1).forEach((row, at) => {
-        const merged = run(document, { type: "merge-next", row: row.address, next: row.next! });
+        const merged = run(document, { type: "merge-next", slice: document.transcriptSlice, row: row.source, next: row.next! });
         const after = texts(merged);
         expect(after[at]).toBe(`${before[at]} ${before[at + 1]}`);
         expect(after.slice(0, at)).toEqual(before.slice(0, at));
         expect(deriveCaptionLines(merged).map((line) => line.startSec)).toEqual(deriveCaptionCues(merged).map((cue) => cue.startSec));
-        if (row.next!.utterance === row.address.utterance) expect(after.slice(at + 1)).toEqual(before.slice(at + 2));
+        if (row.next!.utterance === row.source.utterance) expect(after.slice(at + 1)).toEqual(before.slice(at + 2));
       });
     }
   });
 
   test("merging a merged caption again extends it; words around it keep their captions", () => {
-    const once = run(base(), mergeAt(base(), 1));
+    const once = mergedOnce();
     const twice = run(once, mergeAt(once, 1));
     expect(texts(twice)).toEqual(["We threw", "a huge party for the whole team. Everyone came."]);
     expect(Object.keys(twice.studioEdits.captionMerges!)).toEqual([key(1.55)]);
   });
 
   test("a merged caption stays merged when its text is edited with more words, and its neighbours are untouched", () => {
-    const merged = run(base(), mergeAt(base(), 1));
+    const merged = mergedOnce();
     const row = captionRows(merged, "en")[1]!;
-    const edited = run(merged, { type: "edit", row: row.address, text: "a really huge party for the whole team." });
+    const edited = run(merged, { type: "edit", slice: merged.transcriptSlice, row: row.source, text: "a really huge party for the whole team." });
     expect(texts(edited)).toEqual(["We threw", "a really huge party for the whole team.", "Everyone came."]);
     // Emptied, the merge has no words left and the list regroups on its own.
-    const emptied = run(edited, { type: "delete", row: captionRows(edited, "en")[1]!.address });
+    const emptied = run(edited, { type: "delete", slice: edited.transcriptSlice, row: captionRows(edited, "en")[1]!.source });
     expect(texts(emptied)).toEqual(["We threw", "Everyone came."]);
   });
 
@@ -135,14 +140,14 @@ describe("Merge with next", () => {
     const untimed = { ...base(), transcriptSlice: [utterance(0, LINE), { ...utterance(1, NEXT, 1), words: [] }] };
     const mixed = captionRows(untimed, "en");
     expect(mixed.at(-2)!.mergeable).toBe(false);
-    expect(captionRowCommandActions(untimed, { type: "merge-next", row: mixed.at(-2)!.address, next: mixed.at(-1)!.next ?? mixed.at(-1)!.address })).toEqual([]);
+    expect(captionRowCommandActions(untimed, { type: "merge-next", slice: untimed.transcriptSlice, row: mixed.at(-2)!.source, next: mixed.at(-1)!.source })).toEqual([]);
   });
 
   test("a merge across a manual scene split is refused", () => {
     const document = base();
     const slice = document.transcriptSlice;
-    const last = captionRowAddress(slice, { utterance: 0, words: [6, 7, 8] });
-    const next = captionRowAddress(slice, { utterance: 1, words: [0, 1] });
+    const last = { utterance: 0, words: [6, 7, 8] };
+    const next = { utterance: 1, words: [0, 1] };
     expect(mergeCrossesSceneSplit(slice, last, next, [{ id: "seg-1-b", startSec: 3.8 }], 0)).toBe(true);
     expect(mergeCrossesSceneSplit(slice, last, next, [{ id: "seg-1", startSec: 3.8 }], 0)).toBe(false);
     expect(mergeCrossesSceneSplit(slice, last, next, [{ id: "seg-2-b", startSec: 1.0 }], 0)).toBe(false);

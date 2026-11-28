@@ -2662,20 +2662,26 @@ export function deriveCaptionLines(document: EditorDocument, options: { readonly
     document.sceneBlocks.reduce((total, block) => total + block.durationSec, 0);
   const anchors = insertedBaseAnchors(document.sceneBlocks);
   return grouped.layers.flatMap((layer, at): CaptionLine[] => {
-    const source = grouped.sources[at];
-    if (!source || !captionLayerCanShow(layer)) return [];
-    const line = (cue: CompositionCaptionVisualLayer, words: readonly number[]): CaptionLine => ({
-      utterance: source.utterance,
-      words,
-      text: captionCueText(cue.words),
-      ...captionCueVisibleRange(cue, totalDurationSec),
-    });
-    if (anchors.length === 0) return [line(layer, source.words)];
+    const parts = grouped.sources[at];
+    if (!parts || !captionLayerCanShow(layer)) return [];
+    // `kept[n]` is the layer word that `cue.words[n]` shows: all of them, or one side of a scene.
+    const lines = (cue: CompositionCaptionVisualLayer, kept: readonly number[]): CaptionLine[] => {
+      const range = captionCueVisibleRange(cue, totalDurationSec);
+      let offset = 0;
+      return parts.flatMap((part) => {
+        const from = offset;
+        offset += Math.max(1, part.words.length);
+        const shown = kept.flatMap((word, n) => (word >= from && word < offset ? [n] : []));
+        if (shown.length === 0) return [];
+        // Tied cues that share one cue list it once per utterance, each with its own words.
+        const text = captionCueText(parts.length === 1 ? cue.words : shown.map((n) => cue.words[n]!));
+        return [{ utterance: part.utterance, words: part.words.length === 0 ? [] : shown.map((n) => part.words[kept[n]! - from]!), text, ...range }];
+      });
+    };
+    if (anchors.length === 0) return lines(layer, layer.words.map((_, word) => word));
     return sourceRangeSlicesForInsertions(layer.activeRange, anchors).flatMap((slice, index) => {
       const cue = captionCueSlice(layer, slice, `${layer.id}:scene-slice:${index}`);
-      if (!cue) return [];
-      const kept = captionCueSliceWords(layer, slice);
-      return [line(cue, source.words.length === 0 ? [] : kept.map((word) => source.words[word]!))];
+      return cue ? lines(cue, captionCueSliceWords(layer, slice)) : [];
     });
   });
 }
@@ -2796,8 +2802,12 @@ interface CaptionCuesInput {
 /** A target's cues as grouped, before `finalizeCaptionLayers` bounds them and attaches emojis and roles. */
 interface GroupedCaptionCues {
   readonly layers: CompositionCaptionVisualLayer[];
-  /** Parallel to `layers`: the transcript words each cue shows; null for a dub cue. */
-  readonly sources: (CaptionLineSource | null)[];
+  /**
+   * Parallel to `layers`: the transcript words each cue shows, one part per utterance, the parts'
+   * words in the cue's word order (an untimed part is one cue word); null for a dub cue. A cue holds
+   * more than one part only when tied cues share it (`shareTiedCues`).
+   */
+  readonly sources: (readonly CaptionLineSource[] | null)[];
   readonly pending: PendingCaptionCue[];
   readonly emojis: readonly PendingCaptionEmoji[];
   readonly language: string | null;
@@ -2943,9 +2953,11 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   const anchor = captionAnchorPct(preset);
   const punctuation = preset.punctuation !== false;
   const layers: CompositionCaptionVisualLayer[] = [];
-  const sources: (CaptionLineSource | null)[] = [];
+  const sources: (readonly CaptionLineSource[] | null)[] = [];
   const pending: PendingCaptionCue[] = [];
   const pendingEmojis: PendingCaptionEmoji[] = [];
+  // Where a tied run's turns must end (`shareTiedCues`): the clip end and each inserted scene.
+  const tieLimits = { endSec: editedTimeMap.editedDurationSec, sceneAnchors: insertedBaseAnchors(document.sceneBlocks).map((anchor) => anchor.baseAnchorSec) };
   let previousEndSec: number | null = null;
   const pauseBefore = (startSec: number, endSec: number) => {
     const pause = previousEndSec === null ? 0 : Math.max(0, startSec - previousEndSec);
@@ -3020,7 +3032,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
       }
     }
     // Dub captions are in another language: Clip Emphasis Words do not apply.
-    return { layers, sources, pending, emojis: dubCaptionEmojis(document, editedTimeMap), language, emphasisWords: undefined };
+    return shareTiedCues({ layers, sources, pending, emojis: dubCaptionEmojis(document, editedTimeMap), language, emphasisWords: undefined }, tieLimits);
   }
 
   const emojisByWord = captionEmojisByWord(document);
@@ -3100,7 +3112,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
           blockWords: group.map((entry) => ({ text: entry.text, key: captionWordKey(entry.word.startSec) })),
           speaker: utterance.speaker,
         });
-        sources.push({ utterance: utterancePosition, words: group.map((entry) => entry.wordIndex) });
+        sources.push([{ utterance: utterancePosition, words: group.map((entry) => entry.wordIndex) }]);
         layers.push({
           id: `layer:caption:${utterance.index}:${groupIndex}:${target.id}`,
           kind: "caption",
@@ -3156,7 +3168,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
       blockWords: [],
       speaker: utterance.speaker,
     });
-    sources.push({ utterance: utterancePosition, words: [] });
+    sources.push([{ utterance: utterancePosition, words: [] }]);
     layers.push({
       id: `layer:caption:${utterance.index}:0:${target.id}`,
       kind: "caption",
@@ -3180,32 +3192,91 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
     });
   }
 
-  return { layers, sources, pending, emojis: pendingEmojis, language, emphasisWords: document.emphasisWords };
+  return shareTiedCues({ layers, sources, pending, emojis: pendingEmojis, language, emphasisWords: document.emphasisWords }, tieLimits);
 }
 
-/** How long a cue shows before a cue that started in the same millisecond takes over. */
-const CAPTION_TIED_CUE_SEC = 0.05;
+/** How long each cue of a tied run shows, when there is room, before the next one takes over. */
+const CAPTION_TIED_TURN_SEC = 0.05;
+/** Cues whose starts are closer than this start together; edited times are whole milliseconds. */
+const CAPTION_TIE_SEC = 0.001;
+
+/**
+ * Cues that start in the same millisecond. Grouping never splits tied words inside an utterance, but
+ * an utterance ends where it ends, so the next one's first cue can start with this one's last. The
+ * cues of such a run take turns, in order, sharing the time up to the next cue that starts later, the
+ * clip end and the next inserted scene: CAPTION_TIED_TURN_SEC each, less when that time is short, so
+ * the cue after the run keeps its own start. With under a millisecond each, the run becomes one cue
+ * holding every word of it. Either way no word is dropped. Detected on the cues' original starts; a
+ * cue that starts before the one before it (overlapping speech) is not a tie.
+ */
+function shareTiedCues(grouped: GroupedCaptionCues, limits: { readonly endSec: number; readonly sceneAnchors: readonly number[] }): GroupedCaptionCues {
+  const starts = grouped.layers.map((layer) => layer.activeRange.startSec);
+  if (!starts.some((start, at) => at > 0 && Math.abs(start - starts[at - 1]!) < CAPTION_TIE_SEC)) return grouped;
+  const layers: CompositionCaptionVisualLayer[] = [];
+  const sources: GroupedCaptionCues["sources"] = [];
+  const pending: PendingCaptionCue[] = [];
+  /** Old layer index to its new index and the offset of its words there. */
+  const moved = new Map<number, { index: number; offset: number }>();
+  for (let first = 0; first < starts.length;) {
+    let last = first;
+    while (last + 1 < starts.length && Math.abs(starts[last + 1]! - starts[first]!) < CAPTION_TIE_SEC) last++;
+    const run = grouped.layers.slice(first, last + 1);
+    const t = starts[first]!;
+    const following = starts[last + 1];
+    const limit = Math.min(following !== undefined && following > t ? following : Number.POSITIVE_INFINITY, limits.endSec, ...limits.sceneAnchors.filter((anchor) => anchor > t));
+    const turn = Math.min(CAPTION_TIED_TURN_SEC, (limit - t) / run.length);
+    if (run.length === 1 || turn >= CAPTION_TIE_SEC) {
+      run.forEach((layer, position) => {
+        // Whole milliseconds, as every edited time: a turn of at least 1 ms keeps them in order.
+        const at = Math.round((t + position * turn) * 1000) / 1000;
+        const index = layers.length;
+        moved.set(first + position, { index, offset: 0 });
+        layers.push(position === 0 ? { ...layer, cueIndex: index } : {
+          ...layer,
+          cueIndex: index,
+          activeRange: { startSec: at, endSec: Math.max(layer.activeRange.endSec, at + CAPTION_TIE_SEC) },
+          words: layer.words.map((word) => (word.startSec < at ? { ...word, startSec: at, endSec: Math.max(word.endSec, at + CAPTION_TIE_SEC) } : word)),
+        });
+        sources.push(grouped.sources[first + position]!);
+        const cue = grouped.pending[first + position]!;
+        pending.push(cue.layerIndex === null ? cue : { ...cue, layerIndex: index });
+      });
+    } else {
+      const index = layers.length;
+      let offset = 0;
+      run.forEach((layer, position) => {
+        moved.set(first + position, { index, offset });
+        offset += layer.words.length;
+      });
+      layers.push({
+        ...run[0]!,
+        cueIndex: index,
+        activeRange: { startSec: t, endSec: Math.max(...run.map((layer) => layer.activeRange.endSec)) },
+        words: run.flatMap((layer) => layer.words),
+      });
+      const parts = grouped.sources.slice(first, last + 1);
+      sources.push(parts.every((part) => part !== null) ? parts.flat() : null);
+      const cues = grouped.pending.slice(first, last + 1);
+      pending.push({
+        layerIndex: index,
+        emphasis: cues.flatMap((cue) => cue.emphasis),
+        // An untimed utterance's cue is one word, its text, keyed by its start.
+        blockWords: cues.flatMap((cue, position) => (cue.layerIndex === null ? [{ text: run[position]!.words[0]!.text, key: cue.emphasis[0]?.key ?? null }] : cue.blockWords)),
+        speaker: cues[0]!.speaker,
+      });
+    }
+    first = last + 1;
+  }
+  const emojis = grouped.emojis.map((emoji) => {
+    if (!("layerIndex" in emoji)) return emoji;
+    const to = moved.get(emoji.layerIndex)!;
+    return { ...emoji, layerIndex: to.index, wordIndex: emoji.wordIndex + to.offset };
+  });
+  return { ...grouped, layers, sources, pending, emojis };
+}
 
 /** Bounds each cue to its successor, in place: one caption line owns each instant in both preview and export. */
 function boundCaptionCues(layers: CompositionCaptionVisualLayer[]): void {
-  // Grouping never splits words that start together, but an utterance ends where it ends: when the
-  // next utterance's first word starts in the same millisecond as this one's last cue, bounding would
-  // leave that cue no time and it would be dropped. The cues take turns instead: each starts
-  // CAPTION_TIED_CUE_SEC after the one before, and its words start no earlier than it. A cue that
-  // starts before the one before it did (overlapping speech) is left as it is.
-  const spokenStarts = layers.map((layer) => layer.activeRange.startSec);
-  for (let index = 1; index < layers.length; index++) {
-    const previous = layers[index - 1]!;
-    const layer = layers[index]!;
-    const { startSec, endSec } = layer.activeRange;
-    if (startSec <= spokenStarts[index - 1]! - 0.001 || startSec >= previous.activeRange.startSec + 0.001) continue;
-    const turnSec = previous.activeRange.startSec + CAPTION_TIED_CUE_SEC;
-    layers[index] = {
-      ...layer,
-      activeRange: { startSec: turnSec, endSec: Math.max(endSec, turnSec + CAPTION_TIED_CUE_SEC) },
-      words: layer.words.map((word) => (word.startSec < turnSec ? { ...word, startSec: turnSec, endSec: Math.max(word.endSec, turnSec + CAPTION_TIED_CUE_SEC) } : word)),
-    };
-  }
   // Provider word windows and the minimum cue duration may overlap the next utterance.
   for (let index = 0; index + 1 < layers.length; index++) {
     const layer = layers[index]!;
@@ -3235,7 +3306,7 @@ function boundCaptionCues(layers: CompositionCaptionVisualLayer[]): void {
 /** Bound each cue to its successor, then attach emojis, roles and a Caption Block or Scene Style facts.
  * A cue its successor bounds to zero length (speech that overlaps a cue which started earlier) can never
  * show and is not returned; its emojis go with it, and the cues after it are numbered on. Cues that
- * start together take turns instead (`boundCaptionCues`). */
+ * start together never get here: they take turns or share one cue (`shareTiedCues`). */
 function finalizeCaptionLayers(
   layers: CompositionCaptionVisualLayer[],
   pending: readonly PendingCaptionCue[],

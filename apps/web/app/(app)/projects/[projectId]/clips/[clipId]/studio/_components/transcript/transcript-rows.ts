@@ -1,7 +1,7 @@
 import { deriveCaptionLines } from "@narriflow/composition-plan";
-import { joinTranscriptWords, type EditorDocument } from "@narriflow/validators";
+import { captionWordKey, joinTranscriptWords, type EditorDocument } from "@narriflow/validators";
 import { captionEmojiSpanKey, type CaptionEmojiSpan } from "../emoji/caption-emoji-words";
-import { captionRowAddress, subtitleParagraphGroups, type CaptionRow, type CaptionRowAddress } from "../subtitle-lines";
+import { subtitleParagraphGroups, type CaptionRow } from "../subtitle-lines";
 
 // The Sentence and Paragraph views' rows, derived from the document. A caption row is one cue on the
 // video (`deriveCaptionLines`), so the list regroups with the caption style as the video does.
@@ -12,14 +12,14 @@ export interface CaptionRowModel {
    * that adds or removes a caption leaves the other rows' identity, so they do not re-render.
    */
   readonly id: string;
-  readonly address: CaptionRowAddress;
   /**
    * The utterance and word indices its cue shows (`deriveCaptionLines`), in the document the row was
-   * built from: Replace, Copy and the .txt file read the source through it (`transcript-source.ts`).
+   * built from: row commands, Replace, Copy and the .txt file read the source through it
+   * (`subtitle-row-commands.ts`, `transcript-source.ts`).
    */
   readonly source: CaptionRow;
   /** The next caption on the video, for "Merge with next"; null on the last row. */
-  readonly next: CaptionRowAddress | null;
+  readonly next: CaptionRow | null;
   /** The next caption can join this one (both timed, or both untimed). */
   readonly mergeable: boolean;
   /** The row's transcript words as typed (punctuation kept, no censor mask or case transform). */
@@ -44,8 +44,8 @@ export interface ParagraphRowModel {
 
 type RowsDocument = EditorDocument;
 
-const sameAddress = (left: CaptionRowAddress | null, right: CaptionRowAddress | null) =>
-  left === right || (left !== null && right !== null && left.utterance === right.utterance && left.keys.join(",") === right.keys.join(","));
+const sameSource = (left: CaptionRow | null, right: CaptionRow | null) =>
+  left === right || (left !== null && right !== null && left.utterance === right.utterance && left.words.join(",") === right.words.join(","));
 
 function sameRow(left: CaptionRowModel, right: CaptionRowModel): boolean {
   return (
@@ -54,10 +54,8 @@ function sameRow(left: CaptionRowModel, right: CaptionRowModel): boolean {
     left.startSec === right.startSec &&
     left.endSec === right.endSec &&
     left.mergeable === right.mergeable &&
-    left.source.utterance === right.source.utterance &&
-    left.source.words.join(",") === right.source.words.join(",") &&
-    sameAddress(left.address, right.address) &&
-    sameAddress(left.next, right.next) &&
+    sameSource(left.source, right.source) &&
+    sameSource(left.next, right.next) &&
     captionEmojiSpanKey(left.spans) === captionEmojiSpanKey(right.spans)
   );
 }
@@ -69,7 +67,7 @@ function sameRow(left: CaptionRowModel, right: CaptionRowModel): boolean {
 export function captionRows(document: RowsDocument, language: string | null, previous: readonly CaptionRowModel[] = []): CaptionRowModel[] {
   const lines = deriveCaptionLines(document, { language });
   const slice = document.transcriptSlice;
-  const addresses = lines.map((line) => captionRowAddress(slice, { utterance: line.utterance, words: line.words }));
+  const sources = lines.map((line): CaptionRow => ({ utterance: line.utterance, words: line.words }));
   const before = new Map(previous.map((row) => [row.id, row]));
   const seen = new Set<string>();
   return lines.map((line, index) => {
@@ -83,16 +81,15 @@ export function captionRows(document: RowsDocument, language: string | null, pre
           from: first ? 0 : line.words[0]!,
           to: next?.utterance === line.utterance && next.words.length > 0 ? next.words[0]! : utterance.words.length,
         }];
-    const address = addresses[index]!;
-    // Word Keys are unique within a clip; an untimed caption is named by its utterance.
-    let id = address.keys[0] ?? `u${line.utterance}`;
+    // Named by its first word's Word Key (a tie or a scene repeats one: primes follow), an untimed caption by its utterance.
+    const firstWord = line.words.length > 0 ? utterance.words[line.words[0]!] : undefined;
+    let id = firstWord ? captionWordKey(firstWord.startSec) : `u${line.utterance}`;
     while (seen.has(id)) id += "'";
     seen.add(id);
     const row: CaptionRowModel = {
       id,
-      address,
-      source: { utterance: line.utterance, words: line.words },
-      next: addresses[index + 1] ?? null,
+      source: sources[index]!,
+      next: sources[index + 1] ?? null,
       mergeable: next !== undefined && (next.words.length === 0) === (line.words.length === 0),
       text: line.words.length === 0 ? utterance.text : joinTranscriptWords(line.words.map((at) => utterance.words[at]!)),
       startSec: line.startSec,

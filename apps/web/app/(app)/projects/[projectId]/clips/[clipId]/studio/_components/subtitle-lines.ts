@@ -71,48 +71,14 @@ function reindex(lines: TranscriptUtterance[]): TranscriptUtterance[] {
 // words the cue shows. An edit touches only those words, so every other word keeps its time, its
 // Word Key (emojis and emphasis) and its object (censor marks, `carryCensorWordIds`).
 
-/** A caption row's words, addressed by Word Key so an address taken before a neighbour's edit still holds. */
-export interface CaptionRowAddress {
-  /** Position of the row's utterance in the slice when the address was taken. */
-  readonly utterance: number;
-  /** Word Keys of the words the row shows, in order; empty for an untimed utterance. */
-  readonly keys: readonly string[];
-}
-
+/**
+ * A caption row's words: its utterance's position in the slice and the indices of the words its cue
+ * shows (`deriveCaptionLines`), in the transcript it was read from. Indices, not Word Keys: words that
+ * share a key are different words, and a scene can leave only some of them in a row.
+ */
 export interface CaptionRow {
   readonly utterance: number;
   readonly words: readonly number[];
-}
-
-export function captionRowAddress(lines: readonly TranscriptUtterance[], row: CaptionRow): CaptionRowAddress {
-  const words = lines[row.utterance]?.words ?? [];
-  return { utterance: row.utterance, keys: row.words.flatMap((at) => (words[at] ? [captionWordKey(words[at].startSec)] : [])) };
-}
-
-/**
- * The row's words now, or null when one of them no longer exists. Keys resolve in order, each to
- * the next word with it, so words that share a Word Key (a tie, always one row) stay distinct.
- */
-export function resolveCaptionRow(lines: readonly TranscriptUtterance[], address: CaptionRowAddress): CaptionRow | null {
-  const find = (utterance: number): CaptionRow | null => {
-    const words = lines[utterance]?.words;
-    if (!words || (address.keys.length === 0) !== (words.length === 0)) return null;
-    const indices: number[] = [];
-    for (const key of address.keys) {
-      const at = words.findIndex((word, index) => index > (indices.at(-1) ?? -1) && captionWordKey(word.startSec) === key);
-      if (at < 0) return null;
-      indices.push(at);
-    }
-    return { utterance, words: indices };
-  };
-  const preferred = find(address.utterance);
-  if (preferred || address.keys.length === 0) return preferred;
-  for (let utterance = 0; utterance < lines.length; utterance++) {
-    if (utterance === address.utterance) continue;
-    const found = find(utterance);
-    if (found) return found;
-  }
-  return null;
 }
 
 /** What a row edit changed beyond the slice: Word Keys of kept words that were re-timed, old to new. */

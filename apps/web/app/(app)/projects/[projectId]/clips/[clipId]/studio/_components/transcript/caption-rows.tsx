@@ -3,7 +3,7 @@
 import { memo, useCallback } from "react";
 import { Box, Flex, Text } from "@chakra-ui/react";
 import { Combine, Plus, Trash2 } from "lucide-react";
-import type { CaptionRowAddress } from "../subtitle-lines";
+import type { CaptionRow as CaptionRowSource } from "../subtitle-lines";
 import { RowTextField, textAttributes } from "./row-text-field";
 import type { SearchMatchRef } from "./transcript-search";
 import { formatCaptionTime, type CaptionRowModel } from "./transcript-rows";
@@ -11,10 +11,11 @@ import { formatCaptionTime, type CaptionRowModel } from "./transcript-rows";
 export interface CaptionRowActions {
   /** Composition seconds. */
   readonly seek: (sec: number) => void;
-  readonly edit: (row: CaptionRowAddress, text: string) => void;
-  readonly addAfter: (row: CaptionRowAddress) => void;
-  readonly remove: (row: CaptionRowAddress) => void;
-  readonly mergeNext: (row: CaptionRowAddress, next: CaptionRowAddress) => void;
+  /** Starts editing a row's text; the returned commit applies to the transcript the row was read from. */
+  readonly edit: (row: CaptionRowSource) => (text: string) => void;
+  readonly addAfter: (row: CaptionRowSource) => void;
+  readonly remove: (row: CaptionRowSource) => void;
+  readonly mergeNext: (row: CaptionRowSource, next: CaptionRowSource) => void;
 }
 
 /** The row's emoji buttons; the panel supplies the Studio's, the tests their own. */
@@ -71,9 +72,8 @@ export const CaptionRow = memo(function CaptionRow({
   const { seek, edit, addAfter, remove, mergeNext } = actions;
   const beginEdit = useCallback(() => {
     seek(row.startSec);
-    const address = row.address;
-    return (text: string) => edit(address, text);
-  }, [edit, row.address, row.startSec, seek]);
+    return edit(row.source);
+  }, [edit, row.source, row.startSec, seek]);
   const direction = textAttributes(row.text, language).dir;
   return (
     <Flex
@@ -113,13 +113,13 @@ export const CaptionRow = memo(function CaptionRow({
           </Text>
           {readOnly ? null : (
             <Flex data-row-actions align="center" gap="1px">
-              <RowAction label="Add caption after" onClick={() => addAfter(row.address)}>
+              <RowAction label="Add caption after" onClick={() => addAfter(row.source)}>
                 <Plus size={14} />
               </RowAction>
-              <RowAction label="Merge with next" disabled={!row.mergeable} onClick={() => row.next && mergeNext(row.address, row.next)}>
+              <RowAction label="Merge with next" disabled={!row.mergeable} onClick={() => row.next && mergeNext(row.source, row.next)}>
                 <Combine size={14} />
               </RowAction>
-              <RowAction label="Delete caption" onClick={() => remove(row.address)}>
+              <RowAction label="Delete caption" onClick={() => remove(row.source)}>
                 <Trash2 size={13} />
               </RowAction>
             </Flex>

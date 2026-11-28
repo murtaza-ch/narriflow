@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Box } from "@chakra-ui/react";
+import type { TranscriptUtterance } from "@narriflow/validators";
+import { toaster } from "@narriflow/ui/components/toaster";
 import { useStudio } from "../studio-shell";
 import { StudioCaptionEmojiLines, StudioParagraphEmojis, StudioRowEmojiButtons } from "../emoji/studio-caption-emojis";
 import { CaptionRowList, type CaptionRowActions, type RowEmojiSlot } from "./caption-rows";
@@ -24,6 +26,12 @@ const paragraphEmoji: ParagraphEmojiSlot = (row, direction, part) => <StudioPara
 
 /** Shown under Replace when the transcript changed between the search and the replace. */
 const STALE_REPLACE_NOTICE = "The transcript changed. Search again to replace.";
+/** Shown when the transcript changed between showing a caption row and its command: nothing was changed. */
+const STALE_ROW_NOTICE = { title: "The transcript changed", description: "Nothing was changed. Try again on the updated caption." } as const;
+
+function noticeIfStale(outcome: "applied" | "stale") {
+  if (outcome === "stale") toaster.create({ type: "error", ...STALE_ROW_NOTICE });
+}
 
 /** A gap between captions shorter than this keeps the caption before it highlighted. */
 const CAPTION_GAP_HOLD_SEC = 1;
@@ -50,7 +58,10 @@ interface ViewProps<Row> {
   readonly activeMatch: SearchMatchRef | null;
 }
 
-function SentenceView({ rows, scrollRef, readOnly, language, query, activeMatch }: ViewProps<CaptionRowModel>) {
+function SentenceView({ rows, slice, scrollRef, readOnly, language, query, activeMatch }: ViewProps<CaptionRowModel> & {
+  /** The transcript `rows` were read from: each row command names its words by index into it. */
+  readonly slice: readonly TranscriptUtterance[];
+}) {
   const { playbackClock, seekTo, editCaptionRow, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext } = useStudio(
     "playbackClock",
     "seekTo",
@@ -61,8 +72,23 @@ function SentenceView({ rows, scrollRef, readOnly, language, query, activeMatch 
   );
   const active = rows[useActiveRow(playbackClock, rows, CAPTION_GAP_HOLD_SEC)]?.id ?? null;
   useFollowActiveRow(scrollRef, active);
+  // Read at the command, not a dependency: a new transcript re-renders only the rows it changed.
+  const shown = useRef(slice);
+  useLayoutEffect(() => {
+    shown.current = slice;
+  }, [slice]);
   const actions = useMemo<CaptionRowActions>(
-    () => ({ seek: seekTo, edit: editCaptionRow, addAfter: addCaptionRowAfter, remove: deleteCaptionRow, mergeNext: mergeCaptionRowWithNext }),
+    () => ({
+      seek: seekTo,
+      edit: (row) => {
+        // The transcript the edit began on: a commit after it changed is refused.
+        const from = shown.current;
+        return (text) => noticeIfStale(editCaptionRow(from, row, text));
+      },
+      addAfter: (row) => noticeIfStale(addCaptionRowAfter(shown.current, row)),
+      remove: (row) => noticeIfStale(deleteCaptionRow(shown.current, row)),
+      mergeNext: (row, next) => noticeIfStale(mergeCaptionRowWithNext(shown.current, row, next)),
+    }),
     [seekTo, editCaptionRow, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext],
   );
   return <CaptionRowList rows={rows} active={active} readOnly={readOnly} language={language} query={query} activeMatch={activeMatch} actions={actions} emoji={captionEmoji} />;
@@ -289,7 +315,7 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
         ) : (
           <StudioCaptionEmojiLines>
             {view === "sentence" ? (
-              <SentenceView rows={captions} scrollRef={scrollRef} readOnly={editingElsewhere} language={language} query={query} activeMatch={activeMatch} />
+              <SentenceView rows={captions} slice={slice} scrollRef={scrollRef} readOnly={editingElsewhere} language={language} query={query} activeMatch={activeMatch} />
             ) : (
               <ParagraphView rows={paragraphs} scrollRef={scrollRef} readOnly={editingElsewhere} language={language} query={query} activeMatch={activeMatch} />
             )}

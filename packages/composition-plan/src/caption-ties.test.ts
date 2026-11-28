@@ -15,9 +15,9 @@ const utterance = (index: number, words: Word[]) => ({
   words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
 });
 
-function documentOf(lines: Word[][], options: { wordsPerCue: number; captionMerges?: Record<string, string>; sceneAnchors?: number[] }): EditorDocument {
+function documentOf(lines: Word[][], options: { wordsPerCue: number; captionMerges?: Record<string, string>; sceneAnchors?: number[]; clipEndSec?: number }): EditorDocument {
   return editorDocumentSchema.parse({
-    version: 1, clipStartSec: 0, clipEndSec: Math.ceil(Math.max(...lines.flat().map(([, , end]) => end))) + 1,
+    version: 1, clipStartSec: 0, clipEndSec: options.clipEndSec ?? Math.ceil(Math.max(...lines.flat().map(([, , end]) => end))) + 1,
     captionPreset: captionPresetSchema.parse({ wordsPerCue: options.wordsPerCue, textTransform: "none" }),
     transcriptSlice: lines.map((line, index) => utterance(index, line)),
     studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, ...(options.captionMerges ? { captionMerges: options.captionMerges } : {}) }),
@@ -109,5 +109,37 @@ describe("tied words in captions", () => {
     const words: Word[][] = [[["Yeah", 3, 3]], [["That's", 3, 3], ["it", 3.1, 3.4]]];
     const { cues } = expectEveryWord(documentOf(words, { wordsPerCue: 1 }), words);
     expect(cues.map((cue) => [cue.text, cue.startSec])).toEqual([["Yeah", 3], ["That's", 3.05], ["it", 3.1]]);
+  });
+
+  test("tied cues near the clip end share the time before the next cue, which keeps its start", () => {
+    // The clip ends 10 ms after "on": turns of 50 ms would push "on" past the end.
+    const words: Word[][] = [[["Yeah", 8, 8]], [["Go", 8, 8.04], ["on", 8.04, 8.08]]];
+    const document = documentOf(words, { wordsPerCue: 1, clipEndSec: 8.09 });
+    const { cues } = expectEveryWord(document, words);
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah", 8, 8.02], ["Go", 8.02, 8.04], ["on", 8.04, 8.09]]);
+    expect(formatSubtitles(cues, "srt")).toContain("00:00:08,040 --> 00:00:08,090\non");
+    expect(formatSubtitles(cues, "vtt")).toContain("00:00:08.040 --> 00:00:08.090\non");
+  });
+
+  test("tied cues right before a scene take their turns before it", () => {
+    const words: Word[][] = [[["Yeah", 2, 2]], [["Go", 2, 2.3], ["on", 2.4, 2.7]]];
+    const { burned } = expectEveryWord(documentOf(words, { wordsPerCue: 1, sceneAnchors: [2.03] }), words);
+    const yeah = burned.find((layer) => layer.words.some((word) => word.text === "Yeah"))!;
+    // "Yeah" shows before the scene (2.03 s) and does not come back after it.
+    expect(yeah.activeRange).toEqual({ startSec: 2, endSec: 2.015 });
+    expect(burned.filter((layer) => layer.words.some((word) => word.text === "Yeah"))).toHaveLength(1);
+  });
+
+  test("tied cues with no time to take turns share one cue", () => {
+    // One millisecond before the clip end is less than a millisecond each.
+    const words: Word[][] = [[["Yeah", 8, 8]], [["Go", 8, 8]]];
+    const document = documentOf(words, { wordsPerCue: 1, clipEndSec: 8.001 });
+    const { cues } = expectEveryWord(document, words);
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah Go", 8, 8.001]]);
+    // The Studio lists each utterance's words in its own row, over the one cue's time.
+    expect(deriveCaptionLines(document).map((line) => [line.utterance, line.words, line.text, line.startSec, line.endSec])).toEqual([
+      [0, [0], "Yeah", 8, 8.001],
+      [1, [0], "Go", 8, 8.001],
+    ]);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { deriveCaptionLines } from "@narriflow/composition-plan";
 import { captionPresetSchema, captionWordKey, editorDocumentSchema, studioEditsSchema, type EditorDocument } from "@narriflow/validators";
-import { replaceCaptionRowText, resolveCaptionRow } from "../subtitle-lines";
+import { replaceCaptionRowText } from "../subtitle-lines";
 import { transcriptFixtureDocument } from "./transcript-fixture";
 import { captionRows, formatCaptionTime, formatParagraphTime, paragraphRows } from "./transcript-rows";
 import { normalizeSearchQuery, replaceRanges, searchMatches, searchOccurrences } from "./transcript-search";
@@ -149,8 +149,7 @@ describe("caption rows", () => {
   test("an edit gives new objects only to the rows it changed", () => {
     const before = captionRows(document, "en");
     const target = before[5]!;
-    const row = resolveCaptionRow(document.transcriptSlice, target.address)!;
-    const edited = replaceCaptionRowText(document.transcriptSlice, row, target.text.replace(/\w+/, "Totally")).lines;
+    const edited = replaceCaptionRowText(document.transcriptSlice, target.source, target.text.replace(/\w+/, "Totally")).lines;
     const after = captionRows({ ...document, transcriptSlice: edited }, "en", before);
     const changed = after.flatMap((next, at) => (next === before[at] ? [] : [at]));
     expect(changed).toEqual([5]);
@@ -159,20 +158,20 @@ describe("caption rows", () => {
   test("an edit that adds a caption leaves the rows of other utterances as they were", () => {
     const before = captionRows(document, "en");
     const target = before[5]!;
-    const row = resolveCaptionRow(document.transcriptSlice, target.address)!;
-    const edited = replaceCaptionRowText(document.transcriptSlice, row, `${target.text} and then some more words here`).lines;
+    const edited = replaceCaptionRowText(document.transcriptSlice, target.source, `${target.text} and then some more words here`).lines;
     const after = captionRows({ ...document, transcriptSlice: edited }, "en", before);
     expect(after.length).toBeGreaterThan(before.length);
     const changed = after.filter((next) => !before.includes(next));
     expect(changed.length).toBeGreaterThan(0);
     // Only the edited utterance's rows and the row before them (its "next" changed) are new.
-    expect(changed.every((next) => next.address.utterance === target.address.utterance || next.next?.utterance === target.address.utterance)).toBe(true);
+    expect(changed.every((next) => next.source.utterance === target.source.utterance || next.next?.utterance === target.source.utterance)).toBe(true);
     expect(after.filter((next) => before.includes(next)).length).toBeGreaterThan(before.length - 10);
   });
 
-  test("a row addresses its words by Word Key", () => {
+  test("a row names its words by index into the transcript, and is keyed by its first word's Word Key", () => {
     const [first] = captionRows(document, "en");
-    expect(first!.address).toEqual({ utterance: 0, keys: document.transcriptSlice[0]!.words.map((word) => captionWordKey(word.startSec)) });
+    expect(first!.source).toEqual({ utterance: 0, words: document.transcriptSlice[0]!.words.map((_, at) => at) });
+    expect(first!.id).toBe(captionWordKey(document.transcriptSlice[0]!.words[0]!.startSec));
   });
 
   test("paragraphs start at their first caption and end where the next begins", () => {
