@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deriveCaptionCues, formatSubtitles } from "@narriflow/composition-plan";
+import { captionBurnInTick, deriveCaptionCues, formatSubtitles } from "@narriflow/composition-plan";
 import {
   applyEditorAction,
   applyWithHistory,
@@ -31,6 +31,19 @@ const FIRST_SEED = 20261128;
  * word at the clip end; 20261615 and 20261785 edited the wrong one of two tied words (a row edit by Word Key).
  */
 const FOUND_SEEDS = [20264208, 20270585, 20265766, 20274784, 20279935, 20280244, 20261615, 20261785];
+/**
+ * Seeds beyond the first DOCUMENTS that failed on 58581225e: a tied turn shorter than a burn-in tick
+ * was never painted (f), or starts 1 ms apart shared one cue (g).
+ */
+const TICK_SEEDS = [
+  20261719, 20262633, 20262683, 20262730, 20262743, 20262849, 20263216, 20263484, 20264231, 20264322,
+  20264546, 20264622, 20264650, 20264864, 20264879, 20265838, 20265963, 20266080, 20266270, 20266355,
+  20267505, 20267597, 20267636, 20268292, 20268374, 20268887, 20268968, 20269038, 20270467, 20270494,
+  20270746, 20270758, 20271068, 20271209, 20271318, 20271393, 20271604, 20272142, 20272899, 20273029,
+  20273851, 20273989, 20274898, 20275359, 20275572, 20275869, 20276111, 20276709, 20277134, 20277815,
+  20277899, 20277900, 20278279, 20278294, 20278319, 20278648, 20278711, 20278746, 20278791, 20278893,
+  20279070, 20279775, 20279808, 20279830, 20279935, 20280604, 20280606
+];
 
 /** mulberry32: a small fixed-seed PRNG, so every run generates the same documents. */
 function random(seed: number) {
@@ -65,7 +78,8 @@ function generatedDocument(rand: Random): EditorDocument {
   for (let index = 0; index < utterances; index++) {
     // The next utterance starts on the last word of this one, as sentence-split turns do.
     const lastStart = slice.at(-1)?.words.at(-1)?.startSec;
-    if (lastStart !== undefined && rand.next() < 0.3) t = lastStart;
+    // Or 1-2 ms after it: distinct starts, not a tie.
+    if (lastStart !== undefined && rand.next() < 0.3) t = lastStart + rand.pick([0, 0, 0.001, 0.002]);
     const speaker = rand.int(2);
     const base = { index, speaker, speakerLabel: `Speaker ${speaker + 1}`, confidence: 1 };
     if (rand.next() < 0.2) {
@@ -79,9 +93,12 @@ function generatedDocument(rand: Random): EditorDocument {
       for (let count = 1 + rand.int(8); count > 0; count--) {
         const previous = words.at(-1);
         const roll = rand.next();
-        // Tied with the previous start, inside the previous word, or after it.
+        // Tied with the previous start, 1-2 ms after it (not tied), inside the previous word, or after it.
         const startSec = round(
-          previous && roll < 0.15 ? previous.startSec : previous && roll < 0.3 ? previous.startSec + (previous.endSec - previous.startSec) * rand.next() : t,
+          previous && roll < 0.15 ? previous.startSec
+            : previous && roll < 0.2 ? previous.startSec + rand.pick([0.001, 0.002])
+            : previous && roll < 0.3 ? previous.startSec + (previous.endSec - previous.startSec) * rand.next()
+            : t,
         );
         // Zero-length, short (the next cue follows within a tied run's turns) or ordinary.
         const length = rand.next();
@@ -206,21 +223,54 @@ function checkCopy(document: EditorDocument, rows: readonly CaptionRowModel[], f
   return copy;
 }
 
+/** A row's source start in whole milliseconds: its first word's, or its untimed utterance's. */
+function rowSourceMs(document: EditorDocument, row: CaptionRowModel): number {
+  const line = document.transcriptSlice[row.source.utterance]!;
+  return Math.round((row.source.words.length === 0 ? line.startSec : line.words[row.source.words[0]!]!.startSec) * 1000);
+}
+
 /**
  * (f) every word in the clip (one that starts before its end) reaches a row that lasts a millisecond,
- * and SRT and VTT show each word as often as those rows do: no tie, scene or clip end loses one.
+ * and SRT and VTT show each word as often as those rows do; and it is burned in: it reaches a row
+ * that spans a burn-in tick (an ASS centisecond, `captionBurnInTick`), which is when its cue paints.
+ * Only the speech's own timing may squeeze a caption under a tick: the next caption starting at a
+ * different millisecond within it, or the clip ending. Words that start together never lose theirs.
  */
 function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel[], fail: (invariant: string, detail: string) => void) {
   const lasting = rows.filter((row) => Math.round(row.endSec * 1000) > Math.round(row.startSec * 1000));
   const shown = new Set(lasting.flatMap(idsOf));
+  const painted = new Set(rows.filter((row) => captionBurnInTick(row.endSec) > captionBurnInTick(row.startSec)).flatMap(idsOf));
+  /** A row the next caption, starting at its own millisecond, or the clip end squeezes under a tick. */
+  const squeezed = (row: CaptionRowModel, at: number) => {
+    const takeover = rows.slice(at + 1).find((other) => other.startSec > row.startSec);
+    return takeover === undefined || rowSourceMs(document, takeover) !== rowSourceMs(document, row);
+  };
+  const check = (id: string, label: string) => {
+    if (!shown.has(id)) return fail("f", `${label} is in no lasting row`);
+    if (painted.has(id)) return;
+    const own = rows.flatMap((row, at) => (idsOf(row).includes(id) ? [{ row, at }] : []));
+    if (!own.some(({ row, at }) => squeezed(row, at))) fail("f", `${label} is never burned in: its rows ${own.map(({ row }) => `${row.startSec}-${row.endSec}`).join(", ")} span no tick`);
+  };
   document.transcriptSlice.forEach((line, utterance) => {
     if (line.words.length === 0) {
-      if (line.startSec < document.clipEndSec && /[a-z]/.test(line.text) && !shown.has(`${utterance}`)) fail("f", `untimed "${line.text}" is in no lasting row`);
+      if (line.startSec < document.clipEndSec && /[a-z]/.test(line.text)) check(`${utterance}`, `untimed "${line.text}"`);
       return;
     }
     line.words.forEach((word, at) => {
-      if (word.startSec < document.clipEndSec && /[a-z]/.test(word.word) && !shown.has(`${utterance}:${at}`)) fail("f", `${timed(word)} is in no lasting row`);
+      if (word.startSec < document.clipEndSec && /[a-z]/.test(word.word)) check(`${utterance}:${at}`, timed(word));
     });
+  });
+  // (g) only words that start together share a cue: rows of two utterances over one window are one
+  // tied cue, so their words start in the same millisecond (2.000 and 2.001 are not tied). Checked
+  // where the cue first shows: a later scene slice of it may leave its first words out.
+  const firstShown = (row: CaptionRowModel, at: number) => !rows.slice(0, at).some((earlier) => idsOf(earlier).some((id) => idsOf(row).includes(id)));
+  rows.forEach((row, at) => {
+    if (!firstShown(row, at)) return;
+    const next = rows.findIndex((other, to) => to > at && other.source.utterance !== row.source.utterance && other.startSec === row.startSec && other.endSec === row.endSec);
+    const shared = next < 0 || !firstShown(rows[next]!, next) ? undefined : rows[next]!;
+    if (shared && rowSourceMs(document, shared) !== rowSourceMs(document, row)) {
+      fail("g", `"${row.text}" and "${shared.text}" share a cue but start at ${rowSourceMs(document, row)} and ${rowSourceMs(document, shared)} ms`);
+    }
   });
   const cues = deriveCaptionCues(document, { ignoreVisibility: true, language: "en" });
   const rowText = lasting.map((row) => row.text).join("\n");
@@ -412,7 +462,7 @@ describe("transcript operations on seeded random documents", () => {
   test(
     `${DOCUMENTS} documents and the seeds a sweep found keep every invariant through Replace All, Apply and row edits`,
     () => {
-      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...FOUND_SEEDS];
+      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...FOUND_SEEDS, ...TICK_SEEDS];
       expect(seeds.flatMap(invariantFailures)).toEqual([]);
     },
     Math.max(5_000, DOCUMENTS * 20),

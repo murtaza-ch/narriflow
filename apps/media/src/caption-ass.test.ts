@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { deriveCaptionCues, planClipComposition, type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
+import { deriveCaptionCues, formatSubtitles, planClipComposition, type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { CAPTION_PRESETS, captionPresetSchema, editorDocumentSchema, getCaptionPresetById, studioEditsSchema } from "@narriflow/validators";
 import { renderCaptionTrack } from "./caption-ass";
 
@@ -320,18 +320,21 @@ describe("classic preset snapshot", () => {
   });
 });
 
-test("a classic caption after cues that start together stays inside the clip", () => {
-  // A zero-length "Yeah" and "Go" start together in two utterances; the clip ends 10 ms after "on".
-  const utterance = (index: number, words: Array<[string, number, number]>) => ({
-    index, speaker: index, speakerLabel: `Speaker ${index + 1}`, startSec: words[0]![1], endSec: words.at(-1)![2],
-    text: words.map(([word]) => word).join(" "), confidence: 1,
-    words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
-  });
+/** Classic captions, one word per cue, planned and written as ASS; every Dialogue event with its plain text. */
+function tiedCaptions(lines: Array<Array<[string, number, number]>>, options: { clipEndSec: number; sceneAnchors?: number[] }) {
   const document = editorDocumentSchema.parse({
-    version: 1, clipStartSec: 0, clipEndSec: 8.09,
+    version: 1, clipStartSec: 0, clipEndSec: options.clipEndSec,
     captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
-    transcriptSlice: [utterance(0, [["Yeah", 8, 8]]), utterance(1, [["Go", 8, 8.04], ["on", 8.04, 8.08]])],
+    transcriptSlice: lines.map((words, index) => ({
+      index, speaker: index, speakerLabel: `Speaker ${index + 1}`, startSec: words[0]![1], endSec: Math.max(...words.map(([, , end]) => end)),
+      text: words.map(([word]) => word).join(" "), confidence: 1,
+      words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
+    })),
     studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    sceneBlocks: (options.sceneAnchors ?? []).map((anchorSec, at) => ({
+      schemaVersion: 1, id: `8ab9d330-688f-4574-932c-27ac6612450${at}`, anchorSec, durationSec: 1,
+      content: { kind: "color", color: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,
+    })),
   });
   const planned = planClipComposition({
     document, source: { identity: "source:ass-ties", kind: "video", width: 1920, height: 1080 },
@@ -345,6 +348,12 @@ test("a classic caption after cues that start together stays inside the clip", (
   const seconds = (value: string) => { const [h, m, s] = value.split(":"); return Number(h) * 3600 + Number(m) * 60 + Number(s); };
   const events = ass.split("\n").filter((line) => line.startsWith("Dialogue:"))
     .map((line) => ({ startSec: seconds(line.split(",")[1]!), endSec: seconds(line.split(",")[2]!), text: line.split(",").slice(9).join(",").replace(/\{[^}]*\}/g, "").trim() }));
+  return { events, cues: deriveCaptionCues(document) };
+}
+
+test("a classic caption after cues that start together stays inside the clip", () => {
+  // A zero-length "Yeah" and "Go" start together in two utterances; the clip ends 10 ms after "on".
+  const { events } = tiedCaptions([[["Yeah", 8, 8]], [["Go", 8, 8.04], ["on", 8.04, 8.08]]], { clipEndSec: 8.09 });
   for (const word of ["Yeah", "Go", "on"]) expect(events.some((event) => event.text === word)).toBe(true);
   // Every event starts inside the clip (the last cue's minimum window may run past its end, as before).
   for (const event of events) {
@@ -352,4 +361,21 @@ test("a classic caption after cues that start together stays inside the clip", (
     expect(event.endSec).toBeGreaterThan(event.startSec);
   }
   expect([...new Set(events.filter((event) => event.text === "on").map((event) => event.startSec))]).toEqual([8.04]);
+});
+
+test("tied cues with less than a centisecond each before a scene are one painted cue", () => {
+  // 8 ms before the scene for two turns: 4 ms each would round to one centisecond, start and end alike.
+  const { events, cues } = tiedCaptions([[["Yeah", 2, 2]], [["Go", 2, 2.3]]], { clipEndSec: 4, sceneAnchors: [2.008] });
+  for (const word of ["Yeah", "Go"]) {
+    const drawn = events.filter((event) => event.text.split(" ").includes(word));
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const event of drawn) expect(event.endSec).toBeGreaterThan(event.startSec);
+    const listed = cues.filter((cue) => cue.text.split(" ").includes(word));
+    expect(listed.length).toBeGreaterThan(0);
+    for (const cue of listed) expect(Math.round(cue.endSec * 100)).toBeGreaterThan(Math.round(cue.startSec * 100));
+  }
+  expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah Go", 2, 2.008], ["Yeah Go", 3.008, 3.3]]);
+  const srt = formatSubtitles(cues, "srt");
+  expect(srt).toContain("00:00:02,000 --> 00:00:02,008\nYeah Go");
+  expect(formatSubtitles(cues, "vtt")).toContain("00:00:02.000 --> 00:00:02.008\nYeah Go");
 });

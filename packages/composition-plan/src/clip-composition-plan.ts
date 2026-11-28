@@ -2957,7 +2957,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   const pending: PendingCaptionCue[] = [];
   const pendingEmojis: PendingCaptionEmoji[] = [];
   // Where a tied run's turns must end (`shareTiedCues`): the clip end and each inserted scene.
-  const tieLimits = { endSec: editedTimeMap.editedDurationSec, sceneAnchors: insertedBaseAnchors(document.sceneBlocks).map((anchor) => anchor.baseAnchorSec) };
+  const tieLimits = { endSec: editedTimeMap.editedDurationSec, scenes: insertedBaseAnchors(document.sceneBlocks).map(({ baseAnchorSec, block }) => ({ anchorSec: baseAnchorSec, durationSec: block.durationSec })) };
   let previousEndSec: number | null = null;
   const pauseBefore = (startSec: number, endSec: number) => {
     const pause = previousEndSec === null ? 0 : Math.max(0, startSec - previousEndSec);
@@ -3195,23 +3195,40 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   return shareTiedCues({ layers, sources, pending, emojis: pendingEmojis, language, emphasisWords: document.emphasisWords }, tieLimits);
 }
 
-/** How long each cue of a tied run shows, when there is room, before the next one takes over. */
-const CAPTION_TIED_TURN_SEC = 0.05;
-/** Cues whose starts are closer than this start together; edited times are whole milliseconds. */
-const CAPTION_TIE_SEC = 0.001;
+/**
+ * Burned-in captions are timed in ASS centiseconds: an instant is drawn at `captionBurnInTick`, and a
+ * cue whose start and end fall on one tick is never painted. The ASS writer and the cue model share it.
+ */
+export const CAPTION_BURN_IN_TICKS_PER_SEC = 100;
+
+/** The burn-in tick an instant is drawn at: rounded to the nearest centisecond, as ASS writes it. */
+export function captionBurnInTick(sec: number): number {
+  return Math.round(sec * CAPTION_BURN_IN_TICKS_PER_SEC);
+}
+
+/** How many burn-in ticks each cue of a tied run shows, when there is room, before the next one takes over (50 ms). */
+const CAPTION_TIED_TURN_TICKS = 5;
+
+/** Whole milliseconds: two cues start together when theirs are equal, as Word Keys and the grouping compare them. */
+const startMs = (sec: number) => Math.round(sec * 1000);
 
 /**
  * Cues that start in the same millisecond. Grouping never splits tied words inside an utterance, but
  * an utterance ends where it ends, so the next one's first cue can start with this one's last. The
  * cues of such a run take turns, in order, sharing the time up to the next cue that starts later, the
- * clip end and the next inserted scene: CAPTION_TIED_TURN_SEC each, less when that time is short, so
- * the cue after the run keeps its own start. With under a millisecond each, the run becomes one cue
- * holding every word of it. Either way no word is dropped. Detected on the cues' original starts; a
- * cue that starts before the one before it (overlapping speech) is not a tie.
+ * clip end and the next inserted scene. Each turn after the first starts on a burn-in tick and lasts
+ * whole ticks: CAPTION_TIED_TURN_TICKS when there is room, fewer when it is short, at least one, so
+ * every turn is painted and the cue after the run keeps its own start. Without a tick for each, the
+ * run becomes one cue holding every word of it. Either way no word is dropped. Detected on the cues'
+ * original starts; a cue that starts before the one before it (overlapping speech) is not a tie.
+ * Ticks are on the composition clock: the scenes inserted before a run move it by their durations.
  */
-function shareTiedCues(grouped: GroupedCaptionCues, limits: { readonly endSec: number; readonly sceneAnchors: readonly number[] }): GroupedCaptionCues {
+function shareTiedCues(
+  grouped: GroupedCaptionCues,
+  limits: { readonly endSec: number; readonly scenes: readonly { readonly anchorSec: number; readonly durationSec: number }[] },
+): GroupedCaptionCues {
   const starts = grouped.layers.map((layer) => layer.activeRange.startSec);
-  if (!starts.some((start, at) => at > 0 && Math.abs(start - starts[at - 1]!) < CAPTION_TIE_SEC)) return grouped;
+  if (!starts.some((start, at) => at > 0 && startMs(start) === startMs(starts[at - 1]!))) return grouped;
   const layers: CompositionCaptionVisualLayer[] = [];
   const sources: GroupedCaptionCues["sources"] = [];
   const pending: PendingCaptionCue[] = [];
@@ -3219,23 +3236,34 @@ function shareTiedCues(grouped: GroupedCaptionCues, limits: { readonly endSec: n
   const moved = new Map<number, { index: number; offset: number }>();
   for (let first = 0; first < starts.length;) {
     let last = first;
-    while (last + 1 < starts.length && Math.abs(starts[last + 1]! - starts[first]!) < CAPTION_TIE_SEC) last++;
+    while (last + 1 < starts.length && startMs(starts[last + 1]!) === startMs(starts[first]!)) last++;
     const run = grouped.layers.slice(first, last + 1);
     const t = starts[first]!;
     const following = starts[last + 1];
-    const limit = Math.min(following !== undefined && following > t ? following : Number.POSITIVE_INFINITY, limits.endSec, ...limits.sceneAnchors.filter((anchor) => anchor > t));
-    const turn = Math.min(CAPTION_TIED_TURN_SEC, (limit - t) / run.length);
-    if (run.length === 1 || turn >= CAPTION_TIE_SEC) {
+    const limit = Math.min(
+      following !== undefined && following > t ? following : Number.POSITIVE_INFINITY,
+      limits.endSec,
+      ...limits.scenes.flatMap((scene) => (scene.anchorSec > t ? [scene.anchorSec] : [])),
+    );
+    // The run is drawn from t's tick; each turn ends on a tick, the last no later than the limit. No
+    // scene falls inside the run, so the shift onto the composition clock is the same for all of it.
+    const shiftSec = limits.scenes.reduce((sum, scene) => (scene.anchorSec <= t ? sum + scene.durationSec : sum), 0);
+    const firstTick = captionBurnInTick(t + shiftSec);
+    const lastTick = Math.floor((limit + shiftSec) * CAPTION_BURN_IN_TICKS_PER_SEC + 1e-6);
+    const turnTicks = Math.min(CAPTION_TIED_TURN_TICKS, Math.floor((lastTick - firstTick) / run.length));
+    if (run.length === 1 || turnTicks >= 1) {
+      const boundary = (position: number) => (firstTick + position * turnTicks) / CAPTION_BURN_IN_TICKS_PER_SEC - shiftSec;
       run.forEach((layer, position) => {
-        // Whole milliseconds, as every edited time: a turn of at least 1 ms keeps them in order.
-        const at = Math.round((t + position * turn) * 1000) / 1000;
+        const at = position === 0 ? t : boundary(position);
+        // A turn lasts at least to the next one; the bounding then ends it there.
+        const until = run.length === 1 ? layer.activeRange.endSec : Math.max(layer.activeRange.endSec, boundary(position + 1));
         const index = layers.length;
         moved.set(first + position, { index, offset: 0 });
-        layers.push(position === 0 ? { ...layer, cueIndex: index } : {
+        layers.push(position === 0 ? { ...layer, cueIndex: index, activeRange: { startSec: t, endSec: until } } : {
           ...layer,
           cueIndex: index,
-          activeRange: { startSec: at, endSec: Math.max(layer.activeRange.endSec, at + CAPTION_TIE_SEC) },
-          words: layer.words.map((word) => (word.startSec < at ? { ...word, startSec: at, endSec: Math.max(word.endSec, at + CAPTION_TIE_SEC) } : word)),
+          activeRange: { startSec: at, endSec: until },
+          words: layer.words.map((word) => (word.startSec < at ? { ...word, startSec: at, endSec: Math.max(word.endSec, boundary(position + 1)) } : word)),
         });
         sources.push(grouped.sources[first + position]!);
         const cue = grouped.pending[first + position]!;

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { captionPresetSchema, editorDocumentSchema, joinTranscriptWords, studioEditsSchema, type EditorDocument } from "@narriflow/validators";
-import { deriveCaptionCues, deriveCaptionLines, planClipComposition } from "./clip-composition-plan";
+import { captionBurnInTick, deriveCaptionCues, deriveCaptionLines, planClipComposition } from "./clip-composition-plan";
 import { formatSubtitles } from "./subtitles";
 
 // Words that share a start (a Word Key: the start in whole ms) are common in provider transcripts: a
@@ -125,9 +125,27 @@ describe("tied words in captions", () => {
     const words: Word[][] = [[["Yeah", 2, 2]], [["Go", 2, 2.3], ["on", 2.4, 2.7]]];
     const { burned } = expectEveryWord(documentOf(words, { wordsPerCue: 1, sceneAnchors: [2.03] }), words);
     const yeah = burned.find((layer) => layer.words.some((word) => word.text === "Yeah"))!;
-    // "Yeah" shows before the scene (2.03 s) and does not come back after it.
-    expect(yeah.activeRange).toEqual({ startSec: 2, endSec: 2.015 });
+    // "Yeah" shows before the scene (2.03 s), for whole burn-in ticks, and does not come back after it.
+    expect(yeah.activeRange).toEqual({ startSec: 2, endSec: 2.01 });
     expect(burned.filter((layer) => layer.words.some((word) => word.text === "Yeah"))).toHaveLength(1);
+  });
+
+  test("starts one millisecond apart are not tied: the first caption hands off at the scene", () => {
+    // 2.001 - 2.000 is 0.000999... in seconds; in whole milliseconds the starts differ.
+    const words: Word[][] = [[["Stop", 2, 2.35]], [["Go", 2.001, 2.3]]];
+    const document = documentOf(words, { wordsPerCue: 1, sceneAnchors: [2.001] });
+    expect(deriveCaptionCues(document).map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Stop", 2, 2.001], ["Go", 3.001, 3.3]]);
+  });
+
+  test("tied turns start on burn-in ticks and each lasts at least one", () => {
+    // Three tied cues and 35 ms before the next distinct one: one centisecond each, the last to "d".
+    const words: Word[][] = [[["a", 4, 4]], [["b", 4, 4]], [["c", 4, 4], ["d", 4.035, 4.3]]];
+    const { cues } = expectEveryWord(documentOf(words, { wordsPerCue: 1 }), words);
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["a", 4, 4.01], ["b", 4.01, 4.02], ["c", 4.02, 4.035], ["d", 4.035, 4.3]]);
+    // 25 ms is two ticks for three turns: they share one cue.
+    const tight: Word[][] = [[["a", 4, 4]], [["b", 4, 4]], [["c", 4, 4], ["d", 4.025, 4.3]]];
+    expect(expectEveryWord(documentOf(tight, { wordsPerCue: 1 }), tight).cues.map((cue) => cue.text)).toEqual(["a b c", "d"]);
+    for (const cue of cues) expect(captionBurnInTick(cue.endSec)).toBeGreaterThan(captionBurnInTick(cue.startSec));
   });
 
   test("tied cues with no time to take turns share one cue", () => {
