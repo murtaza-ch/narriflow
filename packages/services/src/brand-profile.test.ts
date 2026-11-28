@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { brandProfileSnapshotSchema, brandTemplateSnapshotSchema, DEFAULT_CAPTION_PRESET } from "@narriflow/validators";
-import type { BrandActorScope } from "./brand-ownership";
+import { PENDING_UPLOADS_PREFIX, type BrandActorScope } from "./brand-ownership";
 import {
   BrandProfileLogoError,
   BrandProfileMembershipError,
@@ -97,6 +97,7 @@ describe("Brand Profile audio snapshot", () => {
 
 const WORKSPACE = "6a8f6e3c-1111-4c4c-8d8d-000000000001";
 const OTHER_WORKSPACE = "6a8f6e3c-1111-4c4c-8d8d-000000000002";
+const OTHER_OWNER = "6a8f6e3c-1111-4c4c-8d8d-000000000004";
 const OWNER = "6a8f6e3c-1111-4c4c-8d8d-000000000003";
 const scope: BrandActorScope = {
   actorUserId: OWNER,
@@ -108,7 +109,7 @@ const scope: BrandActorScope = {
   isPersonalWorkspace: false,
 };
 const ownKey = `workspaces/${WORKSPACE}/brand-logos/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.svg`;
-const uploadKey = `workspaces/${WORKSPACE}/brand-logos/uploads/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`;
+const uploadKey = `pending-uploads/brand-logos/workspaces/${WORKSPACE}/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`;
 const logo = { storageKey: ownKey, position: "top-left" as const, opacity: 60, scalePct: 20 };
 const identityWith = (value: typeof logo | null) => ({ primaryColor: "#102A43", secondaryColor: "#F0B429", accentColor: null, logo: value });
 
@@ -288,15 +289,26 @@ describe("Brand Profile logo attachment", () => {
   }
 
   test("an owner's keys are upload keys or attached keys; nothing else is", () => {
+    const personal = { ...scope, isPersonalWorkspace: true };
+    const id = "0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e";
+    expect(uploadKey.startsWith(PENDING_UPLOADS_PREFIX)).toBe(true);
     expect(brandLogoKeyKind(scope, uploadKey)).toBe("upload");
     expect(brandLogoKeyKind(scope, ownKey)).toBe("attached");
     expect(brandLogoKeyKind(scope, ownKey.replace(WORKSPACE, OTHER_WORKSPACE))).toBeNull();
     expect(brandLogoKeyKind(scope, uploadKey.replace(WORKSPACE, OTHER_WORKSPACE))).toBeNull();
-    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/visual-assets/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBeNull();
+    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/visual-assets/${id}.png`)).toBeNull();
     expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/brand-logos/../../${OTHER_WORKSPACE}/brand-logos/x.png`)).toBeNull();
-    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/brand-logos/uploads/uploads/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`)).toBeNull();
-    expect(brandLogoKeyKind({ ...scope, isPersonalWorkspace: true }, `brand-logos/${OWNER}/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBe("attached");
-    expect(brandLogoKeyKind({ ...scope, isPersonalWorkspace: true }, `brand-logos/${OWNER}/uploads/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.png`)).toBe("upload");
+    expect(brandLogoKeyKind(scope, `pending-uploads/brand-logos/workspaces/${WORKSPACE}/../${OTHER_WORKSPACE}/${id}.png`)).toBeNull();
+    // The old in-owner upload layout and a pending key nested in an attached prefix are neither kind.
+    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/brand-logos/uploads/${id}.svg`)).toBeNull();
+    expect(brandLogoKeyKind(scope, `workspaces/${WORKSPACE}/brand-logos/${uploadKey}`)).toBeNull();
+    expect(brandLogoKeyKind(scope, `pending-uploads/brand-logos/workspaces/${WORKSPACE}/uploads/${id}.svg`)).toBeNull();
+    // A workspace's pending key is not its owner's personal one, and the reverse.
+    expect(brandLogoKeyKind(scope, `pending-uploads/brand-logos/users/${OWNER}/${id}.png`)).toBeNull();
+    expect(brandLogoKeyKind(personal, uploadKey)).toBeNull();
+    expect(brandLogoKeyKind(personal, `brand-logos/${OWNER}/${id}.png`)).toBe("attached");
+    expect(brandLogoKeyKind(personal, `pending-uploads/brand-logos/users/${OWNER}/${id}.png`)).toBe("upload");
+    expect(brandLogoKeyKind(personal, `pending-uploads/brand-logos/users/${OTHER_OWNER}/${id}.png`)).toBeNull();
   });
 
   test("a create naming another owner's key is refused before anything is stored or signed", async () => {
@@ -368,6 +380,7 @@ describe("Brand Profile logo attachment", () => {
     expect(copies[0]).toMatchObject({ sourceKey: uploadKey, etag: '"e1"' });
     const attached = copies[0]!.destinationKey;
     expect(brandLogoKeyKind(scope, attached)).toBe("attached");
+    expect(attached).toMatch(new RegExp(`^workspaces/${WORKSPACE}/brand-logos/[0-9a-f-]{36}\\.svg$`));
     expect(attached.endsWith(".svg")).toBe(true);
     expect(writes[0]!.data.visualIdentity).toEqual(identityWith({ ...logo, storageKey: attached }));
     calls.length = 0;
@@ -394,7 +407,11 @@ describe("Brand Profile logo attachment", () => {
     const first = await service.presignLogoUpload(scope, { contentType: "image/svg+xml", sizeBytes: 2048 });
     const second = await service.presignLogoUpload(scope, { contentType: "image/png", sizeBytes: 2048 });
     expect(brandLogoKeyKind(scope, first.key)).toBe("upload");
+    expect(first.key.startsWith(`pending-uploads/brand-logos/workspaces/${WORKSPACE}/`)).toBe(true);
     expect(first.key.endsWith(".svg")).toBe(true);
+    const personal = await service.presignLogoUpload({ ...scope, isPersonalWorkspace: true }, { contentType: "image/png", sizeBytes: 2048 });
+    expect(personal.key.startsWith(`pending-uploads/brand-logos/users/${OWNER}/`)).toBe(true);
+    expect(brandLogoKeyKind({ ...scope, isPersonalWorkspace: true }, personal.key)).toBe("upload");
     expect(second.key).not.toBe(first.key);
     expect(put).toHaveBeenCalledWith({ key: first.key, contentType: "image/svg+xml" });
     await expect(service.presignLogoUpload({ ...scope, pricingTier: "free" }, { contentType: "image/png", sizeBytes: 2048 })).rejects.toMatchObject({ code: "plan_feature_required" });

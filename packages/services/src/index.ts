@@ -114,6 +114,7 @@ export {
 	assertBrandMutationAllowedWithAnalytics,
 	brandOwnerForWorkspace,
 	brandOwnerStoragePrefix,
+	PENDING_UPLOADS_PREFIX,
 	brandCountRequirement,
 	brandOwnerWhere,
 	isBrandAccessRefusal,

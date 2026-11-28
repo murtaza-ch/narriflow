@@ -32,7 +32,9 @@ import {
   assertBrandManageAllowed,
   assertBrandMutationAllowed,
   assertBrandMutationAllowedWithAnalytics,
+  brandOwnerPendingPath,
   brandOwnerStoragePrefix,
+  PENDING_UPLOADS_PREFIX,
   brandOwnerWhere,
   brandOwnerWhereFor,
   lockBrandOwner,
@@ -238,22 +240,30 @@ export function firstFreeSlug(base: string, taken: ReadonlySet<string>): string 
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Where this owner's presigned, not yet attached logos go. */
+function brandLogoPendingPrefix(scope: BrandActorScope) {
+  return `${PENDING_UPLOADS_PREFIX}brand-logos/${brandOwnerPendingPath(scope)}/`;
+}
+
 /**
  * This owner's two kinds of logo key. The presign signs an `upload` key under
- * `<owner logo prefix>uploads/`; attaching copies the verified object to a
- * fresh `attached` key directly under the prefix, which is never signed for
- * upload, so the bytes a Project froze cannot be replaced. Null for any
- * other key.
+ * `pending-uploads/brand-logos/<workspaces/<id> | users/<id>>/`, which a
+ * lifecycle rule expires; attaching copies the verified object to a fresh
+ * `attached` key directly under the owner's logo prefix, which is never
+ * signed for upload, so the bytes a Project froze cannot be replaced. Null for
+ * any other key.
  */
 export function brandLogoKeyKind(scope: BrandActorScope, key: string): "upload" | "attached" | null {
-  const prefix = brandOwnerStoragePrefix(scope, "brand-logos").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^${prefix}(uploads/)?${UUID}\\.(png|svg|jpg|webp)$`).exec(key);
-  if (!match) return null;
-  return match[1] ? "upload" : "attached";
+  const name = `${UUID}\\.(png|svg|jpg|webp)$`;
+  if (new RegExp(`^${escapeRegExp(brandLogoPendingPrefix(scope))}${name}`).test(key)) return "upload";
+  if (new RegExp(`^${escapeRegExp(brandOwnerStoragePrefix(scope, "brand-logos"))}${name}`).test(key)) return "attached";
+  return null;
 }
 
 function brandLogoUploadKey(scope: BrandActorScope, type: BrandLogoContentType) {
-  return `${brandOwnerStoragePrefix(scope, "brand-logos")}uploads/${randomUUID()}.${LOGO_EXTENSIONS[type]}`;
+  return `${brandLogoPendingPrefix(scope)}${randomUUID()}.${LOGO_EXTENSIONS[type]}`;
 }
 
 function brandLogoAttachedKey(scope: BrandActorScope, type: BrandLogoContentType) {

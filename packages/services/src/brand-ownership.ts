@@ -85,6 +85,21 @@ export function brandOwnerWhere(
   return brandOwnerWhereFor(resolveBrandOwner(scope));
 }
 
+/**
+ * Objects presigned for upload and not yet attached live under this one
+ * top-level prefix, so a single R2 lifecycle rule can expire the ones that are
+ * never attached. The rule and the code name this same string.
+ */
+export const PENDING_UPLOADS_PREFIX = "pending-uploads/";
+
+/** `workspaces/<id>` or `users/<id>`: the owner segment of a pending upload key. */
+export function brandOwnerPendingPath(
+  scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
+): string {
+  const owner = resolveBrandOwner(scope);
+  return owner.workspaceId ? `workspaces/${owner.workspaceId}` : `users/${owner.userId}`;
+}
+
 export function brandOwnerStoragePrefix(
   scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
   collection: "visual-assets" | "brand-fonts" | "brand-logos",

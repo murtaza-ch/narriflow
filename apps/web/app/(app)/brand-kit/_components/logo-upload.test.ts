@@ -12,7 +12,7 @@ function harness() {
   const saved: BrandVisualIdentity[] = [];
   const notes: string[] = [];
   const deps: LogoUploadDeps = {
-    presign: async ({ contentType }) => ({ key: `uploads/${puts.size}`, uploadUrl: `https://upload.test/${puts.size}`, contentType }),
+    presign: async ({ contentType }) => ({ key: `pending-uploads/brand-logos/workspaces/w/${puts.size}`, uploadUrl: `https://upload.test/${puts.size}`, contentType }),
     put: (uploadUrl) => new Promise((resolve) => puts.set(uploadUrl, () => resolve(new Response(null, { status: 200 })))),
     showLocalLogo: (logo) => void shown.push(logo),
     editIdentity: async (change) => {
@@ -42,8 +42,8 @@ describe("logo uploads", () => {
     await settle();
     puts.get("https://upload.test/0")!();
     await Promise.all([first, second]);
-    expect(saved.map((identity) => identity.logo?.storageKey)).toEqual(["uploads/1"]);
-    expect(shown.at(-1)).toEqual({ url: "blob:b.png", key: "uploads/1" });
+    expect(saved.map((identity) => identity.logo?.storageKey)).toEqual(["pending-uploads/brand-logos/workspaces/w/1"]);
+    expect(shown.at(-1)).toEqual({ url: "blob:b.png", key: "pending-uploads/brand-logos/workspaces/w/1" });
   });
 
   test("a refused file never cancels the upload in flight", async () => {
@@ -54,6 +54,6 @@ describe("logo uploads", () => {
     puts.get("https://upload.test/0")!();
     await first;
     expect(notes).toEqual(["Use a PNG, SVG, JPEG or WebP file"]);
-    expect(saved.map((identity) => identity.logo)).toEqual([{ ...placement, storageKey: "uploads/0" }]);
+    expect(saved.map((identity) => identity.logo)).toEqual([{ ...placement, storageKey: "pending-uploads/brand-logos/workspaces/w/0" }]);
   });
 });

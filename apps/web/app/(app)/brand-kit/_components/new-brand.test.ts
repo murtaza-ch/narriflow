@@ -11,7 +11,7 @@ function harness({ putStatus = 200, createFails = 0 }: { putStatus?: number; cre
     presign: async (input) => {
       calls.push(`presign ${input.contentType} ${input.sizeBytes}`);
       presigned += 1;
-      return { key: `uploads/logo-${presigned}.png`, uploadUrl: `https://r2.test/${presigned}`, contentType: input.contentType };
+      return { key: `pending-uploads/brand-logos/workspaces/w/logo-${presigned}.png`, uploadUrl: `https://r2.test/${presigned}`, contentType: input.contentType };
     },
     put: async (url) => {
       calls.push(`put ${url}`);
@@ -44,7 +44,7 @@ describe("creating a brand from the dialog", () => {
     const { submit, calls, created } = harness();
     await submit({ name: "Acme", colors: NEW_BRAND_COLORS, logo: png });
     expect(calls).toEqual(["presign image/png 64", "put https://r2.test/1", "create"]);
-    expect(created[0]!.identity?.logo).toEqual({ storageKey: "uploads/logo-1.png", position: "bot-right", opacity: 80, scalePct: 15 });
+    expect(created[0]!.identity?.logo).toEqual({ storageKey: "pending-uploads/brand-logos/workspaces/w/logo-1.png", position: "bot-right", opacity: 80, scalePct: 15 });
   });
 
   test("a failed upload stops before the create", async () => {
@@ -66,7 +66,7 @@ describe("creating a brand from the dialog", () => {
     await expect(submit(draft)).rejects.toThrow("Network down");
     await submit(draft);
     expect(calls.filter((call) => call.startsWith("presign"))).toHaveLength(1);
-    expect(created[0]!.identity?.logo?.storageKey).toBe("uploads/logo-1.png");
+    expect(created[0]!.identity?.logo?.storageKey).toBe("pending-uploads/brand-logos/workspaces/w/logo-1.png");
   });
 });
 
