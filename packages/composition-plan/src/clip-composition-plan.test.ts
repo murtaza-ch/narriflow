@@ -364,7 +364,7 @@ describe("Clip Composition Plan", () => {
     expect(cueWords(3)).toEqual([["ONE", "TWO", "THREE"], ["FOUR", "FIVE"]]);
   });
 
-  describe("a caption cue that can never show is not planned", () => {
+  describe("words that start together are never dropped", () => {
     type Word = [word: string, startSec: number, endSec: number];
     const utterance = (index: number, words: Word[]) => ({
       index, speaker: index, speakerLabel: `Speaker ${index + 1}`, startSec: words[0]![1], endSec: words.at(-1)![2],
@@ -395,19 +395,22 @@ describe("Clip Composition Plan", () => {
       };
     };
 
-    test("a zero-length word followed by a word at the same start", () => {
+    test("a zero-length word followed by a word at the same start share one cue", () => {
       const { layers, cues } = captions([[["a", 1, 1], ["b", 1, 1], ["c", 1.5, 2]]], { wordsPerCue: 1 }, { "1000": { id: "fire" } });
+      // The emoji resolved to "a", the first word at its key; it shows with the tied pair.
       expect(layers).toEqual([
-        { cueIndex: 0, range: [1, 1.1], text: "b", emojis: [] },
+        { cueIndex: 0, range: [1, 1.1], text: "a b", emojis: ["fire"] },
         { cueIndex: 1, range: [1.5, 2], text: "c", emojis: [] },
       ]);
-      // The emoji resolved to "a", the first word at its key; it goes with that cue.
-      expect(cues.map((cue) => cue.text)).toEqual(["b", "c"]);
+      expect(cues.map((cue) => cue.text)).toEqual(["a b", "c"]);
     });
 
-    test("two utterances that start together keep only the one that shows", () => {
+    test("two utterances that start together take turns", () => {
       const { layers } = captions([[["hi", 1, 1.5]], [["yo", 1, 1.4]]], { wordsPerCue: 3 });
-      expect(layers).toEqual([{ cueIndex: 0, range: [1, 1.4], text: "yo", emojis: [] }]);
+      expect(layers).toEqual([
+        { cueIndex: 0, range: [1, 1.05], text: "hi", emojis: [] },
+        { cueIndex: 1, range: [1.05, 1.4], text: "yo", emojis: [] },
+      ]);
     });
 
     test("a normal clip keeps every cue, in order, with its emojis", () => {

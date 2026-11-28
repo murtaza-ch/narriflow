@@ -281,7 +281,8 @@ describe("Replace", () => {
     for (const [label, biggestStartSec] of [["overlapping", 0.25], ["equal", 0.2]] as const) {
       test(`${label} starts: Apply keeps every new word in the rows, SRT, VTT, Copy and .txt`, () => {
         const document = twoPerCue(midWordSceneDocument(), biggestStartSec);
-        expect(texts(document)[0]).toBe("the biggest");
+        // Words that start together count as one word in a cue, so equal starts leave room for "mistake".
+        expect(texts(document)[0]).toBe(biggestStartSec === 0.2 ? "the biggest mistake" : "the biggest");
         const replaced = run(document, replaceAll(document, "the", "one two three four", "en", 0));
         const starts = replaced.transcriptSlice[0]!.words.map((word) => word.startSec);
         expect(starts).toEqual([...starts].sort((left, right) => left - right));

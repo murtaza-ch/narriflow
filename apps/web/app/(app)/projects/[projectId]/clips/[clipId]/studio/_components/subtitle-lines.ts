@@ -1,3 +1,4 @@
+import { captionMergeEnds } from "@narriflow/composition-plan";
 import {
   CAPTION_MERGE_LIMIT,
   captionWordKey,
@@ -88,13 +89,21 @@ export function captionRowAddress(lines: readonly TranscriptUtterance[], row: Ca
   return { utterance: row.utterance, keys: row.words.flatMap((at) => (words[at] ? [captionWordKey(words[at].startSec)] : [])) };
 }
 
-/** The row's words now, or null when one of them no longer exists. */
+/**
+ * The row's words now, or null when one of them no longer exists. Keys resolve in order, each to
+ * the next word with it, so words that share a Word Key (a tie, always one row) stay distinct.
+ */
 export function resolveCaptionRow(lines: readonly TranscriptUtterance[], address: CaptionRowAddress): CaptionRow | null {
   const find = (utterance: number): CaptionRow | null => {
     const words = lines[utterance]?.words;
     if (!words || (address.keys.length === 0) !== (words.length === 0)) return null;
-    const indices = address.keys.map((key) => words.findIndex((word) => captionWordKey(word.startSec) === key));
-    return indices.every((at) => at >= 0) ? { utterance, words: indices } : null;
+    const indices: number[] = [];
+    for (const key of address.keys) {
+      const at = words.findIndex((word, index) => index > (indices.at(-1) ?? -1) && captionWordKey(word.startSec) === key);
+      if (at < 0) return null;
+      indices.push(at);
+    }
+    return { utterance, words: indices };
   };
   const preferred = find(address.utterance);
   if (preferred || address.keys.length === 0) return preferred;
@@ -376,7 +385,7 @@ export function mergeCaptionRowWithNext(
 /**
  * A merged caption's entry after an edit rewrote some of its words (`replaceCaptionRowText` on
  * `row`, whose words were `words` before it). An end is the word composition resolves its Word Key
- * to (the last word with that key, as `mergedCaptionRanges` reads it); only an end that is one of the
+ * to (`captionMergeEnds`: the first word with the first key, the last with the last); only an end that is one of the
  * edited words moves: to the first or last word now there, or, when they were deleted, to the
  * caption's next kept word. A caption left with one word is no longer merged. The same object when
  * no entry changes.
@@ -391,7 +400,7 @@ export function followMergedWords(
   const keyAt = (at: number) => captionWordKey(words[at]!.startSec);
   // Rewritten in place: every word keeps its key.
   if (after.length === row.words.length && after.every((key, position) => key === keyAt(row.words[position]!))) return merges;
-  const indexByKey = new Map(words.map((word, index) => [captionWordKey(word.startSec), index]));
+  const ends = captionMergeEnds(words);
   const edited = new Set(row.words);
   const kept = (from: number, step: 1 | -1) => {
     for (let at = from + step; at >= 0 && at < words.length; at += step) if (!edited.has(at)) return at;
@@ -400,7 +409,7 @@ export function followMergedWords(
   let changed = false;
   const next: Record<string, string> = {};
   for (const [from, to] of Object.entries(merges)) {
-    const [first, last] = [indexByKey.get(from), indexByKey.get(to)];
+    const [first, last] = [ends.first.get(from), ends.last.get(to)];
     const [startEdited, endEdited] = [first !== undefined && edited.has(first), last !== undefined && edited.has(last)];
     if (first === undefined || last === undefined || (!startEdited && !endEdited)) {
       next[from] = to;

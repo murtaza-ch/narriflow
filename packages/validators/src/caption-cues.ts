@@ -70,6 +70,14 @@ export function captionSoftBreaks(
  * than the budget; past that it closes on the budget as usual. A token list
  * is one utterance or one dub segment, so nothing moves across those either.
  *
+ * `tiedAfter` (entry i true when token i and token i+1 start in the same
+ * millisecond: one Word Key, or one edited start) never puts a cue break
+ * between them. A provider gives a zero-length word and the next word one
+ * start; a cue starting where the one before it ends could never show. Tied
+ * tokens are one unit: it costs as much as its dearest token, breaks softly
+ * after its last token, and is minor only when every token is. A cue may hold
+ * the extra tied tokens past `wordsPerCue`.
+ *
  * Returns half-open `[start, end)` index ranges covering every token.
  */
 export function groupCaptionTokens(
@@ -77,15 +85,35 @@ export function groupCaptionTokens(
   wordsPerCue: number,
   softBreakAfter?: readonly boolean[],
   minor?: readonly boolean[],
+  tiedAfter?: readonly boolean[],
 ): { start: number; end: number }[] {
   const budget = Math.max(1, Math.floor(wordsPerCue)) * WORD_COST_CHARS;
   const costs = texts.map(captionTokenCost);
+  if (!tiedAfter?.some(Boolean)) return groupCaptionCosts(costs, budget, softBreakAfter, minor);
+  // Unit u covers tokens [starts[u], starts[u + 1]).
+  const starts = costs.flatMap((_, index) => (index === 0 || !tiedAfter[index - 1] ? [index] : []));
+  const ends = [...starts.slice(1), costs.length];
+  const units = starts.map((start, unit) => ({ start, end: ends[unit]! }));
+  return groupCaptionCosts(
+    units.map(({ start, end }) => Math.max(...costs.slice(start, end))),
+    budget,
+    softBreakAfter && units.map(({ end }) => softBreakAfter[end - 1]!),
+    minor && units.map(({ start, end }) => minor.slice(start, end).every(Boolean)),
+  ).map((group) => ({ start: units[group.start]!.start, end: units[group.end - 1]!.end }));
+}
+
+function groupCaptionCosts(
+  costs: readonly number[],
+  budget: number,
+  softBreakAfter?: readonly boolean[],
+  minor?: readonly boolean[],
+): { start: number; end: number }[] {
   const groups: { start: number; end: number }[] = [];
   let start = 0;
   let used = 0;
   // Extra room in the open cue for the minor words it took over from the last one.
   let allowance = 0;
-  for (let index = 0; index < texts.length; index += 1) {
+  for (let index = 0; index < costs.length; index += 1) {
     const cost = costs[index]!;
     while (index > start && used + cost > budget + allowance) {
       let end = index;
@@ -113,6 +141,6 @@ export function groupCaptionTokens(
     }
     used += cost;
   }
-  if (texts.length > start) groups.push({ start, end: texts.length });
+  if (costs.length > start) groups.push({ start, end: costs.length });
   return groups;
 }

@@ -4,7 +4,6 @@ import {
   applyEditorAction,
   applyWithHistory,
   captionPresetSchema,
-  captionWordKey,
   createEditorHistory,
   editorDocumentSchema,
   joinTranscriptWords,
@@ -157,18 +156,6 @@ function expectedParagraphs(document: EditorDocument, rows: readonly CaptionRowM
 
 const timed = (word: { word: string; startSec: number; endSec: number }) => `${word.word}@${word.startSec}-${word.endSec}`;
 
-/**
- * A timed word (`utterance:word`) that shares its Word Key with another word of its utterance. Composition
- * resolves a key to the last word with it and drops a cue its successor starts with, so a tied word
- * shows only when the grouping puts it in a cue that starts earlier: a pre-existing limit of tied
- * starts, outside Replace.
- */
-function tied(document: EditorDocument, id: string): boolean {
-  const [utterance, at] = id.split(":").map(Number);
-  const words = document.transcriptSlice[utterance!]?.words ?? [];
-  return at !== undefined && words.some((word, other) => other !== at && captionWordKey(word.startSec) === captionWordKey(words[at]!.startSec));
-}
-
 /** Every word `keep` takes, with its start and end, in source order. */
 function timings(document: EditorDocument, keep: (utterance: number, word: number, text: string) => boolean): string[] {
   return document.transcriptSlice.flatMap((line, utterance) =>
@@ -295,18 +282,16 @@ function invariantFailures(seed: number): string[] {
     });
     if (before.join(" ") !== kept.join(" ")) fail("b", `outside words moved: ${before.join(" ")} => ${kept.join(" ")}`);
 
-    // (c) the source words the rows showed and the operation left alone still reach the rows. Not a
-    // word that shares its Word Key (start in ms) with another (`tied`): composition resolves a key to
-    // the last word with it and drops a cue its successor starts with, so whether a tied word shows
-    // depends on where the cue grouping around it falls, which an edit nearby may move.
+    // (c) the source words the rows showed and the operation left alone still reach the rows, words
+    // that share a Word Key (start in ms) with another included.
     const afterRows = captionRows(after, "en");
-    const untouched = shownWords(document, rows, (id) => matched.has(id) || (!id.includes(":") && untimedRanges.has(Number(id))) || tied(document, id));
+    const untouched = shownWords(document, rows, (id) => matched.has(id) || (!id.includes(":") && untimedRanges.has(Number(id))));
     const stillShown = shownWords(after, afterRows);
     const lost = [...untouched].filter(([key, times]) => (stillShown.get(key) ?? 0) < times).map(([key]) => key);
     if (lost.length > 0) fail("c", `untouched words left the rows: ${lost.join(" ")}`);
     const copy = checkCopy(after, afterRows, fail);
 
-    // (a) every replacement word reaches the rows (a tied one as `tied` says); Copy and .txt write each
+    // (a) every replacement word reaches the rows; Copy and .txt write each
     // shown one once; SRT and VTT show it in each cue the rows show it in that lasts a millisecond (a
     // scene slice repeats it, intentionally; the files leave out a cue shorter than they can time).
     const visible = new Set(afterRows.flatMap(idsOf));
@@ -319,7 +304,7 @@ function invariantFailures(seed: number): string[] {
       line.words.forEach((word, at) => {
         if (!current(word.word)) return;
         if (visible.has(`${utterance}:${at}`)) shownMarkers += ` ${word.word}`;
-        else if (!tied(after, `${utterance}:${at}`)) fail("a", `replacement word "${word.word}" at ${word.startSec}-${word.endSec} is not in the rows`);
+        else fail("a", `replacement word "${word.word}" at ${word.startSec}-${word.endSec} is not in the rows`);
       });
     });
     const cues = deriveCaptionCues(after, { ignoreVisibility: true, language: "en" });

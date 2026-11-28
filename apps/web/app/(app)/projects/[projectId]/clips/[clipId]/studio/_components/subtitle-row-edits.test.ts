@@ -169,6 +169,21 @@ describe("caption row edits", () => {
     expect(resolveCaptionRow(split, address)).toEqual({ utterance: 2, words: [4, 5, 6] });
     expect(resolveCaptionRow(deleteCaptionRow(lines, { utterance: 0, words: [6, 7, 8] }), address)).toBeNull();
   });
+
+  test("a row of words that share a Word Key resolves to each of them, and its edit rewrites both", () => {
+    // A zero-length word and the next at the same start: one caption, two words, one key.
+    const tied = [utterance(0, [["is", 1.0, 1.2], ["pathetic.", 1.5, 1.5], ["That's", 1.5, 1.8], ["it", 1.9, 2.2]])];
+    const rows = deriveCaptionLines(editorDocumentSchema.parse({
+      version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1 }),
+      transcriptSlice: tied, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    }));
+    expect(rows.map((row) => row.words)).toEqual([[0], [1, 2], [3]]);
+    const address = captionRowAddress(tied, { utterance: 0, words: [1, 2] });
+    expect(address.keys).toEqual([key(1.5), key(1.5)]);
+    expect(resolveCaptionRow(tied, address)).toEqual({ utterance: 0, words: [1, 2] });
+    const { lines: edited } = replaceCaptionRowText(tied, resolveCaptionRow(tied, address)!, "sad. This");
+    expect(edited[0]!.words.map((word) => word.word)).toEqual(["is", "sad.", "This", "it"]);
+  });
 });
 
 describe("what a row edit keeps", () => {

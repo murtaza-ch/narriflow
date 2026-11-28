@@ -2814,6 +2814,8 @@ interface CaptionLineSource {
  * The visible-word ranges of one utterance that the owner merged into one caption
  * (`studioEdits.captionMerges`), in order and never overlapping. An entry whose first or last word
  * is not in this utterance is ignored, so a merge whose words were edited away regroups on its own.
+ * Words that share a Word Key are one unit: the first key starts at the first of them and the last
+ * key ends at the last, so a merge never splits them (`captionMergeEnds`).
  */
 function mergedCaptionRanges(
   merges: Readonly<Record<string, string>> | undefined,
@@ -2821,11 +2823,11 @@ function mergedCaptionRanges(
   visibleWords: readonly { readonly wordIndex: number }[],
 ): { start: number; end: number }[] {
   if (!merges || visibleWords.length < 2) return [];
-  const indexByKey = new Map(words.map((word, index) => [captionWordKey(word.startSec), index]));
+  const ends = captionMergeEnds(words);
   const ranges: { start: number; end: number }[] = [];
   for (const [firstKey, lastKey] of Object.entries(merges)) {
-    const first = indexByKey.get(firstKey);
-    const last = indexByKey.get(lastKey);
+    const first = ends.first.get(firstKey);
+    const last = ends.last.get(lastKey);
     if (first === undefined || last === undefined || last <= first) continue;
     const start = visibleWords.findIndex((entry) => entry.wordIndex >= first);
     let end = start;
@@ -2834,6 +2836,33 @@ function mergedCaptionRanges(
   }
   ranges.sort((left, right) => left.start - right.start);
   return ranges.filter((range, index) => index === 0 || range.start >= ranges[index - 1]!.end);
+}
+
+/**
+ * Where a caption merge's Word Keys land in an utterance's words: a first key at the first word with
+ * that key, a last key at the last one. Tied words (one key) stay inside or outside a merge together.
+ */
+export function captionMergeEnds(words: readonly Pick<TranscriptWord, "startSec">[]): {
+  readonly first: ReadonlyMap<string, number>;
+  readonly last: ReadonlyMap<string, number>;
+} {
+  const first = new Map<string, number>();
+  const last = new Map<string, number>();
+  words.forEach((word, index) => {
+    const key = captionWordKey(word.startSec);
+    if (!first.has(key)) first.set(key, index);
+    last.set(key, index);
+  });
+  return { first, last };
+}
+
+/** Entry i is true when token i and i+1 start in the same millisecond, of source (one Word Key) or edited time (`groupCaptionTokens`). */
+function captionTiesAfter(starts: readonly { readonly key: string | null; readonly editedStartSec: number }[]): boolean[] {
+  const ms = (sec: number) => Math.round(sec * 1000);
+  return starts.map((start, index) => {
+    const next = starts[index + 1];
+    return next !== undefined && ((start.key !== null && start.key === next.key) || ms(start.editedStartSec) === ms(next.editedStartSec));
+  });
 }
 
 /**
@@ -2848,9 +2877,10 @@ function groupCaptionTokensWithMerges(
   wordsPerCue: number,
   softBreakAfter: readonly boolean[],
   minor: readonly boolean[],
+  tiedAfter: readonly boolean[],
   merged: readonly { start: number; end: number }[],
 ): { start: number; end: number }[] {
-  const whole = groupCaptionTokens(texts, wordsPerCue, softBreakAfter, minor);
+  const whole = groupCaptionTokens(texts, wordsPerCue, softBreakAfter, minor, tiedAfter);
   if (merged.length === 0) return whole;
   const groups: { start: number; end: number }[] = [];
   let at = 0;
@@ -2868,7 +2898,7 @@ function groupCaptionTokensWithMerges(
     groups.push(range);
     at = range.end;
     if (!own.some((group) => group.end === range.end)) {
-      own = groupCaptionTokens(texts.slice(at), wordsPerCue, softBreakAfter.slice(at), minor.slice(at)).map((group) => ({ start: group.start + at, end: group.end + at }));
+      own = groupCaptionTokens(texts.slice(at), wordsPerCue, softBreakAfter.slice(at), minor.slice(at), tiedAfter.slice(at)).map((group) => ({ start: group.start + at, end: group.end + at }));
     }
   }
   take(texts.length);
@@ -2948,6 +2978,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
         wordsPerCue,
         captionSoftBreaks(visibleWords.map((entry, index) => ({ raw: breakRaws[index]!, startSec: entry.word.startSec, endSec: entry.word.endSec }))),
         visibleWords.map((entry) => captionWordIsMinor(entry.word.text, language)),
+        captionTiesAfter(visibleWords.map((entry) => ({ key: null, editedStartSec: entry.word.startSec }))),
       );
       for (const [groupIndex, range] of groups.entries()) {
         const group = visibleWords.slice(range.start, range.end);
@@ -3049,6 +3080,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
         wordsPerCue,
         captionSoftBreaks(visibleWords.map((entry, index) => ({ raw: breakRaws[index]!, ...entry.range }))),
         visibleWords.map((entry) => captionWordIsMinor(entry.word.word, language)),
+        captionTiesAfter(visibleWords.map((entry) => ({ key: captionWordKey(entry.word.startSec), editedStartSec: entry.range.startSec }))),
         mergedCaptionRanges(document.studioEdits.captionMerges, utterance.words, visibleWords),
       );
       for (const [groupIndex, range] of groups.entries()) {
@@ -3151,8 +3183,29 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   return { layers, sources, pending, emojis: pendingEmojis, language, emphasisWords: document.emphasisWords };
 }
 
+/** How long a cue shows before a cue that started in the same millisecond takes over. */
+const CAPTION_TIED_CUE_SEC = 0.05;
+
 /** Bounds each cue to its successor, in place: one caption line owns each instant in both preview and export. */
 function boundCaptionCues(layers: CompositionCaptionVisualLayer[]): void {
+  // Grouping never splits words that start together, but an utterance ends where it ends: when the
+  // next utterance's first word starts in the same millisecond as this one's last cue, bounding would
+  // leave that cue no time and it would be dropped. The cues take turns instead: each starts
+  // CAPTION_TIED_CUE_SEC after the one before, and its words start no earlier than it. A cue that
+  // starts before the one before it did (overlapping speech) is left as it is.
+  const spokenStarts = layers.map((layer) => layer.activeRange.startSec);
+  for (let index = 1; index < layers.length; index++) {
+    const previous = layers[index - 1]!;
+    const layer = layers[index]!;
+    const { startSec, endSec } = layer.activeRange;
+    if (startSec <= spokenStarts[index - 1]! - 0.001 || startSec >= previous.activeRange.startSec + 0.001) continue;
+    const turnSec = previous.activeRange.startSec + CAPTION_TIED_CUE_SEC;
+    layers[index] = {
+      ...layer,
+      activeRange: { startSec: turnSec, endSec: Math.max(endSec, turnSec + CAPTION_TIED_CUE_SEC) },
+      words: layer.words.map((word) => (word.startSec < turnSec ? { ...word, startSec: turnSec, endSec: Math.max(word.endSec, turnSec + CAPTION_TIED_CUE_SEC) } : word)),
+    };
+  }
   // Provider word windows and the minimum cue duration may overlap the next utterance.
   for (let index = 0; index + 1 < layers.length; index++) {
     const layer = layers[index]!;
@@ -3180,8 +3233,9 @@ function boundCaptionCues(layers: CompositionCaptionVisualLayer[]): void {
 }
 
 /** Bound each cue to its successor, then attach emojis, roles and a Caption Block or Scene Style facts.
- * A cue its successor bounds to zero length (a zero-length word, or two utterances that start together)
- * can never show and is not returned; its emojis go with it, and the cues after it are numbered on. */
+ * A cue its successor bounds to zero length (speech that overlaps a cue which started earlier) can never
+ * show and is not returned; its emojis go with it, and the cues after it are numbered on. Cues that
+ * start together take turns instead (`boundCaptionCues`). */
 function finalizeCaptionLayers(
   layers: CompositionCaptionVisualLayer[],
   pending: readonly PendingCaptionCue[],
