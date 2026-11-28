@@ -37,7 +37,11 @@ export function normalizeSearchQuery(query: string): string {
   return fold(query.trim()).text;
 }
 
-/** `[start, end)` ranges of every match of an already normalized query in `text`. */
+/**
+ * `[start, end)` ranges of every match of an already normalized query in `text`, in order and never
+ * overlapping: one source character can fold to several units ("ﬀ" to "ff"), so the next search
+ * starts past the whole source span of the last match.
+ */
 export function searchMatches(text: string, query: string): [number, number][] {
   if (!query) return [];
   const folded = fold(text);
@@ -48,7 +52,9 @@ export function searchMatches(text: string, query: string): [number, number][] {
     let end = folded.to[at + query.length - 1]!;
     while (end < text.length && ARABIC_MARKS.test(text[end]!)) end++;
     ranges.push([folded.from[at]!, end]);
-    at = folded.text.indexOf(query, at + query.length);
+    let next = at + query.length;
+    while (next < folded.text.length && folded.from[next]! < end) next++;
+    at = folded.text.indexOf(query, next);
   }
   return ranges;
 }

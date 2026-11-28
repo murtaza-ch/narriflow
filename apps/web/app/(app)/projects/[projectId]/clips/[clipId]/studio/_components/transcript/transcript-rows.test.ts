@@ -69,6 +69,17 @@ describe("search", () => {
     expect(searchOccurrences(rows, "")).toEqual([]);
   });
 
+  test("folded matches inside one source character count, mark and replace it once", () => {
+    // NFKC folds the ligature "ﬀ" to "ff": both folded matches of "f" point at the same character.
+    const query = normalizeSearchQuery("f");
+    expect(searchMatches("ﬀ", query)).toEqual([[0, 1]]);
+    expect(searchMatches("ﬀ of", query)).toEqual([[0, 1], [3, 4]]);
+    const rows = [{ text: "ﬀ" }];
+    const occurrences = searchOccurrences(rows, query);
+    expect(occurrences).toHaveLength(1);
+    expect(replacedRowTexts(rows, occurrences, "xx").map(({ text }) => text)).toEqual(["xx"]);
+  });
+
   test("replacing splices the matched original ranges, whatever their order or the replacement's length", () => {
     expect(replaceRanges("team and team", [[9, 13], [0, 4]], "big crew")).toBe("big crew and big crew");
     expect(replaceRanges("team and team", [[0, 4]], "")).toBe(" and team");
