@@ -1,6 +1,7 @@
 import { deriveCaptionCues, formatSubtitles } from "@narriflow/composition-plan";
-import type { EditorDocument } from "@narriflow/validators";
+import { joinTranscriptWords, type EditorDocument, type TranscriptUtterance } from "@narriflow/validators";
 import { PARAGRAPH_PAUSE_SEC } from "../subtitle-lines";
+import type { SourceRow } from "./transcript-source";
 
 // The transcript header's Copy and Download. Text is the clip's edited captions as prose; SRT and
 // WebVTT are the export's own subtitle files (edited time, inserted scenes, censor masks).
@@ -13,33 +14,53 @@ export const TRANSCRIPT_FILE_TYPES: Record<TranscriptFileFormat, string> = {
   vtt: "text/vtt;charset=utf-8",
 };
 
-interface TimedText {
-  readonly text: string;
-  /** Composition seconds. */
-  readonly startSec: number;
-  readonly endSec: number;
-}
-
 /**
- * The source utterances (`sourceUtterances`, each spoken word once) as prose: joined with a space,
- * a blank line where the pause before one is at least `PARAGRAPH_PAUSE_SEC`.
+ * The caption rows as prose, for Copy and the .txt file: each source word once, in source order
+ * (a scene cut inside a word shows it on two rows), with a blank line where the gap between two
+ * captions is at least `PARAGRAPH_PAUSE_SEC` and they show no word in common. No timestamps.
  */
-export function transcriptPlainText(rows: readonly TimedText[]): string {
-  const paragraphs: string[][] = [];
-  let previousEnd: number | null = null;
+export function transcriptPlainText(slice: readonly TranscriptUtterance[], rows: readonly SourceRow[]): string {
+  const paragraphs: { utterance: number; words: number[] }[][] = [];
+  const seen = new Set<string>();
+  const idsOf = ({ source }: SourceRow) => (source.words.length === 0 ? [`${source.utterance}`] : source.words.map((at) => `${source.utterance}:${at}`));
+  let previous: SourceRow | null = null;
   for (const row of rows) {
-    const text = row.text.replace(/\s+/g, " ").trim();
-    if (!text) continue;
-    if (previousEnd === null || row.startSec - previousEnd >= PARAGRAPH_PAUSE_SEC) paragraphs.push([]);
-    paragraphs.at(-1)!.push(text);
-    previousEnd = row.endSec;
+    if (!slice[row.source.utterance]) continue;
+    const ids = idsOf(row);
+    const shares = previous !== null && idsOf(previous).some((id) => ids.includes(id));
+    if (!previous || (!shares && row.startSec - previous.endSec >= PARAGRAPH_PAUSE_SEC)) paragraphs.push([]);
+    previous = row;
+    const paragraph = paragraphs.at(-1)!;
+    row.source.words.forEach((at, position) => {
+      const id = ids[position]!;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const piece = paragraph.at(-1);
+      if (piece?.utterance === row.source.utterance && piece.words.length > 0) piece.words.push(at);
+      else paragraph.push({ utterance: row.source.utterance, words: [at] });
+    });
+    if (row.source.words.length === 0 && !seen.has(ids[0]!)) {
+      seen.add(ids[0]!);
+      paragraph.push({ utterance: row.source.utterance, words: [] });
+    }
   }
-  return paragraphs.map((words) => words.join(" ")).join("\n\n");
+  return paragraphs
+    .map((pieces) =>
+      pieces
+        .map(({ utterance, words }) => {
+          const line = slice[utterance]!;
+          return (words.length === 0 ? line.text : joinTranscriptWords(words.map((at) => line.words[at]!))).replace(/\s+/g, " ").trim();
+        })
+        .filter((text) => text !== "")
+        .join(" "),
+    )
+    .filter((text) => text !== "")
+    .join("\n\n");
 }
 
 /** A downloaded file's contents. Subtitles are written even when the captions are hidden on the video. */
-export function transcriptFileText(document: EditorDocument, rows: readonly TimedText[], format: TranscriptFileFormat, language: string | null): string {
-  if (format === "txt") return `${transcriptPlainText(rows)}\n`;
+export function transcriptFileText(document: EditorDocument, rows: readonly SourceRow[], format: TranscriptFileFormat, language: string | null): string {
+  if (format === "txt") return `${transcriptPlainText(document.transcriptSlice, rows)}\n`;
   return formatSubtitles(deriveCaptionCues(document, { ignoreVisibility: true, language }), format);
 }
 

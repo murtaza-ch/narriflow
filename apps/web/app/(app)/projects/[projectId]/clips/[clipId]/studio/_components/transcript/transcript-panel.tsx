@@ -99,7 +99,7 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const query = normalizeSearchQuery(search);
 
   const captions = useCaptionRows(language);
-  // Replace, Copy and the .txt file read each source word once, where a scene cut a cue into two rows.
+  // Replace reads each source word once, where a scene cut a cue into two rows.
   const slice = editorDocument.transcriptSlice;
   const sources = useMemo(() => sourceUtterances(slice, captions), [slice, captions]);
   /** The source edits that replace these Sentence-view occurrences, each source word once. */
@@ -214,13 +214,13 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
     setCursor(-1);
   }, [editsFor, occurrences, replaceCaptionWords, slice, view]);
 
-  const plainText = useMemo(() => transcriptPlainText(sources), [sources]);
+  const plainText = useMemo(() => transcriptPlainText(slice, captions), [slice, captions]);
   const download = useCallback(
     (format: TranscriptFileFormat) => {
-      const text = transcriptFileText(editorDocument, sources, format, language);
+      const text = transcriptFileText(editorDocument, captions, format, language);
       saveBlob(new Blob([text], { type: TRANSCRIPT_FILE_TYPES[format] }), transcriptFileName(clipInfo.clipTitle, format));
     },
-    [clipInfo.clipTitle, editorDocument, language, sources],
+    [captions, clipInfo.clipTitle, editorDocument, language],
   );
   const tools = useMemo(() => ({ hasWords: plainText !== "", copyText: () => plainText, download }), [download, plainText]);
 

@@ -2,11 +2,11 @@ import { joinTranscriptWords, type TranscriptUtterance } from "@narriflow/valida
 import type { CaptionRow } from "../subtitle-lines";
 import { replaceRanges, type SearchOccurrence } from "./transcript-search";
 
-// The transcript's own text behind the caption rows, for the operations that read or rewrite words:
-// Replace, Copy and the .txt file. A Scene Block inserted inside a word or an untimed utterance cuts
-// its cue there, and both rows show that text (`deriveCaptionLines`). Each row carries the utterance
-// and word indices its cue shows, so a match maps to the source words it covers and each source
-// word is read and rewritten once. The rows, playback and the timed subtitle files keep both slices.
+// The transcript's own text behind the caption rows, for Replace. A Scene Block inserted inside a word
+// or an untimed utterance cuts its cue there, and both rows show that text (`deriveCaptionLines`).
+// Each row carries the utterance and word indices its cue shows, so a match maps to the source words
+// it covers and each source word is rewritten once. Copy and the .txt file read the rows the same way
+// (`transcriptPlainText`). The rows, playback and the timed subtitle files keep both slices.
 
 /** Where each word sits in `joinTranscriptWords(words)`: `[start, end)`, or null for a word that joins as nothing. */
 function wordRanges(words: readonly { word: string; spaceBefore?: boolean }[]): { text: string; ranges: ([number, number] | null)[] } {
@@ -34,12 +34,10 @@ export interface SourceUtterance {
   readonly text: string;
   /** Where each of `words` sits in `text`. */
   readonly ranges: readonly ([number, number] | null)[];
-  /** Composition seconds: its first caption's start to its last caption's end. */
-  readonly startSec: number;
-  readonly endSec: number;
 }
 
-interface SourceRow {
+/** A caption row as the source operations read it (`CaptionRowModel`). */
+export interface SourceRow {
   readonly source: CaptionRow;
   readonly text: string;
   readonly startSec: number;
@@ -48,21 +46,18 @@ interface SourceRow {
 
 /** The utterances the caption rows show, in list order, each once. */
 export function sourceUtterances(slice: readonly TranscriptUtterance[], rows: readonly SourceRow[]): SourceUtterance[] {
-  const byUtterance = new Map<number, { words: Set<number>; startSec: number; endSec: number }>();
+  const byUtterance = new Map<number, Set<number>>();
   for (const row of rows) {
-    const entry = byUtterance.get(row.source.utterance);
-    if (!entry) byUtterance.set(row.source.utterance, { words: new Set(row.source.words), startSec: row.startSec, endSec: row.endSec });
-    else {
-      for (const at of row.source.words) entry.words.add(at);
-      entry.endSec = Math.max(entry.endSec, row.endSec);
-    }
+    const words = byUtterance.get(row.source.utterance);
+    if (!words) byUtterance.set(row.source.utterance, new Set(row.source.words));
+    else for (const at of row.source.words) words.add(at);
   }
-  return [...byUtterance.entries()].flatMap(([utterance, entry]) => {
+  return [...byUtterance.entries()].flatMap(([utterance, set]) => {
     const line = slice[utterance];
     if (!line) return [];
-    const words = [...entry.words].sort((left, right) => left - right);
+    const words = [...set].sort((left, right) => left - right);
     const layout = words.length === 0 ? { text: line.text, ranges: [] } : wordRanges(words.map((at) => line.words[at]!));
-    return [{ utterance, words, ...layout, startSec: entry.startSec, endSec: entry.endSec }];
+    return [{ utterance, words, ...layout }];
   });
 }
 
