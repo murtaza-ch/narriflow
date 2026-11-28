@@ -1,10 +1,38 @@
 import { describe, expect, test } from "bun:test";
 import { deriveCaptionLines } from "@narriflow/composition-plan";
-import { captionWordKey } from "@narriflow/validators";
+import { captionPresetSchema, captionWordKey, editorDocumentSchema, studioEditsSchema, type EditorDocument } from "@narriflow/validators";
 import { replaceCaptionRowText, resolveCaptionRow } from "../subtitle-lines";
 import { transcriptFixtureDocument } from "./transcript-fixture";
 import { captionRows, formatCaptionTime, formatParagraphTime, paragraphRows } from "./transcript-rows";
-import { normalizeSearchQuery, replaceRanges, replacedRowTexts, searchMatches, searchOccurrences } from "./transcript-search";
+import { normalizeSearchQuery, replaceRanges, searchMatches, searchOccurrences } from "./transcript-search";
+import { occurrenceSpans, sourceSpanEdits, sourceUtterances } from "./transcript-source";
+
+/** One timed utterance per text, its words 0.3 s apart, three words per caption. */
+function documentOf(texts: readonly string[]): EditorDocument {
+  let t = 0.2;
+  const transcriptSlice = texts.map((text, index) => {
+    const words = text.split(" ").map((word) => {
+      const startSec = t;
+      t += 0.3;
+      return { word, startSec, endSec: t - 0.05, confidence: 1 };
+    });
+    t += 1;
+    return { index, speaker: 0, speakerLabel: "Speaker 1", startSec: words[0]!.startSec, endSec: words.at(-1)!.endSec, text, confidence: 1, words };
+  });
+  return editorDocumentSchema.parse({
+    version: 1, clipStartSec: 0, clipEndSec: Math.ceil(t), captionPreset: captionPresetSchema.parse({ wordsPerCue: 3, textTransform: "none" }),
+    transcriptSlice, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+  });
+}
+
+/** Each source edit's new text for `find` replaced (every occurrence, or those at `only`), as Replace builds it. */
+function replacedTexts(document: EditorDocument, find: string, replacement: string, only?: number[]) {
+  const rows = captionRows(document, "en");
+  const occurrences = searchOccurrences(rows, normalizeSearchQuery(find));
+  const sources = sourceUtterances(document.transcriptSlice, rows);
+  const picked = only ? only.map((at) => occurrences[at]!) : occurrences;
+  return sourceSpanEdits(sources, occurrenceSpans(document.transcriptSlice, sources, rows, picked), replacement).map(({ row, before, text }) => [row.utterance, before, text]);
+}
 import { activeRowAt } from "./use-active-row";
 
 describe("activeRowAt", () => {
@@ -74,19 +102,19 @@ describe("search", () => {
     const query = normalizeSearchQuery("f");
     expect(searchMatches("ﬀ", query)).toEqual([[0, 1]]);
     expect(searchMatches("ﬀ of", query)).toEqual([[0, 1], [3, 4]]);
-    const rows = [{ text: "ﬀ" }];
-    const occurrences = searchOccurrences(rows, query);
-    expect(occurrences).toHaveLength(1);
-    expect(replacedRowTexts(rows, occurrences, "xx").map(({ text }) => text)).toEqual(["xx"]);
+    expect(searchOccurrences([{ text: "ﬀ" }], query)).toHaveLength(1);
+    expect(replacedTexts(documentOf(["ﬀ of"]), "f", "xx")).toEqual([[0, "ﬀ", "xx"], [0, "of", "oxx"]]);
   });
 
   test("replacing splices the matched original ranges, whatever their order or the replacement's length", () => {
     expect(replaceRanges("team and team", [[9, 13], [0, 4]], "big crew")).toBe("big crew and big crew");
     expect(replaceRanges("team and team", [[0, 4]], "")).toBe(" and team");
-    const rows = [{ text: "Team work" }, { text: "no hit" }, { text: "team and team" }];
-    const occurrences = searchOccurrences(rows, normalizeSearchQuery("team"));
-    expect(replacedRowTexts(rows, occurrences, "crew").map(({ row, text }) => [rows.indexOf(row), text])).toEqual([[0, "crew work"], [2, "crew and crew"]]);
-    expect(replacedRowTexts(rows, [occurrences[2]!], "crew").map(({ text }) => text)).toEqual(["team and crew"]);
+    const document = documentOf(["Team work", "no hit", "team and team"]);
+    expect(replacedTexts(document, "team", "crew")).toEqual([[0, "Team", "crew"], [2, "team", "crew"], [2, "team", "crew"]]);
+    expect(replacedTexts(document, "team", "crew", [2])).toEqual([[2, "team", "crew"]]);
+    // A match inside a word, and one across two words: the edit covers just the words it touches.
+    expect(replacedTexts(document, "eam wo", "")).toEqual([[0, "Team work", "Trk"]]);
+    expect(replacedTexts(document, "am an", "AM AN")).toEqual([[2, "team and", "teAM ANd"]]);
   });
 });
 

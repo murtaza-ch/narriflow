@@ -9,8 +9,9 @@ import { ParagraphRowList, type ParagraphEmojiSlot, type ParagraphRowActions } f
 import { saveBlob } from "@/lib/download";
 import { TranscriptHeader, type TranscriptViewMode } from "./transcript-header";
 import { TRANSCRIPT_FILE_TYPES, transcriptFileName, transcriptFileText, transcriptPlainText, type TranscriptFileFormat } from "./transcript-export";
-import { captionRows, paragraphRows, sourceRows, type CaptionRowModel, type ParagraphRowModel } from "./transcript-rows";
-import { normalizeSearchQuery, replacedSourceTexts, searchMatches, searchOccurrences, type SearchMatchRef } from "./transcript-search";
+import { captionRows, paragraphRows, type CaptionRowModel, type ParagraphRowModel } from "./transcript-rows";
+import { normalizeSearchQuery, searchMatches, searchOccurrences, type SearchMatchRef, type SearchOccurrence } from "./transcript-search";
+import { occurrenceSpans, sourceSpanEdits, sourceUtterances } from "./transcript-source";
 import { useActiveRow, useFollowActiveRow } from "./use-active-row";
 import { WordView } from "./word-view";
 
@@ -76,13 +77,13 @@ function ParagraphView({ rows, scrollRef, readOnly, language, query, activeMatch
 }
 
 export function TranscriptPanel({ initialView = "sentence" }: { initialView?: TranscriptViewMode }) {
-  const { clipInfo, editorDocument, duration, editingElsewhere, seekTo, replaceCaptionRows } = useStudio(
+  const { clipInfo, editorDocument, duration, editingElsewhere, seekTo, replaceCaptionWords } = useStudio(
     "clipInfo",
     "editorDocument",
     "duration",
     "editingElsewhere",
     "seekTo",
-    "replaceCaptionRows",
+    "replaceCaptionWords",
   );
   const language = clipInfo.captionLanguage;
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -98,8 +99,14 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const query = normalizeSearchQuery(search);
 
   const captions = useCaptionRows(language);
-  // Replace, Copy and the .txt file read each source word once, where a scene cut a word into two rows.
-  const sources = useMemo(() => sourceRows(editorDocument.transcriptSlice, captions), [editorDocument.transcriptSlice, captions]);
+  // Replace, Copy and the .txt file read each source word once, where a scene cut a cue into two rows.
+  const slice = editorDocument.transcriptSlice;
+  const sources = useMemo(() => sourceUtterances(slice, captions), [slice, captions]);
+  /** The source edits that replace these Sentence-view occurrences, each source word once. */
+  const editsFor = useCallback(
+    (found: readonly SearchOccurrence[]) => sourceSpanEdits(sources, occurrenceSpans(slice, sources, captions, found), replacement),
+    [captions, replacement, slice, sources],
+  );
   const paragraphsPrevious = useRef<ParagraphRowModel[]>([]);
   const paragraphs = useMemo(() => {
     if (view !== "paragraph") return paragraphsPrevious.current;
@@ -188,24 +195,24 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const onApply = useCallback(() => {
     if (view !== "sentence" || occurrences.length === 0) return;
     const index = Math.max(current, 0);
-    const edits = replacedSourceTexts(sources, [occurrences[index]!], replacement);
+    const edits = editsFor([occurrences[index]!]);
     // A replacement that holds the query keeps an occurrence here; the next one is after it.
     const next = index + searchMatches(replacement, query).length;
-    if (edits.every(({ row, text }) => text === row.text)) {
+    if (edits.every(({ before, text }) => text === before)) {
       setCursor(next);
       reveal(next % occurrences.length);
       return;
     }
     setCursor(next);
     revealPending.current = true;
-    replaceCaptionRows(edits.map(({ row, text }) => ({ row: row.address, text })));
-  }, [current, occurrences, query, replaceCaptionRows, replacement, reveal, sources, view]);
+    replaceCaptionWords(slice, edits);
+  }, [current, editsFor, occurrences, query, replaceCaptionWords, replacement, reveal, slice, view]);
 
   const onApplyAll = useCallback(() => {
     if (view !== "sentence" || occurrences.length === 0) return;
-    replaceCaptionRows(replacedSourceTexts(sources, occurrences, replacement).map(({ row, text }) => ({ row: row.address, text })));
+    replaceCaptionWords(slice, editsFor(occurrences));
     setCursor(-1);
-  }, [occurrences, replaceCaptionRows, replacement, sources, view]);
+  }, [editsFor, occurrences, replaceCaptionWords, slice, view]);
 
   const plainText = useMemo(() => transcriptPlainText(sources), [sources]);
   const download = useCallback(

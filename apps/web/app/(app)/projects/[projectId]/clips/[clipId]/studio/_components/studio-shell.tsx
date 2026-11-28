@@ -115,6 +115,7 @@ import {
 import {
   labelForTimelineSegment,
   replaceSubtitleParagraphText,
+  type CaptionRow,
   type CaptionRowAddress,
 } from "./subtitle-lines";
 import { captionRowCommandActions, mergeCrossesSceneSplit, type CaptionRowCommand } from "./subtitle-row-commands";
@@ -626,8 +627,8 @@ interface StudioFields extends StudioState {
   /** Rewrites one caption row's words (`replaceCaptionRowText`) as one undo step, carrying censor
    *  marks, emojis and emphasis of the words it did not rewrite. An empty text deletes the row's words. */
   editCaptionRow: (row: CaptionRowAddress, text: string) => void;
-  /** Find and replace: rewrites several caption rows (each to its whole new text) as one undo step. */
-  replaceCaptionRows: (rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[]) => void;
+  /** Find and replace: rewrites the source words each match covers (`sourceSpanEdits`, read from `slice`) as one undo step. */
+  replaceCaptionWords: (slice: readonly TranscriptUtterance[], edits: readonly { readonly row: CaptionRow; readonly text: string }[]) => void;
   /** Adds a placeholder caption after a row, splitting its utterance there when needed. */
   addCaptionRowAfter: (row: CaptionRowAddress) => void;
   /** Deletes a row's words from the subtitles; the footage is not cut. */
@@ -1658,8 +1659,9 @@ export function StudioShell({
   }, [getStudioDocument, studioSession]);
 
   const editCaptionRow = useCallback((row: CaptionRowAddress, text: string) => runCaptionRowCommand({ type: "edit", row, text }), [runCaptionRowCommand]);
-  const replaceCaptionRows = useCallback(
-    (rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[]) => runCaptionRowCommand({ type: "replace", rows }),
+  const replaceCaptionWords = useCallback(
+    (slice: readonly TranscriptUtterance[], edits: readonly { readonly row: CaptionRow; readonly text: string }[]) =>
+      runCaptionRowCommand({ type: "replace", slice, edits }),
     [runCaptionRowCommand],
   );
   const addCaptionRowAfter = useCallback((row: CaptionRowAddress) => runCaptionRowCommand({ type: "add-after", row }), [runCaptionRowCommand]);
@@ -2552,7 +2554,7 @@ export function StudioShell({
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
     brandLogo, quietRanges, layoutAnalysis, layoutAnalysisFailure, autoLayoutAnalysis, splitLayoutAnalysis, splitLayoutFailure, autoLayoutAnalysisStatus, utterances,
-    updateParagraphText, editCaptionRow, replaceCaptionRows, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
+    updateParagraphText, editCaptionRow, replaceCaptionWords, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,
     reportLayoutScene, setShowShortcuts, setTimelineZoom,

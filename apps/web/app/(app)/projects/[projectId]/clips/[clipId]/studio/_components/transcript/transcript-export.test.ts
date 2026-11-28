@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { deriveCaptionCues, formatSubtitles } from "@narriflow/composition-plan";
+import type { EditorDocument } from "@narriflow/validators";
 import { transcriptFileName, transcriptFileText, transcriptPlainText } from "./transcript-export";
-import { midWordSceneDocument, transcriptFixtureDocument } from "./transcript-fixture";
-import { captionRows, sourceRows } from "./transcript-rows";
+import { midWordSceneDocument, transcriptFixtureDocument, untimedSceneDocument } from "./transcript-fixture";
+import { captionRows } from "./transcript-rows";
+import { sourceUtterances } from "./transcript-source";
 
 const row = (text: string, startSec: number, endSec: number) => ({ text, startSec, endSec });
 
@@ -26,7 +28,7 @@ describe("transcript plain text", () => {
 describe("a scene inserted inside a word", () => {
   const document = midWordSceneDocument();
   const rows = captionRows(document, "en");
-  const sources = sourceRows(document.transcriptSlice, rows);
+  const sources = sourceUtterances(document.transcriptSlice, rows);
 
   test("Copy and the .txt file join each spoken word once", () => {
     expect(rows.slice(0, 2).map((row) => row.text)).toEqual(["the biggest mistake people", "people"]);
@@ -39,6 +41,23 @@ describe("a scene inserted inside a word", () => {
     expect(cues.length).toBe(rows.length);
     expect(cues.slice(0, 2).map((cue) => cue.text.toLowerCase().split(" ").filter((word) => word === "people"))).toEqual([["people"], ["people"]]);
     expect(transcriptFileText(document, sources, "srt", "en")).toBe(formatSubtitles(cues, "srt"));
+  });
+});
+
+describe("Copy and .txt read each source utterance once", () => {
+  const plain = (document: EditorDocument) => {
+    const rows = captionRows(document, "en");
+    const sources = sourceUtterances(document.transcriptSlice, rows);
+    return [transcriptPlainText(sources), transcriptFileText(document, sources, "txt", "en")];
+  };
+
+  test("an untimed utterance a scene cut in two", () => {
+    expect(plain(untimedSceneDocument())).toEqual(["Delete me Keep this", "Delete me Keep this\n"]);
+  });
+
+  test("two words with the same start", () => {
+    const text = "the biggest mistake people make is waiting until they feel ready today";
+    expect(plain(midWordSceneDocument({ biggestStartsWithThe: true }))).toEqual([text, `${text}\n`]);
   });
 });
 

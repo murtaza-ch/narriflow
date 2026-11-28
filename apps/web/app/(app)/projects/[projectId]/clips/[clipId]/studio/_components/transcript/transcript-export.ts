@@ -21,8 +21,8 @@ interface TimedText {
 }
 
 /**
- * Source rows (`sourceRows`, each spoken word once) as prose: joined with a space, a blank line
- * where the pause before a row is at least `PARAGRAPH_PAUSE_SEC`.
+ * The source utterances (`sourceUtterances`, each spoken word once) as prose: joined with a space,
+ * a blank line where the pause before one is at least `PARAGRAPH_PAUSE_SEC`.
  */
 export function transcriptPlainText(rows: readonly TimedText[]): string {
   const paragraphs: string[][] = [];

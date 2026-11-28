@@ -2,10 +2,11 @@ import type { EditorDocument, TranscriptUtterance } from "@narriflow/validators"
 import {
   addCaptionRowAfter,
   deleteCaptionRow,
-  followMergedRow,
+  followMergedWords,
   mergeCaptionRowWithNext,
   replaceCaptionRowText,
   resolveCaptionRow,
+  type CaptionRow,
   type CaptionRowAddress,
 } from "./subtitle-lines";
 import { transcriptEditActions, type TranscriptEditAction } from "./subtitle-word-carry";
@@ -18,22 +19,24 @@ export type CaptionRowCommand =
   | { readonly type: "add-after"; readonly row: CaptionRowAddress }
   | { readonly type: "delete"; readonly row: CaptionRowAddress }
   | { readonly type: "merge-next"; readonly row: CaptionRowAddress; readonly next: CaptionRowAddress }
-  /** Find and replace: each row's whole new text, in list order (Apply holds one row, Apply to all every row with a match). */
-  | { readonly type: "replace"; readonly rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[] };
+  /**
+   * Find and replace (`sourceSpanEdits`): the source words each match covers and their new text, in
+   * source order, by index into `slice`, the transcript they were read from.
+   */
+  | { readonly type: "replace"; readonly slice: readonly TranscriptUtterance[]; readonly edits: readonly { readonly row: CaptionRow; readonly text: string }[] };
 
 type RowsDocument = Pick<EditorDocument, "transcriptSlice" | "censorSegments" | "studioEdits">;
 
 /** The actions of one row command; empty when its rows are gone or nothing changes. */
 export function captionRowCommandActions(document: RowsDocument, command: CaptionRowCommand): TranscriptEditAction[] {
-  if (command.type === "replace") return replaceRowsActions(document, command.rows);
+  if (command.type === "replace") return replaceWordsActions(document, command.slice, command.edits);
   const slice = document.transcriptSlice;
   const row = resolveCaptionRow(slice, command.row);
   if (!row) return [];
   switch (command.type) {
     case "edit": {
       const edit = replaceCaptionRowText(slice, row, command.text);
-      // The address names the row's words by Word Key, as the merge entry does.
-      const captionMerges = followMergedRow(document.studioEdits.captionMerges, command.row.keys, edit.rowKeys);
+      const captionMerges = followMergedWords(document.studioEdits.captionMerges, slice[row.utterance]!.words, row, edit.rowKeys);
       const studioEdits = captionMerges === document.studioEdits.captionMerges ? document.studioEdits : withMerges(document.studioEdits, captionMerges);
       return transcriptEditActions(document, edit.lines, edit.movedKeys, studioEdits);
     }
@@ -52,19 +55,24 @@ export function captionRowCommandActions(document: RowsDocument, command: Captio
 }
 
 /**
- * Several row edits as one: each row's text is rewritten (`replaceCaptionRowText`) on one working
- * slice, last row first so an emptied utterance going never shifts a row still to come. An address
- * that no longer resolves is skipped. Merged captions follow their rows as a single edit's do.
+ * Several word edits as one: each edit rewrites exactly its words (`replaceCaptionRowText`) on one
+ * working slice, last first, so an edit never moves the words of one still to come. Words outside the
+ * edits keep their times. Edits read from another transcript than the document's are no action.
  */
-function replaceRowsActions(document: RowsDocument, rows: readonly { readonly row: CaptionRowAddress; readonly text: string }[]): TranscriptEditAction[] {
+function replaceWordsActions(
+  document: RowsDocument,
+  base: readonly TranscriptUtterance[],
+  edits: readonly { readonly row: CaptionRow; readonly text: string }[],
+): TranscriptEditAction[] {
+  if (base !== document.transcriptSlice || edits.length === 0) return [];
   let slice = document.transcriptSlice;
   let merges = document.studioEdits.captionMerges;
   const movedKeys = new Map<string, string>();
-  for (const { row: address, text } of [...rows].reverse()) {
-    const row = resolveCaptionRow(slice, address);
-    if (!row) continue;
+  for (const { row, text } of [...edits].reverse()) {
+    const words = slice[row.utterance]?.words;
+    if (!words || row.words.some((at) => !words[at])) continue;
     const edit = replaceCaptionRowText(slice, row, text);
-    merges = followMergedRow(merges, address.keys, edit.rowKeys);
+    merges = followMergedWords(merges, words, row, edit.rowKeys);
     for (const [from, to] of edit.movedKeys) movedKeys.set(from, to);
     slice = edit.lines;
   }

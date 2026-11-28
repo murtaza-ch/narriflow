@@ -1,7 +1,7 @@
 import { deriveCaptionLines } from "@narriflow/composition-plan";
-import { joinTranscriptWords, type EditorDocument, type TranscriptUtterance } from "@narriflow/validators";
+import { joinTranscriptWords, type EditorDocument } from "@narriflow/validators";
 import { captionEmojiSpanKey, type CaptionEmojiSpan } from "../emoji/caption-emoji-words";
-import { captionRowAddress, resolveCaptionRow, subtitleParagraphGroups, type CaptionRowAddress } from "../subtitle-lines";
+import { captionRowAddress, subtitleParagraphGroups, type CaptionRow, type CaptionRowAddress } from "../subtitle-lines";
 
 // The Sentence and Paragraph views' rows, derived from the document. A caption row is one cue on the
 // video (`deriveCaptionLines`), so the list regroups with the caption style as the video does.
@@ -13,6 +13,11 @@ export interface CaptionRowModel {
    */
   readonly id: string;
   readonly address: CaptionRowAddress;
+  /**
+   * The utterance and word indices its cue shows (`deriveCaptionLines`), in the document the row was
+   * built from: Replace, Copy and the .txt file read the source through it (`transcript-source.ts`).
+   */
+  readonly source: CaptionRow;
   /** The next caption on the video, for "Merge with next"; null on the last row. */
   readonly next: CaptionRowAddress | null;
   /** The next caption can join this one (both timed, or both untimed). */
@@ -49,6 +54,8 @@ function sameRow(left: CaptionRowModel, right: CaptionRowModel): boolean {
     left.startSec === right.startSec &&
     left.endSec === right.endSec &&
     left.mergeable === right.mergeable &&
+    left.source.utterance === right.source.utterance &&
+    left.source.words.join(",") === right.source.words.join(",") &&
     sameAddress(left.address, right.address) &&
     sameAddress(left.next, right.next) &&
     captionEmojiSpanKey(left.spans) === captionEmojiSpanKey(right.spans)
@@ -84,6 +91,7 @@ export function captionRows(document: RowsDocument, language: string | null, pre
     const row: CaptionRowModel = {
       id,
       address,
+      source: { utterance: line.utterance, words: line.words },
       next: addresses[index + 1] ?? null,
       mergeable: next !== undefined && (next.words.length === 0) === (line.words.length === 0),
       text: line.words.length === 0 ? utterance.text : joinTranscriptWords(line.words.map((at) => utterance.words[at]!)),
@@ -93,54 +101,6 @@ export function captionRows(document: RowsDocument, language: string | null, pre
     };
     const kept = before.get(id);
     return kept && sameRow(kept, row) ? kept : row;
-  });
-}
-
-/**
- * Caption rows as the transcript's own text, for the operations that read or rewrite words: Replace,
- * Copy and the .txt file. A Scene Block inserted inside a word cuts its cue there, and both sides
- * show that word (`deriveCaptionLines`), so the rows that share a word are one source row here,
- * which reads and rewrites each word once. The rows, playback and the timed subtitle files keep
- * both cue slices.
- */
-export interface SourceRowModel {
-  /** All of its rows' words. */
-  readonly address: CaptionRowAddress;
-  readonly text: string;
-  /** Composition seconds: its first row's start to its last row's end. */
-  readonly startSec: number;
-  readonly endSec: number;
-  /** Its caption rows' positions in the list, and where each row's text starts in `text`. */
-  readonly rows: readonly { readonly index: number; readonly offset: number }[];
-}
-
-export function sourceRows(slice: readonly TranscriptUtterance[], captions: readonly CaptionRowModel[]): SourceRowModel[] {
-  const groups: { utterance: number; words: number[]; rows: number[] }[] = [];
-  captions.forEach((row, index) => {
-    const words = resolveCaptionRow(slice, row.address)?.words ?? [];
-    const last = groups.at(-1);
-    // Rows of one cue never share a word unless a scene cut it: the next row starts at or before the last word.
-    if (last && words.length > 0 && last.words.length > 0 && last.utterance === row.address.utterance && words[0]! <= last.words.at(-1)!) {
-      last.words.push(...words.filter((at) => at > last.words.at(-1)!));
-      last.rows.push(index);
-      return;
-    }
-    groups.push({ utterance: row.address.utterance, words: [...words], rows: [index] });
-  });
-  return groups.map(({ utterance, words, rows }) => {
-    const [first, final] = [captions[rows[0]!]!, captions[rows.at(-1)!]!];
-    if (rows.length === 1) return { address: first.address, text: first.text, startSec: first.startSec, endSec: first.endSec, rows: [{ index: rows[0]!, offset: 0 }] };
-    const spoken = slice[utterance]!.words;
-    const joined = (from: number) => joinTranscriptWords(words.slice(from).map((at) => spoken[at]!));
-    const text = joined(0);
-    return {
-      address: captionRowAddress(slice, { utterance, words }),
-      text,
-      startSec: first.startSec,
-      endSec: final.endSec,
-      // A row's text is the end of the joined words from its first word: a space depends only on the words beside it.
-      rows: rows.map((index) => ({ index, offset: text.length - joined(words.indexOf(resolveCaptionRow(slice, captions[index]!.address)!.words[0]!)).length })),
-    };
   });
 }
 

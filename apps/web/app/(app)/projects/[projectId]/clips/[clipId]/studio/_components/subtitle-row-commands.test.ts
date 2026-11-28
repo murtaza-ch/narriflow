@@ -13,9 +13,11 @@ import {
   type TranscriptUtterance,
 } from "@narriflow/validators";
 import { captionRowCommandActions, type CaptionRowCommand } from "./subtitle-row-commands";
-import { midWordSceneDocument } from "./transcript/transcript-fixture";
-import { captionRows, sourceRows, type CaptionRowModel } from "./transcript/transcript-rows";
-import { normalizeSearchQuery, replacedRowTexts, replacedSourceTexts, searchOccurrences } from "./transcript/transcript-search";
+import { deriveCaptionCues, formatSubtitles } from "@narriflow/composition-plan";
+import { midWordSceneDocument, untimedSceneDocument } from "./transcript/transcript-fixture";
+import { captionRows } from "./transcript/transcript-rows";
+import { normalizeSearchQuery, searchOccurrences } from "./transcript/transcript-search";
+import { occurrenceSpans, sourceSpanEdits, sourceUtterances } from "./transcript/transcript-source";
 
 type Word = [word: string, startSec: number, endSec: number];
 
@@ -51,25 +53,23 @@ const key = (sec: number) => captionWordKey(sec);
 const run = (document: EditorDocument, command: CaptionRowCommand) => captionRowCommandActions(document, command).reduce(applyEditorAction, document);
 const texts = (document: EditorDocument, language = "en") => captionRows(document, language).map((row) => row.text);
 
-/** The Replace command for the occurrences of `find` (every one, or those at `only`), as Apply and Apply to all build it. */
+/** The Replace command for the occurrences of `find` (every one, or the one at `only`), as Apply and Apply to all build it. */
 function replaceAll(document: EditorDocument, find: string, replacement: string, language = "en", only?: number): CaptionRowCommand {
+  const slice = document.transcriptSlice;
   const rows = captionRows(document, language);
   const occurrences = searchOccurrences(rows, normalizeSearchQuery(find));
-  const edits = replacedSourceTexts(sourceRows(document.transcriptSlice, rows), only === undefined ? occurrences : [occurrences[only]!], replacement);
-  return { type: "replace", rows: edits.map(({ row, text }) => ({ row: row.address, text })) };
+  const sources = sourceUtterances(slice, rows);
+  const edits = sourceSpanEdits(sources, occurrenceSpans(slice, sources, rows, only === undefined ? occurrences : [occurrences[only]!]), replacement);
+  return { type: "replace", slice, edits: edits.map(({ row, text }) => ({ row, text })) };
 }
 
-function editEach(document: EditorDocument, find: string, replacement: string): EditorDocument {
-  const rows = captionRows(document, "en");
-  const edits = replacedRowTexts<CaptionRowModel>(rows, searchOccurrences(rows, normalizeSearchQuery(find)), replacement);
-  return edits.reduce((current, { row, text }) => run(current, { type: "edit", row: row.address, text }), document);
-}
+const timing = (doc: EditorDocument) => doc.transcriptSlice.map((line) => line.words.map((word) => [word.word, word.startSec, word.endSec]));
 
 describe("Replace", () => {
-  test("Apply to all over several captions is one undo step and equals editing each caption", () => {
+  test("Apply to all over several captions is one undo step and re-times only the matched words", () => {
     const document = documentOf(TEAM);
     const command = replaceAll(document, "TEAM", "big crew");
-    expect(command.type === "replace" && command.rows.length).toBeGreaterThan(1);
+    expect(command.type === "replace" && command.edits.length).toBe(3);
     const actions = captionRowCommandActions(document, command);
     let history = createEditorHistory(document);
     for (const action of actions) history = applyWithHistory(history, action, { coalesceKey: "caption-row:1" });
@@ -77,10 +77,12 @@ describe("Replace", () => {
     expect(undoEditor(history).present).toBe(document);
 
     const replaced = history.present;
-    const each = editEach(document, "team", "big crew");
-    expect(replaced.transcriptSlice).toEqual(each.transcriptSlice);
-    expect(replaced.studioEdits).toEqual(each.studioEdits);
     expect(replaced.transcriptSlice.map((line) => line.text)).toEqual(["The big crew threw a party for the whole big crew.", "The big crew came."]);
+    // Each "team" becomes two words in its own time; every other word keeps its time.
+    expect(timing(replaced)).toEqual([
+      [["The", 1.0, 1.2], ["big", 1.25, 1.375], ["crew", 1.375, 1.5], ...timing(document)[0]!.slice(2, 8), ["big", 3.15, 3.375], ["crew.", 3.375, 3.6]],
+      [["The", 4.0, 4.3], ["big", 4.35, 4.475], ["crew", 4.475, 4.6], ["came.", 4.65, 5.0]],
+    ]);
   });
 
   test("the same number of words keeps every Word Key, word time and the caption's emoji", () => {
@@ -89,8 +91,8 @@ describe("Replace", () => {
     const actions = captionRowCommandActions(document, command);
     expect(actions.map((action) => action.type)).toEqual(["setTranscriptSlice"]);
     const replaced = actions.reduce(applyEditorAction, document);
-    const timing = (doc: EditorDocument) => doc.transcriptSlice.map((line) => line.words.map((word) => [key(word.startSec), word.startSec, word.endSec]));
-    expect(timing(replaced)).toEqual(timing(document));
+    const keyed = (doc: EditorDocument) => doc.transcriptSlice.map((line) => line.words.map((word) => [key(word.startSec), word.startSec, word.endSec]));
+    expect(keyed(replaced)).toEqual(keyed(document));
     expect(replaced.transcriptSlice.map((line) => line.text)).toEqual(["The crew threw a party for the whole crew.", "The crew came."]);
     expect(replaced.studioEdits.captionEmojis).toEqual(document.studioEdits.captionEmojis);
   });
@@ -109,7 +111,11 @@ describe("Replace", () => {
   test("replacing with nothing removes the matched text; a caption left empty goes", () => {
     const document = documentOf(PARTY);
     expect(texts(document)).toEqual(["We threw", "a huge party", "for the whole team.", "Everyone came."]);
-    expect(texts(run(document, replaceAll(document, "huge", "")))).toEqual(["We threw", "a party", "for the whole team.", "Everyone came."]);
+    // Only "huge" goes; the words keep their times, so the plan groups the gap it leaves as a pause.
+    const removed = run(document, replaceAll(document, "huge", ""));
+    expect(removed.transcriptSlice.map((line) => line.text)).toEqual(["We threw a party for the whole team.", "Everyone came."]);
+    expect(timing(removed)[0]).toEqual(timing(document)[0]!.filter(([word]) => word !== "huge"));
+    expect(texts(removed)).toEqual(["We threw a", "party", "for the whole team.", "Everyone came."]);
     const emptied = run(document, replaceAll(document, "everyone came.", ""));
     expect(emptied.transcriptSlice).toHaveLength(1);
     expect(texts(emptied)).toEqual(["We threw", "a huge party", "for the whole team."]);
@@ -122,9 +128,15 @@ describe("Replace", () => {
     expect(texts(merged)).toEqual(["We threw", "a huge party for the whole team.", "Everyone came."]);
     const replaced = run(merged, replaceAll(merged, "huge", "really huge"));
     expect(texts(replaced)).toEqual(["We threw", "a really huge party for the whole team.", "Everyone came."]);
-    expect(Object.keys(replaced.studioEdits.captionMerges ?? {})).toHaveLength(1);
-    const each = editEach(merged, "huge", "really huge");
-    expect(replaced.studioEdits).toEqual(each.studioEdits);
+    expect(replaced.studioEdits.captionMerges).toEqual(merged.studioEdits.captionMerges);
+    // A merged caption's last word re-timed into two words: the entry follows to the new last word.
+    const longer = run(merged, replaceAll(merged, "team.", "crew members."));
+    expect(texts(longer)).toEqual(["We threw", "a huge party for the whole crew members.", "Everyone came."]);
+    expect(Object.values(longer.studioEdits.captionMerges ?? {})).toEqual([key(3.375)]);
+    // Its first word deleted: the entry starts at the next word.
+    const shorter = run(merged, replaceAll(merged, "a huge", ""));
+    expect(texts(shorter)).toEqual(["We threw", "party for the whole team.", "Everyone came."]);
+    expect(shorter.studioEdits.captionMerges).toEqual({ [key(2.0)]: key(3.15) });
   });
 
   describe("a scene inserted inside a word", () => {
@@ -161,11 +173,68 @@ describe("Replace", () => {
     });
   });
 
-  test("an address that no longer resolves is skipped; nothing to replace is no action", () => {
+  describe("Apply on one match next to a mid-word scene", () => {
+    const document = midWordSceneDocument();
+    const timesOf = (doc: EditorDocument) => doc.transcriptSlice[0]!.words.map((word) => [word.word, word.startSec, word.endSec] as const);
+    const original = timesOf(document);
+    /** The first cue after the 2 s scene at 1.7 s, as each subtitle file writes it: its start and text. */
+    function firstCueAfterScene(doc: EditorDocument, format: "srt" | "vtt") {
+      const file = formatSubtitles(deriveCaptionCues(doc, { ignoreVisibility: true, language: "en" }), format);
+      const cues = [...file.matchAll(/(\d\d):(\d\d):(\d\d)[,.](\d{3}) --> [^\n]+\n([^\n]+)/g)].map((m) => ({
+        startSec: Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000,
+        text: m[5]!,
+      }));
+      return cues.find((cue) => cue.startSec >= 3.7);
+    }
+    // [find, which occurrence, replacement, the words the edit leaves, the first cue after the scene]
+    const cases: [string, number, string, (readonly [string, number, number])[], { startSec: number; text: string }][] = [
+      // The second "people", after the scene, and the first, before it: the same source word.
+      ...[1, 0].flatMap((only): [string, number, string, (readonly [string, number, number])[], { startSec: number; text: string }][] => [
+        ["people", only, "", original.filter(([word]) => word !== "people"), { startSec: 3.8, text: "MAKE" }],
+        ["people", only, "real people", [...original.slice(0, 3), ["real", 1.4, 1.575], ["people", 1.575, 1.75], ...original.slice(4)], { startSec: 3.7, text: "PEOPLE" }],
+      ]),
+      // Words wholly before and wholly after the scene.
+      ["mistake", 0, "", original.filter(([word]) => word !== "mistake"), { startSec: 3.7, text: "PEOPLE" }],
+      ["mistake", 0, "big mistake", [...original.slice(0, 2), ["big", 1, 1.175], ["mistake", 1.175, 1.35], ...original.slice(3)], { startSec: 3.7, text: "PEOPLE" }],
+      ["make", 0, "", original.filter(([word]) => word !== "make"), { startSec: 3.7, text: "PEOPLE" }],
+      ["make", 0, "often make", [...original.slice(0, 4), ["often", 1.8, 1.975], ["make", 1.975, 2.15], ...original.slice(5)], { startSec: 3.7, text: "PEOPLE" }],
+    ];
+    for (const [find, only, replacement, words, cue] of cases) {
+      test(`"${find}" (match ${only}) to "${replacement}" re-times only the words it covers`, () => {
+        const replaced = run(document, replaceAll(document, find, replacement, "en", only));
+        const rounded = (list: readonly (readonly [string, number, number])[]) => list.map(([word, start, end]) => [word, Math.round(start * 1000) / 1000, Math.round(end * 1000) / 1000]);
+        expect(rounded(timesOf(replaced))).toEqual(rounded(words));
+        for (const format of ["srt", "vtt"] as const) {
+          const after = firstCueAfterScene(replaced, format);
+          expect([after?.startSec, after?.text.split(" ")[0]]).toEqual([cue.startSec, cue.text]);
+        }
+      });
+    }
+  });
+
+  test("an untimed utterance a scene cut in two is replaced once, and the next utterance stays", () => {
+    const document = untimedSceneDocument();
+    expect(texts(document)).toEqual(["Delete me", "Delete me", "Keep this"]);
+    const spoken = (doc: EditorDocument) => doc.transcriptSlice.map((line) => line.text);
+    expect(spoken(run(document, replaceAll(document, "delete me", "")))).toEqual(["Keep this"]);
+    expect(spoken(run(document, replaceAll(document, "delete", "Remove")))).toEqual(["Remove me", "Keep this"]);
+    expect(spoken(run(document, replaceAll(document, "delete me", "", "en", 1)))).toEqual(["Keep this"]);
+  });
+
+  test("two words with the same start are both kept and each replaced on its own", () => {
+    const document = midWordSceneDocument({ biggestStartsWithThe: true });
+    const words = (doc: EditorDocument) => doc.transcriptSlice[0]!.words.map((word) => word.word).join(" ");
+    expect(words(run(document, replaceAll(document, "mistake", "error")))).toBe("the biggest error people make is waiting until they feel ready today");
+    expect(words(run(document, replaceAll(document, "biggest", "largest")))).toBe("the largest mistake people make is waiting until they feel ready today");
+    expect(words(run(document, replaceAll(document, "the", "a", "en", 0)))).toBe("a biggest mistake people make is waiting until they feel ready today");
+  });
+
+  test("words that no longer exist are skipped; edits read from another transcript, or none, are no action", () => {
     const document = documentOf(PARTY);
-    const gone = { utterance: 0, keys: [key(9.99)] };
-    const command: CaptionRowCommand = { type: "replace", rows: [{ row: gone, text: "x" }, { row: captionRows(document, "en")[0]!.address, text: "They threw" }] };
+    const slice = document.transcriptSlice;
+    const command: CaptionRowCommand = { type: "replace", slice, edits: [{ row: { utterance: 0, words: [0, 1] }, text: "They threw" }, { row: { utterance: 5, words: [0] }, text: "x" }] };
     expect(texts(run(document, command))[0]).toBe("They threw");
-    expect(captionRowCommandActions(document, { type: "replace", rows: [] })).toEqual([]);
+    expect(captionRowCommandActions(document, { ...command, slice: [...slice] })).toEqual([]);
+    expect(captionRowCommandActions(document, { type: "replace", slice, edits: [] })).toEqual([]);
   });
 });

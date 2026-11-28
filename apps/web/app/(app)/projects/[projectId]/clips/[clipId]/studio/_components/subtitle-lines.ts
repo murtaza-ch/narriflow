@@ -109,7 +109,7 @@ export function resolveCaptionRow(lines: readonly TranscriptUtterance[], address
 export interface CaptionRowEdit {
   readonly lines: TranscriptUtterance[];
   readonly movedKeys: ReadonlyMap<string, string>;
-  /** Word Keys of the row's words after the edit, so a merged caption can follow them (`followMergedRow`). */
+  /** Word Keys of the row's words after the edit, so a merged caption can follow them (`followMergedWords`). */
   readonly rowKeys: readonly string[];
 }
 
@@ -349,13 +349,34 @@ export function mergeCaptionRowWithNext(
   return Object.keys(kept).length > CAPTION_MERGE_LIMIT ? null : { lines: joined, merges: kept };
 }
 
-/** A merged caption's entry moved to its words' Word Keys after a row edit; the same object when it was not merged. */
-export function followMergedRow(merges: CaptionMerges | undefined, before: readonly string[], after: readonly string[]): CaptionMerges | undefined {
-  const [from, to] = [before[0], before.at(-1)];
-  if (!merges || from === undefined || merges[from] !== to) return merges;
-  if (after[0] === from && after.at(-1) === to) return merges;
-  const { [from]: _moved, ...rest } = merges;
-  return after.length > 1 ? { ...rest, [after[0]!]: after.at(-1)! } : rest;
+/**
+ * A merged caption's entry after an edit rewrote some of its words (`replaceCaptionRowText` on
+ * `row`, whose words were `words` before it): an end that was one of those words moves to the first
+ * or last word now there, or to the caption's next kept word when they were deleted. A caption left
+ * with one word is no longer merged. The same object when no entry changes.
+ */
+export function followMergedWords(
+  merges: CaptionMerges | undefined,
+  words: readonly TranscriptWord[],
+  row: CaptionRow,
+  after: readonly string[],
+): CaptionMerges | undefined {
+  const [first, last] = [row.words[0], row.words.at(-1)];
+  if (!merges || first === undefined || last === undefined) return merges;
+  const [fromKey, toKey] = [captionWordKey(words[first]!.startSec), captionWordKey(words[last]!.startSec)];
+  const outside = (at: number) => (words[at] ? captionWordKey(words[at].startSec) : undefined);
+  let changed = false;
+  const next: Record<string, string> = {};
+  for (const [from, to] of Object.entries(merges)) {
+    const start = from === fromKey ? (after[0] ?? (to === toKey ? undefined : outside(last + 1))) : from;
+    const end = to === toKey ? (after.at(-1) ?? (from === fromKey ? undefined : outside(first - 1))) : to;
+    if (start === from && end === to) next[from] = to;
+    else {
+      changed = true;
+      if (start !== undefined && end !== undefined && start !== end) next[start] = end;
+    }
+  }
+  return changed ? next : merges;
 }
 
 /** Rewrites a multi-line paragraph in one undoable document action. */
