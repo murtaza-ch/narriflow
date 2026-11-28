@@ -1,6 +1,7 @@
 import {
   CAPTION_MERGE_LIMIT,
   captionWordKey,
+  EDIT_RANGE_EPSILON_SEC,
   isNoSpaceScriptChar,
   joinTranscriptWords,
   splitSpacedTokens,
@@ -163,6 +164,11 @@ function rowSpans(words: readonly TranscriptWord[], indices: readonly number[], 
 
 /** The shortest share a new word gets; with less, the row's new text stays one timed word. */
 const MIN_NEW_WORD_SEC = 0.05;
+/**
+ * The shortest span that one timed word keeps through the edited-time mapper (`sourceWordToEdited`
+ * drops a span under EDIT_RANGE_EPSILON_SEC once rounded to milliseconds), with a millisecond to spare.
+ */
+const MIN_MAPPED_WORD_SEC = 2 * EDIT_RANGE_EPSILON_SEC;
 
 /** `count` even shares of the spans' total time; a share never crosses from one span into the next. */
 function evenTimes(spans: readonly [number, number][], count: number): { startSec: number; endSec: number }[] {
@@ -232,8 +238,13 @@ export function replaceCaptionRowText(lines: TranscriptUtterance[], row: Caption
   const spans = rowSpans(utterance.words, row.words, nextStartSec);
   const total = spans.reduce((sum, [start, end]) => sum + (end - start), 0);
   // Too little time for each new word to show: the text is one word over it, so no cue is lost.
-  const shown = total / units.length < MIN_NEW_WORD_SEC ? [{ word: joinTranscriptWords(units) }] : units;
-  const times = evenTimes(spans, shown.length);
+  const collapsed = total / units.length < MIN_NEW_WORD_SEC;
+  const shown = collapsed ? [{ word: joinTranscriptWords(units) }] : units;
+  // A one-word replacement the next start leaves too short to map keeps the matched words' own range;
+  // composition bounds its cue by the next one.
+  const times = collapsed && total < MIN_MAPPED_WORD_SEC
+    ? [{ startSec: old[0]!.startSec, endSec: Math.max(old[0]!.startSec, ...old.map((word) => word.endSec)) }]
+    : evenTimes(spans, shown.length);
   const created: TranscriptWord[] = shown.map((unit, position) => {
     const spaceBefore = position === 0 ? old[0]!.spaceBefore : unit.spaceBefore;
     return { word: unit.word, ...(spaceBefore === undefined ? {} : { spaceBefore }), ...times[position]!, confidence: null };

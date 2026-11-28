@@ -245,6 +245,30 @@ describe("Replace", () => {
     expect(texts(replaced)).toEqual(["We", "made", "a", "big", "mistake", "after", "all"]);
   });
 
+  test("a replacement capped to less than a millisecond by the next start keeps its matched range", () => {
+    // The second "lima" starts 1 ms after the first: the cap leaves the first replacement 4.847-4.848 s.
+    const document = documentOf([utterance(0, [["lima", 4.847, 5.008], ["lima", 4.848, 5.273]])]);
+    expect(texts(document)).toEqual(["lima lima"]);
+    const replaced = run(document, replaceAll(document, "lima", "zq zr zs"));
+    const ms = (sec: number) => Math.round(sec * 1000) / 1000;
+    expect(replaced.transcriptSlice[0]!.words.map((word) => [word.word, ms(word.startSec), ms(word.endSec)])).toEqual([
+      ["zq zr zs", 4.847, 5.008],
+      ["zq", 4.848, 4.99],
+      ["zr", 4.99, 5.131],
+      ["zs", 5.131, 5.273],
+    ]);
+    const rows = captionRows(replaced, "en");
+    const outputs = {
+      rows: rows.map((row) => row.text).join("\n"),
+      copy: transcriptPlainText(replaced.transcriptSlice, rows),
+      txt: transcriptFileText(replaced, rows, "txt", "en"),
+      srt: transcriptFileText(replaced, rows, "srt", "en"),
+      vtt: transcriptFileText(replaced, rows, "vtt", "en"),
+    };
+    const counted = (text: string) => ["zq", "zr", "zs"].map((word) => text.toLowerCase().split(/[^a-z]+/).filter((entry) => entry === word).length);
+    for (const [name, text] of Object.entries(outputs)) expect([name, counted(text)]).toEqual([name, [2, 2, 2]]);
+  });
+
   describe("a longer replacement next to an overlapping or tied start", () => {
     // Four words per cue would hide the problem: two per cue puts the new words in cues of their own.
     const twoPerCue = (doc: EditorDocument, biggestStartSec: number): EditorDocument => ({
@@ -261,9 +285,10 @@ describe("Replace", () => {
         const replaced = run(document, replaceAll(document, "the", "one two three four", "en", 0));
         const starts = replaced.transcriptSlice[0]!.words.map((word) => word.startSec);
         expect(starts).toEqual([...starts].sort((left, right) => left - right));
-        // Words outside the match keep their times. With 0.05 s before "biggest" the new text is one timed word.
+        // Words outside the match keep their times. With 0.05 s before "biggest" the new text is one timed
+        // word; with none it keeps the matched word's own range, and composition bounds its cue.
         const created = replaced.transcriptSlice[0]!.words.filter((word) => /one|two|three|four/.test(word.word));
-        expect(created.map((word) => [word.word, word.startSec, word.endSec])).toEqual([["one two three four", 0.2, biggestStartSec]]);
+        expect(created.map((word) => [word.word, word.startSec, word.endSec])).toEqual([["one two three four", 0.2, biggestStartSec === 0.2 ? 0.55 : biggestStartSec]]);
         expect(timing(replaced)[0]!.filter(([word]) => !/one|two|three|four/.test(word as string))).toEqual(timing(document)[0]!.slice(1));
         const rows = captionRows(replaced, "en");
         const sources = sourceUtterances(replaced.transcriptSlice, rows);
