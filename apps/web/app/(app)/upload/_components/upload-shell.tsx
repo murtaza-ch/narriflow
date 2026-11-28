@@ -280,7 +280,13 @@ export function UploadShell({
   };
   const recipeForm = useUploadRecipeForm(
     recipeContext,
-    resumeData ? () => resumedRecipeForm(resumeData, resumedLinkRecipe(linkRecipeDraftKey(intake.scope.workspaceId, resumeData.projectId), resumeData.brandProfileId)) : undefined,
+    resumeData
+      ? () =>
+          resumedRecipeForm(resumeData, {
+            ...resumedLinkRecipe(linkRecipeDraftKey(intake.scope.workspaceId, resumeData.projectId), resumeData.brandProfileId),
+            brandTemplateId: resumeData.brandTemplateId,
+          })
+      : undefined,
   );
   const { settings, brandTemplateId } = recipeForm.state;
   const { languageCode, brandProfileId, clip } = settings;

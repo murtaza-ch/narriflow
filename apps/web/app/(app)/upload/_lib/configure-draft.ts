@@ -28,7 +28,7 @@ export function committedSetup(draft: ServerDraft): FinalizeSetupResult | null {
  */
 export function adoptedDraft(
   draft: ServerDraft,
-  kept: { applied: AppliedRecipe | null; brandProfileId: string | null },
+  kept: { applied: AppliedRecipe | null; brandProfileId: string | null; brandTemplateId?: string | null },
 ): { form: UploadRecipeFormState; finishing: DraftFinishing | null; version: number; committed: FinalizeSetupResult | null } {
   return { form: resumedRecipeForm(draft, kept), finishing: draft.finishing, version: draft.draftVersion, committed: committedSetup(draft) };
 }

@@ -50,6 +50,8 @@ export interface AppliedRecipe {
  * not a Recipe field but moves with the brand; null is the default look (the
  * brand's own, or the Workspace's), which intake resolves. `skipFinishing` is
  * this import's choice to stop at the clips; choosing a Recipe again clears it.
+ * `brandFrozen` is set once a Project froze its brand at Commit (Configure):
+ * applying a Recipe again then keeps that brand instead of taking the Recipe's.
  */
 export interface UploadRecipeFormState {
   applied: AppliedRecipe | null;
@@ -57,6 +59,7 @@ export interface UploadRecipeFormState {
   basePack: ContentPack;
   brandTemplateId: string | null;
   skipFinishing: boolean;
+  brandFrozen?: boolean;
 }
 
 /** What the form needs to know about the Workspace to fill itself in. */
@@ -147,7 +150,10 @@ function withBrand(state: UploadRecipeFormState, settings: RecipeFormSettings, c
 }
 
 function applySource(state: UploadRecipeFormState, source: RecipeSource, context: UploadRecipeContext): UploadRecipeFormState {
-  const filled = withBrand(state, sourceFormSettings(source, context), context);
+  const sourceSettings = sourceFormSettings(source, context);
+  const filled = state.brandFrozen
+    ? { settings: { ...sourceSettings, brandProfileId: state.settings.brandProfileId }, brandTemplateId: state.brandTemplateId }
+    : withBrand(state, sourceSettings, context);
   return {
     ...state,
     ...filled,
@@ -203,16 +209,16 @@ export function initialRecipeForm(context: UploadRecipeContext): UploadRecipeFor
 }
 
 /**
- * The form a resumed link import's Configure reopens with: the draft's own
- * settings, the Recipe it was applied from when this browser kept it, and the
- * brand chosen at Commit.
+ * The form a link import's Configure opens with, after Commit or on Resume:
+ * the draft's own settings, the Recipe it was applied from when this browser
+ * kept it, and the brand the Project froze at Commit, which stays.
  */
 export function resumedRecipeForm(
   draft: { languageCode: string | null; contentPack: ContentPack },
-  kept: { applied: AppliedRecipe | null; brandProfileId: string | null },
+  kept: { applied: AppliedRecipe | null; brandProfileId: string | null; brandTemplateId?: string | null },
 ): UploadRecipeFormState {
   const settings = recipeFormSettings({ languageCode: draft.languageCode, brandProfileId: kept.brandProfileId, contentPack: draft.contentPack });
-  return { applied: kept.applied, settings, basePack: draft.contentPack, brandTemplateId: null, skipFinishing: false };
+  return { applied: kept.applied, settings, basePack: draft.contentPack, brandTemplateId: kept.brandTemplateId ?? null, skipFinishing: false, brandFrozen: true };
 }
 
 /** Where the form stands against its Recipe, for the picker. */

@@ -1,6 +1,6 @@
 import { recipeSnapshotSchema } from "@narriflow/validators";
 import { recipeFormSettings } from "./recipe-settings";
-import { type AppliedRecipe, resolveRecipeChoice, sourceRecipe } from "./upload-recipe-form";
+import { type AppliedRecipe, resolveRecipeChoice, resumedRecipeForm, sourceRecipe, type UploadRecipeFormState } from "./upload-recipe-form";
 
 /**
  * The Recipe a link import was set up from, kept in this tab's session
@@ -63,8 +63,37 @@ export function readLinkRecipeDraft(key: string, storage: Storage | null = sessi
   }
 }
 
-/** What a resumed Configure keeps: this tab's record, or, with none stored,
- * no Recipe and the brand the Project froze at Commit. */
+/**
+ * What a resumed Configure keeps: always the brand the Project froze at
+ * Commit, and this tab's Recipe only when its record names that same brand.
+ * With nothing stored, or a record for another brand, it has no Recipe.
+ */
 export function resumedLinkRecipe(key: string, frozenBrandProfileId: string | null, storage: Storage | null = sessionStore()): KeptLinkRecipe {
-  return readLinkRecipeDraft(key, storage) ?? { applied: null, brandProfileId: frozenBrandProfileId };
+  const stored = readLinkRecipeDraft(key, storage);
+  return { applied: stored?.brandProfileId === frozenBrandProfileId ? stored.applied : null, brandProfileId: frozenBrandProfileId };
+}
+
+/** The brand the Project accepted at Commit froze: its Brand Profile and look. */
+export interface ProjectBrand {
+  brandProfileId: string | null;
+  brandTemplateId: string | null;
+}
+
+/**
+ * What Configure opens with after Commit answers: the server's draft and the
+ * accepted Project's brand, never the form's. A replayed Commit (the first
+ * answer was lost, and the retry changed the brand) answers with a Project
+ * made from another brand. The applied Recipe is then kept only when it was
+ * applied with the Project's brand; otherwise Configure has no Recipe, so
+ * neither the save-back row nor this tab's record can carry the retry's brand.
+ */
+export function committedConfigure(
+  form: Pick<UploadRecipeFormState, "applied" | "settings">,
+  draft: { languageCode: string | null; contentPack: UploadRecipeFormState["basePack"] },
+  project: ProjectBrand,
+): { kept: KeptLinkRecipe; form: UploadRecipeFormState } {
+  const sentProjectBrand = form.settings.brandProfileId === project.brandProfileId;
+  const appliedWithProjectBrand = form.applied?.settings.brandProfileId === project.brandProfileId;
+  const kept = { applied: sentProjectBrand || appliedWithProjectBrand ? form.applied : null, brandProfileId: project.brandProfileId };
+  return { kept, form: resumedRecipeForm(draft, { ...kept, brandTemplateId: project.brandTemplateId }) };
 }

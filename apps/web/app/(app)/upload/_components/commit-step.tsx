@@ -101,6 +101,9 @@ export interface CommitStepResult {
   /** The draft the server holds for the Project: what this Commit wrote, or,
    * on a replayed one, what the first Commit wrote (and any save since). */
   draft: VersionedGenerationDraft;
+  /** The brand the accepted Project froze; on a replayed Commit, the first Commit's. */
+  brandProfileId: string | null;
+  brandTemplateId: string | null;
 }
 
 interface CommitStepProps {
@@ -267,7 +270,13 @@ export function CommitStep({
       return;
     }
     void intake.accepted();
-    onCommitted({ projectId: accepted.project.id, title: accepted.project.title, draft: accepted.draft });
+    onCommitted({
+      projectId: accepted.project.id,
+      title: accepted.project.title,
+      draft: accepted.draft,
+      brandProfileId: accepted.project.brandProfileId,
+      brandTemplateId: accepted.project.brandTemplateId,
+    });
   }
 
   return (

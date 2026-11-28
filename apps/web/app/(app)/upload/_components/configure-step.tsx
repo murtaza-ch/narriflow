@@ -160,7 +160,8 @@ export function ConfigureStep({
 
   /** Shows the server's newer draft in place of this tab's settings, when `adoptable` still allows it. */
   function adopt(draft: Parameters<typeof adoptedDraft>[0], adoptable: (version: number) => boolean) {
-    const adopted = adoptedDraft(draft, { applied: recipeForm.state.applied, brandProfileId: recipeForm.state.settings.brandProfileId });
+    const { applied, settings, brandTemplateId } = recipeForm.state;
+    const adopted = adoptedDraft(draft, { applied, brandProfileId: settings.brandProfileId, brandTemplateId });
     // A later read, or a change this tab saved since, wins over this answer.
     if (!adoptable(adopted.version)) return;
     recipeForm.replace(adopted.form);

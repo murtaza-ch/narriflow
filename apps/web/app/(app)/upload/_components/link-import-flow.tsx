@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { type BrandTemplateSummary, type DraftFinishing, type GenerationMode, type LinkProviderId } from "@narriflow/validators";
 import type { LinkResumeData } from "@narriflow/validators/api/ingest";
 import { useIntake } from "../_lib/intake-context";
-import { linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
+import { committedConfigure, linkRecipeDraftKey, writeLinkRecipeDraft } from "../_lib/link-recipe-draft";
 import type { ProcessingRange } from "../_lib/recipe-settings";
-import { resumedRecipeForm, type UploadRecipeContext, type UploadRecipeForm } from "../_lib/upload-recipe-form";
+import type { UploadRecipeContext, UploadRecipeForm } from "../_lib/upload-recipe-form";
 import { committedSetup } from "../_lib/configure-draft";
 import type { UploadBrandProfile } from "./brand-template-picker";
 import type { RecipeLooks } from "./recipe-picker";
@@ -113,13 +113,13 @@ export function LinkImportFlow({
   }
 
   function handleCommitted(result: CommitStepResult) {
-    // Configure opens from the draft the server holds, as a reload would: on a
-    // replayed Commit that is the first Commit's, not this form's. Which
-    // Recipe the settings came from stays in this tab.
-    const kept = { applied: recipeForm.state.applied, brandProfileId: recipeForm.state.settings.brandProfileId };
-    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), kept);
+    // Configure opens from the draft and brand the server holds, as a reload
+    // would: on a replayed Commit those are the first Commit's, not this
+    // form's. Which Recipe the settings came from stays in this tab.
     const { draft } = result;
-    recipeForm.replace(resumedRecipeForm(draft, kept));
+    const opened = committedConfigure(recipeForm.state, draft, result);
+    writeLinkRecipeDraft(linkRecipeDraftKey(intake.scope.workspaceId, result.projectId), opened.kept);
+    recipeForm.replace(opened.form);
     setProjectId(result.projectId);
     setTitle(result.title);
     setMode(draft.contentPack.mode);
