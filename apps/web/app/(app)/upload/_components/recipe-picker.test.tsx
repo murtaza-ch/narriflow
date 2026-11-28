@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
-import { buildGenerationContentPack, type RecipeSnapshot } from "@narriflow/validators";
+import { buildGenerationContentPack, finishingSettingsSchema, type RecipeSnapshot } from "@narriflow/validators";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { RecipeDrift } from "../_lib/upload-recipe-form";
-import { RecipeOptionList, recipeOptions, RecipeSetupView, type RecipeSetupViewProps } from "./recipe-picker";
+import { PICKER_PAIR_COLUMNS, RecipeOptionList, recipeOptions, RecipeSetupView, type RecipeSetupViewProps } from "./recipe-picker";
 
 const DEFAULT_ID = "00000000-0000-4000-8000-0000000000e2";
 
@@ -130,6 +130,40 @@ describe("Recipe picker", () => {
     const markup = render({ variant: "bar", drift: modified });
     expect(markup).toContain("Update recipe");
     expect(markup).not.toContain("The recipe sets what runs");
+  });
+
+  test("the pair shares the panel's width and never widens past it: fixed-minimum columns that stack, tiles that truncate", () => {
+    const long = { ...WEEKLY, name: "A recipe with a very long name that would push the brand tile out of the panel" };
+    const markup = render({ options: recipeOptions([long], null, looks), drift: { kind: "applied", source: { kind: "recipe", recipe: long } } });
+    // An `auto` minimum would size the column to the tile's untruncated text; a fixed one can't.
+    expect(PICKER_PAIR_COLUMNS).toBe("repeat(auto-fit, minmax(min(100%, 15rem), 1fr))");
+    expect(markup).toContain(`grid-template-columns:${PICKER_PAIR_COLUMNS}`);
+    expect(markup).not.toContain("grid-template-columns:1fr 1fr");
+    // The tile itself may shrink below its content, so its name and line truncate.
+    const trigger = markup.match(/<button[^>]*aria-label="Recipe: A recipe with[^"]*"[^>]*class="([^"]*)"/)?.[1] ?? "";
+    expect(trigger).not.toBe("");
+    const classes = trigger.split(" ");
+    expect(classes.some((name) => new RegExp(`\\.${name}\\{[^}]*min-width:0`).test(markup))).toBe(true);
+  });
+
+  test("with the Then row below, the tile leaves \"Finishes top N\" to it", () => {
+    const finishing = finishingSettingsSchema.parse({ topClips: 3, delivery: "ready_to_review" });
+    const finished = { ...WEEKLY, finishing };
+    const props = { options: recipeOptions([finished], null, looks), drift: { kind: "applied", source: { kind: "recipe", recipe: finished } } } as const;
+    expect(render(props)).toContain("8 clips · 30–60 s · 9:16 · Finishes top 3");
+    const withThen = render({ ...props, thenRow: <span>Finish top 3 for review</span> });
+    expect(withThen).toContain("8 clips · 30–60 s · 9:16");
+    expect(withThen).not.toContain("Finishes top 3");
+  });
+
+  test("starters draw their own art; saved Recipes keep their look", () => {
+    const markup = renderToStaticMarkup(
+      <ChakraProvider value={system}>
+        <RecipeOptionList own={options.own} starters={options.starters} value={null} onChoose={() => {}} />
+      </ChakraProvider>,
+    );
+    for (const starter of options.starters) expect(markup).toContain(`data-starter="${starter.choice.id}"`);
+    expect(markup.match(/data-starter=/g)?.length).toBe(options.starters.length);
   });
 
   test("the options list the Workspace's Recipes, default first and marked, then the starters", () => {

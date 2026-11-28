@@ -13,6 +13,8 @@ export const PICKER_TRIGGER_PROPS = {
   alignItems: "center",
   gap: "3",
   w: "full",
+  // A grid item's automatic minimum is its content; zero lets the tile's lines truncate inside its column.
+  minW: "0",
   minH: "14",
   ps: "1.5",
   pe: "3",

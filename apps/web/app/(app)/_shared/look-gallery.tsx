@@ -23,6 +23,7 @@ export function LookGallery({
   disabled = false,
   filter,
   maxH,
+  fill = false,
 }: {
   value: string | null;
   onChange: (id: CaptionPresetId) => void;
@@ -30,6 +31,8 @@ export function LookGallery({
   filter?: (named: NamedCaptionPreset) => boolean;
   /** Scrolls the tiles inside this height (a panel or dialog); the page scrolls them otherwise. */
   maxH?: string;
+  /** Fills a flex column's height (a dialog body): search and categories stay put and only the tiles scroll. */
+  fill?: boolean;
 }) {
   const [category, setCategory] = useState<LookCategory>("all");
   const [query, setQuery] = useState("");
@@ -37,7 +40,7 @@ export function LookGallery({
   const looks = useMemo(() => filterLooks(CAPTION_PRESETS, { category, query, filter }), [category, query, filter]);
 
   return (
-    <Stack gap="3" minW="0">
+    <Stack gap="3" minW="0" flex={fill ? "1" : undefined} minH={fill ? "0" : undefined}>
       <InputGroup color="fg.subtle" startElement={<Search size={15} />}>
         <Input
           type="search"
@@ -66,7 +69,16 @@ export function LookGallery({
           </Button>
         </Stack>
       ) : (
-        <Box maxH={maxH} overflowY={maxH ? "auto" : undefined} mx="-1" px="1" pt="1" pb="1">
+        <Box
+          flex={fill ? "1" : undefined}
+          minH={fill ? "0" : undefined}
+          maxH={maxH}
+          overflowY={fill || maxH ? "auto" : undefined}
+          mx="-1"
+          px="1"
+          pt="1"
+          pb="1"
+        >
           <Grid templateColumns="repeat(auto-fill, minmax(112px, 1fr))" gap="3" rowGap="4">
             {looks.map((named) => (
               <LookTile key={named.id} named={named} selected={value === named.id} disabled={disabled} onSelect={onChange} />

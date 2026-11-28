@@ -382,11 +382,11 @@ describe("the Then row", () => {
     expect(reappliedFinishing(applied, "caption_only")?.settings.minScore).toBe(0);
   });
 
-  test("the line says what happens after the clips are ready", () => {
+  test("the label says what finishes and for what; the detail names the export and the copy", () => {
     const label = (platform: string) => ({ tiktok: "TikTok", instagram_reels: "Instagram Reels" })[platform] ?? platform;
-    expect(describeImportFinishing(FINISHES.finishing!, "clip", label)).toBe("Then: export the top 3 at 1080p, write copy for TikTok and Instagram Reels, propose to the queue");
+    expect(describeImportFinishing(FINISHES.finishing!, "clip", label)).toEqual({ label: "Finish top 3 for the queue", detail: "1080p export · copy for TikTok and Instagram Reels" });
     const single = finishingSettingsSchema.parse({ topClips: 1, minScore: 70, aspectRatios: ["9:16", "1:1"], resolution: "720p" });
-    expect(describeImportFinishing(single, "clip", label)).toBe("Then: export the top clip scoring 70+ at 720p in 9:16 and 1:1, leave them ready to review");
-    expect(describeImportFinishing(single, "caption_only", label)).toBe("Then: export the captioned video at 720p in 9:16 and 1:1, leave it ready to review");
+    expect(describeImportFinishing(single, "clip", label)).toEqual({ label: "Finish the top clip scoring 70+ for review", detail: "720p export in 9:16 and 1:1" });
+    expect(describeImportFinishing(single, "caption_only", label)).toEqual({ label: "Finish the captioned video for review", detail: "720p export in 9:16 and 1:1" });
   });
 });

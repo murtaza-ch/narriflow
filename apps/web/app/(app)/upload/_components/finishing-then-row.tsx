@@ -16,7 +16,8 @@ function FinishingUpgradeLine() {
 
 /**
  * The "Then" row under the Recipe and Brand pair: what runs after this
- * import's clips are ready, with a switch to skip it for this import only.
+ * import's clips are ready ("Finish top 3 for review", with the export and
+ * copy on one line under it), and a switch to skip it for this import only.
  * `blockedReason` replaces the switch when this person can't run it.
  */
 export function FinishingThenRow({
@@ -35,12 +36,15 @@ export function FinishingThenRow({
   if (plan.kind === "none") return null;
   if (plan.kind === "upgrade") return <FinishingUpgradeLine />;
   const runs = !plan.skipped && !blockedReason;
-  const line = describeImportFinishing(plan.finishing, mode, (platform) => SOCIAL_PLATFORM_LABELS[platform]);
+  const { label, detail } = describeImportFinishing(plan.finishing, mode, (platform) => SOCIAL_PLATFORM_LABELS[platform]);
   return (
     <Flex align="center" gap="3" px="3" py="2.5" borderRadius="l2" bg="bg.soft">
       <Stack gap="0.5" flex="1" minW="0">
-        <Text fontSize="13px" color={runs ? "fg" : "fg.muted"} textDecoration={runs ? undefined : "line-through"} transition="color 160ms ease">
-          {line}
+        <Text fontSize="13px" fontWeight="500" color={runs ? "fg" : "fg.muted"} textDecoration={runs ? undefined : "line-through"} transition="color 160ms ease">
+          {label}
+        </Text>
+        <Text fontSize="12px" color="fg.muted">
+          {detail}
         </Text>
         {blockedReason ? (
           <Text fontSize="12px" color="fg.muted">

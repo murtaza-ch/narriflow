@@ -236,15 +236,50 @@ export const STARTER_ART: Record<string, (colors: ArtColors) => ReactNode> = {
   "ready-to-post": (colors) => <ReadyArt colors={colors} />,
 };
 
+/** Each art's drawn size in px (its widest and tallest extent), so a miniature can scale it to fit. */
+const STARTER_ART_SIZE: Record<string, { w: number; h: number }> = {
+  "podcast-to-shorts": { w: 218, h: 80 },
+  "talking-head": { w: 144, h: 68 },
+  "webinar-highlights": { w: 140, h: 90 },
+  "captions-only": { w: 58, h: 104 },
+  "ready-to-post": { w: 150, h: 92 },
+};
+
+const NEUTRAL_ART: ArtColors = {
+  ground: "var(--chakra-colors-studio-raised)",
+  caption: "#FFFFFF",
+  highlight: "var(--chakra-colors-accent-solid)",
+};
+
+/**
+ * A starter's art shrunk into a small square tile, for a picker row: the same
+ * diagram as its gallery cover, so Webinar reads wide and Captions only tall.
+ */
+export function StarterMiniature({ starterId, size }: { starterId: string; size: number }) {
+  const art = STARTER_ART[starterId];
+  const drawn = STARTER_ART_SIZE[starterId];
+  const inner = size - 8;
+  const scale = drawn ? Math.min(inner / drawn.w, inner / drawn.h) : 1;
+  return (
+    <Flex flexShrink={0} align="center" justify="center" borderRadius="6px" bg="bg.muted" overflow="hidden" aria-hidden data-starter={starterId} style={{ width: size, height: size }}>
+      {art && drawn ? (
+        <Flex flexShrink={0} align="center" justify="center" gap="4" style={{ width: drawn.w, height: drawn.h, transform: `scale(${scale})` }}>
+          {art(NEUTRAL_ART)}
+        </Flex>
+      ) : null}
+    </Flex>
+  );
+}
+
 /** A starter's cover, drawn in the Workspace default brand's colors when it has one. */
 export function StarterArt({ starterId, colors }: { starterId: string; colors: BrandColors | null }) {
   const art = STARTER_ART[starterId];
   return (
     <Flex position="relative" h="136px" align="center" justify="center" gap="4" px="5" bg="bg.soft" overflow="hidden" aria-hidden data-starter={starterId}>
       {art?.({
-        ground: colors?.secondaryColor ?? "var(--chakra-colors-studio-raised)",
-        caption: colors?.primaryColor ?? "#FFFFFF",
-        highlight: colors?.accentColor ?? "var(--chakra-colors-accent-solid)",
+        ground: colors?.secondaryColor ?? NEUTRAL_ART.ground,
+        caption: colors?.primaryColor ?? NEUTRAL_ART.caption,
+        highlight: colors?.accentColor ?? NEUTRAL_ART.highlight,
       })}
     </Flex>
   );

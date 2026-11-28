@@ -314,7 +314,7 @@ export function RecipeEditor(props: RecipeEditorProps) {
       summary: draft.languageCode === "auto" ? "Detects the spoken language" : `Spoken in ${languageName(draft.languageCode)}`,
       body: (
         <Box maxW="sm">
-          <LanguageSelect value={draft.languageCode} onChange={(languageCode) => set({ languageCode })} disabled={locked} />
+          <LanguageSelect value={draft.languageCode} onChange={(languageCode) => set({ languageCode })} disabled={locked} inlineLabel />
         </Box>
       ),
     },
@@ -772,8 +772,8 @@ function FindClipsFields({ draft, set, readOnly, disabled }: { draft: RecipeDraf
             {readOnly ? null : <MomentSuggestions value={draft.specificMoments} onChange={(specificMoments) => set({ specificMoments })} count={2} disabled={disabled} />}
           </Box>
           <SwitchRow title="Start with a hook" description="Prefers clips that open on an attention-grabbing line." checked={draft.autoHook} onChange={(autoHook) => set({ autoHook })} disabled={disabled} />
-          <Box role="group" aria-label="Platforms">
-            <FieldLabel>Platforms</FieldLabel>
+          <Box role="group" aria-label="Find clips for">
+            <FieldLabel>Find clips for</FieldLabel>
             <Flex wrap="wrap" gap="1.5">
               {clipPlatformTargetSchema.options.map((platform) => (
                 <ChoiceChip key={platform} on={draft.platformTargets.includes(platform)} disabled={disabled} icon={<SocialPlatformMark platform={platform} size="4" />} onToggle={() => togglePlatform(platform)}>

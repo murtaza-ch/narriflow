@@ -435,7 +435,7 @@ export function CommitStep({
               />
             }
           />
-          <LanguageSelect value={languageCode} onChange={recipeForm.setLanguage} />
+          <LanguageSelect value={languageCode} onChange={recipeForm.setLanguage} inlineLabel />
           <Switch
             checked={mode === "clip"}
             onCheckedChange={(checked) => recipeForm.setClip({ mode: checked ? "clip" : "caption_only" })}

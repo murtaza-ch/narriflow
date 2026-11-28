@@ -1167,7 +1167,7 @@ export function UploadShell({
               <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="4">
                 <Box>
                   <Text textStyle="eyebrow" color="fg.muted" mb="2">
-                    Speech language
+                    Spoken language
                   </Text>
                   <LanguageSelect
                     value={languageCode}

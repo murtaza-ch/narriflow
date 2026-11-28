@@ -19,7 +19,8 @@ function render(plan: ImportFinishing, blockedReason: string | null = null) {
 describe("the Then row", () => {
   test("says what happens after the clips are ready, with a switch to skip it", () => {
     const markup = render({ kind: "runs", finishing, skipped: false, reviewRoundsOnlyInAutopilot: false });
-    expect(markup).toContain("Then: export the top 3 at 1080p, write copy for TikTok, leave them ready to review");
+    expect(markup).toContain("Finish top 3 for review");
+    expect(markup).toContain("1080p export · copy for TikTok");
     expect(markup).toContain("Run this recipe&#x27;s finishing for this import");
     expect(markup).not.toContain("Skipped for this import");
   });
@@ -40,7 +41,7 @@ describe("the Then row", () => {
 
   test("below Pro it shows the upgrade line; with no Finishing there is no row", () => {
     expect(render({ kind: "upgrade" })).toContain("This recipe finishes its clips on the Pro plan.");
-    expect(render({ kind: "none" })).not.toContain("Then:");
+    expect(render({ kind: "none" })).not.toContain("Finish top");
     expect(render({ kind: "none" })).not.toContain("Pro plan");
   });
 });

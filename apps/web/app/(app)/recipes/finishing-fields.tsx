@@ -110,8 +110,8 @@ export function FinishFields({
         </Text>
       </Stack>
 
-      <Stack gap="2" role="group" aria-label="Write copy for">
-        <FieldLabel>Write copy for</FieldLabel>
+      <Stack gap="2" role="group" aria-label="Write post copy for">
+        <FieldLabel>Write post copy for</FieldLabel>
         <Flex wrap="wrap" gap="1.5">
           {socialPlatformSchema.options.map((platform: SocialPlatform) => {
             const on = draft.copyPlatforms.includes(platform);

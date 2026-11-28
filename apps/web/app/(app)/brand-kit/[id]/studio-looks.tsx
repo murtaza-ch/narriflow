@@ -299,12 +299,13 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
         <DialogPortal>
           <Dialog.Backdrop />
           <Dialog.Positioner>
-            <Dialog.Content maxW="4xl" mx="4">
+            {/* A fixed height, so filtering doesn't resize the dialog; the tiles are its one scroll region. */}
+            <Dialog.Content maxW="4xl" mx="4" h="min(760px, calc(100dvh - 32px))">
               <Dialog.Header>
                 <Dialog.Title>{gallery === "switch" ? "Change captions" : "New look"}</Dialog.Title>
               </Dialog.Header>
-              <Dialog.Body pb="6">
-                <LookGallery value={gallery === "switch" ? switchValue : null} onChange={(id) => void pickFromGallery(id)} maxH="min(60vh, 560px)" />
+              <Dialog.Body pb="6" display="flex" flexDirection="column" minH="0" overflow="hidden">
+                <LookGallery value={gallery === "switch" ? switchValue : null} onChange={(id) => void pickFromGallery(id)} fill />
               </Dialog.Body>
               <Dialog.CloseTrigger asChild>
                 <IconButton size="sm" variant="ghost" aria-label="Close" position="absolute" top="3" right="3">

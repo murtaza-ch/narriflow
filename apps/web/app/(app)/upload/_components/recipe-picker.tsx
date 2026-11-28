@@ -22,6 +22,7 @@ import { LANGUAGE_OPTIONS } from "../../_shared/languages";
 import { useWorkspaceBootstrap } from "../../_components/usage";
 import { describeRecipeWarnings, type ParsedRecipeInput } from "../../recipes/recipe-form";
 import { LENGTH_LABELS, recipeLookPreset } from "../../recipes/recipe-pipeline";
+import { StarterMiniature } from "../../recipes/starter-art";
 import { useIntake } from "../_lib/intake-context";
 import { FinishingThenRow } from "./finishing-then-row";
 import { PICKER_TRIGGER_PROPS, PickerLink, PickerRow, PickerThumb } from "./picker-tiles";
@@ -60,7 +61,7 @@ function languageName(code: string | null) {
   return LANGUAGE_OPTIONS.find((entry) => entry.code === code)?.label.split(" · ")[0] ?? code;
 }
 
-/** What a Recipe makes, in one line: "10 clips · 30–60 s · 9:16". */
+/** What a Recipe makes, in one line: "10 clips · 30–60 s · 9:16 · Finishes top 3". */
 export function recipeLine(recipe: Pick<RecipeSnapshot, "languageCode" | "contentPack"> & { finishing: { topClips: number } | null }): string {
   const pack = recipe.contentPack;
   const makes =
@@ -77,8 +78,14 @@ export interface RecipeOption {
   choice: RecipeChoice;
   name: string;
   line: string;
+  /** The line without "Finishes top N", for the tile when the Then row under it says what finishes. */
+  lineWithoutFinishing: string;
   preset: CaptionPreset;
   isDefault: boolean;
+}
+
+function lines(recipe: Parameters<typeof recipeLine>[0]) {
+  return { line: recipeLine(recipe), lineWithoutFinishing: recipeLine({ ...recipe, finishing: null }) };
 }
 
 export function recipeOptions(recipes: RecipeSnapshot[], defaultRecipeId: string | null, looks: RecipeLooks) {
@@ -87,7 +94,7 @@ export function recipeOptions(recipes: RecipeSnapshot[], defaultRecipeId: string
     .map<RecipeOption>((recipe) => ({
       choice: { kind: "recipe", id: recipe.id },
       name: recipe.name,
-      line: recipeLine(recipe),
+      ...lines(recipe),
       preset: lookPreset({ brandProfileId: recipe.brandProfileId, captionPreset: recipe.contentPack.captionPreset }, looks),
       isDefault: recipe.id === defaultRecipeId,
     }));
@@ -98,7 +105,7 @@ export function recipeOptions(recipes: RecipeSnapshot[], defaultRecipeId: string
       {
         choice: { kind: "starter", id: starter.id },
         name: starter.name,
-        line: recipeLine(source.base),
+        ...lines(source.base),
         preset: lookPreset({ brandProfileId: looks.defaultBrandProfileId, captionPreset: source.base.contentPack.captionPreset }, looks),
         isDefault: false,
       },
@@ -113,13 +120,44 @@ function appliedOption(source: RecipeSource): RecipeOption {
   return {
     choice: source.kind === "recipe" ? { kind: "recipe", id: source.recipe.id } : { kind: "starter", id: source.starter.id },
     name: recipe.name,
-    line: recipeLine(recipe),
+    ...lines(recipe),
     preset: recipeLookPreset(recipe.contentPack.captionPreset, null),
     isDefault: false,
   };
 }
 
 const sameChoice = (a: RecipeChoice | null, b: RecipeChoice | null) => a?.kind === b?.kind && a?.id === b?.id;
+
+/** Wide enough for a starter's miniature; every Recipe-side thumb takes this slot so the names line up. */
+const RECIPE_THUMB = 44;
+
+/**
+ * A Recipe's thumb: a starter draws its own diagram (what comes out of it), a
+ * saved Recipe plays its look, and no Recipe is a neutral stand-in. Look
+ * portraits of the brand belong to the Brand tile beside it.
+ */
+function RecipeThumb({ option }: { option: RecipeOption | null }) {
+  return (
+    <Flex flexShrink={0} justify="center" style={{ width: RECIPE_THUMB }}>
+      {option?.choice.kind === "starter" ? (
+        <StarterMiniature starterId={option.choice.id} size={RECIPE_THUMB} />
+      ) : option ? (
+        <PickerThumb preset={option.preset} seed={option.choice.id} />
+      ) : (
+        <Flex align="center" justify="center" borderRadius="6px" bg="bg.muted" color="fg.muted" style={{ width: RECIPE_THUMB, height: RECIPE_THUMB }}>
+          <Ban size={13} aria-hidden />
+        </Flex>
+      )}
+    </Flex>
+  );
+}
+
+/**
+ * The Recipe and Brand tiles share a row while each gets 15rem, and stack
+ * when the panel is narrower. A fixed minimum (not `auto`) keeps a long
+ * Recipe line from widening its column past the panel: the line truncates.
+ */
+export const PICKER_PAIR_COLUMNS = "repeat(auto-fit, minmax(min(100%, 15rem), 1fr))";
 
 function PickerSection({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -150,7 +188,7 @@ export function RecipeOptionList({
       label={option.name}
       selected={sameChoice(option.choice, value)}
       onSelect={() => onChoose(option.choice)}
-      thumb={<PickerThumb preset={option.preset} seed={option.choice.id} />}
+      thumb={<RecipeThumb option={option} />}
       name={
         <>
           {option.name}
@@ -170,7 +208,7 @@ export function RecipeOptionList({
         label="No recipe"
         selected={value === null}
         onSelect={() => onChoose(null)}
-        thumb={<PickerThumb preset={null} seed="none" empty={<Ban size={13} aria-hidden />} />}
+        thumb={<RecipeThumb option={null} />}
         name="No recipe"
         line="Set everything for this import yourself"
       />
@@ -202,8 +240,8 @@ export interface RecipeSetupViewProps {
   onSaveAs: (name: string) => Promise<boolean>;
   /** The brand picker, beside the Recipe picker. */
   brand?: ReactNode;
-  /** What runs after the clips are ready (the "Then" row), under the pair. */
-  then?: ReactNode;
+  /** What runs after the clips are ready (the "Then" row), under the pair; the tile then leaves "Finishes top N" to it. */
+  thenRow?: ReactNode;
   /** "bar" shows only the save-back row, for a later step where the settings are edited. */
   variant?: "pair" | "bar";
 }
@@ -228,7 +266,7 @@ export function RecipeSetupView({
   onUpdate,
   onSaveAs,
   brand,
-  then,
+  thenRow,
   variant = "pair",
 }: RecipeSetupViewProps) {
   const [open, setOpen] = useState(false);
@@ -239,6 +277,7 @@ export function RecipeSetupView({
       ? null
       : ([...options.own, ...options.starters].find((option) => sameChoice(option.choice, value)) ?? appliedOption(drift.source));
   const modified = drift.kind === "modified";
+  const chosenLine = chosen ? (thenRow ? chosen.lineWithoutFinishing : chosen.line) : "Your saved settings, or a starter";
   const isStarter = drift.kind !== "none" && drift.source.kind === "starter";
   const offerSaveNew = canEdit && (modified || (drift.kind === "none" && drift.changed));
   const conflictRow =
@@ -292,7 +331,7 @@ export function RecipeSetupView({
 
   return (
     <Stack gap="2.5">
-      <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="2">
+      <Grid templateColumns={PICKER_PAIR_COLUMNS} gap="2" minW="0">
         <Popover.Root
           open={open}
           onOpenChange={(details) => setOpen(details.open)}
@@ -302,7 +341,7 @@ export function RecipeSetupView({
         >
           <Popover.Trigger asChild>
             <chakra.button type="button" aria-label={`Recipe: ${chosen?.name ?? "none"}${modified ? ", modified" : ""}`} {...PICKER_TRIGGER_PROPS}>
-              <PickerThumb preset={chosen?.preset ?? null} seed={chosen?.choice.id ?? "none"} empty={<Ban size={13} aria-hidden />} />
+              <RecipeThumb option={chosen} />
               <Stack gap="0" flex="1" minW="0">
                 <Flex align="center" gap="2" minW="0">
                   <Text fontSize="13px" fontWeight="500" color="fg" truncate>
@@ -314,8 +353,8 @@ export function RecipeSetupView({
                     </Text>
                   ) : null}
                 </Flex>
-                <Text fontSize="12px" color="fg.muted" truncate>
-                  {chosen?.line ?? "Your saved settings, or a starter"}
+                <Text fontSize="12px" color="fg.muted" truncate title={chosenLine}>
+                  {chosenLine}
                 </Text>
               </Stack>
               <Box color="fg.muted" flexShrink={0}>
@@ -349,7 +388,7 @@ export function RecipeSetupView({
         The recipe sets what runs. The brand sets the look.
       </Text>
 
-      {then}
+      {thenRow}
 
       {brandUnavailable ? (
         <Flex role="status" align="center" gap="2" px="3" py="2" borderRadius="l2" bg="warning.subtle" color="warning.fg">
@@ -553,7 +592,11 @@ export function RecipeSetup({
       onUpdate={() => void update()}
       onSaveAs={saveAs}
       brand={brand}
-      then={<FinishingThenRow plan={form.finishing} mode={form.state.settings.clip.mode} onSkippedChange={form.setSkipFinishing} />}
+      thenRow={
+        form.finishing.kind === "none" ? null : (
+          <FinishingThenRow plan={form.finishing} mode={form.state.settings.clip.mode} onSkippedChange={form.setSkipFinishing} />
+        )
+      }
       variant={variant}
     />
   );

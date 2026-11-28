@@ -12,7 +12,6 @@ import { CloseButton, Dialog, Portal } from "@narriflow/ui/components/dialog";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { Input } from "@narriflow/ui/components/input";
 import { failureMessage, useBrandApi, useIntent } from "./brand-api";
-import { BrandMark } from "./brand-kit-ui";
 import { logoFileProblem } from "./logo-upload";
 import { createNewBrandSubmitter, NEW_BRAND_COLORS, newBrandDismissal, startNewBrand, type NewBrandDeps, type NewBrandDraft } from "./new-brand";
 import { BrandColorTiles } from "./profile-fields";
@@ -161,26 +160,40 @@ export function NewBrandForm({ onCancel, onBusyChange }: { onCancel: () => void;
                   }}
                 />
                 {logo ? (
-                  <Flex boxSize="full" align="center" justify="center" borderRadius="14px" overflow="hidden" style={{ background: colors.secondaryColor }}>
-                    <Image src={logo.url} alt="" w="78%" h="78%" objectFit="contain" />
-                  </Flex>
+                  <>
+                    <Flex boxSize="full" align="center" justify="center" borderRadius="14px" overflow="hidden" style={{ background: colors.secondaryColor }}>
+                      <Image src={logo.url} alt="" w="78%" h="78%" objectFit="contain" />
+                    </Flex>
+                    {/* Over a logo, the glyph appears on hover or drag to say it can be replaced. */}
+                    <Flex
+                      position="absolute"
+                      inset="0"
+                      borderRadius="14px"
+                      align="center"
+                      justify="center"
+                      bg="studio.scrim"
+                      color="studio.fg"
+                      opacity={dragging ? 1 : 0}
+                      transition="opacity 150ms ease"
+                      _groupHover={{ opacity: busy ? 0 : 1 }}
+                    >
+                      <ImageUp size={20} aria-hidden />
+                    </Flex>
+                  </>
                 ) : (
-                  <BrandMark colors={colors} name={name || "New brand"} size={72} />
+                  <Flex
+                    boxSize="full"
+                    align="center"
+                    justify="center"
+                    borderRadius="14px"
+                    bg={dragging ? "bg.softHover" : "bg.soft"}
+                    color="fg.muted"
+                    transition="background 150ms ease, color 150ms ease"
+                    _groupHover={busy ? undefined : { bg: "bg.softHover", color: "fg" }}
+                  >
+                    <ImageUp size={22} strokeWidth={1.75} aria-hidden />
+                  </Flex>
                 )}
-                <Flex
-                  position="absolute"
-                  inset="0"
-                  borderRadius="14px"
-                  align="center"
-                  justify="center"
-                  bg="studio.scrim"
-                  color="studio.fg"
-                  opacity={dragging ? 1 : 0}
-                  transition="opacity 150ms ease"
-                  _groupHover={{ opacity: busy ? 0 : 1 }}
-                >
-                  <ImageUp size={20} aria-hidden />
-                </Flex>
               </Flex>
               {logo && !busy ? (
                 <IconButton
@@ -204,7 +217,7 @@ export function NewBrandForm({ onCancel, onBusyChange }: { onCancel: () => void;
             </Field.Root>
           </Flex>
           <Text fontSize="12px" color="fg.subtle" mt="-3">
-            {logo ? logo.file.name : "Drop a logo on the mark, or click it. PNG, SVG, JPEG or WebP, up to 2 MB."}
+            {logo ? logo.file.name : "Drop or choose a logo · PNG, SVG, JPEG or WebP · up to 2\u00a0MB"}
           </Text>
           <BrandColorTiles colors={colors} onChange={(next) => setColors({ ...next, accentColor: next.accentColor ?? NEW_BRAND_COLORS.accentColor })} disabled={busy} portalled={false} />
           {problem ? (

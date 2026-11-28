@@ -71,7 +71,7 @@ describe("Recipe editor", () => {
     const order = ["Source", "Find clips", "Clean up", "Look", "Finish", "Deliver"].map((title) => html.indexOf(`>${title}</h3>`));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    for (const field of ["Moments to include", "Start with a hook", "Platforms", "Tone", "Facebook Reels"]) expect(html).toContain(field);
+    for (const field of ["Moments to include", "Start with a hook", "Find clips for", "Tone", "Facebook Reels"]) expect(html).toContain(field);
     // The side says what the Recipe does, live from the draft.
     expect(html).toContain('aria-label="What this recipe does"');
     expect(html).toContain("10 clips, waiting for your review");
@@ -126,7 +126,7 @@ describe("Recipe editor", () => {
   test("Finish and Deliver open with their fields when finishing is on", () => {
     const finishing = finishingSettingsSchema.parse({ topClips: 3, resolution: "720p" });
     const html = render({ kind: "edit", recipe: recipe({ finishing }) }, { open: ["finish", "deliver"] });
-    for (const field of ["Top clips", "Minimum score", "Export formats", "Resolution", "Write copy for", "Ready to review", "Send a review round"]) expect(html).toContain(field);
+    for (const field of ["Top clips", "Minimum score", "Export formats", "Resolution", "Write post copy for", "Ready to review", "Send a review round"]) expect(html).toContain(field);
     expect(html).toContain("Exports top 3 clips · 9:16");
   });
 
@@ -189,9 +189,9 @@ describe("Recipe editor", () => {
     expect(html).not.toContain("Add your own");
   });
 
-  test("viewers get the speech language picker disabled", () => {
+  test("viewers get the spoken language picker disabled", () => {
     // The picker's trigger, as its opening tag.
-    const trigger = (html: string) => html.match(/<button[^>]*aria-label="Speech language"[^>]*>/)?.[0] ?? "";
+    const trigger = (html: string) => html.match(/<button[^>]*aria-label="Spoken language"[^>]*>/)?.[0] ?? "";
     expect(trigger(render({ kind: "edit", recipe: recipe() }, { canEdit: false, open: ["source"] }))).toContain("disabled");
     expect(trigger(render({ kind: "edit", recipe: recipe() }, { open: ["source"] }))).not.toContain("disabled");
   });

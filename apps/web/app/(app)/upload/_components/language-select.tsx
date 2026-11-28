@@ -4,6 +4,7 @@ import { Box, Text } from "@chakra-ui/react";
 import { Select } from "@narriflow/ui/components/select";
 import { Globe, Sparkles } from "lucide-react";
 import { LANGUAGE_OPTIONS } from "../../_shared/languages";
+import { InlineLabel } from "../../_shared/settings-fields";
 
 /** The language's own code in a small tile, so a long list scans quickly. */
 function LanguageMark({ code }: { code: string }) {
@@ -53,14 +54,16 @@ interface LanguageSelectProps {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  /** Names the field inside the trigger ("Spoken language  Auto-detect"), for a form with no label above it. */
+  inlineLabel?: boolean;
 }
 
-/** Speech-language picker with an accessible name and leading language icon. */
-export function LanguageSelect({ value, onChange, disabled = false }: LanguageSelectProps) {
+/** Spoken-language picker: its name inside the trigger, or a globe beside an outside label. */
+export function LanguageSelect({ value, onChange, disabled = false, inlineLabel = false }: LanguageSelectProps) {
   return (
     <Select
-      ariaLabel="Speech language"
-      startElement={<Globe size={16} strokeWidth={1.75} />}
+      ariaLabel="Spoken language"
+      startElement={inlineLabel ? <InlineLabel>Spoken language</InlineLabel> : <Globe size={16} strokeWidth={1.75} />}
       items={languageItems}
       value={value}
       onValueChange={(next) => {
