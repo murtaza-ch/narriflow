@@ -20,7 +20,10 @@ interface TimedText {
   readonly endSec: number;
 }
 
-/** Caption rows as prose: joined with a space, a blank line where the pause before a row is at least `PARAGRAPH_PAUSE_SEC`. */
+/**
+ * Source rows (`sourceRows`, each spoken word once) as prose: joined with a space, a blank line
+ * where the pause before a row is at least `PARAGRAPH_PAUSE_SEC`.
+ */
 export function transcriptPlainText(rows: readonly TimedText[]): string {
   const paragraphs: string[][] = [];
   let previousEnd: number | null = null;

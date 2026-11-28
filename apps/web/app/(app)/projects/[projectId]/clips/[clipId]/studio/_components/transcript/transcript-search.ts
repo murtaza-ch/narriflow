@@ -78,13 +78,41 @@ export function searchOccurrences(rows: readonly { readonly text: string }[], qu
   return rows.flatMap((row, index) => searchMatches(row.text, query).map(([start, end]) => ({ row: index, start, end })));
 }
 
-/** `text` with each range replaced literally, spliced right to left so earlier ranges keep their offsets. */
+/**
+ * `text` with each range replaced literally, spliced right to left so earlier ranges keep their
+ * offsets. A range that overlaps an earlier one (the same source text found twice) is replaced once.
+ */
 export function replaceRanges(text: string, ranges: readonly (readonly [number, number])[], replacement: string): string {
+  const kept: (readonly [number, number])[] = [];
+  for (const range of [...ranges].sort((left, right) => left[0] - right[0] || left[1] - right[1])) {
+    if (kept.length === 0 || range[0] >= kept.at(-1)![1]) kept.push(range);
+  }
   let result = text;
-  for (const [start, end] of [...ranges].sort((left, right) => right[0] - left[0])) {
+  for (const [start, end] of kept.reverse()) {
     result = result.slice(0, start) + replacement + result.slice(end);
   }
   return result;
+}
+
+/**
+ * Each source row (`sourceRows`) holding one of the caption rows' occurrences, in list order, with
+ * its text after replacing them. Two rows showing one source word put their matches of it on the
+ * same source range, which is replaced once.
+ */
+export function replacedSourceTexts<T extends { readonly text: string; readonly rows: readonly { readonly index: number; readonly offset: number }[] }>(
+  sources: readonly T[],
+  occurrences: readonly SearchOccurrence[],
+  replacement: string,
+): { row: T; text: string }[] {
+  const place = new Map<number, { source: number; offset: number }>();
+  sources.forEach((source, at) => {
+    for (const { index, offset } of source.rows) place.set(index, { source: at, offset });
+  });
+  const mapped = occurrences.flatMap(({ row, start, end }) => {
+    const found = place.get(row);
+    return found ? [{ row: found.source, start: start + found.offset, end: end + found.offset }] : [];
+  });
+  return replacedRowTexts(sources, mapped, replacement);
 }
 
 /** Each row holding one of the occurrences, in list order, with its text after replacing them. */

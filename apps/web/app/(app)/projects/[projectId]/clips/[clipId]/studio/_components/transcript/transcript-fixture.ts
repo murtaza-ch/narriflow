@@ -110,3 +110,26 @@ export function transcriptFixtureDocument(options: TranscriptFixtureOptions = {}
     deletedRanges: [],
   });
 }
+
+/**
+ * The composition plan's mid-word scene: twelve words every 0.4 s from 0.2 s, four per cue, and a
+ * 2 s Scene Block at 1.7 s, inside "people" (1.4-1.75). Its first cue becomes two rows that both
+ * show "people": "the biggest mistake people" and "people".
+ */
+export function midWordSceneDocument(): EditorDocument {
+  const words = ["the", "biggest", "mistake", "people", "make", "is", "waiting", "until", "they", "feel", "ready", "today"];
+  return editorDocumentSchema.parse({
+    version: 1, clipStartSec: 0, clipEndSec: 5.4,
+    captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById("electric")!.preset, wordsPerCue: 4 }),
+    transcriptSlice: [{
+      index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 0.2, endSec: 4.95, text: words.join(" "), confidence: 1,
+      words: words.map((word, index) => ({ word, startSec: 0.2 + index * 0.4, endSec: 0.55 + index * 0.4, confidence: 1 })),
+    }],
+    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    brollUrl: null, deletedRanges: [],
+    sceneBlocks: [{
+      schemaVersion: 1, id: "8ab9d330-688f-4574-932c-27ac661245c2", anchorSec: 1.7, durationSec: 2,
+      content: { kind: "color", color: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,
+    }],
+  });
+}

@@ -13,8 +13,9 @@ import {
   type TranscriptUtterance,
 } from "@narriflow/validators";
 import { captionRowCommandActions, type CaptionRowCommand } from "./subtitle-row-commands";
-import { captionRows, type CaptionRowModel } from "./transcript/transcript-rows";
-import { normalizeSearchQuery, replacedRowTexts, searchOccurrences } from "./transcript/transcript-search";
+import { midWordSceneDocument } from "./transcript/transcript-fixture";
+import { captionRows, sourceRows, type CaptionRowModel } from "./transcript/transcript-rows";
+import { normalizeSearchQuery, replacedRowTexts, replacedSourceTexts, searchOccurrences } from "./transcript/transcript-search";
 
 type Word = [word: string, startSec: number, endSec: number];
 
@@ -50,10 +51,11 @@ const key = (sec: number) => captionWordKey(sec);
 const run = (document: EditorDocument, command: CaptionRowCommand) => captionRowCommandActions(document, command).reduce(applyEditorAction, document);
 const texts = (document: EditorDocument, language = "en") => captionRows(document, language).map((row) => row.text);
 
-/** The Replace command for every occurrence of `find`, as Apply to all builds it. */
-function replaceAll(document: EditorDocument, find: string, replacement: string, language = "en"): CaptionRowCommand {
+/** The Replace command for the occurrences of `find` (every one, or those at `only`), as Apply and Apply to all build it. */
+function replaceAll(document: EditorDocument, find: string, replacement: string, language = "en", only?: number): CaptionRowCommand {
   const rows = captionRows(document, language);
-  const edits = replacedRowTexts(rows, searchOccurrences(rows, normalizeSearchQuery(find)), replacement);
+  const occurrences = searchOccurrences(rows, normalizeSearchQuery(find));
+  const edits = replacedSourceTexts(sourceRows(document.transcriptSlice, rows), only === undefined ? occurrences : [occurrences[only]!], replacement);
   return { type: "replace", rows: edits.map(({ row, text }) => ({ row: row.address, text })) };
 }
 
@@ -123,6 +125,40 @@ describe("Replace", () => {
     expect(Object.keys(replaced.studioEdits.captionMerges ?? {})).toHaveLength(1);
     const each = editEach(merged, "huge", "really huge");
     expect(replaced.studioEdits).toEqual(each.studioEdits);
+  });
+
+  describe("a scene inserted inside a word", () => {
+    const document = midWordSceneDocument();
+    const spoken = (doc: EditorDocument) => doc.transcriptSlice.map((line) => line.text);
+
+    test("both rows show the word, and both match it", () => {
+      expect(texts(document).slice(0, 2)).toEqual(["the biggest mistake people", "people"]);
+      expect(searchOccurrences(captionRows(document, "en"), normalizeSearchQuery("people")).map(({ row }) => row)).toEqual([0, 1]);
+    });
+
+    test("Replace All rewrites the source word once, with more words than it had, and the scene still cuts its cue", () => {
+      const replaced = run(document, replaceAll(document, "people", "other people"));
+      expect(spoken(replaced)).toEqual(["the biggest mistake other people make is waiting until they feel ready today"]);
+      expect(replaced.transcriptSlice[0]!.words.map((word) => word.word)).toEqual(["the", "biggest", "mistake", "other", "people", "make", "is", "waiting", "until", "they", "feel", "ready", "today"]);
+      // The words keep their time order, and the scene still cuts the new "people": both rows show it, either side of the scene.
+      const starts = replaced.transcriptSlice[0]!.words.map((word) => word.startSec);
+      expect(starts).toEqual([...starts].sort((left, right) => left - right));
+      const rows = captionRows(replaced, "en");
+      const [before, after] = [rows.findIndex((row) => row.endSec === 1.7), rows.findIndex((row) => row.startSec === 3.7)];
+      expect(after).toBe(before + 1);
+      expect([rows[before]!.text.split(" ").at(-1), rows[after]!.text.split(" ")[0]]).toEqual(["people", "people"]);
+    });
+
+    test("Apply on either row's match rewrites the word once", () => {
+      for (const only of [0, 1]) {
+        expect(spoken(run(document, replaceAll(document, "people", "other people", "en", only)))).toEqual(["the biggest mistake other people make is waiting until they feel ready today"]);
+      }
+    });
+
+    test("a match on one side only still rewrites just its own text", () => {
+      expect(spoken(run(document, replaceAll(document, "mistake people", "error folks")))).toEqual(["the biggest error folks make is waiting until they feel ready today"]);
+      expect(spoken(run(document, replaceAll(document, "biggest", "worst")))).toEqual(["the worst mistake people make is waiting until they feel ready today"]);
+    });
   });
 
   test("an address that no longer resolves is skipped; nothing to replace is no action", () => {

@@ -9,8 +9,8 @@ import { ParagraphRowList, type ParagraphEmojiSlot, type ParagraphRowActions } f
 import { saveBlob } from "@/lib/download";
 import { TranscriptHeader, type TranscriptViewMode } from "./transcript-header";
 import { TRANSCRIPT_FILE_TYPES, transcriptFileName, transcriptFileText, transcriptPlainText, type TranscriptFileFormat } from "./transcript-export";
-import { captionRows, paragraphRows, type CaptionRowModel, type ParagraphRowModel } from "./transcript-rows";
-import { normalizeSearchQuery, replacedRowTexts, searchMatches, searchOccurrences, type SearchMatchRef } from "./transcript-search";
+import { captionRows, paragraphRows, sourceRows, type CaptionRowModel, type ParagraphRowModel } from "./transcript-rows";
+import { normalizeSearchQuery, replacedSourceTexts, searchMatches, searchOccurrences, type SearchMatchRef } from "./transcript-search";
 import { useActiveRow, useFollowActiveRow } from "./use-active-row";
 import { WordView } from "./word-view";
 
@@ -98,6 +98,8 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const query = normalizeSearchQuery(search);
 
   const captions = useCaptionRows(language);
+  // Replace, Copy and the .txt file read each source word once, where a scene cut a word into two rows.
+  const sources = useMemo(() => sourceRows(editorDocument.transcriptSlice, captions), [editorDocument.transcriptSlice, captions]);
   const paragraphsPrevious = useRef<ParagraphRowModel[]>([]);
   const paragraphs = useMemo(() => {
     if (view !== "paragraph") return paragraphsPrevious.current;
@@ -186,7 +188,7 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
   const onApply = useCallback(() => {
     if (view !== "sentence" || occurrences.length === 0) return;
     const index = Math.max(current, 0);
-    const edits = replacedRowTexts(captions, [occurrences[index]!], replacement);
+    const edits = replacedSourceTexts(sources, [occurrences[index]!], replacement);
     // A replacement that holds the query keeps an occurrence here; the next one is after it.
     const next = index + searchMatches(replacement, query).length;
     if (edits.every(({ row, text }) => text === row.text)) {
@@ -197,21 +199,21 @@ export function TranscriptPanel({ initialView = "sentence" }: { initialView?: Tr
     setCursor(next);
     revealPending.current = true;
     replaceCaptionRows(edits.map(({ row, text }) => ({ row: row.address, text })));
-  }, [captions, current, occurrences, query, replaceCaptionRows, replacement, reveal, view]);
+  }, [current, occurrences, query, replaceCaptionRows, replacement, reveal, sources, view]);
 
   const onApplyAll = useCallback(() => {
     if (view !== "sentence" || occurrences.length === 0) return;
-    replaceCaptionRows(replacedRowTexts(captions, occurrences, replacement).map(({ row, text }) => ({ row: row.address, text })));
+    replaceCaptionRows(replacedSourceTexts(sources, occurrences, replacement).map(({ row, text }) => ({ row: row.address, text })));
     setCursor(-1);
-  }, [captions, occurrences, replaceCaptionRows, replacement, view]);
+  }, [occurrences, replaceCaptionRows, replacement, sources, view]);
 
-  const plainText = useMemo(() => transcriptPlainText(captions), [captions]);
+  const plainText = useMemo(() => transcriptPlainText(sources), [sources]);
   const download = useCallback(
     (format: TranscriptFileFormat) => {
-      const text = transcriptFileText(editorDocument, captions, format, language);
+      const text = transcriptFileText(editorDocument, sources, format, language);
       saveBlob(new Blob([text], { type: TRANSCRIPT_FILE_TYPES[format] }), transcriptFileName(clipInfo.clipTitle, format));
     },
-    [captions, clipInfo.clipTitle, editorDocument, language],
+    [clipInfo.clipTitle, editorDocument, language, sources],
   );
   const tools = useMemo(() => ({ hasWords: plainText !== "", copyText: () => plainText, download }), [download, plainText]);
 

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { deriveCaptionCues, formatSubtitles } from "@narriflow/composition-plan";
 import { transcriptFileName, transcriptFileText, transcriptPlainText } from "./transcript-export";
-import { transcriptFixtureDocument } from "./transcript-fixture";
-import { captionRows } from "./transcript-rows";
+import { midWordSceneDocument, transcriptFixtureDocument } from "./transcript-fixture";
+import { captionRows, sourceRows } from "./transcript-rows";
 
 const row = (text: string, startSec: number, endSec: number) => ({ text, startSec, endSec });
 
@@ -20,6 +20,25 @@ describe("transcript plain text", () => {
     expect(text.startsWith(rows[0]!.text)).toBe(true);
     expect(text).not.toMatch(/\d\d:\d\d/);
     expect(text.replace(/\s+/g, " ")).toBe(rows.map((caption) => caption.text).join(" "));
+  });
+});
+
+describe("a scene inserted inside a word", () => {
+  const document = midWordSceneDocument();
+  const rows = captionRows(document, "en");
+  const sources = sourceRows(document.transcriptSlice, rows);
+
+  test("Copy and the .txt file join each spoken word once", () => {
+    expect(rows.slice(0, 2).map((row) => row.text)).toEqual(["the biggest mistake people", "people"]);
+    expect(transcriptPlainText(sources)).toBe("the biggest mistake people make is waiting until they feel ready today");
+    expect(transcriptFileText(document, sources, "txt", "en")).toBe("the biggest mistake people make is waiting until they feel ready today\n");
+  });
+
+  test("timed subtitle files keep both cue slices", () => {
+    const cues = deriveCaptionCues(document, { ignoreVisibility: true, language: "en" });
+    expect(cues.length).toBe(rows.length);
+    expect(cues.slice(0, 2).map((cue) => cue.text.toLowerCase().split(" ").filter((word) => word === "people"))).toEqual([["people"], ["people"]]);
+    expect(transcriptFileText(document, sources, "srt", "en")).toBe(formatSubtitles(cues, "srt"));
   });
 });
 
