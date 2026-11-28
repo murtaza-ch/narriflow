@@ -60,7 +60,7 @@ Use one **Narriflow plans** product containing the six fixed USD base prices and
 
 Processing Capacity is also a catalog limit: Free/Creator/Pro/Business allow 2/5/10/20 videos in flight. Admission, usage summaries, and the public comparison read the same catalog value in the API. There are no environment overrides for this limit. Each accepted Billing reference has its own exact lease and registered watchdog.
 
-Source credits and length caps use the probed duration: 60.01 seconds costs 2 credits, and a source a fraction over its plan's length cap is refused. Ingest ceilings the integer source-duration column while retaining the exact probe for media timing.
+Source credits and length caps use the exact measured duration with a quarter-second tolerance (`SOURCE_DURATION_EPSILON_SECONDS`): 60.01 seconds costs 1 credit, 60.3 seconds costs 2, and a source more than a quarter-second over its plan's length cap is refused. Ingest ceilings the integer source-duration column while retaining the exact probe for media timing.
 
 Credits reset on the UTC calendar month, not the Stripe renewal date. There is no per-renewal credit grant: a purchase on October 31 can use October's allowance and then November's before Stripe renews. Seats do not multiply credits. An operator refund is a source-credit correction, never a Stripe money refund.
 
