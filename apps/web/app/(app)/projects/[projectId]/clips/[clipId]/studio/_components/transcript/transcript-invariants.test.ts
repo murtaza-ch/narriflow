@@ -4,6 +4,7 @@ import {
   applyEditorAction,
   applyWithHistory,
   captionPresetSchema,
+  captionWordKey,
   createEditorHistory,
   editorDocumentSchema,
   joinTranscriptWords,
@@ -16,14 +17,18 @@ import { PARAGRAPH_PAUSE_SEC } from "../subtitle-lines";
 import { captionRowCommandActions, type CaptionRowCommand } from "../subtitle-row-commands";
 import { transcriptFileText, transcriptPlainText } from "./transcript-export";
 import { captionRows, type CaptionRowModel } from "./transcript-rows";
-import { normalizeSearchQuery, searchOccurrences } from "./transcript-search";
+import { normalizeSearchQuery, searchMatches, searchOccurrences } from "./transcript-search";
 import { occurrenceSpans, sourceSpanEdits, sourceUtterances } from "./transcript-source";
 
 // Seeded random documents through Replace All and Apply, checked against the invariants Replace,
 // Copy and .txt promise. A failure names its seed: `invariantFailures(seed)` replays it.
+//
+// A wider sweep, not committed: TRANSCRIPT_INVARIANT_DOCUMENTS=20000 bun test <this file>
 
-const DOCUMENTS = 400;
+const DOCUMENTS = Number(process.env.TRANSCRIPT_INVARIANT_DOCUMENTS ?? 400);
 const FIRST_SEED = 20261128;
+/** Seeds a sweep once failed, kept in every run. */
+const FOUND_SEEDS = [20264208, 20270585];
 
 /** mulberry32: a small fixed-seed PRNG, so every run generates the same documents. */
 function random(seed: number) {
@@ -41,8 +46,9 @@ type Random = ReturnType<typeof random>;
 
 // No word is inside another, so a one-word query matches whole words only.
 const VOCABULARY = ["alpha", "bravo", "delta", "echo", "golf", "hotel", "india", "kilo", "lima", "oscar"];
-const REPLACEMENTS = ["", "zq", "zq zr zs", "zq zr zs zt zu zv zw"];
-const MARKERS = ["zq", "zr", "zs", "zt", "zu", "zv", "zw"];
+/** Replacement lengths; each operation spells its words with its own marker letters. */
+const REPLACEMENT_WORDS = [0, 1, 3, 7];
+const replacementFor = (step: number, words: number) => Array.from({ length: words }, (_, at) => `${["zq", "zx"][step]}${"abcdefg"[at]}`).join(" ");
 const round = (sec: number) => Math.round(sec * 1000) / 1000;
 
 /**
@@ -149,11 +155,42 @@ function expectedParagraphs(document: EditorDocument, rows: readonly CaptionRowM
     .filter((text) => text !== "");
 }
 
+const timed = (word: { word: string; startSec: number; endSec: number }) => `${word.word}@${word.startSec}-${word.endSec}`;
+
+/**
+ * A timed word (`utterance:word`) that shares its Word Key with another word of its utterance. Composition
+ * resolves a key to the last word with it and drops a cue its successor starts with, so a tied word
+ * shows only when the grouping puts it in a cue that starts earlier: a pre-existing limit of tied
+ * starts, outside Replace.
+ */
+function tied(document: EditorDocument, id: string): boolean {
+  const [utterance, at] = id.split(":").map(Number);
+  const words = document.transcriptSlice[utterance!]?.words ?? [];
+  return at !== undefined && words.some((word, other) => other !== at && captionWordKey(word.startSec) === captionWordKey(words[at]!.startSec));
+}
+
 /** Every word `keep` takes, with its start and end, in source order. */
 function timings(document: EditorDocument, keep: (utterance: number, word: number, text: string) => boolean): string[] {
   return document.transcriptSlice.flatMap((line, utterance) =>
-    line.words.flatMap((word, at) => (keep(utterance, at, word.word) ? [`${word.word}@${word.startSec}-${word.endSec}`] : [])),
+    line.words.flatMap((word, at) => (keep(utterance, at, word.word) ? [timed(word)] : [])),
   );
+}
+
+/** What the rows show, as timed words and untimed utterances, with how many rows show each. */
+function shownWords(document: EditorDocument, rows: readonly CaptionRowModel[], skip: (id: string) => boolean = () => false): Map<string, number> {
+  const shown = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    for (const id of idsOf(row)) {
+      if (seen.has(id) || skip(id)) continue;
+      seen.add(id);
+      const line = document.transcriptSlice[row.source.utterance]!;
+      const [, at] = id.split(":");
+      const key = at === undefined ? `untimed:${line.text}@${line.startSec}` : timed(line.words[Number(at)]!);
+      shown.set(key, (shown.get(key) ?? 0) + 1);
+    }
+  }
+  return shown;
 }
 
 function checkCopy(document: EditorDocument, rows: readonly CaptionRowModel[], fail: (invariant: string, detail: string) => void) {
@@ -182,7 +219,8 @@ function invariantFailures(seed: number): string[] {
     const candidates = row.text.split(/\s+/).map((word) => word.replace(/[^a-z]/g, "")).filter((word) => VOCABULARY.includes(word));
     if (candidates.length === 0) continue;
     const query = rand.pick(candidates);
-    const replacement = rand.pick(REPLACEMENTS);
+    const replacement = replacementFor(step, rand.pick(REPLACEMENT_WORDS));
+    const markers = replacement.split(" ").filter(Boolean);
     const occurrences = searchOccurrences(rows, normalizeSearchQuery(query));
     const single = rand.next() < 0.5 ? rand.int(occurrences.length) : null;
     const chosen = single === null ? occurrences : [occurrences[single]!];
@@ -190,20 +228,38 @@ function invariantFailures(seed: number): string[] {
     const fail = (invariant: string, detail: string) => failures.push(`${label} (${invariant}): ${detail}`);
 
     // The oracle: the source words the chosen matches cover (a word shown on two rows is one), and
-    // how many matches that is. An untimed utterance is its text: Replace All takes every match in it.
-    const replaced = new Set<string>();
-    const untimed = new Set<number>();
+    // the ranges in each untimed utterance's text (its row's text is that text; Replace All takes them all).
+    const matched = new Set<string>();
+    const untimedRanges = new Map<number, [number, number][]>();
     for (const occurrence of chosen) {
       const shown = rows[occurrence.row]!;
       const line = document.transcriptSlice[shown.source.utterance]!;
       if (shown.source.words.length === 0) {
-        untimed.add(shown.source.utterance);
+        const ranges = single === null ? searchMatches(line.text, normalizeSearchQuery(query)) : [[occurrence.start, occurrence.end] as [number, number]];
+        untimedRanges.set(shown.source.utterance, ranges);
         continue;
       }
       const position = shown.source.words.findIndex((_, at) => joinTranscriptWords(shown.source.words.slice(0, at + 1).map((word) => line.words[word]!)).length > occurrence.start);
-      replaced.add(`${shown.source.utterance}:${shown.source.words[position]!}`);
+      matched.add(`${shown.source.utterance}:${shown.source.words[position]!}`);
     }
-    const expected = replaced.size + [...untimed].reduce((sum, utterance) => sum + (single === null ? count(document.transcriptSlice[utterance]!.text, query) : 1), 0);
+    // The transcript the operation should leave: each matched word or range rewritten, deletions removed.
+    const remnants: string[] = [];
+    const expectedTexts = document.transcriptSlice.flatMap((line, utterance) => {
+      if (line.words.length === 0) {
+        const ranges = untimedRanges.get(utterance);
+        const text = ranges ? flat(ranges.reduceRight((text, [start, end]) => text.slice(0, start) + replacement + text.slice(end), line.text)) : line.text;
+        return text ? [text] : [];
+      }
+      const words = line.words.flatMap((word, at) => {
+        if (!matched.has(`${utterance}:${at}`)) return [{ word: word.word }];
+        const [start, end] = searchMatches(word.word, normalizeSearchQuery(query))[0]!;
+        const text = flat(word.word.slice(0, start) + replacement + word.word.slice(end));
+        if (text && markers.length === 0) remnants.push(timed({ ...word, word: text }));
+        return text ? [{ word: text }] : [];
+      });
+      return words.length > 0 ? [joinTranscriptWords(words)] : [];
+    });
+    const textChanges = expectedTexts.join("\n") !== document.transcriptSlice.map((line) => line.text).join("\n");
 
     const slice = document.transcriptSlice;
     const sources = sourceUtterances(slice, rows);
@@ -218,30 +274,61 @@ function invariantFailures(seed: number): string[] {
     for (const action of actions) history = applyWithHistory(history, action, { coalesceKey: `invariant:${seed}:${step}` });
     const after = history.present;
 
-    // (e) one undo restores the document.
+    // (e) a match that changes the text is one history entry, and one undo restores the document.
+    if (textChanges && (actions.length === 0 || history.past.length !== 1)) fail("e", `the text should change but the operation made ${history.past.length} history entries`);
     if (actions.length > 0 && (history.past.length !== 1 || JSON.stringify(undoEditor(history).present) !== JSON.stringify(document))) fail("e", "undo does not restore the document");
 
-    // (b) words outside the matches keep their times.
-    // A match replaced with nothing leaves the punctuation around it ("golf." to "."), on the matched word's time.
-    const unmarked = (text: string) => !MARKERS.some((marker) => count(text, marker) > 0) && /[a-z]/.test(text);
-    const before = timings(document, (utterance, word, text) => !replaced.has(`${utterance}:${word}`) && unmarked(text));
-    const kept = timings(after, (_utterance, _word, text) => unmarked(text));
+    // (a) the source is the expected one: each matched position rewritten once, each deletion gone.
+    const afterTexts = after.transcriptSlice.map((line) => flat(line.text));
+    if (afterTexts.join("\n") !== expectedTexts.map(flat).join("\n")) fail("a", `source ${JSON.stringify(afterTexts)} expected ${JSON.stringify(expectedTexts.map(flat))}`);
+
+    // (b) words outside the matches keep their times, earlier replacements included. A match replaced
+    // with nothing can leave its punctuation ("golf." to "."), on the matched word's time.
+    const current = (text: string) => markers.some((marker) => count(text, marker) > 0);
+    const before = timings(document, (utterance, word) => !matched.has(`${utterance}:${word}`));
+    const leftover = [...remnants];
+    const kept = timings(after, (utterance, word, text) => {
+      if (current(text)) return false;
+      const at = leftover.indexOf(timed(after.transcriptSlice[utterance]!.words[word]!));
+      if (at >= 0) leftover.splice(at, 1);
+      return at < 0;
+    });
     if (before.join(" ") !== kept.join(" ")) fail("b", `outside words moved: ${before.join(" ")} => ${kept.join(" ")}`);
 
-    // (a) each replacement word once per match in the source, Copy and .txt; shown in the rows, SRT and VTT.
+    // (c) the source words the rows showed and the operation left alone still reach the rows. Not a
+    // word that shares its Word Key (start in ms) with another (`tied`): composition resolves a key to
+    // the last word with it and drops a cue its successor starts with, so whether a tied word shows
+    // depends on where the cue grouping around it falls, which an edit nearby may move.
     const afterRows = captionRows(after, "en");
+    const untouched = shownWords(document, rows, (id) => matched.has(id) || (!id.includes(":") && untimedRanges.has(Number(id))) || tied(document, id));
+    const stillShown = shownWords(after, afterRows);
+    const lost = [...untouched].filter(([key, times]) => (stillShown.get(key) ?? 0) < times).map(([key]) => key);
+    if (lost.length > 0) fail("c", `untouched words left the rows: ${lost.join(" ")}`);
     const copy = checkCopy(after, afterRows, fail);
-    const copyBefore = transcriptPlainText(document.transcriptSlice, rows);
-    const sourceText = (doc: EditorDocument) => doc.transcriptSlice.map((line) => line.text).join(" ");
+
+    // (a) every replacement word reaches the rows (a tied one as `tied` says); Copy and .txt write each
+    // shown one once; SRT and VTT show it in each cue the rows show it in that lasts a millisecond (a
+    // scene slice repeats it, intentionally; the files leave out a cue shorter than they can time).
+    const visible = new Set(afterRows.flatMap(idsOf));
+    let shownMarkers = "";
+    after.transcriptSlice.forEach((line, utterance) => {
+      if (line.words.length === 0 && current(line.text)) {
+        if (visible.has(`${utterance}`)) shownMarkers += ` ${line.text}`;
+        else fail("a", `untimed replacement "${line.text}" is not in the rows`);
+      }
+      line.words.forEach((word, at) => {
+        if (!current(word.word)) return;
+        if (visible.has(`${utterance}:${at}`)) shownMarkers += ` ${word.word}`;
+        else if (!tied(after, `${utterance}:${at}`)) fail("a", `replacement word "${word.word}" at ${word.startSec}-${word.endSec} is not in the rows`);
+      });
+    });
     const cues = deriveCaptionCues(after, { ignoreVisibility: true, language: "en" });
-    const files = { rows: afterRows.map((entry) => entry.text).join("\n"), SRT: formatSubtitles(cues, "srt"), VTT: formatSubtitles(cues, "vtt") };
-    for (const word of replacement.split(" ").filter(Boolean)) {
-      const added = count(sourceText(after), word) - count(sourceText(document), word);
-      if (added !== expected) fail("a", `"${word}" added ${added}x to the source, expected ${expected}`);
-      const copied = count(copy, word) - count(copyBefore, word);
-      if (copied !== expected) fail("a", `"${word}" added ${copied}x to Copy, expected ${expected}`);
-      for (const [name, text] of Object.entries(files)) {
-        if (count(text, word) < expected) fail("a", `"${word}" ${count(text, word)}x in ${name}, expected at least ${expected}`);
+    const outputs = { SRT: formatSubtitles(cues, "srt"), VTT: formatSubtitles(cues, "vtt") };
+    const timedRows = afterRows.filter((entry) => Math.round(entry.endSec * 1000) > Math.round(entry.startSec * 1000)).map((entry) => entry.text).join("\n");
+    for (const marker of markers) {
+      if (count(copy, marker) !== count(shownMarkers, marker)) fail("a", `"${marker}" ${count(copy, marker)}x in Copy, ${count(shownMarkers, marker)}x in the shown source`);
+      for (const [name, text] of Object.entries(outputs)) {
+        if (count(text, marker) !== count(timedRows, marker)) fail("a", `"${marker}" ${count(text, marker)}x in ${name}, ${count(timedRows, marker)}x in the rows`);
       }
     }
     document = after;
@@ -250,8 +337,12 @@ function invariantFailures(seed: number): string[] {
 }
 
 describe("transcript operations on seeded random documents", () => {
-  test(`${DOCUMENTS} documents keep every invariant through Replace All and Apply`, () => {
-    const failures = Array.from({ length: DOCUMENTS }, (_, at) => invariantFailures(FIRST_SEED + at)).flat();
-    expect(failures).toEqual([]);
-  });
+  test(
+    `${DOCUMENTS} documents and the seeds a sweep found keep every invariant through Replace All and Apply`,
+    () => {
+      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...FOUND_SEEDS];
+      expect(seeds.flatMap(invariantFailures)).toEqual([]);
+    },
+    Math.max(5_000, DOCUMENTS * 20),
+  );
 });
