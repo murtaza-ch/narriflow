@@ -13,7 +13,6 @@ import { joinTranscriptWords } from "./text-script";
 import {
   buildClipCutPlan,
   deletedRangesSchema,
-  editedEndToSource,
   editedToSource,
   isSourceTimeDeleted,
   normalizeDeletedRanges,
@@ -473,6 +472,20 @@ function rebaseTextLayers(
   });
 
   return changed ? rebased : layers;
+}
+
+/**
+ * Edited → source seconds for the EXCLUSIVE end of a half-open edited range. Same as
+ * `editedToSource`, except an instant exactly on a cut maps to the end of the kept segment before
+ * it (left affinity), so a range ending at a cut never claims footage after the cut.
+ */
+function editedEndToSource(map: EditedTimeMap, editedSec: number): number {
+  for (let i = 0; i < map.segments.length - 1; i += 1) {
+    const segment = map.segments[i]!;
+    const length = segment.sourceEndSec - segment.sourceStartSec;
+    if (Math.abs(editedSec - (segment.editedStartSec + length)) < 1e-9) return segment.sourceEndSec;
+  }
+  return editedToSource(map, editedSec);
 }
 
 /** Seconds of source footage in `[startSec, endSec)` that the map's kept segments play. */
