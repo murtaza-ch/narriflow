@@ -29,6 +29,7 @@ import {
   autoCensorWordId,
   censoredCaptionWordText,
   normalizeCensorAudioSchedule,
+  resolveMotionGraphic,
   resolveMusicFadeWindows,
   resolveEffectiveFramingMode,
   resolveSpeakerLayoutScene,
@@ -57,6 +58,7 @@ import {
   type SpeakerLayerRole,
   type SpeakerLayerTransform,
   type SceneLayoutPreset,
+  type StudioMotionGraphic,
   type StudioSceneLayoutSelection,
   type StudioTextLayer,
   type TranscriptWord,
@@ -484,6 +486,25 @@ export interface CompositionTextVisualLayer {
   readonly value: StudioTextLayer;
 }
 
+/**
+ * A Motion Graphic (`studioEdits.motionGraphics`), above Text Layers and below captions. `value` is the
+ * stored graphic with `startSec`/`endSec` clamped to the edited timeline (base edited seconds, before
+ * inserted scenes); painters resolve it (`resolveMotionGraphic`) and build it with
+ * `@narriflow/motion-graphics` once over `activeRange`, the composition-clock span. An inserted Scene
+ * Block inside that span does not split the layer: painters cut the built pieces at
+ * `insertedSceneRanges(target)` (`cutAtInsertedScenes`), so the intro and outro each play once.
+ */
+export interface CompositionMotionGraphicVisualLayer {
+  readonly id: string;
+  readonly kind: "motion_graphic";
+  readonly activeRange: CompositionActiveRange;
+  readonly destination: CompositionRect;
+  readonly rotationDeg: 0;
+  readonly opacity: 1;
+  readonly zIndex: 35;
+  readonly value: StudioMotionGraphic;
+}
+
 export interface CompositionCaptionWord {
   readonly text: string;
   /** The provider's spacing before this word; absent when unknown. */
@@ -645,6 +666,7 @@ export interface CompositionOutputTreatmentVisualLayer {
 
 export type CompositionVisualLayer =
   | CompositionTextVisualLayer
+  | CompositionMotionGraphicVisualLayer
   | CompositionCaptionVisualLayer
   | CompositionLogoVisualLayer
   | CompositionTransitionVisualLayer
@@ -675,10 +697,17 @@ export interface CompositionTargetPlan {
     readonly divisibleBy: 2;
   };
   readonly visualLayers: readonly CompositionVisualLayer[];
+  /**
+   * Where captions are hidden, on the composition clock, in time order, merged: the spans of the
+   * Motion Graphics with `hideCaptions`. Caption cues are already cut out of them in `visualLayers`;
+   * painters also cut Scene Style pieces at them (`captionSceneCutRanges`), so no exit tail paints
+   * inside. Subtitles never read them.
+   */
+  readonly captionHiddenRanges: readonly CompositionActiveRange[];
   readonly scenes: readonly CompositionScene[];
 }
 
-type CompositionBaseTargetPlan = Omit<CompositionTargetPlan, "visualLayers">;
+type CompositionBaseTargetPlan = Omit<CompositionTargetPlan, "visualLayers" | "captionHiddenRanges">;
 
 export interface CompositionEvidenceRequest {
   readonly key: string;
@@ -2512,6 +2541,12 @@ function retimeVisualLayersForInsertedScenes(
         }),
       }];
     }
+    if (layer.kind === "motion_graphic") {
+      // One span from its first output slice to its last: a graphic is built once and cut at the scenes it spans.
+      const parts = sourceRangeSlicesForInsertions(layer.activeRange, anchors);
+      if (parts.length === 0) return [];
+      return [{ ...layer, activeRange: { startSec: parts[0]!.outputRange.startSec, endSec: parts.at(-1)!.outputRange.endSec } }];
+    }
     const slices: CompositionVisualLayer[] = [];
     sourceRangeSlicesForInsertions(layer.activeRange, anchors).forEach((slice, index) => {
       const id = `${layer.id}:scene-slice:${index}`;
@@ -2538,9 +2573,9 @@ function captionCueSlice(
   layer: CompositionCaptionVisualLayer,
   slice: ReturnType<typeof sourceRangeSlicesForInsertions>[number],
   id: string,
+  kept: readonly number[] = captionCueSliceWords(layer, slice),
 ): CompositionCaptionVisualLayer | null {
   const { startSec, endSec, shiftSec, outputRange } = slice;
-  const kept = captionCueSliceWords(layer, slice);
   if (kept.length === 0) return null;
   const pick = <T,>(values: readonly T[]) => kept.map((at) => values[at]!);
   const position = new Map(kept.map((at, index) => [at, index]));
@@ -2594,6 +2629,55 @@ function numberCaptionCues<T extends CompositionVisualLayer>(layers: T[]): T[] {
     const cueIndex = next++;
     return layer.cueIndex === cueIndex ? layer : { ...layer, cueIndex };
   });
+}
+
+/** `ranges` in time order, overlapping and touching ones merged; empty ones dropped. */
+function mergeActiveRanges(ranges: readonly CompositionActiveRange[]): CompositionActiveRange[] {
+  const merged: { startSec: number; endSec: number }[] = [];
+  for (const range of [...ranges].sort((left, right) => left.startSec - right.startSec || left.endSec - right.endSec)) {
+    if (range.endSec <= range.startSec) continue;
+    const last = merged.at(-1);
+    if (last && range.startSec <= last.endSec + 1e-9) last.endSec = Math.max(last.endSec, range.endSec);
+    else merged.push({ startSec: range.startSec, endSec: range.endSec });
+  }
+  return merged;
+}
+
+/**
+ * Hide captions: the spans of the Motion Graphics with `hideCaptions` (composition clock, merged), and
+ * the target's layers with every caption cue cut out of them. A cut cue keeps the part on each side as a
+ * cue of its own (`captionCueSlice`, no shift). A word belongs to the side its midpoint falls on: one whose
+ * midpoint is inside a hidden range is dropped, one whose midpoint is outside keeps only its time outside,
+ * so nothing of it shows inside the range. Subtitles (`deriveCaptionCues`) never come through here.
+ */
+function hideCaptionsUnderMotionGraphics(layers: CompositionVisualLayer[]): {
+  visualLayers: CompositionVisualLayer[];
+  captionHiddenRanges: CompositionActiveRange[];
+} {
+  const hidden = mergeActiveRanges(layers.flatMap((layer) => (layer.kind === "motion_graphic" && layer.value.hideCaptions ? [layer.activeRange] : [])));
+  if (hidden.length === 0) return { visualLayers: layers, captionHiddenRanges: [] };
+  // The stretches between hidden ranges; the first and last are open-ended.
+  const gaps = [
+    { startSec: Number.NEGATIVE_INFINITY, endSec: hidden[0]!.startSec },
+    ...hidden.map((range, index) => ({ startSec: range.endSec, endSec: hidden[index + 1]?.startSec ?? Number.POSITIVE_INFINITY })),
+  ];
+  const visualLayers = numberCaptionCues(layers.flatMap((layer): CompositionVisualLayer[] => {
+    if (layer.kind !== "caption" || layer.words.length === 0) return [layer];
+    const shown = { startSec: Math.min(layer.words[0]!.startSec, layer.activeRange.startSec), endSec: layer.activeRange.endSec };
+    if (!hidden.some((range) => range.startSec < shown.endSec && range.endSec > shown.startSec)) return [layer];
+    return gaps.flatMap((gap, index) => {
+      const outputRange = { startSec: Math.max(gap.startSec, layer.activeRange.startSec), endSec: Math.min(gap.endSec, layer.activeRange.endSec) };
+      if (outputRange.endSec <= outputRange.startSec) return [];
+      const kept = layer.words.flatMap((word, at) => {
+        const midSec = (word.startSec + word.endSec) / 2;
+        return midSec >= gap.startSec && midSec < gap.endSec ? [at] : [];
+      });
+      const slice = { startSec: gap.startSec, endSec: gap.endSec, shiftSec: 0, outputRange, closesRange: false };
+      const cue = captionCueSlice(layer, slice, `${layer.id}:hidden-slice:${index}`, kept);
+      return cue ? [cue] : [];
+    });
+  }));
+  return { visualLayers, captionHiddenRanges: hidden };
 }
 
 export interface CaptionCue {
@@ -2732,6 +2816,12 @@ export function insertedSceneRanges(target: Pick<CompositionTargetPlan, "scenes"
     .filter((scene) => scene.layers.some((layer) => layer.kind === "inserted-scene"))
     .map((scene) => ({ startSec: scene.startSec, endSec: scene.endSec }))
     .sort((left, right) => left.startSec - right.startSec);
+}
+
+/** Where a target's Scene Style caption pieces are cut, in time order, merged: its inserted scenes and its
+ * hidden-caption ranges. The Studio and the worker both pass these as `SceneInput.insertedScenes`. */
+export function captionSceneCutRanges(target: Pick<CompositionTargetPlan, "scenes" | "captionHiddenRanges">): CompositionActiveRange[] {
+  return mergeActiveRanges([...insertedSceneRanges(target), ...target.captionHiddenRanges]);
 }
 
 /** Caption text for an utterance with no word timings. Text in a no-space
@@ -3945,6 +4035,23 @@ function captionLayerCanShow(layer: CompositionCaptionVisualLayer) {
   return layer.activeRange.endSec > layer.activeRange.startSec;
 }
 
+/**
+ * The document's Motion Graphics as the plan draws them, in document order: each clamped to the edited
+ * timeline, an empty one skipped, and one whose template is not in the catalogue left out and listed.
+ */
+function plannableMotionGraphics(document: EditorDocument, durationSec: number) {
+  const graphics: StudioMotionGraphic[] = [];
+  const unknown: StudioMotionGraphic[] = [];
+  for (const graphic of document.studioEdits.motionGraphics) {
+    const startSec = Math.max(0, Math.min(durationSec, graphic.startSec));
+    const endSec = Math.max(startSec, Math.min(durationSec, graphic.endSec));
+    if (endSec <= startSec) continue;
+    if (resolveMotionGraphic(graphic) === null) unknown.push(graphic);
+    else graphics.push({ ...graphic, startSec, endSec });
+  }
+  return { graphics, unknown };
+}
+
 function visualLayersForTarget(input: {
   document: EditorDocument;
   target: CompositionTarget;
@@ -3978,6 +4085,19 @@ function visualLayersForTarget(input: {
       opacity: 1,
       zIndex: 30,
       value,
+    });
+  }
+
+  for (const graphic of plannableMotionGraphics(document, duration).graphics) {
+    visualLayers.push({
+      id: `layer:motion-graphic:${graphic.id}:${target.id}`,
+      kind: "motion_graphic",
+      activeRange: { startSec: graphic.startSec, endSec: graphic.endSec },
+      destination,
+      rotationDeg: 0,
+      opacity: 1,
+      zIndex: 35,
+      value: graphic,
     });
   }
 
@@ -4240,6 +4360,9 @@ export function planClipComposition(
         transcriptSlice: input.document.transcriptSlice,
         textLayers: input.document.studioEdits.textLayers,
         transition: input.document.studioEdits.transition,
+        ...(input.document.studioEdits.motionGraphics.length > 0
+          ? { motionGraphics: input.document.studioEdits.motionGraphics }
+          : {}),
       },
       ...(input.document.sceneBlocks.length > 0
         ? { sceneBlocks: input.document.sceneBlocks }
@@ -5049,13 +5172,8 @@ export function planClipComposition(
     const targetInput = input.targets.find(
       (candidate) => candidate.id === baseTarget.id,
     )!;
-    const target = {
-      ...addInsertedSceneBlocks(
-        addBrollLayers(baseTarget, brollPlacements),
-        input.document.sceneBlocks,
-        sceneTextRenders,
-      ),
-      visualLayers: retimeVisualLayersForInsertedScenes(
+    const { visualLayers, captionHiddenRanges } = hideCaptionsUnderMotionGraphics(
+      retimeVisualLayersForInsertedScenes(
         visualLayersForTarget({
           document: input.document,
           target: targetInput,
@@ -5068,6 +5186,15 @@ export function planClipComposition(
         input.document.sceneBlocks,
         totalEditedDurationSec,
       ),
+    );
+    const target = {
+      ...addInsertedSceneBlocks(
+        addBrollLayers(baseTarget, brollPlacements),
+        input.document.sceneBlocks,
+        sceneTextRenders,
+      ),
+      visualLayers,
+      captionHiddenRanges,
     } satisfies CompositionTargetPlan;
     const planned = applyTargetMediaMotion({
       target,
@@ -5115,6 +5242,20 @@ export function planClipComposition(
         })));
       }
     }
+  }
+
+  for (const graphic of plannableMotionGraphics(input.document, editedTimeMap.editedDurationSec).unknown) {
+    notices.push(
+      ...targets.map((target) => ({
+        code: "motion_graphic_unknown_template",
+        fidelity: "degraded" as const,
+        targetId: target.id,
+        sceneId: null,
+        effectiveFallback: target.effectiveMode,
+        userActionPossible: true,
+        assetId: graphic.id,
+      })),
+    );
   }
 
   if (input.assets.logo && input.assets.logo.state !== "available") {

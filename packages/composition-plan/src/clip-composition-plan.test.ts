@@ -1460,6 +1460,7 @@ describe("Clip Composition Plan", () => {
         effectiveMode: "center",
         canvas: { width: 1080, height: 1920, divisibleBy: 2 },
         visualLayers: [],
+        captionHiddenRanges: [],
         scenes: [
           {
             id: "scene:center:vertical:0",
@@ -1488,6 +1489,7 @@ describe("Clip Composition Plan", () => {
         effectiveMode: "center",
         canvas: { width: 1920, height: 1080, divisibleBy: 2 },
         visualLayers: [],
+        captionHiddenRanges: [],
         scenes: [
           {
             id: "scene:center:landscape:0",
