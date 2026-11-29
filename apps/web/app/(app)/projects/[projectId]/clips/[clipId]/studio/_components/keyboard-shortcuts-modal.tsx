@@ -42,6 +42,7 @@ const COLUMNS: readonly (readonly Group[])[] = [
       shortcuts: [
         { command: "Split at playhead", win: [["D"], ["S"], ["Ctrl", "B"]], mac: [["D"], ["S"], ["⌘", "B"]] },
         { command: "Delete selected", win: [["Backspace"], ["Delete"]], mac: [["⌫"]] },
+        { command: "Move selected graphic (Shift: 10×)", win: [["←"], ["↑"], ["→"], ["↓"]], mac: [["←"], ["↑"], ["→"], ["↓"]] },
         { command: "Clip from selection", win: [["Ctrl", "Shift", "C"]], mac: [["⇧", "⌘", "C"]] },
         { command: "Undo", win: [["Ctrl", "Z"]], mac: [["⌘", "Z"]] },
         { command: "Redo", win: [["Ctrl", "Shift", "Z"]], mac: [["⌘", "⇧", "Z"]] },

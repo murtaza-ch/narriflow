@@ -318,7 +318,7 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
 /** The floating toolbar's stacking: above the Studio shell (z 200), below Studio dialogs (z 300). */
 export const TEXT_TOOLBAR_Z = 210;
 
-function FloatingToolbar({ rootRef, boundsRef, frame, children }: { rootRef: React.RefObject<HTMLDivElement | null>; boundsRef?: React.RefObject<HTMLElement | null>; frame: { left: number; top: number; right: number; bottom: number }; children: (compact: boolean) => ReactNode }) {
+export function FloatingToolbar({ rootRef, boundsRef, frame, label = "Text", children }: { rootRef: React.RefObject<HTMLDivElement | null>; boundsRef?: React.RefObject<HTMLElement | null>; frame: { left: number; top: number; right: number; bottom: number }; label?: string; children: (compact: boolean) => ReactNode }) {
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const [compact, setCompact] = useState(false);
@@ -357,7 +357,7 @@ function FloatingToolbar({ rootRef, boundsRef, frame, children }: { rootRef: Rea
       <Box
         ref={toolbarRef}
         role="toolbar"
-        aria-label="Text"
+        aria-label={label}
         position="fixed"
         // Portaled to the body: it must sit above the Studio's own fixed shell (studio/layout.tsx, z 200),
         // and under dialogs (z 300) and the toolbar's own menus.

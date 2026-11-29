@@ -21,6 +21,7 @@
     "@narriflow/caption-emoji": "workspace:*",
     "@narriflow/caption-scene": "workspace:*",
     "@narriflow/composition-plan": "workspace:*",
+    "@narriflow/motion-graphics": "workspace:*",
     "@narriflow/ui": "workspace:*",
     "@narriflow/validators": "workspace:*",
     "@tanstack/react-query": "^5.105.0",

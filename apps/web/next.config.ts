@@ -49,6 +49,7 @@ const nextConfig: NextConfig = {
     "@narriflow/caption-emoji",
     "@narriflow/caption-fonts",
     "@narriflow/caption-scene",
+    "@narriflow/motion-graphics",
     "@narriflow/ui",
     "@narriflow/validators",
   ],

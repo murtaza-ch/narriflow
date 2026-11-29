@@ -28,7 +28,7 @@ const studio = {
   timelineSnapping: false,
   ...identity,
   editedTimeMap: { editedDurationSec: 60 },
-  clipInfo: {},
+  clipInfo: { canUseMotionGraphics: true },
   upgradePrompts: { motionGraphics: null },
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));
@@ -134,7 +134,7 @@ function edited(): StudioEdits {
 test("blocks show the template name; overlapping graphics stack, disjoint ones share a row", async () => {
   seed([
     { id: "a", startSec: 0, endSec: 5 },
-    { id: "b", templateId: "comment-reply-classic", startSec: 3, endSec: 8 },
+    { id: "b", templateId: "reply-to-comment-classic", startSec: 3, endSec: 8 },
     { id: "c", startSec: 6, endSec: 9 },
   ]);
   const container = await mount();
