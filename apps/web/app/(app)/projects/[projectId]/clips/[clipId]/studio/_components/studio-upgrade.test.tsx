@@ -35,6 +35,10 @@ describe("Studio upgrade prompts", () => {
     });
   });
 
+  test("Free is asked to upgrade to use motion graphics", () => {
+    expect(studioUpgradePrompts("free", null).motionGraphics?.headline).toBe("Upgrade to use motion graphics");
+  });
+
   test("scenes follow the brand scope requirement, and none means no lock", () => {
     expect(studioUpgradePrompts("creator", { requiredTier: "pro" }).scenes?.tier).toBe("pro");
     expect(studioUpgradePrompts("free", { requiredTier: null }).scenes).toBeNull();

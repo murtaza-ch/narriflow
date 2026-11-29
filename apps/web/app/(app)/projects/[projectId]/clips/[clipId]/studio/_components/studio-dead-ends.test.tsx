@@ -9,7 +9,7 @@ mock.module("./studio-shell", () => ({ useStudio: () => fields }));
 mock.module("./project-brand-title", () => ({ useProjectBrandTitle: () => DEFAULT_BRAND_TITLE }));
 
 const { ReadOnlyPanelNotice } = await import("./tool-sidebar");
-const { MotionExportNotice } = await import("./studio-export-menu");
+const { ExportLockNotice } = await import("./studio-export-menu");
 const { canSubmitStudioExport, studioExportMotionLocked } = await import("./studio-export-policy");
 const { ScenesPanel } = await import("./tool-panels/scenes-panel");
 const { TextPanel, MAX_TEXT_LAYERS } = await import("./tool-panels/text-panel");
@@ -90,7 +90,7 @@ describe("Studio export with motion the plan lost", () => {
   });
 
   test("names the plan and offers both ways out", () => {
-    const markup = render(<MotionExportNotice planName="Creator" onRemove={noop} onUpgrade={noop} />);
+    const markup = render(<ExportLockNotice feature="motion" planName="Creator" removeLabel="Turn off motion" onRemove={noop} onUpgrade={noop} />);
     expect(markup).toContain("needs Creator to export");
     expect(markup).toContain("Turn off motion");
     expect(markup).toContain("Upgrade");

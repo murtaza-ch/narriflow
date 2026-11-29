@@ -77,7 +77,11 @@ export function studioUpgradePrompts(
     export1080p: featurePrompt(planFeatureRequirement(tier, "export.1080p"), "export.1080p", "Upgrade to export in 1080p"),
     watermark: featurePrompt(planFeatureRequirement(tier, "export.noWatermark"), "export.noWatermark", "Upgrade to remove the watermark"),
     motion: featurePrompt(planFeatureRequirement(tier, "editor.motion"), "editor.motion", "Upgrade to save and export motion"),
-    motionGraphics: featurePrompt(planFeatureRequirement(tier, "editor.motionGraphics"), "editor.motionGraphics", "Upgrade to use motion graphics"),
+    motionGraphics: featurePrompt(
+      planFeatureRequirement(tier, "editor.motionGraphics"),
+      "editor.motionGraphics",
+      "Upgrade to use motion graphics",
+    ),
     scenes: featurePrompt(scenesRequirement, "brand.scenes", "Upgrade to add scenes"),
     censoring: featurePrompt(planFeatureRequirement(tier, "editor.censoring"), "editor.censoring", "Upgrade to apply Auto Censor"),
   };

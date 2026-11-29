@@ -422,9 +422,9 @@ export interface ClipInfo {
   can1080pExport: boolean;
   exportHasWatermark: boolean;
   canPersistMotion: boolean;
-  /** Whether the plan includes Motion Graphics (`editor.motionGraphics`). Ticket 08 makes the bootstrap send
-   *  it; absent means not locked. */
-  canUseMotionGraphics?: boolean;
+  /** The plan adds and exports Motion Graphics. Saves are not gated: a downgraded
+   *  clip keeps and previews its graphics, and only the export is refused. */
+  canUseMotionGraphics: boolean;
 }
 
 export interface StudioExportOptions {

@@ -13,6 +13,7 @@ import { joinTranscriptWords } from "./text-script";
 import {
   buildClipCutPlan,
   deletedRangesSchema,
+  editedEndToSource,
   editedToSource,
   isSourceTimeDeleted,
   normalizeDeletedRanges,
@@ -474,12 +475,22 @@ function rebaseTextLayers(
   return changed ? rebased : layers;
 }
 
+/** Seconds of source footage in `[startSec, endSec)` that the map's kept segments play. */
+function keptSourceSec(map: EditedTimeMap, startSec: number, endSec: number): number {
+  let kept = 0;
+  for (const segment of map.segments) {
+    kept += Math.max(0, Math.min(endSec, segment.sourceEndSec) - Math.max(startSec, segment.sourceStartSec));
+  }
+  return kept;
+}
+
 /**
  * Rebases every Motion Graphic's `startSec`/`endSec` through edited → absolute source → edited, so a
  * graphic stays on the footage it was laid over, clamped to the clip. A graphic whose footage is
  * entirely removed (cut, or trimmed out of the clip) is dropped, like an SFX placement; one that is
- * partly cut shrinks, but never below `MOTION_GRAPHIC_MIN_SEC` (or its own length when it was
- * already shorter): it extends forward, then back, inside the clip. Returns `graphics` itself when
+ * partly cut shrinks, but never below `MOTION_GRAPHIC_MIN_SEC`: it extends forward, then back,
+ * inside the clip. The exclusive end maps with left affinity (`editedEndToSource`), so a graphic
+ * ending exactly at a cut is not stretched when the cut is reverted. Returns `graphics` itself when
  * nothing moves.
  */
 function rebaseMotionGraphics(
@@ -493,9 +504,11 @@ function rebaseMotionGraphics(
   let changed = false;
   const rebased: StudioMotionGraphic[] = [];
   for (const graphic of graphics) {
+    const sourceStartSec = editedToSource(oldMap, graphic.startSec);
+    const sourceEndSec = editedEndToSource(oldMap, graphic.endSec);
     const edited = sourceRangeToEdited(newMap, {
-      startSec: Math.max(newMap.clipStartSec, editedToSource(oldMap, graphic.startSec)),
-      endSec: Math.min(newMap.clipEndSec, editedToSource(oldMap, graphic.endSec)),
+      startSec: Math.max(newMap.clipStartSec, sourceStartSec),
+      endSec: Math.min(newMap.clipEndSec, sourceEndSec),
     });
     if (!edited) {
       changed = true;
@@ -503,10 +516,14 @@ function rebaseMotionGraphics(
     }
     let nextStart = Math.min(newDurationSec, edited.startSec);
     let nextEnd = Math.min(newDurationSec, edited.endSec);
-    const floorSec = Math.min(MOTION_GRAPHIC_MIN_SEC, graphic.endSec - graphic.startSec);
-    if (nextEnd - nextStart < floorSec) {
-      nextEnd = Math.min(newDurationSec, nextStart + floorSec);
-      nextStart = Math.max(0, nextEnd - floorSec);
+    // A partly cut graphic keeps at least MOTION_GRAPHIC_MIN_SEC (clamped to the clip); an uncut
+    // graphic keeps its own length, even when it was already shorter.
+    // "Cut" means footage under the graphic was removed (by a cut or a trim), measured on the source
+    // timeline, so millisecond rounding of the mapped endpoints never reads as a cut.
+    const wasCut = keptSourceSec(newMap, sourceStartSec, sourceEndSec) < keptSourceSec(oldMap, sourceStartSec, sourceEndSec) - 0.0005;
+    if (wasCut && nextEnd - nextStart < MOTION_GRAPHIC_MIN_SEC) {
+      nextEnd = Math.min(newDurationSec, nextStart + MOTION_GRAPHIC_MIN_SEC);
+      nextStart = Math.max(0, nextEnd - MOTION_GRAPHIC_MIN_SEC);
     }
     if (!(nextEnd > nextStart)) {
       changed = true;
