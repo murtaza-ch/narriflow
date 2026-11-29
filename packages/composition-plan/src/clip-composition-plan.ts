@@ -547,10 +547,11 @@ export interface CompositionCaptionScene {
 /**
  * How far the logo sits in from the frame's edges, in export pixels. TikTok,
  * Reels and Shorts crop the sides of a 9:16 video on a tall phone (measured
- * on an iPhone: about 49, 98 and 40 px of a 1080 px wide export), so 64 px
- * keeps a corner logo whole on TikTok and Shorts.
+ * on an iPhone: about 49, 98 and 40 px of a 1080 px wide export), so 112 px
+ * from the sides keeps a side logo whole on all three. They crop nothing from
+ * the top or bottom, so 64 px there leaves a tall logo room on a wide export.
  */
-export const LOGO_MARGIN_PX = 64;
+export const LOGO_MARGIN = { xPx: 112, yPx: 64 } as const;
 
 export interface CompositionLogoVisualLayer {
   readonly id: string;
@@ -559,7 +560,7 @@ export interface CompositionLogoVisualLayer {
   readonly activeRange: CompositionActiveRange;
   readonly destination: CompositionRect;
   readonly position: LogoPosition;
-  readonly marginPx: typeof LOGO_MARGIN_PX;
+  readonly margin: typeof LOGO_MARGIN;
   readonly widthPx: number;
   readonly rotationDeg: 0;
   readonly opacity: number;
@@ -4020,7 +4021,7 @@ function visualLayersForTarget(input: {
       activeRange: { startSec: 0, endSec: duration },
       destination,
       position: logo.settings.position,
-      marginPx: LOGO_MARGIN_PX,
+      margin: LOGO_MARGIN,
       widthPx: Math.max(
         40,
         Math.round(target.width * (logo.settings.scalePct / 100)),

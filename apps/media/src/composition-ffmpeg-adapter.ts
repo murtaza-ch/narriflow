@@ -602,19 +602,19 @@ function escapeSubtitlePath(filePath: string): string {
 	return filePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:");
 }
 
-function logoOverlayPosition(position: string, marginPx: number) {
+function logoOverlayPosition(position: string, margin: { xPx: number; yPx: number }) {
 	const [vertical, horizontal] = position.split("-");
 	const x =
 		horizontal === "left"
-			? `${marginPx}`
+			? `${margin.xPx}`
 			: horizontal === "right"
-				? `W-w-${marginPx}`
+				? `W-w-${margin.xPx}`
 				: "(W-w)/2";
 	const y =
 		vertical === "top"
-			? `${marginPx}`
+			? `${margin.yPx}`
 			: vertical === "bot"
-				? `H-h-${marginPx}`
+				? `H-h-${margin.yPx}`
 				: "(H-h)/2";
 	return { x, y };
 }
@@ -741,7 +741,7 @@ export function compileCompositionPlanVisualLayers(input: {
 					throw new Error("clip_composition_logo_input_missing");
 				}
 				const logoLabel = `[composition_logo_${stageIndex}]`;
-				const position = logoOverlayPosition(layer.position, layer.marginPx);
+				const position = logoOverlayPosition(layer.position, layer.margin);
 				return {
 					parts: [
 						`[${input.logoInputIndex}:v]scale=${layer.widthPx}:-1,format=rgba,colorchannelmixer=aa=${layer.opacity.toFixed(3)}${logoLabel}`,

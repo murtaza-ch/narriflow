@@ -33,8 +33,10 @@ const positionOf = (positionY: number): TitlePosition | null =>
 export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTitle; onChange: (patch: Partial<BrandTitle>) => void; action?: ReactNode }) {
   // "Custom" stays chosen while a typed duration happens to equal a choice; a stored odd value opens on it.
   const [customDuration, setCustomDuration] = useState(() => !isChoice(value.durationSec));
-  // A position the form did not set (stored by another client) stays selectable as "Custom".
-  const [storedPositionY] = useState(() => (positionOf(value.positionY) ? null : value.positionY));
+  // A position none of the choices names (stored by another client, or dragged in the preview) shows and
+  // stays selectable as "Custom", remembering the latest one while a choice is picked.
+  const [storedPositionY, setStoredPositionY] = useState(() => (positionOf(value.positionY) ? null : value.positionY));
+  if (!positionOf(value.positionY) && value.positionY !== storedPositionY) setStoredPositionY(value.positionY);
   const durationKey = customDuration ? "custom" : value.durationSec === null ? "whole" : String(value.durationSec);
   const positionKey = positionOf(value.positionY) ?? "custom";
 
@@ -91,7 +93,7 @@ export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTi
                   { label: "Top", value: "top" },
                   { label: "Middle", value: "middle" },
                   { label: "Bottom", value: "bottom" },
-                  ...(storedPositionY !== null ? [{ label: "Custom", value: "custom" }] : []),
+                  ...(storedPositionY !== null ? [{ label: `Custom ${storedPositionY} %`, value: "custom" }] : []),
                 ]}
                 value={positionKey}
                 onValueChange={(key) => {

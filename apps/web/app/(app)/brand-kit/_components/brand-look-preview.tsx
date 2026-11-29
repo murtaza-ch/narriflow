@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Flex, Stack, Text, chakra } from "@chakra-ui/react";
 import { TriangleAlert } from "lucide-react";
-import { LOGO_MARGIN_PX, captionAnchorPct } from "@narriflow/composition-plan";
+import { LOGO_MARGIN, captionAnchorPct } from "@narriflow/composition-plan";
 import {
   clipAspectRatioOptions,
   type BrandTitle,
@@ -17,6 +17,7 @@ import {
   findPreviewCollisions,
   frameBox,
   freeLogoCell,
+  logoRect,
   nearestClearAnchorY,
   type PreviewBoxes,
   type PreviewElement,
@@ -36,6 +37,7 @@ import {
 import { CaptionSamplePreview } from "../../_shared/caption-preset-preview";
 import { CAPTION_BACKDROPS, captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "../../_shared/caption-preset-backdrops";
 import { PlatformChrome } from "./platform-chrome";
+import { PreviewDragHandles, type DragTargets } from "./preview-drag";
 import type { StudioLogo } from "./profile-editor";
 import { TitlePreviewLayer, titlePreviewLayer } from "./title-settings";
 
@@ -110,30 +112,51 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
 
   const collisions = platform ? findPreviewCollisions(boxes, platform) : [];
   const zones = platform?.zones.map((zone) => zone.rect) ?? [];
-  const fixFor = (element: PreviewElement): (() => void) | null => {
+  /**
+   * Where Fix would move `element` and how: captions and the title to the nearest clear anchor, the logo to
+   * the nearest free cell clear of the text. `placed` holds the other elements' boxes; with `joint`, the title
+   * also keeps clear of the captions, so Move all can plan every move against the others' new places.
+   */
+  const planFor = (element: PreviewElement, placed: PreviewBoxes, joint: boolean): { apply: () => void; moved: FrameRect } | null => {
     const box = boxes[element];
     if (!box) return null;
+    const text = (rects: (FrameRect | null | undefined)[]) => rects.filter((rect): rect is FrameRect => Boolean(rect));
     if (element === "captions" && fixes.captions) {
       const target = nearestClearAnchorY({ box, anchorPct: captionTopPct, range: [0, 100], obstacles: zones });
-      return target === null ? null : () => fixes.captions?.(target);
+      return target === null ? null : { apply: () => fixes.captions?.(target), moved: { ...box, y: box.y + (target - captionTopPct) / 100 } };
     }
     if (element === "title" && fixes.title) {
-      const target = nearestClearAnchorY({ box, anchorPct: look.title.positionY, range: [0, 100], obstacles: zones });
-      return target === null ? null : () => fixes.title?.(target);
+      const obstacles = joint ? [...zones, ...text([placed.captions])] : zones;
+      const target = nearestClearAnchorY({ box, anchorPct: look.title.positionY, range: [0, 100], obstacles });
+      return target === null ? null : { apply: () => fixes.title?.(target), moved: { ...box, y: box.y + (target - look.title.positionY) / 100 } };
     }
     if (element === "logo" && fixes.logo && logo) {
-      const others = [boxes.captions, boxes.title].filter((rect): rect is FrameRect => Boolean(rect));
-      const cell = freeLogoCell({
-        size: { w: box.w, h: box.h },
-        margin: { x: LOGO_MARGIN_PX / canvas.width, y: LOGO_MARGIN_PX / canvas.height },
-        current: logo.position,
-        obstacles: [...zones, ...others],
-      });
-      return cell === null ? null : () => fixes.logo?.(cell);
+      const margin = { x: LOGO_MARGIN.xPx / canvas.width, y: LOGO_MARGIN.yPx / canvas.height };
+      const cell = freeLogoCell({ size: { w: box.w, h: box.h }, margin, current: logo.position, obstacles: [...zones, ...text([placed.captions, placed.title])] });
+      return cell === null ? null : { apply: () => fixes.logo?.(cell), moved: logoRect(cell, { w: box.w, h: box.h }, margin) };
     }
     return null;
   };
+  const fixFor = (element: PreviewElement) => planFor(element, boxes, false)?.apply ?? null;
   const collided = new Set<ZoneMark>(collisions.map((collision) => zoneMark(collision.zone)));
+  // Move all plans in order, each move against the others' new places, so no two land on each other.
+  const moveAll: (() => void)[] = [];
+  {
+    const placed: PreviewBoxes = { ...boxes };
+    for (const element of ["captions", "title", "logo"] as const) {
+      if (!collisions.some((collision) => collision.element === element)) continue;
+      const plan = planFor(element, placed, true);
+      if (!plan) continue;
+      moveAll.push(plan.apply);
+      placed[element] = plan.moved;
+    }
+  }
+  // The same setters as Fix: a drag moves captions or the title by whole percents, the logo by grid cell.
+  const dragTargets: DragTargets = {
+    ...(fixes.captions ? { captions: { positionY: Math.round(captionTopPct), move: fixes.captions } } : {}),
+    ...(fixes.title && look.title.enabled ? { title: { positionY: look.title.positionY, move: fixes.title } } : {}),
+    ...(fixes.logo && logo ? { logo: { position: logo.position, move: fixes.logo } } : {}),
+  };
 
   const sample = (
     <Box ref={frameRef} position="relative" w="full">
@@ -151,6 +174,7 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
         </Box>
         {logo ? <LogoLayer logo={logo} canvas={canvas} /> : null}
       </CaptionSamplePreview>
+      <PreviewDragHandles frameRef={frameRef} boxes={boxes} targets={dragTargets} />
     </Box>
   );
 
@@ -224,6 +248,11 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
 
       {platform && collisions.length > 0 ? (
         <Stack gap="1.5" w="full" role="status" aria-live="polite">
+          {moveAll.length > 1 ? (
+            <Button size="sm" variant="subtle" alignSelf="center" onClick={() => { for (const apply of moveAll) apply(); }}>
+              Move all into the safe zone
+            </Button>
+          ) : null}
           {collisions.map((collision) => {
             const fix = fixFor(collision.element);
             return (
@@ -257,7 +286,7 @@ const placeRect = (rect: FrameRect) => ({ left: `${rect.x * 100}%`, top: `${rect
  */
 function DeviceFrame({ width, children }: { width: string; children: ReactNode }) {
   return (
-    <Box w={width} p="2.4%" bg="studio.raised" flexShrink={0} style={{ borderRadius: "12.8% / 6.1%" }}>
+    <Box w={width} p="1.5%" bg="studio.raised" flexShrink={0} style={{ borderRadius: "12.3% / 5.7%" }}>
       <Box position="relative" w="full" overflow="hidden" bg="black" style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}`, borderRadius: `${(SCREEN_RADIUS_PT / SCREEN.width) * 100}% / ${(SCREEN_RADIUS_PT / SCREEN.height) * 100}%` }}>
         {children}
       </Box>
@@ -265,11 +294,11 @@ function DeviceFrame({ width, children }: { width: string; children: ReactNode }
   );
 }
 
-/** The logo where the composition plan puts it: `LOGO_MARGIN_PX` in from the edges, `scalePct` of the export's width. */
+/** The logo where the composition plan puts it: `LOGO_MARGIN` in from the edges, `scalePct` of the export's width. */
 export function LogoLayer({ logo, canvas }: { logo: StudioLogo; canvas: { width: number; height: number } }) {
   const [vertical, horizontal] = logo.position.split("-");
-  const marginX = `${(LOGO_MARGIN_PX / canvas.width) * 100}%`;
-  const marginY = `${(LOGO_MARGIN_PX / canvas.height) * 100}%`;
+  const marginX = `${(LOGO_MARGIN.xPx / canvas.width) * 100}%`;
+  const marginY = `${(LOGO_MARGIN.yPx / canvas.height) * 100}%`;
   const widthPct = (Math.max(LOGO_MIN_WIDTH_PX, (canvas.width * logo.scalePct) / 100) / canvas.width) * 100;
   return (
     <chakra.img

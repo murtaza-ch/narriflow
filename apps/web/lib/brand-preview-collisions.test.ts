@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { LOGO_MARGIN_PX } from "@narriflow/composition-plan";
+import { LOGO_MARGIN } from "@narriflow/composition-plan";
 import {
   collisionMessage,
   findPreviewCollisions,
@@ -13,7 +13,7 @@ import { PLATFORM_LAYOUTS, PLATFORM_SAFE_ZONES, platformLayout, platformSafeZone
 
 const tiktok = platformSafeZones("tiktok");
 /** The plan's logo margin on a 1080 x 1920 export. */
-const margin = { x: LOGO_MARGIN_PX / 1080, y: LOGO_MARGIN_PX / 1920 };
+const margin = { x: LOGO_MARGIN.xPx / 1080, y: LOGO_MARGIN.yPx / 1920 };
 
 describe("platform safe zones", () => {
   test("every platform draws a top bar, a button rail and a caption block inside the frame", () => {
@@ -107,7 +107,7 @@ describe("platform safe zones", () => {
 
   test("an element past a cropped side is named as cut off", () => {
     const reels = platformSafeZones("reels");
-    const collisions = findPreviewCollisions({ logo: logoRect("mid-left", { w: 0.15, h: 0.06 }, margin) }, reels);
+    const collisions = findPreviewCollisions({ logo: { x: 0.02, y: 0.3, w: 0.15, h: 0.06 } }, reels);
     expect(collisions.map((collision) => collision.zone.kind)).toEqual(["edge"]);
     expect(collisionMessage(collisions[0]!, reels)).toBe("The logo is cut off at Reels' screen edge");
   });
@@ -128,8 +128,8 @@ describe("collisions", () => {
   test("each element reports the zone it overlaps most, in captions, title, logo order", () => {
     const logo = logoRect("bot-right", { w: 0.15, h: 0.06 }, margin);
     const collisions = findPreviewCollisions({ logo, title: { x: 0.07, y: 0.02, w: 0.86, h: 0.1 }, captions: null }, tiktok);
-    expect(collisions.map((collision) => [collision.element, collision.zone.kind])).toEqual([["title", "top"], ["logo", "rail"]]);
-    expect(collisionMessage(collisions[1]!, platformSafeZones("reels"))).toBe("The logo sits under Reels' buttons");
+    expect(collisions.map((collision) => [collision.element, collision.zone.kind])).toEqual([["title", "top"], ["logo", "caption"]]);
+    expect(collisionMessage(collisions[1]!, platformSafeZones("reels"))).toBe("The logo sits under Reels' caption");
   });
 });
 
@@ -153,11 +153,11 @@ describe("Fix positions", () => {
     expect(nearestClearAnchorY({ box, anchorPct: 84, range: [82, 100], obstacles: tiktok.zones.map((zone) => zone.rect) })).toBeNull();
   });
 
-  test("the plan's margin keeps a side logo clear of TikTok's and Shorts' crop, not Reels'", () => {
-    const logo = logoRect("mid-left", { w: 0.15, h: 0.06 }, margin);
-    expect(findPreviewCollisions({ logo }, tiktok)).toEqual([]);
-    expect(findPreviewCollisions({ logo }, platformSafeZones("shorts"))).toEqual([]);
-    expect(findPreviewCollisions({ logo }, platformSafeZones("reels")).map((collision) => zoneMark(collision.zone))).toEqual(["edge-left"]);
+  test("the plan's margin keeps a side logo clear of every app's crop", () => {
+    for (const side of ["mid-left", "mid-right"] as const) {
+      const logo = logoRect(side, { w: 0.1, h: 0.06 }, margin);
+      for (const platform of PLATFORM_SAFE_ZONES) expect(findPreviewCollisions({ logo }, platform).filter((collision) => collision.zone.kind === "edge")).toEqual([]);
+    }
   });
 
   test("the logo moves to the nearest free edge cell, avoiding the captions too", () => {

@@ -100,8 +100,9 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
   const templates = detail.styles.templates;
   const defaultLook = [...templates.mine, ...templates.builtIns].find((template) => template.id === profile.defaultTemplateId) ?? null;
   const fixes: PreviewFixes = {
-    // No Fix while a look saves: its draft is read-only until the response.
-    ...(looks.canEdit && looks.current && !looks.saving
+    // No Fix while a look saves: its draft is read-only until the response. Without a look, a
+    // move starts one from the default captions, when the plan has room for another look.
+    ...(looks.canEdit && !looks.saving && (looks.current || !looks.createBlocked)
       ? {
           captions: (positionY: number) => looks.edit((input) => ({ ...input, captionPreset: { ...input.captionPreset, positionY } })),
           title: (positionY: number) => looks.edit((input) => ({ ...input, title: { ...brandTitleOrDefault(input.title), positionY } })),

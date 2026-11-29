@@ -45,6 +45,9 @@ import { useProfilePatch } from "../_components/profile-editor";
 import { TitleSettingsPanel } from "../_components/title-settings";
 import { scrollToStudioSection } from "./studio-rail";
 
+/** The look API's name limit (`brandTemplateInputSchema`). */
+const LOOK_NAME_MAX = 60;
+
 type Detail = BrandData<"profileDetail">;
 type Look = Detail["styles"]["templates"]["mine"][number];
 
@@ -160,9 +163,16 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
 
   function edit(change: (input: LookInput) => LookInput) {
     if (!canEdit || savingRef.current) return;
+    // A brand with no look yet previews the default captions; changing them (a drag or Fix in the
+    // preview) starts a new look from them, opened so it can be saved, when the plan has room for one.
+    if (!draft && !selected) {
+      if (createBlocked) return;
+      setEditorOpen(true);
+    }
+    const newLookName = `${profile.name.slice(0, LOOK_NAME_MAX - " look".length).trimEnd()} look`;
     setDraft((previous) => {
-      const base = previous ?? (selected ? draftOfLook(selected) : null);
-      return base ? { ...base, input: change(base.input) } : null;
+      const base = previous ?? (selected ? draftOfLook(selected) : draftFromCatalog({ id: "default", name: newLookName, group: "Clean", preset: DEFAULT_CAPTION_PRESET }, brandColors));
+      return { ...base, input: change(base.input) };
     });
   }
 

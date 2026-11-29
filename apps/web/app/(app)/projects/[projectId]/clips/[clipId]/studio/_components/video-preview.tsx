@@ -110,11 +110,12 @@ const SLOW_LOAD_HINT_MS = 10_000;
 
 /** Absolute-position styles for the 3x3 `LogoPosition` grid, mirroring
  *  logo placement in the composition FFmpeg adapter (left/right/center-x,
- *  top/bottom/center-y) so preview placement matches burn-in. `marginPx` is
- *  in canvas-local pixels (see `LOGO_MARGIN_FRACTION`). */
+ *  top/bottom/center-y) so preview placement matches burn-in. The margins
+ *  are in preview pixels: the plan's side and top/bottom insets, scaled. */
 function logoPositionStyle(
   position: LogoPosition,
-  marginPx: number,
+  marginX: number,
+  marginY: number,
 ): React.CSSProperties {
   // Mirror the FFmpeg adapter's logoOverlayPosition split("-") parsing.
   // "center" alone has no second segment, so it falls through both branches to the
@@ -124,15 +125,15 @@ function logoPositionStyle(
   let translateX = "0";
   let translateY = "0";
 
-  if (horizontal === "left") style.left = `${marginPx}px`;
-  else if (horizontal === "right") style.right = `${marginPx}px`;
+  if (horizontal === "left") style.left = `${marginX}px`;
+  else if (horizontal === "right") style.right = `${marginX}px`;
   else {
     style.left = "50%";
     translateX = "-50%";
   }
 
-  if (vertical === "top") style.top = `${marginPx}px`;
-  else if (vertical === "bot") style.bottom = `${marginPx}px`;
+  if (vertical === "top") style.top = `${marginY}px`;
+  else if (vertical === "bot") style.bottom = `${marginY}px`;
   else {
     style.top = "50%";
     translateY = "-50%";
@@ -2326,7 +2327,8 @@ export function VideoPreview() {
               style={{
                 ...logoPositionStyle(
                   plannedLogoLayer.position,
-                  previewWidth * (plannedLogoLayer.marginPx / compositionPreview!.canvas.width),
+                  previewWidth * (plannedLogoLayer.margin.xPx / compositionPreview!.canvas.width),
+                  previewWidth * (plannedLogoLayer.margin.yPx / compositionPreview!.canvas.width),
                 ),
                 width: `${previewWidth * (plannedLogoLayer.widthPx / compositionPreview!.canvas.width)}px`,
                 height: "auto",

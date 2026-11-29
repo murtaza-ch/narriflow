@@ -211,11 +211,11 @@ test("custom seconds and a stored position the form did not set", async () => {
   const dom = await mount({ ...template, title: custom });
   expect(checkedSegment(dom, "Title display duration")).toBe("Custom");
   expect((byLabel(dom, "Title display duration in seconds") as HTMLInputElement | null)?.value).toBe("42");
-  expect(checkedSegment(dom, "Title position")).toBe("Custom");
+  expect(checkedSegment(dom, "Title position")).toBe("Custom 30 %");
   await click(segment(dom, "Title position", "Middle"));
   expect(preview(dom)?.positionY).toBe(50);
   // The stored value stays one tap away.
-  await click(segment(dom, "Title position", "Custom"));
+  await click(segment(dom, "Title position", "Custom 30 %"));
   expect(preview(dom)?.positionY).toBe(30);
   await click(button(dom, "Save style"));
   expect(savedTitle()).toMatchObject({ durationSec: 42, positionY: 30 });
