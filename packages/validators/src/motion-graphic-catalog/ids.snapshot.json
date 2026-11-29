@@ -38,5 +38,15 @@
   "image-carousel-classic",
   "card-swap-classic",
   "image-story-classic",
-  "fast-cut-classic"
+  "fast-cut-classic",
+  "action-button-reply-prompt",
+  "action-button-bookmark-reminder",
+  "action-button-search-the-guide",
+  "action-button-learn-more-drawer",
+  "action-button-tap-to-join",
+  "action-button-download-dock",
+  "action-button-book-a-slot-window",
+  "action-button-shop-tag-hook",
+  "action-button-arrow-link-pill",
+  "action-button-press-play-lesson"
 ]

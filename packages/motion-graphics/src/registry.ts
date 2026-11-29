@@ -13,6 +13,7 @@ import { singleProgressProgram } from "./families/single-progress";
 import { subscribeCtaProgram } from "./families/subscribe-cta";
 import { textPostProgram } from "./families/text-post";
 import { trendLineProgram } from "./families/trend-line";
+import { actionButtonProgram } from "./families/action-button";
 
 /** Every family program, by family id. A new family is one file in `families/` and one line here. */
 export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new Map(
@@ -31,6 +32,7 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     reviewCardProgram,
     chatPairProgram,
     imageSequenceProgram,
+    actionButtonProgram,
   ].map((program) => [program.family, program]),
 );
 
