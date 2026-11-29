@@ -40,6 +40,7 @@ import {
 	compositionOutputSize,
 } from "@narriflow/composition-plan";
 import { drawtextLiteralText, escapeFilterOptionValue } from "./ffmpeg-text";
+import { imageOverlayFilters, type MotionGraphicImageOverlay } from "./motion-graphic-images";
 import { verifiedWatermarkArtPath } from "./watermark-art";
 
 export function compileOptionalMediaValidationCommand(
@@ -650,6 +651,31 @@ function assertWatermarkPlacement(
 	}
 }
 
+/**
+ * The Motion Graphic stage as written for a render: each run's script (a file) and, after it, the image
+ * overlays of the graphic that closed the run, each with the local file of its upload.
+ */
+export interface MotionGraphicStage {
+	readonly runs: readonly {
+		readonly assPath: string;
+		readonly images: readonly { readonly overlay: MotionGraphicImageOverlay; readonly imagePath: string; readonly orientation?: number }[];
+	}[];
+}
+
+/** The filter parts that burn `stage` over `source` into `output`, in paint order; `prefix` names the intermediate labels. */
+export function motionGraphicStageFilters(stage: MotionGraphicStage, source: string, output: string, prefix: string): string[] {
+	const steps = stage.runs.flatMap((run) => [{ ass: run.assPath } as const, ...run.images.map((image) => ({ image }) as const)]);
+	const parts: string[] = [];
+	let from = source;
+	steps.forEach((step, index) => {
+		const to = index === steps.length - 1 ? output : `[${prefix}_${index}]`;
+		if ("ass" in step) parts.push(`${from}ass='${escapeSubtitlePath(step.ass)}':fontsdir='${escapeSubtitlePath(CAPTION_FONTS_DIRECTORY)}'${to}`);
+		else parts.push(...imageOverlayFilters(step.image.overlay, step.image.imagePath, from, to, `[${prefix}_${index}_image]`, step.image.orientation));
+		from = to;
+	});
+	return parts;
+}
+
 /** Translates the target's already-ordered visual schedule into FFmpeg syntax.
  * It does not inspect the editor document or select timing, precedence,
  * entitlement, geometry, or optional-media fallbacks. */
@@ -664,8 +690,8 @@ export function compileCompositionPlanVisualLayers(input: {
 	textAssPath?: string | null;
 	/** Fonts the text script draws with; the vendored caption faces by default. */
 	textFontsDirectory?: string;
-	/** The target's Motion Graphic script (`compileCompositionPlanMotionGraphics`); it draws the vendored faces. */
-	motionAssPath?: string | null;
+	/** The target's Motion Graphic stage (`compileCompositionPlanMotionGraphics`, scripts written to files); it draws the vendored faces. */
+	motionStage?: MotionGraphicStage | null;
 	logoInputIndex?: number | null;
 	/** Tests only: another copy of the badge to verify and draw. */
 	watermarkArtPath?: string;
@@ -730,13 +756,11 @@ export function compileCompositionPlanVisualLayers(input: {
 		} else if (layer.kind === "motion_graphic" && !motionAdded) {
 			// Every graphic of the target is in one script, burned at the first one's place (over the text, under the captions).
 			motionAdded = true;
-			stages.push((source, output) => {
-				if (!input.motionAssPath) {
+			stages.push((source, output, stageIndex) => {
+				if (!input.motionStage || input.motionStage.runs.length === 0) {
 					throw new Error("clip_composition_motion_graphic_asset_missing");
 				}
-				return {
-					parts: [`${source}ass='${escapeSubtitlePath(input.motionAssPath)}':fontsdir='${escapeSubtitlePath(CAPTION_FONTS_DIRECTORY)}'${output}`],
-				};
+				return { parts: motionGraphicStageFilters(input.motionStage, source, output, `composition_mg_${stageIndex}`) };
 			});
 		} else if (layer.kind === "caption" && !captionsAdded) {
 			captionsAdded = true;
@@ -2209,7 +2233,7 @@ export interface ClipCompositionCommandInput {
 		/** The target's Text Layer script; absent or null when it has none. */
 		textAssPath?: string | null;
 		/** The target's Motion Graphic script; absent or null when it has none. */
-		motionAssPath?: string | null;
+		motionStage?: MotionGraphicStage | null;
 		logo?: LogoOverlay | null;
 		background?: BackgroundPlan | null;
 		broll?: Readonly<Record<string, string>>;
@@ -2251,7 +2275,7 @@ export function compileClipCompositionCommand(
 		mixPeakCeiling: input.mixPeakCeiling,
 		subtitlePath: input.assets.subtitlePath,
 		textAssPath: input.assets.textAssPath ?? null,
-		motionAssPath: input.assets.motionAssPath ?? null,
+		motionStage: input.assets.motionStage ?? null,
 		logo: input.assets.logo,
 		background: input.assets.background,
 		resolvedSceneAssets: input.assets.scenes,
@@ -3028,7 +3052,7 @@ function buildSingleVideoArgs(params: {
 	probe: SourceProbe;
 	subtitlePath: string | null;
 	textAssPath?: string | null;
-	motionAssPath?: string | null;
+	motionStage?: MotionGraphicStage | null;
  captionFontsDirectory?: string;
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
@@ -3188,7 +3212,7 @@ function buildSingleVideoArgs(params: {
 		outputLabel: "[outv]",
 		subtitlePath: params.subtitlePath,
 		textAssPath: params.textAssPath,
-		motionAssPath: params.motionAssPath ?? null,
+		motionStage: params.motionStage ?? null,
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
@@ -3324,7 +3348,7 @@ function buildBrollVideoArgs(params: {
 	probe: SourceProbe;
 	subtitlePath: string | null;
 	textAssPath?: string | null;
-	motionAssPath?: string | null;
+	motionStage?: MotionGraphicStage | null;
  captionFontsDirectory?: string;
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
@@ -3493,7 +3517,7 @@ function buildBrollVideoArgs(params: {
 		outputLabel: "[outv]",
 		subtitlePath: params.subtitlePath,
 		textAssPath: params.textAssPath,
-		motionAssPath: params.motionAssPath ?? null,
+		motionStage: params.motionStage ?? null,
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
@@ -3656,7 +3680,7 @@ function buildAudiogramArgs(params: {
 	clipDurationSec: number;
 	subtitlePath: string | null;
 	textAssPath?: string | null;
-	motionAssPath?: string | null;
+	motionStage?: MotionGraphicStage | null;
  captionFontsDirectory?: string;
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
@@ -3867,7 +3891,7 @@ function buildAudiogramArgs(params: {
 		outputLabel: "[composition_visual]",
 		subtitlePath: params.subtitlePath,
 		textAssPath: params.textAssPath,
-		motionAssPath: params.motionAssPath ?? null,
+		motionStage: params.motionStage ?? null,
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,

@@ -8,3 +8,4 @@ export * from "./panel";
 export * from "./phases";
 export * from "./stacking";
 export * from "./text";
+export * from "./image";

@@ -253,10 +253,16 @@ function layersOf(piece: Piece, index: number, rank: number, t: number, measure:
   if (clip && !clip.inverse && (clip.x2 <= clip.x1 || clip.y2 <= clip.y1)) return [];
   const rectClip = clip && !clip.inverse && clip.radius === undefined ? rectangle(Math.min(clip.x1, clip.x2), Math.min(clip.y1, clip.y2), Math.max(clip.x1, clip.x2), Math.max(clip.y1, clip.y2)) : null;
   const o = pose.o;
+  if (piece.kind === "image") {
+    // One layer: the picture over its window, at the track's opacity.
+    const window = () => [rectangle(-piece.width / 2, -piece.height / 2, piece.width / 2, piece.height / 2)];
+    const placed = () => place(window(), piece, pose).filter((polygon) => polygon.length >= 3 && Math.abs(area(polygon)) > 0);
+    return [{ piece: index, what: "image", alphas: [pose.o], studio: [rank, 0], worker: [piece.z, 7, index, 0], cover: false, polygons: placed }];
+  }
   const shape = piece.kind === "shape" ? piece : null;
   const text = piece.kind === "text" ? piece : null;
   const fillAlpha = text ? (text.fillAlpha ?? 1) : (shape?.fill?.alpha ?? 1);
-  const strokeAlpha = piece.stroke?.alpha ?? 1;
+  const strokeAlpha = (shape ?? text)?.stroke?.alpha ?? 1;
   const own = (): Polygon[] => (text ? [textBox(text, measure)] : shape!.fill ? fillPolygons(shape!.path) : strokePolygons(shape!.path, shape!.stroke?.widthPx ?? 0));
   const finish = (local: () => Polygon[], sigma: number) => () => {
     const placed = place(local(), piece, pose).map((polygon) => grow(polygon, 3 * sigma));
@@ -452,6 +458,39 @@ export function parityBreachAt(pieces: readonly Piece[], t: number, measure: Mea
         return overlap.length >= 3 && Math.abs(area(overlap)) > 1;
       }));
       if (overlaps) return `${first.piece.id} and ${second.piece.id} share z ${first.piece.z}, overlap and one casts a shadow: the renderers stack them differently`;
+    }
+  }
+  return null;
+}
+
+// ─── Images topmost ─────────────────────────────────────────────────────────
+
+/**
+ * The first piece at instant `t` that paints over an image of its graphic, described, or null (spec 2.6:
+ * images are topmost within their graphic). The worker composites a graphic's images after all of its
+ * vector pieces (FFmpeg `overlay` after the graphic's `ass=` run), while the Studio paints by z: they agree
+ * exactly when no vector piece that paints later than an image (higher z, or equal z later in the array)
+ * overlaps it. Extents are the painted polygons above (shadows and blur included), overlap > 1 px².
+ * Pass one graphic's pieces: a later graphic covers an earlier one's images in both renderers.
+ */
+export function imageOverdrawAt(pieces: readonly Piece[], t: number, measure: Measure): string | null {
+  const drawn = pieces.flatMap((piece, index) => {
+    const layers = layersOf(piece, index, index, t, measure);
+    return layers.length > 0 ? [{ piece, index, layers }] : [];
+  });
+  const extentOf = (entry: (typeof drawn)[number]) => entry.layers.flatMap((layer) => layer.polygons()).map((polygon) => (area(polygon) < 0 ? [...polygon].reverse() : polygon));
+  for (const image of drawn) {
+    if (image.piece.kind !== "image") continue;
+    const under = extentOf(image);
+    for (const other of drawn) {
+      if (other.piece.kind === "image") continue;
+      const later = other.piece.z > image.piece.z || (other.piece.z === image.piece.z && other.index > image.index);
+      if (!later) continue;
+      const overlaps = extentOf(other).some((p) => under.some((q) => {
+        const overlap = intersectConvex(p, q);
+        return overlap.length >= 3 && Math.abs(area(overlap)) > 1;
+      }));
+      if (overlaps) return `${other.piece.id} paints over the image ${image.piece.id}: images are topmost in their graphic (the export composites them over every vector piece)`;
     }
   }
   return null;

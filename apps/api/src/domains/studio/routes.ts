@@ -55,9 +55,11 @@ export interface StudioRouteDeps {
     | "list"
     | "resolveSceneReferences"
     | "resolveVisualBrollReferences"
+    | "resolveMotionGraphicImageReferences"
     | "assertSceneReferencesWithPolicy"
     | "assertSceneReferences"
     | "assertVisualBrollReferences"
+    | "assertMotionGraphicImageReferences"
     | "recordGeneratedInsertionsBestEffort"
   >;
   sceneTemplateService: Pick<typeof sceneTemplateService, "list">;
@@ -86,6 +88,7 @@ async function validateSceneReferences(
     deps.visualAssetService.assertSceneReferencesWithPolicy(actor, analysis.changedSceneBlocks, true),
     deps.visualAssetService.assertSceneReferences(actor, analysis.introducedSceneReferences),
     deps.visualAssetService.assertVisualBrollReferences(actor, document.studioEdits.visualBroll),
+    deps.visualAssetService.assertMotionGraphicImageReferences(actor, document.studioEdits.motionGraphics),
     deps.brandFontService.assertSceneReferences(actor, projectId, analysis.changedSceneBlocks, {
       allowDeleted: true,
       requireActiveProfile: false,

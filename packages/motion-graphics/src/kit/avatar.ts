@@ -1,15 +1,17 @@
 import { ellipsePath, type Measure, type Piece, type Track } from "@narriflow/caption-scene";
 import type { ImageSlotSource } from "../contract";
+import { slotImagePiece } from "./image";
 import { blockTextPiece, type GraphicFace } from "./text";
 
 /**
  * Avatars and image slots. An image slot is a fixed window (circle or rounded rectangle) that an
- * uploaded image fills cover-fit (spec 2.6, ticket 10). With nothing uploaded the slot draws its
- * placeholder: for an avatar, a disc with the initials of the adjacent name (a person glyph when the
- * name has no letters). The placeholder is the "no upload" state, not a stub.
+ * uploaded image fills cover-fit (spec 2.6). With an upload the slot draws it (`slotImagePiece`,
+ * on the disc's track and z); with nothing uploaded it draws its placeholder: for an avatar, a disc
+ * with the initials of the adjacent name (a person glyph when the name has no letters). The
+ * placeholder is the "no upload" state, not a stub.
  */
 
-/** Where an image slot's window sits, canvas px, and how it is masked. Ticket 10 turns it into an image piece. */
+/** Where an image slot's window sits, canvas px, and how it is masked (`slotImagePiece` draws an upload in it). */
 export interface ImageSlotWindow {
   readonly key: string;
   readonly mask: "circle" | { readonly radius: number };
@@ -64,6 +66,9 @@ export interface AvatarOptions {
 
 /** An avatar's placeholder pieces and its image slot window. */
 export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piece[]; slot: ImageSlotWindow } {
+  const slot: ImageSlotWindow = { key: options.slot, mask: "circle", x: options.x, y: options.y, width: options.diameter, height: options.diameter, source: options.image };
+  const image = slotImagePiece(slot, { id: options.id, z: options.z, fromMs: options.fromMs, toMs: options.toMs, track: options.track });
+  if (image) return { pieces: [image], slot };
   const r = options.diameter / 2;
   const pieces: Piece[] = [{
     id: options.id,
@@ -115,8 +120,5 @@ export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piec
       fill: { colour: options.ink },
     });
   }
-  return {
-    pieces,
-    slot: { key: options.slot, mask: "circle", x: options.x, y: options.y, width: options.diameter, height: options.diameter, source: options.image },
-  };
+  return { pieces, slot };
 }

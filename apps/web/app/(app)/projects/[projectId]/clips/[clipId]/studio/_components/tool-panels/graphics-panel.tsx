@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Box, Button, Flex, Input, SimpleGrid, Stack, Text, Textarea, chakra } from "@chakra-ui/react";
-import { Copy, ImageIcon, Search, Shapes, Trash2, Upload } from "lucide-react";
+import { Copy, Search, Shapes, Trash2 } from "lucide-react";
 import {
   type GraphicFamilySpec,
   type GraphicFieldSpec,
@@ -20,6 +20,7 @@ import {
   MOTION_GRAPHIC_FONT_ROLES,
   type ResolvedMotionGraphic,
   type StudioMotionGraphic,
+  type VisualAssetReference,
   resolveMotionGraphic,
 } from "@narriflow/validators";
 import { SettingsSection, ToggleCard } from "@/app/(app)/_shared/settings-fields";
@@ -29,6 +30,7 @@ import { graphemeCount } from "../motion-graphic-commands";
 import { StudioLockGem } from "../studio-lock-gem";
 import { type MotionGraphicCommands, useMotionGraphicCommands } from "../use-motion-graphic-commands";
 import { ColorField } from "./color-field";
+import { GraphicImageSlot } from "./graphic-image-slot";
 import { type GraphicsChip, graphicInitials, graphicPlaceholderSource, graphicSettingsLayout, graphicsEmptyMessage, graphicsLibraryChips, graphicsLibrarySections } from "./graphics-panel-model";
 import { PANEL_PX, PanelEmpty, SectionLabel, chipProps, softButtonProps, softFieldProps, softFocusWithin } from "./panel-ui";
 import { TextFontMenu } from "./text-style-controls";
@@ -167,7 +169,7 @@ export function GraphicSettings({ graphic, commands }: { graphic: StudioMotionGr
       {layout.fields.length > 0 ? (
         <SettingsSection title={`${template.name} content`}>
           {layout.fields.map((field) => (
-            <GraphicField key={field.key} graphicId={graphic.id} field={field} family={family} resolved={resolved} onChange={(value) => commands.setField(graphic.id, field.key, value)} onEnd={endCoalesce} />
+            <GraphicField key={field.key} graphicId={graphic.id} field={field} family={family} resolved={resolved} onChange={(value) => commands.setField(graphic.id, field.key, value)} onImage={(image) => commands.setImage(graphic.id, field.key, image)} onEnd={endCoalesce} />
           ))}
         </SettingsSection>
       ) : null}
@@ -227,10 +229,10 @@ const COUNT_WITHIN = 10;
 type FieldChange = (value: string) => boolean;
 
 /** One content field, drawn from its descriptor. */
-function GraphicField({ graphicId, field, family, resolved, onChange, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; onChange: FieldChange; onEnd: () => void }) {
+function GraphicField({ graphicId, field, family, resolved, onChange, onImage, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; onChange: FieldChange; onImage: (image: VisualAssetReference | null) => void; onEnd: () => void }) {
   if (field.kind === "image") {
     const source = graphicPlaceholderSource(family);
-    return <ImageSlot label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} />;
+    return <GraphicImageSlot label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} value={resolved.images[field.key] ?? null} onChange={onImage} />;
   }
   return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} value={resolved.fields[field.key]?.text ?? ""} onChange={onChange} onEnd={onEnd} />;
 }
@@ -265,38 +267,6 @@ function TextualField({ id, field, value, onChange, onEnd }: { id: string; field
           The text was shortened to fit: this field holds up to {max} characters.
         </Text>
       ) : null}
-    </Box>
-  );
-}
-
-/**
- * An image field. Uploading arrives with ticket 10; until then the slot shows what the graphic draws
- * without an upload (an initials disc for an avatar, an image card otherwise) and Upload is off.
- */
-function ImageSlot({ label, shape, initials }: { label: string; shape: GraphicFieldSpec["imageShape"]; initials: string }) {
-  const round = shape === "circle";
-  return (
-    <Box>
-      <FieldLabel>{label}</FieldLabel>
-      <Flex align="center" justify="space-between" gap="3">
-        <Flex
-          boxSize="44px"
-          align="center"
-          justify="center"
-          borderRadius={round ? "full" : "10px"}
-          bg="studio.raised"
-          color="studio.fgMuted"
-          fontSize="14px"
-          fontWeight="600"
-          aria-hidden
-        >
-          {round ? initials : <ImageIcon size={18} />}
-        </Flex>
-        <Button size="sm" h="32px" fontSize="13px" {...softButtonProps} disabled title="Image uploads are coming soon">
-          <Upload size={14} />
-          Upload
-        </Button>
-      </Flex>
     </Box>
   );
 }

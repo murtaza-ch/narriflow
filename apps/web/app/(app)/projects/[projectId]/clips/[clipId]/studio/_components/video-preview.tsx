@@ -64,6 +64,7 @@ import { emojiFollowingCue } from "./emoji/held-cue-boxes";
 import { InteractiveSceneOverlay } from "./interactive-scene-overlay";
 import { classicCaptionLayerOf } from "./caption-cue-at";
 import { StudioTextLayers } from "./studio-text-layers";
+import { motionGraphicImageAvailability } from "./motion-graphic-images";
 import { StudioMotionGraphics } from "./motion-graphic-layer";
 import { PREVIEW_Z } from "./preview-stacking";
 import { MusicPreviewTrack } from "./music-preview-track";
@@ -792,6 +793,10 @@ export function VideoPreview() {
         : { state: "failed" as const }]];
     }),
   ), [editorDocument.sceneBlocks, visualAssets]);
+  const graphicImageAvailability = useMemo(
+    () => motionGraphicImageAvailability(studioEdits.motionGraphics, visualAssets),
+    [studioEdits.motionGraphics, visualAssets],
+  );
   const sceneFontAvailability = useMemo(() => Object.fromEntries(
     editorDocument.sceneBlocks.flatMap((scene) => {
       if (scene.content.kind !== "text" || !scene.content.fontAsset) return [];
@@ -939,6 +944,7 @@ export function VideoPreview() {
         soundEffects: soundEffectAvailability,
 			sceneVisuals: sceneVisualAvailability,
 			sceneFonts: sceneFontAvailability,
+        ...(graphicImageAvailability ? { motionGraphicImages: graphicImageAvailability } : {}),
         ...(visualBrollAvailability
 			? { broll: visualBrollAvailability }
 			: brollUrl
@@ -1008,6 +1014,7 @@ export function VideoPreview() {
     soundEffectAvailability,
 		sceneVisualAvailability,
 		sceneFontAvailability,
+		graphicImageAvailability,
     eligibleSplitLayoutAnalysis,
     autoLayoutAnalysisStatus,
     exactScreenLayoutAnalysis,

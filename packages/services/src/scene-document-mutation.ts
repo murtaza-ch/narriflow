@@ -30,6 +30,9 @@ function visualAssetIds(document: EditorDocument): string[] {
     ...document.studioEdits.visualBroll.map(
       (placement) => placement.asset.id,
     ),
+    ...document.studioEdits.motionGraphics.flatMap((graphic) =>
+      Object.values(graphic.images).map((image) => image.id),
+    ),
   ];
 }
 
