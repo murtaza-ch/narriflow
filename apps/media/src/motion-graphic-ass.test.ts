@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { CAPTION_FONTS_DIRECTORY } from "@narriflow/caption-fonts";
 import { type ClipCompositionPlan, insertedSceneRanges, planClipComposition } from "@narriflow/composition-plan";
+import { evaluatePiece, type Piece } from "@narriflow/caption-scene";
 import { buildMotionGraphic } from "@narriflow/motion-graphics";
-import { captionPresetSchema, editorDocumentSchema, studioEditsSchema } from "@narriflow/validators";
+import { captionPresetSchema, DEFAULT_CAPTION_PRESET, editorDocumentSchema, studioEditsSchema, studioMotionGraphicSchema } from "@narriflow/validators";
 import { renderAssRaw } from "../scripts/caption-scene-probe";
-import { SceneMeasurer } from "./caption-scene-ass";
+import { assScript } from "./caption-ass";
+import { SceneMeasurer, sceneEvents } from "./caption-scene-ass";
+import { assStateAt } from "./caption-scene-ass-eval";
 import {
   bindCompositionPlanAudioInputs,
   compileClipCompositionCommand,
@@ -196,6 +199,94 @@ describe("timing", () => {
     for (const event of events) expect(event.endMs <= hidden.startSec * 1000 || event.startMs >= hidden.endSec * 1000 - 10).toBe(true);
     expect(events.some((event) => event.startMs >= hidden.endSec * 1000 - 10)).toBe(true);
   });
+});
+
+describe("every frame shows the pose at its own time (review 04)", () => {
+  const canvas = { width: 1080, height: 1920 };
+  const newMeasurer = () => new SceneMeasurer({ notices: new Map(), omitted: new Map() }, new Set(), null, true);
+  const built = (templateId: string) => {
+    const measurer = newMeasurer();
+    const value = studioMotionGraphicSchema.parse({ id: "g", templateId, startSec: 0, endSec: 4 });
+    return { measurer, pieces: buildMotionGraphic(value, { canvas, measure: measurer.measure, fromMs: 0, toMs: 4000, zBase: 0 })!.pieces };
+  };
+  const drawnAt = (piece: Piece, t: number) => {
+    const p = evaluatePiece(piece, t);
+    return p.visible && p.o > 0.002 && Math.abs(p.sx) > 1e-4 && Math.abs(p.sy) > 1e-4 && !(p.clip && !p.clip.inverse && (p.clip.x1 >= p.clip.x2 || p.clip.y1 >= p.clip.y2));
+  };
+
+  test("both templates at 23.976, 29.97 and 59.94: each piece's fill is shown exactly on the frames it is drawn, at its pose", () => {
+    for (const templateId of ["big-number-classic", "reply-to-comment-classic"]) {
+      const { measurer, pieces } = built(templateId);
+      for (const [n, d] of [[24000, 1001], [30000, 1001], [60000, 1001]] as const) {
+        const failures: unknown[] = [];
+        let alpha = 0;
+        let scale = 0;
+        for (const piece of pieces) {
+          // A piece's fill is its sub-layer 5 event (shadows sit under it).
+          const events = sceneEvents({ pieces: [piece] }, measurer, { canvas, frameRate: { numerator: n, denominator: d } })
+            .filter((event) => event.layer % 10 === 5)
+            .map((event) => ({ text: event.text, startMs: Math.round(event.startSec * 1000), endMs: Math.round(event.endSec * 1000) }));
+          // From the zero start past the clip end: frames at and after 4000 ms must show nothing.
+          for (let k = 0; (k * d * 1000) / n < 4100; k++) {
+            const t = (k * d * 1000) / n;
+            const ms = Math.trunc(k * (d / n) * 1000);
+            const shown = events.filter((event) => event.startMs <= ms && ms < event.endMs);
+            const drawn = t < 4000 && drawnAt(piece, t);
+            if (drawn !== (shown.length === 1) || shown.length > 1) failures.push({ piece: piece.id, k, drawn, shown: shown.length });
+            if (drawn && shown.length === 1) {
+              const pose = evaluatePiece(piece, t);
+              const state = assStateAt(shown[0]!.text, ms - shown[0]!.startMs);
+              alpha = Math.max(alpha, Math.abs(255 - state.a1 - 255 * pose.o));
+              scale = Math.max(scale, Math.abs(state.fscx - 100 * pose.sx), Math.abs(state.fscy - 100 * pose.sy));
+            }
+          }
+        }
+        expect({ templateId, rate: [n, d], failures: failures.slice(0, 5) }).toEqual({ templateId, rate: [n, d], failures: [] });
+        // Within one alpha level and half a percent of scale (the writer's simplification tolerance).
+        expect({ templateId, rate: [n, d], alpha: alpha <= 1, scale: scale <= 0.5 }).toEqual({ templateId, rate: [n, d], alpha: true, scale: true });
+      }
+    }
+  });
+
+  test("an animated fragment one 59.94 fps frame long is drawn on that frame only", () => {
+    // An inserted-scene cut can leave such a fragment; the old 30 fps grid had no sample inside it.
+    const piece: Piece = { id: "one", kind: "shape", z: 0, fromMs: 1010, toMs: 1030, track: { x: [[1010, 100], [1030, 110]], y: [[1010, 100]] }, path: [["M", 0, 0], ["L", 10, 0], ["L", 10, 10], ["Z"]], fill: { colour: "#FFFFFF" } };
+    const events = sceneEvents({ pieces: [piece] }, newMeasurer(), { canvas, frameRate: { numerator: 60000, denominator: 1001 } });
+    const ms = (k: number) => Math.trunc(k * (1001 / 60000) * 1000);
+    const shows = (k: number) => events.some((event) => Math.round(event.startSec * 1000) <= ms(k) && ms(k) < Math.round(event.endSec * 1000));
+    expect([shows(60), shows(61), shows(62)]).toEqual([false, true, false]);
+  });
+
+  test.skipIf(!hasLibass)("real libass at 23.976 and 29.97: the popping badge is burned at the evaluator's pose", () => {
+    const { measurer, pieces } = built("big-number-classic");
+    const badge = { ...pieces.find((piece) => piece.id === "mg:g:badge")!, shadows: [] };
+    // Frames inside the badge's pop (372–600 ms); frame 11 at 23.976 is the reviewer's reproduction.
+    for (const [n, d, k] of [[24000, 1001, 11], [24000, 1001, 13], [30000, 1001, 13], [30000, 1001, 16]] as const) {
+      const t = (k * d * 1000) / n;
+      const pose = evaluatePiece(badge, t);
+      const key = (value: number) => [[0, value]] as [number, number][];
+      // The same piece frozen at that pose: what the frame must look like.
+      const frozen: Piece = { ...badge, track: { x: key(pose.x), y: key(pose.y), sx: key(pose.sx), sy: key(pose.sy), rz: key(pose.rz), o: key(pose.o) } };
+      const frame = (piece: Piece) =>
+        renderAssRaw({ ass: assScript(sceneEvents({ pieces: [piece] }, measurer, { canvas, frameRate: { numerator: n, denominator: d } }), canvas, DEFAULT_CAPTION_PRESET), ...canvas, tMs: Math.trunc(k * (d / n) * 1000), background: "white" });
+      const burned = frame(badge);
+      const expected = frame(frozen);
+      // Over the badge's neighbourhood: the largest channel difference, and the mean.
+      let worst = 0;
+      let sum = 0;
+      let count = 0;
+      for (let y = Math.round(pose.y) - 60; y < Math.round(pose.y) + 60; y++) for (let x = Math.round(pose.x) - 140; x < Math.round(pose.x) + 140; x++) {
+        const at = (y * canvas.width + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          const diff = Math.abs(burned.data[at + c]! - expected.data[at + c]!);
+          worst = Math.max(worst, diff);
+          sum += diff;
+          count++;
+        }
+      }
+      expect({ rate: [n, d], k, worst: worst <= 24, mean: sum / count < 1 }).toEqual({ rate: [n, d], k, worst: true, mean: true });
+    }
+  }, 30_000);
 });
 
 describe.skipIf(!hasLibass)("against real libass", () => {

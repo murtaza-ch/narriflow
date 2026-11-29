@@ -224,9 +224,9 @@ export interface SceneEventOptions {
   /** Sampling frame rate (clamped to 60). */
   readonly fps?: number;
   /**
-   * The exact rate of the frames the `ass` filter sees (Text Layers, Motion Graphics). Every piece then
-   * starts and ends on those frames' exact presentation times (`stillPieceSpan`) instead of the rounded
-   * sampling grid; an animated piece is still sampled at `fps` between its edges.
+   * The exact rate of the frames the `ass` filter sees (Text Layers, Motion Graphics). A piece is then
+   * written on those frames (`exactFrameGrid`, `stillPieceSpan`) instead of the rounded sampling grid at
+   * `fps`: every frame shows the pose at its own presentation time, and no frame outside the piece's window.
    */
   readonly frameRate?: FrameRate;
 }
@@ -329,9 +329,10 @@ interface Span {
 function pieceEvents(piece: Piece, metrics: SceneTextMetrics | null, options: PieceEventOptions): AssEvent[] {
   const fps = options.fps ?? 30;
   if (poseIsConstant(piece)) return constantPieceEvents(piece, metrics, options);
-  const times = exportFrameTimes(piece.fromMs, piece.toMs, fps);
+  const grid = options.frameRate ? exactFrameGrid(piece, options.frameRate) : sampledFrameGrid(piece, fps);
+  const { times } = grid;
   if (times.length === 0) return [];
-  const poses = times.map((t) => evaluatePiece(piece, t));
+  const poses = grid.poseTimes.map((t) => evaluatePiece(piece, t));
   const drawn = poses.map(frameDrawn);
   const roundedClips = piece.clip?.radius === undefined ? undefined : poses.map((pose, at) =>
     drawn[at] ? `\\${pose.clip!.inverse ? "iclip" : "clip"}(4,${pathToAss(roundedClipPath(pose), 4)})` : "");
@@ -354,23 +355,58 @@ function pieceEvents(piece: Piece, metrics: SceneTextMetrics | null, options: Pi
       runStart = -1;
     }
   }
-  // On frames of an exact rate, the piece's outer edges are its first frame inside `[fromMs, toMs)` and the
-  // first one after it (`stillPieceSpan`), not the sampling grid's: a 29.97 fps frame between the window's start
-  // and the first sample, or between the last sample and the window's end, is drawn holding the nearest pose,
-  // and no frame outside the window is. Tag times are relative to the event's start, so the motion keeps its timing.
-  const edges = options.frameRate ? stillPieceSpan(piece, options.frameRate) : null;
-  if (options.frameRate && !edges) return [];
   for (const run of runs) {
     for (const span of cutSpans(run, times, poses, geometry, layers)) {
-      const startMs = edges && span.from === 0 ? edges.startMs : csFloor(times[span.from]!);
-      const endMs = edges && span.to === times.length - 1
-        ? edges.endMs
-        : csFloor(span.to + 1 < times.length && drawn[span.to + 1] ? times[span.to + 1]! : exportFrameAfter(times[span.to]!, fps));
-      if (endMs <= startMs) continue;
+      const startMs = grid.edges[span.from]!;
+      const endMs = grid.edges[span.to + 1]!;
       for (const layer of layers) events.push(layerEvent(piece, metrics, geometry, layer, span, times, poses, startMs, endMs, roundedClips?.[span.from], options.literalText));
     }
   }
   return events;
+}
+
+/**
+ * The frames a piece is sampled on. `times[i]` is frame i as the `ass` filter's clock reads it (integer ms: the
+ * event-relative times of `\t` and `\move`), `poseTimes[i]` the instant its pose is evaluated at, and `edges[i]`
+ * the event boundary that shows frame i and not frame i - 1 (`edges[times.length]`: the first frame after the last).
+ */
+interface FrameGrid {
+  readonly times: readonly number[];
+  readonly poseTimes: readonly number[];
+  readonly edges: readonly number[];
+}
+
+/** No exact rate: the rounded sampling grid at `fps` (Scene Style captions; libass interpolates between samples). */
+function sampledFrameGrid(piece: Piece, fps: number): FrameGrid {
+  const times = exportFrameTimes(piece.fromMs, piece.toMs, fps);
+  const edges = times.map(csFloor);
+  if (times.length > 0) edges.push(csFloor(exportFrameAfter(times[times.length - 1]!, fps)));
+  return { times, poseTimes: times, edges };
+}
+
+/**
+ * Every frame of exactly `rate` inside `[fromMs, toMs)` (Text Layers, Motion Graphics): each frame shows the pose
+ * `evaluatePiece` gives at its presentation time, k × den / num s, the instant the Studio paints for it. The filter
+ * asks libass for that time as trunc(pts × time base × 1000), so the tags are timed on that ms, and each boundary
+ * is floored to a centisecond 0.5 ms early, as `stillPieceSpan` does. Holds for rates up to 90 fps.
+ */
+function exactFrameGrid(piece: Pick<Piece, "fromMs" | "toMs">, rate: FrameRate): FrameGrid {
+  const { numerator: n, denominator: d } = rate;
+  const msAt = (frame: number) => (frame * d * 1000) / n;
+  let first = Math.max(0, Math.floor((piece.fromMs * n) / (d * 1000)) - 1);
+  while (msAt(first) < piece.fromMs) first++;
+  const times: number[] = [];
+  const poseTimes: number[] = [];
+  const edges: number[] = [];
+  const edge = (frame: number) => Math.max(0, csFloor(msAt(frame) - 0.5));
+  let frame = first;
+  for (; msAt(frame) < piece.toMs; frame++) {
+    times.push(Math.trunc(frame * (d / n) * 1000));
+    poseTimes.push(msAt(frame));
+    edges.push(edge(frame));
+  }
+  if (times.length > 0) edges.push(edge(frame));
+  return { times, poseTimes, edges };
 }
 
 /** No track, clip or colour of the piece has more than one key: its pose is the same at every frame. */
