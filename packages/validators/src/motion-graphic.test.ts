@@ -5,6 +5,7 @@ import {
   MOTION_GRAPHIC_CATEGORIES,
   motionGraphicTemplateDurationSec,
   motionGraphicTemplates,
+  motionGraphicNumberIssue,
   motionGraphicTemplatesByCategory,
   parseGraphicNumber,
   resolveMotionGraphic,
@@ -194,6 +195,40 @@ describe("resolveMotionGraphic", () => {
       for (const field of family.fields.filter((candidate) => candidate.kind === "number")) {
         const text = template.defaults.fields?.[field.key] ?? field.default;
         expect([template.id, field.key, text.trim() === "" || parseGraphicNumber(text) !== null]).toEqual([template.id, field.key, true]);
+      }
+    }
+  });
+});
+
+describe("motionGraphicNumberIssue", () => {
+  test("names why a number field's text is not drawn as typed", () => {
+    const metric = { maxChars: 12 };
+    expect(motionGraphicNumberIssue(metric, "2.4M")).toBeNull();
+    expect(motionGraphicNumberIssue(metric, "")).toBeNull();
+    expect(motionGraphicNumberIssue(metric, "   ")).toBeNull();
+    expect(motionGraphicNumberIssue(metric, "abc")).toBe("invalid");
+    expect(motionGraphicNumberIssue(metric, "Top 10 of 20")).toBe("invalid");
+    expect(motionGraphicNumberIssue(metric, "12345678901234567")).toBe("too-long");
+    const rating = { maxChars: 4, outOf: 5 };
+    expect(motionGraphicNumberIssue(rating, "4.8/5")).toBeNull();
+    expect(motionGraphicNumberIssue(rating, "4.75 / 5")).toBeNull();
+    expect(motionGraphicNumberIssue(rating, "6/5")).toBe("invalid");
+    expect(motionGraphicNumberIssue(rating, "1/10")).toBe("invalid");
+  });
+
+  test("agrees with the resolver on every catalogue number field: an issue draws exactly the default", () => {
+    const samples = ["4.8/5", "4.75 / 5", "Top 10 of 20", "12345678901234567", "abc", "+128%", "7", "", "1/10"];
+    for (const template of motionGraphicTemplates) {
+      const family = findMotionGraphicFamily(template.family)!;
+      for (const field of family.fields.filter((candidate) => candidate.kind === "number")) {
+        const base = { templateId: template.id, fields: {}, images: {}, fonts: {}, colours: {} };
+        const unset = resolveMotionGraphic(base)!.fields[field.key];
+        for (const typed of samples) {
+          const drawn = resolveMotionGraphic({ ...base, fields: { [field.key]: typed } })!.fields[field.key];
+          const issue = motionGraphicNumberIssue(field, typed);
+          if (issue !== null) expect([template.id, field.key, typed, drawn]).toEqual([template.id, field.key, typed, unset]);
+          else if (typed.trim() !== "") expect([template.id, field.key, typed, drawn!.number]).not.toEqual([template.id, field.key, typed, null]);
+        }
       }
     }
   });

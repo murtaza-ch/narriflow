@@ -10,6 +10,7 @@ import {
   editorDocumentSchema,
   motionGraphicFamilies,
   motionGraphicTemplates,
+  resolveMotionGraphic,
   studioEditsSchema,
   studioMotionGraphicSchema,
 } from "@narriflow/validators";
@@ -225,6 +226,57 @@ describe("Through the real editor history", () => {
     expect(edits().motionGraphics[0]!.colours[slot]).toBe("#222222");
     undo();
     expect(edits().motionGraphics[0]!.colours[slot]).toBeUndefined();
+  });
+});
+
+describe("Number fields keep what was typed", () => {
+  const numberFields = motionGraphicTemplates.flatMap((entry) => {
+    const family = motionGraphicFamilies.find((candidate) => candidate.id === entry.family)!;
+    return family.fields.filter((field) => field.kind === "number").map((field) => ({ entry, field }));
+  });
+  const rating = numberFields.find(({ field }) => field.outOf !== undefined)!;
+  const metric = numberFields.find(({ field }) => field.outOf === undefined && (field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) < 17)!;
+  const settings = () => {
+    showGraphicsPanelView("settings");
+    return render(<GraphicsPanel />);
+  };
+  const inputValue = (html: string, key: string) => new RegExp(`id="graphic-field-g1-${key}"[^>]*value="([^"]*)"|value="([^"]*)"[^>]*id="graphic-field-g1-${key}"`).exec(html)?.slice(1).find((value) => value !== undefined);
+
+  test("a stored rating fraction shows as typed while the graphic draws its numerator", () => {
+    const stored = `4.8/${rating.field.outOf}`;
+    studio({ graphics: [placed(rating.entry.id, { fields: { [rating.field.key]: stored } })], selected: "g1" });
+    const html = settings();
+    expect(inputValue(html, rating.field.key)).toBe(stored);
+    expect(html).not.toContain("the graphic shows the default");
+    expect(resolveMotionGraphic(placed(rating.entry.id, { fields: { [rating.field.key]: stored } }))!.fields[rating.field.key]!.number?.value).toBe(4.8);
+  });
+
+  test("pasted prose in a rating is stored whole, shows the invalid hint, and draws the default", () => {
+    const { commands, edits } = studio({ graphics: [placed(rating.entry.id)], selected: "g1" });
+    expect(commands.setField("g1", rating.field.key, "Top 10 of 20")).toBe(false);
+    expect(edits().motionGraphics[0]!.fields[rating.field.key]).toBe("Top 10 of 20");
+    const html = settings();
+    expect(inputValue(html, rating.field.key)).toBe("Top 10 of 20");
+    expect(html).toContain("Not a number — the graphic shows the default");
+    const drawn = resolveMotionGraphic(edits().motionGraphics[0]!)!.fields[rating.field.key];
+    expect(drawn).toEqual(resolveMotionGraphic(placed(rating.entry.id))!.fields[rating.field.key]);
+  });
+
+  test("a 17-digit number is stored whole and shows the too-long hint; the graphic draws the default", () => {
+    const { commands, edits } = studio({ graphics: [placed(metric.entry.id)], selected: "g1" });
+    commands.setField("g1", metric.field.key, "12345678901234567");
+    expect(edits().motionGraphics[0]!.fields[metric.field.key]).toBe("12345678901234567");
+    const html = settings();
+    expect(inputValue(html, metric.field.key)).toBe("12345678901234567");
+    expect(html).toContain(`Too long (up to ${metric.field.maxChars} characters) — the graphic shows the default`);
+    expect(resolveMotionGraphic(edits().motionGraphics[0]!)!.fields[metric.field.key]).toEqual(resolveMotionGraphic(placed(metric.entry.id))!.fields[metric.field.key]);
+  });
+
+  test("an explicit blank shows blank, not the default; an unset field shows the template default", () => {
+    studio({ graphics: [placed(metric.entry.id, { fields: { [metric.field.key]: "" } })], selected: "g1" });
+    expect(inputValue(settings(), metric.field.key)).toBe("");
+    studio({ graphics: [placed(metric.entry.id)], selected: "g1" });
+    expect(inputValue(settings(), metric.field.key)).toBe(metric.entry.defaults.fields?.[metric.field.key] ?? metric.field.default);
   });
 });
 

@@ -158,15 +158,17 @@ export function useMotionGraphicCommands() {
 
   /**
    * Typing in a content field: one undo step per editing run (the field's blur calls `endCoalesce`).
-   * The text is fitted to the field's grapheme limit and the stored bound first, so the document
-   * never refuses the write; returns true when text was cut, for the panel to say so.
+   * Text is fitted to the stored bound first, so the document never refuses the write, and a text
+   * field also to its grapheme limit; returns true when text was cut, for the panel to say so.
    */
   const setField = useCallback(
     (id: string, key: string, value: string): boolean => {
       const graphic = graphics.find((candidate) => candidate.id === id);
       const template = graphic ? findMotionGraphicTemplate(graphic.templateId) : undefined;
       const spec = template ? findMotionGraphicFamily(template.family)?.fields.find((field) => field.key === key) : undefined;
-      const fitted = fitMotionGraphicFieldText(value, spec?.maxChars);
+      // A number keeps its whole text (up to the storage bound): the resolver judges all of it, so a
+      // cut could turn invalid input into a different valid number. Text fields fit to `maxChars`.
+      const fitted = fitMotionGraphicFieldText(value, spec?.kind === "number" ? undefined : spec?.maxChars);
       write((list) => setMotionGraphicField(list, id, key, fitted.text), `motion-graphic-field-${id}-${key}`);
       return fitted.cut;
     },

@@ -301,6 +301,20 @@ function graphemeCount(text: string): number {
   return count;
 }
 
+/**
+ * Why a number field's text would not be drawn as typed, or null when it is (a blank stays blank).
+ * `invalid`: no single valid number (`parseGraphicNumber`; a rating's `x / outOf` reads as `x` first).
+ * `too-long`: a valid number longer than the field's `maxChars` graphemes. Either way the graphic
+ * draws the resolved default. `resolveMotionGraphic` judges number fields with this one rule, and the
+ * settings panel uses it to say so under the field.
+ */
+export function motionGraphicNumberIssue(spec: Pick<GraphicFieldSpec, "maxChars" | "outOf">, text: string): "invalid" | "too-long" | null {
+  const raw = ratingNumerator(text, spec.outOf);
+  if (raw.trim() === "") return null;
+  if (parseGraphicNumber(raw) === null) return "invalid";
+  return graphemeCount(raw) <= (spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) ? null : "too-long";
+}
+
 function isTextLayerFont(name: string | undefined): name is TextLayerFontFamily {
   return name !== undefined && Object.hasOwn(TEXT_LAYER_FONTS, name);
 }
@@ -338,14 +352,13 @@ export function resolveMotionGraphic(
       // input into a different valid number. An invalid number, or one too long for the field, takes
       // the resolved default, text and value together, so every readout and every drawn geometry
       // agree; a blank stays blank (unset).
-      const raw = ratingNumerator(stored ?? fallback, spec.outOf);
-      number = raw.trim() === "" ? null : parseGraphicNumber(raw);
-      const fits = graphemeCount(raw) <= (spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
-      if (raw.trim() !== "" && (number === null || !fits)) {
+      const authored = stored ?? fallback;
+      if (motionGraphicNumberIssue(spec, authored) === null) {
+        text = ratingNumerator(authored, spec.outOf);
+        number = text.trim() === "" ? null : parseGraphicNumber(text);
+      } else {
         text = cut(ratingNumerator(fallback, spec.outOf));
         number = parseGraphicNumber(text);
-      } else {
-        text = raw;
       }
     } else {
       text = cut(stored ?? fallback);
