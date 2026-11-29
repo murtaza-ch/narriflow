@@ -8,5 +8,9 @@
   "duo-bar-chart-classic",
   "duo-columns-two-bars-one-answer",
   "percent-bar-vertical",
-  "single-progress-endpoint-tag"
+  "single-progress-endpoint-tag",
+  "bar-chart-classic",
+  "horizontal-bars-label-first-bars",
+  "trend-line-classic",
+  "trend-line-point-by-point"
 ]
