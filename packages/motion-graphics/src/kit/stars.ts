@@ -28,14 +28,14 @@ export function ratingValue(field: ResolvedGraphicField | undefined, fallback = 
 }
 
 /**
- * The readout printed beside the stars: the score they draw (clamped to `0..max`, like `ratingValue`)
- * with one or two decimals ("5" → "5.0", "4.75" stays "4.75", "987" → "5.0", "4.8/5" → "4.8"), so the
- * readout always agrees with the stars. Blank or numberless text: "".
+ * The readout printed beside the stars: `ratingValue`, the score they draw, with one or two decimals
+ * ("5" → "5.0", "4.75" stays "4.75", "987" → "5.0", "4.8 stars" → "4.8"), so the readout always agrees
+ * with the stars. Blank: "".
  */
 export function ratingReadout(field: ResolvedGraphicField | undefined, max = RATING_MAX): string {
-  const parsed = field?.number;
-  if (!field || !parsed) return "";
-  return formatGraphicNumber(Math.min(max, Math.max(0, parsed.value)), Math.min(2, Math.max(1, parsed.decimals)), false);
+  const value = ratingValue(field, RATING_MAX, max);
+  if (value === null) return "";
+  return formatGraphicNumber(value, Math.min(2, Math.max(1, field?.number?.decimals ?? 0)), false);
 }
 
 /** Centres of `count` stars `size` px apart by `gap`, the row starting at `x1`, and the row's width. */

@@ -24,6 +24,28 @@ describe("phraseSpans", () => {
     ]);
   });
 
+  test("a phrase across a soft break with no space (CJK) is found, one span per line", () => {
+    // 5 px per character; 40 px holds eight characters a line.
+    const cjk = block("这是一个关于剪辑的非常好的问题吗", 40);
+    expect(cjk.lines.map((line) => [line.text, line.continues])).toEqual([["这是一个关于剪辑", false], ["的非常好的问题吗", true]]);
+    expect(phraseSpans(cjk, "剪辑的非常", measure)).toEqual([
+      { line: 0, x1: 30, x2: 40, text: "剪辑" },
+      { line: 1, x1: 0, x2: 15, text: "的非常" },
+    ]);
+    // A phrase made by joining the lines with a space is not in the text.
+    expect(phraseSpans(cjk, "剪辑 的", measure)).toEqual([]);
+  });
+
+  test("a Latin word broken without whitespace still matches across the break", () => {
+    const long = block("Go supercalifragilistic now", 50);
+    expect(long.lines.map((line) => [line.text, line.continues])).toEqual([["Go", false], ["supercalif", false], ["ragilistic", true], ["now", false]]);
+    expect(phraseSpans(long, "califragilistic now", measure)).toEqual([
+      { line: 1, x1: 25, x2: 50, text: "calif" },
+      { line: 2, x1: 0, x2: 50, text: "ragilistic" },
+      { line: 3, x1: 0, x2: 15, text: "now" },
+    ]);
+  });
+
   test("an absent or empty phrase has no spans", () => {
     expect(phraseSpans(block("Make one clear promise", 1000), "missing", measure)).toEqual([]);
     expect(phraseSpans(block("Make one clear promise", 1000), "  ", measure)).toEqual([]);

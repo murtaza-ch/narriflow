@@ -24,14 +24,16 @@ const collapse = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 /**
  * The spans of the first occurrence of `phrase` in `block`, one per line it touches (a phrase may
- * wrap). Matching ignores case and runs of whitespace; an empty or absent phrase gives `[]`. A
- * right-to-left line counts its offsets from the right edge, so the span covers the phrase's
- * glyphs when the line is one direction.
+ * wrap). Matching runs on the drawn text as written: lines rejoin with the space the wrap replaced,
+ * or with nothing where a word broke (a script written without spaces, an overlong word). It ignores
+ * case and runs of whitespace; an empty or absent phrase gives `[]`. A right-to-left line counts its
+ * offsets from the right edge, so the span covers the phrase's glyphs when the line is one direction.
  */
 export function phraseSpans(block: TextBlock, phrase: string, measure: Measure): PhraseSpan[] {
   const wanted = collapse(phrase);
   if (wanted === "" || block.lines.length === 0) return [];
-  const joined = block.lines.map((line) => line.text).join(" ");
+  const separators = block.lines.map((line, index) => (index === 0 || line.continues ? "" : " "));
+  const joined = block.lines.map((line, index) => `${separators[index]}${line.text}`).join("");
   const lowered = joined.toLowerCase();
   // `toLowerCase` keeps lengths for nearly every script; fall back to an exact match when it does not.
   const caseless = lowered.length === joined.length;
@@ -42,9 +44,10 @@ export function phraseSpans(block: TextBlock, phrase: string, measure: Measure):
   const spans: PhraseSpan[] = [];
   let offset = 0;
   block.lines.forEach((line, index) => {
+    offset += separators[index]!.length;
     const from = Math.max(at, offset) - offset;
     const to = Math.min(end, offset + line.text.length) - offset;
-    offset += line.text.length + 1;
+    offset += line.text.length;
     if (to <= from) return;
     const lead = line.text.slice(0, from);
     const text = line.text.slice(from, to).trim();

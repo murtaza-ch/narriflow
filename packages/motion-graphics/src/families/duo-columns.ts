@@ -38,8 +38,11 @@ import {
 
 /**
  * duo-columns: two vertical values compared from the same baseline (families.md §4). Both columns
- * share one scale from zero; a negative value draws no column. A column whose label and value are
- * both empty collapses and the other centres; a value without a label is captioned "Bar n".
+ * share one scale from zero, and every column is drawn at its true scaled height, however short.
+ * families.md defines no signed columns, so a negative value clamps to zero for the geometry (no
+ * column; the classic keeps its empty track) while its readout still shows the typed value and the
+ * answer badge uses the signed values. A column whose label and value are both empty collapses and
+ * the other centres; a value without a label is captioned "Bar n".
  *
  * `duo-bar-chart-classic` (OpusClip's Duo bar chart): two tall tracked columns fill upward from one
  * baseline, values counting up above the tracks and labels below. With a `%` unit and values up to
@@ -89,6 +92,7 @@ function scaleMax(cols: readonly Column[], unit: string, percentScale: boolean):
   return percentScale && unit.trim() === "%" && top <= 100 ? 100 : top;
 }
 
+/** A column's height as a share of the full track: its value over the scale, negatives clamped to 0. */
 const share = (col: Column, max: number): number => (max > 0 ? Math.min(1, Math.max(0, (col.value.number?.value ?? 0) / max)) : 0);
 
 /** Column centre x for `index` of `count` columns. */
@@ -312,18 +316,19 @@ function twoBarsOneAnswer(input: GraphicBuildInput): GraphicBuildResult {
     const height = fullHeight * share(col, max);
     const tip = baseY - height;
     if (height > 0.5) {
-      // Rounded on top, nearly square where it stands on the rule; never shorter than its rounding.
-      const foot = 8 * u;
-      const drawn = Math.max(height, width / 2 + foot);
+      // Rounded on top, nearly square where it stands on the rule. The column keeps its data height:
+      // a short one shrinks its corners to fit, so its top is the tip the value rides.
+      const foot = Math.min(8 * u, height / 2);
+      const cap = Math.min(width / 2, height - foot);
       pieces.push({
         id: `bar:${col.n}`,
         kind: "shape",
         z: Z.fill,
         fromMs,
         toMs,
-        track: at(x - width / 2, baseY - drawn),
-        clip: growClip({ x1: x - width / 2 - 1, y1: baseY - drawn - 1, x2: x + width / 2 + 1, y2: baseY }, "bottom", grow, outroSpan(ph, 0, 0.3)),
-        path: roundedRectPath(0, 0, width, drawn, [width / 2, width / 2, foot, foot]),
+        track: at(x - width / 2, tip),
+        clip: growClip({ x1: x - width / 2 - 1, y1: tip - 1, x2: x + width / 2 + 1, y2: baseY }, "bottom", grow, outroSpan(ph, 0, 0.3)),
+        path: roundedRectPath(0, 0, width, height, [cap, cap, foot, foot]),
         fill: { colour: index === b.cols.length - 1 && b.cols.length === 2 ? accent : mixColour(accent, panelColour, 0.5) },
       });
     }

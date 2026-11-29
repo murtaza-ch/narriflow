@@ -74,7 +74,8 @@ const META = { size: 34, min: 26 } as const;
 const COMMENT = { gap: 24, size: 46, min: 46, lines: 3, lineHeight: 1.24 } as const;
 const REPLY = { gap: 28, size: 38, lines: 3, lineHeight: 1.24, ruleWidth: 6, indent: 26 } as const;
 const DOTS = { radius: 7, spacing: 22, bounce: 7, periodMs: 360, typingMs: 520, minHoldMs: 1400 } as const;
-const Z = { card: 0, rule: 1, avatar: 1, text: 3 } as const;
+// The avatar image slot (disc and initials) draws above every other piece (spec 2.6).
+const Z = { card: 0, rule: 1, text: 3, avatar: 20 } as const;
 const TIMING = { introMs: 520, outroMs: 300 } as const;
 
 const avatarTracks = ({ backing, foreground }: { backing: Track; foreground: Track }) => ({ track: backing, inkTrack: foreground });

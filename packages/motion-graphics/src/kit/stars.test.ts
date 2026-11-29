@@ -22,10 +22,11 @@ describe("rating", () => {
     expect(ratingReadout(field("4.75"))).toBe("4.75");
     expect(ratingReadout(field("987"))).toBe("5.0");
     expect(ratingReadout(field("-3"))).toBe("0.0");
-    expect(ratingReadout(field("5/5"))).toBe("5.0");
     expect(ratingReadout(field("4.8 stars"))).toBe("4.8");
     expect(ratingReadout(field(""))).toBe("");
-    expect(ratingReadout(field("great"))).toBe("");
+    // Text without a number reads as the stars draw it (the fallback score).
+    expect(ratingReadout(field("great"))).toBe("5.0");
+    expect(ratingValue(field("5/5"))).toBe(5);
   });
 });
 

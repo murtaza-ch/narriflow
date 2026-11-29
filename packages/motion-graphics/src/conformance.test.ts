@@ -16,7 +16,7 @@ import {
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
-import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred, parityBreachAt, translucentStackAt } from "./kit";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, imageSlotOf, isBlurred, parityBreachAt, translucentStackAt } from "./kit";
 import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
 
 /**
@@ -24,7 +24,8 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * template a later wave adds is checked the moment its row lands. For every template × aspect ×
  * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
  * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
- * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, an
+ * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images and every image
+ * slot's pieces (`imageSlotOf`) topmost, an
  * intro that starts hidden and an outro that ends hidden, and no stacked translucency at any 60 fps
  * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
  * included, unless an opaque fill painted between covers the overlap) and the two Studio/export
@@ -65,6 +66,8 @@ type FieldSet = (typeof FIELD_SETS)[number];
 const FROM_MS = 1234;
 const EPS = 0.5;
 const VENDORED = new Set<string>(CAPTION_FONT_FACES.map((face) => face.name));
+/** Number field text that holds no valid number: each must resolve to the field's default. */
+const INVALID_NUMBERS = ["abc", "1e999", "NaN", "--3", "5/5", "🔥", "Infinity", "4.8/5"] as const;
 const INTL = ["مرحبا بكم جميعا في هذه القناة الرائعة", "这是一个关于剪辑的非常好的问题吗", "Big win 🔥🚀 👨‍👩‍👧‍👦 thanks"] as const;
 
 const familyOf = (template: GraphicTemplateSpec) => findMotionGraphicFamily(template.family)!;
@@ -147,6 +150,14 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   const isImage = (piece: Piece) => (piece as { kind: string }).kind === "image";
   const lowestImage = Math.min(...pieces.filter(isImage).map((piece) => piece.z));
   if (pieces.some((piece) => !isImage(piece) && piece.z > lowestImage)) out.push(`${where}: image not topmost`);
+  // Every image slot is drawn through the slot API (its placeholder now, the image with ticket 10),
+  // and its pieces sit above every other piece of the graphic, so an uploaded image lands on top.
+  const imageKeys = new Set(familyOf(template).fields.filter((field) => field.kind === "image").map((field) => field.key));
+  const slotPieces = pieces.filter((piece) => imageKeys.has(imageSlotOf(piece) ?? ""));
+  for (const key of imageKeys) if (!slotPieces.some((piece) => imageSlotOf(piece) === key)) out.push(`${where}: image slot ${key} not drawn through the slot API`);
+  const lowestSlot = Math.min(...slotPieces.map((piece) => piece.z));
+  const coveringSlot = pieces.filter((piece) => !slotPieces.includes(piece) && piece.z >= lowestSlot);
+  if (coveringSlot.length > 0) out.push(`${where}: image slot not topmost (z ${lowestSlot}): ${coveringSlot.map((piece) => `${piece.id} z ${piece.z}`).join(", ")}`);
 
   const painted = sceneBoundsOver(pieces, instants(FROM_MS, toMs), measure);
   if (!painted || !inside(painted, aspect.width, aspect.height)) out.push(`${where}: painted bounds ${JSON.stringify(painted)} leave the canvas`);
@@ -272,6 +283,21 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
     const lifted = build(template, aspect, duration, {}, fakeMeasure, 2 * MOTION_GRAPHIC_Z_BAND)!;
     const base = build(template, aspect, duration)!;
     expect(lifted.pieces.map((piece) => piece.z)).toEqual(base.pieces.map((piece) => piece.z + 2 * MOTION_GRAPHIC_Z_BAND));
+  });
+
+  test("an invalid number builds exactly as its resolved default: geometry and readouts agree", () => {
+    const aspect = ASPECTS[0];
+    const duration = motionGraphicTemplateDurationSec(template);
+    const pieces = (fields: Record<string, string>) => build(template, aspect, duration, { fields })!.pieces;
+    const base = pieces({});
+    const differs: string[] = [];
+    for (const field of textFields(template).filter((candidate) => candidate.kind === "number")) {
+      const resolved = template.defaults.fields?.[field.key] ?? field.default;
+      // Also against a stored valid value, so the fallback is the default, not whatever was there before.
+      if (Bun.deepEquals(pieces({ [field.key]: resolved }), base) === false) differs.push(`${field.key}: default`);
+      for (const invalid of INVALID_NUMBERS) if (!Bun.deepEquals(pieces({ [field.key]: invalid }), base)) differs.push(`${field.key} = ${JSON.stringify(invalid)}`);
+    }
+    expect(differs).toEqual([]);
   });
 
   test("every field, colour slot and font slot changes the output", () => {

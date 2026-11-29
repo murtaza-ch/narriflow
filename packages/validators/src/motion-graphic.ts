@@ -252,21 +252,30 @@ export function cutGraphemes(text: string, maxChars: number): string {
 
 const NUMBER_RUN = /[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[-−]?\.\d+/u;
 
-/** The first number in `text` (lenient: `"$1,234.5k"`, `"+128%"`, `"2.4M"`), or null. */
+/**
+ * The number in `text`, or null when it holds none or is ambiguous. One finite number with a
+ * non-numeric prefix and suffix is a number (`"$1,234.5k"`, `"+128%"`, `"2.4M"`, `"4.8 stars"`);
+ * text with a second number, an exponent or a doubled sign is not (`"5/5"`, `"1e999"`, `"--3"`,
+ * `"Top 10 of 20"`), nor is text with no digits (`"abc"`, `"NaN"`, an emoji). Every number field
+ * reads its value through this one rule (families.md: invalid numbers use resolved defaults).
+ */
 export function parseGraphicNumber(text: string): ParsedGraphicNumber | null {
   const match = NUMBER_RUN.exec(text);
   if (!match) return null;
   const run = match[0];
+  const prefix = text.slice(0, match.index);
+  const suffix = text.slice(match.index + run.length);
+  if (/[\p{Nd}\-−]/u.test(prefix) || /\p{Nd}/u.test(suffix)) return null;
   const unsigned = run.replace(/^[-−]/u, "");
   const value = Number(unsigned.replaceAll(",", "")) * (unsigned.length === run.length ? 1 : -1);
   if (!Number.isFinite(value)) return null;
   const point = unsigned.indexOf(".");
   return {
-    prefix: text.slice(0, match.index),
+    prefix,
     value: Object.is(value, -0) ? 0 : value,
     decimals: point === -1 ? 0 : unsigned.length - point - 1,
     grouping: unsigned.includes(","),
-    suffix: text.slice(match.index + run.length),
+    suffix,
   };
 }
 
@@ -279,7 +288,8 @@ function isTextLayerFont(name: string | undefined): name is TextLayerFontFamily 
  * Stored keys the family does not declare are ignored; a missing field, font or colour takes the
  * template's default, then the family's. A stored empty field stays empty. Text is cut to the field's
  * `maxChars` graphemes (single-line fields lose their line breaks), number fields also expose the
- * parsed number, unknown fonts and malformed colours fall back to the defaults, and uploaded images
+ * parsed number (`parseGraphicNumber`; a nonblank value holding no valid number resolves to the
+ * default, text and number alike), unknown fonts and malformed colours fall back to the defaults, and uploaded images
  * are passed through for image fields only.
  */
 export function resolveMotionGraphic(
@@ -297,9 +307,17 @@ export function resolveMotionGraphic(
       continue;
     }
     const stored = Object.hasOwn(graphic.fields, spec.key) ? graphic.fields[spec.key] : undefined;
-    const raw = stored ?? template.defaults.fields?.[spec.key] ?? spec.default;
-    const text = cutGraphemes(spec.kind === "text" ? raw.replace(/\s*[\r\n]+\s*/gu, " ") : raw.replace(/\r\n?/gu, "\n"), spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
-    fields[spec.key] = { kind: spec.kind, text, number: spec.kind === "number" ? parseGraphicNumber(text) : null };
+    const fallback = template.defaults.fields?.[spec.key] ?? spec.default;
+    const cut = (raw: string) => cutGraphemes(spec.kind === "text" ? raw.replace(/\s*[\r\n]+\s*/gu, " ") : raw.replace(/\r\n?/gu, "\n"), spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
+    let text = cut(stored ?? fallback);
+    let number = spec.kind === "number" ? parseGraphicNumber(text) : null;
+    // An invalid number takes the resolved default, text and value together, so every readout and
+    // every drawn geometry agree; a blank stays blank (unset).
+    if (spec.kind === "number" && number === null && text.trim() !== "") {
+      text = cut(fallback);
+      number = parseGraphicNumber(text);
+    }
+    fields[spec.key] = { kind: spec.kind, text, number };
   }
 
   const fonts: { title?: TextLayerFontFamily; body?: TextLayerFontFamily } = {};
