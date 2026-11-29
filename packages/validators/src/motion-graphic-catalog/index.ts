@@ -4,6 +4,7 @@ import { commentCard } from "./comment-card";
 import { duoColumns } from "./duo-columns";
 import { followCard } from "./follow-card";
 import { horizontalBars } from "./horizontal-bars";
+import { identityLabel } from "./identity-label";
 import { imagePost } from "./image-post";
 import { imageSequence } from "./image-sequence";
 import { metricCard } from "./metric-card";
@@ -41,4 +42,5 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   factTip,
   quoteType,
   actionButton,
+  identityLabel,
 ];
