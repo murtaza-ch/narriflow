@@ -55,5 +55,15 @@
   "quote-type-big-word-pull-quote",
   "quote-type-coral-marker-quote",
   "quote-type-oversized-quote-mark",
-  "quote-type-underline-the-takeaway"
+  "quote-type-underline-the-takeaway",
+  "action-button-reply-prompt",
+  "action-button-bookmark-reminder",
+  "action-button-search-the-guide",
+  "action-button-learn-more-drawer",
+  "action-button-tap-to-join",
+  "action-button-download-dock",
+  "action-button-book-a-slot-window",
+  "action-button-shop-tag-hook",
+  "action-button-arrow-link-pill",
+  "action-button-press-play-lesson"
 ]
