@@ -152,10 +152,23 @@ describe("Which keys are shortcuts", () => {
     expect(owns("Delete", element("DIV", {}, true))).toBe(true);
   });
 
-  test("a focused button, slider or link owns Space, Enter and arrows, not the other shortcuts", () => {
-    for (const target of [element("BUTTON"), element("DIV", { role: "slider" }), element("DIV", { role: "button" }), element("A", { href: "/x" })]) {
-      for (const key of [" ", "Enter", "ArrowLeft", "ArrowRight", "Home"]) expect(owns(key, target)).toBe(true);
-      for (const key of ["d", "Delete", "Escape", "z"]) expect(owns(key, target)).toBe(false);
+  test("a native button or link owns Space and Enter only: arrows and Home/End still seek", () => {
+    for (const target of [element("BUTTON"), element("A", { href: "/x" })]) {
+      for (const key of [" ", "Enter"]) expect(owns(key, target)).toBe(true);
+      for (const key of ["ArrowLeft", "ArrowRight", "Home", "End", "d", "Delete", "Escape", "z"]) expect(owns(key, target)).toBe(false);
+    }
+  });
+
+  test("a slider or spinbutton owns its navigation keys only", () => {
+    for (const target of [element("DIV", { role: "slider" }), element("DIV", { role: "spinbutton" })]) {
+      for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]) expect(owns(key, target)).toBe(true);
+      for (const key of [" ", "d", "Delete"]) expect(owns(key, target)).toBe(false);
+    }
+  });
+
+  test("timeline chips, transcript words and other role=button elements own nothing: their own handlers take Enter/Space", () => {
+    for (const target of [element("DIV", { role: "button", tabindex: "0" }), element("SPAN", { role: "button", tabindex: "0" }), element("DIV", { tabindex: "0" })]) {
+      for (const key of [" ", "Enter", "ArrowLeft", "ArrowRight", "Home", "End", "Delete", "d"]) expect(owns(key, target)).toBe(false);
     }
   });
 

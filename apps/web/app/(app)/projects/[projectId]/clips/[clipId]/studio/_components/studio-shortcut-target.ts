@@ -1,14 +1,18 @@
 /**
- * Whether a key press belongs to what it was pressed on rather than to the Studio's shortcuts.
- * Text entry owns every key. A focused control (a button, a slider, a switch, a menu item, a tab, a
- * link) owns its activation and navigation keys: Space and Enter press it, arrows, Home/End and Page
- * keys move it. A handler that already took the key (`defaultPrevented`, like a colour slider's
- * arrows) owns it too. Everything else (D, Delete, Escape, ⌘Z, …) still reaches the shortcuts, so a
- * tile keeps focus after a click and Delete still removes what it added.
+ * Whether a key press belongs to what it was pressed on rather than to the Studio's shortcuts. Only
+ * elements that really use a key keep it:
+ * - text entry (inputs, including range inputs, textareas, selects, editable content) keeps every key;
+ * - a native button or link keeps Space and Enter, which press it;
+ * - a slider or spinbutton (the colour picker's channels, for example) keeps arrows, Home, End and Page keys;
+ * - a key another handler already took (`defaultPrevented`) is not a shortcut.
+ * Every other focusable element (a timeline chip, a transcript word, any `role="button"` that handles
+ * its own Enter/Space) leaves the rest to the shortcuts: arrows and Home/End still seek, and keys it
+ * does not handle still play. D, Delete, Escape and ⌘Z reach the shortcuts from anywhere but text entry.
  */
 
-const CONTROL_KEYS = new Set([" ", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
-const CONTROL_ROLES = new Set(["button", "slider", "switch", "checkbox", "radio", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "spinbutton", "link"]);
+const ACTIVATION_KEYS = new Set([" ", "Enter"]);
+const NAVIGATION_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+const RANGE_ROLES = new Set(["slider", "spinbutton"]);
 
 interface TargetLike {
   readonly tagName?: string;
@@ -21,10 +25,13 @@ function isTextEntry(target: TargetLike): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable === true;
 }
 
-function isControl(target: TargetLike): boolean {
-  if (target.tagName === "BUTTON" || (target.tagName === "A" && target.getAttribute?.("href") != null)) return true;
+function isNativeActivator(target: TargetLike): boolean {
+  return target.tagName === "BUTTON" || (target.tagName === "A" && target.getAttribute?.("href") != null);
+}
+
+function isRangeControl(target: TargetLike): boolean {
   const role = target.getAttribute?.("role");
-  return role != null && CONTROL_ROLES.has(role);
+  return role != null && RANGE_ROLES.has(role);
 }
 
 export function keyBelongsToTarget(event: { key: string; defaultPrevented: boolean; target: EventTarget | null }): boolean {
@@ -32,5 +39,7 @@ export function keyBelongsToTarget(event: { key: string; defaultPrevented: boole
   const target = event.target as TargetLike | null;
   if (!target) return false;
   if (isTextEntry(target)) return true;
-  return CONTROL_KEYS.has(event.key) && isControl(target);
+  if (ACTIVATION_KEYS.has(event.key)) return isNativeActivator(target);
+  if (NAVIGATION_KEYS.has(event.key)) return isRangeControl(target);
+  return false;
 }

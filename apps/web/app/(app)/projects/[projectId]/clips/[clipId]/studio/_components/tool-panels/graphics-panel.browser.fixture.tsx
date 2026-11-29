@@ -32,17 +32,39 @@ let ColorField: typeof import("./color-field").ColorField;
 let showGraphicsPanelView: typeof import("../graphics-panel-view").showGraphicsPanelView;
 let keyBelongsToTarget: typeof import("../studio-shortcut-target").keyBelongsToTarget;
 let ChakraProvider: typeof import("@chakra-ui/react").ChakraProvider;
+let Box: typeof import("@chakra-ui/react").Box;
 let system: typeof import("@narriflow/ui/theme").system;
 let createRoot: typeof import("react-dom/client").createRoot;
 let root: Root | null = null;
 
-/** The shell's playback shortcut, behind the same gate the shell uses. */
+/** The shell's playback and seeking shortcuts (studio-shell.tsx), behind the same gate the shell uses. */
 const togglePlay = mock(() => {});
+const shellSeek = mock((_to: number) => {});
+const PLAYHEAD = 10;
+const DURATION = 60;
 function shellKeys(event: KeyboardEvent) {
   if (keyBelongsToTarget(event)) return;
-  if (event.key === " ") {
-    event.preventDefault();
-    togglePlay();
+  switch (event.key) {
+    case " ":
+      event.preventDefault();
+      togglePlay();
+      break;
+    case "ArrowRight":
+      event.preventDefault();
+      shellSeek(PLAYHEAD + (event.shiftKey ? 5 : 1 / 30));
+      break;
+    case "ArrowLeft":
+      event.preventDefault();
+      shellSeek(PLAYHEAD - (event.shiftKey ? 5 : 1 / 30));
+      break;
+    case "Home":
+      event.preventDefault();
+      shellSeek(0);
+      break;
+    case "End":
+      event.preventDefault();
+      shellSeek(DURATION);
+      break;
   }
 }
 
@@ -59,7 +81,7 @@ beforeAll(async () => {
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   ({ createRoot } = await import("react-dom/client"));
-  ({ ChakraProvider } = await import("@chakra-ui/react"));
+  ({ ChakraProvider, Box } = await import("@chakra-ui/react"));
   ({ system } = await import("@narriflow/ui/theme"));
   ({ GraphicsPanel } = await import("./graphics-panel"));
   ({ ColorField } = await import("./color-field"));
@@ -76,7 +98,7 @@ afterEach(async () => {
   studio.selectedMotionGraphicId = null;
   studio.clipInfo = { canUseMotionGraphics: true };
   studio.upgradePrompts = { motionGraphics: null };
-  for (const fn of [studio.setStudioEdits, studio.endCoalesce, studio.selectMotionGraphic, studio.removeMotionGraphic, studio.seekTo, openUpgrade, togglePlay]) fn.mockReset();
+  for (const fn of [studio.setStudioEdits, studio.endCoalesce, studio.selectMotionGraphic, studio.removeMotionGraphic, studio.seekTo, openUpgrade, togglePlay, shellSeek]) fn.mockReset();
 });
 afterAll(() => browser.happyDOM.abort());
 
@@ -172,4 +194,106 @@ test("closing the colour picker ends the colour edit", async () => {
   await act(async () => trigger.click());
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   expect(onChangeEnd).toHaveBeenCalledTimes(1);
+});
+
+/** A key on a focused element, as the browser sends it (keydown only: no activation here). */
+async function key(target: Element, name: string, init: { shiftKey?: boolean } = {}) {
+  (target as unknown as HTMLElement).focus();
+  const event = new browser.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init });
+  await act(async () => {
+    target.dispatchEvent(event as unknown as Event);
+  });
+  return event;
+}
+
+/**
+ * The focusable elements the Studio already had, with their own key handlers as they are in the
+ * source: a timeline text chip (timeline.tsx: a role=button div that takes Enter/Space to select) and
+ * a transcript word (word-utterance.tsx: a role=button span that takes Enter/F2 to edit, Space to seek).
+ */
+function ExistingFocusables({ onChip, onWord }: { onChip: () => void; onWord: (key: string) => void }) {
+  return (
+    <div>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-label="Text chip"
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          event.stopPropagation();
+          onChip();
+        }}
+      />
+      <Box
+        as="span"
+        role="button"
+        tabIndex={0}
+        aria-label="Transcript word"
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === "F2" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            onWord(event.key);
+          }
+        }}
+      >
+        word
+      </Box>
+      <Box role="slider" tabIndex={0} aria-label="Hue" aria-valuenow={0} />
+    </div>
+  );
+}
+
+const byLabel = (label: string) => {
+  const found = browser.document.querySelector(`[aria-label="${label}"]`);
+  if (!found) throw new Error(`no element "${label}"`);
+  return found as unknown as Element;
+};
+
+test("a focused timeline chip keeps its Enter/Space, and arrows, Shift+arrows and Home/End still seek", async () => {
+  const onChip = mock(() => {});
+  await mount(<ExistingFocusables onChip={onChip} onWord={() => {}} />);
+  const chip = byLabel("Text chip");
+  await key(chip, "Enter");
+  await key(chip, " ");
+  expect(onChip).toHaveBeenCalledTimes(2);
+  expect(togglePlay).not.toHaveBeenCalled();
+  await key(chip, "ArrowRight");
+  await key(chip, "ArrowLeft", { shiftKey: true });
+  await key(chip, "Home");
+  await key(chip, "End");
+  expect(shellSeek.mock.calls.map(([to]) => to)).toEqual([PLAYHEAD + 1 / 30, PLAYHEAD - 5, 0, DURATION]);
+});
+
+test("a focused transcript word keeps Enter and Space, and arrows and Home/End still seek", async () => {
+  const onWord = mock((_key: string) => {});
+  await mount(<ExistingFocusables onChip={() => {}} onWord={onWord} />);
+  const word = byLabel("Transcript word");
+  await key(word, "Enter");
+  await key(word, " ");
+  expect(onWord.mock.calls.map(([name]) => name)).toEqual(["Enter", " "]);
+  await key(word, "ArrowLeft");
+  await key(word, "End");
+  expect(shellSeek.mock.calls.map(([to]) => to)).toEqual([PLAYHEAD - 1 / 30, DURATION]);
+  expect(togglePlay).not.toHaveBeenCalled();
+});
+
+test("a focused tile takes Space and Enter, but its arrows and Home/End still seek", async () => {
+  showGraphicsPanelView("library");
+  await mount(<GraphicsPanel />);
+  const tile = button(`Add ${template.name}`);
+  await key(tile, "ArrowRight");
+  await key(tile, "Home");
+  expect(shellSeek.mock.calls.map(([to]) => to)).toEqual([PLAYHEAD + 1 / 30, 0]);
+  const space = await key(tile, " ");
+  expect(space.defaultPrevented).toBe(false);
+  expect(togglePlay).not.toHaveBeenCalled();
+});
+
+test("a focused slider keeps its arrows and Home/End: no seeking", async () => {
+  await mount(<ExistingFocusables onChip={() => {}} onWord={() => {}} />);
+  const slider = byLabel("Hue");
+  for (const name of ["ArrowLeft", "ArrowRight", "Home", "End"]) await key(slider, name);
+  expect(shellSeek).not.toHaveBeenCalled();
 });
