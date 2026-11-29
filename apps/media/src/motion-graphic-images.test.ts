@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { evaluatePiece, type ImagePiece } from "@narriflow/caption-scene";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND } from "@narriflow/motion-graphics";
-import { DEFAULT_CAPTION_PRESET, type FrameRate, studioMotionGraphicSchema } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, findMotionGraphicFamily, type FrameRate, motionGraphicTemplateDurationSec, motionGraphicTemplates, studioMotionGraphicSchema } from "@narriflow/validators";
 import { assScript } from "./caption-ass";
 import { SceneMeasurer } from "./caption-scene-ass";
 import { motionGraphicStageFilters } from "./composition-ffmpeg-adapter";
@@ -79,8 +79,14 @@ function splitOutsideQuotes(chain: string): string[] {
 }
 
 /** What FFmpeg composites on frame k of the main stream: the picture's rect and opacity, or null. */
+const filtersOf = new WeakMap<MotionGraphicImageOverlay, string[]>();
 function composited(overlay: MotionGraphicImageOverlay, k: number): { left: number; top: number; width: number; height: number; alpha: number } | null {
-  const [branch, blend] = imageOverlayFilters(overlay, "/in.png", "[main]", "[out]", "[img]");
+  let filters = filtersOf.get(overlay);
+  if (!filters) {
+    filters = imageOverlayFilters(overlay, "/in.png", "[main]", "[out]", "[img]");
+    filtersOf.set(overlay, filters);
+  }
+  const [branch, blend] = filters;
   const option = (filter: string, name: string) => new RegExp(`${name}='([^']*)'`).exec(filter)?.[1];
   const { numerator: n, denominator: d } = overlay.rate;
   const mainT = (k * d) / n;
@@ -178,6 +184,24 @@ describe("Motion Graphic image parity: Studio pose vs export filters", () => {
     expect(images).toHaveLength(1);
     expect(images[0]!.mask).toBe("circle");
     expect(expectParity(images[0]!, rate)).toBeGreaterThan(80);
+  });
+
+  // Every catalogue template with image slots (avatars and photos), every slot uploaded, as built with real measurement.
+  const withSlots = motionGraphicTemplates.filter((template) => findMotionGraphicFamily(template.family)!.fields.some((field) => field.kind === "image"));
+  test("the catalogue has photo and avatar templates to check", () => {
+    expect(withSlots.length).toBeGreaterThan(5);
+  });
+  test.each(withSlots.map((template) => [template.id, template] as const))("%s: every uploaded slot's every frame at every rate", (_id, template) => {
+    const images = Object.fromEntries(findMotionGraphicFamily(template.family)!.fields.filter((field) => field.kind === "image").map((field, index) => [field.key, { kind: "visual_asset", id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, fingerprint: "ab".repeat(32) }]));
+    const durationMs = motionGraphicTemplateDurationSec(template) * 1000;
+    const graphic = studioMotionGraphicSchema.parse({ id: "g", templateId: template.id, startSec: 0, endSec: durationMs / 1000, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: template.defaults.scale ?? 1, images });
+    const measurer = new SceneMeasurer({ notices: new Map(), omitted: new Map() }, new Set(), null, true);
+    for (const canvas of [{ width: 1080, height: 1920 }, { width: 1920, height: 1080 }]) {
+      const built = buildMotionGraphic(graphic, { canvas, measure: measurer.measure, fromMs: 250.5, toMs: 250.5 + durationMs, zBase: 0 })!;
+      const pieces = built.pieces.filter((piece): piece is ImagePiece => piece.kind === "image");
+      expect(new Set(pieces.map((piece) => piece.slot))).toEqual(new Set(Object.keys(images)));
+      for (const rate of RATES) for (const piece of pieces) expectParity(piece, rate);
+    }
   });
 
   test("an image is cut at inserted scenes like any piece: nothing drawn inside the window", () => {

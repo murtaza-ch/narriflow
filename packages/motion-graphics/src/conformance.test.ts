@@ -12,6 +12,7 @@ import {
   motionGraphicTemplateDurationSec,
   motionGraphicTemplates,
   findMotionGraphicFamily,
+  parseGraphicNumber,
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
@@ -152,7 +153,11 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
     const problem = piece.kind === "image" ? imagePieceProblem(piece) : null;
     if (problem) out.push(`${where}: ${problem}`);
   }
-  if (withImages && pieces.filter((piece) => piece.kind === "image").length !== imageFields(template).length) out.push(`${where}: not every uploaded image slot draws its image`);
+  if (withImages) {
+    const drawn = new Set(pieces.flatMap((piece) => (piece.kind === "image" ? [piece.slot] : [])));
+    const missing = imageFields(template).filter((field) => !drawn.has(field.key)).map((field) => field.key);
+    if (missing.length > 0) out.push(`${where}: uploaded image slots draw no image: ${missing.join(", ")}`);
+  }
 
   const painted = sceneBoundsOver(pieces, instants(FROM_MS, toMs), measure);
   if (!painted || !inside(painted, aspect.width, aspect.height)) out.push(`${where}: painted bounds ${JSON.stringify(painted)} leave the canvas`);
@@ -175,6 +180,80 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   if (leaving.length > 0) out.push(`${where}: visible at the last instant: ${leaving.join(", ")}`);
   return out;
 }
+
+/**
+ * Values that must change a number field's output: one far outside any family's range, and one that
+ * differs from the resolved default but parses inside it (half the default, or 1 for a zero default),
+ * so a field a program clamps (a rating already at its maximum) still has to show its effect.
+ */
+function numberProbes(text: string): string[] {
+  const parsed = parseGraphicNumber(text);
+  const value = parsed?.value ?? 0;
+  const alternative = value !== 0 ? Math.round((value / 2) * 100) / 100 : 1;
+  return ["987", `${parsed?.prefix ?? ""}${alternative}${parsed?.suffix ?? ""}`];
+}
+
+/**
+ * The text, number, colour and font slots whose probe values leave `pieces` unchanged. A text field
+ * must change for every probe (also one keeping its first grapheme: a name must be drawn, not only
+ * abbreviated); a number field for at least one of `numberProbes`.
+ */
+function unchangedSlots(template: GraphicTemplateSpec, pieces: (overrides: Partial<MotionGraphicBuildInput>) => Piece[]): string[] {
+  const base = pieces({});
+  const family = familyOf(template);
+  const unchanged: string[] = [];
+  const same = (overrides: Partial<MotionGraphicBuildInput>) => Bun.deepEquals(pieces(overrides), base);
+  for (const field of textFields(template)) {
+    const resolved = template.defaults.fields?.[field.key] ?? field.default;
+    if (field.kind === "number") {
+      const probes = numberProbes(resolved);
+      if (probes.every((probe) => same({ fields: { [field.key]: probe } }))) unchanged.push(`field ${field.key} = ${probes.map((probe) => JSON.stringify(probe)).join(" or ")}`);
+      continue;
+    }
+    // A different value, and one that keeps the first grapheme (same initials, same first letter).
+    const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(resolved)][0]?.segment ?? "";
+    for (const probe of ["Changed text", `${first}zqx`]) if (same({ fields: { [field.key]: probe } })) unchanged.push(`field ${field.key} = ${JSON.stringify(probe)}`);
+  }
+  // An upload in an image slot draws that slot's image piece.
+  for (const field of imageFields(template)) {
+    if (!pieces({ images: { [field.key]: uploads(template)[field.key]! } }).some((piece) => piece.kind === "image" && piece.slot === field.key)) unchanged.push(`image ${field.key}`);
+  }
+  for (const slot of family.colours) if (same({ colours: { [slot.key]: "#123456" } })) unchanged.push(`colour ${slot.key}`);
+  for (const role of ["title", "body"] as const) {
+    if (!family.fonts[role]) continue;
+    const current = template.defaults.fonts?.[role] ?? family.fonts[role]!.default;
+    const other = TEXT_LAYER_FONT_FAMILIES.find((name) => name !== current && (name === "Anton" || name === "Playfair Display"))!;
+    if (same({ fonts: { [role]: other } })) unchanged.push(`font ${role}`);
+  }
+  return unchanged;
+}
+
+describe("the every-slot-changes-output probe", () => {
+  test("a number field gets an in-range alternative to its default", () => {
+    expect(numberProbes("5")).toEqual(["987", "2.5"]);
+    expect(numberProbes("$1.2M")).toEqual(["987", "$0.6M"]);
+    expect(numberProbes("0")).toEqual(["987", "1"]);
+  });
+
+  test("still catches a number or text field the program ignores", () => {
+    const aspect = ASPECTS[0];
+    const cases = [
+      ["google-review-classic", "rating"],
+      ["big-number-classic", "value"],
+      ["google-review-classic", "name"],
+    ] as const;
+    for (const [id, key] of cases) {
+      const template = motionGraphicTemplates.find((candidate) => candidate.id === id)!;
+      const duration = motionGraphicTemplateDurationSec(template);
+      // A build that drops the field's value: the program never sees it, as if it did nothing with it.
+      const deaf = (overrides: Partial<MotionGraphicBuildInput>) => {
+        const { [key]: _dropped, ...fields } = overrides.fields ?? {};
+        return build(template, aspect, duration, { ...overrides, fields })!.pieces;
+      };
+      expect(unchangedSlots(template, deaf).some((slot) => slot.startsWith(`field ${key} `))).toBe(true);
+    }
+  });
+});
 
 describe("Motion Graphic registry", () => {
   test("every catalogue family has a program, and every program a catalogue family", () => {
@@ -218,34 +297,6 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
   test("every field, colour slot and font slot changes the output", () => {
     const aspect = ASPECTS[0];
     const duration = motionGraphicTemplateDurationSec(template);
-    const base = build(template, aspect, duration)!.pieces;
-    const family = familyOf(template);
-    const unchanged: string[] = [];
-    const resolvedDefault = (field: GraphicFieldSpec) => template.defaults.fields?.[field.key] ?? field.default;
-    for (const field of textFields(template)) {
-      // A different value, and one that keeps the first grapheme (same initials, same first letter).
-      const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(resolvedDefault(field))][0]?.segment ?? "";
-      const probes = field.kind === "number" ? ["987"] : ["Changed text", `${first}zqx`];
-      for (const probe of probes) {
-        const pieces = build(template, aspect, duration, { fields: { [field.key]: probe } })!.pieces;
-        if (Bun.deepEquals(pieces, base)) unchanged.push(`field ${field.key} = ${JSON.stringify(probe)}`);
-      }
-    }
-    for (const field of imageFields(template)) {
-      const pieces = build(template, aspect, duration, { images: { [field.key]: uploads(template)[field.key]! } })!.pieces;
-      if (!pieces.some((piece) => piece.kind === "image" && piece.slot === field.key)) unchanged.push(`image ${field.key}`);
-    }
-    for (const slot of family.colours) {
-      const pieces = build(template, aspect, duration, { colours: { [slot.key]: "#123456" } })!.pieces;
-      if (Bun.deepEquals(pieces, base)) unchanged.push(`colour ${slot.key}`);
-    }
-    for (const role of ["title", "body"] as const) {
-      if (!family.fonts[role]) continue;
-      const current = template.defaults.fonts?.[role] ?? family.fonts[role]!.default;
-      const other = TEXT_LAYER_FONT_FAMILIES.find((name) => name !== current && (name === "Anton" || name === "Playfair Display"))!;
-      const pieces = build(template, aspect, duration, { fonts: { [role]: other } })!.pieces;
-      if (Bun.deepEquals(pieces, base)) unchanged.push(`font ${role}`);
-    }
-    expect(unchanged).toEqual([]);
+    expect(unchangedSlots(template, (overrides) => build(template, aspect, duration, overrides)!.pieces)).toEqual([]);
   });
 });

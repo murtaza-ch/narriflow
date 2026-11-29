@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test",
     "cards:render": "bun scripts/caption-cards/render.ts",
+    "graphics:render": "bun scripts/motion-graphic-previews/render.ts",
     "clean": "rm -rf .next",
     "dev:preview": "next dev"
   },
