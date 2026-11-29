@@ -6,4 +6,5 @@ export * from "./motion";
 export * from "./number";
 export * from "./panel";
 export * from "./phases";
+export * from "./stacking";
 export * from "./text";
