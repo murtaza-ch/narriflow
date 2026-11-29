@@ -46,6 +46,36 @@ export function studioEditsWithoutMotionGraphics(edits: StudioEdits): StudioEdit
   return edits.motionGraphics.length === 0 ? edits : { ...edits, motionGraphics: [] };
 }
 
+/** What a refused removal tells the user; the menu stays open and nothing is exported. */
+export function motionGraphicsRemovalRefusal(reason: "starting" | "read-only" | "conflict" | "closed"): string {
+  switch (reason) {
+    case "read-only":
+      return "This tab is view-only. Take over editing here to remove the motion graphics.";
+    case "conflict":
+      return "This clip changed somewhere else. Resolve the save conflict, then try again.";
+    case "starting":
+      return "The editor is still loading. Try again in a moment.";
+    case "closed":
+      return "The editor is closed. Reload to keep editing.";
+  }
+}
+
+/**
+ * "Remove motion graphics (and export)": removes them with one undoable write, and exports only when
+ * that write was accepted and nothing else blocks the export. A refused write exports nothing.
+ */
+export async function removeMotionGraphicsThenExport(input: {
+  remove: () => { accepted: true } | { accepted: false; reason: "starting" | "read-only" | "conflict" | "closed" };
+  canExport: boolean;
+  exportNow: () => unknown;
+}): Promise<{ outcome: "exported" | "removed" } | { outcome: "refused"; message: string }> {
+  const receipt = input.remove();
+  if (!receipt.accepted) return { outcome: "refused", message: motionGraphicsRemovalRefusal(receipt.reason) };
+  if (!input.canExport) return { outcome: "removed" };
+  await input.exportNow();
+  return { outcome: "exported" };
+}
+
 export function canSubmitStudioExport(input: {
   compositionPlanStatus: StudioCompositionPlanStatus;
   exportState: StudioExportState;

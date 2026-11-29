@@ -19,6 +19,7 @@ import { StudioLockGem } from "./studio-lock-gem";
 import { resolutionAction } from "./studio-upgrade";
 import {
   canSubmitStudioExport,
+  removeMotionGraphicsThenExport,
   studioEditsWithoutMotionGraphics,
   studioExportBlockReason,
   studioExportMotionGraphicsLocked,
@@ -96,6 +97,7 @@ export function ExportLockNotice({
   removeLabel,
   onRemove,
   onUpgrade,
+  refusal,
 }: {
   /** What the clip uses, in a sentence: "motion", "motion graphics". */
   feature: string;
@@ -103,6 +105,8 @@ export function ExportLockNotice({
   removeLabel: string;
   onRemove: () => void;
   onUpgrade: (() => void) | null;
+  /** Why the last remove was refused (view-only tab, conflict, …); shown under the actions. */
+  refusal?: string | null;
 }) {
   const action = {
     as: "button" as const,
@@ -126,6 +130,11 @@ export function ExportLockNotice({
           </Box>
         ) : null}
       </Flex>
+      {refusal ? (
+        <Text mt="1.5" color="studio.fg">
+          {refusal}
+        </Text>
+      ) : null}
     </Box>
   );
 }
@@ -152,6 +161,7 @@ export function StudioExportMenu() {
   const motionGraphicsLocked = studioExportMotionGraphicsLocked(editorDocument, clipInfo.canUseMotionGraphics);
   const motionGraphicsPrompt = upgradePrompts.motionGraphics;
   const [open, setOpen] = useState(false);
+  const [removalRefusal, setRemovalRefusal] = useState<string | null>(null);
   const [selection, setSelection] = useState(() => defaultSelection(aspectRatio));
   const [resolution, setResolution] = useState<"720p" | "1080p">(() =>
     clipInfo.can1080pExport ? "1080p" : "720p",
@@ -188,10 +198,16 @@ export function StudioExportMenu() {
 
   /** One undoable store write, then the export saves that revision and submits it. */
   async function removeMotionGraphicsAndExport() {
-    setStudioEdits(studioEditsWithoutMotionGraphics);
-    if (!canSubmitWithoutGraphics) return;
-    setOpen(false);
-    await handleExport({ aspectRatios: selected, resolution });
+    setRemovalRefusal(null);
+    const result = await removeMotionGraphicsThenExport({
+      remove: () => setStudioEdits(studioEditsWithoutMotionGraphics),
+      canExport: canSubmitWithoutGraphics,
+      exportNow: () => {
+        setOpen(false);
+        return handleExport({ aspectRatios: selected, resolution });
+      },
+    });
+    if (result.outcome === "refused") setRemovalRefusal(result.message);
   }
 
   return (
@@ -319,6 +335,7 @@ export function StudioExportMenu() {
                 feature="motion graphics"
                 planName={motionGraphicsPrompt?.tier ? PLAN_CATALOG[motionGraphicsPrompt.tier].name : null}
                 removeLabel={canSubmitWithoutGraphics ? "Remove motion graphics and export" : "Remove motion graphics"}
+                refusal={removalRefusal}
                 onRemove={() => void removeMotionGraphicsAndExport()}
                 onUpgrade={
                   motionGraphicsPrompt?.tier
