@@ -33,6 +33,8 @@ export const metricCard: MotionGraphicFamilyEntry = {
       defaults: {
         fields: { value: "2.4", suffix: "M", label: "views in 30 days", change: "+128%" },
         fonts: { title: "DM Serif Display", body: "Inter" },
+        // OpusClip's Big number: a black change badge on the white card.
+        colours: { accent: "#111111" },
         centerX: 50,
         centerY: 50,
         scale: 1,

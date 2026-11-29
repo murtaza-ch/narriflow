@@ -96,7 +96,8 @@ describe("resolveMotionGraphic", () => {
     for (const field of family.fields) expect(resolved.fields[field.key]!.text).toBe(template.defaults.fields?.[field.key] ?? field.default);
     // The template's title font overrides the family's; the body font is the family's.
     expect(resolved.fonts).toEqual({ title: "DM Serif Display", body: family.fonts.body!.default });
-    expect(resolved.colours).toEqual(Object.fromEntries(family.colours.map((slot) => [slot.key, slot.default])));
+    // The template's accent overrides the family's; the other colours are the family's.
+    expect(resolved.colours).toEqual({ ...Object.fromEntries(family.colours.map((slot) => [slot.key, slot.default])), accent: "#111111" });
     expect(resolved.images).toEqual({});
     // A template override of an empty-defaulted field: the parity Reply to comment hides the reply.
     const reply = resolveMotionGraphic(graphic({ templateId: "reply-to-comment-classic" }))!;

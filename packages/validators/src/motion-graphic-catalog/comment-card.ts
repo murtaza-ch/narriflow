@@ -30,8 +30,14 @@ export const commentCard: MotionGraphicFamilyEntry = {
       name: "Reply to comment",
       category: "social",
       keywords: ["reply", "comment", "question", "viewer"],
-      // OpusClip's card shows the context line and the comment only; a typed reply still draws.
-      defaults: { fields: { reply: "", meta: "Reply to Alex's comment" }, centerX: 50, centerY: 50, scale: 1 },
+      // OpusClip's card is a white bubble with the context line and the comment only; a typed reply still draws.
+      defaults: {
+        fields: { reply: "", meta: "Reply to Alex's comment" },
+        colours: { panel: "#FFFFFF", text: "#161823" },
+        centerX: 50,
+        centerY: 50,
+        scale: 1,
+      },
     },
   ],
 };
