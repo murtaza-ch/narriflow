@@ -7,10 +7,12 @@ import {
   combine,
   contrastText,
   fade,
+  fadeFrames,
   fadeScale,
   graphicFace,
   icon,
   type IconName,
+  inTurn,
   introSpan,
   layeredTracks,
   lineAnchor,
@@ -22,8 +24,10 @@ import {
   phases,
   photoSlot,
   pop,
+  popOpaque,
   restBox,
   rise,
+  shrinkOpaque,
   shrink,
   sink,
   softShadow,
@@ -156,24 +160,31 @@ function tweetCardPhoto(input: GraphicBuildInput): GraphicBuildResult {
   const nameBaseline = avatarCentre.y - stackH / 2 + nameCap;
   const enter = (start: number): Step => ({ move: rise(14 * u), beat: introSpan(ph, start, start + 0.36) });
   const nameLine = name.lines[0];
+  const identity: Piece[] = [];
   if (nameLine) {
     // Name and verified badge are one group at the layout's start edge (the name's room leaves space for the badge).
     const nameX = rtl ? textX2 - nameLine.width : textX1;
-    pieces.push(blockTextPiece(name, { id: "name", z: Z.text, fromMs, toMs, text: nameLine.text, fill: ink, anchor: "baseline-left", track: moveTrack({ x: nameX, y: nameBaseline }, enter(0.28), exit), language }));
+    identity.push(blockTextPiece(name, { id: "name", z: Z.text, fromMs, toMs, text: nameLine.text, fill: ink, anchor: "baseline-left", track: moveTrack({ x: nameX, y: nameBaseline }, enter(0.28), exit), language }));
     const badgeX = rtl ? nameX - (BADGE.gap + BADGE.size / 2) * u : nameX + nameLine.width + (BADGE.gap + BADGE.size / 2) * u;
     const badgeCentre = { x: badgeX, y: nameBaseline - nameCap / 2 };
     const drawing = icon("verified", BADGE.size * u);
-    const badge = layered(moveTrack(badgeCentre, { move: pop(0.3), beat: introSpan(ph, 0.4, 0.76) }, exit), introSpan(ph, 0.4, 0.7));
-    pieces.push({ id: "verified", kind: "shape", z: Z.badge, fromMs, toMs, track: badge.backing, path: drawing.body, fill: { colour: accent } });
-    pieces.push({ id: "verified:check", kind: "shape", z: Z.badgeCheck, fromMs, toMs, track: badge.foreground, path: drawing.detail!, fill: { colour: contrastText(accent) } });
+    // The badge touches the name's ink box: it pops and leaves by scale at full opacity, and its
+    // check fades on it, so it never fades over the name.
+    const badgePop = introSpan(ph, 0.4, 0.76);
+    const badge = moveTrack(badgeCentre, { move: popOpaque(0.3), beat: badgePop }, { move: shrinkOpaque(), beat: exit.beat });
+    const checkFades = fadeFrames(introSpan(ph, 0.56, 0.76), { startMs: exit.beat.startMs, durMs: exit.beat.durMs / 2 });
+    pieces.push({ id: "verified", kind: "shape", z: Z.badge, fromMs: badgePop.startMs, toMs, track: badge, path: drawing.body, fill: { colour: accent } });
+    pieces.push({ id: "verified:check", kind: "shape", z: Z.badgeCheck, fromMs: badgePop.startMs, toMs, track: { ...badge, o: checkFades }, path: drawing.detail!, fill: { colour: contrastText(accent) } });
   }
   const handleLine = handle.lines[0];
   if (handleLine) {
     // Under the name at the layout's start edge, whatever the handle's own direction (an @handle in a right-to-left post).
     const handleX = rtl ? textX2 - handleLine.width : textX1;
     const baseline = nameLine ? nameBaseline + HANDLE.gap * u + 0.3 * name.sizePx + handleCap : avatarCentre.y + handleCap / 2;
-    pieces.push(blockTextPiece(handle, { id: "handle", z: Z.text, fromMs, toMs, text: handleLine.text, fill: muted, anchor: "baseline-left", track: moveTrack({ x: handleX, y: baseline }, enter(0.34), exit), language }));
+    identity.push(blockTextPiece(handle, { id: "handle", z: Z.text, fromMs, toMs, text: handleLine.text, fill: muted, anchor: "baseline-left", track: moveTrack({ x: handleX, y: baseline }, enter(0.34), exit), language }));
   }
+  // The name over the handle (their ink boxes can meet): they fade in turn.
+  pieces.push(...inTurn(identity, introSpan(ph, 0.28, 0.7), exit.beat));
   const markCentre = { x: fromEnd((MARK.size / 2) * u), y: avatarCentre.y };
   const mark: ShapePiece = {
     id: "x-mark",

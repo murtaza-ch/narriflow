@@ -10,6 +10,7 @@ import {
   type GraphicFace,
   graphicFace,
   introAt,
+  inTurn,
   introSpan,
   layeredTracks,
   lineAnchor,
@@ -196,10 +197,12 @@ function footer(c: Ctx, o: { top: number; width: number; cuts: readonly { startM
   blocks.forEach((block, index) => {
     const beats = segmentBeats(c, o.cuts, index, o.enterAt + 0.3);
     const capTop = at.y - (c.captionFace.capHeight * block.sizePx) / 2;
-    pieces.push(...segmentText(c, block, { id: `caption${index + 1}`, x1: c.rtl ? left + indexWidth + 24 * u : left, x2: c.rtl ? right : right - indexWidth - 24 * u, top: capTop, align: "start", fill: c.ink, ...beats }));
+    const caption = segmentText(c, block, { id: `caption${index + 1}`, x1: c.rtl ? left + indexWidth + 24 * u : left, x2: c.rtl ? right : right - indexWidth - 24 * u, top: capTop, align: "start", fill: c.ink, ...beats });
     const indexBlock = indexBlocks[index]!;
     const indexTop = at.y - (c.indexFace.capHeight * indexBlock.sizePx) / 2;
-    pieces.push(...segmentText(c, indexBlock, { id: `index${index + 1}`, x1: left, x2: right, top: indexTop, align: c.rtl ? "start" : "end", fill: c.accent, ...beats }));
+    const counter = segmentText(c, indexBlock, { id: `index${index + 1}`, x1: left, x2: right, top: indexTop, align: c.rtl ? "start" : "end", fill: c.accent, ...beats });
+    // The caption and its counter share a row (their ink boxes can meet): every line fades in turn.
+    pieces.push(...inTurn([...caption, ...counter], beats.enter, beats.leave ?? c.exit.beat));
   });
   return pieces;
 }
@@ -482,9 +485,11 @@ function imageStory(input: GraphicBuildInput): GraphicBuildResult {
   const x2 = c.centre.x + (WINDOW.width / 2 - PLATE.pad) * u;
   captions.forEach((block, index) => {
     const beats = segmentBeats(c, cuts, index, 0.5);
-    pieces.push(...segmentText(c, block, { id: `caption${index + 1}`, x1, x2, top: plateTop + PLATE.pad * u, align: "center", fill: c.ink, ...beats }));
+    const caption = segmentText(c, block, { id: `caption${index + 1}`, x1, x2, top: plateTop + PLATE.pad * u, align: "center", fill: c.ink, ...beats });
     const indexTop = plateTop + PLATE.pad * u + (captionH > 0 ? captionH + PLATE.indexGap * u : 0);
-    pieces.push(...segmentText(c, indexes[index]!, { id: `index${index + 1}`, x1, x2, top: indexTop, align: "center", fill: mutedText(c.ink, c.panel, 0.4), ...beats }));
+    const counter = segmentText(c, indexes[index]!, { id: `index${index + 1}`, x1, x2, top: indexTop, align: "center", fill: mutedText(c.ink, c.panel, 0.4), ...beats });
+    // The counter sits under the caption (their ink boxes can meet): every line fades in turn.
+    pieces.push(...inTurn([...caption, ...counter], beats.enter, beats.leave ?? c.exit.beat));
   });
 
   return { pieces, box: restBox(pieces, c.measure, ph, c.centre) };
