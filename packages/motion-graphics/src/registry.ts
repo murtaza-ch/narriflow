@@ -7,6 +7,7 @@ import { horizontalBarsProgram } from "./families/horizontal-bars";
 import { imagePostProgram } from "./families/image-post";
 import { imageSequenceProgram } from "./families/image-sequence";
 import { metricCardProgram } from "./families/metric-card";
+import { quoteTypeProgram } from "./families/quote-type";
 import { reviewCardProgram } from "./families/review-card";
 import { scoreGaugeProgram } from "./families/score-gauge";
 import { singleProgressProgram } from "./families/single-progress";
@@ -35,6 +36,7 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     imageSequenceProgram,
     rankResultProgram,
     factTipProgram,
+    quoteTypeProgram,
   ].map((program) => [program.family, program]),
 );
 
