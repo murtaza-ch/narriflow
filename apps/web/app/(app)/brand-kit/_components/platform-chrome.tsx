@@ -23,7 +23,7 @@ import {
   User,
   type LucideIcon,
 } from "lucide-react";
-import { SCREEN, type FrameRect, type PlatformId, type PlatformLayout, type ZoneMark } from "@/lib/platform-safe-zones";
+import { SCREEN, SCREEN_RADIUS_PT, type FrameRect, type PlatformId, type PlatformLayout, type ZoneMark } from "@/lib/platform-safe-zones";
 
 /**
  * A platform's interface over the preview, drawn the way the app draws it on
@@ -490,6 +490,34 @@ const APPS: Record<PlatformId, () => ReactNode> = { tiktok: TikTokApp, reels: Re
 
 // ─── Collision edges ───────────────────────────────────────────────────────
 
+/** Gap between a zone's dashed edge and the screen's edge, in points. */
+const EDGE_INSET_PT = 3;
+
+/**
+ * A zone's box pulled `EDGE_INSET_PT` inside the screen, with each corner that
+ * meets a screen corner following its curve, so the dashed edge is never cut.
+ */
+function insetEdge(rect: FrameRect): CSSProperties {
+  const ix = EDGE_INSET_PT / SCREEN.width;
+  const iy = EDGE_INSET_PT / SCREEN.height;
+  const left = Math.max(rect.x, ix);
+  const top = Math.max(rect.y, iy);
+  const right = Math.min(rect.x + rect.w, 1 - ix);
+  const bottom = Math.min(rect.y + rect.h, 1 - iy);
+  const atLeft = rect.x <= ix;
+  const atRight = rect.x + rect.w >= 1 - ix;
+  const atTop = rect.y <= iy;
+  const atBottom = rect.y + rect.h >= 1 - iy;
+  const corner = (meets: boolean) => pt(meets ? SCREEN_RADIUS_PT - EDGE_INSET_PT : 8);
+  return {
+    ...place({ x: left, y: top, w: right - left, h: bottom - top }),
+    borderTopLeftRadius: corner(atTop && atLeft),
+    borderTopRightRadius: corner(atTop && atRight),
+    borderBottomLeftRadius: corner(atBottom && atLeft),
+    borderBottomRightRadius: corner(atBottom && atRight),
+  };
+}
+
 function ZoneEdges({ layout, collided }: { layout: PlatformLayout; collided: ReadonlySet<ZoneMark> }) {
   const edge = { bg: "rgba(255, 176, 32, 0.14)", outline: "1.5px dashed rgba(255, 196, 80, 0.95)", outlineOffset: "-1.5px", transition: "opacity 160ms ease" } as const;
   return (
@@ -498,12 +526,11 @@ function ZoneEdges({ layout, collided }: { layout: PlatformLayout; collided: Rea
         <Box
           key={zone.kind}
           position="absolute"
-          borderRadius={pt(8)}
           data-zone-edge={zone.kind}
           data-collided={collided.has(zone.kind) ? "" : undefined}
           opacity={collided.has(zone.kind) ? 1 : 0}
           {...edge}
-          style={place(zone.rect)}
+          style={insetEdge(zone.rect)}
         />
       ))}
       {/* The video runs past both sides of the screen: a cut-off element lights the side it is cut at. */}

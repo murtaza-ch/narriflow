@@ -277,9 +277,9 @@ describe("the brand look preview", () => {
     expect(html).toContain('data-preview-part="logo"');
     expect(html).toContain("width:20%");
     expect(html).toContain("opacity:0.6");
-    // 24 px of a 1080 x 1920 export.
-    expect(html).toContain(`left:${(24 / 1080) * 100}%`);
-    expect(html).toContain(`top:${(24 / 1920) * 100}%`);
+    // 64 px of a 1080 x 1920 export, clear of TikTok's and Shorts' side crop.
+    expect(html).toContain(`left:${(64 / 1080) * 100}%`);
+    expect(html).toContain(`top:${(64 / 1920) * 100}%`);
   });
 });
 

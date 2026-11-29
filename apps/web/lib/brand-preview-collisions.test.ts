@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { LOGO_MARGIN_PX } from "@narriflow/composition-plan";
 import {
   collisionMessage,
   findPreviewCollisions,
@@ -11,7 +12,8 @@ import {
 import { PLATFORM_LAYOUTS, PLATFORM_SAFE_ZONES, platformLayout, platformSafeZones, videoOnScreen, zoneMark, type FrameRect } from "./platform-safe-zones";
 
 const tiktok = platformSafeZones("tiktok");
-const margin = { x: 24 / 1080, y: 24 / 1920 };
+/** The plan's logo margin on a 1080 x 1920 export. */
+const margin = { x: LOGO_MARGIN_PX / 1080, y: LOGO_MARGIN_PX / 1920 };
 
 describe("platform safe zones", () => {
   test("every platform draws a top bar, a button rail and a caption block inside the frame", () => {
@@ -92,7 +94,7 @@ describe("platform safe zones", () => {
 
   test("a cut-off element marks only the side it is cut at", () => {
     const tiktok = platformSafeZones("tiktok");
-    const [left] = findPreviewCollisions({ logo: logoRect("mid-left", { w: 0.15, h: 0.06 }, margin) }, tiktok);
+    const [left] = findPreviewCollisions({ logo: { x: 0.01, y: 0.3, w: 0.15, h: 0.06 } }, tiktok);
     expect(zoneMark(left!.zone)).toBe("edge-left");
     const [right] = findPreviewCollisions({ logo: { x: 0.97, y: 0.3, w: 0.02, h: 0.05 } }, tiktok);
     expect(zoneMark(right!.zone)).toBe("edge-right");
@@ -151,21 +153,23 @@ describe("Fix positions", () => {
     expect(nearestClearAnchorY({ box, anchorPct: 84, range: [82, 100], obstacles: tiktok.zones.map((zone) => zone.rect) })).toBeNull();
   });
 
-  test("at the plan's 24 px margin TikTok crops or covers every edge cell, so the logo gets no Fix", () => {
-    expect(freeLogoCell({ size: { w: 0.15, h: 0.06 }, margin, current: "bot-right", obstacles: tiktok.zones.map((zone) => zone.rect) })).toBeNull();
+  test("the plan's margin keeps a side logo clear of TikTok's and Shorts' crop, not Reels'", () => {
+    const logo = logoRect("mid-left", { w: 0.15, h: 0.06 }, margin);
+    expect(findPreviewCollisions({ logo }, tiktok)).toEqual([]);
+    expect(findPreviewCollisions({ logo }, platformSafeZones("shorts"))).toEqual([]);
+    expect(findPreviewCollisions({ logo }, platformSafeZones("reels")).map((collision) => zoneMark(collision.zone))).toEqual(["edge-left"]);
   });
 
   test("the logo moves to the nearest free edge cell, avoiding the captions too", () => {
     const size = { w: 0.15, h: 0.06 };
-    // 60 px in from the edges clears TikTok's crop; its top bar spans the width and its rail the right edge: only the left middle is free.
-    const wide = { x: 60 / 1080, y: 60 / 1920 };
+    // TikTok's top bar spans the width and its rail the right edge: only the left middle is free.
     const captions = { x: 0.1, y: 0.6, w: 0.8, h: 0.1 };
     const obstacles = [...tiktok.zones.map((zone) => zone.rect), captions];
-    const cell = freeLogoCell({ size, margin: wide, current: "bot-right", obstacles });
+    const cell = freeLogoCell({ size, margin, current: "bot-right", obstacles });
     expect(cell).toBe("mid-left");
     // Captions across the middle take that cell too.
-    expect(freeLogoCell({ size, margin: wide, current: "bot-right", obstacles: [...obstacles, { x: 0, y: 0.45, w: 1, h: 0.1 }] })).toBeNull();
-    expect(findPreviewCollisions({ logo: logoRect(cell!, size, wide) }, tiktok)).toEqual([]);
+    expect(freeLogoCell({ size, margin, current: "bot-right", obstacles: [...obstacles, { x: 0, y: 0.45, w: 1, h: 0.1 }] })).toBeNull();
+    expect(findPreviewCollisions({ logo: logoRect(cell!, size, margin) }, tiktok)).toEqual([]);
   });
 
   test("a logo too large for any free cell gets no Fix", () => {

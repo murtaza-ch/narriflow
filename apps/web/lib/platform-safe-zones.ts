@@ -36,6 +36,9 @@ export type PlatformId = "tiktok" | "reels" | "shorts";
 /** The phone the layouts were measured on, in points. */
 export const SCREEN = { width: 393, height: 852 } as const;
 
+/** The drawn screen's corner radius in points: a touch tighter than the device's own ~55 pt, which reads too round at preview size. */
+export const SCREEN_RADIUS_PT = 43;
+
 /** Where a part of the app's interface sits, in fractions of the screen. */
 export interface ScreenZone {
   kind: Exclude<InterfaceZoneKind, "edge">;

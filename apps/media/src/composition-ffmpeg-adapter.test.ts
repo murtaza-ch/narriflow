@@ -1641,7 +1641,7 @@ describe("composition FFmpeg adapter", () => {
 			filterParts: [
 				"[composition_base]ass='/work/clip-text.ass':fontsdir='/fonts'[composition_visual_0]",
 				"[1:v]scale=130:-1,format=rgba,colorchannelmixer=aa=0.800[composition_logo_1]",
-				"[composition_visual_0][composition_logo_1]overlay=W-w-24:24[composition_visual_1]",
+				"[composition_visual_0][composition_logo_1]overlay=W-w-64:64[composition_visual_1]",
 				"[composition_visual_1]fade=t=in:st=0.000:d=0.500:color=white,fade=t=out:st=4.500:d=0.500:color=white[composition_visual_2]",
 				`movie=filename=${escapeFilterOptionValue(verifiedWatermarkArtPath())},scale=188:90:flags=lanczos,format=rgba[composition_watermark_3]`,
 				"[composition_visual_2]scale=trunc(iw*2/3/2)*2:trunc(ih*2/3/2)*2[composition_output_3]",

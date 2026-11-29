@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Flex, Stack, Text, chakra } from "@chakra-ui/react";
 import { TriangleAlert } from "lucide-react";
-import { captionAnchorPct } from "@narriflow/composition-plan";
+import { LOGO_MARGIN_PX, captionAnchorPct } from "@narriflow/composition-plan";
 import {
   clipAspectRatioOptions,
   type BrandTitle,
@@ -24,6 +24,7 @@ import {
 import {
   PLATFORM_LAYOUTS,
   SCREEN,
+  SCREEN_RADIUS_PT,
   platformLayout,
   platformSafeZones,
   videoOnScreen,
@@ -63,8 +64,7 @@ export interface PreviewFixes {
   logo?: (position: LogoPosition) => void;
 }
 
-/** The plan's logo margin (24 px of the export) and minimum width (40 px). */
-const LOGO_MARGIN_PX = 24;
+/** The plan's minimum logo width (40 px of the export). */
 const LOGO_MIN_WIDTH_PX = 40;
 /** How often the sample is measured while it plays. */
 const MEASURE_MS = 200;
@@ -257,8 +257,8 @@ const placeRect = (rect: FrameRect) => ({ left: `${rect.x * 100}%`, top: `${rect
  */
 function DeviceFrame({ width, children }: { width: string; children: ReactNode }) {
   return (
-    <Box w={width} p="2.4%" bg="studio.raised" flexShrink={0} style={{ borderRadius: "16% / 7.4%" }}>
-      <Box position="relative" w="full" overflow="hidden" bg="black" style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}`, borderRadius: "14% / 6.5%" }}>
+    <Box w={width} p="2.4%" bg="studio.raised" flexShrink={0} style={{ borderRadius: "12.8% / 6.1%" }}>
+      <Box position="relative" w="full" overflow="hidden" bg="black" style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}`, borderRadius: `${(SCREEN_RADIUS_PT / SCREEN.width) * 100}% / ${(SCREEN_RADIUS_PT / SCREEN.height) * 100}%` }}>
         {children}
       </Box>
     </Box>
