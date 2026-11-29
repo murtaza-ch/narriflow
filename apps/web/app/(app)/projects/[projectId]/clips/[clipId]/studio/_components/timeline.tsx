@@ -25,6 +25,7 @@ import {
   Type,
   Heading,
   Music,
+  Blend,
 } from "lucide-react";
 import {
   editedToSource,
@@ -72,6 +73,8 @@ import { MUSIC_LANE_EMPTY_HEIGHT, MUSIC_LANE_HEIGHT, MusicLane } from "./music-l
 // The Text panel's timing fields use the same floor, so a chip retime cannot collapse a layer to a sliver.
 import { MIN_TEXT_LAYER_DURATION_SEC, textChipRows, textLayerSeekTarget } from "./text-layer-commands";
 import { showTextPanelTab } from "./text-panel-tab";
+import { GraphicsLane, graphicsLaneHeight } from "./graphics-lane";
+import { motionGraphicRows } from "./graphics-lane-model";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -2272,9 +2275,15 @@ export function Timeline() {
   const hasSceneBlocks = sceneBlocks.length > 0;
   const sceneTrackTop = RULER_HEIGHT + TRACK_HEIGHT + 4;
   const brollTrackTop = sceneTrackTop + (hasSceneBlocks ? SCENE_TRACK_HEIGHT + 4 : 0);
+  // ── Graphics lane (motion-graphics spec 2.9): above the text lane, as graphics paint above text.
+  const hasGraphics = studioEdits.motionGraphics.length > 0;
+  const graphicRows = useMemo(() => motionGraphicRows(studioEdits.motionGraphics, baseDuration), [studioEdits.motionGraphics, baseDuration]);
+  const graphicsLaneHeightPx = graphicsLaneHeight(graphicRows.count);
+  const graphicsTrackTop = brollTrackTop + (hasBrollLane ? BROLL_TRACK_HEIGHT + 4 : 0);
+  // ── end Graphics lane geometry
   // The text lane sits right above the subtitle lane (title-text spec section 6), as in Vizard.
   const textTrackTop =
-    brollTrackTop + (hasBrollLane ? BROLL_TRACK_HEIGHT + 4 : 0);
+    graphicsTrackTop + (hasGraphics ? graphicsLaneHeightPx + 4 : 0);
   const wordTrackTop = textTrackTop + (hasTextLayers ? textLaneHeight + 4 : 0);
   const waveformTrackTop = wordTrackTop + WORD_CHIPS_HEIGHT + 4;
   // The music lane is always there: a slim "Add music" slot until a block exists.
@@ -2476,6 +2485,7 @@ export function Timeline() {
             { top: RULER_HEIGHT, height: TRACK_HEIGHT, icon: <Film size={13} /> },
             ...(hasSceneBlocks ? [{ top: sceneTrackTop, height: SCENE_TRACK_HEIGHT, icon: <Clapperboard size={13} /> }] : []),
             ...(hasBrollLane ? [{ top: brollTrackTop, height: BROLL_TRACK_HEIGHT, icon: <ImageIcon size={13} /> }] : []),
+            ...(hasGraphics ? [{ top: graphicsTrackTop, height: graphicsLaneHeightPx, icon: <Blend size={13} /> }] : []),
             ...(hasTextLayers ? [{ top: textTrackTop, height: textLaneHeight, icon: <Type size={13} /> }] : []),
             { top: wordTrackTop, height: WORD_CHIPS_HEIGHT, icon: <Captions size={13} /> },
             { top: waveformTrackTop, height: WAVEFORM_HEIGHT, icon: <AudioLines size={13} /> },
@@ -2943,6 +2953,22 @@ export function Timeline() {
               guideTop={RULER_HEIGHT - musicTrackTop}
               guideHeight={trackAreaHeight - RULER_HEIGHT}
             />
+
+            {/* ── Graphics lane: Motion Graphics (move, trim, duplicate, delete) ── */}
+            {hasGraphics && (
+              <GraphicsLane
+                left={LEFT_GUTTER}
+                top={graphicsTrackTop}
+                width={totalWidth}
+                height={graphicsLaneHeightPx}
+                rows={graphicRows.rows}
+                pxPerSec={TIMELINE_PX_PER_SEC}
+                guideTop={RULER_HEIGHT - graphicsTrackTop}
+                guideHeight={trackAreaHeight - RULER_HEIGHT}
+              >
+                <SceneGapMasks scenes={sceneBlocks} pxPerSec={TIMELINE_PX_PER_SEC} />
+              </GraphicsLane>
+            )}
 
             {/* ── Text overlay track (Vizard-parity Phase C step 1) ── */}
             {hasTextLayers && (
