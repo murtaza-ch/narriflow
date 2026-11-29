@@ -224,8 +224,9 @@ export interface SceneEventOptions {
   /** Sampling frame rate (clamped to 60). */
   readonly fps?: number;
   /**
-   * The exact rate of the frames the `ass` filter sees (Text Layers). A still piece then starts and ends
-   * on those frames' exact presentation times (`stillPieceSpan`) instead of the rounded sampling grid.
+   * The exact rate of the frames the `ass` filter sees (Text Layers, Motion Graphics). Every piece then
+   * starts and ends on those frames' exact presentation times (`stillPieceSpan`) instead of the rounded
+   * sampling grid; an animated piece is still sampled at `fps` between its edges.
    */
   readonly frameRate?: FrameRate;
 }
@@ -353,10 +354,19 @@ function pieceEvents(piece: Piece, metrics: SceneTextMetrics | null, options: Pi
       runStart = -1;
     }
   }
+  // On frames of an exact rate, the piece's outer edges are its first frame inside `[fromMs, toMs)` and the
+  // first one after it (`stillPieceSpan`), not the sampling grid's: a 29.97 fps frame between the window's start
+  // and the first sample, or between the last sample and the window's end, is drawn holding the nearest pose,
+  // and no frame outside the window is. Tag times are relative to the event's start, so the motion keeps its timing.
+  const edges = options.frameRate ? stillPieceSpan(piece, options.frameRate) : null;
+  if (options.frameRate && !edges) return [];
   for (const run of runs) {
     for (const span of cutSpans(run, times, poses, geometry, layers)) {
-      const startMs = csFloor(times[span.from]!);
-      const endMs = csFloor(span.to + 1 < times.length && drawn[span.to + 1] ? times[span.to + 1]! : exportFrameAfter(times[span.to]!, fps));
+      const startMs = edges && span.from === 0 ? edges.startMs : csFloor(times[span.from]!);
+      const endMs = edges && span.to === times.length - 1
+        ? edges.endMs
+        : csFloor(span.to + 1 < times.length && drawn[span.to + 1] ? times[span.to + 1]! : exportFrameAfter(times[span.to]!, fps));
+      if (endMs <= startMs) continue;
       for (const layer of layers) events.push(layerEvent(piece, metrics, geometry, layer, span, times, poses, startMs, endMs, roundedClips?.[span.from], options.literalText));
     }
   }

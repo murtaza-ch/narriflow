@@ -270,7 +270,7 @@ export function renderCaptionTrack(input: {
 	/** Sampling rate of Scene Style tracks (default 30; libass interpolates between samples at the real rate). */
 	fps?: number;
 	emojiArt?: CaptionEmojiArtMap;
-	/** The target's inserted scenes (`insertedSceneRanges`): a Scene Style's pieces are cut at them. */
+	/** Where a Scene Style's pieces are cut (`captionSceneCutRanges`: the inserted scenes and the hidden-caption ranges). */
 	insertedScenes?: readonly { readonly startSec: number; readonly endSec: number }[];
 	/** Where the target ends, seconds (the plan's edited duration): no emoji shows past it. */
 	endSec?: number;

@@ -80,6 +80,7 @@ import {
 	type WorkerProcessDiagnostic,
 	type WorkerProcessModule,
 } from "../worker-process";
+import { compileCompositionPlanMotionGraphics, type MotionGraphicTrack } from "../motion-graphic-ass";
 import { compileCompositionPlanTextLayers, type TextLayerTrack } from "../text-layer-ass";
 import {
 	compileClipCompositionCommand,
@@ -662,6 +663,8 @@ interface PendingRenderOutput {
 	textAssPath?: string | null;
 	/** The Text Layer script's fonts directory (`prepareTextFontsDirectory`). */
 	textFontsDirectory?: string;
+	/** The target's Motion Graphic script, when it has graphics. */
+	motionAssPath?: string | null;
 	/** Code points left out of the burned text. */
 	captionWarnings?: CaptionWarnings;
 	/** Code points forced out of the text after libass reported them. */
@@ -1201,6 +1204,24 @@ function compileTextLayerTrack(
 	}
 	for (const glyph of track.omitted) {
 		log("error", "text_layer_glyph_omitted", { ...context, phase: "text_layer_glyphs", disposition: "degraded", layerId: glyph.layerId, codePoint: glyph.codePoint });
+	}
+	return track;
+}
+
+/** The Motion Graphic script for one output. A code point no pinned face draws is left out of that graphic's text and logged by graphic. */
+function compileMotionGraphicTrack(
+	plan: Parameters<typeof compileCompositionPlanMotionGraphics>[0],
+	targetId: string,
+	context: Record<string, unknown>,
+	frameRate: FrameRate,
+	omitCodePoints?: ReadonlySet<number>,
+): MotionGraphicTrack {
+	const track = compileCompositionPlanMotionGraphics(plan, targetId, omitCodePoints, frameRate);
+	for (const notice of track.notices) {
+		log("info", notice.code, { ...context, phase: "motion_graphic_glyphs", disposition: "degraded", cluster: notice.cluster, font: notice.font, sequenceSplit: notice.sequenceSplit });
+	}
+	for (const glyph of track.omitted) {
+		log("error", "motion_graphic_glyph_omitted", { ...context, phase: "motion_graphic_glyphs", disposition: "degraded", graphicId: glyph.graphicId, codePoint: glyph.codePoint });
 	}
 	return track;
 }
@@ -3774,17 +3795,21 @@ async function renderClipGroup(input: {
 	let compositionPlan: ClipCompositionPlan | null = null;
 	/** The plan's caption emoji art, loaded once before any caption script is written. */
 	let captionEmojiArt: CaptionEmojiArtMap = new Map();
-	/** Rewrites an output's caption and Text Layer scripts without code points libass found no glyph for (one run burns both). */
+	/** Rewrites an output's caption, Text Layer and Motion Graphic scripts without code points libass found no glyph for (one run burns all three). */
 	const captionRecoveryFor =
 		(output: PendingRenderOutput) =>
 		async (codePoints: ReadonlySet<number>): Promise<void> => {
-			if (!compositionPlan || (!output.subtitlePath && !output.textAssPath)) return;
+			if (!compositionPlan || (!output.subtitlePath && !output.textAssPath && !output.motionAssPath)) return;
 			const omit = output.captionOmitCodePoints ?? new Set<number>();
 			output.captionOmitCodePoints = omit;
 			for (const codePoint of codePoints) omit.add(codePoint);
 			if (output.textAssPath) {
 				const text = compileTextLayerTrack(compositionPlan, output.clipRenderId, { workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId }, textFrameRate, customFonts, omit);
 				await currentRenderAdapters().workspace.writeFile(output.textAssPath, text.ass, "utf-8");
+			}
+			if (output.motionAssPath) {
+				const motion = compileMotionGraphicTrack(compositionPlan, output.clipRenderId, { workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId }, textFrameRate, omit);
+				await currentRenderAdapters().workspace.writeFile(output.motionAssPath, motion.ass, "utf-8");
 			}
 			if (!output.subtitlePath) return;
 			const track = compileCaptionTrack(
@@ -4017,6 +4042,18 @@ async function renderClipGroup(input: {
 				output.textAssPath = textAssPath;
 				output.textFontsDirectory = await prepareTextFontsDirectory(tempDir, customFonts, text.uploads);
 			}
+			// Graphics burn in the same pass as the text, on the same frames.
+			const motion = compileMotionGraphicTrack(
+				compositionPlan,
+				output.clipRenderId,
+				{ workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId },
+				textFrameRate,
+			);
+			if (motion.ass.length > 0) {
+				const motionAssPath = join(tempDir, `clip-${clip.id}-${output.aspectRatio.replace(":", "x")}-graphics.ass`);
+				await currentRenderAdapters().workspace.writeFile(motionAssPath, motion.ass, "utf-8");
+				output.motionAssPath = motionAssPath;
+			}
 		}
 	}
 
@@ -4065,6 +4102,7 @@ async function renderClipGroup(input: {
 							subtitlePath: output.subtitlePath ?? null,
 							textAssPath: output.textAssPath ?? null,
 							...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
+							motionAssPath: output.motionAssPath ?? null,
 							logo: logo,
 							scenes: resolvedSceneAssets,
 							fonts: resolvedSceneFonts,
@@ -4206,6 +4244,7 @@ async function renderClipGroup(input: {
 							subtitlePath: output.subtitlePath ?? null,
 							textAssPath: output.textAssPath ?? null,
 							...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
+							motionAssPath: output.motionAssPath ?? null,
 							logo,
 							background: backgroundPlan,
 							scenes: resolvedSceneAssets,
