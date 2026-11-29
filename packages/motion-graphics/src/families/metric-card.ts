@@ -307,7 +307,7 @@ function numberPillOutline(input: GraphicBuildInput): GraphicBuildResult {
     z: PILL_Z.ring,
     fromMs,
     toMs,
-    track: moveTrack(pillCentre, { move: { ...fadeScale(0.9), fadeShare: 0.6 }, beat: introSpan(ph, 0.3, 0.8) }, { move: shrink(0.96), beat: outroSpan(ph, 0.3, 0.6) }),
+    track: moveTrack(pillCentre, { move: { ...fadeScale(0.9), fadeShare: 0.6 }, beat: introSpan(ph, 0.3, 0.8) }, { move: shrink(0.96), beat: outroSpan(ph, 0.36, 0.6) }),
     path: outlineRingPath(ringWidth, ringHeight, ringHeight / 2, RING.thickness * u),
     fill: { colour: accent },
   });
@@ -358,16 +358,18 @@ function numberPillOutline(input: GraphicBuildInput): GraphicBuildResult {
     const rowLeft = centre.x - rowWidth / 2;
     const textIn = { move: fade(), beat: introSpan(ph, 0.86, 1) };
     const textOut = { move: fade(), beat: outroSpan(ph, 0, 0.3) };
+    // Label and change share a line (their ink boxes can meet): they fade in turn.
+    const [labelTurn, changeTurn] = sequentialFades(textIn.beat, textOut.beat, 2);
     // Right-to-left labels put the change on the left.
     const rtl = labelBlock.direction === "rtl";
     const labelX = rtl ? rowLeft + changeBlock.width + gap : rowLeft;
     const changeX = rtl ? rowLeft : rowLeft + labelBlock.width + gap;
     if (labelBlock.lines.length > 0) {
-      pieces.push(blockTextPiece(labelBlock, { id: "label", z: PILL_Z.text, fromMs, toMs, text: labelBlock.lines[0]!.text, fill: ink, anchor: "baseline-left", track: moveTrack({ x: labelX, y: baseline }, textIn, textOut), language }));
+      pieces.push(blockTextPiece(labelBlock, { id: "label", z: PILL_Z.text, fromMs, toMs, text: labelBlock.lines[0]!.text, fill: ink, anchor: "baseline-left", track: { ...moveTrack({ x: labelX, y: baseline }, textIn, textOut), o: fadeFrames(labelTurn!.fadeIn, labelTurn!.fadeOut) }, language }));
     }
     if (changeBlock.lines.length > 0) {
       const changeColour = contrastRatio(accent, panelColour) >= 3 ? accent : ink;
-      pieces.push(blockTextPiece(changeBlock, { id: "change", z: PILL_Z.text, fromMs, toMs, text: changeBlock.lines[0]!.text, fill: changeColour, anchor: "baseline-left", track: moveTrack({ x: changeX, y: baseline }, textIn, textOut), language }));
+      pieces.push(blockTextPiece(changeBlock, { id: "change", z: PILL_Z.text, fromMs, toMs, text: changeBlock.lines[0]!.text, fill: changeColour, anchor: "baseline-left", track: { ...moveTrack({ x: changeX, y: baseline }, textIn, textOut), o: fadeFrames(changeTurn!.fadeIn, changeTurn!.fadeOut) }, language }));
     }
   }
   return { pieces, box: restBox(pieces, measure, ph, centre) };
@@ -498,7 +500,8 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
   const contentExit = { move: combine(sink(8 * u), fade()), beat: outroSpan(ph, 0, 0.35) };
   // Windows fade on the opaque ticket once their digits have gone.
   const windowExit = { move: fade(), beat: outroSpan(ph, 0.36, 0.6) };
-  const appear = introSpan(ph, 0.36, 0.52);
+  // Row items sit side by side (their extents can meet): they fade in left to right, out right to left.
+  const turns = sequentialFades(introSpan(ph, 0.36, 0.62), contentExit.beat, row.items.length);
   const rowY = top + TICKET.padTop * u + windowHeight / 2;
   const baseline = rowY + cap / 2;
   const gapPx = DIGITS.gap * k * u;
@@ -518,7 +521,7 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
         height: windowHeight,
         radius: DIGITS.radius * k * u,
         fill: ink,
-        track: moveTrack({ x: mid, y: rowY }, { move: fade(), beat: appear }, windowExit),
+        track: moveTrack({ x: mid, y: rowY }, { move: fade(), beat: turns[index]!.fadeIn }, windowExit),
       }));
       const clip = { x1: [[fromMs, box.x1]] as Frames, y1: [[fromMs, box.y1]] as Frames, x2: [[fromMs, box.x2]] as Frames, y2: [[fromMs, box.y2]] as Frames };
       const pitch = windowHeight * 0.92;
@@ -529,7 +532,7 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
         const y: Frames = last
           ? [[state.fromMs, baseline + pitch], [state.fromMs + Math.max(1, (run.states[step - 1] ? run.states[step - 1]!.toMs - run.states[step - 1]!.fromMs : 120) * 1.8), baseline, "outBack"]]
           : [[state.fromMs, baseline + pitch], [state.toMs, baseline], [state.toMs + stepMs, baseline - pitch]];
-        const fadeOut = contentExit.beat;
+        const fadeOut = turns[index]!.fadeOut;
         pieces.push({
           ...blockTextPiece({ font: title, sizePx: size, letterSpacingEm: 0 }, {
             id: `digit:${run.index}:${step}`,
@@ -554,7 +557,7 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
         text: item.text,
         fill: item.kind === "affix" ? accent : ink,
         anchor: "baseline-center",
-        track: moveTrack({ x: mid, y: baseline }, { move: rise(14 * u), beat: introSpan(ph, 0.36, 0.62) }, contentExit),
+        track: { ...moveTrack({ x: mid, y: baseline }, { move: rise(14 * u), beat: introSpan(ph, 0.36, 0.62) }, contentExit), o: fadeFrames(turns[index]!.fadeIn, turns[index]!.fadeOut) },
         language,
       }));
     }
@@ -590,6 +593,9 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
   const labelX1 = rtl ? left + changeBlock.width + stubGap : left;
   const labelX2 = rtl ? right : right - changeBlock.width - stubGap;
   const stubY = top + stubTop + (stubHeight - labelBlock.height) / 2;
+  // Label lines and the change sit close together (their ink boxes can meet): each fades in turn.
+  const stubEnter = introSpan(ph, 0.5, 0.88);
+  const stubTurns = sequentialFades(stubEnter, contentExit.beat, labelBlock.lines.length + (changeBlock.lines.length > 0 ? 1 : 0));
   labelBlock.lines.forEach((line, index) => {
     const at = lineAnchor(line, changeBlock.width > 0 ? "start" : "center", labelX1, labelX2);
     pieces.push(blockTextPiece(labelBlock, {
@@ -600,7 +606,7 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
       text: line.text,
       fill: mutedText(ink, panelColour, 0.2),
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: stubY + line.baseline }, { move: rise(14 * u), beat: introSpan(ph, 0.5 + 0.06 * index, 0.8 + 0.06 * index) }, contentExit),
+      track: { ...moveTrack({ x: at.x, y: stubY + line.baseline }, { move: rise(14 * u), beat: stubEnter }, contentExit), o: fadeFrames(stubTurns[index]!.fadeIn, stubTurns[index]!.fadeOut) },
       language,
     }));
   });
@@ -617,7 +623,7 @@ function rollingDigitTicket(input: GraphicBuildInput): GraphicBuildResult {
       text: line.text,
       fill: changeColour,
       anchor: "baseline-center",
-      track: moveTrack({ x: cx, y: cy }, { move: rise(14 * u), beat: introSpan(ph, 0.58, 0.88) }, contentExit),
+      track: { ...moveTrack({ x: cx, y: cy }, { move: rise(14 * u), beat: stubEnter }, contentExit), o: fadeFrames(stubTurns.at(-1)!.fadeIn, stubTurns.at(-1)!.fadeOut) },
       language,
     }));
   }

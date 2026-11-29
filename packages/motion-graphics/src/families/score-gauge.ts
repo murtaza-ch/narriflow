@@ -9,6 +9,7 @@ import {
   countUp,
   exitClip,
   fade,
+  fadeFrames,
   fadeScale,
   graphicFace,
   growClip,
@@ -27,6 +28,7 @@ import {
   radialTicksPath,
   restBox,
   rise,
+  sequentialFades,
   shrink,
   sink,
   softShadow,
@@ -117,9 +119,12 @@ function card(input: GraphicBuildInput, c: Common, height: number): Piece {
 function centredLines(input: GraphicBuildInput, c: Common, block: TextBlock, id: string, top: number, fill: string, start: number): Piece[] {
   const { u } = input;
   const half = (CARD.width / 2 - CARD.padX) * u;
+  const from = Math.min(start, 0.8);
+  const enter = introSpan(c.ph, from, Math.min(from + 0.3, 1));
+  // Lines of one block fade one after another (their ink boxes may overlap); they rise together.
+  const fades = sequentialFades(enter, c.contentExit.beat, block.lines.length);
   return block.lines.map((line, index) => {
     const at = lineAnchor(line, "center", c.centre.x - half, c.centre.x + half);
-    const from = Math.min(start + 0.06 * index, 0.8);
     return blockTextPiece(block, {
       id: `${id}:${index}`,
       z: Z.text,
@@ -128,7 +133,10 @@ function centredLines(input: GraphicBuildInput, c: Common, block: TextBlock, id:
       text: line.text,
       fill,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(14 * u), beat: introSpan(c.ph, from, Math.min(from + 0.3, 1)) }, c.contentExit),
+      track: {
+        ...moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(14 * u), beat: enter }, c.contentExit),
+        o: fadeFrames(fades[index]!.fadeIn, fades[index]!.fadeOut),
+      },
       language: input.language,
     });
   });

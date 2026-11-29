@@ -28,6 +28,7 @@ import {
   pop,
   restBox,
   rise,
+  sequentialFades,
   shrink,
   sink,
   softShadow,
@@ -121,9 +122,13 @@ const textExit = (ph: Phases, u: number) => ({ move: combine(sink(10 * u), fade(
 
 function centredLines(input: GraphicBuildInput, ph: Phases, block: TextBlock, id: string, top: number, x: number, halfWidth: number, fill: string, start: number): Piece[] {
   const { u } = input;
+  const from = Math.min(start, 0.8);
+  const enter = introSpan(ph, from, Math.min(from + 0.3, 1));
+  const exit = textExit(ph, u);
+  // Lines of one block fade one after another (their ink boxes may overlap); they rise together.
+  const fades = sequentialFades(enter, exit.beat, block.lines.length);
   return block.lines.map((line, index) => {
     const at = lineAnchor(line, "center", x - halfWidth, x + halfWidth);
-    const from = Math.min(start + 0.05 * index, 0.8);
     return blockTextPiece(block, {
       id: `${id}:${index}`,
       z: Z.text,
@@ -132,7 +137,7 @@ function centredLines(input: GraphicBuildInput, ph: Phases, block: TextBlock, id
       text: line.text,
       fill,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(14 * u), beat: introSpan(ph, from, Math.min(from + 0.3, 1)) }, textExit(ph, u)),
+      track: { ...moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(14 * u), beat: enter }, exit), o: fadeFrames(fades[index]!.fadeIn, fades[index]!.fadeOut) },
       language: input.language,
     });
   });
@@ -232,7 +237,9 @@ function duoBarChartClassic(input: GraphicBuildInput): GraphicBuildResult {
     const valueBlock = b.values[index]!;
     if (valueBlock.lines.length > 0) {
       const line = valueBlock.lines[0]!;
-      const track = moveTrack({ x, y: top + valuesTop + line.baseline }, { move: rise(14 * u), beat: introSpan(ph, 0.32 + 0.06 * index, 0.62 + 0.06 * index) }, textExit(ph, u));
+      // The two values sit side by side (their ink boxes can meet): they fade in turn.
+      const fades = sequentialFades(introSpan(ph, 0.32, 0.68), textExit(ph, u).beat, b.cols.length)[index]!;
+      const track = { ...moveTrack({ x, y: top + valuesTop + line.baseline }, { move: rise(14 * u), beat: introSpan(ph, 0.32 + 0.06 * index, 0.62 + 0.06 * index) }, textExit(ph, u)), o: fadeFrames(fades.fadeIn, fades.fadeOut) };
       valueStates(col.value, b.unit, valueBlock, grow, toMs).forEach((state, k) => {
         pieces.push(blockTextPiece(valueBlock, { id: `value:${col.n}:${k}`, z: Z.text, fromMs: k === 0 ? fromMs : state.fromMs, toMs: state.toMs, text: state.text, fill: ink, anchor: "baseline-center", track, language }));
       });
@@ -325,10 +332,12 @@ function twoBarsOneAnswer(input: GraphicBuildInput): GraphicBuildResult {
       const line = valueBlock.lines[0]!;
       const restY = Math.max(top + valuesTop, tip - ANSWER.valueGap * u - valueBlock.height) + line.baseline;
       const startY = baseY - ANSWER.valueGap * u - valueBlock.height + line.baseline;
-      // The value rides its column's top, on the same ease; it fades in as it leaves the baseline.
+      // The value rides its column's top, on the same ease.
       const track = moveTrack({ x, y: restY }, null, textExit(ph, u));
       track.y = [[grow.startMs, startY], [grow.startMs + grow.durMs, restY, "out"], ...(track.y!.length > 1 ? track.y! : [])];
-      track.o = [[grow.startMs, 0], [grow.startMs + grow.durMs * 0.25, 1], ...(track.o ?? [])];
+      // It fades in as it leaves the baseline; the two values (side by side) fade in turn.
+      const fades = sequentialFades({ startMs: grow.startMs, durMs: grow.durMs * 0.5 }, textExit(ph, u).beat, b.cols.length)[index]!;
+      track.o = fadeFrames(fades.fadeIn, fades.fadeOut);
       valueStates(col.value, b.unit, valueBlock, grow, toMs).forEach((state, k) => {
         pieces.push(blockTextPiece(valueBlock, { id: `value:${col.n}:${k}`, z: Z.text, fromMs: k === 0 ? fromMs : state.fromMs, toMs: state.toMs, text: state.text, fill: ink, anchor: "baseline-center", track, language }));
       });

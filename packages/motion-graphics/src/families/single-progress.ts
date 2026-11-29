@@ -23,6 +23,7 @@ import {
   phases,
   restBox,
   rise,
+  sequentialFades,
   shrink,
   sink,
   softShadow,
@@ -100,23 +101,41 @@ function card(input: GraphicBuildInput, ph: Phases, width: number, height: numbe
   });
 }
 
-function lines(input: GraphicBuildInput, ph: Phases, block: TextBlock, id: string, top: number, x1: number, x2: number, align: TextAlign, fill: string, start: number): Piece[] {
+interface LineRow {
+  readonly block: TextBlock;
+  readonly id: string;
+  readonly top: number;
+  readonly fill: string;
+}
+
+/**
+ * The lines of stacked blocks (label, then detail) rise together from `start`; every line fades in
+ * turn, across both blocks, since neighbouring lines' ink boxes can overlap (`stacking.ts`).
+ */
+function lines(input: GraphicBuildInput, ph: Phases, rows: readonly LineRow[], x1: number, x2: number, align: TextAlign, start: number): Piece[] {
   const { u } = input;
-  return block.lines.map((line, index) => {
-    const at = lineAnchor(line, align, x1, x2);
-    const from = Math.min(start + 0.06 * index, 0.8);
-    return blockTextPiece(block, {
-      id: `${id}:${index}`,
-      z: Z.text,
-      fromMs: input.fromMs,
-      toMs: input.toMs,
-      text: line.text,
-      fill,
-      anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(14 * u), beat: introSpan(ph, from, Math.min(from + 0.3, 1)) }, { move: combine(sink(10 * u), fade()), beat: outroSpan(ph, 0, 0.4) }),
-      language: input.language,
-    });
-  });
+  const count = rows.reduce((sum, row) => sum + row.block.lines.length, 0);
+  const enter = introSpan(ph, start, Math.min(start + 0.38, 1));
+  const exit = { move: combine(sink(10 * u), fade()), beat: outroSpan(ph, 0, 0.4) };
+  const fades = sequentialFades(enter, exit.beat, count);
+  let next = 0;
+  return rows.flatMap((row) =>
+    row.block.lines.map((line, index) => {
+      const at = lineAnchor(line, align, x1, x2);
+      const turn = fades[next++]!;
+      return blockTextPiece(row.block, {
+        id: `${row.id}:${index}`,
+        z: Z.text,
+        fromMs: input.fromMs,
+        toMs: input.toMs,
+        text: line.text,
+        fill: row.fill,
+        anchor: at.anchor,
+        track: { ...moveTrack({ x: at.x, y: row.top + line.baseline }, { move: rise(14 * u), beat: enter }, exit), o: fadeFrames(turn.fadeIn, turn.fadeOut) },
+        language: input.language,
+      });
+    }),
+  );
 }
 
 function percentBarVertical(input: GraphicBuildInput): GraphicBuildResult {
@@ -194,8 +213,20 @@ function percentBarVertical(input: GraphicBuildInput): GraphicBuildResult {
       pieces.push(blockTextPiece(readoutBlock, { id: `readout:${index}`, z: Z.text, fromMs: index === 0 ? fromMs : state.fromMs, toMs: state.toMs, text: state.text, fill: ink, anchor: "baseline-center", track, language }));
     });
   }
-  pieces.push(...lines(input, ph, labelBlock, "label", top + labelTop, left, right, "center", ink, 0.5));
-  pieces.push(...lines(input, ph, detailBlock, "detail", top + detailTop, left, right, "center", mutedText(ink, panelColour, 0.36), 0.58));
+  pieces.push(
+    ...lines(
+      input,
+      ph,
+      [
+        { block: labelBlock, id: "label", top: top + labelTop, fill: ink },
+        { block: detailBlock, id: "detail", top: top + detailTop, fill: mutedText(ink, panelColour, 0.36) },
+      ],
+      left,
+      right,
+      "center",
+      0.5,
+    ),
+  );
   return { pieces, box: restBox(pieces, measure, ph, centre) };
 }
 
@@ -324,8 +355,20 @@ function endpointTag(input: GraphicBuildInput): GraphicBuildResult {
     });
   }
   // Label and detail share the rail's edges, so the card reads as one column.
-  pieces.push(...lines(input, ph, labelBlock, "label", top + labelTop, railLeft, railRight, "start", ink, 0.3));
-  pieces.push(...lines(input, ph, detailBlock, "detail", top + detailTop, railLeft, railRight, "start", mutedText(ink, panelColour, 0.4), 0.38));
+  pieces.push(
+    ...lines(
+      input,
+      ph,
+      [
+        { block: labelBlock, id: "label", top: top + labelTop, fill: ink },
+        { block: detailBlock, id: "detail", top: top + detailTop, fill: mutedText(ink, panelColour, 0.4) },
+      ],
+      railLeft,
+      railRight,
+      "start",
+      0.3,
+    ),
+  );
   return { pieces, box: restBox(pieces, measure, ph, centre) };
 }
 
