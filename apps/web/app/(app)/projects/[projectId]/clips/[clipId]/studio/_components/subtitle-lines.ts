@@ -320,6 +320,34 @@ export function mergeSubtitleLineWithNext(lines: TranscriptUtterance[], lineInde
 export type CaptionMerges = Readonly<Record<string, string>>;
 
 /**
+ * Why a caption row cannot merge with the next caption, or null when it can: there is none, one is
+ * timed and the other not, the next one is not after it in the transcript (overlapping speech: the
+ * next caption on the video goes on an utterance that started before this one), or the two are one
+ * merged caption already (a scene or a cut parts it on the video).
+ */
+export function captionRowMergeBlocker(lines: readonly TranscriptUtterance[], row: CaptionRow, next: CaptionRow | null, merges: CaptionMerges | undefined): string | null {
+  const first = lines[row.utterance];
+  const second = next ? lines[next.utterance] : undefined;
+  if (!next || !first || !second) return "No caption after this one";
+  if ((row.words.length === 0) !== (next.words.length === 0)) return "Only a caption without word timings can join one without";
+  const sameUtterance = next.utterance === row.utterance;
+  if (sameUtterance ? next.words[0]! <= row.words.at(-1)! : next.utterance !== row.utterance + 1) return "The next caption goes on earlier speech, so it can't join this one";
+  if (sameUtterance && row.words.length > 0) {
+    const { firstKey, lastKey } = mergeEnds(first, row, second, next);
+    const own = new Set(keysOf(first.words));
+    const covered = Object.entries(merges ?? {}).some(([key, last]) => own.has(key) && own.has(last) && Number(key) <= Number(firstKey) && Number(last) >= Number(lastKey));
+    if (covered) return "Already one caption with the next; a scene or a cut parts it";
+  }
+  return null;
+}
+
+/** A merge's Word Keys: from the earliest of the words picked to the latest (a speaker who cut in has words between them once the utterances join in time order). */
+function mergeEnds(first: TranscriptUtterance, row: CaptionRow, second: TranscriptUtterance, next: CaptionRow) {
+  const picked = [...row.words.map((at) => first.words[at]!.startSec), ...next.words.map((at) => second.words[at]!.startSec)];
+  return { firstKey: captionWordKey(Math.min(...picked)), lastKey: captionWordKey(Math.max(...picked)) };
+}
+
+/**
  * Merges a caption row with the next caption into one, without moving any word: rows in two
  * utterances join them (`mergeSubtitleLineWithNext`), and the merged words are stored as one
  * caption, which the shared cue grouping keeps together on the video and in the list. Entries
@@ -334,20 +362,28 @@ export function mergeCaptionRowWithNext(
 ): { lines: TranscriptUtterance[]; merges: CaptionMerges | undefined } | null {
   const first = lines[row.utterance];
   const second = lines[next.utterance];
-  if (!first || !second || (row.words.length === 0) !== (next.words.length === 0)) return null;
+  if (!first || !second || captionRowMergeBlocker(lines, row, next, merges) !== null) return null;
   const sameUtterance = next.utterance === row.utterance;
-  if (sameUtterance ? next.words[0]! <= row.words.at(-1)! : next.utterance !== row.utterance + 1) return null;
   const joined = sameUtterance ? lines : mergeSubtitleLineWithNext(lines, row.utterance);
   // An untimed utterance shows as one caption: joining is the whole merge.
   if (row.words.length === 0) return { lines: joined, merges };
-  const firstKey = captionWordKey(first.words[row.words[0]!]!.startSec);
+  const { firstKey, lastKey } = mergeEnds(first, row, second, next);
   const live = new Set(joined.flatMap((line) => keysOf(line.words)));
   const kept: Record<string, string> = {};
   for (const [key, last] of Object.entries(merges ?? {})) {
     if (live.has(key)) kept[key] = last;
   }
-  delete kept[captionWordKey(second.words[next.words[0]!]!.startSec)];
-  kept[firstKey] = captionWordKey(second.words[next.words.at(-1)!]!.startSec);
+  // One merge per run of words: an entry of this utterance the new one overlaps (it ends on the row,
+  // or starts inside the next caption) becomes part of it.
+  const own = new Set(keysOf(joined[row.utterance]!.words));
+  let [from, to] = [firstKey, lastKey];
+  for (const [key, last] of Object.entries(kept)) {
+    if (!own.has(key) || !own.has(last) || Number(key) > Number(to) || Number(last) < Number(from)) continue;
+    delete kept[key];
+    if (Number(key) < Number(from)) from = key;
+    if (Number(last) > Number(to)) to = last;
+  }
+  kept[from] = to;
   return Object.keys(kept).length > CAPTION_MERGE_LIMIT ? null : { lines: joined, merges: kept };
 }
 

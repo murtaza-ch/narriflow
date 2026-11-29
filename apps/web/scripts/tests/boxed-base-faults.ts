@@ -1,5 +1,5 @@
 // Regenerates the transcript invariant harness's BASE_FAULTS (transcript-invariants.base-faults.json):
-// every boxed word the harness exempts, checked against the cue model before the boxed exemption
+// every boxed or squeezed word the harness exempts, checked against the cue model before the boxed exemption
 // (BASE_REF, 0c9b3b540) on the same document state. It runs the harness's documents on this checkout,
 // then swaps that commit's cue model in for a moment (restored even on failure) and reads the same
 // documents' rows there. A boxed word the base model painted for a lasting row, and that it paid for
@@ -81,7 +81,7 @@ test("collect", () => {
           : at === null ? [] : beside(starts.filter((start) => start <= at + 1e-6).length - 1);
         return [fault.id, [...new Set(near)].filter((id) => id !== fault.id)];
       }));
-      if (faults.some((fault) => fault.box && (fault.short || fault.unpaintedAt.length > 0))) states.push({ key, document, faults, company });
+      if (faults.some((fault) => (fault.box || fault.squeezed) && (fault.short || fault.unpaintedAt.length > 0))) states.push({ key, document, faults, company });
     });
   }
   writeStates(${JSON.stringify(headStates)}, JSON.stringify({ headSha256: cueModelHash(), states }));
@@ -122,7 +122,7 @@ test("evaluate", () => {
       }
     }
     const across = new Set([...base.values()].filter((fault) => fault.across).map((fault) => fault.id));
-    const entries = faults.filter((fault) => fault.box && (fault.short || fault.unpaintedAt.length > 0)).map((fault) => {
+    const entries = faults.filter((fault) => (fault.box || fault.squeezed) && (fault.short || fault.unpaintedAt.length > 0)).map((fault) => {
       const was = base.get(fault.id);
       if (was?.missing) return \`\${fault.id}m\`;
       if (was?.across) return \`\${fault.id}a\`;

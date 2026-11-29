@@ -1,7 +1,7 @@
 import { deriveCaptionLines } from "@narriflow/composition-plan";
 import { captionWordKey, joinTranscriptWords, type EditorDocument } from "@narriflow/validators";
 import { captionEmojiSpanKey, type CaptionEmojiSpan } from "../emoji/caption-emoji-words";
-import { subtitleParagraphGroups, type CaptionRow } from "../subtitle-lines";
+import { captionRowMergeBlocker, subtitleParagraphGroups, type CaptionRow } from "../subtitle-lines";
 
 // The Sentence and Paragraph views' rows, derived from the document. A caption row is one cue on the
 // video (`deriveCaptionLines`), so the list regroups with the caption style as the video does.
@@ -20,8 +20,8 @@ export interface CaptionRowModel {
   readonly source: CaptionRow;
   /** The next caption on the video, for "Merge with next"; null on the last row. */
   readonly next: CaptionRow | null;
-  /** The next caption can join this one (both timed, or both untimed). */
-  readonly mergeable: boolean;
+  /** Why the next caption cannot join this one (`captionRowMergeBlocker`); null when it can. */
+  readonly mergeBlocked: string | null;
   /** The row's transcript words as typed (punctuation kept, no censor mask or case transform). */
   readonly text: string;
   /** Composition seconds, as on the video. */
@@ -53,7 +53,7 @@ function sameRow(left: CaptionRowModel, right: CaptionRowModel): boolean {
     left.text === right.text &&
     left.startSec === right.startSec &&
     left.endSec === right.endSec &&
-    left.mergeable === right.mergeable &&
+    left.mergeBlocked === right.mergeBlocked &&
     sameSource(left.source, right.source) &&
     sameSource(left.next, right.next) &&
     captionEmojiSpanKey(left.spans) === captionEmojiSpanKey(right.spans)
@@ -90,7 +90,7 @@ export function captionRows(document: RowsDocument, language: string | null, pre
       id,
       source: sources[index]!,
       next: sources[index + 1] ?? null,
-      mergeable: next !== undefined && (next.words.length === 0) === (line.words.length === 0),
+      mergeBlocked: captionRowMergeBlocker(slice, sources[index]!, sources[index + 1] ?? null, document.studioEdits.captionMerges),
       text: line.words.length === 0 ? utterance.text : joinTranscriptWords(line.words.map((at) => utterance.words[at]!)),
       startSec: line.startSec,
       endSec: line.endSec,

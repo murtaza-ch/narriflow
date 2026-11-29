@@ -136,10 +136,10 @@ describe("Merge with next", () => {
   test("the last row has nothing to merge with; a timed and an untimed caption cannot merge", () => {
     const rows = captionRows(base(), "en");
     expect(rows.at(-1)!.next).toBeNull();
-    expect(rows.at(-1)!.mergeable).toBe(false);
+    expect(rows.at(-1)!.mergeBlocked).toBe("No caption after this one");
     const untimed = { ...base(), transcriptSlice: [utterance(0, LINE), { ...utterance(1, NEXT, 1), words: [] }] };
     const mixed = captionRows(untimed, "en");
-    expect(mixed.at(-2)!.mergeable).toBe(false);
+    expect(mixed.at(-2)!.mergeBlocked).not.toBeNull();
     expect(captionRowCommandActions(untimed, { type: "merge-next", slice: untimed.transcriptSlice, row: mixed.at(-2)!.source, next: mixed.at(-1)!.source })).toEqual([]);
   });
 
@@ -159,6 +159,41 @@ describe("Merge with next", () => {
     expect(joined).toHaveLength(1);
     expect(joined[0]!.words[9]).toBe(slice[1]!.words[0]!);
     expect(joined[0]!.text).toBe("We threw a huge party for the whole team. Everyone came.");
+  });
+
+  test("merging a caption a speaker cut into holds every word it picked, and one undo restores it", () => {
+    // "Wait" starts between "Look" and "closely": the merged caption is all three, as one.
+    const document = editorDocumentSchema.parse({
+      version: 1, clipStartSec: 0, clipEndSec: 4, captionPreset: captionPresetSchema.parse({ wordsPerCue: 2, textTransform: "none" }),
+      transcriptSlice: [utterance(0, [["Look", 1, 1.145], ["closely", 1.286, 1.644]]), utterance(1, [["Wait", 1.176, 1.7]], 1)],
+      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    });
+    expect(texts(document)).toEqual(["Look closely", "Wait"]);
+    const actions = captionRowCommandActions(document, mergeAt(document, 0));
+    if (actions === "stale") throw new Error("stale");
+    let history = createEditorHistory(document);
+    for (const action of actions) history = applyWithHistory(history, action, { coalesceKey: "caption-row:1" });
+    expect(history.past).toHaveLength(1);
+    expect(texts(history.present)).toEqual(["Look Wait closely"]);
+    expect(deriveCaptionCues(history.present).map((cue) => cue.text)).toEqual(["Look Wait closely"]);
+    expect(history.present.studioEdits.captionMerges).toEqual({ [key(1)]: key(1.286) });
+    expect(undoEditor(history).present).toBe(document);
+  });
+
+  test("Merge with next is off, with its reason, when the next caption goes on earlier speech", () => {
+    // One word a caption: "Look", "Wait", "closely". After "Wait" comes "closely", of the utterance before it.
+    const document = editorDocumentSchema.parse({
+      version: 1, clipStartSec: 0, clipEndSec: 4, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
+      transcriptSlice: [utterance(0, [["Look", 1, 1.145], ["closely", 1.286, 1.644]]), utterance(1, [["Wait", 1.176, 1.7]], 1)],
+      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    });
+    const rows = captionRows(document, "en");
+    expect(rows.map((row) => [row.text, row.mergeBlocked])).toEqual([
+      ["Look", null],
+      ["Wait", "The next caption goes on earlier speech, so it can't join this one"],
+      ["closely", "No caption after this one"],
+    ]);
+    expect(captionRowCommandActions(document, mergeAt(document, 1))).toEqual([]);
   });
 
   test("joining a speaker who cut in keeps the words in time order", () => {

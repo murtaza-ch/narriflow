@@ -21,7 +21,7 @@ export interface CaptionRowActions {
 /** The row's emoji buttons; the panel supplies the Studio's, the tests their own. */
 export type RowEmojiSlot = (row: CaptionRowModel, direction: "ltr" | "rtl") => React.ReactNode;
 
-function RowAction({ label, onClick, disabled = false, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
+function RowAction({ label, onClick, disabled = false, reason, children }: { label: string; onClick: () => void; disabled?: boolean; reason?: string | null; children: React.ReactNode }) {
   return (
     <Flex
       as="button"
@@ -31,7 +31,7 @@ function RowAction({ label, onClick, disabled = false, children }: { label: stri
       borderRadius="6px"
       color="studio.fgSubtle"
       aria-label={label}
-      title={label}
+      title={disabled && reason ? reason : label}
       aria-disabled={disabled || undefined}
       onClick={disabled ? undefined : onClick}
       _hover={{ bg: "studio.raised", color: "studio.fg" }}
@@ -116,7 +116,7 @@ export const CaptionRow = memo(function CaptionRow({
               <RowAction label="Add caption after" onClick={() => addAfter(row.source)}>
                 <Plus size={14} />
               </RowAction>
-              <RowAction label="Merge with next" disabled={!row.mergeable} onClick={() => row.next && mergeNext(row.source, row.next)}>
+              <RowAction label="Merge with next" disabled={row.mergeBlocked !== null} reason={row.mergeBlocked} onClick={() => row.next && mergeNext(row.source, row.next)}>
                 <Combine size={14} />
               </RowAction>
               <RowAction label="Delete caption" onClick={() => remove(row.source)}>
