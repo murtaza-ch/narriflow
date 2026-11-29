@@ -146,9 +146,15 @@ function plate(c: Ctx, id: string, at: Pt, width: number, height: number, fadeIn
  * `leave` (or with the content at the end).
  */
 function segmentText(c: Ctx, block: TextBlock, o: { id: string; x1: number; x2: number; top: number; align: "start" | "center" | "end"; fill: string; enter: Beat; leave: Beat | null }): Piece[] {
-  const exit: Step = o.leave ? { move: combine(sink(8 * c.u), fade()), beat: o.leave } : c.exit;
+  const leaveBeat = o.leave ?? c.exit.beat;
   const toMs = o.leave ? o.leave.startMs + o.leave.durMs : c.ph.toMs;
+  // Lines fade one after another, never two at once (their ink boxes may touch): in reading order on
+  // the way in, last line first on the way out.
+  const n = Math.max(1, block.lines.length);
+  const inDur = o.enter.durMs / (1 + 0.6 * (n - 1));
   return block.lines.map((line, index) => {
+    const enter: Beat = { startMs: o.enter.startMs + index * 0.6 * inDur, durMs: inDur };
+    const exit: Step = { move: combine(sink(8 * c.u), fade()), beat: { startMs: leaveBeat.startMs + ((n - 1 - index) * leaveBeat.durMs) / n, durMs: leaveBeat.durMs / n } };
     const at = lineAnchor(line, o.align, o.x1, o.x2);
     return blockTextPiece(block, {
       id: `${o.id}:${index}`,
@@ -158,7 +164,7 @@ function segmentText(c: Ctx, block: TextBlock, o: { id: string; x1: number; x2: 
       text: line.text,
       fill: o.fill,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: o.top + line.baseline }, { move: rise(12 * c.u), beat: o.enter }, exit),
+      track: moveTrack({ x: at.x, y: o.top + line.baseline }, { move: rise(12 * c.u), beat: enter }, exit),
       language: c.language,
     });
   });
@@ -270,11 +276,10 @@ function imageCarousel(input: GraphicBuildInput): GraphicBuildResult {
     pieces.push(plate(c, `plate${index + 1}`, at, width, plateH, introSpan(ph, start, start + 0.2), outroSpan(ph, 0.3, 0.55)));
     const x1 = at.x - width / 2 + PLATE.pad * u;
     const x2 = at.x + width / 2 - PLATE.pad * u;
-    const textExit: Beat = outroSpan(ph, 0, 0.3);
-    const textIn = introSpan(ph, start + 0.2, start + 0.5);
+    // The index lands, then the caption under it; on the way out the caption goes first.
     const top = plateTop + PLATE.pad * u;
-    pieces.push(...segmentText(c, indexBlock, { id: `index${index + 1}`, x1, x2, top, align: "start", fill: c.accent, enter: textIn, leave: { ...textExit, startMs: textExit.startMs } }).map((piece) => ({ ...piece, toMs: ph.toMs })));
-    pieces.push(...segmentText(c, caption, { id: `caption${index + 1}`, x1, x2, top: top + indexCap + PLATE.indexGap * u, align: "start", fill: c.ink, enter: textIn, leave: textExit }).map((piece) => ({ ...piece, toMs: ph.toMs })));
+    pieces.push(...segmentText(c, indexBlock, { id: `index${index + 1}`, x1, x2, top, align: "start", fill: c.accent, enter: introSpan(ph, start + 0.2, start + 0.38), leave: outroSpan(ph, 0.15, 0.3) }).map((piece) => ({ ...piece, toMs: ph.toMs })));
+    pieces.push(...segmentText(c, caption, { id: `caption${index + 1}`, x1, x2, top: top + indexCap + PLATE.indexGap * u, align: "start", fill: c.ink, enter: introSpan(ph, start + 0.32, start + 0.62), leave: outroSpan(ph, 0, 0.15) }).map((piece) => ({ ...piece, toMs: ph.toMs })));
   });
 
   return { pieces, box: restBox(pieces, c.measure, ph, c.centre) };
@@ -284,7 +289,7 @@ function cardSwap(input: GraphicBuildInput): GraphicBuildResult {
   const c = context(input);
   const { u, ph } = c;
   const CARD = { width: 600, height: 400, radius: 28 };
-  const POSES = [{ dy: 0, s: 1 }, { dy: -36, s: 0.92 }, { dy: -68, s: 0.84 }] as const;
+  const POSES = [{ dy: 0, s: 1 }, { dy: -54, s: 0.9 }, { dy: -100, s: 0.8 }] as const;
   const LEAVE = { dx: -64, dy: 40, s: 0.96 };
   const FOOTER_GAP = 30;
   const peek = CARD.height / 2 - POSES[2].dy - (CARD.height / 2) * POSES[2].s;

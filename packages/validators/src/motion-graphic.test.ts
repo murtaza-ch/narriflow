@@ -185,7 +185,9 @@ describe("catalogue search", () => {
     const ids = (query: string) => searchMotionGraphicTemplates(query).map((template) => template.id);
     expect(ids("BIG NUM")).toEqual(["big-number-classic"]);
     expect(ids("stat")).toEqual(["big-number-classic"]);
-    expect(ids("Social")).toEqual(["reply-to-comment-classic"]);
+    // Every Social template matches its category label; Data ones do not.
+    expect(ids("Social")).toContain("reply-to-comment-classic");
+    expect(ids("Social")).not.toContain("big-number-classic");
     expect(ids("comment-card")).toEqual(["reply-to-comment-classic"]);
     expect(ids("metric card")).toEqual(["big-number-classic"]);
     expect(ids("zzz")).toEqual([]);

@@ -157,11 +157,10 @@ function tweetCardPhoto(input: GraphicBuildInput): GraphicBuildResult {
   const enter = (start: number): Step => ({ move: rise(14 * u), beat: introSpan(ph, start, start + 0.36) });
   const nameLine = name.lines[0];
   if (nameLine) {
-    const at = lineAnchor(nameLine, "start", textX1, textX2);
-    pieces.push(blockTextPiece(name, { id: "name", z: Z.text, fromMs, toMs, text: nameLine.text, fill: ink, anchor: at.anchor, track: moveTrack({ x: at.x, y: nameBaseline }, enter(0.28), exit), language }));
-    // The verified badge follows the name on its reading side.
-    const nameStart = at.anchor === "baseline-left" ? at.x : at.x - nameLine.width / 2;
-    const badgeX = rtl ? nameStart - (BADGE.gap + BADGE.size / 2) * u : nameStart + nameLine.width + (BADGE.gap + BADGE.size / 2) * u;
+    // Name and verified badge are one group at the layout's start edge (the name's room leaves space for the badge).
+    const nameX = rtl ? textX2 - nameLine.width : textX1;
+    pieces.push(blockTextPiece(name, { id: "name", z: Z.text, fromMs, toMs, text: nameLine.text, fill: ink, anchor: "baseline-left", track: moveTrack({ x: nameX, y: nameBaseline }, enter(0.28), exit), language }));
+    const badgeX = rtl ? nameX - (BADGE.gap + BADGE.size / 2) * u : nameX + nameLine.width + (BADGE.gap + BADGE.size / 2) * u;
     const badgeCentre = { x: badgeX, y: nameBaseline - nameCap / 2 };
     const drawing = icon("verified", BADGE.size * u);
     const badge = layered(moveTrack(badgeCentre, { move: pop(0.3), beat: introSpan(ph, 0.4, 0.76) }, exit), introSpan(ph, 0.4, 0.7));
@@ -170,9 +169,10 @@ function tweetCardPhoto(input: GraphicBuildInput): GraphicBuildResult {
   }
   const handleLine = handle.lines[0];
   if (handleLine) {
-    const at = lineAnchor(handleLine, "start", textX1, textX2);
+    // Under the name at the layout's start edge, whatever the handle's own direction (an @handle in a right-to-left post).
+    const handleX = rtl ? textX2 - handleLine.width : textX1;
     const baseline = nameLine ? nameBaseline + HANDLE.gap * u + 0.3 * name.sizePx + handleCap : avatarCentre.y + handleCap / 2;
-    pieces.push(blockTextPiece(handle, { id: "handle", z: Z.text, fromMs, toMs, text: handleLine.text, fill: muted, anchor: at.anchor, track: moveTrack({ x: at.x, y: baseline }, enter(0.34), exit), language }));
+    pieces.push(blockTextPiece(handle, { id: "handle", z: Z.text, fromMs, toMs, text: handleLine.text, fill: muted, anchor: "baseline-left", track: moveTrack({ x: handleX, y: baseline }, enter(0.34), exit), language }));
   }
   const markCentre = { x: fromEnd((MARK.size / 2) * u), y: avatarCentre.y };
   const mark: ShapePiece = {
@@ -232,8 +232,9 @@ function tweetCardPhoto(input: GraphicBuildInput): GraphicBuildResult {
   });
   const metaLine = meta.lines[0];
   if (metaLine) {
-    const at = lineAnchor(metaLine, "end", left, right);
-    pieces.push(blockTextPiece(meta, { id: "meta", z: Z.text, fromMs, toMs, text: metaLine.text, fill: muted, anchor: at.anchor, track: moveTrack({ x: at.x, y: footerY + (body.capHeight * meta.sizePx) / 2 }, enter(0.74), exit), language }));
+    // At the layout's far edge, whatever the metadata's own direction, clear of the icons.
+    const metaX = rtl ? left : right - metaLine.width;
+    pieces.push(blockTextPiece(meta, { id: "meta", z: Z.text, fromMs, toMs, text: metaLine.text, fill: muted, anchor: "baseline-left", track: moveTrack({ x: metaX, y: footerY + (body.capHeight * meta.sizePx) / 2 }, enter(0.74), exit), language }));
   }
 
   return { pieces, box: restBox(pieces, measure, ph, centre) };

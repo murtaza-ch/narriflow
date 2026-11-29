@@ -70,6 +70,12 @@ export interface StarRatingOptions {
   readonly fillBeat: (index: number) => Beat;
   /** The way out: filled stars fade over its first half, empty stars over its second. */
   readonly fadeOut: Beat;
+  /**
+   * Never fade: every star keeps full opacity and enters and leaves by `geometry` alone (`popOpaque`,
+   * `shrinkOpaque`), filled stars by their wipe. For a row on a translucent plate, where any fading
+   * layer would stack translucency (stacking.ts). `fadeIn` is then unused; fills start before `fadeOut`.
+   */
+  readonly opaque?: boolean;
 }
 
 /** The row's pieces: every empty star, then a filled star (clipped when partial) per scored star. */
@@ -82,14 +88,14 @@ export function starRating(options: StarRatingOptions): ShapePiece[] {
   const pieces: ShapePiece[] = [];
   options.centres.forEach((centre, index) => {
     const { o: _o, ...geometry } = options.geometry(index);
-    const fadeIn = options.fadeIn(index);
+    const fadeIn = options.opaque ? { startMs: options.fromMs, durMs: 0 } : options.fadeIn(index);
     pieces.push({
       id: `${options.id}:${index}`,
       kind: "shape",
       z: options.z,
       fromMs: options.fromMs,
       toMs: options.toMs,
-      track: { ...geometry, o: fadeFrames(fadeIn, secondHalf) },
+      track: options.opaque ? geometry : { ...geometry, o: fadeFrames(fadeIn, secondHalf) },
       path,
       fill: { colour: options.empty },
     });
@@ -109,7 +115,7 @@ export function starRating(options: StarRatingOptions): ShapePiece[] {
       z: options.z + 1,
       fromMs: startMs,
       toMs: options.toMs,
-      track: { ...geometry, o: [[startMs, 1], [firstHalf.startMs, 1], [firstHalf.startMs + firstHalf.durMs, 0]] },
+      track: options.opaque ? geometry : { ...geometry, o: [[startMs, 1], [firstHalf.startMs, 1], [firstHalf.startMs + firstHalf.durMs, 0]] },
       clip: wipeClip(box, options.fromRight ? "right" : "left", beat, null, "out"),
       path,
       fill: { colour: options.fill },

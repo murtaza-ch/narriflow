@@ -24,11 +24,13 @@ import {
   type Phases,
   phases,
   pop,
+  popOpaque,
   ratingReadout,
   ratingValue,
   restBox,
   rise,
   shrink,
+  shrinkOpaque,
   sink,
   softShadow,
   type Step,
@@ -149,11 +151,42 @@ function drawLines(c: Ctx, block: TextBlock, o: { id: string; x1: number; x2: nu
   });
 }
 
-/** The avatar disc (topmost), popping in over `enter` and leaving with `exit` (disc after its initials). */
-function drawAvatar(c: Ctx, at: Pt, diameter: number, enter: Beat, exit: Step = c.exit): Piece[] {
-  const geometry = moveTrack(at, { move: pop(0.4), beat: enter }, exit);
+/**
+ * Lines of a block from `top`, each revealed by a clip wipe in its reading direction and wiped away
+ * over `exit`, at full opacity throughout: text for a translucent plate (stacking.ts).
+ */
+function wipeLines(c: Ctx, block: TextBlock, o: { id: string; x1: number; x2: number; top: number; align: TextAlign; fill: string; enter: (index: number) => Beat; exit: Beat }): Piece[] {
+  return block.lines.map((line, index) => {
+    const at = lineAnchor(line, o.align, o.x1, o.x2);
+    const lineX1 = at.anchor === "baseline-left" ? at.x : at.x - line.width / 2;
+    const baseline = o.top + line.baseline;
+    const box = { x1: lineX1 - 0.2 * block.sizePx, y1: baseline - 1.2 * block.sizePx, x2: lineX1 + line.width + 0.2 * block.sizePx, y2: baseline + 0.5 * block.sizePx };
+    return {
+      ...blockTextPiece(block, {
+        id: `${o.id}:${index}`,
+        z: Z.text,
+        fromMs: c.ph.fromMs,
+        toMs: o.exit.startMs + o.exit.durMs,
+        text: line.text,
+        fill: o.fill,
+        anchor: at.anchor,
+        track: { x: [[c.ph.fromMs, at.x]], y: [[c.ph.fromMs, baseline]] },
+        language: c.language,
+      }),
+      clip: wipeClip(box, line.direction === "rtl" ? "right" : "left", o.enter(index), o.exit, "out"),
+    };
+  });
+}
+
+/**
+ * The avatar disc (topmost), popping in over `enter` and leaving with `exit` (disc after its initials).
+ * `opaque` pops and shrinks it by scale at full opacity instead: for a disc over a shadow or a
+ * translucent plate, where a fading disc would stack translucency (stacking.ts).
+ */
+function drawAvatar(c: Ctx, at: Pt, diameter: number, enter: Beat, exit: Step = c.exit, opaque = false): Piece[] {
+  const geometry = opaque ? moveTrack(at, { move: popOpaque(), beat: enter }, { move: shrinkOpaque(), beat: exit.beat }) : moveTrack(at, { move: pop(0.4), beat: enter }, exit);
   const fadeIn: Beat = { startMs: enter.startMs, durMs: enter.durMs * 0.7 };
-  const { backing, foreground } = layeredTracks(geometry, fadeIn, exit.beat);
+  const { backing, foreground } = opaque ? { backing: geometry, foreground: geometry } : layeredTracks(geometry, fadeIn, exit.beat);
   return avatar({
     id: "avatar",
     z: Z.avatar,
@@ -225,7 +258,7 @@ function ratingRow(c: Ctx, starSize: number, readoutFace: GraphicFace, readoutSi
  * The stars and readout, the row starting at `x1` (its left edge) with the stars centred on `cy`.
  * The empty stars pop in a run from `at`; each fill wipes in once its star has landed.
  */
-function drawRating(c: Ctx, row: RatingRow, o: { x1: number; cy: number; at: number; readoutFill: string }): Piece[] {
+function drawRating(c: Ctx, row: RatingRow, o: { x1: number; cy: number; at: number; readoutFill: string; opaque?: boolean }): Piece[] {
   const { ph, u } = c;
   const starsX1 = c.rtl ? o.x1 + row.readout.width + row.readoutGap : o.x1;
   const layout = starRowLayout(5, row.starSize, row.gap, starsX1, o.cy);
@@ -241,14 +274,21 @@ function drawRating(c: Ctx, row: RatingRow, o: { x1: number; cy: number; at: num
     fill: STAR_GOLD,
     empty: neutralTrack(c.panel, c.ink, 0.13),
     fromRight: c.rtl,
-    geometry: (index) => moveTrack(centres[index]!, { move: pop(0.3), beat: introSpan(ph, o.at + 0.05 * index, o.at + 0.05 * index + 0.3) }, c.exit),
+    geometry: (index) => {
+      const beat = introSpan(ph, o.at + 0.05 * index, o.at + 0.05 * index + 0.3);
+      return o.opaque ? moveTrack(centres[index]!, { move: popOpaque(), beat }, { move: shrinkOpaque(), beat: c.exit.beat }) : moveTrack(centres[index]!, { move: pop(0.3), beat }, c.exit);
+    },
     fadeIn: (index) => introSpan(ph, o.at + 0.05 * index, o.at + 0.05 * index + 0.12),
     fillBeat: (index) => introSpan(ph, o.at + 0.3 + 0.05 * index, o.at + 0.44 + 0.05 * index),
     fadeOut: c.exit.beat,
+    opaque: o.opaque ?? false,
   });
   const line = row.readout.lines[0];
   if (line) {
     const x = c.rtl ? o.x1 : starsX1 + row.starsWidth + row.readoutGap;
+    const cap = row.readout.font.capHeight * row.readout.sizePx;
+    const baseline = o.cy + cap / 2;
+    const beat = introSpan(ph, o.at + 0.22, o.at + 0.56);
     pieces.push(blockTextPiece(row.readout, {
       id: "readout",
       z: Z.text,
@@ -257,15 +297,20 @@ function drawRating(c: Ctx, row: RatingRow, o: { x1: number; cy: number; at: num
       text: line.text,
       fill: o.readoutFill,
       anchor: "baseline-left",
-      track: moveTrack({ x, y: o.cy + (row.readout.font.capHeight * row.readout.sizePx) / 2 }, { move: rise(10 * u), beat: introSpan(ph, o.at + 0.22, o.at + 0.56) }, c.exit),
+      // An opaque readout pops about its own centre: the pivot sits mid-text, the anchor stays at (x, baseline).
+      track: o.opaque ? moveTrack({ x: x + line.width / 2, y: baseline - cap / 2 }, { move: popOpaque(), beat }, { move: shrinkOpaque(), beat: c.exit.beat }) : moveTrack({ x, y: baseline }, { move: rise(10 * u), beat }, c.exit),
+      ...(o.opaque ? { origin: { dx: line.width / 2, dy: -cap / 2 } } : {}),
       language: c.language,
     }));
   }
   return pieces;
 }
 
-/** A horizontal rule from `x1` to `x2` at `y`, wiping in from the start side. */
-function drawRule(c: Ctx, x1: number, x2: number, y: number, thickness: number, colour: string, wipe: Beat): ShapePiece {
+/**
+ * A horizontal rule from `x1` to `x2` at `y`, wiping in from the start side. It leaves with the
+ * content, or, given `wipeOut`, is wiped away at full opacity (for a translucent plate).
+ */
+function drawRule(c: Ctx, x1: number, x2: number, y: number, thickness: number, colour: string, wipe: Beat, wipeOut?: Beat): ShapePiece {
   const centre = { x: (x1 + x2) / 2, y };
   const width = x2 - x1;
   return {
@@ -273,9 +318,9 @@ function drawRule(c: Ctx, x1: number, x2: number, y: number, thickness: number, 
     kind: "shape",
     z: Z.rule,
     fromMs: c.ph.fromMs,
-    toMs: c.ph.toMs,
-    track: moveTrack(centre, null, c.exit),
-    clip: wipeClip({ x1: x1 - 2, y1: y - 40 * c.u, x2: x2 + 2, y2: y + 40 * c.u }, c.rtl ? "right" : "left", wipe),
+    toMs: wipeOut ? wipeOut.startMs + wipeOut.durMs : c.ph.toMs,
+    track: wipeOut ? { x: [[c.ph.fromMs, centre.x]], y: [[c.ph.fromMs, centre.y]] } : moveTrack(centre, null, c.exit),
+    clip: wipeClip({ x1: x1 - 2, y1: y - 40 * c.u, x2: x2 + 2, y2: y + 40 * c.u }, c.rtl ? "right" : "left", wipe, wipeOut ?? null),
     path: roundedRectPath(-width / 2, -thickness / 2, width, thickness, thickness / 2),
     fill: { colour },
   };
@@ -439,20 +484,20 @@ function googleReview(input: GraphicBuildInput): GraphicBuildResult {
     shadows: [softShadow(u, 0.24)],
   });
 
-  // The badge: a raised disc in the panel colour carrying the mark; the disc lands before its mark shows.
+  // The badge crosses the panel's edge, over its shadow, so it never fades (stacking.ts): a ringed disc
+  // in the panel colour that pops and shrinks with its mark by scale, fully opaque, casting no shadow.
   const badgeCentre = { x: centre.x, y: groupTop };
-  const badgeGeometry = moveTrack(badgeCentre, { move: pop(0.3), beat: introSpan(ph, 0.24, 0.62) }, c.exit);
-  const badge = layeredTracks(badgeGeometry, introSpan(ph, 0.24, 0.56), c.exit.beat);
+  const badgeTrack = moveTrack(badgeCentre, { move: popOpaque(), beat: introSpan(ph, 0.24, 0.62) }, { move: shrinkOpaque(), beat: c.exit.beat });
   pieces.push({
     id: "badge",
     kind: "shape",
     z: Z.badge,
     fromMs: ph.fromMs,
     toMs: ph.toMs,
-    track: badge.backing,
+    track: badgeTrack,
     path: panelPath(BADGE * u, BADGE * u, (BADGE / 2) * u),
     fill: { colour: c.panel },
-    shadows: [{ dx: 0, dy: 6 * u, blur: 12 * u, colour: "#000000", alpha: 0.2 }],
+    stroke: { widthPx: 4 * u, colour: neutralTrack(c.panel, c.ink, 0.14) },
   });
   pieces.push({
     id: "badge:mark",
@@ -460,7 +505,7 @@ function googleReview(input: GraphicBuildInput): GraphicBuildResult {
     z: Z.badgeMark,
     fromMs: ph.fromMs,
     toMs: ph.toMs,
-    track: badge.foreground,
+    track: badgeTrack,
     path: googleMarkPath(BADGE * 0.52 * u),
     fill: { colour: GOOGLE_BLUE },
   });
@@ -587,7 +632,8 @@ function glassTestimonial(input: GraphicBuildInput): GraphicBuildResult {
   const right = centre.x + inner / 2;
   const pieces: Piece[] = [];
 
-  // One flat translucent plate with a crisp rim: it expands into place, then the quote fades in.
+  // One flat translucent plate with a crisp rim: it expands into place, then the content is wiped and
+  // popped onto it at full opacity (anything fading on a translucent plate would stack translucency).
   pieces.push({
     id: "card",
     kind: "shape",
@@ -600,7 +646,8 @@ function glassTestimonial(input: GraphicBuildInput): GraphicBuildResult {
     stroke: { widthPx: CARD.outline * u, colour: c.panel },
   });
 
-  pieces.push(...drawLines(c, quote, {
+  const wipeOut = outroSpan(ph, 0, 0.5);
+  pieces.push(...wipeLines(c, quote, {
     id: "quote",
     x1: left,
     x2: right,
@@ -608,18 +655,21 @@ function glassTestimonial(input: GraphicBuildInput): GraphicBuildResult {
     align: "start",
     fill: c.ink,
     enter: (index) => {
-      const at = Math.min(0.46 + 0.05 * index, 0.62);
-      return { move: fade(), beat: introSpan(ph, at, at + 0.34) };
+      const at = Math.min(0.46 + 0.08 * index, 0.7);
+      return introSpan(ph, at, at + 0.4);
     },
+    exit: wipeOut,
   }));
-  if (quote.lines.length > 0) pieces.push(drawRule(c, left, right, top + ruleY, 2 * u, mixColour(c.panel, c.ink, 0.18), introSpan(ph, 0.56, 0.92)));
+  if (quote.lines.length > 0) pieces.push(drawRule(c, left, right, top + ruleY, 2 * u, mixColour(c.panel, c.ink, 0.18), introSpan(ph, 0.56, 0.92), wipeOut));
 
   const avatarCentre = { x: fromStart(c, left, right, (AVATAR / 2) * u), y: top + authorTop + authorH / 2 };
-  pieces.push(...drawAvatar(c, avatarCentre, AVATAR * u, introSpan(ph, 0.6, 0.98)));
+  pieces.push(...drawAvatar(c, avatarCentre, AVATAR * u, introSpan(ph, 0.6, 0.98), c.exit, true));
   const textX1 = c.rtl ? left + (rating ? rating.width + 28 * u : 0) : left + (AVATAR + 20) * u;
   const textX2 = c.rtl ? right - (AVATAR + 20) * u : right - (rating ? rating.width + 28 * u : 0);
-  pieces.push(...drawNameRole(c, nr, { x1: textX1, x2: textX2, top: avatarCentre.y - nr.height / 2, align: "start", at: 0.64 }));
-  if (rating) pieces.push(...drawRating(c, rating, { x1: c.rtl ? left : right - rating.width, cy: avatarCentre.y, at: 0.66, readoutFill: c.muted }));
+  const nameTop = avatarCentre.y - nr.height / 2;
+  pieces.push(...wipeLines(c, nr.name, { id: "name", x1: textX1, x2: textX2, top: nameTop, align: "start", fill: c.ink, enter: () => introSpan(ph, 0.66, 1), exit: wipeOut }));
+  pieces.push(...wipeLines(c, nr.role, { id: "role", x1: textX1, x2: textX2, top: nameTop + nr.roleTop, align: "start", fill: c.muted, enter: () => introSpan(ph, 0.72, 1.06), exit: wipeOut }));
+  if (rating) pieces.push(...drawRating(c, rating, { x1: c.rtl ? left : right - rating.width, cy: avatarCentre.y, at: 0.66, readoutFill: c.muted, opaque: true }));
 
   return { pieces, box: restBox(pieces, c.measure, ph, centre) };
 }
@@ -676,7 +726,8 @@ function circleSpeechReview(input: GraphicBuildInput): GraphicBuildResult {
     shadows: [softShadow(u, 0.22)],
   });
 
-  pieces.push(...drawAvatar(c, discCentre, DISC * u, introSpan(ph, 0, 0.42), { move: combine(shrink(0.8), fade()), beat: outroSpan(ph, 0.5, 1) }));
+  // The disc sits within the panel's shadow, so it pops and shrinks by scale instead of fading.
+  pieces.push(...drawAvatar(c, discCentre, DISC * u, introSpan(ph, 0, 0.42), { move: shrink(0.8), beat: outroSpan(ph, 0.5, 0.94) }, true));
   pieces.push(...drawLines(c, quote, {
     id: "quote",
     x1: left,
