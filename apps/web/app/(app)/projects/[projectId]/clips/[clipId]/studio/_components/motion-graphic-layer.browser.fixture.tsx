@@ -37,6 +37,7 @@ const studio = {
   editedTimeMap: { editedDurationSec: 60 },
   clipInfo: { canUseMotionGraphics: true },
   upgradePrompts: { motionGraphics: null },
+  visualAssets: [],
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));
 

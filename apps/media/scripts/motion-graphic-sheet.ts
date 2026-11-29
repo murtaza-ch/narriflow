@@ -52,7 +52,7 @@ for (let value = option("--image"); value !== undefined; value = option("--image
   const index = Object.keys(images).length + 1;
   images[value.slice(0, at)] = { reference: { kind: "visual_asset", id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, fingerprint: "ab".repeat(32) }, path: resolve(value.slice(at + 1)) };
 }
-const imagePaths = new Map(await Promise.all(Object.values(images).map(async (image) => [`${image.reference.id}:${image.reference.fingerprint}`, { path: image.path, orientation: await readExifOrientation(image.path) }] as const)));
+const imagePaths = new Map<string, { path: string; orientation: number }>(await Promise.all(Object.values(images).map(async (image) => [`${image.reference.id}:${image.reference.fingerprint}`, { path: image.path, orientation: await readExifOrientation(image.path) }] as const)));
 const ids = args.length > 0 ? args : motionGraphicTemplates.map((template) => template.id);
 // Intro steps, the hold, then the outro counted back from the end.
 const times = (timesOption ?? "0,120,240,360,480,600,-1800,-240,-150,-60").split(",").map(Number);
