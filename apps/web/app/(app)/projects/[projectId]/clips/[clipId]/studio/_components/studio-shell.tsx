@@ -105,6 +105,7 @@ import { checkpointBeforeLeaving } from "./studio-leave";
 import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { motionGraphicKeyAction, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
+import { keyBelongsToTarget } from "./studio-shortcut-target";
 import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type IntentReceipt, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
@@ -2449,13 +2450,9 @@ export function StudioShell({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const canMutate = hasWriteOwnership && !sessionDraftConflict;
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        (e.target as HTMLElement)?.isContentEditable
-      ) return;
+      // Text entry owns every key; a focused control owns Space, Enter and arrows; a key already
+      // taken (defaultPrevented) is not a shortcut (`studio-shortcut-target.ts`).
+      if (keyBelongsToTarget(e)) return;
 
       // A selected Motion Graphic owns Delete and Escape, and D/S/Ctrl+B never cut the video under it.
       if (selectedMotionGraphicId) {

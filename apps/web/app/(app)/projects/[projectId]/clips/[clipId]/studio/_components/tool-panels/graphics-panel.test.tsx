@@ -1,8 +1,20 @@
 import { describe, expect, mock, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
-import { PLAN_CATALOG, type StudioEdits, type StudioMotionGraphic, motionGraphicFamilies, motionGraphicTemplates, studioEditsSchema, studioMotionGraphicSchema } from "@narriflow/validators";
+import {
+  MOTION_GRAPHIC_FIELD_MAX_CHARS,
+  PLAN_CATALOG,
+  type StudioEdits,
+  type StudioMotionGraphic,
+  captionPresetSchema,
+  editorDocumentSchema,
+  motionGraphicFamilies,
+  motionGraphicTemplates,
+  studioEditsSchema,
+  studioMotionGraphicSchema,
+} from "@narriflow/validators";
 import { renderToStaticMarkup } from "react-dom/server";
+import { applyUnifiedEditorAction, createUnifiedEditorHistory } from "../unified-editor-history";
 
 type Setter = (update: (prev: StudioEdits) => StudioEdits, coalesceKey?: string) => void;
 
@@ -15,20 +27,40 @@ const { showGraphicsPanelView } = await import("../graphics-panel-view");
 
 const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use motion graphics", highlight: "Motion graphics" };
 
-/** The Studio as the commands see it, recording every document change and selection. */
+/**
+ * The Studio as the commands see it: every document write goes through the real editor history
+ * (`applyUnifiedEditorAction`, which refuses a document the schema rejects), and every write,
+ * coalesce end and selection is logged.
+ */
 function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number } = {}) {
-  let edits: StudioEdits = { ...studioEditsSchema.parse({}), motionGraphics: options.graphics ?? [] };
+  let history = createUnifiedEditorHistory(
+    editorDocumentSchema.parse({
+      version: 1,
+      clipStartSec: 0,
+      clipEndSec: 30,
+      captionPreset: captionPresetSchema.parse({}),
+      transcriptSlice: [],
+      studioEdits: { ...studioEditsSchema.parse({}), motionGraphics: options.graphics ?? [] },
+      brollUrl: null,
+      deletedRanges: [],
+    }),
+    [],
+  );
+  const edits = (): StudioEdits => history.doc.present.studioEdits;
   const log: string[] = [];
   const setStudioEdits: Setter = (update, coalesceKey) => {
-    edits = update(edits);
+    history = applyUnifiedEditorAction(history, { kind: "document", action: { type: "setStudioEdits", studioEdits: update(edits()) }, coalesceKey });
     log.push(`edit:${coalesceKey ?? "-"}`);
   };
   fields = {
     get studioEdits() {
-      return edits;
+      return edits();
     },
     setStudioEdits,
-    endCoalesce: () => log.push("end"),
+    endCoalesce: () => {
+      history = applyUnifiedEditorAction(history, { kind: "endCoalesce" });
+      log.push("end");
+    },
     selectedMotionGraphicId: options.selected ?? null,
     selectMotionGraphic: (id: string) => log.push(`select:${id}`),
     removeMotionGraphic: (id: string) => log.push(`remove:${id}`),
@@ -36,7 +68,7 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     compositeToBaseEdited: (time: number) => time,
     baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
     editedTimeMap: { editedDurationSec: 30 },
-    clipInfo: options.canUseMotionGraphics === undefined ? {} : { canUseMotionGraphics: options.canUseMotionGraphics },
+    clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true },
     upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null },
     seekTo: (time: number) => log.push(`seek:${time}`),
   };
@@ -46,7 +78,10 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     return null;
   }
   renderToStaticMarkup(<Probe />);
-  return { commands: commands!, log, edits: () => edits };
+  const undo = () => {
+    history = applyUnifiedEditorAction(history, { kind: "undo" });
+  };
+  return { commands: commands!, log, edits, undo, steps: () => history.doc.past.length };
 }
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
@@ -71,9 +106,15 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(log).toEqual([]);
   });
 
-  test("an absent plan flag (before the bootstrap sends it) is not a lock", () => {
-    expect(studio().commands.locked).toBe(false);
-    expect(studio({ canUseMotionGraphics: true }).commands.locked).toBe(false);
+  test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", () => {
+    const { commands, log, edits } = studio({ graphics: [placed(template.id)], selected: "g1", canUseMotionGraphics: false });
+    expect(commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(edits().motionGraphics).toHaveLength(1);
+    expect(log).toEqual([]);
+    commands.update("g1", { hideCaptions: true });
+    expect(edits().motionGraphics[0]!.hideCaptions).toBe(true);
+    commands.remove("g1");
+    expect(log).toEqual(["edit:-", "remove:g1"]);
   });
 
   test("a full clip adds nothing; an unknown template adds nothing", () => {
@@ -112,6 +153,75 @@ describe("Motion Graphic commands in the Studio", () => {
     const { commands, log } = studio({ graphics: [placed(template.id)], selected: "g1" });
     commands.remove("g1");
     expect(log).toEqual(["remove:g1"]);
+  });
+});
+
+describe("Through the real editor history", () => {
+  const family = (templateId: string) => motionGraphicFamilies.find((candidate) => candidate.id === motionGraphicTemplates.find((entry) => entry.id === templateId)!.family)!;
+  // A long field of any catalogue family, and a short one, so the test holds whatever the catalogue holds.
+  const textFields = motionGraphicTemplates.flatMap((entry) => family(entry.id).fields.filter((field) => field.kind !== "image").map((field) => ({ entry, field })));
+  const longest = textFields.reduce((best, candidate) => ((candidate.field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) > (best.field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) ? candidate : best));
+  const familyEmoji = "👨‍👩‍👧‍👦"; // one grapheme, 11 UTF-16 units
+  const combining = "e\u0301"; // é as e + combining acute: one grapheme, 2 units
+
+  test("a paste of joined emoji below the field's count is fitted, stored and reported, never refused", () => {
+    const { entry, field } = longest;
+    const max = field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
+    const { commands, edits } = studio({ graphics: [placed(entry.id)] });
+    const pasted = familyEmoji.repeat(Math.min(max, 72));
+    const cut = commands.setField("g1", field.key, pasted);
+    const stored = edits().motionGraphics[0]!.fields[field.key]!;
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.length).toBeLessThanOrEqual(MOTION_GRAPHIC_FIELD_MAX_CHARS);
+    // Only whole emoji are kept.
+    expect(stored.replaceAll(familyEmoji, "")).toBe("");
+    expect(cut).toBe(pasted.length > MOTION_GRAPHIC_FIELD_MAX_CHARS);
+  });
+
+  test("combining sequences count as one character and are never split", () => {
+    const { entry, field } = longest;
+    const max = field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
+    const { commands, edits } = studio({ graphics: [placed(entry.id)] });
+    const cut = commands.setField("g1", field.key, combining.repeat(max + 5));
+    const stored = edits().motionGraphics[0]!.fields[field.key]!;
+    expect(cut).toBe(true);
+    expect(stored.replaceAll(combining, "")).toBe("");
+    expect(stored.length / combining.length).toBe(Math.min(max, Math.floor(MOTION_GRAPHIC_FIELD_MAX_CHARS / combining.length)));
+  });
+
+  test("text inside both limits is stored as typed", () => {
+    const { entry, field } = longest;
+    const { commands, edits } = studio({ graphics: [placed(entry.id)] });
+    expect(commands.setField("g1", field.key, `Hi ${familyEmoji}${combining}`)).toBe(false);
+    expect(edits().motionGraphics[0]!.fields[field.key]).toBe(`Hi ${familyEmoji}${combining}`);
+  });
+
+  test("a field's typing run is one undo step; the next run after blur is another", () => {
+    const { entry, field } = longest;
+    const { commands, edits, undo, steps } = studio({ graphics: [placed(entry.id)] });
+    commands.setField("g1", field.key, "a");
+    commands.setField("g1", field.key, "ab");
+    commands.endCoalesce();
+    commands.setField("g1", field.key, "abc");
+    expect(steps()).toBe(2);
+    undo();
+    expect(edits().motionGraphics[0]!.fields[field.key]).toBe("ab");
+  });
+
+  test("two visits to the same colour slot, each ended by closing the picker, are two undo steps", () => {
+    const entry = motionGraphicTemplates.find((candidate) => family(candidate.id).colours.length > 0)!;
+    const slot = family(entry.id).colours[0]!.key;
+    const { commands, edits, undo, steps } = studio({ graphics: [placed(entry.id)] });
+    commands.setColour("g1", slot, "#111111");
+    commands.setColour("g1", slot, "#222222");
+    commands.endCoalesce(); // the picker closed
+    commands.setColour("g1", slot, "#333333");
+    commands.endCoalesce();
+    expect(steps()).toBe(2);
+    undo();
+    expect(edits().motionGraphics[0]!.colours[slot]).toBe("#222222");
+    undo();
+    expect(edits().motionGraphics[0]!.colours[slot]).toBeUndefined();
   });
 });
 

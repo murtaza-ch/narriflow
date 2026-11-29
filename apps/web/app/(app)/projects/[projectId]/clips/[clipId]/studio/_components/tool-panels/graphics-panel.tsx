@@ -20,13 +20,12 @@ import {
   MOTION_GRAPHIC_FONT_ROLES,
   type ResolvedMotionGraphic,
   type StudioMotionGraphic,
-  cutGraphemes,
   resolveMotionGraphic,
 } from "@narriflow/validators";
-import { useUpgrade } from "@/app/(app)/_components/upgrade";
 import { SettingsSection, ToggleCard } from "@/app/(app)/_shared/settings-fields";
 import { EmojiSwitch } from "../emoji/emoji-style-controls";
 import { showGraphicsPanelView, useGraphicsPanelView } from "../graphics-panel-view";
+import { graphemeCount } from "../motion-graphic-commands";
 import { StudioLockGem } from "../studio-lock-gem";
 import { type MotionGraphicCommands, useMotionGraphicCommands } from "../use-motion-graphic-commands";
 import { ColorField } from "./color-field";
@@ -48,17 +47,14 @@ export function GraphicsPanel() {
 // ─── Library ─────────────────────────────────────────────────────────────────
 
 export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicCommands, "insert" | "locked" | "upgradePrompt"> }) {
-  const { openUpgrade } = useUpgrade();
   const [query, setQuery] = useState("");
   const [chip, setChip] = useState<GraphicsChip>("all");
   const chips = useMemo(() => graphicsLibraryChips(), []);
   const sections = useMemo(() => graphicsLibrarySections(query, chip), [query, chip]);
   const lockTier = commands.locked ? (commands.upgradePrompt?.tier ?? null) : null;
 
-  const add = (template: GraphicTemplateSpec) => {
-    const outcome = commands.insert(template.id);
-    if (outcome.kind === "upgrade" && outcome.prompt?.tier) openUpgrade(outcome.prompt);
-  };
+  // A locked plan's tile opens the upgrade dialog (the command does) and adds nothing.
+  const add = (template: GraphicTemplateSpec) => void commands.insert(template.id);
 
   return (
     <Stack gap="4" px={PANEL_PX} pt="1" pb="5">
@@ -118,6 +114,7 @@ function GraphicTile({ template, lockTier, onAdd }: { template: GraphicTemplateS
     <Box
       as="button"
       aria-label={`Add ${template.name}`}
+      aria-haspopup={lockTier ? "dialog" : undefined}
       textAlign="left"
       bg="transparent"
       border="none"
@@ -158,7 +155,7 @@ function GraphicTilePreview(_props: { template: GraphicTemplateSpec }) {
 export function GraphicSettings({ graphic, commands }: { graphic: StudioMotionGraphic; commands: MotionGraphicCommands }) {
   const resolved = resolveMotionGraphic(graphic);
   if (!resolved) return <TemplateUnavailable onDelete={() => commands.remove(graphic.id)} />;
-  const { setField, setFont, setColour, update, endCoalesce, duplicate, remove } = commands;
+  const { setFont, setColour, update, endCoalesce, duplicate, remove } = commands;
   const { family, template } = resolved;
   const layout = graphicSettingsLayout(family);
   return (
@@ -170,7 +167,7 @@ export function GraphicSettings({ graphic, commands }: { graphic: StudioMotionGr
       {layout.fields.length > 0 ? (
         <SettingsSection title={`${template.name} content`}>
           {layout.fields.map((field) => (
-            <GraphicField key={field.key} graphicId={graphic.id} field={field} family={family} resolved={resolved} onChange={(value) => setField(graphic.id, field.key, value)} onEnd={endCoalesce} />
+            <GraphicField key={field.key} graphicId={graphic.id} field={field} family={family} resolved={resolved} onChange={(value) => commands.setField(graphic.id, field.key, value)} onEnd={endCoalesce} />
           ))}
         </SettingsSection>
       ) : null}
@@ -202,7 +199,7 @@ export function GraphicSettings({ graphic, commands }: { graphic: StudioMotionGr
       ) : null}
 
       <Flex gap="2">
-        <SettingsAction icon={<Copy size={14} />} label="Duplicate" onClick={() => duplicate(graphic.id)} />
+        <SettingsAction icon={<Copy size={14} />} label="Duplicate" lockTier={commands.locked ? (commands.upgradePrompt?.tier ?? null) : null} onClick={() => void duplicate(graphic.id)} />
         <SettingsAction icon={<Trash2 size={14} />} label="Delete" onClick={() => remove(graphic.id)} />
       </Flex>
     </Stack>
@@ -224,31 +221,35 @@ function FieldLabel({ children, htmlFor, count }: { children: string; htmlFor?: 
   );
 }
 
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const graphemeCount = (text: string) => {
-  let count = 0;
-  for (const _ of graphemes.segment(text)) count += 1;
-  return count;
-};
 /** The count shows from this many graphemes before the limit. */
 const COUNT_WITHIN = 10;
 
-/**
- * One content field, drawn from its descriptor. Typing writes the document live (one undo step per
- * editing run, closed on blur); text is cut to the field's limit in graphemes.
- */
-function GraphicField({ graphicId, field, family, resolved, onChange, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; onChange: (value: string) => void; onEnd: () => void }) {
-  const id = `graphic-field-${graphicId}-${field.key}`;
+type FieldChange = (value: string) => boolean;
+
+/** One content field, drawn from its descriptor. */
+function GraphicField({ graphicId, field, family, resolved, onChange, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; onChange: FieldChange; onEnd: () => void }) {
   if (field.kind === "image") {
     const source = graphicPlaceholderSource(family);
     return <ImageSlot label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} />;
   }
+  return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} value={resolved.fields[field.key]?.text ?? ""} onChange={onChange} onEnd={onEnd} />;
+}
+
+/**
+ * A text, multiline or number field. Typing writes the document live (one undo step per editing run,
+ * closed on blur). The command fits the text to the field's limit; when it had to cut, the field
+ * says so, so nothing is lost silently. The count shows near the limit.
+ */
+function TextualField({ id, field, value, onChange, onEnd }: { id: string; field: GraphicFieldSpec; value: string; onChange: FieldChange; onEnd: () => void }) {
+  const [cut, setCut] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another graphic's field starts without the note.
+  useEffect(() => setCut(false), [id]);
   const max = field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
-  const value = resolved.fields[field.key]?.text ?? "";
   const used = graphemeCount(value);
-  const count = used >= max - COUNT_WITHIN ? `${used} / ${max}` : null;
-  const change = (next: string) => onChange(cutGraphemes(next, max));
-  const common = { id, value, placeholder: field.placeholder, onBlur: onEnd, fontSize: "14px", ...softFieldProps } as const;
+  const count = cut || used >= max - COUNT_WITHIN ? `${used} / ${max}` : null;
+  const change = (next: string) => setCut(onChange(next));
+  const noteId = `${id}-note`;
+  const common = { id, value, placeholder: field.placeholder, onBlur: onEnd, fontSize: "14px", "aria-describedby": cut ? noteId : undefined, ...softFieldProps } as const;
   return (
     <Box>
       <FieldLabel htmlFor={id} count={count}>
@@ -259,6 +260,11 @@ function GraphicField({ graphicId, field, family, resolved, onChange, onEnd }: {
       ) : (
         <Input {...common} h="40px" inputMode={field.kind === "number" ? "decimal" : undefined} onChange={(event) => change(event.target.value)} />
       )}
+      {cut ? (
+        <Text id={noteId} role="status" mt="1.5" fontSize="12px" color="studio.fgMuted">
+          The text was shortened to fit: this field holds up to {max} characters.
+        </Text>
+      ) : null}
     </Box>
   );
 }
@@ -295,11 +301,12 @@ function ImageSlot({ label, shape, initials }: { label: string; shape: GraphicFi
   );
 }
 
-function SettingsAction({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+function SettingsAction({ icon, label, lockTier = null, onClick }: { icon: React.ReactNode; label: string; lockTier?: PricingTier | null; onClick: () => void }) {
   return (
-    <Flex as="button" flex="1" align="center" justify="center" gap="2" h="40px" borderRadius="10px" color="studio.fgMuted" fontSize="13px" cursor="pointer" _hover={{ bg: "studio.subtle", color: "studio.fg" }} onClick={onClick}>
+    <Flex as="button" flex="1" align="center" justify="center" gap="2" h="40px" borderRadius="10px" color="studio.fgMuted" fontSize="13px" cursor="pointer" aria-haspopup={lockTier ? "dialog" : undefined} _hover={{ bg: "studio.subtle", color: "studio.fg" }} onClick={onClick}>
       {icon}
       {label}
+      {lockTier ? <StudioLockGem tier={lockTier} size={12} /> : null}
     </Flex>
   );
 }

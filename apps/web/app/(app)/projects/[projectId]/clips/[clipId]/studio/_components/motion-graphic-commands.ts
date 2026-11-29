@@ -1,6 +1,7 @@
 import {
   type GraphicFontRole,
   type GraphicTemplateSpec,
+  MOTION_GRAPHIC_FIELD_MAX_CHARS,
   MOTION_GRAPHIC_MIN_SEC,
   STUDIO_EDIT_LIMITS,
   type StudioMotionGraphic,
@@ -131,6 +132,32 @@ export function patchMotionGraphic(graphics: readonly StudioMotionGraphic[], id:
 /** The graphics with one's times set (already clamped by `retimeMotionGraphic`). */
 export function setMotionGraphicTimes(graphics: readonly StudioMotionGraphic[], id: string, times: { startSec: number; endSec: number }): StudioMotionGraphic[] {
   return graphics.map((graphic) => (graphic.id === id ? { ...graphic, ...times } : graphic));
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * Field text as it can be stored: at most `maxGraphemes` graphemes (the field's `maxChars`, what the
+ * panel counts) and at most `MOTION_GRAPHIC_FIELD_MAX_CHARS` UTF-16 units (the schema's bound, which a
+ * joined emoji reaches long before its grapheme count does), never cut inside a grapheme. `cut` says
+ * text was dropped, so the panel can say so instead of losing it silently.
+ */
+export function fitMotionGraphicFieldText(text: string, maxGraphemes: number = MOTION_GRAPHIC_FIELD_MAX_CHARS): { text: string; cut: boolean } {
+  let count = 0;
+  let end = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (count === maxGraphemes || index + segment.length > MOTION_GRAPHIC_FIELD_MAX_CHARS) return { text: text.slice(0, end), cut: true };
+    count += 1;
+    end = index + segment.length;
+  }
+  return { text, cut: false };
+}
+
+/** Graphemes in `text`, as the panel's count shows them. */
+export function graphemeCount(text: string): number {
+  let count = 0;
+  for (const _ of graphemes.segment(text)) count += 1;
+  return count;
 }
 
 /** The graphics with one content field set. */

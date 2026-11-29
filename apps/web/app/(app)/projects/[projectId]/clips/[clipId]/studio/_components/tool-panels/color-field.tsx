@@ -16,7 +16,8 @@ export function ColorField({
   label: string;
   value: string;
   onChange: (hex: string) => void;
-  /** A drag or pick ended: the caller closes its undo step. */
+  /** An edit ended (a drag released, a channel committed, the picker closed): the caller closes its
+   *  undo step, so separate visits to the picker are separate steps even when made with the keyboard. */
   onChangeEnd?: () => void;
   compact?: boolean;
 }) {
@@ -26,6 +27,7 @@ export function ColorField({
         value={parseColor(value)}
         onValueChange={(e) => onChange(e.value.toString("hex"))}
         onValueChangeEnd={onChangeEnd ? () => onChangeEnd() : undefined}
+        onOpenChange={onChangeEnd ? (details) => { if (!details.open) onChangeEnd(); } : undefined}
         size="xs"
       >
         <ColorPicker.HiddenInput />

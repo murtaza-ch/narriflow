@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { type GraphicTemplateSpec, motionGraphicTemplateDurationSec, motionGraphicTemplates, studioMotionGraphicSchema } from "@narriflow/validators";
+import { type GraphicTemplateSpec, MOTION_GRAPHIC_FIELD_MAX_CHARS, motionGraphicTemplateDurationSec, motionGraphicTemplates, studioMotionGraphicSchema } from "@narriflow/validators";
+import { keyBelongsToTarget } from "./studio-shortcut-target";
 import {
   duplicateMotionGraphic,
+  fitMotionGraphicFieldText,
   motionGraphicInsertTiming,
   motionGraphicKeyAction,
   newMotionGraphic,
@@ -122,5 +124,45 @@ describe("Shortcuts with a graphic selected", () => {
     expect(key("z", { metaKey: true })).toBeNull();
     expect(key("b")).toBeNull();
     expect(key("d", { metaKey: true })).toBeNull();
+  });
+});
+
+describe("Field text limits", () => {
+  test("cuts at the field's grapheme count, whole graphemes only", () => {
+    expect(fitMotionGraphicFieldText("abcdef", 4)).toEqual({ text: "abcd", cut: true });
+    expect(fitMotionGraphicFieldText("ab👍🏽cd", 3)).toEqual({ text: "ab👍🏽", cut: true });
+    expect(fitMotionGraphicFieldText("abc", 4)).toEqual({ text: "abc", cut: false });
+  });
+
+  test("also keeps the stored bound in UTF-16 units, which joined emoji reach first", () => {
+    const family = "👨‍👩‍👧‍👦";
+    const { text, cut } = fitMotionGraphicFieldText(family.repeat(72), 180);
+    expect(cut).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(MOTION_GRAPHIC_FIELD_MAX_CHARS);
+    expect(text).toBe(family.repeat(Math.floor(MOTION_GRAPHIC_FIELD_MAX_CHARS / family.length)));
+  });
+});
+
+describe("Which keys are shortcuts", () => {
+  const element = (tagName: string, attributes: Record<string, string> = {}, isContentEditable = false) => ({ tagName, isContentEditable, getAttribute: (name: string) => attributes[name] ?? null }) as unknown as EventTarget;
+  const owns = (key: string, target: EventTarget | null, defaultPrevented = false) => keyBelongsToTarget({ key, target, defaultPrevented });
+
+  test("text entry owns every key", () => {
+    for (const tag of ["INPUT", "TEXTAREA", "SELECT"]) expect(owns("d", element(tag))).toBe(true);
+    expect(owns("Delete", element("DIV", {}, true))).toBe(true);
+  });
+
+  test("a focused button, slider or link owns Space, Enter and arrows, not the other shortcuts", () => {
+    for (const target of [element("BUTTON"), element("DIV", { role: "slider" }), element("DIV", { role: "button" }), element("A", { href: "/x" })]) {
+      for (const key of [" ", "Enter", "ArrowLeft", "ArrowRight", "Home"]) expect(owns(key, target)).toBe(true);
+      for (const key of ["d", "Delete", "Escape", "z"]) expect(owns(key, target)).toBe(false);
+    }
+  });
+
+  test("a key another handler took is not a shortcut; the page itself is", () => {
+    expect(owns("ArrowLeft", element("DIV"), true)).toBe(true);
+    expect(owns(" ", element("DIV"))).toBe(false);
+    expect(owns(" ", element("BODY"))).toBe(false);
+    expect(owns(" ", null)).toBe(false);
   });
 });

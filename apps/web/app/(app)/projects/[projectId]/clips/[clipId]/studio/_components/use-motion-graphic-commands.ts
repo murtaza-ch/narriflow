@@ -9,8 +9,8 @@
 
 import { useCallback } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, findMotionGraphicTemplate } from "@narriflow/validators";
-import type { UpgradePrompt } from "@/app/(app)/_components/upgrade";
+import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
 import {
@@ -18,6 +18,7 @@ import {
   type MotionGraphicPatch,
   type MotionGraphicRetime,
   duplicateMotionGraphic,
+  fitMotionGraphicFieldText,
   newMotionGraphic,
   patchMotionGraphic,
   retimeMotionGraphic,
@@ -27,7 +28,7 @@ import {
   setMotionGraphicTimes,
 } from "./motion-graphic-commands";
 
-/** What adding a template did. `upgrade`: the plan locks graphics, nothing was added; open `prompt`. */
+/** What adding a graphic (a template or a duplicate) did. `upgrade`: the plan locks graphics, nothing was added, and the upgrade dialog opened. */
 export type MotionGraphicInsertOutcome =
   | { kind: "added"; id: string }
   | { kind: "upgrade"; prompt: UpgradePrompt | null }
@@ -58,10 +59,16 @@ export function useMotionGraphicCommands() {
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
   const atCap = graphics.length >= MAX_MOTION_GRAPHICS;
-  // Integration point (ticket 08): the Studio bootstrap's `canUseMotionGraphics`. Until it is
-  // there, graphics are not locked; saves are never gated, only adding and exporting.
-  const locked = clipInfo.canUseMotionGraphics === false;
+  // A plan without Motion Graphics (Free, or a downgrade) adds none: a tile and Duplicate open the
+  // upgrade dialog instead. Existing graphics stay editable, deletable and saved; only adding and
+  // exporting are gated.
+  const locked = !clipInfo.canUseMotionGraphics;
   const upgradePrompt = locked ? upgradePrompts.motionGraphics : null;
+  const { openUpgrade } = useUpgrade();
+  const refuseAdding = useCallback((): MotionGraphicInsertOutcome => {
+    if (upgradePrompt?.tier) openUpgrade(upgradePrompt);
+    return { kind: "upgrade", prompt: upgradePrompt };
+  }, [upgradePrompt, openUpgrade]);
 
   const write = useCallback(
     (change: (graphics: StudioMotionGraphic[]) => StudioMotionGraphic[], coalesceKey?: string) => {
@@ -93,7 +100,7 @@ export function useMotionGraphicCommands() {
   /** A library tile: adds the template at the playhead and selects it, unless the plan locks graphics. */
   const insert = useCallback(
     (templateId: string): MotionGraphicInsertOutcome => {
-      if (locked) return { kind: "upgrade", prompt: upgradePrompt };
+      if (locked) return refuseAdding();
       const template = findMotionGraphicTemplate(templateId);
       if (!template) return { kind: "unavailable" };
       if (atCap) {
@@ -108,23 +115,26 @@ export function useMotionGraphicCommands() {
       show(graphic);
       return { kind: "added", id: graphic.id };
     },
-    [locked, upgradePrompt, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, write, selectMotionGraphic, show],
   );
 
+  /** A copy right after the original (or stacked); the same plan lock as adding a template. */
   const duplicate = useCallback(
-    (id: string) => {
+    (id: string): MotionGraphicInsertOutcome => {
+      if (locked) return refuseAdding();
       const graphic = graphics.find((candidate) => candidate.id === id);
-      if (!graphic) return;
+      if (!graphic) return { kind: "unavailable" };
       if (atCap) {
         fullToast();
-        return;
+        return { kind: "full" };
       }
       const copy = duplicateMotionGraphic(graphic, crypto.randomUUID(), clipDurationSec);
       write((list) => [...list, copy]);
       selectMotionGraphic(copy.id);
       show(copy);
+      return { kind: "added", id: copy.id };
     },
-    [graphics, atCap, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, graphics, atCap, clipDurationSec, write, selectMotionGraphic, show],
   );
 
   /** A timeline move or trim; a drag passes its gesture name to coalesce and ends it on release. */
@@ -146,12 +156,21 @@ export function useMotionGraphicCommands() {
     [write],
   );
 
-  /** Typing in a content field: one undo step per editing run (the field's blur calls `endCoalesce`). */
+  /**
+   * Typing in a content field: one undo step per editing run (the field's blur calls `endCoalesce`).
+   * The text is fitted to the field's grapheme limit and the stored bound first, so the document
+   * never refuses the write; returns true when text was cut, for the panel to say so.
+   */
   const setField = useCallback(
-    (id: string, key: string, value: string) => {
-      write((list) => setMotionGraphicField(list, id, key, value), `motion-graphic-field-${id}-${key}`);
+    (id: string, key: string, value: string): boolean => {
+      const graphic = graphics.find((candidate) => candidate.id === id);
+      const template = graphic ? findMotionGraphicTemplate(graphic.templateId) : undefined;
+      const spec = template ? findMotionGraphicFamily(template.family)?.fields.find((field) => field.key === key) : undefined;
+      const fitted = fitMotionGraphicFieldText(value, spec?.maxChars);
+      write((list) => setMotionGraphicField(list, id, key, fitted.text), `motion-graphic-field-${id}-${key}`);
+      return fitted.cut;
     },
-    [write],
+    [graphics, write],
   );
 
   const setFont = useCallback(
