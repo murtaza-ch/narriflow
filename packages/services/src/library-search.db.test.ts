@@ -289,7 +289,7 @@ dbDescribe("Library search PostgreSQL contracts", () => {
 
     const styledEdits = () => studioEditsSchema.parse({
       music: { blocks: [{ id: "bed", url: "https://example.test/song.mp3", title: "Song", startSec: 0, volume: 40 }] },
-      logo: { enabled: true, position: null, opacity: null, scalePct: null },
+      logo: { enabled: true, position: null, center: null, opacity: null, scalePct: null },
       sourceAudio: { volume: 55, muted: true },
       transition: { type: "fade", durationSec: 0.6 },
       textLayers: [{ id: "layer-1", text: "Hello", startSec: 1, endSec: 3, positionX: 50, positionY: 50 }],
