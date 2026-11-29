@@ -1,3 +1,4 @@
+import { reorderByLevels, resolveBidiLevels } from "@narriflow/caption-fonts/bidi-order";
 import type { Clip, Ease, Frames, Measure, ShapePiece } from "@narriflow/caption-scene";
 import { dotPath } from "./icons";
 import { type Beat, wipeClip } from "./motion";
@@ -26,8 +27,14 @@ const collapse = (text: string) => text.replace(/\s+/gu, " ").trim();
  * The spans of the first occurrence of `phrase` in `block`, one per line it touches (a phrase may
  * wrap). Matching runs on the drawn text as written: lines rejoin with the space the wrap replaced,
  * or with nothing where a word broke (a script written without spaces, an overlong word). It ignores
- * case and runs of whitespace; an empty or absent phrase gives `[]`. A right-to-left line counts its
- * offsets from the right edge, so the span covers the phrase's glyphs when the line is one direction.
+ * case and runs of whitespace; an empty or absent phrase gives `[]`.
+ *
+ * Positions follow the line as the renderers draw it, not its logical order: the Unicode bidi
+ * algorithm over the whole line (the shaper's own steps, `@narriflow/caption-fonts/bidi-order`),
+ * each run of one embedding level measured whole and placed in visual order (UAX #9 L2), and an
+ * offset inside a right-to-left run counted from that run's right edge. So the span covers the
+ * phrase's glyphs in a right-to-left line, a left-to-right word inside one, and the reverse. A line's
+ * span is the visual extent of the phrase's glyphs on it (one span per line).
  */
 export function phraseSpans(block: TextBlock, phrase: string, measure: Measure): PhraseSpan[] {
   const wanted = collapse(phrase);
@@ -45,19 +52,54 @@ export function phraseSpans(block: TextBlock, phrase: string, measure: Measure):
   let offset = 0;
   block.lines.forEach((line, index) => {
     offset += separators[index]!.length;
-    const from = Math.max(at, offset) - offset;
-    const to = Math.min(end, offset + line.text.length) - offset;
+    let from = Math.max(at, offset) - offset;
+    let to = Math.min(end, offset + line.text.length) - offset;
     offset += line.text.length;
+    // The phrase's glyphs only: no space at either end.
+    while (from < to && /\s/u.test(line.text[from]!)) from++;
+    while (to > from && /\s/u.test(line.text[to - 1]!)) to--;
     if (to <= from) return;
-    const lead = line.text.slice(0, from);
-    const text = line.text.slice(from, to).trim();
-    if (text === "") return;
-    const leadWidth = advance(lead.trimEnd() === lead ? lead : `${lead.trimEnd()} `);
-    const width = advance(text);
-    const x1 = line.direction === "rtl" ? line.width - leadWidth - width : leadWidth;
-    spans.push({ line: index, x1: Math.max(0, x1), x2: Math.min(line.width, x1 + width), text });
+    const extent = visualExtent(line.text, line.direction, line.width, from, to, advance);
+    if (!extent) return;
+    spans.push({ line: index, x1: Math.max(0, extent.x1), x2: Math.min(line.width, extent.x2), text: line.text.slice(from, to) });
   });
   return spans;
+}
+
+/**
+ * Where the code units `[from, to)` of a line are drawn, px from its left edge: the line split into
+ * runs of one bidi embedding level, each measured whole (so it shapes as drawn) and laid out left to
+ * right in visual order, scaled to the line's measured width. Null when nothing of it is drawn.
+ */
+function visualExtent(text: string, direction: "ltr" | "rtl", width: number, from: number, to: number, advance: (text: string) => number): { x1: number; x2: number } | null {
+  const levels = resolveBidiLevels(text, direction);
+  const runs: { start: number; end: number; level: number; width: number }[] = [];
+  for (let start = 0; start < text.length;) {
+    let stop = start + 1;
+    while (stop < text.length && levels[stop] === levels[start]) stop++;
+    runs.push({ start, end: stop, level: levels[start]!, width: advance(text.slice(start, stop)) });
+    start = stop;
+  }
+  const total = runs.reduce((sum, run) => sum + run.width, 0);
+  const fit = total > 0 ? width / total : 1;
+  let cursor = 0;
+  let x1 = Number.POSITIVE_INFINITY;
+  let x2 = Number.NEGATIVE_INFINITY;
+  for (const runIndex of reorderByLevels(runs.map((run) => run.level))) {
+    const run = runs[runIndex]!;
+    const runWidth = run.width * fit;
+    const a = Math.max(from, run.start);
+    const b = Math.min(to, run.end);
+    if (a < b) {
+      const before = advance(text.slice(run.start, a)) * fit;
+      const through = advance(text.slice(run.start, b)) * fit;
+      const [left, right] = run.level % 2 === 1 ? [runWidth - through, runWidth - before] : [before, through];
+      x1 = Math.min(x1, cursor + left);
+      x2 = Math.max(x2, cursor + right);
+    }
+    cursor += runWidth;
+  }
+  return Number.isFinite(x1) && x2 > x1 ? { x1, x2 } : null;
 }
 
 /** `beat` cut into consecutive pieces proportional to `weights` (a wipe that runs line after line). */
