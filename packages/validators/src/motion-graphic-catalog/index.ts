@@ -13,6 +13,8 @@ import { singleProgress } from "./single-progress";
 import { subscribeCta } from "./subscribe-cta";
 import { textPost } from "./text-post";
 import { trendLine } from "./trend-line";
+import { rankResult } from "./rank-result";
+import { factTip } from "./fact-tip";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
@@ -33,4 +35,6 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   reviewCard,
   chatPair,
   imageSequence,
+  rankResult,
+  factTip,
 ];
