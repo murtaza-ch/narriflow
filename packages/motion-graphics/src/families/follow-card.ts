@@ -28,6 +28,7 @@ import {
   pressBeat,
   restBox,
   rise,
+  sequentialFades,
   shrink,
   sink,
   softShadow,
@@ -113,12 +114,17 @@ function identityLines(ctx: Ctx, blocks: { name: TextBlock; handle: TextBlock },
     { id: "name", block: blocks.name, fill: ctx.ink },
     { id: "handle", block: blocks.handle, fill: ctx.muted },
   ];
+  const exit = options.exit ?? ctx.contentExit;
+  // Every line fades in turn (neighbouring lines' ink boxes can overlap, `stacking.ts`); they rise staggered.
+  const count = rows.reduce((sum, row) => sum + row.block.lines.length, 0);
+  const turns = sequentialFades(introSpan(ph, options.from, Math.min(1, Math.min(options.from + 0.08 * (count - 1), 0.7) + 0.36)), exit.beat, count);
   let top = options.top;
   let index = 0;
   for (const row of rows) {
     if (row.block.lines.length === 0) continue;
     row.block.lines.forEach((line, at) => {
     const anchor = lineAnchor(line, (line.direction === "rtl") === options.rtl ? "start" : "end", options.x1, options.x2);
+    const turn = turns[index]!;
     const start = Math.min(options.from + 0.08 * index++, 0.7);
     pieces.push(blockTextPiece(row.block, {
       id: at === 0 ? row.id : `${row.id}:${at}`,
@@ -128,7 +134,7 @@ function identityLines(ctx: Ctx, blocks: { name: TextBlock; handle: TextBlock },
       text: line.text,
       fill: row.fill,
       anchor: anchor.anchor,
-      track: moveTrack({ x: anchor.x, y: top + line.baseline }, { move: rise(16 * u), beat: introSpan(ph, start, Math.min(1, start + 0.36)) }, options.exit ?? ctx.contentExit),
+      track: { ...moveTrack({ x: anchor.x, y: top + line.baseline }, { move: rise(16 * u), beat: introSpan(ph, start, Math.min(1, start + 0.36)) }, exit), o: fadeFrames(turn.fadeIn, turn.fadeOut) },
       language: input.language,
     }));
     });

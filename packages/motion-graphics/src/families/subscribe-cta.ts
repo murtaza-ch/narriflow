@@ -35,6 +35,7 @@ import {
   pressBeat,
   restBox,
   rise,
+  sequentialFades,
   reversedPath,
   shrink,
   shrinkOpaque,
@@ -129,14 +130,32 @@ function context(input: GraphicBuildInput, timing: { introMs: number; outroMs: n
 const block = (ctx: Ctx, text: string, font: GraphicFace, size: number, min: number, maxWidth: number, maxLines = 1): TextBlock =>
   textBlock({ text, font, sizePx: size * ctx.u, minSizePx: min * ctx.u, maxWidth, maxLines, lineHeight: 1.2 }, ctx.input.measure);
 
-/** The lines of `text` laid out at `top` (first cap top) between `x1` and `x2`, rising in from `from` (intro share). */
-function lines(ctx: Ctx, text: TextBlock, options: { id: string; z: number; x1: number; x2: number; top: number; align: TextAlign | "layout-start"; rtl?: boolean; fill: string; from: number; exit?: Step }): Piece[] {
+interface LinesOptions {
+  readonly id: string;
+  readonly z: number;
+  readonly x1: number;
+  readonly x2: number;
+  readonly top: number;
+  readonly align: TextAlign | "layout-start";
+  readonly rtl?: boolean;
+  readonly fill: string;
+  readonly from: number;
+  readonly exit?: Step;
+}
+
+/**
+ * The lines of `text` laid out at `top` (first cap top) between `x1` and `x2`, rising in from `from`
+ * (intro share). `turns` are the lines' own opacity windows (`stackedLines`).
+ */
+function lines(ctx: Ctx, text: TextBlock, options: LinesOptions, turns?: readonly { fadeIn: Beat; fadeOut: Beat }[]): Piece[] {
   const { input, ph, u } = ctx;
   return text.lines.map((line, index) => {
     // `layout-start`: against the layout's start edge whatever the line's own direction.
     const align: TextAlign = options.align === "layout-start" ? ((line.direction === "rtl") === (options.rtl ?? false) ? "start" : "end") : options.align;
     const at = lineAnchor(line, align, options.x1, options.x2);
     const start = Math.min(options.from + 0.07 * index, 0.7);
+    const track = moveTrack({ x: at.x, y: options.top + line.baseline }, { move: rise(16 * u), beat: introSpan(ph, start, Math.min(1, start + 0.36)) }, options.exit ?? ctx.contentExit);
+    const turn = turns?.[index];
     return blockTextPiece(text, {
       id: `${options.id}:${index}`,
       z: options.z,
@@ -145,9 +164,27 @@ function lines(ctx: Ctx, text: TextBlock, options: { id: string; z: number; x1: 
       text: line.text,
       fill: options.fill,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: options.top + line.baseline }, { move: rise(16 * u), beat: introSpan(ph, start, Math.min(1, start + 0.36)) }, options.exit ?? ctx.contentExit),
+      track: turn ? { ...track, o: fadeFrames(turn.fadeIn, turn.fadeOut) } : track,
       language: ctx.language,
     });
+  });
+}
+
+/**
+ * The channel over the detail: their lines rise as `lines` does, but every line fades in turn across
+ * both blocks, since neighbouring lines' ink boxes can overlap (`stacking.ts`).
+ */
+function stackedLines(ctx: Ctx, rows: readonly (readonly [TextBlock, LinesOptions])[]): Piece[] {
+  const count = rows.reduce((sum, [text]) => sum + text.lines.length, 0);
+  const first = rows[0]![1].from;
+  const last = Math.min(rows[rows.length - 1]![1].from, 0.7);
+  const exit = rows[0]![1].exit ?? ctx.contentExit;
+  const turns = sequentialFades(introSpan(ctx.ph, first, Math.min(1, last + 0.36)), exit.beat, count);
+  let next = 0;
+  return rows.flatMap(([text, options]) => {
+    const own = turns.slice(next, next + text.lines.length);
+    next += text.lines.length;
+    return lines(ctx, text, { ...options, exit }, own);
   });
 }
 
@@ -199,9 +236,9 @@ function tag(ctx: Ctx, layout: ReturnType<typeof tagLayout>, top: number, from: 
   const x1 = centre.x - layout.width / 2;
   const x2 = centre.x + layout.width / 2;
   let y = top + TAG.padY * u;
-  pieces.push(...lines(ctx, layout.channel, { id: "channel", z: 1, x1, x2, top: y, align: "center", fill: ctx.ink, from: textFrom, exit: textExit }));
+  const channelOptions: LinesOptions = { id: "channel", z: 1, x1, x2, top: y, align: "center", fill: ctx.ink, from: textFrom, exit: textExit };
   if (layout.channel.lines.length > 0) y += layout.channel.height + TAG.gap * u;
-  pieces.push(...lines(ctx, layout.detail, { id: "detail", z: 1, x1, x2, top: y, align: "center", fill: ctx.muted, from: textFrom + 0.06, exit: textExit }));
+  pieces.push(...stackedLines(ctx, [[layout.channel, channelOptions], [layout.detail, { id: "detail", z: 1, x1, x2, top: y, align: "center", fill: ctx.muted, from: textFrom + 0.06, exit: textExit }]]));
   return pieces;
 }
 
@@ -260,8 +297,7 @@ function subscribeCard(input: GraphicBuildInput): GraphicBuildResult {
     path: platformMark("youtube", CARD.mark * u),
     fill: { colour: ctx.accent },
   });
-  pieces.push(...lines(ctx, channel, { id: "channel", z: 1, x1, x2, top: top + channelTop, align: "center", fill: ctx.ink, from: 0.34 }));
-  pieces.push(...lines(ctx, detail, { id: "detail", z: 1, x1, x2, top: top + detailTop, align: "center", fill: ctx.muted, from: 0.42 }));
+  pieces.push(...stackedLines(ctx, [[channel, { id: "channel", z: 1, x1, x2, top: top + channelTop, align: "center", fill: ctx.ink, from: 0.34 }], [detail, { id: "detail", z: 1, x1, x2, top: top + detailTop, align: "center", fill: ctx.muted, from: 0.42 }]]));
 
   const states = buttonStates(ctx, { size: CARD.label, min: CARD.labelMin, maxInner: inner - 2 * 36 * u - (CARD.glyph + 14) * u, idleFill: ctx.accent, doneFill: quietPlate(ctx, ctx.panel), doneInk: ctx.ink, doneGlyph: actionGlyph("bell", CARD.glyph * u) });
   const press = pressBeat(ph);
@@ -433,8 +469,7 @@ function subscribeActionBar(input: GraphicBuildInput): GraphicBuildResult {
   const both = channel.lines.length > 0 && detail.lines.length > 0;
   const textHeight = channel.height + (both ? BAR.lineGap * u : 0) + detail.height;
   const textTop = centre.y - textHeight / 2;
-  pieces.push(...lines(ctx, channel, { id: "channel", z: 1, x1, x2, top: textTop, align: "layout-start", rtl, fill: ctx.ink, from: 0.32 }));
-  pieces.push(...lines(ctx, detail, { id: "detail", z: 1, x1, x2, top: textTop + channel.height + (both ? BAR.lineGap * u : 0), align: "layout-start", rtl, fill: ctx.muted, from: 0.4 }));
+  pieces.push(...stackedLines(ctx, [[channel, { id: "channel", z: 1, x1, x2, top: textTop, align: "layout-start", rtl, fill: ctx.ink, from: 0.32 }], [detail, { id: "detail", z: 1, x1, x2, top: textTop + channel.height + (both ? BAR.lineGap * u : 0), align: "layout-start", rtl, fill: ctx.muted, from: 0.4 }]]));
 
   const bellCentre = { x: at(width - (BAR.pad + BAR.bell / 2) * u), y: centre.y };
   const buttonCentre = { x: at(width - (BAR.pad + BAR.bell + BAR.bellGap) * u - buttonWidth / 2), y: centre.y };
@@ -650,8 +685,7 @@ function smileSeal(input: GraphicBuildInput): GraphicBuildResult {
   const faceFades = layeredTracks(moveTrack(face, { move: pop(0.5), beat: introSpan(ph, 0.46, 0.9) }, contentExit), introSpan(ph, 0.46, 0.8), contentExit.beat);
   pieces.push({ id: "face", kind: "shape", z: 2, fromMs: input.fromMs, toMs: input.toMs, track: faceFades.backing, path: ellipsePath(0, 0, (SEAL.face / 2) * u), fill: { colour: SMILE.face } });
   pieces.push({ id: "face:smile", kind: "shape", z: 3, fromMs: input.fromMs, toMs: input.toMs, track: faceFades.foreground, path: smilePath(SEAL.face * u), fill: { colour: SMILE.features } });
-  pieces.push(...lines(ctx, channel, { id: "channel", z: 2, x1: centre.x - inner / 2, x2: centre.x + inner / 2, top: top + channelTop, align: "center", fill: ctx.ink, from: 0.56, exit: contentExit }));
-  pieces.push(...lines(ctx, detail, { id: "detail", z: 2, x1: centre.x - inner / 2, x2: centre.x + inner / 2, top: top + detailTop, align: "center", fill: ctx.muted, from: 0.64, exit: contentExit }));
+  pieces.push(...stackedLines(ctx, [[channel, { id: "channel", z: 2, x1: centre.x - inner / 2, x2: centre.x + inner / 2, top: top + channelTop, align: "center", fill: ctx.ink, from: 0.56, exit: contentExit }], [detail, { id: "detail", z: 2, x1: centre.x - inner / 2, x2: centre.x + inner / 2, top: top + detailTop, align: "center", fill: ctx.muted, from: 0.64, exit: contentExit }]]));
 
   const tabCentre = { x: centre.x, y: top + tabTop + (SEAL.tab / 2) * u };
   const press = pressBeat(ph);
