@@ -71,8 +71,15 @@ export function chartSamples(input: { readonly fields: Readonly<Record<string, R
   return samples;
 }
 
-/** A sample's readout: its number as written and the unit (`"7.8" + "s"`); "" when the value is unset. */
-export const sampleReadout = (sample: ChartSample, unit: string): string => (sample.text === "" ? "" : `${sample.text}${unit.trim()}`);
+/**
+ * A sample's readout: its number as written and the unit; "" when the value is unset. A symbol or
+ * one-letter unit sits tight (`7.8s`, `64%`, `32K`); a word unit gets a space (`12 views`, `40 ms`).
+ */
+export function sampleReadout(sample: ChartSample, unit: string): string {
+  if (sample.text === "") return "";
+  const trimmed = unit.trim();
+  return `${sample.text}${/^\p{L}{2}/u.test(trimmed) ? " " : ""}${trimmed}`;
+}
 
 // ─── Scale ─────────────────────────────────────────────────────────────────
 

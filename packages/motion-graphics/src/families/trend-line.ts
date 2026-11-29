@@ -1,4 +1,4 @@
-import { ellipsePath, type Piece, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
+import { ellipsePath, type Frames, type Piece, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   blockTextPiece,
@@ -36,6 +36,7 @@ import {
   rule,
   sampleReadout,
   shrink,
+  shrinkOpaque,
   sink,
   softShadow,
   type TextBlock,
@@ -309,7 +310,7 @@ function trendLineClassic(input: GraphicBuildInput): GraphicBuildResult {
       z: 4,
       fromMs,
       toMs,
-      track: moveTrack({ x: point.x, y: point.y }, { move: pop(0.3), beat: introSpan(ph, start, Math.min(1, start + DRAW.nodePop)) }, { move: combine(shrink(0.4), fade()), beat: outroSpan(ph, 0, 0.32) }),
+      track: moveTrack({ x: point.x, y: point.y }, { move: pop(0.3), beat: introSpan(ph, start, Math.min(1, start + DRAW.nodePop)) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0, 0.32) }),
       path: ellipsePath(0, 0, radius, radius),
       fill: { colour: end ? f.accent : f.panelColour },
       stroke: { widthPx: (end ? LINE.endRing : LINE.nodeRing) * u, colour: end ? f.panelColour : f.accent },
@@ -409,19 +410,19 @@ function pointByPoint(input: GraphicBuildInput): GraphicBuildResult {
     }));
   }
 
-  // On the way out the value goes first, then the node shrinks away while opaque, fading only at the
-  // very end (a translucent node would show the line through it).
+  // On the way out the value goes first, then the node shrinks away fully opaque (a translucent node
+  // would show the line through it).
   const valueExit = outroSpan(ph, 0, 0.12);
   const nodeShrink = outroSpan(ph, 0.1, 0.46);
-  const nodeFade = outroSpan(ph, 0.38, 0.46);
   entered.forEach(({ point, order }, k) => {
     const centre = { x: point.x, y: point.y! };
     const width = nodeWidths[order]!;
     const enter = introSpan(ph, popAt(k), Math.min(1, popAt(k) + SEQUENCE.pop));
     const fadeIn = introSpan(ph, popAt(k), Math.min(1, popAt(k) + SEQUENCE.pop * 0.8));
     const halfIn = (second: boolean) => ({ startMs: fadeIn.startMs + (second ? fadeIn.durMs / 2 : 0), durMs: fadeIn.durMs / 2 });
-    const geometry = moveTrack(centre, { move: pop(0.35), beat: enter }, { move: shrink(0.1), beat: nodeShrink });
-    const backing = { ...geometry, o: fadeFrames(halfIn(false), nodeFade) };
+    const geometry = moveTrack(centre, { move: pop(0.35), beat: enter }, { move: shrinkOpaque(), beat: nodeShrink });
+    const settle = halfIn(false);
+    const backing = { ...geometry, o: [[settle.startMs, 0], [settle.startMs + settle.durMs, 1]] as Frames };
     const foreground = { ...geometry, o: fadeFrames(halfIn(true), valueExit) };
     pieces.push({
       id: `node:${order}`,

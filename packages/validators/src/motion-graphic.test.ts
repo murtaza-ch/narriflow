@@ -205,7 +205,9 @@ describe("catalogue search", () => {
   });
 
   test("a category filters both search and listing", () => {
-    expect(searchMotionGraphicTemplates("", "data").map((template) => template.id)).toEqual(["big-number-classic"]);
+    const data = searchMotionGraphicTemplates("", "data").map((template) => template.id);
+    expect(data).toContain("big-number-classic");
+    expect(data).toEqual(motionGraphicTemplates.filter((template) => template.category === "data").map((template) => template.id));
     expect(searchMotionGraphicTemplates("comment", "data")).toEqual([]);
     for (const { id } of MOTION_GRAPHIC_CATEGORIES)
       expect(motionGraphicTemplatesByCategory(id)).toEqual(motionGraphicTemplates.filter((template) => template.category === id));
