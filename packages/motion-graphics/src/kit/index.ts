@@ -15,3 +15,5 @@ export * from "./marks";
 export * from "./pointer";
 export * from "./toggle";
 export * from "./highlight";
+export * from "./photo";
+export * from "./stars";

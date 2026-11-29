@@ -4,7 +4,10 @@ import { commentCard } from "./comment-card";
 import { duoColumns } from "./duo-columns";
 import { followCard } from "./follow-card";
 import { horizontalBars } from "./horizontal-bars";
+import { imagePost } from "./image-post";
+import { imageSequence } from "./image-sequence";
 import { metricCard } from "./metric-card";
+import { reviewCard } from "./review-card";
 import { scoreGauge } from "./score-gauge";
 import { singleProgress } from "./single-progress";
 import { subscribeCta } from "./subscribe-cta";
@@ -26,5 +29,8 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   commentCard,
   subscribeCta,
   textPost,
+  imagePost,
+  reviewCard,
   chatPair,
+  imageSequence,
 ];

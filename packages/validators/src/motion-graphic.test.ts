@@ -189,6 +189,7 @@ describe("catalogue search", () => {
     // Every Social template matches its category label (more arrive with each wave).
     expect(ids("Social")).toEqual(expect.arrayContaining(of((template) => template.category === "social")));
     expect(ids("Social")).toContain("reply-to-comment-classic");
+    expect(ids("Social")).not.toContain("big-number-classic");
     expect(ids("comment-card")).toEqual(expect.arrayContaining(of((template) => template.family === "comment-card")));
     expect(ids("metric card")).toEqual(of((template) => template.family === "metric-card"));
     expect(ids("zzz")).toEqual([]);
