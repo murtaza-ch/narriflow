@@ -39,6 +39,22 @@ import { evaluatePiece, type Measure, type PathCmd, type Piece, type PiecePose, 
  * `z × 10 + sub` (shadow 0..4, fill 5, stroke 6), so every shadow of equal-z pieces goes under every
  * fill. The rule holds under both orders.
  *
+ * THE TWO RENDERER DISAGREEMENTS (left as they are: changing either would shift shipped caption output):
+ * 1. Equal-z order. Worker: apps/media/src/caption-scene-ass.ts:679 (`layer: piece.z * 10 + layer.sub`)
+ *    sorted at :706, so all shadows of equal-z pieces paint under all their fills and strokes.
+ *    Studio: apps/web/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter.tsx:487
+ *    sorts pieces by (z, index) and paints each piece's layers (from `layersOf`, :239) together.
+ * 2. Shape shadow alpha. Worker: caption-scene-ass.ts:667 multiplies a shape's shadow alpha by its fill
+ *    alpha (its stroke alpha when it has no fill). Studio: caption-scene-painter.tsx:240 uses
+ *    `shadow.alpha` alone.
+ *
+ * PARITY GUARDS (`parityBreachAt`), so every Motion Graphic paints the same in both renderers:
+ * - EQUAL-Z: at an instant, two drawn pieces with the same z whose painted extents overlap (the union
+ *   of their layer polygons above, area above 1 px²) must both have no shadows. Programs give
+ *   overlapping shadowed pieces distinct z.
+ * - SHAPE SHADOW: a drawn shape piece with shadows has fill alpha 1 (stroke alpha 1 when it has no
+ *   fill), so the worker's multiplication changes nothing.
+ *
  * THE RULE: two partly transparent layers of DIFFERENT pieces may not overlap, the overlap being the
  * exact intersection of their convex polygons with an area above 1 px² (so extents that only touch
  * pass), unless, in BOTH paint orders, one OPAQUE COVER lies between them and contains the whole
@@ -395,6 +411,47 @@ export function translucentStackAt(pieces: readonly Piece[], t: number, measure:
           }
         }
       }
+    }
+  }
+  return null;
+}
+
+// ─── Parity guards ──────────────────────────────────────────────────────────
+
+/**
+ * The first breach of the two parity guards (see the head of this file) at instant `t`, or null:
+ * equal-z pieces that overlap while either has a shadow, or a shadowed shape whose fill (or stroke)
+ * alpha is not 1.
+ */
+export function parityBreachAt(pieces: readonly Piece[], t: number, measure: Measure): string | null {
+  const drawn = pieces.flatMap((piece, index) => {
+    const layers = layersOf(piece, index, index, t, measure);
+    return layers.length > 0 ? [{ piece, layers }] : [];
+  });
+  for (const { piece } of drawn) {
+    if (piece.kind !== "shape" || !piece.shadows?.length) continue;
+    const alpha = piece.fill ? (piece.fill.alpha ?? 1) : (piece.stroke?.alpha ?? 1);
+    if (alpha !== 1) return `${piece.id} casts a shadow with ${piece.fill ? "fill" : "stroke"} alpha ${alpha}: the renderers shade it differently`;
+  }
+  const extent = new Map<Piece, Polygon[]>();
+  const extentOf = (entry: (typeof drawn)[number]) => {
+    let found = extent.get(entry.piece);
+    if (!found) {
+      found = entry.layers.flatMap((layer) => layer.polygons()).map((polygon) => (area(polygon) < 0 ? [...polygon].reverse() : polygon));
+      extent.set(entry.piece, found);
+    }
+    return found;
+  };
+  for (let a = 0; a < drawn.length; a++) {
+    for (let b = a + 1; b < drawn.length; b++) {
+      const first = drawn[a]!;
+      const second = drawn[b]!;
+      if (first.piece.z !== second.piece.z || !(first.piece.shadows?.length || second.piece.shadows?.length)) continue;
+      const overlaps = extentOf(first).some((p) => extentOf(second).some((q) => {
+        const overlap = intersectConvex(p, q);
+        return overlap.length >= 3 && Math.abs(area(overlap)) > 1;
+      }));
+      if (overlaps) return `${first.piece.id} and ${second.piece.id} share z ${first.piece.z}, overlap and one casts a shadow: the renderers stack them differently`;
     }
   }
   return null;

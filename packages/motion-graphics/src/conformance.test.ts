@@ -15,7 +15,7 @@ import {
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
-import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred, translucentStackAt } from "./kit";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred, parityBreachAt, translucentStackAt } from "./kit";
 import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
 
 /**
@@ -26,7 +26,9 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, an
  * intro that starts hidden and an outro that ends hidden, and no stacked translucency at any 60 fps
  * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
- * included, unless an opaque fill painted between covers the overlap). Every field and colour/font slot must change the output, also
+ * included, unless an opaque fill painted between covers the overlap) and the two Studio/export
+ * parity guards (`parityBreachAt`: no overlapping equal-z pieces with a shadow; shadowed shapes are
+ * opaque in fill or stroke). Every field and colour/font slot must change the output, also
  * for a text value that keeps the same initials (a name must be drawn, not only abbreviated). One pass repeats the bounds checks with real HarfBuzz measurement.
  */
 
@@ -153,7 +155,7 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   if (box.x2 - box.x1 <= 0 || box.y2 - box.y1 <= 0) out.push(`${where}: empty rest box`);
 
   for (const t of instants(FROM_MS, toMs)) {
-    const stacked = translucentStackAt(pieces, t, measure);
+    const stacked = translucentStackAt(pieces, t, measure) ?? parityBreachAt(pieces, t, measure);
     if (stacked) {
       out.push(`${where}: at ${Math.round(t - FROM_MS)} ms, ${stacked}`);
       break;
