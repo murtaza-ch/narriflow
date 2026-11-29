@@ -3326,11 +3326,11 @@ function joinCaptionCues(grouped: GroupedCaptionCues, first: number, last: numbe
  * Every word reaches a cue of at least MIN_CAPTION_CUE_SEC, so it is painted on a frame of the video
  * as well as listed in the rows and sidecars. Cues are measured as they are drawn: bounded by the next
  * cue and the clip end, and cut at inserted scenes (one constant shift, so on the composition clock
- * too). A cue whose words reach no such piece joins the next cue, so they show together over the
- * combined window; when there is no next cue in reach, it joins the one before. It never joins across
- * a scene or a cut: then it takes MIN_CAPTION_CUE_SEC from the free time around it, up to those
- * boundaries and its neighbours, or, without that room, stays as it is. A cue the clip end cuts short
- * stays too.
+ * too). A cue whose words reach no such piece first takes MIN_CAPTION_CUE_SEC from the free time
+ * around it, forward then backward, never past a neighbour, a scene, a cut or the clip end, so no other
+ * caption stays on through a pause. Without that room (fast speech, a tie) it joins the next cue, so
+ * their words show together over the combined window, else the one before; never across a scene or a
+ * cut. Otherwise it stays as it is. A cue the clip end cuts short stays too.
  */
 function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): GroupedCaptionCues {
   let current = grouped;
@@ -3368,48 +3368,46 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
       const inFirst = firstPiece === undefined || stranded.some((word) => firstPiece.words.includes(word));
       const next = bounded[at + 1];
       const previous = bounded[at - 1];
-      if (inLast && next && next.activeRange.startSec >= startSec && !separated(limits, startSec, layer.activeRange.endSec, next.activeRange.startSec)) {
+      const boundaries = hardBoundaries(limits);
+      const original = current.layers[at]!;
+      const times = stretched.get(original.id) ?? 0;
+      // Free time around the stranded piece, never past a neighbour, a scene, a cut or the clip end:
+      // the last piece forward from its start, else the first backward from its end.
+      const room = times > pieces.length ? undefined : [inLast ? lastPiece ?? null : undefined, inFirst ? firstPiece ?? null : undefined].flatMap((piece) => {
+        if (piece === undefined) return [];
+        const pieceStart = piece?.startSec ?? startSec;
+        const pieceEnd = piece?.endSec ?? startSec;
+        const low = piece === null || piece === firstPiece
+          ? Math.max(0, previous?.activeRange.endSec ?? 0, ...boundaries.filter((boundary) => boundary <= pieceStart + 1e-9))
+          : pieceStart;
+        const high = piece === null || piece === lastPiece
+          ? Math.min(limits.endSec, next?.activeRange.startSec ?? Number.POSITIVE_INFINITY, ...boundaries.filter((boundary) => boundary > pieceStart + 1e-9))
+          : pieceEnd;
+        return high - low >= MIN_CAPTION_CUE_SEC - 1e-9 ? [{ pieceStart, low, high }] : [];
+      })[0];
+      if (room) {
+        // Forward first; what the next boundary leaves short comes from before it (whole milliseconds).
+        const { pieceStart, low, high } = room;
+        const from = Math.ceil(Math.max(low, Math.min(pieceStart, high - MIN_CAPTION_CUE_SEC)) * 1000 - 1e-6) / 1000;
+        const until = Math.round((from + MIN_CAPTION_CUE_SEC) * 1000) / 1000;
+        const words = original.words.map((word, index) => ({
+          ...word,
+          ...(index === 0 && from < word.startSec ? { startSec: from } : {}),
+          ...(index === original.words.length - 1 ? { endSec: Math.max(word.endSec, until) } : {}),
+        }));
+        const longer = {
+          ...original,
+          activeRange: { startSec: Math.min(original.activeRange.startSec, from), endSec: Math.max(original.activeRange.endSec, until) },
+          words,
+        };
+        current = { ...current, layers: current.layers.map((entry, index) => (index === at ? longer : entry)) };
+        stretched.set(original.id, times + 1);
+      } else if (inLast && next && next.activeRange.startSec >= startSec && !separated(limits, startSec, layer.activeRange.endSec, next.activeRange.startSec)) {
+        // No free time (fast speech, a tie): its words show with the next cue's.
         current = joinCaptionCues(current, at, at + 1);
       } else if (inFirst && previous && !separated(limits, previous.activeRange.startSec, previous.activeRange.endSec, startSec)) {
         current = joinCaptionCues(current, at - 1, at);
-      } else {
-        // Between boundaries it cannot join across: the stranded piece takes MIN_CAPTION_CUE_SEC from
-        // the free time around it, the last piece after its start, the first before its end, if there is that much.
-        const boundaries = hardBoundaries(limits);
-        const original = current.layers[at]!;
-        const times = stretched.get(original.id) ?? 0;
-        // The last piece forward from its start, else the first backward from its end.
-        const room = [inLast ? lastPiece ?? null : undefined, inFirst ? firstPiece ?? null : undefined].flatMap((piece) => {
-          if (piece === undefined) return [];
-          const pieceStart = piece?.startSec ?? startSec;
-          const pieceEnd = piece?.endSec ?? startSec;
-          const low = piece === null || piece === firstPiece
-            ? Math.max(0, previous?.activeRange.endSec ?? 0, ...boundaries.filter((boundary) => boundary <= pieceStart + 1e-9))
-            : pieceStart;
-          const high = piece === null || piece === lastPiece
-            ? Math.min(limits.endSec, next?.activeRange.startSec ?? Number.POSITIVE_INFINITY, ...boundaries.filter((boundary) => boundary > pieceStart + 1e-9))
-            : pieceEnd;
-          return high - low >= MIN_CAPTION_CUE_SEC - 1e-9 ? [{ pieceStart, low, high }] : [];
-        })[0];
-        if (times < pieces.length + 1 && room) {
-          const { pieceStart, low, high } = room;
-          // Forward first; what the next boundary leaves short comes from before it (whole milliseconds).
-          const from = Math.ceil(Math.max(low, Math.min(pieceStart, high - MIN_CAPTION_CUE_SEC)) * 1000 - 1e-6) / 1000;
-          const until = Math.round((from + MIN_CAPTION_CUE_SEC) * 1000) / 1000;
-          const words = original.words.map((word, index) => ({
-            ...word,
-            ...(index === 0 && from < word.startSec ? { startSec: from } : {}),
-            ...(index === original.words.length - 1 ? { endSec: Math.max(word.endSec, until) } : {}),
-          }));
-          const longer = {
-            ...original,
-            activeRange: { startSec: Math.min(original.activeRange.startSec, from), endSec: Math.max(original.activeRange.endSec, until) },
-            words,
-          };
-          current = { ...current, layers: current.layers.map((entry, index) => (index === at ? longer : entry)) };
-          stretched.set(original.id, times + 1);
-        } else kept.add(original);
-      }
+      } else kept.add(original);
       changed = true;
     }
     if (!changed) return current;

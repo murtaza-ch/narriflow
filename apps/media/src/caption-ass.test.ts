@@ -360,10 +360,10 @@ test("a classic caption after cues that start together stays inside the clip", (
     expect(event.startSec).toBeLessThan(8.09);
     expect(event.endSec).toBeGreaterThan(event.startSec);
   }
-  // No room for turns before the clip end: the three words show as one cue from 8.00 s (an event per active word).
-  expect(events.some((event) => event.text === "Yeah Go on")).toBe(true);
-  for (const event of events) for (const word of event.text.split(" ")) expect(["Yeah", "Go", "on"]).toContain(word);
-  expect(Math.min(...events.map((event) => event.startSec))).toBe(8);
+  // No room for turns before the clip end: "Yeah" takes the time before the tie, "Go" joins "on".
+  expect(events.some((event) => event.text === "Yeah")).toBe(true);
+  expect(events.some((event) => event.text === "Go on")).toBe(true);
+  expect(Math.min(...events.map((event) => event.startSec))).toBe(7.94);
 });
 
 /** The 30 fps frames (k / 30 s) on which an ASS event showing `word` is painted. */
@@ -378,14 +378,16 @@ test("a tied word and the word after it 62 ms later are both painted at 30 fps",
 });
 
 test("a tied pair the next word follows 4 ms later is painted at 30 fps", () => {
-  // "Yeah" and "Go" start together and "now" 4 ms later: under 60 ms, they all join one cue.
+  // "Yeah" and "Go" start together and "now" 4 ms later: "Yeah" takes the time before the tie, and
+  // "Go", with no free time, joins "now".
   const { events, cues } = tiedCaptions([[["Yeah", 2, 2]], [["Go", 2, 2.3], ["now", 2.004, 2.28]]], { clipEndSec: 4, animation: "none" });
-  expect(cues.map((cue) => cue.text)).toEqual(["Yeah Go now"]);
+  expect(cues.map((cue) => cue.text)).toEqual(["Yeah", "Go now"]);
   for (const word of ["Yeah", "Go", "now"]) expect([word, framesAt30(events, word).length > 0]).toEqual([word, true]);
 });
 
-test("tied cues with less than a centisecond each before a scene are one painted cue", () => {
-  // 8 ms before the scene for two turns: 4 ms each would round to one centisecond, start and end alike.
+test("tied cues with less than a centisecond each before a scene are each painted", () => {
+  // 8 ms before the scene for two turns: 4 ms each would round to one centisecond. "Yeah" takes the
+  // time before the tie instead; "Go" shows 8 ms before the scene and its whole cue after it.
   const { events, cues } = tiedCaptions([[["Yeah", 2, 2]], [["Go", 2, 2.3]]], { clipEndSec: 4, sceneAnchors: [2.008] });
   for (const word of ["Yeah", "Go"]) {
     const drawn = events.filter((event) => event.text.split(" ").includes(word));
@@ -395,8 +397,8 @@ test("tied cues with less than a centisecond each before a scene are one painted
     expect(listed.length).toBeGreaterThan(0);
     for (const cue of listed) expect(Math.round(cue.endSec * 100)).toBeGreaterThan(Math.round(cue.startSec * 100));
   }
-  expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah Go", 2, 2.008], ["Yeah Go", 3.008, 3.3]]);
+  expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah", 1.94, 2], ["Go", 2, 2.008], ["Go", 3.008, 3.3]]);
   const srt = formatSubtitles(cues, "srt");
-  expect(srt).toContain("00:00:02,000 --> 00:00:02,008\nYeah Go");
-  expect(formatSubtitles(cues, "vtt")).toContain("00:00:02.000 --> 00:00:02.008\nYeah Go");
+  expect(srt).toContain("00:00:01,940 --> 00:00:02,000\nYeah");
+  expect(formatSubtitles(cues, "vtt")).toContain("00:00:01.940 --> 00:00:02.000\nYeah");
 });
