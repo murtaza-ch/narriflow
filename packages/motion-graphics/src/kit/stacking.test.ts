@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Measure, type PathCmd, type Piece, rectPath, roundedRectPath, type ShapePiece, type TextPiece } from "@narriflow/caption-scene";
-import { parityBreachAt, translucentStackAt } from "./stacking";
+import { translucentStackAt } from "./stacking";
 
 /**
  * Every counterexample from Sol's three reviews of ticket 02: each false pass must now fail, each
@@ -132,34 +132,12 @@ describe("translucentStackAt: designs that must pass, and covers", () => {
     fails([{ ...card, track: track(100, 100, { o: 0.5 }) }, text]);
   });
 
-  test("the cover must lie between the two layers in both paint orders", () => {
-    // Equal z: the Studio paints the card's shadow, the card, then the text; the worker puts every shadow first.
+  test("the cover must lie between the two layers in the paint order (equal z: every shadow under every fill)", () => {
     const sameZ: TextPiece = { ...text, z: 0, shadows: [shadow(0, 0, 0, 0.5)] };
-    // The text's shadow and the card's shadow: in the worker both go under the card's fill, so nothing covers between them.
-    expect(at([card, sameZ])).toContain("(worker order)");
+    // The text's shadow and the card's shadow both go under the card's fill, so nothing covers between them.
+    expect(at([card, sameZ])).toContain("text shadow 0");
     // At a higher z than the card, the card's fill lies between in both orders.
     passes([card, { ...sameZ, z: 1 }]);
   });
 });
 
-describe("parityBreachAt", () => {
-  const opaque = (id: string, x: number, extra: Partial<ShapePiece> = {}) => rect(id, x, 20, { track: track(x, 20), ...extra });
-  const parity = (pieces: Piece[]) => parityBreachAt(pieces, 500, measure);
-
-  test("equal-z pieces that overlap while one casts a shadow breach; distinct z, no shadow or no overlap pass", () => {
-    const shadowed = opaque("a", 20, { shadows: [shadow(0, 10, 8, 0.3)] });
-    expect(parity([shadowed, opaque("b", 60)])).toContain("share z 0");
-    expect(parity([shadowed, opaque("b", 60, { z: 1 })])).toBeNull();
-    expect(parity([opaque("a", 20), opaque("b", 60)])).toBeNull();
-    // The shadow's own reach counts: 10 px apart, but a 30 px offset shadow lands on the neighbour.
-    expect(parity([opaque("a", 20, { shadows: [shadow(30, 0, 0, 0.3)] }), opaque("b", 130)])).toContain("share z 0");
-    expect(parity([opaque("a", 20, { shadows: [shadow(0, 0, 0, 0.3)] }), opaque("b", 130)])).toBeNull();
-  });
-
-  test("a shadowed shape needs fill alpha 1, or stroke alpha 1 without a fill", () => {
-    expect(parity([opaque("a", 20, { fill: { colour: "#FFFFFF", alpha: 0.8 }, shadows: [shadow(0, 10, 8, 0.3)] })])).toContain("fill alpha 0.8");
-    expect(parity([opaque("a", 20, { fill: undefined, stroke: { widthPx: 4, colour: "#000000", alpha: 0.5 }, shadows: [shadow(0, 10, 8, 0.3)] })])).toContain("stroke alpha 0.5");
-    expect(parity([opaque("a", 20, { fill: { colour: "#FFFFFF", alpha: 0.8 } })])).toBeNull();
-    expect(parity([opaque("a", 20, { shadows: [shadow(0, 10, 8, 0.3)] })])).toBeNull();
-  });
-});

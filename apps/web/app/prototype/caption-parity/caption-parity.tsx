@@ -5,7 +5,7 @@
 // export scale (540 x 960). The fixture mode renders a Dynamic Style case
 // through the real composition plan and the block painter at export scale.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { SHEET_CANVAS, primitivesSheet, sceneCuesFromLayers, type SceneEdgeDemo, captionSceneDemo, sceneEdgeDemo } from "@narriflow/caption-scene";
+import { PAINT_PROBES_CANVAS, SHEET_CANVAS, paintProbesScene, primitivesSheet, sceneCuesFromLayers, type SceneEdgeDemo, captionSceneDemo, sceneEdgeDemo } from "@narriflow/caption-scene";
 import { planClipComposition, type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import {
   CAPTION_POSITION_Y_DEFAULTS,
@@ -15,6 +15,7 @@ import {
   applyCaptionPresetLook,
   captionPresetSchema,
   editorDocumentSchema,
+  findMotionGraphicTemplate,
   getCaptionPresetById,
   studioEditsSchema,
 } from "@narriflow/validators";
@@ -26,6 +27,7 @@ import {
   type CaptionBlockCueInput,
   type CaptionBlockPaint,
 } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter";
+import { useMotionGraphicScene } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/motion-graphic-scene";
 import { CaptionSceneFrame, CaptionSceneLayers, captionSceneBoundsAt, useFixtureScene, type CaptionSceneBuildInput, type MeasuredScene } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
 
 const SCRIPT = [
@@ -380,6 +382,61 @@ export function SheetParity({ timeMs }: { timeMs: number }) {
   return (
     <div data-parity-frame data-ready={ready ? "1" : undefined} style={{ position: "relative", width: SHEET_CANVAS.width, height: SHEET_CANVAS.height, overflow: "hidden", background: "#707070" }}>
       {built ? <CaptionSceneLayers built={built} canvas={SHEET_CANVAS} scale={1} timeSource={timeSource} /> : null}
+    </div>
+  );
+}
+
+/** Two animation frames after `built` exists: the baselines are probed and every element is painted. */
+function useReadyAfterPaint(built: unknown): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!built) return;
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [built]);
+  return ready;
+}
+
+/** The paint-parity probes (`paintProbesScene`) over flat grey, beside `apps/media/scripts/painter-parity.ts`'s libass frame. */
+export function ProbeParity({ timeMs }: { timeMs: number }) {
+  const scene = useMemo(() => paintProbesScene(), []);
+  const built = useFixtureScene(scene);
+  const timeSource = useMemo(() => staticTimeSource(timeMs / 1000), [timeMs]);
+  const ready = useReadyAfterPaint(built);
+  return (
+    <div data-parity-frame data-ready={ready ? "1" : undefined} style={{ position: "relative", width: PAINT_PROBES_CANVAS.width, height: PAINT_PROBES_CANVAS.height, overflow: "hidden", background: "#707070" }}>
+      {built ? <CaptionSceneLayers built={built} canvas={PAINT_PROBES_CANVAS} scale={1} timeSource={timeSource} /> : null}
+    </div>
+  );
+}
+
+/** One Motion Graphic template at its default placement, built and painted as the Studio does, over flat grey. */
+export function GraphicParity({ templateId, timeMs, durationMs, fields, size }: { templateId: string; timeMs: number; durationMs: number; fields: Record<string, string>; size: { width: number; height: number } }) {
+  const template = findMotionGraphicTemplate(templateId);
+  const entries = useMemo(
+    () =>
+      template
+        ? [{
+            key: "graphic",
+            graphic: { id: "sheet", templateId, startSec: 0, endSec: durationMs / 1000, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: template.defaults.scale ?? 1, hideCaptions: false, fields, images: {}, fonts: {}, colours: {} },
+            window: { fromMs: 0, toMs: durationMs },
+          }]
+        : [],
+    [template, templateId, durationMs, fields],
+  );
+  const windows = useMemo(() => [], []);
+  const { built } = useMotionGraphicScene(entries, size, windows);
+  const timeSource = useMemo(() => staticTimeSource(timeMs / 1000), [timeMs]);
+  const ready = useReadyAfterPaint(built);
+  return (
+    <div data-parity-frame data-ready={ready ? "1" : undefined} style={{ position: "relative", width: size.width, height: size.height, overflow: "hidden", background: "#707070" }}>
+      {built ? <CaptionSceneLayers built={built.built} canvas={size} scale={1} timeSource={timeSource} /> : null}
     </div>
   );
 }

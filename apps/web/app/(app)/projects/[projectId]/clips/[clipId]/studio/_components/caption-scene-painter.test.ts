@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { type Measure, type SceneCue, SCENE_PERSPECTIVE_PX, buildCaptionScene, sceneBuildKey, sceneInputFromPreset } from "@narriflow/caption-scene";
+import { type Measure, type Piece, type SceneCue, type ShapePiece, type TextPiece, SCENE_PERSPECTIVE_PX, buildCaptionScene, paintLayerAlphas, paintOrder, rectPath, sceneBuildKey, sceneInputFromPreset } from "@narriflow/caption-scene";
 import { getCaptionPresetById } from "@narriflow/validators";
-import { captionSceneInputKey, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
+import { captionSceneInputKey, layersOf, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
 
 const rest = { x: 100, y: 200, sx: 1, sy: 1, rz: 0, rx: 0, ry: 0, skx: 0 };
 
@@ -162,3 +162,34 @@ describe("only the pieces near the playhead are mounted, and the frame at the pl
     }
   });
 });
+
+describe("the painter paints what the export burns (motion graphics ticket 11)", () => {
+  const still = (value: number) => [[0, value]] as const;
+  const shape = (extra: Partial<ShapePiece>): ShapePiece => ({ id: "s", kind: "shape", z: 0, fromMs: 0, toMs: 1000, track: { x: still(0), y: still(0) }, path: rectPath(0, 0, 10, 10), fill: { colour: "#FFFFFF" }, ...extra });
+  const shadow = { dx: 2, dy: 2, blur: 3, colour: "#000000", alpha: 0.5 };
+
+  test("a shape layer's element opacity is the plan's alpha (a shadow carries the fill's, or the stroke's)", () => {
+    for (const piece of [
+      shape({ fill: { colour: "#FFFFFF", alpha: 0.5 }, shadows: [shadow], stroke: { widthPx: 2, colour: "#000000", alpha: 0.4 } }),
+      shape({ fill: undefined, stroke: { widthPx: 2, colour: "#000000", alpha: 0.4 }, shadows: [shadow] }),
+    ]) {
+      for (const spec of layersOf(piece)) {
+        const alphas = paintLayerAlphas(piece, spec.layer);
+        expect(spec.alpha).toBeCloseTo(alphas.fill ?? alphas.outline ?? 1);
+      }
+    }
+  });
+
+  test("a text layer's element fades by the shadow alpha; its colours carry fillAlpha and the stroke alpha", () => {
+    const text: TextPiece = { id: "t", kind: "text", z: 0, fromMs: 0, toMs: 1000, track: {}, text: "x", face: "Inter", sizePx: 10, letterSpacingEm: 0, fill: "#FFFFFF", fillAlpha: 0.5, stroke: { widthPx: 1, colour: "#000000", alpha: 0.8 }, shadows: [shadow], anchor: "baseline-left" };
+    expect(layersOf(text).map((spec) => [spec.kind, spec.alpha])).toEqual([["shadow", 0.5], ["main", 1]]);
+    // Element opacity × colour alpha = the plan: glyphs 0.5 × 0.5 and outline 0.5 × 1 for the shadow; 0.5 and 0.8 for the main layer.
+    expect(layersOf(text).map((spec) => paintLayerAlphas(text, spec.layer))).toEqual([{ fill: 0.25, outline: 0.5 }, { fill: 0.5, outline: 0.8 }]);
+  });
+
+  test("layers are mounted in libass's order: equal-z shadows under fills, strokes over them", () => {
+    const pieces: Piece[] = [shape({ id: "a", shadows: [shadow], stroke: { widthPx: 2, colour: "#000000" } }), shape({ id: "b", shadows: [shadow] })];
+    expect(paintOrder(pieces, [0, 1]).map(({ pieceIndex, layer }) => `${pieces[pieceIndex]!.id}:${layer.kind}`)).toEqual(["a:shadow", "b:shadow", "a:fill", "b:fill", "a:stroke"]);
+  });
+});
+

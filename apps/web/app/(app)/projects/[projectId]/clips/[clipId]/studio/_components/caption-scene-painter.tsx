@@ -4,9 +4,12 @@
  * The Studio's Scene Style painter (ADR 0021, spec 3.3).
  *
  * The shared program (`@narriflow/caption-scene`) builds the Caption Scene of a target's cues from
- * Canvas `measureText` once the scene's faces have loaded; this file only paints. Every piece is a
- * transformed container at its pivot holding its paint layers (shadows, then the fill and outline),
- * the layers the worker writes as ASS events. On each tick of the time source the pose comes from
+ * Canvas `measureText` once the scene's faces have loaded; this file only paints. It paints what the export burns
+ * (motion graphics ticket 11): every paint layer of the plan (`paintLayers`: each shadow, then the fill and the
+ * stroke) is its own element stack in libass's order (`paintOrder`: z × 10 + sub-layer, then piece order), so at
+ * equal z every shadow lies under every fill and every shape stroke over them; a layer's blur is applied outside the
+ * pose, in screen space, as libass blurs the rendered bitmap; layer alphas, the drawn test and a text outline that
+ * leaves the glyph's own area out follow the plan too. On each tick of the time source the pose comes from
  * `evaluatePiece`, the evaluator the worker's tags are written to agree with, and goes straight to
  * the elements' transform, opacity, filter, colour and clip: no React state per frame, so playback,
  * pause and scrubbing show what the export shows at that time.
@@ -32,6 +35,13 @@ import {
   evaluatePiece,
   memoMeasure,
   pathToSvg,
+  type PaintLayer,
+  paintDrawn,
+  paintLayerAlphas,
+  paintLayerBlur,
+  paintLayerStrokes,
+  paintLayers,
+  paintOrder,
   pieceIndexesBetween,
   roundedClipPath,
   sceneBoundsAt,
@@ -226,23 +236,23 @@ export function useFixtureScene(scene: CaptionScene): MeasuredScene | null {
 
 // ─── Painting ────────────────────────────────────────────────────────────────
 
-/** One paint layer of a piece. */
-interface LayerSpec {
+/** One paint layer of a piece (the plan's), with the opacity its element has at piece opacity 1. */
+export interface LayerSpec {
+  readonly layer: PaintLayer;
   readonly kind: "shadow" | "main" | "stroke";
   readonly shadowIndex?: number;
-  /** Opacity the layer has at piece opacity 1. */
   readonly alpha: number;
-  /** The layer's own Gaussian sigma, canvas px. */
-  readonly blur: number;
 }
 
-function layersOf(piece: Piece): LayerSpec[] {
-  const layers: LayerSpec[] = (piece.shadows ?? []).map((shadow, shadowIndex) => ({ kind: "shadow", shadowIndex, alpha: shadow.alpha, blur: shadow.blur }));
-  if (piece.kind === "shape") {
-    if (piece.fill) layers.push({ kind: "main", alpha: piece.fill.alpha ?? 1, blur: 0 });
-    if (piece.stroke) layers.push({ kind: "stroke", alpha: piece.stroke.alpha ?? 1, blur: 0 });
-  } else layers.push({ kind: "main", alpha: 1, blur: 0 });
-  return layers;
+export function layersOf(piece: Piece): LayerSpec[] {
+  return paintLayers(piece).map((layer) => {
+    const kind = layer.kind === "fill" ? "main" : layer.kind;
+    // A shape layer is one colour at its plan alpha; a text layer's glyph and outline colours carry their own alphas,
+    // so its element fades only by the shadow's alpha.
+    const alphas = paintLayerAlphas(piece, layer);
+    const alpha = piece.kind === "shape" ? (alphas.fill ?? alphas.outline ?? 1) : layer.kind === "shadow" ? piece.shadows![layer.shadowIndex!]!.alpha : 1;
+    return { layer, kind, ...(layer.shadowIndex !== undefined ? { shadowIndex: layer.shadowIndex } : {}), alpha };
+  });
 }
 
 const px = (value: number) => `${Math.round(value * 1000) / 1000}px`;
@@ -319,9 +329,10 @@ function TextLayer({ piece, layer, face, advance, scale, language, direction, la
 }
 
 /**
- * Hollow text (`fillAlpha: 0`): the outline band outside the glyph only, as libass draws `\bord` around
- * transparent text. A centred stroke of twice the width, with the glyphs themselves masked out of it
- * (which also removes the stroke's overlaps inside a glyph), drawn as SVG text so the baseline is exact.
+ * Outlined text whose fill is not opaque (`fillAlpha` below 1, hollow at 0): libass leaves the glyph's own area out of
+ * `\bord`, so the outline is the band outside the glyph only and a translucent fill shows what is behind it. A
+ * centred stroke of twice the width with the glyphs masked out of it (which also removes the stroke's overlaps inside
+ * a glyph), then the fill, drawn as SVG text so the baseline is exact.
  */
 function HollowTextLayer({ piece, layer, face, advance, scale, language, direction, layerIndex }: TextLayerProps) {
   const id = useId();
@@ -332,6 +343,9 @@ function HollowTextLayer({ piece, layer, face, advance, scale, language, directi
   const baselineX = -origin.dx * scale - (piece.anchor === "baseline-center" ? (advance * scale) / 2 : 0) + (shadow ? shadow.dx * scale : 0);
   const baselineY = -origin.dy * scale + (shadow ? shadow.dy * scale : 0);
   const colour = shadow ? shadow.colour : stroke.colour;
+  const strokeOpacity = shadow ? 1 : (stroke.alpha ?? 1);
+  const fillAlpha = piece.fillAlpha ?? 1;
+  const fillColour = shadow ? shadow.colour : piece.fill;
   const font: CSSProperties = {
     ...face.css,
     fontSize: px(fontPx),
@@ -360,9 +374,14 @@ function HollowTextLayer({ piece, layer, face, advance, scale, language, directi
           <text x={textX} y={0} fill="black" style={font} lang={language ?? undefined}>{piece.text}</text>
         </mask>
       </defs>
-      <text x={textX} y={0} fill="none" stroke={colour} strokeWidth={stroke.widthPx * 2 * scale} strokeLinejoin="round" mask={`url(#${id})`} style={font} lang={language ?? undefined}>
+      <text x={textX} y={0} fill="none" stroke={colour} strokeOpacity={strokeOpacity} strokeWidth={stroke.widthPx * 2 * scale} strokeLinejoin="round" mask={`url(#${id})`} style={font} lang={language ?? undefined}>
         {piece.text}
       </text>
+      {fillAlpha > 0 ? (
+        <text data-scene-fill x={textX} y={0} fill={fillColour} fillOpacity={fillAlpha} style={font} lang={language ?? undefined}>
+          {piece.text}
+        </text>
+      ) : null}
     </svg>
   );
 }
@@ -371,7 +390,7 @@ function ShapeLayer({ piece, layer, scale, layerIndex }: { piece: ShapePiece; la
   const origin = piece.origin ?? { dx: 0, dy: 0 };
   const shadow = layer.kind === "shadow" ? piece.shadows![layer.shadowIndex!]! : null;
   // A shape's fill and its stroke are separate layers; a shadow follows the fill, or the stroke of a shape that has no fill.
-  const stroking = layer.kind === "stroke" || (shadow !== null && !piece.fill && piece.stroke !== undefined);
+  const stroking = paintLayerStrokes(piece, layer.layer);
   const colour = shadow ? shadow.colour : stroking ? piece.stroke!.colour : (piece.fill?.colour ?? "#FFFFFF");
   return (
     <svg
@@ -392,11 +411,18 @@ function ShapeLayer({ piece, layer, scale, layerIndex }: { piece: ShapePiece; la
   );
 }
 
+/** One paint layer's elements: the clip wrapper (canvas space), the blur box (screen space) and the posed container. */
+interface LayerHandle {
+  readonly wrapper: HTMLElement;
+  readonly blur: HTMLElement;
+  readonly container: HTMLElement;
+  readonly element: HTMLElement;
+  readonly spec: LayerSpec;
+}
+
 interface PieceHandle {
   readonly piece: Piece;
-  readonly wrapper: HTMLElement;
-  readonly container: HTMLElement;
-  readonly layers: readonly { readonly element: HTMLElement; readonly spec: LayerSpec }[];
+  readonly layers: LayerHandle[];
   written: string;
 }
 
@@ -428,9 +454,10 @@ export function mountedPieceIndexes(pieces: readonly Piece[], start: number): nu
   return pieceIndexesBetween(pieces, start - MOUNT_BEHIND_MS, start + MOUNT_STEP_MS + MOUNT_AHEAD_MS);
 }
 
-interface PieceViewProps {
+interface LayerViewProps {
   readonly piece: Piece;
   readonly index: number;
+  readonly layerIndex: number;
   readonly face: WordFace | undefined;
   readonly measure: Measure;
   readonly scale: number;
@@ -439,25 +466,30 @@ interface PieceViewProps {
   readonly probes: number;
 }
 
-/** One piece's elements. Memoised: a window step re-renders only the pieces that entered it. */
-const PieceView = memo(function PieceView({ piece, index, face, measure, scale, language }: PieceViewProps) {
-  const specs = layersOf(piece);
+/**
+ * One paint layer's elements, memoised (a window step re-renders only the layers that entered it). The wrapper covers
+ * the canvas and carries the clip; inside it the blur box (zero-sized at the canvas origin, never transformed) carries
+ * the blur and the opacity, so the blur is in screen space and applied before the clip, as libass does; the container
+ * inside it carries the pose.
+ */
+const LayerView = memo(function LayerView({ piece, index, layerIndex, face, measure, scale, language }: LayerViewProps) {
+  const spec = layersOf(piece)[layerIndex]!;
   const text = piece.kind === "text" ? piece : null;
   if (text && !face) return null;
-  const advance = text ? (text.upload ? measure(text.text, text.face, text.sizePx, text.letterSpacingEm, text.upload) : measure(text.text, text.face, text.sizePx, text.letterSpacingEm)).advance : 0;
-  const direction = text ? captionTextDirection(text.text, language ? languageDirection(language) : undefined) : "ltr";
   let content: ReactNode;
   if (text) {
-    const Layer = (text.fillAlpha ?? 1) <= 0 && text.stroke ? HollowTextLayer : TextLayer;
-    content = specs.map((layer, at) => (
-      <Layer key={at} piece={text} layer={layer} face={face!} advance={advance} scale={scale} language={language} direction={direction} layerIndex={at} />
-    ));
+    const advance = (text.upload ? measure(text.text, text.face, text.sizePx, text.letterSpacingEm, text.upload) : measure(text.text, text.face, text.sizePx, text.letterSpacingEm)).advance;
+    const direction = captionTextDirection(text.text, language ? languageDirection(language) : undefined);
+    const Layer = (text.fillAlpha ?? 1) < 1 && text.stroke ? HollowTextLayer : TextLayer;
+    content = <Layer piece={text} layer={spec} face={face!} advance={advance} scale={scale} language={language} direction={direction} layerIndex={layerIndex} />;
   } else {
-    content = specs.map((layer, at) => <ShapeLayer key={at} piece={piece as ShapePiece} layer={layer} scale={scale} layerIndex={at} />);
+    content = <ShapeLayer piece={piece as ShapePiece} layer={spec} scale={scale} layerIndex={layerIndex} />;
   }
   return (
-    <div data-scene-piece={index} style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", visibility: "hidden" }}>
-      <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0" }}>{content}</div>
+    <div data-scene-piece={index} data-scene-layer-of={layerIndex} style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", visibility: "hidden" }}>
+      <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0 }}>
+        <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0" }}>{content}</div>
+      </div>
     </div>
   );
 });
@@ -483,8 +515,8 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
     return map;
   }, [scene, language, uploadFace]);
 
-  // The mounted pieces, in paint order (`z`, then array order, as the worker's ASS layers are).
-  const mounted = useMemo(() => mountedPieceIndexes(scene.pieces, windowStart).sort((a, b) => scene.pieces[a]!.z - scene.pieces[b]!.z || a - b), [scene, windowStart]);
+  // The mounted pieces' layers, in libass's paint order (`paintOrder`).
+  const mounted = useMemo(() => paintOrder(scene.pieces, mountedPieceIndexes(scene.pieces, windowStart)), [scene, windowStart]);
 
   useLayoutEffect(() => {
     // Every size a face is drawn at, once each: a piece that enters the window later finds its baseline already probed.
@@ -509,17 +541,26 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const handles: PieceHandle[] = [];
+    // One handle per piece, holding its layers' elements (they sit apart in the paint order).
+    const byPiece = new Map<number, PieceHandle>();
     root.querySelectorAll<HTMLElement>("[data-scene-piece]").forEach((wrapper) => {
-      const piece = scene.pieces[Number(wrapper.dataset.scenePiece)]!;
-      const container = wrapper.firstElementChild as HTMLElement;
-      const specs = layersOf(piece);
-      const layers = [...container.querySelectorAll<HTMLElement>("[data-scene-layer]")].map((element) => ({ element, spec: specs[Number(element.dataset.sceneLayer)]! }));
-      handles.push({ piece, wrapper, container, layers, written: "" });
+      const index = Number(wrapper.dataset.scenePiece);
+      const piece = scene.pieces[index]!;
+      const blur = wrapper.firstElementChild as HTMLElement;
+      const container = blur.firstElementChild as HTMLElement;
+      const element = container.firstElementChild as HTMLElement | null;
+      if (!element) return;
+      let handle = byPiece.get(index);
+      if (!handle) {
+        handle = { piece, layers: [], written: "" };
+        byPiece.set(index, handle);
+      }
+      handle.layers.push({ wrapper, blur, container, element, spec: layersOf(piece)[Number(wrapper.dataset.sceneLayerOf)]! });
     });
+    const handles = [...byPiece.values()];
     const hide = (handle: PieceHandle) => {
       if (handle.written === "hidden") return;
-      handle.wrapper.style.visibility = "hidden";
+      for (const layer of handle.layers) layer.wrapper.style.visibility = "hidden";
       handle.written = "hidden";
     };
     // `inEffect`: called by React (this layout effect), where a synchronous re-render is not allowed; from a tick it is, and the frame must not wait.
@@ -539,7 +580,8 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
           continue;
         }
         const pose = evaluatePiece(piece, ms);
-        if (pose.o <= 0.002) {
+        // libass draws nothing for a frame like this (a faded or flattened piece, an empty or reversed clip).
+        if (!paintDrawn(pose)) {
           hide(handle);
           continue;
         }
@@ -555,14 +597,19 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
         const key = `${transform}|${clip}|${pose.o}|${pose.blur}|${pose.colour}`;
         if (key === handle.written) continue;
         handle.written = key;
-        handle.wrapper.style.visibility = "visible";
-        handle.wrapper.style.clipPath = clip;
-        handle.container.style.transform = transform;
-        for (const { element, spec } of handle.layers) {
-          element.style.opacity = String(Math.min(1, spec.alpha * pose.o));
-          const sigma = Math.hypot(pose.blur, spec.blur) * scale;
-          element.style.filter = sigma > 0.01 ? `blur(${sigma}px)` : "none";
-          if (spec.kind === "main" && piece.kind === "text" && (piece.fillAlpha ?? 1) > 0) element.style.color = hexToRgba(pose.colour, piece.fillAlpha ?? 1);
+        for (const { wrapper, blur, container, element, spec } of handle.layers) {
+          wrapper.style.visibility = "visible";
+          wrapper.style.clipPath = clip;
+          container.style.transform = transform;
+          blur.style.opacity = String(Math.min(1, spec.alpha * pose.o));
+          // Screen space: the blur box is outside the pose, so scale and perspective never stretch the blur.
+          const sigma = paintLayerBlur(piece, spec.layer, pose) * scale;
+          blur.style.filter = sigma > 0.01 ? `blur(${sigma}px)` : "none";
+          if (spec.kind === "main" && piece.kind === "text" && (piece.fillAlpha ?? 1) > 0) {
+            const fill = element.querySelector<SVGElement>("[data-scene-fill]");
+            if (fill) fill.setAttribute("fill", pose.colour);
+            else element.style.color = hexToRgba(pose.colour, piece.fillAlpha ?? 1);
+          }
           if (spec.kind === "main" && piece.kind === "shape") element.querySelector("path")?.setAttribute("fill", pose.colour);
         }
       }
@@ -577,9 +624,21 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
       lang={language ?? undefined}
       style={{ position: "absolute", left: 0, top: 0, width: px(canvas.width * scale), height: px(canvas.height * scale), pointerEvents: "none", userSelect: "none" }}
     >
-      {mounted.map((index) => {
-        const piece = scene.pieces[index]!;
-        return <PieceView key={piece.id} piece={piece} index={index} face={piece.kind === "text" ? faces.get(pieceFaceKey(piece)) : undefined} measure={measure} scale={scale} language={language} probes={probes} />;
+      {mounted.map(({ pieceIndex, layerIndex }) => {
+        const piece = scene.pieces[pieceIndex]!;
+        return (
+          <LayerView
+            key={`${piece.id}\0${layerIndex}`}
+            piece={piece}
+            index={pieceIndex}
+            layerIndex={layerIndex}
+            face={piece.kind === "text" ? faces.get(pieceFaceKey(piece)) : undefined}
+            measure={measure}
+            scale={scale}
+            language={language}
+            probes={probes}
+          />
+        );
       })}
     </div>
   );
