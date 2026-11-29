@@ -13,6 +13,7 @@ import {
   graphicFace,
   growClip,
   halfDialSweep,
+  introAt,
   introSpan,
   lineAnchor,
   mixColour,
@@ -208,7 +209,7 @@ function gaugeNeedle(input: GraphicBuildInput): GraphicBuildResult {
     z: Z.needle,
     fromMs,
     toMs,
-    track: { ...still, rz: needleRz, o: [[introAtFraction(ph, 0.44), 0], [introAtFraction(ph, 0.56), 1]] },
+    track: { ...still, rz: needleRz, o: [[introAt(ph, 0.44), 0], [introAt(ph, 0.56), 1]] },
     clip: exitClip(dialBox, c.dialExit),
     path: needlePath(inner - NEEDLE.inset * u, NEEDLE.base * u, hub),
     fill: { colour: ink },
@@ -236,8 +237,6 @@ function gaugeNeedle(input: GraphicBuildInput): GraphicBuildResult {
   pieces.push(...centredLines(input, c, verdictBlock, "detail", top + verdictTop, mutedText(ink, panelColour, 0.36), 0.66));
   return { pieces, box: restBox(pieces, measure, ph, centre) };
 }
-
-const introAtFraction = (ph: ReturnType<typeof phases>, fraction: number): number => ph.fromMs + ph.introMs * fraction;
 
 function halfWheelScore(input: GraphicBuildInput): GraphicBuildResult {
   const { u, measure, fields, fromMs, toMs, language } = input;

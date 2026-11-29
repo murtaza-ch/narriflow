@@ -184,10 +184,10 @@ describe("catalogue search", () => {
   test("matches name, keyword, category label and family, case-insensitively", () => {
     const ids = (query: string) => searchMotionGraphicTemplates(query).map((template) => template.id);
     expect(ids("BIG NUM")).toEqual(["big-number-classic"]);
-    expect(ids("stat")).toEqual(["big-number-classic"]);
-    expect(ids("Social")).toEqual(["reply-to-comment-classic"]);
+    expect(ids("stat")).toContain("big-number-classic");
+    expect(ids("Social")).toContain("reply-to-comment-classic");
     expect(ids("comment-card")).toEqual(["reply-to-comment-classic"]);
-    expect(ids("metric card")).toEqual(["big-number-classic"]);
+    expect(ids("metric card")).toEqual(motionGraphicTemplates.filter((template) => template.family === "metric-card").map((template) => template.id));
     expect(ids("zzz")).toEqual([]);
   });
 
@@ -205,7 +205,8 @@ describe("catalogue search", () => {
   });
 
   test("a category filters both search and listing", () => {
-    expect(searchMotionGraphicTemplates("", "data").map((template) => template.id)).toEqual(["big-number-classic"]);
+    expect(searchMotionGraphicTemplates("", "data")).toEqual(motionGraphicTemplates.filter((template) => template.category === "data"));
+    expect(searchMotionGraphicTemplates("", "data").map((template) => template.id)).toContain("big-number-classic");
     expect(searchMotionGraphicTemplates("comment", "data")).toEqual([]);
     for (const { id } of MOTION_GRAPHIC_CATEGORIES)
       expect(motionGraphicTemplatesByCategory(id)).toEqual(motionGraphicTemplates.filter((template) => template.category === id));

@@ -146,6 +146,13 @@ interface Blocks {
   readonly unit: string;
 }
 
+/** Sibling blocks at one size: when one has to shrink to fit its cell, the other matches it. */
+function matched(layout: (sizePx: number) => TextBlock[], sizePx: number): TextBlock[] {
+  const first = layout(sizePx);
+  const smallest = Math.min(sizePx, ...first.filter((block) => block.lines.length > 0).map((block) => block.sizePx));
+  return smallest < sizePx ? layout(smallest) : first;
+}
+
 function blocks(input: GraphicBuildInput): Blocks {
   const { u, measure, fields } = input;
   const title = graphicFace(input.fonts.title ?? "Inter Tight", "bold");
@@ -158,8 +165,8 @@ function blocks(input: GraphicBuildInput): Blocks {
       { text: fields.title?.text ?? "", font: title, sizePx: TITLE.size * u, minSizePx: TITLE.min * u, maxWidth: (CARD.width - 2 * CARD.padX) * u, maxLines: TITLE.lines, lineHeight: TITLE.lineHeight },
       measure,
     ),
-    values: cols.map((col) => textBlock({ text: col.value.text === "" ? "" : `${col.value.text}${unit}`, font: title, sizePx: VALUE.size * u, minSizePx: VALUE.min * u, maxWidth: cellWidth }, measure)),
-    labels: cols.map((col) => textBlock({ text: col.label, font: body, sizePx: LABEL.size * u, minSizePx: LABEL.min * u, maxWidth: cellWidth, maxLines: LABEL.lines, lineHeight: LABEL.lineHeight }, measure)),
+    values: matched((sizePx) => cols.map((col) => textBlock({ text: col.value.text === "" ? "" : `${col.value.text}${unit}`, font: title, sizePx, minSizePx: VALUE.min * u, maxWidth: cellWidth }, measure)), VALUE.size * u),
+    labels: matched((sizePx) => cols.map((col) => textBlock({ text: col.label, font: body, sizePx, minSizePx: LABEL.min * u, maxWidth: cellWidth, maxLines: LABEL.lines, lineHeight: LABEL.lineHeight }, measure)), LABEL.size * u),
     cols,
     unit,
   };
