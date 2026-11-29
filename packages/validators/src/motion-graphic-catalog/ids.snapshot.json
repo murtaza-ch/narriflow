@@ -1,1 +1,12 @@
-["big-number-classic", "reply-to-comment-classic"]
+[
+  "big-number-classic",
+  "reply-to-comment-classic",
+  "follow-card-classic",
+  "follow-card-creator-follow-row",
+  "subscribe-card-classic",
+  "like-subscribe-classic",
+  "subscribe-action-bar-classic",
+  "red-subscribe-button-classic",
+  "subscribe-cta-smile-seal-subscribe",
+  "subscribe-cta-outline-subscribe"
+]
