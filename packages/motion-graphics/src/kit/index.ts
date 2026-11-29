@@ -14,3 +14,4 @@ export * from "./chart";
 export * from "./marks";
 export * from "./pointer";
 export * from "./toggle";
+export * from "./highlight";
