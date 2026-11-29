@@ -1,1 +1,8 @@
-["big-number-classic", "reply-to-comment-classic"]
+[
+  "big-number-classic",
+  "reply-to-comment-classic",
+  "bar-chart-classic",
+  "horizontal-bars-label-first-bars",
+  "trend-line-classic",
+  "trend-line-point-by-point"
+]
