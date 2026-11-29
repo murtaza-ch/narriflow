@@ -19,6 +19,7 @@ export interface StudioUpgradePrompts {
   export1080p: UpgradePrompt | null;
   watermark: UpgradePrompt | null;
   motion: UpgradePrompt | null;
+  motionGraphics: UpgradePrompt | null;
   scenes: UpgradePrompt | null;
   censoring: UpgradePrompt | null;
 }
@@ -27,6 +28,7 @@ export const NO_STUDIO_UPGRADE_PROMPTS: StudioUpgradePrompts = {
   export1080p: null,
   watermark: null,
   motion: null,
+  motionGraphics: null,
   scenes: null,
   censoring: null,
 };
@@ -75,6 +77,11 @@ export function studioUpgradePrompts(
     export1080p: featurePrompt(planFeatureRequirement(tier, "export.1080p"), "export.1080p", "Upgrade to export in 1080p"),
     watermark: featurePrompt(planFeatureRequirement(tier, "export.noWatermark"), "export.noWatermark", "Upgrade to remove the watermark"),
     motion: featurePrompt(planFeatureRequirement(tier, "editor.motion"), "editor.motion", "Upgrade to save and export motion"),
+    motionGraphics: featurePrompt(
+      planFeatureRequirement(tier, "editor.motionGraphics"),
+      "editor.motionGraphics",
+      "Upgrade to use motion graphics",
+    ),
     scenes: featurePrompt(scenesRequirement, "brand.scenes", "Upgrade to add scenes"),
     censoring: featurePrompt(planFeatureRequirement(tier, "editor.censoring"), "editor.censoring", "Upgrade to apply Auto Censor"),
   };

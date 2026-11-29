@@ -19,7 +19,9 @@ import { StudioLockGem } from "./studio-lock-gem";
 import { resolutionAction } from "./studio-upgrade";
 import {
   canSubmitStudioExport,
+  studioEditsWithoutMotionGraphics,
   studioExportBlockReason,
+  studioExportMotionGraphicsLocked,
   studioExportMotionLocked,
 } from "./studio-export-policy";
 import { SectionLabel, chipProps, tileProps } from "./tool-panels/panel-ui";
@@ -85,15 +87,20 @@ export function ResolutionChoices({
 }
 
 /**
- * A clip whose saved motion the plan no longer includes can't export until the
- * motion is turned off or the plan is upgraded.
+ * A clip whose saved motion or Motion Graphics the plan no longer includes
+ * can't export until they are removed or the plan is upgraded.
  */
-export function MotionExportNotice({
+export function ExportLockNotice({
+  feature,
   planName,
+  removeLabel,
   onRemove,
   onUpgrade,
 }: {
+  /** What the clip uses, in a sentence: "motion", "motion graphics". */
+  feature: string;
   planName: string | null;
+  removeLabel: string;
   onRemove: () => void;
   onUpgrade: (() => void) | null;
 }) {
@@ -107,11 +114,11 @@ export function MotionExportNotice({
   return (
     <Box role="alert" mt="3" fontSize="13px" color="studio.fgMuted" lineHeight="1.5">
       <Text>
-        This clip uses motion, which {planName ? `needs ${planName} to export` : "your plan can't export"}.
+        This clip uses {feature}, which {planName ? `needs ${planName} to export` : "your plan can't export"}.
       </Text>
-      <Flex mt="1.5" gap="4">
+      <Flex mt="1.5" gap="4" wrap="wrap">
         <Box {...action} onClick={onRemove}>
-          Turn off motion
+          {removeLabel}
         </Box>
         {onUpgrade ? (
           <Box {...action} color="upgrade.fg" aria-haspopup="dialog" onClick={onUpgrade}>
@@ -133,14 +140,17 @@ export function StudioExportMenu() {
     upgradePrompts,
     editorDocument,
     setActiveTool,
+    setStudioEdits,
     studioEdits,
-  } = useStudio("clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setActiveTool", "studioEdits");
+  } = useStudio("clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setActiveTool", "setStudioEdits", "studioEdits");
   const creditAssetIds = useMemo(() => audioCreditAssetIds(studioEdits), [studioEdits]);
   const attributions = useAudioAttributions(creditAssetIds);
   const creditLines = useMemo(() => audioCreditLines(studioEdits, attributions), [studioEdits, attributions]);
   const { openUpgrade } = useUpgrade();
   const motionLocked = studioExportMotionLocked(editorDocument, clipInfo.canPersistMotion);
   const motionPrompt = upgradePrompts.motion;
+  const motionGraphicsLocked = studioExportMotionGraphicsLocked(editorDocument, clipInfo.canUseMotionGraphics);
+  const motionGraphicsPrompt = upgradePrompts.motionGraphics;
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState(() => defaultSelection(aspectRatio));
   const [resolution, setResolution] = useState<"720p" | "1080p">(() =>
@@ -157,12 +167,29 @@ export function StudioExportMenu() {
     exportState,
     selectedVariantCount: selected.length,
     motionLocked,
+    motionGraphicsLocked,
+  });
+  // What the export would be once the graphics are gone: the remove action
+  // exports only when nothing else still blocks it.
+  const canSubmitWithoutGraphics = canSubmitStudioExport({
+    compositionPlanStatus,
+    exportState,
+    selectedVariantCount: selected.length,
+    motionLocked,
   });
 
   async function submit() {
     if (!canSubmit) return;
     // Acknowledge the click immediately; the top-bar trigger changes to
     // “Preparing…” while the durable export record is created.
+    setOpen(false);
+    await handleExport({ aspectRatios: selected, resolution });
+  }
+
+  /** One undoable store write, then the export saves that revision and submits it. */
+  async function removeMotionGraphicsAndExport() {
+    setStudioEdits(studioEditsWithoutMotionGraphics);
+    if (!canSubmitWithoutGraphics) return;
     setOpen(false);
     await handleExport({ aspectRatios: selected, resolution });
   }
@@ -193,7 +220,7 @@ export function StudioExportMenu() {
               ? "Preparing…"
               : exportState === "queued"
                 ? "Queued"
-                : blockReason || motionLocked
+                : blockReason || motionLocked || motionGraphicsLocked
                   ? "Export blocked"
                   : "Export"}
           </Text>
@@ -269,8 +296,10 @@ export function StudioExportMenu() {
               </Text>
             ) : null}
             {motionLocked ? (
-              <MotionExportNotice
+              <ExportLockNotice
+                feature="motion"
                 planName={motionPrompt?.tier ? PLAN_CATALOG[motionPrompt.tier].name : null}
+                removeLabel="Turn off motion"
                 onRemove={() => {
                   setOpen(false);
                   setActiveTool("transitions");
@@ -280,6 +309,22 @@ export function StudioExportMenu() {
                     ? () => {
                         setOpen(false);
                         openUpgrade(motionPrompt);
+                      }
+                    : null
+                }
+              />
+            ) : null}
+            {motionGraphicsLocked ? (
+              <ExportLockNotice
+                feature="motion graphics"
+                planName={motionGraphicsPrompt?.tier ? PLAN_CATALOG[motionGraphicsPrompt.tier].name : null}
+                removeLabel={canSubmitWithoutGraphics ? "Remove motion graphics and export" : "Remove motion graphics"}
+                onRemove={() => void removeMotionGraphicsAndExport()}
+                onUpgrade={
+                  motionGraphicsPrompt?.tier
+                    ? () => {
+                        setOpen(false);
+                        openUpgrade(motionGraphicsPrompt);
                       }
                     : null
                 }

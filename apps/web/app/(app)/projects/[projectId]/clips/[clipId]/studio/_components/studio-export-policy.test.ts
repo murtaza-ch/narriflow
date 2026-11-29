@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { studioEditsSchema } from "@narriflow/validators";
 import {
   canSubmitStudioExport,
+  studioEditsWithoutMotionGraphics,
   studioExportBlockReason,
+  studioExportMotionGraphicsLocked,
 } from "./studio-export-policy";
 
 describe("Studio export policy", () => {
@@ -54,5 +57,29 @@ describe("Studio export policy", () => {
         selectedVariantCount: 1,
       }),
     ).toBe(false);
+  });
+
+  test("Motion Graphics lock the export only on a plan without them", () => {
+    const studioEdits = studioEditsSchema.parse({
+      motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 4 }],
+    });
+    expect(studioExportMotionGraphicsLocked({ studioEdits }, false)).toBe(true);
+    expect(studioExportMotionGraphicsLocked({ studioEdits }, true)).toBe(false);
+    expect(studioExportMotionGraphicsLocked({ studioEdits: studioEditsSchema.parse({}) }, false)).toBe(false);
+    expect(
+      canSubmitStudioExport({ compositionPlanStatus: "ready", exportState: "idle", selectedVariantCount: 1, motionGraphicsLocked: true }),
+    ).toBe(false);
+  });
+
+  test("Remove motion graphics clears only the graphics, so the export unlocks", () => {
+    const studioEdits = studioEditsSchema.parse({
+      motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 4 }],
+      transition: { type: "fade", durationSec: 0.4 },
+    });
+    const removed = studioEditsWithoutMotionGraphics(studioEdits);
+    expect(removed).toEqual({ ...studioEdits, motionGraphics: [] });
+    expect(studioExportMotionGraphicsLocked({ studioEdits: removed }, false)).toBe(false);
+    const empty = studioEditsSchema.parse({});
+    expect(studioEditsWithoutMotionGraphics(empty)).toBe(empty);
   });
 });

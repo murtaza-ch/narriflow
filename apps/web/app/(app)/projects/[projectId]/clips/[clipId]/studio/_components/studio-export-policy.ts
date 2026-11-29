@@ -1,4 +1,4 @@
-import { editorDocumentUsesMotion, type EditorDocument } from "@narriflow/validators";
+import { editorDocumentUsesMotion, type EditorDocument, type StudioEdits } from "@narriflow/validators";
 
 export type StudioCompositionPlanStatus =
   | "unresolved"
@@ -29,14 +29,33 @@ export function studioExportMotionLocked(
   return !canPersistMotion && editorDocumentUsesMotion(document as EditorDocument);
 }
 
+/**
+ * Mirrors the export admission check for Motion Graphics: a document with any
+ * graphic exports only on a plan with Motion Graphics. Saves are not gated, so
+ * a downgraded clip keeps (and previews) its graphics until this lock.
+ */
+export function studioExportMotionGraphicsLocked(
+  document: { studioEdits: Pick<StudioEdits, "motionGraphics"> },
+  canUseMotionGraphics: boolean,
+): boolean {
+  return !canUseMotionGraphics && document.studioEdits.motionGraphics.length > 0;
+}
+
+/** The edits with every Motion Graphic removed: the "Remove motion graphics and export" write. */
+export function studioEditsWithoutMotionGraphics(edits: StudioEdits): StudioEdits {
+  return edits.motionGraphics.length === 0 ? edits : { ...edits, motionGraphics: [] };
+}
+
 export function canSubmitStudioExport(input: {
   compositionPlanStatus: StudioCompositionPlanStatus;
   exportState: StudioExportState;
   selectedVariantCount: number;
   motionLocked?: boolean;
+  motionGraphicsLocked?: boolean;
 }): boolean {
   return (
     !input.motionLocked &&
+    !input.motionGraphicsLocked &&
     input.compositionPlanStatus !== "invalid" &&
     input.compositionPlanStatus !== "blocked" &&
     input.exportState === "idle" &&
