@@ -7,7 +7,6 @@ import { findMotionGraphicTemplate, motionGraphicTemplateDurationSec } from "@na
 import { MOTION_GRAPHIC_PREVIEW_BACKDROPS, MOTION_GRAPHIC_PREVIEW_FRAME, motionGraphicPreviewBackground, motionGraphicPreviewCrop, motionGraphicPreviewTimes } from "../../(app)/_shared/motion-graphic-preview-frame";
 import type { CaptionTimeSource } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter";
 import { CaptionSceneLayers, canvasMeasure, type MeasuredScene } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
-import { newMotionGraphic } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/motion-graphic-commands";
 
 /** What the recorder reads and drives. */
 interface GraphicControl {
@@ -76,7 +75,9 @@ export function GraphicPreviewFrame({ templateId }: { templateId: string }) {
   useEffect(() => {
     let live = true;
     const durationMs = motionGraphicTemplateDurationSec(template) * 1000;
-    const graphic = newMotionGraphic({ id: "preview", template, playheadSec: 0, clipDurationSec: durationMs / 1000 })!;
+    // As the panel adds it (`newMotionGraphic`): placed and scaled by the template, every field, font and colour its default.
+    const { defaults } = template;
+    const graphic = { id: "preview", templateId: template.id, centerX: defaults.centerX, centerY: defaults.centerY, scale: defaults.scale ?? 1, fields: {}, images: {}, fonts: {}, colours: {} };
     const { canvas } = MOTION_GRAPHIC_PREVIEW_FRAME;
     const build = (measure: Measure) => buildMotionGraphic(graphic, { canvas, measure, fromMs: 0, toMs: durationMs, zBase: 0, language: null });
     // Measure once with what has loaded to learn the faces, load them, then build for real.

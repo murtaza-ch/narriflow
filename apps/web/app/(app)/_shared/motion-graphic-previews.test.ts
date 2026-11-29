@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { motionGraphicTemplates } from "@narriflow/validators";
 import { captionCardAssetHash } from "../../../scripts/caption-cards/asset-hash";
-import { motionGraphicPreviewSourceHash } from "../../../scripts/motion-graphic-previews/source-hash";
+import { motionGraphicPreviewSharedSources, motionGraphicPreviewSourceHash } from "../../../scripts/motion-graphic-previews/source-hash";
 import { MOTION_GRAPHIC_PREVIEW_FRAME, motionGraphicPreviewCrop, motionGraphicPreviewTimes } from "./motion-graphic-preview-frame";
 import { MOTION_GRAPHIC_PREVIEWS, motionGraphicPreviewUrls } from "./motion-graphic-previews";
 
@@ -43,6 +43,46 @@ describe("motion graphic previews", () => {
     expect(urls?.poster).toBe(`/motion-graphics/${template!.id}.webp?v=${MOTION_GRAPHIC_PREVIEWS[template!.id]!.assetHash.slice(0, 12)}`);
     expect(urls?.video).toStartWith(`/motion-graphics/${template!.id}.mp4?v=`);
     expect(motionGraphicPreviewUrls("not-recorded-yet")).toBeNull();
+  });
+});
+
+describe("what makes a preview stale", () => {
+  const REPO = join(import.meta.dir, "../../../../..");
+  const read = (path: string) => readFileSync(join(REPO, path), "utf8");
+  /** Every template's hash with one file's contents changed. */
+  const hashesWith = (changed: string) => motionGraphicTemplates.map((template) => motionGraphicPreviewSourceHash(template, (path) => (path === changed ? `${read(path)}\n// changed` : read(path))));
+  const current = motionGraphicTemplates.map((template) => motionGraphicPreviewSourceHash(template));
+
+  test("the shared sources hold the kit, the build, the scene evaluator, the painter and its measurement, and the framing", () => {
+    const shared = motionGraphicPreviewSharedSources();
+    for (const file of [
+      "packages/motion-graphics/src/kit/panel.ts",
+      "packages/motion-graphics/src/kit/motion.ts",
+      "packages/motion-graphics/src/build.ts",
+      "packages/caption-scene/src/scene.ts",
+      "packages/caption-scene/src/shapes.ts",
+      "packages/validators/src/motion-graphic.ts",
+      "apps/web/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter.tsx",
+      "apps/web/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter.tsx",
+      "apps/web/app/(app)/_shared/motion-graphic-preview-frame.ts",
+      "apps/web/app/prototype/motion-graphics/preview-frame.tsx",
+    ]) expect(shared).toContain(file);
+    // Per-template sources and wiring stay out, so a wave that adds a family stales nothing that exists.
+    expect(shared.filter((file) => file.includes("/families/") || file.includes("motion-graphic-catalog/") || file.endsWith("motion-graphics/src/registry.ts"))).toEqual([]);
+  });
+
+  test("an edit to a shared drawing source stales every template", () => {
+    for (const file of ["packages/motion-graphics/src/kit/panel.ts", "packages/motion-graphics/src/build.ts", "packages/caption-scene/src/scene.ts", "apps/web/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter.tsx"]) {
+      const changed = hashesWith(file);
+      expect(changed.filter((hash, at) => hash === current[at]), file).toEqual([]);
+    }
+  });
+
+  test("a family program edit stales only that family's templates", () => {
+    const [template] = motionGraphicTemplates;
+    const changed = hashesWith(`packages/motion-graphics/src/families/${template!.family}.ts`);
+    const stale = motionGraphicTemplates.filter((_, at) => changed[at] !== current[at]).map((other) => other.id);
+    expect(stale).toEqual(motionGraphicTemplates.filter((other) => other.family === template!.family).map((other) => other.id));
   });
 });
 

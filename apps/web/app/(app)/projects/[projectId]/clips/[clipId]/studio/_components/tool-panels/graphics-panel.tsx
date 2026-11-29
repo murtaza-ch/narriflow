@@ -8,8 +8,7 @@
  * category lists in this file.
  */
 
-import { useEffect, useMemo, useState } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Box, Button, Flex, Input, SimpleGrid, Stack, Text, Textarea, chakra } from "@chakra-ui/react";
 import { Copy, ImageIcon, Search, Shapes, Trash2, Upload } from "lucide-react";
 import {
@@ -57,7 +56,11 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
   const lockTier = commands.locked ? (commands.upgradePrompt?.tier ?? null) : null;
   // The one tile whose clip plays (pointed at or focused): the grid never mounts more than one video.
   const [playing, setPlaying] = useState<string | null>(null);
-  const reducedMotion = useReducedMotion() ?? false;
+  const reducedMotion = usePrefersReducedMotion();
+  // Turning reduced motion on stops the clip at once; it does not resume when turned off again.
+  useEffect(() => {
+    if (reducedMotion) setPlaying(null);
+  }, [reducedMotion]);
   const preview = (id: string, on: boolean) => setPlaying((current) => (on ? (reducedMotion ? null : id) : current === id ? null : current));
 
   // A locked plan's tile opens the upgrade dialog (the command does) and adds nothing.
@@ -102,7 +105,7 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
             {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
             <SimpleGrid columns={2} gap="3">
               {section.templates.map((template) => (
-                <GraphicTile key={template.id} template={template} lockTier={lockTier} playing={playing === template.id} onPreview={(on) => preview(template.id, on)} onAdd={() => add(template)} />
+                <GraphicTile key={template.id} template={template} lockTier={lockTier} playing={!reducedMotion && playing === template.id} onPreview={(on) => preview(template.id, on)} onAdd={() => add(template)} />
               ))}
             </SimpleGrid>
           </Box>
@@ -110,6 +113,19 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
       )}
     </Stack>
   );
+}
+
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(onChange: () => void) {
+  const query = window.matchMedia(REDUCED_MOTION);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+/** The viewer's reduced-motion setting, live: it updates when they change it. */
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED_MOTION).matches, () => false);
 }
 
 /**

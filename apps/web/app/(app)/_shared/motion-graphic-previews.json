@@ -1,12 +1,12 @@
 {
   "previews": {
     "big-number-classic": {
-      "hash": "075610a037e5eb98915332fc4ea546bc767593490c601014464af8dce2fb2fc7",
-      "assetHash": "8cfed39b3935328eb946a873d5ffc070ce8c40ed40ddaf88046efda71efafcdc"
+      "hash": "0ae5448526aeceb099378fbdd22c4d2d1b14db4a48536c9311ccddf6a1c4ebb6",
+      "assetHash": "27412e08ad0659c0f60b45f54c8dda5fcba12072c759a28c60a7f6c6132574f4"
     },
     "reply-to-comment-classic": {
-      "hash": "3c8572c9efbeb62550db823051afc342b65d6eda745614a53ec5e9130c23f888",
-      "assetHash": "2659ce117070c30ea8939c35b35d6ee474fb9c72e7c718176f09b16fc6e1ea22"
+      "hash": "655b60f9915fabac1cea7a5c7bf82fec95cb5925f1ac1ad5ad76ba5d35842b30",
+      "assetHash": "90a6d4cd91afd066f925f96a2dfc4884f1aecb0ad8693c84b737e8624daa6b18"
     }
   }
 }
