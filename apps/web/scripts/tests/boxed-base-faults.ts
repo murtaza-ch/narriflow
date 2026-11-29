@@ -2,8 +2,9 @@
 // every boxed or squeezed word the harness exempts, checked against the cue model before the boxed exemption
 // (BASE_REF, 0c9b3b540) on the same document state. It runs the harness's documents on this checkout,
 // then swaps that commit's cue model in for a moment (restored even on failure) and reads the same
-// documents' rows there. A boxed word the base model painted for a lasting row, and that it paid for
-// with no other word near it, is a regression: listed, never exempted, and the script exits 1.
+// documents' rows there. A word this model fails to paint that the base model painted (on its side, in
+// turn), or one this model makes short that the base model let last at no other word's cost, is a
+// regression: listed, never exempted, and the script exits 1.
 //
 //   bun apps/web/scripts/tests/boxed-base-faults.ts [documents=100000]
 import { spawnSync } from "node:child_process";
@@ -122,21 +123,30 @@ test("evaluate", () => {
       }
     }
     const across = new Set([...base.values()].filter((fault) => fault.across).map((fault) => fault.id));
+    const shownOnBase = new Set(rows.flatMap(idsOf));
+    // Evidence is never a window's length alone. Where this model fails to paint a word (at some of
+    // 24, 25, 30 and 60 fps, after ASS rounding), the base model must have failed it too: missing,
+    // dropped, unpainted at every one of those rates, shown across a hard boundary, or out of turn.
+    // Where this model paints it at every rate but under MIN_CAPTION_CUE_SEC, the base model's own
+    // short window, or a trade with a word beside it, also counts: no frame is lost.
     const entries = faults.filter((fault) => (fault.box || fault.squeezed) && (fault.short || fault.unpaintedAt.length > 0)).map((fault) => {
       const was = base.get(fault.id);
+      const lost = fault.missing ? FRAME_RATES : fault.unpaintedAt;
       if (was?.missing) return \`\${fault.id}m\`;
+      if (!was && !kept(fault.id) && !shownOnBase.has(fault.id)) return \`\${fault.id}d\`;
       if (was?.across) return \`\${fault.id}a\`;
-      if (was && was.unpaintedAt.length > 0) return \`\${fault.id}u\`;
+      if (outOfTurn.has(fault.id)) return \`\${fault.id}o\`;
+      if (was && was.unpaintedAt.length > 0 && lost.every((fps) => was.unpaintedAt.includes(fps))) return \`\${fault.id}u\`;
+      if (lost.length > 0) return \`\${fault.id}!\`;
       if (was?.short) return \`\${fault.id}s\`;
-      if (!kept(fault.id)) return \`\${fault.id}d\`;
       // Fine there: only through cues that show a word across a boundary, while a word of its cue or the
-      // cues beside it here went unpainted there (one this model paints), or while it or such a word was
-      // out of turn there?
+      // cues beside it here went unpainted there (one this model paints), or while such a word was out
+      // of turn there?
       const lasting = rows.filter((row) => idsOf(row).includes(fault.id) && row.endSec - row.startSec >= MIN_CAPTION_CUE_SEC - 1e-9);
       const cueOf = (row: CaptionRowModel) => rows.filter((other) => other.startSec === row.startSec && other.endSec === row.endSec);
       if (lasting.length > 0 && lasting.every((row) => cueOf(row).flatMap(idsOf).some((id) => across.has(id)))) return \`\${fault.id}t\`;
       if ((company[fault.id] ?? []).some((id) => unpainted(base.get(id)) && !unpainted(head.get(id)))) return \`\${fault.id}b\`;
-      if ([fault.id, ...(company[fault.id] ?? [])].some((id) => outOfTurn.has(id))) return \`\${fault.id}o\`;
+      if ((company[fault.id] ?? []).some((id) => outOfTurn.has(id))) return \`\${fault.id}o\`;
       return \`\${fault.id}!\`;
     });
     out[key] = entries.join(" ");

@@ -78,13 +78,15 @@ const CUT_SEEDS = [
  * before this one (0c9b3b540) failed it on the same document too: each exempted word of each document
  * state of the first 100,000 seeds and the pinned ones (`sweepRuns`), `${seed}.${state}` (after the
  * seed, its mode's suffix, `MODE_SUFFIX`; state 0 the generated document, then one per operation) to
- * `${word}${evidence}`. Evidence: on
- * 0c9b3b540 it was m missing, d dropped by the edited clock, u unpainted, s short, or a across a hard
- * boundary; or it was fine there only by failing another word: t through a cue that shows a word
+ * `${word}${evidence}`. Evidence is never a window's length alone. A word this harness finds painted
+ * on no frame at some of 24, 25, 30 and 60 fps (after ASS rounding) needs, on 0c9b3b540: m missing,
+ * d dropped by the edited clock, u unpainted at every one of those rates, a shown across a hard
+ * boundary, or o out of turn (drawn while another cue was on screen, or shown before another
+ * utterance's word spoken before it). A word painted at every rate but short may also have s (short
+ * there too), or have been fine there only by failing another word: t through a cue that shows a word
  * across a boundary, b while a word of its cue or the cues beside it (here; for a word in no row, the
  * cue where it would show and those beside it) was missing or unpainted there and is painted here, or
- * o while it or such a word was out of turn there: drawn while another cue was on screen, or shown
- * before another utterance's word spoken before it. An exemption not listed fails
+ * o while such a word was out of turn there. An exemption not listed fails
  * (f), so the exemption hides no regression. The list records the hash of the cue model and this
  * harness it was built from (`cueModelHash`); any change to them fails until it is rebuilt.
  * The JSON changes only through `bun apps/web/scripts/tests/boxed-base-faults.ts`, never by hand.

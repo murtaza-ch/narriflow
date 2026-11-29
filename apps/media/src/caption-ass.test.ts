@@ -463,6 +463,18 @@ describe("a caption never joins or shows across a cut or a scene", () => {
     }
   });
 
+  test("a word after a Scene Block stays with the word before it rather than in a piece too short to paint", () => {
+    // After the scene (2.31 s, one second), "Earlier point" has 43 ms before "Wait" takes over: parting
+    // "point" at the scene would leave it 4 ms, which rounds to nothing in the burn-in.
+    const { events, cues } = tiedCaptions([[["Earlier", 2.159, 2.397], ["point", 2.349, 2.472]], [["Wait", 2.353, 2.694], ["here", 2.544, 2.833]]], {
+      clipEndSec: 15, wordsPerCue: 2, cuts: [[2.445, 2.635]], sceneAnchors: [2.31], animation: "none",
+    });
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Earlier", 2.159, 2.31], ["Earlier point", 3.31, 3.353], ["Wait here", 3.353, 3.643]]);
+    for (const fps of [24, 25, 30, 60]) {
+      for (const word of ["Earlier", "point", "Wait", "here"]) expect([word, fps, framesAt(events, word, fps).length > 0]).toEqual([word, fps, true]);
+    }
+  });
+
   test("a word kept after a cut keeps its side of the joint and paints at every frame rate", () => {
     // The cut keeps 164 ms of "finished"; it and "Fine" both start on the joint (0.493 s edited), after a scene at 0.479 s.
     const { events, cues } = tiedCaptions([[["We", 0.488, 0.55], ["finished", 0.595, 0.8]], [["Fine", 0.625, 0.83]]], {
