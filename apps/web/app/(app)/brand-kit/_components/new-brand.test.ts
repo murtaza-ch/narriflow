@@ -44,7 +44,7 @@ describe("creating a brand from the dialog", () => {
     const { submit, calls, created } = harness();
     await submit({ name: "Acme", colors: NEW_BRAND_COLORS, logo: png });
     expect(calls).toEqual(["presign image/png 64", "put https://r2.test/1", "create"]);
-    expect(created[0]!.identity?.logo).toEqual({ storageKey: "pending-uploads/brand-logos/workspaces/w/logo-1.png", position: "bot-right", opacity: 80, scalePct: 15 });
+    expect(created[0]!.identity?.logo).toEqual({ storageKey: "pending-uploads/brand-logos/workspaces/w/logo-1.png", position: "bot-right", center: null, opacity: 80, scalePct: 15 });
   });
 
   test("a failed upload stops before the create", async () => {

@@ -27,6 +27,7 @@ const document = editorDocumentSchema.parse({
       position: "top-left",
       opacity: 40,
       scalePct: 9,
+      center: { xPct: 20, yPct: 30 },
     },
     textLayers: [{ id: "keep", text: "Keep this layer" }],
   }),
@@ -80,6 +81,7 @@ describe("selection-scoped campaign style", () => {
       position: null,
       opacity: null,
       scalePct: null,
+      center: null,
     });
     expect(first.studioEdits.textLayers).toEqual(document.studioEdits.textLayers);
     expect(second).toBe(first);
@@ -89,7 +91,7 @@ describe("selection-scoped campaign style", () => {
     const logoOnly = brandTemplateSnapshotSchema.parse({ ...style, templateId: null, captionPreset: DEFAULT_CAPTION_PRESET });
     const applied = applyCampaignStyleChange(document, logoOnly, true);
     expect(applied.captionPreset).toEqual(document.captionPreset);
-    expect(applied.studioEdits.logo).toEqual({ enabled: true, position: null, opacity: null, scalePct: null });
+    expect(applied.studioEdits.logo).toEqual({ enabled: true, position: null, opacity: null, scalePct: null, center: null });
     // Apply Style never touches per-clip logo overrides.
     expect(applyCampaignStyleChange(document, style, false).studioEdits.logo).toEqual(document.studioEdits.logo);
   });

@@ -170,6 +170,7 @@ interface LogoOverlay {
 	position: BrandTemplateSnapshot["logoPosition"];
 	opacity: number;
 	scalePct: number;
+	center: BrandTemplateSnapshot["logoCenter"];
 }
 
 /**
@@ -188,7 +189,12 @@ function resolveClipLogoOverlay(
 ): LogoOverlay | null {
 	if (!base) return null;
 	const effective = resolveEffectiveLogoSettings(
-		{ position: base.position, opacity: base.opacity, scalePct: base.scalePct },
+		{
+			position: base.position,
+			opacity: base.opacity,
+			scalePct: base.scalePct,
+			center: base.center,
+		},
 		overrides,
 	);
 	if (!effective.enabled) return null;
@@ -198,6 +204,7 @@ function resolveClipLogoOverlay(
 		position: effective.position,
 		opacity: effective.opacity,
 		scalePct: effective.scalePct,
+		center: effective.center,
 	};
 }
 
@@ -2875,6 +2882,7 @@ async function renderClipGroup(input: {
 					position: brandLogo.position,
 					opacity: brandLogo.opacity,
 					scalePct: brandLogo.scalePct,
+					center: brandLogo.center,
 				},
 				studioEdits.logo,
 			)
@@ -4454,6 +4462,7 @@ async function executeClipRenderAttemptInScratch(params: {
 								position: snapshot.logoPosition,
 								opacity: snapshot.logoOpacity,
 								scalePct: snapshot.logoScalePct,
+								center: snapshot.logoCenter,
 							};
 						} else {
 							diagnoseOptionalAssetFallback({

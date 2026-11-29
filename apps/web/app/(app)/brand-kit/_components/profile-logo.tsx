@@ -179,7 +179,12 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
               <Text fontSize="13px" fontWeight="500">
                 Position
               </Text>
-              <PositionGrid value={settings.position} onChange={(position) => void editIdentity(withLogo((current) => ({ ...current, position })))} />
+              <PositionGrid value={settings.center ? null : settings.position} onChange={(position) => void editIdentity(withLogo((current) => ({ ...current, position, center: null })))} />
+              {settings.center ? (
+                <Text fontSize="12px" color="fg.muted">
+                  Custom position
+                </Text>
+              ) : null}
             </Stack>
             <LogoSlider
               label="Size"
@@ -200,7 +205,7 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
           </Stack>
         ) : (
           <Text fontSize="13px" color="fg.muted">
-            {POSITION_LABEL[placement.position]} · {placement.scalePct}% wide · {placement.opacity}% opacity
+            {settings?.center ? "Custom position" : POSITION_LABEL[placement.position]} · {placement.scalePct}% wide · {placement.opacity}% opacity
           </Text>
         )}
       </Grid>
@@ -222,8 +227,9 @@ function LogoSlider({ label, min, max, value, onPreview, onCommit }: { label: st
   );
 }
 
-/** The 3x3 grid as a small frame: one button per place, the current one in accent. */
-function PositionGrid({ value, onChange }: { value: LogoPosition; onChange: (position: LogoPosition) => void }) {
+/** The 3x3 grid as a small frame: one button per place, the current one in
+ *  accent. A null value is a free position: no place is selected. */
+function PositionGrid({ value, onChange }: { value: LogoPosition | null; onChange: (position: LogoPosition) => void }) {
   return (
     <Grid role="radiogroup" aria-label="Logo position" templateColumns="repeat(3, 1fr)" gap="1" p="1" w="28" aspectRatio={9 / 12} borderRadius="10px" bg="bg.soft">
       {LOGO_GRID.map((position) => {

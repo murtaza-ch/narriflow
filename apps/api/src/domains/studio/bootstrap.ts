@@ -68,6 +68,7 @@ function brandLogoOf(snapshot: BrandSnapshot | null, url: string | null) {
     position: snapshot.logoPosition,
     opacity: snapshot.logoOpacity,
     scalePct: snapshot.logoScalePct,
+    center: snapshot.logoCenter,
   };
 }
 

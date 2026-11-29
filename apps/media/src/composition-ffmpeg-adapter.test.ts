@@ -927,6 +927,8 @@ function planVisualStack(
 		/** Leave the hook Text Layer out. */
 		noText?: boolean;
 		transitionType?: (typeof MOTION_ADAPTER_FIXTURES.transitions)[number]["type"];
+		/** A free logo placement instead of the grid cell. */
+		logoCenter?: { xPct: number; yPct: number };
 	} = {},
 ) {
 	const result = planClipComposition({
@@ -982,6 +984,7 @@ function planVisualStack(
 					position: "top-right",
 					opacity: 80,
 					scalePct: 12,
+					center: input.logoCenter ?? null,
 				},
 			},
 		},
@@ -1649,6 +1652,21 @@ describe("composition FFmpeg adapter", () => {
 			],
 			logoInput: { sourceRef: "logo:brand", inputIndex: 1 },
 		});
+	});
+
+	test("a free logo centre places the logo's middle at that percent of the frame", () => {
+		const { filterParts } = compileCompositionPlanVisualLayers({
+			plan: planVisualStack({ logoCenter: { xPct: 37.5, yPct: 12 } }),
+			targetId: "variant-1",
+			inputLabel: "[composition_base]",
+			outputLabel: "[outv]",
+			textAssPath: "/work/clip-text.ass",
+			textFontsDirectory: "/fonts",
+			logoInputIndex: 1,
+		});
+		expect(filterParts).toContain(
+			"[composition_visual_0][composition_logo_1]overlay=W*0.375-w/2:H*0.12-h/2[composition_visual_1]",
+		);
 	});
 
 	test("every Text Layer burns in one ass stage, under the captions, with the vendored caption faces by default", () => {

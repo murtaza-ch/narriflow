@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { Box } from "@chakra-ui/react";
 import { useReducedMotion } from "framer-motion";
@@ -16,7 +16,7 @@ import {
   type CaptionTimeSource,
 } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter";
 import { captionSceneDemo, captionSceneStillMs } from "@narriflow/caption-scene";
-import { CaptionSceneFrame, type MeasuredScene } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
+import { CaptionSceneFrame, captionSceneInputKey, type MeasuredScene } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
 import { captionPresetBackdropSrc } from "./caption-preset-backdrops";
 import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleAnchor, captionSampleBlockCue } from "./caption-sample-cue";
 
@@ -176,9 +176,20 @@ export function SceneSample({
     () => clock ?? (animate ? loopTimeSource(demo.duration / 1000) : staticTimeSource(captionSceneStillMs(preset.scene!) / 1000)),
     [clock, animate, demo, preset.scene],
   );
+  // The painter builds in a deferred render and keeps the last scene up meanwhile; until a build for the
+  // current input lands, the drawing is marked stale so a measurement of it is not taken as this look's.
+  const inputKey = captionSceneInputKey(input);
+  const onBuiltRef = useRef(onBuilt);
+  onBuiltRef.current = onBuilt;
+  // The key of what the scene on screen was actually built from: an earlier input's build that lands late stays stale.
+  const [builtKey, setBuiltKey] = useState<string | null>(null);
+  const handleBuilt = useCallback((built: MeasuredScene) => {
+    setBuiltKey(built.input ? captionSceneInputKey(built.input) : null);
+    onBuiltRef.current?.(built);
+  }, []);
   return (
-    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption">
-      <CaptionSceneFrame input={input} scale={width / canvasWidth} timeSource={timeSource} onBuilt={onBuilt} />
+    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption" data-preview-stale={builtKey === inputKey ? undefined : ""}>
+      <CaptionSceneFrame input={input} scale={width / canvasWidth} timeSource={timeSource} onBuilt={handleBuilt} />
     </Box>
   );
 }

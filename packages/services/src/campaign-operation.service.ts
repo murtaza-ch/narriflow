@@ -503,6 +503,7 @@ const INHERITED_STUDIO_LOGO = {
   position: null,
   opacity: null,
   scalePct: null,
+  center: null,
 } as const;
 
 /**

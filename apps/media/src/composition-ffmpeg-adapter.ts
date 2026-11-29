@@ -602,7 +602,21 @@ function escapeSubtitlePath(filePath: string): string {
 	return filePath.replace(/\\/g, "\\\\").replace(/:/g, "\\:");
 }
 
-function logoOverlayPosition(position: string, margin: { xPx: number; yPx: number }) {
+/** A planned free `center` wins: the logo's centre lands at that percent of
+ *  the frame. Otherwise the grid cell, inset by the plan's margin. */
+function logoOverlayPosition(
+	position: string,
+	center: { xPct: number; yPct: number } | null,
+	margin: { xPx: number; yPx: number },
+) {
+	if (center) {
+		// A plain decimal fraction of the frame (never exponent notation).
+		const fraction = (pct: number) => String(Number((pct / 100).toFixed(6)));
+		return {
+			x: `W*${fraction(center.xPct)}-w/2`,
+			y: `H*${fraction(center.yPct)}-h/2`,
+		};
+	}
 	const [vertical, horizontal] = position.split("-");
 	const x =
 		horizontal === "left"
@@ -741,7 +755,11 @@ export function compileCompositionPlanVisualLayers(input: {
 					throw new Error("clip_composition_logo_input_missing");
 				}
 				const logoLabel = `[composition_logo_${stageIndex}]`;
-				const position = logoOverlayPosition(layer.position, layer.margin);
+				const position = logoOverlayPosition(
+					layer.position,
+					layer.center,
+					layer.margin,
+				);
 				return {
 					parts: [
 						`[${input.logoInputIndex}:v]scale=${layer.widthPx}:-1,format=rgba,colorchannelmixer=aa=${layer.opacity.toFixed(3)}${logoLabel}`,

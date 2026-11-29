@@ -549,7 +549,7 @@ async function planCase(context: CaseContext, id: string, definition: CaseDefini
   let plannedLogo: Dict | null = null;
   if (assetDefs.logo) {
     const brand = { filePath: fixturePath(assetDefs.logo.fixture), ref: compositionAssetRef("logo", "golden-logo"), position: assetDefs.logo.position, opacity: assetDefs.logo.opacity, scalePct: assetDefs.logo.scalePct };
-    const effective = resolveEffectiveLogoSettings({ position: brand.position, opacity: brand.opacity, scalePct: brand.scalePct }, studio.logo);
+    const effective = resolveEffectiveLogoSettings({ position: brand.position, opacity: brand.opacity, scalePct: brand.scalePct, center: assetDefs.logo.center ?? null }, studio.logo);
     plannedLogo = effective;
     logo = effective.enabled ? { filePath: brand.filePath, ref: brand.ref, position: effective.position, opacity: effective.opacity, scalePct: effective.scalePct } : null;
     plannedLogo = { ref: brand.ref, settings: effective };

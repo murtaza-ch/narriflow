@@ -101,7 +101,8 @@ export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTi
                     if (storedPositionY !== null) onChange({ positionY: storedPositionY });
                     return;
                   }
-                  onChange({ positionY: TITLE_POSITIONS[key as TitlePosition] });
+                  // A preset is centred across too, so it also brings back a title dragged off to a side.
+                  onChange({ positionX: 50, positionY: TITLE_POSITIONS[key as TitlePosition] });
                 }}
               />
             </FieldGroup>

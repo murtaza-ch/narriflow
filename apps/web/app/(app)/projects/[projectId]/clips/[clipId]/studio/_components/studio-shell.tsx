@@ -42,6 +42,7 @@ import {
   type CaptionEmojiRef,
   type CaptionPreset,
   type CaptionAnimation,
+  type LogoCenter,
   type LogoPosition,
   type StudioEdits,
   type EditorDocument,
@@ -367,7 +368,7 @@ export type { TimelineSegment } from "./studio-types";
 
 /** The project's brand logo, pre-resolved server-side (studio/page.tsx) from
  *  the frozen project brand snapshot: a presigned download URL plus the
- *  snapshot's own position/opacity/scalePct (the per-clip defaults before
+ *  snapshot's own position/opacity/scalePct/center (the per-clip defaults before
  *  any `studioEdits.logo` override — see `resolveEffectiveLogoSettings` in
  *  @narriflow/validators for how the two combine). `null` when the project
  *  has no logo. Immutable for the life of the studio session — swapping
@@ -380,6 +381,8 @@ export interface StudioBrandLogo {
   position: LogoPosition;
   opacity: number;
   scalePct: number;
+  /** The snapshot's free placement; null sits the logo at `position`. */
+  center: LogoCenter | null;
 }
 
 export interface ClipInfo {

@@ -246,8 +246,8 @@ describe("the brand look preview", () => {
 
   test("shows a zone's edge only while something sits under it", () => {
     const html = renderPreview(false);
-    // TikTok's top bar, rail and caption, and the two side strips its crop cuts away.
-    expect(html.match(/data-zone-edge=/g)?.length).toBe(5);
+    // TikTok's top bar, rail and caption, and a bar for each screen edge something can be cut off at.
+    expect(html.match(/data-zone-edge=/g)?.length).toBe(7);
     expect(html).not.toContain("data-collided");
   });
 

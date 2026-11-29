@@ -160,13 +160,14 @@ function safeZones(layout: PlatformLayout): PlatformSafeZones {
   }
   // What the screen shows of the video; everything outside it is cropped away.
   const shown = screenToVideo({ x: 0, y: 0, w: 1, h: 1 }, video)!;
+  // Each strip reaches a whole frame past the edge, so something dragged off the frame entirely still counts as cut off.
   const cropped: [NonNullable<InterfaceZone["side"]>, FrameRect][] = [
-    ["left", { x: 0, y: 0, w: shown.x, h: 1 }],
-    ["right", { x: shown.x + shown.w, y: 0, w: 1 - shown.x - shown.w, h: 1 }],
-    ["top", { x: 0, y: 0, w: 1, h: shown.y }],
-    ["bottom", { x: 0, y: shown.y + shown.h, w: 1, h: 1 - shown.y - shown.h }],
+    ["left", { x: -1, y: -1, w: 1 + shown.x, h: 3 }],
+    ["right", { x: shown.x + shown.w, y: -1, w: 2 - shown.x - shown.w, h: 3 }],
+    ["top", { x: -1, y: -1, w: 3, h: 1 + shown.y }],
+    ["bottom", { x: -1, y: shown.y + shown.h, w: 3, h: 2 - shown.y - shown.h }],
   ];
-  for (const [side, rect] of cropped) if (rect.w > 0.001 && rect.h > 0.001) zones.push({ kind: "edge", side, label: LABEL.edge, rect });
+  for (const [side, rect] of cropped) zones.push({ kind: "edge", side, label: LABEL.edge, rect });
   return { id: layout.id, name: layout.name, possessive: layout.possessive, zones };
 }
 

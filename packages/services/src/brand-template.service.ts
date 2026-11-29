@@ -134,6 +134,7 @@ export function brandTemplateSnapshot(
     logoPosition: logo?.position ?? "bot-right",
     logoOpacity: logo?.opacity ?? 80,
     logoScalePct: logo?.scalePct ?? 15,
+    logoCenter: logo?.center ?? null,
     primaryColor: look.primaryColor,
     secondaryColor: look.secondaryColor,
     accentColor: look.accentColor,
