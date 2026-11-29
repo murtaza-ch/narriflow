@@ -17,11 +17,13 @@ describe("rating", () => {
     expect(ratingValue(undefined)).toBeNull();
   });
 
-  test("the readout prints a plain in-range score with a decimal, anything else as typed", () => {
+  test("the readout prints the clamped score the stars draw, with a decimal", () => {
     expect(ratingReadout(field("5"))).toBe("5.0");
     expect(ratingReadout(field("4.75"))).toBe("4.75");
-    expect(ratingReadout(field("987"))).toBe("987");
-    expect(ratingReadout(field("5/5"))).toBe("5/5");
+    expect(ratingReadout(field("987"))).toBe("5.0");
+    expect(ratingReadout(field("-3"))).toBe("0.0");
+    expect(ratingReadout(field("5/5"))).toBe("5.0");
+    expect(ratingReadout(field("4.8 stars"))).toBe("4.8");
     expect(ratingReadout(field(""))).toBe("");
     expect(ratingReadout(field("great"))).toBe("");
   });
