@@ -9,7 +9,6 @@ import {
   fadeScale,
   graphicFace,
   introSpan,
-  layeredTracks,
   lineAnchor,
   moveTrack,
   mutedText,
@@ -17,10 +16,11 @@ import {
   outroSpan,
   panel,
   phases,
-  pop,
+  popOpaque,
   restBox,
   rise,
   shrink,
+  shrinkOpaque,
   sink,
   softShadow,
   textBlock,
@@ -188,12 +188,12 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
     const plateWidth = line.width + 2 * BADGE.padX * u;
     const plateHeight = cap + 2 * BADGE.padY * u;
     const plateCentre = { x: centre.x + (CARD.width / 2 + BADGE.outset) * u - plateWidth / 2, y: cardTop };
-    // One geometry for plate and text; the plate is opaque before the text appears and after it leaves.
-    const { backing, foreground } = layeredTracks(
-      { ...moveTrack(plateCentre, { move: pop(0.4), beat: introSpan(ph, 0.62, 1) }, contentExit), rz: [[fromMs, BADGE.tilt]] },
-      introSpan(ph, 0.62, 0.9),
-      contentExit.beat,
-    );
+    // The badge crosses the card's edge, over the card's shadow, so it never fades (stacking.ts): plate and text
+    // pop and shrink together by scale, fully opaque, like a sticker, and the plate casts no shadow.
+    const backing = {
+      ...moveTrack(plateCentre, { move: popOpaque(), beat: introSpan(ph, 0.62, 0.9) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.25, 0.5) }),
+      rz: [[fromMs, BADGE.tilt]] as const,
+    };
     pieces.push(panel({
       id: "badge",
       z: Z.badge,
@@ -203,7 +203,6 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       height: plateHeight,
       radius: BADGE.radius * u,
       fill: accent,
-      shadow: { dx: 0, dy: 6 * u, blur: 12 * u, colour: "#000000", alpha: 0.18 },
       track: backing,
     }));
     pieces.push(blockTextPiece(changeBlock, {
@@ -214,7 +213,7 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       text: line.text,
       fill: contrastText(accent),
       anchor: "baseline-center",
-      track: foreground,
+      track: backing,
       origin: originFor(plateCentre, { x: plateCentre.x, y: plateCentre.y + cap / 2 }),
       language,
     }));
