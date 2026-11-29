@@ -8,7 +8,7 @@
  * category lists in this file.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Box, Button, Flex, Input, SimpleGrid, Stack, Text, Textarea, chakra } from "@chakra-ui/react";
 import { Copy, ImageIcon, Search, Shapes, Trash2, Upload } from "lucide-react";
 import {
@@ -22,6 +22,8 @@ import {
   type StudioMotionGraphic,
   resolveMotionGraphic,
 } from "@narriflow/validators";
+import { MOTION_GRAPHIC_PREVIEW_FRAME } from "@/app/(app)/_shared/motion-graphic-preview-frame";
+import { motionGraphicPreviewUrls } from "@/app/(app)/_shared/motion-graphic-previews";
 import { SettingsSection, ToggleCard } from "@/app/(app)/_shared/settings-fields";
 import { EmojiSwitch } from "../emoji/emoji-style-controls";
 import { showGraphicsPanelView, useGraphicsPanelView } from "../graphics-panel-view";
@@ -52,6 +54,14 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
   const chips = useMemo(() => graphicsLibraryChips(), []);
   const sections = useMemo(() => graphicsLibrarySections(query, chip), [query, chip]);
   const lockTier = commands.locked ? (commands.upgradePrompt?.tier ?? null) : null;
+  // The one tile whose clip plays (pointed at or focused): the grid never mounts more than one video.
+  const [playing, setPlaying] = useState<string | null>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  // Turning reduced motion on stops the clip at once; it does not resume when turned off again.
+  useEffect(() => {
+    if (reducedMotion) setPlaying(null);
+  }, [reducedMotion]);
+  const preview = (id: string, on: boolean) => setPlaying((current) => (on ? (reducedMotion ? null : id) : current === id ? null : current));
 
   // A locked plan's tile opens the upgrade dialog (the command does) and adds nothing.
   const add = (template: GraphicTemplateSpec) => void commands.insert(template.id);
@@ -95,7 +105,7 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
             {section.label ? <SectionLabel>{section.label}</SectionLabel> : null}
             <SimpleGrid columns={2} gap="3">
               {section.templates.map((template) => (
-                <GraphicTile key={template.id} template={template} lockTier={lockTier} onAdd={() => add(template)} />
+                <GraphicTile key={template.id} template={template} lockTier={lockTier} playing={!reducedMotion && playing === template.id} onPreview={(on) => preview(template.id, on)} onAdd={() => add(template)} />
               ))}
             </SimpleGrid>
           </Box>
@@ -105,11 +115,24 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
   );
 }
 
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(onChange: () => void) {
+  const query = window.matchMedia(REDUCED_MOTION);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+/** The viewer's reduced-motion setting, live: it updates when they change it. */
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED_MOTION).matches, () => false);
+}
+
 /**
  * One template: its preview and name. Offscreen tiles skip layout and paint (`content-visibility`),
- * so a 300-template grid scrolls like a short one.
+ * so a 300-template grid scrolls like a short one. Pointing at or focusing a tile plays its clip.
  */
-function GraphicTile({ template, lockTier, onAdd }: { template: GraphicTemplateSpec; lockTier: PricingTier | null; onAdd: () => void }) {
+function GraphicTile({ template, lockTier, playing, onPreview, onAdd }: { template: GraphicTemplateSpec; lockTier: PricingTier | null; playing: boolean; onPreview: (on: boolean) => void; onAdd: () => void }) {
   return (
     <Box
       as="button"
@@ -126,9 +149,13 @@ function GraphicTile({ template, lockTier, onAdd }: { template: GraphicTemplateS
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
       css={{ contentVisibility: "auto", containIntrinsicSize: "auto 140px", "&:hover [data-tile-preview]": { bg: "studio.surface" } }}
       onClick={onAdd}
+      onPointerEnter={() => onPreview(true)}
+      onPointerLeave={() => onPreview(false)}
+      onFocus={() => onPreview(true)}
+      onBlur={() => onPreview(false)}
     >
       <Box position="relative">
-        <GraphicTilePreview template={template} />
+        <GraphicTilePreview templateId={template.id} playing={playing} />
         {lockTier ? (
           <Flex position="absolute" top="2" insetEnd="2" boxSize="22px" align="center" justify="center" borderRadius="full" bg="studio.scrim">
             <StudioLockGem tier={lockTier} size={12} />
@@ -143,11 +170,41 @@ function GraphicTile({ template, lockTier, onAdd }: { template: GraphicTemplateS
 }
 
 /**
- * A tile's picture. Until the pre-rendered previews land (ticket 09: poster, and the clip on hover
- * or focus), a neutral card: never a live scene in the grid.
+ * A tile's picture: the template's pre-rendered poster (lazy), and its intro clip over it while
+ * `playing`. Never a live scene in the grid. A template not recorded yet, or a file that fails to
+ * load, shows a plain card.
  */
-function GraphicTilePreview(_props: { template: GraphicTemplateSpec }) {
-  return <Box data-tile-preview aspectRatio="5 / 3" borderRadius="12px" bg="studio.subtle" transition="background 120ms ease" aria-hidden />;
+function GraphicTilePreview({ templateId, playing }: { templateId: string; playing: boolean }) {
+  const urls = motionGraphicPreviewUrls(templateId);
+  const [failed, setFailed] = useState(false);
+  const shown = urls && !failed ? urls : null;
+  return (
+    <Box data-tile-preview position="relative" overflow="hidden" aspectRatio={MOTION_GRAPHIC_PREVIEW_FRAME.aspectRatio} borderRadius="12px" bg="studio.subtle" transition="background 120ms ease" aria-hidden>
+      {shown ? (
+        <>
+          <chakra.img src={shown.poster} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} position="absolute" inset="0" w="full" h="full" objectFit="cover" />
+          {playing ? (
+            <chakra.video
+              src={shown.video}
+              poster={shown.poster}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="auto"
+              disablePictureInPicture
+              disableRemotePlayback
+              position="absolute"
+              inset="0"
+              w="full"
+              h="full"
+              objectFit="cover"
+            />
+          ) : null}
+        </>
+      ) : null}
+    </Box>
+  );
 }
 
 // ─── Settings ────────────────────────────────────────────────────────────────
