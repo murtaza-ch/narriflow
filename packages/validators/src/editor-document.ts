@@ -475,6 +475,15 @@ function rebaseTextLayers(
   return changed ? rebased : layers;
 }
 
+/** Seconds of source footage in `[startSec, endSec)` that the map's kept segments play. */
+function keptSourceSec(map: EditedTimeMap, startSec: number, endSec: number): number {
+  let kept = 0;
+  for (const segment of map.segments) {
+    kept += Math.max(0, Math.min(endSec, segment.sourceEndSec) - Math.max(startSec, segment.sourceStartSec));
+  }
+  return kept;
+}
+
 /**
  * Rebases every Motion Graphic's `startSec`/`endSec` through edited → absolute source → edited, so a
  * graphic stays on the footage it was laid over, clamped to the clip. A graphic whose footage is
@@ -495,9 +504,11 @@ function rebaseMotionGraphics(
   let changed = false;
   const rebased: StudioMotionGraphic[] = [];
   for (const graphic of graphics) {
+    const sourceStartSec = editedToSource(oldMap, graphic.startSec);
+    const sourceEndSec = editedEndToSource(oldMap, graphic.endSec);
     const edited = sourceRangeToEdited(newMap, {
-      startSec: Math.max(newMap.clipStartSec, editedToSource(oldMap, graphic.startSec)),
-      endSec: Math.min(newMap.clipEndSec, editedEndToSource(oldMap, graphic.endSec)),
+      startSec: Math.max(newMap.clipStartSec, sourceStartSec),
+      endSec: Math.min(newMap.clipEndSec, sourceEndSec),
     });
     if (!edited) {
       changed = true;
@@ -507,9 +518,9 @@ function rebaseMotionGraphics(
     let nextEnd = Math.min(newDurationSec, edited.endSec);
     // A partly cut graphic keeps at least MOTION_GRAPHIC_MIN_SEC (clamped to the clip); an uncut
     // graphic keeps its own length, even when it was already shorter.
-    // Compared in whole milliseconds: the mapped times are ms-rounded, so a stored length like 0.4004 s
-    // reads as 0.4 s without any footage having been removed.
-    const wasCut = Math.round((nextEnd - nextStart) * 1000) < Math.round((graphic.endSec - graphic.startSec) * 1000);
+    // "Cut" means footage under the graphic was removed (by a cut or a trim), measured on the source
+    // timeline, so millisecond rounding of the mapped endpoints never reads as a cut.
+    const wasCut = keptSourceSec(newMap, sourceStartSec, sourceEndSec) < keptSourceSec(oldMap, sourceStartSec, sourceEndSec) - 0.0005;
     if (wasCut && nextEnd - nextStart < MOTION_GRAPHIC_MIN_SEC) {
       nextEnd = Math.min(newDurationSec, nextStart + MOTION_GRAPHIC_MIN_SEC);
       nextStart = Math.max(0, nextEnd - MOTION_GRAPHIC_MIN_SEC);

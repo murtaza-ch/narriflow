@@ -1346,6 +1346,10 @@ describe("motion graphic ripple", () => {
     expect(graphic!.endSec - graphic!.startSec).toBeLessThan(0.5);
     const trimmed = applyEditorAction(withGraphics([5, 5.4004]), { type: "setClipBoundaries", startSec: 10, endSec: 39 });
     expect(graphics(trimmed)[0]!.endSec).toBeLessThan(5.5);
+    const offGrid = applyEditorAction(withGraphics([5.0006, 5.4002]), { type: "deleteRange", range: { startSec: 36, endSec: 38 } });
+    expect(graphics(offGrid)[0]!.endSec).toBeLessThan(5.5);
+    const offGridTrim = applyEditorAction(withGraphics([5.0006, 5.4002]), { type: "setClipBoundaries", startSec: 10, endSec: 39 });
+    expect(graphics(offGridTrim)[0]!.endSec).toBeLessThan(5.5);
     const shifted = applyEditorAction(withGraphics([20, 20.4004]), { type: "deleteRange", range: { startSec: 12, endSec: 17 } });
     const [moved] = graphics(shifted);
     expect(moved!.startSec).toBe(15);
