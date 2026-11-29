@@ -1,4 +1,5 @@
 import type { Clip, Frames, Measure, PathCmd, Piece, Track } from "@narriflow/caption-scene";
+import { imageSlotOf, markImageSlot } from "./avatar";
 
 /**
  * Right-to-left layouts by reflection. A family lays a graphic out once, left to right, and
@@ -37,31 +38,37 @@ const reflectPath = (path: readonly PathCmd[]): PathCmd[] =>
     }
   });
 
-/** `pieces` reflected about the vertical line `x = axis` (canvas px). */
+/** `pieces` reflected about the vertical line `x = axis` (canvas px). A slot's pieces stay its slot's. */
 export function mirrorPieces(pieces: readonly Piece[], axis: number, measure: Measure): Piece[] {
-  return pieces.map((piece): Piece => {
-    const base = {
-      track: reflectTrack(piece.track, axis),
-      ...(piece.clip ? { clip: reflectClip(piece.clip, axis) } : {}),
-    };
-    const dx = piece.origin?.dx ?? 0;
-    const dy = piece.origin?.dy ?? 0;
-    if (piece.kind === "shape") {
-      return {
-        ...piece,
-        ...base,
-        ...(piece.origin ? { origin: { dx: -dx, dy } } : {}),
-        path: reflectPath(piece.path),
-        ...(piece.shadows ? { shadows: piece.shadows.map((shadow) => ({ ...shadow, dx: -shadow.dx })) } : {}),
-      };
-    }
-    // The anchor is the pivot less the origin; a left anchor must land where the line's right end was.
-    const width = piece.anchor === "baseline-left" ? measure(piece.text, piece.face, piece.sizePx, piece.letterSpacingEm).advance : 0;
+  return pieces.map((piece) => {
+    const mirrored = mirrorPiece(piece, axis, measure);
+    const slot = imageSlotOf(piece);
+    return slot === null ? mirrored : markImageSlot([mirrored], slot)[0]!;
+  });
+}
+
+function mirrorPiece(piece: Piece, axis: number, measure: Measure): Piece {
+  const base = {
+    track: reflectTrack(piece.track, axis),
+    ...(piece.clip ? { clip: reflectClip(piece.clip, axis) } : {}),
+  };
+  const dx = piece.origin?.dx ?? 0;
+  const dy = piece.origin?.dy ?? 0;
+  if (piece.kind === "shape") {
     return {
       ...piece,
       ...base,
-      origin: { dx: width - dx, dy },
+      ...(piece.origin ? { origin: { dx: -dx, dy } } : {}),
+      path: reflectPath(piece.path),
       ...(piece.shadows ? { shadows: piece.shadows.map((shadow) => ({ ...shadow, dx: -shadow.dx })) } : {}),
     };
-  });
+  }
+  // The anchor is the pivot less the origin; a left anchor must land where the line's right end was.
+  const width = piece.anchor === "baseline-left" ? measure(piece.text, piece.face, piece.sizePx, piece.letterSpacingEm).advance : 0;
+  return {
+    ...piece,
+    ...base,
+    origin: { dx: width - dx, dy },
+    ...(piece.shadows ? { shadows: piece.shadows.map((shadow) => ({ ...shadow, dx: -shadow.dx })) } : {}),
+  };
 }

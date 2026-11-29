@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
+import { imageSlotOf, markImageSlot } from "./avatar";
 import { mirrorPieces } from "./mirror";
 
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.5 * sizePx, inkTop: -0.7 * sizePx, inkBottom: 0.2 * sizePx, ascent: sizePx, descent: 0.3 * sizePx });
@@ -56,5 +57,11 @@ describe("mirrorPieces", () => {
     expect(line.text).toBe("Maya");
     expect(line.anchor).toBe("baseline-left");
     expect(shape.track.rz?.map(([t, value]) => [t, value + 0])).toEqual([[0, 5], [400, 0]]);
+  });
+
+  test("an image slot's pieces stay drawn through the slot API", () => {
+    const [line, disc] = mirrorPieces([text, ...markImageSlot([{ ...plate }], "avatar")], 540, measure);
+    expect(imageSlotOf(line!)).toBeNull();
+    expect(imageSlotOf(disc!)).toBe("avatar");
   });
 });
