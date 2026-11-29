@@ -80,9 +80,11 @@ export function findPreviewCollisions(boxes: PreviewBoxes, platform: PlatformSaf
 }
 
 const SUBJECT: Record<PreviewElement, string> = { captions: "Captions sit", title: "The title sits", logo: "The logo sits" };
+const CUT_SUBJECT: Record<PreviewElement, string> = { captions: "Captions are", title: "The title is", logo: "The logo is" };
 
-/** "Captions sit under TikTok's caption". */
+/** "Captions sit under TikTok's caption", or "The logo is cut off at Reels' screen edge" for a cropped strip. */
 export function collisionMessage(collision: PreviewCollision, platform: PlatformSafeZones): string {
+  if (collision.zone.kind === "edge") return `${CUT_SUBJECT[collision.element]} cut off at ${platform.possessive} ${collision.zone.label}`;
   return `${SUBJECT[collision.element]} under ${platform.possessive} ${collision.zone.label}`;
 }
 

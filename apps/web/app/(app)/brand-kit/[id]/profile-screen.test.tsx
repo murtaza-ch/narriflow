@@ -241,18 +241,20 @@ describe("the brand look preview", () => {
     for (const label of ["9:16", "1:1", "16:9", "4:5", "TikTok", "Reels", "Shorts", "Off"]) expect(html).toContain(`>${label}<`);
     expect(html).toContain('aria-label="Platform overlay"');
     expect(html).toContain('data-platform-chrome="tiktok"');
-    for (const label of ["Following", "For You", "@northwind"]) expect(html).toContain(`>${label}<`);
+    for (const label of ["Following", "For You", "northwind", "Discover"]) expect(html).toContain(`>${label}<`);
   });
 
   test("shows a zone's edge only while something sits under it", () => {
     const html = renderPreview(false);
-    expect(html.match(/data-zone-edge=/g)?.length).toBe(3);
+    // TikTok's top bar, rail and caption, and the two side strips its crop cuts away.
+    expect(html.match(/data-zone-edge=/g)?.length).toBe(5);
     expect(html).not.toContain("data-collided");
   });
 
-  test("sizes the frame from the viewport's height and loads the speaker frame at once", () => {
+  test("draws the measured phone, as tall as the viewport allows, and loads the speaker frame at once", () => {
     const html = renderPreview(false);
-    expect(html).toContain("calc(clamp(320px, calc(100dvh - 372px), 533px) * 1080 / 1920)");
+    expect(html).toContain("calc(clamp(320px, calc(100dvh - 372px), 533px) * 393 / 852)");
+    expect(html).toContain("aspect-ratio:393 / 852");
     expect(html).toMatch(/<img[^>]*loading="eager"[^>]*caption-backdrops/);
   });
 

@@ -11,7 +11,6 @@ import {
   type LogoPosition,
 } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
-import { PhoneFrame } from "@narriflow/ui/components/phone-frame";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import {
   collisionMessage,
@@ -22,7 +21,17 @@ import {
   type PreviewBoxes,
   type PreviewElement,
 } from "@/lib/brand-preview-collisions";
-import { PLATFORM_SAFE_ZONES, platformSafeZones, type FrameRect, type PlatformId } from "@/lib/platform-safe-zones";
+import {
+  PLATFORM_LAYOUTS,
+  SCREEN,
+  platformLayout,
+  platformSafeZones,
+  videoOnScreen,
+  type FrameRect,
+  zoneMark,
+  type ZoneMark,
+  type PlatformId,
+} from "@/lib/platform-safe-zones";
 import { CaptionSamplePreview } from "../../_shared/caption-preset-preview";
 import { CAPTION_BACKDROPS, captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "../../_shared/caption-preset-backdrops";
 import { PlatformChrome } from "./platform-chrome";
@@ -67,7 +76,7 @@ const MEASURE_MS = 200;
  * is never wider than 300 px.
  */
 export const PREVIEW_FRAME_MAX_HEIGHT = "clamp(320px, calc(100dvh - 372px), 533px)";
-const OVERLAY_ITEMS = [...PLATFORM_SAFE_ZONES.map((platform) => ({ label: platform.name, value: platform.id })), { label: "Off", value: "off" }];
+const OVERLAY_ITEMS = [...PLATFORM_LAYOUTS.map((platform) => ({ label: platform.name, value: platform.id })), { label: "Off", value: "off" }];
 
 /**
  * The brand on a clip: the real caption painter over a speaker's frame with the
@@ -88,11 +97,15 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
   // Export's anchor for this look, so the overlay check and Fix judge what renders.
   const captionTopPct = captionAnchorPct(look.preset).yPct;
   const titleLayer = useMemo(() => (look.title.enabled ? titlePreviewLayer(look.title) : null), [look.title]);
-  const platform = aspect === "9:16" && overlay !== "off" ? platformSafeZones(overlay) : null;
+  const layout = aspect === "9:16" && overlay !== "off" ? platformLayout(overlay) : null;
+  const platform = layout ? platformSafeZones(layout.id) : null;
   const frameWidth = `min(100%, ${aspect === "16:9" ? "100%" : "300px"}, calc(${PREVIEW_FRAME_MAX_HEIGHT} * ${option.width} / ${option.height}))`;
+  // With an app drawn, the frame is the phone the layouts were measured on, as tall as the 9:16 frame would be.
+  const deviceWidth = `min(100%, 300px, calc(${PREVIEW_FRAME_MAX_HEIGHT} * ${SCREEN.width} / ${SCREEN.height}))`;
 
   const frameRef = useRef<HTMLDivElement>(null);
-  const measureKey = `${JSON.stringify(look.preset)}|${aspect}`;
+  // The sample moves between the phone and the flat frame, so a switch restarts the measurement on the new element.
+  const measureKey = `${JSON.stringify(look.preset)}|${aspect}|${layout ? "phone" : "flat"}`;
   const boxes = useMeasuredBoxes(frameRef, measureKey);
 
   const collisions = platform ? findPreviewCollisions(boxes, platform) : [];
@@ -120,7 +133,7 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
     }
     return null;
   };
-  const collided = new Set(collisions.map((collision) => collision.zone));
+  const collided = new Set<ZoneMark>(collisions.map((collision) => zoneMark(collision.zone)));
 
   const sample = (
     <Box ref={frameRef} position="relative" w="full">
@@ -137,7 +150,6 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
           <TitlePreviewLayer layer={titleLayer} canvas={canvas} />
         </Box>
         {logo ? <LogoLayer logo={logo} canvas={canvas} /> : null}
-        {platform ? <PlatformChrome platform={platform} collided={collided} /> : null}
       </CaptionSamplePreview>
     </Box>
   );
@@ -152,12 +164,14 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
       />
       {scenes && (scenes.introSec !== null || scenes.outroSec !== null) ? <SceneMarkers scenes={scenes} /> : null}
       <Flex w="full" justify="center" align="center">
-        {aspect === "9:16" ? (
-          <PhoneFrame width={frameWidth}>
-            <Box position="absolute" inset="0">
+        {layout ? (
+          <DeviceFrame width={deviceWidth}>
+            {/* The app fills its player with the video and crops what overflows, so the sample can run past the screen's sides. */}
+            <Box position="absolute" style={placeRect(videoOnScreen(layout.player))}>
               {sample}
             </Box>
-          </PhoneFrame>
+            <PlatformChrome layout={layout} collided={collided} avatarSrc={captionBackdropSrc(CAPTION_BACKDROPS.find((item) => item !== frame) ?? frame)} />
+          </DeviceFrame>
         ) : (
           <Box w={frameWidth} borderRadius="14px" overflow="hidden" bg="studio.subtle">
             {sample}
@@ -231,6 +245,23 @@ export function BrandLookPreview({ look, logo, fixes = {}, footer, scenes }: { l
 
       {footer}
     </Stack>
+  );
+}
+
+const placeRect = (rect: FrameRect) => ({ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.w * 100}%`, height: `${rect.h * 100}%` });
+
+/**
+ * The phone the platform layouts were measured on (393 x 852 pt): a graphite
+ * bezel around a black screen with the display's rounded corners, drawn with
+ * fill contrast only. Children fill the screen.
+ */
+function DeviceFrame({ width, children }: { width: string; children: ReactNode }) {
+  return (
+    <Box w={width} p="2.4%" bg="studio.raised" flexShrink={0} style={{ borderRadius: "16% / 7.4%" }}>
+      <Box position="relative" w="full" overflow="hidden" bg="black" style={{ aspectRatio: `${SCREEN.width} / ${SCREEN.height}`, borderRadius: "14% / 6.5%" }}>
+        {children}
+      </Box>
+    </Box>
   );
 }
 
