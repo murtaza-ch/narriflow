@@ -146,3 +146,27 @@ export function wipeClip(
       return { x1: still(box.x1), y1: reveal(box.y2, box.y1, box.y1), x2: still(box.x2), y2: exit ? reveal(box.y2, box.y2, box.y1) : still(box.y2) };
   }
 }
+
+/** Opacity 0 → 1 over `fadeIn` and 1 → 0 over `fadeOut`. */
+export function fadeFrames(fadeIn: Beat, fadeOut: Beat): Frames {
+  return [
+    [fadeIn.startMs, 0],
+    [fadeIn.startMs + fadeIn.durMs, 1],
+    [fadeOut.startMs, 1],
+    [fadeOut.startMs + fadeOut.durMs, 0],
+  ];
+}
+
+/**
+ * A backing (a plate, a disc) and the foreground drawn on it, sharing one geometry track. The engine
+ * has no group opacity, so the two never fade together: the backing fades in over the first half of
+ * `fadeIn` and the foreground over the second; on the way out the foreground leaves over the first
+ * half of `fadeOut` and the backing over the second. `geometry`'s own opacity is replaced.
+ */
+export function layeredTracks(geometry: Track, fadeIn: Beat, fadeOut: Beat): { backing: Track; foreground: Track } {
+  const half = (beat: Beat, second: boolean): Beat => ({ startMs: beat.startMs + (second ? beat.durMs / 2 : 0), durMs: beat.durMs / 2 });
+  return {
+    backing: { ...geometry, o: fadeFrames(half(fadeIn, false), half(fadeOut, true)) },
+    foreground: { ...geometry, o: fadeFrames(half(fadeIn, true), half(fadeOut, false)) },
+  };
+}

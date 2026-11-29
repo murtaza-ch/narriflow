@@ -9,6 +9,7 @@ import {
   fadeScale,
   graphicFace,
   introSpan,
+  layeredTracks,
   lineAnchor,
   moveTrack,
   mutedText,
@@ -99,6 +100,9 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
 
   const pieces: Piece[] = [];
   const contentExit = { move: combine(sink(12 * u), fade()), beat: outroSpan(ph, 0, 0.5) };
+  // The underline sits under the number's descenders: it leaves first, then the number.
+  const underlineExit = { ...contentExit, beat: outroSpan(ph, 0, 0.25) };
+  const valueExit = { ...contentExit, beat: outroSpan(ph, 0.25, 0.5) };
 
   pieces.push(panel({
     id: "card",
@@ -126,7 +130,7 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       wrap: (text) => `${prefix}${text}${suffix}`,
     });
     const finalText = valueBlock.truncated ? line.text : states[states.length - 1]!.text;
-    const track = moveTrack({ x: centre.x, y: baseline }, { move: rise(22 * u), beat: introSpan(ph, 0.22, 0.55) }, contentExit);
+    const track = moveTrack({ x: centre.x, y: baseline }, { move: rise(22 * u), beat: introSpan(ph, 0.22, 0.55) }, valueExit);
     states.forEach((state, index) => {
       pieces.push(blockTextPiece(valueBlock, {
         id: `value:${index}`,
@@ -150,7 +154,7 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       z: Z.underline,
       fromMs,
       toMs,
-      track: moveTrack({ x: centre.x, y }, null, contentExit),
+      track: moveTrack({ x: centre.x, y }, null, underlineExit),
       clip: wipeClip({ x1: centre.x - width / 2 - reach, y1: y - reach, x2: centre.x + width / 2 + reach, y2: y + reach }, "left", introSpan(ph, 0.42, 0.92)),
       path: underlinePath(width, UNDERLINE.thickness * u),
       fill: { colour: ink },
@@ -184,10 +188,12 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
     const plateWidth = line.width + 2 * BADGE.padX * u;
     const plateHeight = cap + 2 * BADGE.padY * u;
     const plateCentre = { x: centre.x + (CARD.width / 2 + BADGE.outset) * u - plateWidth / 2, y: cardTop };
-    const track = {
-      ...moveTrack(plateCentre, { move: pop(0.4), beat: introSpan(ph, 0.62, 1) }, contentExit),
-      rz: [[fromMs, BADGE.tilt]] as const,
-    };
+    // One geometry for plate and text; the plate is opaque before the text appears and after it leaves.
+    const { backing, foreground } = layeredTracks(
+      { ...moveTrack(plateCentre, { move: pop(0.4), beat: introSpan(ph, 0.62, 1) }, contentExit), rz: [[fromMs, BADGE.tilt]] },
+      introSpan(ph, 0.62, 0.9),
+      contentExit.beat,
+    );
     pieces.push(panel({
       id: "badge",
       z: Z.badge,
@@ -198,7 +204,7 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       radius: BADGE.radius * u,
       fill: accent,
       shadow: { dx: 0, dy: 6 * u, blur: 12 * u, colour: "#000000", alpha: 0.18 },
-      track,
+      track: backing,
     }));
     pieces.push(blockTextPiece(changeBlock, {
       id: "badge:text",
@@ -208,7 +214,7 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       text: line.text,
       fill: contrastText(accent),
       anchor: "baseline-center",
-      track,
+      track: foreground,
       origin: originFor(plateCentre, { x: plateCentre.x, y: plateCentre.y + cap / 2 }),
       language,
     }));

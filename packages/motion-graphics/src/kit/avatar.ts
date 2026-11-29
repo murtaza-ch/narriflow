@@ -52,8 +52,13 @@ export interface AvatarOptions {
   readonly fill: string;
   readonly ink: string;
   readonly font: GraphicFace;
-  /** The track of the disc's centre; the initials share its pivot, so they move and scale with it. */
+  /** The disc's track (pivot at its centre). */
   readonly track: Track;
+  /**
+   * The initials' (or person glyph's) track: the disc's geometry with its own opacity, so the two never
+   * fade together (`layeredTracks`). Defaults to the disc's track, for a disc that does not fade.
+   */
+  readonly inkTrack?: Track;
   readonly language?: string | null;
 }
 
@@ -70,6 +75,7 @@ export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piec
     path: ellipsePath(0, 0, r, r),
     fill: { colour: options.fill },
   }];
+  const inkTrack = options.inkTrack ?? options.track;
   const letters = initials(options.name);
   if (letters) {
     const sizePx = options.diameter * (letters.length > 1 ? 0.4 : 0.46);
@@ -86,7 +92,7 @@ export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piec
       text: letters,
       fill: options.ink,
       anchor: "baseline-center",
-      track: options.track,
+      track: inkTrack,
       origin: { dx: 0, dy: -baseline * shrink },
       language: options.language ?? null,
     }));
@@ -98,7 +104,7 @@ export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piec
       z: options.z + 1,
       fromMs: options.fromMs,
       toMs: options.toMs,
-      track: options.track,
+      track: inkTrack,
       path: [
         ...ellipsePath(0, -r * 0.2, r * 0.3, r * 0.3),
         ["M", -r * 0.56, r * 0.62],

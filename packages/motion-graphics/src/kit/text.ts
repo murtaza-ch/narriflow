@@ -68,6 +68,17 @@ const DESCENT_EM = 0.24;
 const ELLIPSIS = "…";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+/**
+ * `text` with every `{name}` token replaced by `name` (a template's context line follows the viewer
+ * name field). With no name, the token and a possessive `'s` after it go, and the spaces close up.
+ */
+export function fillNameToken(text: string, name: string): string {
+  const trimmed = name.trim();
+  if (!text.includes("{name}")) return text;
+  const filled = text.replace(/\{name\}(['’]s)?/gu, (_token, possessive: string | undefined) => (trimmed ? `${trimmed}${possessive ?? ""}` : ""));
+  return trimmed ? filled : filled.replace(/ {2,}/gu, " ").trim();
+}
+
 /** Text as drawn: line breaks normalised, tabs as spaces, other control characters dropped (a raw NUL ends a libass line). */
 export function drawableText(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/\t/g, " ").replace(/[^\P{Cc}\n]/gu, "");

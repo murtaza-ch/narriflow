@@ -72,37 +72,53 @@ export function countUp(text: string, parsed: ParsedGraphicNumber | null, option
   return states;
 }
 
-/** Most digit positions a rolling ticket animates, and states per position (72 digit pieces at most). */
+/** Most digit positions a rolling ticket animates, states per position, and pieces in all. */
 export const ROLLING_MAX_POSITIONS = 6;
 export const ROLLING_STATES_PER_POSITION = 12;
+export const ROLLING_MAX_PIECES = 72;
 
-export interface RollingGrapheme {
-  /** Index of the grapheme in the final text. */
+/** One piece run of a rolling ticket: a rolling digit, or a run of graphemes that hold still. */
+export interface RollingRun {
+  /** Index of the run's first grapheme in the final text (families measure the text before it to place the run). */
   readonly index: number;
   readonly final: string;
-  /** Rolling digits: their states in order (the last is `final`). Anything else: one state. */
+  /** True for a rolling digit. */
+  readonly rolling: boolean;
+  /** The run's text states in order, the last being `final`. A still run has one. */
   readonly states: readonly TextState[];
 }
 
 /**
- * A rolling digit ticket: the last `ROLLING_MAX_POSITIONS` digits of `text` each cycle through up to
- * 12 digit states and settle on their final digit, staggered so the rightmost settles last. Every
- * other grapheme (earlier digits, separators, prefix and suffix) holds still for the whole run.
- * Families place each grapheme by measuring the text before it and may slide the states vertically.
+ * A rolling digit ticket: the last `ROLLING_MAX_POSITIONS` digits of `text` each cycle through digit
+ * states and settle on their final digit, staggered so the rightmost settles last. Every other
+ * grapheme holds still, merged into runs (one piece per run). The total piece count, still runs plus
+ * every rolling state, never exceeds `ROLLING_MAX_PIECES` whatever the input: still runs are counted
+ * first and the rolling positions share what is left (at most 12 states each).
  */
-export function rollingDigits(text: string, options: { readonly startMs: number; readonly durMs: number; readonly endMs: number; readonly staggerShare?: number }): RollingGrapheme[] {
+export function rollingDigits(text: string, options: { readonly startMs: number; readonly durMs: number; readonly endMs: number; readonly staggerShare?: number }): RollingRun[] {
   const parts = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((segment) => segment.segment);
   const digitIndexes = parts.flatMap((part, index) => (/^\d$/.test(part) ? [index] : []));
-  const rolling = digitIndexes.slice(-ROLLING_MAX_POSITIONS);
+  const rolling = new Set(digitIndexes.slice(-ROLLING_MAX_POSITIONS));
+  const runs: { index: number; final: string; rolling: boolean }[] = [];
+  parts.forEach((part, index) => {
+    const last = runs[runs.length - 1];
+    if (rolling.has(index)) runs.push({ index, final: part, rolling: true });
+    else if (last && !last.rolling) last.final += part;
+    else runs.push({ index, final: part, rolling: false });
+  });
+  const stillRuns = runs.filter((run) => !run.rolling).length;
+  const positions = runs.length - stillRuns;
+  const perPosition = positions === 0 ? 0 : Math.min(ROLLING_STATES_PER_POSITION, Math.floor((ROLLING_MAX_PIECES - stillRuns) / positions));
   const stagger = options.staggerShare ?? 0.35;
-  return parts.map((final, index) => {
-    const position = rolling.indexOf(index);
-    if (position === -1) return { index, final, states: [{ text: final, fromMs: options.startMs, toMs: options.endMs }] };
+  let position = -1;
+  return runs.map((run): RollingRun => {
+    if (!run.rolling) return { ...run, states: [{ text: run.final, fromMs: options.startMs, toMs: options.endMs }] };
+    position++;
     // The leftmost rolling digit settles first; each later one runs a little longer.
-    const share = rolling.length === 1 ? 1 : 1 - stagger + (stagger * position) / (rolling.length - 1);
+    const share = positions === 1 ? 1 : 1 - stagger + (stagger * position) / (positions - 1);
     const runMs = options.durMs * share;
-    const steps = Math.max(1, Math.min(ROLLING_STATES_PER_POSITION, Math.floor(runMs / MIN_STATE_MS)));
-    const digit = Number(final);
+    const steps = Math.max(1, Math.min(perPosition, Math.floor(runMs / MIN_STATE_MS)));
+    const digit = Number(run.final);
     const states: TextState[] = [];
     for (let step = 0; step < steps; step++) {
       // Count up to the final digit, wrapping through 9 → 0, so the last state is the final digit.
@@ -110,6 +126,6 @@ export function rollingDigits(text: string, options: { readonly startMs: number;
       const fromMs = options.startMs + (runMs * step) / steps;
       states.push({ text: String(value), fromMs, toMs: step === steps - 1 ? options.endMs : options.startMs + (runMs * (step + 1)) / steps });
     }
-    return { index, final, states };
+    return { ...run, states };
   });
 }

@@ -102,7 +102,8 @@ describe("resolveMotionGraphic", () => {
     // A template override of an empty-defaulted field: the parity Reply to comment hides the reply.
     const reply = resolveMotionGraphic(graphic({ templateId: "reply-to-comment-classic" }))!;
     expect(reply.fields.reply!.text).toBe("");
-    expect(reply.fields.meta!.text).toBe("Reply to Alex's comment");
+    // The program fills `{name}` from the name field, so the header follows the viewer.
+    expect(reply.fields.meta!.text).toBe("Reply to {name}'s comment");
     expect(reply.fields.name!.text).toBe("Alex");
   });
 

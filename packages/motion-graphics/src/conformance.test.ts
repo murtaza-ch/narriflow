@@ -23,9 +23,10 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * template a later wave adds is checked the moment its row lands. For every template × aspect ×
  * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
  * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
- * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, and an
- * intro that starts hidden and an outro that ends hidden. Every field and colour/font slot must
- * change the output. One pass repeats the bounds checks with real HarfBuzz measurement.
+ * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, an
+ * intro that starts hidden and an outro that ends hidden, and no two translucent pieces stacked
+ * (the engine has no group opacity). Every field and colour/font slot must change the output, also
+ * for a text value that keeps the same initials (a name must be drawn, not only abbreviated). One pass repeats the bounds checks with real HarfBuzz measurement.
  */
 
 /** A deterministic stand-in for a renderer's measurement: 0.55 em per character (as caption-scene's tests). */
@@ -113,6 +114,31 @@ const hidden = (piece: Piece, t: number, measure: Measure) => {
   return !pose.visible || pose.o < 0.15 || pieceBounds(piece, t, measure) === null;
 };
 
+/** Opacity strictly between these is translucent. */
+const TRANSLUCENT = { low: 0.02, high: 0.98 } as const;
+const overlapArea = (a: Box, b: Box) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+
+/**
+ * The first instant (60 fps) at which two translucent pieces' painted boxes overlap, or null. Box
+ * overlap is conservative (ink boxes, not glyph shapes), which is what the kit's choreography promises.
+ */
+function translucentOverlaps(pieces: readonly Piece[], measure: Measure, fromMs: number, toMs: number): string | null {
+  for (const t of instants(fromMs, toMs)) {
+    const live = pieces.flatMap((piece) => {
+      const pose = evaluatePiece(piece, t);
+      if (!pose.visible || pose.o <= TRANSLUCENT.low || pose.o >= TRANSLUCENT.high) return [];
+      const box = pieceBounds(piece, t, measure);
+      return box ? [{ piece, box }] : [];
+    });
+    for (let a = 0; a < live.length; a++) {
+      for (let b = a + 1; b < live.length; b++) {
+        if (overlapArea(live[a]!.box, live[b]!.box) > 1) return `${live[a]!.piece.id} and ${live[b]!.piece.id} both translucent and overlapping at ${Math.round(t - fromMs)} ms`;
+      }
+    }
+  }
+  return null;
+}
+
 /** Every failed rule of one build, as readable strings (empty: conformant). */
 function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, set: FieldSet, measure: Measure): string[] {
   const overrides = { fields: fieldValues(template, set) };
@@ -147,6 +173,9 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   const bleeds = pieces.some((piece) => piece.bleed);
   if (!bleeds && (box.x2 - box.x1 > 960 * u + EPS || box.y2 - box.y1 > 960 * u + EPS)) out.push(`${where}: rest box ${(box.x2 - box.x1) / u}u x ${(box.y2 - box.y1) / u}u`);
   if (box.x2 - box.x1 <= 0 || box.y2 - box.y1 <= 0) out.push(`${where}: empty rest box`);
+
+  const stacked = translucentOverlaps(pieces, measure, FROM_MS, toMs);
+  if (stacked) out.push(`${where}: ${stacked}`);
 
   const entering = pieces.filter((piece) => !hidden(piece, FROM_MS, measure)).map((piece) => piece.id);
   if (entering.length > 0) out.push(`${where}: visible at the first instant: ${entering.join(", ")}`);
@@ -195,9 +224,15 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
     const base = build(template, aspect, duration)!.pieces;
     const family = familyOf(template);
     const unchanged: string[] = [];
+    const resolvedDefault = (field: GraphicFieldSpec) => template.defaults.fields?.[field.key] ?? field.default;
     for (const field of textFields(template)) {
-      const pieces = build(template, aspect, duration, { fields: { [field.key]: field.kind === "number" ? "987" : "Changed text" } })!.pieces;
-      if (Bun.deepEquals(pieces, base)) unchanged.push(`field ${field.key}`);
+      // A different value, and one that keeps the first grapheme (same initials, same first letter).
+      const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(resolvedDefault(field))][0]?.segment ?? "";
+      const probes = field.kind === "number" ? ["987"] : ["Changed text", `${first}zqx`];
+      for (const probe of probes) {
+        const pieces = build(template, aspect, duration, { fields: { [field.key]: probe } })!.pieces;
+        if (Bun.deepEquals(pieces, base)) unchanged.push(`field ${field.key} = ${JSON.stringify(probe)}`);
+      }
     }
     for (const slot of family.colours) {
       const pieces = build(template, aspect, duration, { colours: { [slot.key]: "#123456" } })!.pieces;

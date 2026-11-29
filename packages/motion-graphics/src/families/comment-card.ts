@@ -1,4 +1,4 @@
-import { type Ease, type Frames, type Piece, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
+import { type Ease, type Frames, type Piece, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   avatar,
@@ -7,8 +7,10 @@ import {
   contrastText,
   dotPath,
   fade,
+  fillNameToken,
   graphicFace,
   introSpan,
+  layeredTracks,
   lineAnchor,
   type Move,
   moveTrack,
@@ -50,6 +52,8 @@ const DOTS = { radius: 7, spacing: 22, bounce: 7, periodMs: 360, typingMs: 520, 
 const Z = { card: 0, rule: 1, avatar: 1, text: 3 } as const;
 const TIMING = { introMs: 520, outroMs: 300 } as const;
 
+const avatarTracks = ({ backing, foreground }: { backing: Track; foreground: Track }) => ({ track: backing, inkTrack: foreground });
+
 function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
   const { u, measure, colours, fields, fromMs, toMs, language } = input;
   const ph = phases(fromMs, toMs, TIMING);
@@ -66,7 +70,9 @@ function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
   const maxInner = (CARD.width - 2 * CARD.padX) * u;
   const metaWidth = maxInner - (AVATAR.diameter + AVATAR.gap) * u;
   const replyWidth = maxInner - (REPLY.ruleWidth + REPLY.indent) * u;
-  const metaBlock = textBlock({ text: fields.meta?.text ?? "", font: body, sizePx: META.size * u, minSizePx: META.min * u, maxWidth: metaWidth }, measure);
+  const name = fields.name?.text ?? "";
+  // The context line names the viewer through its `{name}` token ("Reply to {name}'s comment").
+  const metaBlock = textBlock({ text: fillNameToken(fields.meta?.text ?? "", name), font: body, sizePx: META.size * u, minSizePx: META.min * u, maxWidth: metaWidth }, measure);
   const commentBlock = textBlock(
     { text: fields.comment?.text ?? "", font: title, sizePx: COMMENT.size * u, minSizePx: COMMENT.min * u, maxWidth: maxInner, maxLines: COMMENT.lines, lineHeight: COMMENT.lineHeight },
     measure,
@@ -129,13 +135,13 @@ function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
     x: avatarCentre.x,
     y: avatarCentre.y,
     diameter: AVATAR.diameter * u,
-    name: fields.name?.text ?? "",
+    name,
     slot: "avatar",
     image: input.images.avatar ?? null,
     fill: accent,
     ink: contrastText(accent),
     font: bodyBold,
-    track: moveTrack(avatarCentre, { move: pop(0.4), beat: introSpan(ph, 0.3, 0.8) }, contentExit),
+    ...avatarTracks(layeredTracks(moveTrack(avatarCentre, { move: pop(0.4), beat: introSpan(ph, 0.3, 0.8) }, contentExit), introSpan(ph, 0.3, 0.62), contentExit.beat)),
     language,
   }, measure).pieces);
 

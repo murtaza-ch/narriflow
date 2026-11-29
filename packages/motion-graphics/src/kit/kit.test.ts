@@ -4,9 +4,9 @@ import { parseGraphicNumber } from "@narriflow/validators";
 import { initials } from "./avatar";
 import { contrastText } from "./colour";
 import { moveTrack, pop, rise, sink, wipeClip } from "./motion";
-import { COUNT_UP_MAX_STATES, countUp, formatGraphicNumber, ROLLING_MAX_POSITIONS, ROLLING_STATES_PER_POSITION, rollingDigits } from "./number";
+import { COUNT_UP_MAX_STATES, countUp, formatGraphicNumber, ROLLING_MAX_PIECES, ROLLING_MAX_POSITIONS, ROLLING_STATES_PER_POSITION, rollingDigits } from "./number";
 import { phases } from "./phases";
-import { graphicFace, lineAnchor, textBlock } from "./text";
+import { fillNameToken, graphicFace, lineAnchor, textBlock } from "./text";
 
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.5 * sizePx, inkTop: -0.7 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1 * sizePx, descent: 0.3 * sizePx });
 const inter = graphicFace("Inter");
@@ -57,14 +57,27 @@ describe("count-up", () => {
 
   test("a rolling ticket rolls at most 6 positions of at most 12 states, the rightmost settling last", () => {
     const run = rollingDigits("$1,234,567", { startMs: 0, durMs: 2000, endMs: 4000 });
-    expect(run.map((grapheme) => grapheme.final).join("")).toBe("$1,234,567");
-    const rolling = run.filter((grapheme) => grapheme.states.length > 1);
+    expect(run.map((part) => part.final).join("")).toBe("$1,234,567");
+    const rolling = run.filter((part) => part.rolling);
     expect(rolling.length).toBe(ROLLING_MAX_POSITIONS);
-    expect(rolling.reduce((sum, grapheme) => sum + grapheme.states.length, 0)).toBeLessThanOrEqual(ROLLING_MAX_POSITIONS * ROLLING_STATES_PER_POSITION);
-    for (const grapheme of rolling) expect(grapheme.states[grapheme.states.length - 1]!.text).toBe(grapheme.final);
-    const settle = rolling.map((grapheme) => grapheme.states[grapheme.states.length - 1]!.fromMs);
+    for (const part of rolling) {
+      expect(part.states.length).toBeLessThanOrEqual(ROLLING_STATES_PER_POSITION);
+      expect(part.states[part.states.length - 1]!.text).toBe(part.final);
+    }
+    const settle = rolling.map((part) => part.states[part.states.length - 1]!.fromMs);
     expect([...settle].sort((a, b) => a - b)).toEqual(settle);
+    // Still graphemes merge into runs: "$1,2", then "," between the rolling digits.
+    expect(run.filter((part) => !part.rolling).map((part) => part.final)).toEqual(["$1,", ","]);
   });
+
+  test.each(["1234567890123456", "$9999999999999999 views", "12345678901234567890123456", "1,2,3,4,5,6,7,8,9", "7", "no digits"])(
+    "%s: never more than 72 pieces in all, still runs included",
+    (text) => {
+      const run = rollingDigits(text, { startMs: 0, durMs: 60_000, endMs: 90_000 });
+      expect(run.map((part) => part.final).join("")).toBe(text);
+      expect(run.reduce((sum, part) => sum + part.states.length, 0)).toBeLessThanOrEqual(ROLLING_MAX_PIECES);
+    },
+  );
 });
 
 describe("textBlock", () => {
@@ -96,6 +109,13 @@ describe("textBlock", () => {
     expect(lineAnchor(block.lines[0]!, "start", 0, 200)).toEqual({ x: 200 - block.lines[0]!.width, anchor: "baseline-left" });
     const latin = textBlock({ text: "hello", font: inter, sizePx: 10, maxWidth: 200 }, measure);
     expect(lineAnchor(latin.lines[0]!, "start", 0, 200)).toEqual({ x: 0, anchor: "baseline-left" });
+  });
+
+  test("{name} tokens follow the name; an empty name closes up", () => {
+    expect(fillNameToken("Reply to {name}'s comment", "Alice")).toBe("Reply to Alice's comment");
+    expect(fillNameToken("Replying to {name}", " Shirley Gao ")).toBe("Replying to Shirley Gao");
+    expect(fillNameToken("Reply to {name}'s comment", "")).toBe("Reply to comment");
+    expect(fillNameToken("No token here", "Alice")).toBe("No token here");
   });
 
   test("a family without a heavy face draws bold with a fill outline", () => {

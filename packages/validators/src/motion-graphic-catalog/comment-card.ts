@@ -8,7 +8,7 @@ export const commentCard: MotionGraphicFamilyEntry = {
       { key: "name", label: "Viewer name", kind: "text", maxChars: 32, default: "Alex" },
       { key: "comment", label: "Comment", kind: "multiline", maxChars: 160, default: "How do you find the best moments?" },
       { key: "reply", label: "Reply", kind: "multiline", maxChars: 120, default: "Start with a clear hook." },
-      { key: "meta", label: "Context", kind: "text", maxChars: 40, default: "Replying to @alex" },
+      { key: "meta", label: "Context", kind: "text", maxChars: 40, default: "Replying to {name}", placeholder: "Use {name} for the viewer's name" },
       { key: "avatar", label: "Viewer avatar", kind: "image", default: "", imageShape: "circle" },
     ],
     fonts: {
@@ -32,7 +32,7 @@ export const commentCard: MotionGraphicFamilyEntry = {
       keywords: ["reply", "comment", "question", "viewer"],
       // OpusClip's card is a white bubble with the context line and the comment only; a typed reply still draws.
       defaults: {
-        fields: { reply: "", meta: "Reply to Alex's comment" },
+        fields: { reply: "", meta: "Reply to {name}'s comment" },
         colours: { panel: "#FFFFFF", text: "#161823" },
         centerX: 50,
         centerY: 50,
