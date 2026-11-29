@@ -10,11 +10,15 @@ export function ColorField({
   label,
   value,
   onChange,
+  onChangeEnd,
   compact = false,
 }: {
   label: string;
   value: string;
   onChange: (hex: string) => void;
+  /** An edit ended (a drag released, a channel committed, the picker closed): the caller closes its
+   *  undo step, so separate visits to the picker are separate steps even when made with the keyboard. */
+  onChangeEnd?: () => void;
   compact?: boolean;
 }) {
   return (
@@ -22,6 +26,8 @@ export function ColorField({
       <ColorPicker.Root
         value={parseColor(value)}
         onValueChange={(e) => onChange(e.value.toString("hex"))}
+        onValueChangeEnd={onChangeEnd ? () => onChangeEnd() : undefined}
+        onOpenChange={onChangeEnd ? (details) => { if (!details.open) onChangeEnd(); } : undefined}
         size="xs"
       >
         <ColorPicker.HiddenInput />
