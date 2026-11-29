@@ -11,6 +11,7 @@ import { reviewCard } from "./review-card";
 import { scoreGauge } from "./score-gauge";
 import { singleProgress } from "./single-progress";
 import { subscribeCta } from "./subscribe-cta";
+import { quoteType } from "./quote-type";
 import { textPost } from "./text-post";
 import { trendLine } from "./trend-line";
 
@@ -33,4 +34,5 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   reviewCard,
   chatPair,
   imageSequence,
+  quoteType,
 ];
