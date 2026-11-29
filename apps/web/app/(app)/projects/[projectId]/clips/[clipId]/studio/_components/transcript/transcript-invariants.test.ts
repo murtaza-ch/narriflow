@@ -82,7 +82,10 @@ const CUT_SEEDS = [
  * on no frame at some of 24, 25, 30 and 60 fps (after ASS rounding) needs, on 0c9b3b540: m missing,
  * d dropped by the edited clock, u unpainted at every one of those rates, a shown across a hard
  * boundary, or o out of turn (drawn while another cue was on screen, or shown before another
- * utterance's word spoken before it). A word painted at every rate but short may also have s (short
+ * utterance's word spoken before it), or x a trade: base kept it only by dropping other words of its
+ * cue or the cues beside it entirely (missing, or unpainted at every rate), each of which is painted
+ * here at every rate, and here at least as many words of that span paint at every rate as there (words,
+ * never windows). A word painted at every rate but short may also have s (short
  * there too), or have been fine there only by failing another word: t through a cue that shows a word
  * across a boundary, b while a word of its cue or the cues beside it (here; for a word in no row, the
  * cue where it would show and those beside it) was missing or unpainted there and is painted here, or
@@ -95,7 +98,7 @@ const BASE_FAULT_LIST: { readonly source: { readonly base: string; readonly base
   JSON.parse(readFileSync(new URL("./transcript-invariants.base-faults.json", import.meta.url), "utf8"));
 const BASE_FAULTS = BASE_FAULT_LIST.faults;
 /** One exempted word: its ID (`utterance:word`, or `utterance` untimed) and its evidence. */
-const BASE_FAULT_ENTRY = /^\d+(:\d+)?[mdusatbo]$/;
+const BASE_FAULT_ENTRY = /^\d+(:\d+)?[mdusatbox]$/;
 /** The cue model's files (the ones the script swaps for the base commit's) and this harness. */
 const CUE_MODEL_FILES = [
   "packages/composition-plan/src/clip-composition-plan.ts",

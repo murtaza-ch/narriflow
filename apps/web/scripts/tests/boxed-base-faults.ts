@@ -137,6 +137,15 @@ test("evaluate", () => {
       if (was?.across) return \`\${fault.id}a\`;
       if (outOfTurn.has(fault.id)) return \`\${fault.id}o\`;
       if (was && was.unpaintedAt.length > 0 && lost.every((fps) => was.unpaintedAt.includes(fps))) return \`\${fault.id}u\`;
+      // A trade: base kept it only by dropping other words of its cue or the cues beside it entirely,
+      // every one of which this model paints at every rate, and this model paints at least as many
+      // words of that span at every rate as base does. Words only, never windows.
+      const span = [fault.id, ...(company[fault.id] ?? [])];
+      const paintedHere = (id: string) => { const now = head.get(id); return !now || (!now.missing && now.unpaintedAt.length === 0); };
+      const droppedThere = (id: string) => { const then = base.get(id); return then ? then.missing || then.unpaintedAt.length === FRAME_RATES.length : !kept(id) && !shownOnBase.has(id); };
+      const paintedThere = (id: string) => { const then = base.get(id); return then ? !then.missing && then.unpaintedAt.length === 0 : kept(id) || shownOnBase.has(id); };
+      const dropped = span.slice(1).filter(droppedThere);
+      if (lost.length > 0 && dropped.length > 0 && dropped.every(paintedHere) && span.filter(paintedHere).length >= span.filter(paintedThere).length) return \`\${fault.id}x\`;
       if (lost.length > 0) return \`\${fault.id}!\`;
       if (was?.short) return \`\${fault.id}s\`;
       // Fine there: only through cues that show a word across a boundary, while a word of its cue or the
