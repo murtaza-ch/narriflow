@@ -64,7 +64,7 @@ export function captionRowCommandActions(document: RowsDocument, command: Captio
 
 /**
  * Several word edits as one: each edit rewrites exactly its words (`replaceCaptionRowText`) on one
- * working slice, last first, so an edit never moves the words of one still to come. Words outside the
+ * working slice, last in the source first, so an edit never moves the words of one still to come. Words outside the
  * edits keep their times.
  */
 function replaceWordsActions(document: RowsDocument, edits: readonly { readonly row: CaptionRow; readonly text: string }[]): TranscriptEditAction[] {
@@ -72,7 +72,9 @@ function replaceWordsActions(document: RowsDocument, edits: readonly { readonly 
   let slice = document.transcriptSlice;
   let merges = document.studioEdits.captionMerges;
   const movedKeys = new Map<string, string>();
-  for (const { row, text } of [...edits].reverse()) {
+  // Last in the source first: rows list overlapping speech in time order, which need not be source order.
+  const lastFirst = [...edits].sort((left, right) => right.row.utterance - left.row.utterance || (right.row.words[0] ?? 0) - (left.row.words[0] ?? 0));
+  for (const { row, text } of lastFirst) {
     const words = slice[row.utterance]?.words;
     if (!words || row.words.some((at) => !words[at])) continue;
     const edit = replaceCaptionRowText(slice, row, text);

@@ -330,6 +330,19 @@ describe("Replace", () => {
     expect(texts(beside)).toEqual(["the biggest mistake people", "often", "make", "it"]);
   });
 
+  test("Replace All deletes each match where speech overlaps, whatever order the rows list them in", () => {
+    // An untimed utterance starts before the one listed before it, so its row comes first; deleting
+    // both "alpha"s empties both utterances and must leave "delta delta" alone.
+    const untimed: TranscriptUtterance = { index: 1, speaker: 0, speakerLabel: "Speaker 1", startSec: 1.158, endSec: 1.885, text: "alpha", confidence: 1, words: [] };
+    const document = documentOf([utterance(0, [["alpha", 1.294, 1.483]], 1), untimed, utterance(2, [["delta", 2.02, 2.434], ["delta", 2.598, 2.894]])]);
+    const slice = document.transcriptSlice;
+    const rows = captionRows(document, "en").map((row) => row.source);
+    expect(rows.slice(0, 2)).toEqual([{ utterance: 1, words: [] }, { utterance: 0, words: [0] }]);
+    const actions = captionRowCommandActions(document, { type: "replace", slice, edits: rows.slice(0, 2).map((row) => ({ row, text: "" })) });
+    if (actions === "stale") throw new Error("stale");
+    expect(actions.reduce(applyEditorAction, document).transcriptSlice.map((line) => line.text)).toEqual(["delta delta"]);
+  });
+
   test("words that no longer exist are skipped; edits read from another transcript, or none, are no action", () => {
     const document = documentOf(PARTY);
     const slice = document.transcriptSlice;

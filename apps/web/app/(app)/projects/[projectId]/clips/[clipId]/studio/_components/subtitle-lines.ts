@@ -297,12 +297,15 @@ export function addCaptionRowAfter(lines: TranscriptUtterance[], row: CaptionRow
   return replaceAt(lines, row.utterance, [head, placeholder, tail]);
 }
 
-/** Joins an utterance with the next one, keeping every word (the same objects) and its time. */
+/**
+ * Joins an utterance with the next one, keeping every word (the same objects) and its time, in time
+ * order: a speaker who cut in has words inside the first one's (a tie keeps the first one's first).
+ */
 export function mergeSubtitleLineWithNext(lines: TranscriptUtterance[], lineIndex: number): TranscriptUtterance[] {
   const first = lines[lineIndex];
   const second = lines[lineIndex + 1];
   if (!first || !second) return lines;
-  const words = [...first.words, ...second.words];
+  const words = [...first.words, ...second.words].sort((left, right) => left.startSec - right.startSec);
   const merged: TranscriptUtterance = {
     ...first,
     endSec: Math.max(first.endSec, second.endSec),

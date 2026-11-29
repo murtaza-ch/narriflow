@@ -160,4 +160,11 @@ describe("Merge with next", () => {
     expect(joined[0]!.words[9]).toBe(slice[1]!.words[0]!);
     expect(joined[0]!.text).toBe("We threw a huge party for the whole team. Everyone came.");
   });
+
+  test("joining a speaker who cut in keeps the words in time order", () => {
+    const slice = [utterance(0, [["Look", 1, 1.145], ["closely", 1.286, 1.644]]), utterance(1, [["Wait", 1.176, 1.7]], 1)];
+    const joined = mergeSubtitleLineWithNext(slice, 0);
+    expect(joined[0]!.words.map((word) => word.word)).toEqual(["Look", "Wait", "closely"]);
+    expect(joined[0]!.words[1]).toBe(slice[1]!.words[0]!);
+  });
 });

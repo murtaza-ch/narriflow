@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { deriveCaptionCues, formatSubtitles, MIN_CAPTION_CUE_SEC } from "@narriflow/composition-plan";
 import {
   applyEditorAction,
@@ -71,15 +73,42 @@ const CUT_SEEDS = [
  * cuts' joints, the clip's start and end) are less than MIN_CAPTION_CUE_SEC apart, so no cue can last
  * that long on its side. It need not reach a lasting row or paint a frame, only when the cue model
  * before this one (0c9b3b540) failed it on the same document too: each exempted word of each document
- * state of the first 100,000 seeds and the pinned ones, `${seed}.${state}` (`u` after the seed: no
- * cuts; state 0 the generated document, then one per operation) to `${word}${evidence}`. Evidence: on
+ * state of the first 100,000 seeds and the pinned ones (`sweepRuns`), `${seed}.${state}` (`c` after
+ * the seed: cuts only, `u`: neither cuts nor overlaps; state 0 the generated document, then one per
+ * operation) to `${word}${evidence}`. Evidence: on
  * 0c9b3b540 it was m missing, d dropped by the edited clock, u unpainted, s short, or a across a hard
  * boundary; or it was fine there only by failing another word: t through a cue that shows a word
- * across a boundary, b while a word of its cue or the cues beside it (here) was missing or unpainted
- * there and is painted here. An exemption not listed fails
- * (f), so the exemption hides no regression. Regenerate: `bun apps/web/scripts/tests/boxed-base-faults.ts`.
+ * across a boundary, b while a word of its cue or the cues beside it (here; for a word in no row, the
+ * cue where it would show and those beside it) was missing or unpainted there and is painted here, or
+ * o while it or such a word was out of turn there: drawn while another cue was on screen, or shown
+ * before another utterance's word spoken before it. An exemption not listed fails
+ * (f), so the exemption hides no regression. The list records the hash of the cue model and this
+ * harness it was built from (`cueModelHash`); any change to them fails until it is rebuilt.
+ * The JSON changes only through `bun apps/web/scripts/tests/boxed-base-faults.ts`, never by hand.
  */
-const BASE_FAULTS: Readonly<Record<string, string>> = JSON.parse(readFileSync(new URL("./transcript-invariants.base-faults.json", import.meta.url), "utf8"));
+const BASE_FAULT_LIST: { readonly source: { readonly base: string; readonly baseSha256: string; readonly headSha256: string }; readonly faults: Readonly<Record<string, string>> } =
+  JSON.parse(readFileSync(new URL("./transcript-invariants.base-faults.json", import.meta.url), "utf8"));
+const BASE_FAULTS = BASE_FAULT_LIST.faults;
+/** One exempted word: its ID (`utterance:word`, or `utterance` untimed) and its evidence. */
+const BASE_FAULT_ENTRY = /^\d+(:\d+)?[mdusatbo]$/;
+/** The cue model's files (the ones the script swaps for the base commit's) and this harness. */
+const CUE_MODEL_FILES = [
+  "packages/composition-plan/src/clip-composition-plan.ts",
+  "packages/validators/src/caption-cues.ts",
+  "packages/validators/src/edit-ranges.ts",
+];
+const REPOSITORY = resolve(import.meta.dir, "../../../../../../../../../../..");
+const HARNESS_FILE = "apps/web/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/transcript/transcript-invariants.test.ts";
+/** SHA-256 of each file's path and text, in order. */
+function sourceHash(files: readonly (readonly [string, string])[]) {
+  const hash = createHash("sha256");
+  for (const [path, text] of files) hash.update(`${path}\n${text}\n`);
+  return hash.digest("hex");
+}
+/** The hash of the cue model and this harness as they are now. */
+function cueModelHash() {
+  return sourceHash([...CUE_MODEL_FILES, HARNESS_FILE].map((path) => [path, readFileSync(resolve(REPOSITORY, path), "utf8")] as const));
+}
 
 /**
  * Seeds where the base check (`BASE_FAULTS`) found a word worse than the cue model before (0c9b3b540)
@@ -89,6 +118,35 @@ const BASE_FAULTS: Readonly<Record<string, string>> = JSON.parse(readFileSync(ne
  * a joint (20340091), and a word starting where its cue was bounded showed in no piece (20302609, 20286070).
  */
 const BASE_REGRESSION_SEEDS = [20308995, 20264694, 20324767, 20268474, 20340091, 20302609, 20286070];
+/**
+ * Seeds that failed once the generator made a speaker cut in: 4,369 of the first 100,000 on 31707e2be
+ * (a split put a later cue before an earlier one, so it showed nothing and the caption before it ran on
+ * under the next speaker; "Merge with next" left a merged utterance's words out of time order), eight
+ * of each invariant they broke, spread across the range, and the ones each fix after it still failed.
+ * 20330208 and 20346496 failed once merges kept time order: Replace All applied edits in row order,
+ * which overlapping speech makes differ from source order, so one emptied utterance moved the next's.
+ */
+const OVERLAP_SEEDS = [
+  20261154, 20261388, 20261713, 20268115, 20271982, 20272075, 20273056, 20276409, 20283719, 20285686,
+  20287513, 20289461, 20291876, 20298417, 20300829, 20305878, 20305997, 20310655, 20312377, 20313914,
+  20316464, 20318300, 20323145, 20324706, 20326935, 20330208, 20330946, 20333568, 20333866, 20335680,
+  20336456, 20343814, 20346496, 20346665, 20348347, 20349196, 20353156, 20358321,
+];
+
+/** How a seed's document is generated: with cuts and overlapping speakers, with cuts only, or with neither. */
+type Mode = "overlap" | "cut" | "uncut";
+
+/**
+ * The seeds a sweep runs, each with its mode: the first `documents` with cuts and overlaps, and the
+ * pinned ones as they were found (seeds pinned before cuts, or before overlaps, keep their documents).
+ */
+function sweepRuns(documents: number): [number, Mode][] {
+  return [
+    ...[...Array.from({ length: documents }, (_, at) => FIRST_SEED + at), ...OVERLAP_SEEDS].map((seed): [number, Mode] => [seed, "overlap"]),
+    ...[...CUT_SEEDS, ...BASE_REGRESSION_SEEDS].map((seed): [number, Mode] => [seed, "cut"]),
+    ...[...FOUND_SEEDS, ...TICK_SEEDS, ...SHORT_CUE_SEEDS].map((seed): [number, Mode] => [seed, "uncut"]),
+  ];
+}
 
 /** mulberry32: a small fixed-seed PRNG, so every run generates the same documents. */
 function random(seed: number) {
@@ -147,8 +205,12 @@ function generatedCuts(cutRand: Random | null, slice: readonly TranscriptUtteran
   return normalizeDeletedRanges(cuts, { startSec: 0, endSec: clipEndSec });
 }
 
-/** `cutRand` null: no cuts, the documents seeds pinned before cuts were generated were found on. */
-function generatedDocument(rand: Random, cutRand: Random | null): EditorDocument {
+/**
+ * `cutRand` null: no cuts, the documents seeds pinned before cuts were generated were found on.
+ * `overlapRand` null: no utterance starts inside another speaker's speech, as before overlaps were
+ * generated; else one may start inside one of the last three words before it (a speaker cutting in).
+ */
+function generatedDocument(rand: Random, cutRand: Random | null, overlapRand: Random | null): EditorDocument {
   const slice: TranscriptUtterance[] = [];
   let t = 0.2;
   const utterances = 1 + rand.int(4);
@@ -157,7 +219,16 @@ function generatedDocument(rand: Random, cutRand: Random | null): EditorDocument
     const lastStart = slice.at(-1)?.words.at(-1)?.startSec;
     // Or 1-2 ms after it: distinct starts, not a tie.
     if (lastStart !== undefined && rand.next() < 0.3) t = lastStart + rand.pick([0, 0, 0.001, 0.002]);
-    const speaker = rand.int(2);
+    let speaker = rand.int(2);
+    // Or the other speaker cuts in, inside one of the last words before.
+    const before = slice.at(-1);
+    const inside = overlapRand && before && before.words.length > 0 && overlapRand.next() < 0.35
+      ? before.words[Math.max(0, before.words.length - 1 - overlapRand.int(3))]!
+      : null;
+    if (inside && before) {
+      t = round(inside.startSec + (inside.endSec - inside.startSec) * overlapRand!.next());
+      speaker = 1 - before.speaker;
+    }
     const base = { index, speaker, speakerLabel: `Speaker ${speaker + 1}`, confidence: 1 };
     if (rand.next() < 0.2) {
       const text = Array.from({ length: 1 + rand.int(3) }, () => rand.pick(VOCABULARY)).join(" ");
@@ -556,17 +627,19 @@ function rowEditOperation(rand: Random, seed: number, step: number, document: Ed
 }
 
 /** The invariants broken by the operations on one seed's document, as readable lines. */
-function invariantFailures(seed: number, cuts = true, observe?: (document: EditorDocument) => void): string[] {
+function invariantFailures(seed: number, mode: Mode = "overlap", observe?: (document: EditorDocument, key: string) => void): string[] {
   const rand = random(seed);
   const failures: string[] = [];
-  let document = generatedDocument(rand, cuts ? random(seed ^ 0x5bd1e995) : null);
+  let document = generatedDocument(rand, mode === "uncut" ? null : random(seed ^ 0x5bd1e995), mode === "overlap" ? random(seed ^ 0x27d4eb2f) : null);
+  // Each document state's key in BASE_FAULTS: the generated document, then one per operation.
   let state = 0;
-  const stateKey = () => `${seed}${cuts ? "" : "u"}.${state++}`;
-  observe?.(document);
+  const stateKey = () => `${seed}${{ overlap: "", cut: "c", uncut: "u" }[mode]}.${state++}`;
+  const baseKey = stateKey();
+  observe?.(document, baseKey);
   const baseFail = (invariant: string, detail: string) => failures.push(`seed ${seed} base (${invariant}): ${detail}`);
   const baseRows = captionRows(document, "en");
   checkCopy(document, baseRows, baseFail);
-  checkEveryWord(document, baseRows, baseFail, stateKey());
+  checkEveryWord(document, baseRows, baseFail, baseKey);
   for (let step = 0; step < 2; step++) {
     const rows = captionRows(document, "en");
     const operation = rand.next() < 0.3 ? rowEditOperation(rand, seed, step, document, rows) : replaceOperation(rand, seed, step, document, rows);
@@ -612,8 +685,9 @@ function invariantFailures(seed: number, cuts = true, observe?: (document: Edito
     const lost = [...untouched].filter(([key, times]) => (stillShown.get(key) ?? 0) < times).map(([key]) => key);
     if (lost.length > 0) fail("c", `untouched words left the rows: ${lost.join(" ")}`);
     const copy = checkCopy(after, afterRows, fail);
-    observe?.(after);
-    checkEveryWord(after, afterRows, fail, stateKey());
+    const key = stateKey();
+    observe?.(after, key);
+    checkEveryWord(after, afterRows, fail, key);
 
     // (a) every new word reaches the rows; Copy and .txt write each
     // shown one once; SRT and VTT show it in each cue the rows show it in that lasts a millisecond (a
@@ -645,20 +719,27 @@ function invariantFailures(seed: number, cuts = true, observe?: (document: Edito
   return failures;
 }
 
+describe("the base-verified exemption list", () => {
+  test("was built from this cue model and harness, and lists only defined evidence", () => {
+    expect({ base: BASE_FAULT_LIST.source.base, headSha256: BASE_FAULT_LIST.source.headSha256 }).toEqual({ base: "0c9b3b540", headSha256: cueModelHash() });
+    expect(BASE_FAULT_LIST.source.baseSha256).toMatch(/^[0-9a-f]{64}$/);
+    const malformed = Object.entries(BASE_FAULTS).flatMap(([key, entries]) =>
+      (/^\d+[cu]?\.\d+$/.test(key) ? entries.split(" ") : [entries]).filter((entry) => !BASE_FAULT_ENTRY.test(entry)).map((entry) => `${key}: ${entry}`));
+    expect(malformed).toEqual([]);
+  });
+});
+
 describe("transcript operations on seeded random documents", () => {
   test(
     `${DOCUMENTS} documents and the seeds a sweep found keep every invariant through Replace All, Apply and row edits`,
     () => {
-      // Seeds pinned before cuts were generated keep their documents: without cuts.
-      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...CUT_SEEDS, ...BASE_REGRESSION_SEEDS];
-      const uncut = [...FOUND_SEEDS, ...TICK_SEEDS, ...SHORT_CUE_SEEDS];
       // The cue model settles short cues in steps, capped so that one that cannot settle still exports
       // (it warns): every document settles before the cap.
       const warn = console.warn;
       const unsettled: unknown[] = [];
       console.warn = (...args: unknown[]) => (String(args[0]).includes("caption_short_cues_unsettled") ? unsettled.push(args[0]) : warn(...args));
       try {
-        expect([...seeds.flatMap((seed) => invariantFailures(seed)), ...uncut.flatMap((seed) => invariantFailures(seed, false))]).toEqual([]);
+        expect(sweepRuns(DOCUMENTS).flatMap(([seed, mode]) => invariantFailures(seed, mode))).toEqual([]);
       } finally {
         console.warn = warn;
       }

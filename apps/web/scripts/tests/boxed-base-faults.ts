@@ -7,7 +7,8 @@
 //
 //   bun apps/web/scripts/tests/boxed-base-faults.ts [documents=100000]
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -49,27 +50,41 @@ const evidence = join(work, "evidence.json");
 const COLLECT = `
 import { writeFileSync as writeStates } from "node:fs";
 test("collect", () => {
-  const runs: [number, boolean][] = [
-    ...Array.from({ length: ${documents} }, (_, at) => [FIRST_SEED + at, true] as [number, boolean]),
-    ...[...CUT_SEEDS, ...BASE_REGRESSION_SEEDS].map((seed) => [seed, true] as [number, boolean]),
-    ...[...FOUND_SEEDS, ...TICK_SEEDS, ...SHORT_CUE_SEEDS].map((seed) => [seed, false] as [number, boolean]),
-  ];
   const states: unknown[] = [];
-  for (const [seed, cuts] of runs) {
-    let state = 0;
-    invariantFailures(seed, cuts, (document) => {
+  for (const [seed, mode] of sweepRuns(${documents})) {
+    invariantFailures(seed, mode, (document, key) => {
       const rows = captionRows(document, "en");
       const faults = wordFaults(document, rows);
-      // Each word's company: the words of its cue and of the cues just before and after it.
+      // Each word's company: the words of its cue and of the cues just before and after it; for a word
+      // in no row, of the cue where it would show (the last to start by its start) and those beside it.
       const windows = [...new Set(rows.map((row) => \`\${row.startSec} \${row.endSec}\`))];
+      const starts = windows.map((window) => Number(window.split(" ")[0]));
       const idsAt = (index: number) => rows.filter((row) => \`\${row.startSec} \${row.endSec}\` === windows[index]).flatMap(idsOf);
-      const company = Object.fromEntries(faults.map((fault) => [fault.id, [...new Set(rows.filter((row) => idsOf(row).includes(fault.id))
-        .flatMap((row) => { const at = windows.indexOf(\`\${row.startSec} \${row.endSec}\`); return [...idsAt(at - 1), ...idsAt(at), ...idsAt(at + 1)]; }))].filter((id) => id !== fault.id)]));
-      if (faults.some((fault) => fault.box && (fault.short || fault.unpaintedAt.length > 0))) states.push({ key: \`\${seed}\${cuts ? "" : "u"}.\${state}\`, document, faults, company });
-      state++;
+      const beside = (at: number) => [...idsAt(at - 1), ...idsAt(at), ...idsAt(at + 1)];
+      const map = buildClipCutPlan(document.deletedRanges, { startSec: document.clipStartSec, endSec: document.clipEndSec }).map;
+      const anchors: { at: number; durationSec: number }[] = [];
+      let inserted = 0;
+      for (const block of [...document.sceneBlocks].sort((left, right) => left.anchorSec - right.anchorSec)) {
+        anchors.push({ at: Math.round((block.anchorSec - inserted) * 1000) / 1000, durationSec: block.durationSec });
+        if (block.anchorSec - inserted < map.editedDurationSec) inserted += block.durationSec;
+      }
+      const shownAt = (id: string) => {
+        const [utterance, at] = id.split(":").map(Number) as [number, number | undefined];
+        const line = document.transcriptSlice[utterance]!;
+        const range = at === undefined ? sourceRangeToEdited(map, line) : sourceWordToEdited(map, line.words[at]!);
+        return range ? range.startSec + anchors.reduce((sum, anchor) => (anchor.at <= range.startSec + 1e-9 ? sum + anchor.durationSec : sum), 0) : null;
+      };
+      const company = Object.fromEntries(faults.map((fault) => {
+        const own = rows.filter((row) => idsOf(row).includes(fault.id));
+        const at = shownAt(fault.id);
+        const near = own.length > 0 ? own.flatMap((row) => beside(windows.indexOf(\`\${row.startSec} \${row.endSec}\`)))
+          : at === null ? [] : beside(starts.filter((start) => start <= at + 1e-6).length - 1);
+        return [fault.id, [...new Set(near)].filter((id) => id !== fault.id)];
+      }));
+      if (faults.some((fault) => fault.box && (fault.short || fault.unpaintedAt.length > 0))) states.push({ key, document, faults, company });
     });
   }
-  writeStates(${JSON.stringify(headStates)}, JSON.stringify(states));
+  writeStates(${JSON.stringify(headStates)}, JSON.stringify({ headSha256: cueModelHash(), states }));
 });
 `;
 
@@ -77,7 +92,7 @@ test("collect", () => {
 const EVALUATE = `
 import { readFileSync as readStates, writeFileSync as writeEvidence } from "node:fs";
 test("evaluate", () => {
-  const states = JSON.parse(readStates(${JSON.stringify(headStates)}, "utf8")) as { key: string; document: EditorDocument; faults: WordFault[]; company: Record<string, string[]> }[];
+  const { states } = JSON.parse(readStates(${JSON.stringify(headStates)}, "utf8")) as { states: { key: string; document: EditorDocument; faults: WordFault[]; company: Record<string, string[]> }[] };
   const out: Record<string, string> = {};
   for (const { key, document, faults, company } of states) {
     const rows = captionRows(document, "en");
@@ -90,6 +105,22 @@ test("evaluate", () => {
       return (at === undefined ? sourceRangeToEdited(map, line) : sourceWordToEdited(map, line.words[at]!)) !== null;
     };
     const unpainted = (fault: WordFault | undefined) => !!fault && (fault.missing || fault.unpaintedAt.length > 0);
+    // Out of turn there: drawn while a cue of another window is on screen, or shown before a word of
+    // another utterance spoken before it.
+    const utteranceOf = (id: string) => id.split(":")[0];
+    const startOf = (id: string) => {
+      const [utterance, at] = id.split(":").map(Number) as [number, number | undefined];
+      const line = document.transcriptSlice[utterance]!;
+      return (at === undefined ? sourceRangeToEdited(map, line) : sourceWordToEdited(map, line.words[at]!))?.startSec ?? Number.NaN;
+    };
+    const outOfTurn = new Set<string>();
+    for (const row of rows) {
+      const together = rows.some((other) => (other.startSec !== row.startSec || other.endSec !== row.endSec) && row.startSec < other.endSec - 0.001 && other.startSec < row.endSec - 0.001);
+      for (const id of idsOf(row)) {
+        const early = rows.some((other) => other.startSec >= row.endSec - 1e-6 && idsOf(other).some((x) => utteranceOf(x) !== utteranceOf(id) && startOf(x) < startOf(id) - 1e-9));
+        if (together || early) outOfTurn.add(id);
+      }
+    }
     const across = new Set([...base.values()].filter((fault) => fault.across).map((fault) => fault.id));
     const entries = faults.filter((fault) => fault.box && (fault.short || fault.unpaintedAt.length > 0)).map((fault) => {
       const was = base.get(fault.id);
@@ -98,12 +129,14 @@ test("evaluate", () => {
       if (was && was.unpaintedAt.length > 0) return \`\${fault.id}u\`;
       if (was?.short) return \`\${fault.id}s\`;
       if (!kept(fault.id)) return \`\${fault.id}d\`;
-      // Fine there: only through cues that show a word across a boundary, or while a word of its cue or
-      // the cues beside it here went unpainted there (one this model paints)?
+      // Fine there: only through cues that show a word across a boundary, while a word of its cue or the
+      // cues beside it here went unpainted there (one this model paints), or while it or such a word was
+      // out of turn there?
       const lasting = rows.filter((row) => idsOf(row).includes(fault.id) && row.endSec - row.startSec >= MIN_CAPTION_CUE_SEC - 1e-9);
       const cueOf = (row: CaptionRowModel) => rows.filter((other) => other.startSec === row.startSec && other.endSec === row.endSec);
       if (lasting.length > 0 && lasting.every((row) => cueOf(row).flatMap(idsOf).some((id) => across.has(id)))) return \`\${fault.id}t\`;
       if ((company[fault.id] ?? []).some((id) => unpainted(base.get(id)) && !unpainted(head.get(id)))) return \`\${fault.id}b\`;
+      if ([fault.id, ...(company[fault.id] ?? [])].some((id) => outOfTurn.has(id))) return \`\${fault.id}o\`;
       return \`\${fault.id}!\`;
     });
     out[key] = entries.join(" ");
@@ -112,12 +145,9 @@ test("evaluate", () => {
 });
 `;
 
-/** Runs the harness's functions with `tail` appended, its own sweep skipped. */
+/** Runs the harness's functions with `tail` appended, its own suites skipped. */
 function probe(tail: string) {
-  const harness = readFileSync(HARNESS, "utf8").replace(
-    'describe("transcript operations on seeded random documents"',
-    'describe.skip("transcript operations on seeded random documents"',
-  );
+  const harness = readFileSync(HARNESS, "utf8").replaceAll('\ndescribe("', '\ndescribe.skip("');
   writeFileSync(PROBE, harness + tail);
   const run = spawnSync("bun", ["test", "--timeout", "0", PROBE], { cwd: WEB, stdio: "inherit" });
   if (run.status !== 0) throw new Error(`the probe failed (${run.status})`);
@@ -129,13 +159,17 @@ const saved = MODEL.map((file) => {
   return copy;
 });
 let swapped = false;
+/** The base commit's cue model files, hashed as the harness hashes its own (`sourceHash`). */
+const baseFiles: [string, string][] = [];
 try {
-  if (!existsSync(FIXTURE)) writeFileSync(FIXTURE, "{}\n");
+  // An empty list while the harness runs here: what it lists is rebuilt from scratch.
+  writeFileSync(FIXTURE, `${JSON.stringify({ source: { base: BASE_REF, baseSha256: "", headSha256: "" }, faults: {} })}\n`);
   probe(COLLECT);
   swapped = true;
   for (const file of MODEL) {
     const shown = spawnSync("git", ["show", `${BASE_REF}:${file}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (shown.status !== 0) throw new Error(`git show ${BASE_REF}:${file} failed`);
+    baseFiles.push([file, shown.stdout]);
     writeFileSync(join(ROOT, file), file.endsWith("clip-composition-plan.ts") ? shown.stdout + BASE_SHIM : shown.stdout);
   }
   probe(EVALUATE);
@@ -152,7 +186,13 @@ const fixture = Object.fromEntries(
     .filter(([, entries]) => entries !== "")
     .sort(([left], [right]) => left.localeCompare(right)),
 );
-writeFileSync(FIXTURE, `${JSON.stringify(fixture, null, 0).replaceAll('","', '",\n"').replace("{", "{\n").replace(/}$/, "\n}")}\n`);
+const baseHash = createHash("sha256");
+for (const [path, text] of baseFiles) baseHash.update(`${path}\n${text}\n`);
+const { headSha256 } = JSON.parse(readFileSync(headStates, "utf8")) as { headSha256: string };
+const source = { base: BASE_REF, baseSha256: baseHash.digest("hex"), headSha256 };
+// One state per line, so a change reads as the states it touches.
+const lines = Object.entries(fixture).map(([key, entries]) => `    ${JSON.stringify(key)}: ${JSON.stringify(entries)}`);
+writeFileSync(FIXTURE, `{\n  "source": ${JSON.stringify(source)},\n  "faults": {\n${lines.join(",\n")}\n  }\n}\n`);
 const counts: Record<string, number> = {};
 for (const entries of Object.values(fixture)) for (const entry of entries.split(" ")) counts[entry.at(-1)!] = (counts[entry.at(-1)!] ?? 0) + 1;
 console.log(JSON.stringify({ documents, states: Object.keys(fixture).length, evidence: counts, regressions: regressions.length }));

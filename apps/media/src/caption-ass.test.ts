@@ -432,6 +432,22 @@ describe("a caption never joins or shows across a cut or a scene", () => {
     });
   }
 
+  test("a speaker who cuts in hands off, and a word kept after a cut paints after it", () => {
+    // "Wait" starts inside the first speaker's speech; the cut keeps 157 ms of "closely" after it (1.274 s edited).
+    const { events, cues } = tiedCaptions([[["Look", 1, 1.145], ["closely", 1.286, 1.644]], [["Wait", 1.176, 1.7]]], {
+      clipEndSec: 15, wordsPerCue: 2, cuts: [[1.274, 1.487]], animation: "none",
+    });
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Look", 1, 1.176], ["Wait", 1.176, 1.274], ["closely", 1.274, 1.431]]);
+    for (const fps of [24, 25, 30, 60]) {
+      for (const word of ["Look", "Wait", "closely"]) expect([word, fps, framesAt(events, word, fps).length > 0]).toEqual([word, fps, true]);
+      // One caption at a time: no frame paints two cues' texts.
+      const doubled = Array.from({ length: fps * 3 }, (_, frame) => frame / fps)
+        .filter((at) => new Set(events.filter((event) => event.startSec <= at && at < event.endSec).map((event) => event.text)).size > 1);
+      expect([fps, doubled]).toEqual([fps, []]);
+      expect(framesAt(events, "closely", fps).every((at) => at >= 1.27)).toBe(true);
+    }
+  });
+
   test("a word kept after a cut keeps its side of the joint and paints at every frame rate", () => {
     // The cut keeps 164 ms of "finished"; it and "Fine" both start on the joint (0.493 s edited), after a scene at 0.479 s.
     const { events, cues } = tiedCaptions([[["We", 0.488, 0.55], ["finished", 0.595, 0.8]], [["Fine", 0.625, 0.83]]], {

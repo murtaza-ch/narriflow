@@ -2975,7 +2975,9 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
     anchors: insertedBaseAnchors(document.sceneBlocks),
     cuts: editedTimeMap.segments.slice(1).map((segment) => segment.editedStartSec),
   };
-  const timed = (cues: Omit<GroupedCaptionCues, "limits">) => joinShortCues(shareTiedCues({ ...cues, limits: cueLimits }, cueLimits), cueLimits);
+  // Cues in time order (an utterance that starts inside another's speech comes between its cues), so
+  // each hands off to the next one to start.
+  const timed = (cues: Omit<GroupedCaptionCues, "limits">) => joinShortCues(shareTiedCues(orderCaptionCues({ ...cues, limits: cueLimits }), cueLimits), cueLimits);
   // A word keeps its side of every hard boundary: its window ends at the first one after its start,
   // unless it is spoken across it.
   const windowEnd = (startSec: number, endSec: number, padded: number) =>
@@ -3458,7 +3460,8 @@ function splitCaptionCue(grouped: GroupedCaptionCues, at: number, split: number)
     : null;
   const cue = grouped.pending[at]!;
   const renumber = (index: number) => (index > at ? index + 1 : index);
-  return {
+  // The second half starts later than the first: after any cue that starts between them.
+  return orderCaptionCues({
     ...grouped,
     layers: [...grouped.layers.slice(0, at), first, second, ...grouped.layers.slice(at + 1)].map((entry, index) => (entry.cueIndex === index ? entry : { ...entry, cueIndex: index })),
     sources: [...grouped.sources.slice(0, at), divided?.[0] ?? null, divided?.[1] ?? null, ...grouped.sources.slice(at + 1)],
@@ -3474,7 +3477,43 @@ function splitCaptionCue(grouped: GroupedCaptionCues, at: number, split: number)
       if (emoji.layerIndex === at) return emoji.wordIndex < split ? emoji : { ...emoji, layerIndex: at + 1, wordIndex: emoji.wordIndex - split };
       return { ...emoji, layerIndex: renumber(emoji.layerIndex) };
     }),
+  });
+}
+
+/**
+ * The cues in time order: by start, a tie in the order they came. Every cue hands off to the one after
+ * it in the list (`boundCaptionCues`), so one that started earlier must never come after it: it would
+ * be bounded to nothing, and the caption before it would run on under the later one.
+ */
+function orderCaptionCues(grouped: GroupedCaptionCues): GroupedCaptionCues {
+  const order = grouped.layers.map((_, index) => index)
+    .sort((left, right) => grouped.layers[left]!.activeRange.startSec - grouped.layers[right]!.activeRange.startSec || left - right);
+  if (order.every((from, to) => from === to)) return grouped;
+  const position = new Map(order.map((from, to) => [from, to]));
+  return {
+    ...grouped,
+    layers: order.map((from, to) => {
+      const layer = grouped.layers[from]!;
+      return layer.cueIndex === to ? layer : { ...layer, cueIndex: to };
+    }),
+    sources: order.map((from) => grouped.sources[from] ?? null),
+    spoken: order.map((from) => grouped.spoken[from]!),
+    pending: order.map((from, to) => {
+      const cue = grouped.pending[from]!;
+      return cue.layerIndex === null ? cue : { ...cue, layerIndex: to };
+    }),
+    emojis: grouped.emojis.map((emoji) => ("layerIndex" in emoji ? { ...emoji, layerIndex: position.get(emoji.layerIndex)! } : emoji)),
   };
+}
+
+/** Throws when a cue starts before the one before it: every split, join and stretch keeps time order. */
+function assertCuesInOrder(layers: readonly CompositionCaptionVisualLayer[]): void {
+  layers.forEach((layer, index) => {
+    const previous = layers[index - 1];
+    if (previous && layer.activeRange.startSec < previous.activeRange.startSec - 1e-9) {
+      throw new Error(`caption cue ${index} starts at ${layer.activeRange.startSec}, before cue ${index - 1} at ${previous.activeRange.startSec}`);
+    }
+  });
 }
 
 /**
@@ -3514,7 +3553,7 @@ function strandedWords(layer: CompositionCaptionVisualLayer, pieces: ReturnType<
  * word on the other side of a scene or of another utterance's cut. A cue that spans a scene or a cut
  * and would leave the words after it no time is first split there, so they keep their side. Failing
  * all that, it joins the half on its side of a cut that parts it, or the next cue, from the cue beside
- * it, when that leaves fewer words stranded. Otherwise it stays as it is: a word between two hard
+ * it, when its words then last and no other cue loses time. Otherwise it stays as it is: a word between two hard
  * boundaries closer than MIN_CAPTION_CUE_SEC may then stay short. A cue the clip end cuts short stays too.
  *
  * Settling is a loop, not one pass: each change moves a neighbour's drawn bounds (a cue is drawn until
@@ -3534,8 +3573,9 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
    */
   const apart = new Map<string, number>();
   const split = (grouped: GroupedCaptionCues, index: number, word: number) => {
+    const id = grouped.layers[index]!.id;
     const next = splitCaptionCue(grouped, index, word);
-    const pair = `${next.layers[index]!.id} ${next.layers[index + 1]!.id}`;
+    const pair = `${id} ${id}:after-cut`;
     apart.set(pair, (apart.get(pair) ?? 0) + 1);
     return next;
   };
@@ -3550,23 +3590,32 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
     return bounded;
   };
   /** How many words of all its cues reach no lasting piece. */
-  const strandedCount = (grouped: GroupedCaptionCues) =>
-    boundedOf(grouped).reduce((count, layer) => count + strandedWords(layer, drawnPieces(layer, limits)).length, 0);
+  const strandedCount = (grouped: GroupedCaptionCues, except?: string) =>
+    boundedOf(grouped).reduce((count, layer) => (layer.id === except ? count : count + strandedWords(layer, drawnPieces(layer, limits)).length), 0);
   /**
    * Short cue `at` joined `toward` its neighbour once cue `index` (itself or that neighbour) is split
-   * at `word`: only when it may join that half and the result leaves fewer words stranded.
+   * at `word`: only when it may join that half, its own words then all last, and no word outside the
+   * half left over is stranded that was not before.
    */
   const splitToJoin = (at: number, index: number, word: number, toward: "next" | "previous") => {
     const divided = splitCaptionCue(current, index, word);
     if (!joinable(boundedOf(divided), at, toward, divided)) return null;
     const [first, last] = toward === "next" ? [at, at + 1] : [at - 1, at];
-    if (strandedCount(joinCaptionCues(divided, first, last)) >= strandedCount(current)) return null;
-    return joinCaptionCues(split(current, index, word), first, last);
+    // The half left over may start with the next cue: they take turns, as after any split. The short
+    // cue's words must all last in the joined cue (they come first in it when it joins the next, last
+    // when it joins the one before), and no other cue lose time (the half left over settles later).
+    const trial = shareTiedCues(joinCaptionCues(divided, first, last), limits);
+    const joined = boundedOf(trial)[first]!;
+    const own = toward === "next" ? [0, current.layers[at]!.words.length] : [current.layers[at - 1]!.words.length, joined.words.length];
+    const leftOver = `${current.layers[index]!.id}:after-cut`;
+    if (strandedWords(joined, drawnPieces(joined, limits)).some((word) => word >= own[0]! && word < own[1]!) || strandedCount(trial, leftOver) > strandedCount(current)) return null;
+    return shareTiedCues(joinCaptionCues(split(current, index, word), first, last), limits);
   };
   // Every step joins, splits at a joint, stretches a piece (at most once a piece) or settles a cue (for
-  // good); a pair split twice stays apart, and a split to join must leave fewer words stranded. The
+  // good); a pair split twice stays apart, and a split to join must settle the short cue. The
   // cap bounds them all, so a cue model that cannot settle still exports (and warns).
   for (let step = 0; step < 8 * grouped.layers.length + 16; step++) {
+    assertCuesInOrder(current.layers);
     const bounded = boundedOf(current);
     let changed = false;
     for (let at = 0; at < bounded.length && !changed; at++) {
@@ -3652,7 +3701,7 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
         // joint and join the cue before them, on their side (the mirror of the split above). Else a next
         // cue on its side that spans a cut is split at the joint, and it joins the half on its side.
         // (Splitting the cue before it would leave that cue's later words a short cue of their own.)
-        // Either only when it leaves fewer words stranded; else it stays as it is.
+        // Either only when its words then last and no other cue loses time; else it stays as it is.
         const side = cueSide(limits, startSec, current.spoken[at]!);
         const neighbour = current.layers[at + 1];
         const nextJoint = inLast && neighbour && next && next.activeRange.startSec >= startSec && next.activeRange.startSec < side.untilSec - 1e-9
