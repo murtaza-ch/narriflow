@@ -235,7 +235,8 @@ export function sourceRangeToEdited(
 ): SourceRange | null {
   const startSec = sourceToEdited(map, range.startSec);
   const endSec = sourceToEdited(map, range.endSec);
-  if (endSec - startSec < EDIT_RANGE_EPSILON_SEC) return null;
+  // A range of exactly 1 ms is kept: 3.995 - 3.994 is just under 0.001 in doubles.
+  if (endSec - startSec < EDIT_RANGE_EPSILON_SEC - FLOAT_SLACK) return null;
   return { startSec, endSec };
 }
 

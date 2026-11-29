@@ -1,4 +1,3 @@
-import { captionBurnInTick } from "@narriflow/composition-plan";
 import type { CaptionFontFace } from "@narriflow/validators";
 import type { CaptionFace, PlannedCluster } from "./caption-glyphs";
 
@@ -64,8 +63,7 @@ export function assFontSize(face: CaptionFontFace, emPx: number): number {
 }
 
 export function assTime(seconds: number): string {
-	// One tick is a centisecond; the cue model places tied turns on the same ticks.
-	const totalCs = Math.max(0, captionBurnInTick(seconds));
+	const totalCs = Math.max(0, Math.round(seconds * 100));
 	const h = Math.floor(totalCs / 360_000);
 	const m = Math.floor((totalCs % 360_000) / 6000);
 	const s = Math.floor((totalCs % 6000) / 100);

@@ -232,6 +232,15 @@ describe("sourceRangeToEdited", () => {
       endSec: 4,
     });
   });
+
+  test("keeps a range of exactly one millisecond, whatever its doubles subtract to", () => {
+    // 3.995 - 3.994 is 0.000999... in doubles; 20.001 - 20 is a little over 0.001. Both are 1 ms.
+    const whole = buildEditedTimeMap([], { startSec: 0, endSec: 30 });
+    expect(sourceRangeToEdited(whole, { startSec: 3.994, endSec: 3.995 })).toEqual({ startSec: 3.994, endSec: 3.995 });
+    expect(sourceRangeToEdited(whole, { startSec: 20, endSec: 20.001 })).toEqual({ startSec: 20, endSec: 20.001 });
+    // Under a millisecond once rounded to whole milliseconds: dropped.
+    expect(sourceRangeToEdited(whole, { startSec: 3.994, endSec: 3.9944 })).toBeNull();
+  });
 });
 
 describe("zero-duration words", () => {

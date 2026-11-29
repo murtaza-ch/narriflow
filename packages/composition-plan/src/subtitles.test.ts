@@ -179,15 +179,15 @@ describe("subtitle cues share burn-in's derivation", () => {
     expect(deriveCaptionCues(short).at(-1)).toMatchObject({ text: "Ship it.", endSec: 4.4 });
   });
 
-  test("a short Urdu cue cannot overlap the next English line", () => {
+  test("a short Urdu cue cannot overlap the next English line: under MIN_CAPTION_CUE_SEC, it joins it", () => {
     const cues = deriveCaptionCues(document({
       transcriptSlice: [
         utterance(0, [["ہے۔", 1, 1.02]]),
         utterance(1, [["Productivity", 1.04, 1.4], ["content", 1.4, 1.8]]),
       ],
     }), { language: "ur" });
-    expect(cues[0]).toMatchObject({ text: "ہے۔", startSec: 1, endSec: 1.04 });
-    expect(cues[1]!.startSec).toBe(1.04);
+    // 40 ms before the English line is too short to paint: the two show as one cue, never overlapping.
+    expect(cues).toEqual([expect.objectContaining({ text: "ہے۔ Productivity content", startSec: 1, endSec: 1.8 })]);
   });
 
   test("a zero-duration final word at the next utterance's onset remains visible before handoff", () => {

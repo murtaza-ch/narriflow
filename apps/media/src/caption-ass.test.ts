@@ -321,10 +321,10 @@ describe("classic preset snapshot", () => {
 });
 
 /** Classic captions, one word per cue, planned and written as ASS; every Dialogue event with its plain text. */
-function tiedCaptions(lines: Array<Array<[string, number, number]>>, options: { clipEndSec: number; sceneAnchors?: number[] }) {
+function tiedCaptions(lines: Array<Array<[string, number, number]>>, options: { clipEndSec: number; sceneAnchors?: number[]; animation?: string }) {
   const document = editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: options.clipEndSec,
-    captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
+    captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none", ...(options.animation ? { animation: options.animation } : {}) }),
     transcriptSlice: lines.map((words, index) => ({
       index, speaker: index, speakerLabel: `Speaker ${index + 1}`, startSec: words[0]![1], endSec: Math.max(...words.map(([, , end]) => end)),
       text: words.map(([word]) => word).join(" "), confidence: 1,
@@ -354,13 +354,34 @@ function tiedCaptions(lines: Array<Array<[string, number, number]>>, options: { 
 test("a classic caption after cues that start together stays inside the clip", () => {
   // A zero-length "Yeah" and "Go" start together in two utterances; the clip ends 10 ms after "on".
   const { events } = tiedCaptions([[["Yeah", 8, 8]], [["Go", 8, 8.04], ["on", 8.04, 8.08]]], { clipEndSec: 8.09 });
-  for (const word of ["Yeah", "Go", "on"]) expect(events.some((event) => event.text === word)).toBe(true);
+  for (const word of ["Yeah", "Go", "on"]) expect(events.some((event) => event.text.split(" ").includes(word))).toBe(true);
   // Every event starts inside the clip (the last cue's minimum window may run past its end, as before).
   for (const event of events) {
     expect(event.startSec).toBeLessThan(8.09);
     expect(event.endSec).toBeGreaterThan(event.startSec);
   }
-  expect([...new Set(events.filter((event) => event.text === "on").map((event) => event.startSec))]).toEqual([8.04]);
+  // No room for turns before the clip end: the three words show as one cue from 8.00 s (an event per active word).
+  expect(events.some((event) => event.text === "Yeah Go on")).toBe(true);
+  for (const event of events) for (const word of event.text.split(" ")) expect(["Yeah", "Go", "on"]).toContain(word);
+  expect(Math.min(...events.map((event) => event.startSec))).toBe(8);
+});
+
+/** The 30 fps frames (k / 30 s) on which an ASS event showing `word` is painted. */
+const framesAt30 = (events: ReturnType<typeof tiedCaptions>["events"], word: string) =>
+  Array.from({ length: 30 * 5 }, (_, frame) => frame).filter((frame) =>
+    events.some((event) => event.text.split(" ").includes(word) && event.startSec <= frame / 30 && frame / 30 < event.endSec));
+
+test("a tied word and the word after it 62 ms later are both painted at 30 fps", () => {
+  // Not enough for two 60 ms turns before "now": "Yeah" and "Go" share a cue rather than split 62 ms.
+  const { events } = tiedCaptions([[["Yeah", 2.006, 2.006]], [["Go", 2.006, 2.09], ["now", 2.068, 2.28]]], { clipEndSec: 4, animation: "none" });
+  for (const word of ["Yeah", "Go", "now"]) expect([word, framesAt30(events, word).length > 0]).toEqual([word, true]);
+});
+
+test("a tied pair the next word follows 4 ms later is painted at 30 fps", () => {
+  // "Yeah" and "Go" start together and "now" 4 ms later: under 60 ms, they all join one cue.
+  const { events, cues } = tiedCaptions([[["Yeah", 2, 2]], [["Go", 2, 2.3], ["now", 2.004, 2.28]]], { clipEndSec: 4, animation: "none" });
+  expect(cues.map((cue) => cue.text)).toEqual(["Yeah Go now"]);
+  for (const word of ["Yeah", "Go", "now"]) expect([word, framesAt30(events, word).length > 0]).toEqual([word, true]);
 });
 
 test("tied cues with less than a centisecond each before a scene are one painted cue", () => {

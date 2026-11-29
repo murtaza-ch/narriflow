@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { captionPresetSchema, editorDocumentSchema, joinTranscriptWords, studioEditsSchema, type EditorDocument } from "@narriflow/validators";
-import { captionBurnInTick, deriveCaptionCues, deriveCaptionLines, planClipComposition } from "./clip-composition-plan";
+import { deriveCaptionCues, deriveCaptionLines, MIN_CAPTION_CUE_SEC, planClipComposition } from "./clip-composition-plan";
 import { formatSubtitles } from "./subtitles";
 
 // Words that share a start (a Word Key: the start in whole ms) are common in provider transcripts: a
@@ -61,6 +61,11 @@ function expectEveryWord(document: EditorDocument, words: Word[][]) {
   for (const [word] of words.flat()) expect(srt).toContain(word);
   for (const layer of burned) expect(layer.activeRange.endSec).toBeGreaterThan(layer.activeRange.startSec);
   for (const cue of cues) expect(cue.endSec).toBeGreaterThan(cue.startSec);
+  // Each word is in a cue of at least MIN_CAPTION_CUE_SEC, or one the clip end cuts short.
+  const end = Math.max(...cues.map((cue) => cue.endSec));
+  for (const [word] of words.flat()) {
+    expect([word, cues.some((cue) => cue.text.split(" ").includes(word) && (cue.endSec - cue.startSec >= MIN_CAPTION_CUE_SEC - 1e-9 || cue.endSec === end))]).toEqual([word, true]);
+  }
   return { burned, cues };
 }
 
@@ -70,7 +75,8 @@ describe("tied words in captions", () => {
     const words: Word[][] = [[["is", 4950.514, 4950.534], ["pathetic.", 4950.534, 4950.534], ["That's", 4950.534, 4950.534], ["what", 4950.574, 4950.634]]];
     const document = { ...documentOf(words, { wordsPerCue: 1 }), clipStartSec: 4950, clipEndSec: 4952 };
     const { cues } = expectEveryWord(document, words);
-    expect(cues.map((cue) => cue.text)).toEqual(["is", "pathetic. That's", "what"]);
+    // "is" lasts 20 ms before them: under MIN_CAPTION_CUE_SEC, it joins them.
+    expect(cues.map((cue) => cue.text)).toEqual(["is pathetic. That's", "what"]);
   });
 
   test("a group of three tied words stays in one cue, past wordsPerCue", () => {
@@ -105,47 +111,56 @@ describe("tied words in captions", () => {
   });
 
   test("an utterance that ends on the instant the next one starts keeps its words", () => {
-    // Sentence-split utterances of two speakers: grouping cannot join them, so the cues take turns.
+    // Sentence-split utterances of two speakers: grouping cannot join them. With room for two turns of
+    // MIN_CAPTION_CUE_SEC they take turns; with less (100 ms before "it") they show as one cue.
+    const roomy: Word[][] = [[["Yeah", 3, 3]], [["That's", 3, 3], ["it", 3.2, 3.4]]];
+    expect(expectEveryWord(documentOf(roomy, { wordsPerCue: 1 }), roomy).cues.map((cue) => [cue.text, cue.startSec])).toEqual([["Yeah", 3], ["That's", 3.06], ["it", 3.2]]);
     const words: Word[][] = [[["Yeah", 3, 3]], [["That's", 3, 3], ["it", 3.1, 3.4]]];
     const { cues } = expectEveryWord(documentOf(words, { wordsPerCue: 1 }), words);
-    expect(cues.map((cue) => [cue.text, cue.startSec])).toEqual([["Yeah", 3], ["That's", 3.05], ["it", 3.1]]);
+    expect(cues.map((cue) => [cue.text, cue.startSec])).toEqual([["Yeah That's", 3], ["it", 3.1]]);
   });
 
-  test("tied cues near the clip end share the time before the next cue, which keeps its start", () => {
-    // The clip ends 10 ms after "on": turns of 50 ms would push "on" past the end.
+  test("tied cues near the clip end never reach past it: with no room to take turns they show together", () => {
+    // The clip ends 10 ms after "on": no turns fit, and every cue before the end is under 60 ms.
     const words: Word[][] = [[["Yeah", 8, 8]], [["Go", 8, 8.04], ["on", 8.04, 8.08]]];
     const document = documentOf(words, { wordsPerCue: 1, clipEndSec: 8.09 });
     const { cues } = expectEveryWord(document, words);
-    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah", 8, 8.02], ["Go", 8.02, 8.04], ["on", 8.04, 8.09]]);
-    expect(formatSubtitles(cues, "srt")).toContain("00:00:08,040 --> 00:00:08,090\non");
-    expect(formatSubtitles(cues, "vtt")).toContain("00:00:08.040 --> 00:00:08.090\non");
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Yeah Go on", 8, 8.09]]);
+    expect(formatSubtitles(cues, "srt")).toContain("00:00:08,000 --> 00:00:08,090\nYeah Go on");
+    expect(formatSubtitles(cues, "vtt")).toContain("00:00:08.000 --> 00:00:08.090\nYeah Go on");
   });
 
-  test("tied cues right before a scene take their turns before it", () => {
+  test("tied cues right before a scene with no room for turns show together, on both sides of it", () => {
     const words: Word[][] = [[["Yeah", 2, 2]], [["Go", 2, 2.3], ["on", 2.4, 2.7]]];
     const { burned } = expectEveryWord(documentOf(words, { wordsPerCue: 1, sceneAnchors: [2.03] }), words);
-    const yeah = burned.find((layer) => layer.words.some((word) => word.text === "Yeah"))!;
-    // "Yeah" shows before the scene (2.03 s), for whole burn-in ticks, and does not come back after it.
-    expect(yeah.activeRange).toEqual({ startSec: 2, endSec: 2.01 });
-    expect(burned.filter((layer) => layer.words.some((word) => word.text === "Yeah"))).toHaveLength(1);
+    // 30 ms before the scene, then the rest of the cue after it (3.03 s): there both words last.
+    expect(burned.map((layer) => [layer.words.map((word) => word.text).join(" "), layer.activeRange.startSec, layer.activeRange.endSec])).toEqual([
+      ["Yeah Go", 2, 2.03], ["Yeah Go", 3.03, 3.3], ["on", 3.4, 3.7],
+    ]);
+  });
+
+  test("fast speech: a cue under MIN_CAPTION_CUE_SEC joins the next one", () => {
+    // One word per cue, 40 ms apart, no ties.
+    const words: Word[][] = [[["fast", 1, 1.04], ["talk", 1.04, 1.3], ["here", 1.6, 1.9]]];
+    const { cues } = expectEveryWord(documentOf(words, { wordsPerCue: 1 }), words);
+    expect(cues.map((cue) => [cue.text, cue.startSec])).toEqual([["fast talk", 1], ["here", 1.6]]);
+  });
+
+  test("a short cue just before a scene never joins or reaches across it: it takes its time before", () => {
+    // "go" is cut to 30 ms by "then", which starts on the scene: it cannot join "then" or run past the scene.
+    const words: Word[][] = [[["go", 1, 1.02]], [["then", 1.03, 1.3]]];
+    const { burned, cues } = expectEveryWord(documentOf(words, { wordsPerCue: 1, sceneAnchors: [1.03] }), words);
+    const ms = (sec: number) => Math.round(sec * 1000) / 1000;
+    expect(cues.map((cue) => [cue.text, ms(cue.startSec), ms(cue.endSec)])).toEqual([["go", 0.97, 1.03], ["then", 2.03, 2.3]]);
+    expect(burned.find((layer) => layer.words.some((word) => word.text === "go"))!.activeRange.endSec).toBeLessThanOrEqual(1.03);
   });
 
   test("starts one millisecond apart are not tied: the first caption hands off at the scene", () => {
     // 2.001 - 2.000 is 0.000999... in seconds; in whole milliseconds the starts differ.
     const words: Word[][] = [[["Stop", 2, 2.35]], [["Go", 2.001, 2.3]]];
     const document = documentOf(words, { wordsPerCue: 1, sceneAnchors: [2.001] });
-    expect(deriveCaptionCues(document).map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Stop", 2, 2.001], ["Go", 3.001, 3.3]]);
-  });
-
-  test("tied turns start on burn-in ticks and each lasts at least one", () => {
-    // Three tied cues and 35 ms before the next distinct one: one centisecond each, the last to "d".
-    const words: Word[][] = [[["a", 4, 4]], [["b", 4, 4]], [["c", 4, 4], ["d", 4.035, 4.3]]];
-    const { cues } = expectEveryWord(documentOf(words, { wordsPerCue: 1 }), words);
-    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["a", 4, 4.01], ["b", 4.01, 4.02], ["c", 4.02, 4.035], ["d", 4.035, 4.3]]);
-    // 25 ms is two ticks for three turns: they share one cue.
-    const tight: Word[][] = [[["a", 4, 4]], [["b", 4, 4]], [["c", 4, 4], ["d", 4.025, 4.3]]];
-    expect(expectEveryWord(documentOf(tight, { wordsPerCue: 1 }), tight).cues.map((cue) => cue.text)).toEqual(["a b c", "d"]);
-    for (const cue of cues) expect(captionBurnInTick(cue.endSec)).toBeGreaterThan(captionBurnInTick(cue.startSec));
+    // "Stop" is cut to 1 ms by "Go" on the scene: it takes MIN_CAPTION_CUE_SEC before it instead.
+    expect(deriveCaptionCues(document).map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["Stop", 1.941, 2.001], ["Go", 3.001, 3.3]]);
   });
 
   test("tied cues with no time to take turns share one cue", () => {

@@ -408,8 +408,8 @@ describe("Clip Composition Plan", () => {
     test("two utterances that start together take turns", () => {
       const { layers } = captions([[["hi", 1, 1.5]], [["yo", 1, 1.4]]], { wordsPerCue: 3 });
       expect(layers).toEqual([
-        { cueIndex: 0, range: [1, 1.05], text: "hi", emojis: [] },
-        { cueIndex: 1, range: [1.05, 1.4], text: "yo", emojis: [] },
+        { cueIndex: 0, range: [1, 1.06], text: "hi", emojis: [] },
+        { cueIndex: 1, range: [1.06, 1.4], text: "yo", emojis: [] },
       ]);
     });
 
