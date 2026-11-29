@@ -1,4 +1,4 @@
-import type { Clip, Ease, Frames, Track } from "@narriflow/caption-scene";
+import type { Clip, Ease, Frames, Piece, Track } from "@narriflow/caption-scene";
 
 /**
  * Entrance and exit presets. A preset is an off-stage pose (offset, scale, opacity) about the piece's
@@ -185,4 +185,14 @@ export function layeredTracks(geometry: Track, fadeIn: Beat, fadeOut: Beat): { b
 export function sequentialFades(fadeIn: Beat, fadeOut: Beat, count: number): { fadeIn: Beat; fadeOut: Beat }[] {
   const share = (beat: Beat, at: number): Beat => ({ startMs: beat.startMs + (beat.durMs * at) / count, durMs: beat.durMs / count });
   return Array.from({ length: count }, (_, index) => ({ fadeIn: share(fadeIn, index), fadeOut: share(fadeOut, count - 1 - index) }));
+}
+
+/**
+ * `pieces`, in reading order, fading in one after another over `fadeIn` and out in reverse over
+ * `fadeOut` (`sequentialFades`), their geometry unchanged: for neighbours whose extents can meet (the
+ * lines of stacked blocks, a name beside its comment), which may never be partly transparent at once.
+ */
+export function inTurn<T extends Piece>(pieces: readonly T[], fadeIn: Beat, fadeOut: Beat): T[] {
+  const turns = sequentialFades(fadeIn, fadeOut, pieces.length);
+  return pieces.map((piece, index) => ({ ...piece, track: { ...piece.track, o: fadeFrames(turns[index]!.fadeIn, turns[index]!.fadeOut) } }));
 }

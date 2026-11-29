@@ -14,6 +14,7 @@ import {
   graphicFace,
   icon,
   introAt,
+  inTurn,
   introSpan,
   layeredTracks,
   lineAnchor,
@@ -229,6 +230,8 @@ function bubblePieces(input: GraphicBuildInput, id: string, at: Placed, motion: 
   const x2 = at.cx + b.width / 2 - b.padX;
   const textTrack = (x: number, restY: number): Track => ({ x: [[motion.textIn.startMs, x]], y: motion.y(restY), o: fadeFrames(motion.textIn, motion.textOut) });
   let cursor = at.cy - b.height / 2 + b.padY;
+  // The bubble's lines, footer and check are neighbours (their extents can meet): they fade in turn on it.
+  const content: Piece[] = [];
   const rows: { block: TextBlock; colour: string; id: string; check?: string | null }[] = [];
   if (b.header) rows.push({ block: b.header, colour: b.headerColour, id: `${id}:header` });
   if (b.text.lines.length > 0) rows.push({ block: b.text, colour: b.ink, id: `${id}:text` });
@@ -243,7 +246,7 @@ function bubblePieces(input: GraphicBuildInput, id: string, at: Placed, motion: 
       const lx1 = isFooter && !rtl ? x1 : x1 + (rtl ? reserve : 0);
       const lx2 = isFooter && !rtl ? x2 - reserve : x2;
       const anchor = lineAnchor(line, align, lx1, lx2);
-      pieces.push(blockTextPiece(row.block, {
+      content.push(blockTextPiece(row.block, {
         id: `${row.id}:${lineIndex}`,
         z: Z.text,
         fromMs: motion.textIn.startMs,
@@ -259,10 +262,11 @@ function bubblePieces(input: GraphicBuildInput, id: string, at: Placed, motion: 
       const line = row.block.lines[0]!;
       const cy = cursor + line.baseline - (row.block.font.capHeight * row.block.sizePx) / 2;
       const cx = rtl ? x1 + b.checkSize / 2 : x2 - b.checkSize / 2;
-      pieces.push({ id: `${row.id}:check`, kind: "shape", z: Z.text, fromMs: motion.textIn.startMs, toMs, track: textTrack(cx, cy), path: icon("check", b.checkSize).body, fill: { colour: row.check } });
+      content.push({ id: `${row.id}:check`, kind: "shape", z: Z.text, fromMs: motion.textIn.startMs, toMs, track: textTrack(cx, cy), path: icon("check", b.checkSize).body, fill: { colour: row.check } });
     }
     cursor += row.block.height;
   });
+  pieces.push(...inTurn(content, motion.textIn, motion.textOut));
   return pieces;
 }
 
@@ -490,17 +494,20 @@ function screenshotReceipt(input: GraphicBuildInput): GraphicBuildResult {
   const layered = layeredTracks(discGeometry, introSpan(ph, 0.25, 0.6), { startMs: textExit.beat.startMs, durMs: shapeOut.startMs + shapeOut.durMs - textExit.beat.startMs });
   pieces.push(...avatar({ id: "disc", z: Z.bubble, fromMs, toMs, x: discAt.x, y: discAt.y, diameter: L.header.disc * u, name: sender, slot: "sender", image: null, fill: secondary, ink: contrastText(secondary), font: faces.bodyBold, track: layered.backing, inkTrack: layered.foreground, language }, measure).pieces);
   const nameLine = nameBlock.lines[0];
+  const headerRow: Piece[] = [];
   if (nameLine) {
     const nx1 = rtl ? right - (L.header.disc + L.header.gap) * u - nameLine.width : left + (L.header.disc + L.header.gap) * u;
     const at = lineAnchor(nameLine, "start", nx1, nx1 + nameLine.width);
-    pieces.push(blockTextPiece(nameBlock, { id: "sender", z: Z.text, fromMs: introAt(ph, 0.3), toMs, text: nameLine.text, fill: ink, anchor: at.anchor, track: moveTrack({ x: at.x, y: discAt.y + (faces.titleBold.capHeight * nameBlock.sizePx) / 2 }, enter(0.3, 0.75), textExit), language }));
+    headerRow.push(blockTextPiece(nameBlock, { id: "sender", z: Z.text, fromMs: introAt(ph, 0.3), toMs, text: nameLine.text, fill: ink, anchor: at.anchor, track: moveTrack({ x: at.x, y: discAt.y + (faces.titleBold.capHeight * nameBlock.sizePx) / 2 }, enter(0.3, 0.75), textExit), language }));
   }
   const timeLine = timeBlock.lines[0];
   if (timeLine) {
     const tx1 = rtl ? left : right - timeLine.width;
     const at = lineAnchor(timeLine, "start", tx1, tx1 + timeLine.width);
-    pieces.push(blockTextPiece(timeBlock, { id: "time", z: Z.text, fromMs: introAt(ph, 0.36), toMs, text: timeLine.text, fill: muted, anchor: at.anchor, track: moveTrack({ x: at.x, y: discAt.y + (faces.body.capHeight * timeBlock.sizePx) / 2 }, enter(0.36, 0.8, combine(rise(8 * u), fade())), textExit), language }));
+    headerRow.push(blockTextPiece(timeBlock, { id: "time", z: Z.text, fromMs: introAt(ph, 0.36), toMs, text: timeLine.text, fill: muted, anchor: at.anchor, track: moveTrack({ x: at.x, y: discAt.y + (faces.body.capHeight * timeBlock.sizePx) / 2 }, enter(0.36, 0.8, combine(rise(8 * u), fade())), textExit), language }));
   }
+  // The name and the time share a row (their ink boxes can meet): they fade in turn.
+  pieces.push(...inTurn(headerRow, introSpan(ph, 0.3, 0.8), textExit.beat));
   const ruleBox = { x1: left, x2: right, y1: top + ruleY, y2: top + ruleY + L.header.rule * u };
   const ruleDraw = introSpan(ph, 0.4, 0.95);
   pieces.push({

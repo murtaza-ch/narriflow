@@ -13,6 +13,7 @@ import {
   graphicFace,
   icon,
   type IconName,
+  inTurn,
   introSpan,
   layeredTracks,
   lineAnchor,
@@ -28,6 +29,7 @@ import {
   restBox,
   revealClips,
   rise,
+  sequentialFades,
   shrink,
   sink,
   softShadow,
@@ -413,8 +415,8 @@ function twitterPostClassic(input: GraphicBuildInput): GraphicBuildResult {
   const textX1 = rtl ? left + (L.mark.size + L.mark.gap) * u : left + (L.avatar.diameter + L.avatar.gap) * u;
   const textX2 = rtl ? right - (L.avatar.diameter + L.avatar.gap) * u : right - (L.mark.size + L.mark.gap) * u;
   const baselines = stackedBaselines(nameBlock, handleBlock, avatarAt.y, L.handle.gap * u);
-  ctx.pieces.push(...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.22, 0.55), contentExit));
-  ctx.pieces.push(...singleLine(ctx, rtl, "handle", handleBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.26, 0.58), contentExit));
+  // The name over the handle (their ink boxes can meet): they fade in turn.
+  ctx.pieces.push(...inTurn([...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.22, 0.55), contentExit), ...singleLine(ctx, rtl, "handle", handleBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.26, 0.58), contentExit)], introSpan(ph, 0.22, 0.58), contentExit.beat));
 
   const markAt = { x: rtl ? left + (L.mark.size / 2) * u : right - (L.mark.size / 2) * u, y: avatarAt.y };
   const markTrack = moveTrack(markAt, enter(0.3, 0.6, pop(0.5)), contentExit);
@@ -428,10 +430,19 @@ function twitterPostClassic(input: GraphicBuildInput): GraphicBuildResult {
     ? highlight(ctx, "phrase", bodyBlock, bodyPlaced, inBody, marker, wipe, unwipe)
     : highlight(ctx, "phrase", emphasisBlock, emphasisPlaced, wholeLines(emphasisBlock), marker, wipe, unwipe);
   const lineEnter = (index: number) => enter(Math.min(0.3 + 0.05 * index, 0.45), Math.min(0.3 + 0.05 * index, 0.45) + 0.22);
-  ctx.pieces.push(...linePieces(ctx, "body", bodyBlock, bodyPlaced, ctx.ink, lineEnter, contentExit, inBody ? lit.restClips : undefined));
-  ctx.pieces.push(...linePieces(ctx, "emphasis", emphasisBlock, emphasisPlaced, ctx.ink, (index) => enter(0.42 + 0.04 * index, 0.66), contentExit, inBody ? undefined : lit.restClips));
+  // Body, emphasis and meta lines are neighbours (their ink boxes can meet): they fade in turn.
+  ctx.pieces.push(
+    ...inTurn(
+      [
+        ...linePieces(ctx, "body", bodyBlock, bodyPlaced, ctx.ink, lineEnter, contentExit, inBody ? lit.restClips : undefined),
+        ...linePieces(ctx, "emphasis", emphasisBlock, emphasisPlaced, ctx.ink, (index) => enter(0.42 + 0.04 * index, 0.66), contentExit, inBody ? undefined : lit.restClips),
+        ...singleLine(ctx, rtl, "meta", metaBlock, left, right, top + metaTop + (metaBlock.lines[0]?.baseline ?? 0), ctx.muted, enter(0.42, 0.66, combine(rise(10 * u), fade())), contentExit),
+      ],
+      introSpan(ph, 0.3, 0.68),
+      contentExit.beat,
+    ),
+  );
   ctx.pieces.push(...lit.pieces);
-  ctx.pieces.push(...singleLine(ctx, rtl, "meta", metaBlock, left, right, top + metaTop + (metaBlock.lines[0]?.baseline ?? 0), ctx.muted, enter(0.42, 0.66, combine(rise(10 * u), fade())), contentExit));
 
   return { pieces: ctx.pieces, box: restBox(ctx.pieces, measure, ph, centre) };
 }
@@ -494,7 +505,7 @@ function tweetHighlightClassic(input: GraphicBuildInput): GraphicBuildResult {
   const phrasePlaced = placeLines(phraseBlock, left + pad, right - pad, top + phraseTop);
   const marker: HighlightStyle = { kind: "marker", fill: ctx.accent, textColour: contrastText(ctx.accent, ctx.panel, ctx.ink) };
   const lit = highlight(ctx, "phrase", phraseBlock, phrasePlaced, wholeLines(phraseBlock), marker, introSpan(ph, 0.66, 0.92), unwipe);
-  ctx.pieces.push(...linePieces(ctx, "lead", phraseBlock, phrasePlaced, ctx.ink, (index) => enter(0.2 + 0.06 * index, Math.min(0.64, 0.44 + 0.06 * index)), contentExit, lit.restClips));
+  const leadLines = linePieces(ctx, "lead", phraseBlock, phrasePlaced, ctx.ink, (index) => enter(0.2 + 0.06 * index, Math.min(0.64, 0.44 + 0.06 * index)), contentExit, lit.restClips);
   ctx.pieces.push(...lit.pieces);
 
   if (lit.end) {
@@ -512,15 +523,17 @@ function tweetHighlightClassic(input: GraphicBuildInput): GraphicBuildResult {
   }
 
   const bodyPlaced = placeLines(bodyBlock, left, right, top + bodyTop);
-  ctx.pieces.push(...linePieces(ctx, "body", bodyBlock, bodyPlaced, mutedText(ctx.ink, ctx.panel, 0.28), (index) => enter(Math.min(0.34 + 0.03 * index, 0.42), Math.min(0.34 + 0.03 * index, 0.42) + 0.24, combine(rise(12 * u), fade())), contentExit));
+  const bodyLines = linePieces(ctx, "body", bodyBlock, bodyPlaced, mutedText(ctx.ink, ctx.panel, 0.28), (index) => enter(Math.min(0.34 + 0.03 * index, 0.42), Math.min(0.34 + 0.03 * index, 0.42) + 0.24, combine(rise(12 * u), fade())), contentExit);
+  // The lead's lines and the body's are neighbours (their ink boxes can meet): they fade in turn.
+  ctx.pieces.push(...inTurn([...leadLines, ...bodyLines], introSpan(ph, 0.2, 0.66), contentExit.beat));
 
   const avatarAt = { x: start((L.footer.avatar / 2) * u), y: top + footerTop + (L.footer.avatar / 2) * u };
   ctx.pieces.push(...avatarPieces(ctx, avatarAt, L.footer.avatar * u, introSpan(ph, 0.4, 0.7), contentExit));
   const textX1 = rtl ? left : left + (L.footer.avatar + L.footer.avatarGap) * u;
   const textX2 = rtl ? right - (L.footer.avatar + L.footer.avatarGap) * u : right;
   const baselines = stackedBaselines(nameBlock, subBlock, avatarAt.y, L.footer.subGap * u);
-  ctx.pieces.push(...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.42, 0.68, rise(12 * u)), contentExit));
-  ctx.pieces.push(...singleLine(ctx, rtl, "sub", subBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.58, 0.8, rise(12 * u)), contentExit));
+  // The name over the sub (their ink boxes can meet): they fade in turn.
+  ctx.pieces.push(...inTurn([...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.42, 0.68, rise(12 * u)), contentExit), ...singleLine(ctx, rtl, "sub", subBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.58, 0.8, rise(12 * u)), contentExit)], introSpan(ph, 0.42, 0.8), contentExit.beat));
 
   return { pieces: ctx.pieces, box: restBox(ctx.pieces, measure, ph, centre) };
 }
@@ -593,8 +606,8 @@ function textTweetClassic(input: GraphicBuildInput): GraphicBuildResult {
   const textX1 = rtl ? left + (L.menu.width + L.menu.gap) * u : left + (L.avatar.diameter + L.avatar.gap) * u;
   const textX2 = rtl ? right - (L.avatar.diameter + L.avatar.gap) * u : right - (L.menu.width + L.menu.gap) * u;
   const baselines = stackedBaselines(nameBlock, subBlock, avatarAt.y, L.sub.gap * u);
-  ctx.pieces.push(...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.2, 0.5), contentExit, contentFade));
-  ctx.pieces.push(...singleLine(ctx, rtl, "sub", subBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.24, 0.54), contentExit, contentFade));
+  // The name over the sub (their ink boxes can meet): they fade in turn.
+  ctx.pieces.push(...inTurn([...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.2, 0.5), contentExit, contentFade), ...singleLine(ctx, rtl, "sub", subBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.24, 0.54), contentExit, contentFade)], introSpan(ph, 0.2, 0.54), contentFade));
 
   // A "more" menu: three dots in one path.
   const menuAt = { x: rtl ? left + (L.menu.width / 2) * u : right - (L.menu.width / 2) * u, y: top + (L.menu.radius + 6) * u };
@@ -606,10 +619,19 @@ function textTweetClassic(input: GraphicBuildInput): GraphicBuildResult {
   const emphasisPlaced = placeLines(emphasisBlock, left, right, top + emphasisTop);
   const lit = inBody ? highlight(ctx, "phrase", bodyBlock, bodyPlaced, inBody, { kind: "ink", fill: ctx.accent, textColour: ctx.accent }, introSpan(ph, 0.7, 1), unwipe) : null;
   const lineEnter = (index: number) => enter(Math.min(0.3 + 0.05 * index, 0.45), Math.min(0.3 + 0.05 * index, 0.45) + 0.22);
-  ctx.pieces.push(...linePieces(ctx, "body", bodyBlock, bodyPlaced, ctx.ink, lineEnter, contentExit, lit?.restClips, contentFade));
+  // Body and emphasis lines are neighbours (their ink boxes can meet): they fade in turn. Not in the
+  // post, the phrase is its own accent line under it.
+  ctx.pieces.push(
+    ...inTurn(
+      [
+        ...linePieces(ctx, "body", bodyBlock, bodyPlaced, ctx.ink, lineEnter, contentExit, lit?.restClips, contentFade),
+        ...linePieces(ctx, "emphasis", emphasisBlock, emphasisPlaced, ctx.accent, (index) => enter(0.44 + 0.04 * index, 0.7), contentExit, undefined, contentFade),
+      ],
+      introSpan(ph, 0.3, 0.7),
+      contentFade,
+    ),
+  );
   if (lit) ctx.pieces.push(...lit.pieces);
-  // Not in the post: the phrase is its own accent line under it.
-  ctx.pieces.push(...linePieces(ctx, "emphasis", emphasisBlock, emphasisPlaced, ctx.accent, (index) => enter(0.44 + 0.04 * index, 0.7), contentExit, undefined, contentFade));
 
   ACTIONS.forEach((name, index) => {
     const drawing = icon(name, L.actions.size * u);
@@ -683,8 +705,8 @@ function darkPostCard(input: GraphicBuildInput): GraphicBuildResult {
   const textX1 = rtl ? left : left + (L.avatar.diameter + L.avatar.gap) * u;
   const textX2 = rtl ? right - (L.avatar.diameter + L.avatar.gap) * u : right;
   const baselines = stackedBaselines(nameBlock, subBlock, avatarAt.y, L.sub.gap * u);
-  ctx.pieces.push(...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.17, 0.44), contentExit));
-  ctx.pieces.push(...singleLine(ctx, rtl, "sub", subBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.34, 0.58), contentExit));
+  // The name over the sub (their ink boxes can meet): they fade in turn.
+  ctx.pieces.push(...inTurn([...singleLine(ctx, rtl, "name", nameBlock, textX1, textX2, baselines.name, ctx.ink, enter(0.17, 0.44), contentExit), ...singleLine(ctx, rtl, "sub", subBlock, textX1, textX2, baselines.sub, ctx.muted, enter(0.34, 0.58), contentExit)], introSpan(ph, 0.17, 0.58), contentExit.beat));
 
   const bodyPlaced = placeLines(bodyBlock, left, right, top + bodyTop);
   const emphasisPlaced = placeLines(emphasisBlock, left, right, top + emphasisTop);
@@ -697,6 +719,7 @@ function darkPostCard(input: GraphicBuildInput): GraphicBuildResult {
   // Stepped masks: each line rises inside its own still window, one after another, opaque all the
   // way. A line the phrase touches swaps to an identical copy (clipped out of the phrase) when the
   // phrase's reveal starts, since a piece has one clip.
+  const steppedPieces: Piece[] = [];
   const stepped = (id: string, block: TextBlock, placed: readonly PlacedLine[], colour: string, first: number, highlighted: boolean) => {
     placed.forEach((at) => {
       const size = block.sizePx;
@@ -715,15 +738,21 @@ function darkPostCard(input: GraphicBuildInput): GraphicBuildResult {
       if (!restClip) {
         const exit = moveTrack(rest, null, contentExit);
         // The masked rise, then the shared exit (its first frame starts the outro).
-        ctx.pieces.push(piece("", beat.startMs, input.toMs, { ...exit, y: [...masked.y!, ...exit.y!] }, clip));
+        steppedPieces.push(piece("", beat.startMs, input.toMs, { ...exit, y: [...masked.y!, ...exit.y!] }, clip));
         return;
       }
       ctx.pieces.push(piece(":in", beat.startMs, swapMs, masked, clip));
-      ctx.pieces.push(piece("", swapMs, input.toMs, moveTrack(rest, null, contentExit), restClip));
+      steppedPieces.push(piece("", swapMs, input.toMs, moveTrack(rest, null, contentExit), restClip));
     });
   };
   stepped("body", bodyBlock, bodyPlaced, ctx.ink, 0.36, inBody !== null);
   stepped("emphasis", emphasisBlock, emphasisPlaced, ctx.ink, Math.min(0.44 + 0.08 * bodyPlaced.length, 0.66), inBody === null);
+  // Opaque on the way in; on the way out neighbouring lines (their ink boxes can meet) fade in turn.
+  const lineExits = sequentialFades(contentExit.beat, contentExit.beat, steppedPieces.length);
+  steppedPieces.forEach((piece, index) => {
+    const out = lineExits[index]!.fadeOut;
+    ctx.pieces.push({ ...piece, track: { ...piece.track, o: [[out.startMs, 1], [out.startMs + out.durMs, 0]] } });
+  });
   ctx.pieces.push(...lit.pieces);
 
   SLAB_ACTIONS.forEach((name, index) => {

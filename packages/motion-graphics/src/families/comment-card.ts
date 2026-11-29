@@ -15,6 +15,7 @@ import {
   type GraphicFace,
   graphicFace,
   icon,
+  inTurn,
   introSpan,
   layeredTracks,
   lineAnchor,
@@ -458,37 +459,40 @@ function instagramCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
   }, measure).pieces);
 
   const baseline1 = top + firstBaseline;
+  const row: Piece[] = [];
   const nameLine = nameBlock.lines[0];
   // The name and the comment's first line share a row in the card's reading order, whatever each
   // run's own direction: a squeezed column (`x1 = x2 - width`) pins each to its place.
   const nameWidth = nameLine?.width ?? 0;
   if (nameLine) {
     const x1 = rtl ? colX2 - nameWidth : colX1;
-    pieces.push(linePiece(input, "name", nameBlock, nameLine, x1, x1 + nameWidth, baseline1, ink, enter(0.2, 0.48), contentExit));
+    row.push(linePiece(input, "name", nameBlock, nameLine, x1, x1 + nameWidth, baseline1, ink, enter(0.2, 0.48), contentExit));
   }
   if (firstLine) {
     const offset = nameLine ? nameWidth + space : 0;
     const x1 = rtl ? colX2 - offset - firstLine.width : colX1 + offset;
     const x2 = x1 + firstLine.width;
-        // After the name has landed: the two share a baseline, so they never fade over each other.
-    pieces.push(linePiece(input, "comment:0", firstBlock, firstLine, x1, x2, baseline1, ink, enter(0.37, 0.6), contentExit));
+    row.push(linePiece(input, "comment:0", firstBlock, firstLine, x1, x2, baseline1, ink, enter(0.37, 0.6), contentExit));
   }
   restBlock.lines.forEach((line, index) => {
-    const row = (hasFirstRow ? 1 : 0) + index;
+    const rowIndex = (hasFirstRow ? 1 : 0) + index;
     const from = Math.min(0.4 + 0.04 * index, 0.48);
-    pieces.push(linePiece(input, `comment:${index + 1}`, restBlock, line, colX1, colX2, baseline1 + row * pitch, ink, enter(from, from + 0.24), contentExit));
+    row.push(linePiece(input, `comment:${index + 1}`, restBlock, line, colX1, colX2, baseline1 + rowIndex * pitch, ink, enter(from, from + 0.24), contentExit));
   });
 
   if (hasMeta) {
     const glyphSize = L.meta.glyph * u;
     const glyphCentre = { x: fromStart(glyphSize / 2), y: top + metaBaseline - metaCap / 2 };
     const metaEnter = enter(0.42, 0.66, combine(rise(8 * u), fade()));
-    pieces.push({ id: "meta:mark", kind: "shape", z: Z.text, fromMs: metaEnter.beat.startMs, toMs, track: moveTrack(glyphCentre, metaEnter, contentExit), path: instagramMarkPath(glyphSize), fill: { colour: muted } });
+    row.push({ id: "meta:mark", kind: "shape", z: Z.text, fromMs: metaEnter.beat.startMs, toMs, track: moveTrack(glyphCentre, metaEnter, contentExit), path: instagramMarkPath(glyphSize), fill: { colour: muted } });
     const offset = glyphSize + L.meta.glyphGap * u;
     const metaLine = metaBlock.lines[0]!;
     const mx1 = rtl ? colX2 - offset - metaLine.width : colX1 + offset;
-    pieces.push(linePiece(input, "meta", metaBlock, metaLine, mx1, mx1 + metaLine.width, top + metaBaseline, muted, metaEnter, contentExit));
+    row.push(linePiece(input, "meta", metaBlock, metaLine, mx1, mx1 + metaLine.width, top + metaBaseline, muted, metaEnter, contentExit));
   }
+
+  // Name, comment lines and meta sit close (the name shares the first line): they fade in turn.
+  pieces.push(...inTurn(row, introSpan(ph, 0.2, 0.66), contentExit.beat));
 
   // The like: a small heart at the row's edge, popping in the accent colour.
   const heartAt = { x: rtl ? innerLeft + (L.heart.size / 2) * u : innerRight - (L.heart.size / 2) * u, y: baseline1 - cap / 2 };
@@ -617,16 +621,19 @@ function anchoredReply(input: GraphicBuildInput): GraphicBuildResult {
     language: input.language,
   }, measure).pieces);
   const nameLine = nameBlock.lines[0];
+  const question: Piece[] = [];
   if (nameLine) {
     // On the card's reading side, whatever the name's own direction.
     const x1 = rtl ? right - (L.avatar.diameter + L.avatar.gap) * u - nameLine.width : left + (L.avatar.diameter + L.avatar.gap) * u;
     const x2 = x1 + nameLine.width;
-    pieces.push(linePiece(input, "name", nameBlock, nameLine, x1, x2, avatarCentre.y + (faces.title.capHeight * nameBlock.sizePx) / 2, ink, enter(0.18, 0.46), questionExit));
+    question.push(linePiece(input, "name", nameBlock, nameLine, x1, x2, avatarCentre.y + (faces.title.capHeight * nameBlock.sizePx) / 2, ink, enter(0.18, 0.46), questionExit));
   }
   commentBlock.lines.forEach((line, index) => {
     const from = Math.min(0.22 + 0.05 * index, 0.32);
-    pieces.push(linePiece(input, `comment:${index}`, commentBlock, line, left, right, contentTop + commentTop + line.baseline, ink, enter(from, from + 0.24), questionExit));
+    question.push(linePiece(input, `comment:${index}`, commentBlock, line, left, right, contentTop + commentTop + line.baseline, ink, enter(from, from + 0.24), questionExit));
   });
+  // Name and comment lines sit close (their ink boxes can meet): they fade in turn.
+  pieces.push(...inTurn(question, introSpan(ph, 0.18, 0.56), questionExit.beat));
 
   if (hasReply) {
     const stroke = L.connector.stroke * u;
@@ -645,7 +652,8 @@ function anchoredReply(input: GraphicBuildInput): GraphicBuildResult {
     const expand = introSpan(ph, 0.64, 0.88);
     pieces.push(panel({
       id: "reply:panel",
-      z: Z.card,
+      // Above the card, whose shadow it overlaps (equal z would stack differently in the two renderers).
+      z: Z.rule,
       fromMs: expand.startMs,
       toMs: panelExit.startMs + panelExit.durMs,
       width: replyWidth,
@@ -660,20 +668,23 @@ function anchoredReply(input: GraphicBuildInput): GraphicBuildResult {
     const rx2 = replyLeft + replyWidth - L.reply.padX * u;
     const rTop = y2 + L.reply.padY * u;
     const replyInk = panelColour;
+    const answer: Piece[] = [];
     if (hasMeta) {
       const dotStep = enter(0.72, 0.92, pop(0.3));
       const metaY = rTop + metaCap;
       const dotX = rtl ? rx2 - L.meta.dot * u : rx1 + L.meta.dot * u;
-      pieces.push({ id: "reply:dot", kind: "shape", z: Z.text, fromMs: dotStep.beat.startMs, toMs: replyContentExit.beat.startMs + replyContentExit.beat.durMs, track: moveTrack({ x: dotX, y: metaY - metaCap / 2 }, dotStep, replyContentExit), path: dotPath(L.meta.dot * u), fill: { colour: accent } });
+      answer.push({ id: "reply:dot", kind: "shape", z: Z.text, fromMs: dotStep.beat.startMs, toMs: replyContentExit.beat.startMs + replyContentExit.beat.durMs, track: moveTrack({ x: dotX, y: metaY - metaCap / 2 }, dotStep, replyContentExit), path: dotPath(L.meta.dot * u), fill: { colour: accent } });
       const offset = (2 * L.meta.dot + L.meta.dotGap) * u;
       const metaLine = metaBlock.lines[0]!;
       const mx1 = rtl ? rx2 - offset - metaLine.width : rx1 + offset;
-      pieces.push(linePiece(input, "reply:meta", metaBlock, metaLine, mx1, mx1 + metaLine.width, metaY, mutedText(replyInk, ink, 0.35), enter(0.72, 0.94, rise(10 * u)), replyContentExit, replyContentExit.beat.startMs + replyContentExit.beat.durMs));
+      answer.push(linePiece(input, "reply:meta", metaBlock, metaLine, mx1, mx1 + metaLine.width, metaY, mutedText(replyInk, ink, 0.35), enter(0.72, 0.94, rise(10 * u)), replyContentExit, replyContentExit.beat.startMs + replyContentExit.beat.durMs));
     }
     replyBlock.lines.forEach((line, index) => {
       const from = Math.min(0.74 + 0.04 * index, 0.8);
-      pieces.push(linePiece(input, `reply:${index}`, replyBlock, line, rx1, rx2, rTop + replyTextTop + line.baseline, replyInk, enter(from, 1, rise(12 * u)), replyContentExit, replyContentExit.beat.startMs + replyContentExit.beat.durMs));
+      answer.push(linePiece(input, `reply:${index}`, replyBlock, line, rx1, rx2, rTop + replyTextTop + line.baseline, replyInk, enter(from, 1, rise(12 * u)), replyContentExit, replyContentExit.beat.startMs + replyContentExit.beat.durMs));
     });
+    // The dot, the meta and the reply lines sit close: they fade in turn on the opaque panel.
+    pieces.push(...inTurn(answer, introSpan(ph, 0.72, 1), replyContentExit.beat));
   }
 
   return { pieces, box: restBox(pieces, measure, ph, centre) };
