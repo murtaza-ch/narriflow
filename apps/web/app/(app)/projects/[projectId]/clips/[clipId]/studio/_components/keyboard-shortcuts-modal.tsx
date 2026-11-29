@@ -32,7 +32,7 @@ const COLUMNS: readonly (readonly Group[])[] = [
       title: "General",
       shortcuts: [
         { command: "Keyboard shortcuts", win: [["?"]], mac: [["?"]] },
-        { command: "Close or cancel", win: [["Esc"]], mac: [["Esc"]] },
+        { command: "Deselect, close or cancel", win: [["Esc"]], mac: [["Esc"]] },
       ],
     },
   ],

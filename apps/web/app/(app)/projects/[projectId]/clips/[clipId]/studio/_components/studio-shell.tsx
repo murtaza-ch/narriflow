@@ -103,6 +103,8 @@ import {
 } from "./studio-editing-session-react";
 import { checkpointBeforeLeaving } from "./studio-leave";
 import { splitBlock as splitMusicBlock } from "./music-blocks";
+import { motionGraphicKeyAction, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
+import { showGraphicsPanelView } from "./graphics-panel-view";
 import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type IntentReceipt, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
@@ -297,6 +299,7 @@ export type ToolId =
   | "broll"
   | "transitions"
   | "text"
+  | "graphics"
   | "music"
   | "layout"
   | "scenes"
@@ -419,6 +422,9 @@ export interface ClipInfo {
   can1080pExport: boolean;
   exportHasWatermark: boolean;
   canPersistMotion: boolean;
+  /** Whether the plan includes Motion Graphics (`editor.motionGraphics`). Ticket 08 makes the bootstrap send
+   *  it; absent means not locked. */
+  canUseMotionGraphics?: boolean;
 }
 
 export interface StudioExportOptions {
@@ -457,6 +463,9 @@ interface StudioState {
   /** The Music Block selected on the timeline, or null. Joins the same
    *  single-selection rule as the caption, text layers and segments. */
   selectedMusicBlockId: string | null;
+  /** The Motion Graphic selected on the canvas, timeline or Graphics panel, or null. Joins the same
+   *  single-selection rule; selecting one opens the Graphics panel on its settings. */
+  selectedMotionGraphicId: string | null;
   segments: readonly TimelineSegment[];
   studioEdits: StudioEdits;
   /** Current B-roll cutaway URL — lives in the editor document (undoable,
@@ -688,6 +697,11 @@ interface StudioFields extends StudioState {
    *  caller can fall through to the segment split. */
   splitSelectedMusicBlock: () => boolean;
   deleteSelectedMusicBlock: () => void;
+  /** Selects one Motion Graphic and opens the Graphics panel on its settings; clears every other selection. */
+  selectMotionGraphic: (id: string) => void;
+  deselectMotionGraphic: () => void;
+  /** Removes a Motion Graphic; removing the selected one clears the selection and shows the library. */
+  removeMotionGraphic: (id: string) => void;
   setSegments: (s: TimelineSegment[]) => void;
   setStudioEdits: (
     p: StudioEdits | ((prev: StudioEdits) => StudioEdits),
@@ -1421,11 +1435,15 @@ export function StudioShell({
   const [selectedTextLayerId, setSelectedTextLayerId] = useState<string | null>(null,
   );
   const [selectedMusicBlockId, setSelectedMusicBlockId] = useState<string | null>(null);
+  const [selectedMotionGraphicId, setSelectedMotionGraphicId] = useState<string | null>(null);
   // Choosing a segment is part of the single-selection rule too: a stale Music
   // Block selection would otherwise take the next Delete or split.
   const chooseSegment = useCallback((id: string | null) => {
     setSelectedSegmentId(id);
-    if (id) setSelectedMusicBlockId(null);
+    if (id) {
+      setSelectedMusicBlockId(null);
+      setSelectedMotionGraphicId(null);
+    }
   }, []);
   const [exportState, setExportState] = useState<StudioExportState>("idle");
   const [compositionPlanStatus, setCompositionPlanStatus] =
@@ -2280,6 +2298,7 @@ export function StudioShell({
     setCaptionSelected(true);
     setSelectedTextLayerId(null);
     setSelectedMusicBlockId(null);
+    setSelectedMotionGraphicId(null);
     // `selectedSegmentId` sits outside the caption<->text-layer
     // single-selection invariant these two setters otherwise enforce — left
     // set here, a stale segment selection survives selecting the caption
@@ -2297,6 +2316,7 @@ export function StudioShell({
   const selectTextLayer = useCallback((id: string) => {
     setSelectedTextLayerId(id);
     setSelectedMusicBlockId(null);
+    setSelectedMotionGraphicId(null);
     setCaptionSelected(false);
     // See selectCaption's comment above — same gap, same fix.
     setSelectedSegmentId(null);
@@ -2327,6 +2347,7 @@ export function StudioShell({
   const selectMusicBlock = useCallback((id: string) => {
     setSelectedMusicBlockId(id);
     setSelectedTextLayerId(null);
+    setSelectedMotionGraphicId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("music");
@@ -2355,6 +2376,43 @@ export function StudioShell({
     }));
     deselectMusicBlock();
   }, [selectedMusicBlockId, setStudioEdits, deselectMusicBlock]);
+
+  // ─── Motion Graphic selection (motion-graphics spec 2.9) ───
+  const selectMotionGraphic = useCallback((id: string) => {
+    setSelectedMotionGraphicId(id);
+    setSelectedTextLayerId(null);
+    setSelectedMusicBlockId(null);
+    setCaptionSelected(false);
+    setSelectedSegmentId(null);
+    setActiveTool("graphics");
+    showGraphicsPanelView("settings");
+  }, []);
+
+  const deselectMotionGraphic = useCallback(() => {
+    setSelectedMotionGraphicId(null);
+    showGraphicsPanelView("library");
+    setActiveTool((prev) => (prev === "graphics" ? null : prev));
+  }, []);
+
+  const removeMotionGraphic = useCallback((id: string) => {
+    setStudioEdits((prev) => ({ ...prev, motionGraphics: removeMotionGraphicFrom(prev.motionGraphics, id) }));
+    const nextSelection = selectionAfterRemove(selectedMotionGraphicId, id);
+    if (nextSelection !== selectedMotionGraphicId) {
+      setSelectedMotionGraphicId(nextSelection);
+      showGraphicsPanelView("library");
+    }
+  }, [selectedMotionGraphicId, setStudioEdits]);
+
+  // Undo or a cut that rebases the selected graphic away: drop the stale id (it would swallow the
+  // next Delete) and show the library, leaving the panel open.
+  const motionGraphics = studioEdits.motionGraphics;
+  useEffect(() => {
+    if (selectedMotionGraphicId && !motionGraphics.some((graphic) => graphic.id === selectedMotionGraphicId)) {
+      setSelectedMotionGraphicId(null);
+      showGraphicsPanelView("library");
+    }
+  }, [motionGraphics, selectedMotionGraphicId]);
+  // ─── end Motion Graphic selection ───
 
   // D / S / Ctrl+B with a Music Block selected cut the block when the playhead
   // sits inside it; anywhere else the shortcut keeps splitting the segment.
@@ -2398,6 +2456,20 @@ export function StudioShell({
         tag === "SELECT" ||
         (e.target as HTMLElement)?.isContentEditable
       ) return;
+
+      // A selected Motion Graphic owns Delete and Escape, and D/S/Ctrl+B never cut the video under it.
+      if (selectedMotionGraphicId) {
+        const action = motionGraphicKeyAction(e);
+        if (action === "deselect") {
+          deselectMotionGraphic();
+          return;
+        }
+        if (action) {
+          e.preventDefault();
+          if (action === "remove" && canMutate) removeMotionGraphic(selectedMotionGraphicId);
+          return;
+        }
+      }
 
       switch (e.key) {
         case " ":
@@ -2497,6 +2569,7 @@ export function StudioShell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePlay, seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
+    selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic,
   ]);
 
   // The timeline's thumbnail cache and hidden scrub <video> elements
@@ -2543,7 +2616,7 @@ export function StudioShell({
   const fields: StudioFields = {
     isPlaying, playbackRate, duration, activeTool, showTimeline, timelineSnapping, aspectRatio,
     layoutScene, showShortcuts, timelineZoom, selectedSegmentId, transcriptSelectionRange,
-    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, segments, studioEdits, brollUrl,
+    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
     saveState: displayedSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers,
@@ -2573,6 +2646,7 @@ export function StudioShell({
     reportLayoutScene, setShowShortcuts, setTimelineZoom,
     setSelectedSegmentId: chooseSegment, setTranscriptSelectionRange, setCaptionPreset, selectCaption, deselectCaption,
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
+    selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
     setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, setBrollUrl, setBrollPreviewAsset, endCoalesce,
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,

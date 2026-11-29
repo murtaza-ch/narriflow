@@ -10,11 +10,14 @@ export function ColorField({
   label,
   value,
   onChange,
+  onChangeEnd,
   compact = false,
 }: {
   label: string;
   value: string;
   onChange: (hex: string) => void;
+  /** A drag or pick ended: the caller closes its undo step. */
+  onChangeEnd?: () => void;
   compact?: boolean;
 }) {
   return (
@@ -22,6 +25,7 @@ export function ColorField({
       <ColorPicker.Root
         value={parseColor(value)}
         onValueChange={(e) => onChange(e.value.toString("hex"))}
+        onValueChangeEnd={onChangeEnd ? () => onChangeEnd() : undefined}
         size="xs"
       >
         <ColorPicker.HiddenInput />
