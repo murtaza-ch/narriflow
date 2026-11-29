@@ -27,6 +27,7 @@ import {
   type Phases,
   phases,
   platformMark,
+  popOpaque,
   POINTER_LEAD_MS,
   POINTER_TAIL_MS,
   pointerTap,
@@ -36,6 +37,7 @@ import {
   rise,
   reversedPath,
   shrink,
+  shrinkOpaque,
   sink,
   slide,
   softShadow,
@@ -128,10 +130,12 @@ const block = (ctx: Ctx, text: string, font: GraphicFace, size: number, min: num
   textBlock({ text, font, sizePx: size * ctx.u, minSizePx: min * ctx.u, maxWidth, maxLines, lineHeight: 1.2 }, ctx.input.measure);
 
 /** The lines of `text` laid out at `top` (first cap top) between `x1` and `x2`, rising in from `from` (intro share). */
-function lines(ctx: Ctx, text: TextBlock, options: { id: string; z: number; x1: number; x2: number; top: number; align: TextAlign; fill: string; from: number; exit?: Step }): Piece[] {
+function lines(ctx: Ctx, text: TextBlock, options: { id: string; z: number; x1: number; x2: number; top: number; align: TextAlign | "layout-start"; rtl?: boolean; fill: string; from: number; exit?: Step }): Piece[] {
   const { input, ph, u } = ctx;
   return text.lines.map((line, index) => {
-    const at = lineAnchor(line, options.align, options.x1, options.x2);
+    // `layout-start`: against the layout's start edge whatever the line's own direction.
+    const align: TextAlign = options.align === "layout-start" ? ((line.direction === "rtl") === (options.rtl ?? false) ? "start" : "end") : options.align;
+    const at = lineAnchor(line, align, options.x1, options.x2);
     const start = Math.min(options.from + 0.07 * index, 0.7);
     return blockTextPiece(text, {
       id: `${options.id}:${index}`,
@@ -181,9 +185,10 @@ function tagLayout(ctx: Ctx) {
 }
 
 /** The caption tag: a small panel plate with the channel over the detail, centred under a button. */
-function tag(ctx: Ctx, layout: ReturnType<typeof tagLayout>, top: number, from: number): Piece[] {
+function tag(ctx: Ctx, layout: ReturnType<typeof tagLayout>, top: number, from: number, centreX = ctx.centre.x): Piece[] {
   if (layout.height === 0) return [];
-  const { u, ph, centre, input } = ctx;
+  const { u, ph, input } = ctx;
+  const centre = { x: centreX, y: ctx.centre.y };
   const plateCentre = { x: centre.x, y: top + layout.height / 2 };
   const fadeIn = introSpan(ph, from, Math.min(1, from + 0.4));
   const { backing } = layeredTracks(moveTrack(plateCentre, { move: rise(18 * u), beat: introSpan(ph, from, Math.min(1, from + 0.45)) }, ctx.contentExit), fadeIn, ctx.contentExit.beat);
@@ -317,7 +322,7 @@ function likeSubscribe(input: GraphicBuildInput): GraphicBuildResult {
   const disc = { x: discX, y: rowY };
   const discEnter: Step = { move: combine(slide(-36 * u * side, 0), pop(0.6)), beat: introSpan(ph, 0, 0.6) };
   const discFades = layeredTracks(moveTrack(disc, discEnter, ctx.contentExit), introSpan(ph, 0, 0.5), ctx.contentExit.beat);
-  pieces.push({ id: "thumb:disc", kind: "shape", z: 0, fromMs: input.fromMs, toMs: input.toMs, track: discFades.backing, path: ellipsePath(0, 0, (LIKE.disc / 2) * u), fill: { colour: ctx.panel }, shadows: [softShadow(u, 0.22)] });
+  pieces.push({ id: "thumb:disc", kind: "shape", z: 0, fromMs: input.fromMs, toMs: input.toMs, track: discFades.backing, path: ellipsePath(0, 0, (LIKE.disc / 2) * u), fill: { colour: ctx.panel } });
   // The thumb tips about its cuff and fills with the accent.
   const thumbTrack: Track = {
     ...discFades.foreground,
@@ -346,11 +351,12 @@ function likeSubscribe(input: GraphicBuildInput): GraphicBuildResult {
     ...toggleFades(ph, 0.16, 0.7),
     press,
     settleRise: 8 * u,
-    shadow: softShadow(u, 0.22),
     ring: true,
     language: ctx.language,
   }));
-  pieces.push(...tag(ctx, tagged, top + LIKE.pill * u + LIKE.tagGap * u, 0.42));
+  // The tag hangs under the pill, kept inside the row.
+  const tagX = Math.min(centre.x + rowWidth / 2 - tagged.width / 2, Math.max(centre.x - rowWidth / 2 + tagged.width / 2, pillX));
+  pieces.push(...tag(ctx, tagged, top + LIKE.pill * u + LIKE.tagGap * u, 0.42, tagged.width > rowWidth ? centre.x : tagX));
   return { pieces, box: restBox(pieces, input.measure, ph, centre) };
 }
 
@@ -397,7 +403,9 @@ function subscribeActionBar(input: GraphicBuildInput): GraphicBuildResult {
   }));
 
   const avatarCentre = { x: at((BAR.pad + BAR.avatar / 2) * u), y: centre.y };
-  const avatarFades = layeredTracks(moveTrack(avatarCentre, { move: pop(0.4), beat: introSpan(ph, 0.2, 0.6) }, ctx.contentExit), introSpan(ph, 0.2, 0.5), ctx.contentExit.beat);
+  // It sits in the dock's rounded end, which must cover it while it fades: no overshoot, no sink.
+  const monogramExit: Step = { move: fade(), beat: ctx.contentExit.beat };
+  const avatarFades = layeredTracks(moveTrack(avatarCentre, { move: fadeScale(0.7), beat: introSpan(ph, 0.2, 0.6) }, monogramExit), introSpan(ph, 0.2, 0.5), ctx.contentExit.beat);
   pieces.push(...avatar({
     id: "monogram",
     z: 1,
@@ -425,8 +433,8 @@ function subscribeActionBar(input: GraphicBuildInput): GraphicBuildResult {
   const both = channel.lines.length > 0 && detail.lines.length > 0;
   const textHeight = channel.height + (both ? BAR.lineGap * u : 0) + detail.height;
   const textTop = centre.y - textHeight / 2;
-  pieces.push(...lines(ctx, channel, { id: "channel", z: 1, x1, x2, top: textTop, align: "start", fill: ctx.ink, from: 0.32 }));
-  pieces.push(...lines(ctx, detail, { id: "detail", z: 1, x1, x2, top: textTop + channel.height + (both ? BAR.lineGap * u : 0), align: "start", fill: ctx.muted, from: 0.4 }));
+  pieces.push(...lines(ctx, channel, { id: "channel", z: 1, x1, x2, top: textTop, align: "layout-start", rtl, fill: ctx.ink, from: 0.32 }));
+  pieces.push(...lines(ctx, detail, { id: "detail", z: 1, x1, x2, top: textTop + channel.height + (both ? BAR.lineGap * u : 0), align: "layout-start", rtl, fill: ctx.muted, from: 0.4 }));
 
   const bellCentre = { x: at(width - (BAR.pad + BAR.bell / 2) * u), y: centre.y };
   const buttonCentre = { x: at(width - (BAR.pad + BAR.bell + BAR.bellGap) * u - buttonWidth / 2), y: centre.y };
@@ -505,11 +513,11 @@ function redSubscribeButton(input: GraphicBuildInput): GraphicBuildResult {
   const narrow = width * 0.08;
   const growX = (sign: 1 | -1): Frames => [[open.startMs, buttonCentre.x + (sign * narrow) / 2], [open.startMs + open.durMs, buttonCentre.x + sign * (width / 2 + margin), "outQuint"]];
   const plateClip: Clip = { x1: growX(-1), x2: growX(1), y1: [[open.startMs, buttonCentre.y - height / 2 - margin]], y2: [[open.startMs, buttonCentre.y + height / 2 + 2 * margin]] };
-  const press = pressBeat(ph, 0.3, 1000);
+  // Early enough that the cursor has left before the middle of a default graphic (the preview poster).
+  const press = pressBeat(ph, 0.22, 700);
   const hold = ph.outroStart - ph.introEnd;
   // A cursor demonstrates the tap when the hold has room for its whole visit.
   const demo = press.pressMs - POINTER_LEAD_MS >= ph.introEnd + 40 && press.pressMs + POINTER_TAIL_MS <= ph.outroStart - 20;
-  const pressAt = demo ? press : pressBeat(ph, 0.3, 1000);
 
   const pieces: Piece[] = [];
   pieces.push(...toggleButton({
@@ -529,24 +537,23 @@ function redSubscribeButton(input: GraphicBuildInput): GraphicBuildResult {
     exit: { move: combine(shrink(0.92), fade()), beat: outroSpan(ph, 0, 0.7) },
     fadeIn: introSpan(ph, 0, 0.9),
     fadeOut: outroSpan(ph, 0, 0.7),
-    press: pressAt,
+    press: press,
     settleRise: 8 * u,
-    shadow: softShadow(u, 0.24),
     plateClip,
     ring: true,
     language: ctx.language,
   }));
   pieces.push(...tag(ctx, tagged, top + height + RED.tagGap * u, 0.4));
   if (demo && hold > 0) {
-    const target = { x: buttonCentre.x + width * 0.18, y: buttonCentre.y + height * 0.12 };
-    pieces.push(...pointerTap({ id: "pointer", z: 4, target, approach: { dx: 150 * u, dy: 120 * u }, tapMs: pressAt.pressMs, size: RED.cursor * u, fill: "#FFFFFF", outline: "#111111", rippleColour: contrastText(ctx.accent), rippleRadius: 46 * u }));
+    const target = { x: buttonCentre.x + width * 0.34, y: buttonCentre.y + height * 0.16 };
+    pieces.push(...pointerTap({ id: "pointer", z: 4, target, approach: { dx: 150 * u, dy: 120 * u }, tapMs: press.pressMs, size: RED.cursor * u, fill: "#FFFFFF", outline: "#111111", rippleColour: contrastText(ctx.accent), rippleRadius: 46 * u }));
   }
   return { pieces, box: restBox(pieces, input.measure, ph, centre) };
 }
 
 // ——— Smile seal ———
 
-const SEAL = { width: 440, radius: 34, border: 12, padTop: 50, face: 150, faceGap: 22, channel: 42, channelMin: 30, tabGap: 24, tab: 82, tabRadius: 18, label: 36, labelMin: 24, tabPadX: 30, overhang: 24, detailGap: 16, detail: 28, detailMin: 22, padBottom: 34, bell: 96, glyph: 44, tilt: -9 } as const;
+const SEAL = { width: 440, radius: 34, border: 12, padTop: 50, face: 150, faceGap: 22, channel: 42, channelMin: 30, tabGap: 24, tab: 82, tabRadius: 18, label: 36, labelMin: 24, tabPadX: 28, tabInset: 20, detailGap: 16, detail: 28, detailMin: 22, padBottom: 34, bell: 96, glyph: 44, tilt: -9 } as const;
 
 /** An arch: a half-disc top on a rectangle with rounded bottom corners, `width` wide, `height` tall, top-left at (x, y). */
 function archPath(x: number, y: number, width: number, height: number, corner: number): PathCmd[] {
@@ -585,8 +592,8 @@ function smileSeal(input: GraphicBuildInput): GraphicBuildResult {
   const inner = width - 2 * 40 * u;
   const channel = block(ctx, ctx.channel, ctx.title, SEAL.channel, SEAL.channelMin, inner);
   const detail = block(ctx, ctx.detail, ctx.body, SEAL.detail, SEAL.detailMin, inner);
-  const tabMax = width + 2 * SEAL.overhang * u;
-  const states = buttonStates(ctx, { size: SEAL.label, min: SEAL.labelMin, maxInner: tabMax - 2 * SEAL.tabPadX * u - 40 * u, idleFill: ctx.accent, doneFill: quietPlate(ctx, ctx.panel, 0.24), doneInk: ctx.ink, doneGlyph: icon("check", 34 * u).body });
+  const tabMax = width - 2 * SEAL.tabInset * u;
+  const states = buttonStates(ctx, { size: SEAL.label, min: SEAL.labelMin, maxInner: tabMax - 2 * SEAL.tabPadX * u - 40 * u, idleFill: ctx.accent, doneFill: quietPlate(ctx, ctx.panel, 0.24), doneInk: ctx.ink, doneGlyph: icon("check", 40 * u).body });
   const labelWidth = Math.max(stateWidth(states.idle, 34 * u, 10 * u), stateWidth(states.done, 34 * u, 10 * u));
   const tabWidth = Math.min(tabMax, Math.max(260 * u, labelWidth + 2 * SEAL.tabPadX * u));
 
@@ -605,14 +612,12 @@ function smileSeal(input: GraphicBuildInput): GraphicBuildResult {
   const seal = { x: centre.x, y: centre.y };
 
   // The seal and its sticker edge land tilted and settle upright; content arrives once it is still.
-  const landing: Step = { move: { pose: { scale: 0.6, dy: 30 * u }, ease: "outBack", fadeShare: 0 }, beat: introSpan(ph, 0, 0.55) };
-  const drop: Step = { move: { pose: { dy: 60 * u, scale: 0.96 }, ease: "in", fadeShare: 0 }, beat: outroSpan(ph, 0.45, 1) };
+  // Both stay opaque (a fading body would show the edge's shadow through it): they pop and shrink.
+  const landing: Step = { move: { ...popOpaque(0), pose: { scale: 0, opacity: 1, dy: 30 * u } }, beat: introSpan(ph, 0, 0.55) };
+  const drop: Step = { move: { ...shrinkOpaque(), pose: { scale: 0, opacity: 1, dy: 60 * u } }, beat: outroSpan(ph, 0.5, 0.94) };
+  const sealEnd = drop.beat.startMs + drop.beat.durMs;
   const tilt = (track: Track): Track => ({ ...track, rz: [[landing.beat.startMs, SEAL.tilt], [landing.beat.startMs + landing.beat.durMs, 0, "outBack"], [drop.beat.startMs, 0], [drop.beat.startMs + drop.beat.durMs, 6, "in"]] });
   const sealGeometry = moveTrack(seal, landing, drop);
-  const edgeFadeIn = introSpan(ph, 0, 0.12);
-  const bodyFadeIn = introSpan(ph, 0.12, 0.24);
-  const bodyFadeOut = outroSpan(ph, 0.56, 0.78);
-  const edgeFadeOut = outroSpan(ph, 0.78, 1);
   const border = SEAL.border * u;
   const pieces: Piece[] = [];
   pieces.push({
@@ -620,8 +625,8 @@ function smileSeal(input: GraphicBuildInput): GraphicBuildResult {
     kind: "shape",
     z: 0,
     fromMs: input.fromMs,
-    toMs: input.toMs,
-    track: tilt({ ...sealGeometry, o: fadeFrames(edgeFadeIn, edgeFadeOut) }),
+    toMs: sealEnd,
+    track: tilt(sealGeometry),
     origin: originFor(seal, seal),
     path: archPath(left - border - centre.x, top - border - centre.y, width + 2 * border, height + 2 * border, (SEAL.radius + SEAL.border) * u),
     fill: { colour: ctx.ink },
@@ -632,8 +637,8 @@ function smileSeal(input: GraphicBuildInput): GraphicBuildResult {
     kind: "shape",
     z: 1,
     fromMs: input.fromMs,
-    toMs: input.toMs,
-    track: tilt({ ...sealGeometry, o: fadeFrames(bodyFadeIn, bodyFadeOut) }),
+    toMs: sealEnd,
+    track: tilt(sealGeometry),
     path: archPath(left - centre.x, top - centre.y, width, height, SEAL.radius * u),
     fill: { colour: ctx.panel },
   });
@@ -676,13 +681,16 @@ function smileSeal(input: GraphicBuildInput): GraphicBuildResult {
   const bellStart = press.settleMs;
   const bellEnd = Math.min(bellStart + 360, bellOut.startMs);
   if (bellEnd - bellStart > 80) {
-    const bell = { x: tabCentre.x + tabWidth / 2 - 8 * u, y: tabCentre.y - (SEAL.tab / 2) * u - 30 * u };
-    const bellPop: Step = { move: { pose: { scale: 0.3, opacity: 1 }, ease: "outBack", fadeShare: 0 }, beat: { startMs: bellStart, durMs: bellEnd - bellStart } };
-    const geometry = { ...moveTrack(bell, bellPop, { move: shrink(0.7), beat: bellOut }), rz: [[bellStart, -24], [bellEnd, 12, "outBack"]] as Frames };
-    const out = bellOut;
-    const half = (second: boolean): Beat => ({ startMs: out.startMs + (second ? out.durMs / 2 : 0), durMs: out.durMs / 2 });
-    pieces.push({ id: "bell:sticker", kind: "shape", z: 5, fromMs: bellStart, toMs: input.toMs, track: { ...geometry, o: [[half(true).startMs, 1], [out.startMs + out.durMs, 0]] }, path: ellipsePath(0, 0, (SEAL.bell / 2) * u), fill: { colour: ctx.ink }, shadows: [{ dx: 0, dy: 6 * u, blur: 10 * u, colour: "#000000", alpha: 0.2 }] });
-    pieces.push({ id: "bell", kind: "shape", z: 6, fromMs: bellStart, toMs: input.toMs, track: { ...geometry, o: [[out.startMs, 1], [half(false).startMs + half(false).durMs, 0]] }, path: actionGlyph("bell", SEAL.glyph * u), fill: { colour: ctx.accent } });
+    // On the arch's right shoulder, level with the face, clear of every line of text.
+    const shoulderY = face.y - 10 * u;
+    const archCentreY = top + width / 2;
+    const reachX = Math.sqrt(Math.max(0, (width / 2) ** 2 - Math.max(0, archCentreY - shoulderY) ** 2));
+    const bell = { x: centre.x + reachX - 6 * u, y: shoulderY };
+    const bellPop: Step = { move: popOpaque(0), beat: { startMs: bellStart, durMs: bellEnd - bellStart } };
+    // Opaque throughout: it crosses the seal's edge, over the edge's shadow, so it pops and shrinks.
+    const geometry = { ...moveTrack(bell, bellPop, { move: shrinkOpaque(), beat: bellOut }), rz: [[bellStart, -24], [bellEnd, 12, "outBack"]] as Frames };
+    pieces.push({ id: "bell:sticker", kind: "shape", z: 5, fromMs: bellStart, toMs: bellOut.startMs + bellOut.durMs, track: geometry, path: ellipsePath(0, 0, (SEAL.bell / 2) * u), fill: { colour: ctx.ink } });
+    pieces.push({ id: "bell", kind: "shape", z: 6, fromMs: bellStart, toMs: bellOut.startMs + bellOut.durMs, track: geometry, path: actionGlyph("bell", SEAL.glyph * u), fill: { colour: ctx.accent } });
   }
   return { pieces, box: restBox(pieces, input.measure, ph, centre) };
 }
@@ -786,7 +794,7 @@ function outlineSubscribe(input: GraphicBuildInput): GraphicBuildResult {
   const capExit: Step = { move: shrink(0.6), beat: capOut };
   const capGeometry = withPress(moveTrack(capCentre, capEnter, capExit), press, 0.95);
   const half = (beat: Beat, second: boolean): Beat => ({ startMs: beat.startMs + (second ? beat.durMs / 2 : 0), durMs: beat.durMs / 2 });
-  pieces.push({ id: "cap", kind: "shape", z: 2, fromMs: input.fromMs, toMs: input.toMs, track: { ...capGeometry, o: fadeFrames(half(capIn, false), half(capOut, true)) }, path: ellipsePath(0, 0, cap / 2), fill: { colour: ctx.accent }, shadows: [softShadow(u, 0.22)] });
+  pieces.push({ id: "cap", kind: "shape", z: 2, fromMs: input.fromMs, toMs: input.toMs, track: { ...capGeometry, o: fadeFrames(half(capIn, false), half(capOut, true)) }, path: ellipsePath(0, 0, cap / 2), fill: { colour: ctx.accent } });
   const capInk = contrastText(ctx.accent);
   const knob = { x: capCentre.x, y: capCentre.y - OUTLINE.bell * 0.38 * u };
   const bellTrack = moveTrack(knob, { move: aboutCentre(capEnter.move, knob, capCentre), beat: capIn }, { move: aboutCentre(capExit.move, knob, capCentre), beat: capOut });

@@ -85,6 +85,9 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
 }
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
+/** A display name as server-rendered HTML text ("Like & subscribe" → "Like &amp; subscribe"). */
+const escapeHtml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
 const template = motionGraphicTemplates[0]!;
 const placed = (templateId: string, overrides: Partial<StudioMotionGraphic> = {}) => studioMotionGraphicSchema.parse({ id: "g1", templateId, startSec: 2, endSec: 6, ...overrides });
 
@@ -232,7 +235,7 @@ describe("Graphics panel", () => {
     const html = render(<GraphicsPanel />);
     expect(html).toContain("Search motion graphic templates");
     expect(html).toContain(">All<");
-    for (const entry of motionGraphicTemplates) expect(html).toContain(`Add ${entry.name}`);
+    for (const entry of motionGraphicTemplates) expect(html).toContain(`Add ${escapeHtml(entry.name)}`);
     expect(html).not.toContain(`needs ${PLAN_CATALOG.creator.name}`);
   });
 
@@ -249,7 +252,7 @@ describe("Graphics panel", () => {
       const html = render(<GraphicsPanel />);
       expect(html).toContain("Hide captions");
       expect(html).toContain("When motion graphics are on screen");
-      expect(html).toContain(`${entry.name} content`);
+      expect(html).toContain(`${escapeHtml(entry.name)} content`);
       for (const field of family.fields) {
         expect(html).toContain(`>${field.label}<`);
         if (field.kind === "multiline") expect(html).toContain(`id="graphic-field-g1-${field.key}"`);
