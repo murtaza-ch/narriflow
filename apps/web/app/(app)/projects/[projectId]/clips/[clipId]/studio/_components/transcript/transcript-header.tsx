@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { Box, chakra, Flex, Input, Menu, Portal, Text, Tooltip, VisuallyHidden } from "@chakra-ui/react";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { ArrowLeftRight, Check, ChevronDown, ChevronUp, Copy, Download, Search, SlidersHorizontal, X } from "lucide-react";
@@ -148,12 +148,25 @@ const COPIED_MS = 1200;
 
 /**
  * The header's hover label: a small dark-Studio bubble under the button. `triggerId` lets it share its
- * trigger with a menu or popover (Chakra's pattern for a tooltip on a menu trigger).
+ * trigger with a menu or popover (Chakra's pattern for a tooltip on a menu trigger). `wrap` puts a
+ * popover's trigger OUTSIDE the tooltip's: the popover finds its button by its own
+ * `data-scope="popover"` / `data-ownedby` attributes, and the outer trigger's attributes win the merge.
  */
-function HeaderTooltip({ label, triggerId, children }: { label: string; triggerId?: string; children: ReactNode }) {
+function HeaderTooltip({
+  label,
+  triggerId,
+  wrap,
+  children,
+}: {
+  label: string;
+  triggerId?: string;
+  wrap?: (tooltipTrigger: ReactElement) => ReactNode;
+  children: ReactNode;
+}) {
+  const tooltipTrigger = <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>;
   return (
     <Tooltip.Root openDelay={300} closeDelay={0} positioning={{ placement: "bottom" }} ids={triggerId ? { trigger: triggerId } : undefined}>
-      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      {wrap ? wrap(tooltipTrigger) : tooltipTrigger}
       <Portal>
         <Tooltip.Positioner className="dark" data-theme="dark">
           <Tooltip.Content bg="studio.raised" color="studio.fg" px="2.5" py="1.5" borderRadius="8px" fontSize="12px" fontWeight="500" boxShadow="none" css={{ "--tooltip-bg": "var(--chakra-colors-studio-raised)" }}>
@@ -212,13 +225,11 @@ function Tools({ tools }: { tools: TranscriptTools }) {
         </Portal>
       </Menu.Root>
       <TranscriptSettings
-        trigger={(triggerId, trigger) => (
-          <HeaderTooltip label="Subtitle settings" triggerId={triggerId}>
-            {trigger(
-              <HeaderIconButton label="Subtitle settings">
-                <SlidersHorizontal size={15} />
-              </HeaderIconButton>,
-            )}
+        trigger={(triggerId, asTrigger) => (
+          <HeaderTooltip label="Subtitle settings" triggerId={triggerId} wrap={asTrigger}>
+            <HeaderIconButton label="Subtitle settings">
+              <SlidersHorizontal size={15} />
+            </HeaderIconButton>
           </HeaderTooltip>
         )}
       />
