@@ -2418,7 +2418,8 @@ function insertedBaseAnchors(blocks: readonly SceneBlock[]) {
   return [...blocks]
     .sort((left, right) => left.anchorSec - right.anchorSec || left.id.localeCompare(right.id))
     .map((block) => {
-      const baseAnchorSec = block.anchorSec - insertedBeforeSec;
+      // Whole milliseconds, as every edited time: subtraction leaves float noise a word on the anchor would fall before.
+      const baseAnchorSec = Math.round((block.anchorSec - insertedBeforeSec) * 1000) / 1000;
       insertedBeforeSec += block.durationSec;
       return { block, baseAnchorSec };
     });
@@ -2657,7 +2658,7 @@ export function deriveCaptionLines(document: EditorDocument, options: { readonly
     language: options.language ?? null,
   });
   if (!grouped) return [];
-  boundCaptionCues(grouped.layers);
+  boundCaptionCues(grouped.layers, grouped.limits);
   const totalDurationSec = editedTimeMap.editedDurationSec +
     document.sceneBlocks.reduce((total, block) => total + block.durationSec, 0);
   const anchors = insertedBaseAnchors(document.sceneBlocks);
@@ -2694,10 +2695,12 @@ export function captionCueText(words: readonly CompositionCaptionWord[]) {
 }
 
 /** When a caption word stops being the active word. Burned-in text events
- * and subtitle cue ends both use it, bounded by the cue window when supplied. */
+ * and subtitle cue ends both use it, bounded by the cue window when supplied.
+ * A zero-length last word still shows for 50 ms; a window cut short at a hard
+ * boundary (`windowEnd`) ends there, so the word keeps its side of it. */
 export function captionWordSegmentEnd(words: readonly CompositionCaptionWord[], index: number, cueEndSec = Number.POSITIVE_INFINITY) {
   const word = words[index]!;
-  return Math.min(cueEndSec, index + 1 < words.length ? words[index + 1]!.startSec : Math.max(word.endSec, word.startSec + 0.05));
+  return Math.min(cueEndSec, index + 1 < words.length ? words[index + 1]!.startSec : word.endSec > word.startSec ? word.endSec : word.startSec + 0.05);
 }
 
 /** A cue's text is visible from its first word until its last word's segment
@@ -2808,10 +2811,14 @@ interface GroupedCaptionCues {
    * more than one part only when tied cues share it (`shareTiedCues`).
    */
   readonly sources: (readonly CaptionLineSource[] | null)[];
+  /** Parallel to `layers`: when each word is spoken until, on the edited clock (its window may end sooner). */
+  readonly spoken: (readonly number[])[];
   readonly pending: PendingCaptionCue[];
   readonly emojis: readonly PendingCaptionEmoji[];
   readonly language: string | null;
   readonly emphasisWords: readonly string[] | undefined;
+  /** Where cues may not join or reach across: the clip end, scenes and cuts. */
+  readonly limits: CaptionCueLimits;
 }
 
 /** Where a transcript cue's words come from: an utterance's position in the slice and its word indices. */
@@ -2918,7 +2925,7 @@ function groupCaptionTokensWithMerges(
 function captionLayersForTarget(input: CaptionCuesInput): CompositionCaptionVisualLayer[] {
   const grouped = groupCaptionCues(input);
   return grouped
-    ? finalizeCaptionLayers(grouped.layers, grouped.pending, grouped.emojis, input.document, grouped.language, grouped.emphasisWords)
+    ? finalizeCaptionLayers(grouped.layers, grouped.pending, grouped.emojis, input.document, grouped.language, grouped.emphasisWords, grouped.limits)
     : [];
 }
 
@@ -2954,6 +2961,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
   const punctuation = preset.punctuation !== false;
   const layers: CompositionCaptionVisualLayer[] = [];
   const sources: (readonly CaptionLineSource[] | null)[] = [];
+  const spoken: (readonly number[])[] = [];
   const pending: PendingCaptionCue[] = [];
   const pendingEmojis: PendingCaptionEmoji[] = [];
   // Where cues may not join or reach across (`shareTiedCues`, `joinShortCues`): the clip end, each
@@ -2963,7 +2971,19 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
     anchors: insertedBaseAnchors(document.sceneBlocks),
     cuts: editedTimeMap.segments.slice(1).map((segment) => segment.editedStartSec),
   };
-  const timed = (cues: GroupedCaptionCues) => joinShortCues(shareTiedCues(cues, cueLimits), cueLimits);
+  const timed = (cues: Omit<GroupedCaptionCues, "limits">) => joinShortCues(shareTiedCues({ ...cues, limits: cueLimits }, cueLimits), cueLimits);
+  // A word keeps its side of every hard boundary: its window ends at the first one after its start,
+  // unless it is spoken across it.
+  const windowEnd = (startSec: number, endSec: number, padded: number) =>
+    Math.min(padded, ...hardBoundaries(cueLimits).filter((at) => at > startSec + 1e-9 && at >= endSec - 1e-9));
+  // A cue lasts 0.1 s or to its last word's end, within its words' windows. When a hard boundary inside
+  // it comes before its last word, that word cannot borrow time from the other side: the cue runs to
+  // the end of its window.
+  const cueEnd = (startSec: number, last: { readonly startSec: number; readonly endSec: number }, wordEnds: readonly number[]) => {
+    const end = Math.min(Math.max(startSec + 0.1, last.endSec), Math.max(...wordEnds));
+    const afterBoundary = hardBoundaries(cueLimits).some((at) => at > startSec + 1e-9 && at <= last.startSec + 1e-9);
+    return afterBoundary ? Math.max(end, wordEnds[wordEnds.length - 1]!) : end;
+  };
   let previousEndSec: number | null = null;
   const pauseBefore = (startSec: number, endSec: number) => {
     const pause = previousEndSec === null ? 0 : Math.max(0, startSec - previousEndSec);
@@ -3001,10 +3021,10 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
       for (const [groupIndex, range] of groups.entries()) {
         const group = visibleWords.slice(range.start, range.end);
         const startSec = group[0]!.word.startSec;
-        const endSec = Math.max(
-          startSec + 0.1,
-          group[group.length - 1]!.word.endSec,
-        );
+        const wordEnds = group.map((entry, index) => windowEnd(entry.word.startSec, entry.word.endSec, index + 1 < group.length
+          ? Math.max(entry.word.startSec + 0.05, group[index + 1]!.word.startSec)
+          : Math.max(entry.word.startSec + 0.1, entry.word.endSec)));
+        const endSec = cueEnd(startSec, group[group.length - 1]!.word, wordEnds);
         pending.push({
           layerIndex: layers.length,
           emphasis: emphasis.slice(range.start, range.end),
@@ -3012,6 +3032,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
           speaker: null,
         });
         sources.push(null);
+        spoken.push(group.map((entry) => entry.word.endSec));
         layers.push({
           id: `layer:caption:dub:${segmentIndex}:${groupIndex}:${target.id}`,
           kind: "caption",
@@ -3026,10 +3047,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
             text: entry.formatted,
             ...(entry.word.spaceBefore === undefined ? {} : { spaceBefore: entry.word.spaceBefore }),
             startSec: entry.word.startSec,
-            endSec:
-              index + 1 < group.length
-                ? Math.max(entry.word.startSec + 0.05, group[index + 1]!.word.startSec)
-                : Math.max(entry.word.startSec + 0.1, entry.word.endSec),
+            endSec: wordEnds[index]!,
           })),
           emojis: [],
           preset,
@@ -3038,7 +3056,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
       }
     }
     // Dub captions are in another language: Clip Emphasis Words do not apply.
-    return timed({ layers, sources, pending, emojis: dubCaptionEmojis(document, editedTimeMap), language, emphasisWords: undefined });
+    return timed({ layers, sources, spoken, pending, emojis: dubCaptionEmojis(document, editedTimeMap), language, emphasisWords: undefined });
   }
 
   const emojisByWord = captionEmojisByWord(document);
@@ -3105,10 +3123,10 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
         const group = visibleWords.slice(range.start, range.end);
         const cueIndex = layers.length;
         const startSec = group[0]!.range.startSec;
-        const endSec = Math.max(
-          startSec + 0.1,
-          group[group.length - 1]!.range.endSec,
-        );
+        const wordEnds = group.map((entry, index) => windowEnd(entry.range.startSec, entry.range.endSec, index + 1 < group.length
+          ? Math.max(entry.range.startSec + 0.05, group[index + 1]!.range.startSec)
+          : Math.max(entry.range.startSec + 0.1, entry.range.endSec)));
+        const endSec = cueEnd(startSec, group[group.length - 1]!.range, wordEnds);
         group.forEach((entry, wordIndex) => {
           if (entry.emoji) pendingEmojis.push({ layerIndex: cueIndex, wordIndex, ref: entry.emoji });
         });
@@ -3119,6 +3137,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
           speaker: utterance.speaker,
         });
         sources.push([{ utterance: utterancePosition, words: group.map((entry) => entry.wordIndex) }]);
+        spoken.push(group.map((entry) => entry.range.endSec));
         layers.push({
           id: `layer:caption:${utterance.index}:${groupIndex}:${target.id}`,
           kind: "caption",
@@ -3133,10 +3152,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
             text: entry.formatted,
             ...(entry.word.spaceBefore === undefined ? {} : { spaceBefore: entry.word.spaceBefore }),
             startSec: entry.range.startSec,
-            endSec:
-              index + 1 < group.length
-                ? Math.max(entry.range.startSec + 0.05, group[index + 1]!.range.startSec)
-                : Math.max(entry.range.startSec + 0.1, entry.range.endSec),
+            endSec: wordEnds[index]!,
           })),
           emojis: [],
           preset,
@@ -3175,6 +3191,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
       speaker: utterance.speaker,
     });
     sources.push([{ utterance: utterancePosition, words: [] }]);
+    spoken.push([range.endSec]);
     layers.push({
       id: `layer:caption:${utterance.index}:0:${target.id}`,
       kind: "caption",
@@ -3198,7 +3215,7 @@ function groupCaptionCues(input: CaptionCuesInput): GroupedCaptionCues | null {
     });
   }
 
-  return timed({ layers, sources, pending, emojis: pendingEmojis, language, emphasisWords: document.emphasisWords });
+  return timed({ layers, sources, spoken, pending, emojis: pendingEmojis, language, emphasisWords: document.emphasisWords });
 }
 
 /**
@@ -3221,12 +3238,46 @@ interface CaptionCueLimits {
 const hardBoundaries = (limits: CaptionCueLimits) => [...limits.anchors.map((anchor) => anchor.baseAnchorSec), ...limits.cuts];
 
 /**
- * Whether a hard boundary separates a cue (`start`, drawn until `end`) from the cue after it (from
- * `nextStart`): one after the first cue's start, between its end and the next one's start. A boundary
- * the first cue already spans does not; one at the next cue's start does.
+ * The side of the hard boundaries a cue's words are on: from the last boundary at or before its start
+ * to the first after it that its words' windows do not cross. A cue joins only a neighbour inside it,
+ * so no word shows on the other side of a scene or a cut.
  */
-const separated = (limits: CaptionCueLimits, start: number, end: number, nextStart: number) =>
-  hardBoundaries(limits).some((at) => at > start + 1e-9 && at >= end - 1e-9 && at <= nextStart + 1e-9);
+function cueSide(limits: CaptionCueLimits, startSec: number, spokenUntil: readonly number[]): { readonly fromSec: number; readonly untilSec: number; readonly reach: number } {
+  const reach = Math.max(startSec, ...spokenUntil);
+  const boundaries = hardBoundaries(limits);
+  return {
+    fromSec: Math.max(Number.NEGATIVE_INFINITY, ...boundaries.filter((at) => at <= startSec + 1e-9)),
+    untilSec: Math.min(Number.POSITIVE_INFINITY, ...boundaries.filter((at) => at > startSec + 1e-9 && at >= reach - 1e-9)),
+    reach,
+  };
+}
+
+/**
+ * Whether cue `at` may join the next (or previous) cue. A scene cuts a joined cue into pieces that show
+ * only the words whose windows reach them, so the neighbour need only share its side: start before it
+ * ends (or reach into where it starts). A cut does not cut a cue: its text shows whole across the
+ * joint, so no joint may come between the short cue's words and the far end of the neighbour.
+ */
+function mayJoin(limits: CaptionCueLimits, bounded: readonly CompositionCaptionVisualLayer[], spoken: readonly (readonly number[])[], at: number, toward: "next" | "previous"): boolean {
+  const layer = bounded[at]!;
+  const neighbourAt = toward === "next" ? at + 1 : at - 1;
+  const neighbour = bounded[neighbourAt];
+  if (!neighbour) return false;
+  const startSec = layer.activeRange.startSec;
+  const side = cueSide(limits, startSec, spoken[at]!);
+  const onSide = toward === "next"
+    ? neighbour.activeRange.startSec >= startSec && neighbour.activeRange.startSec < side.untilSec - 1e-9
+    : neighbour.activeRange.endSec > side.fromSec + 1e-9;
+  if (!onSide) return false;
+  // Earlier and later of the two: a joint between them that the earlier one's words are not spoken
+  // up to, or that the later one starts after, would put words on its other side.
+  const [early, late] = toward === "next" ? [at, neighbourAt] : [neighbourAt, at];
+  const earlyStart = bounded[early]!.activeRange.startSec;
+  const earlyReach = Math.max(earlyStart, ...spoken[early]!);
+  const lateStart = bounded[late]!.activeRange.startSec;
+  const lateEnd = bounded[late]!.activeRange.endSec;
+  return !limits.cuts.some((joint) => joint > earlyStart + 1e-9 && joint < lateEnd - 1e-9 && (joint >= earlyReach - 1e-9 || joint <= lateStart + 1e-9));
+}
 
 /** Whole milliseconds: two cues start together when theirs are equal, as Word Keys and the grouping compare them. */
 const startMs = (sec: number) => Math.round(sec * 1000);
@@ -3279,9 +3330,12 @@ function shareTiedCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
 function joinCaptionCues(grouped: GroupedCaptionCues, first: number, last: number): GroupedCaptionCues {
   const run = grouped.layers.slice(first, last + 1);
   const offsets = run.map((_, position) => run.slice(0, position).reduce((sum, layer) => sum + layer.words.length, 0));
-  // A cue is drawn until its last word's window ends: that word holds the latest end of them all.
+  // A cue is drawn until its last word's window ends: that word holds the latest end of them all,
+  // up to the first hard boundary after it, so it keeps its side.
   const words = run.flatMap((layer) => layer.words);
-  const latest = Math.max(...words.map((word) => word.endSec));
+  const lastWord = words[words.length - 1]!;
+  const side = Math.min(...hardBoundaries(grouped.limits).filter((at) => at > lastWord.startSec + 1e-9 && at >= lastWord.endSec - 1e-9));
+  const latest = Math.max(lastWord.endSec, Math.min(side, Math.max(...words.map((word) => word.endSec))));
   const joined: CompositionCaptionVisualLayer = {
     ...run[0]!,
     activeRange: { startSec: run[0]!.activeRange.startSec, endSec: Math.max(...run.map((layer) => layer.activeRange.endSec)) },
@@ -3312,11 +3366,64 @@ function joinCaptionCues(grouped: GroupedCaptionCues, first: number, last: numbe
     ...grouped,
     layers: [...grouped.layers.slice(0, first), joined, ...grouped.layers.slice(last + 1)].map((layer, index) => (layer.cueIndex === index ? layer : { ...layer, cueIndex: index })),
     sources: [...grouped.sources.slice(0, first), source, ...grouped.sources.slice(last + 1)],
+    spoken: [...grouped.spoken.slice(0, first), grouped.spoken.slice(first, last + 1).flat(), ...grouped.spoken.slice(last + 1)],
     pending: [...grouped.pending.slice(0, first), cue, ...grouped.pending.slice(last + 1)].map((entry) =>
       entry.layerIndex === null || entry === cue ? entry : { ...entry, layerIndex: renumber(entry.layerIndex) }),
     emojis: grouped.emojis.map((emoji) => {
       if (!("layerIndex" in emoji)) return emoji;
       if (emoji.layerIndex >= first && emoji.layerIndex <= last) return { ...emoji, layerIndex: first, wordIndex: emoji.wordIndex + offsets[emoji.layerIndex - first]! };
+      return { ...emoji, layerIndex: renumber(emoji.layerIndex) };
+    }),
+  };
+}
+
+/**
+ * Cue `at` as two cues, the second from its word `split`: words, sources, scoring and emojis divided
+ * there. Used where a scene or a cut's joint falls inside a cue and the words after it would lose their time.
+ */
+function splitCaptionCue(grouped: GroupedCaptionCues, at: number, split: number): GroupedCaptionCues {
+  const layer = grouped.layers[at]!;
+  // The first ends where its own words' windows do, on their side of the joint.
+  const firstWords = layer.words.slice(0, split);
+  const first: CompositionCaptionVisualLayer = {
+    ...layer,
+    activeRange: { startSec: layer.activeRange.startSec, endSec: Math.min(layer.activeRange.endSec, Math.max(...firstWords.map((word) => word.endSec))) },
+    words: firstWords,
+  };
+  const second: CompositionCaptionVisualLayer = {
+    ...layer,
+    id: `${layer.id}:after-cut`,
+    activeRange: { startSec: layer.words[split]!.startSec, endSec: layer.activeRange.endSec },
+    words: layer.words.slice(split),
+  };
+  // Parts hold the cue's words in order; an untimed part is one word.
+  const parts = grouped.sources[at];
+  const divided: [CaptionLineSource[], CaptionLineSource[]] | null = parts
+    ? parts.reduce<{ seen: number; halves: [CaptionLineSource[], CaptionLineSource[]] }>((state, part) => {
+        const count = Math.max(1, part.words.length);
+        const before = Math.max(0, Math.min(count, split - state.seen));
+        if (before > 0) state.halves[0].push(part.words.length === 0 ? part : { ...part, words: part.words.slice(0, before) });
+        if (before < count) state.halves[1].push(part.words.length === 0 ? part : { ...part, words: part.words.slice(before) });
+        state.seen += count;
+        return state;
+      }, { seen: 0, halves: [[], []] }).halves
+    : null;
+  const cue = grouped.pending[at]!;
+  const renumber = (index: number) => (index > at ? index + 1 : index);
+  return {
+    ...grouped,
+    layers: [...grouped.layers.slice(0, at), first, second, ...grouped.layers.slice(at + 1)].map((entry, index) => (entry.cueIndex === index ? entry : { ...entry, cueIndex: index })),
+    sources: [...grouped.sources.slice(0, at), divided?.[0] ?? null, divided?.[1] ?? null, ...grouped.sources.slice(at + 1)],
+    spoken: [...grouped.spoken.slice(0, at), grouped.spoken[at]!.slice(0, split), grouped.spoken[at]!.slice(split), ...grouped.spoken.slice(at + 1)],
+    pending: [
+      ...grouped.pending.slice(0, at).map((entry) => (entry.layerIndex === null ? entry : { ...entry, layerIndex: renumber(entry.layerIndex) })),
+      { ...cue, emphasis: cue.emphasis.slice(0, split), blockWords: cue.blockWords.slice(0, split) },
+      { ...cue, layerIndex: at + 1, emphasis: cue.emphasis.slice(split), blockWords: cue.blockWords.slice(split) },
+      ...grouped.pending.slice(at + 1).map((entry) => (entry.layerIndex === null ? entry : { ...entry, layerIndex: renumber(entry.layerIndex) })),
+    ],
+    emojis: grouped.emojis.map((emoji) => {
+      if (!("layerIndex" in emoji)) return emoji;
+      if (emoji.layerIndex === at) return emoji.wordIndex < split ? emoji : { ...emoji, layerIndex: at + 1, wordIndex: emoji.wordIndex - split };
       return { ...emoji, layerIndex: renumber(emoji.layerIndex) };
     }),
   };
@@ -3330,7 +3437,8 @@ function joinCaptionCues(grouped: GroupedCaptionCues, first: number, last: numbe
  * around it, forward then backward, never past a neighbour, a scene, a cut or the clip end, so no other
  * caption stays on through a pause. Without that room (fast speech, a tie) it joins the next cue, so
  * their words show together over the combined window, else the one before; never across a scene or a
- * cut. Otherwise it stays as it is. A cue the clip end cuts short stays too.
+ * cut. Otherwise it stays as it is. A cue the clip end cuts short stays too. A cue that spans a scene
+ * or a cut and would leave the words after it no time is first split there, so they keep their side.
  */
 function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): GroupedCaptionCues {
   let current = grouped;
@@ -3338,9 +3446,22 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
   const kept = new Set<CompositionCaptionVisualLayer>();
   /** How often each cue was stretched: each stretch makes one piece last, so at most twice. */
   const stretched = new Map<string, number>();
-  for (;;) {
+  /** Cues split apart (by id, first then second): they are never joined back. */
+  const apart = new Set<string>();
+  const split = (grouped: GroupedCaptionCues, index: number, word: number) => {
+    const next = splitCaptionCue(grouped, index, word);
+    apart.add(`${next.layers[index]!.id} ${next.layers[index + 1]!.id}`);
+    return next;
+  };
+  const joinable = (bounded: readonly CompositionCaptionVisualLayer[], at: number, toward: "next" | "previous") => {
+    const [early, late] = toward === "next" ? [bounded[at], bounded[at + 1]] : [bounded[at - 1], bounded[at]];
+    return early !== undefined && late !== undefined && !apart.has(`${early.id} ${late.id}`) && mayJoin(limits, bounded, current.spoken, at, toward);
+  };
+  // Every step joins, splits once at a joint, stretches a piece or settles a cue; this bounds them
+  // all, so a cue model that cannot settle still exports.
+  for (let step = 0; step < 8 * grouped.layers.length + 16; step++) {
     const bounded = current.layers.map((layer) => ({ ...layer }));
-    boundCaptionCues(bounded);
+    boundCaptionCues(bounded, limits);
     let changed = false;
     for (let at = 0; at < bounded.length && !changed; at++) {
       const layer = bounded[at]!;
@@ -3356,11 +3477,22 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
             const range = captionCueVisibleRange(cue, Number.POSITIVE_INFINITY);
             const cutByClipEnd = slice.endSec >= limits.endSec - 1e-9 && range.endSec >= slice.outputRange.endSec - 1e-9;
             const lasts = range.endSec - range.startSec >= MIN_CAPTION_CUE_SEC - 1e-9 || cutByClipEnd;
-            return [{ startSec: slice.startSec, endSec: slice.endSec, words: captionCueSliceWords(layer, slice), lasts }];
+            // Where it is drawn, on the base clock: from its first word, to its last word's end.
+            const drawnStart = range.startSec - slice.shiftSec;
+            const drawnEnd = range.endSec - slice.shiftSec;
+            return [{ startSec: slice.startSec, endSec: slice.endSec, drawnStart, drawnEnd, words: captionCueSliceWords(layer, slice), lasts }];
           })
         : [];
       const reached = new Set(pieces.flatMap((piece) => (piece.lasts ? piece.words : [])));
-      const stranded = layer.words.flatMap((_, word) => (reached.has(word) ? [] : [word]));
+      // A word between hard boundaries closer than MIN_CAPTION_CUE_SEC cannot last that long on its side: it stays as it is.
+      const boxed = (word: number) => {
+        const wordStart = current.layers[at]!.words[word]!.startSec;
+        const all = hardBoundaries(limits);
+        const from = Math.max(0, ...all.filter((boundary) => boundary <= wordStart + 1e-9));
+        const until = Math.min(limits.endSec, ...all.filter((boundary) => boundary > wordStart + 1e-9));
+        return until - from < MIN_CAPTION_CUE_SEC - 1e-9;
+      };
+      const stranded = layer.words.flatMap((_, word) => (reached.has(word) || boxed(word) ? [] : [word]));
       if (stranded.length === 0) continue;
       const firstPiece = pieces[0];
       const lastPiece = pieces.at(-1);
@@ -3370,30 +3502,46 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
       const previous = bounded[at - 1];
       const boundaries = hardBoundaries(limits);
       const original = current.layers[at]!;
+      // Stranded words after a scene or a cut's joint inside the cue: they become a cue of their own.
+      const joint = [...boundaries].sort((left, right) => left - right).find((at) => at > original.activeRange.startSec + 1e-9 && stranded.some((word) => original.words[word]!.startSec >= at - 1e-9));
+      const splitWord = joint === undefined ? -1 : original.words.findIndex((word) => word.startSec >= joint - 1e-9);
+      if (splitWord > 0 && original.words[0]!.startSec < joint! - 1e-9) {
+        // The words after it may start with the next cue: they take turns with it, as ties do.
+        current = shareTiedCues(split(current, at, splitWord), limits);
+        changed = true;
+        continue;
+      }
       const times = stretched.get(original.id) ?? 0;
       // Free time around the stranded piece, never past a neighbour, a scene, a cut or the clip end:
       // the last piece forward from its start, else the first backward from its end.
       const room = times > pieces.length ? undefined : [inLast ? lastPiece ?? null : undefined, inFirst ? firstPiece ?? null : undefined].flatMap((piece) => {
         if (piece === undefined) return [];
-        const pieceStart = piece?.startSec ?? startSec;
-        const pieceEnd = piece?.endSec ?? startSec;
+        const pieceStart = piece?.drawnStart ?? startSec;
+        const pieceEnd = piece?.drawnEnd ?? startSec;
         const low = piece === null || piece === firstPiece
           ? Math.max(0, previous?.activeRange.endSec ?? 0, ...boundaries.filter((boundary) => boundary <= pieceStart + 1e-9))
           : pieceStart;
         const high = piece === null || piece === lastPiece
           ? Math.min(limits.endSec, next?.activeRange.startSec ?? Number.POSITIVE_INFINITY, ...boundaries.filter((boundary) => boundary > pieceStart + 1e-9))
-          : pieceEnd;
-        return high - low >= MIN_CAPTION_CUE_SEC - 1e-9 ? [{ pieceStart, low, high }] : [];
+          : Math.min(pieceEnd, ...boundaries.filter((boundary) => boundary > pieceStart + 1e-9));
+        // The piece's own first and last words: the ones its window starts and ends with.
+        const firstWord = piece === null ? 0 : piece.words[0]!;
+        const lastWord = piece === null ? original.words.length - 1 : piece.words[piece.words.length - 1]!;
+        if (high - low >= MIN_CAPTION_CUE_SEC - 1e-9) return [{ pieceStart, low, high, toClipEnd: false, firstWord, lastWord }];
+        // Less than that before the clip end: it runs to the end, which then cuts it short.
+        const last = piece === null || piece === lastPiece;
+        return last && high >= limits.endSec - 1e-9 && pieceEnd < high - 1e-9 ? [{ pieceStart, low, high, toClipEnd: true, firstWord, lastWord }] : [];
       })[0];
       if (room) {
         // Forward first; what the next boundary leaves short comes from before it (whole milliseconds).
-        const { pieceStart, low, high } = room;
-        const from = Math.ceil(Math.max(low, Math.min(pieceStart, high - MIN_CAPTION_CUE_SEC)) * 1000 - 1e-6) / 1000;
-        const until = Math.round((from + MIN_CAPTION_CUE_SEC) * 1000) / 1000;
+        const { pieceStart, low, high, toClipEnd, firstWord, lastWord } = room;
+        const from = toClipEnd ? pieceStart : Math.ceil(Math.max(low, Math.min(pieceStart, high - MIN_CAPTION_CUE_SEC)) * 1000 - 1e-6) / 1000;
+        // Rounded to whole milliseconds, but never past the room: boundaries carry float noise.
+        const until = toClipEnd ? high : Math.min(high, Math.round((from + MIN_CAPTION_CUE_SEC) * 1000) / 1000);
         const words = original.words.map((word, index) => ({
           ...word,
-          ...(index === 0 && from < word.startSec ? { startSec: from } : {}),
-          ...(index === original.words.length - 1 ? { endSec: Math.max(word.endSec, until) } : {}),
+          ...(index === firstWord && from < word.startSec ? { startSec: from } : {}),
+          ...(index === lastWord ? { endSec: Math.max(word.endSec, until) } : {}),
         }));
         const longer = {
           ...original,
@@ -3402,20 +3550,39 @@ function joinShortCues(grouped: GroupedCaptionCues, limits: CaptionCueLimits): G
         };
         current = { ...current, layers: current.layers.map((entry, index) => (index === at ? longer : entry)) };
         stretched.set(original.id, times + 1);
-      } else if (inLast && next && next.activeRange.startSec >= startSec && !separated(limits, startSec, layer.activeRange.endSec, next.activeRange.startSec)) {
-        // No free time (fast speech, a tie): its words show with the next cue's.
+      } else if (inLast && joinable(bounded, at, "next")) {
+        // No free time (fast speech, a tie): its words show with the next cue's, on their side.
         current = joinCaptionCues(current, at, at + 1);
-      } else if (inFirst && previous && !separated(limits, previous.activeRange.startSec, previous.activeRange.endSec, startSec)) {
+      } else if (inFirst && joinable(bounded, at, "previous")) {
         current = joinCaptionCues(current, at - 1, at);
-      } else kept.add(original);
+      } else {
+        // A neighbour on its side that spans a cut is split at the joint, and the short cue may then join
+        // the half on its side; else it stays as it is.
+        const side = cueSide(limits, startSec, current.spoken[at]!);
+        const splitAt = (index: number, keep: (joint: number) => boolean) => {
+          const neighbour = current.layers[index];
+          if (!neighbour) return -1;
+          const joint = limits.cuts.find((cut) => keep(cut) && neighbour.words[0]!.startSec < cut - 1e-9 && neighbour.words.some((word) => word.startSec >= cut - 1e-9));
+          return joint === undefined ? -1 : neighbour.words.findIndex((word) => word.startSec >= joint - 1e-9);
+        };
+        const nextSplit = inLast && next && next.activeRange.startSec >= startSec && next.activeRange.startSec < side.untilSec - 1e-9
+          ? splitAt(at + 1, (joint) => joint >= side.reach - 1e-9 && joint > startSec + 1e-9)
+          : -1;
+        const previousSplit = nextSplit < 0 && inFirst && previous ? splitAt(at - 1, (joint) => joint <= startSec + 1e-9) : -1;
+        if (nextSplit > 0) current = split(current, at + 1, nextSplit);
+        else if (previousSplit > 0) current = split(current, at - 1, previousSplit);
+        else kept.add(original);
+      }
       changed = true;
     }
     if (!changed) return current;
   }
+  console.warn(JSON.stringify({ level: "warn", message: "caption_short_cues_unsettled", cues: current.layers.length }));
+  return current;
 }
 
 /** Bounds each cue to its successor, in place: one caption line owns each instant in both preview and export. */
-function boundCaptionCues(layers: CompositionCaptionVisualLayer[]): void {
+function boundCaptionCues(layers: CompositionCaptionVisualLayer[], limits: CaptionCueLimits): void {
   // Provider word windows and the minimum cue duration may overlap the next utterance.
   for (let index = 0; index + 1 < layers.length; index++) {
     const layer = layers[index]!;
@@ -3429,12 +3596,14 @@ function boundCaptionCues(layers: CompositionCaptionVisualLayer[]): void {
     let before = layer.activeRange.endSec;
     // A provider can put a zero-duration final word exactly on the next
     // utterance's onset. Reserve its minimum display window before that
-    // handoff instead of dropping the word or painting two cues together.
+    // handoff instead of dropping the word or painting two cues together;
+    // never across a scene or a cut it follows, so it keeps its side.
     const words = [...layer.words];
     for (let at = words.length - 1; at >= 0; at--) {
       const word = words[at]!;
       if (word.startSec >= before) {
-        words[at] = { ...word, startSec: Math.max(layer.activeRange.startSec, before - 0.05) };
+        const side = Math.max(...hardBoundaries(limits).filter((boundary) => boundary <= word.startSec + 1e-9), Number.NEGATIVE_INFINITY);
+        words[at] = { ...word, startSec: Math.max(layer.activeRange.startSec, side, before - 0.05) };
       }
       before = words[at]!.startSec;
     }
@@ -3453,8 +3622,9 @@ function finalizeCaptionLayers(
   document: EditorDocument,
   language: string | null,
   emphasisWords: readonly string[] | undefined,
+  limits: CaptionCueLimits,
 ): CompositionCaptionVisualLayer[] {
-  boundCaptionCues(layers);
+  boundCaptionCues(layers, limits);
   const emojiWords = attachCaptionEmojis(layers, emojis);
   const preset = document.captionPreset;
   if ((!preset.dynamic && !preset.scene) || pending.length === 0) return numberCaptionCues(layers.filter(captionLayerCanShow));

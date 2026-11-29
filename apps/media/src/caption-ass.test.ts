@@ -321,16 +321,20 @@ describe("classic preset snapshot", () => {
 });
 
 /** Classic captions, one word per cue, planned and written as ASS; every Dialogue event with its plain text. */
-function tiedCaptions(lines: Array<Array<[string, number, number]>>, options: { clipEndSec: number; sceneAnchors?: number[]; animation?: string }) {
+function tiedCaptions(
+  lines: Array<Array<[string, number, number]>>,
+  options: { clipEndSec: number; sceneAnchors?: number[]; animation?: string; wordsPerCue?: number; cuts?: Array<[number, number]> },
+) {
   const document = editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: options.clipEndSec,
-    captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none", ...(options.animation ? { animation: options.animation } : {}) }),
+    captionPreset: captionPresetSchema.parse({ wordsPerCue: options.wordsPerCue ?? 1, textTransform: "none", ...(options.animation ? { animation: options.animation } : {}) }),
     transcriptSlice: lines.map((words, index) => ({
       index, speaker: index, speakerLabel: `Speaker ${index + 1}`, startSec: words[0]![1], endSec: Math.max(...words.map(([, , end]) => end)),
       text: words.map(([word]) => word).join(" "), confidence: 1,
       words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
     })),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null,
+    deletedRanges: (options.cuts ?? []).map(([startSec, endSec]) => ({ startSec, endSec })),
     sceneBlocks: (options.sceneAnchors ?? []).map((anchorSec, at) => ({
       schemaVersion: 1, id: `8ab9d330-688f-4574-932c-27ac6612450${at}`, anchorSec, durationSec: 1,
       content: { kind: "color", color: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,
@@ -401,4 +405,43 @@ test("tied cues with less than a centisecond each before a scene are each painte
   const srt = formatSubtitles(cues, "srt");
   expect(srt).toContain("00:00:01,940 --> 00:00:02,000\nYeah");
   expect(formatSubtitles(cues, "vtt")).toContain("00:00:01.940 --> 00:00:02.000\nYeah");
+});
+
+/** The frames (k / fps s) on which an ASS event showing `word` is painted. */
+const framesAt = (events: ReturnType<typeof tiedCaptions>["events"], word: string, fps: number) =>
+  Array.from({ length: fps * 8 }, (_, frame) => frame / fps).filter((at) =>
+    events.some((event) => event.text.split(" ").includes(word) && event.startSec <= at && at < event.endSec));
+
+describe("a caption never joins or shows across a cut or a scene", () => {
+  // "old" ends before the boundary at 2.000 s and "new" starts after it: "new" takes over there, and
+  // "old", too short alone, joins "Before" on its own side.
+  const before: Array<[string, number, number]> = [["Before", 1.75, 1.98], ["old", 1.98, 1.995]];
+  const cases: Array<{ label: string; next: [string, number, number]; cuts?: Array<[number, number]>; sceneAnchors?: number[]; takeover: number }> = [
+    { label: "a cut from 2 s to 3 s", next: ["new", 3.021, 3.3], cuts: [[2, 3]], takeover: 2.021 },
+    { label: "a one-second scene at 2 s", next: ["new", 2.021, 2.3], sceneAnchors: [2], takeover: 3.021 },
+  ];
+  for (const { label, next, cuts, sceneAnchors, takeover } of cases) {
+    test(label, () => {
+      const { events, cues } = tiedCaptions([before, [next]], { clipEndSec: 4, cuts, sceneAnchors, animation: "none" });
+      const ms = (sec: number) => Math.round(sec * 1000) / 1000;
+      expect(cues.map((cue) => [cue.text, ms(cue.startSec), ms(cue.endSec)])).toEqual([["Before old", 1.75, 2], ["new", takeover, ms(takeover + 0.279)]]);
+      for (const fps of [24, 25, 30, 60]) {
+        expect(framesAt(events, "old", fps).every((at) => at < 2)).toBe(true);
+        for (const word of ["Before", "old", "new"]) expect([word, fps, framesAt(events, word, fps).length > 0]).toEqual([word, fps, true]);
+      }
+    });
+  }
+
+  test("a word kept after a cut keeps its side of the joint and paints at every frame rate", () => {
+    // The cut keeps 164 ms of "finished"; it and "Fine" both start on the joint (0.493 s edited), after a scene at 0.479 s.
+    const { events, cues } = tiedCaptions([[["We", 0.488, 0.55], ["finished", 0.595, 0.8]], [["Fine", 0.625, 0.83]]], {
+      clipEndSec: 2, wordsPerCue: 2, cuts: [[0.493, 0.636]], sceneAnchors: [0.479], animation: "none",
+    });
+    // "finished" is drawn from the joint on, never before it.
+    const finished = cues.find((cue) => cue.text.split(" ").includes("finished"))!;
+    expect(finished.startSec).toBeGreaterThanOrEqual(1.493 - 1e-9);
+    for (const fps of [24, 25, 30, 60]) {
+      for (const word of ["finished", "Fine"]) expect([word, fps, framesAt(events, word, fps).length > 0]).toEqual([word, fps, true]);
+    }
+  });
 });

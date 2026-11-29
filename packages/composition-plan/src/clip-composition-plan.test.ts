@@ -3885,7 +3885,8 @@ describe("Clip Composition Plan", () => {
       anchor: { xPct: 42, yPct: 72 },
       words: [
         { text: "ONE", startSec: 0.5, endSec: 1 },
-        { text: "TWO", startSec: 1, endSec: 3 },
+        // "two" ends at 1.5, before the cut's joint at 2: its window keeps that side of it.
+        { text: "TWO", startSec: 1, endSec: 2 },
         { text: "FOUR", startSec: 3, endSec: 4 },
       ],
     });

@@ -3,10 +3,15 @@ import { deriveCaptionCues, formatSubtitles, MIN_CAPTION_CUE_SEC } from "@narrif
 import {
   applyEditorAction,
   applyWithHistory,
+  buildClipCutPlan,
   captionPresetSchema,
   createEditorHistory,
   editorDocumentSchema,
   joinTranscriptWords,
+  normalizeDeletedRanges,
+  sourceRangeToEdited,
+  sourceToEdited,
+  sourceWordToEdited,
   studioEditsSchema,
   undoEditor,
   type EditorDocument,
@@ -50,6 +55,15 @@ const TICK_SEEDS = [
  * no row showed, and ten spread across the rest.
  */
 const SHORT_CUE_SEEDS = [20329176, 20261542, 20271315, 20281149, 20291173, 20301254, 20311199, 20321164, 20331076, 20340773, 20350724];
+/**
+ * Seeds that failed on 47fe51a53 once the generator made cuts (4,130 of the first 20,000, 94 of them in
+ * the first DOCUMENTS): a word shown across a cut or a scene it ends before, joined across one, or
+ * lost after a cut's joint. Twenty spread across the rest.
+ */
+const CUT_SEEDS = [
+  20261545, 20262527, 20263545, 20264463, 20265484, 20266471, 20267412, 20268389, 20269397, 20270339,
+  20271338, 20272317, 20273386, 20274357, 20275261, 20276329, 20277321, 20278256, 20279190, 20280045
+];
 
 /** mulberry32: a small fixed-seed PRNG, so every run generates the same documents. */
 function random(seed: number) {
@@ -77,7 +91,39 @@ const round = (sec: number) => Math.round(sec * 1000) / 1000;
  * utterance and across two), pauses; a clip end with a tail or tight against the last words; Scene
  * Blocks between, inside and just after tied words; 1-5 words per cue; and a few captions merged by hand.
  */
-function generatedDocument(rand: Random): EditorDocument {
+/**
+ * Up to two cuts, from their own PRNG so a document without cuts is the one this seed always made:
+ * inside a word (keeping both ends of it), over a word's start (keeping its tail), between words,
+ * ending on a tied or near-tied start (the joint lands there), or a long one.
+ */
+function generatedCuts(cutRand: Random | null, slice: readonly TranscriptUtterance[], clipEndSec: number): { startSec: number; endSec: number }[] {
+  if (!cutRand || cutRand.next() < 0.5) return [];
+  const words = slice.flatMap((line) => line.words);
+  const starts = words.map((word) => word.startSec);
+  const nearTied = starts.filter((start) => starts.some((other) => other !== start && Math.abs(other - start) <= 0.0021) || starts.filter((other) => other === start).length > 1);
+  const cuts = Array.from({ length: 1 + cutRand.int(2) }, () => {
+    const kind = cutRand.next();
+    const word = words.length > 0 ? cutRand.pick(words) : null;
+    if (!word) return null;
+    const length = word.endSec - word.startSec;
+    if (kind < 0.25 && length >= 0.03) return [word.startSec + length * (0.1 + cutRand.next() * 0.3), word.startSec + length * (0.5 + cutRand.next() * 0.4)];
+    if (kind < 0.45) return [word.startSec - 0.02 - cutRand.next() * 0.2, word.startSec + length * cutRand.next() * 0.6];
+    if (kind < 0.65) {
+      const next = words.filter((other) => other.startSec > word.endSec).sort((left, right) => left.startSec - right.startSec)[0];
+      return next ? [word.endSec + 0.001, Math.max(word.endSec + 0.002, next.startSec - cutRand.pick([0, 0.001, 0.01]))] : null;
+    }
+    if (kind < 0.85 && nearTied.length > 0) {
+      const at = cutRand.pick(nearTied);
+      return [at - 0.03 - cutRand.next() * 0.3, at + cutRand.pick([0, 0, 0.001, 0.002])];
+    }
+    return [word.startSec, word.startSec + 0.3 + cutRand.next() * 0.7];
+  }).flatMap((range) => (range ? [{ startSec: round(Math.max(0, range[0]!)), endSec: round(Math.min(clipEndSec, range[1]!)) }] : []))
+    .filter((range) => range.endSec > range.startSec);
+  return normalizeDeletedRanges(cuts, { startSec: 0, endSec: clipEndSec });
+}
+
+/** `cutRand` null: no cuts, the documents seeds pinned before cuts were generated were found on. */
+function generatedDocument(rand: Random, cutRand: Random | null): EditorDocument {
   const slice: TranscriptUtterance[] = [];
   let t = 0.2;
   const utterances = 1 + rand.int(4);
@@ -122,12 +168,20 @@ function generatedDocument(rand: Random): EditorDocument {
   const clipEndSec = rand.next() < 0.4 ? round(lastEnd + rand.pick([0, 0.001, 0.002, 0.005, 0.02])) : round(t + 1);
   const timed = slice.flatMap((line) => line.words);
   const tiedStarts = timed.filter((word, at) => timed.some((other, to) => to !== at && other.startSec === word.startSec)).map((word) => word.startSec);
-  const anchors = Array.from({ length: rand.int(3) }, () => {
+  const deletedRanges = generatedCuts(cutRand, slice, clipEndSec);
+  const cutMap = buildClipCutPlan(deletedRanges, { startSec: 0, endSec: clipEndSec }).map;
+  // Picked on the source clock and mapped onto the edited one, where scenes are anchored.
+  const sourceAnchors = Array.from({ length: rand.int(3) }, () => {
     // On a tied start or just after it, inside the tied words' turns.
     if (tiedStarts.length > 0 && rand.next() < 0.4) return round(rand.pick(tiedStarts) + rand.pick([0, 0.001, 0.002, 0.01, 0.03, 0.049]));
     const word = timed.length > 0 && rand.next() < 0.5 ? rand.pick(timed) : null;
     return round(word ? (word.startSec + word.endSec) / 2 : 0.1 + rand.next() * (clipEndSec - 0.2));
   }).filter((anchor) => anchor > 0 && anchor < clipEndSec);
+  // A scene right at a cut's joint, or a few milliseconds either side of it.
+  const joints = cutMap.segments.slice(1).map((segment) => segment.editedStartSec);
+  const jointAnchors = cutRand && joints.length > 0 && cutRand.next() < 0.5 ? [round(cutRand.pick(joints) + cutRand.pick([0, 0, 0.001, 0.003, -0.003]))] : [];
+  const anchors = [...sourceAnchors.map((anchor) => (deletedRanges.length > 0 ? round(sourceToEdited(cutMap, anchor)) : anchor)), ...jointAnchors]
+    .filter((anchor) => anchor > 0 && anchor < cutMap.editedDurationSec);
   // Anchors are on the edited timeline: each scene moves the ones after it by its duration.
   let inserted = 0;
   const scenes = [...new Set(anchors)].sort((left, right) => left - right).map((sourceSec, at) => {
@@ -144,7 +198,7 @@ function generatedDocument(rand: Random): EditorDocument {
     captionPreset: captionPresetSchema.parse({ wordsPerCue: 1 + rand.int(5), textTransform: "none" }),
     transcriptSlice: slice,
     studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
-    brollUrl: null, deletedRanges: [],
+    brollUrl: null, deletedRanges,
     sceneBlocks: scenes,
   });
   let merged = document;
@@ -244,21 +298,27 @@ const assSec = (sec: number) => Math.max(0, Math.round(sec * 100)) / 100;
  * are less than MIN_CAPTION_CUE_SEC apart, as no cue can last that long there without crossing a scene.
  */
 function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel[], fail: (invariant: string, detail: string) => void) {
-  // Scene anchors on the clip's own (base) clock, and where the clip ends on the composition clock.
-  const length = document.clipEndSec - document.clipStartSec;
-  const anchors: number[] = [];
+  // The edited (base) clock: cuts removed, before scenes. Scene anchors on it, the cuts' joints, and
+  // where the clip ends on the composition clock.
+  const map = buildClipCutPlan(document.deletedRanges, { startSec: document.clipStartSec, endSec: document.clipEndSec }).map;
+  const length = map.editedDurationSec;
+  const anchors: { at: number; durationSec: number }[] = [];
   let inserted = 0;
   for (const block of [...document.sceneBlocks].sort((left, right) => left.anchorSec - right.anchorSec)) {
-    anchors.push(block.anchorSec - inserted);
+    anchors.push({ at: Math.round((block.anchorSec - inserted) * 1000) / 1000, durationSec: block.durationSec });
     if (block.anchorSec - inserted < length) inserted += block.durationSec;
   }
   const clipEnd = length + inserted;
-  const edges = [0, ...anchors, length].sort((left, right) => left - right);
-  const boxed = (startSec: number) => {
-    const at = startSec - document.clipStartSec;
-    const after = edges.findIndex((edge) => edge > at);
+  const joints = map.segments.slice(1).map((segment) => segment.editedStartSec);
+  const hard = [...anchors.map((anchor) => anchor.at), ...joints].sort((left, right) => left - right);
+  const sceneAt = new Set(anchors.map((anchor) => anchor.at));
+  const edges = [0, ...hard, length].sort((left, right) => left - right);
+  const boxed = (editedStart: number) => {
+    const after = edges.findIndex((edge) => edge > editedStart);
     return after > 0 && edges[after]! - edges[after - 1]! < MIN_CAPTION_CUE_SEC;
   };
+  /** A base instant just before any scene anchored there, on the composition clock. */
+  const outputBefore = (sec: number) => sec + anchors.reduce((sum, anchor) => (anchor.at < sec - 1e-9 ? sum + anchor.durationSec : sum), 0);
   const cutShort = (row: CaptionRowModel) => row.endSec >= clipEnd - 1e-6;
   const lasting = rows.filter((row) => Math.round(row.endSec * 1000) > Math.round(row.startSec * 1000));
   const long = new Set(rows.filter((row) => row.endSec - row.startSec >= MIN_CAPTION_CUE_SEC - 1e-9 || cutShort(row)).flatMap(idsOf));
@@ -267,22 +327,57 @@ function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel
     const [from, to] = [assSec(row.startSec), assSec(row.endSec)];
     return Math.ceil(from * fps - 1e-9) / fps < to - 1e-9;
   }).flatMap(idsOf)));
-  const check = (id: string, label: string, startSec: number) => {
-    if (boxed(startSec)) return;
+  const check = (id: string, label: string, editedStart: number) => {
+    if (boxed(editedStart)) return;
     if (!long.has(id)) return fail("f", `${label} is in no row of ${MIN_CAPTION_CUE_SEC * 1000} ms: ${rows.filter((row) => idsOf(row).includes(id)).map((row) => `${row.startSec}-${row.endSec}`).join(", ") || "none"}`);
     FRAME_RATES.forEach((fps, at) => {
       if (!painted[at]!.has(id)) fail("f", `${label} is painted on no frame at ${fps} fps`);
     });
   };
+  /** A retained word's or untimed utterance's range on the edited clock; null when it is cut. */
+  const edited = (id: string) => {
+    const [utterance, at] = id.split(":").map(Number) as [number, number | undefined];
+    const line = document.transcriptSlice[utterance]!;
+    return at === undefined ? sourceRangeToEdited(map, line) : sourceWordToEdited(map, line.words[at]!);
+  };
   document.transcriptSlice.forEach((line, utterance) => {
     if (line.words.length === 0) {
-      if (line.startSec < document.clipEndSec && /[a-z]/.test(line.text)) check(`${utterance}`, `untimed "${line.text}"`, line.startSec);
+      const range = edited(`${utterance}`);
+      if (range && /[a-z]/.test(line.text)) check(`${utterance}`, `untimed "${line.text}"`, range.startSec);
       return;
     }
     line.words.forEach((word, at) => {
-      if (word.startSec < document.clipEndSec && /[a-z]/.test(word.word)) check(`${utterance}:${at}`, timed(word), word.startSec);
+      const range = edited(`${utterance}:${at}`);
+      if (range && /[a-z]/.test(word.word)) check(`${utterance}:${at}`, timed(word), range.startSec);
     });
   });
+  // (h) a word keeps its side of every hard boundary (a scene anchor, a cut's joint). Its boundary is
+  // the first one after its start and at or after its end. No row shows it after that boundary, and no
+  // row runs past it unless one of its words is still being spoken there. No row shows it with a word
+  // that starts after a scene it ends before, or with another utterance's word that starts after its
+  // cut: a cue of one utterance may span a cut, as edited time runs on across it, but never a join.
+  for (const row of rows) {
+    if (row.source.words.length === 0) continue;
+    // Rows over one window are one cue joined across utterances: its words together.
+    const cue = rows.filter((other) => other.startSec === row.startSec && other.endSec === row.endSec);
+    const shown = cue.flatMap(idsOf).flatMap((id) => {
+      const range = edited(id);
+      return range ? [{ id, ...range }] : [];
+    });
+    for (const word of shown.filter((entry) => idsOf(row).includes(entry.id))) {
+      const boundary = hard.find((at) => at > word.startSec + 1e-9 && at >= word.endSec - 1e-9);
+      if (boundary === undefined) continue;
+      const until = outputBefore(boundary);
+      const label = `${word.id}@${word.startSec}-${word.endSec}`;
+      if (row.startSec >= until - 1e-6) fail("h", `${label} shows after the boundary at ${boundary} (row ${row.startSec}-${row.endSec})`);
+      else if (shown.some((other) => other.startSec >= boundary - 1e-9 && (sceneAt.has(boundary) || other.id.split(":")[0] !== word.id.split(":")[0]))) {
+        fail("h", `${label} shares a row with a word after the boundary at ${boundary} (row "${row.text}")`);
+      }
+      else if (row.endSec > until + 0.001 && !shown.some((other) => other.endSec > boundary + 1e-9 || other.startSec >= boundary - 1e-9)) {
+        fail("h", `${label} runs past the boundary at ${boundary} to ${row.endSec} (row "${row.text}")`);
+      }
+    }
+  }
   const cues = deriveCaptionCues(document, { ignoreVisibility: true, language: "en" });
   const rowText = lasting.map((row) => row.text).join("\n");
   for (const [name, text] of Object.entries({ SRT: formatSubtitles(cues, "srt"), VTT: formatSubtitles(cues, "vtt") })) {
@@ -388,10 +483,10 @@ function rowEditOperation(rand: Random, seed: number, step: number, document: Ed
 }
 
 /** The invariants broken by the operations on one seed's document, as readable lines. */
-function invariantFailures(seed: number): string[] {
+function invariantFailures(seed: number, cuts = true): string[] {
   const rand = random(seed);
   const failures: string[] = [];
-  let document = generatedDocument(rand);
+  let document = generatedDocument(rand, cuts ? random(seed ^ 0x5bd1e995) : null);
   const baseFail = (invariant: string, detail: string) => failures.push(`seed ${seed} base (${invariant}): ${detail}`);
   const baseRows = captionRows(document, "en");
   checkCopy(document, baseRows, baseFail);
@@ -456,7 +551,7 @@ function invariantFailures(seed: number): string[] {
       line.words.forEach((word, at) => {
         if (!current(word.word)) return;
         if (visible.has(`${utterance}:${at}`)) shownMarkers += ` ${word.word}`;
-        else if (word.startSec < after.clipEndSec) fail("a", `replacement word "${word.word}" at ${word.startSec}-${word.endSec} is not in the rows`);
+        else if (sourceWordToEdited(buildClipCutPlan(after.deletedRanges, { startSec: after.clipStartSec, endSec: after.clipEndSec }).map, word)) fail("a", `replacement word "${word.word}" at ${word.startSec}-${word.endSec} is not in the rows`);
       });
     });
     const cues = deriveCaptionCues(after, { ignoreVisibility: true, language: "en" });
@@ -477,8 +572,10 @@ describe("transcript operations on seeded random documents", () => {
   test(
     `${DOCUMENTS} documents and the seeds a sweep found keep every invariant through Replace All, Apply and row edits`,
     () => {
-      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...FOUND_SEEDS, ...TICK_SEEDS, ...SHORT_CUE_SEEDS];
-      expect(seeds.flatMap(invariantFailures)).toEqual([]);
+      // Seeds pinned before cuts were generated keep their documents: without cuts.
+      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...CUT_SEEDS];
+      const uncut = [...FOUND_SEEDS, ...TICK_SEEDS, ...SHORT_CUE_SEEDS];
+      expect([...seeds.flatMap((seed) => invariantFailures(seed)), ...uncut.flatMap((seed) => invariantFailures(seed, false))]).toEqual([]);
     },
     Math.max(5_000, DOCUMENTS * 20),
   );

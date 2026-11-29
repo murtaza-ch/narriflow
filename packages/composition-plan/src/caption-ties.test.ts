@@ -91,10 +91,15 @@ describe("tied words in captions", () => {
     test(`a tie at a scene boundary (${anchor} s) keeps every word`, () => {
       const words: Word[][] = [[["a", 0.5, 0.8], ["b", 1, 1], ["c", 1, 1.3], ["d", 1.5, 1.8]]];
       const { burned } = expectEveryWord(documentOf(words, { wordsPerCue: 1, sceneAnchors: [anchor] }), words);
-      // The tied pair is on one side of the scene together, never split by it.
-      for (const layer of burned) {
-        const texts = layer.words.map((word) => word.text);
-        expect(texts.includes("b")).toBe(texts.includes("c"));
+      // Each word keeps its side of the scene: the zero-length "b" never shows after one that starts
+      // after it, and "c", spoken across it, shows on both sides with "b" before it.
+      const after = burned.filter((layer) => layer.activeRange.startSec >= anchor + 1 - 1e-9).map((layer) => layer.words.map((word) => word.text));
+      const before = burned.filter((layer) => layer.activeRange.startSec < anchor).map((layer) => layer.words.map((word) => word.text));
+      if (anchor === 1) expect(after.some((texts) => texts.includes("b") && texts.includes("c"))).toBe(true);
+      else {
+        expect(after.some((texts) => texts.includes("b"))).toBe(false);
+        expect(before.some((texts) => texts.includes("b") && texts.includes("c"))).toBe(true);
+        expect(after.some((texts) => texts.includes("c"))).toBe(true);
       }
     });
   }
@@ -159,12 +164,13 @@ describe("tied words in captions", () => {
     expect(alone).toMatchObject({ text: "hello there", endSec: 1.9 });
   });
 
-  test("a short piece with free time after it takes that time rather than joining the next cue", () => {
-    // "b" starts after a scene at 1.07 that leaves its cue 30 ms there; "then" is 2 s away.
+  test("a word after a scene inside its cue keeps a window of its own there, and does not join the next cue", () => {
+    // "b" starts after a scene at 1.07, near its cue's end; "then" is 2 s away. "a", spoken before the
+    // scene, keeps its side of it; "b" shows for its own 100 ms after it.
     const words: Word[][] = [[["a", 1, 1.05], ["b", 1.08, 1.09]], [["then", 3, 3.3]]];
     const { cues } = expectEveryWord(documentOf(words, { wordsPerCue: 2, sceneAnchors: [1.07] }), words);
     const ms = (sec: number) => Math.round(sec * 1000) / 1000;
-    expect(cues.map((cue) => [cue.text, ms(cue.startSec), ms(cue.endSec)])).toEqual([["a", 1, 1.07], ["a b", 2.07, 2.13], ["then", 4, 4.3]]);
+    expect(cues.map((cue) => [cue.text, ms(cue.startSec), ms(cue.endSec)])).toEqual([["a", 1, 1.07], ["b", 2.08, 2.18], ["then", 4, 4.3]]);
   });
 
   test("tied cues with no time around them share one cue, listed in a row per utterance", () => {
