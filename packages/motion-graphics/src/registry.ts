@@ -4,6 +4,7 @@ import { commentCardProgram } from "./families/comment-card";
 import { duoColumnsProgram } from "./families/duo-columns";
 import { followCardProgram } from "./families/follow-card";
 import { horizontalBarsProgram } from "./families/horizontal-bars";
+import { identityLabelProgram } from "./families/identity-label";
 import { imagePostProgram } from "./families/image-post";
 import { imageSequenceProgram } from "./families/image-sequence";
 import { metricCardProgram } from "./families/metric-card";
@@ -31,6 +32,7 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     reviewCardProgram,
     chatPairProgram,
     imageSequenceProgram,
+    identityLabelProgram,
   ].map((program) => [program.family, program]),
 );
 

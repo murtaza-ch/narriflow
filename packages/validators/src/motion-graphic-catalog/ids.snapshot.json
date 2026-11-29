@@ -38,5 +38,16 @@
   "image-carousel-classic",
   "card-swap-classic",
   "image-story-classic",
-  "fast-cut-classic"
+  "fast-cut-classic",
+  "identity-label-selected-speaker",
+  "identity-label-profile-tab-name",
+  "identity-label-chevron-speaker",
+  "identity-label-split-label-identity",
+  "identity-label-marker-name-patch",
+  "identity-label-sticky-note-identity",
+  "identity-label-three-strip-identity",
+  "identity-label-icon-rail-identity",
+  "identity-label-outline-shelf-identity",
+  "identity-label-guest-browser-badge",
+  "identity-label-episode-guest-capsule"
 ]
