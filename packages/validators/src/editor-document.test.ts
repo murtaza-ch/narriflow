@@ -1305,6 +1305,28 @@ describe("motion graphic ripple", () => {
     expect(graphics(next)).toEqual([{ id: "g0", startSec: 15, endSec: 15.4 }]);
   });
 
+  test("a partly cut graphic that was already shorter than 1 s is floored to 1 s", () => {
+    // [5,5.4) === source [15,15.4); cutting source [15.2,16) leaves 0.2 s, floored to 1 s.
+    const next = applyEditorAction(withGraphics([5, 5.4]), { type: "deleteRange", range: { startSec: 15.2, endSec: 16 } });
+    expect(graphics(next)).toEqual([{ id: "g0", startSec: 5, endSec: 6 }]);
+  });
+
+  test("a graphic ending exactly at a cut is not stretched when the cut is reverted", () => {
+    // [0,1) === source [10,11); cut source [11,20) right after it.
+    const deleted = applyEditorAction(withGraphics([0, 1]), { type: "deleteRange", range: { startSec: 11, endSec: 20 } });
+    expect(graphics(deleted)).toEqual([{ id: "g0", startSec: 0, endSec: 1 }]);
+    const reverted = applyEditorAction(deleted, { type: "revertRange", range: { startSec: 11, endSec: 20 } });
+    expect(graphics(reverted)).toEqual([{ id: "g0", startSec: 0, endSec: 1 }]);
+  });
+
+  test("a graphic starting exactly at a cut stays on the footage after it when the cut is reverted", () => {
+    // Cut source [11,20); the edited instant 1 now plays source 20, so a graphic at [1,3) covers source [20,22).
+    const deleted = applyEditorAction(withGraphics([0, 0.5]), { type: "deleteRange", range: { startSec: 11, endSec: 20 } });
+    const placed = { ...deleted, studioEdits: { ...deleted.studioEdits, motionGraphics: [{ ...deleted.studioEdits.motionGraphics[0]!, id: "g1", startSec: 1, endSec: 3 }] } };
+    const reverted = applyEditorAction(placed, { type: "revertRange", range: { startSec: 11, endSec: 20 } });
+    expect(graphics(reverted)).toEqual([{ id: "g1", startSec: 10, endSec: 12 }]);
+  });
+
   test("a graphic entirely inside a cut, or trimmed out of the clip, is dropped", () => {
     const cut = applyEditorAction(withGraphics([5, 8], [20, 22]), { type: "deleteRange", range: { startSec: 14, endSec: 20 } });
     expect(graphics(cut)).toEqual([{ id: "g1", startSec: 14, endSec: 16 }]);

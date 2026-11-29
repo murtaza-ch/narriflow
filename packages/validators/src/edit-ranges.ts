@@ -200,6 +200,20 @@ export function editedToSource(map: EditedTimeMap, editedSec: number): number {
 }
 
 /**
+ * Edited → source seconds for the EXCLUSIVE end of a half-open edited range. Same as
+ * `editedToSource`, except an instant exactly on a cut maps to the end of the kept segment before
+ * it (left affinity), so a range ending at a cut never claims footage after the cut.
+ */
+export function editedEndToSource(map: EditedTimeMap, editedSec: number): number {
+  for (let i = 0; i < map.segments.length - 1; i += 1) {
+    const segment = map.segments[i]!;
+    const length = segment.sourceEndSec - segment.sourceStartSec;
+    if (Math.abs(editedSec - (segment.editedStartSec + length)) < 1e-9) return segment.sourceEndSec;
+  }
+  return editedToSource(map, editedSec);
+}
+
+/**
  * Remove `restored` from a deleted-range set (the Revert action): overlapping
  * deletions shrink or split; everything else passes through. Output is
  * normalized against the same window.

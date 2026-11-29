@@ -13,6 +13,7 @@ import { joinTranscriptWords } from "./text-script";
 import {
   buildClipCutPlan,
   deletedRangesSchema,
+  editedEndToSource,
   editedToSource,
   isSourceTimeDeleted,
   normalizeDeletedRanges,
@@ -478,8 +479,9 @@ function rebaseTextLayers(
  * Rebases every Motion Graphic's `startSec`/`endSec` through edited → absolute source → edited, so a
  * graphic stays on the footage it was laid over, clamped to the clip. A graphic whose footage is
  * entirely removed (cut, or trimmed out of the clip) is dropped, like an SFX placement; one that is
- * partly cut shrinks, but never below `MOTION_GRAPHIC_MIN_SEC` (or its own length when it was
- * already shorter): it extends forward, then back, inside the clip. Returns `graphics` itself when
+ * partly cut shrinks, but never below `MOTION_GRAPHIC_MIN_SEC`: it extends forward, then back,
+ * inside the clip. The exclusive end maps with left affinity (`editedEndToSource`), so a graphic
+ * ending exactly at a cut is not stretched when the cut is reverted. Returns `graphics` itself when
  * nothing moves.
  */
 function rebaseMotionGraphics(
@@ -495,7 +497,7 @@ function rebaseMotionGraphics(
   for (const graphic of graphics) {
     const edited = sourceRangeToEdited(newMap, {
       startSec: Math.max(newMap.clipStartSec, editedToSource(oldMap, graphic.startSec)),
-      endSec: Math.min(newMap.clipEndSec, editedToSource(oldMap, graphic.endSec)),
+      endSec: Math.min(newMap.clipEndSec, editedEndToSource(oldMap, graphic.endSec)),
     });
     if (!edited) {
       changed = true;
@@ -503,10 +505,12 @@ function rebaseMotionGraphics(
     }
     let nextStart = Math.min(newDurationSec, edited.startSec);
     let nextEnd = Math.min(newDurationSec, edited.endSec);
-    const floorSec = Math.min(MOTION_GRAPHIC_MIN_SEC, graphic.endSec - graphic.startSec);
-    if (nextEnd - nextStart < floorSec) {
-      nextEnd = Math.min(newDurationSec, nextStart + floorSec);
-      nextStart = Math.max(0, nextEnd - floorSec);
+    // A partly cut graphic keeps at least MOTION_GRAPHIC_MIN_SEC (clamped to the clip); an uncut
+    // graphic keeps its own length, even when it was already shorter.
+    const wasCut = nextEnd - nextStart < graphic.endSec - graphic.startSec - 1e-6;
+    if (wasCut && nextEnd - nextStart < MOTION_GRAPHIC_MIN_SEC) {
+      nextEnd = Math.min(newDurationSec, nextStart + MOTION_GRAPHIC_MIN_SEC);
+      nextStart = Math.max(0, nextEnd - MOTION_GRAPHIC_MIN_SEC);
     }
     if (!(nextEnd > nextStart)) {
       changed = true;
