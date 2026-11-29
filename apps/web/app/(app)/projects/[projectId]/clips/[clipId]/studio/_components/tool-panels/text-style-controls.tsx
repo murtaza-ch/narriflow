@@ -115,11 +115,12 @@ const BRAND_ITEM = "brand:";
 /**
  * The font menu: the brand's uploaded fonts (when the plan allows them), then every family, each
  * written in its own face. Choosing an upload sets `fontAsset` and keeps `font` as the family it falls
- * back to; choosing a family clears the upload.
+ * back to; choosing a family clears the upload. `familiesOnly` offers the families alone (a slot that
+ * stores a family name, such as a Motion Graphic's fonts).
  */
-export function TextFontMenu({ value, onChange, compact = false }: { value: Pick<TextLayerStyle, "font" | "fontAsset">; onChange: TextStyleChange; compact?: boolean }) {
+export function TextFontMenu({ value, onChange, compact = false, familiesOnly = false, label: ariaName = "Font" }: { value: Pick<TextLayerStyle, "font" | "fontAsset">; onChange: TextStyleChange; compact?: boolean; familiesOnly?: boolean; label?: string }) {
   const library = useBrandFontLibrary();
-  const uploads = library.requirement ? [] : library.fonts.filter((font) => font.insertable !== false && font.accessUrl && font.face);
+  const uploads = familiesOnly || library.requirement ? [] : library.fonts.filter((font) => font.insertable !== false && font.accessUrl && font.face);
   const selected = value.fontAsset ? library.fonts.find((font) => font.id === value.fontAsset?.id && font.fingerprint === value.fontAsset.fingerprint) : undefined;
   const label = value.fontAsset ? (selected?.family ?? "Saved font") : value.font;
   const labelStyle = selected?.face ? brandFontStyle(selected) : textFamilyFaceStyle(value.font);
@@ -135,7 +136,7 @@ export function TextFontMenu({ value, onChange, compact = false }: { value: Pick
       <Menu.Trigger asChild>
         <Flex
           as="button"
-          aria-label={`Font: ${label}`}
+          aria-label={`${ariaName}: ${label}`}
           align="center"
           justify="space-between"
           gap="2"

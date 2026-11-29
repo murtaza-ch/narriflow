@@ -6,6 +6,7 @@ import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import {
   ArrowLeft,
+  Blend,
   Subtitles,
   LayoutGrid,
   Clapperboard,
@@ -23,6 +24,7 @@ import { useStudio } from "./studio-shell";
 import type { ToolId } from "./studio-shell";
 import { PANEL_SCROLL_ATTRIBUTE } from "./tool-target";
 import { CaptionEmojiRunHost } from "./emoji/caption-emoji-run-host";
+import { showGraphicsPanelView, useGraphicsPanelView } from "./graphics-panel-view";
 
 // Each panel is its own chunk, fetched when its tool is first opened.
 function PanelPending() {
@@ -36,6 +38,7 @@ const AiToolsPanel = dynamic(() => import("./tool-panels/ai-tools-panel").then((
 const CaptionsPanel = dynamic(() => import("./tool-panels/captions-panel").then((m) => m.CaptionsPanel), { loading: PanelPending });
 const BRollPanel = dynamic(() => import("./tool-panels/broll-panel").then((m) => m.BRollPanel), { loading: PanelPending });
 const TextPanel = dynamic(() => import("./tool-panels/text-panel").then((m) => m.TextPanel), { loading: PanelPending });
+const GraphicsPanel = dynamic(() => import("./tool-panels/graphics-panel").then((m) => m.GraphicsPanel), { loading: PanelPending });
 const MusicPanel = dynamic(() => import("./tool-panels/music-panel").then((m) => m.MusicPanel), { loading: PanelPending });
 const BrandTemplatePanel = dynamic(() => import("./tool-panels/brand-template-panel").then((m) => m.BrandTemplatePanel), { loading: PanelPending });
 const TransitionsPanel = dynamic(() => import("./tool-panels/transitions-panel").then((m) => m.TransitionsPanel), { loading: PanelPending });
@@ -55,6 +58,7 @@ export const TOOLS: { id: ToolId; label: string; railLabel?: string; icon: React
   { id: "broll",       label: "B-Roll",   icon: <Clapperboard size={22} strokeWidth={1.75} /> },
   { id: "transitions", label: "Motion",   icon: <Shuffle size={22} strokeWidth={1.75} /> },
   { id: "text",        label: "Text",     icon: <Type size={22} strokeWidth={1.75} /> },
+  { id: "graphics",    label: "Motion graphics", railLabel: "Graphics", icon: <Blend size={22} strokeWidth={1.75} /> },
   { id: "music",       label: "Music",    icon: <Music size={22} strokeWidth={1.75} /> },
   { id: "layout",      label: "Layout",   icon: <Crop size={22} strokeWidth={1.75} /> },
   { id: "scenes",      label: "Scenes",   icon: <PanelsTopLeft size={22} strokeWidth={1.75} /> },
@@ -72,6 +76,7 @@ export const PANEL_MAP: Record<ToolId, React.ReactNode> = {
   "broll":       <BRollPanel />,
   "transitions": <TransitionsPanel />,
   "text":        <TextPanel />,
+  "graphics":    <GraphicsPanel />,
   "music":       <MusicPanel />,
   "layout":      <LayoutPanel />,
   "scenes":      <ScenesPanel />,
@@ -116,7 +121,7 @@ export function ReadOnlyPanelNotice({ onTakeOver }: { onTakeOver: () => void }) 
  * panel floating beside it. With no tool selected the canvas gets the room.
  */
 export function ToolSidebar() {
-  const { activeTool, setActiveTool, openTool, editingElsewhere, handleTakeOverEditing } = useStudio("activeTool", "setActiveTool", "openTool", "editingElsewhere", "handleTakeOverEditing");
+  const { activeTool, setActiveTool, openTool, editingElsewhere, handleTakeOverEditing, selectedMotionGraphicId } = useStudio("activeTool", "setActiveTool", "openTool", "editingElsewhere", "handleTakeOverEditing", "selectedMotionGraphicId");
 
   // The library list is prefetched with the Studio; warm the Music panel's code
   // too once the page is idle, so the first open paints rows, not a spinner.
@@ -137,8 +142,16 @@ export function ToolSidebar() {
   };
 
   const active = TOOLS.find((t) => t.id === activeTool);
-  const activeLabel = active?.label;
   const parent = active?.parent ? TOOLS.find((t) => t.id === active.parent) : undefined;
+  // The Graphics panel's settings view (a graphic is selected) titles the panel and goes back to the library.
+  const graphicsView = useGraphicsPanelView();
+  const graphicSettings = activeTool === "graphics" && graphicsView === "settings" && selectedMotionGraphicId !== null;
+  const activeLabel = graphicSettings ? "Motion graphic settings" : active?.label;
+  const back = graphicSettings
+    ? { label: "Back to Motion graphics", onClick: () => showGraphicsPanelView("library") }
+    : parent
+      ? { label: `Back to ${parent.label}`, onClick: () => openTool(parent.id) }
+      : null;
 
   return (
     <Flex h="100%" flexShrink={0} gap="2">
@@ -153,11 +166,11 @@ export function ToolSidebar() {
         >
           <Flex px="5" pt="4" pb="3" align="center" justify="space-between" flexShrink={0}>
             <Flex align="center" gap="1.5" minW="0">
-              {parent ? (
+              {back ? (
                 <Flex
                   as="button"
-                  aria-label={`Back to ${parent.label}`}
-                  title={`Back to ${parent.label}`}
+                  aria-label={back.label}
+                  title={back.label}
                   align="center"
                   justify="center"
                   boxSize="32px"
@@ -171,7 +184,7 @@ export function ToolSidebar() {
                   _hover={{ color: "studio.fg", bg: "studio.raised" }}
                   _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
                   transition="background 120ms ease, color 120ms ease"
-                  onClick={() => openTool(parent.id)}
+                  onClick={back.onClick}
                 >
                   <ArrowLeft size={16} />
                 </Flex>
