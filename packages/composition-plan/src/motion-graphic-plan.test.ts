@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { captionPresetSchema, editorDocumentSchema, getCaptionPresetById, studioEditsSchema } from "@narriflow/validators";
 import {
   captionSceneCutRanges,
+  captionWordSegmentEnd,
   deriveCaptionCues,
   insertedSceneRanges,
   planClipComposition,
@@ -41,10 +42,13 @@ function makeDocument(input: {
   graphics?: readonly GraphicInput[];
   scenes?: readonly ReturnType<typeof scene>[];
   words?: readonly (typeof WORDS)[number][];
+  /** Several utterances, in place of `words`. */
+  utterances?: readonly (readonly (typeof WORDS)[number][])[];
   preset?: Record<string, unknown>;
   textLayers?: readonly Record<string, unknown>[];
+  emojis?: Record<string, { id: string }>;
 }) {
-  const words = input.words ?? WORDS;
+  const utterances = input.utterances ?? [input.words ?? WORDS];
   return editorDocumentSchema.parse({
     version: 1,
     clipStartSec: 0,
@@ -52,12 +56,13 @@ function makeDocument(input: {
     deletedRanges: [],
     brollUrl: null,
     captionPreset: captionPresetSchema.parse(input.preset ?? {}),
-    transcriptSlice: [{
-      index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: words[0]!.startSec, endSec: words.at(-1)!.endSec,
+    transcriptSlice: utterances.map((words, index) => ({
+      index, speaker: 0, speakerLabel: "Speaker 1", startSec: words[0]!.startSec, endSec: words.at(-1)!.endSec,
       text: words.map((word) => word.word).join(" "), confidence: 1, words,
-    }],
+    })),
     studioEdits: studioEditsSchema.parse({
       framing: { mode: "center" },
+      ...(input.emojis ? { captionEmojis: input.emojis } : {}),
       textLayers: input.textLayers ?? [],
       motionGraphics: (input.graphics ?? []).map((graphic) => ({ templateId: TEMPLATE, ...graphic })),
     }),
@@ -278,5 +283,118 @@ describe("Hide captions", () => {
     const shown = plan(makeDocument({ graphics: [{ id: "g", startSec: 2.5, endSec: 6.5 }] }));
     expect(captionsOf(shown.targets[0]!)).toEqual(captionsOf(plain.targets[0]!));
     expect(captionSceneCutRanges(shown.targets[0]!)).toEqual([]);
+  });
+
+  /** Each cue as drawn: its window, its words with theirs, and its emojis. */
+  const cuesOf = (target: ReturnType<typeof plan>["targets"][number]) => captionsOf(target).map((layer) => ({
+    range: [layer.activeRange.startSec, layer.activeRange.endSec],
+    words: layer.words.map((word) => `${word.text.toLowerCase()} ${word.startSec}-${word.endSec}`),
+    emojis: layer.emojis.map((emoji) => ({ id: emoji.id, atSec: emoji.atSec, order: emoji.order })),
+  }));
+  const word = (text: string, startSec: number, endSec: number) => ({ word: text, startSec, endSec, confidence: 1 });
+  const FOUR = [word("one", 0, 1), word("two", 1, 2), word("three", 2, 3), word("four", 3, 4)];
+  const emojiPreset = { textTransform: "none", wordsPerCue: 4, emojis: true };
+
+  test("a kept word keeps its emoji, moved to the word's kept start (review 03, finding 1)", () => {
+    const target = plan(makeDocument({ words: FOUR, preset: emojiPreset, emojis: { "2000": { id: "rocket" }, "3000": { id: "fire" } }, graphics: [{ id: "g", startSec: 1.6, endSec: 2.4, hideCaptions: true }] })).targets[0]!;
+    // "three" (2–3, midpoint 2.5) is kept from 2.4, and its rocket with it.
+    expect(cuesOf(target)).toEqual([
+      { range: [0, 1.6], words: ["one 0-1", "two 1-1.6"], emojis: [] },
+      { range: [2.4, 4], words: ["three 2.4-3", "four 3-4"], emojis: [{ id: "rocket", atSec: 2.4, order: 0 }, { id: "fire", atSec: 3, order: 1 }] },
+    ]);
+  });
+
+  test("a dropped word drops its emoji; no emoji moves onto the cue before (review 03, finding 1)", () => {
+    const target = plan(makeDocument({ words: FOUR, preset: emojiPreset, emojis: { "2000": { id: "rocket" }, "3000": { id: "fire" } }, graphics: [{ id: "g", startSec: 2.4, endSec: 2.6, hideCaptions: true }] })).targets[0]!;
+    expect(cuesOf(target)).toEqual([
+      { range: [0, 2.4], words: ["one 0-1", "two 1-2"], emojis: [] },
+      { range: [2.6, 4], words: ["four 3-4"], emojis: [{ id: "fire", atSec: 3, order: 0 }] },
+    ]);
+  });
+
+  test("an emoji on words sharing a Word Key goes with the word drawn at its time", () => {
+    // "three" and "four" both start at 2 s. The plan pads the zero-length "three" to 1.95–2.05 and anchors the rocket
+    // there; "three" is drawn 1.95–2 (midpoint 1.975), "four" 2–3 (midpoint 2.5).
+    const TIED = [word("one", 0, 1), word("two", 1, 2), word("three", 2, 2), word("four", 2, 3), word("five", 3, 4)];
+    const tiedPlan = (startSec: number, endSec: number) => cuesOf(plan(makeDocument({ words: TIED, preset: { ...emojiPreset, wordsPerCue: 5 }, emojis: { "2000": { id: "rocket" } }, graphics: [{ id: "g", startSec, endSec, hideCaptions: true }] })).targets[0]!);
+    // "four" hidden, "three" kept: the rocket stays with "three".
+    expect(tiedPlan(2.2, 2.8)).toEqual([
+      { range: [0, 2.2], words: ["one 0-1", "two 1-2", "three 1.95-2.05"], emojis: [{ id: "rocket", atSec: 1.95, order: 0 }] },
+      { range: [2.8, 4], words: ["five 3-4"], emojis: [] },
+    ]);
+    // "three" hidden: its rocket goes too, though its own time (1.95) is before the hidden range.
+    expect(tiedPlan(1.96, 2.1)).toEqual([
+      { range: [0, 1.96], words: ["one 0-1", "two 1-1.96"], emojis: [] },
+      { range: [2.1, 4], words: ["four 2.1-3", "five 3-4"], emojis: [] },
+    ]);
+    // "three" kept from 1.97, its rocket's time hidden: the rocket moves to the word's kept start.
+    expect(tiedPlan(1.9, 1.97)).toEqual([
+      { range: [0, 1.9], words: ["one 0-1", "two 1-1.9"], emojis: [] },
+      { range: [1.97, 4], words: ["three 1.97-2.05", "four 2-3", "five 3-4"], emojis: [{ id: "rocket", atSec: 1.97, order: 0 }] },
+    ]);
+  });
+
+  test("membership reads the word as drawn, bounded by its cue, not its stored end (review 03, finding 2)", () => {
+    const utterances = [[word("Yeah", 3, 3)], [word("That", 3, 3), word("it", 3.1, 3.4)]];
+    const shown = cuesOf(plan(makeDocument({ utterances, preset: { textTransform: "none", wordsPerCue: 1 } })).targets[0]!);
+    const hidden = cuesOf(plan(makeDocument({ utterances, preset: { textTransform: "none", wordsPerCue: 1 }, graphics: [{ id: "g", startSec: 2.99, endSec: 3.01, hideCaptions: true }] })).targets[0]!);
+    // "Yeah" is drawn over its cue, which ends before 3 (its stored end runs on to 3.1): its midpoint is before 2.99.
+    const yeah = shown.find((cue) => cue.words[0]!.startsWith("yeah"))!;
+    expect(yeah.range[1]).toBeLessThanOrEqual(3);
+    const keptYeah = hidden.find((cue) => cue.words[0]?.startsWith("yeah"));
+    expect(keptYeah).toBeDefined();
+    expect(keptYeah!.range).toEqual([yeah.range[0]!, 2.99]);
+    for (const cue of hidden) expect(cue.range[1]! <= 2.99 + 1e-9 || cue.range[0]! >= 3.01 - 1e-9).toBe(true);
+  });
+
+  test("a zero-length last word is judged by its padded, cue-bounded window", () => {
+    // The plan pads "pop" to 1.95–2.1 and the cue ends at 2: drawn 1.95–2, midpoint 1.975.
+    const words = [word("one", 0, 1), word("two", 1, 2), word("pop", 2, 2)];
+    const wordsOf = (startSec: number) => cuesOf(plan(makeDocument({ words, preset: { textTransform: "none", wordsPerCue: 3 }, graphics: [{ id: "g", startSec, endSec: 3, hideCaptions: true }] })).targets[0]!).flatMap((cue) => cue.words);
+    expect(wordsOf(1.98)).toEqual(["one 0-1", "two 1-1.98", "pop 1.95-1.98"]);
+    expect(wordsOf(1.97)).toEqual(["one 0-1", "two 1-1.97"]);
+  });
+
+  test("sweep: tied utterances, zero-length words and a merged cue keep exactly the words whose drawn midpoint is outside", () => {
+    const cases = [
+      // Two speakers tied on one instant, one word zero-length.
+      { utterances: [[word("alpha", 0, 0.6), word("beta", 0.6, 1.2)], [word("gamma", 1.2, 1.2), word("delta", 1.2, 1.9), word("eps", 1.9, 2.4)]], wordsPerCue: 2 },
+      // One word a cue, the reviewer's tie.
+      { utterances: [[word("yeah", 3, 3)], [word("that", 3, 3), word("it", 3.1, 3.4)]], wordsPerCue: 1 },
+      // A hand-merged cue of five words.
+      { utterances: [[word("one", 0, 0.5), word("two", 0.5, 1), word("three", 1, 1), word("four", 1, 1.6), word("five", 1.6, 2.2)]], wordsPerCue: 2, captionMerges: { "0": "1600" } },
+    ];
+    for (const entry of cases) {
+      const doc = (graphics: GraphicInput[]) => {
+        const base = makeDocument({ utterances: entry.utterances, preset: { textTransform: "none", wordsPerCue: entry.wordsPerCue }, graphics });
+        return entry.captionMerges ? { ...base, studioEdits: { ...base.studioEdits, captionMerges: entry.captionMerges } } : base;
+      };
+      const shown = captionsOf(plan(doc([])).targets[0]!);
+      if (entry.captionMerges) expect(shown.map((layer) => layer.words.length)).toEqual([5]);
+      // Each word's drawn midpoint in the plain plan: from its start to its segment end, bounded by its cue.
+      const midpoints = new Map(shown.flatMap((layer) => layer.words.map((w, at) => {
+        const end = Math.max(w.startSec, captionWordSegmentEnd(layer.words, at, layer.activeRange.endSec));
+        return [w.text.toLowerCase(), (w.startSec + end) / 2] as const;
+      })));
+      const lo = Math.min(...shown.map((layer) => layer.activeRange.startSec));
+      const hi = Math.max(...shown.map((layer) => layer.activeRange.endSec));
+      for (let from = lo; from < hi; from += 0.07) {
+        for (const length of [0.02, 0.15, 0.5]) {
+          const range = { startSec: Math.round(from * 1000) / 1000, endSec: Math.round((from + length) * 1000) / 1000 };
+          const target = plan(doc([{ id: "g", ...range, hideCaptions: true }])).targets[0]!;
+          const kept = captionsOf(target).flatMap((layer) => layer.words.map((w) => w.text.toLowerCase()));
+          const expected = [...midpoints].flatMap(([text, mid]) => (mid >= range.startSec && mid < range.endSec ? [] : [text]));
+          expect([range, kept]).toEqual([range, expected]);
+          for (const layer of captionsOf(target)) {
+            expect([range, layer.activeRange, layer.activeRange.endSec <= range.startSec + 1e-9 || layer.activeRange.startSec >= range.endSec - 1e-9]).toEqual([range, layer.activeRange, true]);
+            // As drawn: a stored end may run past the cue, which bounds it.
+            layer.words.forEach((w, at) => {
+              const drawnEnd = Math.max(w.startSec, captionWordSegmentEnd(layer.words, at, layer.activeRange.endSec));
+              expect([range, w.text, drawnEnd <= range.startSec + 1e-9 || w.startSec >= range.endSec - 1e-9]).toEqual([range, w.text, true]);
+            });
+          }
+        }
+      }
+    }
   });
 });

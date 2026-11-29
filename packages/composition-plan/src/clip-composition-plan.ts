@@ -2646,9 +2646,11 @@ function mergeActiveRanges(ranges: readonly CompositionActiveRange[]): Compositi
 /**
  * Hide captions: the spans of the Motion Graphics with `hideCaptions` (composition clock, merged), and
  * the target's layers with every caption cue cut out of them. A cut cue keeps the part on each side as a
- * cue of its own (`captionCueSlice`, no shift). A word belongs to the side its midpoint falls on: one whose
- * midpoint is inside a hidden range is dropped, one whose midpoint is outside keeps only its time outside,
- * so nothing of it shows inside the range. Subtitles (`deriveCaptionCues`) never come through here.
+ * cue of its own (`captionCueSlice`, no shift). A word belongs to the side the midpoint of its drawn
+ * window falls on (`captionWordDrawnWindow`): one whose midpoint is inside a hidden range is dropped, one
+ * whose midpoint is outside keeps only its time outside, so nothing of it shows inside the range. A Caption
+ * Emoji goes with its word (`captionEmojiWord`): dropped with it, or kept, moved to the word's kept start
+ * when its own time is cut away. Subtitles (`deriveCaptionCues`) never come through here.
  */
 function hideCaptionsUnderMotionGraphics(layers: CompositionVisualLayer[]): {
   visualLayers: CompositionVisualLayer[];
@@ -2661,23 +2663,72 @@ function hideCaptionsUnderMotionGraphics(layers: CompositionVisualLayer[]): {
     { startSec: Number.NEGATIVE_INFINITY, endSec: hidden[0]!.startSec },
     ...hidden.map((range, index) => ({ startSec: range.endSec, endSec: hidden[index + 1]?.startSec ?? Number.POSITIVE_INFINITY })),
   ];
+  const inside = (sec: number, gap: CompositionActiveRange) => sec >= gap.startSec && sec < gap.endSec;
+  let cut = false;
   const visualLayers = numberCaptionCues(layers.flatMap((layer): CompositionVisualLayer[] => {
     if (layer.kind !== "caption" || layer.words.length === 0) return [layer];
     const shown = { startSec: Math.min(layer.words[0]!.startSec, layer.activeRange.startSec), endSec: layer.activeRange.endSec };
     if (!hidden.some((range) => range.startSec < shown.endSec && range.endSec > shown.startSec)) return [layer];
+    cut = true;
+    const midpoints = layer.words.map((_, at) => {
+      const drawn = captionWordDrawnWindow(layer, at);
+      return (drawn.startSec + drawn.endSec) / 2;
+    });
+    const emojiWords = layer.emojis.map((emoji) => captionEmojiWord(layer, emoji.atSec));
     return gaps.flatMap((gap, index) => {
       const outputRange = { startSec: Math.max(gap.startSec, layer.activeRange.startSec), endSec: Math.min(gap.endSec, layer.activeRange.endSec) };
       if (outputRange.endSec <= outputRange.startSec) return [];
-      const kept = layer.words.flatMap((word, at) => {
-        const midSec = (word.startSec + word.endSec) / 2;
-        return midSec >= gap.startSec && midSec < gap.endSec ? [at] : [];
-      });
+      const kept = midpoints.flatMap((midSec, at) => (inside(midSec, gap) ? [at] : []));
       const slice = { startSec: gap.startSec, endSec: gap.endSec, shiftSec: 0, outputRange, closesRange: false };
       const cue = captionCueSlice(layer, slice, `${layer.id}:hidden-slice:${index}`, kept);
-      return cue ? [cue] : [];
+      if (!cue) return [];
+      const emojis = layer.emojis.flatMap((emoji, at) => {
+        const word = emojiWords[at]!;
+        if (!inside(midpoints[word]!, gap)) return [];
+        return [inside(emoji.atSec, gap) ? emoji : { ...emoji, atSec: Math.max(layer.words[word]!.startSec, gap.startSec) }];
+      });
+      return [{ ...cue, emojis }];
     });
   }));
-  return { visualLayers, captionHiddenRanges: hidden };
+  return { visualLayers: cut ? renumberCaptionEmojis(visualLayers) : visualLayers, captionHiddenRanges: hidden };
+}
+
+/**
+ * When word `at` of a cue is drawn: from its start until its segment ends (`captionWordSegmentEnd`, bounded
+ * by the cue window), never shorter than nothing. A word the next one starts with, or one after the cue's
+ * end, is an instant at its start.
+ */
+function captionWordDrawnWindow(layer: CompositionCaptionVisualLayer, at: number): CompositionActiveRange {
+  const startSec = layer.words[at]!.startSec;
+  return { startSec, endSec: Math.max(startSec, captionWordSegmentEnd(layer.words, at, layer.activeRange.endSec)) };
+}
+
+/**
+ * The word a Caption Emoji goes with: the cue's word drawn at the emoji's time, the last that starts by
+ * then (so of words tied on one start, the one shown there), else the first word. A word's emoji sits at
+ * its start, so this is that word unless it ties another.
+ */
+function captionEmojiWord(layer: CompositionCaptionVisualLayer, atSec: number): number {
+  let word = 0;
+  layer.words.forEach((candidate, at) => {
+    if (candidate.startSec <= atSec + 1e-9) word = at;
+  });
+  return word;
+}
+
+/** A target's Caption Emojis numbered again in time order (ties keep their order) after some were dropped or moved. */
+function renumberCaptionEmojis(layers: CompositionVisualLayer[]): CompositionVisualLayer[] {
+  const all = layers.flatMap((layer, at) => (layer.kind === "caption" ? layer.emojis.map((emoji, index) => ({ at, index, emoji })) : []));
+  all.sort((left, right) => left.emoji.atSec - right.emoji.atSec || left.emoji.order - right.emoji.order);
+  const order = new Map(all.map((entry, next) => [`${entry.at}:${entry.index}`, next]));
+  return layers.map((layer, at) => {
+    if (layer.kind !== "caption" || layer.emojis.length === 0) return layer;
+    const emojis = layer.emojis.map((emoji, index) => {
+      const next = order.get(`${at}:${index}`)!;
+      return emoji.order === next ? emoji : { ...emoji, order: next };
+    });
+    return emojis.every((emoji, index) => emoji === layer.emojis[index]) ? layer : { ...layer, emojis };
+  });
 }
 
 export interface CaptionCue {
