@@ -7,3 +7,5 @@ export * from "./number";
 export * from "./panel";
 export * from "./phases";
 export * from "./text";
+export * from "./dial";
+export * from "./reveal";

@@ -1,9 +1,18 @@
 import type { MotionGraphicFamilyEntry } from "../motion-graphic";
 import { commentCard } from "./comment-card";
+import { duoColumns } from "./duo-columns";
 import { metricCard } from "./metric-card";
+import { scoreGauge } from "./score-gauge";
+import { singleProgress } from "./single-progress";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
  * file in this folder and one line here; a new template id is also appended to `ids.snapshot.json`.
  */
-export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [metricCard, commentCard];
+export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
+  metricCard,
+  scoreGauge,
+  duoColumns,
+  singleProgress,
+  commentCard,
+];
