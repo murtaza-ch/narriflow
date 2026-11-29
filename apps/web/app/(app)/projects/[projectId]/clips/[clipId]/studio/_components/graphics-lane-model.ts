@@ -22,9 +22,13 @@ export function motionGraphicRows(graphics: readonly Timed[], clipDurationSec: n
   return textChipRows(graphics, clipDurationSec);
 }
 
-/** Times a dragged edge snaps to: 0, the clip end, the playhead and every other graphic's edges. */
-export function graphicSnapTargets(graphics: readonly Timed[], excludeId: string, playheadSec: number, clipDurationSec: number): number[] {
-  const targets = [0, clipDurationSec, playheadSec];
+/**
+ * Times a dragged edge snaps to: 0, the clip end, the playhead and every other graphic's edges.
+ * `playheadSec` is null while the playhead sits inside an inserted scene, where no edited time shows.
+ */
+export function graphicSnapTargets(graphics: readonly Timed[], excludeId: string, playheadSec: number | null, clipDurationSec: number): number[] {
+  const targets = [0, clipDurationSec];
+  if (playheadSec !== null) targets.push(playheadSec);
   for (const graphic of graphics) {
     if (graphic.id !== excludeId) targets.push(graphic.startSec, graphic.endSec);
   }
@@ -72,4 +76,31 @@ export function dragMotionGraphic(
   const times = retimeMotionGraphic(grab, change, clipDurationSec);
   const edge = gesture === "start" ? times.startSec : times.endSec;
   return { change, ...times, guideSec: snapped !== null && Math.abs(edge - snapped) <= EPSILON ? snapped : null };
+}
+
+/** Below this width a block has no trim grips: the whole block moves (zoom in to trim). */
+export const GRAPHIC_GRIP_MIN_BLOCK_PX = 16;
+const GRIP_MAX_PX = 7;
+
+/**
+ * The width of each trim grip on a block `widthPx` wide. The grips never take more than half the
+ * block, so its middle always moves it; a block too narrow for usable grips has none.
+ */
+export function graphicGripWidthPx(widthPx: number): number {
+  if (!(widthPx >= GRAPHIC_GRIP_MIN_BLOCK_PX)) return 0;
+  return Math.min(GRIP_MAX_PX, Math.floor(widthPx / 4));
+}
+
+/**
+ * Where a graphic shows on the composite timeline: from its first visible frame to the exclusive end
+ * of its last visible range (`visible` from `baseEditedRangeToComposite`). An end that meets an
+ * inserted scene stays before it, and a start at a scene's anchor comes after it.
+ */
+export function graphicDisplaySpan(
+  visible: readonly { startSec: number; endSec: number }[],
+  fallback: { startSec: number; endSec: number },
+): { startSec: number; endSec: number } {
+  const first = visible[0];
+  const last = visible[visible.length - 1];
+  return first && last ? { startSec: first.startSec, endSec: last.endSec } : fallback;
 }

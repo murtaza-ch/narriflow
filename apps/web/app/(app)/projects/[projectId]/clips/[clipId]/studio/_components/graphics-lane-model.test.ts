@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dragMotionGraphic, graphicSnapTargets, motionGraphicRows } from "./graphics-lane-model";
+import { dragMotionGraphic, graphicDisplaySpan, graphicGripWidthPx, graphicSnapTargets, motionGraphicRows } from "./graphics-lane-model";
 
 const g = (id: string, startSec: number, endSec: number) => ({ id, startSec, endSec });
 const snapAt = (targetsSec: number[], thresholdSec = 0.5) => ({ targetsSec, thresholdSec });
@@ -31,6 +31,10 @@ describe("motionGraphicRows", () => {
 describe("graphicSnapTargets", () => {
   test("0, the clip end, the playhead and the other graphics' edges", () => {
     expect(graphicSnapTargets([g("a", 1, 3), g("b", 5, 7)], "a", 4.2, 30)).toEqual([0, 30, 4.2, 5, 7]);
+  });
+
+  test("no playhead target while the playhead is inside an inserted scene", () => {
+    expect(graphicSnapTargets([g("a", 1, 3)], "a", null, 30)).toEqual([0, 30]);
   });
 });
 
@@ -70,5 +74,31 @@ describe("dragMotionGraphic", () => {
     expect(dragMotionGraphic(grab, "end", 11.6, 30, snapAt([12]))).toMatchObject({ endSec: 12, guideSec: 12 });
     // A snap that would go under the minimum is clamped, so no guide.
     expect(dragMotionGraphic(grab, "end", 4.3, 30, snapAt([4.5]))).toMatchObject({ endSec: 5, guideSec: null });
+  });
+});
+
+describe("graphicGripWidthPx", () => {
+  test("grips take at most half the block, up to 7 px each", () => {
+    expect(graphicGripWidthPx(100)).toBe(7);
+    expect(graphicGripWidthPx(28)).toBe(7);
+    expect(graphicGripWidthPx(20)).toBe(5);
+    expect(graphicGripWidthPx(16)).toBe(4);
+    for (const width of [16, 17, 20, 27, 28, 40]) expect(graphicGripWidthPx(width) * 2).toBeLessThanOrEqual(width / 2);
+  });
+
+  test("a block narrower than 16 px has no grips, so all of it moves", () => {
+    expect(graphicGripWidthPx(15.9)).toBe(0);
+    expect(graphicGripWidthPx(4)).toBe(0);
+    expect(graphicGripWidthPx(Number.NaN)).toBe(0);
+  });
+});
+
+describe("graphicDisplaySpan", () => {
+  test("from the first visible range's start to the last one's exclusive end", () => {
+    expect(graphicDisplaySpan([{ startSec: 3, endSec: 5 }, { startSec: 7, endSec: 11 }], { startSec: 0, endSec: 0 })).toEqual({ startSec: 3, endSec: 11 });
+  });
+
+  test("falls back when nothing is visible", () => {
+    expect(graphicDisplaySpan([], { startSec: 2, endSec: 4 })).toEqual({ startSec: 2, endSec: 4 });
   });
 });

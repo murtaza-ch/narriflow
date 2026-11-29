@@ -6,7 +6,7 @@ import { Blend, Copy, Trash2 } from "lucide-react";
 import { findMotionGraphicTemplate, type StudioMotionGraphic } from "@narriflow/validators";
 import { useStudio } from "./studio-shell";
 import { useMotionGraphicCommands } from "./use-motion-graphic-commands";
-import { dragMotionGraphic, graphicSnapTargets, type GraphicsLaneGesture } from "./graphics-lane-model";
+import { dragMotionGraphic, graphicDisplaySpan, graphicGripWidthPx, graphicSnapTargets, type GraphicsLaneGesture } from "./graphics-lane-model";
 import { MenuAction } from "./music-lane";
 
 /**
@@ -26,14 +26,20 @@ export function graphicsLaneHeight(rowCount: number): number {
 
 const MOVE_THRESHOLD_PX = 3;
 const SNAP_THRESHOLD_PX = 8;
-const GRIP_WIDTH_PX = 7;
-const MIN_BLOCK_WIDTH_PX = 14;
+// A block is drawn at its true width (never inflated over a touching neighbour), but stays visible.
+const MIN_BLOCK_WIDTH_PX = 4;
+// The icon needs this much room; narrower blocks are a plain soft bar.
+const ICON_MIN_BLOCK_PX = 22;
 
 interface Gesture {
   id: string;
+  /** Only this pointer moves or ends the gesture. */
+  pointerId: number;
   mode: GraphicsLaneGesture;
   startClientX: number;
   grab: Pick<StudioMotionGraphic, "startSec" | "endSec">;
+  /** Composite time of the grabbed edge as drawn: the drag's origin. */
+  originSec: number;
   snapTargetsSec: number[];
   moved: boolean;
 }
@@ -55,73 +61,107 @@ export interface GraphicsLaneProps {
 
 export function GraphicsLane({ left, top, width, height, rows, pxPerSec, guideTop, guideHeight, children }: GraphicsLaneProps) {
   const { graphics, selectedId, clipDurationSec, select, duplicate, remove, retime, endCoalesce } = useMotionGraphicCommands();
-  const { baseEditedToComposite, compositeToBaseEdited, timelineSnapping, playbackClock, seekTo, deselectMotionGraphic } = useStudio(
-    "baseEditedToComposite", "compositeToBaseEdited", "timelineSnapping", "playbackClock", "seekTo", "deselectMotionGraphic",
+  const {
+    baseEditedToComposite, baseEditedRangeToComposite, compositeToBaseEdited, isInsertedSceneTime, timelineSnapping, playbackClock, seekTo, deselectMotionGraphic,
+  } = useStudio(
+    "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "timelineSnapping", "playbackClock", "seekTo",
+    "deselectMotionGraphic",
   );
   const gestureRef = useRef<Gesture | null>(null);
-  const [guideSec, setGuideSec] = useState<number | null>(null);
+  const [guideX, setGuideX] = useState<number | null>(null);
+
+  /** Where a graphic shows on the composite timeline (an end meeting an inserted scene stays before it). */
+  const spanOf = useCallback(
+    (graphic: Pick<StudioMotionGraphic, "startSec" | "endSec">) =>
+      graphicDisplaySpan(baseEditedRangeToComposite(graphic.startSec, graphic.endSec), {
+        startSec: baseEditedToComposite(graphic.startSec),
+        endSec: baseEditedToComposite(graphic.endSec),
+      }),
+    [baseEditedRangeToComposite, baseEditedToComposite],
+  );
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
-  const endGesture = useCallback(() => {
-    const gesture = gestureRef.current;
-    gestureRef.current = null;
-    setGuideSec(null);
-    if (gesture?.moved) endCoalesce();
-    return gesture;
-  }, [endCoalesce]);
+  /**
+   * Ends the gesture of `pointerId` (any gesture when omitted) and closes its undo step. Idempotent:
+   * pointerup, pointercancel and lostpointercapture may all arrive for one gesture.
+   */
+  const endGesture = useCallback(
+    (pointerId?: number) => {
+      const gesture = gestureRef.current;
+      if (!gesture || (pointerId !== undefined && gesture.pointerId !== pointerId)) return null;
+      gestureRef.current = null;
+      setGuideX(null);
+      if (gesture.moved) endCoalesce();
+      return gesture;
+    },
+    [endCoalesce],
+  );
 
   const beginGesture = useCallback(
     (event: ReactPointerEvent<HTMLElement>, graphic: StudioMotionGraphic, mode: GraphicsLaneGesture) => {
       if (event.button !== 0) return;
       event.stopPropagation();
+      // A second pointer while one drags does not take the block over.
+      if (gestureRef.current) return;
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
       } catch {
         // A non-capturable pointer still delivers move and up by bubbling.
       }
+      const span = spanOf(graphic);
+      const playhead = playbackClock.getSnapshot();
       gestureRef.current = {
         id: graphic.id,
+        pointerId: event.pointerId,
         mode,
         startClientX: event.clientX,
         grab: { startSec: graphic.startSec, endSec: graphic.endSec },
-        snapTargetsSec: graphicSnapTargets(graphics, graphic.id, compositeToBaseEdited(playbackClock.getSnapshot()), clipDurationSec),
+        originSec: mode === "end" ? span.endSec : span.startSec,
+        // A playhead inside an inserted scene shows no edited time, so it is no snap target.
+        snapTargetsSec: graphicSnapTargets(graphics, graphic.id, isInsertedSceneTime(playhead) ? null : compositeToBaseEdited(playhead), clipDurationSec),
         moved: false,
       };
       select(graphic.id);
     },
-    [graphics, compositeToBaseEdited, playbackClock, clipDurationSec, select],
+    [graphics, spanOf, compositeToBaseEdited, isInsertedSceneTime, playbackClock, clipDurationSec, select],
   );
 
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       const gesture = gestureRef.current;
-      if (!gesture) return;
+      if (!gesture || gesture.pointerId !== event.pointerId) return;
       if (event.buttons === 0) {
-        endGesture();
+        endGesture(event.pointerId);
         return;
       }
       const dxPx = event.clientX - gesture.startClientX;
       // A press that wobbles a pixel or two is a click: nothing is written until the drag is real.
       if (!gesture.moved && Math.abs(dxPx) <= MOVE_THRESHOLD_PX) return;
       gesture.moved = true;
-      const grabbedSec = gesture.mode === "end" ? gesture.grab.endSec : gesture.grab.startSec;
-      const desiredSec = compositeToBaseEdited(baseEditedToComposite(grabbedSec) + dxPx / pxPerSec);
+      const desiredSec = compositeToBaseEdited(gesture.originSec + dxPx / pxPerSec);
       const snap = timelineSnapping ? { targetsSec: gesture.snapTargetsSec, thresholdSec: SNAP_THRESHOLD_PX / pxPerSec } : null;
       const result = dragMotionGraphic(gesture.grab, gesture.mode, desiredSec, clipDurationSec, snap);
       retime(gesture.id, result.change, gesture.mode);
-      setGuideSec(result.guideSec);
+      if (result.guideSec === null) {
+        setGuideX(null);
+      } else {
+        // The guide marks the snapped edge where it is drawn: an end meeting a scene stays before it.
+        const span = spanOf({ startSec: 0, endSec: result.guideSec });
+        setGuideX((result.guideSec === result.endSec ? span.endSec : baseEditedToComposite(result.guideSec)) * pxPerSec);
+      }
     },
-    [baseEditedToComposite, compositeToBaseEdited, clipDurationSec, endGesture, pxPerSec, retime, timelineSnapping],
+    [baseEditedToComposite, compositeToBaseEdited, clipDurationSec, endGesture, pxPerSec, retime, spanOf, timelineSnapping],
   );
 
   const handlePointerUp = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
+      // End first: releasing capture may fire lostpointercapture, which must find nothing left to end.
+      const gesture = endGesture(event.pointerId);
       try {
         event.currentTarget.releasePointerCapture(event.pointerId);
       } catch {
         // Already released.
       }
-      const gesture = endGesture();
       // A plain click brings the graphic on screen when the playhead is outside it.
       if (gesture && !gesture.moved) select(gesture.id, { seek: true });
     },
@@ -160,17 +200,21 @@ export function GraphicsLane({ left, top, width, height, rows, pxPerSec, guideTo
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={(event) => {
+        endGesture(event.pointerId);
         try {
           event.currentTarget.releasePointerCapture(event.pointerId);
         } catch {
           // Already released.
         }
-        endGesture();
       }}
+      // Capture taken by another element (or dropped by the browser) ends the gesture too, so the
+      // next drag of the same graphic is its own undo step.
+      onLostPointerCapture={(event) => endGesture(event.pointerId)}
     >
       {graphics.map((graphic) => {
-        const startX = baseEditedToComposite(graphic.startSec) * pxPerSec;
-        const endX = baseEditedToComposite(graphic.endSec) * pxPerSec;
+        const span = spanOf(graphic);
+        const startX = span.startSec * pxPerSec;
+        const endX = span.endSec * pxPerSec;
         return (
           <GraphicBlock
             key={graphic.id}
@@ -188,7 +232,7 @@ export function GraphicsLane({ left, top, width, height, rows, pxPerSec, guideTo
 
       {children}
 
-      {guideSec !== null ? (
+      {guideX !== null ? (
         <Box
           position="absolute"
           w="1px"
@@ -196,7 +240,7 @@ export function GraphicsLane({ left, top, width, height, rows, pxPerSec, guideTo
           pointerEvents="none"
           zIndex={11}
           aria-hidden="true"
-          style={{ left: `${baseEditedToComposite(guideSec) * pxPerSec}px`, top: `${guideTop}px`, height: `${guideHeight}px` }}
+          style={{ left: `${guideX}px`, top: `${guideTop}px`, height: `${guideHeight}px` }}
         />
       ) : null}
 
@@ -241,6 +285,9 @@ const GraphicBlock = memo(function GraphicBlock({
   const template = findMotionGraphicTemplate(graphic.templateId);
   const label = template?.name ?? "Template unavailable";
   const fg = !template ? "studio.fgSubtle" : selected ? "studio.accentFg" : "studio.fgMuted";
+  // Grips never cover the whole block: its middle always moves it, and a narrow block only moves.
+  const gripPx = graphicGripWidthPx(widthPx);
+  const insetPx = Math.max(gripPx + 2, 4);
 
   return (
     <Box
@@ -296,23 +343,37 @@ const GraphicBlock = memo(function GraphicBlock({
         gap="5px"
         minW="0"
         pointerEvents="none"
-        style={{ paddingLeft: `${GRIP_WIDTH_PX + 2}px`, paddingRight: `${GRIP_WIDTH_PX + 2}px` }}
+        style={{ paddingLeft: `${insetPx}px`, paddingRight: `${insetPx}px` }}
       >
-        <Blend size={11} style={{ flexShrink: 0 }} aria-hidden />
+        {widthPx >= ICON_MIN_BLOCK_PX ? <Blend size={11} style={{ flexShrink: 0 }} aria-hidden /> : null}
         {widthPx > 44 ? (
           <Text fontSize="11px" fontWeight="500" truncate minW="0" userSelect="none">
             {label}
           </Text>
         ) : null}
       </Flex>
-      <Grip side="left" selected={selected} onPointerDown={(event) => onBegin(event, graphic, "start")} />
-      <Grip side="right" selected={selected} onPointerDown={(event) => onBegin(event, graphic, "end")} />
+      {gripPx > 0 ? (
+        <>
+          <Grip side="left" widthPx={gripPx} selected={selected} onPointerDown={(event) => onBegin(event, graphic, "start")} />
+          <Grip side="right" widthPx={gripPx} selected={selected} onPointerDown={(event) => onBegin(event, graphic, "end")} />
+        </>
+      ) : null}
     </Box>
   );
 });
 
 /** A trim handle; shown in the accent only on the selected block, but always draggable. */
-function Grip({ side, selected, onPointerDown }: { side: "left" | "right"; selected: boolean; onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void }) {
+function Grip({
+  side,
+  widthPx,
+  selected,
+  onPointerDown,
+}: {
+  side: "left" | "right";
+  widthPx: number;
+  selected: boolean;
+  onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
+}) {
   return (
     <Flex
       data-grip={side}
@@ -323,7 +384,7 @@ function Grip({ side, selected, onPointerDown }: { side: "left" | "right"; selec
       justify="center"
       cursor="ew-resize"
       bg={selected ? "studio.accent" : "transparent"}
-      style={{ [side]: 0, width: `${GRIP_WIDTH_PX}px`, touchAction: "none" }}
+      style={{ [side]: 0, width: `${widthPx}px`, touchAction: "none" }}
       onPointerDown={onPointerDown}
     >
       {selected ? <Box w="2px" h="10px" borderRadius="full" bg="white" opacity={0.9} /> : null}
