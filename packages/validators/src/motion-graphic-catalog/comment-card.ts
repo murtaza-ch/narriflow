@@ -1,0 +1,37 @@
+import type { MotionGraphicFamilyEntry } from "../motion-graphic";
+
+/** A named viewer question with an attached creator reply. */
+export const commentCard: MotionGraphicFamilyEntry = {
+  family: {
+    id: "comment-card",
+    fields: [
+      { key: "name", label: "Viewer name", kind: "text", maxChars: 32, default: "Alex" },
+      { key: "comment", label: "Comment", kind: "multiline", maxChars: 160, default: "How do you find the best moments?" },
+      { key: "reply", label: "Reply", kind: "multiline", maxChars: 120, default: "Start with a clear hook." },
+      { key: "meta", label: "Context", kind: "text", maxChars: 40, default: "Replying to @alex" },
+      { key: "avatar", label: "Viewer avatar", kind: "image", default: "", imageShape: "circle" },
+    ],
+    fonts: {
+      title: { label: "Title font", default: "Inter Tight" },
+      body: { label: "Body font", default: "Inter" },
+    },
+    colours: [
+      { key: "panel", label: "Panel", default: "#171717" },
+      { key: "text", label: "Text", default: "#FFFFFF" },
+      { key: "accent", label: "Accent", default: "#3B82F6" },
+    ],
+    defaultDurationSec: 4,
+  },
+  templates: [
+    {
+      id: "reply-to-comment-classic",
+      family: "comment-card",
+      variant: "reply-to-comment-classic",
+      name: "Reply to comment",
+      category: "social",
+      keywords: ["reply", "comment", "question", "viewer"],
+      // OpusClip's card shows the context line and the comment only; a typed reply still draws.
+      defaults: { fields: { reply: "", meta: "Reply to Alex's comment" }, centerX: 50, centerY: 50, scale: 1 },
+    },
+  ],
+};

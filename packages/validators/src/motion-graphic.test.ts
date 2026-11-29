@@ -88,14 +88,21 @@ describe("resolveMotionGraphic", () => {
 
   test("fills fields, fonts and colours from the template, then the family", () => {
     const resolved = resolveMotionGraphic(graphic())!;
-    const family = findMotionGraphicFamily("big-number")!;
-    expect(resolved.template).toBe(findMotionGraphicTemplate("big-number-classic")!);
+    const family = findMotionGraphicFamily("metric-card")!;
+    const template = findMotionGraphicTemplate("big-number-classic")!;
+    expect(resolved.template).toBe(template);
     expect(resolved.family).toBe(family);
     expect(Object.keys(resolved.fields)).toEqual(family.fields.map((field) => field.key));
-    for (const field of family.fields) expect(resolved.fields[field.key]!.text).toBe(field.default);
-    expect(resolved.fonts).toEqual({ title: family.fonts.title!.default, body: family.fonts.body!.default });
+    for (const field of family.fields) expect(resolved.fields[field.key]!.text).toBe(template.defaults.fields?.[field.key] ?? field.default);
+    // The template's title font overrides the family's; the body font is the family's.
+    expect(resolved.fonts).toEqual({ title: "DM Serif Display", body: family.fonts.body!.default });
     expect(resolved.colours).toEqual(Object.fromEntries(family.colours.map((slot) => [slot.key, slot.default])));
     expect(resolved.images).toEqual({});
+    // A template override of an empty-defaulted field: the parity Reply to comment hides the reply.
+    const reply = resolveMotionGraphic(graphic({ templateId: "reply-to-comment-classic" }))!;
+    expect(reply.fields.reply!.text).toBe("");
+    expect(reply.fields.meta!.text).toBe("Reply to Alex's comment");
+    expect(reply.fields.name!.text).toBe("Alex");
   });
 
   test("stored values win; unknown keys, fonts and colours are ignored", () => {
@@ -119,15 +126,15 @@ describe("resolveMotionGraphic", () => {
   });
 
   test("image fields resolve to the upload or null", () => {
-    const base = graphic({ templateId: "comment-reply-classic" });
+    const base = graphic({ templateId: "reply-to-comment-classic" });
     expect(resolveMotionGraphic(base)!.images).toEqual({ avatar: null });
     expect("avatar" in resolveMotionGraphic(base)!.fields).toBe(false);
     expect(resolveMotionGraphic({ ...base, images: { avatar: asset } })!.images).toEqual({ avatar: asset });
   });
 
   test("text is cut to maxChars graphemes, never inside an emoji or a combining mark", () => {
-    // big-number `value` allows 12, `label` allows 40.
-    const family = findMotionGraphicFamily("big-number")!;
+    // metric-card `label` allows 48.
+    const family = findMotionGraphicFamily("metric-card")!;
     const max = family.fields.find((field) => field.key === "label")!.maxChars!;
     const emojiFamily = "👨‍👩‍👧‍👦";
     const accented = "é";
@@ -139,7 +146,7 @@ describe("resolveMotionGraphic", () => {
 
   test("single-line fields lose line breaks; multiline fields keep them", () => {
     expect(resolveMotionGraphic(graphic({ fields: { label: "views\nin  \r\n 30 days" } }))!.fields.label!.text).toBe("views in 30 days");
-    const reply = resolveMotionGraphic(graphic({ templateId: "comment-reply-classic", fields: { comment: "one\r\ntwo\rthree" } }))!;
+    const reply = resolveMotionGraphic(graphic({ templateId: "reply-to-comment-classic", fields: { comment: "one\r\ntwo\rthree" } }))!;
     expect(reply.fields.comment!.text).toBe("one\ntwo\nthree");
   });
 
@@ -175,11 +182,24 @@ describe("catalogue search", () => {
   test("matches name, keyword, category label and family, case-insensitively", () => {
     const ids = (query: string) => searchMotionGraphicTemplates(query).map((template) => template.id);
     expect(ids("BIG NUM")).toEqual(["big-number-classic"]);
-    expect(ids("kpi")).toEqual(["big-number-classic"]);
-    expect(ids("Social")).toEqual(["comment-reply-classic"]);
-    expect(ids("comment-reply")).toEqual(["comment-reply-classic"]);
-    expect(ids("comment reply")).toEqual(["comment-reply-classic"]);
+    expect(ids("stat")).toEqual(["big-number-classic"]);
+    expect(ids("Social")).toEqual(["reply-to-comment-classic"]);
+    expect(ids("comment-card")).toEqual(["reply-to-comment-classic"]);
+    expect(ids("metric card")).toEqual(["big-number-classic"]);
     expect(ids("zzz")).toEqual([]);
+  });
+
+  test("categories are the eight library chips, in chip order, with labels", () => {
+    expect(MOTION_GRAPHIC_CATEGORIES.map((category) => [category.id, category.label])).toEqual([
+      ["data", "Data"],
+      ["social", "Social"],
+      ["promo", "Promo"],
+      ["text", "Text"],
+      ["proof", "Proof"],
+      ["titles", "Titles"],
+      ["steps", "Steps"],
+      ["callouts", "Callouts"],
+    ]);
   });
 
   test("a category filters both search and listing", () => {
@@ -191,6 +211,6 @@ describe("catalogue search", () => {
 
   test("a template's duration is its own, else its family's", () => {
     expect(motionGraphicTemplateDurationSec(findMotionGraphicTemplate("big-number-classic")!)).toBe(4);
-    expect(motionGraphicTemplateDurationSec(findMotionGraphicTemplate("comment-reply-classic")!)).toBe(5);
+    expect(motionGraphicTemplateDurationSec(findMotionGraphicTemplate("reply-to-comment-classic")!)).toBe(4);
   });
 });

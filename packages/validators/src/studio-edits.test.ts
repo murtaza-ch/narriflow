@@ -1086,7 +1086,7 @@ describe("studioEdits.motionGraphics", () => {
     expect(studioEditsEqual(base, studioEditsSchema.parse({ motionGraphics: [graphic("a", { fields: { value: "1M" }, fonts: { title: "Anton" }, colours: { text: "#000000" } })] }))).toBe(true);
     const changed = (patch: Record<string, unknown>) => ({ ...base, motionGraphics: [{ ...base.motionGraphics[0]!, ...patch }] });
     for (const patch of [
-      { templateId: "comment-reply-classic" },
+      { templateId: "reply-to-comment-classic" },
       { startSec: 2 },
       { endSec: 5 },
       { centerX: 40 },

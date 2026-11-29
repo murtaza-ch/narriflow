@@ -14,6 +14,7 @@
     "@narriflow/caption-fonts": "workspace:*",
     "@narriflow/caption-scene": "workspace:*",
     "@narriflow/composition-plan": "workspace:*",
+    "@narriflow/motion-graphics": "workspace:*",
     "@narriflow/services": "workspace:*",
     "@narriflow/validators": "workspace:*",
     "archiver": "7.0.1",
