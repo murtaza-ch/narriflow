@@ -49,6 +49,11 @@ export const fadeScale = (from = 0.92): Move => ({ pose: { scale: from }, ease: 
 /** Fades only. */
 export const fade = (): Move => ({ pose: {}, ease: "linear", fadeShare: 1 });
 
+/** Grows from `from` (default nothing) with one overshoot, fully opaque throughout: for a piece that must not fade (`stacking.ts`). */
+export const popOpaque = (from = 0): Move => ({ pose: { scale: from, opacity: 1 }, ease: "outBack", fadeShare: 1 });
+/** Shrinks to nothing, fully opaque throughout. */
+export const shrinkOpaque = (): Move => ({ pose: { scale: 0, opacity: 1 }, ease: "in", fadeShare: 1 });
+
 /** Exit versions: accelerating eases, the opacity spread over the whole beat. */
 export const sink = (distance: number): Move => ({ pose: { dy: distance }, ease: "in", fadeShare: 1 });
 export const shrink = (to = 0.9): Move => ({ pose: { scale: to }, ease: "in", fadeShare: 1 });

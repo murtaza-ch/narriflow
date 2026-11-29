@@ -1,0 +1,202 @@
+import {
+  type GraphicFontRole,
+  type GraphicTemplateSpec,
+  MOTION_GRAPHIC_FIELD_MAX_CHARS,
+  MOTION_GRAPHIC_MIN_SEC,
+  STUDIO_EDIT_LIMITS,
+  type StudioMotionGraphic,
+  type TextLayerFontFamily,
+  motionGraphicTemplateDurationSec,
+} from "@narriflow/validators";
+
+/**
+ * Motion Graphic edits the Studio makes (motion-graphics spec 2.9), as pure functions of the graphic
+ * list. Times are edited-timeline seconds; every result keeps a graphic inside the clip and at least
+ * `MOTION_GRAPHIC_MIN_SEC` long (shorter only when the clip itself is).
+ */
+
+/** `studioEditsSchema.motionGraphics`'s cap; past it the document cannot save. */
+export const MAX_MOTION_GRAPHICS = STUDIO_EDIT_LIMITS.motionGraphics;
+
+/** The uniform scale range the schema accepts. */
+export const MOTION_GRAPHIC_SCALE = { min: 0.3, max: 2.5 } as const;
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+/** The shortest a graphic can be on a clip this long: 1 s, or the whole clip when it is shorter. */
+function minDuration(clipDurationSec: number): number {
+  return Math.min(MOTION_GRAPHIC_MIN_SEC, clipDurationSec);
+}
+
+/**
+ * Where a new graphic goes: from the playhead for `durationSec`, cut at the clip's end. When less
+ * than 1 s would remain, it starts earlier so its whole duration fits before the end. Null on a clip
+ * with no duration.
+ */
+export function motionGraphicInsertTiming(playheadSec: number, durationSec: number, clipDurationSec: number): { startSec: number; endSec: number } | null {
+  const clip = Math.max(0, clipDurationSec);
+  if (!(clip > 0)) return null;
+  const length = clamp(durationSec, minDuration(clip), clip);
+  const start = clamp(Number.isFinite(playheadSec) ? playheadSec : 0, 0, clip);
+  if (clip - start >= minDuration(clip)) return { startSec: start, endSec: Math.min(clip, start + length) };
+  return { startSec: clip - length, endSec: clip };
+}
+
+/**
+ * A new graphic of `template` at the playhead, placed where the template wants it. Fields, fonts and
+ * colours start empty: `resolveMotionGraphic` fills every missing value from the template's defaults.
+ */
+export function newMotionGraphic(input: { id: string; template: GraphicTemplateSpec; playheadSec: number; clipDurationSec: number }): StudioMotionGraphic | null {
+  const timing = motionGraphicInsertTiming(input.playheadSec, motionGraphicTemplateDurationSec(input.template), input.clipDurationSec);
+  if (!timing) return null;
+  const { defaults } = input.template;
+  return {
+    id: input.id,
+    templateId: input.template.id,
+    ...timing,
+    centerX: clamp(defaults.centerX, 0, 100),
+    centerY: clamp(defaults.centerY, 0, 100),
+    scale: clamp(defaults.scale ?? 1, MOTION_GRAPHIC_SCALE.min, MOTION_GRAPHIC_SCALE.max),
+    hideCaptions: false,
+    fields: {},
+    images: {},
+    fonts: {},
+    colours: {},
+  };
+}
+
+/**
+ * A copy of `graphic`: right after it when its whole length fits before the clip's end, else at the
+ * same time (the timeline stacks it on another row).
+ */
+export function duplicateMotionGraphic(graphic: StudioMotionGraphic, id: string, clipDurationSec: number): StudioMotionGraphic {
+  const length = graphic.endSec - graphic.startSec;
+  const fitsAfter = graphic.endSec + length <= clipDurationSec;
+  return {
+    ...graphic,
+    id,
+    startSec: fitsAfter ? graphic.endSec : graphic.startSec,
+    endSec: fitsAfter ? graphic.endSec + length : graphic.endSec,
+  };
+}
+
+/** Every graphic but `id`. */
+export function removeMotionGraphic(graphics: readonly StudioMotionGraphic[], id: string): StudioMotionGraphic[] {
+  return graphics.filter((graphic) => graphic.id !== id);
+}
+
+/** The selection after removing `removedId`: cleared when it was the selected graphic. */
+export function selectionAfterRemove(selectedId: string | null, removedId: string): string | null {
+  return selectedId === removedId ? null : selectedId;
+}
+
+/** A timeline gesture: move the whole block to start at `startSec`, or drag one end to `sec`. */
+export type MotionGraphicRetime = { kind: "move"; startSec: number } | { kind: "start"; sec: number } | { kind: "end"; sec: number };
+
+/**
+ * The graphic's times after a move or trim. A move keeps its length and stays inside the clip; a
+ * trim keeps the other end and at least 1 s (the clip's length when shorter).
+ */
+export function retimeMotionGraphic(graphic: Pick<StudioMotionGraphic, "startSec" | "endSec">, change: MotionGraphicRetime, clipDurationSec: number): { startSec: number; endSec: number } {
+  const clip = Math.max(0, clipDurationSec);
+  const min = minDuration(clip);
+  const length = clamp(graphic.endSec - graphic.startSec, min, clip);
+  switch (change.kind) {
+    case "move": {
+      const startSec = clamp(change.startSec, 0, clip - length);
+      return { startSec, endSec: startSec + length };
+    }
+    case "start": {
+      const endSec = clamp(graphic.endSec, min, clip);
+      return { startSec: clamp(change.sec, 0, endSec - min), endSec };
+    }
+    case "end": {
+      const startSec = clamp(graphic.startSec, 0, clip - min);
+      return { startSec, endSec: clamp(change.sec, startSec + min, clip) };
+    }
+  }
+}
+
+/** What the settings and canvas change on one graphic. Times go through `retimeMotionGraphic`. */
+export type MotionGraphicPatch = Partial<Pick<StudioMotionGraphic, "centerX" | "centerY" | "scale" | "hideCaptions">>;
+
+/** The graphics with one changed; position and scale are kept in the schema's range. */
+export function patchMotionGraphic(graphics: readonly StudioMotionGraphic[], id: string, patch: MotionGraphicPatch): StudioMotionGraphic[] {
+  const bounded: MotionGraphicPatch = { ...patch };
+  if (bounded.centerX !== undefined) bounded.centerX = clamp(bounded.centerX, 0, 100);
+  if (bounded.centerY !== undefined) bounded.centerY = clamp(bounded.centerY, 0, 100);
+  if (bounded.scale !== undefined) bounded.scale = clamp(bounded.scale, MOTION_GRAPHIC_SCALE.min, MOTION_GRAPHIC_SCALE.max);
+  return graphics.map((graphic) => (graphic.id === id ? { ...graphic, ...bounded } : graphic));
+}
+
+/** The graphics with one's times set (already clamped by `retimeMotionGraphic`). */
+export function setMotionGraphicTimes(graphics: readonly StudioMotionGraphic[], id: string, times: { startSec: number; endSec: number }): StudioMotionGraphic[] {
+  return graphics.map((graphic) => (graphic.id === id ? { ...graphic, ...times } : graphic));
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * Field text as it can be stored: at most `maxGraphemes` graphemes (the field's `maxChars`, what the
+ * panel counts) and at most `MOTION_GRAPHIC_FIELD_MAX_CHARS` UTF-16 units (the schema's bound, which a
+ * joined emoji reaches long before its grapheme count does), never cut inside a grapheme. `cut` says
+ * text was dropped, so the panel can say so instead of losing it silently.
+ */
+export function fitMotionGraphicFieldText(text: string, maxGraphemes: number = MOTION_GRAPHIC_FIELD_MAX_CHARS): { text: string; cut: boolean } {
+  let count = 0;
+  let end = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (count === maxGraphemes || index + segment.length > MOTION_GRAPHIC_FIELD_MAX_CHARS) return { text: text.slice(0, end), cut: true };
+    count += 1;
+    end = index + segment.length;
+  }
+  return { text, cut: false };
+}
+
+/** Graphemes in `text`, as the panel's count shows them. */
+export function graphemeCount(text: string): number {
+  let count = 0;
+  for (const _ of graphemes.segment(text)) count += 1;
+  return count;
+}
+
+/** The graphics with one content field set. */
+export function setMotionGraphicField(graphics: readonly StudioMotionGraphic[], id: string, key: string, value: string): StudioMotionGraphic[] {
+  return graphics.map((graphic) => (graphic.id === id ? { ...graphic, fields: { ...graphic.fields, [key]: value } } : graphic));
+}
+
+/** The graphics with one font slot set. */
+export function setMotionGraphicFont(graphics: readonly StudioMotionGraphic[], id: string, role: GraphicFontRole, family: TextLayerFontFamily): StudioMotionGraphic[] {
+  return graphics.map((graphic) => (graphic.id === id ? { ...graphic, fonts: { ...graphic.fonts, [role]: family } } : graphic));
+}
+
+/** The graphics with one colour slot set (`#RRGGBB`, upper case like the catalogue's defaults). */
+export function setMotionGraphicColour(graphics: readonly StudioMotionGraphic[], id: string, key: string, hex: string): StudioMotionGraphic[] {
+  return graphics.map((graphic) => (graphic.id === id ? { ...graphic, colours: { ...graphic.colours, [key]: hex.toUpperCase() } } : graphic));
+}
+
+/**
+ * What a Studio shortcut does while a graphic is selected: Delete/Backspace remove it, Escape
+ * deselects it, and D, S and Ctrl/⌘+B are swallowed so they never cut the video under it. Null:
+ * the shortcut keeps its usual meaning (play, seek, undo, zoom, …).
+ */
+export function motionGraphicKeyAction(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): "remove" | "deselect" | "swallow" | null {
+  const modified = event.ctrlKey || event.metaKey;
+  switch (event.key) {
+    case "Delete":
+    case "Backspace":
+      return "remove";
+    case "Escape":
+      return "deselect";
+    case "d":
+    case "D":
+    case "s":
+    case "S":
+      return modified || event.altKey ? null : "swallow";
+    case "b":
+    case "B":
+      return modified ? "swallow" : null;
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,282 @@
+import { describe, expect, mock, test } from "bun:test";
+import { ChakraProvider } from "@chakra-ui/react";
+import { system } from "@narriflow/ui/theme";
+import {
+  MOTION_GRAPHIC_FIELD_MAX_CHARS,
+  PLAN_CATALOG,
+  type StudioEdits,
+  type StudioMotionGraphic,
+  captionPresetSchema,
+  editorDocumentSchema,
+  motionGraphicFamilies,
+  motionGraphicTemplates,
+  studioEditsSchema,
+  studioMotionGraphicSchema,
+} from "@narriflow/validators";
+import { renderToStaticMarkup } from "react-dom/server";
+import { applyUnifiedEditorAction, createUnifiedEditorHistory } from "../unified-editor-history";
+
+type Setter = (update: (prev: StudioEdits) => StudioEdits, coalesceKey?: string) => void;
+
+let fields: Record<string, unknown> = {};
+mock.module("../studio-shell", () => ({ useStudio: () => fields }));
+
+const { useMotionGraphicCommands } = await import("../use-motion-graphic-commands");
+const { GraphicsPanel, GraphicsLibrary } = await import("./graphics-panel");
+const { showGraphicsPanelView } = await import("../graphics-panel-view");
+
+const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use motion graphics", highlight: "Motion graphics" };
+
+/**
+ * The Studio as the commands see it: every document write goes through the real editor history
+ * (`applyUnifiedEditorAction`, which refuses a document the schema rejects), and every write,
+ * coalesce end and selection is logged.
+ */
+function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number } = {}) {
+  let history = createUnifiedEditorHistory(
+    editorDocumentSchema.parse({
+      version: 1,
+      clipStartSec: 0,
+      clipEndSec: 30,
+      captionPreset: captionPresetSchema.parse({}),
+      transcriptSlice: [],
+      studioEdits: { ...studioEditsSchema.parse({}), motionGraphics: options.graphics ?? [] },
+      brollUrl: null,
+      deletedRanges: [],
+    }),
+    [],
+  );
+  const edits = (): StudioEdits => history.doc.present.studioEdits;
+  const log: string[] = [];
+  const setStudioEdits: Setter = (update, coalesceKey) => {
+    history = applyUnifiedEditorAction(history, { kind: "document", action: { type: "setStudioEdits", studioEdits: update(edits()) }, coalesceKey });
+    log.push(`edit:${coalesceKey ?? "-"}`);
+  };
+  fields = {
+    get studioEdits() {
+      return edits();
+    },
+    setStudioEdits,
+    endCoalesce: () => {
+      history = applyUnifiedEditorAction(history, { kind: "endCoalesce" });
+      log.push("end");
+    },
+    selectedMotionGraphicId: options.selected ?? null,
+    selectMotionGraphic: (id: string) => log.push(`select:${id}`),
+    removeMotionGraphic: (id: string) => log.push(`remove:${id}`),
+    playbackClock: { getSnapshot: () => options.playhead ?? 3, subscribe: () => () => undefined },
+    compositeToBaseEdited: (time: number) => time,
+    baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
+    editedTimeMap: { editedDurationSec: 30 },
+    clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true },
+    upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null },
+    seekTo: (time: number) => log.push(`seek:${time}`),
+  };
+  let commands: ReturnType<typeof useMotionGraphicCommands> | null = null;
+  function Probe() {
+    commands = useMotionGraphicCommands();
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  const undo = () => {
+    history = applyUnifiedEditorAction(history, { kind: "undo" });
+  };
+  return { commands: commands!, log, edits, undo, steps: () => history.doc.past.length };
+}
+
+const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
+const template = motionGraphicTemplates[0]!;
+const placed = (templateId: string, overrides: Partial<StudioMotionGraphic> = {}) => studioMotionGraphicSchema.parse({ id: "g1", templateId, startSec: 2, endSec: 6, ...overrides });
+
+describe("Motion Graphic commands in the Studio", () => {
+  test("a tile adds the template at the playhead and selects it", () => {
+    const { commands, log, edits } = studio({ playhead: 3 });
+    const outcome = commands.insert(template.id);
+    expect(outcome.kind).toBe("added");
+    const [added] = edits().motionGraphics;
+    expect(added).toMatchObject({ templateId: template.id, startSec: 3 });
+    expect(log).toEqual(["edit:-", `select:${added!.id}`]);
+  });
+
+  test("without the plan feature a tile opens the upgrade and adds nothing", () => {
+    const { commands, log, edits } = studio({ canUseMotionGraphics: false });
+    expect(commands.locked).toBe(true);
+    expect(commands.insert(template.id)).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(edits().motionGraphics).toEqual([]);
+    expect(log).toEqual([]);
+  });
+
+  test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", () => {
+    const { commands, log, edits } = studio({ graphics: [placed(template.id)], selected: "g1", canUseMotionGraphics: false });
+    expect(commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(edits().motionGraphics).toHaveLength(1);
+    expect(log).toEqual([]);
+    commands.update("g1", { hideCaptions: true });
+    expect(edits().motionGraphics[0]!.hideCaptions).toBe(true);
+    commands.remove("g1");
+    expect(log).toEqual(["edit:-", "remove:g1"]);
+  });
+
+  test("a full clip adds nothing; an unknown template adds nothing", () => {
+    const full = Array.from({ length: 20 }, (_, index) => placed(template.id, { id: `g${index}` }));
+    const { commands, edits } = studio({ graphics: full });
+    expect(commands.insert(template.id).kind).toBe("full");
+    expect(edits().motionGraphics).toHaveLength(20);
+    expect(studio().commands.insert("no-such-template").kind).toBe("unavailable");
+  });
+
+  test("a field edit burst is one coalesced step per field; a colour drag likewise; fonts are discrete", () => {
+    const { commands, log, edits } = studio({ graphics: [placed(template.id)] });
+    commands.setField("g1", "label", "a");
+    commands.setField("g1", "label", "ab");
+    commands.setColour("g1", "background", "#000000");
+    commands.setFont("g1", "title", "Inter");
+    expect(log).toEqual(["edit:motion-graphic-field-g1-label", "edit:motion-graphic-field-g1-label", "edit:motion-graphic-colour-g1-background", "edit:-"]);
+    expect(edits().motionGraphics[0]).toMatchObject({ fields: { label: "ab" }, colours: { background: "#000000" }, fonts: { title: "Inter" } });
+  });
+
+  test("retime clamps to the clip and keeps 1 s; duplicate selects the copy after the original", () => {
+    const trimmed = studio({ graphics: [placed(template.id)] });
+    trimmed.commands.retime("g1", { kind: "end", sec: 2.1 }, "trim");
+    expect(trimmed.edits().motionGraphics[0]).toMatchObject({ startSec: 2, endSec: 3 });
+    expect(trimmed.log).toEqual(["edit:motion-graphic-retime-trim-g1"]);
+
+    const { commands, log, edits } = studio({ graphics: [placed(template.id)], playhead: 0 });
+    commands.duplicate("g1");
+    const copy = edits().motionGraphics[1]!;
+    expect(copy).toMatchObject({ startSec: 6, endSec: 10 });
+    // The copy is off screen at the playhead: it seeks there.
+    expect(log).toEqual(["edit:-", `select:${copy.id}`, "seek:6"]);
+  });
+
+  test("remove goes through the shell, which clears the selection", () => {
+    const { commands, log } = studio({ graphics: [placed(template.id)], selected: "g1" });
+    commands.remove("g1");
+    expect(log).toEqual(["remove:g1"]);
+  });
+});
+
+describe("Through the real editor history", () => {
+  const family = (templateId: string) => motionGraphicFamilies.find((candidate) => candidate.id === motionGraphicTemplates.find((entry) => entry.id === templateId)!.family)!;
+  // A long field of any catalogue family, and a short one, so the test holds whatever the catalogue holds.
+  const textFields = motionGraphicTemplates.flatMap((entry) => family(entry.id).fields.filter((field) => field.kind !== "image").map((field) => ({ entry, field })));
+  const longest = textFields.reduce((best, candidate) => ((candidate.field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) > (best.field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) ? candidate : best));
+  const familyEmoji = "👨‍👩‍👧‍👦"; // one grapheme, 11 UTF-16 units
+  const combining = "e\u0301"; // é as e + combining acute: one grapheme, 2 units
+
+  test("a paste of joined emoji below the field's count is fitted, stored and reported, never refused", () => {
+    const { entry, field } = longest;
+    const max = field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
+    const { commands, edits } = studio({ graphics: [placed(entry.id)] });
+    const pasted = familyEmoji.repeat(Math.min(max, 72));
+    const cut = commands.setField("g1", field.key, pasted);
+    const stored = edits().motionGraphics[0]!.fields[field.key]!;
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.length).toBeLessThanOrEqual(MOTION_GRAPHIC_FIELD_MAX_CHARS);
+    // Only whole emoji are kept.
+    expect(stored.replaceAll(familyEmoji, "")).toBe("");
+    expect(cut).toBe(pasted.length > MOTION_GRAPHIC_FIELD_MAX_CHARS);
+  });
+
+  test("combining sequences count as one character and are never split", () => {
+    const { entry, field } = longest;
+    const max = field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
+    const { commands, edits } = studio({ graphics: [placed(entry.id)] });
+    const cut = commands.setField("g1", field.key, combining.repeat(max + 5));
+    const stored = edits().motionGraphics[0]!.fields[field.key]!;
+    expect(cut).toBe(true);
+    expect(stored.replaceAll(combining, "")).toBe("");
+    expect(stored.length / combining.length).toBe(Math.min(max, Math.floor(MOTION_GRAPHIC_FIELD_MAX_CHARS / combining.length)));
+  });
+
+  test("text inside both limits is stored as typed", () => {
+    const { entry, field } = longest;
+    const { commands, edits } = studio({ graphics: [placed(entry.id)] });
+    expect(commands.setField("g1", field.key, `Hi ${familyEmoji}${combining}`)).toBe(false);
+    expect(edits().motionGraphics[0]!.fields[field.key]).toBe(`Hi ${familyEmoji}${combining}`);
+  });
+
+  test("a field's typing run is one undo step; the next run after blur is another", () => {
+    const { entry, field } = longest;
+    const { commands, edits, undo, steps } = studio({ graphics: [placed(entry.id)] });
+    commands.setField("g1", field.key, "a");
+    commands.setField("g1", field.key, "ab");
+    commands.endCoalesce();
+    commands.setField("g1", field.key, "abc");
+    expect(steps()).toBe(2);
+    undo();
+    expect(edits().motionGraphics[0]!.fields[field.key]).toBe("ab");
+  });
+
+  test("two visits to the same colour slot, each ended by closing the picker, are two undo steps", () => {
+    const entry = motionGraphicTemplates.find((candidate) => family(candidate.id).colours.length > 0)!;
+    const slot = family(entry.id).colours[0]!.key;
+    const { commands, edits, undo, steps } = studio({ graphics: [placed(entry.id)] });
+    commands.setColour("g1", slot, "#111111");
+    commands.setColour("g1", slot, "#222222");
+    commands.endCoalesce(); // the picker closed
+    commands.setColour("g1", slot, "#333333");
+    commands.endCoalesce();
+    expect(steps()).toBe(2);
+    undo();
+    expect(edits().motionGraphics[0]!.colours[slot]).toBe("#222222");
+    undo();
+    expect(edits().motionGraphics[0]!.colours[slot]).toBeUndefined();
+  });
+});
+
+describe("Graphics panel", () => {
+  test("the library shows the search, the chips and every template", () => {
+    studio();
+    showGraphicsPanelView("library");
+    const html = render(<GraphicsPanel />);
+    expect(html).toContain("Search motion graphic templates");
+    expect(html).toContain(">All<");
+    for (const entry of motionGraphicTemplates) expect(html).toContain(`Add ${entry.name}`);
+    expect(html).not.toContain(`needs ${PLAN_CATALOG.creator.name}`);
+  });
+
+  test("on a plan without graphics every tile shows the upgrade gem", () => {
+    const html = render(<GraphicsLibrary commands={{ insert: () => ({ kind: "upgrade", prompt: creatorPrompt }), locked: true, upgradePrompt: creatorPrompt }} />);
+    expect(html.split(`(needs ${PLAN_CATALOG.creator.name})`).length - 1).toBe(motionGraphicTemplates.length);
+  });
+
+  test("settings render every catalogue template's fields, fonts and colours from its descriptors", () => {
+    for (const entry of motionGraphicTemplates) {
+      const family = motionGraphicFamilies.find((candidate) => candidate.id === entry.family)!;
+      studio({ graphics: [placed(entry.id)], selected: "g1" });
+      showGraphicsPanelView("settings");
+      const html = render(<GraphicsPanel />);
+      expect(html).toContain("Hide captions");
+      expect(html).toContain("When motion graphics are on screen");
+      expect(html).toContain(`${entry.name} content`);
+      for (const field of family.fields) {
+        expect(html).toContain(`>${field.label}<`);
+        if (field.kind === "multiline") expect(html).toContain(`id="graphic-field-g1-${field.key}"`);
+        if (field.kind === "number") expect(html).toMatch(new RegExp(`inputMode="decimal"[^>]*id="graphic-field-g1-${field.key}"|id="graphic-field-g1-${field.key}"[^>]*inputMode="decimal"`));
+        if (field.kind === "image") expect(html).toContain("Upload");
+      }
+      for (const slot of Object.values(family.fonts)) if (slot) expect(html).toContain(`${slot.label}:`);
+      for (const slot of family.colours) expect(html).toContain(`${slot.label} color`);
+    }
+  });
+
+  test("a stored value shows in its field; an unknown template offers Delete", () => {
+    const key = motionGraphicFamilies.find((family) => family.id === template.family)!.fields.find((field) => field.kind !== "image")!.key;
+    studio({ graphics: [placed(template.id, { fields: { [key]: "Typed by me" } })], selected: "g1" });
+    showGraphicsPanelView("settings");
+    expect(render(<GraphicsPanel />)).toContain('value="Typed by me"');
+
+    studio({ graphics: [placed("removed-template")], selected: "g1" });
+    showGraphicsPanelView("settings");
+    const html = render(<GraphicsPanel />);
+    expect(html).toContain("Template unavailable");
+    expect(html).toContain("Delete");
+  });
+
+  test("with nothing selected the settings view falls back to the library", () => {
+    studio({ graphics: [placed(template.id)], selected: null });
+    showGraphicsPanelView("settings");
+    expect(render(<GraphicsPanel />)).toContain("Search motion graphic templates");
+  });
+});

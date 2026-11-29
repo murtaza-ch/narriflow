@@ -876,7 +876,8 @@ function MusicBlockMenu({
   );
 }
 
-function MenuAction({
+/** A soft action button for a lane's block menu; `hint` names its shortcut. */
+export function MenuAction({
   icon,
   label,
   hint,
@@ -885,7 +886,7 @@ function MenuAction({
 }: {
   icon: React.ReactNode;
   label: string;
-  hint: string;
+  hint?: string;
   danger?: boolean;
   onClick: () => void;
 }) {
@@ -909,9 +910,11 @@ function MenuAction({
     >
       {icon}
       {label}
-      <Text as="span" fontSize="11px" color="studio.fgSubtle">
-        {hint}
-      </Text>
+      {hint ? (
+        <Text as="span" fontSize="11px" color="studio.fgSubtle">
+          {hint}
+        </Text>
+      ) : null}
     </Flex>
   );
 }
