@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 // Isolate DOM globals and Studio context mocks from the rest of the web suite.
-test("graphics tiles take Space and Enter, Duplicate obeys the plan, closing a colour ends its edit", async () => {
+test("graphics tiles take Space and Enter and play one clip at a time, Duplicate obeys the plan, closing a colour ends its edit", async () => {
   const child = Bun.spawn(["bun", "test", "./graphics-panel.browser.fixture.tsx"], {
     cwd: import.meta.dir,
     stdout: "pipe",

@@ -120,7 +120,7 @@ const button = (label: string) => {
  * activates on keydown, Space on keyup; either only when the keydown's default was not prevented.
  */
 async function press(target: HTMLButtonElement, key: " " | "Enter") {
-  target.focus();
+  await act(async () => target.focus());
   await act(async () => {
     const down = new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     target.dispatchEvent(down as unknown as Event);
@@ -141,6 +141,30 @@ test("Space and Enter on an entitled tile add the template; Space never plays th
   expect(studio.setStudioEdits).toHaveBeenCalledTimes(2);
   expect(togglePlay).not.toHaveBeenCalled();
   expect(openUpgrade).not.toHaveBeenCalled();
+});
+
+test("tiles show lazy posters, and only the tile pointed at or focused mounts its clip", async () => {
+  const { motionGraphicPreviewUrls } = await import("@/app/(app)/_shared/motion-graphic-previews");
+  showGraphicsPanelView("library");
+  await mount(<GraphicsPanel />);
+  const [first, second] = motionGraphicTemplates;
+  const posters = [...browser.document.querySelectorAll("[data-tile-preview] img")];
+  expect(posters.length).toBe(motionGraphicTemplates.length);
+  for (const poster of posters) expect(poster.getAttribute("loading")).toBe("lazy");
+  expect(posters.map((poster) => poster.getAttribute("src"))).toEqual(motionGraphicTemplates.map((entry) => motionGraphicPreviewUrls(entry.id)!.poster));
+  const videos = () => [...browser.document.querySelectorAll("video")].map((video) => video.getAttribute("src"));
+  expect(videos()).toEqual([]);
+  const a = button(`Add ${first!.name}`);
+  const b = button(`Add ${second!.name}`);
+  await act(async () => void a.dispatchEvent(new browser.PointerEvent("pointerover", { bubbles: true }) as unknown as Event));
+  expect(videos()).toEqual([motionGraphicPreviewUrls(first!.id)!.video]);
+  await act(async () => b.focus());
+  expect(videos()).toEqual([motionGraphicPreviewUrls(second!.id)!.video]);
+  await act(async () => b.blur());
+  expect(videos()).toEqual([]);
+  await act(async () => void a.dispatchEvent(new browser.PointerEvent("pointerover", { bubbles: true }) as unknown as Event));
+  await act(async () => void a.dispatchEvent(new browser.PointerEvent("pointerout", { bubbles: true, relatedTarget: browser.document.body as unknown as EventTarget }) as unknown as Event));
+  expect(videos()).toEqual([]);
 });
 
 test("Space and Enter on a locked tile open the upgrade dialog and add nothing", async () => {
@@ -198,7 +222,7 @@ test("closing the colour picker ends the colour edit", async () => {
 
 /** A key on a focused element, as the browser sends it (keydown only: no activation here). */
 async function key(target: Element, name: string, init: { shiftKey?: boolean } = {}) {
-  (target as unknown as HTMLElement).focus();
+  await act(async () => (target as unknown as HTMLElement).focus());
   const event = new browser.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init });
   await act(async () => {
     target.dispatchEvent(event as unknown as Event);

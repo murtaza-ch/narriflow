@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test",
     "cards:render": "bun scripts/caption-cards/render.ts",
+    "graphics:render": "bun scripts/motion-graphic-previews/render.ts",
     "clean": "rm -rf .next",
     "dev:preview": "next dev"
   },
@@ -21,6 +22,7 @@
     "@narriflow/caption-emoji": "workspace:*",
     "@narriflow/caption-scene": "workspace:*",
     "@narriflow/composition-plan": "workspace:*",
+    "@narriflow/motion-graphics": "workspace:*",
     "@narriflow/ui": "workspace:*",
     "@narriflow/validators": "workspace:*",
     "@tanstack/react-query": "^5.105.0",

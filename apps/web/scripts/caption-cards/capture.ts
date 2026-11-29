@@ -11,32 +11,36 @@ export class Reloaded extends Error {
   }
 }
 
-async function assertHealthy(browser: CaptureBrowser, id: string, take: string): Promise<void> {
+async function assertHealthy(browser: CaptureBrowser, id: string, take: string, control: string): Promise<void> {
   const state = await browser.evaluate<{ same: boolean; error: string | null }>(`(() => ({
-    same: window.__card?.run === ${JSON.stringify(take)},
+    same: window.${control}?.run === ${JSON.stringify(take)},
     error: [...document.querySelectorAll("nextjs-portal")].map((portal) => {
       const dialog = portal.shadowRoot?.querySelector("[data-nextjs-dialog], [data-nextjs-dialog-overlay]");
       return dialog ? dialog.textContent?.trim().slice(0, 1000) || "error dialog" : null;
     }).find(Boolean) ?? null
   }))()`);
-  // The overlay leaves __card mounted, so the take check alone cannot detect it. Check even hidden dialogs:
+  // The overlay leaves the control mounted, so the take check alone cannot detect it. Check even hidden dialogs:
   // hiding the portal is not evidence of a successful build, and its shadow styles can override that rule.
   if (state.error) throw new Error(`${id}: Next.js error overlay appeared while recording; no assets were replaced: ${state.error}`);
   if (!state.same) throw new Reloaded(id);
 }
 
-/** Reject the whole take if an error or remount appears before or during a screenshot. */
+/**
+ * Reject the whole take if an error or remount appears before or during a screenshot. `control` names the page's
+ * `window` global that the recorder tagged with `run = take` and steps with `set(seconds)`.
+ */
 export async function captureCardFrame(
   browser: CaptureBrowser,
   id: string,
   take: string,
   seconds: number,
   box: { x: number; y: number; width: number; height: number },
+  control = "__card",
 ): Promise<Buffer> {
-  await assertHealthy(browser, id, take);
-  await browser.evaluate(`(window.__card.set(${seconds}), ${PAINTED})`);
-  await assertHealthy(browser, id, take);
+  await assertHealthy(browser, id, take, control);
+  await browser.evaluate(`(window.${control}.set(${seconds}), ${PAINTED})`);
+  await assertHealthy(browser, id, take, control);
   const { data } = await browser.send<{ data: string }>("Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip: { ...box, scale: 1 } });
-  await assertHealthy(browser, id, take);
+  await assertHealthy(browser, id, take, control);
   return Buffer.from(data, "base64");
 }
