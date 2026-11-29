@@ -507,7 +507,9 @@ function rebaseMotionGraphics(
     let nextEnd = Math.min(newDurationSec, edited.endSec);
     // A partly cut graphic keeps at least MOTION_GRAPHIC_MIN_SEC (clamped to the clip); an uncut
     // graphic keeps its own length, even when it was already shorter.
-    const wasCut = nextEnd - nextStart < graphic.endSec - graphic.startSec - 1e-6;
+    // Compared in whole milliseconds: the mapped times are ms-rounded, so a stored length like 0.4004 s
+    // reads as 0.4 s without any footage having been removed.
+    const wasCut = Math.round((nextEnd - nextStart) * 1000) < Math.round((graphic.endSec - graphic.startSec) * 1000);
     if (wasCut && nextEnd - nextStart < MOTION_GRAPHIC_MIN_SEC) {
       nextEnd = Math.min(newDurationSec, nextStart + MOTION_GRAPHIC_MIN_SEC);
       nextStart = Math.max(0, nextEnd - MOTION_GRAPHIC_MIN_SEC);

@@ -1327,6 +1327,31 @@ describe("motion graphic ripple", () => {
     expect(graphics(reverted)).toEqual([{ id: "g1", startSec: 10, endSec: 12 }]);
   });
 
+  test("decimal cut boundaries keep start (right) and end (left) affinity through delete and revert", () => {
+    const deleted = applyEditorAction(withGraphics([10, 11]), { type: "deleteRange", range: { startSec: 11.003, endSec: 20 } });
+    expect(graphics(deleted)).toEqual([{ id: "g0", startSec: 1.003, endSec: 2.003 }]);
+    const reverted = applyEditorAction(deleted, { type: "revertRange", range: { startSec: 11.003, endSec: 20 } });
+    expect(graphics(reverted)).toEqual([{ id: "g0", startSec: 10, endSec: 11 }]);
+
+    // Adjacent to cuts at both ends, over several segments.
+    let doc = applyEditorAction(withGraphics([10, 12.004]), { type: "deleteRange", range: { startSec: 11.003, endSec: 20 } });
+    doc = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 22.004, endSec: 30 } });
+    doc = applyEditorAction(doc, { type: "revertRange", range: { startSec: 11.003, endSec: 30 } });
+    expect(graphics(doc)).toEqual([{ id: "g0", startSec: 10, endSec: 12.004 }]);
+  });
+
+  test("millisecond rounding never counts as a cut: an untouched sub-second graphic keeps its length", () => {
+    const after = applyEditorAction(withGraphics([5, 5.4004]), { type: "deleteRange", range: { startSec: 36, endSec: 38 } });
+    const [graphic] = graphics(after);
+    expect(graphic!.endSec - graphic!.startSec).toBeLessThan(0.5);
+    const trimmed = applyEditorAction(withGraphics([5, 5.4004]), { type: "setClipBoundaries", startSec: 10, endSec: 39 });
+    expect(graphics(trimmed)[0]!.endSec).toBeLessThan(5.5);
+    const shifted = applyEditorAction(withGraphics([20, 20.4004]), { type: "deleteRange", range: { startSec: 12, endSec: 17 } });
+    const [moved] = graphics(shifted);
+    expect(moved!.startSec).toBe(15);
+    expect(moved!.endSec - moved!.startSec).toBeLessThan(0.5);
+  });
+
   test("a graphic entirely inside a cut, or trimmed out of the clip, is dropped", () => {
     const cut = applyEditorAction(withGraphics([5, 8], [20, 22]), { type: "deleteRange", range: { startSec: 14, endSec: 20 } });
     expect(graphics(cut)).toEqual([{ id: "g1", startSec: 14, endSec: 16 }]);

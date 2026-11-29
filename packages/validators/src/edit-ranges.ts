@@ -181,6 +181,9 @@ export function sourceToEdited(map: EditedTimeMap, sourceSec: number): number {
  * that lands exactly on a cut maps to the source frame that actually plays
  * next (the start of the following kept segment), matching playback/seeking.
  */
+/** Tolerance for comparing an edited instant with a segment boundary (well below a millisecond). */
+const BOUNDARY_EPSILON_SEC = 1e-9;
+
 export function editedToSource(map: EditedTimeMap, editedSec: number): number {
   const first = map.segments[0];
   if (!first) return map.clipStartSec;
@@ -191,7 +194,9 @@ export function editedToSource(map: EditedTimeMap, editedSec: number): number {
     const isLast = i === map.segments.length - 1;
     const length = segment.sourceEndSec - segment.sourceStartSec;
     const offset = editedSec - segment.editedStartSec;
-    if (offset < length || (isLast && offset <= length)) {
+    // Boundaries compare with a tolerance: a segment length like 11.003 - 10 carries float error, and
+    // an instant exactly on a cut must still belong to the following kept segment.
+    if (offset < length - BOUNDARY_EPSILON_SEC || (isLast && offset <= length + BOUNDARY_EPSILON_SEC)) {
       return roundMs(segment.sourceStartSec + Math.max(0, Math.min(offset, length)));
     }
   }
@@ -208,7 +213,7 @@ export function editedEndToSource(map: EditedTimeMap, editedSec: number): number
   for (let i = 0; i < map.segments.length - 1; i += 1) {
     const segment = map.segments[i]!;
     const length = segment.sourceEndSec - segment.sourceStartSec;
-    if (Math.abs(editedSec - (segment.editedStartSec + length)) < 1e-9) return segment.sourceEndSec;
+    if (Math.abs(editedSec - (segment.editedStartSec + length)) < BOUNDARY_EPSILON_SEC) return segment.sourceEndSec;
   }
   return editedToSource(map, editedSec);
 }
