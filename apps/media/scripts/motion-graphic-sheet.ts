@@ -3,16 +3,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CAPTION_FONTS_DIRECTORY } from "@narriflow/caption-fonts";
-import { buildMotionGraphic } from "@narriflow/motion-graphics";
-import { DEFAULT_CAPTION_PRESET, motionGraphicTemplateDurationSec, motionGraphicTemplates } from "@narriflow/validators";
+import { motionGraphicTemplateDurationSec, motionGraphicTemplates, studioMotionGraphicSchema } from "@narriflow/validators";
 import { assTime } from "../src/ass-format";
-import { assScript } from "../src/caption-ass";
-import { SceneMeasurer, sceneEvents } from "../src/caption-scene-ass";
+import { renderMotionGraphicTrack } from "../src/motion-graphic-ass";
 
 /**
- * Contact sheets of Motion Graphic templates through the real export path: the family program built
- * with HarfBuzz measurement (`SceneMeasurer`), written by the Scene Style writer (`sceneEvents`) into
- * one ASS script and burned by FFmpeg + libass, no browser. One strip per template and aspect: the
+ * Contact sheets of Motion Graphic templates through the real export path: the render's writer
+ * (`renderMotionGraphicTrack`: the family program built with HarfBuzz measurement, written by the
+ * Scene Style writer on the render's frames) into one ASS script, burned by FFmpeg + libass, no browser. One strip per template and aspect: the
  * intro, the hold and the outro, each frame labelled with its time.
  *
  *   bun apps/media/scripts/motion-graphic-sheet.ts [--out dir] [--times 100,300,...] [--seconds 4] [--field key=value ...] [--suffix name] [templateId ...]
@@ -63,14 +61,20 @@ for (const id of ids) {
   const durationMs = Number(secondsOption ?? motionGraphicTemplateDurationSec(template)) * 1000;
   const frames = times.map((t) => Math.min(durationMs - 1, Math.max(0, t < 0 ? durationMs + t : t)));
   for (const canvas of ASPECTS) {
-    const measurer = new SceneMeasurer({ notices: new Map(), omitted: new Map() }, new Set(), null, true);
-    const graphic = { id: "sheet", templateId: template.id, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: template.defaults.scale ?? 1, fields, images: {}, fonts: {}, colours: {} };
-    const built = buildMotionGraphic(graphic, { canvas, measure: measurer.measure, fromMs: 0, toMs: durationMs, zBase: 0 });
-    if (!built) throw new Error(`No build for ${id}`);
-    const events = sceneEvents({ pieces: built.pieces }, measurer, { canvas, frameRate: { numerator: FPS, denominator: 1 } });
+    const value = studioMotionGraphicSchema.parse({
+      id: "sheet", templateId: template.id, startSec: 0, endSec: durationMs / 1000,
+      centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: template.defaults.scale ?? 1, fields,
+    });
+    const track = renderMotionGraphicTrack({
+      layers: [{ id: "sheet", kind: "motion_graphic", activeRange: { startSec: 0, endSec: durationMs / 1000 }, destination: { x: 0, y: 0, ...canvas }, rotationDeg: 0, opacity: 1, zIndex: 35, value }],
+      canvas,
+      frameRate: { numerator: FPS, denominator: 1 },
+    });
+    if (!track.ass.includes("Dialogue:")) throw new Error(`No build for ${id}`);
+    for (const glyph of track.omitted) console.warn(`${id}: no glyph for ${glyph.codePoint}`);
     const labels = frames.map((t, index) => labelEvent(t, `${times[index]! < 0 ? `end${times[index]}` : times[index]} ms`, durationMs, canvas.height));
     const assPath = join(work, `${id}-${canvas.name}.ass`);
-    writeFileSync(assPath, `${assScript(events, canvas, DEFAULT_CAPTION_PRESET).trimEnd()}\n${labels.join("\n")}\n`);
+    writeFileSync(assPath, `${track.ass.trimEnd()}\n${labels.join("\n")}\n`);
     const picks = frames.map((t) => `eq(n,${Math.round((t * FPS) / 1000)})`).join("+");
     const name = `${id}${suffix ? `-${suffix}` : ""}-${canvas.name}`;
     const out = join(outDir, `${name}.png`);
