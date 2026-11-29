@@ -80,7 +80,16 @@ export function useAudioPreview() {
 
 export type AudioPreview = ReturnType<typeof useAudioPreview>;
 
-export function PlayButton({ id, title, preview }: { id: string; title: string; preview: AudioPreview }) {
+/** A steady two-tone cover per track, so a list of files reads as a set of tracks. */
+export function trackCover(id: string): string {
+  let hash = 0;
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  const hue = hash % 360;
+  return `linear-gradient(135deg, hsl(${hue} 45% 28%), hsl(${(hue + 50) % 360} 55% 50%))`;
+}
+
+/** Play or pause one track; `cover` draws it as the track's square cover art instead of a round button. */
+export function PlayButton({ id, title, preview, cover = false }: { id: string; title: string; preview: AudioPreview; cover?: boolean }) {
   const active = preview.activeId === id;
   const isPlaying = active && preview.playing;
   return (
@@ -88,17 +97,19 @@ export function PlayButton({ id, title, preview }: { id: string; title: string; 
       type="button"
       aria-label={isPlaying ? `Pause ${title}` : `Play ${title}`}
       onClick={() => void preview.toggle(id)}
-      boxSize="9"
+      boxSize={cover ? "11" : "9"}
       flexShrink={0}
       display="inline-flex"
       alignItems="center"
       justifyContent="center"
-      borderRadius="full"
-      bg={active ? "accent.subtle" : "bg.soft"}
-      color={active ? "accent.fg" : "fg"}
+      borderRadius={cover ? "l2" : "full"}
+      bg={cover ? undefined : active ? "accent.subtle" : "bg.soft"}
+      color={cover ? "white" : active ? "accent.fg" : "fg"}
       cursor="pointer"
-      transition="background 120ms ease, color 120ms ease"
-      _hover={{ bg: active ? "accent.muted" : "bg.softHover" }}
+      transition="background 120ms ease, color 120ms ease, filter 120ms ease"
+      _hover={cover ? { filter: "brightness(1.15)" } : { bg: active ? "accent.muted" : "bg.softHover" }}
+      _focusVisible={{ outline: "2px solid", outlineColor: "accent.solid", outlineOffset: "2px" }}
+      style={cover ? { background: trackCover(id) } : undefined}
     >
       {preview.loadingId === id ? <Spinner size="xs" /> : isPlaying ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" style={{ marginLeft: 2 }} />}
     </chakra.button>
@@ -140,42 +151,45 @@ export function ProfileAudioList({
         const active = preview.activeId === track.id;
         const isDefault = track.id === defaultId;
         return (
-          <Flex key={track.id} align="center" gap="3" px="3" py="2.5" bg="bg.soft" borderRadius="l2" minW="0" className="group">
-            <PlayButton id={track.id} title={track.title} preview={preview} />
+          <Flex key={track.id} align="center" gap="3" ps="2" pe="2" py="2" bg="bg.soft" borderRadius="l2" minW="0" className="group">
+            <PlayButton id={track.id} title={track.title} preview={preview} cover />
             <Stack gap="1.5" flex="1" minW="0">
               <Flex align="center" gap="2" minW="0">
                 <Text fontSize="14px" fontWeight="500" truncate>
                   {track.title}
                 </Text>
-                {isDefault ? (
-                  <Flex align="center" gap="1" flexShrink={0} px="1.5" h="5" borderRadius="6px" bg="accent.subtle" color="accent.fg" fontSize="11px" fontWeight="500">
-                    <Check size={11} />
-                    Default
-                  </Flex>
-                ) : track.kind === "sfx" ? (
+                {track.kind === "sfx" ? (
                   <Flex align="center" gap="1" flexShrink={0} px="1.5" h="5" borderRadius="6px" bg="bg.subtle" color="fg.muted" fontSize="11px" fontWeight="500">
                     <AudioLines size={11} />
                     Sound effect
                   </Flex>
                 ) : null}
               </Flex>
-              <Box h="3px" borderRadius="full" bg="bg.subtle" overflow="hidden" opacity={active ? 1 : 0.6}>
+              {/* Drawn only while the track plays; it keeps its place so the row never jumps. */}
+              <Box h="3px" borderRadius="full" bg="bg.subtle" overflow="hidden" opacity={active ? 1 : 0} transition="opacity 150ms ease" aria-hidden>
                 <Box h="full" bg="accent.solid" borderRadius="full" transition="width 250ms linear" style={{ width: `${active ? preview.progress * 100 : 0}%` }} />
               </Box>
             </Stack>
-            {canMakeDefault && track.kind === "music" && !isDefault ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                flexShrink={0}
-                aria-label={`Make default: ${track.title}`}
-                loading={promote.isPending && promote.variables === track.id}
-                disabled={promote.isPending}
-                onClick={() => promote.mutate(track.id)}
-              >
-                Make default
-              </Button>
-            ) : null}
+            {/* One fixed slot for Default or Make default, so every row's title and length line up. */}
+            <Flex w="28" flexShrink={0} justify="flex-end">
+              {isDefault ? (
+                <Flex align="center" gap="1" px="2" h="6" borderRadius="full" bg="accent.subtle" color="accent.fg" fontSize="12px" fontWeight="500">
+                  <Check size={12} />
+                  Default
+                </Flex>
+              ) : canMakeDefault && track.kind === "music" ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={`Make default: ${track.title}`}
+                  loading={promote.isPending && promote.variables === track.id}
+                  disabled={promote.isPending}
+                  onClick={() => promote.mutate(track.id)}
+                >
+                  Make default
+                </Button>
+              ) : null}
+            </Flex>
             <Text textStyle="data" fontSize="12px" color="fg.timecode" flexShrink={0}>
               {formatDuration(track.durationSec)}
             </Text>

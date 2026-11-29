@@ -176,8 +176,10 @@ export function ProfileColorsPanel({ name, access }: { name: string; access: Pro
   const ratio = contrastRatio(colors.primaryColor, colors.secondaryColor);
   return (
     <Panel title="Colors" action={<LockedEdit access={access} label="Edit" />}>
-      <BrandColorTiles colors={colors} onChange={access.mode === "edit" ? change : undefined} />
-      <BrandColorPreview colors={colors} name={name} />
+      <Flex gap="3" wrap="wrap" align="flex-start">
+        <BrandColorTiles colors={colors} onChange={access.mode === "edit" ? change : undefined} />
+        <BrandColorPreview colors={colors} name={name} />
+      </Flex>
       {ratio < MIN_CONTRAST ? (
         <Text fontSize="13px" color="fg.muted" mt="-1">
           Primary on secondary reads at {ratio.toFixed(1)}:1. Text needs 3:1 to stay legible.

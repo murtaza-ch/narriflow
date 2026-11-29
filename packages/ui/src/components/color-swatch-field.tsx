@@ -111,7 +111,7 @@ export const ColorSwatchField = React.forwardRef<
               className="group"
             >
               <Box
-                h={{ base: "20", md: "24" }}
+                h="88px"
                 borderRadius="l2"
                 transition="transform 160ms ease"
                 _groupHover={disabled ? undefined : { transform: "translateY(-2px)" }}

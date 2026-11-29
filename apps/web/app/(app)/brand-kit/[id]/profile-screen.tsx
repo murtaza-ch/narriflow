@@ -282,7 +282,7 @@ function MusicSection({ profile, canRemove, canAttach, attachUpgrade }: { profil
       : null;
   // The picker keeps one place in the tree (the header), so its dialog stays open while the first tracks arrive.
   return (
-    <Panel title="Music" action={picker}>
+    <Panel title="Music" count={profile.audio.length} action={picker}>
       {profile.audio.length === 0 ? (
         <Text fontSize="13px" color="fg.muted" mt="-2">
           New clips start with the brand&apos;s default track.

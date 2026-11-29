@@ -70,19 +70,25 @@ export function BrandTabs({ label, tabs }: { label: string; tabs: BrandTab[] }) 
   );
 }
 
-/** A titled group of settings on a subtle card. */
+/** A titled group of settings on a subtle card: the title, how many it holds, and at most one action. */
 export function Panel({
   title,
+  count,
   action,
   children,
   ...rest
-}: { title: string; action?: ReactNode; children: ReactNode } & Omit<StackProps, "title">) {
+}: { title: string; count?: number; action?: ReactNode; children: ReactNode } & Omit<StackProps, "title">) {
   return (
     <Stack as="section" gap="5" bg="bg.subtle" borderWidth="1px" borderColor="border.card" borderRadius="l3" p={{ base: "5", md: "6" }} {...rest}>
       <Flex align="center" justify="space-between" gap="3" minH="9">
-        <Text as="h2" fontSize="15px" fontWeight="500">
+        <Flex as="h2" align="baseline" gap="2" fontSize="15px" fontWeight="500">
           {title}
-        </Text>
+          {count ? (
+            <Text as="span" fontSize="13px" color="fg.subtle" fontVariantNumeric="tabular-nums">
+              {count}
+            </Text>
+          ) : null}
+        </Flex>
         {action}
       </Flex>
       {children}

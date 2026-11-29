@@ -43,16 +43,17 @@ export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTi
   return (
     <Panel title="Title" action={action}>
       <Text fontSize="13px" color="fg.muted" mt="-3">
-        The clip&apos;s AI title, drawn over its opening seconds. Separate from captions; editable per clip in the Studio.
+        The clip&apos;s AI title over its opening seconds. Edit it per clip in the Studio.
       </Text>
       <Switch checked={value.enabled} onCheckedChange={(enabled) => onChange({ enabled })}>
         Add the clip title to new clips
       </Switch>
       {value.enabled ? (
         <>
-          <Flex gap="5" wrap="wrap" align="flex-end">
-            <FieldGroup label="Show for">
+          <Flex gap="3" align="flex-end">
+            <FieldGroup label="Show for" flex="1">
               <SegmentedControl
+                {...FITTED}
                 aria-label="Title display duration"
                 items={[
                   ...DURATION_CHOICES.map((seconds) => ({ label: `${seconds} s`, value: String(seconds) })),
@@ -86,8 +87,10 @@ export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTi
                 />
               </FieldGroup>
             ) : null}
-            <FieldGroup label="Position">
+          </Flex>
+          <FieldGroup label="Position">
               <SegmentedControl
+                {...FITTED}
                 aria-label="Title position"
                 items={[
                   { label: "Top", value: "top" },
@@ -106,8 +109,7 @@ export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTi
                 }}
               />
             </FieldGroup>
-          </Flex>
-          <Stack gap="2" maxW="440px">
+          <Stack gap="2">
             <Text fontSize="13px" fontWeight="500" color="fg">
               Title style
             </Text>
@@ -125,9 +127,12 @@ export function TitleSettingsPanel({ value, onChange, action }: { value: BrandTi
   );
 }
 
-function FieldGroup({ label, children }: { label: string; children: ReactNode }) {
+/** A segmented control spread over its row, so every row of the panel ends on the same edge. */
+const FITTED = { w: "full", css: { "& [data-part=item]": { flex: "1", justifyContent: "center" } } } as const;
+
+function FieldGroup({ label, children, flex }: { label: string; children: ReactNode; flex?: string }) {
   return (
-    <Stack gap="1.5" align="flex-start">
+    <Stack gap="1.5" align="stretch" flex={flex} minW="0">
       <Text fontSize="13px" fontWeight="500" color="fg">
         {label}
       </Text>

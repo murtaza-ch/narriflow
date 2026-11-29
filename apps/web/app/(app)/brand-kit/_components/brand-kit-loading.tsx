@@ -48,14 +48,14 @@ export function FieldLoading({ label, hint, children }: { label: string; hint?: 
   );
 }
 
-/** `BrandColorTiles` and `BrandColorPreview`: three swatch tiles, then the palette applied to a title card. */
+/** `BrandColorTiles` and `BrandColorPreview`: three swatch tiles with the palette's title card beside them. */
 export function BrandColorsLoading({ roles = ["Primary", "Secondary", "Signal"] }: { roles?: string[] }) {
   return (
-    <>
-      <Grid templateColumns="repeat(3, minmax(0, 1fr))" gap={{ base: "3", md: "4" }}>
+    <Flex gap="3" wrap="wrap" align="flex-start">
+      <Grid templateColumns="repeat(3, minmax(0, 120px))" gap="3" flexShrink={0}>
         {roles.map((role) => (
           <Box key={role}>
-            <Bone h={{ base: "20", md: "24" }} borderRadius="l2" />
+            <Bone h="88px" borderRadius="l2" />
             <Stack gap="0" mt="2.5">
               <Text fontSize="13px" fontWeight="500">
                 {role}
@@ -67,8 +67,8 @@ export function BrandColorsLoading({ roles = ["Primary", "Secondary", "Signal"] 
           </Box>
         ))}
       </Grid>
-      <Bone h="20" borderRadius="l2" />
-    </>
+      <Bone flex="1" minW="44" h="88px" borderRadius="l2" />
+    </Flex>
   );
 }
 

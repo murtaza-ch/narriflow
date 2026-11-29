@@ -71,20 +71,20 @@ export function ProfileFontRoles({
   }
   return (
     <BrandFontsProvider fonts={fonts}>
-      <Panel title="Fonts" action={canManage && !requirement ? <Flex align="center" gap="3" wrap="wrap" justify="flex-end"><FontUploadButton /></Flex> : null}>
+      <Panel title="Fonts" action={canManage && !requirement ? <Flex align="center" gap="3" wrap="wrap" justify="flex-end"><FontUploadButton panel /></Flex> : null}>
         {requirement ? <PlanLimitNotice message={requirement} upgrade={upgrade} /> : null}
         <Stack gap="1.5">
           {ROLES.map(({ role, label, sample }) => {
             const current = memberships.find((font) => font.role === role);
             const options = fonts.filter((font) => (font.accessUrl && !requirement) || font.id === current?.id);
             return (
-              <Flex key={role} align="center" gap="4" minW="0" px="3" py="2" borderRadius="l2" bg="bg.soft">
+              <Flex key={role} align="center" gap="4" minW="0" ps="4" pe="2" py="2" minH="16" borderRadius="l2" bg="bg.soft">
                 <Text w="16" flexShrink={0} fontSize="12px" fontWeight="500" color="fg.muted">
                   {label}
                 </Text>
                 <RoleSample font={current} sample={sample} />
                 {canManage && options.length > 0 ? (
-                  <Box w={{ base: "36", md: "44" }} flexShrink={0}>
+                  <Box w={{ base: "40", md: "56" }} flexShrink={0}>
                     <Select
                       ariaLabel={`${label} font`}
                       disabled={busy || (!!requirement && !current)}
@@ -99,7 +99,7 @@ export function ProfileFontRoles({
                     />
                   </Box>
                 ) : (
-                  <Text flexShrink={0} maxW="44" fontSize="12.5px" color="fg.muted" truncate>
+                  <Text flexShrink={0} maxW="56" fontSize="12.5px" color="fg.muted" truncate>
                     {current?.family ?? "System font"}
                   </Text>
                 )}
