@@ -357,6 +357,8 @@ export async function loadStudioBootstrap(
       can1080pExport: hasFeature(actor.pricingTier, "export.1080p"),
       exportHasWatermark: !hasFeature(actor.pricingTier, "export.noWatermark"),
       canPersistMotion: hasFeature(actor.pricingTier, "editor.motion"),
+      /** Adding Motion Graphics and exporting them; saves are never gated, so a downgrade keeps them. */
+      canUseMotionGraphics: hasFeature(actor.pricingTier, "editor.motionGraphics"),
     },
     /** Effective transcript for the clip window; the web builds timeline segments from it. */
     utterances: effective.transcriptSlice,

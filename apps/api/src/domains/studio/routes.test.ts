@@ -362,6 +362,7 @@ describe("Studio bootstrap", () => {
         aspectRatio: "9:16",
         sourceKind: "video",
         can1080pExport: true,
+        canUseMotionGraphics: true,
         captionLanguage: "ur",
         renderFrameRate: { numerator: 30000, denominator: 1001 },
       },
@@ -509,7 +510,7 @@ describe("Studio bootstrap", () => {
     const body = (await (await request(`${clipPath}/studio`)).json()) as {
       sceneWriteCapabilities: Record<string, boolean>;
       plan: { scenesRequirement: { requiredTier: string | null } | null };
-      clipInfo: { can1080pExport: boolean };
+      clipInfo: { can1080pExport: boolean; canUseMotionGraphics: boolean };
     };
 
     expect(body.sceneWriteCapabilities).toEqual({
@@ -519,6 +520,7 @@ describe("Studio bootstrap", () => {
       templates: false,
     });
     expect(body.plan.scenesRequirement?.requiredTier).toBeTruthy();
+    expect(body.clipInfo.canUseMotionGraphics).toBe(false);
     expect(calls.reads).not.toContain("activeAssets");
     expect(calls.reads).not.toContain("templates");
     expect(calls.reads).not.toContain("profile");

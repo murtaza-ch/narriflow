@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { studioEditsSchema } from "@narriflow/validators";
 import {
   canSubmitStudioExport,
+  motionGraphicsRemovalRefusal,
+  removeMotionGraphicsThenExport,
+  studioEditsWithoutMotionGraphics,
   studioExportBlockReason,
+  studioExportMotionGraphicsLocked,
 } from "./studio-export-policy";
 
 describe("Studio export policy", () => {
@@ -54,5 +59,60 @@ describe("Studio export policy", () => {
         selectedVariantCount: 1,
       }),
     ).toBe(false);
+  });
+
+  test("Motion Graphics lock the export only on a plan without them", () => {
+    const studioEdits = studioEditsSchema.parse({
+      motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 4 }],
+    });
+    expect(studioExportMotionGraphicsLocked({ studioEdits }, false)).toBe(true);
+    expect(studioExportMotionGraphicsLocked({ studioEdits }, true)).toBe(false);
+    expect(studioExportMotionGraphicsLocked({ studioEdits: studioEditsSchema.parse({}) }, false)).toBe(false);
+    expect(
+      canSubmitStudioExport({ compositionPlanStatus: "ready", exportState: "idle", selectedVariantCount: 1, motionGraphicsLocked: true }),
+    ).toBe(false);
+  });
+
+  test("Remove motion graphics clears only the graphics, so the export unlocks", () => {
+    const studioEdits = studioEditsSchema.parse({
+      motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 4 }],
+      transition: { type: "fade", durationSec: 0.4 },
+    });
+    const removed = studioEditsWithoutMotionGraphics(studioEdits);
+    expect(removed).toEqual({ ...studioEdits, motionGraphics: [] });
+    expect(studioExportMotionGraphicsLocked({ studioEdits: removed }, false)).toBe(false);
+    const empty = studioEditsSchema.parse({});
+    expect(studioEditsWithoutMotionGraphics(empty)).toBe(empty);
+  });
+});
+
+describe("removeMotionGraphicsThenExport", () => {
+  test("an accepted removal exports once, after the write", async () => {
+    const calls: string[] = [];
+    const result = await removeMotionGraphicsThenExport({
+      remove: () => { calls.push("remove"); return { accepted: true }; },
+      canExport: true,
+      exportNow: async () => { calls.push("export"); },
+    });
+    expect(result).toEqual({ outcome: "exported" });
+    expect(calls).toEqual(["remove", "export"]);
+  });
+
+  test("an accepted removal with another block removes but does not export", async () => {
+    let exported = false;
+    const result = await removeMotionGraphicsThenExport({ remove: () => ({ accepted: true }), canExport: false, exportNow: async () => { exported = true; } });
+    expect(result).toEqual({ outcome: "removed" });
+    expect(exported).toBe(false);
+  });
+
+  test("a refused removal (view-only tab, conflict) never exports and says why", async () => {
+    for (const reason of ["read-only", "conflict", "starting", "closed"] as const) {
+      let exported = false;
+      const result = await removeMotionGraphicsThenExport({ remove: () => ({ accepted: false, reason }), canExport: true, exportNow: async () => { exported = true; } });
+      expect(result.outcome).toBe("refused");
+      expect(exported).toBe(false);
+    }
+    const viewOnly = await removeMotionGraphicsThenExport({ remove: () => ({ accepted: false, reason: "read-only" }), canExport: true, exportNow: async () => {} });
+    expect(viewOnly).toEqual({ outcome: "refused", message: motionGraphicsRemovalRefusal("read-only") });
   });
 });

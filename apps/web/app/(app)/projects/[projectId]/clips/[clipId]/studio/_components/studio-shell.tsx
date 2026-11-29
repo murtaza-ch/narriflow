@@ -419,6 +419,9 @@ export interface ClipInfo {
   can1080pExport: boolean;
   exportHasWatermark: boolean;
   canPersistMotion: boolean;
+  /** The plan adds and exports Motion Graphics. Saves are not gated: a downgraded
+   *  clip keeps and previews its graphics, and only the export is refused. */
+  canUseMotionGraphics: boolean;
 }
 
 export interface StudioExportOptions {
