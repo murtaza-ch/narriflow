@@ -12,6 +12,7 @@ const { aiToolsFixtureEmojiEditor, aiToolsFixtureFields } = await import("./ai-t
 const { studioUpgradePrompts } = await import("../studio-upgrade");
 const { TOOLS, RAIL_TOOLS, PANEL_MAP, ToolSidebar } = await import("../tool-sidebar");
 const { useEmojiToolRow } = await import("./ai-tools/emoji-row");
+const { showGraphicsPanelView } = await import("../graphics-panel-view");
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
 
@@ -166,12 +167,12 @@ describe("tool rail", () => {
     expect(new Set(ids).size).toBe(ids.length);
     // PANEL_MAP is a Record over every ToolId, so equal key sets mean every tool has a title and a panel.
     expect([...ids].sort()).toEqual(Object.keys(PANEL_MAP).sort());
-    expect(ids).toHaveLength(11);
+    expect(ids).toHaveLength(12);
   });
 
   test("Auto-censor has no rail button: it opens from AI tools, which stays selected", () => {
     expect(RAIL_TOOLS.map((tool) => tool.id)).not.toContain("censor");
-    expect(RAIL_TOOLS).toHaveLength(9);
+    expect(RAIL_TOOLS).toHaveLength(10);
     expect(TOOLS.find((tool) => tool.id === "censor")?.parent).toBe("ai");
     // A tool without a rail button must be reachable from a tool that has one.
     for (const tool of TOOLS) if (tool.parent) expect(RAIL_TOOLS.some((rail) => rail.id === tool.parent)).toBe(true);
@@ -187,6 +188,26 @@ describe("tool rail", () => {
     const selected = [...markup.matchAll(/<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]);
     expect(selected).toEqual(["AI tools"]);
     expect(markup).not.toContain('aria-label="Emojis"');
+  });
+
+  test("Graphics: the library is titled Motion graphics; a graphic's settings go back to it", () => {
+    expect(RAIL_TOOLS.find((tool) => tool.id === "graphics")).toMatchObject({ label: "Motion graphics", railLabel: "Graphics" });
+    const sidebar = (selectedMotionGraphicId: string | null) => {
+      fields = { activeTool: "graphics", setActiveTool: () => undefined, openTool: () => undefined, editingElsewhere: false, handleTakeOverEditing: () => undefined, clipInfo: { id: "clip-sidebar" }, selectedMotionGraphicId };
+      return render(<ToolSidebar />);
+    };
+    showGraphicsPanelView("library");
+    const library = sidebar("g1");
+    expect(library).toMatch(/<p[^>]*>Motion graphics<\/p>/);
+    expect(library).not.toContain("Back to Motion graphics");
+    showGraphicsPanelView("settings");
+    // A settings view left over from a selection another tool cleared reads as the library.
+    expect(sidebar(null)).not.toContain("Back to Motion graphics");
+    const settings = sidebar("g1");
+    expect(settings).toMatch(/<p[^>]*>Motion graphic settings<\/p>/);
+    expect(settings).toContain('aria-label="Back to Motion graphics"');
+    expect(settings).toContain('aria-label="Close tool panel"');
+    showGraphicsPanelView("library");
   });
 });
 

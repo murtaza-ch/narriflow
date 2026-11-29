@@ -15,7 +15,7 @@ import {
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
-import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred } from "./kit";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred, translucentStackAt } from "./kit";
 import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
 
 /**
@@ -24,8 +24,9 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
  * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
  * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, an
- * intro that starts hidden and an outro that ends hidden, and no two translucent pieces stacked
- * (the engine has no group opacity). Every field and colour/font slot must change the output, also
+ * intro that starts hidden and an outro that ends hidden, and no stacked translucency at any 60 fps
+ * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
+ * included, unless an opaque fill painted between covers the overlap). Every field and colour/font slot must change the output, also
  * for a text value that keeps the same initials (a name must be drawn, not only abbreviated). One pass repeats the bounds checks with real HarfBuzz measurement.
  */
 
@@ -111,33 +112,10 @@ function instants(fromMs: number, toMs: number): number[] {
 const inside = (box: Box, width: number, height: number) => box.x1 >= -EPS && box.y1 >= -EPS && box.x2 <= width + EPS && box.y2 <= height + EPS;
 const hidden = (piece: Piece, t: number, measure: Measure) => {
   const pose = evaluatePiece(piece, t);
-  return !pose.visible || pose.o < 0.15 || pieceBounds(piece, t, measure) === null;
+  const box = pieceBounds(piece, t, measure);
+  // Faded out, cut away, or scaled to (almost) nothing.
+  return !pose.visible || pose.o < 0.15 || box === null || (box.x2 - box.x1) * (box.y2 - box.y1) < 4;
 };
-
-/** Opacity strictly between these is translucent. */
-const TRANSLUCENT = { low: 0.02, high: 0.98 } as const;
-const overlapArea = (a: Box, b: Box) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
-
-/**
- * The first instant (60 fps) at which two translucent pieces' painted boxes overlap, or null. Box
- * overlap is conservative (ink boxes, not glyph shapes), which is what the kit's choreography promises.
- */
-function translucentOverlaps(pieces: readonly Piece[], measure: Measure, fromMs: number, toMs: number): string | null {
-  for (const t of instants(fromMs, toMs)) {
-    const live = pieces.flatMap((piece) => {
-      const pose = evaluatePiece(piece, t);
-      if (!pose.visible || pose.o <= TRANSLUCENT.low || pose.o >= TRANSLUCENT.high) return [];
-      const box = pieceBounds(piece, t, measure);
-      return box ? [{ piece, box }] : [];
-    });
-    for (let a = 0; a < live.length; a++) {
-      for (let b = a + 1; b < live.length; b++) {
-        if (overlapArea(live[a]!.box, live[b]!.box) > 1) return `${live[a]!.piece.id} and ${live[b]!.piece.id} both translucent and overlapping at ${Math.round(t - fromMs)} ms`;
-      }
-    }
-  }
-  return null;
-}
 
 /** Every failed rule of one build, as readable strings (empty: conformant). */
 function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, set: FieldSet, measure: Measure): string[] {
@@ -174,8 +152,13 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   if (!bleeds && (box.x2 - box.x1 > 960 * u + EPS || box.y2 - box.y1 > 960 * u + EPS)) out.push(`${where}: rest box ${(box.x2 - box.x1) / u}u x ${(box.y2 - box.y1) / u}u`);
   if (box.x2 - box.x1 <= 0 || box.y2 - box.y1 <= 0) out.push(`${where}: empty rest box`);
 
-  const stacked = translucentOverlaps(pieces, measure, FROM_MS, toMs);
-  if (stacked) out.push(`${where}: ${stacked}`);
+  for (const t of instants(FROM_MS, toMs)) {
+    const stacked = translucentStackAt(pieces, t, measure);
+    if (stacked) {
+      out.push(`${where}: at ${Math.round(t - FROM_MS)} ms, ${stacked}`);
+      break;
+    }
+  }
 
   const entering = pieces.filter((piece) => !hidden(piece, FROM_MS, measure)).map((piece) => piece.id);
   if (entering.length > 0) out.push(`${where}: visible at the first instant: ${entering.join(", ")}`);
