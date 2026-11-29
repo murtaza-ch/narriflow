@@ -1,10 +1,12 @@
 import type { MotionGraphicFamilyEntry } from "../motion-graphic";
 import { commentCard } from "./comment-card";
 import { duoColumns } from "./duo-columns";
+import { followCard } from "./follow-card";
 import { horizontalBars } from "./horizontal-bars";
 import { metricCard } from "./metric-card";
 import { scoreGauge } from "./score-gauge";
 import { singleProgress } from "./single-progress";
+import { subscribeCta } from "./subscribe-cta";
 import { trendLine } from "./trend-line";
 
 /**
@@ -18,5 +20,7 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   duoColumns,
   trendLine,
   singleProgress,
+  followCard,
   commentCard,
+  subscribeCta,
 ];

@@ -11,3 +11,6 @@ export * from "./text";
 export * from "./dial";
 export * from "./reveal";
 export * from "./chart";
+export * from "./marks";
+export * from "./pointer";
+export * from "./toggle";
