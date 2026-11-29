@@ -38,5 +38,13 @@
   "image-carousel-classic",
   "card-swap-classic",
   "image-story-classic",
-  "fast-cut-classic"
+  "fast-cut-classic",
+  "rank-result-top-three-podium",
+  "rank-result-moving-leaderboard",
+  "rank-result-split-rank-number",
+  "rank-result-winner-stamp",
+  "fact-tip-one-useful-fact",
+  "fact-tip-did-you-know-note",
+  "fact-tip-pen-check-tip",
+  "fact-tip-caution-triangle"
 ]
