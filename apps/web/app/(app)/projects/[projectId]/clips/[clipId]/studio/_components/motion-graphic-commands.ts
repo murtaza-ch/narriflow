@@ -6,6 +6,7 @@ import {
   STUDIO_EDIT_LIMITS,
   type StudioMotionGraphic,
   type TextLayerFontFamily,
+  findMotionGraphicTemplate,
   motionGraphicTemplateDurationSec,
 } from "@narriflow/validators";
 
@@ -194,6 +195,43 @@ export function nudgeMotionGraphic(graphics: readonly StudioMotionGraphic[], id:
   if (!graphic) return [...graphics];
   const round = (value: number) => Math.round(value * 100) / 100;
   return patchMotionGraphic(graphics, id, { centerX: round(graphic.centerX + dx), centerY: round(graphic.centerY + dy) });
+}
+
+/**
+ * Whether a graphic is drawn at `playheadSec` (the composition clock), so the arrow keys move it: its
+ * template is in the catalogue (the plan skips an unknown one, so nothing is drawn) and the playhead is
+ * inside one of its composite ranges (`baseEditedRangeToComposite`, which leaves out inserted scenes).
+ */
+export function motionGraphicOnScreen(graphic: Pick<StudioMotionGraphic, "templateId"> | undefined, compositeRanges: readonly { readonly startSec: number; readonly endSec: number }[], playheadSec: number): boolean {
+  if (!graphic || !findMotionGraphicTemplate(graphic.templateId)) return false;
+  return compositeRanges.some((range) => playheadSec >= range.startSec && playheadSec < range.endSec);
+}
+
+/**
+ * The open burst of arrow-key nudges: one undo step per burst. A burst belongs to one graphic and
+ * ends (`endCoalesce`) when the arrow is released, the selection moves to another graphic or to
+ * nothing, the window loses focus, or the Studio unmounts, so nudges of two graphics, or two bursts
+ * of one graphic, never merge.
+ */
+export function createNudgeBurst(endCoalesce: () => void) {
+  let open: string | null = null;
+  const end = () => {
+    if (open === null) return;
+    open = null;
+    endCoalesce();
+  };
+  return {
+    /** Before a nudge of `id` is written: a burst of another graphic is closed first. */
+    begin(id: string) {
+      if (open !== null && open !== id) end();
+      open = id;
+    },
+    end,
+    /** The selection is now `selectedId`: a burst of any other graphic is closed. */
+    follow(selectedId: string | null) {
+      if (open !== null && open !== selectedId) end();
+    },
+  };
 }
 
 /**

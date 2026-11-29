@@ -12,8 +12,8 @@
  * Delete and Escape are the Studio's shortcuts (`motionGraphicKeyAction` in `studio-shell.tsx`).
  */
 
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { Box, Flex, Text } from "@chakra-ui/react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Flex, Text, chakra } from "@chakra-ui/react";
 import { Copy, Trash2 } from "lucide-react";
 import type { SceneWindow } from "@narriflow/caption-scene";
 import type { CompositionActiveRange, CompositionMotionGraphicVisualLayer } from "@narriflow/composition-plan";
@@ -22,7 +22,7 @@ import type { CaptionTimeSource } from "./caption-block-painter";
 import { CaptionSceneLayers } from "./caption-scene-painter";
 import { SnapGuideLines } from "./interactive-caption-overlay";
 import { cornerScaleMotionGraphic, dragMotionGraphic, interactiveMotionGraphics } from "./motion-graphic-gestures";
-import { type MotionGraphicSceneEntry, motionGraphicSceneWindows, useMotionGraphicScene } from "./motion-graphic-scene";
+import { type MotionGraphicProgramsLoader, type MotionGraphicSceneEntry, type MotionGraphicSceneStatus, motionGraphicSceneWindows, useMotionGraphicScene } from "./motion-graphic-scene";
 import { PREVIEW_Z } from "./preview-stacking";
 import type { SnapGuide } from "./snap-guides";
 import { useStudio } from "./studio-shell";
@@ -54,6 +54,8 @@ export interface MotionGraphicCanvasProps {
   readonly toolbarBoundsRef?: React.RefObject<HTMLElement | null>;
   /** Stacking: the painted graphics and their hit areas, and the selected graphic's frame above other canvas objects. */
   readonly zIndex?: { readonly paint: number; readonly frame: number };
+  /** Where the family programs come from (the page's lazy loader when absent). */
+  readonly loader?: MotionGraphicProgramsLoader;
 }
 
 interface Draft {
@@ -73,7 +75,7 @@ function motionGraphicName(graphic: Pick<StudioMotionGraphic, "templateId">): st
   return findMotionGraphicTemplate(graphic.templateId)?.name ?? "Motion graphic";
 }
 
-export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, timeSource, timeSec, selectedId, onSelect, onCommit, toolbar, toolbarBoundsRef, zIndex = { paint: PREVIEW_Z.motionGraphic, frame: PREVIEW_Z.motionGraphicFrame } }: MotionGraphicCanvasProps) {
+export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, timeSource, timeSec, selectedId, onSelect, onCommit, toolbar, toolbarBoundsRef, zIndex = { paint: PREVIEW_Z.motionGraphic, frame: PREVIEW_Z.motionGraphicFrame }, loader }: MotionGraphicCanvasProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [guides, setGuides] = useState<SnapGuide[]>([]);
@@ -83,22 +85,39 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
     () => (draft ? entries.map((entry) => (entry.graphic.id === draft.id ? { ...entry, graphic: { ...entry.graphic, ...draft.patch } } : entry)) : entries),
     [entries, draft],
   );
-  const built = useMotionGraphicScene(drawn, canvas, insertedWindows);
+  const { status, built, retry } = useMotionGraphicScene(drawn, canvas, insertedWindows, loader);
   const hits = built ? interactiveMotionGraphics(drawn, built.boxes, timeSec * 1000, insertedWindows) : [];
   const selected = hits.find((hit) => hit.entry.graphic.id === selectedId) ?? null;
 
-  // A gesture: pointer down on a hit area or a grip; window listeners until it ends.
+  // The gesture in progress: one at a time, owned by the pointer that started it. It ends exactly once:
+  // a release commits it; a cancel, lost capture, window blur, unmount or another selection drops it.
+  const gestureRef = useRef<{ readonly id: string; readonly finish: (commit: boolean) => void } | null>(null);
+  useEffect(() => () => gestureRef.current?.finish(false), []);
+  useEffect(() => {
+    const gesture = gestureRef.current;
+    if (gesture && gesture.id !== selectedId) gesture.finish(false);
+  }, [selectedId]);
+
+  // A gesture: pointer down on a hit area or a grip, captured by it, followed on the window until it ends.
   const startGesture = useCallback(
     (event: React.PointerEvent<HTMLElement>, entry: MotionGraphicSceneEntry, kind: MotionGraphicGesture) => {
       const root = rootRef.current;
       if (!root || event.button !== 0) return;
-      const { graphic } = entry;
       event.preventDefault();
       event.stopPropagation();
+      // A second finger or button never takes over (or ends) the gesture in progress.
+      if (gestureRef.current) return;
+      const { graphic } = entry;
+      const { pointerId } = event;
+      const target = event.currentTarget;
       // Preventing the pointer's default also stops the focus a press gives: focus the hit area, so a
       // field that had focus no longer takes the arrow keys meant for the graphic.
-      if (kind === "move") event.currentTarget.focus({ preventScroll: true });
-      onSelect(graphic.id);
+      if (kind === "move") target.focus({ preventScroll: true });
+      try {
+        target.setPointerCapture(pointerId);
+      } catch {
+        // No capture (the pointer is already gone): the window listeners still follow it.
+      }
       const rect = root.getBoundingClientRect();
       const widthPx = canvas.width * scale;
       const heightPx = canvas.height * scale;
@@ -108,7 +127,9 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
       const origin = { x: event.clientX, y: event.clientY };
       let moved = false;
       let latest: MotionGraphicGesturePatch | null = null;
+      const ours = (pointer: PointerEvent) => pointer.pointerId === pointerId;
       const move = (pointer: PointerEvent) => {
+        if (!ours(pointer)) return;
         if (!moved && Math.hypot(pointer.clientX - origin.x, pointer.clientY - origin.y) < 3) return;
         moved = true;
         if (kind === "move") {
@@ -120,24 +141,45 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
         }
         setDraft({ id: graphic.id, patch: latest });
       };
-      const end = (commit: boolean) => {
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", cancel);
-        setGuides([]);
-        setDraft(null);
-        if (commit && moved && latest) onCommit(graphic.id, latest, kind);
+      const up = (pointer: PointerEvent) => {
+        if (ours(pointer)) gesture.finish(true);
       };
-      const up = () => end(true);
-      const cancel = () => end(false);
+      const drop = (pointer: PointerEvent) => {
+        if (ours(pointer)) gesture.finish(false);
+      };
+      const blur = () => gesture.finish(false);
+      const gesture = {
+        id: graphic.id,
+        finish(commit: boolean) {
+          if (gestureRef.current !== gesture) return;
+          gestureRef.current = null;
+          window.removeEventListener("pointermove", move);
+          window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", drop);
+          window.removeEventListener("blur", blur);
+          target.removeEventListener("lostpointercapture", drop);
+          try {
+            if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+          } catch {
+            // Already released.
+          }
+          setGuides([]);
+          setDraft(null);
+          if (commit && moved && latest) onCommit(graphic.id, latest, kind);
+        },
+      };
+      gestureRef.current = gesture;
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", cancel);
+      window.addEventListener("pointercancel", drop);
+      window.addEventListener("blur", blur);
+      target.addEventListener("lostpointercapture", drop);
+      onSelect(graphic.id);
     },
     [canvas.width, canvas.height, scale, onSelect, onCommit],
   );
 
-  if (!built) return null;
+  if (!built) return <MotionGraphicStatus status={status} onRetry={retry} />;
   const place = (box: { x1: number; y1: number; x2: number; y2: number }) => ({
     left: `${box.x1 * scale}px`,
     top: `${box.y1 * scale}px`,
@@ -226,6 +268,46 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
         </div>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The graphics' state while they are not drawn: a quiet note while the programs download (shown only
+ * if it takes a moment), and when the download failed a notice with Try again, so a clip never
+ * looks as if its graphics were gone. The export is not affected.
+ */
+function MotionGraphicStatus({ status, onRetry }: { status: MotionGraphicSceneStatus; onRetry: () => void }) {
+  if (status === "ready") return null;
+  const failed = status === "failed";
+  return (
+    <Flex
+      position="absolute"
+      bottom="8px"
+      left="50%"
+      transform="translateX(-50%)"
+      zIndex={PREVIEW_Z.status}
+      align="center"
+      gap="2"
+      px="10px"
+      py="6px"
+      bg="studio.surface/92"
+      borderRadius="10px"
+      color="studio.fgMuted"
+      fontSize="12px"
+      whiteSpace="nowrap"
+      role={failed ? "alert" : "status"}
+      aria-live="polite"
+      data-motion-graphic-status={status}
+      // A slow download says so after a moment; a quick one never flashes the note.
+      css={failed ? undefined : { animation: "mgStatusIn 160ms ease 600ms both", "@keyframes mgStatusIn": { from: { opacity: 0 }, to: { opacity: 1 } } }}
+    >
+      <Text>{failed ? "Couldn't load the motion graphics preview. The export still includes them." : "Loading motion graphics…"}</Text>
+      {failed ? (
+        <chakra.button type="button" h="24px" px="2" display="flex" alignItems="center" borderRadius="6px" bg="studio.raised" color="studio.fg" fontWeight="500" cursor="pointer" _hover={{ bg: "studio.borderStrong" }} onClick={onRetry}>
+          Try again
+        </chakra.button>
+      ) : null}
+    </Flex>
   );
 }
 

@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { type GraphicTemplateSpec, MOTION_GRAPHIC_FIELD_MAX_CHARS, motionGraphicTemplateDurationSec, motionGraphicTemplates, studioMotionGraphicSchema } from "@narriflow/validators";
+import { type GraphicTemplateSpec, MOTION_GRAPHIC_FIELD_MAX_CHARS, captionPresetSchema, editorDocumentSchema, motionGraphicTemplateDurationSec, motionGraphicTemplates, studioEditsSchema, studioMotionGraphicSchema } from "@narriflow/validators";
 import { keyBelongsToTarget } from "./studio-shortcut-target";
 import {
   duplicateMotionGraphic,
   fitMotionGraphicFieldText,
   motionGraphicInsertTiming,
+  createNudgeBurst,
   motionGraphicKeyAction,
+  motionGraphicOnScreen,
   motionGraphicNudgeStep,
   newMotionGraphic,
   nudgeMotionGraphic,
@@ -17,6 +19,7 @@ import {
   setMotionGraphicField,
   setMotionGraphicFont,
 } from "./motion-graphic-commands";
+import { applyUnifiedEditorAction, createUnifiedEditorHistory } from "./unified-editor-history";
 
 const graphic = (id: string, startSec: number, endSec: number) => studioMotionGraphicSchema.parse({ id, templateId: "any", startSec, endSec });
 
@@ -212,5 +215,92 @@ describe("Which keys are shortcuts", () => {
     expect(owns(" ", element("DIV"))).toBe(false);
     expect(owns(" ", element("BODY"))).toBe(false);
     expect(owns(" ", null)).toBe(false);
+  });
+});
+
+describe("Nudge bursts (review-05)", () => {
+  /** The Studio's real undo history over one document; nudges of `id` write like the shell does. */
+  function store(graphics: ReturnType<typeof graphic>[]) {
+    const document = editorDocumentSchema.parse({
+      version: 1, clipStartSec: 0, clipEndSec: 60, captionPreset: captionPresetSchema.parse({}), transcriptSlice: [], studioEdits: { ...studioEditsSchema.parse({}), motionGraphics: graphics }, brollUrl: null, deletedRanges: [],
+    });
+    let state = createUnifiedEditorHistory(document, []);
+    const burst = createNudgeBurst(() => {
+      state = applyUnifiedEditorAction(state, { kind: "endCoalesce" });
+    });
+    const nudge = (id: string) => {
+      burst.begin(id);
+      const studioEdits = { ...state.doc.present.studioEdits, motionGraphics: nudgeMotionGraphic(state.doc.present.studioEdits.motionGraphics, id, [0.5, 0]) };
+      state = applyUnifiedEditorAction(state, { kind: "document", action: { type: "setStudioEdits", studioEdits }, coalesceKey: `motion-graphic-nudge-${id}` });
+    };
+    return { burst, nudge, steps: () => state.doc.past.length };
+  }
+
+  test("a held arrow is one undo step; releasing it ends the burst, so the next press is another", () => {
+    const s = store([graphic("a", 0, 4)]);
+    s.nudge("a");
+    s.nudge("a");
+    s.nudge("a");
+    expect(s.steps()).toBe(1);
+    s.burst.end();
+    s.nudge("a");
+    expect(s.steps()).toBe(2);
+  });
+
+  test("selecting another graphic (or nothing) before the key up closes the burst: two bursts of A stay two steps", () => {
+    for (const elsewhere of ["b", null]) {
+      const s = store([graphic("a", 0, 4), graphic("b", 0, 4)]);
+      s.nudge("a");
+      s.nudge("a");
+      s.burst.follow(elsewhere);
+      s.burst.follow("a");
+      s.nudge("a");
+      expect(s.steps()).toBe(2);
+    }
+  });
+
+  test("a nudge of another graphic never joins the open burst", () => {
+    const s = store([graphic("a", 0, 4), graphic("b", 0, 4)]);
+    s.nudge("a");
+    s.nudge("b");
+    s.nudge("a");
+    expect(s.steps()).toBe(3);
+  });
+
+  test("following the graphic that owns the burst keeps it open; ending twice ends once", () => {
+    let ends = 0;
+    const burst = createNudgeBurst(() => {
+      ends += 1;
+    });
+    burst.end();
+    expect(ends).toBe(0);
+    burst.begin("a");
+    burst.follow("a");
+    expect(ends).toBe(0);
+    burst.end();
+    burst.end();
+    expect(ends).toBe(1);
+  });
+});
+
+describe("Arrow keys on an unavailable graphic (review-05)", () => {
+  const inside = [{ startSec: 0, endSec: 4 }];
+
+  test("a known graphic under the playhead is on screen; outside its ranges it is not", () => {
+    const known = { templateId: "big-number-classic" };
+    expect(motionGraphicOnScreen(known, inside, 1)).toBe(true);
+    expect(motionGraphicOnScreen(known, inside, 4)).toBe(false);
+    expect(motionGraphicOnScreen(known, [], 1)).toBe(false);
+    expect(motionGraphicOnScreen(undefined, inside, 1)).toBe(false);
+  });
+
+  test("an unknown template is never drawn, so its arrows keep seeking, while Delete still removes it", () => {
+    const unknown = { templateId: "retired-template" };
+    const onScreen = motionGraphicOnScreen(unknown, inside, 1);
+    expect(onScreen).toBe(false);
+    const key = (k: string) => motionGraphicKeyAction({ key: k, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, { onScreen });
+    expect(key("ArrowLeft")).toBeNull();
+    expect(key("ArrowUp")).toBeNull();
+    expect(key("Delete")).toBe("remove");
   });
 });

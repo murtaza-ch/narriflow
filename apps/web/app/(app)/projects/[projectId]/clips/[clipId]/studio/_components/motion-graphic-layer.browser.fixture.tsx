@@ -55,15 +55,16 @@ mock.module("./caption-scene-painter", () => ({
 const { createRoot } = await import("react-dom/client");
 const { ChakraProvider } = await import("@chakra-ui/react");
 const { system } = await import("@narriflow/ui/theme");
-const { StudioMotionGraphics } = await import("./motion-graphic-layer");
-const { loadMotionGraphicPrograms } = await import("./motion-graphic-scene");
+const { MotionGraphicCanvas, StudioMotionGraphics } = await import("./motion-graphic-layer");
+const { createMotionGraphicProgramsLoader, motionGraphicPrograms } = await import("./motion-graphic-scene");
+const realPrograms = await import("@narriflow/motion-graphics");
 
 let root: Root | null = null;
 const CANVAS = { width: 1080, height: 1920 };
 const SCALE = 0.25;
 
 beforeAll(async () => {
-  await loadMotionGraphicPrograms();
+  await motionGraphicPrograms.load();
 });
 
 afterEach(async () => {
@@ -121,9 +122,10 @@ const hit = (container: Element, id: string) => container.querySelector(`[data-m
 const frame = (container: Element) => container.querySelector("[data-motion-graphic-frame]") as unknown as HTMLElement | null;
 const toolbar = () => browser.document.querySelector('[role="toolbar"][aria-label="Motion graphic"]') as unknown as HTMLElement | null;
 
-function pointer(type: string, init: { clientX: number; clientY: number }) {
-  const event = new browser.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, ...init });
-  Object.defineProperty(event, "pointerId", { value: 1 });
+function pointer(type: string, init: { clientX: number; clientY: number; pointerId?: number }) {
+  const { pointerId = 1, ...rest } = init;
+  const event = new browser.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, ...rest });
+  Object.defineProperty(event, "pointerId", { value: pointerId });
   return event;
 }
 
@@ -285,4 +287,186 @@ test("the toolbar duplicates and deletes the selected graphic", async () => {
   expect(studio.selectMotionGraphic).toHaveBeenCalledWith(copies[1]!.id);
   await act(async () => button("Delete").click());
   expect(studio.removeMotionGraphic).toHaveBeenCalledWith("a");
+});
+
+// ─── Review fixes (review-05.md) ─────────────────────────────────────────────
+
+/** Starts a drag of `id` from (54, 96) and moves it by (27, 24) preview px; returns the hit area. */
+async function dragHalfway(container: Element, id: string) {
+  const area = hit(container, id)!;
+  await act(async () => {
+    area.dispatchEvent(pointer("pointerdown", { clientX: 54, clientY: 96 }));
+    browser.dispatchEvent(pointer("pointermove", { clientX: 81, clientY: 120 }));
+  });
+  return area;
+}
+
+test("a lost pointer capture drops the drag: nothing is written and later moves do nothing", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4, centerX: 20, centerY: 20 }]);
+  const container = await mount();
+  const before = hit(container, "a")!.style.left;
+  const area = await dragHalfway(container, "a");
+  expect(hit(container, "a")!.style.left).not.toBe(before);
+  await act(async () => {
+    area.dispatchEvent(pointer("lostpointercapture", { clientX: 81, clientY: 120 }));
+    browser.dispatchEvent(pointer("pointermove", { clientX: 200, clientY: 200 }));
+    browser.dispatchEvent(pointer("pointerup", { clientX: 200, clientY: 200 }));
+  });
+  expect(studio.setStudioEdits).not.toHaveBeenCalled();
+  expect(studio.endCoalesce).not.toHaveBeenCalled();
+  expect(hit(container, "a")!.style.left).toBe(before);
+  // The next drag is a gesture of its own: one write, one undo step.
+  await dragHalfway(container, "a");
+  await act(async () => browser.dispatchEvent(pointer("pointerup", { clientX: 81, clientY: 120 })));
+  expect(studio.setStudioEdits).toHaveBeenCalledTimes(1);
+  expect(studio.endCoalesce).toHaveBeenCalledTimes(1);
+});
+
+test("window blur drops the drag", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4, centerX: 20, centerY: 20 }]);
+  const container = await mount();
+  await dragHalfway(container, "a");
+  await act(async () => {
+    browser.dispatchEvent(new browser.Event("blur"));
+    browser.dispatchEvent(pointer("pointerup", { clientX: 81, clientY: 120 }));
+  });
+  expect(studio.setStudioEdits).not.toHaveBeenCalled();
+});
+
+test("unmounting mid-drag drops the drag: a later release writes nothing", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4, centerX: 20, centerY: 20 }]);
+  const container = await mount();
+  await dragHalfway(container, "a");
+  await act(async () => root?.unmount());
+  root = null;
+  await act(async () => {
+    browser.dispatchEvent(pointer("pointermove", { clientX: 120, clientY: 150 }));
+    browser.dispatchEvent(pointer("pointerup", { clientX: 120, clientY: 150 }));
+  });
+  expect(studio.setStudioEdits).not.toHaveBeenCalled();
+  expect(studio.endCoalesce).not.toHaveBeenCalled();
+});
+
+test("another selection mid-drag drops the drag", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4, centerX: 20, centerY: 20 }, { id: "b", startSec: 0, endSec: 4, centerY: 75 }]);
+  studio.selectedMotionGraphicId = "a";
+  const container = await mount();
+  await dragHalfway(container, "a");
+  studio.selectedMotionGraphicId = "b";
+  await rerender();
+  await act(async () => browser.dispatchEvent(pointer("pointerup", { clientX: 81, clientY: 120 })));
+  expect(studio.setStudioEdits).not.toHaveBeenCalled();
+});
+
+test("a second pointer neither takes over, moves nor ends the drag", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4, centerX: 20, centerY: 20 }, { id: "b", startSec: 0, endSec: 4, centerY: 75 }]);
+  const container = await mount();
+  await dragHalfway(container, "a");
+  await act(async () => {
+    hit(container, "b")!.dispatchEvent(pointer("pointerdown", { clientX: 135, clientY: 360, pointerId: 2 }));
+    browser.dispatchEvent(pointer("pointermove", { clientX: 250, clientY: 400, pointerId: 2 }));
+    browser.dispatchEvent(pointer("pointerup", { clientX: 250, clientY: 400, pointerId: 2 }));
+  });
+  expect(studio.selectMotionGraphic.mock.calls.map(([id]) => id)).toEqual(["a"]);
+  expect(studio.setStudioEdits).not.toHaveBeenCalled();
+  await act(async () => browser.dispatchEvent(pointer("pointerup", { clientX: 81, clientY: 120 })));
+  expect(studio.setStudioEdits).toHaveBeenCalledTimes(1);
+  expect(studio.endCoalesce).toHaveBeenCalledTimes(1);
+  expect(edited().motionGraphics[0]).toMatchObject({ centerX: 30, centerY: 25 });
+  expect(edited().motionGraphics[1]).toMatchObject({ centerX: 50, centerY: 75 });
+});
+
+/** The canvas on its own, with a loader whose first `failures` downloads fail. */
+async function mountWithFlakyLoader(failures: number) {
+  let attempts = 0;
+  const loader = createMotionGraphicProgramsLoader(async () => {
+    attempts += 1;
+    if (attempts <= failures) throw new Error("network down");
+    return realPrograms;
+  });
+  const container = browser.document.createElement("div");
+  browser.document.body.append(container);
+  root = createRoot(container as unknown as HTMLElement);
+  const draw = (entries: ReturnType<typeof planLayers>) =>
+    root?.render(
+      <ChakraProvider value={system}>
+        <MotionGraphicCanvas
+          entries={entries.map((layer) => ({ key: layer.id, graphic: layer.value, window: { fromMs: layer.activeRange.startSec * 1000, toMs: layer.activeRange.endSec * 1000 } }))}
+          insertedWindows={[]}
+          canvas={CANVAS}
+          scale={SCALE}
+          timeSource={studio.playbackClock}
+          timeSec={1}
+          selectedId={null}
+          onSelect={() => {}}
+          onCommit={() => {}}
+          loader={loader}
+        />
+      </ChakraProvider>,
+    );
+  await act(async () => draw(planLayers()));
+  return { container, draw, attempts: () => attempts };
+}
+
+const status = (container: Element) => container.querySelector("[data-motion-graphic-status]") as unknown as HTMLElement | null;
+const settle = () => act(async () => new Promise((resolve) => browser.setTimeout(resolve, 0)));
+
+test("a failed download says so with Try again, and Try again loads and draws the graphics", async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    seed([{ id: "a", startSec: 0, endSec: 4 }]);
+    const { container, attempts } = await mountWithFlakyLoader(1);
+    await settle();
+    expect(status(container)?.dataset.motionGraphicStatus).toBe("failed");
+    expect(status(container)?.getAttribute("role")).toBe("alert");
+    expect(status(container)?.textContent).toContain("Couldn't load the motion graphics preview");
+    expect(hit(container, "a")).toBeNull();
+    // Nothing retries on its own while the graphics stay the same.
+    await settle();
+    expect(attempts()).toBe(1);
+    const retry = [...status(container)!.querySelectorAll("button")].find((button) => button.textContent === "Try again") as unknown as HTMLElement;
+    await act(async () => retry.click());
+    await settle();
+    expect(attempts()).toBe(2);
+    expect(status(container)).toBeNull();
+    expect(hit(container, "a")).not.toBeNull();
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("after a failed download the next change to the graphics tries again", async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    seed([{ id: "a", startSec: 0, endSec: 4 }]);
+    const { container, draw, attempts } = await mountWithFlakyLoader(1);
+    await settle();
+    expect(status(container)?.dataset.motionGraphicStatus).toBe("failed");
+    seed([{ id: "a", startSec: 0, endSec: 4, centerX: 60 }]);
+    await act(async () => draw(planLayers()));
+    await settle();
+    expect(attempts()).toBe(2);
+    expect(hit(container, "a")).not.toBeNull();
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test("while the download runs, the canvas says it is loading", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4 }]);
+  const loader = createMotionGraphicProgramsLoader(() => new Promise(() => {}));
+  const container = browser.document.createElement("div");
+  browser.document.body.append(container);
+  root = createRoot(container as unknown as HTMLElement);
+  await act(async () =>
+    root?.render(
+      <ChakraProvider value={system}>
+        <MotionGraphicCanvas entries={[{ key: "k", graphic: studio.studioEdits.motionGraphics[0]!, window: { fromMs: 0, toMs: 4000 } }]} insertedWindows={[]} canvas={CANVAS} scale={SCALE} timeSource={studio.playbackClock} timeSec={1} selectedId={null} onSelect={() => {}} onCommit={() => {}} loader={loader} />
+      </ChakraProvider>,
+    ),
+  );
+  expect(status(container)?.dataset.motionGraphicStatus).toBe("loading");
+  expect(status(container)?.getAttribute("role")).toBe("status");
 });

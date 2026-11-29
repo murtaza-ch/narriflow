@@ -13,30 +13,43 @@
  * Graphics have no caption language (literal text, like Text Layers), so `canvasMeasure(null, …)`.
  */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Box, type CaptionScene, cutAtInsertedScenes, memoMeasure, type Measure, type Piece, type SceneWindow } from "@narriflow/caption-scene";
 import type { StudioMotionGraphic } from "@narriflow/validators";
 import { canvasMeasure, type MeasuredScene } from "./caption-scene-painter";
 
 type MotionGraphicsModule = typeof import("@narriflow/motion-graphics");
 
-let modulePromise: Promise<MotionGraphicsModule> | null = null;
-let loadedModule: MotionGraphicsModule | null = null;
-
-/** The family programs, loaded once per page; a failed load is tried again on the next ask. */
-export function loadMotionGraphicPrograms(): Promise<MotionGraphicsModule> {
-  modulePromise ??= import("@narriflow/motion-graphics").then(
-    (module) => {
-      loadedModule = module;
-      return module;
-    },
-    (error: unknown) => {
-      modulePromise = null;
-      throw error;
-    },
-  );
-  return modulePromise;
+/** Loads the family programs once: `peek` is the loaded module (null before), `load` the one load in flight. */
+export interface MotionGraphicProgramsLoader {
+  peek(): MotionGraphicsModule | null;
+  load(): Promise<MotionGraphicsModule>;
 }
+
+/** A loader over `importer`; a failed load is forgotten, so the next `load` tries again. */
+export function createMotionGraphicProgramsLoader(importer: () => Promise<MotionGraphicsModule>): MotionGraphicProgramsLoader {
+  let loaded: MotionGraphicsModule | null = null;
+  let inFlight: Promise<MotionGraphicsModule> | null = null;
+  return {
+    peek: () => loaded,
+    load() {
+      inFlight ??= importer().then(
+        (module) => {
+          loaded = module;
+          return module;
+        },
+        (error: unknown) => {
+          inFlight = null;
+          throw error;
+        },
+      );
+      return inFlight;
+    },
+  };
+}
+
+/** The page's loader: the programs download the first time a clip has graphics. */
+export const motionGraphicPrograms = createMotionGraphicProgramsLoader(() => import("@narriflow/motion-graphics"));
 
 export interface MotionGraphicSceneEntry {
   /** The plan layer's id (one layer per graphic and target). */
@@ -122,28 +135,50 @@ function buildOnce(programs: MotionGraphicsModule, key: string, entries: readonl
 const subscribeNothing = () => () => undefined;
 
 /**
- * The built scene of `entries` on `canvas`, once the programs and the faces they draw have loaded.
- * Null before the first build is ready (and during server rendering); while a new build waits for a
- * face, the last one stays up, so a dragged graphic never blinks out.
+ * Where the graphics are: `loading` until the programs (and the first build's faces) have loaded,
+ * `failed` when the programs could not be downloaded (the canvas says so and offers `retry`), else
+ * `ready`.
  */
-export function useMotionGraphicScene(entries: readonly MotionGraphicSceneEntry[], canvas: MotionGraphicCanvasSize, windows: readonly SceneWindow[]): BuiltMotionGraphics | null {
+export type MotionGraphicSceneStatus = "loading" | "failed" | "ready";
+
+export interface MotionGraphicSceneState {
+  readonly status: MotionGraphicSceneStatus;
+  /** The built scene; while a new build waits for a face, the last one stays up, so a dragged graphic never blinks out. */
+  readonly built: BuiltMotionGraphics | null;
+  /** Loads the programs again after a failure. */
+  readonly retry: () => void;
+}
+
+/**
+ * The built scene of `entries` on `canvas`, once the programs and the faces they draw have loaded.
+ * Nothing loads during server rendering or without graphics. A failed download is tried again on the
+ * next need (the graphics change) or on `retry`.
+ */
+export function useMotionGraphicScene(entries: readonly MotionGraphicSceneEntry[], canvas: MotionGraphicCanvasSize, windows: readonly SceneWindow[], loader: MotionGraphicProgramsLoader = motionGraphicPrograms): MotionGraphicSceneState {
   const client = useSyncExternalStore(subscribeNothing, () => true, () => false);
-  const [programs, setPrograms] = useState<MotionGraphicsModule | null>(loadedModule);
+  const [programs, setPrograms] = useState<MotionGraphicsModule | null>(() => loader.peek());
   const empty = entries.length === 0 || canvas.width <= 0 || canvas.height <= 0;
+  const key = useMemo(() => motionGraphicSceneKey(entries, canvas, windows), [entries, canvas, windows]);
+  // The build key a download failed for: the same graphics stay failed until `retry`; changed ones try again.
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const failed = !programs && failedKey === key;
   useEffect(() => {
-    if (programs || empty || !client) return;
+    if (programs || empty || !client || failed) return;
     let live = true;
-    loadMotionGraphicPrograms().then(
+    loader.load().then(
       (module) => {
         if (live) setPrograms(module);
       },
-      (error: unknown) => console.warn(JSON.stringify({ level: "warn", message: "motion graphic programs failed to load", error: error instanceof Error ? error.message : String(error) })),
+      (error: unknown) => {
+        console.warn(JSON.stringify({ level: "warn", message: "motion graphic programs failed to load", error: error instanceof Error ? error.message : String(error) }));
+        if (live) setFailedKey(key);
+      },
     );
     return () => {
       live = false;
     };
-  }, [programs, empty, client]);
-  const key = useMemo(() => motionGraphicSceneKey(entries, canvas, windows), [entries, canvas, windows]);
+  }, [programs, empty, client, failed, loader, key]);
+  const retry = useCallback(() => setFailedKey(null), []);
   const [settled, setSettled] = useState<string | null>(null);
   // `key` names everything the build reads; `entries`, `canvas` and `windows` are read through it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the key covers entries, canvas and windows.
@@ -161,5 +196,6 @@ export function useMotionGraphicScene(entries: readonly MotionGraphicSceneEntry[
   const last = useRef<BuiltMotionGraphics | null>(null);
   if (result?.status === "ready") last.current = result.value;
   else if (empty) last.current = null;
-  return result?.status === "ready" ? result.value : last.current;
+  const built = result?.status === "ready" ? result.value : last.current;
+  return { status: built ? "ready" : failed ? "failed" : "loading", built, retry };
 }

@@ -103,7 +103,7 @@ import {
 } from "./studio-editing-session-react";
 import { checkpointBeforeLeaving } from "./studio-leave";
 import { splitBlock as splitMusicBlock } from "./music-blocks";
-import { motionGraphicKeyAction, motionGraphicNudgeStep, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
+import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
 import { keyBelongsToTarget } from "./studio-shortcut-target";
 import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type IntentReceipt, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
@@ -2446,10 +2446,23 @@ export function StudioShell({
     return true;
   }, [selectedMusicBlockId, getStudioDocument, editedTimeMap, playbackClock, setStudioEdits]);
 
+  // The open burst of arrow-key nudges on a graphic: one undo step, closed on key up, a selection
+  // change, window blur or unmount. It lives outside the shortcut effect, which re-subscribes when the
+  // selection changes, so a re-subscription never forgets an open burst.
+  const nudgeBurst = useMemo(() => createNudgeBurst(endCoalesce), [endCoalesce]);
+  useEffect(() => {
+    nudgeBurst.follow(selectedMotionGraphicId);
+  }, [nudgeBurst, selectedMotionGraphicId]);
+  useEffect(() => {
+    window.addEventListener("blur", nudgeBurst.end);
+    return () => {
+      window.removeEventListener("blur", nudgeBurst.end);
+      nudgeBurst.end();
+    };
+  }, [nudgeBurst]);
+
   // Keyboard shortcuts
   useEffect(() => {
-    // An open burst of arrow-key nudges on a graphic (one undo step, ended when the arrow is released).
-    let nudging = false;
     function onKey(e: KeyboardEvent) {
       const canMutate = hasWriteOwnership && !sessionDraftConflict;
       // Text entry owns every key; a focused control owns Space, Enter and arrows; a key already
@@ -2462,7 +2475,7 @@ export function StudioShell({
         const current = getStudioDocument();
         const graphic = current.studioEdits.motionGraphics.find((candidate) => candidate.id === selectedMotionGraphicId);
         const playhead = playbackClock.getSnapshot();
-        const onScreen = graphic !== undefined && baseEditedRangeToCompositeRanges(current, graphic.startSec, graphic.endSec).some((range) => playhead >= range.startSec && playhead < range.endSec);
+        const onScreen = motionGraphicOnScreen(graphic, graphic ? baseEditedRangeToCompositeRanges(current, graphic.startSec, graphic.endSec) : [], playhead);
         const action = motionGraphicKeyAction(e, { onScreen });
         if (action === "deselect") {
           deselectMotionGraphic();
@@ -2474,8 +2487,8 @@ export function StudioShell({
           const step = action === "nudge" ? motionGraphicNudgeStep(e) : null;
           if (step && canMutate) {
             const id = selectedMotionGraphicId;
+            nudgeBurst.begin(id);
             setStudioEdits((prev) => ({ ...prev, motionGraphics: nudgeMotionGraphic(prev.motionGraphics, id, step) }), `motion-graphic-nudge-${id}`);
-            nudging = true;
           }
           return;
         }
@@ -2577,9 +2590,7 @@ export function StudioShell({
       }
     }
     function onKeyUp(e: KeyboardEvent) {
-      if (!nudging || !e.key.startsWith("Arrow")) return;
-      nudging = false;
-      endCoalesce();
+      if (e.key.startsWith("Arrow")) nudgeBurst.end();
     }
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
@@ -2588,7 +2599,7 @@ export function StudioShell({
       window.removeEventListener("keyup", onKeyUp);
     };
   }, [togglePlay, seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
-    selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic, getStudioDocument, setStudioEdits, endCoalesce,
+    selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic, getStudioDocument, setStudioEdits, nudgeBurst,
   ]);
 
   // The timeline's thumbnail cache and hidden scrub <video> elements
