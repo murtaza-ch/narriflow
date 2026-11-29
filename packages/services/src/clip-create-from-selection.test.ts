@@ -322,6 +322,9 @@ describe("planStudioEditsForClipFromSelection", () => {
           volume: 80,
         },
       ],
+      motionGraphics: [
+        { id: "graphic-1", templateId: "big-number-classic", startSec: 1, endSec: 4 },
+      ],
       sceneLayouts: [
         {
           id: "layout-1",
@@ -363,6 +366,7 @@ describe("planStudioEditsForClipFromSelection", () => {
     expect(result!.textLayers).toEqual([]);
     expect(result!.sfx).toEqual([]);
     expect(result!.sceneLayouts).toEqual([]);
+    expect(result!.motionGraphics).toEqual([]);
     expect(result!.transition).toEqual(sourceStudioEdits.transition);
     // Music Blocks are timed against the source window too: the first
     // block's track survives as one full-length bed with a fresh id.

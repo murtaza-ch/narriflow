@@ -174,6 +174,7 @@ export const mediaMotionSchema = z.strictObject({
   message: "endSec must be greater than startSec",
 });
 
+export type VisualAssetReference = z.infer<typeof visualAssetReferenceSchema>;
 export type SceneBlock = z.infer<typeof sceneBlockSchema>;
 export type SceneContent = z.infer<typeof sceneContentSchema>;
 export type SceneMotion = z.infer<typeof sceneMotionSchema>;

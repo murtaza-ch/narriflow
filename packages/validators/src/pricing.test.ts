@@ -10,6 +10,8 @@ import {
   lowestTierWithFeature,
   paidPricingTierSchema,
   PLAN_CATALOG,
+  PLAN_FEATURE_LABELS,
+  planComparison,
   planFeatureSchema,
   planLimits,
   planUpgradeHighlight,
@@ -89,6 +91,21 @@ describe("pricing tiers", () => {
   test("dubs have a clip length whenever they are included", () => {
     for (const plan of plans)
       expect(plan.limits.dubs.maxClipSeconds > 0).toBe(plan.limits.dubs.perMonth > 0);
+  });
+
+  test("motion graphics come with every paid plan", () => {
+    expect(PRICING_TIER_ORDER.map((tier) => [tier, hasFeature(tier, "editor.motionGraphics")])).toEqual([
+      ["free", false],
+      ["creator", true],
+      ["pro", true],
+      ["business", true],
+    ]);
+    expect(lowestTierWithFeature("editor.motionGraphics")).toBe("creator");
+    expect(PLAN_FEATURE_LABELS["editor.motionGraphics"]).toBe("Motion graphics");
+    const editing = planComparison().find((group) => group.title === "Editing and export")!;
+    const labels = editing.rows.map((row) => row.label);
+    expect(labels.indexOf("Motion graphics")).toBe(labels.indexOf("Motion, scenes, auto censor") + 1);
+    expect(editing.rows.find((row) => row.label === "Motion graphics")!.values).toEqual({ free: false, creator: true, pro: true, business: true });
   });
 
   test("lowestTierWithFeature names the cheapest tier that includes it", () => {

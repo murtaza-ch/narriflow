@@ -1260,3 +1260,81 @@ describe("music block ripple", () => {
     expect(next.studioEdits.music.blocks).toBe(doc.studioEdits.music.blocks);
   });
 });
+
+// Motion Graphics follow their footage like body text, but a graphic whose footage is entirely
+// removed is dropped (like an SFX placement), and a partly cut one never shrinks below 1 s.
+describe("motion graphic ripple", () => {
+  // window [10,40) uncut: edited 0 === source 10.
+  function withGraphics(...ranges: Array<[number, number]>): EditorDocument {
+    const doc = makeDocument();
+    return {
+      ...doc,
+      studioEdits: studioEditsSchema.parse({
+        motionGraphics: ranges.map(([startSec, endSec], index) => ({ id: `g${index}`, templateId: "big-number-classic", startSec, endSec })),
+      }),
+    };
+  }
+  const graphics = (doc: EditorDocument) => doc.studioEdits.motionGraphics.map(({ id, startSec, endSec }) => ({ id, startSec, endSec }));
+
+  test("a cut before a graphic shifts it by the cut; reverting puts it back exactly", () => {
+    const doc = withGraphics([20, 25]);
+    const deleted = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 12, endSec: 17 } });
+    expect(graphics(deleted)).toEqual([{ id: "g0", startSec: 15, endSec: 20 }]);
+    const reverted = applyEditorAction(deleted, { type: "revertRange", range: { startSec: 12, endSec: 17 } });
+    expect(graphics(reverted)).toEqual([{ id: "g0", startSec: 20, endSec: 25 }]);
+  });
+
+  test("a cut inside a graphic shrinks it", () => {
+    // [5,9) === source [15,19); cutting source [16,18) leaves 2 s.
+    const next = applyEditorAction(withGraphics([5, 9]), { type: "deleteRange", range: { startSec: 16, endSec: 18 } });
+    expect(graphics(next)).toEqual([{ id: "g0", startSec: 5, endSec: 7 }]);
+  });
+
+  test("a graphic cut below 1 s is held at 1 s, inside the clip", () => {
+    // [5,8) === source [15,18); cutting source [15.5,25) leaves 0.5 s, floored to 1 s.
+    const next = applyEditorAction(withGraphics([5, 8]), { type: "deleteRange", range: { startSec: 15.5, endSec: 25 } });
+    expect(graphics(next)).toEqual([{ id: "g0", startSec: 5, endSec: 6 }]);
+    // At the clip's end the floor extends backwards: [28,30) on a clip trimmed to source [10,38.5) keeps [27.5,28.5).
+    const trimmed = applyEditorAction(withGraphics([28, 30]), { type: "setClipBoundaries", startSec: 10, endSec: 38.5 });
+    expect(graphics(trimmed)).toEqual([{ id: "g0", startSec: 27.5, endSec: 28.5 }]);
+  });
+
+  test("a graphic already shorter than 1 s is not stretched by an unrelated cut", () => {
+    const doc = withGraphics([20, 20.4]);
+    const next = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 12, endSec: 17 } });
+    expect(graphics(next)).toEqual([{ id: "g0", startSec: 15, endSec: 15.4 }]);
+  });
+
+  test("a graphic entirely inside a cut, or trimmed out of the clip, is dropped", () => {
+    const cut = applyEditorAction(withGraphics([5, 8], [20, 22]), { type: "deleteRange", range: { startSec: 14, endSec: 20 } });
+    expect(graphics(cut)).toEqual([{ id: "g1", startSec: 14, endSec: 16 }]);
+    const trimmed = applyEditorAction(withGraphics([1, 3], [20, 22]), { type: "setClipBoundaries", startSec: 15, endSec: 40 });
+    expect(graphics(trimmed)).toEqual([{ id: "g1", startSec: 15, endSec: 17 }]);
+  });
+
+  test("a graphic past a trimmed end is clamped to the clip", () => {
+    const next = applyEditorAction(withGraphics([18, 25]), { type: "setClipBoundaries", startSec: 10, endSec: 30 });
+    expect(graphics(next)).toEqual([{ id: "g0", startSec: 18, endSec: 20 }]);
+  });
+
+  test("nothing moving keeps the same graphics, and each untouched graphic keeps its identity", () => {
+    const doc = withGraphics([2, 4], [20, 25]);
+    const after = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 36, endSec: 38 } });
+    expect(after.studioEdits.motionGraphics).toBe(doc.studioEdits.motionGraphics);
+    const moved = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 15, endSec: 17 } });
+    expect(moved.studioEdits.motionGraphics[0]).toBe(doc.studioEdits.motionGraphics[0]);
+    expect(moved.studioEdits.motionGraphics[1]).not.toBe(doc.studioEdits.motionGraphics[1]);
+  });
+
+  test("undo restores a dropped graphic exactly, and redo drops it again", () => {
+    let history = createEditorHistory(withGraphics([5, 8]));
+    const before = history.present;
+    history = applyWithHistory(history, { type: "deleteRange", range: { startSec: 14, endSec: 20 } });
+    expect(history.present.studioEdits.motionGraphics).toEqual([]);
+    history = undoEditor(history);
+    expect(history.present).toBe(before);
+    expect(history.present.studioEdits.motionGraphics).toBe(before.studioEdits.motionGraphics);
+    history = redoEditor(history);
+    expect(history.present.studioEdits.motionGraphics).toEqual([]);
+  });
+});

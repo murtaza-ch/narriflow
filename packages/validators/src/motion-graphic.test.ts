@@ -1,0 +1,196 @@
+import { describe, expect, test } from "bun:test";
+import {
+  findMotionGraphicFamily,
+  findMotionGraphicTemplate,
+  MOTION_GRAPHIC_CATEGORIES,
+  motionGraphicTemplateDurationSec,
+  motionGraphicTemplates,
+  motionGraphicTemplatesByCategory,
+  parseGraphicNumber,
+  resolveMotionGraphic,
+  searchMotionGraphicTemplates,
+  studioMotionGraphicSchema,
+  type StudioMotionGraphic,
+} from "./motion-graphic";
+
+const asset = { kind: "visual_asset", id: "33333333-3333-4333-8333-333333333333", fingerprint: "a".repeat(64) } as const;
+
+function graphic(overrides: Partial<StudioMotionGraphic> & Record<string, unknown> = {}): StudioMotionGraphic {
+  return studioMotionGraphicSchema.parse({ id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 5, ...overrides });
+}
+
+describe("studioMotionGraphicSchema", () => {
+  test("fills every default but id, template and timing", () => {
+    expect(graphic()).toEqual({
+      id: "g1",
+      templateId: "big-number-classic",
+      startSec: 1,
+      endSec: 5,
+      centerX: 50,
+      centerY: 50,
+      scale: 1,
+      hideCaptions: false,
+      fields: {},
+      images: {},
+      fonts: {},
+      colours: {},
+    });
+    for (const key of ["id", "templateId", "startSec", "endSec"]) {
+      const { [key]: _dropped, ...rest } = { id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 5 };
+      expect(studioMotionGraphicSchema.safeParse(rest).success).toBe(false);
+    }
+  });
+
+  test("strips unknown keys, at the top level and in fonts", () => {
+    const parsed = graphic({ rotation: 45, fonts: { title: "Inter", accent: "Anton" } as never });
+    expect("rotation" in parsed).toBe(false);
+    expect(parsed.fonts).toEqual({ title: "Inter" });
+  });
+
+  test("needs endSec after startSec, but no minimum length", () => {
+    expect(studioMotionGraphicSchema.safeParse({ id: "g", templateId: "t", startSec: 2, endSec: 2 }).success).toBe(false);
+    expect(studioMotionGraphicSchema.safeParse({ id: "g", templateId: "t", startSec: 2, endSec: 1 }).success).toBe(false);
+    expect(studioMotionGraphicSchema.safeParse({ id: "g", templateId: "t", startSec: 2, endSec: 2.2 }).success).toBe(true);
+  });
+
+  test("bounds placement, scale and record sizes", () => {
+    const fails = (overrides: Record<string, unknown>) => expect(studioMotionGraphicSchema.safeParse({ id: "g", templateId: "t", startSec: 0, endSec: 2, ...overrides }).success).toBe(false);
+    const passes = (overrides: Record<string, unknown>) => expect(studioMotionGraphicSchema.safeParse({ id: "g", templateId: "t", startSec: 0, endSec: 2, ...overrides }).success).toBe(true);
+    fails({ centerX: 101 });
+    fails({ centerY: -1 });
+    fails({ scale: 0.2 });
+    fails({ scale: 2.6 });
+    passes({ scale: 0.3, centerX: 0, centerY: 100 });
+    fails({ startSec: -1 });
+    fails({ endSec: Number.POSITIVE_INFINITY });
+    const keys = (count: number, value: unknown) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`k${index}`, value]));
+    passes({ fields: keys(24, "x") });
+    fails({ fields: keys(25, "x") });
+    fails({ fields: { value: "x".repeat(501) } });
+    passes({ fields: { value: "x".repeat(500) } });
+    passes({ images: keys(6, asset) });
+    fails({ images: keys(7, asset) });
+    fails({ images: { avatar: { kind: "visual_asset", id: "nope", fingerprint: "a" } } });
+    passes({ colours: keys(8, "#A1b2C3") });
+    fails({ colours: keys(9, "#FFFFFF") });
+    fails({ colours: { text: "red" } });
+  });
+
+  test("an unknown template still parses", () => {
+    expect(graphic({ templateId: "removed-template" }).templateId).toBe("removed-template");
+  });
+});
+
+describe("resolveMotionGraphic", () => {
+  test("an unknown template resolves to null", () => {
+    expect(resolveMotionGraphic(graphic({ templateId: "removed-template" }))).toBeNull();
+  });
+
+  test("fills fields, fonts and colours from the template, then the family", () => {
+    const resolved = resolveMotionGraphic(graphic())!;
+    const family = findMotionGraphicFamily("big-number")!;
+    expect(resolved.template).toBe(findMotionGraphicTemplate("big-number-classic")!);
+    expect(resolved.family).toBe(family);
+    expect(Object.keys(resolved.fields)).toEqual(family.fields.map((field) => field.key));
+    for (const field of family.fields) expect(resolved.fields[field.key]!.text).toBe(field.default);
+    expect(resolved.fonts).toEqual({ title: family.fonts.title!.default, body: family.fonts.body!.default });
+    expect(resolved.colours).toEqual(Object.fromEntries(family.colours.map((slot) => [slot.key, slot.default])));
+    expect(resolved.images).toEqual({});
+  });
+
+  test("stored values win; unknown keys, fonts and colours are ignored", () => {
+    const resolved = resolveMotionGraphic(graphic({
+      fields: { label: "subscribers", nonsense: "ignored" },
+      fonts: { title: "Anton", body: "Not A Font" },
+      colours: { text: "#FF0000", glow: "#00FF00" },
+      images: { label: asset },
+    }))!;
+    expect(resolved.fields.label!.text).toBe("subscribers");
+    expect("nonsense" in resolved.fields).toBe(false);
+    expect(resolved.fonts).toEqual({ title: "Anton", body: "Inter" });
+    expect(resolved.colours.text).toBe("#FF0000");
+    expect("glow" in resolved.colours).toBe(false);
+    // An image is passed through only for an image field.
+    expect(resolved.images).toEqual({});
+  });
+
+  test("a stored empty field stays empty", () => {
+    expect(resolveMotionGraphic(graphic({ fields: { change: "" } }))!.fields.change!.text).toBe("");
+  });
+
+  test("image fields resolve to the upload or null", () => {
+    const base = graphic({ templateId: "comment-reply-classic" });
+    expect(resolveMotionGraphic(base)!.images).toEqual({ avatar: null });
+    expect("avatar" in resolveMotionGraphic(base)!.fields).toBe(false);
+    expect(resolveMotionGraphic({ ...base, images: { avatar: asset } })!.images).toEqual({ avatar: asset });
+  });
+
+  test("text is cut to maxChars graphemes, never inside an emoji or a combining mark", () => {
+    // big-number `value` allows 12, `label` allows 40.
+    const family = findMotionGraphicFamily("big-number")!;
+    const max = family.fields.find((field) => field.key === "label")!.maxChars!;
+    const emojiFamily = "👨‍👩‍👧‍👦";
+    const accented = "é";
+    const label = `${"a".repeat(max - 2)}${emojiFamily}${accented}tail`;
+    expect(resolveMotionGraphic(graphic({ fields: { label } }))!.fields.label!.text).toBe(`${"a".repeat(max - 2)}${emojiFamily}${accented}`);
+    const flags = "🇵🇰".repeat(max + 3);
+    expect(resolveMotionGraphic(graphic({ fields: { label: flags } }))!.fields.label!.text).toBe("🇵🇰".repeat(max));
+  });
+
+  test("single-line fields lose line breaks; multiline fields keep them", () => {
+    expect(resolveMotionGraphic(graphic({ fields: { label: "views\nin  \r\n 30 days" } }))!.fields.label!.text).toBe("views in 30 days");
+    const reply = resolveMotionGraphic(graphic({ templateId: "comment-reply-classic", fields: { comment: "one\r\ntwo\rthree" } }))!;
+    expect(reply.fields.comment!.text).toBe("one\ntwo\nthree");
+  });
+
+  test("number fields keep the typed text and expose the parsed number", () => {
+    const value = resolveMotionGraphic(graphic({ fields: { value: "$1,234.50k" } }))!.fields.value!;
+    expect(value.text).toBe("$1,234.50k");
+    expect(value.number).toEqual({ prefix: "$", value: 1234.5, decimals: 2, grouping: true, suffix: "k" });
+    expect(resolveMotionGraphic(graphic({ fields: { value: "lots" } }))!.fields.value!.number).toBeNull();
+    expect(resolveMotionGraphic(graphic())!.fields.label!.number).toBeNull();
+  });
+});
+
+describe("parseGraphicNumber", () => {
+  test("reads the first number leniently", () => {
+    expect(parseGraphicNumber("2.4M")).toEqual({ prefix: "", value: 2.4, decimals: 1, grouping: false, suffix: "M" });
+    expect(parseGraphicNumber("+128%")).toEqual({ prefix: "+", value: 128, decimals: 0, grouping: false, suffix: "%" });
+    expect(parseGraphicNumber("-5 pts")).toEqual({ prefix: "", value: -5, decimals: 0, grouping: false, suffix: " pts" });
+    expect(parseGraphicNumber("−0.5")).toEqual({ prefix: "", value: -0.5, decimals: 1, grouping: false, suffix: "" });
+    expect(parseGraphicNumber("Top 10 of 20")).toEqual({ prefix: "Top ", value: 10, decimals: 0, grouping: false, suffix: " of 20" });
+    expect(parseGraphicNumber("12345")).toMatchObject({ value: 12345, grouping: false });
+    expect(parseGraphicNumber(".5x")).toMatchObject({ value: 0.5, decimals: 1, suffix: "x" });
+    expect(parseGraphicNumber("")).toBeNull();
+    expect(parseGraphicNumber("n/a")).toBeNull();
+  });
+});
+
+describe("catalogue search", () => {
+  test("an empty query returns every template in catalogue order", () => {
+    expect(searchMotionGraphicTemplates("")).toEqual(motionGraphicTemplates);
+    expect(searchMotionGraphicTemplates("   ")).toEqual(motionGraphicTemplates);
+  });
+
+  test("matches name, keyword, category label and family, case-insensitively", () => {
+    const ids = (query: string) => searchMotionGraphicTemplates(query).map((template) => template.id);
+    expect(ids("BIG NUM")).toEqual(["big-number-classic"]);
+    expect(ids("kpi")).toEqual(["big-number-classic"]);
+    expect(ids("Social")).toEqual(["comment-reply-classic"]);
+    expect(ids("comment-reply")).toEqual(["comment-reply-classic"]);
+    expect(ids("comment reply")).toEqual(["comment-reply-classic"]);
+    expect(ids("zzz")).toEqual([]);
+  });
+
+  test("a category filters both search and listing", () => {
+    expect(searchMotionGraphicTemplates("", "data").map((template) => template.id)).toEqual(["big-number-classic"]);
+    expect(searchMotionGraphicTemplates("comment", "data")).toEqual([]);
+    for (const { id } of MOTION_GRAPHIC_CATEGORIES)
+      expect(motionGraphicTemplatesByCategory(id)).toEqual(motionGraphicTemplates.filter((template) => template.category === id));
+  });
+
+  test("a template's duration is its own, else its family's", () => {
+    expect(motionGraphicTemplateDurationSec(findMotionGraphicTemplate("big-number-classic")!)).toBe(4);
+    expect(motionGraphicTemplateDurationSec(findMotionGraphicTemplate("comment-reply-classic")!)).toBe(5);
+  });
+});

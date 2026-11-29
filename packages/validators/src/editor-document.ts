@@ -37,6 +37,7 @@ import {
   type StudioSpeakerLayoutOverride,
 } from "./studio-edits";
 import type { StudioTextLayer } from "./text-layer";
+import { MOTION_GRAPHIC_MIN_SEC, type StudioMotionGraphic } from "./motion-graphic";
 import {
   SCENE_LAYOUT_MIN_DURATION_SEC,
   type StudioSceneLayoutSelection,
@@ -474,6 +475,54 @@ function rebaseTextLayers(
 }
 
 /**
+ * Rebases every Motion Graphic's `startSec`/`endSec` through edited → absolute source → edited, so a
+ * graphic stays on the footage it was laid over, clamped to the clip. A graphic whose footage is
+ * entirely removed (cut, or trimmed out of the clip) is dropped, like an SFX placement; one that is
+ * partly cut shrinks, but never below `MOTION_GRAPHIC_MIN_SEC` (or its own length when it was
+ * already shorter): it extends forward, then back, inside the clip. Returns `graphics` itself when
+ * nothing moves.
+ */
+function rebaseMotionGraphics(
+  graphics: StudioMotionGraphic[],
+  oldMap: EditedTimeMap,
+  newMap: EditedTimeMap,
+): StudioMotionGraphic[] {
+  if (graphics.length === 0) return graphics;
+  const newDurationSec = newMap.editedDurationSec;
+
+  let changed = false;
+  const rebased: StudioMotionGraphic[] = [];
+  for (const graphic of graphics) {
+    const edited = sourceRangeToEdited(newMap, {
+      startSec: Math.max(newMap.clipStartSec, editedToSource(oldMap, graphic.startSec)),
+      endSec: Math.min(newMap.clipEndSec, editedToSource(oldMap, graphic.endSec)),
+    });
+    if (!edited) {
+      changed = true;
+      continue;
+    }
+    let nextStart = Math.min(newDurationSec, edited.startSec);
+    let nextEnd = Math.min(newDurationSec, edited.endSec);
+    const floorSec = Math.min(MOTION_GRAPHIC_MIN_SEC, graphic.endSec - graphic.startSec);
+    if (nextEnd - nextStart < floorSec) {
+      nextEnd = Math.min(newDurationSec, nextStart + floorSec);
+      nextStart = Math.max(0, nextEnd - floorSec);
+    }
+    if (!(nextEnd > nextStart)) {
+      changed = true;
+      continue;
+    }
+    if (nextStart === graphic.startSec && nextEnd === graphic.endSec) {
+      rebased.push(graphic);
+      continue;
+    }
+    changed = true;
+    rebased.push({ ...graphic, startSec: nextStart, endSec: nextEnd });
+  }
+  return changed ? rebased : graphics;
+}
+
+/**
  * Rebases every SFX placement's `startSec` (vizard-parity.md "Music/SFX
  * library" — H2 fix: `studioEdits.sfx[]` is edited-timeline seconds exactly
  * like `textLayers[].startSec`, but `rebaseStudioEdits` used to only rebase
@@ -656,7 +705,7 @@ function rebaseSceneLayouts(
   return changed ? rebased : selections;
 }
 
-/** Applies `rebaseTextLayers`/`rebaseSfxPlacements` to `doc.studioEdits` and
+/** Applies the timed-overlay rebases (text, SFX, Motion Graphics, music, layouts) to `doc.studioEdits` and
  *  folds the result back into a (possibly-unchanged-reference)
  *  `studioEdits`, so callers can spread it into the next document without an
  *  extra branch. */
@@ -667,6 +716,7 @@ function rebaseStudioEdits(
 ): StudioEdits {
   const textLayers = rebaseTextLayers(doc.studioEdits.textLayers, oldMap, newMap);
   const sfx = rebaseSfxPlacements(doc.studioEdits.sfx, oldMap, newMap);
+  const motionGraphics = rebaseMotionGraphics(doc.studioEdits.motionGraphics, oldMap, newMap);
   const musicBlocks = rebaseMusicBlocks(doc.studioEdits.music.blocks, oldMap, newMap);
   const speakerLayoutOverrides = rebaseSpeakerLayoutOverrides(
     doc.studioEdits.speakerLayoutOverrides,
@@ -681,6 +731,7 @@ function rebaseStudioEdits(
   if (
     textLayers === doc.studioEdits.textLayers &&
     sfx === doc.studioEdits.sfx &&
+    motionGraphics === doc.studioEdits.motionGraphics &&
     musicBlocks === doc.studioEdits.music.blocks &&
     speakerLayoutOverrides === doc.studioEdits.speakerLayoutOverrides &&
     sceneLayouts === doc.studioEdits.sceneLayouts
@@ -691,6 +742,7 @@ function rebaseStudioEdits(
     ...doc.studioEdits,
     textLayers,
     sfx,
+    motionGraphics,
     music:
       musicBlocks === doc.studioEdits.music.blocks
         ? doc.studioEdits.music
