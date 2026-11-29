@@ -18,23 +18,29 @@ export interface Tail {
 }
 
 /**
- * A rounded plate `width` × `height` centred on (0, 0), with an optional tail under it. The tail is a
- * triangle whose base overlaps the plate by its corner radius; its tip points down and outwards.
+ * A rounded plate `width` × `height` centred on (0, 0), with an optional tail under it, as ONE closed
+ * outline: the tail's base sits on the straight part of the bottom edge and its tip points down and
+ * outwards. (One contour, not an overlapping second subpath, so the plate's outline is its boundary
+ * everywhere, which the stacking rule's exact cover test relies on.)
  */
 export function panelPath(width: number, height: number, radius: number, tail?: Tail): PathCmd[] {
   const plate = roundedRectPath(-width / 2, -height / 2, width, height, radius);
   if (!tail) return plate;
   const bottom = height / 2;
-  const overlap = Math.min(radius, height / 2);
+  const corner = Math.min(radius, width / 2, height / 2);
   const sign = tail.side === "bottom-left" ? 1 : -1;
   const edge = (sign * -width) / 2;
-  const inner = edge + sign * (tail.inset + tail.width);
-  const outer = edge + sign * tail.inset;
-  // Both plate and tail run clockwise on screen (top-left, top-right, bottom-right, bottom-left).
-  const points: [number, number][] = sign === 1
-    ? [[outer, bottom - overlap], [inner, bottom - overlap], [outer - tail.width * 0.18, bottom + tail.height]]
-    : [[inner, bottom - overlap], [outer, bottom - overlap], [outer + tail.width * 0.18, bottom + tail.height]];
-  return [...plate, ["M", points[0]![0], points[0]![1]], ["L", points[1]![0], points[1]![1]], ["L", points[2]![0], points[2]![1]], ["Z"]];
+  // Keep the base on the straight bottom edge, clear of the rounded corners.
+  const limit = width / 2 - corner;
+  const clampX = (x: number) => Math.max(-limit, Math.min(limit, x));
+  const outer = clampX(edge + sign * tail.inset);
+  const inner = clampX(edge + sign * (tail.inset + tail.width));
+  const tip = tailTip(width, height, tail);
+  // The bottom edge runs right to left (index 5 is its final `L` to the bottom-left corner).
+  const points: PathCmd[] = sign === 1
+    ? [["L", inner, bottom], ["L", tip.x, tip.y], ["L", outer, bottom]]
+    : [["L", outer, bottom], ["L", tip.x, tip.y], ["L", inner, bottom]];
+  return [...plate.slice(0, 5), ...points, ...plate.slice(5)];
 }
 
 /** The tip of a panel's tail, relative to the panel's centre. */

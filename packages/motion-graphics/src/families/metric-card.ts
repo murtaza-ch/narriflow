@@ -8,6 +8,7 @@ import {
   fade,
   fadeScale,
   graphicFace,
+  fadeFrames,
   introSpan,
   lineAnchor,
   moveTrack,
@@ -19,6 +20,7 @@ import {
   popOpaque,
   restBox,
   rise,
+  sequentialFades,
   shrink,
   shrinkOpaque,
   sink,
@@ -162,9 +164,10 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
     pieces.push(underline);
   }
 
+  // Lines of one block fade one after another (their ink boxes may overlap); they rise together.
+  const labelFades = sequentialFades(introSpan(ph, 0.28, 0.68), contentExit.beat, labelBlock.lines.length);
   labelBlock.lines.forEach((line, index) => {
     const at = lineAnchor(line, "center", left, right);
-    const start = Math.min(0.28 + 0.08 * index, 0.6);
     pieces.push(blockTextPiece(labelBlock, {
       id: `label:${index}`,
       z: Z.text,
@@ -173,7 +176,10 @@ function bigNumberClassic(input: GraphicBuildInput): GraphicBuildResult {
       text: line.text,
       fill: mutedText(ink, panelColour, 0.18),
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: contentTop + labelTop + line.baseline }, { move: rise(18 * u), beat: introSpan(ph, start, start + 0.4) }, contentExit),
+      track: {
+        ...moveTrack({ x: at.x, y: contentTop + labelTop + line.baseline }, { move: rise(18 * u), beat: introSpan(ph, 0.28, 0.68) }, contentExit),
+        o: fadeFrames(labelFades[index]!.fadeIn, labelFades[index]!.fadeOut),
+      },
       language,
     }));
   });

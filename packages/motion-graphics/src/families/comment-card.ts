@@ -7,6 +7,7 @@ import {
   contrastText,
   dotPath,
   fade,
+  fadeFrames,
   fillNameToken,
   graphicFace,
   introSpan,
@@ -22,6 +23,7 @@ import {
   pop,
   restBox,
   rise,
+  sequentialFades,
   shrink,
   sink,
   softShadow,
@@ -164,9 +166,10 @@ function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
     }));
   }
 
+  // Lines of one block fade one after another (their ink boxes may overlap); they rise together.
+  const commentFades = sequentialFades(introSpan(ph, 0.46, 1), contentExit.beat, commentBlock.lines.length);
   commentBlock.lines.forEach((line, index) => {
     const at = lineAnchor(line, "start", left, right);
-    const from = Math.min(0.46 + 0.1 * index, 0.6);
     pieces.push(blockTextPiece(commentBlock, {
       id: `comment:${index}`,
       z: Z.text,
@@ -175,7 +178,10 @@ function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
       text: line.text,
       fill: ink,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: contentTop + commentTop + line.baseline }, { move: rise(18 * u), beat: introSpan(ph, from, from + 0.4) }, contentExit),
+      track: {
+        ...moveTrack({ x: at.x, y: contentTop + commentTop + line.baseline }, { move: rise(18 * u), beat: introSpan(ph, 0.46, 0.86) }, contentExit),
+        o: fadeFrames(commentFades[index]!.fadeIn, commentFades[index]!.fadeOut),
+      },
       language,
     }));
   });
@@ -204,6 +210,7 @@ function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
     };
     pieces.push(rule);
 
+    const replyFades = sequentialFades(replyBeat, contentExit.beat, replyBlock.lines.length);
     replyBlock.lines.forEach((line, index) => {
       const at = lineAnchor(line, "start", textX1, textX2);
       pieces.push(blockTextPiece(replyBlock, {
@@ -214,7 +221,7 @@ function replyToCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
         text: line.text,
         fill: mutedText(ink, panelColour, 0.12),
         anchor: at.anchor,
-        track: moveTrack({ x: at.x, y: contentTop + replyTop + line.baseline }, replyEnter, contentExit),
+        track: { ...moveTrack({ x: at.x, y: contentTop + replyTop + line.baseline }, replyEnter, contentExit), o: fadeFrames(replyFades[index]!.fadeIn, replyFades[index]!.fadeOut) },
         language,
       }));
     });

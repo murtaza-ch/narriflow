@@ -175,3 +175,14 @@ export function layeredTracks(geometry: Track, fadeIn: Beat, fadeOut: Beat): { b
     foreground: { ...geometry, o: fadeFrames(half(fadeIn, true), half(fadeOut, false)) },
   };
 }
+
+/**
+ * Opacity windows for the lines of one text block, whose ink boxes can overlap their neighbours'
+ * (`stacking.ts`): line i fades in over the i-th share of `fadeIn` and out over the matching share of
+ * `fadeOut` in reverse order (the last line leaves first), so no two lines are partly transparent at
+ * once.
+ */
+export function sequentialFades(fadeIn: Beat, fadeOut: Beat, count: number): { fadeIn: Beat; fadeOut: Beat }[] {
+  const share = (beat: Beat, at: number): Beat => ({ startMs: beat.startMs + (beat.durMs * at) / count, durMs: beat.durMs / count });
+  return Array.from({ length: count }, (_, index) => ({ fadeIn: share(fadeIn, index), fadeOut: share(fadeOut, count - 1 - index) }));
+}
