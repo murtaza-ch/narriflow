@@ -291,6 +291,8 @@ const COMPOSITION_NOTICE_COPY: Readonly<Record<string, string>> = {
     "The clip transition owns this opening. The Scene entrance is paused.",
   scene_motion_exit_suppressed_by_transition:
     "The clip transition owns this ending. The Scene exit is paused.",
+  motion_graphic_unknown_template:
+    "A motion graphic's template is no longer in the library. It isn't shown in the preview or the export.",
   audio_only_background_unsupported:
     "Audiograms use the standard waveform background. Remove the background choice to clear this notice.",
 };
@@ -314,6 +316,7 @@ function compositionNoticeAction(code: string): string {
     return "Replace or remove the affected optional asset.";
   }
 	if (code.startsWith("scene_")) return "Replace or remove the affected Scene reference.";
+  if (code.startsWith("motion_graphic_")) return "Delete the graphic from the Graphics lane.";
   return "Choose another framing mode to clear this notice.";
 }
 

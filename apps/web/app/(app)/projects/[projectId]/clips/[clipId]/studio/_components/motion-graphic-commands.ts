@@ -175,13 +175,39 @@ export function setMotionGraphicColour(graphics: readonly StudioMotionGraphic[],
   return graphics.map((graphic) => (graphic.id === id ? { ...graphic, colours: { ...graphic.colours, [key]: hex.toUpperCase() } } : graphic));
 }
 
+/** One arrow-key nudge, percent of the canvas; Shift moves ten times as far. */
+export const MOTION_GRAPHIC_NUDGE_PCT = 0.5;
+
+const NUDGE_ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** How far an arrow key moves a graphic (`[dx, dy]`, percent of the canvas); null for any other key or a modified arrow. */
+export function motionGraphicNudgeStep(event: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">): readonly [number, number] | null {
+  const arrow = NUDGE_ARROWS[event.key];
+  if (!arrow || event.ctrlKey || event.metaKey || event.altKey) return null;
+  const step = MOTION_GRAPHIC_NUDGE_PCT * (event.shiftKey ? 10 : 1);
+  return [arrow[0] * step, arrow[1] * step];
+}
+
+/** The graphics with one moved by `[dx, dy]` percent (kept on the canvas, rounded like a drag). */
+export function nudgeMotionGraphic(graphics: readonly StudioMotionGraphic[], id: string, [dx, dy]: readonly [number, number]): StudioMotionGraphic[] {
+  const graphic = graphics.find((candidate) => candidate.id === id);
+  if (!graphic) return [...graphics];
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return patchMotionGraphic(graphics, id, { centerX: round(graphic.centerX + dx), centerY: round(graphic.centerY + dy) });
+}
+
 /**
  * What a Studio shortcut does while a graphic is selected: Delete/Backspace remove it, Escape
- * deselects it, and D, S and Ctrl/⌘+B are swallowed so they never cut the video under it. Null:
- * the shortcut keeps its usual meaning (play, seek, undo, zoom, …).
+ * deselects it, the arrow keys nudge it while it is on screen (`onScreen`; off screen they keep
+ * seeking), and D, S and Ctrl/⌘+B are swallowed so they never cut the video under it. Null: the
+ * shortcut keeps its usual meaning (play, seek, undo, zoom, …).
  */
-export function motionGraphicKeyAction(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">): "remove" | "deselect" | "swallow" | null {
+export function motionGraphicKeyAction(
+  event: Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">,
+  options: { readonly onScreen?: boolean } = {},
+): "remove" | "deselect" | "swallow" | "nudge" | null {
   const modified = event.ctrlKey || event.metaKey;
+  if (NUDGE_ARROWS[event.key]) return options.onScreen && motionGraphicNudgeStep(event) ? "nudge" : null;
   switch (event.key) {
     case "Delete":
     case "Backspace":

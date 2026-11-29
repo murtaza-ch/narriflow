@@ -6,7 +6,9 @@ import {
   fitMotionGraphicFieldText,
   motionGraphicInsertTiming,
   motionGraphicKeyAction,
+  motionGraphicNudgeStep,
   newMotionGraphic,
+  nudgeMotionGraphic,
   patchMotionGraphic,
   removeMotionGraphic,
   retimeMotionGraphic,
@@ -103,8 +105,31 @@ describe("Motion Graphic edits", () => {
   });
 });
 
+describe("Arrow-key nudge", () => {
+  const arrow = (k: string, shiftKey = false) => motionGraphicNudgeStep({ key: k, shiftKey, ctrlKey: false, metaKey: false, altKey: false });
+
+  test("half a percent per press, ten times that with Shift", () => {
+    expect(arrow("ArrowRight")).toEqual([0.5, 0]);
+    expect(arrow("ArrowUp")).toEqual([0, -0.5]);
+    expect(arrow("ArrowLeft", true)).toEqual([-5, 0]);
+    expect(arrow("ArrowDown", true)).toEqual([0, 5]);
+    expect(arrow("Enter")).toBeNull();
+  });
+
+  test("moves only that graphic, rounded and kept on the canvas", () => {
+    const list = [{ ...graphic("a", 0, 2), centerX: 99.8, centerY: 0.2 }, graphic("b", 0, 2)];
+    const moved = nudgeMotionGraphic(list, "a", [0.5, -0.5]);
+    expect(moved[0]).toMatchObject({ centerX: 100, centerY: 0 });
+    expect(moved[1]).toBe(list[1]);
+    const near = nudgeMotionGraphic([{ ...graphic("a", 0, 2), centerX: 10.1, centerY: 20 }], "a", [0.5, 0])[0]!;
+    expect(near.centerX).toBe(10.6);
+    expect(nudgeMotionGraphic(list, "missing", [1, 1])).toEqual(list);
+  });
+});
+
 describe("Shortcuts with a graphic selected", () => {
-  const key = (k: string, mods: Partial<Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey">> = {}) => motionGraphicKeyAction({ key: k, ctrlKey: false, metaKey: false, altKey: false, ...mods });
+  const key = (k: string, mods: Partial<Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "metaKey" | "altKey">> = {}, onScreen = false) =>
+    motionGraphicKeyAction({ key: k, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, ...mods }, { onScreen });
 
   test("Delete and Backspace remove it, Escape deselects it", () => {
     expect(key("Delete")).toBe("remove");
@@ -123,6 +148,16 @@ describe("Shortcuts with a graphic selected", () => {
     expect(key("ArrowLeft")).toBeNull();
     expect(key("z", { metaKey: true })).toBeNull();
     expect(key("b")).toBeNull();
+  });
+
+  test("arrows nudge a graphic on screen; off screen, or with ⌘/Ctrl/Alt, they keep seeking", () => {
+    for (const k of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
+      expect(key(k, {}, true)).toBe("nudge");
+      expect(key(k, { shiftKey: true }, true)).toBe("nudge");
+      expect(key(k)).toBeNull();
+    }
+    expect(key("ArrowLeft", { metaKey: true }, true)).toBeNull();
+    expect(key("ArrowLeft", { altKey: true }, true)).toBeNull();
     expect(key("d", { metaKey: true })).toBeNull();
   });
 });
