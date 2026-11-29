@@ -1,4 +1,4 @@
-import { type Clip, type PathCmd, type Piece, polygonPath, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
+import { type Clip, type PathCmd, type Piece, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   avatar,
@@ -38,6 +38,7 @@ import {
   type TextBlock,
   type TextBlockLine,
   textBlock,
+  platformMark,
 } from "../kit";
 
 /**
@@ -105,17 +106,6 @@ const collapse = (text: string) => text.replace(/\s+/gu, " ").trim();
 /** "@handle · Today" with the empty parts left out. */
 const joinDot = (...parts: string[]) => parts.map((part) => part.trim()).filter(Boolean).join(" · ");
 
-// TODO(marks): replace with kit/marks after wave-1 merge
-/** A simplified X mark on a 24-unit grid, `size` px tall: one heavy diagonal and a light one broken around it. */
-function xMarkPath(size: number): PathCmd[] {
-  const k = size / 24;
-  const at = (points: [number, number][]) => polygonPath(points.map(([x, y]) => [x * k, y * k] as [number, number]));
-  return [
-    ...at([[-9.4, -10], [-3.8, -10], [9.4, 10], [3.8, 10]]),
-    ...at([[7, -10], [9.4, -10], [3.9, -3.4], [1.6, -3.4]]),
-    ...at([[-3.9, 3.4], [-1.6, 3.4], [-7, 10], [-9.4, 10]]),
-  ];
-}
 
 const still = (x: number, y: number): Track => ({ x: [[0, x]], y: [[0, y]] });
 
@@ -420,7 +410,7 @@ function twitterPostClassic(input: GraphicBuildInput): GraphicBuildResult {
 
   const markAt = { x: rtl ? left + (L.mark.size / 2) * u : right - (L.mark.size / 2) * u, y: avatarAt.y };
   const markTrack = moveTrack(markAt, enter(0.3, 0.6, pop(0.5)), contentExit);
-  ctx.pieces.push(shape("mark", Z.mark, introSpan(ph, 0.3, 0.6).startMs, input.toMs, xMarkPath(L.mark.size * u), ctx.ink, markTrack));
+  ctx.pieces.push(shape("mark", Z.mark, introSpan(ph, 0.3, 0.6).startMs, input.toMs, platformMark("x", L.mark.size * 1.05 * u), ctx.ink, markTrack));
 
   const wipe = introSpan(ph, 0.68, 1);
   const marker: HighlightStyle = { kind: "marker", fill: ctx.accent, textColour: contrastText(ctx.accent, ctx.panel, ctx.ink) };

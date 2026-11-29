@@ -40,6 +40,8 @@ import {
   type TextBlock,
   textBlock,
   wipeClip,
+  GOOGLE_MARK_COLOURS,
+  googleMarkParts,
 } from "../kit";
 
 /**
@@ -67,7 +69,6 @@ import {
 
 /** Gold reads as "rating" on any panel; the accent stays free for the avatar and decoration. */
 const STAR_GOLD = "#F5B400";
-const GOOGLE_BLUE = "#4285F4";
 const TIMING = { introMs: 640, outroMs: 300 } as const;
 const Z = { panel: 0, badge: 1, rule: 2, stars: 3, text: 6, mark: 6, badgeMark: 2, avatar: 20 } as const;
 const NAME_ROLE_GAP = 12;
@@ -347,30 +348,6 @@ function quoteMarkPath(height: number): PathCmd[] {
   return [...one(-0.3 * h), ...one(0.3 * h)];
 }
 
-// TODO(marks): replace with kit/marks after wave-1 merge
-/** A simplified Google "G" `size` px tall centred on (0, 0): a ring open at the upper right, with its bar. */
-function googleMarkPath(size: number): PathCmd[] {
-  const R = size / 2;
-  const r = R * 0.6;
-  const bar = { top: -0.1 * R, bottom: 0.26 * R };
-  const deg = Math.PI / 180;
-  const at = (radius: number, angle: number): [number, number] => [radius * Math.cos(angle * deg), radius * Math.sin(angle * deg)];
-  const path: PathCmd[] = [];
-  const steps = 32;
-  // Outer arc from the upper right, the long way round (top, left, bottom) to just below the right.
-  for (let index = 0; index <= steps; index++) {
-    const [x, y] = at(R, -42 - (310 * index) / steps);
-    path.push([index === 0 ? "M" : "L", x, y]);
-  }
-  path.push(["L", R * 0.99, bar.top], ["L", R * 0.02, bar.top], ["L", R * 0.02, bar.bottom]);
-  const innerStart = Math.asin(bar.bottom / r) / deg;
-  for (let index = 0; index <= steps; index++) {
-    const [x, y] = at(r, innerStart + ((318 - innerStart) * index) / steps);
-    path.push(["L", x, y]);
-  }
-  path.push(["Z"]);
-  return path;
-}
 
 /** `x` measured from the layout's start edge: from the left, or from the right for right-to-left text. */
 const fromStart = (c: Ctx, left: number, right: number, offset: number) => (c.rtl ? right - offset : left + offset);
@@ -499,16 +476,10 @@ function googleReview(input: GraphicBuildInput): GraphicBuildResult {
     fill: { colour: c.panel },
     stroke: { widthPx: 4 * u, colour: neutralTrack(c.panel, c.ink, 0.14) },
   });
-  pieces.push({
-    id: "badge:mark",
-    kind: "shape",
-    z: Z.badgeMark,
-    fromMs: ph.fromMs,
-    toMs: ph.toMs,
-    track: badgeTrack,
-    path: googleMarkPath(BADGE * 0.52 * u),
-    fill: { colour: GOOGLE_BLUE },
-  });
+  // The four-colour G rides the badge's opaque track: its abutting parts never fade.
+  for (const { part, path } of googleMarkParts(BADGE * 0.62 * u)) {
+    pieces.push({ id: `badge:mark:${part}`, kind: "shape", z: Z.badgeMark, fromMs: ph.fromMs, toMs: ph.toMs, track: badgeTrack, path, fill: { colour: GOOGLE_MARK_COLOURS[part] } });
+  }
 
   const avatarCentre = { x: fromStart(c, left, right, (AVATAR / 2) * u), y: top + authorH / 2 };
   pieces.push(...drawAvatar(c, avatarCentre, AVATAR * u, introSpan(ph, 0.34, 0.74)));

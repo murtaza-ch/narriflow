@@ -170,3 +170,26 @@ export function bellRingArcs(size: number): { left: PathCmd[]; right: PathCmd[] 
   const k = size / 24;
   return { left: arcPath(0, -1.5 * k, 13 * k, 200, 240), right: arcPath(0, -1.5 * k, 13 * k, 300, 340) };
 }
+
+/** The four colour roles of the Google G (`googleMarkParts`), in the order they are drawn. */
+export type GoogleMarkPart = "red" | "yellow" | "green" | "blue";
+
+/** The G's own colours (a fixed mark, not an editable colour slot). */
+export const GOOGLE_MARK_COLOURS: Readonly<Record<GoogleMarkPart, string>> = { red: "#EA4335", yellow: "#FBBC05", green: "#34A853", blue: "#4285F4" };
+
+/**
+ * The `google` mark split into its four colour runs, `size` px tall, centred on (0, 0): the same ring
+ * and bar as `platformMark("google", size)`. The parts abut, so draw them at full opacity (pop and
+ * leave by scale, all on one track): two partly transparent parts would overlap at their seams
+ * (`stacking.ts`).
+ */
+export function googleMarkParts(size: number): { readonly part: GoogleMarkPart; readonly path: PathCmd[] }[] {
+  const k = size / 24;
+  const sector = (from: number, to: number) => scale(ringSector(10, 6.1, from, to), k);
+  return [
+    { part: "red", path: sector(198, 312) },
+    { part: "yellow", path: sector(140, 198) },
+    { part: "green", path: sector(42, 140) },
+    { part: "blue", path: [...sector(0, 42), ...scale(polygonPath([[0.4, -2], [9.8, -2], [9.6, 2.4], [0.4, 2.4]]), k)] },
+  ];
+}

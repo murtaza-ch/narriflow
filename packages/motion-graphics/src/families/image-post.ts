@@ -1,4 +1,4 @@
-import type { PathCmd, Piece, ShapePiece, Track } from "@narriflow/caption-scene";
+import type { Piece, ShapePiece, Track } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   avatar,
@@ -33,6 +33,7 @@ import {
   softShadow,
   type Step,
   textBlock,
+  platformMark,
 } from "../kit";
 
 /**
@@ -65,19 +66,6 @@ const ICONS: readonly IconName[] = ["comment", "share", "heart"];
 const Z = { card: 0, text: 3, badge: 4, badgeCheck: 5, avatar: 24, photo: 26 } as const;
 const TIMING = { introMs: 640, outroMs: 300 } as const;
 
-// TODO(marks): replace with kit/marks after wave-1 merge
-/** A simplified X mark `size` px tall centred on (0, 0): a broad stroke and a thin one, one path. */
-function xMarkPath(size: number): PathCmd[] {
-  const k = size / 24;
-  const band = (points: readonly (readonly [number, number])[]): PathCmd[] => [
-    ...points.map(([x, y], index): PathCmd => [index === 0 ? "M" : "L", x * k, y * k]),
-    ["Z"],
-  ];
-  return [
-    ...band([[-10, -10.5], [-5, -10.5], [10, 10.5], [5, 10.5]]),
-    ...band([[7.4, -10.5], [9.8, -10.5], [-7.4, 10.5], [-9.8, 10.5]]),
-  ];
-}
 
 function tweetCardPhoto(input: GraphicBuildInput): GraphicBuildResult {
   const { u, measure, colours, fields, fromMs, toMs, language } = input;
@@ -193,7 +181,7 @@ function tweetCardPhoto(input: GraphicBuildInput): GraphicBuildResult {
     fromMs,
     toMs,
     track: moveTrack(markCentre, { move: combine(pop(0.6), fade()), beat: introSpan(ph, 0.3, 0.66) }, exit),
-    path: xMarkPath(MARK.size * u),
+    path: platformMark("x", MARK.size * 1.1 * u),
     fill: { colour: ink },
   };
   pieces.push(mark);

@@ -43,6 +43,7 @@ import {
   type TextBlockLine,
   textBlock,
   wipeClip,
+  platformMark,
 } from "../kit";
 
 /**
@@ -311,39 +312,7 @@ function dropClip(box: { x1: number; y1: number; x2: number; y2: number }, enter
   };
 }
 
-/** A closed single-contour path wound the other way (a hole, under nonzero filling). */
-function reversed(path: readonly PathCmd[]): PathCmd[] {
-  const start = path[0];
-  if (!start || start[0] !== "M") return [...path];
-  const segments: { from: [number, number]; command: PathCmd }[] = [];
-  let at: [number, number] = [start[1], start[2]];
-  for (const command of path.slice(1)) {
-    if (command[0] === "Z" || command[0] === "M") continue;
-    segments.push({ from: at, command });
-    at = command[0] === "C" ? [command[5], command[6]] : [command[1], command[2]];
-  }
-  const out: PathCmd[] = [["M", at[0], at[1]]];
-  for (const { from, command } of segments.reverse()) {
-    out.push(command[0] === "C" ? ["C", command[3], command[4], command[1], command[2], from[0], from[1]] : ["L", from[0], from[1]]);
-  }
-  out.push(["Z"]);
-  return out;
-}
 
-// TODO(marks): replace with kit/marks after wave-1 merge
-/** A simplified camera-square mark (Instagram's shape family), `size` px, centred on (0, 0): a rounded ring, a lens ring and a dot. */
-function instagramMarkPath(size: number): PathCmd[] {
-  const h = size / 2;
-  const t = size * 0.11;
-  const lens = size * 0.22;
-  return [
-    ...roundedRectPath(-h, -h, size, size, size * 0.3),
-    ...reversed(roundedRectPath(-h + t, -h + t, size - 2 * t, size - 2 * t, size * 0.3 - t)),
-    ...ellipsePath(0, 0, lens + t, lens + t),
-    ...reversed(ellipsePath(0, 0, lens, lens)),
-    ...ellipsePath(h * 0.52, -h * 0.52, t * 0.75, t * 0.75),
-  ];
-}
 
 // ─── Instagram comment ────────────────────────────────────────────────────
 
@@ -484,7 +453,7 @@ function instagramCommentClassic(input: GraphicBuildInput): GraphicBuildResult {
     const glyphSize = L.meta.glyph * u;
     const glyphCentre = { x: fromStart(glyphSize / 2), y: top + metaBaseline - metaCap / 2 };
     const metaEnter = enter(0.42, 0.66, combine(rise(8 * u), fade()));
-    row.push({ id: "meta:mark", kind: "shape", z: Z.text, fromMs: metaEnter.beat.startMs, toMs, track: moveTrack(glyphCentre, metaEnter, contentExit), path: instagramMarkPath(glyphSize), fill: { colour: muted } });
+    row.push({ id: "meta:mark", kind: "shape", z: Z.text, fromMs: metaEnter.beat.startMs, toMs, track: moveTrack(glyphCentre, metaEnter, contentExit), path: platformMark("instagram", glyphSize * 1.2), fill: { colour: muted } });
     const offset = glyphSize + L.meta.glyphGap * u;
     const metaLine = metaBlock.lines[0]!;
     const mx1 = rtl ? colX2 - offset - metaLine.width : colX1 + offset;
