@@ -33,6 +33,7 @@ import {
   revealedLine,
   revealedSections,
   rise,
+  sequentialFades,
   rule,
   sampleReadout,
   shrink,
@@ -137,6 +138,9 @@ function card(f: Frame, width: number, height: number, radius: number): ShapePie
 }
 
 function pushTitle(f: Frame, block: TextBlock, top: number, pieces: Piece[]): void {
+  // Lines of one block fade one after another (their ink boxes may overlap); they rise together.
+  const enter = introSpan(f.ph, 0.16, 0.55);
+  const fades = sequentialFades(enter, f.textExit.beat, block.lines.length);
   block.lines.forEach((line, index) => {
     const at = lineAnchor(line, "start", f.left, f.right);
     pieces.push(blockTextPiece(block, {
@@ -147,7 +151,7 @@ function pushTitle(f: Frame, block: TextBlock, top: number, pieces: Piece[]): vo
       text: line.text,
       fill: f.ink,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(18 * f.u), beat: introSpan(f.ph, 0.16 + 0.05 * index, 0.5 + 0.05 * index) }, f.textExit),
+      track: { ...moveTrack({ x: at.x, y: top + line.baseline }, { move: rise(18 * f.u), beat: enter }, f.textExit), o: fadeFrames(fades[index]!.fadeIn, fades[index]!.fadeOut) },
       language: f.input.language,
     }));
   });
@@ -165,10 +169,19 @@ function plotSpan(f: Frame, labels: readonly TextBlock[], edge: number): { x1: n
 }
 
 function pushAxisLabels(f: Frame, labels: readonly TextBlock[], points: readonly LinePoint[], baselineTop: number, startAt: (order: number) => number, pieces: Piece[]): void {
-  labels.forEach((block, order) => {
-    const line = block.lines[0];
-    if (!line) return;
+  // Neighbouring labels' ink boxes can meet, so their fades never overlap: each fades in from its
+  // start until the next label's (at most 0.3 of the intro, at least 0.06), and they leave in turn.
+  const shown = labels.flatMap((block, order) => (block.lines[0] ? [order] : []));
+  const exits = sequentialFades(f.textExit.beat, f.textExit.beat, shown.length);
+  let free = 0;
+  shown.forEach((order, k) => {
+    const block = labels[order]!;
+    const line = block.lines[0]!;
     const start = startAt(order);
+    const next = k + 1 < shown.length ? startAt(shown[k + 1]!) : Number.POSITIVE_INFINITY;
+    const fadeFrom = Math.min(1, Math.max(start, free));
+    const fadeTo = Math.min(1, fadeFrom + Math.min(0.3, Math.max(0.06, next - fadeFrom)));
+    free = fadeTo;
     pieces.push(blockTextPiece(block, {
       id: `label:${order}`,
       z: 6,
@@ -177,7 +190,10 @@ function pushAxisLabels(f: Frame, labels: readonly TextBlock[], points: readonly
       text: line.text,
       fill: mutedText(f.ink, f.panelColour, 0.4),
       anchor: "baseline-center",
-      track: moveTrack({ x: points[order]!.x, y: baselineTop + f.body.capHeight * block.sizePx }, { move: rise(12 * f.u), beat: introSpan(f.ph, start, start + 0.3) }, f.textExit),
+      track: {
+        ...moveTrack({ x: points[order]!.x, y: baselineTop + f.body.capHeight * block.sizePx }, { move: rise(12 * f.u), beat: introSpan(f.ph, start, start + 0.3) }, f.textExit),
+        o: fadeFrames(introSpan(f.ph, fadeFrom, fadeTo), exits[k]!.fadeOut),
+      },
       language: f.input.language,
     }));
   });

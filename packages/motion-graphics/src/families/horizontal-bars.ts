@@ -27,6 +27,7 @@ import {
   phases,
   restBox,
   rise,
+  sequentialFades,
   rule,
   sampleReadout,
   shiftFrames,
@@ -146,6 +147,9 @@ function cardAndTitle(f: Frame, rowsHeight: number, pieces: Piece[]): { rowsTop:
     shadow: softShadow(u),
     track: moveTrack(centre, { move: { ...combine(rise(40 * u), fadeScale(0.95)), fadeShare: 0.35 }, beat: introSpan(ph, 0, 0.5) }, { move: shrink(0.95), beat: outroSpan(ph, 0.6, 1) }),
   }));
+  // Lines of one block fade one after another (their ink boxes may overlap); they rise together.
+  const enter = introSpan(ph, 0.18, 0.6);
+  const fades = sequentialFades(enter, f.textExit.beat, titleBlock.lines.length);
   titleBlock.lines.forEach((line, index) => {
     const at = lineAnchor(line, "start", f.left, f.right);
     pieces.push(blockTextPiece(titleBlock, {
@@ -156,7 +160,7 @@ function cardAndTitle(f: Frame, rowsHeight: number, pieces: Piece[]): { rowsTop:
       text: line.text,
       fill: f.ink,
       anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: contentTop + line.baseline }, { move: rise(18 * u), beat: introSpan(ph, 0.18 + 0.05 * index, 0.56 + 0.05 * index) }, f.textExit),
+      track: { ...moveTrack({ x: at.x, y: contentTop + line.baseline }, { move: rise(18 * u), beat: enter }, f.textExit), o: fadeFrames(fades[index]!.fadeIn, fades[index]!.fadeOut) },
       language: input.language,
     }));
   });
