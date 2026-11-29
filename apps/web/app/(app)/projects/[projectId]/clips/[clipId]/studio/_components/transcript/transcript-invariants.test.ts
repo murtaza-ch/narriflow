@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { deriveCaptionCues, formatSubtitles, MIN_CAPTION_CUE_SEC } from "@narriflow/composition-plan";
 import {
   applyEditorAction,
@@ -64,6 +65,30 @@ const CUT_SEEDS = [
   20261545, 20262527, 20263545, 20264463, 20265484, 20266471, 20267412, 20268389, 20269397, 20270339,
   20271338, 20272317, 20273386, 20274357, 20275261, 20276329, 20277321, 20278256, 20279190, 20280045
 ];
+
+/**
+ * The one conflict the harness exempts: a boxed word, one that starts where two hard boundaries (scenes,
+ * cuts' joints, the clip's start and end) are less than MIN_CAPTION_CUE_SEC apart, so no cue can last
+ * that long on its side. It need not reach a lasting row or paint a frame, only when the cue model
+ * before this one (0c9b3b540) failed it on the same document too: each exempted word of each document
+ * state of the first 100,000 seeds and the pinned ones, `${seed}.${state}` (`u` after the seed: no
+ * cuts; state 0 the generated document, then one per operation) to `${word}${evidence}`. Evidence: on
+ * 0c9b3b540 it was m missing, d dropped by the edited clock, u unpainted, s short, or a across a hard
+ * boundary; or it was fine there only by failing another word: t through a cue that shows a word
+ * across a boundary, b while a word of its cue or the cues beside it (here) was missing or unpainted
+ * there and is painted here. An exemption not listed fails
+ * (f), so the exemption hides no regression. Regenerate: `bun apps/web/scripts/tests/boxed-base-faults.ts`.
+ */
+const BASE_FAULTS: Readonly<Record<string, string>> = JSON.parse(readFileSync(new URL("./transcript-invariants.base-faults.json", import.meta.url), "utf8"));
+
+/**
+ * Seeds where the base check (`BASE_FAULTS`) found a word worse than the cue model before (0c9b3b540)
+ * left it, while the side-keeping rules were settled: a join carried one utterance's word across another's cut (20308995), a cue's stranded
+ * words before its own joint could not join the cue before (20264694), a neighbour split left a word
+ * short for nothing (20324767), a boxed word never joined (20268474), a split's second half ran past
+ * a joint (20340091), and a word starting where its cue was bounded showed in no piece (20302609, 20286070).
+ */
+const BASE_REGRESSION_SEEDS = [20308995, 20264694, 20324767, 20268474, 20340091, 20302609, 20286070];
 
 /** mulberry32: a small fixed-seed PRNG, so every run generates the same documents. */
 function random(seed: number) {
@@ -289,17 +314,27 @@ const FRAME_RATES = [24, 25, 30, 60];
 /** An instant as the ASS writer times it (`assTime`): rounded to the nearest centisecond. */
 const assSec = (sec: number) => Math.max(0, Math.round(sec * 100)) / 100;
 
+/** What is wrong with one word on the video, the rows and the sidecars; null fields are fine. */
+interface WordFault {
+  readonly id: string;
+  readonly label: string;
+  /** In no row at all. */
+  readonly missing: boolean;
+  /** In no row of MIN_CAPTION_CUE_SEC (or one the clip end cuts short). */
+  readonly short: boolean;
+  /** Frame rates at which no row it is in paints a frame. */
+  readonly unpaintedAt: readonly number[];
+  /** How it is shown across a hard boundary it ends before, if it is. */
+  readonly across: string | null;
+  /** It starts where two hard boundaries are less than MIN_CAPTION_CUE_SEC apart: between these two. */
+  readonly box: readonly [number, number] | null;
+}
+
 /**
- * (f) every word in the clip (one that starts before its end) reaches a row that lasts
- * MIN_CAPTION_CUE_SEC, and SRT and VTT show each word as often as the lasting rows do; and it is
- * painted: a row's burned-in window, as ASS times it, holds a frame at 24, 25, 30 and 60 fps. Whatever
- * made a caption short (a tie, fast speech, an edit, a scene), two cases are exempt: a row the clip
- * end cuts short, and a word that starts where two hard boundaries (scenes, the clip's start and end)
- * are less than MIN_CAPTION_CUE_SEC apart, as no cue can last that long there without crossing a scene.
+ * Every word's faults, for (f) and (h). The edited (base) clock: cuts removed, before scenes; scene
+ * anchors on it, the cuts' joints, and where the clip ends on the composition clock.
  */
-function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel[], fail: (invariant: string, detail: string) => void) {
-  // The edited (base) clock: cuts removed, before scenes. Scene anchors on it, the cuts' joints, and
-  // where the clip ends on the composition clock.
+function wordFaults(document: EditorDocument, rows: readonly CaptionRowModel[]): WordFault[] {
   const map = buildClipCutPlan(document.deletedRanges, { startSec: document.clipStartSec, endSec: document.clipEndSec }).map;
   const length = map.editedDurationSec;
   const anchors: { at: number; durationSec: number }[] = [];
@@ -313,49 +348,33 @@ function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel
   const hard = [...anchors.map((anchor) => anchor.at), ...joints].sort((left, right) => left - right);
   const sceneAt = new Set(anchors.map((anchor) => anchor.at));
   const edges = [0, ...hard, length].sort((left, right) => left - right);
-  const boxed = (editedStart: number) => {
+  const boxOf = (editedStart: number): [number, number] | null => {
     const after = edges.findIndex((edge) => edge > editedStart);
-    return after > 0 && edges[after]! - edges[after - 1]! < MIN_CAPTION_CUE_SEC;
+    return after > 0 && edges[after]! - edges[after - 1]! < MIN_CAPTION_CUE_SEC ? [edges[after - 1]!, edges[after]!] : null;
   };
   /** A base instant just before any scene anchored there, on the composition clock. */
   const outputBefore = (sec: number) => sec + anchors.reduce((sum, anchor) => (anchor.at < sec - 1e-9 ? sum + anchor.durationSec : sum), 0);
   const cutShort = (row: CaptionRowModel) => row.endSec >= clipEnd - 1e-6;
-  const lasting = rows.filter((row) => Math.round(row.endSec * 1000) > Math.round(row.startSec * 1000));
+  const shownIds = new Set(rows.flatMap(idsOf));
   const long = new Set(rows.filter((row) => row.endSec - row.startSec >= MIN_CAPTION_CUE_SEC - 1e-9 || cutShort(row)).flatMap(idsOf));
   const painted = FRAME_RATES.map((fps) => new Set(rows.filter((row) => {
     if (cutShort(row)) return true;
     const [from, to] = [assSec(row.startSec), assSec(row.endSec)];
     return Math.ceil(from * fps - 1e-9) / fps < to - 1e-9;
   }).flatMap(idsOf)));
-  const check = (id: string, label: string, editedStart: number) => {
-    if (boxed(editedStart)) return;
-    if (!long.has(id)) return fail("f", `${label} is in no row of ${MIN_CAPTION_CUE_SEC * 1000} ms: ${rows.filter((row) => idsOf(row).includes(id)).map((row) => `${row.startSec}-${row.endSec}`).join(", ") || "none"}`);
-    FRAME_RATES.forEach((fps, at) => {
-      if (!painted[at]!.has(id)) fail("f", `${label} is painted on no frame at ${fps} fps`);
-    });
-  };
   /** A retained word's or untimed utterance's range on the edited clock; null when it is cut. */
   const edited = (id: string) => {
     const [utterance, at] = id.split(":").map(Number) as [number, number | undefined];
     const line = document.transcriptSlice[utterance]!;
     return at === undefined ? sourceRangeToEdited(map, line) : sourceWordToEdited(map, line.words[at]!);
   };
-  document.transcriptSlice.forEach((line, utterance) => {
-    if (line.words.length === 0) {
-      const range = edited(`${utterance}`);
-      if (range && /[a-z]/.test(line.text)) check(`${utterance}`, `untimed "${line.text}"`, range.startSec);
-      return;
-    }
-    line.words.forEach((word, at) => {
-      const range = edited(`${utterance}:${at}`);
-      if (range && /[a-z]/.test(word.word)) check(`${utterance}:${at}`, timed(word), range.startSec);
-    });
-  });
   // (h) a word keeps its side of every hard boundary (a scene anchor, a cut's joint). Its boundary is
   // the first one after its start and at or after its end. No row shows it after that boundary, and no
   // row runs past it unless one of its words is still being spoken there. No row shows it with a word
   // that starts after a scene it ends before, or with another utterance's word that starts after its
-  // cut: a cue of one utterance may span a cut, as edited time runs on across it, but never a join.
+  // cut unless its own utterance's words in that cue already reach past the cut: a cue of one
+  // utterance may span a cut, as edited time runs on across it, but a join may not carry it across.
+  const across = new Map<string, string>();
   for (const row of rows) {
     if (row.source.words.length === 0) continue;
     // Rows over one window are one cue joined across utterances: its words together.
@@ -364,20 +383,74 @@ function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel
       const range = edited(id);
       return range ? [{ id, ...range }] : [];
     });
+    // A cue of one utterance that already reaches past a cut (a word of it spoken across or after the
+    // joint) is on both sides of it: another utterance's words after the joint may join it.
+    const reaches = (word: { readonly id: string }, boundary: number) =>
+      shown.some((other) => other.id.split(":")[0] === word.id.split(":")[0] && (other.endSec > boundary + 1e-9 || other.startSec >= boundary - 1e-9));
     for (const word of shown.filter((entry) => idsOf(row).includes(entry.id))) {
+      if (across.has(word.id)) continue;
+      // Nor before a scene it follows (the last at or before its start): no row before that scene
+      // shows it. (A cue may show a word before a cut it follows: grouping spans cuts.)
+      const follows = [...anchors.map((anchor) => anchor.at)].sort((left, right) => right - left).find((at) => at <= word.startSec + 1e-9 && at > 1e-9);
+      if (follows !== undefined && row.startSec < outputBefore(follows) - 1e-6) {
+        across.set(word.id, `shows before the scene it follows at ${follows} (row ${row.startSec}-${row.endSec})`);
+        continue;
+      }
       const boundary = hard.find((at) => at > word.startSec + 1e-9 && at >= word.endSec - 1e-9);
       if (boundary === undefined) continue;
       const until = outputBefore(boundary);
-      const label = `${word.id}@${word.startSec}-${word.endSec}`;
-      if (row.startSec >= until - 1e-6) fail("h", `${label} shows after the boundary at ${boundary} (row ${row.startSec}-${row.endSec})`);
-      else if (shown.some((other) => other.startSec >= boundary - 1e-9 && (sceneAt.has(boundary) || other.id.split(":")[0] !== word.id.split(":")[0]))) {
-        fail("h", `${label} shares a row with a word after the boundary at ${boundary} (row "${row.text}")`);
-      }
-      else if (row.endSec > until + 0.001 && !shown.some((other) => other.endSec > boundary + 1e-9 || other.startSec >= boundary - 1e-9)) {
-        fail("h", `${label} runs past the boundary at ${boundary} to ${row.endSec} (row "${row.text}")`);
+      if (row.startSec >= until - 1e-6) across.set(word.id, `shows after the boundary at ${boundary} (row ${row.startSec}-${row.endSec})`);
+      else if (shown.some((other) => other.startSec >= boundary - 1e-9 && (sceneAt.has(boundary) || (other.id.split(":")[0] !== word.id.split(":")[0] && !reaches(word, boundary))))) {
+        across.set(word.id, `shares a row with a word after the boundary at ${boundary} (row "${row.text}")`);
+      } else if (row.endSec > until + 0.001 && !shown.some((other) => other.endSec > boundary + 1e-9 || other.startSec >= boundary - 1e-9)) {
+        across.set(word.id, `runs past the boundary at ${boundary} to ${row.endSec} (row "${row.text}")`);
       }
     }
   }
+  const faults: WordFault[] = [];
+  const consider = (id: string, label: string) => {
+    const range = edited(id);
+    if (!range) return;
+    const fault: WordFault = {
+      id, label,
+      missing: !shownIds.has(id),
+      short: !long.has(id),
+      unpaintedAt: FRAME_RATES.filter((_, at) => !painted[at]!.has(id)),
+      across: across.get(id) ?? null,
+      box: boxOf(range.startSec),
+    };
+    if (fault.missing || fault.short || fault.unpaintedAt.length > 0 || fault.across) faults.push(fault);
+  };
+  document.transcriptSlice.forEach((line, utterance) => {
+    if (line.words.length === 0) {
+      if (/[a-z]/.test(line.text)) consider(`${utterance}`, `untimed "${line.text}"`);
+      return;
+    }
+    line.words.forEach((word, at) => {
+      if (/[a-z]/.test(word.word)) consider(`${utterance}:${at}`, timed(word));
+    });
+  });
+  return faults;
+}
+
+/**
+ * (f) every word in the clip (one that starts before its end) reaches a row that lasts
+ * MIN_CAPTION_CUE_SEC, and SRT and VTT show each word as often as the lasting rows do; and it is
+ * painted: a row's burned-in window, as ASS times it, holds a frame at 24, 25, 30 and 60 fps. (h) it
+ * keeps its side of every hard boundary. Whatever made a caption short (a tie, fast speech, an edit, a
+ * scene), only a boxed word the base cue model failed too is exempt (`BASE_FAULTS`); `state` keys it.
+ */
+function checkEveryWord(document: EditorDocument, rows: readonly CaptionRowModel[], fail: (invariant: string, detail: string) => void, state: string) {
+  const exempt = new Set((BASE_FAULTS[state] ?? "").split(" ").map((entry) => entry.slice(0, -1)));
+  for (const fault of wordFaults(document, rows)) {
+    if (fault.across) fail("h", `${fault.id}@${fault.label} ${fault.across}`);
+    if (!fault.short && fault.unpaintedAt.length === 0) continue;
+    if (fault.box && exempt.has(fault.id)) continue;
+    const boxed = fault.box ? ` (boxed by ${fault.box.join(" and ")}, but not in BASE_FAULTS["${state}"])` : "";
+    if (fault.short) fail("f", `${fault.label} is in no row of ${MIN_CAPTION_CUE_SEC * 1000} ms${fault.missing ? ": none" : ""}${boxed}`);
+    else for (const fps of fault.unpaintedAt) fail("f", `${fault.label} is painted on no frame at ${fps} fps${boxed}`);
+  }
+  const lasting = rows.filter((row) => Math.round(row.endSec * 1000) > Math.round(row.startSec * 1000));
   const cues = deriveCaptionCues(document, { ignoreVisibility: true, language: "en" });
   const rowText = lasting.map((row) => row.text).join("\n");
   for (const [name, text] of Object.entries({ SRT: formatSubtitles(cues, "srt"), VTT: formatSubtitles(cues, "vtt") })) {
@@ -483,14 +556,17 @@ function rowEditOperation(rand: Random, seed: number, step: number, document: Ed
 }
 
 /** The invariants broken by the operations on one seed's document, as readable lines. */
-function invariantFailures(seed: number, cuts = true): string[] {
+function invariantFailures(seed: number, cuts = true, observe?: (document: EditorDocument) => void): string[] {
   const rand = random(seed);
   const failures: string[] = [];
   let document = generatedDocument(rand, cuts ? random(seed ^ 0x5bd1e995) : null);
+  let state = 0;
+  const stateKey = () => `${seed}${cuts ? "" : "u"}.${state++}`;
+  observe?.(document);
   const baseFail = (invariant: string, detail: string) => failures.push(`seed ${seed} base (${invariant}): ${detail}`);
   const baseRows = captionRows(document, "en");
   checkCopy(document, baseRows, baseFail);
-  checkEveryWord(document, baseRows, baseFail);
+  checkEveryWord(document, baseRows, baseFail, stateKey());
   for (let step = 0; step < 2; step++) {
     const rows = captionRows(document, "en");
     const operation = rand.next() < 0.3 ? rowEditOperation(rand, seed, step, document, rows) : replaceOperation(rand, seed, step, document, rows);
@@ -536,7 +612,8 @@ function invariantFailures(seed: number, cuts = true): string[] {
     const lost = [...untouched].filter(([key, times]) => (stillShown.get(key) ?? 0) < times).map(([key]) => key);
     if (lost.length > 0) fail("c", `untouched words left the rows: ${lost.join(" ")}`);
     const copy = checkCopy(after, afterRows, fail);
-    checkEveryWord(after, afterRows, fail);
+    observe?.(after);
+    checkEveryWord(after, afterRows, fail, stateKey());
 
     // (a) every new word reaches the rows; Copy and .txt write each
     // shown one once; SRT and VTT show it in each cue the rows show it in that lasts a millisecond (a
@@ -573,9 +650,19 @@ describe("transcript operations on seeded random documents", () => {
     `${DOCUMENTS} documents and the seeds a sweep found keep every invariant through Replace All, Apply and row edits`,
     () => {
       // Seeds pinned before cuts were generated keep their documents: without cuts.
-      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...CUT_SEEDS];
+      const seeds = [...Array.from({ length: DOCUMENTS }, (_, at) => FIRST_SEED + at), ...CUT_SEEDS, ...BASE_REGRESSION_SEEDS];
       const uncut = [...FOUND_SEEDS, ...TICK_SEEDS, ...SHORT_CUE_SEEDS];
-      expect([...seeds.flatMap((seed) => invariantFailures(seed)), ...uncut.flatMap((seed) => invariantFailures(seed, false))]).toEqual([]);
+      // The cue model settles short cues in steps, capped so that one that cannot settle still exports
+      // (it warns): every document settles before the cap.
+      const warn = console.warn;
+      const unsettled: unknown[] = [];
+      console.warn = (...args: unknown[]) => (String(args[0]).includes("caption_short_cues_unsettled") ? unsettled.push(args[0]) : warn(...args));
+      try {
+        expect([...seeds.flatMap((seed) => invariantFailures(seed)), ...uncut.flatMap((seed) => invariantFailures(seed, false))]).toEqual([]);
+      } finally {
+        console.warn = warn;
+      }
+      expect(unsettled).toEqual([]);
     },
     Math.max(5_000, DOCUMENTS * 20),
   );

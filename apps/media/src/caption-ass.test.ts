@@ -437,11 +437,13 @@ describe("a caption never joins or shows across a cut or a scene", () => {
     const { events, cues } = tiedCaptions([[["We", 0.488, 0.55], ["finished", 0.595, 0.8]], [["Fine", 0.625, 0.83]]], {
       clipEndSec: 2, wordsPerCue: 2, cuts: [[0.493, 0.636]], sceneAnchors: [0.479], animation: "none",
     });
-    // "finished" is drawn from the joint on, never before it.
-    const finished = cues.find((cue) => cue.text.split(" ").includes("finished"))!;
-    expect(finished.startSec).toBeGreaterThanOrEqual(1.493 - 1e-9);
+    // "We" has 5 ms before the joint: it shows with "finished", its own utterance, across the joint (one
+    // utterance's cue may span a cut). "Fine", another utterance's, is drawn from the joint on, never before it.
+    expect(cues.map((cue) => [cue.text, cue.startSec, cue.endSec])).toEqual([["We finished", 1.488, 1.553], ["Fine", 1.553, 1.687]]);
+    const fine = cues.find((cue) => cue.text.split(" ").includes("Fine"))!;
+    expect(fine.startSec).toBeGreaterThanOrEqual(1.493 - 1e-9);
     for (const fps of [24, 25, 30, 60]) {
-      for (const word of ["finished", "Fine"]) expect([word, fps, framesAt(events, word, fps).length > 0]).toEqual([word, fps, true]);
+      for (const word of ["We", "finished", "Fine"]) expect([word, fps, framesAt(events, word, fps).length > 0]).toEqual([word, fps, true]);
     }
   });
 });
