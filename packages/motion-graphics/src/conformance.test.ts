@@ -295,7 +295,9 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
       const resolved = template.defaults.fields?.[field.key] ?? field.default;
       // Also against a stored valid value, so the fallback is the default, not whatever was there before.
       if (Bun.deepEquals(pieces({ [field.key]: resolved }), base) === false) differs.push(`${field.key}: default`);
-      for (const invalid of INVALID_NUMBERS) if (!Bun.deepEquals(pieces({ [field.key]: invalid }), base)) differs.push(`${field.key} = ${JSON.stringify(invalid)}`);
+      // A rating field (`outOf`) reads `x/outOf` as x, so a fraction on its own scale is not invalid there.
+      const invalids = INVALID_NUMBERS.filter((invalid) => field.outOf === undefined || !invalid.endsWith(`/${field.outOf}`));
+      for (const invalid of invalids) if (!Bun.deepEquals(pieces({ [field.key]: invalid }), base)) differs.push(`${field.key} = ${JSON.stringify(invalid)}`);
     }
     expect(differs).toEqual([]);
   });

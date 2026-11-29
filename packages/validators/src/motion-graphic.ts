@@ -55,6 +55,11 @@ export interface GraphicFieldSpec {
   readonly placeholder?: string;
   /** How an image field is masked; image fields only. */
   readonly imageShape?: GraphicImageShape;
+  /**
+   * Number fields only: the scale a rating is out of (e.g. 5 stars). A whole-field fraction `x / outOf`
+   * (decimals, optional spaces) then reads as `x` when `0 <= x <= outOf`; any other fraction is invalid.
+   */
+  readonly outOf?: number;
 }
 
 export interface GraphicColourSlot {
@@ -279,6 +284,23 @@ export function parseGraphicNumber(text: string): ParsedGraphicNumber | null {
   };
 }
 
+const RATING_FRACTION = /^\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/u;
+
+/** `x / outOf` → `x` for a rating field (see `GraphicFieldSpec.outOf`); any other text unchanged. */
+function ratingNumerator(text: string, outOf: number | undefined): string {
+  if (outOf === undefined) return text;
+  const match = RATING_FRACTION.exec(text);
+  if (!match) return text;
+  const x = Number(match[1]);
+  return Number(match[2]) === outOf && x >= 0 && x <= outOf ? match[1]! : text;
+}
+
+function graphemeCount(text: string): number {
+  let count = 0;
+  for (const _ of graphemeSegmenter.segment(text)) count += 1;
+  return count;
+}
+
 function isTextLayerFont(name: string | undefined): name is TextLayerFontFamily {
   return name !== undefined && Object.hasOwn(TEXT_LAYER_FONTS, name);
 }
@@ -309,13 +331,24 @@ export function resolveMotionGraphic(
     const stored = Object.hasOwn(graphic.fields, spec.key) ? graphic.fields[spec.key] : undefined;
     const fallback = template.defaults.fields?.[spec.key] ?? spec.default;
     const cut = (raw: string) => cutGraphemes(spec.kind === "text" ? raw.replace(/\s*[\r\n]+\s*/gu, " ") : raw.replace(/\r\n?/gu, "\n"), spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
-    let text = cut(stored ?? fallback);
-    let number = spec.kind === "number" ? parseGraphicNumber(text) : null;
-    // An invalid number takes the resolved default, text and value together, so every readout and
-    // every drawn geometry agree; a blank stays blank (unset).
-    if (spec.kind === "number" && number === null && text.trim() !== "") {
-      text = cut(fallback);
-      number = parseGraphicNumber(text);
+    let text: string;
+    let number: ParsedGraphicNumber | null = null;
+    if (spec.kind === "number") {
+      // Numbers are judged on the whole stored text, before any cut, so a cut can never turn invalid
+      // input into a different valid number. An invalid number, or one too long for the field, takes
+      // the resolved default, text and value together, so every readout and every drawn geometry
+      // agree; a blank stays blank (unset).
+      const raw = ratingNumerator(stored ?? fallback, spec.outOf);
+      number = raw.trim() === "" ? null : parseGraphicNumber(raw);
+      const fits = graphemeCount(raw) <= (spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
+      if (raw.trim() !== "" && (number === null || !fits)) {
+        text = cut(ratingNumerator(fallback, spec.outOf));
+        number = parseGraphicNumber(text);
+      } else {
+        text = raw;
+      }
+    } else {
+      text = cut(stored ?? fallback);
     }
     fields[spec.key] = { kind: spec.kind, text, number };
   }

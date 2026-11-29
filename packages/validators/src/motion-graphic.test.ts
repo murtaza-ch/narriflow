@@ -165,6 +165,24 @@ describe("resolveMotionGraphic", () => {
     expect(value.text).toBe("2.4");
   });
 
+  test("a rating field reads a whole-field fraction on its own scale, and nothing else", () => {
+    const rating = (typed: string) => resolveMotionGraphic(graphic({ templateId: "google-review-classic", fields: { rating: typed } }))!.fields.rating!;
+    const fallback = rating("");
+    expect(rating("4.8/5")).toEqual(rating("4.8"));
+    expect(rating("4.8 / 5").number!.value).toBe(4.8);
+    expect(rating("4.75/5")).toEqual(rating("4.75"));
+    expect(rating("5/5").number!.value).toBe(5);
+    const byDefault = resolveMotionGraphic(graphic({ templateId: "google-review-classic" }))!.fields.rating!;
+    for (const typed of ["1/10", "4.8/0", "6/5", "Top 10 of 20", "4/5 stars", "abc"]) expect([typed, rating(typed)]).toEqual([typed, byDefault]);
+    expect(fallback.number).toBeNull();
+  });
+
+  test("a number is judged before the field's cut, so a cut never makes a different valid number", () => {
+    // Big number's value holds 16 characters; 17 digits is too long and takes the default.
+    const value = resolveMotionGraphic(graphic({ fields: { value: "12345678901234567" } }))!.fields.value!;
+    expect(value.text).toBe("2.4");
+  });
+
   test("a blank number stays unset", () => {
     for (const typed of ["", "   "]) expect(resolveMotionGraphic(graphic({ fields: { value: typed } }))!.fields.value!.number).toBeNull();
     expect(resolveMotionGraphic(graphic({ fields: { value: "" } }))!.fields.value!.text).toBe("");
