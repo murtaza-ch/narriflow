@@ -39,5 +39,28 @@ export const commentCard: MotionGraphicFamilyEntry = {
         scale: 1,
       },
     },
+    {
+      id: "instagram-comment-classic",
+      family: "comment-card",
+      variant: "instagram-comment-classic",
+      name: "Instagram comment",
+      category: "social",
+      keywords: ["reply", "comment", "question", "viewer"],
+      defaults: { fields: { meta: "Replying on Instagram" }, centerX: 50, centerY: 50, scale: 1 },
+    },
+    {
+      id: "comment-card-anchored-reply",
+      family: "comment-card",
+      variant: "comment-card-anchored-reply",
+      name: "Anchored reply",
+      category: "social",
+      keywords: ["reply", "comment", "question", "viewer"],
+      defaults: {
+        fields: { name: "Alex", comment: "How did you make this?", reply: "Start with one useful idea.", meta: "Creator reply" },
+        centerX: 50,
+        centerY: 50,
+        scale: 1,
+      },
+    },
   ],
 };

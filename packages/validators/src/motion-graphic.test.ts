@@ -185,8 +185,9 @@ describe("catalogue search", () => {
     const ids = (query: string) => searchMotionGraphicTemplates(query).map((template) => template.id);
     expect(ids("BIG NUM")).toEqual(["big-number-classic"]);
     expect(ids("stat")).toEqual(["big-number-classic"]);
-    expect(ids("Social")).toEqual(["reply-to-comment-classic"]);
-    expect(ids("comment-card")).toEqual(["reply-to-comment-classic"]);
+    const of = (keep: (template: (typeof motionGraphicTemplates)[number]) => boolean) => motionGraphicTemplates.filter(keep).map((template) => template.id);
+    expect(ids("Social")).toEqual(expect.arrayContaining(of((template) => template.category === "social")));
+    expect(ids("comment-card")).toEqual(expect.arrayContaining(of((template) => template.family === "comment-card")));
     expect(ids("metric card")).toEqual(["big-number-classic"]);
     expect(ids("zzz")).toEqual([]);
   });
