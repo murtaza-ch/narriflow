@@ -1,0 +1,42 @@
+import type { MotionGraphicFamilyEntry } from "../motion-graphic";
+
+/** A big numeric result with a label and a compact change tag. */
+export const metricCard: MotionGraphicFamilyEntry = {
+  family: {
+    id: "metric-card",
+    fields: [
+      { key: "value", label: "Value", kind: "number", maxChars: 16, default: "2.4" },
+      { key: "prefix", label: "Prefix", kind: "text", maxChars: 4, default: "" },
+      { key: "suffix", label: "Suffix", kind: "text", maxChars: 6, default: "M" },
+      { key: "label", label: "Label", kind: "text", maxChars: 48, default: "views in 30 days" },
+      { key: "change", label: "Change", kind: "text", maxChars: 16, default: "+128%" },
+    ],
+    fonts: {
+      title: { label: "Title font", default: "Space Grotesk" },
+      body: { label: "Body font", default: "Inter" },
+    },
+    colours: [
+      { key: "panel", label: "Panel", default: "#FFFFFF" },
+      { key: "text", label: "Text", default: "#171717" },
+      { key: "accent", label: "Accent", default: "#3B82F6" },
+    ],
+    defaultDurationSec: 4,
+  },
+  templates: [
+    {
+      id: "big-number-classic",
+      family: "metric-card",
+      variant: "big-number-classic",
+      name: "Big number",
+      category: "data",
+      keywords: ["number", "stat", "count", "result"],
+      defaults: {
+        fields: { value: "2.4", suffix: "M", label: "views in 30 days", change: "+128%" },
+        fonts: { title: "DM Serif Display", body: "Inter" },
+        centerX: 50,
+        centerY: 50,
+        scale: 1,
+      },
+    },
+  ],
+};

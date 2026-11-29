@@ -92,7 +92,7 @@ One row of the Graphics library (`big-number-classic`): a family drawn as one of
 _Avoid_: Preset, graphic style, theme
 
 **Motion Graphic Family**:
-One parametric program (`big-number`, `comment-reply`) and the data its templates share: content fields, title and body font slots, colour slots and a default duration. The data lives in `@narriflow/validators`, the program in `@narriflow/motion-graphics`.
+One parametric program (`metric-card`, `comment-card`) and the data its templates share: content fields, title and body font slots, colour slots and a default duration. The data lives in `@narriflow/validators`, the program in `@narriflow/motion-graphics`.
 _Avoid_: Graphic type, template group
 
 **Title**:

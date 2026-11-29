@@ -1,0 +1,215 @@
+import { describe, expect, test } from "bun:test";
+import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, sceneBoundsOver } from "@narriflow/caption-scene";
+import { captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
+import {
+  CAPTION_FONT_FACES,
+  captionFontFace,
+  cutGraphemes,
+  type GraphicFieldSpec,
+  type GraphicTemplateSpec,
+  MOTION_GRAPHIC_FIELD_MAX_CHARS,
+  motionGraphicFamilies,
+  motionGraphicTemplateDurationSec,
+  motionGraphicTemplates,
+  findMotionGraphicFamily,
+  TEXT_LAYER_FONT_FAMILIES,
+} from "@narriflow/validators";
+import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred } from "./kit";
+import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
+
+/**
+ * The conformance suite (motion graphics spec 2.8): one table over the whole catalogue, so every
+ * template a later wave adds is checked the moment its row lands. For every template × aspect ×
+ * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
+ * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
+ * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, and an
+ * intro that starts hidden and an outro that ends hidden. Every field and colour/font slot must
+ * change the output. One pass repeats the bounds checks with real HarfBuzz measurement.
+ */
+
+/** A deterministic stand-in for a renderer's measurement: 0.55 em per character (as caption-scene's tests). */
+const fakeMeasure: Measure = (text, _face, sizePx, letterSpacingEm) => ({
+  advance: [...text].length * (0.55 + letterSpacingEm) * sizePx - letterSpacingEm * sizePx,
+  inkTop: -0.72 * sizePx,
+  inkBottom: 0.2 * sizePx,
+  ascent: 1.1 * sizePx,
+  descent: 0.3 * sizePx,
+});
+
+/** HarfBuzz shaping of the requested face (no per-glyph fallback): the worker's widths for Latin text. */
+const harfBuzzMeasure: Measure = (text, face, sizePx, letterSpacingEm) => {
+  const font = captionFontFace(face);
+  const run = shapeCaptionRun(captionFontFilePath(font.file), text);
+  return {
+    advance: run.advanceEm * sizePx + letterSpacingEm * sizePx * Math.max(0, run.clusters.length - 1),
+    inkTop: -run.inkTopEm * sizePx,
+    inkBottom: run.inkBottomEm * sizePx,
+    ascent: font.ascent * sizePx,
+    descent: font.descent * sizePx,
+  };
+};
+
+const ASPECTS = [
+  { name: "9:16", width: 1080, height: 1920 },
+  { name: "1:1", width: 1080, height: 1080 },
+  { name: "16:9", width: 1920, height: 1080 },
+] as const;
+const FIELD_SETS = ["default", "empty", "max", "intl"] as const;
+type FieldSet = (typeof FIELD_SETS)[number];
+const FROM_MS = 1234;
+const EPS = 0.5;
+const VENDORED = new Set<string>(CAPTION_FONT_FACES.map((face) => face.name));
+const INTL = ["مرحبا بكم جميعا في هذه القناة الرائعة", "这是一个关于剪辑的非常好的问题吗", "Big win 🔥🚀 👨‍👩‍👧‍👦 thanks"] as const;
+
+const familyOf = (template: GraphicTemplateSpec) => findMotionGraphicFamily(template.family)!;
+const textFields = (template: GraphicTemplateSpec) => familyOf(template).fields.filter((field) => field.kind !== "image");
+const maxOf = (field: GraphicFieldSpec) => field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
+
+function fieldValues(template: GraphicTemplateSpec, set: FieldSet): Record<string, string> {
+  if (set === "default") return {};
+  return Object.fromEntries(textFields(template).map((field, index) => {
+    if (set === "empty") return [field.key, ""];
+    if (set === "max") {
+      if (field.kind === "number") return [field.key, "9".repeat(maxOf(field))];
+      const filler = field.kind === "multiline" ? "Extraordinary editing tips\nfor every creator " : "Extraordinary editing tips for every creator ";
+      return [field.key, cutGraphemes(filler.repeat(40), maxOf(field))];
+    }
+    if (field.kind === "number") return [field.key, cutGraphemes("١٢٣", maxOf(field))];
+    return [field.key, cutGraphemes(INTL[index % INTL.length]!, maxOf(field))];
+  }));
+}
+
+function placed(template: GraphicTemplateSpec, overrides: Partial<MotionGraphicBuildInput> = {}): MotionGraphicBuildInput {
+  return {
+    id: "g1",
+    templateId: template.id,
+    centerX: template.defaults.centerX,
+    centerY: template.defaults.centerY,
+    scale: template.defaults.scale ?? 1,
+    fields: {},
+    images: {},
+    fonts: {},
+    colours: {},
+    ...overrides,
+  };
+}
+
+function build(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, overrides: Partial<MotionGraphicBuildInput> = {}, measure = fakeMeasure, zBase = 0) {
+  return buildMotionGraphic(placed(template, overrides), { canvas: aspect, measure, fromMs: FROM_MS, toMs: FROM_MS + durationSec * 1000, zBase });
+}
+
+/** 60 fps instants across the window. */
+function instants(fromMs: number, toMs: number): number[] {
+  const times: number[] = [];
+  for (let t = fromMs; t < toMs; t += 1000 / 60) times.push(t);
+  times.push(toMs - 1);
+  return times;
+}
+
+const inside = (box: Box, width: number, height: number) => box.x1 >= -EPS && box.y1 >= -EPS && box.x2 <= width + EPS && box.y2 <= height + EPS;
+const hidden = (piece: Piece, t: number, measure: Measure) => {
+  const pose = evaluatePiece(piece, t);
+  return !pose.visible || pose.o < 0.15 || pieceBounds(piece, t, measure) === null;
+};
+
+/** Every failed rule of one build, as readable strings (empty: conformant). */
+function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, set: FieldSet, measure: Measure): string[] {
+  const overrides = { fields: fieldValues(template, set) };
+  const result = build(template, aspect, durationSec, overrides, measure);
+  const where = `${template.id} ${aspect.name} ${set} ${durationSec}s`;
+  if (!result) return [`${where}: no build`];
+  const toMs = FROM_MS + durationSec * 1000;
+  const u = (Math.min(aspect.width, aspect.height) / 1080) * (template.defaults.scale ?? 1);
+  const out: string[] = [];
+  const { pieces, box } = result;
+  if (pieces.length === 0) out.push(`${where}: no pieces`);
+  if (pieces.length > GRAPHIC_PIECE_BUDGET) out.push(`${where}: ${pieces.length} pieces`);
+  const ids = pieces.map((piece) => piece.id);
+  const duplicate = ids.find((id, index) => ids.indexOf(id) !== index);
+  if (duplicate) out.push(`${where}: duplicate id ${duplicate}`);
+  for (const piece of pieces) {
+    if (!piece.id.startsWith("mg:g1:")) out.push(`${where}: unprefixed id ${piece.id}`);
+    if (!(piece.fromMs >= FROM_MS && piece.toMs <= toMs && piece.fromMs < piece.toMs)) out.push(`${where}: ${piece.id} window ${piece.fromMs}..${piece.toMs}`);
+    if (!(piece.z >= 0 && piece.z < MOTION_GRAPHIC_Z_BAND)) out.push(`${where}: ${piece.id} z ${piece.z}`);
+    if (piece.kind === "text" && (!VENDORED.has(piece.face) || piece.upload)) out.push(`${where}: ${piece.id} face ${piece.face}`);
+  }
+  const blurred = pieces.filter(isBlurred).length;
+  if (blurred > GRAPHIC_BLUR_BUDGET) out.push(`${where}: ${blurred} blurred pieces`);
+  // Images draw above every vector piece of their graphic (spec 2.6).
+  const isImage = (piece: Piece) => (piece as { kind: string }).kind === "image";
+  const lowestImage = Math.min(...pieces.filter(isImage).map((piece) => piece.z));
+  if (pieces.some((piece) => !isImage(piece) && piece.z > lowestImage)) out.push(`${where}: image not topmost`);
+
+  const painted = sceneBoundsOver(pieces, instants(FROM_MS, toMs), measure);
+  if (!painted || !inside(painted, aspect.width, aspect.height)) out.push(`${where}: painted bounds ${JSON.stringify(painted)} leave the canvas`);
+  if (!inside(box, aspect.width, aspect.height)) out.push(`${where}: rest box ${JSON.stringify(box)} leaves the canvas`);
+  const bleeds = pieces.some((piece) => piece.bleed);
+  if (!bleeds && (box.x2 - box.x1 > 960 * u + EPS || box.y2 - box.y1 > 960 * u + EPS)) out.push(`${where}: rest box ${(box.x2 - box.x1) / u}u x ${(box.y2 - box.y1) / u}u`);
+  if (box.x2 - box.x1 <= 0 || box.y2 - box.y1 <= 0) out.push(`${where}: empty rest box`);
+
+  const entering = pieces.filter((piece) => !hidden(piece, FROM_MS, measure)).map((piece) => piece.id);
+  if (entering.length > 0) out.push(`${where}: visible at the first instant: ${entering.join(", ")}`);
+  const leaving = pieces.filter((piece) => !hidden(piece, toMs - 1, measure)).map((piece) => piece.id);
+  if (leaving.length > 0) out.push(`${where}: visible at the last instant: ${leaving.join(", ")}`);
+  return out;
+}
+
+describe("Motion Graphic registry", () => {
+  test("every catalogue family has a program, and every program a catalogue family", () => {
+    expect([...MOTION_GRAPHIC_PROGRAMS.keys()].sort()).toEqual(motionGraphicFamilies.map((family) => family.id).sort());
+  });
+
+  test("an unknown template or an empty window builds nothing", () => {
+    const template = motionGraphicTemplates[0]!;
+    expect(buildMotionGraphic(placed(template, { templateId: "removed-template" }), { canvas: ASPECTS[0], measure: fakeMeasure, fromMs: 0, toMs: 4000, zBase: 0 })).toBeNull();
+    expect(buildMotionGraphic(placed(template), { canvas: ASPECTS[0], measure: fakeMeasure, fromMs: 4000, toMs: 4000, zBase: 0 })).toBeNull();
+  });
+});
+
+describe.each(motionGraphicTemplates.map((template) => [template.id, template] as const))("conformance: %s", (_id, template) => {
+  const durations = [1, motionGraphicTemplateDurationSec(template), 30];
+
+  test.each(ASPECTS.map((aspect) => [aspect.name, aspect] as const))("%s: every field set and duration", (_name, aspect) => {
+    const failures = FIELD_SETS.flatMap((set) => durations.flatMap((durationSec) => violations(template, aspect, durationSec, set, fakeMeasure)));
+    expect(failures).toEqual([]);
+  });
+
+  test("real HarfBuzz measurement: default and international fields on every aspect", () => {
+    const failures = ASPECTS.flatMap((aspect) => (["default", "max", "intl"] as const).flatMap((set) => violations(template, aspect, motionGraphicTemplateDurationSec(template), set, harfBuzzMeasure)));
+    expect(failures).toEqual([]);
+  });
+
+  test("two builds are deep-equal; z lifts into the graphic's band", () => {
+    const aspect = ASPECTS[0];
+    const duration = motionGraphicTemplateDurationSec(template);
+    expect(build(template, aspect, duration)).toEqual(build(template, aspect, duration));
+    const lifted = build(template, aspect, duration, {}, fakeMeasure, 2 * MOTION_GRAPHIC_Z_BAND)!;
+    const base = build(template, aspect, duration)!;
+    expect(lifted.pieces.map((piece) => piece.z)).toEqual(base.pieces.map((piece) => piece.z + 2 * MOTION_GRAPHIC_Z_BAND));
+  });
+
+  test("every field, colour slot and font slot changes the output", () => {
+    const aspect = ASPECTS[0];
+    const duration = motionGraphicTemplateDurationSec(template);
+    const base = build(template, aspect, duration)!.pieces;
+    const family = familyOf(template);
+    const unchanged: string[] = [];
+    for (const field of textFields(template)) {
+      const pieces = build(template, aspect, duration, { fields: { [field.key]: field.kind === "number" ? "987" : "Changed text" } })!.pieces;
+      if (Bun.deepEquals(pieces, base)) unchanged.push(`field ${field.key}`);
+    }
+    for (const slot of family.colours) {
+      const pieces = build(template, aspect, duration, { colours: { [slot.key]: "#123456" } })!.pieces;
+      if (Bun.deepEquals(pieces, base)) unchanged.push(`colour ${slot.key}`);
+    }
+    for (const role of ["title", "body"] as const) {
+      if (!family.fonts[role]) continue;
+      const current = template.defaults.fonts?.[role] ?? family.fonts[role]!.default;
+      const other = TEXT_LAYER_FONT_FAMILIES.find((name) => name !== current && (name === "Anton" || name === "Playfair Display"))!;
+      const pieces = build(template, aspect, duration, { fonts: { [role]: other } })!.pieces;
+      if (Bun.deepEquals(pieces, base)) unchanged.push(`font ${role}`);
+    }
+    expect(unchanged).toEqual([]);
+  });
+});

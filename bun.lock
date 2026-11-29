@@ -69,6 +69,7 @@
         "@narriflow/caption-fonts": "workspace:*",
         "@narriflow/caption-scene": "workspace:*",
         "@narriflow/composition-plan": "workspace:*",
+        "@narriflow/motion-graphics": "workspace:*",
         "@narriflow/services": "workspace:*",
         "@narriflow/validators": "workspace:*",
         "archiver": "7.0.1",
@@ -239,6 +240,17 @@
       "devDependencies": {
         "@modelcontextprotocol/client": "2.4.0",
         "@types/node": "26.2.0",
+      },
+    },
+    "packages/motion-graphics": {
+      "name": "@narriflow/motion-graphics",
+      "version": "0.0.0",
+      "dependencies": {
+        "@narriflow/caption-scene": "workspace:*",
+        "@narriflow/validators": "workspace:*",
+      },
+      "devDependencies": {
+        "@narriflow/caption-fonts": "workspace:*",
       },
     },
     "packages/services": {
@@ -725,6 +737,8 @@
     "@narriflow/mcp-server": ["@narriflow/mcp-server@workspace:apps/mcp"],
 
     "@narriflow/media": ["@narriflow/media@workspace:apps/media"],
+
+    "@narriflow/motion-graphics": ["@narriflow/motion-graphics@workspace:packages/motion-graphics"],
 
     "@narriflow/services": ["@narriflow/services@workspace:packages/services"],
 

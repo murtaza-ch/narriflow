@@ -15,11 +15,16 @@ import { visualAssetReferenceSchema, type VisualAssetReference } from "./timed-e
  * colours) belongs to `resolveMotionGraphic`.
  */
 
-/** Library categories in display order. Adding one is one line here. */
+/** Library categories in chip order (the panel's chips and search read `label`). Adding one is one line here. */
 export const MOTION_GRAPHIC_CATEGORIES = [
   { id: "data", label: "Data" },
   { id: "social", label: "Social" },
   { id: "promo", label: "Promo" },
+  { id: "text", label: "Text" },
+  { id: "proof", label: "Proof" },
+  { id: "titles", label: "Titles" },
+  { id: "steps", label: "Steps" },
+  { id: "callouts", label: "Callouts" },
 ] as const;
 
 export type MotionGraphicCategory = (typeof MOTION_GRAPHIC_CATEGORIES)[number]["id"];
@@ -74,7 +79,8 @@ export interface GraphicFamilySpec {
 
 /**
  * One catalogue row: a family drawn as one of its variants, with its own defaults. `id` is an opaque,
- * append-only kebab slug (`ids.snapshot.json` guards it), never derived from `name`.
+ * append-only kebab slug (`ids.snapshot.json` guards it), never derived from `name`. `variant` is
+ * stored explicitly and equals `id`: it selects the layout and motion branch inside the family program.
  * `centerX`/`centerY` place it (percent of the canvas) when it is added.
  */
 export interface GraphicTemplateSpec {

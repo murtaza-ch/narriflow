@@ -57,7 +57,8 @@ describe("Motion Graphic catalogue", () => {
       const family = motionGraphicFamilies.find((candidate) => candidate.id === template.family);
       expect([template.id, family !== undefined]).toEqual([template.id, true]);
       expect(template.id).toMatch(KEBAB);
-      expect(template.variant).toMatch(KEBAB);
+      // The variant string is exactly the template id (families.md).
+      expect(template.variant).toBe(template.id);
       expect(variants.has(`${template.family}/${template.variant}`)).toBe(false);
       variants.add(`${template.family}/${template.variant}`);
       expect(template.name.length).toBeGreaterThan(0);
