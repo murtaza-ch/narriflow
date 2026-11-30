@@ -24,3 +24,4 @@ export * from "./ring";
 export * from "./fit";
 export * from "./avatar-tile";
 export * from "./receipt";
+export * from "./hand";

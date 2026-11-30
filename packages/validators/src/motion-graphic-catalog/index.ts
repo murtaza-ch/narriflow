@@ -23,6 +23,11 @@ import { compareChoice } from "./compare-choice";
 import { checklist } from "./checklist";
 import { reviewReceipt } from "./review-receipt";
 import { quizPoll } from "./quiz-poll";
+import { handleTag } from "./handle-tag";
+import { socialActions } from "./social-actions";
+import { messageSequence } from "./message-sequence";
+import { chapterTitle } from "./chapter-title";
+import { deviceFrame } from "./device-frame";
 import { statCounter } from "./stat-counter";
 import { radialScore } from "./radial-score";
 import { progressTrack } from "./progress-track";
@@ -63,4 +68,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   checklist,
   reviewReceipt,
   quizPoll,
+  handleTag,
+  socialActions,
+  messageSequence,
+  chapterTitle,
+  deviceFrame,
 ];

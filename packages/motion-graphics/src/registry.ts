@@ -23,6 +23,11 @@ import { compareChoiceProgram } from "./families/compare-choice";
 import { checklistProgram } from "./families/checklist";
 import { reviewReceiptProgram } from "./families/review-receipt";
 import { quizPollProgram } from "./families/quiz-poll";
+import { handleTagProgram } from "./families/handle-tag";
+import { socialActionsProgram } from "./families/social-actions";
+import { messageSequenceProgram } from "./families/message-sequence";
+import { chapterTitleProgram } from "./families/chapter-title";
+import { deviceFrameProgram } from "./families/device-frame";
 import { statCounterProgram } from "./families/stat-counter";
 import { radialScoreProgram } from "./families/radial-score";
 import { progressTrackProgram } from "./families/progress-track";
@@ -61,6 +66,11 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     checklistProgram,
     reviewReceiptProgram,
     quizPollProgram,
+    handleTagProgram,
+    socialActionsProgram,
+    messageSequenceProgram,
+    chapterTitleProgram,
+    deviceFrameProgram,
   ].map((program) => [program.family, program]),
 );
 
