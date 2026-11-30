@@ -3,7 +3,11 @@ import {
   evaluatePiece,
   paintDrawn,
   paintLayerAlphas,
+  exportFrameTimes,
   paintLayerBlur,
+  paintLayerStrokes,
+  pathToAss,
+  roundedClipPath,
   paintLayers,
   paintOrder,
   paintProbesScene,
@@ -14,7 +18,8 @@ import {
 } from "@narriflow/caption-scene";
 import type { AssEvent } from "./ass-format";
 import { ASS_BLUR_PER_SIGMA, alphaByte } from "./ass-format";
-import { SceneMeasurer, sceneEvents } from "./caption-scene-ass";
+import { SCENE_TOLERANCE, SceneMeasurer, sceneEvents } from "./caption-scene-ass";
+import { assStateAt } from "./caption-scene-ass-eval";
 
 /**
  * The shared paint plan (`@narriflow/caption-scene` paint-plan.ts), which the Studio painter follows, against the
@@ -61,7 +66,13 @@ function extraPieces(): Piece[] {
 }
 
 const measurer = () => new SceneMeasurer({ notices: new Map(), omitted: new Map() }, new Set(), null, true);
-const write = (pieces: readonly Piece[]) => sceneEvents({ pieces }, measurer(), { canvas: CANVAS, frameRate: { numerator: 30, denominator: 1 } });
+type Writer = (pieces: readonly Piece[]) => AssEvent[];
+const write: Writer = (pieces) => sceneEvents({ pieces }, measurer(), { canvas: CANVAS, frameRate: { numerator: 30, denominator: 1 } });
+/** The writer with every emitted event rewritten by `mutate`, for the isolated writes and the whole scene alike. */
+const mutated = (mutate: (event: AssEvent, piece: Piece) => AssEvent): Writer => (pieces) =>
+  pieces.length === 1 ? write(pieces).map((event) => mutate(event, pieces[0]!)) : pieces.flatMap((piece) => mutatedOne(piece, mutate)).sort((a, b) => a.layer - b.layer);
+// The whole scene through a mutated writer: each piece's events mutated, then libass's order (layer, then read order).
+const mutatedOne = (piece: Piece, mutate: (event: AssEvent, piece: Piece) => AssEvent) => write([piece]).map((event) => mutate(event, piece));
 
 interface Identity {
   readonly piece: number;
@@ -71,10 +82,10 @@ interface Identity {
 }
 
 /** Each piece written on its own: its events are layer-major (layers sorted by sub-layer, then spans in time). */
-function identities(pieces: readonly Piece[]): { byText: Map<string, Identity>; perPiece: Identity[][] } {
+function identities(pieces: readonly Piece[], writer: Writer = write): { byText: Map<string, Identity>; perPiece: Identity[][] } {
   const byText = new Map<string, Identity>();
   const perPiece = pieces.map((piece, index) => {
-    const events = write([piece]);
+    const events = writer([piece]);
     const layers = paintLayers(piece);
     if (events.length === 0) return [];
     const spans = events.length / layers.length;
@@ -91,18 +102,10 @@ function identities(pieces: readonly Piece[]): { byText: Map<string, Identity>; 
 }
 
 const numbers = (text: string) => text.split(",").map(Number);
-const tag = (text: string, name: string) => {
-  const match = new RegExp(`\\\\${name}([^\\\\}]+)`).exec(text);
-  return match ? match[1]! : null;
-};
-const alphaTag = (text: string, name: string) => {
-  const value = tag(text, name);
-  return value === null ? null : Number.parseInt(value.replace(/[&H]/g, ""), 16);
-};
 
 /** Every way `events` (the whole scene's) differ from the plan, as readable strings. */
-function parityFailures(pieces: readonly Piece[], events: readonly AssEvent[]): string[] {
-  const { byText, perPiece } = identities(pieces);
+function parityFailures(pieces: readonly Piece[], events: readonly AssEvent[], writer: Writer = write): string[] {
+  const { byText, perPiece } = identities(pieces, writer);
   const failures: string[] = [];
   const name = (identity: Identity) => `${pieces[identity.piece]!.id}:${paintLayers(pieces[identity.piece]!)[identity.layer]!.kind}${identity.layer}#${identity.span}`;
   const found = events.map((event) => byText.get(event.text));
@@ -130,25 +133,35 @@ function parityFailures(pieces: readonly Piece[], events: readonly AssEvent[]): 
     const layer = paintLayers(piece)[identity.layer]!;
     const where = name(identity);
     if (event.layer !== piece.z * 10 + layer.sub) failures.push(`${where}: ASS layer ${event.layer}, plan ${piece.z * 10 + layer.sub}`);
-    // Alpha and blur of the event's first frame (a still piece has one; a moving piece's span starts there).
-    const startMs = identity.span === 0 ? Math.max(piece.fromMs, 0) : event.startSec * 1000;
-    const pose = evaluatePiece(piece, Math.max(piece.fromMs, startMs));
-    if (identity.span === 0) {
-      const alphas = paintLayerAlphas(piece, layer);
-      if (alphas.fill !== null && alphaTag(event.text, "1a") !== alphaByte(alphas.fill * pose.o)) failures.push(`${where}: fill alpha ${alphaTag(event.text, "1a")}, plan ${alphaByte(alphas.fill * pose.o)}`);
-      if (alphas.outline !== null && alphaTag(event.text, "3a") !== alphaByte(alphas.outline * pose.o)) failures.push(`${where}: outline alpha ${alphaTag(event.text, "3a")}, plan ${alphaByte(alphas.outline * pose.o)}`);
-      const blur = tag(event.text, "blur");
+    // Alpha and blur at every export frame the event covers (every span of a moving piece), against the plan at that frame.
+    const startMs = event.startSec * 1000;
+    const endMs = event.endSec * 1000;
+    const alphas = paintLayerAlphas(piece, layer);
+    const stroking = paintLayerStrokes(piece, layer);
+    const frames = exportFrameTimes(piece.fromMs, piece.toMs, 30).filter((t) => t >= startMs && t < endMs);
+    if (frames.length === 0) failures.push(`${where}: covers no export frame`);
+    for (const t of frames) {
+      const pose = evaluatePiece(piece, t);
+      const state = assStateAt(event.text, t - startMs);
+      const at = `${where} at ${Math.round(t)} ms`;
+      // A shape drawn as a stroke carries its alpha in \3a; a filled shape in \1a; text in both.
+      const fill = piece.kind === "text" ? alphas.fill : stroking ? null : alphas.fill;
+      const outline = piece.kind === "text" ? alphas.outline : stroking ? alphas.outline : null;
+      if (fill !== null && Math.abs(state.a1 - alphaByte(fill * pose.o)) > SCENE_TOLERANCE.alphaByte + 1) failures.push(`${at}: fill alpha ${state.a1}, plan ${alphaByte(fill * pose.o)}`);
+      if (outline !== null && Math.abs(state.a3 - alphaByte(outline * pose.o)) > SCENE_TOLERANCE.alphaByte + 1) failures.push(`${at}: outline alpha ${state.a3}, plan ${alphaByte(outline * pose.o)}`);
       const sigma = paintLayerBlur(piece, layer, pose) * ASS_BLUR_PER_SIGMA;
-      if (Math.abs((blur === null ? 0 : Number(blur)) - sigma) > 0.01) failures.push(`${where}: blur ${blur}, plan ${sigma}`);
+      if (Math.abs(state.blur - sigma) > SCENE_TOLERANCE.blur * ASS_BLUR_PER_SIGMA + 0.01) failures.push(`${at}: blur ${state.blur}, plan ${sigma}`);
     }
-    // Clip: none, a rounded vector clip, or the rectangle normalised, as the plan's pose has it.
+    // Clip at the event's first frame: none, the rounded vector clip exactly as the pose transforms it, or the rectangle normalised.
+    const pose = evaluatePiece(piece, frames[0] ?? Math.max(piece.fromMs, startMs));
     const clip = pose.clip;
     const rect = /\\(i?clip)\(([-\d.,]+)\)/.exec(event.text);
-    const vector = /\\(i?clip)\(4,/.exec(event.text);
+    const vector = /\\(i?clip)\(4,([^)]*)\)/.exec(event.text);
     if (!clip) {
       if (rect || vector) failures.push(`${where}: a clip the plan does not have`);
     } else if (clip.radius !== undefined) {
-      if (!vector || vector[1] !== (clip.inverse ? "iclip" : "clip")) failures.push(`${where}: missing its rounded ${clip.inverse ? "inverse " : ""}clip`);
+      const want = pathToAss(roundedClipPath(pose), 4);
+      if (!vector || vector[1] !== (clip.inverse ? "iclip" : "clip") || vector[2] !== want) failures.push(`${where}: rounded clip ${vector?.[0] ?? "missing"}, plan \\${clip.inverse ? "iclip" : "clip"}(4,${want})`);
     } else {
       const want = [Math.min(clip.x1, clip.x2), Math.min(clip.y1, clip.y2), Math.max(clip.x1, clip.x2), Math.max(clip.y1, clip.y2)];
       if (!rect || rect[1] !== (clip.inverse ? "iclip" : "clip") || numbers(rect[2]!).some((value, k) => Math.abs(value - want[k]!) > 0.01)) failures.push(`${where}: clip ${rect?.[0] ?? "missing"}, plan ${clip.inverse ? "\\iclip" : "\\clip"}(${want.join(",")})`);
@@ -186,5 +199,24 @@ describe("paint plan vs the export's events, by identity", () => {
     expect(parityFailures(pieces, moveClip).length).toBeGreaterThan(0);
 
     expect(parityFailures(pieces, events.slice(1)).length).toBeGreaterThan(0);
+  });
+
+  test("writer-boundary mutations fail even when the isolated and whole-scene writes agree with each other", () => {
+    // Every event after a piece's first span loses its fill (the moving piece vanishes after its first span).
+    const firstStart = new Map<string, number>();
+    for (const piece of pieces) firstStart.set(piece.id, Math.min(...write([piece]).map((event) => event.startSec)));
+    const laterFillGone = mutated((event, piece) => (event.startSec > firstStart.get(piece.id)! ? { ...event, text: event.text.replace(/\\1a&H[0-9A-F]+&/, "\\1a&HFF&") } : event));
+    const changedA = laterFillGone(pieces).filter((event, k) => event.text !== write(pieces)[k]?.text).length;
+    expect(changedA).toBeGreaterThan(0);
+    expect(parityFailures(pieces, laterFillGone(pieces), laterFillGone).some((failure) => failure.includes("fill alpha"))).toBe(true);
+
+    // The rounded clip becomes a tiny square at the origin.
+    const squareClip = mutated((event) => ({ ...event, text: event.text.replace(/\\clip\(4,[^)]*\)/, "\\clip(4,m 0 0 l 8 0 8 8 0 8)") }));
+    expect(squareClip(pieces).some((event) => event.text.includes("\\clip(4,m 0 0 l 8 0 8 8 0 8)"))).toBe(true);
+    expect(parityFailures(pieces, squareClip(pieces), squareClip).some((failure) => failure.includes("rounded clip"))).toBe(true);
+
+    // A later span's blur doubled.
+    const laterBlur = mutated((event, piece) => (event.startSec > firstStart.get(piece.id)! ? { ...event, text: event.text.replace(/\\blur([\d.]+)/, (_m, value: string) => `\\blur${Number(value) * 2}`) } : event));
+    expect(parityFailures(pieces, laterBlur(pieces), laterBlur).some((failure) => failure.includes("blur"))).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type Measure, type Piece, type SceneCue, type ShapePiece, type TextPiece, SCENE_PERSPECTIVE_PX, buildCaptionScene, paintLayerAlphas, paintOrder, rectPath, sceneBuildKey, sceneInputFromPreset } from "@narriflow/caption-scene";
 import { getCaptionPresetById } from "@narriflow/validators";
-import { blursOutsideSimilarity, captionSceneInputKey, layersOf, paintStacks, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
+import { blurScale, blursOutsideSimilarity, captionSceneInputKey, layersOf, paintStacks, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
 
 const rest = { x: 100, y: 200, sx: 1, sy: 1, rz: 0, rx: 0, ry: 0, skx: 0 };
 
@@ -210,6 +210,14 @@ describe("element stacks: a piece's consecutive layers share one, split only whe
     expect(blursOutsideSimilarity(shape("a", 0, { track: { blur: still(2), skx: still(10) } }))).toBe(true);
     expect(blursOutsideSimilarity(shape("a", 0, { track: { sx: still(3), sy: still(1) } }))).toBe(false);
     expect(stacks([shape("a", 0, { shadows: [shadow], track: { sx: still(3), sy: still(1) } })])).toEqual(["a:0", "a:1"]);
+  });
+});
+
+describe("a posed blur divides by a stepped scale (fewer filter rewrites, on-screen sigma within 1%)", () => {
+  test("within 1% of the true scale, and constant across small scale changes", () => {
+    for (const sx of [0.3, 0.97, 1, 1.004, 2.5, -2.5, 3]) expect(Math.abs(blurScale(sx) / Math.abs(sx) - 1)).toBeLessThanOrEqual(0.0101);
+    expect(blurScale(1.001)).toBe(blurScale(1.004));
+    expect(blurScale(1)).toBe(1);
   });
 });
 

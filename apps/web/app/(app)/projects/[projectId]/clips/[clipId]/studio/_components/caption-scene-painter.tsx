@@ -434,6 +434,15 @@ interface PieceHandle {
   written: string;
 }
 
+/**
+ * The scale a posed blur divides by, in 2% logarithmic steps: the on-screen sigma stays within 1% of libass's (0.1 px
+ * at sigma 10, the writer's own blur tolerance), and a piece whose scale animates rewrites its filter, and so
+ * re-rasterises its blur, only when the scale crosses a step instead of on every frame.
+ */
+export function blurScale(sx: number): number {
+  return Math.exp(Math.round(Math.log(Math.abs(sx)) / 0.02) * 0.02);
+}
+
 /** Sets a style only when it changes (playback writes every frame; an unchanged value is not written again). */
 function setStyle<K extends string>(element: HTMLElement | SVGElement, last: Record<K, string>, key: K, property: "visibility" | "clipPath" | "transform" | "opacity" | "filter", value: string): void {
   if (last[key] === value) return;
@@ -509,7 +518,8 @@ export interface CaptionSceneLayersProps {
 // a scrub, a loop), so the frame at the playhead is always drawn in full.
 const MOUNT_STEP_MS = 2000;
 const MOUNT_BEHIND_MS = 2000;
-const MOUNT_AHEAD_MS = 8000;
+// A prefetch only (every piece live in the current step is mounted anyway); mounted hidden elements still cost style work.
+const MOUNT_AHEAD_MS = 2000;
 
 /** Start (ms) of the mounting window that `ms` falls in. */
 export function mountWindowStart(ms: number): number {
@@ -518,7 +528,7 @@ export function mountWindowStart(ms: number): number {
 
 /**
  * Positions in `pieces` of the pieces mounted while the playhead is in the window that starts at `start`: every piece whose
- * visible window touches `[start - 2 s, start + 10 s)`, so every piece live at any time in `[start, start + 2 s)` is among them.
+ * visible window touches `[start - 2 s, start + 4 s)`, so every piece live at any time in `[start, start + 2 s)` is among them.
  */
 export function mountedPieceIndexes(pieces: readonly Piece[], start: number): number[] {
   return pieceIndexesBetween(pieces, start - MOUNT_BEHIND_MS, start + MOUNT_STEP_MS + MOUNT_AHEAD_MS);
@@ -539,9 +549,10 @@ interface StackViewProps {
 
 /**
  * One stack of a piece's consecutive paint layers, memoised (a window step re-renders only the stacks that entered
- * it). The wrapper covers the canvas, is never transformed and carries the clip, and for a stack whose one layer is
- * blurred under a non-similarity pose, the blur (CSS applies an element's filter before its clip-path, so the blur is
- * in screen space and comes before the clip, as libass does). The container inside it carries the pose; each layer
+ * it). For a piece with a clip or a possible screen-space blur, a wrapper covers the canvas, is never transformed and
+ * carries the clip, and for a stack whose one layer is blurred under a non-similarity pose, the blur (CSS applies an element's filter before its clip-path, so the blur is
+ * in screen space and comes before the clip, as libass does); any other stack is just the posed container. The
+ * container carries the pose; each layer
  * element carries its own opacity and, under a similarity pose, its blur at sigma / scale (the same picture).
  */
 const StackView = memo(function StackView({ piece, index, layers, face, measure, scale, language }: StackViewProps) {
@@ -558,6 +569,14 @@ const StackView = memo(function StackView({ piece, index, layers, face, measure,
   } else {
     content = layerIndexes.map((at) => <ShapeLayer key={at} piece={piece as ShapePiece} layer={specs[at]!} scale={scale} layerIndex={at} />);
   }
+  // The canvas-sized wrapper exists only for a clip or a screen-space blur; otherwise the posed container is the stack.
+  if (piece.clip === undefined && !blursOutsideSimilarity(piece)) {
+    return (
+      <div data-scene-piece={index} data-scene-container style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0", visibility: "hidden" }}>
+        {content}
+      </div>
+    );
+  }
   return (
     <div data-scene-piece={index} style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", visibility: "hidden" }}>
       <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0" }}>{content}</div>
@@ -572,6 +591,9 @@ const StackView = memo(function StackView({ piece, index, layers, face, measure,
  */
 export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canvas, scale, timeSource }: CaptionSceneLayersProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  // What each mounted element's styles were last set to, kept across window steps: a stack that survives a step keeps
+  // its DOM, so its record must survive too (a fresh "hidden" record over a visible wrapper would skip the hide).
+  const styleCaches = useRef(new WeakMap<Element, Record<string, string>>());
   const [probes, setProbes] = useState(0);
   const [windowStart, setWindowStart] = useState(() => mountWindowStart(timeSource.getSnapshot() * 1000));
   const { scene, measure, language, uploadFace } = built;
@@ -612,23 +634,34 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+    const caches = styleCaches.current;
+    const cached = <T extends Record<string, string>>(element: Element, initial: T): T => {
+      let record = caches.get(element) as T | undefined;
+      if (!record) {
+        record = initial;
+        caches.set(element, record);
+      }
+      return record;
+    };
     // One handle per piece, holding its stacks (a piece's stacks sit apart in the paint order when another piece's layer comes between).
     const byPiece = new Map<number, PieceHandle>();
     root.querySelectorAll<HTMLElement>("[data-scene-piece]").forEach((wrapper) => {
       const index = Number(wrapper.dataset.scenePiece);
       const piece = scene.pieces[index]!;
-      const container = wrapper.firstElementChild as HTMLElement;
+      // A stack with no clip and no screen-space blur is its own container (`StackView`).
+      const container = wrapper.dataset.sceneContainer !== undefined ? wrapper : (wrapper.firstElementChild as HTMLElement);
       const specs = layersOf(piece);
       const layers = [...container.children]
         .filter((element): element is HTMLElement => element instanceof HTMLElement || element instanceof SVGElement)
-        .map((element): LayerEntry => ({ element: element as HTMLElement, spec: specs[Number((element as HTMLElement).dataset.sceneLayer)]!, last: { opacity: "", innerBlur: "", colour: "" } }));
+        .map((element): LayerEntry => ({ element: element as HTMLElement, spec: specs[Number((element as HTMLElement).dataset.sceneLayer)]!, last: cached(element, { opacity: "", innerBlur: "", colour: "" }) }));
       if (layers.length === 0) return;
       let handle = byPiece.get(index);
       if (!handle) {
         handle = { piece, stacks: [], written: "" };
         byPiece.set(index, handle);
       }
-      handle.stacks.push({ wrapper, container, layers, last: { visibility: "hidden", clip: "", transform: "", outerBlur: "" } });
+      // A new wrapper is what React rendered: hidden, no clip, no pose, no filter.
+      handle.stacks.push({ wrapper, container, layers, last: cached(wrapper, { visibility: "hidden", clip: "", transform: "", outerBlur: "" }) });
     });
     const handles = [...byPiece.values()];
     const hide = (handle: PieceHandle) => {
@@ -684,7 +717,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
             const sigma = paintLayerBlur(piece, spec.layer, pose) * scale;
             // A stack blurred outside the pose holds one layer (`paintStacks`).
             if (sigma > 0.01 && !similar) outer = `blur(${sigma}px)`;
-            setStyle(element, last, "innerBlur", "filter", sigma > 0.01 && similar ? `blur(${sigma / Math.abs(pose.sx)}px)` : "none");
+            setStyle(element, last, "innerBlur", "filter", sigma > 0.01 && similar ? `blur(${sigma / blurScale(pose.sx)}px)` : "none");
             if (last.colour !== pose.colour) {
               last.colour = pose.colour;
               if (spec.kind === "main" && piece.kind === "text" && (piece.fillAlpha ?? 1) > 0) {
