@@ -38,6 +38,11 @@ import { reactionSticker } from "./reaction-sticker";
 import { keywordPop } from "./keyword-pop";
 import { calloutLeader } from "./callout-leader";
 import { cursorAction } from "./cursor-action";
+import { columnChart } from "./column-chart";
+import { shareChart } from "./share-chart";
+import { placeDate } from "./place-date";
+import { notificationStack } from "./notification-stack";
+import { comparisonMark } from "./comparison-mark";
 import { statCounter } from "./stat-counter";
 import { radialScore } from "./radial-score";
 import { progressTrack } from "./progress-track";
@@ -93,4 +98,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   keywordPop,
   calloutLeader,
   cursorAction,
+  columnChart,
+  shareChart,
+  placeDate,
+  notificationStack,
+  comparisonMark,
 ];

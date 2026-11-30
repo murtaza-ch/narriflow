@@ -38,6 +38,11 @@ import { reactionStickerProgram } from "./families/reaction-sticker";
 import { keywordPopProgram } from "./families/keyword-pop";
 import { calloutLeaderProgram } from "./families/callout-leader";
 import { cursorActionProgram } from "./families/cursor-action";
+import { columnChartProgram } from "./families/column-chart";
+import { shareChartProgram } from "./families/share-chart";
+import { placeDateProgram } from "./families/place-date";
+import { notificationStackProgram } from "./families/notification-stack";
+import { comparisonMarkProgram } from "./families/comparison-mark";
 import { statCounterProgram } from "./families/stat-counter";
 import { radialScoreProgram } from "./families/radial-score";
 import { progressTrackProgram } from "./families/progress-track";
@@ -91,6 +96,11 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     keywordPopProgram,
     calloutLeaderProgram,
     cursorActionProgram,
+    columnChartProgram,
+    shareChartProgram,
+    placeDateProgram,
+    notificationStackProgram,
+    comparisonMarkProgram,
   ].map((program) => [program.family, program]),
 );
 
