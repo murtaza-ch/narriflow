@@ -33,6 +33,11 @@ import { quoteFrame } from "./quote-frame";
 import { offerTag } from "./offer-tag";
 import { arrowNote } from "./arrow-note";
 import { awardBadge } from "./award-badge";
+import { countdown } from "./countdown";
+import { reactionSticker } from "./reaction-sticker";
+import { keywordPop } from "./keyword-pop";
+import { calloutLeader } from "./callout-leader";
+import { cursorAction } from "./cursor-action";
 import { statCounter } from "./stat-counter";
 import { radialScore } from "./radial-score";
 import { progressTrack } from "./progress-track";
@@ -83,4 +88,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   offerTag,
   arrowNote,
   awardBadge,
+  countdown,
+  reactionSticker,
+  keywordPop,
+  calloutLeader,
+  cursorAction,
 ];

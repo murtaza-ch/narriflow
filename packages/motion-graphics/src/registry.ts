@@ -33,6 +33,11 @@ import { quoteFrameProgram } from "./families/quote-frame";
 import { offerTagProgram } from "./families/offer-tag";
 import { arrowNoteProgram } from "./families/arrow-note";
 import { awardBadgeProgram } from "./families/award-badge";
+import { countdownProgram } from "./families/countdown";
+import { reactionStickerProgram } from "./families/reaction-sticker";
+import { keywordPopProgram } from "./families/keyword-pop";
+import { calloutLeaderProgram } from "./families/callout-leader";
+import { cursorActionProgram } from "./families/cursor-action";
 import { statCounterProgram } from "./families/stat-counter";
 import { radialScoreProgram } from "./families/radial-score";
 import { progressTrackProgram } from "./families/progress-track";
@@ -81,6 +86,11 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     offerTagProgram,
     arrowNoteProgram,
     awardBadgeProgram,
+    countdownProgram,
+    reactionStickerProgram,
+    keywordPopProgram,
+    calloutLeaderProgram,
+    cursorActionProgram,
   ].map((program) => [program.family, program]),
 );
 
