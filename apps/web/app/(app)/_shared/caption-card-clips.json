@@ -1,8 +1,8 @@
 {
   "cards": {
     "anime": {
-      "hash": "16d5cf29b6de80794030458c0e80e9f12a071db969dd7913d985152cc2a2664c",
-      "assetHash": "6a9a85c0c8845df4bf4c2226d166f2cfe2f3db75fc1d33c78aa668ee8dd540c6",
+      "hash": "2cf11fcc3644ded8d5c3134d21e14b2089cf08657dbd3f3c1e48b452fd9e4b13",
+      "assetHash": "61ed651f296d559f03dbc5c31f1e5abd9082a04c797b7e59af3c72551fb86a76",
       "faces": [
         "Pixelify Sans Bold"
       ]
@@ -13,114 +13,114 @@
       "faces": []
     },
     "arthouse": {
-      "hash": "d73047985b7130f774d28109a410c37474ba2b1c83fbd25127f6fb4043df8509",
-      "assetHash": "8ca0b229fe4a4f604667e94d7ecc5112910a9cdf2998e275b7f3aa91d4849227",
+      "hash": "2c1d7a9f554351bcb76764894e9ecf14853d78e807f295329190af8957971a53",
+      "assetHash": "4d7d5638cdb0800abcaf839dcf28f3614bf8601a2ca3ba2516a27af71949483d",
       "faces": [
         "Big Shoulders Display Black",
         "Shrikhand"
       ]
     },
     "aura": {
-      "hash": "ae9278205d058508a505aeac8a7316a3267a8105871ef972c25526cb1a8b8006",
-      "assetHash": "a63bd23e1aeb51ae69458aeb926af5c6529a2555c110420a92c0439b14026dbb",
+      "hash": "15f9c978c2a00da96254852e658c8e29c6b84d18abe783c67fa0ae41be5b3bf9",
+      "assetHash": "05246a4df1bb57023336deed3d62a92c80fd26c58cf8fe5c2814883398732b4c",
       "faces": [
         "Instrument Serif Regular",
         "Inter Tight Medium"
       ]
     },
     "barrel": {
-      "hash": "dcc793d44347c059f11adab90fffa920e5e66d1c824b3f2a5c47a27884803be8",
-      "assetHash": "601c63acc5ce53eef233445fb75fd2fd7bf6238da7da5a134e4b7ad9d8c52297",
+      "hash": "733ea8447384cbe7c5bed69cf840af79415e44df294a5894520d8972b1b30b20",
+      "assetHash": "561f953ee290dd30fa16b2271b976e14a9f84b8de63528bee8ab50fa4d7e040b",
       "faces": [
         "Archivo Black"
       ]
     },
     "beat": {
-      "hash": "00b533b05ff89388095e8a7beb079c3d865d944979b8f276aa6540687399ba47",
-      "assetHash": "08e6c01544e0aa09580de1c156f4d0b28916a8d0177ded9a7eacc2d746b1aa19",
+      "hash": "3ac4d2c84af9d517f2abb277c5758439231225b8fdd1b22b70ad48b81db8437a",
+      "assetHash": "3ef3c0116aaba565de1c938e58052ea1ea1b64a1062adc8a52fbbd79bc9c45ab",
       "faces": [
         "Archivo Black"
       ]
     },
     "bento": {
-      "hash": "76851e3d750ccdc2fcc438d0b431fd23841502a02a3eb9b8a78c579223312ce9",
-      "assetHash": "970d4f680e7e289aa8269bffeeaa5eadd308da3837c48b9240c51539aef4400b",
+      "hash": "f1a9d1881be0458d7afeccbc6efbf4b415e025c7b54de2f990f5f45fe356abd7",
+      "assetHash": "3e334a01266dda4cd621cbfaf29020e3a0f11904e50a6e356297af8db5bcc8d0",
       "faces": [
         "Plus Jakarta Sans Bold",
         "Plus Jakarta Sans ExtraBold"
       ]
     },
     "blinds": {
-      "hash": "b2f72e4550416fb2c986da080f11bf21e16dbb745cc6bb2a9e43e89e28d43258",
-      "assetHash": "bfa8177df71d1b858dea348a974086abe27dbab17fe0c3bbe7746dd986ca5d1c",
+      "hash": "df7a23aa1d8ee22016487a9b88b427ecb8f734da5672362819f88d5e1473b30f",
+      "assetHash": "1259423c438965991f9abae68ffbdc377ecf1d4a0aeaa7bb7bdd2d54c089cdd8",
       "faces": [
         "Anton"
       ]
     },
     "boom": {
-      "hash": "a4a628fc3af73e35c2e4c2f952e13a48ef6771eeba85bf209fab9240f3e23ab3",
-      "assetHash": "5fe5fa17874130377bc0015b967e1259e70fd1a85156b5541f31a65bb694b1ae",
+      "hash": "a3cf44d41f2d8ebfa7ff792402fa09e0e241968047f64cb49541ae374aeb797e",
+      "assetHash": "1cb164d04621eb9d4058034d6e4decc136f8b3471ceaed4b65e229fb9913b4a2",
       "faces": [
         "Lilita One",
         "Luckiest Guy"
       ]
     },
     "broadway": {
-      "hash": "e74d8e640af280afc563a74b31d54a7a053c05afdcf90b0d724425124d0f2f90",
-      "assetHash": "006840a02d0955516428a8b46e2b5ed4b1c3a2db885233ca7ff53bfcc545dd35",
+      "hash": "54aac7418efa28c99f8eb7b6de70cf7e2a707ac8740e1ea7d418b789b7e2283f",
+      "assetHash": "e17a8f6f3a45dea3f2aa90354e807f3e75ec5e184d87c3a06b0397772b39c529",
       "faces": [
         "Bebas Neue"
       ]
     },
     "brute": {
-      "hash": "1a52a5e50e703502333d7322c65334f365e8b22a985e78318ee6f552f1b671a4",
-      "assetHash": "ddbaae57e537a3f482e9c7f63632696aed91f97ea1a4fc29f1e267e42b769b8c",
+      "hash": "561459af7767ff8a9916de32c5c52b9f71f3d28d40e22779a3685b04205b8f26",
+      "assetHash": "462e6741db15bfff30ede5ac957154e581a7a40329deb962d7964e6affe721b7",
       "faces": [
         "Unbounded",
         "Unbounded Black"
       ]
     },
     "bubble": {
-      "hash": "a4ee8e6240f9a3da825d43d8cfa8baa2082038d46a56c9f35cda1bcc8fb72c42",
-      "assetHash": "3c4ef789a9c4f308af29603ce027f4b0503581e60ee0b66ad33ac3da92b2b45e",
+      "hash": "f4a3bbedad719cfdf7e962a57ba608964b3c4dc9482a3b162a09dd95aef005e3",
+      "assetHash": "f4c559dfe899e6a029ce5a3810d5ff68fd0c17cff0aa3d8c30d4c3fac66a9db9",
       "faces": [
         "Rubik Black",
         "Rubik ExtraBold"
       ]
     },
     "bulletin": {
-      "hash": "ad1c0fe3a7896daaa44849b99581bcecfc89b07c2f5e0f7e6c7810e3d2cc44c9",
-      "assetHash": "476aad754143cd4ed687fd3df8c97cf910fd1aa10d9314573e90fbc7a663f743",
+      "hash": "d9037a3a44d9cb7c5b2307353a6c84e50408102788ade3c68eb1e8f298a5c141",
+      "assetHash": "b9008be73f9136a43ab8e2321d79ba86400f469d3a5d737271c374b41e946be9",
       "faces": [
         "Archivo Black",
         "Inter Tight Bold"
       ]
     },
     "capsule": {
-      "hash": "378a0de791b88d18fd844bc942bd767c073b4fbbd14d806d11b85fb553268a41",
-      "assetHash": "33b41b28acc983e4d93fb80bb3c02999d254b9577ca024d26b3679cf8436cbe8",
+      "hash": "bedf71f11270c0b45e9b158264b87081474623eecece47354b7db843f326e780",
+      "assetHash": "0362fa43f1c8306d09e5ea3b01a2aa54f96966102243567da208fe0127be61b2",
       "faces": [
         "Gabarito ExtraBold"
       ]
     },
     "cascade": {
-      "hash": "6ec26660b3fa1fd937ccb8c0943f0fb4182e3fd1d874d9a20e2f103d72aa28a0",
-      "assetHash": "1b205d742bdce6e296e612471e18218c5a36080036c7b637db9804e46e2865f0",
+      "hash": "a99d7c90f22b3e471eddbfa7b8c54bbc1890dfcfebbc0d54f52697a735db7cfe",
+      "assetHash": "3a81c9c8e7b8b467227460ac652d8bce465ff970318bbcb09c1a2aced5d9e9f7",
       "faces": [
         "Archivo Black"
       ]
     },
     "chrome": {
-      "hash": "279c9883ac59b49ef5e09ac7a266d37ff0106cfafbbb65327ec4f013307fbd88",
-      "assetHash": "ffb95aff0de6049270cddd405cd40ec0907c3af57188384e327362601d6b850b",
+      "hash": "59e7054b112326121faf488c07302e41cbd918a3b856503016562d48bec90c27",
+      "assetHash": "2711242325b4d13c54130209336889956941bbf4e125660a90615cd1501fc64b",
       "faces": [
         "Unbounded Black",
         "Unbounded Medium"
       ]
     },
     "chronicle": {
-      "hash": "4f2b3a9c42c5f15a6518e2cf3ad86dc5843121db70d70bdcd01f48f77b9b8038",
-      "assetHash": "a46761f8402064e8ffc7df4313ff762fbd808079b52e13f8a45ab385ce639b16",
+      "hash": "3053f3c30480dd8af298a034f771459d419f94baeb44dff7a929981c077d4fc9",
+      "assetHash": "dee28a0a8d98bca18c349520170baf9ee9c9ca57adf8de766966d6875a0f84c3",
       "faces": [
         "DM Serif Display",
         "Newsreader Medium",
@@ -128,23 +128,23 @@
       ]
     },
     "combo": {
-      "hash": "48978ac7e6c91ea27236a32fbfabb9ed2a33908dc13bc553fef60d5277e819c8",
-      "assetHash": "5c5da330a8f400b533c003558b08d2864ff0ee5144039cd8883e6cea00e35eaa",
+      "hash": "c9350bdaa33415d547121503ed999f57f84e9855c33597d6a8f6628395abbac4",
+      "assetHash": "e2e48c18fdd3282a364d0797e649828813bee386e0a6bb6e5c03c52114384869",
       "faces": [
         "Archivo Black"
       ]
     },
     "crosstape": {
-      "hash": "e0dea066c194fd958b5739f7f82cb901ee3a14b5f3909e6a596edee1c3db0a6a",
-      "assetHash": "fef8b84f12bf0e30967af17a55210d9958f610fe660c852081983434c016bdb1",
+      "hash": "994b999e6ee72b1e3cf95bc81e9adc533604f73de82afc2a4450cadfb40e2fb6",
+      "assetHash": "0e684e1a945e5b728fe0e411f98a6219b31cebfd23a0ce3f5723a5afedb948a1",
       "faces": [
         "Inter Tight ExtraBold",
         "Inter Tight SemiBold"
       ]
     },
     "cursor": {
-      "hash": "dbff42e1f197998197f97c12523fa46dd0246a14d43977f5529748a7e29ffa1e",
-      "assetHash": "f0d4886d345c3dd81ff43f5cdc3adc42bab468bdf955761a97e00a03caa05af0",
+      "hash": "8e5282c8db7c57e61dcc5f0bc6f1533ca3fee548c5945c110793902c8648f558",
+      "assetHash": "a57504a3d71b35162248475547d2b94337827eed9729c6df1c9391b998631316",
       "faces": [
         "Instrument Serif",
         "Inter Tight ExtraBold"
@@ -156,38 +156,38 @@
       "faces": []
     },
     "dialogue": {
-      "hash": "5ef262f8f77ecfcad6d5575e3f6115a4f2f5364adeafd6f67b4e1eab510141a6",
-      "assetHash": "73c82f302bad2e77aa9fd166469320496b6cdb6feda5c916c5178d838245b66f",
+      "hash": "68dfeb6eeebeab3f5ecd0aece4195c219f6b83400b9b12afdd1e4cfaee97fc60",
+      "assetHash": "ef1f8b40604e0953f2f6667d3a72a81b84cc6baec772da2a1679471c52cfb92d",
       "faces": [
         "Inter",
         "Inter SemiBold"
       ]
     },
     "diecut": {
-      "hash": "f21f9cd2fda5c2efcd7318c5eb14ba0256b25242fd77b9a100aa5038ef37af5b",
-      "assetHash": "75e79e6a7b7cbe2c113fb6ab77075a4f3182594b0920d1b4cf15a6109740a372",
+      "hash": "ced0a9162151d0015b3656ca7bb0fe9e8a4656af81170a25049e086be05c6045",
+      "assetHash": "92fdf80716151e99b8128a6a69a23f2ba38bebad865940949a3bc691ca9beae8",
       "faces": [
         "Titan One"
       ]
     },
     "doodle": {
-      "hash": "fd45c6e47ad512fa8ee01388e1a6306dd2cd4632a36b94f0a229f6c39eb225b5",
-      "assetHash": "73a77c56a1236b6f9e3c6f1adeba33359a9c1a4a3471f7f65848e37f73044164",
+      "hash": "8bd3cd046441add203d0d4d4c249cb8fdf8167e51bd0c854560a6197dc8e1d0f",
+      "assetHash": "dec6e32c35149c940bd3084eb0b6ba156e429def78271c985ee2a89a85f6c19d",
       "faces": [
         "Caveat Brush",
         "Permanent Marker"
       ]
     },
     "dossier": {
-      "hash": "11e6e02cdd84b165f98ac7c38816e68fd57e3bf1daaa5da1bea78d08f696da4b",
-      "assetHash": "08f764364d95b6be485ad2cff61cceba4331425bb0409afe0182efcb927bc7bf",
+      "hash": "1c0d27959fcc6f046bd94a9e1d550b466def04d17e0194ec7288766a5e2ef2b6",
+      "assetHash": "241406bf380e8a06b5faffb3ba26c6fc69a66dc16c8222656490c69c4d40a444",
       "faces": [
         "Courier Prime"
       ]
     },
     "drip": {
-      "hash": "e0b581ff7c30be06ab35ea3e7f0e0d03d02de2f2c425ba00339d44e9834b3962",
-      "assetHash": "9d97f46e445a70d0f33be36a401addc3304dc99b8a203290f2af468325e172de",
+      "hash": "7f0ab69d108f349a28dcd6b9173e28bf45bb69cc2c2c1d43325029e8170a7e53",
+      "assetHash": "22ae306af3b2c547c2b0652b6bc82225c93ee180cc1ad670249cedecc40ffccb",
       "faces": [
         "Knewave"
       ]
@@ -198,23 +198,23 @@
       "faces": []
     },
     "flap": {
-      "hash": "bbd6018c2ad53bbd2a23d6e7f5350a494dbf425b2fa87f92f5905b16a993c9db",
-      "assetHash": "833d1da25d584c651981d93969c90f05efaf2670f850d5bace2bb4c76fb31e59",
+      "hash": "ad7b36d9dfd0c549d6ddb08088cfb55c745fe9c2d25e73f7740d2a7461525da3",
+      "assetHash": "ee7012930dd7a68e095f90545709cfe98a7ff48b61495b86f1ba9753a18bc8bc",
       "faces": [
         "Oswald"
       ]
     },
     "flowing": {
-      "hash": "8d518b7e1f3cc30b3d302b906492d40cc404c9687ebba257c43e314bfa240e4d",
-      "assetHash": "690735f4f4781c827f150c404cf46318cfc2383c2754a51e981e6f96a3fd378e",
+      "hash": "26f22f30f3ec7392f74f63390fc5e1757041bfd4f4f4904f358646fe6841cf73",
+      "assetHash": "93663fbc018d11d6b92071a06e2f1f9d977eacc916b20b844768f45574ff7faf",
       "faces": [
         "Archivo Black",
         "Inter Tight SemiBold"
       ]
     },
     "funky": {
-      "hash": "59ce7b9efb842d5867640e02b8a0b3389962865242488ced20715ac90326ee1c",
-      "assetHash": "46d284051ed718fbcb6efe9e5e9574bcb82ee7f242f6c6ac666437ab5a3380bc",
+      "hash": "9ed59da91f06dd68ba2c38cb07ae68eec1393404134532df86057a3127c311d1",
+      "assetHash": "5e1e5c943df78b3c04e1f6144bbb2f085f4a01828323a72343d0d285390e3d83",
       "faces": [
         "Alfa Slab One",
         "Caprasimo",
@@ -225,15 +225,15 @@
       ]
     },
     "glint": {
-      "hash": "6b76598e2d07cd1e2de970e54881b3cef28c3ac82a47212ec08341ca31df6469",
-      "assetHash": "66bc3f8ada6e6dcf6757347338ef81f16743b72667e6e3cb4c528efd30ac9e96",
+      "hash": "5b30c24fc7e4ff5abcae7be9b4d4194204faed6eeb1256366c9a7a0fe3b7c24f",
+      "assetHash": "fe359c9ca39f7a28c213f0746b57a06fd0964f901ee18df905d18118ac8d3e8c",
       "faces": [
         "Titan One"
       ]
     },
     "googly": {
-      "hash": "644113df5ca349c9b52258bf4afe72204b7fabc30bd4696851137afb9a96f317",
-      "assetHash": "6ff6d0af2c4444d56f3e198b5a36e90b17d86e852199855599bc48770da99c47",
+      "hash": "4595d1dce8e6d8880262e90a521505194f1f45cdbed1180973e5243e462dea7f",
+      "assetHash": "5e177957576c7c9e13a988e99df4fd94cf850865ca43100015dc93cff60024b6",
       "faces": [
         "Luckiest Guy"
       ]
@@ -244,22 +244,22 @@
       "faces": []
     },
     "gumdrop": {
-      "hash": "115275302da12ce155a343898f88dd6b2c4b7cefcb23f7ca92b07c9e9c45654a",
-      "assetHash": "0e4249d5dcceb6ea533705fc07b3abb5889e9f551fc11b0545fc3cde8b7e97db",
+      "hash": "7ba83c8f141d0d35f1dd340edb00cb964744780098526a5974aa84db6fc240a0",
+      "assetHash": "8110ad96da62599d8e7ca5137aaf24be5bbdc4bfd5fcde20f234457f7306b140",
       "faces": [
         "Bagel Fat One"
       ]
     },
     "halftone": {
-      "hash": "dbcc5baaa15b3fe6a7234ffb5fcea35127f2d240978df4bb1a3ca5fd42183f54",
-      "assetHash": "518d7cf4742c1030f13fb3263e3709befff79380c2998f3a51301145779ef622",
+      "hash": "9daaeabd30c3be3328192ad5f3183ce7edc1e325310a740e6649fb8ca013ad1d",
+      "assetHash": "9d9958b59577da5fd74c0b10f4dad0824b87be6c13e86ffe9269a3d0227dbfee",
       "faces": [
         "Pacifico"
       ]
     },
     "handheld": {
-      "hash": "7f8cc9158d3eb6b226d1234fe4a693ed1d2ee296d0db29ae2076285be32de3ad",
-      "assetHash": "3df3232fe8645cd491b7f19c55e592da747ff893135d63997aa3e41c2b3d75fc",
+      "hash": "5727751f776e349c807778e60025ddfd93546dbd9a079bd46b044bc6add1ea07",
+      "assetHash": "5b67054706a3d249cfba7066df29276bb43358e9b945b3d2c2d2ce9f38dbade2",
       "faces": [
         "Pixelify Sans Bold",
         "Silkscreen Bold"
@@ -271,46 +271,46 @@
       "faces": []
     },
     "heft": {
-      "hash": "a5d4503cc6c475514dbada432b60c4b76dacd1408cb9724990f59d03f22d5c76",
-      "assetHash": "e0f9e463a3906999e1663646b9d4ac1edf9516ca32eb1389874fa736455ae598",
+      "hash": "d34a1ad118afa91bdb9aac94419158a1d7944d40d8f7b337939578d0ea1bd6ed",
+      "assetHash": "6d5e14e847693105d9e09a025d80f38ad0dca80721b729852e798f966bb5ca7d",
       "faces": [
         "Lexend Exa Light",
         "Unbounded Black"
       ]
     },
     "helium": {
-      "hash": "e7610716928073912a17da15d8116d2c7ce3725df253f8ac3f4ca449592b4b73",
-      "assetHash": "da9b4511200898321bdd0a110fba88a1da24b8b49cf0dbfa5e9cbbdb8aab32ac",
+      "hash": "45f0c99c42c8ba778e5737805d7d7f8c8bc32b68cb31bf4ee4e0e46239060efd",
+      "assetHash": "383ec5f4cf40c95685549657f78a23dc6654ffe9ed7e744e7377494c143384a6",
       "faces": [
         "Fredoka Bold",
         "Fredoka SemiBold"
       ]
     },
     "hollow": {
-      "hash": "3c3c4fddf7b3d2041d1fe9c749e308b81b9c827c3414f7098a70d76992fd415e",
-      "assetHash": "ea239840d9045444642bdd309e645ca21e226f2a0e8464858573f86b28c55aad",
+      "hash": "e8ad9d1bedc94fbb7c422fc5cd07e9f44714021820ee6e690a43fd6c71032421",
+      "assetHash": "17e1cc3b46152ba441d59e27578f098975586a620e5bd761f6ad389b782adeb9",
       "faces": [
         "Anton"
       ]
     },
     "horizon": {
-      "hash": "1b2e4f65213fa8aab302261e9f9e11fe25f391ab7608d4d52cbd1e4d95e27703",
-      "assetHash": "5df2a320108546f1730876e3e043f0b770d4c174f72ce86a2d2203654b91f776",
+      "hash": "44e4f67e978517483a0048fafe5ec50430e15ebf1e3e8b1678b68aa7ef710cbe",
+      "assetHash": "8c16de5ae5440d2ce113c3ac412f25baba2a9de7b348b13cd182e06fc6df845e",
       "faces": [
         "Orbitron Black",
         "Racing Sans One"
       ]
     },
     "hype": {
-      "hash": "a9834678f8168dbd0c737f7ae96621cd7bbf58286824f14831c84a5ea04fbe9e",
-      "assetHash": "6812362034f8a955c88b01a8ebb223c17aa2a393f0e764252dc205e575d80705",
+      "hash": "39a327c9fcfe31704ca91101205cbe9e800899be82bb270c9d654f4880a3f4da",
+      "assetHash": "04a3c9344e69b4d87f472d25c144c15670dd86f3281c68713e281dc2eae283ff",
       "faces": [
         "Barlow Condensed Black Italic"
       ]
     },
     "index": {
-      "hash": "402ad4d744735f7518d81e0ad24e89603c071ce724ed0f2439c2c486441efb01",
-      "assetHash": "ac60313a1288795bc31db9947bffa92fad6c000aea5fbe87650afd22136887ce",
+      "hash": "1f237cdf8f76b40265434babb646befcbfc29dc0fd3d7c0794c3c4f4132df033",
+      "assetHash": "faadb0978fa8daef29a8c1cf112e936c3339a250c398b7dbce0cc04ad71fb0d4",
       "faces": [
         "Inter",
         "Inter SemiBold",
@@ -318,8 +318,8 @@
       ]
     },
     "inkup": {
-      "hash": "82c30bd05c0d46e580adf15f34d121992899c24acffe423e9b23bc4b940cb68a",
-      "assetHash": "49e42faf06487eebb8aadf58ff1cf67307c7a6de4198b13e0a828f14bb586b36",
+      "hash": "339e60a5cbc4b8c5d0a81634fee718c7d9890b79f949f8111901045177873efa",
+      "assetHash": "8616505cd3e0908e7741eb12b9a1763d6ce6e1039a1c0dbd624be4a62b1a191c",
       "faces": [
         "Inter Tight ExtraBold",
         "Inter Tight ExtraBold Italic",
@@ -330,44 +330,44 @@
       ]
     },
     "keycap": {
-      "hash": "a2c0351146a85655dd19a9cf8635ea39748caa9cd554d044423845909ed2a3f5",
-      "assetHash": "39f412a7ca837f547ba8dabad594ba16b7f93576c3016e36edd880d9ca6cb07a",
+      "hash": "edf053c9743214fd5d8094172e20f7d94d382154109a22ebc155a438fb1d8e52",
+      "assetHash": "7188848e8464c3ce24f2e6d949fce4705526665fd816a546d4911b982f6db597",
       "faces": [
         "Space Grotesk Bold"
       ]
     },
     "labels": {
-      "hash": "0807b096871a3b66d95d8f2670096ea150c3f1d9345b867250e9bee5d233bb76",
-      "assetHash": "20a8285f99b5a857752b995c05758ed45bc4bb6fa418b423d8799fcb3583b06e",
+      "hash": "70b63228f96edfeb181ac46e3718abd9e305e14c8432d43fface2fb6eddfb6f9",
+      "assetHash": "74dc565b792380fcd5146f8124c588f1562097f6fd52a4d5b0f0e4e8a54f4bec",
       "faces": [
         "Montserrat ExtraBold"
       ]
     },
     "ledge": {
-      "hash": "d6a5218e3f741b908de28d79669d9c6c0bbec238e7ccf5bec5bfefb1630a5d52",
-      "assetHash": "99f130275817f1d3d1b9f7addac08429dd37e9e54a4c38070c71a50ebbc82d15",
+      "hash": "a9a9992a08ad8ab4f773e235a496a8f8d2345d743420642916cfe6ef7a241c85",
+      "assetHash": "4a502da7a15a5e7c8f7451508b2ff61bf156c698458ede1873a39c881c01841e",
       "faces": [
         "Anton"
       ]
     },
     "liquid": {
-      "hash": "d1ccd83651adc2ee6574d73887e7d80efb9f151ee1b416a69f4d55ed40178b2e",
-      "assetHash": "a1fd3a5e7b37d4b961259fbadf26c509960f7b6113a92f6f08593e0d8b774075",
+      "hash": "43c68d67ffdb210246254be45380df250ac842343386e0fea1ed73a0519579c9",
+      "assetHash": "31587724a09d5dc5dcbca24657fb5b0a884ac3c11d2d0c0bcdcc569354d27b04",
       "faces": [
         "Inter",
         "Inter SemiBold"
       ]
     },
     "lyrics": {
-      "hash": "2d3e8c98ca84b24b1fe4f4db386ada7e60c693502eed59a802efcfa92ac7c48d",
-      "assetHash": "5ab78a3aaf2a631f55a11fce58f1e6d55e7bc7b4d1a1550658b96c84403daf4e",
+      "hash": "48e1d39b99b8e7efc0adfc48508442a108e30b723c79653cef35b93c9934180e",
+      "assetHash": "7893b7d7cc5509791c1a656bec489ec689aa8babdb5a55eccf5e6ac1cd366932",
       "faces": [
         "Inter Tight Bold"
       ]
     },
     "manifesto": {
-      "hash": "2b040fbef1d5c72ed6b755b41280c4a34e70ff8cd5cb8617e239ba32b06431c8",
-      "assetHash": "662b854cf6845541a92a9a3f6854c17677371e0ff0f05868d13a27beb9b727a2",
+      "hash": "b72980f45085e216a03054229616aedea2ac975ccebe00b1a8798fdeb1b14d8c",
+      "assetHash": "b27b387a9c5dba7927542fc38db4ee01492977658f032ed13f4b083699194e7c",
       "faces": [
         "Anton"
       ]
@@ -378,16 +378,16 @@
       "faces": []
     },
     "marquee": {
-      "hash": "818e6454a23db2101ffe3c5f1d6d8c9eb6b4b0327c2447b0c914e95ca9990b46",
-      "assetHash": "6681c8a7e6cb9014e629c026f893b1ce4373e8efe690f5d53d6a79a72810481e",
+      "hash": "280a4fc108df81e6cfe61f1873847dc17315567ec903969b1d68a64a6a28b79a",
+      "assetHash": "2f161f6dbe7a38a8fc4120d47ea6441d2d5699fce9408230c1d17050087dc6c6",
       "faces": [
         "Lilita One",
         "Oleo Script Bold"
       ]
     },
     "match": {
-      "hash": "ac3da0164e7cc3f1d1413a152b3caef35d3f1da12c96eb16d9ad6a591584f66c",
-      "assetHash": "2b200e1768be8c4f9272421023cbd84bb8bd331fe3af395481e7bb784983d29a",
+      "hash": "662816be8a931568f84793c13192a43aa162926dda3f55d752c6cacd995d1f3a",
+      "assetHash": "156a6c7c6d964bc7088af43df5542d37c48ec4121873892798a3febb1e91554b",
       "faces": [
         "Courier Prime",
         "Inter Tight Bold",
@@ -398,92 +398,92 @@
       ]
     },
     "mdrn": {
-      "hash": "ebf0450678fe661a541c6880a485f3a53fa838098befb6aa3f25a6b193223c78",
-      "assetHash": "c892c603a44a76819a89ad185b7bc9aba12eb45de22290fa7140909a5cfd6123",
+      "hash": "0ab833539a92864311aa3f4202600a40d97e927ad0ce0d176345ed17c3d41135",
+      "assetHash": "3c542aff9f11cd5dd23b94f60e81dd093b4316b46c5c51c8d82c5b5450663156",
       "faces": [
         "Archivo Expanded Black",
         "Archivo Expanded ExtraBold"
       ]
     },
     "orbit": {
-      "hash": "67df4b83573b2e51e591536dc5e2f8f7f3626ac6e9e1c5e551fe61da006d20ec",
-      "assetHash": "549802690ada80407cfdafbee9f330878fca48705b75b8e1f4436f948ef31a8a",
+      "hash": "133801e9e114fff28d3d3d0586b9376d72371d30af894d2e6990ae125897e9d0",
+      "assetHash": "0a5b1bd6e4c52a8261a5b5fdf5525e28ecc20c7931db4caab94fba9752a1e9f6",
       "faces": [
         "Inter Tight Medium",
         "Inter Tight Regular"
       ]
     },
     "pentool": {
-      "hash": "3f4cedb444270ab32bc88917f7415ab9b398d86021dfe5c527e70cb00daf62f8",
-      "assetHash": "dfbc5e128acc6a7c6867551e80d969d6e727fea986826776933135eea7efff4c",
+      "hash": "5caf626abe38e8fa756e295656d1e1cbdecabcc12721860a07f491c50b4ab8c4",
+      "assetHash": "360d7cf0a3ff92cc640230b12375aa8d484554035227f2b4de48e76a8f649112",
       "faces": [
         "Sora ExtraBold"
       ]
     },
     "pills": {
-      "hash": "c2559ba7cd3e367fdfbf7b94cdcb91edafa21ebac8bc4cb6bcc6643af7a570d8",
-      "assetHash": "d21d057d306450aadb783d90b229cd739f7cee4881c3de5db9ad674be9655101",
+      "hash": "7867b1157c86eb173967660e08678bcc5096bb4ded988ab86482cbe95dcbbc5b",
+      "assetHash": "a380ab22659ffd122a269b3988c28c4beeceda23bf0512095e900a603e1ea292",
       "faces": [
         "Manrope Bold",
         "Manrope ExtraBold"
       ]
     },
     "pixel": {
-      "hash": "d5b1cdd8b0abed7f258bb189fee2b2e58092310f533996c649f3636eab708cba",
-      "assetHash": "70980f041272ad19d0a140f6d1da02547598c04a092beab328a58b826164a1c4",
+      "hash": "933e270897edd953f4de6a26e78f72797e1641a0f9aec0f4a7519d5322a5a2d8",
+      "assetHash": "5c1a4cdd7c291de82acefb25522bbe17847e0e88009fcd0768209494ee078d0d",
       "faces": [
         "Silkscreen Bold",
         "Space Mono Bold"
       ]
     },
     "pixelpop": {
-      "hash": "53a8bf7300aa4c41ce82dee84ec7e0e607ebeb45ff09f229d463b6cea23f20b7",
-      "assetHash": "4faf090221753e5b3269f8a4d0e53875dc5e8b66f683e60d93570cff7e28b1b1",
+      "hash": "1407de7d41c6c696c7c7df2b94f6a63a3e11c14b6a031507d6f368938f8e387f",
+      "assetHash": "a66714e4ccaee8eec1eaa5cbfa618aabe03a5e96b0466252702a8cd35d0b08fb",
       "faces": [
         "Pixelify Sans Bold"
       ]
     },
     "popup": {
-      "hash": "44c810e3316e056322fddfbc0b8940d0b08c96c06dc73b5e199e90da555f0fa3",
-      "assetHash": "fe4ebe3b13252219215830f3867335d79b8b7adfdc7e402d8389e0ddc3e09e34",
+      "hash": "e13fecd82849405d2a3fdc68534ccf8a3816459bbe3a8d3bec53f46e7b33bccc",
+      "assetHash": "0b6e2779c2d64f85dbe23576eeab5dbeb7a883ae8b8d01e345bd728a39d51f57",
       "faces": [
         "Chango",
         "Lilita One"
       ]
     },
     "premiere": {
-      "hash": "e2729e77c7e3b45b59fb820a9ac2c6962c18e3bb153ec70b846525fb122352b0",
-      "assetHash": "c3c6921cc0033fcef8970da7f5a005a964f6fb1c4a0f5c7bbe1f90ac8cf639fe",
+      "hash": "5026406a9982a2c21dc4b481ec777e669afb24117943dcfe21ba268a8f82d5c1",
+      "assetHash": "603b99c757228b1709cc2d399e02eec3212d12c81ec9d034c8eddeef53879125",
       "faces": [
         "Anton",
         "Yesteryear"
       ]
     },
     "primer": {
-      "hash": "e83256839f4056ede9911dda16a33dc5cc21e7561782909d628e9c1f7259bb05",
-      "assetHash": "4106fee46afd56f6cfc88487c9aa8251f89943d12e4753d9871626ea8bc85d6a",
+      "hash": "de3a56a30f6f62acc2f31d69b74b65b211630eab13ddfcecebeb6167308e9ec7",
+      "assetHash": "d2626e5a153a17095f8071269c6222d829f13d73d2f734ab68e508368764da74",
       "faces": [
         "Archivo Black"
       ]
     },
     "punchline": {
-      "hash": "35b5dc3a7a7ffae4a3bdf1ed7b6352b53fc029ae20f597e2bbe19ef221a1fd81",
-      "assetHash": "5f2be76d91da34a1fc8a445dd6f16288e7658778633b946e1d73bb8f8c7f9d5d",
+      "hash": "a24d1d0550574a97678f305cfc704a7ddacbff4ad5a3356c9d588e8391ac9630",
+      "assetHash": "d0336667e53dbbaf6a1114cc197bcb23cc6591609e2ca689390c2e1bdc1a1ebf",
       "faces": [
         "Lilita One"
       ]
     },
     "rainbow": {
-      "hash": "2a29b9e1e15c96f64fadc0a7b3f7d4481bdd8a7079ea05c90ff8c0c5f62d1293",
-      "assetHash": "659a79a33aa86b8f27eeb87cfde49e773fa532939bd1d4897dd0df73bdcb6451",
+      "hash": "3ce9d23dc096abbad6e6999e448ad377ecbbccb0fa79a49d9bb67ab3cad8ae91",
+      "assetHash": "00915f559ca5cefcfcfdecfc65df2f78c6852baa00b3f134627122755c4a2c9e",
       "faces": [
         "Fredoka Bold",
         "Lobster"
       ]
     },
     "ransom": {
-      "hash": "ec71222af971dfa203382ee705f70449c4f61ad126aa1b64f52f2d56f47ba1e6",
-      "assetHash": "1efde6deac35f6cbf14582ebcb1546e22df5b6a681b31612788b914b342fb200",
+      "hash": "5da48644bbd038b8bd3d0d21e652c5aa6f5788b957313b013a29ab71d31f9842",
+      "assetHash": "03e444bf00b48b32d96f89442a7acac5b64f26eaa9cba2c3eb5ae57d92ca15ba",
       "faces": [
         "Abril Fatface",
         "Alfa Slab One",
@@ -492,111 +492,111 @@
       ]
     },
     "receipt": {
-      "hash": "36a4779966914b531583e647cf518bbd48cd59ac84260547a41735896bf84f81",
-      "assetHash": "601b59a9d25ca54773cd143487db99cd04035dc8fd25b9387f27067f9693985f",
+      "hash": "bfe9851f2e18041a36bea022eb3347cecf1bbad5dc9841cf162f2908c1e13421",
+      "assetHash": "8c2a4bc89ac6125945475f3766243562867377b10af3886db0b4735527f096c3",
       "faces": [
         "Space Mono Bold"
       ]
     },
     "reveal": {
-      "hash": "7994e83eb089546d0d57ec1f95aa20124547967b17befa16c93e254a074e79fa",
-      "assetHash": "a9bd0de5b3135e88ec5f7726072b60be93d4c4f7e3d2cab1fd80463bfccb5304",
+      "hash": "112f094bbc82772835db2c4d69bac1237443de8a2509faf00e0a717b35bee24e",
+      "assetHash": "2ba8fe615177eb4757824ae2d8f9d76dffaaf5e09397a759b20e7b0a9040c262",
       "faces": [
         "Instrument Serif",
         "Inter Tight SemiBold"
       ]
     },
     "ripple": {
-      "hash": "cc3dd73573cb8849ce7ef17fa04f4ba2ee755a9f86cb8d0f00d891d5d95b00cf",
-      "assetHash": "057b5d46c840d8775c29ed23b142e91bfc5dfdb01467e191c6d867298f11b8f3",
+      "hash": "47fac1a9ef47624654e00e12d44162add7f3e1e1adfac5174c2057004e05c134",
+      "assetHash": "26db6c722567fc63d90ae7c60731989161d32cdbd64adda99c544da29f795d4c",
       "faces": [
         "Fredoka Bold"
       ]
     },
     "scribble": {
-      "hash": "d7487708526fcf409c324d9a041b32f6b184c7a4d0d81c8ce6db0a28a143d624",
-      "assetHash": "faa908efc72fdf689b561344cf88d97d9eeacf93146434284ee4e9d0ec3e33a0",
+      "hash": "2f7cd993e38481d214c333fe0fbb1505a312109ebad20df3eae41d647395dc24",
+      "assetHash": "bc20f7494f11dcac7a5cda87df92d84f4d78c266590849fb9c5bf56e9abdc756",
       "faces": [
         "DM Sans Black",
         "DM Sans Bold"
       ]
     },
     "seventies": {
-      "hash": "54e335c178660930052c2247d28b0602e5d6ff8a8640246c3975860ec7a5deb9",
-      "assetHash": "419bab74c5949db6faa075176d9b77c313f833e8127af0f840471d614f301265",
+      "hash": "becf6da514b33c89111bf1076abfaf4d4902a34c5275fbef335bc1c844c23fc5",
+      "assetHash": "1f542cdbf7de8356d0c5e57a599a4afb4507d89a9cd193926aac49b3e12afa29",
       "faces": [
         "DM Serif Display Italic",
         "Shrikhand"
       ]
     },
     "shuffle": {
-      "hash": "3af848bea73835e017e11589ba1cb628ee22b707906f4cab1028651f0b009cf2",
-      "assetHash": "c87b462be2578c1b0394850aad1ae55c165ac6799bb0fb6abfaebce68658200c",
+      "hash": "d1ac1bd99e9b2f9cfdc58aab4ee730dca8a0a6ffbc468d2e43fd083f19ace968",
+      "assetHash": "5e6240b5a99d4c2e9a91bbbd6b4b9b5a59e64fc1d219ba15087260cff052f855",
       "faces": [
         "Montserrat"
       ]
     },
     "signal": {
-      "hash": "682c2eb19d279d91f9b7506face32a37b53d4cc9f64903eb26e748c4963b80c9",
-      "assetHash": "d130d88934b687347705985a417b2613948eefac638c0fe6afaa18035ab7feef",
+      "hash": "4f26b07dd61b4386e4720b041edb4d9fd34aa8585d7d0203c4b20ffe8deb2531",
+      "assetHash": "94faa6fb9f61a22efa4dbe9cc970cf6a09037002b3ab828385005d29a9a88642",
       "faces": [
         "Chakra Petch",
         "JetBrains Mono Medium"
       ]
     },
     "sketch": {
-      "hash": "c995b6afe215ad40f10f7688327b4b2ff0c7912fc9c3aca8eb9c1ae7c83f4669",
-      "assetHash": "a3186c8649e7f47c899577efaafe22c01ea2f2a02eb598ec96ae0abb8c5cdd46",
+      "hash": "314b9a2c153c7c0ee6ac2222cdc00092a242eefb750dfa9d79d69dd24491ad3f",
+      "assetHash": "da55c2c3ea40ea0ae0c3d48b59f4d7d5a6a91c6893c1c2b85618773081704dba",
       "faces": [
         "Caveat Bold"
       ]
     },
     "slab": {
-      "hash": "50b02192129b95818045b68efbf47eb808dd3d4c44d0e62f5264bfe4232f551e",
-      "assetHash": "9c28841177921598d9bc92f76a6e7a575e3c878bcb428a1591f7c68086043e8b",
+      "hash": "93660f267ef6297806f73f1bd9985499ef9a4874d4f11299456f9ccc076d1c97",
+      "assetHash": "1993f61528db811a4ed59782af012ac013c12977ae47a8d04577b664dc047b8a",
       "faces": [
         "Montserrat ExtraBold"
       ]
     },
     "slice": {
-      "hash": "5fb0552b1ac06b141363aa296491df888c788d993a92afce90a013fdaa6b3187",
-      "assetHash": "37ccc265cf10d1cdfc985f9749f0fa2c9ce9f0ce75dd3ecf976787667011c28c",
+      "hash": "12cab9ad706d95512c535d08b907b41e146986cf87eeb7317fe662c45a76b6dd",
+      "assetHash": "aac9063eefccf254a38765866f9959fba117d2ab650fc0f68793df6d736d75c9",
       "faces": [
         "Inter Tight ExtraBold"
       ]
     },
     "slot": {
-      "hash": "d61fd2757b8e66c205ca041e22db6c5b787827ccd21d3c40602d1f5296754c61",
-      "assetHash": "5776c03840ed708e2bd7a79bdd0f3b5d50c751d6a8d6cae1e9e48526cb0665c5",
+      "hash": "5c02062fdb879d423f4137102a0ae107c23366574a710182c304235a700d1324",
+      "assetHash": "d90a5f3a657428d5158de44bb264f51f30c9ccb3b4965a4676afe5ec2ae0f511",
       "faces": [
         "Anton"
       ]
     },
     "snipsnap": {
-      "hash": "8dfe2be78c51d796c875ebd80b523fbe77c2a489831b1ffb43f0c90ed93f63a0",
-      "assetHash": "aa02b895e57fcea47cab9800285256cc0ff6aa0a1dd18f65bb4dc01dae75e400",
+      "hash": "e04b9b25fbe03abacca02b1d06ab034bbabd91519432edd9f02da0873f5ef146",
+      "assetHash": "13ddfeee98b8cfc7f05a4facc61b9ef7394e5a90b8ef460ef601570a2393b556",
       "faces": [
         "Londrina Solid Black"
       ]
     },
     "spine": {
-      "hash": "c0b0a8a0ffa62b7e5ad7a23f6f695c6fbdc01017ecb201be5504edf2a0ff6968",
-      "assetHash": "07962871b02f30ef8c46bbe13585c86fcf010eebc8608f877dc3658703a971ea",
+      "hash": "4eee9b7790ba7f953a2bfabd4663e33f5889ebe972300ec3d7b2cd0785a2e4ab",
+      "assetHash": "0b28f02772a2042d1b6917f3ff43493775c1ce73f63679a252cca61177730a92",
       "faces": [
         "Archivo Black",
         "Inter Tight Bold"
       ]
     },
     "splat": {
-      "hash": "eb8c8b9a77d561226a4c0073aa1924b645fc6f14f54a5e6d36ccda3a61957e58",
-      "assetHash": "bd5a6f13a826c4d3a9e8d244912384baf8d2f108993ce2ba5aad1e07344570da",
+      "hash": "78ef07d2072bd70b254f277392330c059880841aefd0ea1feaeeeee7d2a07fb6",
+      "assetHash": "b49ad52ff903b69b65bd51753c37a681f9b7f49acb1e475ef2e6545210fdcde7",
       "faces": [
         "Chewy"
       ]
     },
     "squash": {
-      "hash": "7b253132954cd603c30dbd848342f585c2cfc34112f8212bc22b994546a73ff0",
-      "assetHash": "54a66f04ccc17232b3d0f0b069d7716eaae8049562af45d8801f0b002f15f43d",
+      "hash": "161f18a3cb81a168970de30473b6c3c2de58b5189064f57c29769d3b8d872697",
+      "assetHash": "1ac656870b089ac36f1da430ba3e426b724dc85c587290a59083366ef713b050",
       "faces": [
         "Anton",
         "Montserrat"
@@ -608,89 +608,89 @@
       "faces": []
     },
     "sticky": {
-      "hash": "de599a0af4837761f2f257dda85b42d6216e8399672dd6c68baa8aba253bdc8d",
-      "assetHash": "aae994c7aef5cef5f19f60b02d09a7368e1e75166bb668a31bc9426718bd1d78",
+      "hash": "213da98e9b9a14e7e7629f1fd6a93aa204db7b5702fc3133eb2adb9d5e6987a6",
+      "assetHash": "6a9ce12cdf87ca44180375ae2448cfaef95344d8e671fc65abe5f09d5270e1fe",
       "faces": [
         "Space Mono Bold"
       ]
     },
     "stretch": {
-      "hash": "fe8aeb7edbf73598b83b392e01ae2fc535d4bcae1b05e39a818506890d721301",
-      "assetHash": "c4070dc188e4ccf0115cb85e008ea8c4e33b38f16647f6ef13e791f8de075a45",
+      "hash": "9d0edae86a0b7d0ce095db100e73d122ccc4785ab666b01b1efb6abed4c22c48",
+      "assetHash": "5ad93d5f6a2b06b1190be259672ba869373b2e9b8545774d21c4403fc1cdc543",
       "faces": [
         "Dela Gothic One"
       ]
     },
     "strike": {
-      "hash": "9c670414d89f23c9f2462cceaafad48999e47181913e00c8989a4527a0deea1d",
-      "assetHash": "b35f68f1f8fa21b2895ce4280f8efa5e990b6dc1e57ab06ec4386067f348c24c",
+      "hash": "db0e5bcecb69b5d1ab1b5144853945faf470c1c980f0c5ffcf567fd47d713db7",
+      "assetHash": "9850a1b309a6243e82a04652dd9f522baa387d2305a6532ba238225c45442b3a",
       "faces": [
         "Montserrat ExtraBold"
       ]
     },
     "swipe": {
-      "hash": "7a2c1def66476f7cdcbb2170d090ee5f3ec42adf5e299e99550fbb9f47d9c465",
-      "assetHash": "6892c511f91b837cdf17cb15caab174180c0653d898fb365592b8ce5467c1a9a",
+      "hash": "f7c2c4e9e7e81f9fcfa9411e7e3b18c6206fdd8045d834a44e0e3a15ee608a5f",
+      "assetHash": "0ca1fa52daaf67ce57548ca468efb84e81ebc93331be8ea9fe95f41ffb9e0bd4",
       "faces": [
         "Barlow Condensed Bold",
         "Barlow Condensed Medium"
       ]
     },
     "swoosh": {
-      "hash": "a0f28c11682da91d2a8b24745c884ef3a2585771c8bac670a7571db246df816b",
-      "assetHash": "4cc30c87cac4706328129c166750b7f9272107a14aff647651a0d35495baf75e",
+      "hash": "37058085d272cd1c4765a584631634e2d9b5c1518f51c197d803ece61a2931f4",
+      "assetHash": "2d8b76b981aef4953554cfea103a3398198c3ffbdee65778b180c3c7b8287651",
       "faces": [
         "Kaushan Script"
       ]
     },
     "tape": {
-      "hash": "a29271485eee35425d8f5164147dff947c66eaa7f4416cfba209734ac1db5868",
-      "assetHash": "fc09f7fbcf95e8da9c4d395ad9ab132e4791ebe6d2c23dc870acc664f2a66aa8",
+      "hash": "ad166689fb6eb949d167a5c9fb5085fb3aaf2e337c89752da7c682b0535aab67",
+      "assetHash": "08145584908148638a25a7e8d5e14e7d1eebb81448057536c9e30e02c591ccba",
       "faces": [
         "Archivo Expanded Black",
         "Archivo ExtraBold Italic"
       ]
     },
     "thermal": {
-      "hash": "c8a27df3506801720ddd9512d950e3363827c6e8a39d6823c848c14a265d56c3",
-      "assetHash": "7a18a26038b4b20d74e1f3dd29d201ba5dd8a332d38a1aef61e7d671040d50f9",
+      "hash": "9868454cb24f788002c760515f13e82c00d7a714d3e95962cd83ac7a75bc8863",
+      "assetHash": "2081f3a226499a4e33c6b3e860bb700402f35564a972df3022a922bf5b678d5d",
       "faces": [
         "Inter Tight Bold"
       ]
     },
     "ticker": {
-      "hash": "032b2e9bb0c637c811337660f3336aa43b393bb4bd002e496077d4c803e7a4ba",
-      "assetHash": "e4dd4ba1c292432a81cf55affdb860ffdd74613a9131be9ddbb3a9c842b4d174",
+      "hash": "4e8d20c3aab907f96f0596add60fb80d92f769e8499e0e9d347a56e42a1607be",
+      "assetHash": "2d9918bd8eee88a683c39f97914da156ea3078a41a4a72915e62664773ff90e4",
       "faces": [
         "Archivo Black",
         "Inter Tight ExtraBold"
       ]
     },
     "tilt": {
-      "hash": "b89d2db7eb35b53a8c0125297d05290a1e87268e0948ed5fe02c6dd2b421f20f",
-      "assetHash": "101692a5e9ee39ecaeea17ba9c0c4bec396c1aa30414ac06c7e93cbba48f00b9",
+      "hash": "560ab9d46c9bb2cceb41c4bfc29ed5014f4a5376c5f9949221b3eac99303d71e",
+      "assetHash": "1b296f779812bf01b4c381e0c296946c09121cd119660174f95f313983592827",
       "faces": [
         "Lilita One"
       ]
     },
     "toon": {
-      "hash": "a65097c545f7b9ef71f3094518215b9b2b5868ef6fab33ce4d38e39de17cdaec",
-      "assetHash": "d9fa04d6532b11f8641a441262516eeaded5c960633935040adc2826c63eae46",
+      "hash": "14a675a3399fd7f4b3a1b69a8777961023faa9a2e2a880925a1dba3b990f9051",
+      "assetHash": "5c57c1966af54b98c1cc7b32cf31fadfc24122be6ac8852a7dfffc4ef5f4ad8a",
       "faces": [
         "Bangers"
       ]
     },
     "trace": {
-      "hash": "78298ed63141121e35156b15b1510cf706bafd54669d249f959903ffac69e94b",
-      "assetHash": "1b0146944e96c5f7c01f6a42f6054b187a5c3a363d4829b210851793a7229f7b",
+      "hash": "f177a78672d6475baf0a54dc0fcf8838b241f30adcb09c7abb8871b9119ebb5a",
+      "assetHash": "f6890c45ed75b692196169c0ae0215dff6f4a3db1340a1567d71e27876129a88",
       "faces": [
         "Barlow Condensed ExtraBold Italic",
         "Unbounded Black"
       ]
     },
     "track": {
-      "hash": "d62eb1d38795c37361d6789e318b58b02769a06fae94c88989e6a9f15920cde6",
-      "assetHash": "63c0be136bb1ed0cbdfa43ffe979c6d1c32928268ff091b81ed91feb2ef1c610",
+      "hash": "8941265b01c0e8e3dd4160741c2ce63854607876386c7ca6d367bf174ed6ab74",
+      "assetHash": "dc2951536b85ad75d51c361b643be6d5c445fb2746e446df0335b0fda738fead",
       "faces": [
         "Inter",
         "Inter SemiBold",
@@ -698,59 +698,59 @@
       ]
     },
     "trail": {
-      "hash": "9d1ba68f536ac71d2b94a9efd4f171ef67fccf0e47784500bee5dee32947c888",
-      "assetHash": "0ace9c43795fd28f92711cfa1b2f210b14149210c80c64e5550af5f7a2c35cb4",
+      "hash": "7ad5c39aa6be99fe6d5a8f19a8b8b4c478d5c11307bde4368405eada29a6a42f",
+      "assetHash": "8166defcf28f65e22d2bf38ad5fafa865796769fdbdf2eb9675bd8ab92b29ae9",
       "faces": [
         "Lilita One"
       ]
     },
     "tunnel": {
-      "hash": "088116cb096a1e2e1f357459f396c7eb7466658947127869781020a603aef81e",
-      "assetHash": "d435284259826c35ae13b4043021e622389ad83460b581af098770c4071c8f92",
+      "hash": "e9dbd23099b3935992602b866624d46793500065ead7113877150a92cbaeb7f2",
+      "assetHash": "67348ea0dc8f5b43f0b95de084db8efe999e10294368c0feabfdc947e9b9fadb",
       "faces": [
         "Bricolage Grotesque"
       ]
     },
     "velocity": {
-      "hash": "6a2e2b8c6f6ce9892919758245fed66501da54f7e00a744eb656369de6364f50",
-      "assetHash": "4c21cee2c518a54f066fee7c9422d344ac2957e609229eae76e211d623a862fd",
+      "hash": "ab48a53d23c25e8bca396b5caf9269b814634e9d22c1642723e1f49b1f426ef2",
+      "assetHash": "f06c98408ba9d4d360fbd1f9038707650c6b8b4f4688fe84b7b4d4f89502a55c",
       "faces": [
         "Anton"
       ]
     },
     "verified": {
-      "hash": "d4fc14be02ac0243bc7f171ee4129bc73014e52b1f5d1832f351c17536497be0",
-      "assetHash": "2b27c27816c383137a8b57d1bf187da57e0acc2e86c12e44c8f21e659d468412",
+      "hash": "baeb8604675e172980acb482b2b6d663ca5cf50357203894934cbfbdbe8f960e",
+      "assetHash": "04834e152ccce6507cfbcdbc4a621c67c0e85c80a4df4d4dfcb703ba26c89b49",
       "faces": [
         "Archivo Expanded Black Italic",
         "Archivo Expanded ExtraBold Italic"
       ]
     },
     "vibes": {
-      "hash": "1779f0e631a913a1029a05d7766097889437c15d56b2235105f68b93a00bf479",
-      "assetHash": "fe6e4f331fdd0c10e1c588a4db30cb1cf9cb8b5e29abc595252a5e856f4f401f",
+      "hash": "9f76e682d6705d2d5682835330e0c54a3e7d29db35f4acc7bc7367aafef49044",
+      "assetHash": "53bac6a07f943e1ad34a1642e1f5cb310a522d7c1e1cab2738870bf7f7145a95",
       "faces": [
         "Archivo Black",
         "Oleo Script Bold"
       ]
     },
     "wallpaper": {
-      "hash": "e026d71f65ee1d3c0d5e187ee8d1fa2b7b1db4e32b308546a266a59f1b9d431f",
-      "assetHash": "823282f45967cd1e0d06e686f4b30d1a1fd2fd5171ff96333eaa9275eabfd533",
+      "hash": "5c432f2e63fc511f70f611150a8ee9f65782fd5b2267c80ad41ec9ec36952387",
+      "assetHash": "36ae0d76181ac8bd670621c57874242066c8c8ea68dd2280a9e1d96789ca13d7",
       "faces": [
         "Archivo Expanded ExtraBold"
       ]
     },
     "wonky": {
-      "hash": "ac42bdc221fe2cd7b3a57d5fb5d4db47b80e1d14cb7b92288a80f3b1c35a595a",
-      "assetHash": "51476a07a7b145fa61c303959f6e644b36bf23aa4a6cb8d0034df6e8995ed3db",
+      "hash": "5621322b38aa2f94ea85e66636685a41a1bdebecadb903c25a98a1615e7ef6a7",
+      "assetHash": "9c67d2532cbbaf8d4535c35fa09f7eb94de7d05887836c83a2da0002b7ab65fb",
       "faces": [
         "Rubik Black"
       ]
     },
     "wordform": {
-      "hash": "8ad8bb13370d32cee53cc8c907e82d57ef4ebc8911aebe757bbee33213d8fcd7",
-      "assetHash": "8ca16f20f625d9b6583f525d0b02b9ca1831010a50a8fb40a20aac90b12edb6d",
+      "hash": "42ad70ead5b2f0429eb015c74c5facf3020d95a1d314059ea8e1bb2de8ae4a85",
+      "assetHash": "e773939b9f11377164766a0a500b6235c9b5dd69fc43d600452a2e5b4004775f",
       "faces": [
         "Bricolage Grotesque",
         "Inter SemiBold"
