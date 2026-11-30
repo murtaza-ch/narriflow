@@ -1,6 +1,6 @@
 import { type PathCmd, type Piece, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { ImageSlotSource } from "../contract";
-import type { ImageSlotWindow } from "./avatar";
+import { type ImageSlotWindow, markImageSlot } from "./avatar";
 
 /**
  * Photo slots: a fixed rounded-rectangle window that an uploaded photo fills cover-fit (spec 2.6,
@@ -93,7 +93,7 @@ export function photoSlot(options: PhotoSlotOptions): { pieces: Piece[]; slot: I
     fill: { colour: options.ink },
   };
   return {
-    pieces: [card, glyph],
+    pieces: markImageSlot<Piece>([card, glyph], options.slot),
     slot: { key: options.slot, mask: { radius }, x: options.x, y: options.y, width, height, source: options.image },
   };
 }

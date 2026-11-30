@@ -5,6 +5,7 @@ import {
   MOTION_GRAPHIC_CATEGORIES,
   motionGraphicTemplateDurationSec,
   motionGraphicTemplates,
+  motionGraphicNumberIssue,
   motionGraphicTemplatesByCategory,
   parseGraphicNumber,
   resolveMotionGraphic,
@@ -156,22 +157,99 @@ describe("resolveMotionGraphic", () => {
     const value = resolveMotionGraphic(graphic({ fields: { value: "$1,234.50k" } }))!.fields.value!;
     expect(value.text).toBe("$1,234.50k");
     expect(value.number).toEqual({ prefix: "$", value: 1234.5, decimals: 2, grouping: true, suffix: "k" });
-    expect(resolveMotionGraphic(graphic({ fields: { value: "lots" } }))!.fields.value!.number).toBeNull();
     expect(resolveMotionGraphic(graphic())!.fields.label!.number).toBeNull();
+  });
+
+  test.each(["lots", "abc", "1e999", "NaN", "--3", "5/5", "🔥", "١٢٣", "Infinity"])("an invalid number %p resolves to the default, text and number together", (typed) => {
+    const value = resolveMotionGraphic(graphic({ fields: { value: typed } }))!.fields.value!;
+    expect(value).toEqual(resolveMotionGraphic(graphic())!.fields.value!);
+    expect(value.text).toBe("2.4");
+  });
+
+  test("a rating field reads a whole-field fraction on its own scale, and nothing else", () => {
+    const rating = (typed: string) => resolveMotionGraphic(graphic({ templateId: "google-review-classic", fields: { rating: typed } }))!.fields.rating!;
+    const fallback = rating("");
+    expect(rating("4.8/5")).toEqual(rating("4.8"));
+    expect(rating("4.8 / 5").number!.value).toBe(4.8);
+    expect(rating("4.75/5")).toEqual(rating("4.75"));
+    expect(rating("5/5").number!.value).toBe(5);
+    const byDefault = resolveMotionGraphic(graphic({ templateId: "google-review-classic" }))!.fields.rating!;
+    for (const typed of ["1/10", "4.8/0", "6/5", "Top 10 of 20", "4/5 stars", "abc"]) expect([typed, rating(typed)]).toEqual([typed, byDefault]);
+    expect(fallback.number).toBeNull();
+  });
+
+  test("a number is judged before the field's cut, so a cut never makes a different valid number", () => {
+    // Big number's value holds 16 characters; 17 digits is too long and takes the default.
+    const value = resolveMotionGraphic(graphic({ fields: { value: "12345678901234567" } }))!.fields.value!;
+    expect(value.text).toBe("2.4");
+  });
+
+  test("a blank number stays unset", () => {
+    for (const typed of ["", "   "]) expect(resolveMotionGraphic(graphic({ fields: { value: typed } }))!.fields.value!.number).toBeNull();
+    expect(resolveMotionGraphic(graphic({ fields: { value: "" } }))!.fields.value!.text).toBe("");
+  });
+
+  test("every number default in the catalogue is blank or a valid number", () => {
+    for (const template of motionGraphicTemplates) {
+      const family = findMotionGraphicFamily(template.family)!;
+      for (const field of family.fields.filter((candidate) => candidate.kind === "number")) {
+        const text = template.defaults.fields?.[field.key] ?? field.default;
+        expect([template.id, field.key, text.trim() === "" || parseGraphicNumber(text) !== null]).toEqual([template.id, field.key, true]);
+      }
+    }
+  });
+});
+
+describe("motionGraphicNumberIssue", () => {
+  test("names why a number field's text is not drawn as typed", () => {
+    const metric = { maxChars: 12 };
+    expect(motionGraphicNumberIssue(metric, "2.4M")).toBeNull();
+    expect(motionGraphicNumberIssue(metric, "")).toBeNull();
+    expect(motionGraphicNumberIssue(metric, "   ")).toBeNull();
+    expect(motionGraphicNumberIssue(metric, "abc")).toBe("invalid");
+    expect(motionGraphicNumberIssue(metric, "Top 10 of 20")).toBe("invalid");
+    expect(motionGraphicNumberIssue(metric, "12345678901234567")).toBe("too-long");
+    const rating = { maxChars: 4, outOf: 5 };
+    expect(motionGraphicNumberIssue(rating, "4.8/5")).toBeNull();
+    expect(motionGraphicNumberIssue(rating, "4.75 / 5")).toBeNull();
+    expect(motionGraphicNumberIssue(rating, "6/5")).toBe("invalid");
+    expect(motionGraphicNumberIssue(rating, "1/10")).toBe("invalid");
+  });
+
+  test("agrees with the resolver on every catalogue number field: an issue draws exactly the default", () => {
+    const samples = ["4.8/5", "4.75 / 5", "Top 10 of 20", "12345678901234567", "abc", "+128%", "7", "", "1/10"];
+    for (const template of motionGraphicTemplates) {
+      const family = findMotionGraphicFamily(template.family)!;
+      for (const field of family.fields.filter((candidate) => candidate.kind === "number")) {
+        const base = { templateId: template.id, fields: {}, images: {}, fonts: {}, colours: {} };
+        const unset = resolveMotionGraphic(base)!.fields[field.key];
+        for (const typed of samples) {
+          const drawn = resolveMotionGraphic({ ...base, fields: { [field.key]: typed } })!.fields[field.key];
+          const issue = motionGraphicNumberIssue(field, typed);
+          if (issue !== null) expect([template.id, field.key, typed, drawn]).toEqual([template.id, field.key, typed, unset]);
+          else if (typed.trim() !== "") expect([template.id, field.key, typed, drawn!.number]).not.toEqual([template.id, field.key, typed, null]);
+        }
+      }
+    }
   });
 });
 
 describe("parseGraphicNumber", () => {
-  test("reads the first number leniently", () => {
+  test("reads one number with a non-numeric prefix and suffix", () => {
     expect(parseGraphicNumber("2.4M")).toEqual({ prefix: "", value: 2.4, decimals: 1, grouping: false, suffix: "M" });
     expect(parseGraphicNumber("+128%")).toEqual({ prefix: "+", value: 128, decimals: 0, grouping: false, suffix: "%" });
     expect(parseGraphicNumber("-5 pts")).toEqual({ prefix: "", value: -5, decimals: 0, grouping: false, suffix: " pts" });
     expect(parseGraphicNumber("−0.5")).toEqual({ prefix: "", value: -0.5, decimals: 1, grouping: false, suffix: "" });
-    expect(parseGraphicNumber("Top 10 of 20")).toEqual({ prefix: "Top ", value: 10, decimals: 0, grouping: false, suffix: " of 20" });
+    expect(parseGraphicNumber("Top 10")).toEqual({ prefix: "Top ", value: 10, decimals: 0, grouping: false, suffix: "" });
+    expect(parseGraphicNumber("4.8 stars")).toMatchObject({ value: 4.8, suffix: " stars" });
     expect(parseGraphicNumber("12345")).toMatchObject({ value: 12345, grouping: false });
     expect(parseGraphicNumber(".5x")).toMatchObject({ value: 0.5, decimals: 1, suffix: "x" });
     expect(parseGraphicNumber("")).toBeNull();
     expect(parseGraphicNumber("n/a")).toBeNull();
+  });
+
+  test("a second number, an exponent or a doubled sign makes the text no number", () => {
+    for (const text of ["Top 10 of 20", "5/5", "4.8/5", "1e999", "1e5", "--3", "-$5", "1.2.3", "NaN", "Infinity", "🔥", "١٢٣"]) expect([text, parseGraphicNumber(text)]).toEqual([text, null]);
   });
 });
 

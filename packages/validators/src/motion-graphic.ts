@@ -55,6 +55,11 @@ export interface GraphicFieldSpec {
   readonly placeholder?: string;
   /** How an image field is masked; image fields only. */
   readonly imageShape?: GraphicImageShape;
+  /**
+   * Number fields only: the scale a rating is out of (e.g. 5 stars). A whole-field fraction `x / outOf`
+   * (decimals, optional spaces) then reads as `x` when `0 <= x <= outOf`; any other fraction is invalid.
+   */
+  readonly outOf?: number;
 }
 
 export interface GraphicColourSlot {
@@ -252,22 +257,62 @@ export function cutGraphemes(text: string, maxChars: number): string {
 
 const NUMBER_RUN = /[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[-−]?\.\d+/u;
 
-/** The first number in `text` (lenient: `"$1,234.5k"`, `"+128%"`, `"2.4M"`), or null. */
+/**
+ * The number in `text`, or null when it holds none or is ambiguous. One finite number with a
+ * non-numeric prefix and suffix is a number (`"$1,234.5k"`, `"+128%"`, `"2.4M"`, `"4.8 stars"`);
+ * text with a second number, an exponent or a doubled sign is not (`"5/5"`, `"1e999"`, `"--3"`,
+ * `"Top 10 of 20"`), nor is text with no digits (`"abc"`, `"NaN"`, an emoji). Every number field
+ * reads its value through this one rule (families.md: invalid numbers use resolved defaults).
+ */
 export function parseGraphicNumber(text: string): ParsedGraphicNumber | null {
   const match = NUMBER_RUN.exec(text);
   if (!match) return null;
   const run = match[0];
+  const prefix = text.slice(0, match.index);
+  const suffix = text.slice(match.index + run.length);
+  if (/[\p{Nd}\-−]/u.test(prefix) || /\p{Nd}/u.test(suffix)) return null;
   const unsigned = run.replace(/^[-−]/u, "");
   const value = Number(unsigned.replaceAll(",", "")) * (unsigned.length === run.length ? 1 : -1);
   if (!Number.isFinite(value)) return null;
   const point = unsigned.indexOf(".");
   return {
-    prefix: text.slice(0, match.index),
+    prefix,
     value: Object.is(value, -0) ? 0 : value,
     decimals: point === -1 ? 0 : unsigned.length - point - 1,
     grouping: unsigned.includes(","),
-    suffix: text.slice(match.index + run.length),
+    suffix,
   };
+}
+
+const RATING_FRACTION = /^\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/u;
+
+/** `x / outOf` → `x` for a rating field (see `GraphicFieldSpec.outOf`); any other text unchanged. */
+function ratingNumerator(text: string, outOf: number | undefined): string {
+  if (outOf === undefined) return text;
+  const match = RATING_FRACTION.exec(text);
+  if (!match) return text;
+  const x = Number(match[1]);
+  return Number(match[2]) === outOf && x >= 0 && x <= outOf ? match[1]! : text;
+}
+
+function graphemeCount(text: string): number {
+  let count = 0;
+  for (const _ of graphemeSegmenter.segment(text)) count += 1;
+  return count;
+}
+
+/**
+ * Why a number field's text would not be drawn as typed, or null when it is (a blank stays blank).
+ * `invalid`: no single valid number (`parseGraphicNumber`; a rating's `x / outOf` reads as `x` first).
+ * `too-long`: a valid number longer than the field's `maxChars` graphemes. Either way the graphic
+ * draws the resolved default. `resolveMotionGraphic` judges number fields with this one rule, and the
+ * settings panel uses it to say so under the field.
+ */
+export function motionGraphicNumberIssue(spec: Pick<GraphicFieldSpec, "maxChars" | "outOf">, text: string): "invalid" | "too-long" | null {
+  const raw = ratingNumerator(text, spec.outOf);
+  if (raw.trim() === "") return null;
+  if (parseGraphicNumber(raw) === null) return "invalid";
+  return graphemeCount(raw) <= (spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) ? null : "too-long";
 }
 
 function isTextLayerFont(name: string | undefined): name is TextLayerFontFamily {
@@ -279,7 +324,8 @@ function isTextLayerFont(name: string | undefined): name is TextLayerFontFamily 
  * Stored keys the family does not declare are ignored; a missing field, font or colour takes the
  * template's default, then the family's. A stored empty field stays empty. Text is cut to the field's
  * `maxChars` graphemes (single-line fields lose their line breaks), number fields also expose the
- * parsed number, unknown fonts and malformed colours fall back to the defaults, and uploaded images
+ * parsed number (`parseGraphicNumber`; a nonblank value holding no valid number resolves to the
+ * default, text and number alike), unknown fonts and malformed colours fall back to the defaults, and uploaded images
  * are passed through for image fields only.
  */
 export function resolveMotionGraphic(
@@ -297,9 +343,27 @@ export function resolveMotionGraphic(
       continue;
     }
     const stored = Object.hasOwn(graphic.fields, spec.key) ? graphic.fields[spec.key] : undefined;
-    const raw = stored ?? template.defaults.fields?.[spec.key] ?? spec.default;
-    const text = cutGraphemes(spec.kind === "text" ? raw.replace(/\s*[\r\n]+\s*/gu, " ") : raw.replace(/\r\n?/gu, "\n"), spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
-    fields[spec.key] = { kind: spec.kind, text, number: spec.kind === "number" ? parseGraphicNumber(text) : null };
+    const fallback = template.defaults.fields?.[spec.key] ?? spec.default;
+    const cut = (raw: string) => cutGraphemes(spec.kind === "text" ? raw.replace(/\s*[\r\n]+\s*/gu, " ") : raw.replace(/\r\n?/gu, "\n"), spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS);
+    let text: string;
+    let number: ParsedGraphicNumber | null = null;
+    if (spec.kind === "number") {
+      // Numbers are judged on the whole stored text, before any cut, so a cut can never turn invalid
+      // input into a different valid number. An invalid number, or one too long for the field, takes
+      // the resolved default, text and value together, so every readout and every drawn geometry
+      // agree; a blank stays blank (unset).
+      const authored = stored ?? fallback;
+      if (motionGraphicNumberIssue(spec, authored) === null) {
+        text = ratingNumerator(authored, spec.outOf);
+        number = text.trim() === "" ? null : parseGraphicNumber(text);
+      } else {
+        text = cut(ratingNumerator(fallback, spec.outOf));
+        number = parseGraphicNumber(text);
+      }
+    } else {
+      text = cut(stored ?? fallback);
+    }
+    fields[spec.key] = { kind: spec.kind, text, number };
   }
 
   const fonts: { title?: TextLayerFontFamily; body?: TextLayerFontFamily } = {};

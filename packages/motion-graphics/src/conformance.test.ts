@@ -16,7 +16,7 @@ import {
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
-import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, isBlurred, translucentStackAt } from "./kit";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, imageSlotOf, isBlurred, translucentStackAt } from "./kit";
 import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
 
 /**
@@ -24,7 +24,8 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * template a later wave adds is checked the moment its row lands. For every template × aspect ×
  * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
  * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
- * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images topmost, an
+ * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images and every image
+ * slot's pieces (`imageSlotOf`) topmost, an
  * intro that starts hidden and an outro that ends hidden, and no stacked translucency at any 60 fps
  * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
  * included, unless an opaque fill painted between covers the overlap). Every field and colour/font slot must change the output, also
@@ -63,6 +64,8 @@ type FieldSet = (typeof FIELD_SETS)[number];
 const FROM_MS = 1234;
 const EPS = 0.5;
 const VENDORED = new Set<string>(CAPTION_FONT_FACES.map((face) => face.name));
+/** Number field text that holds no valid number: each must resolve to the field's default. */
+const INVALID_NUMBERS = ["abc", "1e999", "NaN", "--3", "5/5", "🔥", "Infinity", "4.8/5"] as const;
 const INTL = ["مرحبا بكم جميعا في هذه القناة الرائعة", "这是一个关于剪辑的非常好的问题吗", "Big win 🔥🚀 👨‍👩‍👧‍👦 thanks"] as const;
 
 const familyOf = (template: GraphicTemplateSpec) => findMotionGraphicFamily(template.family)!;
@@ -145,6 +148,14 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   const isImage = (piece: Piece) => (piece as { kind: string }).kind === "image";
   const lowestImage = Math.min(...pieces.filter(isImage).map((piece) => piece.z));
   if (pieces.some((piece) => !isImage(piece) && piece.z > lowestImage)) out.push(`${where}: image not topmost`);
+  // Every image slot is drawn through the slot API (its placeholder now, the image with ticket 10),
+  // and its pieces sit above every other piece of the graphic, so an uploaded image lands on top.
+  const imageKeys = new Set(familyOf(template).fields.filter((field) => field.kind === "image").map((field) => field.key));
+  const slotPieces = pieces.filter((piece) => imageKeys.has(imageSlotOf(piece) ?? ""));
+  for (const key of imageKeys) if (!slotPieces.some((piece) => imageSlotOf(piece) === key)) out.push(`${where}: image slot ${key} not drawn through the slot API`);
+  const lowestSlot = Math.min(...slotPieces.map((piece) => piece.z));
+  const coveringSlot = pieces.filter((piece) => !slotPieces.includes(piece) && piece.z >= lowestSlot);
+  if (coveringSlot.length > 0) out.push(`${where}: image slot not topmost (z ${lowestSlot}): ${coveringSlot.map((piece) => `${piece.id} z ${piece.z}`).join(", ")}`);
 
   const painted = sceneBoundsOver(pieces, instants(FROM_MS, toMs), measure);
   if (!painted || !inside(painted, aspect.width, aspect.height)) out.push(`${where}: painted bounds ${JSON.stringify(painted)} leave the canvas`);
@@ -171,13 +182,17 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
 /**
  * Values that must change a number field's output: one far outside any family's range, and one that
  * differs from the resolved default but parses inside it (half the default, or 1 for a zero default),
- * so a field a program clamps (a rating already at its maximum) still has to show its effect.
+ * so a field a program clamps (a rating already at its maximum) still has to show its effect. Both
+ * fit the field's `maxChars`: a longer value is invalid and resolves to the default.
  */
-function numberProbes(text: string): string[] {
+function numberProbes(text: string, maxChars = MOTION_GRAPHIC_FIELD_MAX_CHARS): string[] {
   const parsed = parseGraphicNumber(text);
   const value = parsed?.value ?? 0;
-  const alternative = value !== 0 ? Math.round((value / 2) * 100) / 100 : 1;
-  return ["987", `${parsed?.prefix ?? ""}${alternative}${parsed?.suffix ?? ""}`];
+  const half = value !== 0 ? Math.round((value / 2) * 100) / 100 : 1;
+  const affixed = (n: number) => `${parsed?.prefix ?? ""}${n}${parsed?.suffix ?? ""}`;
+  // Probes a creator could type: a value longer than the field resolves to the default (an invalid number).
+  const alternative = [...affixed(half)].length <= maxChars ? half : Math.round(half) !== value ? Math.round(half) : value + 1;
+  return [maxChars >= 3 ? "987" : "9".repeat(maxChars), affixed(alternative)];
 }
 
 /**
@@ -193,7 +208,7 @@ function unchangedSlots(template: GraphicTemplateSpec, pieces: (overrides: Parti
   for (const field of textFields(template)) {
     const resolved = template.defaults.fields?.[field.key] ?? field.default;
     if (field.kind === "number") {
-      const probes = numberProbes(resolved);
+      const probes = numberProbes(resolved, maxOf(field));
       if (probes.every((probe) => same({ fields: { [field.key]: probe } }))) unchanged.push(`field ${field.key} = ${probes.map((probe) => JSON.stringify(probe)).join(" or ")}`);
       continue;
     }
@@ -216,6 +231,8 @@ describe("the every-slot-changes-output probe", () => {
     expect(numberProbes("5")).toEqual(["987", "2.5"]);
     expect(numberProbes("$1.2M")).toEqual(["987", "$0.6M"]);
     expect(numberProbes("0")).toEqual(["987", "1"]);
+    // A value the field cannot hold is no probe: a two-character rank gets "99" and a whole alternative.
+    expect(numberProbes("1", 2)).toEqual(["99", "2"]);
   });
 
   test("still catches a number or text field the program ignores", () => {
@@ -270,6 +287,23 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
     const lifted = build(template, aspect, duration, {}, fakeMeasure, 2 * MOTION_GRAPHIC_Z_BAND)!;
     const base = build(template, aspect, duration)!;
     expect(lifted.pieces.map((piece) => piece.z)).toEqual(base.pieces.map((piece) => piece.z + 2 * MOTION_GRAPHIC_Z_BAND));
+  });
+
+  test("an invalid number builds exactly as its resolved default: geometry and readouts agree", () => {
+    const aspect = ASPECTS[0];
+    const duration = motionGraphicTemplateDurationSec(template);
+    const pieces = (fields: Record<string, string>) => build(template, aspect, duration, { fields })!.pieces;
+    const base = pieces({});
+    const differs: string[] = [];
+    for (const field of textFields(template).filter((candidate) => candidate.kind === "number")) {
+      const resolved = template.defaults.fields?.[field.key] ?? field.default;
+      // Also against a stored valid value, so the fallback is the default, not whatever was there before.
+      if (Bun.deepEquals(pieces({ [field.key]: resolved }), base) === false) differs.push(`${field.key}: default`);
+      // A rating field (`outOf`) reads `x/outOf` as x, so a fraction on its own scale is not invalid there.
+      const invalids = INVALID_NUMBERS.filter((invalid) => field.outOf === undefined || !invalid.endsWith(`/${field.outOf}`));
+      for (const invalid of invalids) if (!Bun.deepEquals(pieces({ [field.key]: invalid }), base)) differs.push(`${field.key} = ${JSON.stringify(invalid)}`);
+    }
+    expect(differs).toEqual([]);
   });
 
   test("every field, colour slot and font slot changes the output", () => {

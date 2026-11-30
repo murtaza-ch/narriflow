@@ -1,6 +1,7 @@
 import { type Measure, memoMeasure, type Piece } from "@narriflow/caption-scene";
 import { resolveMotionGraphic, type StudioMotionGraphic } from "@narriflow/validators";
 import type { GraphicBuildResult, ImageSlotSource } from "./contract";
+import { imageSlotOf, markImageSlot } from "./kit/avatar";
 import { motionGraphicProgram } from "./registry";
 
 /**
@@ -52,6 +53,10 @@ export function buildMotionGraphic(graphic: MotionGraphicBuildInput, ctx: Motion
     language: ctx.language ?? null,
   });
   const prefix = `mg:${graphic.id}:`;
-  const pieces: Piece[] = result.pieces.map((piece) => ({ ...piece, id: `${prefix}${piece.id}`, z: ctx.zBase + piece.z }));
+  const pieces: Piece[] = result.pieces.map((piece) => {
+    const lifted = { ...piece, id: `${prefix}${piece.id}`, z: ctx.zBase + piece.z };
+    const slot = imageSlotOf(piece);
+    return slot === null ? lifted : markImageSlot([lifted], slot)[0]!;
+  });
   return { pieces, box: result.box };
 }

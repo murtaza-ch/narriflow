@@ -65,7 +65,8 @@ import {
  * Layout in design units (1 u = 1 px on a 1080-wide 9:16 canvas at scale 1).
  */
 
-const Z = { card: 0, marker: 1, avatar: 2, text: 4, overlay: 5, mark: 5 } as const;
+// The avatar image slot (disc and initials) draws above every other piece (spec 2.6).
+const Z = { card: 0, marker: 1, text: 4, overlay: 5, mark: 5, avatar: 20 } as const;
 
 interface Ctx {
   readonly input: GraphicBuildInput;

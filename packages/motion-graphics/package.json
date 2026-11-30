@@ -16,10 +16,8 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@narriflow/caption-fonts": "workspace:*",
     "@narriflow/caption-scene": "workspace:*",
     "@narriflow/validators": "workspace:*"
-  },
-  "devDependencies": {
-    "@narriflow/caption-fonts": "workspace:*"
   }
 }
