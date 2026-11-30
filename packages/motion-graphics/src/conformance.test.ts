@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, sceneBoundsOver } from "@narriflow/caption-scene";
+import { type Box, evaluatePiece, imagePieceProblem, type Measure, type Piece, pieceBounds, sceneBoundsOver } from "@narriflow/caption-scene";
 import { captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
 import {
   CAPTION_FONT_FACES,
@@ -16,7 +16,7 @@ import {
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
-import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, imageSlotOf, isBlurred, parityBreachAt, translucentStackAt } from "./kit";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, imageOverdrawAt, imageSlotOf, isBlurred, parityBreachAt, translucentStackAt } from "./kit";
 import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
 
 /**
@@ -25,7 +25,8 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
  * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
  * square (and inside its family's budget where families.md states one), deterministic builds, ≤ 2 blurred pieces, vendored faces only, images and every image
- * slot's pieces (`imageSlotOf`) topmost, an
+ * slot's pieces (`imageSlotOf`) topmost (also with every image slot uploaded: no piece painted over an image,
+ * `imageOverdrawAt`, and image tracks only move, scale and fade), an
  * intro that starts hidden and an outro that ends hidden, and no stacked translucency at any 60 fps
  * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
  * included, unless an opaque fill painted between covers the overlap) and the two Studio/export
@@ -81,6 +82,10 @@ const FAMILY_REST_BUDGET_U: Readonly<Record<string, { readonly width: number; re
 };
 
 const familyOf = (template: GraphicTemplateSpec) => findMotionGraphicFamily(template.family)!;
+const imageFields = (template: GraphicTemplateSpec) => familyOf(template).fields.filter((field) => field.kind === "image");
+/** An upload in every image slot of the template (distinct stand-in references). */
+const uploads = (template: GraphicTemplateSpec) =>
+  Object.fromEntries(imageFields(template).map((field, index) => [field.key, { kind: "visual_asset" as const, id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`, fingerprint: "ab".repeat(32) }]));
 const textFields = (template: GraphicTemplateSpec) => familyOf(template).fields.filter((field) => field.kind !== "image");
 const maxOf = (field: GraphicFieldSpec) => field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS;
 
@@ -134,10 +139,10 @@ const hidden = (piece: Piece, t: number, measure: Measure) => {
 };
 
 /** Every failed rule of one build, as readable strings (empty: conformant). */
-function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, set: FieldSet, measure: Measure): string[] {
-  const overrides = { fields: fieldValues(template, set) };
+function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, set: FieldSet, measure: Measure, withImages = false): string[] {
+  const overrides = { fields: fieldValues(template, set), ...(withImages ? { images: uploads(template) } : {}) };
   const result = build(template, aspect, durationSec, overrides, measure);
-  const where = `${template.id} ${aspect.name} ${set} ${durationSec}s`;
+  const where = `${template.id} ${aspect.name} ${set}${withImages ? " uploads" : ""} ${durationSec}s`;
   if (!result) return [`${where}: no build`];
   const toMs = FROM_MS + durationSec * 1000;
   const u = (Math.min(aspect.width, aspect.height) / 1080) * (template.defaults.scale ?? 1);
@@ -156,11 +161,21 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   }
   const blurred = pieces.filter(isBlurred).length;
   if (blurred > GRAPHIC_BLUR_BUDGET) out.push(`${where}: ${blurred} blurred pieces`);
+  // An image only moves, scales and fades (spec 2.6); topmost is checked per instant below.
+  for (const piece of pieces) {
+    const problem = piece.kind === "image" ? imagePieceProblem(piece) : null;
+    if (problem) out.push(`${where}: ${problem}`);
+  }
+  if (withImages) {
+    const drawn = new Set(pieces.flatMap((piece) => (piece.kind === "image" ? [piece.slot] : [])));
+    const missing = imageFields(template).filter((field) => !drawn.has(field.key)).map((field) => field.key);
+    if (missing.length > 0) out.push(`${where}: uploaded image slots draw no image: ${missing.join(", ")}`);
+  }
   // Images draw above every vector piece of their graphic (spec 2.6).
   const isImage = (piece: Piece) => (piece as { kind: string }).kind === "image";
   const lowestImage = Math.min(...pieces.filter(isImage).map((piece) => piece.z));
   if (pieces.some((piece) => !isImage(piece) && piece.z > lowestImage)) out.push(`${where}: image not topmost`);
-  // Every image slot is drawn through the slot API (its placeholder now, the image with ticket 10),
+  // Every image slot is drawn through the slot API (its placeholder, or the uploaded image),
   // and its pieces sit above every other piece of the graphic, so an uploaded image lands on top.
   const imageKeys = new Set(familyOf(template).fields.filter((field) => field.kind === "image").map((field) => field.key));
   const slotPieces = pieces.filter((piece) => imageKeys.has(imageSlotOf(piece) ?? ""));
@@ -181,7 +196,7 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   if (box.x2 - box.x1 <= 0 || box.y2 - box.y1 <= 0) out.push(`${where}: empty rest box`);
 
   for (const t of instants(FROM_MS, toMs)) {
-    const stacked = translucentStackAt(pieces, t, measure) ?? parityBreachAt(pieces, t, measure);
+    const stacked = translucentStackAt(pieces, t, measure) ?? parityBreachAt(pieces, t, measure) ?? imageOverdrawAt(pieces, t, measure);
     if (stacked) {
       out.push(`${where}: at ${Math.round(t - FROM_MS)} ms, ${stacked}`);
       break;
@@ -231,6 +246,10 @@ function unchangedSlots(template: GraphicTemplateSpec, pieces: (overrides: Parti
     // A different value, and one that keeps the first grapheme (same initials, same first letter).
     const first = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(resolved)][0]?.segment ?? "";
     for (const probe of ["Changed text", `${first}zqx`]) if (same({ fields: { [field.key]: probe } })) unchanged.push(`field ${field.key} = ${JSON.stringify(probe)}`);
+  }
+  // An upload in an image slot draws that slot's image piece.
+  for (const field of imageFields(template)) {
+    if (!pieces({ images: { [field.key]: uploads(template)[field.key]! } }).some((piece) => piece.kind === "image" && piece.slot === field.key)) unchanged.push(`image ${field.key}`);
   }
   for (const slot of family.colours) if (same({ colours: { [slot.key]: "#123456" } })) unchanged.push(`colour ${slot.key}`);
   for (const role of ["title", "body"] as const) {
@@ -288,6 +307,11 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
 
   test.each(ASPECTS.map((aspect) => [aspect.name, aspect] as const))("%s: every field set and duration", (_name, aspect) => {
     const failures = FIELD_SETS.flatMap((set) => durations.flatMap((durationSec) => violations(template, aspect, durationSec, set, fakeMeasure)));
+    expect(failures).toEqual([]);
+  });
+
+  test.skipIf(imageFields(template).length === 0).each(ASPECTS.map((aspect) => [aspect.name, aspect] as const))("%s: every image slot uploaded, every field set and duration", (_name, aspect) => {
+    const failures = FIELD_SETS.flatMap((set) => durations.flatMap((durationSec) => violations(template, aspect, durationSec, set, fakeMeasure, true)));
     expect(failures).toEqual([]);
   });
 

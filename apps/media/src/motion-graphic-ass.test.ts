@@ -76,6 +76,13 @@ function plan(input: {
   return result.plan;
 }
 
+/** The script of a track with no images: its one run. */
+function onlyScript(track: { runs: readonly { ass: string; images: readonly unknown[] }[] }): string {
+  expect(track.runs).toHaveLength(1);
+  expect(track.runs[0]!.images).toEqual([]);
+  return track.runs[0]!.ass;
+}
+
 /** Every Dialogue event's window as libass reads it: whole ms from the script's centiseconds. */
 function dialogueWindows(ass: string): { startMs: number; endMs: number }[] {
   const time = (value: string) => {
@@ -94,7 +101,7 @@ function framesShown(window: { startMs: number; endMs: number }, n: number, d: n
 }
 
 describe("the motion graphic stage", () => {
-  const assets = { textAssPath: "/work/text.ass", motionAssPath: "/work/graphics.ass", subtitlePath: "/work/captions.ass", logoInputIndex: 1 };
+  const assets = { textAssPath: "/work/text.ass", motionStage: { runs: [{ assPath: "/work/graphics.ass", images: [] }] }, subtitlePath: "/work/captions.ass", logoInputIndex: 1 };
   const compile = (p: ClipCompositionPlan, extra: Record<string, unknown> = assets) =>
     compileCompositionPlanVisualLayers({ plan: p, targetId: "vertical", inputLabel: "[base]", outputLabel: "[out]", ...extra }).filterParts;
 
@@ -115,7 +122,7 @@ describe("the motion graphic stage", () => {
   test("no graphics: no stage, and no script", () => {
     const p = plan({ text: true, logo: true });
     expect(compile(p).some((part) => part.includes("graphics.ass"))).toBe(false);
-    expect(compileCompositionPlanMotionGraphics(p, "vertical").ass).toBe("");
+    expect(compileCompositionPlanMotionGraphics(p, "vertical").runs).toEqual([]);
   });
 
   test("a planned graphic without its script fails instead of burning nothing", () => {
@@ -127,8 +134,8 @@ describe("the motion graphic stage", () => {
     const p = plan({ graphics: [{ id: "a", startSec: 1, endSec: 5 }, { id: "b", startSec: 2, endSec: 6 }] });
     const track = compileCompositionPlanMotionGraphics(p, "vertical");
     expect(track.omitted).toEqual([]);
-    expect(track.ass.match(/\[Events\]/g)).toHaveLength(1);
-    const layers = [...track.ass.matchAll(/^Dialogue: (\d+),/gm)].map((match) => Number(match[1]));
+    expect(onlyScript(track).match(/\[Events\]/g)).toHaveLength(1);
+    const layers = [...onlyScript(track).matchAll(/^Dialogue: (\d+),/gm)].map((match) => Number(match[1]));
     // Events are in paint order: the layer never falls, and the second graphic's band is above the first's.
     expect(layers).toEqual([...layers].sort((a, b) => a - b));
     expect(Math.min(...layers.slice(layers.length - 5))).toBeGreaterThan(Math.max(...layers.slice(0, 5)));
@@ -149,7 +156,7 @@ describe("every render path", () => {
         sourcePath: "/tmp/source.mp4", outputPath: "/tmp/output.mp4", startSec: 0, endSec: 6, source: scenarioProbe({ builder }), plan: withGraphic, targetId: "variant-1",
         audio: bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(withGraphic), {}),
         encoder: { preset: "veryfast", crf: "21" },
-        assets: { subtitlePath: null, motionAssPath: "/work/graphics.ass", ...(builder === "broll" ? { broll: { "broll:clip": "/tmp/broll.mp4" } } : {}) },
+        assets: { subtitlePath: null, motionStage: { runs: [{ assPath: "/work/graphics.ass", images: [] }] }, ...(builder === "broll" ? { broll: { "broll:clip": "/tmp/broll.mp4" } } : {}) },
       });
       expect({ builder, burned: args[args.indexOf("-filter_complex") + 1]!.includes("ass='/work/graphics.ass'") }).toEqual({ builder, burned: true });
     }
@@ -165,7 +172,7 @@ describe("timing", () => {
     for (const [n, d] of RATES) {
       const track = compileCompositionPlanMotionGraphics(p, "vertical", undefined, { numerator: n, denominator: d });
       const inside = (k: number) => k * (d / n) >= window.startSec - 1e-9 && k * (d / n) < window.endSec - 1e-9;
-      const shown = new Set(dialogueWindows(track.ass).flatMap((event) => framesShown(event, n, d)));
+      const shown = new Set(dialogueWindows(onlyScript(track)).flatMap((event) => framesShown(event, n, d)));
       expect(shown.size).toBeGreaterThan(0);
       const outside = [...shown].filter((k) => !inside(k));
       expect({ rate: [n, d], outside }).toEqual({ rate: [n, d], outside: [] });
@@ -181,7 +188,7 @@ describe("timing", () => {
     expect(insertedSceneRanges(target)).toEqual([{ startSec: 2, endSec: 4 }]);
     const graphics = target.visualLayers.filter((layer) => layer.kind === "motion_graphic");
     expect(graphics.map((layer) => layer.activeRange)).toEqual([{ startSec: 1, endSec: 7 }]);
-    const events = dialogueWindows(compileCompositionPlanMotionGraphics(p, "vertical").ass);
+    const events = dialogueWindows(onlyScript(compileCompositionPlanMotionGraphics(p, "vertical")));
     const shown = new Set(events.flatMap((event) => framesShown(event, 30, 1)));
     // Frames 60..119 are the scene (2–4 s); the graphic shows before it and again after it.
     expect([...shown].filter((k) => k >= 60 && k < 120)).toEqual([]);
@@ -296,7 +303,7 @@ describe.skipIf(!hasLibass)("against real libass", () => {
     const track = compileCompositionPlanMotionGraphics(p, "vertical");
     expect(track.omitted).toEqual([]);
     // Mid grey, so the white card, the black badge and the dark text all stand out from it.
-    const frame = renderAssRaw({ ass: track.ass, ...canvas, tMs: 2000, background: "0x808080" });
+    const frame = renderAssRaw({ ass: onlyScript(track), ...canvas, tMs: 2000, background: "0x808080" });
     const measurer = new SceneMeasurer({ notices: new Map(), omitted: new Map() }, new Set(), null, true);
     const graphic = p.targets[0]!.visualLayers.find((layer) => layer.kind === "motion_graphic")!;
     const { box } = buildMotionGraphic(graphic.value, { canvas, measure: measurer.measure, fromMs: 0, toMs: 4000, zBase: 0 })!;

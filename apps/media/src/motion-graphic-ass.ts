@@ -1,4 +1,4 @@
-import { cutAtInsertedScenes } from "@narriflow/caption-scene";
+import { cutAtInsertedScenes, type ImagePiece, type Piece } from "@narriflow/caption-scene";
 import { type ClipCompositionPlan, type CompositionMotionGraphicVisualLayer, insertedSceneRanges } from "@narriflow/composition-plan";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND } from "@narriflow/motion-graphics";
 import { DEFAULT_CAPTION_PRESET, type FrameRate } from "@narriflow/validators";
@@ -6,12 +6,18 @@ import type { AssEvent } from "./ass-format";
 import { assScript } from "./caption-ass";
 import type { CaptionGlyphNotice } from "./caption-glyphs";
 import { SceneMeasurer, sceneEvents } from "./caption-scene-ass";
+import { imageOverlayOf, type MotionGraphicImageOverlay } from "./motion-graphic-images";
 
 /**
  * Motion Graphic burn-in (motion-graphics spec 2.5). Each graphic of a target is built by its family
  * program (`buildMotionGraphic`) from HarfBuzz measurement, once over its whole output span, cut at the
- * target's inserted scenes, and written with the Scene Style writer into one ASS script, burned by one
- * `ass=` stage above the Text Layers and under the captions. The Studio paints the same pieces.
+ * target's inserted scenes, and written with the Scene Style writer into ASS, burned at one place above
+ * the Text Layers and under the captions. The Studio paints the same pieces.
+ *
+ * Image pieces (uploads in image slots) are composited by FFmpeg `overlay` (`motion-graphic-images.ts`)
+ * over all of their graphic's vector pieces, so the stage is split into runs: one `ass=` script for the
+ * graphics up to and including one with images, then that graphic's image overlays, then the next run.
+ * Later graphics still cover earlier ones, images included.
  *
  * Graphics draw vendored faces only, so the script's fonts directory is the vendored caption faces.
  */
@@ -22,9 +28,15 @@ export interface MotionGraphicOmittedGlyph {
   readonly codePoint: string;
 }
 
-export interface MotionGraphicTrack {
-  /** The script; empty only when the target has no graphics. */
+/** One `ass=` script and the image overlays composited right after it. */
+export interface MotionGraphicRun {
   readonly ass: string;
+  readonly images: readonly MotionGraphicImageOverlay[];
+}
+
+export interface MotionGraphicTrack {
+  /** The stage in paint order; empty only when the target has no graphics. Only the last run may have no images. */
+  readonly runs: readonly MotionGraphicRun[];
   readonly notices: CaptionGlyphNotice[];
   readonly omitted: MotionGraphicOmittedGlyph[];
 }
@@ -43,11 +55,12 @@ export function renderMotionGraphicTrack(input: {
   /** The exact rate of the frames the `ass` filter sees: events start and end on them (default 30/1). */
   readonly frameRate?: FrameRate;
 }): MotionGraphicTrack {
-  if (input.layers.length === 0) return { ass: "", notices: [], omitted: [] };
+  if (input.layers.length === 0) return { runs: [], notices: [], omitted: [] };
   const forced = input.omitCodePoints ?? new Set<number>();
   const frameRate = input.frameRate ?? { numerator: 30, denominator: 1 };
   const windows = (input.insertedScenes ?? []).map((range) => ({ fromMs: ms(range.startSec), toMs: ms(range.endSec) }));
-  const events: AssEvent[] = [];
+  const runs: MotionGraphicRun[] = [];
+  let events: AssEvent[] = [];
   const notices = new Map<string, CaptionGlyphNotice>();
   const omitted: MotionGraphicOmittedGlyph[] = [];
   input.layers.forEach((layer, index) => {
@@ -64,12 +77,25 @@ export function renderMotionGraphicTrack(input: {
     });
     // The plan already skipped unknown templates; a graphic with no program draws nothing.
     if (!built) return;
+    const pieces = cutAtInsertedScenes(built.pieces, windows);
+    const vector = pieces.filter((piece): piece is Exclude<Piece, ImagePiece> => piece.kind !== "image");
     // z bands rise with the index, so appending keeps the script in paint order.
-    events.push(...sceneEvents({ pieces: cutAtInsertedScenes(built.pieces, windows) }, measurer, { canvas: input.canvas, frameRate }));
+    events.push(...sceneEvents({ pieces: vector }, measurer, { canvas: input.canvas, frameRate }));
+    // The graphic's images, in its paint order (z, then array order), over all of its vector pieces.
+    const images = pieces
+      .map((piece, at) => ({ piece, at }))
+      .filter((entry): entry is { piece: ImagePiece; at: number } => entry.piece.kind === "image")
+      .sort((a, b) => a.piece.z - b.piece.z || a.at - b.at)
+      .flatMap(({ piece }) => imageOverlayOf(piece, frameRate) ?? []);
+    if (images.length > 0) {
+      runs.push({ ass: assScript(events, input.canvas, DEFAULT_CAPTION_PRESET), images });
+      events = [];
+    }
     for (const glyph of report.omitted.values()) omitted.push({ graphicId: layer.value.id, codePoint: glyph.codePoint });
   });
-  // A target with graphics always gets a script (its `ass=` stage is planned), even one that draws nothing.
-  return { ass: assScript(events, input.canvas, DEFAULT_CAPTION_PRESET), notices: [...notices.values()], omitted };
+  // A target with graphics always gets a script (its stage is planned), even one that draws nothing.
+  if (events.length > 0 || runs.length === 0) runs.push({ ass: assScript(events, input.canvas, DEFAULT_CAPTION_PRESET), images: [] });
+  return { runs, notices: [...notices.values()], omitted };
 }
 
 /** The Motion Graphic track of one plan target, on frames of `frameRate` (`compositionFrameRate`). */

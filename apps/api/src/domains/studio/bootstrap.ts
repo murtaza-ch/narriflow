@@ -32,7 +32,7 @@ export interface StudioReadDeps {
   autoCensorService: Pick<typeof autoCensorService, "getPolicy">;
   visualAssetService: Pick<
     typeof visualAssetService,
-    "list" | "resolveSceneReferences" | "resolveVisualBrollReferences"
+    "list" | "resolveSceneReferences" | "resolveVisualBrollReferences" | "resolveMotionGraphicImageReferences"
   >;
   sceneTemplateService: Pick<typeof sceneTemplateService, "list">;
   brandFontService: Pick<
@@ -161,6 +161,7 @@ async function resolveStudioAssets(
     activeProfile,
     retainedSceneVisualAssets,
     retainedBrollVisualAssets,
+    retainedGraphicImages,
     retainedSceneFonts,
     retainedFonts,
   ] = await Promise.all([
@@ -174,6 +175,7 @@ async function resolveStudioAssets(
       actor,
       document.studioEdits.visualBroll,
     ),
+    deps.visualAssetService.resolveMotionGraphicImageReferences(actor, document.studioEdits.motionGraphics),
     scenesEntitled
       ? deps.brandFontService.resolveSceneReferences(actor, document.sceneBlocks)
       : Promise.resolve([]),
@@ -181,7 +183,7 @@ async function resolveStudioAssets(
   ]);
 
   const visualAssets = mergeById(
-    mergeById(retainedSceneVisualAssets, retainedBrollVisualAssets),
+    mergeById(mergeById(retainedSceneVisualAssets, retainedBrollVisualAssets), retainedGraphicImages),
     activeVisualAssets.map((asset) => ({
       ...asset,
       missing: asset.accessUrl === null,

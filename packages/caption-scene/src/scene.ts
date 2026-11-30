@@ -135,7 +135,54 @@ export interface ShapePiece extends PieceBase {
   shadows?: readonly Shadow[];
 }
 
-export type Piece = TextPiece | ShapePiece;
+/**
+ * The tracks an image may animate (motion-graphics spec 2.6): position, one uniform scale (`sx`, also
+ * the vertical scale) and opacity. The worker composites an image with FFmpeg `overlay`, which can
+ * move, scale and fade a picture and nothing more.
+ */
+export const IMAGE_TRACK_KEYS = ["x", "y", "sx", "o"] as const;
+
+/** Why `piece`'s track or extras cannot be drawn as an image, or null when they can. */
+export function imagePieceProblem(piece: ImagePiece): string | null {
+  for (const key of Object.keys(piece.track) as (keyof Track)[]) {
+    if (piece.track[key] !== undefined && !(IMAGE_TRACK_KEYS as readonly string[]).includes(key)) return `image ${piece.id} animates ${key}; an image only moves (x, y), scales (sx) and fades (o)`;
+  }
+  if (piece.clip !== undefined) return `image ${piece.id} has a clip`;
+  if (!(piece.width > 0 && piece.height > 0)) return `image ${piece.id} has an empty window`;
+  if (piece.mask !== "circle" && !(piece.mask.radius >= 0)) return `image ${piece.id} has a negative corner radius`;
+  return null;
+}
+
+/** The uploaded image an image piece draws, by its visual asset id and the fingerprint of its bytes. */
+export interface ImagePieceSource {
+  readonly id: string;
+  readonly fingerprint: string;
+}
+
+/** The key of an image in the renderers' image maps (`id:fingerprint`, the worker's asset ref value). */
+export const imageSourceKey = (source: ImagePieceSource): string => `${source.id}:${source.fingerprint}`;
+
+/**
+ * An uploaded image in a fixed window (Motion Graphics image slots, spec 2.6). The image fills the
+ * `width` × `height` window cover-fit (scaled to cover it, centred, the overflow cut), masked to a
+ * circle (an ellipse in a non-square window) or a rounded rectangle. The window is centred on the
+ * anchor point; it does not change size, only the track's uniform scale. It has no shadow, stroke,
+ * clip or colour, and its track holds only `IMAGE_TRACK_KEYS` (`imagePieceProblem`): the Studio
+ * paints it as an `<img>`, the worker as a pre-masked RGBA overlay.
+ */
+export interface ImagePiece extends PieceBase {
+  kind: "image";
+  /** The image slot (field key) it fills, for diagnostics. */
+  slot: string;
+  source: ImagePieceSource;
+  width: number;
+  height: number;
+  mask: "circle" | { readonly radius: number };
+  /** Images have no shadows (typed so code that reads any piece's shadows still reads none). */
+  shadows?: never;
+}
+
+export type Piece = TextPiece | ShapePiece | ImagePiece;
 
 /** A stretch of clip time, ms: from inclusive, to exclusive. */
 export interface SceneWindow {
@@ -206,6 +253,7 @@ export function colourAt(frames: ColourFrames, t: number): string {
 
 /** The piece's own fill: text fill, or a shape's fill colour. */
 export function pieceFillColour(piece: Piece): string {
+  if (piece.kind === "image") return "#FFFFFF";
   return piece.kind === "text" ? piece.fill : (piece.fill?.colour ?? "#FFFFFF");
 }
 
@@ -221,7 +269,8 @@ export function evaluatePiece(piece: Piece, ms: number): PiecePose {
     x: at(track.x, 0),
     y: at(track.y, 0),
     sx: at(track.sx, 1),
-    sy: at(track.sy, 1),
+    // An image scales uniformly: its one scale is `sx`.
+    sy: piece.kind === "image" ? at(track.sx, 1) : at(track.sy, 1),
     rz: at(track.rz, 0),
     rx: at(track.rx, 0),
     ry: at(track.ry, 0),
@@ -301,6 +350,7 @@ export function pieceLocalBox(piece: Piece, measure: Measure): Box {
 const localBoxes = new WeakMap<Piece, { readonly measure: Measure; readonly box: Box }>();
 
 function restBox(piece: Piece, measure: Measure): Box {
+  if (piece.kind === "image") return { x1: -piece.width / 2, y1: -piece.height / 2, x2: piece.width / 2, y2: piece.height / 2 };
   if (piece.kind === "shape") {
     const bounds = pathBounds(piece.path);
     const reach = piece.stroke ? piece.stroke.widthPx : 0;
@@ -385,7 +435,8 @@ function boundsWith(piece: Piece, ms: number, measure: Measure, read: Read): Box
     x: track.x ? read(ms, track.x, SLOT.x) : 0,
     y: track.y ? read(ms, track.y, SLOT.y) : 0,
     sx: track.sx ? read(ms, track.sx, SLOT.sx) : 1,
-    sy: track.sy ? read(ms, track.sy, SLOT.sy) : 1,
+    // An image scales uniformly: its one scale is `sx` (as `evaluatePiece`).
+    sy: piece.kind === "image" ? (track.sx ? read(ms, track.sx, SLOT.sx) : 1) : track.sy ? read(ms, track.sy, SLOT.sy) : 1,
     rz: track.rz ? read(ms, track.rz, SLOT.rz) : 0,
     clip,
   };

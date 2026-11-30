@@ -28,6 +28,7 @@ import type { SnapGuide } from "./snap-guides";
 import { useStudio } from "./studio-shell";
 import { StudioLockGem } from "./studio-lock-gem";
 import { FloatingToolbar } from "./text-layer-canvas";
+import { motionGraphicImageUrls } from "./motion-graphic-images";
 import { useMotionGraphicCommands } from "./use-motion-graphic-commands";
 
 /** What a canvas gesture changed. */
@@ -56,6 +57,8 @@ export interface MotionGraphicCanvasProps {
   readonly zIndex?: { readonly paint: number; readonly frame: number };
   /** Where the family programs come from (the page's lazy loader when absent). */
   readonly loader?: MotionGraphicProgramsLoader;
+  /** Picture URLs of the uploads in image slots, by `id:fingerprint`. */
+  readonly imageUrls?: ReadonlyMap<string, string>;
 }
 
 interface Draft {
@@ -75,7 +78,7 @@ function motionGraphicName(graphic: Pick<StudioMotionGraphic, "templateId">): st
   return findMotionGraphicTemplate(graphic.templateId)?.name ?? "Motion graphic";
 }
 
-export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, timeSource, timeSec, selectedId, onSelect, onCommit, toolbar, toolbarBoundsRef, zIndex = { paint: PREVIEW_Z.motionGraphic, frame: PREVIEW_Z.motionGraphicFrame }, loader }: MotionGraphicCanvasProps) {
+export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, timeSource, timeSec, selectedId, onSelect, onCommit, toolbar, toolbarBoundsRef, zIndex = { paint: PREVIEW_Z.motionGraphic, frame: PREVIEW_Z.motionGraphicFrame }, loader, imageUrls }: MotionGraphicCanvasProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [guides, setGuides] = useState<SnapGuide[]>([]);
@@ -192,7 +195,7 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
     <>
       <SnapGuideLines guides={guides} />
       <div ref={rootRef} data-motion-graphic-layer="" style={{ ...layerStyle, zIndex: zIndex.paint }}>
-        <CaptionSceneLayers built={built.built} canvas={canvas} scale={scale} timeSource={timeSource} />
+        <CaptionSceneLayers built={built.built} canvas={canvas} scale={scale} timeSource={timeSource} {...(imageUrls ? { imageUrls } : {})} />
         {/* Hit areas in document order: where graphics overlap, the later (drawn on top) takes the press. */}
         {hits.map(({ entry, box }) => {
           const { graphic } = entry;
@@ -367,8 +370,10 @@ export function StudioMotionGraphics({
   /** The preview area the toolbar stays inside. */
   boundsRef: React.RefObject<HTMLElement | null>;
 }) {
-  const { playbackClock } = useStudio("playbackClock");
+  const { playbackClock, visualAssets } = useStudio("playbackClock", "visualAssets");
   const { selectedId, select, update, endCoalesce, duplicate, remove, locked, upgradePrompt } = useMotionGraphicCommands();
+  // The plan keeps only uploads the Studio can show (`motionGraphicImageAvailability`); these are their pictures.
+  const imageUrls = useMemo(() => motionGraphicImageUrls(visualAssets), [visualAssets]);
   const entries = useMemo(
     () => layers.map((layer) => ({ key: layer.id, graphic: layer.value, window: { fromMs: Math.round(layer.activeRange.startSec * 1000), toMs: Math.round(layer.activeRange.endSec * 1000) } })),
     [layers],
@@ -389,6 +394,7 @@ export function StudioMotionGraphics({
       canvas={canvas}
       scale={scale}
       timeSource={playbackClock}
+      imageUrls={imageUrls}
       timeSec={currentTime}
       selectedId={selectedId}
       onSelect={select}

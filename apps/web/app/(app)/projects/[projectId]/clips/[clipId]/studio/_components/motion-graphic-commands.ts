@@ -6,6 +6,7 @@ import {
   STUDIO_EDIT_LIMITS,
   type StudioMotionGraphic,
   type TextLayerFontFamily,
+  type VisualAssetReference,
   findMotionGraphicTemplate,
   motionGraphicTemplateDurationSec,
 } from "@narriflow/validators";
@@ -205,6 +206,15 @@ export function graphemeCount(text: string): number {
 /** The graphics with one content field set. */
 export function setMotionGraphicField(graphics: readonly StudioMotionGraphic[], id: string, key: string, value: string): StudioMotionGraphic[] {
   return graphics.map((graphic) => (graphic.id === id ? { ...graphic, fields: { ...graphic.fields, [key]: value } } : graphic));
+}
+
+/** The graphics with one image slot's upload set (a validated visual asset), or cleared with null. */
+export function setMotionGraphicImage(graphics: readonly StudioMotionGraphic[], id: string, key: string, image: VisualAssetReference | null): StudioMotionGraphic[] {
+  return graphics.map((graphic) => {
+    if (graphic.id !== id) return graphic;
+    const { [key]: _removed, ...rest } = graphic.images;
+    return { ...graphic, images: image ? { ...rest, [key]: image } : rest };
+  });
 }
 
 /** The graphics with one font slot set. */

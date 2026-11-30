@@ -81,6 +81,7 @@ import {
 	type WorkerProcessModule,
 } from "../worker-process";
 import { compileCompositionPlanMotionGraphics, type MotionGraphicTrack } from "../motion-graphic-ass";
+import { readExifOrientation } from "../motion-graphic-images";
 import { compileCompositionPlanTextLayers, type TextLayerTrack } from "../text-layer-ass";
 import {
 	compileClipCompositionCommand,
@@ -92,6 +93,7 @@ import {
 	compositionFrameRate,
 	type BoundCompositionAudioRenderRequest,
 	type HdrColor,
+	type MotionGraphicStage,
 } from "../composition-ffmpeg-adapter";
 import type { CaptionGeometryUnavailable, CaptionTrack } from "../caption-ass";
 import { type CaptionEmojiArtMap, loadPlanCaptionEmojiArt } from "../caption-emoji-ass";
@@ -546,6 +548,8 @@ export function deriveRenderCompositionAssets(input: {
 	plannedLogoSettings: ReturnType<typeof resolveEffectiveLogoSettings> | null;
 	musicPlans: ResolvedMusicAsset[];
 	sfxPlans: ResolvedSfxAsset[];
+	/** Motion Graphic image uploads this attempt resolved, keyed `id:fingerprint`. */
+	motionGraphicImages?: NonNullable<ClipCompositionPlanInput["assets"]>["motionGraphicImages"];
 }): NonNullable<ClipCompositionPlanInput["assets"]> {
 	const {
 		document,
@@ -579,6 +583,7 @@ export function deriveRenderCompositionAssets(input: {
 		backgroundImage,
 		sceneVisuals: sceneVisualAvailability,
 		sceneFonts: sceneFontAvailability,
+		...(input.motionGraphicImages ? { motionGraphicImages: input.motionGraphicImages } : {}),
 		music: Object.fromEntries(
 			studioEdits.music.blocks.map((block) => {
 				const resolved = musicPlans.find(
@@ -670,8 +675,8 @@ interface PendingRenderOutput {
 	textAssPath?: string | null;
 	/** The Text Layer script's fonts directory (`prepareTextFontsDirectory`). */
 	textFontsDirectory?: string;
-	/** The target's Motion Graphic script, when it has graphics. */
-	motionAssPath?: string | null;
+	/** The target's Motion Graphic stage (its run scripts written to files), when it has graphics. */
+	motionStage?: MotionGraphicStage | null;
 	/** Code points left out of the burned text. */
 	captionWarnings?: CaptionWarnings;
 	/** Code points forced out of the text after libass reported them. */
@@ -3325,11 +3330,19 @@ async function renderClipGroup(input: {
 	const resolvedSceneFonts: Record<string, string> = {};
 	/** HDR optional video layers (inserted scenes, B-roll) by asset ref. */
 	const hdrAssets: Record<string, HdrColor> = {};
+	// Motion Graphic image uploads, once each: optional media (an unavailable one draws its slot's placeholder).
+	const motionGraphicImageReferences = [
+		...new Map(
+			studioEdits.motionGraphics.flatMap((graphic) =>
+				Object.values(graphic.images).map((reference) => [`${reference.id}:${reference.fingerprint}`, reference] as const),
+			),
+		).values(),
+	];
 	const sceneSources =
-		sceneAssetReferences.length > 0 || sceneFontReferences.length > 0 || customFontReferences.length > 0
+		sceneAssetReferences.length > 0 || sceneFontReferences.length > 0 || customFontReferences.length > 0 || motionGraphicImageReferences.length > 0
 			? await currentRenderAdapters().assets.loadSceneSources({
 					workspaceId: frozenState.workspaceId,
-					visualIds: sceneAssetReferences.map((asset) => asset.id),
+					visualIds: [...new Set([...sceneAssetReferences.map((asset) => asset.id), ...motionGraphicImageReferences.map((reference) => reference.id)])],
 					fontIds: [...new Set([...sceneFontReferences.map((font) => font.id), ...customFontReferences.map((font) => font.id)])],
 				})
 			: { visuals: [], fonts: [] };
@@ -3397,6 +3410,32 @@ async function renderClipGroup(input: {
 			};
 			const sceneHdr = sceneProbe ? hdrColorOf(sceneProbe) : null;
 			if (sceneHdr) hdrAssets[sceneRef] = sceneHdr;
+		}
+	}
+	/** Local files of the Motion Graphic image uploads that resolved, and every upload's availability, by `id:fingerprint`. */
+	const motionGraphicImagePaths = new Map<string, { path: string; orientation: number }>();
+	const motionGraphicImageAvailability: Record<string, { state: "available"; ref: string } | { state: "failed" }> = {};
+	for (const reference of motionGraphicImageReferences) {
+		const key = `${reference.id}:${reference.fingerprint}`;
+		const ref = compositionAssetRef("visual_asset", key);
+		const asset = sceneSources.visuals.find((candidate) => candidate.id === reference.id);
+		let path: string | null = resolvedSceneAssets[ref]?.kind === "image" ? resolvedSceneAssets[ref]!.path : null;
+		if (!path && asset && asset.fingerprint === reference.fingerprint && asset.kind === "image") {
+			const target = join(tempDir, `graphic-image-${asset.id}${extname(asset.storageKey) || ".png"}`);
+			try {
+				await currentRenderAdapters().storage.downloadObjectToFile({ key: asset.storageKey, filePath: target });
+				if (await currentRenderAdapters().optionalAssets.validateOptionalMedia(target, "image")) path = target;
+			} catch (error) {
+				log("error", "motion_graphic_image_download_failed", { workflowRunId: run.id, clipId: clip.id, assetId: reference.id, error: error instanceof Error ? error.message : String(error) });
+			}
+		}
+		if (path) {
+			// Browsers draw the upload upright by its EXIF orientation; the export turns it the same way.
+			motionGraphicImagePaths.set(key, { path, orientation: await readExifOrientation(path) });
+			motionGraphicImageAvailability[key] = { state: "available", ref };
+		} else {
+			log("error", "motion_graphic_image_unavailable", { workflowRunId: run.id, clipId: clip.id, assetId: reference.id, phase: "motion_graphic_images", disposition: "degraded" });
+			motionGraphicImageAvailability[key] = { state: "failed" };
 		}
 	}
 	if (sceneFontReferences.length > 0) {
@@ -3807,7 +3846,7 @@ async function renderClipGroup(input: {
 	const captionRecoveryFor =
 		(output: PendingRenderOutput) =>
 		async (codePoints: ReadonlySet<number>): Promise<void> => {
-			if (!compositionPlan || (!output.subtitlePath && !output.textAssPath && !output.motionAssPath)) return;
+			if (!compositionPlan || (!output.subtitlePath && !output.textAssPath && !output.motionStage)) return;
 			const omit = output.captionOmitCodePoints ?? new Set<number>();
 			output.captionOmitCodePoints = omit;
 			for (const codePoint of codePoints) omit.add(codePoint);
@@ -3815,9 +3854,11 @@ async function renderClipGroup(input: {
 				const text = compileTextLayerTrack(compositionPlan, output.clipRenderId, { workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId }, textFrameRate, customFonts, omit);
 				await currentRenderAdapters().workspace.writeFile(output.textAssPath, text.ass, "utf-8");
 			}
-			if (output.motionAssPath) {
+			if (output.motionStage) {
 				const motion = compileMotionGraphicTrack(compositionPlan, output.clipRenderId, { workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId }, textFrameRate, omit);
-				await currentRenderAdapters().workspace.writeFile(output.motionAssPath, motion.ass, "utf-8");
+				// Leaving out a code point changes text only: the runs and their images stay where they were.
+				if (motion.runs.length !== output.motionStage.runs.length) throw new Error("clip_composition_motion_graphic_asset_missing");
+				for (const [index, run] of motion.runs.entries()) await currentRenderAdapters().workspace.writeFile(output.motionStage.runs[index]!.assPath, run.ass, "utf-8");
 			}
 			if (!output.subtitlePath) return;
 			const track = compileCaptionTrack(
@@ -3860,6 +3901,7 @@ async function renderClipGroup(input: {
 				document: compositionDocument, resolvedSceneAssets, sceneVisualAvailability, sceneFontAvailability,
 				backgroundImage: backgroundImageAvailability, brollPlan, userBrollUrl, brandLogo,
 				brandLogoWasRequested, plannedLogoSettings, musicPlans, sfxPlans,
+				...(motionGraphicImageReferences.length > 0 ? { motionGraphicImages: motionGraphicImageAvailability } : {}),
 			}),
 			capabilities: {
 				automaticSpeakerLayout: true,
@@ -4057,10 +4099,22 @@ async function renderClipGroup(input: {
 				{ workflowRunId: run.id, clipId: clip.id, clipRenderId: output.clipRenderId },
 				textFrameRate,
 			);
-			if (motion.ass.length > 0) {
-				const motionAssPath = join(tempDir, `clip-${clip.id}-${output.aspectRatio.replace(":", "x")}-graphics.ass`);
-				await currentRenderAdapters().workspace.writeFile(motionAssPath, motion.ass, "utf-8");
-				output.motionAssPath = motionAssPath;
+			if (motion.runs.length > 0) {
+				const runs: MotionGraphicStage["runs"][number][] = [];
+				for (const [index, graphicsRun] of motion.runs.entries()) {
+					const assPath = join(tempDir, `clip-${clip.id}-${output.aspectRatio.replace(":", "x")}-graphics-${index}.ass`);
+					await currentRenderAdapters().workspace.writeFile(assPath, graphicsRun.ass, "utf-8");
+					runs.push({
+						assPath,
+						images: graphicsRun.images.map((overlay) => {
+							// The plan only keeps an upload that resolved here.
+							const image = motionGraphicImagePaths.get(overlay.sourceKey);
+							if (!image) throw new Error("clip_composition_motion_graphic_asset_missing");
+							return { overlay, imagePath: image.path, orientation: image.orientation };
+						}),
+					});
+				}
+				output.motionStage = { runs };
 			}
 		}
 	}
@@ -4110,7 +4164,7 @@ async function renderClipGroup(input: {
 							subtitlePath: output.subtitlePath ?? null,
 							textAssPath: output.textAssPath ?? null,
 							...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
-							motionAssPath: output.motionAssPath ?? null,
+							motionStage: output.motionStage ?? null,
 							logo: logo,
 							scenes: resolvedSceneAssets,
 							fonts: resolvedSceneFonts,
@@ -4252,7 +4306,7 @@ async function renderClipGroup(input: {
 							subtitlePath: output.subtitlePath ?? null,
 							textAssPath: output.textAssPath ?? null,
 							...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
-							motionAssPath: output.motionAssPath ?? null,
+							motionStage: output.motionStage ?? null,
 							logo,
 							background: backgroundPlan,
 							scenes: resolvedSceneAssets,

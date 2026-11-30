@@ -11,6 +11,7 @@ import {
 import { PlanRequirementError } from "./plan-features";
 import {
   assertFinalizedVisualObject,
+  assertMotionGraphicImageAssetReferences,
   assertSceneVisualAssetReferences,
   assertVisualBrollAssetReferences,
   describeVisualAssetUsage,
@@ -140,6 +141,21 @@ describe("visual object verification", () => {
     // The refusal names the placements to remove, so the Studio can offer to.
     expect(() => assertVisualBrollAssetReferences([placement], [])).toThrow(
       expect.objectContaining({ code: "visual_broll_asset_invalid", details: { placementIds: [placement.id] } }),
+    );
+  });
+
+  test("binds Motion Graphic image slots to owned images with the exact fingerprint", () => {
+    const assetId = crypto.randomUUID();
+    const reference = { kind: "visual_asset" as const, id: assetId, fingerprint: "a".repeat(64) };
+    const graphics = [{ id: "plain", images: {} }, { id: "with-avatar", images: { avatar: reference } }];
+    const asset = { id: assetId, kind: "image" as const, fingerprint: "a".repeat(64), durationSec: null };
+
+    expect(() => assertMotionGraphicImageAssetReferences(graphics, [asset])).not.toThrow();
+    expect(() => assertMotionGraphicImageAssetReferences(graphics, [{ ...asset, fingerprint: "b".repeat(64) }])).toThrow();
+    expect(() => assertMotionGraphicImageAssetReferences(graphics, [{ ...asset, kind: "video" as const }])).toThrow();
+    // The refusal names the graphics holding an unusable upload.
+    expect(() => assertMotionGraphicImageAssetReferences(graphics, [])).toThrow(
+      expect.objectContaining({ code: "motion_graphic_image_invalid", details: { graphicIds: ["with-avatar"] } }),
     );
   });
 });

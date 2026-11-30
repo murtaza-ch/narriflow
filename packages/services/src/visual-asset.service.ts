@@ -7,6 +7,7 @@ import {
   visualAssetUploadSchema,
   workspaceAllowsCapability,
   type SceneBlock,
+  type StudioMotionGraphic,
   type StudioVisualBrollPlacement,
   type ReusableAssetSoftDeleteInput,
   type VisualAssetFinalizeInput,
@@ -73,6 +74,7 @@ const visualAssetIntegrityFailureCatalog = {
   visual_asset_size_mismatch: "unprocessable",
 	visual_asset_storage_unavailable: "unavailable",
   visual_broll_asset_invalid: "unprocessable",
+  motion_graphic_image_invalid: "unprocessable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 type VisualAssetIntegrityFailureCode = keyof typeof visualAssetIntegrityFailureCatalog;
@@ -166,6 +168,31 @@ export function assertVisualBrollAssetReferences(
   if (placementIds.length > 0) {
     throw new VisualAssetIntegrityError("visual_broll_asset_invalid", { placementIds });
   }
+}
+
+/**
+ * Every upload in a Motion Graphic image slot must be a live image of the brand with the stored
+ * fingerprint. The failure names the graphics holding an unusable one, so the Studio can say where.
+ */
+export function assertMotionGraphicImageAssetReferences(
+  graphics: readonly Pick<StudioMotionGraphic, "id" | "images">[],
+  assets: readonly SceneVisualAssetRecord[],
+): void {
+  const byId = new Map(assets.map((asset) => [asset.id, asset]));
+  const graphicIds = graphics
+    .filter((graphic) => Object.values(graphic.images).some((reference) => {
+      const asset = byId.get(reference.id);
+      return !asset || asset.kind !== "image" || asset.fingerprint !== reference.fingerprint;
+    }))
+    .map((graphic) => graphic.id);
+  if (graphicIds.length > 0) {
+    throw new VisualAssetIntegrityError("motion_graphic_image_invalid", { graphicIds });
+  }
+}
+
+/** The visual asset ids the document's Motion Graphic image slots hold. */
+export function motionGraphicImageAssetIds(graphics: readonly Pick<StudioMotionGraphic, "images">[]): string[] {
+  return [...new Set(graphics.flatMap((graphic) => Object.values(graphic.images).map((reference) => reference.id)))];
 }
 
 export function visualAssetKindForContentType(contentType: string): "image" | "video" {
@@ -315,14 +342,42 @@ export class VisualAssetService {
     );
   }
 
+  /** Motion Graphic image uploads must be live images of the brand (like visual B-roll). */
+  async assertMotionGraphicImageReferences(
+    scope: BrandActorScope,
+    graphics: readonly Pick<StudioMotionGraphic, "id" | "images">[],
+  ) {
+    const assetIds = motionGraphicImageAssetIds(graphics);
+    if (assetIds.length === 0) return;
+    const assets = await this.requirePrisma().visualAsset.findMany({
+      where: { id: { in: assetIds }, ...brandOwnerWhere(scope), deletedAt: null },
+      select: { id: true, kind: true, fingerprint: true, durationSec: true },
+    });
+    assertMotionGraphicImageAssetReferences(
+      graphics,
+      assets.map((asset) => ({ ...asset, kind: asset.kind as "image" | "video" })),
+    );
+  }
+
+  /** The Motion Graphic image uploads a document holds, with picture URLs (deleted ones too: the document keeps them). */
+  async resolveMotionGraphicImageReferences(
+    scope: BrandActorScope,
+    graphics: readonly Pick<StudioMotionGraphic, "images">[],
+  ) {
+    return this.resolveRetainedVisualAssets(scope, motionGraphicImageAssetIds(graphics));
+  }
+
   async resolveVisualBrollReferences(
     scope: BrandActorScope,
     placements: readonly StudioVisualBrollPlacement[],
   ) {
-    const assetIds = [...new Set(placements.map((placement) => placement.asset.id))];
+    return this.resolveRetainedVisualAssets(scope, [...new Set(placements.map((placement) => placement.asset.id))]);
+  }
+
+  private async resolveRetainedVisualAssets(scope: BrandActorScope, assetIds: readonly string[]) {
     if (assetIds.length === 0) return [];
     const rows = await this.requirePrisma().visualAsset.findMany({
-      where: { id: { in: assetIds }, ...brandOwnerWhere(scope) },
+      where: { id: { in: [...assetIds] }, ...brandOwnerWhere(scope) },
     });
     return Promise.all(rows.map(async (row) => {
       const exists = await this.storage.head(row.storageKey).catch(() => null);
@@ -418,6 +473,7 @@ export class VisualAssetService {
         SELECT c.title FROM "Clip" c JOIN "Project" p ON p.id = c."projectId"
         WHERE p."workspaceId" = ${scope.workspaceId}::uuid AND ${accessibleProjectSql("p")} AND (
           c."studioEdits" @> jsonb_build_object('visualBroll', jsonb_build_array(jsonb_build_object('asset', jsonb_build_object('id', ${id}::text))))
+          OR jsonb_path_exists(c."studioEdits", '$.motionGraphics[*].images.* ? (@.id == $id)', jsonb_build_object('id', ${id}::text))
           OR c."sceneBlocks" @> jsonb_build_array(jsonb_build_object('content', jsonb_build_object('asset', jsonb_build_object('id', ${id}::text)))))`;
       // Clips and Scene templates hold the asset. A brand's library only lists it:
       // deleting removes it there too (or moves it to the replacement).

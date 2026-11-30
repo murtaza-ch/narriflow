@@ -9,7 +9,7 @@
 
 import { useCallback } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, type VisualAssetReference, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
 import { platformSafeBand } from "@/lib/platform-safe-zones";
 import { useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
@@ -29,6 +29,7 @@ import {
   setMotionGraphicColour,
   setMotionGraphicField,
   setMotionGraphicFont,
+  setMotionGraphicImage,
   setMotionGraphicTimes,
 } from "./motion-graphic-commands";
 
@@ -241,6 +242,14 @@ export function useMotionGraphicCommands() {
     [write],
   );
 
+  /** An upload placed in (or removed from) an image slot: one undo step. */
+  const setImage = useCallback(
+    (id: string, key: string, image: VisualAssetReference | null) => {
+      write((list) => setMotionGraphicImage(list, id, key, image));
+    },
+    [write],
+  );
+
   return {
     graphics,
     selectedId: selectedMotionGraphicId,
@@ -257,6 +266,7 @@ export function useMotionGraphicCommands() {
     setField,
     setFont,
     setColour,
+    setImage,
     endCoalesce,
   };
 }

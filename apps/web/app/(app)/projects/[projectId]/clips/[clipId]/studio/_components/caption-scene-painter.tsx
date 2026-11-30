@@ -58,6 +58,7 @@ import {
 } from "./caption-block-painter";
 import { ProgramIdleGate, programIsSlow, recordProgramBuild } from "./program-idle-gate";
 import { createSceneBuildCache } from "./scene-build-cache";
+import { SceneImageLayer, sceneImageKey } from "./scene-image-layer";
 
 // ─── Building the scene ──────────────────────────────────────────────────────
 
@@ -352,6 +353,8 @@ interface LayerSpec {
 }
 
 function layersOf(piece: Piece): LayerSpec[] {
+  // An image is one layer: the picture (scene-image-layer.tsx).
+  if (piece.kind === "image") return [{ kind: "main", alpha: 1, blur: 0 }];
   const layers: LayerSpec[] = (piece.shadows ?? []).map((shadow, shadowIndex) => ({ kind: "shadow", shadowIndex, alpha: shadow.alpha, blur: shadow.blur }));
   if (piece.kind === "shape") {
     if (piece.fill) layers.push({ kind: "main", alpha: piece.fill.alpha ?? 1, blur: 0 });
@@ -521,6 +524,8 @@ export interface CaptionSceneLayersProps {
   /** Display px per canvas px. */
   readonly scale: number;
   readonly timeSource: CaptionTimeSource;
+  /** Picture URLs of the scene's image pieces, by `imageSourceKey` (Motion Graphic uploads). */
+  readonly imageUrls?: ReadonlyMap<string, string>;
 }
 
 // A 3-minute clip is thousands of pieces (Wordform: 5 300), almost all of them nowhere near the playhead. Only the pieces
@@ -552,11 +557,22 @@ interface PieceViewProps {
   readonly language: string | null;
   /** Counts the baseline probes: a piece draws from the probed baseline, so a new probe must re-render it despite the memo. */
   readonly probes: number;
+  /** An image piece's picture URL. */
+  readonly imageUrl?: string | undefined;
 }
 
 /** One piece's elements. Memoised: a window step re-renders only the pieces that entered it. */
-const PieceView = memo(function PieceView({ piece, index, face, measure, scale, language }: PieceViewProps) {
+const PieceView = memo(function PieceView({ piece, index, face, measure, scale, language, imageUrl }: PieceViewProps) {
   const specs = layersOf(piece);
+  if (piece.kind === "image") {
+    return (
+      <div data-scene-piece={index} style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", visibility: "hidden" }}>
+        <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0" }}>
+          <SceneImageLayer piece={piece} url={imageUrl} scale={scale} layerIndex={0} />
+        </div>
+      </div>
+    );
+  }
   const text = piece.kind === "text" ? piece : null;
   if (text && !face) return null;
   const advance = text ? (text.upload ? measure(text.text, text.face, text.sizePx, text.letterSpacingEm, text.upload) : measure(text.text, text.face, text.sizePx, text.letterSpacingEm)).advance : 0;
@@ -582,7 +598,7 @@ const PieceView = memo(function PieceView({ piece, index, face, measure, scale, 
  * written from `timeSource` (seconds on the clip's edited timeline, as the plan's layers are). A tick looks only at
  * the mounted pieces, and evaluates only those whose window holds the time.
  */
-export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canvas, scale, timeSource }: CaptionSceneLayersProps) {
+export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canvas, scale, timeSource, imageUrls }: CaptionSceneLayersProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [probes, setProbes] = useState(0);
   const [windowStart, setWindowStart] = useState(() => mountWindowStart(timeSource.getSnapshot() * 1000));
@@ -621,6 +637,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
     return () => document.fonts.removeEventListener("loadingdone", reprobe);
   }, [scene, scale, faces]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `imageUrls`: an image layer swaps its empty element for the <img> when its URL arrives, so the handles are re-read.
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -684,7 +701,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
     };
     paint(true);
     return timeSource.subscribe(() => paint(false));
-  }, [scene, scale, canvas, timeSource, windowStart]);
+  }, [scene, scale, canvas, timeSource, windowStart, imageUrls]);
 
   return (
     <div
@@ -694,7 +711,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
     >
       {mounted.map((index) => {
         const piece = scene.pieces[index]!;
-        return <PieceView key={piece.id} piece={piece} index={index} face={piece.kind === "text" ? faces.get(pieceFaceKey(piece)) : undefined} measure={measure} scale={scale} language={language} probes={probes} />;
+        return <PieceView key={piece.id} piece={piece} index={index} face={piece.kind === "text" ? faces.get(pieceFaceKey(piece)) : undefined} measure={measure} scale={scale} language={language} probes={probes} imageUrl={piece.kind === "image" ? imageUrls?.get(sceneImageKey(piece)) : undefined} />;
       })}
     </div>
   );

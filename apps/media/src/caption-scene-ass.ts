@@ -4,6 +4,8 @@ import {
   type CaptionScene,
   type Measure,
   type Piece,
+  type ShapePiece,
+  type TextPiece,
   type PiecePose,
   type SceneInput,
   type TextMeasure,
@@ -329,7 +331,7 @@ interface Span {
  * The events of one piece. `metrics` is the measured text of a text piece. Returns events in paint
  * order within the piece (shadows, fill, stroke).
  */
-function pieceEvents(piece: Piece, metrics: SceneTextMetrics | null, options: PieceEventOptions): AssEvent[] {
+function pieceEvents(piece: AssPiece, metrics: SceneTextMetrics | null, options: PieceEventOptions): AssEvent[] {
   const fps = options.fps ?? 30;
   if (poseIsConstant(piece)) return constantPieceEvents(piece, metrics, options);
   const grid = options.frameRate ? exactFrameGrid(piece, options.frameRate) : sampledFrameGrid(piece, fps);
@@ -380,7 +382,7 @@ interface FrameGrid {
 }
 
 /** No exact rate: the rounded sampling grid at `fps` (Scene Style captions; libass interpolates between samples). */
-function sampledFrameGrid(piece: Piece, fps: number): FrameGrid {
+function sampledFrameGrid(piece: AssPiece, fps: number): FrameGrid {
   const times = exportFrameTimes(piece.fromMs, piece.toMs, fps);
   const edges = times.map(csFloor);
   if (times.length > 0) edges.push(csFloor(exportFrameAfter(times[times.length - 1]!, fps)));
@@ -413,7 +415,7 @@ function exactFrameGrid(piece: Pick<Piece, "fromMs" | "toMs">, rate: FrameRate):
 }
 
 /** No track, clip or colour of the piece has more than one key: its pose is the same at every frame. */
-function poseIsConstant(piece: Piece): boolean {
+function poseIsConstant(piece: AssPiece): boolean {
   const single = (frames: readonly unknown[] | undefined) => frames === undefined || frames.length <= 1;
   const { track, clip } = piece;
   return (
@@ -428,7 +430,7 @@ function poseIsConstant(piece: Piece): boolean {
  * its first export frame to the frame after its last, the same events the sampled path writes for it. A title that
  * lasts the whole clip costs what a 5 second one does.
  */
-function constantPieceEvents(piece: Piece, metrics: SceneTextMetrics | null, options: PieceEventOptions): AssEvent[] {
+function constantPieceEvents(piece: AssPiece, metrics: SceneTextMetrics | null, options: PieceEventOptions): AssEvent[] {
   if (options.frameRate) {
     const span = stillPieceSpan(piece, options.frameRate);
     if (!span) return [];
@@ -478,7 +480,7 @@ export function stillPieceSpan(piece: Pick<Piece, "fromMs" | "toMs">, rate: Fram
   return { firstMs: msAt(first), startMs: early(msAt(first)), endMs: early(msAt(after)) };
 }
 
-function paintLayers(piece: Piece): PaintLayer[] {
+function paintLayers(piece: AssPiece): PaintLayer[] {
   const layers: PaintLayer[] = (piece.shadows ?? []).map((shadow, index) => ({ sub: SUB.shadow + Math.min(index, 4), offset: { dx: shadow.dx, dy: shadow.dy }, kind: "shadow", shadowIndex: index }));
   if (piece.kind === "shape") {
     // A shape's fill and its stroke are two events: the stroke is the zero-area retrace's border, centred on the line.
@@ -488,7 +490,7 @@ function paintLayers(piece: Piece): PaintLayer[] {
   return layers;
 }
 
-function pieceGeometry(piece: Piece, metrics: SceneTextMetrics | null): PieceGeometry {
+function pieceGeometry(piece: AssPiece, metrics: SceneTextMetrics | null): PieceGeometry {
   const origin = piece.origin ?? { dx: 0, dy: 0 };
   if (piece.kind === "text") {
     const m = metrics!;
@@ -557,7 +559,7 @@ function spanFits(from: number, to: number, times: readonly number[], poses: rea
 }
 
 function layerEvent(
-  piece: Piece,
+  piece: AssPiece,
   metrics: SceneTextMetrics | null,
   geometry: PieceGeometry,
   layer: PaintLayer,
@@ -683,7 +685,7 @@ function layerEvent(
 }
 
 /** `\clip` (or `\iclip`) with the rectangle's `\t` chain. */
-function clipTags(piece: Piece, rel: readonly number[], clips: readonly NonNullable<PiecePose["clip"]>[]): string {
+function clipTags(piece: AssPiece, rel: readonly number[], clips: readonly NonNullable<PiecePose["clip"]>[]): string {
   const tag = piece.clip!.inverse ? "iclip" : "clip";
   const rect = (clip: (typeof clips)[number]) => `\\${tag}(${num(Math.min(clip.x1, clip.x2))},${num(Math.min(clip.y1, clip.y2))},${num(Math.max(clip.x1, clip.x2))},${num(Math.max(clip.y1, clip.y2))})`;
   const series = [clips.map((clip) => Math.min(clip.x1, clip.x2)), clips.map((clip) => Math.min(clip.y1, clip.y2)), clips.map((clip) => Math.max(clip.x1, clip.x2)), clips.map((clip) => Math.max(clip.y1, clip.y2))];
@@ -699,10 +701,14 @@ function clipTags(piece: Piece, rel: readonly number[], clips: readonly NonNulla
   return out;
 }
 
-/** Every event of a scene, lowest layer first (libass keeps read order inside a layer). */
+/** The pieces ASS draws: text and vector shapes. Image pieces are composited by FFmpeg `overlay` (`motion-graphic-images.ts`). */
+type AssPiece = TextPiece | ShapePiece;
+
+/** Every event of a scene, lowest layer first (libass keeps read order inside a layer). Image pieces are not ASS: they are refused. */
 export function sceneEvents(scene: CaptionScene, measurer: SceneMeasurer, options: SceneEventOptions): AssEvent[] {
   const events: AssEvent[] = [];
   for (const piece of scene.pieces) {
+    if (piece.kind === "image") throw new Error("scene_image_piece_not_ass");
     const metrics = piece.kind === "text" ? measurer.metrics(piece.text, piece.face, piece.letterSpacingEm, piece.upload) : null;
     events.push(...pieceEvents(piece, metrics, { ...options, literalText: measurer.literalText }));
   }
