@@ -504,9 +504,18 @@ function popAnim(ctx: Ctx, arrive: Beat, y?: (rest: number) => Frames): Anim {
   };
 }
 
-/** Comes in from an offset (alone over empty space, so it may fade); text fades on once it stands. */
-function moveAnim(ctx: Ctx, enter: Beat, offset: { dx?: number; dy?: number }): Anim {
-  const text = { startMs: end(enter), durMs: Math.max(1, enter.durMs * 0.5) };
+/** The arrival of a moving bubble: its move takes this share; its text fades on the settled bubble in the rest. */
+const MOVE_SHARE = 0.65;
+/** A moving bubble's arrival, ms: room for its move and its text inside the one slot the schedule budgets. */
+const MOVE_ARRIVE_MS = 420;
+
+/**
+ * Comes in from an offset (alone over empty space, so it may fade); text fades on once it stands. Move and
+ * text both fit inside `arrive`, the beat the schedule budgets, so the last message settles by the intro's end.
+ */
+function moveAnim(ctx: Ctx, arrive: Beat, offset: { dx?: number; dy?: number }): Anim {
+  const enter = { startMs: arrive.startMs, durMs: arrive.durMs * MOVE_SHARE };
+  const text = { startMs: end(enter), durMs: Math.max(1, end(arrive) - end(enter)) };
   const fadeIn = { startMs: enter.startMs, durMs: enter.durMs * 0.55 };
   return {
     from: enter.startMs,
@@ -735,7 +744,7 @@ function voiceReplyCapsule(input: GraphicBuildInput): GraphicBuildResult {
   const capsule = capsuleItem(ctx, { disc: introSpan(ctx.ph, 0.06, 0.24), open: introSpan(ctx.ph, 0.16, 0.42) }, CAPSULE.gap * u);
   const items = fitColumn(ladderOf(COMPACT), (style) => {
     const bubbles = layoutBubbles(ctx, style, freePalette(ctx));
-    const schedule = messageSchedule(messageWindow(ctx, 0.4, 0.86), bubbles.length, { ...MESSAGES, typed: () => false });
+    const schedule = messageSchedule(messageWindow(ctx, 0.4, 0.86), bubbles.length, { ...MESSAGES, arriveMs: MOVE_ARRIVE_MS, typed: () => false });
     const stackHeight = bubbles.reduce((sum, b) => sum + b.height, 0) + gap * (bubbles.length - 1);
     const stack: Item = {
       height: stackHeight,
@@ -771,7 +780,7 @@ function promptAndAnswerPair(input: GraphicBuildInput): GraphicBuildResult {
   const question = textBlock({ text: "?", font: faces.messageBold, sizePx: 32 * u, maxWidth: badge }, measure);
   const items = fitColumn(ladderOf(PILL), (style) => {
     const bubbles = layoutBubbles(ctx, style, freePalette(ctx));
-    const schedule = messageSchedule(messageWindow(ctx, 0.1, 0.86), bubbles.length, { ...MESSAGES, typed: (index) => !bubbles[index]!.incoming });
+    const schedule = messageSchedule(messageWindow(ctx, 0.1, 0.86), bubbles.length, { ...MESSAGES, arriveMs: MOVE_ARRIVE_MS, typed: (index) => !bubbles[index]!.incoming });
     // Pairs: a question and its answer sit close; the second pair stands apart.
     const gaps = bubbles.map((bubble, index) => (index === 0 ? 0 : bubble.incoming ? 34 * u : 14 * u));
     const stackHeight = bubbles.reduce((sum, b, index) => sum + b.height + gaps[index]!, 0);
@@ -940,7 +949,7 @@ function typingToAnswer(input: GraphicBuildInput): GraphicBuildResult {
             return pieces;
           }
           const side = masks++ % 2 === 0 ? "top" : "bottom";
-          const enter = { startMs: arrive.startMs, durMs: arrive.durMs * 1.3 };
+          const enter = arrive;
           const clip = sideClip(box, side, enter, exit, "inOut");
           return bubblePieces(ctx, `message:${bubble.slot}`, at, { from: arrive.startMs, y: (rest) => [[arrive.startMs, rest]], clip: side === "top" ? clip : { ...clip, y1: [[arrive.startMs, box.y2], [end(enter), box.y1, "inOut"]], y2: [[exit.startMs, box.y2], [end(exit), box.y1, "in"]] }, textFade: null, textFrom: arrive.startMs });
         });
@@ -1200,7 +1209,7 @@ function questionThenAnswer(input: GraphicBuildInput): GraphicBuildResult {
     const questions = layoutBubbles(ctx, { ...style, bold: true }, freePalette(ctx), [0, 2]);
     const answers = layoutBubbles(ctx, style, freePalette(ctx), [1, 3]);
     const bubbles = [...questions, ...answers].sort((a, b) => a.slot - b.slot);
-    const schedule = messageSchedule(messageWindow(ctx, 0.1, 0.86), bubbles.length, { ...MESSAGES, arriveMs: 340, typed: () => false });
+    const schedule = messageSchedule(messageWindow(ctx, 0.1, 0.86), bubbles.length, { ...MESSAGES, arriveMs: MOVE_ARRIVE_MS, typed: () => false });
     const gaps = bubbles.map((bubble, index) => (index === 0 ? 0 : bubble.incoming ? 52 * u : 8 * u));
     const stackHeight = bubbles.reduce((sum, b, index) => sum + b.height + gaps[index]!, 0);
     const stack: Item = {

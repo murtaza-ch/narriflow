@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Measure, Piece } from "@narriflow/caption-scene";
+import { evaluatePiece, type Measure, type Piece } from "@narriflow/caption-scene";
 import { cutGraphemes, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { phases } from "../kit";
@@ -34,23 +34,40 @@ describe("message-sequence", () => {
     expect(TEMPLATES).toHaveLength(9);
   });
 
-  test("every track and clip holds still from the intro's end to the outro, also compressed to one second", () => {
-    for (const toMs of [1000, 4000, 5000]) {
+  test("every track and clip holds still from the intro's end to the outro, for sparse exchanges too, also compressed", () => {
+    const MESSAGES = ["message1Text", "message2Text", "message3Text", "message4Text"] as const;
+    const only = (keep: readonly number[]) => Object.fromEntries(MESSAGES.map((key, index) => [key, keep.includes(index) ? LONG.slice(0, 30) : ""]));
+    const pairs = [0, 1, 2, 3].flatMap((a) => [0, 1, 2, 3].filter((b) => b > a).map((b) => [a, b]));
+    const fieldSets: Record<string, string>[] = [
+      {},
+      Object.fromEntries([...MESSAGES, "title", "attachment", "duration", "status"].map((key) => [key, ""])),
+      only([]),
+      ...[0, 1, 2, 3].map((index) => only([index])),
+      ...pairs.map((pair) => only(pair)),
+      { message1Text: LONG, message2Text: LONG, message3Text: LONG, message4Text: LONG },
+    ];
+    const problems: string[] = [];
+    for (const toMs of [1000, 1200, 2000, 4000]) {
       const ph = phases(0, toMs, { introMs: 2200, outroMs: 320 });
+      const inHold = (t: number) => t > ph.introEnd + 1e-6 && t < ph.outroStart - 1e-6;
+      const probes = [ph.introEnd + 0.01, (ph.introEnd + ph.outroStart) / 2, ph.outroStart - 0.01];
       for (const template of TEMPLATES) {
-        for (const fields of [{}, { message1Text: LONG, message2Text: LONG, message3Text: LONG, message4Text: LONG }, { message2Text: "", attachment: "", duration: "" }]) {
+        fieldSets.forEach((fields, setIndex) => {
           for (const piece of pieces(template.id, fields, toMs)) {
+            const where = `${template.id} ${toMs}ms set ${setIndex} ${piece.id}`;
             const channels = { ...piece.track, ...Object.fromEntries(Object.entries(piece.clip ?? {}).filter(([key]) => key !== "radius" && key !== "inverse").map(([key, frames]) => [`clip.${key}`, frames])) };
             for (const [channel, frames] of Object.entries(channels)) {
-              const moving = (frames as readonly (readonly [number, unknown])[]).filter(([t]) => t > ph.introEnd + 1e-6 && t < ph.outroStart - 1e-6);
-              expect(moving.map(([t]) => `${template.id} ${toMs}ms ${piece.id} ${channel} @${t}`)).toEqual([]);
+              for (const [t] of frames as readonly (readonly [number, unknown])[]) if (inHold(t)) problems.push(`${where} ${channel} key @${t.toFixed(2)}`);
             }
-            // A piece born after the intro would pop in during the hold.
-            expect(piece.fromMs <= ph.introEnd + 1e-6 ? "" : `${template.id} ${toMs}ms ${piece.id} starts @${piece.fromMs}`).toBe("");
+            // Present for the whole hold or not at all: no piece is born or dies inside it.
+            if (inHold(piece.fromMs) || inHold(piece.toMs)) problems.push(`${where} window ${piece.fromMs.toFixed(2)}..${piece.toMs.toFixed(2)}`);
+            const poses = probes.map((t) => JSON.stringify(evaluatePiece(piece, t)));
+            if (poses.some((pose) => pose !== poses[0])) problems.push(`${where} pose changes in the hold`);
           }
-        }
+        });
       }
     }
+    expect(problems).toEqual([]);
   });
 
   test("long messages keep all four slots; an empty slot collapses", () => {
