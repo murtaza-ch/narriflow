@@ -14,6 +14,7 @@ import {
   captionSceneDefaultPositionY,
   captionSceneMeta,
   captionStyleDrawsHero,
+  captionHeroGradient,
   captionStyleElements,
   captionStyleUsesAccent,
   isDynamicOnlyMotion,
@@ -59,11 +60,11 @@ export function captionPanelAnimations(style: CaptionDynamicStyle | null): Capti
  * that draws a hero (not Cutout), Accent only for a style that draws the accent slot. A style
  * without a hero also hides the Emphasis row, Hero font and Emphasis size (`captionStyleDrawsHero`).
  */
-export function captionPanelColors(style: CaptionDynamicStyle): readonly ("text" | "hero" | "accent")[] {
+export function captionPanelColors(style: CaptionDynamicStyle, dynamicHidden?: readonly string[]): readonly ("text" | "hero" | "accent")[] {
   return [
     "text",
     ...(captionStyleDrawsHero(style) ? (["hero"] as const) : []),
-    ...(captionStyleUsesAccent(style) ? (["accent"] as const) : []),
+    ...(captionStyleUsesAccent(style, dynamicHidden) ? (["accent"] as const) : []),
   ];
 }
 
@@ -271,7 +272,9 @@ const SCENE_COLOUR_FIELDS = { primary: "primaryColor", highlight: "highlightColo
  * draws (no pill, backdrop or second outline); a Scene Style what its capabilities declare, without locked controls. A Scene
  * Style without capabilities yet keeps the controls it always had (size, three colours, emphasis, position, display).
  */
-export function captionCustomizeLayout(preset: Pick<CaptionPreset, "scene" | "dynamic">): CaptionCustomizeLayout {
+export function captionCustomizeLayout(
+  preset: Pick<CaptionPreset, "scene" | "dynamic"> & Partial<Pick<CaptionPreset, "dynamicHidden" | "highlightColor" | "animation">>,
+): CaptionCustomizeLayout {
   const scene = captionPanelScene(preset);
   if (preset.scene && scene) {
     const hero = captionPresetHasEmphasis(preset);
@@ -320,8 +323,16 @@ export function captionCustomizeLayout(preset: Pick<CaptionPreset, "scene" | "dy
   }
   const style = captionPanelStyle(preset);
   if (style) {
-    const colours = captionPanelColors(style);
+    const colours = captionPanelColors(style, preset.dynamicHidden);
     const hero = captionPresetHasEmphasis(preset);
+    // The gradient switch shows only while the style would draw it (its own hero colour, an unposed motion).
+    const elements = captionStyleElements(style).filter(
+      (element) =>
+        element.id !== "gradient" ||
+        preset.highlightColor === undefined ||
+        preset.animation === undefined ||
+        captionHeroGradient({ highlightColor: preset.highlightColor, animation: preset.animation }, style) !== null,
+    );
     return {
       kind: "dynamic",
       fonts: [
@@ -338,7 +349,7 @@ export function captionCustomizeLayout(preset: Pick<CaptionPreset, "scene" | "dy
         ...(colours.includes("accent") ? [field("accentColor", "Accent")] : []),
       ],
       effects: ["outline", "shadow", "glow"],
-      elements: captionStyleElements(style),
+      elements,
       words: { min: 2, max: 5 },
       curve: captionStyleCurves(style),
       animation: true,

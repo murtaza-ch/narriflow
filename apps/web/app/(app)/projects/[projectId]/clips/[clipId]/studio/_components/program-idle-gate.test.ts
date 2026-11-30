@@ -11,7 +11,7 @@ describe("ProgramIdleGate: a slow template's program edits wait for the editor t
   /** One render and its effect, as the hook runs them: the target is read, then the input is offered. */
   const render = (latest: Input | null) => {
     const target = gate.target(latest);
-    gate.offer(latest);
+    gate.offer(latest, target);
     return target;
   };
 
@@ -67,6 +67,38 @@ describe("ProgramIdleGate: a slow template's program edits wait for the editor t
     expect(render(shown)).toBe(shown);
     jest.advanceTimersByTime(PROGRAM_IDLE_MS * 2);
     expect(settles).toBe(0);
+  });
+
+  test("a template recorded fast between the render and its effect is settled as the render decided, then rendered", () => {
+    let slow = true;
+    const flipping = new ProgramIdleGate<Input>(() => slow, () => settles++);
+    const shown = input("a");
+    flipping.offer(shown, flipping.target(shown));
+    const next = input("b");
+    const target = flipping.target(next);
+    expect(target).toBe(shown);
+    slow = false;
+    flipping.offer(next, target);
+    expect(flipping.target(next)).toBe(next);
+    expect(settles).toBe(1);
+    flipping.cancel();
+  });
+
+  test("a template recorded slow between the render and its effect keeps the scene the render chose", () => {
+    let slow = false;
+    const flipping = new ProgramIdleGate<Input>(() => slow, () => settles++);
+    const shown = input("a");
+    flipping.offer(shown, flipping.target(shown));
+    const next = input("b");
+    const target = flipping.target(next);
+    expect(target).toBe(next);
+    slow = true;
+    flipping.offer(next, target);
+    expect(flipping.target(next)).toBe(next);
+    jest.advanceTimersByTime(PROGRAM_IDLE_MS * 2);
+    expect(flipping.target(next)).toBe(next);
+    expect(settles).toBe(0);
+    flipping.cancel();
   });
 
   test("a slow template is one whose last build took longer than the threshold", () => {

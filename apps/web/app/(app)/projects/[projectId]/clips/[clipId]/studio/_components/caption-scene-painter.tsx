@@ -294,9 +294,10 @@ export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): Measur
   const [, settle] = useReducer((count: number) => count + 1, 0);
   const gate = useRef<ProgramIdleGate<CaptionSceneBuildInput> | null>(null);
   gate.current ??= new ProgramIdleGate((candidate) => (candidate.preset.scene ? programIsSlow(candidate.preset.scene) : false), settle);
-  useEffect(() => gate.current?.offer(latest), [latest]);
+  const target = gate.current.target(latest);
+  useEffect(() => gate.current?.offer(latest, target), [latest, target]);
   useEffect(() => () => gate.current?.cancel(), []);
-  const input = useDeferredValue(gate.current.target(latest), null);
+  const input = useDeferredValue(target, null);
   const [settledFor, setSettledFor] = useState<CaptionSceneBuildInput | null>(null);
   const result = useMemo(() => (client && input ? sceneBuilds.once(input, settledFor === input) : null), [client, input, settledFor]);
   useEffect(() => {

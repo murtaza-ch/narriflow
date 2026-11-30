@@ -275,3 +275,25 @@ describe("Verified edge cases", () => {
     for (let t = 0; t < 3000; t += 50) for (const piece of list) if (!piece.bleed && piece.kind === "text") expect(evaluatePiece(piece, t).x).toBeGreaterThan(40);
   });
 });
+
+describe("Verified on very short cues", () => {
+  test("no piece ends before it starts (the badge, sparkles and pill are skipped when their window is empty)", () => {
+    const cues: SceneCue[] = [0, 1, 2, 3, 4, 5].map((index) => {
+      const startMs = 400 + index * 260;
+      return {
+        index,
+        startMs,
+        endMs: startMs + 240,
+        speaker: null,
+        language: "en",
+        words: [
+          { text: "go", startMs, endMs: startMs + 110, role: "hero" as const, key: `w${index}a` },
+          { text: "now", startMs: startMs + 110, endMs: startMs + 220, role: "body" as const, key: `w${index}b` },
+        ],
+      };
+    });
+    const { pieces } = verifiedProgram.build(sceneInput(cues));
+    expect(pieces.length).toBeGreaterThan(0);
+    for (const piece of pieces) expect(piece.toMs, piece.id).toBeGreaterThan(piece.fromMs);
+  });
+});

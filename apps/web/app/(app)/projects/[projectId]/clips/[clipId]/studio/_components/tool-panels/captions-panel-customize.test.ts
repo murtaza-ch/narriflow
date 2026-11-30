@@ -83,6 +83,11 @@ describe("Customize layout per preset kind (spec section 6)", () => {
     expect(captionCustomizeLayout(picked("stack")).elements).toEqual([{ id: "stars", label: "Stars" }]);
     expect(captionCustomizeLayout(picked("headline")).elements).toEqual([{ id: "gradient", label: "Hero gradient" }]);
     for (const id of ["cutout", "editorial", "groove", "arc"]) expect(captionCustomizeLayout(picked(id)).elements).toEqual([]);
+    // No inert controls: Stack's accent colours only its stars, and Headline's gradient draws only in its own hero colour.
+    expect(labels(captionCustomizeLayout(picked("stack")))).toContain("Accent");
+    expect(labels(captionCustomizeLayout({ ...picked("stack"), dynamicHidden: ["stars"] }))).not.toContain("Accent");
+    expect(captionCustomizeLayout({ ...picked("headline"), dynamicHidden: ["gradient"] }).elements).toEqual([{ id: "gradient", label: "Hero gradient" }]);
+    expect(captionCustomizeLayout({ ...picked("headline"), highlightColor: "#FF0000" }).elements).toEqual([]);
   });
 
   test("a tagged Scene Style follows its capabilities: face groups, Auto case, labelled and extra colours, outline and shadow, elements", () => {

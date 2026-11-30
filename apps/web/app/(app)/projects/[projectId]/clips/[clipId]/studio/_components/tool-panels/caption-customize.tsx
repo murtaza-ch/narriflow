@@ -154,8 +154,11 @@ export function CustomizeHeader() {
 
 export function CustomizeControls() {
   const { captionPreset } = useStudio("captionPreset");
-  const { scene, dynamic } = captionPreset;
-  const layout = useMemo(() => captionCustomizeLayout({ scene, dynamic }), [scene, dynamic]);
+  const { scene, dynamic, dynamicHidden, highlightColor, animation } = captionPreset;
+  const layout = useMemo(
+    () => captionCustomizeLayout({ scene, dynamic, dynamicHidden, highlightColor, animation }),
+    [scene, dynamic, dynamicHidden, highlightColor, animation],
+  );
   const style = useMemo(() => captionPanelStyle({ dynamic }), [dynamic]);
   return (
     <Stack gap="6" px={PANEL_PX} pt="1" pb="2">

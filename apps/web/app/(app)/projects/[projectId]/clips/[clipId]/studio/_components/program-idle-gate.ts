@@ -25,8 +25,9 @@ export function programIsSlow(template: string): boolean {
 /**
  * The program input the preview builds. `target` (pure, for render) is the latest input when it may build at once, else the
  * input settled before it. `offer` (from an effect) settles the latest input at once, or after it has stood for `idleMs`, and then
- * calls `onSettle` so the caller renders again. An input offered again before its time restarts the wait; going back to the
- * settled input cancels it.
+ * calls `onSettle` so the caller renders again. A different input offered before that time restarts the wait; the same input
+ * does not; going back to the settled input cancels it. `offer` takes the target the render chose, so a template whose speed
+ * was recorded between the render and the effect is settled as the render decided.
  */
 export class ProgramIdleGate<I> {
   private settled: I | null = null;
@@ -47,10 +48,13 @@ export class ProgramIdleGate<I> {
     return this.immediate(latest) ? latest : this.settled;
   }
 
-  offer(latest: I | null): void {
-    if (this.immediate(latest)) {
+  offer(latest: I | null, target: I | null = this.target(latest)): void {
+    if (target === latest || this.immediate(latest)) {
       this.cancel();
+      // The render painted the settled input; settling the latest one now needs another render.
+      const tell = target !== latest;
       this.settled = latest;
+      if (tell) this.onSettle();
       return;
     }
     if (this.pending === latest) return;

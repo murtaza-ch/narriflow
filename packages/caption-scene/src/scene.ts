@@ -382,7 +382,8 @@ export interface PieceBoundsSampler {
   at(ms: number): Box | null;
   /**
    * The latest time up to which the last `at` answer holds: every track it read is before its first frame, after its last, or
-   * between two frames of one value (`lerp(a, a, p)` is `a`), and none of them leaves that stretch before this time.
+   * between two frames of one value (`lerp(a, a, p)` is `a`), and none of them leaves that stretch before this time. It holds
+   * only for times before the piece's `toMs`, where the answer turns null whatever this says (`sceneBoundsOver` stops there).
    */
   readonly steadyUntil: number;
 }

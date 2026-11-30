@@ -587,13 +587,16 @@ export function captionStyleDrawsHero(style: Pick<CaptionDynamicStyle, "emphasis
   return style.emphasis !== "never";
 }
 
-/** True when some role, hero alternation, tile or decoration of `style` is drawn in the accent slot (`accentColor`). */
-export function captionStyleUsesAccent(style: CaptionDynamicStyle): boolean {
+/**
+ * True when some role, hero alternation, tile or decoration of `style` is drawn in the accent slot (`accentColor`). Decorations
+ * in `dynamicHidden` are not drawn, so they don't count (Stack's accent colours only its stars).
+ */
+export function captionStyleUsesAccent(style: CaptionDynamicStyle, dynamicHidden?: readonly string[]): boolean {
   const slots: readonly (CaptionColourSlot | string)[] = [
     ...Object.values(style.roles).map((role) => role.colour),
     ...style.heroColours,
     ...(style.tile ? [style.tile.fill, ...(style.tile.short ? [style.tile.short.fill, style.tile.short.ink] : [])] : []),
-    ...(style.decorations ?? []).map((kind) => captionDecorationSlot(kind)),
+    ...captionStyleDecorations({ dynamicHidden: dynamicHidden ? [...dynamicHidden] : undefined }, style).map((kind) => captionDecorationSlot(kind)),
   ];
   return slots.includes("accent");
 }
@@ -615,7 +618,7 @@ export function captionDecorationColour(kind: CaptionDecorationKind, preset: Cap
  * fixed to the screen while the Studio's gradient moves with the word. Both painters ask this.
  */
 export function captionHeroGradient(
-  preset: CaptionPreset,
+  preset: Pick<CaptionPreset, "dynamicHidden" | "highlightColor" | "animation">,
   style: CaptionDynamicStyle,
 ): { readonly top: string; readonly bottom: string } | null {
   const gradient = style.gradient;
