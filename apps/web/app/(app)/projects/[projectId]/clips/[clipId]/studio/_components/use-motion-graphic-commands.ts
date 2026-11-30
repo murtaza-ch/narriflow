@@ -63,9 +63,10 @@ export function useMotionGraphicCommands() {
     captionLayers,
     captionSceneCuts,
     aspectRatio,
+    getEditorDocument,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio", "getEditorDocument",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -139,23 +140,23 @@ export function useMotionGraphicCommands() {
 
   /**
    * Adds `graphic` at once (unless the clip filled up meanwhile), selects it and brings it on screen; with `place`, then
-   * moves it clear of the captions when that measurement resolves, in the same undo step. Measuring never holds the
-   * insert up. A graphic moved, scaled or removed in the meantime is left as the user has it.
+   * moves it clear of the captions when that measurement resolves. Measuring never holds the insert up. The move lands
+   * only on the document exactly as the insert left it, so it joins the insert's undo step and was measured from what is
+   * on screen; after any other edit, undo or redo in between it is dropped and the graphic stays where it is.
    */
   const add = useCallback(
     (graphic: StudioMotionGraphic, place: boolean): MotionGraphicInsertOutcome => {
       const step = `motion-graphic-insert-${graphic.id}`;
       write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, graphic]), step);
+      const inserted = getEditorDocument();
       selectMotionGraphic(graphic.id);
       show(graphic);
       const placement = !place
         ? Promise.resolve()
         : placeClearOfCaptions(graphic).then(
             (placed) => {
-              if (placed.centerY === graphic.centerY) return;
-              const untouched = (list: readonly StudioMotionGraphic[]) =>
-                list.some((candidate) => candidate.id === graphic.id && candidate.centerX === graphic.centerX && candidate.centerY === graphic.centerY && candidate.scale === graphic.scale);
-              write((list) => (untouched(list) ? patchMotionGraphic(list, graphic.id, { centerY: placed.centerY }) : list), step);
+              if (placed.centerY === graphic.centerY || getEditorDocument() !== inserted) return;
+              write((list) => patchMotionGraphic(list, graphic.id, { centerY: placed.centerY }), step);
             },
             (error: unknown) => {
               console.warn(JSON.stringify({ level: "warn", message: "motion graphic placement failed", error: error instanceof Error ? error.message : String(error) }));
@@ -163,7 +164,7 @@ export function useMotionGraphicCommands() {
           );
       return { kind: "added", id: graphic.id, placement };
     },
-    [write, selectMotionGraphic, show, placeClearOfCaptions],
+    [write, getEditorDocument, selectMotionGraphic, show, placeClearOfCaptions],
   );
 
   /** A library tile: adds the template at the playhead and selects it, then moves it clear of the captions; unless the plan locks graphics. */

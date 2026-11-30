@@ -151,7 +151,8 @@ export async function motionGraphicRestBox(graphic: StudioMotionGraphic, canvas:
 
 /**
  * Where the target's captions paint during `ranges` (composition seconds), measured from what the Studio paints
- * (`captionReachBand`): the Scene Style scene the preview built, cut at `cuts` (`captionSceneCutRanges`), and each
+ * (`captionReachBand`): the Scene Style scene the preview built, cut at `cuts` (`captionSceneCutRanges`; nothing here
+ * builds one: without a preview build the Scene Style is not measured), and each
  * Dynamic Style cue's laid-out block, once their faces have loaded. `uploads` are the brand fonts loaded in the page
  * (`useLoadedBrandFonts`): a preset's `fontAsset` is measured in the face the preview draws, as the painters do. Null
  * when nothing paints then, or when the captions cannot be measured (placement then only keeps the graphic in the

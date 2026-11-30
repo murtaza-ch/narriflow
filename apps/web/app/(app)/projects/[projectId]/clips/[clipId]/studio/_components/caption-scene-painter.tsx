@@ -189,17 +189,15 @@ function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult 
 const sceneBuilds = createSceneBuildCache<CaptionSceneBuildInput, MeasuredScene>({
   build: buildScene,
   keyOf: (input) => captionSceneInputKey(input),
-  // The preview builds a new key in a deferred render; a reader waits this long for it before building its own.
+  // The preview builds a new key in a deferred render; a reader waits this long for it, then goes without.
   waitMs: 4000,
-  // A reader's own build waits for the next frame to paint, so the edit that asked for it shows first.
-  yieldToPaint: () => new Promise((resolve) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(resolve, 0)) : setTimeout(resolve, 0))),
 });
 
 /**
  * The scene the preview paints for `input` (pass it through `withSceneUploads` like the preview does), with its look:
  * for readers outside the paint, such as a new motion graphic's placement. The preview's own build when it has one or is
- * making one (`sceneBuilds`); a build of its own only when the preview has none, made after the next paint. Null for a
- * preset that is not a Scene Style.
+ * making one (`sceneBuilds`); null when the preview has none (a reader never builds a scene: a build of a long clip blocks
+ * the page for seconds) and for a preset that is not a Scene Style.
  */
 export async function loadCaptionScene(input: CaptionSceneBuildInput): Promise<MeasuredScene | null> {
   const program = await sceneBuilds.load(input);

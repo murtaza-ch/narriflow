@@ -530,6 +530,9 @@ interface StudioFields extends StudioState {
   saveIssueActions: SaveIssueSessionActions;
   /** Current immutable Clip Editor Document projection owned by the session. */
   editorDocument: EditorDocument;
+  /** The document as the editing session holds it right now (not this render's copy): a new object after every edit,
+   *  undo or redo, so a deferred write can tell whether anything changed since it was scheduled. */
+  getEditorDocument: () => EditorDocument;
   motionPreview: StudioSessionSnapshot["preview"]["motion"];
   setMotionPreview: (motion: StudioMotionPreview | null) => void;
   editorRevision: number;
@@ -2666,6 +2669,7 @@ export function StudioShell({
     saveIssue,
     saveIssueActions,
     editorDocument: doc,
+    getEditorDocument: getStudioDocument,
     motionPreview: preview.motion,
     setMotionPreview,
     editorRevision: cloud.revision,
