@@ -2,6 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX } from "../scene";
 
@@ -52,8 +53,8 @@ const CENTER_Y = 1290;
 const MAX_W = 820;
 const BODY_FACE = "Big Shoulders Display Black" as const;
 const HERO_FACE = "Shrikhand" as const;
-const FRINGE_A = "#00E5FF";
-const FRINGE_B = "#FF2BD6";
+const FRINGE_A: SceneExtraColour = { id: "fringe-cyan", label: "Fringe cyan", default: "#00E5FF" };
+const FRINGE_B: SceneExtraColour = { id: "fringe-magenta", label: "Fringe magenta", default: "#FF2BD6" };
 const SHADOW = "#000000";
 const TILTS = [-12, -9, -14, -7] as const;
 const HERO_REST = [-3, -5, -2, -4] as const;
@@ -77,6 +78,19 @@ const READABLE_MS = 150;
 const FADE_IN_MS = 70;
 const NON_CASED_SCALE = 0.75;
 const CASED = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u;
+
+const ELEMENTS = sceneElements([{ id: "fringe", label: "Colour fringe" }]);
+const { element } = ELEMENTS;
+
+export const ARTHOUSE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Said words", highlight: "Key word", accent: "Words being said" },
+  extraColours: [FRINGE_A, FRINGE_B],
+};
 
 /** FNV-1a over a cue's index and text: the one source of jitter (never `Math.random`). */
 export function arthouseHash(index: number, text: string): number {
@@ -130,7 +144,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const safeH = safe.y2 - safe.y1;
   const maxW = Math.min(MAX_W * u, safeW * 0.97);
   const nonCased = words.some((word) => !CASED.test(word.text));
-  const texts = words.map((word, at) => (hero[at] ? word.text : upper(word.text)));
+  const texts = words.map((word, at) => (hero[at] ? word.text : sceneCase(input, word.text, upper)));
   const lsOf = (at: number) => (CASED.test(words[at]!.text) ? (hero[at] ? -0.01 : 0.005) : 0);
   const faceOf = (at: number) => (hero[at] ? HERO_FACE : BODY_FACE);
   const fsOf = (at: number, size: number) => (hero[at] ? size * HERO_SCALE : size);
@@ -326,7 +340,9 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const pieces: Piece[] = [];
   const heroRest = HERO_REST[heroCounter % HERO_REST.length]!;
   const shadow = [{ dx: 0, dy: 8 * u, blur: 9 * u, colour: SHADOW, alpha: 0.55 }] as const;
-  const fringeColours = fringeFlip ? ([FRINGE_B, FRINGE_A] as const) : ([FRINGE_A, FRINGE_B] as const);
+  const fringeA = sceneColour(input, FRINGE_A);
+  const fringeB = sceneColour(input, FRINGE_B);
+  const fringeColours = fringeFlip ? ([fringeB, fringeA] as const) : ([fringeA, fringeB] as const);
 
   for (const row of rows) {
     for (const item of row.items) {
@@ -383,6 +399,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
               o: track((t) => fade(t) * (1 - out(t)) * 0.9 * f(t), w0, w1, [...landEdges, early], 0.01),
             },
             fill: colour,
+            element: element("fringe"),
+            copy: true,
           } satisfies TextPiece);
         });
       }

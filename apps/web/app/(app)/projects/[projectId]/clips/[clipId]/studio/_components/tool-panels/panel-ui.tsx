@@ -59,6 +59,7 @@ export function PanelTabs<T extends string>({
             cursor="pointer"
             transition="color 120ms ease"
             _hover={{ color: "studio.fg" }}
+            _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
             onClick={() => onChange(item.id)}
           >
             {item.icon}
@@ -110,14 +111,14 @@ export function tileProps(selected: boolean) {
   } as const;
 }
 
-/** The chosen tile's mark: a small accent check in its top corner. */
-export function SelectedCheck({ show = true }: { show?: boolean }) {
+/** The chosen tile's mark: a small accent check in its top corner (`start` when the end corner holds an action). */
+export function SelectedCheck({ show = true, side = "end" }: { show?: boolean; side?: "start" | "end" }) {
   if (!show) return null;
   return (
     <Flex
       position="absolute"
       top="2"
-      insetEnd="2"
+      {...(side === "start" ? { insetStart: "2" } : { insetEnd: "2" })}
       boxSize="18px"
       align="center"
       justify="center"

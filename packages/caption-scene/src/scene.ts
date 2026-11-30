@@ -83,6 +83,14 @@ export interface PieceBase {
    * safe-area shift and the selection box follow the rest of the cue. Painters ignore it.
    */
   bleed?: boolean;
+  /**
+   * Scene Look roles (ADR 0026); painters ignore them. `element`: a hideable decoration or effect, by the template's element id.
+   * `copy`: a duplicate of a word (an echo, a glitch copy, a stack layer). `shade`: a shadow drawn as a piece. An untagged text
+   * piece is a word piece: its text is a spoken word (or part of one).
+   */
+  element?: string;
+  copy?: true;
+  shade?: true;
 }
 
 export interface TextPiece extends PieceBase {
@@ -91,9 +99,9 @@ export interface TextPiece extends PieceBase {
   /** The requested face; a word the face cannot draw falls back as every caption word does. */
   face: CaptionFontName;
   /**
-   * An uploaded brand font drawn in place of `face` when the renderer has it (Text Layers only; a
-   * Scene Style owns its faces). `face` is then its fallback: the face for glyphs the upload lacks,
-   * and the whole face when the upload cannot be resolved.
+   * An uploaded brand font drawn in place of `face` when the renderer has it (a Text Layer's, or a
+   * Scene Style's text face from the preset's `fontAsset`). `face` is then its fallback: the face for
+   * glyphs the upload lacks, and the whole face when the upload cannot be resolved.
    */
   upload?: UploadedFace;
   sizePx: number;

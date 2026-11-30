@@ -6,6 +6,7 @@ import { exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../f
 import type { SceneProgram } from "../input";
 import { cueDirection, sceneSpace } from "../layout";
 import { type Clip, type Piece, type TextPiece, pieceBounds } from "../scene";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { layoutSpeechWords, renderWithReadingHolds, speechWindows } from "./speech-layout";
 
 /** Slot rolls Anton caps through fixed windows. The key word's upper and lower reels use
@@ -26,6 +27,13 @@ const LEAD = 80;
 const HOLD = 150;
 const FACE = "Anton";
 const TRACKING = 0.012;
+const ELEMENTS = sceneElements([{ id: "reels", label: "Reels" }]);
+
+export const SLOT_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", shadow: "Shadow" },
+};
 const SIMPLE = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}\p{P}]+$/u;
 
 const rectClip = (from: number, x1: number, y1: number, x2: number, y2: number): Clip => ({
@@ -47,7 +55,7 @@ export const slotProgram: SceneProgram = {
         const hero = word.role === "hero";
         if (hero || at === 0 || cue.words[at - 1]?.role === "hero") groups.push([]);
         groups.at(-1)!.push(at);
-        const text = toCaptionUpperCase(word.text, cue.language);
+        const text = sceneCase(input, word.text, (value) => toCaptionUpperCase(value, cue.language));
         return { text, size: hero ? 270 : heroCue ? 106 : 150, face: FACE, spacing: SIMPLE.test(text) ? TRACKING : 0 } as const;
       });
       const { cells, unit } = layoutSpeechWords(input, window, { anchor: ANCHOR, column: 910, gap: heroCue ? 22 : 30, padding: 42, words: specs, groups });
@@ -103,7 +111,7 @@ export const slotProgram: SceneProgram = {
             const end = landed - Math.min(14, (landed - from) * 0.12);
             const alternate = parts.length > 1 ? parts[(i + (half ? parts.length - 1 : 1)) % parts.length]! : part;
             const reel: TextPiece = {
-              ...face, id: `${base}reel${rank}-${half}`, z: 2, toMs: end, shadows: undefined,
+              ...face, id: `${base}reel${rank}-${half}`, element: ELEMENTS.element("reels"), copy: true, z: 2, toMs: end, shadows: undefined,
               text: alternate,
               clip: rectClip(from, Math.max(window.bounds.x1, left - 2 * unit), half ? middle - unit : top, Math.min(window.bounds.x2, left + partW + 2 * unit), half ? bottom : middle + unit),
               track: {

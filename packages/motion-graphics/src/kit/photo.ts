@@ -1,6 +1,6 @@
 import { type PathCmd, type Piece, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { ImageSlotSource } from "../contract";
-import type { ImageSlotWindow } from "./avatar";
+import { type ImageSlotWindow, markImageSlot } from "./avatar";
 import { slotImagePiece } from "./image";
 
 /**
@@ -76,7 +76,7 @@ export function photoSlot(options: PhotoSlotOptions): { pieces: Piece[]; slot: I
   const radius = Math.min(options.radius, width / 2, height / 2);
   const slot: ImageSlotWindow = { key: options.slot, mask: { radius }, x: options.x, y: options.y, width, height, source: options.image };
   const image = slotImagePiece(slot, { id: options.id, z: options.z, fromMs: options.fromMs, toMs: options.toMs, track: options.track });
-  if (image) return { pieces: [image], slot };
+  if (image) return { pieces: markImageSlot<Piece>([image], options.slot), slot };
   const card: ShapePiece = {
     id: options.id,
     kind: "shape",
@@ -97,5 +97,5 @@ export function photoSlot(options: PhotoSlotOptions): { pieces: Piece[]; slot: I
     path: photoGlyphPath(Math.min(width, height) * 0.34),
     fill: { colour: options.ink },
   };
-  return { pieces: [card, glyph], slot };
+  return { pieces: markImageSlot<Piece>([card, glyph], options.slot), slot };
 }

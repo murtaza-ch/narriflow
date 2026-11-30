@@ -68,7 +68,7 @@ export interface AvatarOptions {
 export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piece[]; slot: ImageSlotWindow } {
   const slot: ImageSlotWindow = { key: options.slot, mask: "circle", x: options.x, y: options.y, width: options.diameter, height: options.diameter, source: options.image };
   const image = slotImagePiece(slot, { id: options.id, z: options.z, fromMs: options.fromMs, toMs: options.toMs, track: options.track });
-  if (image) return { pieces: [image], slot };
+  if (image) return { pieces: markImageSlot([image], options.slot), slot };
   const r = options.diameter / 2;
   const pieces: Piece[] = [{
     id: options.id,
@@ -120,5 +120,23 @@ export function avatar(options: AvatarOptions, measure: Measure): { pieces: Piec
       fill: { colour: options.ink },
     });
   }
-  return { pieces, slot };
+  return { pieces: markImageSlot(pieces, options.slot), slot };
 }
+
+const imageSlotPieces = new WeakMap<Piece, string>();
+
+/**
+ * Records `pieces` as drawn by the image-slot API for slot `key` (its placeholder, or the uploaded
+ * image piece), and returns them. `avatar` and `photoSlot` call it on what they return.
+ */
+export function markImageSlot<T extends Piece>(pieces: T[], key: string): T[] {
+  for (const piece of pieces) imageSlotPieces.set(piece, key);
+  return pieces;
+}
+
+/**
+ * The image slot a piece was drawn for, or null for any other piece. Slot pieces draw above every
+ * other piece of their graphic (spec 2.6), so a program gives them its highest z values; the
+ * conformance suite checks it through this.
+ */
+export const imageSlotOf = (piece: Piece): string | null => imageSlotPieces.get(piece) ?? null;

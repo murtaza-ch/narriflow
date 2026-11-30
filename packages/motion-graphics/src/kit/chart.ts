@@ -1,5 +1,5 @@
 import { type Clip, type Ease, type Frames, type PathCmd, polygonPath, polylinePath, rectPath, type ShapePiece } from "@narriflow/caption-scene";
-import { type ResolvedGraphicField, resolveMotionGraphic } from "@narriflow/validators";
+import type { ResolvedGraphicField } from "@narriflow/validators";
 import { type Beat, wipeClip } from "./motion";
 
 /**
@@ -26,29 +26,17 @@ export interface ChartSample {
   readonly label: string;
   /** The label to draw: the typed label, or a neutral `#n` when only a value was entered. */
   readonly caption: string;
-  /** The number as written (the template default's when the typed text holds no number); "" when unset. */
+  /** The number as written; "" when unset. */
   readonly text: string;
   /** The number, or null when the value is left blank. */
   readonly value: number | null;
 }
 
-const defaultFieldsByTemplate = new Map<string, Readonly<Record<string, ResolvedGraphicField>>>();
-
-/** The resolved default fields of template `templateId` (memoised: every build of a chart reads them). */
-function templateDefaultFields(templateId: string): Readonly<Record<string, ResolvedGraphicField>> {
-  let fields = defaultFieldsByTemplate.get(templateId);
-  if (!fields) {
-    fields = resolveMotionGraphic({ templateId, fields: {}, images: {}, fonts: {}, colours: {} })?.fields ?? {};
-    defaultFieldsByTemplate.set(templateId, fields);
-  }
-  return fields;
-}
-
 /**
  * The rows of a chart, in slot order. A row whose label and value are both blank collapses (it is
- * left out); a blank value stays unset (`value: null`, the label still drawn); a value with no number
- * in it takes the template's default for that slot (families.md: invalid numbers use resolved
- * defaults). `variant` is the template id, so its defaults are known.
+ * left out); a blank value stays unset (`value: null`, the label still drawn). An invalid number has
+ * already resolved to the template's default (`resolveMotionGraphic`); a field holding no number is
+ * unset. `variant` is the template id.
  */
 export function chartSamples(input: { readonly fields: Readonly<Record<string, ResolvedGraphicField>>; readonly variant: string }, slots: readonly ChartSlot[]): ChartSample[] {
   const samples: ChartSample[] = [];
@@ -57,16 +45,8 @@ export function chartSamples(input: { readonly fields: Readonly<Record<string, R
     const field = input.fields[slot.value];
     const typed = (field?.text ?? "").trim();
     if (label === "" && typed === "") return;
-    let text = typed;
-    let value: number | null = null;
-    if (typed !== "") {
-      const parsed = field?.number ?? null;
-      const fallback = parsed ? null : templateDefaultFields(input.variant)[slot.value];
-      const number = parsed ?? fallback?.number ?? null;
-      text = parsed ? typed : number ? (fallback?.text ?? "").trim() : "";
-      value = number ? number.value : null;
-    }
-    samples.push({ index, label, caption: label === "" ? `#${index + 1}` : label, text, value });
+    const number = field?.number ?? null;
+    samples.push({ index, label, caption: label === "" ? `#${index + 1}` : label, text: number ? typed : "", value: number ? number.value : null });
   });
   return samples;
 }

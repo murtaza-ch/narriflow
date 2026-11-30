@@ -17,7 +17,7 @@ import { BrandColorPreview, BrandColorTiles, EMPTY_VOICE, VoiceFields, type Voic
 import { ProfileWriteQueue, type IdentityChange, type ProfilePatch, type SaveStatus } from "./profile-write-queue";
 
 /** How a logo sits on a clip until the brand says otherwise (the snapshot's defaults). */
-export const DEFAULT_LOGO_PLACEMENT = { position: "bot-right", opacity: 80, scalePct: 15 } as const satisfies Omit<BrandLogo, "storageKey">;
+export const DEFAULT_LOGO_PLACEMENT = { position: "bot-right", center: null, opacity: 80, scalePct: 15 } as const satisfies Omit<BrandLogo, "storageKey">;
 
 /** The brand's logo as the studio shows it: its image and how it sits. */
 export interface StudioLogo extends Omit<BrandLogo, "storageKey"> {
@@ -104,7 +104,7 @@ export function ProfileEditorProvider({
   const settings = view.identity.logo;
   const uploadingLogo = local !== null && local.key === null;
   const url = local && (uploadingLogo || settings?.storageKey === local.key) ? local.url : settings ? logoUrl : null;
-  const logo: StudioLogo | null = url ? { ...DEFAULT_LOGO_PLACEMENT, ...(settings ? { position: settings.position, opacity: settings.opacity, scalePct: settings.scalePct } : {}), url } : null;
+  const logo: StudioLogo | null = url ? { ...DEFAULT_LOGO_PLACEMENT, ...(settings ? { position: settings.position, center: settings.center, opacity: settings.opacity, scalePct: settings.scalePct } : {}), url } : null;
 
   const value: ProfileEditor = {
     identity: view.identity,
@@ -176,8 +176,10 @@ export function ProfileColorsPanel({ name, access }: { name: string; access: Pro
   const ratio = contrastRatio(colors.primaryColor, colors.secondaryColor);
   return (
     <Panel title="Colors" action={<LockedEdit access={access} label="Edit" />}>
-      <BrandColorTiles colors={colors} onChange={access.mode === "edit" ? change : undefined} />
-      <BrandColorPreview colors={colors} name={name} />
+      <Flex gap="3" wrap="wrap" align="flex-start">
+        <BrandColorTiles colors={colors} onChange={access.mode === "edit" ? change : undefined} />
+        <BrandColorPreview colors={colors} name={name} />
+      </Flex>
       {ratio < MIN_CONTRAST ? (
         <Text fontSize="13px" color="fg.muted" mt="-1">
           Primary on secondary reads at {ratio.toFixed(1)}:1. Text needs 3:1 to stay legible.

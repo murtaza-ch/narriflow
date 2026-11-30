@@ -7,6 +7,7 @@ import { rowsFromRoles } from "../layout";
 import { type Box, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type Shadow, type TextPiece } from "../scene";
 import { caps, galleryScene, rowBounds, rowsOf } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Pixelpop (`samples/templates/m70-pixelpop.js`): the full 3D pixel-art look. Chunky pixel caps with a stepped extrusion
@@ -84,6 +85,27 @@ const DEEP = "#2514A8";
 const INK = "#14093F";
 /** The extrusion, far to near. */
 const STACK: readonly (readonly string[])[] = [[PINK, "#2BE4FF", "#2BE4FF", INK], [DEEP, BLUE, BLUE, PINK, INK]];
+
+/** The hero's face colour under its two bands. */
+const HERO_INK: SceneExtraColour = { id: "hero-text", label: "Hero text", default: PINK };
+
+const ELEMENTS = sceneElements([
+  { id: "bands", label: "Hero colour bands" },
+  { id: "icon", label: "Pixel icon" },
+  { id: "cells", label: "Falling pixels" },
+  { id: "twinkle", label: "Twinkle" },
+  { id: "bar", label: "Pixel bar" },
+]);
+const { element } = ELEMENTS;
+
+export const PIXELPOP_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Hero middle band and pixels", accent: "Hero top band and pixels" },
+  extraColours: [HERO_INK],
+  // The word's extrusion is its stack of hard shadows (and its stair copies carry the same stack): a look shadow would replace it.
+  locks: ["shadow"],
+};
 
 /** What the decorations of one cue draw at most (icon with its stack, cells, twinkle, three progress pieces with shadows). */
 const DECORATION_BUDGET = 20;
@@ -202,7 +224,7 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
   }
   const items: Item[] = [];
   const flatOf = cue.words.map((word, at) => {
-    const texts = chunkOf(caps(word, cue), nominal(word));
+    const texts = chunkOf(sceneCase(ctx.input, word.text, () => caps(word, cue)), nominal(word));
     return texts.map((text, part) => items.push({ word: at, part, parts: texts.length, text }) - 1);
   });
   const groupOf = (list: readonly number[]) => list.flatMap((at) => flatOf[at]!);
@@ -344,13 +366,16 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
       return { x1: shares.map(([t, v]) => [t, edge(v)] as const), x2: [[from, right]] };
     };
     const shadows: Shadow[] = cell.stack.map((colour, k) => ({ dx: (cell.stack.length - k) * cell.cell, dy: (cell.stack.length - k) * cell.cell, blur: 0, colour, alpha: 1 }));
-    const body = cell.heroWord ? PINK : faceColour;
+    const body = cell.heroWord ? sceneColour(ctx.input, HERO_INK) : faceColour;
+    // The face is the word; every other row is a copy of it, cut to a band (the hero's two colour bands are an element).
     const make = (suffix: string, fill: string, y1: Frames, y2: Frames, r: number, permanent: boolean, depth: boolean, end?: number): TextPiece => {
       const t = track(r, permanent);
       return {
         ...ctx.face(cell, from, fill, { o: [[from, 1]] }),
         id: `${wid}${suffix}`,
-        z: suffix === "" || suffix === "row1d" ? 6 : 7,
+        ...(suffix === "" ? {} : { copy: true as const }),
+        ...(cell.heroWord && permanent && suffix !== "" ? { element: element("bands") } : {}),
+        z: suffix === "" ? 6 : suffix === "row1d" ? 5 : 7,
         ...(end !== undefined ? { toMs: end } : {}),
         ...(depth ? { shadows, stroke: { widthPx: cell.outline, colour: INK } } : {}),
         clip: { x1: t.x1, x2: t.x2, y1, y2 },
@@ -432,9 +457,9 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
       const third = map.length / 3;
       const bands = [Math.round(third), Math.round(2 * third)];
       const body = ctx.shape("icon", iconAt, bitmapPath(map, 0, map.length, px), track, PINK);
-      pieces.push({ ...body, z: 7, shadows: [DEEP, BLUE, PINK].map((colour, k) => ({ dx: (3 - k) * px, dy: (3 - k) * px, blur: 0, colour, alpha: 1 })) });
-      pieces.push({ ...ctx.shape("iconA", iconAt, bitmapPath(map, 0, bands[0]!, px), track, cyan), z: 8 });
-      pieces.push({ ...ctx.shape("iconB", iconAt, bitmapPath(map, bands[0]!, bands[1]!, px), track, yellow), z: 8 });
+      pieces.push({ ...body, element: element("icon"), z: 7, shadows: [DEEP, BLUE, PINK].map((colour, k) => ({ dx: (3 - k) * px, dy: (3 - k) * px, blur: 0, colour, alpha: 1 })) });
+      pieces.push({ ...ctx.shape("iconA", iconAt, bitmapPath(map, 0, bands[0]!, px), track, cyan), element: element("icon"), z: 8 });
+      pieces.push({ ...ctx.shape("iconB", iconAt, bitmapPath(map, bands[0]!, bands[1]!, px), track, yellow), element: element("icon"), z: 8 });
     }
   }
 
@@ -458,7 +483,7 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
         const end = Math.min(bandHold, born + (falls === null ? 2 * 34 : life));
         const drops = falls === null ? [[born, spot.y1]] as const : ([0, 1, 2, 3].map((k) => [born + (k * life) / 4, spot.y1 + k * fall] as const));
         const piece = ctx.shape("cells", born, shapePath, { x: [[born, spot.x1]], y: stairs(drops), o: [[born, 1]] }, colour);
-        pieces.push({ ...piece, z: 7, toMs: Math.max(end, exportFrameAfter(born, fps) + 1) });
+        pieces.push({ ...piece, element: element("cells"), z: 7, toMs: Math.max(end, exportFrameAfter(born, fps) + 1) });
       }
     }
   }
@@ -487,7 +512,7 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
         const still = points.length === 0;
         const scale = still ? stairs([[at0, 1], ...stepsOut(at0)]) : stairs(points);
         const piece = ctx.shape("spark", at0, plus, { x: [[at0, spot.x1 + span / 2]], y: [[at0, spot.y1 + span / 2]], sx: scale, sy: scale, o: [[at0, 1]] }, faceColour);
-        pieces.push({ ...piece, z: 7, ...(still ? {} : { toMs: last }), shadows: [{ dx: px, dy: px, blur: 0, colour: PINK, alpha: 1 }] });
+        pieces.push({ ...piece, element: element("twinkle"), z: 7, ...(still ? {} : { toMs: last }), shadows: [{ dx: px, dy: px, blur: 0, colour: PINK, alpha: 1 }] });
       }
     }
   }
@@ -511,7 +536,7 @@ export const pixelpopProgram = galleryScene("pixelpop", 1290, (ctx) => {
             ? { x1: [[at0, spot.x1 - px]] as Frames, x2: grow as Frames, y1: [[at0, spot.y1 - px]] as Frames, y2: [[at0, spot.y2 + px]] as Frames }
             : { x1: grow as Frames, x2: [[at0, spot.x2 + px]] as Frames, y1: [[at0, spot.y1 - px]] as Frames, y2: [[at0, spot.y2 + px]] as Frames };
           const piece = ctx.shape(`bar${kind}`, at0, path, { x: [[at0, spot.x1]], y: [[at0, spot.y1]], o: [[at0, 1]] }, colour);
-          pieces.push({ ...piece, z: 7, clip, shadows: [{ dx: 0.5 * px, dy: 0.5 * px, blur: 0, colour: INK, alpha: 1 }] });
+          pieces.push({ ...piece, element: element("bar"), z: 7, clip, shadows: [{ dx: 0.5 * px, dy: 0.5 * px, blur: 0, colour: INK, alpha: 1 }] });
         });
       }
     }

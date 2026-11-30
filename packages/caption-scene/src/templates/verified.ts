@@ -6,6 +6,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, polylinePath, rectPath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Verified (`samples/templates/m02-verified.js`, after Motion Array "Typography Slides"): heavy wide italic capitals,
@@ -79,8 +80,25 @@ const PRIMARY_ALPHA = 0.7;
 const RING_EM = 0.016;
 const SHADOW_ALPHA = 0.55;
 const DARK = "#141414";
-const RED = "#FF3B3B";
-const GREEN = "#2CF07A";
+const RED: SceneExtraColour = { id: "red", label: "Red pill and badge", default: "#FF3B3B" };
+const GREEN: SceneExtraColour = { id: "green", label: "Green pill", default: "#2CF07A" };
+
+const ELEMENTS = sceneElements([
+  { id: "cursor", label: "Cursor" },
+  { id: "echoes", label: "Echoes" },
+  { id: "pill", label: "Pill" },
+  { id: "badge", label: "Check badge" },
+  { id: "sparkles", label: "Sparkles" },
+]);
+const { element } = ELEMENTS;
+
+export const VERIFIED_CAPABILITIES: SceneCapabilities = {
+  // The lead words' lighter weight is the same voice as the rest: one font for both.
+  faces: [{ id: "text", label: "Font", faces: [INK_FACE, LEAD_FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Pill and sparkles", accent: "Badge and second pill", shadow: "Text and pill shadow" },
+  extraColours: [RED, GREEN],
+};
 const READ_MS = 158;
 const EXIT_MS = 160;
 const MIN_EXIT_MS = 12;
@@ -117,12 +135,12 @@ export function verifiedHash(cue: Pick<SceneCue, "index" | "words">): number {
 }
 
 /** The sample's four pill palettes: pill colour and the badge it wears. The pill's ink and the check come from contrast. */
-export function verifiedPalette(colours: { highlight: string; accent: string }, n: number): { pill: string; badge: string } {
+export function verifiedPalette(colours: { highlight: string; accent: string }, n: number, red = RED.default, green = GREEN.default): { pill: string; badge: string } {
   return [
     { pill: colours.highlight, badge: colours.accent },
-    { pill: colours.accent, badge: RED },
-    { pill: RED, badge: colours.accent },
-    { pill: GREEN, badge: RED },
+    { pill: colours.accent, badge: red },
+    { pill: red, badge: colours.accent },
+    { pill: green, badge: red },
   ][((n % 4) + 4) % 4]!;
 }
 
@@ -225,6 +243,10 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const safeW = (space.safe.x2 - space.safe.x1) / u;
   const jitter = verifiedHash(cue) - 0.5;
   const sparkR = (r: number) => r * SPRING_PEAK;
+  const upper = (text: string) => sceneCase(input, text, verifiedCase);
+  const paletteOf = (n: number) => verifiedPalette(input.colours, n, sceneColour(input, RED), sceneColour(input, GREEN));
+  // Without the pill its words keep the text colour (the pill's ink may be dark, made to read on the pill).
+  const pillHidden = ELEMENTS.hidden(input, "pill");
 
   /** A sample-px advance of `text` in `face` at `size`, without the trailing letter spacing. */
   const advance = (text: string, face: typeof INK_FACE | typeof LEAD_FACE, size: number) => input.measure(text, face, size * u, LS).advance / u;
@@ -266,6 +288,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const piece: ShapePiece = {
       id: `verified:${cueNumber}:${id}`,
       kind: "shape",
+      element: element("cursor"),
       z: band + z,
       fromMs: from,
       toMs: Math.min(to, fadeEnd - 8),
@@ -295,7 +318,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     readonly height: number;
   }
   const fitWords = (list: readonly number[], face: Face, size0: number, gap0: number, rowGap: number): Fit => {
-    const texts = list.map((at) => verifiedCase(cue.words[at]!.text));
+    const texts = list.map((at) => upper(cue.words[at]!.text));
     const fit = verifiedRows((size) => texts.map((text) => boxOf(text, face, size)), size0, gap0 / size0, Math.min(ROW_LIMIT, safeW), ROW_FLOOR);
     const lh = LINE_H * fit.size;
     return { list, face, texts, rows: fit.rows, size: fit.size, widths: fit.widths, gap: (gap0 / size0) * fit.size, rowGap, height: fit.rows.length * lh + (fit.rows.length - 1) * rowGap };
@@ -339,7 +362,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
             anchor: "baseline-left",
             language: lang,
           },
-          cursorPiece(`${tag}${index}c`, z, left, right, boxTop, size, from, WRAP_MS, primary, sw.to),
+          cursorPiece(`${tag}${index}c`, z + 1, left, right, boxTop, size, from, WRAP_MS, primary, sw.to),
         ]);
         x += fit.widths[at]! + fit.gap;
       }
@@ -360,8 +383,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       const track = { x: [[from, cx]], y: [[from, cy]], sx: [[t0, 0], [t0 + 420, 1, "spring"]], sy: [[t0, 0], [t0 + 420, 1, "spring"]], rz: [[t0, -40], [t0 + 420, 0, "spring"]] } as const;
       const clip = exitClip(sw, from, 0, H);
       return [
-        { id: `verified:${cueNumber}:${id}`, kind: "shape", z: band + z, fromMs: from, toMs: sw.to, track, clip, origin: burst.origin, path: burst.path, fill: { colour } },
-        { id: `verified:${cueNumber}:${id}k`, kind: "shape", z: band + z, fromMs: from, toMs: sw.to, track, clip, origin: tick.origin, path: tick.path, stroke: { widthPx: 13 * k, colour: inkOn(colour) } },
+        { id: `verified:${cueNumber}:${id}`, kind: "shape", element: element("badge"), z: band + z, fromMs: from, toMs: sw.to, track, clip, origin: burst.origin, path: burst.path, fill: { colour } },
+        { id: `verified:${cueNumber}:${id}k`, kind: "shape", element: element("badge"), z: band + z, fromMs: from, toMs: sw.to, track, clip, origin: tick.origin, path: tick.path, stroke: { widthPx: 13 * k, colour: inkOn(colour) } },
       ];
     });
   };
@@ -380,6 +403,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         {
           id: `verified:${cueNumber}:${id}`,
           kind: "shape",
+          element: element("sparkles"),
           z: band + z,
           fromMs: from,
           toMs: sw.to,
@@ -397,7 +421,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   if (!hero) {
     // --- no hero: the plain rows, a small check badge on the cue's last (or first) word and a sparkle at the other end ---
     const n = counters.plain++;
-    const pal = verifiedPalette(input.colours, n + 1);
+    const pal = paletteOf(n + 1);
     const fit = fitWords(cue.words.map((_, at) => at), INK_FACE, PLAIN_SIZE, PLAIN_GAP, PLAIN_ROW_GAP);
     const where = placeWords(fit, ANCHOR_Y - fit.height / 2, 3, "w");
     const side = (n % 2 === 0 ? 1 : -1) * m;
@@ -411,11 +435,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   } else {
     // --- hero: lead rows, three stacked hero rows, the pill, the badge and the sparkles ---
     const n = counters.hero++;
-    const pal = verifiedPalette(input.colours, n);
+    const pal = paletteOf(n);
     const pillInk = inkOn(pal.pill);
     const variant = n % 2;
     const hs = hero.startMs;
-    const heroText = verifiedCase(hero.text);
+    const heroText = upper(hero.text);
     const boxWAt = (size: number) => advance(heroText, INK_FACE, size) + LS * size + 2 * PAD * size;
     const probe = advance(heroText, INK_FACE, HERO_MAX) + LS * HERO_MAX;
     let size = Math.min(HERO_MAX, (HERO_MAX * HERO_FIT) / probe);
@@ -429,7 +453,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const lead = leadList.length > 0 ? fitWords(leadList, LEAD_FACE, LEAD_SIZE, LEAD_GAP, LEAD_ROW_GAP) : null;
 
     // The pill: chrome 158 px plus the trailing words in one line, or two when they would not fit; the star and the check alone without words.
-    const trailTexts = trailList.map((at) => verifiedCase(cue.words[at]!.text));
+    const trailTexts = trailList.map((at) => upper(cue.words[at]!.text));
     const pillFit = trailList.length > 0 ? verifiedRows((s) => trailTexts.map((text) => advance(text, INK_FACE, s) + LS * s), PILL_SIZE, PILL_GAP_EM, Math.min(PILL_MAX, safeW) - PILL_CHROME, PILL_FLOOR) : null;
     const pillGap = pillFit ? PILL_GAP_EM * pillFit.size : 0;
     const lineWidths = pillFit ? pillFit.rows.map((row) => rowWidth(pillFit.widths, row, pillGap)) : [];
@@ -493,6 +517,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         } as const;
         const common = {
           kind: "text",
+          element: element("echoes"),
+          copy: true,
           z: band + 1,
           fromMs: from + 4,
           clip,
@@ -561,6 +587,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       out.push({
         id: `verified:${cueNumber}:pill`,
         kind: "shape",
+        element: element("pill"),
         z: band + 4,
         fromMs: from,
         toMs: sw.to,
@@ -576,6 +603,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       out.push({
         id: `verified:${cueNumber}:pillstar`,
         kind: "shape",
+        element: element("pill"),
         z: band + 5,
         fromMs: from,
         toMs: sw.to,
@@ -622,11 +650,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
               track: group,
               clip: exitClip(sw, from, 0, H, wipe),
               origin: { dx: -wl, dy: -ly },
-              text: verifiedCase(word.text),
+              text: upper(word.text),
               face: INK_FACE,
               sizePx: psize * u,
               letterSpacingEm: LS,
-              fill: pillInk,
+              fill: pillHidden ? primary : pillInk,
               anchor: "baseline-left",
               language: lang,
             });
@@ -641,8 +669,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       const tick = anchored(polylinePath([[-8 * u, 0], [-2 * u, 7 * u], [9 * u, -6 * u]]));
       const cFrom = Math.max(from, c0 + 8);
       out.push(
-        { id: `verified:${cueNumber}:pillcheck`, kind: "shape", z: band + 5, fromMs: cFrom, toMs: sw.to, bleed: true, track: checkTrack, clip, origin: disc.origin, path: disc.path, fill: { colour: pillInk } },
-        { id: `verified:${cueNumber}:pillcheckk`, kind: "shape", z: band + 5, fromMs: cFrom, toMs: sw.to, bleed: true, track: checkTrack, clip, origin: tick.origin, path: tick.path, stroke: { widthPx: 5 * u, colour: pal.pill } },
+        { id: `verified:${cueNumber}:pillcheck`, kind: "shape", element: element("pill"), z: band + 5, fromMs: cFrom, toMs: sw.to, bleed: true, track: checkTrack, clip, origin: disc.origin, path: disc.path, fill: { colour: pillInk } },
+        { id: `verified:${cueNumber}:pillcheckk`, kind: "shape", element: element("pill"), z: band + 5, fromMs: cFrom, toMs: sw.to, bleed: true, track: checkTrack, clip, origin: tick.origin, path: tick.path, stroke: { widthPx: 5 * u, colour: pal.pill } },
       );
       return out;
     });

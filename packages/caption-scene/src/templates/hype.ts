@@ -4,6 +4,7 @@ import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Hype (`samples/templates/m08-sticker.js`, after Motion Array "Really Big Deal Titles"): loud condensed italic caps set like a
@@ -60,8 +61,8 @@ const CY = 1290;
 const MAX_ROW = 900;
 const BASELINE_EM = 0.85;
 const LINE_EM = 0.9;
-const INK = "#1E1411";
-const RED = "#FF4651";
+const INK: SceneExtraColour = { id: "extrusion", label: "Outline and extrusion", default: "#1E1411" };
+const RED: SceneExtraColour = { id: "key-word-3", label: "Key word 3", default: "#FF4651" };
 const SPARKLE = "#FFFFFF";
 const STROKE_EM = 0.025;
 const STEP_EM = 0.0115;
@@ -87,6 +88,18 @@ const TWINKLE_MS = 360;
 const SPARKLE_STROKE = 1.6 * 4.6;
 /** Pieces one cue may draw, with shadow layers counted, kept under the engine's 150. */
 const BUDGET = 144;
+
+/** Hype's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([{ id: "sparkles", label: "Sparkles" }]);
+const { element } = ELEMENTS;
+
+export const HYPE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  // The key word's fill cycles through three colours, one key-word cue after another.
+  colours: { primary: "Text", highlight: "Key word 1", accent: "Key word 2" },
+  extraColours: [RED, INK],
+};
 
 /** FNV-1a, 32 bit: the seed of a cue's jitter (never `Math.random`). */
 export function hypeHash(text: string): number {
@@ -177,7 +190,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const hasHero = cue.words.some((word) => word.role === "hero");
   const heroCounter = hasHero ? counters.hero++ : 0;
   const plainCounter = hasHero ? 0 : counters.plain++;
-  const fills = [input.colours.highlight, input.colours.accent, RED];
+  const ink = sceneColour(input, INK);
+  const fills = [input.colours.highlight, input.colours.accent, sceneColour(input, RED)];
   const heroFill = fills[(hasHero ? heroCounter : plainCounter) % fills.length]!;
   const lone = cue.words.length === 1 && !hasHero;
   const band = cueNumber * 4;
@@ -187,7 +201,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
   const items: Item[] = cue.words.map((word, index) => {
     const hero = word.role === "hero";
-    const text = hypeDisplay(word.text);
+    const text = sceneCase(input, word.text, hypeDisplay);
     return { index, hero, base: hero ? HERO : lone ? LONE : BODY, text, letters: hero ? hypeLetters(text) : null };
   });
   const advance = (text: string, size: number) => input.measure(text, FACE, size * u, LS).advance + LS * size * u;
@@ -422,8 +436,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
         sizePx: sizeC,
         letterSpacingEm: LS,
         fill,
-        stroke: { widthPx: STROKE_EM * sizeC, colour: INK },
-        shadows: steps.map((i) => ({ dx: i * step * 0.8, dy: i * step, blur: 0, colour: INK, alpha: 1 })),
+        stroke: { widthPx: STROKE_EM * sizeC, colour: ink },
+        shadows: steps.map((i) => ({ dx: i * step * 0.8, dy: i * step, blur: 0, colour: ink, alpha: 1 })),
         anchor: "baseline-left",
         language: cue.language,
       } satisfies TextPiece;
@@ -530,6 +544,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
         const piece: ShapePiece = {
           id: `hype:${cueNumber}:sp${si}t${n}`,
           kind: "shape",
+          element: element("sparkles"),
           z: band + 2,
           fromMs: from,
           toMs: to,
@@ -544,7 +559,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
           origin: { dx: R, dy: R },
           path: hypeSparklePath(sc),
           fill: { colour: fill },
-          stroke: { widthPx: SPARKLE_STROKE * sizeK * u, colour: INK },
+          stroke: { widthPx: SPARKLE_STROKE * sizeK * u, colour: ink },
         };
         pieces.push(piece);
       }

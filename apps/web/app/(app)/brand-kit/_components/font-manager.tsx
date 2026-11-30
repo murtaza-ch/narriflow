@@ -129,8 +129,11 @@ function FontCard({ font, action }: { font: BrandFontChoice; action: ReactNode }
 
 type Draft = { file: File; bytes: ArrayBuffer; family: string } | { file: File; error: string };
 
-/** "Upload font": pick a file, see it set in the face, confirm the license, upload. */
-export function FontUploadButton() {
+/**
+ * "Upload font": pick a file, see it set in the face, confirm the license, upload.
+ * `panel` gives the small soft button every brand studio section header uses; the page header keeps the solid one.
+ */
+export function FontUploadButton({ panel = false }: { panel?: boolean } = {}) {
   const { mutations, queries, invalidate, scope } = useBrandApi();
   const [pendingValidation, setPendingValidation] = useState<{ id: string; scope: string } | null>(null);
   const scopeKey = `${scope.userId}:${scope.workspaceId}`;
@@ -240,7 +243,7 @@ export function FontUploadButton() {
   const ready = draft !== null && !("error" in draft);
   return (
     <>
-      <Button onClick={() => setOpen(true)} disabled={validationId !== null}>
+      <Button {...(panel ? ({ size: "sm", variant: "subtle" } as const) : {})} onClick={() => setOpen(true)} disabled={validationId !== null}>
         <Upload size={14} /> Upload font
       </Button>
       {validationId && <Text role="status" fontSize="sm" color="fg.muted">{validation.isError ? "Could not check font validation. " : "Validating your font. It will appear when ready."}

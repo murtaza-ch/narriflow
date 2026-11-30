@@ -5,6 +5,7 @@ import { clamp, EASES, type Frames, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { balancedRows, rowVisualOrder } from "../layout";
+import { type SceneCapabilities, sceneElements } from "../look";
 import type { PathCmd, Piece, TextPiece } from "../scene";
 import { pathBounds } from "../shapes";
 import { galleryScene, rotatePoint } from "./gallery-layout";
@@ -71,7 +72,20 @@ export const SKETCH_DEMO: DemoScript = {
   options: { rate: 205, gap: 30, cueGap: 240, tail: 200, lead: 300 },
 };
 
-const FACE = "Caveat Bold";
+const FACE = "Caveat Bold" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "loops", label: "Word loops" },
+  { id: "seeds", label: "Travelling loops" },
+  { id: "settle", label: "Settle loops" },
+]);
+const { element } = ELEMENTS;
+
+export const SKETCH_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and loops", highlight: "Key word and its loop", accent: "Travelling and settle loops", shadow: "Shadow" },
+};
 const ANCHOR = 1290;
 /** Sample px: words around a key word, words of a cue with no key word, the key word. */
 const BODY = 132;
@@ -623,8 +637,8 @@ export const sketchProgram = galleryScene(
         };
         const name = `${ctx.id}:${suffix}${at}${cell.parts > 1 ? `-${cell.part}` : ""}`;
         pieces.push(
-          { id: name, kind: "shape", z: 2, fromMs: from, toMs: until, path: mainPath, stroke: { widthPx: LOOP_W * k, colour: loopColour }, shadows: loopShadow, track },
-          { id: `${name}e`, kind: "shape", z: 2, fromMs: from, toMs: until, path: echoPath, stroke: { widthPx: LOOP_W * 0.6 * k, colour: loopColour, alpha: 0.55 }, track },
+          { id: name, kind: "shape", z: 2, fromMs: from, toMs: until, path: mainPath, stroke: { widthPx: LOOP_W * k, colour: loopColour }, shadows: loopShadow, track, element: element("loops") },
+          { id: `${name}e`, kind: "shape", z: 2, fromMs: from, toMs: until, path: echoPath, stroke: { widthPx: LOOP_W * 0.6 * k, colour: loopColour, alpha: 0.55 }, track, element: element("loops") },
         );
       };
 
@@ -693,6 +707,7 @@ export const sketchProgram = galleryScene(
           pieces.push({
             id: `${ctx.id}:seed${at}`,
             kind: "shape",
+            element: element("seeds"),
             z: 2,
             fromMs: seedStart,
             toMs: seedEnd,
@@ -751,6 +766,7 @@ export const sketchProgram = galleryScene(
         pieces.push({
           id: `${ctx.id}:bub${burst}-${j}`,
           kind: "shape",
+          element: element("settle"),
           z: 2,
           fromMs: from,
           toMs: until,

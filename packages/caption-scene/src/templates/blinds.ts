@@ -3,9 +3,11 @@ import { EASES, type Frames, clamp, prog } from "../ease";
 import { exportFrameAtOrBefore, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import type { SceneProgram } from "../input";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Clip, Piece, TextPiece } from "../scene";
 import { mixColour } from "../scene";
-import { caps, galleryScene } from "./gallery-layout";
+import { toCaptionUpperCase } from "@narriflow/validators";
+import { galleryScene } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 /**
@@ -89,6 +91,16 @@ const SIMPLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=C
 const PICTO = /\p{Extended_Pictographic}/u;
 const WHITE = "#FFFFFF";
 
+/** Blinds' hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([{ id: "blinds", label: "Blinds" }]);
+const { element } = ELEMENTS;
+
+export const BLINDS_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Outline", shadow: "Shadow" },
+};
+
 interface Unit {
   /** Index of the spoken word. */
   readonly word: number;
@@ -137,7 +149,7 @@ export const blindsProgram: SceneProgram = galleryScene("blinds", ANCHOR, (ctx) 
   const band = { y1: Math.max(bounds.y1 + 3, anchorY - BAND_ABOVE * natural), y2: Math.min(bounds.y2 - 3, anchorY + BAND_BELOW * natural) };
 
   const adv = (text: string, size: number, spacing: number) => input.measure(text, FACE, size * u, spacing).advance / u;
-  const texts = cue.words.map((word) => caps(word, cue));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
   const spacingOf = (at: number) => (SIMPLE.test(texts[at]!) && !PICTO.test(texts[at]!) ? TRACKING : 0);
 
   /** The cue's rows at fit factor `f`: runs of key words and of the other words; a word too wide for its run is shrunk alone, or broken at a readable size. */
@@ -221,8 +233,10 @@ export const blindsProgram: SceneProgram = galleryScene("blinds", ANCHOR, (ctx) 
   const byUnit = new Map<number, SpeechCell>(cells.map((cell) => [cell.at, cell]));
 
   // The close: every unit's slats shrink right to left, the first unit first, once the last word has been read.
+  // With the blinds hidden every word is drawn whole from its first frame to the cue's end: no slats open or close it.
+  const blinds = !ELEMENTS.hidden(input, "blinds");
   const avail = to - exitAt;
-  const close = exitCapable && avail >= 3.2 * frame;
+  const close = blinds && exitCapable && avail >= 3.2 * frame;
   const stagger = (units.length - 1) * EXIT_WORD + (SLATS - 1) * EXIT_SLAT;
   const closeMs = clamp(avail - stagger, MIN_FRAMES * frame, EXIT_SLAT_MAX);
   const squeeze = Math.min(1, Math.max(0, avail - closeMs) / Math.max(1, stagger));
@@ -254,7 +268,7 @@ export const blindsProgram: SceneProgram = galleryScene("blinds", ANCHOR, (ctx) 
     // The word is whole one frame before its spoken end, not on the last frame before it: whoever looks a moment before the end sees all of it.
     const settled = Math.max(from, Math.round(Math.min(enter.settled, exportFrameAtOrBefore(word.endMs - 1 - frame, fps))));
     const W = settled - from;
-    const animated = W >= MIN_FRAMES * frame;
+    const animated = blinds && W >= MIN_FRAMES * frame;
     const lead = word.startMs - from;
     const k = Math.min(1, W / FULL_MS);
     const st = animated ? Math.min(STAGGER * k, Math.max(0, W - MIN_FRAMES * frame) / (SLATS - 1)) : 0;
@@ -379,7 +393,7 @@ export const blindsProgram: SceneProgram = galleryScene("blinds", ANCHOR, (ctx) 
         }
         return frames;
       };
-      const made = piece(`s${i}`, start, stop, clipOf(side(0), side(1), start));
+      const made: TextPiece = { ...piece(`s${i}`, start, stop, clipOf(side(0), side(1), start)), z: 5, element: element("blinds"), copy: true };
       if (animated && close) {
         const gone: Frames = [[start, 1], [Math.max(start + 1, handOver - 1), 1], [Math.max(start + 2, handOver), 0]];
         const back: Frames = closeFrom - 1 > gone.at(-1)![0] ? [[closeFrom - 1, 0], [closeFrom, 1]] : [[gone.at(-1)![0] + 1, 1]];

@@ -1,6 +1,7 @@
 import type { DemoScript } from "../demo";
 import type { SceneWord } from "../input";
 import type { Piece } from "../scene";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { SpeechCell } from "./speech-layout";
 import { caps, galleryScene, inkCentre, roleRows, rotatePoint, rowBounds, rowsOf } from "./gallery-layout";
 
@@ -9,7 +10,23 @@ export const CROSSTAPE_DEMO: DemoScript = {
   options: { rate: 225, gap: 30, cueGap: 170, tail: 650, lead: 350 },
 };
 
-const HERO_FACE = "Inter Tight ExtraBold";
+const HERO_FACE = "Inter Tight ExtraBold" as const;
+const TEXT_FACE = "Inter Tight SemiBold" as const;
+/** The key word's tape. */
+const KEY_TAPE: SceneExtraColour = { id: "key-tape", label: "Key word tape", default: "#0E0E10" };
+
+const ELEMENTS = sceneElements([{ id: "tape", label: "Tape" }]);
+const { element } = ELEMENTS;
+
+export const CROSSTAPE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [TEXT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Tape and key word", accent: "Second tape", shadow: "Tape shadow" },
+  extraColours: [KEY_TAPE],
+};
 const HERO_MAX = 104;
 /** Widest hero ink the crossing slot holds (the sample's black strip, 270 px less its padding), and the smallest hero size worth crossing for (about the 62 px body; below it the hero gets its own row). */
 const CROSS_SLOT = 222;
@@ -65,11 +82,12 @@ export const crosstapeProgram = galleryScene("crosstape", 1296, (ctx) => {
   const c = ctx.input.colours;
   const heroes = cue.words.filter((word) => word.role === "hero").length;
   const heroLast = heroes === 0 || (heroes === 1 && cue.words.at(-1)!.role === "hero");
-  const heroAdvance = (word: SceneWord) => ctx.input.measure(caps(word, cue), HERO_FACE, 100, -0.012).advance;
+  const heroText = (word: SceneWord) => sceneCase(ctx.input, word.text, () => caps(word, cue));
+  const heroAdvance = (word: SceneWord) => ctx.input.measure(heroText(word), HERO_FACE, 100, -0.012).advance;
   const words = (slot: number) => cue.words.map((word) => {
     const hero = word.role === "hero";
-    return { text: hero ? caps(word, cue) : word.text, size: hero ? Math.min(HERO_MAX, slot * 100 / Math.max(1, heroAdvance(word))) : 62,
-      face: hero ? HERO_FACE : "Inter Tight SemiBold", spacing: -0.012 } as const;
+    return { text: hero ? heroText(word) : word.text, size: hero ? Math.min(HERO_MAX, slot * 100 / Math.max(1, heroAdvance(word))) : 62,
+      face: hero ? HERO_FACE : TEXT_FACE, spacing: -0.012 } as const;
   });
 
   /** The sample's X: two plain tapes cross, the hero lies on the end of the second. */
@@ -151,6 +169,8 @@ export const crosstapeProgram = galleryScene("crosstape", 1296, (ctx) => {
   layout ??= arrange(stack());
   const { placed, u } = layout;
 
+  // Without tapes a plain row's dark ink would vanish into the video: it is drawn in its tape's colour instead.
+  const tapesHidden = ELEMENTS.hidden(ctx.input, "tape");
   const pieces: Piece[] = [];
   for (const [i, p] of placed.entries()) {
     const { row, hero, tilt, w, h, cx, cy } = p;
@@ -161,19 +181,20 @@ export const crosstapeProgram = galleryScene("crosstape", 1296, (ctx) => {
     const entry = ctx.enter(word, 236);
     const end = Math.max(entry.settled, ...row.map((cell) => cue.words[cell.at]!.startMs));
     const [ex, ey] = rotatePoint(-w / 2 * ctx.side, 0, tilt);
-    const fill = hero ? "#0E0E10" : p.k % 2 === 0 ? c.highlight : c.accent;
+    const fill = hero ? sceneColour(ctx.input, KEY_TAPE) : p.k % 2 === 0 ? c.highlight : c.accent;
     const tape = ctx.rect(`tape${i}`, entry.from, p.tape.x + ex, p.tape.y + ey, w, h, 0, fill, {
       rz: [[entry.from, tilt]], sx: [[entry.from, entry.motion ? 0.27 : 1], [end, 1, "outExpo"],
         ...(ctx.exit ? [[ctx.exitAt, 1], [to, 0.06, "in"]] as const : [])],
     });
     tape.origin = { dx: -w / 2 * ctx.side, dy: 0 };
     tape.z = 2 + i;
+    tape.element = element("tape");
     tape.shadows = [{ dx: 0, dy: 7 * u, blur: 6 * u, alpha: 0.3, colour: c.shadow }];
     pieces.push(tape);
     for (const cell of row) {
       const { from, motion, settled } = ctx.enter(cue.words[cell.at]!, 206);
       const [rx, ry] = rotatePoint(cell.x - lineX, inkCentre(cell) - lineY, tilt);
-      const face = ctx.face(cell, from, hero ? c.highlight : c.primary, {
+      const face = ctx.face(cell, from, hero ? c.highlight : tapesHidden ? fill : c.primary, {
         x: ctx.drift(from, cx + rx, motion ? -20 * u * ctx.side : 0, settled),
         y: [[from, cy + ry]], rz: [[from, tilt]],
       });

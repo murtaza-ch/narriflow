@@ -6,6 +6,7 @@ import type { CaptionFontName } from "@narriflow/validators";
 import { type ColourFrames, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { ellipsePath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Aura (`samples/templates/44-aura.js`): dark plum words drift into focus on three soft orbs of pink, periwinkle and
@@ -68,7 +69,21 @@ const REST_LS = { body: -0.008, hero: -0.012 } as const;
 const BASELINE = { body: 0.862, hero: 0.838 } as const;
 const WORD_GAP = 0.27;
 const ROW_PITCH = 1.22;
-const ORB_C = "#FFC27A";
+/** The third orb, and the warmth the first takes on behind a hero. */
+const PEACH: SceneExtraColour = { id: "peach-orb", label: "Peach orb", default: "#FFC27A" };
+
+const ELEMENTS = sceneElements([{ id: "orbs", label: "Glow orbs" }]);
+const { element } = ELEMENTS;
+
+export const AURA_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Pink orb", accent: "Blue orb" },
+  extraColours: [PEACH],
+};
 const ORBS = [
   { d: 480, phase: 0, dir: 1, period: 8800 },
   { d: 432, phase: 2.1, dir: -1, period: 7400 },
@@ -191,7 +206,7 @@ function buildGeometry(cue: SceneCue, number: number, input: SceneInput): CueGeo
   const maxRow = 0.94 * safeWidth;
   const ox = space.x(CX);
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
-  const lowered = cue.words.map((word) => auraLower(word.text, cue.language));
+  const lowered = cue.words.map((word) => sceneCase(input, word.text, (text) => auraLower(text, cue.language)));
   const advance = (at: number, face: CaptionFontName, size: number, ls: number) => input.measure(lowered[at]!, face, size, ls).advance + ls * size;
   /** A word's widest moment: letters spaced out at the start of its focus (never more than the safe width). */
   const widest = (at: number, face: CaptionFontName, size: number, ls: number) => advance(at, face, size, auraSpacesLetters(lowered[at]!) ? SPACE_FROM : ls);
@@ -324,6 +339,8 @@ function textPieces(g: CueGeometry, input: SceneInput): TextPiece[] {
   const timing = auraTiming(cue, g.words.map((word) => word.index));
   const pieces: TextPiece[] = [];
   const z = 10 + number * 2;
+  // The dark text reads on the orbs' light: without them it is drawn in the pink orb's colour, so it does not vanish into the video.
+  const fill = ELEMENTS.hidden(input, "orbs") ? input.colours.highlight : input.colours.primary;
   g.words.forEach((word, k) => {
     const a = timing.from[k]!;
     const F = timing.focus[k]!;
@@ -356,7 +373,7 @@ function textPieces(g: CueGeometry, input: SceneInput): TextPiece[] {
         face: word.face,
         sizePx: word.size,
         letterSpacingEm: space,
-        fill: input.colours.primary,
+        fill,
         anchor: "baseline-center",
         language: cue.language,
       });
@@ -550,6 +567,7 @@ function orbPieces(group: Group, layouts: ReadonlyMap<number, OrbState[]>, centr
   }
   const sorted = [...edges].filter((t) => t >= from && t <= to).sort((a, b) => a - b);
 
+  const ORB_C = sceneColour(input, PEACH);
   const colours = [input.colours.highlight, input.colours.accent, ORB_C];
   const pieces: ShapePiece[] = [];
   ORBS.forEach((orb, i) => {
@@ -588,6 +606,7 @@ function orbPieces(group: Group, layouts: ReadonlyMap<number, OrbState[]>, centr
       origin: { dx: r, dy: r },
       path: ellipsePath(r, r, r),
       fill: { colour: colours[i]! },
+      element: element("orbs"),
     });
   });
   return pieces;

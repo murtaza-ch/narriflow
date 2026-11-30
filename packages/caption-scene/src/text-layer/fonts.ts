@@ -49,6 +49,9 @@ export interface TextLayerFontCollision {
 const nameKey = (name: string) => name.normalize("NFKC").toLowerCase();
 const VENDORED = new Map(CAPTION_FONT_FACES.map((face) => [nameKey(face.assName), face.name as CaptionFontName]));
 
+/** The vendored caption face an upload's internal name collides with (case-insensitive), or null: such an upload is drawn as it. */
+export const vendoredFaceNamed = (assName: string): CaptionFontName | null => VENDORED.get(nameKey(assName)) ?? null;
+
 /** The face of a layer drawn in its `font` family. */
 export function catalogTextLayerFace(style: Pick<StudioTextLayer["style"], "font" | "bold" | "italic">): TextLayerFace {
   const { face, fauxBold, shearDeg } = resolveTextLayerFace(style);
@@ -78,7 +81,7 @@ export function textLayerFaces(
       fauxBold: style.bold,
       shearDeg: style.italic && drawn.style !== "italic" ? TEXT_LAYER_SHEAR_DEG : 0,
     });
-    const vendored = VENDORED.get(name);
+    const vendored = vendoredFaceNamed(resolved.assName);
     if (vendored) {
       collisions.push({ layerId: layer.id, requested, name: resolved.assName, drawnAs: { kind: "catalog", face: vendored } });
       return { ...oneFace(captionFontFace(vendored)), face: vendored };

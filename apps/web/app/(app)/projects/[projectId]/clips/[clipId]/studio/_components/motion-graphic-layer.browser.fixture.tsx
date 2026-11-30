@@ -35,9 +35,12 @@ const studio = {
   playbackClock: { getSnapshot: () => studio.playhead, subscribe: () => () => {} },
   ...identity,
   editedTimeMap: { editedDurationSec: 60 },
-  clipInfo: { canUseMotionGraphics: true },
+  clipInfo: { canUseMotionGraphics: true, renderFrameRate: { numerator: 30, denominator: 1 } },
   upgradePrompts: { motionGraphics: null },
   visualAssets: [],
+  captionLayers: [],
+  captionSceneCuts: [],
+  aspectRatio: "9:16",
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));
 
@@ -282,6 +285,7 @@ test("the toolbar duplicates and deletes the selected graphic", async () => {
   await mount();
   const button = (label: string) => [...toolbar()!.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes(label)) as unknown as HTMLElement;
   await act(async () => button("Duplicate").click());
+  await until(() => edited().motionGraphics.length === 2);
   const copies = edited().motionGraphics;
   expect(copies).toHaveLength(2);
   expect(copies[1]).toMatchObject({ templateId: "big-number-classic", startSec: 4, endSec: 8 });
@@ -471,3 +475,8 @@ test("while the download runs, the canvas says it is loading", async () => {
   expect(status(container)?.dataset.motionGraphicStatus).toBe("loading");
   expect(status(container)?.getAttribute("role")).toBe("status");
 });
+
+/** Acts until `done()` holds (an insert awaits the programs before it writes), at most about 3 s. */
+async function until(done: () => boolean) {
+  for (let tries = 0; tries < 150 && !done(); tries++) await act(async () => { await Bun.sleep(20); });
+}

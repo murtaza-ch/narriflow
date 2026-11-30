@@ -51,10 +51,22 @@ export function useCurrentStudioSection(): StudioSectionId {
   return current;
 }
 
-/** "5 of 9" around a ring that fills with the done sections. */
+/** "5 of 9" around a ring that fills with the done sections; a full ring becomes a solid check, never an empty-looking circle. */
 function CompletenessRing({ done, total }: { done: number; total: number }) {
   const radius = 15;
   const length = 2 * Math.PI * radius;
+  if (done >= total) {
+    return (
+      <Flex align="center" gap="3">
+        <Flex boxSize="9" flexShrink={0} align="center" justify="center" borderRadius="full" bg="accent.solid" color="accent.contrast" aria-hidden>
+          <Check size={17} strokeWidth={2.75} />
+        </Flex>
+        <Text fontSize="13px" fontWeight="500" fontVariantNumeric="tabular-nums">
+          {done} of {total}
+        </Text>
+      </Flex>
+    );
+  }
   return (
     <Flex align="center" gap="3">
       <chakra.svg boxSize="9" viewBox="0 0 36 36" flexShrink={0} aria-hidden>

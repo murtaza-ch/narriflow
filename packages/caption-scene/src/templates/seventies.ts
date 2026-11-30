@@ -8,6 +8,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace, shiftPiece } from "../layout";
 import type { Box, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, sparklePath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Seventies (gallery 3, m30-seventies). Shrikhand types into a growing cream oval and the first hero
@@ -41,6 +42,25 @@ const CORAL = "#EF5849";
 const GOLD = "#F4B33D";
 const BODY_FACE = "Shrikhand";
 const HERO_FACE = "DM Serif Display Italic";
+/** The hard offset shadow of the oval and the badge's die-cut edge. */
+const STICKER_SHADOW: SceneExtraColour = { id: "sticker-shadow", label: "Sticker shadow", default: INK };
+
+const ELEMENTS = sceneElements([
+  { id: "oval", label: "Oval" },
+  { id: "badge", label: "Badge" },
+  { id: "marks", label: "Sunburst and glint" },
+]);
+const { element } = ELEMENTS;
+
+export const SEVENTIES_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Badge", accent: "Oval and sticker edge" },
+  extraColours: [STICKER_SHADOW],
+};
 const TRACKING = 0.005;
 /** How far under the oval's centre line the sticker's centre sits, beyond the oval's half height and the sticker's own (sample px). */
 const BADGE_DROP = 64;
@@ -203,6 +223,10 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
   const badgeInk = branded ? readableOn(INK, badgeFill, CREAM) : cut.ink;
   const pieces: Piece[] = [];
   const id = `seventies:${cue.index}:`;
+  const stickerShadow = sceneColour(input, STICKER_SHADOW);
+  // A hidden oval or badge leaves its words on the footage: they take the cream-and-ink fallback drawn when a sticker cannot show.
+  const ovalShown = !ELEMENTS.hidden(input, "oval");
+  const badgeShown = !ELEMENTS.hidden(input, "badge");
   const exit = Math.max(spoken + READ, end - 130);
   const exitAt = paintedFrameCount(exit, end, fps) >= 2 ? exit : end;
   const leave = (t: number) => exitAt < end ? EASES.in(prog(t, exitAt, end - exitAt)) : 0;
@@ -234,7 +258,7 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
     };
   };
   const addShape = (suffix: string, at: number, z: number, path: readonly PathCmd[], track: Track,
-    finish: Pick<ShapePiece, "fill" | "stroke" | "shadows" | "origin">, to = end) => {
+    finish: Pick<ShapePiece, "fill" | "stroke" | "shadows" | "origin" | "element">, to = end) => {
     if (paintedFrameCount(at, to, fps) < 2) return;
     // Libass aligns drawings from their bounding box. Rebase the scallops and
     // corner marks to that box, keeping the same sticker pivot in both painters.
@@ -266,7 +290,7 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
         (t) => yAt(t) + ySign * hAt(t) * width,
         pulse, pulse, start, [...edges, popEnd, pulseEnd], to);
       track.o = [[start, 0.9], [pulseEnd, 1, "out"], [to, 0.25, "in"]];
-      addShape(suffix, start, z, path, track, { fill: { colour } }, to);
+      addShape(suffix, start, z, path, track, { fill: { colour }, element: element("marks") }, to);
     };
     mark("sunburst", at, 0.365, ray, ink, false);
     mark("glint", beat, 0.38, sparklePath((variant % 2 === 0 ? 14 : 11) * u, 0, 0, 0.25), light, true);
@@ -312,7 +336,8 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
       addShape("oval", at, 0, bodyPath, track, {
         origin: { dx: oval.w / 2, dy: oval.h / 2 },
         fill: { colour: accent }, stroke: { colour: coral, widthPx: 5 * u },
-        shadows: [{ dx: 8 * u * side, dy: 10 * u, blur: 0, colour: INK, alpha: 1 }],
+        shadows: [{ dx: 8 * u * side, dy: 10 * u, blur: 0, colour: stickerShadow, alpha: 1 }],
+        element: element("oval"),
       });
       const beat = label ? Math.max(at, startFor(label.at)) : Math.min(at + 240, end - 65);
       accents(oval, pose, at, at + popMs, Math.max(at, beat), 1,
@@ -323,9 +348,9 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
       const track = pointTrack(oval, pose, () => word.x, () => word.y, () => 1, () => 0.94, type.start, [at + popMs]);
       const piece: TextPiece = {
         kind: "text", id: `${id}w${word.at}`, fromMs: type.start, toMs: end, z: 2, track,
-        text: cue.words[word.at]!.text, face: BODY_FACE, sizePx: word.size, letterSpacingEm: TRACKING, fill: canDraw ? coral : CREAM,
+        text: cue.words[word.at]!.text, face: BODY_FACE, sizePx: word.size, letterSpacingEm: TRACKING, fill: canDraw && ovalShown ? coral : CREAM,
         anchor: "baseline-left", language: cue.language,
-        ...(!canDraw ? { stroke: { colour: INK, widthPx: 2 * u } } : {}),
+        ...(!canDraw || !ovalShown ? { stroke: { colour: INK, widthPx: 2 * u } } : {}),
       };
       if (canDraw && type.steps.length) {
         const edge = (t: number) => {
@@ -361,18 +386,20 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
       // The cream die-cut border sits beneath the solid face. An expanded fill draws its hard shadow in one layer.
       addShape("diecut", at, 3, cutPath(cut.kind, w + 16 * u, h + 16 * u, side), track, {
         origin: { dx: origin.dx + 8 * u, dy: origin.dy + 8 * u }, fill: { colour: accent },
-        shadows: [{ dx: 8 * u * side, dy: 10 * u, blur: 0, colour: INK, alpha: 1 }],
+        shadows: [{ dx: 8 * u * side, dy: 10 * u, blur: 0, colour: stickerShadow, alpha: 1 }],
+        element: element("badge"),
       });
-      addShape(`badge-${cut.kind}`, at, 4, shape, track, { fill: { colour: badgeFill }, origin });
+      addShape(`badge-${cut.kind}`, at, 4, shape, track, { fill: { colour: badgeFill }, origin, element: element("badge") });
       const rimInset = 13 * u;
       addShape("keyline", at, 5, cutPath(cut.kind, w - 2 * rimInset, h - 2 * rimInset, side), track, {
         origin: { dx: origin.dx - rimInset * (cut.kind === "tag" ? 1 + side : 1), dy: origin.dy - rimInset },
         stroke: { colour: badgeInk, widthPx: 2.5 * u, alpha: 0.35 },
+        element: element("badge"),
       });
       if (cut.kind === "tag") {
         const x = side * (-w / 2 + h * 0.39);
         const hole = pointTrack(badge, pose, () => x, still, natural, natural, at, edges);
-        addShape("tag-hole", at, 5, ellipsePath(0, 0, 12 * u), hole, { fill: { colour: accent }, stroke: { colour: INK, widthPx: 2 * u } });
+        addShape("tag-hole", at, 5, ellipsePath(0, 0, 12 * u), hole, { fill: { colour: accent }, stroke: { colour: INK, widthPx: 2 * u }, element: element("badge") });
       }
       if (!body.length) accents(badge, pose, at, at + popMs, Math.min(at + 90, Math.max(at, end - 65)), 5,
         () => w, () => h, still, still, edges, badgeInk, badgeInk);
@@ -399,8 +426,8 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
       pieces.push({ id: `${id}w${label.at}${parts.length === 1 ? "" : `l${i}`}`, kind: "text", z: 6, fromMs: start, toMs: end,
         track: pointTrack(badge, pose, () => part.x + dx, () => label.y + dy, scale, scale, start, [...edges, start + duration]),
         origin: { dx, dy }, text: part.text, face: HERO_FACE, sizePx: label.size, letterSpacingEm: 0,
-        fill: canDraw ? badgeInk : CREAM, anchor: "baseline-left", language: cue.language,
-        ...(canDraw ? {} : { stroke: { colour: INK, widthPx: 2 * u } }),
+        fill: canDraw && badgeShown ? badgeInk : CREAM, anchor: "baseline-left", language: cue.language,
+        ...(canDraw && badgeShown ? {} : { stroke: { colour: INK, widthPx: 2 * u } }),
       });
     });
   }

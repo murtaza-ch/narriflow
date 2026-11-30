@@ -4,5 +4,5 @@
     "baseUrl": "."
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/conformance-support.ts"]
+  "exclude": ["src/**/*.test.ts", "src/conformance-support.ts", "src/readability-support.ts"]
 }

@@ -19,9 +19,12 @@ const studio = {
   compositeToBaseEdited: (t: number) => t,
   baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
   editedTimeMap: { editedDurationSec: 30 },
-  clipInfo: { canUseMotionGraphics: true },
+  clipInfo: { canUseMotionGraphics: true, renderFrameRate: { numerator: 30, denominator: 1 } },
   upgradePrompts: { motionGraphics: null as typeof creatorPrompt | null },
   seekTo: mock((_t: number) => {}),
+  captionLayers: [],
+  captionSceneCuts: [],
+  aspectRatio: "9:16",
 };
 const openUpgrade = mock((_prompt: unknown) => {});
 mock.module("../studio-shell", () => ({ useStudio: () => studio }));
@@ -118,7 +121,7 @@ afterEach(async () => {
   browser.document.body.replaceChildren();
   studio.studioEdits = studioEditsSchema.parse({});
   studio.selectedMotionGraphicId = null;
-  studio.clipInfo = { canUseMotionGraphics: true };
+  studio.clipInfo = { canUseMotionGraphics: true, renderFrameRate: { numerator: 30, denominator: 1 } };
   studio.upgradePrompts = { motionGraphics: null };
   reducedMotion.matches = false;
   for (const fn of [studio.setStudioEdits, studio.endCoalesce, studio.selectMotionGraphic, studio.removeMotionGraphic, studio.seekTo, openUpgrade, togglePlay, shellSeek]) fn.mockReset();
@@ -157,10 +160,12 @@ test("Space and Enter on an entitled tile add the template; Space never plays th
   await mount(<GraphicsPanel />);
   const tile = button(`Add ${template.name}`);
   await press(tile, " ");
+  await until(() => studio.setStudioEdits.mock.calls.length === 1);
   expect(studio.setStudioEdits).toHaveBeenCalledTimes(1);
   expect(studio.selectMotionGraphic).toHaveBeenCalledTimes(1);
   expect(togglePlay).not.toHaveBeenCalled();
   await press(tile, "Enter");
+  await until(() => studio.setStudioEdits.mock.calls.length === 2);
   expect(studio.setStudioEdits).toHaveBeenCalledTimes(2);
   expect(togglePlay).not.toHaveBeenCalled();
   expect(openUpgrade).not.toHaveBeenCalled();
@@ -224,7 +229,7 @@ test("turning reduced motion on stops the playing clip at once, and it stays sto
 });
 
 test("Space and Enter on a locked tile open the upgrade dialog and add nothing", async () => {
-  studio.clipInfo = { canUseMotionGraphics: false };
+  studio.clipInfo = { canUseMotionGraphics: false, renderFrameRate: { numerator: 30, denominator: 1 } };
   studio.upgradePrompts = { motionGraphics: creatorPrompt };
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
@@ -248,7 +253,7 @@ test("Space on the page itself still plays", async () => {
 test("after a downgrade Duplicate opens the upgrade dialog; Delete still removes", async () => {
   studio.studioEdits = { ...studioEditsSchema.parse({}), motionGraphics: [studioMotionGraphicSchema.parse({ id: "g1", templateId: template.id, startSec: 2, endSec: 6 })] };
   studio.selectedMotionGraphicId = "g1";
-  studio.clipInfo = { canUseMotionGraphics: false };
+  studio.clipInfo = { canUseMotionGraphics: false, renderFrameRate: { numerator: 30, denominator: 1 } };
   studio.upgradePrompts = { motionGraphics: creatorPrompt };
   showGraphicsPanelView("settings");
   await mount(<GraphicsPanel />);
@@ -377,3 +382,8 @@ test("a focused slider keeps its arrows and Home/End: no seeking", async () => {
   for (const name of ["ArrowLeft", "ArrowRight", "Home", "End"]) await key(slider, name);
   expect(shellSeek).not.toHaveBeenCalled();
 });
+
+/** Acts until `done()` holds (an insert awaits the programs before it writes), at most about 3 s. */
+async function until(done: () => boolean) {
+  for (let tries = 0; tries < 150 && !done(); tries++) await act(async () => { await Bun.sleep(20); });
+}

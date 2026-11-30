@@ -2,9 +2,10 @@
 
 import { useRef, useState, type DragEvent } from "react";
 import { Box, Flex, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
-import { ImageOff, ImageUp, Upload as UploadIcon, X } from "lucide-react";
+import { ImageOff, ImageUp, MoreVertical, Upload as UploadIcon, X } from "lucide-react";
 import { brandLogoContentTypeSchema, type BrandLogo, type BrandVisualIdentity, type LogoPosition } from "@narriflow/validators";
-import { Button } from "@narriflow/ui/components/button";
+import { IconButton } from "@narriflow/ui/components/button";
+import { ActionMenu, type ActionMenuItem } from "@narriflow/ui/components/menu";
 import { Slider } from "@narriflow/ui/components/slider";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -79,8 +80,10 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
       }
     : {};
 
+  const fileInput = useRef<HTMLInputElement>(null);
   const picker = (
     <chakra.input
+      ref={fileInput}
       type="file"
       accept={ACCEPT}
       disabled={uploadingLogo}
@@ -132,78 +135,82 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
   }
 
   const placement = settings ?? { ...DEFAULT_LOGO_PLACEMENT, storageKey: "" };
+  const menuItems: ActionMenuItem[] = [
+    ...(canEdit ? [{ value: "replace", label: "Replace", icon: <UploadIcon size={14} />, disabled: uploadingLogo, onSelect: () => fileInput.current?.click() }] : []),
+    ...(canClear ? [{ value: "remove", label: "Remove", icon: <X size={14} />, destructive: true, disabled: uploadingLogo, onSelect: remove }] : []),
+  ];
   return (
     <Panel title="Logo" action={<LockedEdit access={access} label="Edit" />}>
-      <Grid templateColumns={{ base: "1fr", sm: "auto minmax(0, 1fr)" }} gap={{ base: "5", sm: "6" }} alignItems="start">
-        <Stack gap="2.5" align={{ base: "stretch", sm: "flex-start" }}>
-          <Flex
-            position="relative"
-            w={{ base: "full", sm: "40" }}
-            h="28"
-            align="center"
-            justify="center"
-            borderRadius="l2"
-            overflow="hidden"
-            outline={dragging ? "2px solid" : undefined}
-            outlineColor="accent.solid"
-            style={{ background: identity.secondaryColor }}
-            {...dropProps}
-          >
-            {logo ? <Image src={logo.url} alt="Brand logo" maxW="70%" maxH="70%" objectFit="contain" /> : <ImageOff size={20} color="var(--chakra-colors-fg-subtle)" aria-label="Logo file unavailable" />}
-            {uploadingLogo ? (
-              <Flex position="absolute" inset="0" align="center" justify="center" bg="studio.scrim">
-                <Spinner size="sm" color="studio.fg" />
-              </Flex>
-            ) : null}
-          </Flex>
-          <Flex gap="1" wrap="wrap">
-            {canEdit ? (
-              <Button asChild size="sm" variant="subtle" disabled={uploadingLogo}>
-                <Box as="label" cursor={uploadingLogo ? "not-allowed" : "pointer"}>
-                  {picker}
-                  <UploadIcon size={13} /> Replace
-                </Box>
-              </Button>
-            ) : null}
-            {canClear ? (
-              <Button size="sm" variant="ghost" disabled={uploadingLogo} onClick={remove}>
-                <X size={13} /> Remove
-              </Button>
-            ) : null}
-          </Flex>
-        </Stack>
+      {/* One row of equal tiles: the logo, where it sits, then size and opacity. */}
+      <Flex gap="5" align="flex-start" wrap={{ base: "wrap", sm: "nowrap" }}>
+        <Flex
+          position="relative"
+          boxSize="120px"
+          flexShrink={0}
+          align="center"
+          justify="center"
+          borderRadius="l2"
+          overflow="hidden"
+          outline={dragging ? "2px solid" : undefined}
+          outlineColor="accent.solid"
+          style={{ background: identity.secondaryColor }}
+          {...dropProps}
+        >
+          {canEdit ? picker : null}
+          {logo ? <Image src={logo.url} alt="Brand logo" maxW="64%" maxH="64%" objectFit="contain" /> : <ImageOff size={20} color="var(--chakra-colors-fg-subtle)" aria-label="Logo file unavailable" />}
+          {uploadingLogo ? (
+            <Flex position="absolute" inset="0" align="center" justify="center" bg="studio.scrim">
+              <Spinner size="sm" color="studio.fg" />
+            </Flex>
+          ) : null}
+          {menuItems.length > 0 ? (
+            <Box position="absolute" top="1.5" right="1.5">
+              <ActionMenu
+                ariaLabel="Logo actions"
+                trigger={
+                  <IconButton size="xs" variant="ghost" aria-label="Logo actions" bg="blackAlpha.600" color="white" _hover={{ bg: "blackAlpha.700" }}>
+                    <MoreVertical size={14} />
+                  </IconButton>
+                }
+                items={menuItems}
+              />
+            </Box>
+          ) : null}
+        </Flex>
 
         {canEdit && settings ? (
-          <Stack gap="5" minW="0">
-            <Stack gap="2">
-              <Text fontSize="13px" fontWeight="500">
-                Position
+          <>
+            <Stack gap="2" flexShrink={0} align="center">
+              <PositionGrid value={settings.center ? null : settings.position} onChange={(position) => void editIdentity(withLogo((current) => ({ ...current, position, center: null })))} />
+              <Text fontSize="12px" color="fg.muted">
+                {settings.center ? "Custom" : POSITION_LABEL[settings.position]}
               </Text>
-              <PositionGrid value={settings.position} onChange={(position) => void editIdentity(withLogo((current) => ({ ...current, position })))} />
             </Stack>
-            <LogoSlider
-              label="Size"
-              min={5}
-              max={40}
-              value={placement.scalePct}
-              onPreview={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { commit: false, key: "logo" })}
-              onCommit={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { key: "logo" })}
-            />
-            <LogoSlider
-              label="Opacity"
-              min={10}
-              max={100}
-              value={placement.opacity}
-              onPreview={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { commit: false, key: "logo" })}
-              onCommit={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { key: "logo" })}
-            />
-          </Stack>
+            <Stack gap="5" flex="1" minW={{ base: "full", sm: "0" }} pt="2">
+              <LogoSlider
+                label="Size"
+                min={5}
+                max={40}
+                value={placement.scalePct}
+                onPreview={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { commit: false, key: "logo" })}
+                onCommit={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { key: "logo" })}
+              />
+              <LogoSlider
+                label="Opacity"
+                min={10}
+                max={100}
+                value={placement.opacity}
+                onPreview={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { commit: false, key: "logo" })}
+                onCommit={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { key: "logo" })}
+              />
+            </Stack>
+          </>
         ) : (
-          <Text fontSize="13px" color="fg.muted">
-            {POSITION_LABEL[placement.position]} · {placement.scalePct}% wide · {placement.opacity}% opacity
+          <Text fontSize="13px" color="fg.muted" pt="2">
+            {settings?.center ? "Custom position" : POSITION_LABEL[placement.position]} · {placement.scalePct}% wide · {placement.opacity}% opacity
           </Text>
         )}
-      </Grid>
+      </Flex>
     </Panel>
   );
 }
@@ -222,10 +229,11 @@ function LogoSlider({ label, min, max, value, onPreview, onCommit }: { label: st
   );
 }
 
-/** The 3x3 grid as a small frame: one button per place, the current one in accent. */
-function PositionGrid({ value, onChange }: { value: LogoPosition; onChange: (position: LogoPosition) => void }) {
+/** The 3x3 grid as a small frame: one button per place, the current one in
+ *  accent. A null value is a free position: no place is selected. */
+function PositionGrid({ value, onChange }: { value: LogoPosition | null; onChange: (position: LogoPosition) => void }) {
   return (
-    <Grid role="radiogroup" aria-label="Logo position" templateColumns="repeat(3, 1fr)" gap="1" p="1" w="28" aspectRatio={9 / 12} borderRadius="10px" bg="bg.soft">
+    <Grid role="radiogroup" aria-label="Logo position" templateColumns="repeat(3, 1fr)" gap="1" p="2" boxSize="120px" borderRadius="l2" bg="bg.soft">
       {LOGO_GRID.map((position) => {
         const selected = position === value;
         return (

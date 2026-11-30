@@ -3,6 +3,7 @@ import { EASES, type Frames, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, sceneSpace } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { arcPath, ellipsePath, pathBounds, polylinePath, rectPath, roundedRectPath } from "../shapes";
 
@@ -85,9 +86,9 @@ const RISE = 360;
 const HERO_RISE = 420;
 const POINTER_SCALE = 46 / 40;
 const POINTER_PATH: readonly [number, number][] = [[2, 2], [2, 46], [13, 36], [21, 55], [29, 51], [21, 33], [36, 33]];
-const CHIP_COLOUR = "#F5C518";
-const TOGGLE = "#7B3FF2";
-const TILE = "#FF5A1F";
+const CHIP_COLOUR: SceneExtraColour = { id: "chip", label: "Key word chip", default: "#F5C518" };
+const TOGGLE: SceneExtraColour = { id: "toggle", label: "Toggle sticker", default: "#7B3FF2" };
+const TILE: SceneExtraColour = { id: "tile", label: "Tile sticker", default: "#FF5A1F" };
 const INK = "#111111";
 const WHITE = "#FFFFFF";
 /** A word counts as landed once its rise is 95 % done (`outExpo` at 43 % of its time). */
@@ -96,6 +97,25 @@ const READ_MS = 150;
 const STICKER_POP = 440;
 const STICKER_BOX = 150;
 const STICKER_MARGIN = 95;
+
+const ELEMENTS = sceneElements([
+  { id: "card", label: "Card" },
+  { id: "dots", label: "Window dots" },
+  { id: "chip", label: "Key word chip" },
+  { id: "pointer", label: "Pointer" },
+  { id: "sticker", label: "Sticker" },
+]);
+const { element } = ELEMENTS;
+
+export const CURSOR_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Light cards and text on dark", accent: "Dark cards, text on light and key word" },
+  extraColours: [CHIP_COLOUR, TOGGLE, TILE],
+};
 
 type Fn = (t: number) => number;
 type Kind = "toggle" | "tile";
@@ -162,7 +182,14 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const dir = cueDirection(cue) === "rtl" ? -1 : 1;
   const dark = cueNumber % 2 === 1;
   const cardColour = dark ? input.colours.accent : input.colours.primary;
-  const inkColour = dark ? input.colours.primary : input.colours.accent;
+  // With the card hidden the words sit on the footage in the light colour; with the chip hidden the key word takes the cue's ink.
+  const cardHidden = ELEMENTS.hidden(input, "card");
+  const chipHidden = ELEMENTS.hidden(input, "chip");
+  const inkColour = dark || cardHidden ? input.colours.primary : input.colours.accent;
+  const heroInk = chipHidden ? inkColour : input.colours.accent;
+  const chipColour = sceneColour(input, CHIP_COLOUR);
+  const toggleColour = sceneColour(input, TOGGLE);
+  const tileColour = sceneColour(input, TILE);
   const band = cueNumber * 10;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
 
@@ -315,8 +342,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
    * horizontal band and four corner discs, each tracking the edges. Shapes are drawn from their own top-left so a scale or a move
    * keeps libass's box alignment.
    */
-  const morph = (part: string, z: number, fill: string, radius: number, rect: { x1: Fn; x2: Fn; y1: Fn; y2: Fn }, maxW: number, maxH: number, from: number, to: number, clip?: Clip) => {
-    const base = { kind: "shape" as const, z, fromMs: from, toMs: to, fill: { colour: fill }, ...(clip ? { clip } : {}) };
+  const morph = (part: "card" | "chip", z: number, fill: string, radius: number, rect: { x1: Fn; x2: Fn; y1: Fn; y2: Fn }, maxW: number, maxH: number, from: number, to: number, clip?: Clip) => {
+    const base = { kind: "shape" as const, z, fromMs: from, toMs: to, fill: { colour: fill }, element: element(part), ...(clip ? { clip } : {}) };
     const w = maxW - 2 * radius;
     const track = (fn: Fn, tolerance = 0.25) => sample(fn, from, to, tolerance);
     pieces.push({
@@ -362,6 +389,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     },
     path: rectPath(0, 0, shadowW, shadowH),
     fill: { colour: "#000000", alpha: 0.22 },
+    element: element("card"),
   });
   morph("card", band + 1, cardColour, r, { x1: cardX1, x2: cardX2, y1: cardY1, y2: cardY2 }, cardW, cardH, tOn, tOff);
 
@@ -384,6 +412,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       origin: { dx: DOT.r * k, dy: DOT.r * k },
       path: ellipsePath(DOT.r * k, DOT.r * k, DOT.r * k),
       fill: { colour },
+      element: element("dots"),
     });
   });
 
@@ -445,7 +474,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     let chipFrom = Math.max(tOn, Math.ceil(dragAt));
     while (chipFrom < tOff && (chipClip.fx2(chipFrom) - chipClip.fx1(chipFrom) < 1 || chipRect.x2(chipFrom) - chipRect.x1(chipFrom) < 2 * chipR + 1)) chipFrom++;
     const chipWin = visibleWindow(chipClip, chipFrom, tOff);
-    if (chipWin) morph("chip", band + 3, CHIP_COLOUR, chipR, chipRect, boxW, boxH - CHIP_TOP * k, chipWin[0], chipWin[1], clipFrames(chipClip, chipWin[0], chipWin[1]));
+    if (chipWin) morph("chip", band + 3, chipColour, chipR, chipRect, boxW, boxH - CHIP_TOP * k, chipWin[0], chipWin[1], clipFrames(chipClip, chipWin[0], chipWin[1]));
 
     // The word: rises over 420 ms from 60 ms before it is spoken, out of its own slit (the box's slit is 6 px wider than the text each side).
     const textLead = boxLead + HERO_PAD * k;
@@ -469,7 +498,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
         face: HERO_FACE,
         sizePx: HERO_FS * k,
         letterSpacingEm: HERO_LS,
-        fill: input.colours.accent,
+        fill: heroInk,
         anchor: "baseline-left",
         language: cue.language,
       } satisfies TextPiece);
@@ -504,6 +533,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
         path: arrowShape.path,
         fill: { colour: INK },
         stroke: { widthPx: 3.2 * POINTER_SCALE * k, colour: WHITE },
+        element: element("pointer"),
       });
     }
   }
@@ -556,7 +586,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
             rz: turnFrames,
           }
         : { x: cxFrames, y: [[from, centreY]], sx: sFrames, sy: sFrames, rz: turnFrames };
-      pieces.push({ id: `cursor:${cueNumber}:${part}`, kind: "shape", z: band + z, fromMs: from, toMs: to, track, origin: shape.origin, path: shape.path, ...style });
+      pieces.push({ id: `cursor:${cueNumber}:${part}`, kind: "shape", z: band + z, fromMs: from, toMs: to, track, origin: shape.origin, path: shape.path, ...style, element: element("sticker") });
     };
     const shadow = { dx: 0, dy: 10 * k, blur: 12 * k, colour: "#000000", alpha: 0.25 } as const;
 
@@ -564,7 +594,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       const on = (t: number) => EASES.outBack(prog(t, stickerAt + 300, 260));
       const on01 = (t: number) => Math.max(0.0001, Math.min(1, on(t)));
       // The pill: a purple 150 x 78 capsule with a white inside 5 px in.
-      sticker("pill", 6, roundedRectPath(0, 0, 150 * k, 78 * k, 39 * k), [0, 40], [75, 75], { fill: { colour: TOGGLE }, shadows: [shadow] });
+      sticker("pill", 6, roundedRectPath(0, 0, 150 * k, 78 * k, 39 * k), [0, 40], [75, 75], { fill: { colour: toggleColour }, shadows: [shadow] });
       sticker("pill-in", 7, roundedRectPath(0, 0, 140 * k, 68 * k, 34 * k), [5, 45], [75, 75], { fill: { colour: WHITE } });
       // The purple fill grows from the left as the toggle turns on.
       const fillFrom = (() => {
@@ -572,7 +602,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
         while (t < to && on(t) <= 0.02) t++;
         return t;
       })();
-      if (fillFrom < to) sticker("fill", 8, roundedRectPath(0, 0, 134 * k, 62 * k, 31 * k), [8, 48], [8, 79], { fill: { colour: TOGGLE } }, () => [8, 79], on01, fillFrom);
+      if (fillFrom < to) sticker("fill", 8, roundedRectPath(0, 0, 134 * k, 62 * k, 31 * k), [8, 48], [8, 79], { fill: { colour: toggleColour } }, () => [8, 79], on01, fillFrom);
       // The knob slides 72 px along it (overshooting), carrying the power glyph.
       const knobAt = (t: number): [number, number] => [39 + on(t) * 72, 79];
       sticker("knob", 9, ellipsePath(26 * k, 26 * k, 26 * k), [13, 53], [39, 79], { fill: { colour: WHITE }, shadows: [{ dx: 0, dy: 2 * k, blur: 3 * k, colour: "#000000", alpha: 0.25 }] }, knobAt, () => 1);
@@ -586,11 +616,11 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
           sy: sFrames,
           rz: turnFrames,
         };
-        pieces.push({ id: `cursor:${cueNumber}:${part}`, kind: "shape", z: band + 10, fromMs: stickerFrom, toMs: to, track, origin: glyph.origin, path: glyph.path, stroke: { widthPx: 3.6 * k, colour: TOGGLE } });
+        pieces.push({ id: `cursor:${cueNumber}:${part}`, kind: "shape", z: band + 10, fromMs: stickerFrom, toMs: to, track, origin: glyph.origin, path: glyph.path, stroke: { widthPx: 3.6 * k, colour: toggleColour }, element: element("sticker") });
       }
     } else {
       // The tile: an orange rounded square holding the pointer arrow, with three click ticks at its tip.
-      sticker("tile", 6, roundedRectPath(0, 0, 112 * k, 112 * k, 22 * k), [22, 14], [75, 75], { fill: { colour: TILE }, shadows: [shadow] });
+      sticker("tile", 6, roundedRectPath(0, 0, 112 * k, 112 * k, 22 * k), [22, 14], [75, 75], { fill: { colour: tileColour }, shadows: [shadow] });
       const arrow = anchored(polylinePath(POINTER_PATH.map(([px, py]) => [px * k, py * k] as [number, number])).concat([["Z"]]));
       const tip: [number, number] = [61, 43.5];
       const arrowPivot = { dx: (75 - tip[0]) * k, dy: (75 - tip[1]) * k };
@@ -604,6 +634,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
         origin: arrowPivot,
         path: arrow.path,
         fill: { colour: INK },
+        element: element("sticker"),
       });
       // The ticks leave the tip up and to the left: from 9 px out to 18 px out along three directions.
       for (const [n, angle] of [180, 225, 270].entries()) {
@@ -621,6 +652,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
           origin: { dx: (75 - tip[0]) * k - box.x1, dy: (75 - tip[1]) * k - box.y1 },
           path: tick.path,
           stroke: { widthPx: 4 * k, colour: INK },
+          element: element("sticker"),
         });
       }
     }

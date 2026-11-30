@@ -11,7 +11,7 @@ export const reviewCard: MotionGraphicFamilyEntry = {
       { key: "name", label: "Name", kind: "text", maxChars: 32, default: "Jordan Lee" },
       { key: "role", label: "Role", kind: "text", maxChars: 40, default: "Course creator" },
       { key: "quote", label: "Review", kind: "multiline", maxChars: 180, default: "I found the best moment in minutes." },
-      { key: "rating", label: "Rating", kind: "number", maxChars: 5, default: "5" },
+      { key: "rating", label: "Rating", kind: "number", maxChars: 5, default: "5", outOf: 5 },
       { key: "avatar", label: "Reviewer avatar", kind: "image", default: "", imageShape: "circle" },
     ],
     fonts: {

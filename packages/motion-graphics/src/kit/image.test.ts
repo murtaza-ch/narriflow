@@ -57,3 +57,17 @@ describe("images topmost (imageOverdrawAt)", () => {
     expect(imageOverdrawAt([square("under", 2, 320), image], 500, measure)).toBeNull();
   });
 });
+
+describe("mirrored image slots", () => {
+  test("a right-to-left layout moves an upload to the mirrored place without drawing it backwards, and keeps its slot", async () => {
+    const { mirrorPieces } = await import("./mirror");
+    const { imageSlotOf, markImageSlot } = await import("./avatar");
+    const image = slotImagePiece(window, { id: "img", z: 2, fromMs: 0, toMs: 1000, track: { x: [[0, 300], [400, 320, "out"]], y: [[0, 400]], o: [[0, 0], [300, 1]] } })!;
+    const [mirrored] = mirrorPieces(markImageSlot([{ ...image, origin: { dx: 10, dy: 4 } }], "avatar"), 540, measure);
+    if (mirrored?.kind !== "image") throw new Error("not an image");
+    expect(mirrored.track.x).toEqual([[0, 780], [400, 760, "out"]]);
+    expect(mirrored.origin).toEqual({ dx: -10, dy: 4 });
+    expect([mirrored.source, mirrored.mask, mirrored.width, mirrored.track.o]).toEqual([image.source, image.mask, image.width, image.track.o]);
+    expect(imageSlotOf(mirrored)).toBe("avatar");
+  });
+});

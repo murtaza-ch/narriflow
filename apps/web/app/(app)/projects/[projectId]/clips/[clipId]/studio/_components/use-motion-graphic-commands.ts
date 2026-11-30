@@ -9,16 +9,19 @@
 
 import { useCallback } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, type VisualAssetReference, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, type VisualAssetReference, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { platformSafeBand } from "@/lib/platform-safe-zones";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
+import { measureCaptionReach, motionGraphicRestBox } from "./motion-graphic-scene";
 import {
   MAX_MOTION_GRAPHICS,
   type MotionGraphicPatch,
   type MotionGraphicRetime,
   duplicateMotionGraphic,
   fitMotionGraphicFieldText,
+  motionGraphicInsertPlacement,
   newMotionGraphic,
   patchMotionGraphic,
   retimeMotionGraphic,
@@ -53,9 +56,12 @@ export function useMotionGraphicCommands() {
     clipInfo,
     upgradePrompts,
     seekTo,
+    captionLayers,
+    captionSceneCuts,
+    aspectRatio,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -98,9 +104,47 @@ export function useMotionGraphicCommands() {
     [selectMotionGraphic, graphics, show],
   );
 
-  /** A library tile: adds the template at the playhead and selects it, unless the plan locks graphics. */
+  /**
+   * `graphic` moved up or down so its rest box clears the captions shown during its span and stays in
+   * the platform-safe band of the previewed target (`motionGraphicInsertPlacement`); unmoved when its
+   * program cannot load.
+   */
+  const placeClearOfCaptions = useCallback(
+    async (graphic: StudioMotionGraphic): Promise<StudioMotionGraphic> => {
+      const option = clipAspectRatioOptions.find((candidate) => candidate.value === aspectRatio) ?? clipAspectRatioOptions[0]!;
+      const canvas = { width: option.width, height: option.height };
+      const box = await motionGraphicRestBox(graphic, canvas);
+      if (!box) return graphic;
+      // What the captions paint while the graphic shows, measured from the painters (a Scene Style's tail included).
+      const fps = clipInfo.renderFrameRate.numerator / clipInfo.renderFrameRate.denominator;
+      const ranges = baseEditedRangeToComposite(graphic.startSec, graphic.endSec);
+      const captions = graphic.hideCaptions ? null : await measureCaptionReach({ layers: captionLayers, cuts: captionSceneCuts, ranges, canvas, fps });
+      const safe = platformSafeBand(aspectRatio);
+      const centerY = motionGraphicInsertPlacement({
+        defaultCenterY: graphic.centerY,
+        box: { top: (box.y1 / canvas.height) * 100, bottom: (box.y2 / canvas.height) * 100 },
+        captions,
+        safe: { top: safe.top * 100, bottom: safe.bottom * 100 },
+      });
+      return { ...graphic, centerY };
+    },
+    [aspectRatio, captionLayers, captionSceneCuts, clipInfo.renderFrameRate, baseEditedRangeToComposite],
+  );
+
+  /** Adds `graphic` (unless the clip filled up meanwhile), selects it and brings it on screen. */
+  const add = useCallback(
+    (graphic: StudioMotionGraphic): MotionGraphicInsertOutcome => {
+      write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, graphic]));
+      selectMotionGraphic(graphic.id);
+      show(graphic);
+      return { kind: "added", id: graphic.id };
+    },
+    [write, selectMotionGraphic, show],
+  );
+
+  /** A library tile: adds the template at the playhead, clear of the captions, and selects it, unless the plan locks graphics. */
   const insert = useCallback(
-    (templateId: string): MotionGraphicInsertOutcome => {
+    async (templateId: string): Promise<MotionGraphicInsertOutcome> => {
       if (locked) return refuseAdding();
       const template = findMotionGraphicTemplate(templateId);
       if (!template) return { kind: "unavailable" };
@@ -111,17 +155,17 @@ export function useMotionGraphicCommands() {
       const playheadSec = compositeToBaseEdited(playbackClock.getSnapshot());
       const graphic = newMotionGraphic({ id: crypto.randomUUID(), template, playheadSec, clipDurationSec });
       if (!graphic) return { kind: "unavailable" };
-      write((list) => [...list, graphic]);
-      selectMotionGraphic(graphic.id);
-      show(graphic);
-      return { kind: "added", id: graphic.id };
+      return add(await placeClearOfCaptions(graphic));
     },
-    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, add, placeClearOfCaptions],
   );
 
-  /** A copy right after the original (or stacked); the same plan lock as adding a template. */
+  /**
+   * A copy right after the original (or stacked); the same plan lock as adding a template. A copy at
+   * another time is placed clear of the captions there, starting from the original's place.
+   */
   const duplicate = useCallback(
-    (id: string): MotionGraphicInsertOutcome => {
+    async (id: string): Promise<MotionGraphicInsertOutcome> => {
       if (locked) return refuseAdding();
       const graphic = graphics.find((candidate) => candidate.id === id);
       if (!graphic) return { kind: "unavailable" };
@@ -130,12 +174,9 @@ export function useMotionGraphicCommands() {
         return { kind: "full" };
       }
       const copy = duplicateMotionGraphic(graphic, crypto.randomUUID(), clipDurationSec);
-      write((list) => [...list, copy]);
-      selectMotionGraphic(copy.id);
-      show(copy);
-      return { kind: "added", id: copy.id };
+      return add(copy.startSec === graphic.startSec ? copy : await placeClearOfCaptions(copy));
     },
-    [locked, refuseAdding, graphics, atCap, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, graphics, atCap, clipDurationSec, add, placeClearOfCaptions],
   );
 
   /** A timeline move or trim; a drag passes its gesture name to coalesce and ends it on release. */
@@ -159,15 +200,17 @@ export function useMotionGraphicCommands() {
 
   /**
    * Typing in a content field: one undo step per editing run (the field's blur calls `endCoalesce`).
-   * The text is fitted to the field's grapheme limit and the stored bound first, so the document
-   * never refuses the write; returns true when text was cut, for the panel to say so.
+   * Text is fitted to the stored bound first, so the document never refuses the write, and a text
+   * field also to its grapheme limit; returns true when text was cut, for the panel to say so.
    */
   const setField = useCallback(
     (id: string, key: string, value: string): boolean => {
       const graphic = graphics.find((candidate) => candidate.id === id);
       const template = graphic ? findMotionGraphicTemplate(graphic.templateId) : undefined;
       const spec = template ? findMotionGraphicFamily(template.family)?.fields.find((field) => field.key === key) : undefined;
-      const fitted = fitMotionGraphicFieldText(value, spec?.maxChars);
+      // A number keeps its whole text (up to the storage bound): the resolver judges all of it, so a
+      // cut could turn invalid input into a different valid number. Text fields fit to `maxChars`.
+      const fitted = fitMotionGraphicFieldText(value, spec?.kind === "number" ? undefined : spec?.maxChars);
       write((list) => setMotionGraphicField(list, id, key, fitted.text), `motion-graphic-field-${id}-${key}`);
       return fitted.cut;
     },

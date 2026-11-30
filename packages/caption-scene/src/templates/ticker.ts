@@ -5,6 +5,7 @@ import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, 
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { rectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Ticker (`samples/templates/30-ticker.js`): a signal-yellow tape band slams across the frame at the
@@ -95,6 +96,23 @@ const WORD_REACH = 20;
 
 const deg = (degrees: number) => (degrees * Math.PI) / 180;
 
+const ELEMENTS = sceneElements([
+  { id: "tape", label: "Tape" },
+  { id: "keylines", label: "Keylines" },
+  { id: "stars", label: "Stars" },
+]);
+const { element } = ELEMENTS;
+type TickerElement = Parameters<typeof element>[0];
+
+export const TICKER_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [WORD_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word tape", accent: "Key word, plain tape and outlines", shadow: "Tape shadow" },
+};
+
 interface Win {
   readonly start: number;
   readonly dur: number;
@@ -169,13 +187,16 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   ];
   const z = cueNumber * 8;
   const pieces: Piece[] = [];
+  const upper = (text: string) => sceneCase(input, text);
+  // Without the tape the key word's dark ink (and its stars) would vanish into the video: they take the tape's colour.
+  const tapeHidden = ELEMENTS.hidden(input, "tape");
 
   // Hero size and band height. The hero never wraps: a word wider than a row shrinks the whole system.
-  const heroText = plain ? "" : hero.map((index) => cue.words[index]!.text).join(" ").toUpperCase();
+  const heroText = plain ? "" : upper(hero.map((index) => cue.words[index]!.text).join(" "));
   const heroFit = plain ? 1 : fitScale(sizeOf(heroText, HERO_FACE, HERO_SIZE, HERO_LS).box, MAX_ROW_SHARE * sampleWidth);
   const heroSize = HERO_SIZE * heroFit;
   // The plain row is one line: a word too wide for it shrinks the line (and the tape with it).
-  const plainTexts = plain ? cue.words.map((word) => word.text.toUpperCase()) : [];
+  const plainTexts = plain ? cue.words.map((word) => upper(word.text)) : [];
   const plainBoxes = (size: number) => plainTexts.map((text) => sizeOf(text, WORD_FACE, size, WORD_LS).box);
   const plainSize = plain ? WORD_SIZE * fitScale(rowWidth(plainBoxes(WORD_SIZE), plainTexts.map((_, at) => at), PLAIN_GAP_EM * WORD_SIZE), maxRow) : WORD_SIZE;
   const bandH = plain ? Math.round(plainSize * PLAIN_BAND_EM) : Math.round(heroSize * CAP * BAND_CAPS);
@@ -200,7 +221,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   // a bitmap's whole bounding box, and a long thin tilted strip's box is mostly empty.
   const visibleLeft = -centre.x / u - SEGMENT_MARGIN;
   const visibleRight = (space.canvas.width - centre.x) / u + SEGMENT_MARGIN;
-  const strip = (id: string, yc: number, height: number, z0: number, fill: ShapePiece["fill"], overlap: number) => {
+  const strip = (id: string, tag: TickerElement, yc: number, height: number, z0: number, fill: ShapePiece["fill"], overlap: number) => {
     let k = 0;
     for (let x0 = -bandW / 2; x0 < bandW / 2; x0 += SEGMENT, k++) {
       const x1 = Math.min(x0 + SEGMENT, bandW / 2);
@@ -210,6 +231,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       pieces.push({
         id: `${id}${k}`,
         kind: "shape",
+        element: element(tag),
         z: z0,
         fromMs: bandStart,
         toMs: cue.endMs,
@@ -221,10 +243,11 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       });
     }
   };
-  strip(`ticker:${cueNumber}:shadow`, bandH / 2 + SHADOW.dy / 2, SHADOW.dy, z, { colour: input.colours.shadow, alpha: SHADOW.alpha }, 0);
+  strip(`ticker:${cueNumber}:shadow`, "tape", bandH / 2 + SHADOW.dy / 2, SHADOW.dy, z, { colour: input.colours.shadow, alpha: SHADOW.alpha }, 0);
   pieces.push({
     id: `ticker:${cueNumber}:band`,
     kind: "shape",
+    element: element("tape"),
     z: z + 1,
     fromMs: bandStart,
     toMs: cue.endMs,
@@ -242,7 +265,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     ? ([PLAIN_KEY_INSET + PLAIN_KEY / 2 - bandH / 2, bandH / 2 - PLAIN_KEY_INSET - PLAIN_KEY / 2] as const)
     : ([KEY_INSET + KEY / 2 - bandH / 2, bandH / 2 - KEY_INSET - KEY / 2] as const);
   for (const [side, yc] of keys.entries()) {
-    strip(`ticker:${cueNumber}:key${side}s`, yc, plain ? PLAIN_KEY : KEY, z + 1, { colour: plain ? input.colours.highlight : input.colours.accent }, 0.75);
+    strip(`ticker:${cueNumber}:key${side}s`, "keylines", yc, plain ? PLAIN_KEY : KEY, z + 1, { colour: plain ? input.colours.highlight : input.colours.accent }, 0.75);
   }
 
   // Words: pop in on their spoken start, fade and drift out as the tape leaves. A word is two pieces, the pop and what
@@ -266,7 +289,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       track,
       ...(clip ? { clip: clipFrom(from) } : {}),
       origin: { dx: (placed.box / 2) * u, dy: (placed.pivotY - placed.baseline) * u },
-      text: word.text.toUpperCase(),
+      text: upper(word.text),
       face: WORD_FACE,
       sizePx: placed.size * u,
       letterSpacingEm: WORD_LS,
@@ -367,7 +390,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           face: HERO_FACE,
           sizePx: heroSize * u,
           letterSpacingEm: HERO_LS,
-          fill: input.colours.accent,
+          fill: tapeHidden ? input.colours.highlight : input.colours.accent,
           anchor: "baseline-left",
           language: cue.language,
         });
@@ -379,14 +402,15 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         pieces.push({
           id: `ticker:${cueNumber}:star${k + reach}`,
           kind: "shape",
-          z: z + 2,
+          element: element("stars"),
+          z: z + 1,
           fromMs: starSpan.from,
           toMs: starSpan.to,
           bleed: true,
           track: { x: [[starSpan.from, a.x], [starSpan.to, b.x]], y: [[starSpan.from, a.y], [starSpan.to, b.y]], rz: [[starSpan.from, tilt]] },
           clip: clipFrom(starSpan.from),
           path: starShape(star * u),
-          fill: { colour: input.colours.accent },
+          fill: { colour: tapeHidden ? input.colours.highlight : input.colours.accent },
         });
       }
     }
@@ -395,7 +419,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const rtl = direction === "rtl";
     const rowsOf = (indices: readonly number[], limit: number) => {
       if (indices.length === 0) return { size: WORD_SIZE, rows: [] as number[][], boxes: [] as number[] };
-      const texts = indices.map((index) => cue.words[index]!.text.toUpperCase());
+      const texts = indices.map((index) => upper(cue.words[index]!.text));
       const widest = Math.max(...texts.map((text) => sizeOf(text, WORD_FACE, WORD_SIZE, WORD_LS).box));
       const size = WORD_SIZE * fitScale(widest, limit);
       const boxes = texts.map((text) => sizeOf(text, WORD_FACE, size, WORD_LS).box);

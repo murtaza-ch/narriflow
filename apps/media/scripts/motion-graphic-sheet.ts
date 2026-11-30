@@ -18,8 +18,8 @@ import { readExifOrientation } from "../src/motion-graphic-images";
  *   bun apps/media/scripts/motion-graphic-sheet.ts [--out dir] [--times 100,300,...] [--seconds 4] [--field key=value ...] [--image slot=path ...] [--suffix name] [templateId ...]
  *
  * `--image` uploads a local image into an image slot (as a render's resolved upload).
- *
- * Defaults: every catalogue template, its default duration, `/private/tmp/claude-501/mg-sheets`.
+ * Defaults: every catalogue template, its default duration, `/private/tmp/claude-501/mg-sheets`. The
+ * backdrop is one still gradient per aspect; only the picked frames are rendered by libass.
  * `--times` are ms from the graphic's start; negative values count back from its end.
  */
 
@@ -52,7 +52,9 @@ for (let value = option("--image"); value !== undefined; value = option("--image
   const index = Object.keys(images).length + 1;
   images[value.slice(0, at)] = { reference: { kind: "visual_asset", id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, fingerprint: "ab".repeat(32) }, path: resolve(value.slice(at + 1)) };
 }
-const imagePaths = new Map<string, { path: string; orientation: number }>(await Promise.all(Object.values(images).map(async (image) => [`${image.reference.id}:${image.reference.fingerprint}`, { path: image.path, orientation: await readExifOrientation(image.path) }] as const)));
+const imagePaths = new Map<string, { path: string; orientation: number }>(
+  await Promise.all(Object.values(images).map(async (image) => [`${image.reference.id}:${image.reference.fingerprint}`, { path: image.path, orientation: await readExifOrientation(image.path) }] as const)),
+);
 const ids = args.length > 0 ? args : motionGraphicTemplates.map((template) => template.id);
 // Intro steps, the hold, then the outro counted back from the end.
 const times = (timesOption ?? "0,120,240,360,480,600,-1800,-240,-150,-60").split(",").map(Number);
@@ -65,6 +67,43 @@ function labelEvent(index: number, label: string, durationMs: number, height: nu
 
 mkdirSync(outDir, { recursive: true });
 const work = mkdtempSync(join(tmpdir(), "motion-graphic-sheet-"));
+
+/** The gradient backdrop of one aspect, drawn once (a still image: the gradient does not move). */
+const backdrops = new Map<string, string>();
+function backdrop(canvas: (typeof ASPECTS)[number]): string {
+  const known = backdrops.get(canvas.name);
+  if (known) return known;
+  const path = join(work, `backdrop-${canvas.name}.png`);
+  const source = `gradients=s=${canvas.width}x${canvas.height}:c0=0x1C2541:c1=0x8FA3B8:c2=0xE9C46A:c3=0x2A9D8F:nb_colors=4:type=radial:speed=0:seed=7`;
+  ffmpeg(["-f", "lavfi", "-i", source, "-frames:v", "1", path], path);
+  backdrops.set(canvas.name, path);
+  return path;
+}
+
+function ffmpeg(argv: string[], out: string): void {
+  const run = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...argv], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`ffmpeg failed for ${out}: ${run.stderr}`);
+}
+
+/**
+ * Burns `stage` (the render's motion-graphic stage: scripts, then image overlays) on the backdrop at the
+ * frame numbers `picks` only, then `after`, into `out`. Frames are picked before libass and the backdrop
+ * is composited after the pick, so a 30 s graphic costs what its picked frames cost (a blank frame per
+ * other frame: a memset, no gradient, no ASS render). The picked frames keep their timestamps, so the
+ * stage's time-keyed image expressions see the render's clock.
+ */
+function burn(stage: MotionGraphicStage, canvas: (typeof ASPECTS)[number], durationMs: number, picks: readonly number[], after: string, out: string): void {
+  const select = picks.map((n) => `eq(n,${n})`).join("+");
+  const graph = [
+    `color=c=black:s=${canvas.width}x${canvas.height}:r=${FPS}:d=${durationMs / 1000},select='${select}'[frames]`,
+    // The render burns graphics into 4:2:0 video.
+    `[frames][0:v]overlay=eof_action=repeat,format=yuv420p[base]`,
+    ...motionGraphicStageFilters(stage, "[base]", "[staged]", "sheet"),
+    `[staged]${after}`,
+  ].join(";");
+  ffmpeg(["-i", backdrop(canvas), "-filter_complex", graph, "-frames:v", "1", "-fps_mode", "passthrough", out], out);
+}
+
 const written: string[] = [];
 for (const id of ids) {
   const template = motionGraphicTemplates.find((candidate) => candidate.id === id);
@@ -85,7 +124,9 @@ for (const id of ids) {
     if (!track.runs.some((run) => run.ass.includes("Dialogue:") || run.images.length > 0)) throw new Error(`No build for ${id}`);
     for (const glyph of track.omitted) console.warn(`${id}: no glyph for ${glyph.codePoint}`);
     const labels = frames.map((t, index) => labelEvent(t, `${times[index]! < 0 ? `end${times[index]}` : times[index]} ms`, durationMs, canvas.height));
-    // The stage as a render writes it, plus one last run of time labels on top.
+    // The stage as a render writes it, then one last script of time labels on top.
+    const labelsPath = join(work, `${id}-${canvas.name}-labels.ass`);
+    writeFileSync(labelsPath, `${track.runs[0]!.ass.split("[Events]")[0]}[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${labels.join("\n")}\n`);
     const stage: MotionGraphicStage = {
       runs: [
         ...track.runs.map((run, index) => {
@@ -93,38 +134,16 @@ for (const id of ids) {
           writeFileSync(assPath, run.ass);
           return { assPath, images: run.images.map((overlay) => ({ overlay, imagePath: imagePaths.get(overlay.sourceKey)!.path, orientation: imagePaths.get(overlay.sourceKey)!.orientation })) };
         }),
-        (() => {
-          const assPath = join(work, `${id}-${canvas.name}-labels.ass`);
-          writeFileSync(assPath, `${track.runs[0]!.ass.split("[Events]")[0]}[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${labels.join("\n")}\n`);
-          return { assPath, images: [] };
-        })(),
+        { assPath: labelsPath, images: [] },
       ],
     };
-    // The render burns graphics into 4:2:0 video, so the background is converted first.
-    const graph = (tail: string) => `[0:v]format=yuv420p[base];${motionGraphicStageFilters(stage, "[base]", "[staged]", "sheet").join(";")};[staged]${tail}`;
-    const picks = frames.map((t) => `eq(n,${Math.round((t * FPS) / 1000)})`).join("+");
     const name = `${id}${suffix ? `-${suffix}` : ""}-${canvas.name}`;
     const out = join(outDir, `${name}.png`);
-    const background = `gradients=s=${canvas.width}x${canvas.height}:r=${FPS}:d=${durationMs / 1000}:c0=0x1C2541:c1=0x8FA3B8:c2=0xE9C46A:c3=0x2A9D8F:nb_colors=4:type=radial:speed=0`;
-    const scale = canvas.width > canvas.height ? 0.3 : 0.4;
-    const run = spawnSync(
-      "ffmpeg",
-      [
-        "-hide_banner", "-loglevel", "error", "-y",
-        "-f", "lavfi", "-i", background,
-        "-filter_complex", graph(`select='${picks}',scale=iw*${scale}:ih*${scale},tile=${frames.length}x1:padding=6:color=0x111111[sheet]`),
-        "-map", "[sheet]", "-frames:v", "1", "-fps_mode", "passthrough", out,
-      ],
-      { encoding: "utf8" },
-    );
-    if (run.status !== 0) throw new Error(`ffmpeg failed for ${out}: ${run.stderr}`);
     const hold = join(outDir, `${name}-hold.png`);
-    const holdRun = spawnSync(
-      "ffmpeg",
-      ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", background, "-filter_complex", graph(`select='eq(n,${Math.round(durationMs * 0.5 * FPS / 1000)})'[hold]`), "-map", "[hold]", "-frames:v", "1", "-fps_mode", "passthrough", hold],
-      { encoding: "utf8" },
-    );
-    if (holdRun.status !== 0) throw new Error(`ffmpeg failed for ${hold}: ${holdRun.stderr}`);
+    const scale = canvas.width > canvas.height ? 0.3 : 0.4;
+    const holdFrame = Math.round((durationMs * 0.5 * FPS) / 1000);
+    burn(stage, canvas, durationMs, frames.map((t) => Math.round((t * FPS) / 1000)), `scale=iw*${scale}:ih*${scale},tile=${frames.length}x1:padding=6:color=0x111111`, out);
+    burn(stage, canvas, durationMs, [holdFrame], "null", hold);
     written.push(out, hold);
   }
 }

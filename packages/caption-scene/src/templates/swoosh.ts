@@ -6,6 +6,7 @@ import { sampleFrames } from "../frames";
 import { balancedRows, rowVisualOrder } from "../layout";
 import { type Box, type ColourFrames, mixColour, type Piece, type TextPiece, type Track } from "../scene";
 import { polygonPath } from "../shapes";
+import { type SceneCapabilities, sceneElements } from "../look";
 import { galleryScene } from "./gallery-layout";
 
 /**
@@ -89,7 +90,20 @@ export const SWOOSH_DEMO: DemoScript = {
   options: { rate: 195, gap: 30, cueGap: 520, tail: 270, lead: 300 },
 };
 
-const FACE = "Kaushan Script";
+const FACE = "Kaushan Script" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "swoosh", label: "Brush swoosh" },
+  { id: "bristles", label: "Bristle spray" },
+  { id: "flick", label: "Brush flick" },
+]);
+const { element } = ELEMENTS;
+
+export const SWOOSH_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word and brush", accent: "Key word offset and brush echo" },
+};
 /** Words around a key word, words of a cue with none, the key word (sample px). */
 const BODY = 100;
 const SOLO = 118;
@@ -601,7 +615,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
     // the word (`w<word>l6x`, `w<word>l9x`), the one name the shared one-frame filter keeps, and live as long as the word.
     const oneFrame = paintedFrameCount(heroFrom, to, fps) < 2;
     pieces.push(
-      textPiece(item, oneFrame ? `${ctx.id}:w${item.word}l${60 + item.part}` : `${id}o`, 5, heroFrom, coral, finished, { stroke: { widthPx: item.edge, colour: coral }, origin: { dx: -d, dy: (item.inkTop + item.inkBottom) / 2 - d } }),
+      textPiece(item, oneFrame ? `${ctx.id}:w${item.word}l${60 + item.part}` : `${id}o`, 5, heroFrom, coral, finished, { stroke: { widthPx: item.edge, colour: coral }, origin: { dx: -d, dy: (item.inkTop + item.inkBottom) / 2 - d }, shade: true }),
       textPiece(item, id, 6, heroFrom, heroColour, { ...finished, colour }, { shadows: [shadow] }),
     );
 
@@ -619,7 +633,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
       const [hx, hy] = brushAnchor(item, brushLift, dir);
       for (const [n, path] of swooshPaths(swooshL, swooshHw, u, index, dir < 0).entries()) {
         pieces.push({
-          id: `${ctx.id}:w${item.word}l${90 + n}`, kind: "shape", z: path.coral ? 2 : 3, fromMs: heroFrom, toMs: to,
+          id: `${ctx.id}:w${item.word}l${90 + n}`, kind: "shape", element: element("swoosh"), z: path.coral ? 2 : 3, fromMs: heroFrom, toMs: to,
           path: polygonPath(path.points), fill: { colour: path.coral ? coral : brush },
           track: { x: [[heroFrom, hx]], y: [[heroFrom, hy]], rz: [[heroFrom, dir * theta]], sx: [[heroFrom, 0.8]], sy: [[heroFrom, 0.8]] },
         });
@@ -657,7 +671,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
     const paths = swooshPaths(swooshL, swooshHw, u, index, dir < 0);
     for (const path of paths) {
       pieces.push({
-        id: `${ctx.id}:sw${item.word}${path.suffix}`, kind: "shape", z: path.coral ? 2 : 3, fromMs: A, toMs: E1,
+        id: `${ctx.id}:sw${item.word}${path.suffix}`, kind: "shape", element: element("swoosh"), z: path.coral ? 2 : 3, fromMs: A, toMs: E1,
         path: polygonPath(path.points), fill: { colour: path.coral ? coral : brush }, track: swooshTrack,
       });
     }
@@ -706,7 +720,7 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
       for (const { j, angle, len, sx0, sy0, ex, ey } of hairs) {
         const moving = frames2 >= 3;
         pieces.push({
-          id: `${ctx.id}:sp${item.word}-${j}`, kind: "shape", z: 4, fromMs: B0, toMs: B1,
+          id: `${ctx.id}:sp${item.word}-${j}`, kind: "shape", element: element("bristles"), z: 4, fromMs: B0, toMs: B1,
           path: polygonPath(hairPoints(len, 4.6 * u)), fill: { colour: j % 2 ? coral : brush },
           track: {
             x: moving ? [[B0, sx0], [B1, ex, "out"]] : [[B0, (sx0 + ex) / 2]],
@@ -766,8 +780,8 @@ export const swooshProgram = galleryScene("swoosh", 1290, (ctx) => {
       const finished = withExit(flickTrack, fx, ft0);
       const shape = (points: [number, number][]) => polygonPath(points);
       pieces.push(
-        { id: `${ctx.id}:fl${last}c`, kind: "shape", z: 3, fromMs: ft0, toMs: to, path: shape(brushPoints(L, hw, u, { ...opts, dx: 3 * u, dy: 5 * u, mirror: rtl })), fill: { colour: coral }, track: finished },
-        { id: `${ctx.id}:fl${last}`, kind: "shape", z: 4, fromMs: ft0, toMs: to, path: shape(brushPoints(L, hw, u, { ...opts, mirror: rtl })), fill: { colour: brush }, track: finished },
+        { id: `${ctx.id}:fl${last}c`, kind: "shape", element: element("flick"), z: 3, fromMs: ft0, toMs: to, path: shape(brushPoints(L, hw, u, { ...opts, dx: 3 * u, dy: 5 * u, mirror: rtl })), fill: { colour: coral }, track: finished },
+        { id: `${ctx.id}:fl${last}`, kind: "shape", element: element("flick"), z: 4, fromMs: ft0, toMs: to, path: shape(brushPoints(L, hw, u, { ...opts, mirror: rtl })), fill: { colour: brush }, track: finished },
       );
     }
   }

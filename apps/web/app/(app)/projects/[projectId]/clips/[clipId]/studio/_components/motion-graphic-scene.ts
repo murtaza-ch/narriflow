@@ -16,7 +16,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Box, type CaptionScene, cutAtInsertedScenes, memoMeasure, type Measure, type Piece, type SceneWindow } from "@narriflow/caption-scene";
 import type { StudioMotionGraphic } from "@narriflow/validators";
-import { canvasMeasure, type MeasuredScene } from "./caption-scene-painter";
+import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
+import { loadCaptionBlockLayout } from "./caption-block-painter";
+import { type CanvasBand, captionReachBand, captionReachSceneInput } from "./caption-reach";
+import { canvasMeasure, loadCaptionScene, type MeasuredScene } from "./caption-scene-painter";
 
 type MotionGraphicsModule = typeof import("@narriflow/motion-graphics");
 
@@ -115,6 +118,64 @@ function buildMotionGraphicScene(programs: MotionGraphicPrograms, entries: reado
   const { scene, boxes } = composeMotionGraphicScene(programs, entries, canvas, windows, measure);
   if (wanted && wanted.size > 0) return { status: "pending", load: () => Promise.all([...wanted.values()].map((load) => load())) };
   return { status: "ready", value: { built: { scene, measure, language: null }, boxes } };
+}
+
+/**
+ * The rest box of `graphic` on `canvas` (canvas px), measured once its family program and the faces it
+ * draws have loaded: what the insert placement reads. Null when the programs cannot be downloaded or
+ * the template has no program.
+ */
+export async function motionGraphicRestBox(graphic: StudioMotionGraphic, canvas: MotionGraphicCanvasSize, loader: MotionGraphicProgramsLoader = motionGraphicPrograms): Promise<Box | null> {
+  let programs: MotionGraphicsModule;
+  try {
+    programs = await loader.load();
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", message: "motion graphic programs failed to load for placement", error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
+  const toMs = Math.max(1000, Math.round((graphic.endSec - graphic.startSec) * 1000));
+  const restBox = (measure: Measure) => programs.buildMotionGraphic(graphic, { canvas, measure, fromMs: 0, toMs, zBase: 0, language: null })?.box ?? null;
+  try {
+    const wanted = new Map<string, () => Promise<unknown>>();
+    const box = restBox(canvasMeasure(null, wanted));
+    if (wanted.size === 0) return box;
+    await Promise.all([...wanted.values()].map((load) => load().catch(() => undefined)));
+    return restBox(memoMeasure(canvasMeasure(null, null)));
+  } catch (error) {
+    // Placement is a convenience: a graphic that cannot be measured is added at its default place.
+    console.warn(JSON.stringify({ level: "warn", message: "motion graphic rest box failed", templateId: graphic.templateId, error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
+}
+
+/**
+ * Where the target's captions paint during `ranges` (composition seconds), measured from what the Studio paints
+ * (`captionReachBand`): the Scene Style scene the painter builds, cut at `cuts` (`captionSceneCutRanges`), and each
+ * Dynamic Style cue's laid-out block, once their faces have loaded. Null when nothing paints then, or when the captions
+ * cannot be measured (placement then only keeps the graphic in the safe band).
+ */
+export async function measureCaptionReach(input: {
+  readonly layers: readonly CompositionCaptionVisualLayer[];
+  readonly cuts: readonly { readonly startSec: number; readonly endSec: number }[];
+  readonly ranges: readonly { readonly startSec: number; readonly endSec: number }[];
+  readonly canvas: MotionGraphicCanvasSize;
+  readonly fps: number;
+}): Promise<CanvasBand | null> {
+  try {
+    const sceneInput = captionReachSceneInput(input.layers, input.cuts, input.fps);
+    const built = sceneInput ? await loadCaptionScene(sceneInput) : null;
+    const blocks = new Map<CompositionCaptionVisualLayer, Box | null>();
+    const overlaps = (layer: CompositionCaptionVisualLayer) => input.ranges.some((range) => layer.activeRange.startSec < range.endSec && range.startSec < layer.activeRange.endSec);
+    for (const layer of input.layers) {
+      if (layer.scene !== undefined || !layer.block || !overlaps(layer)) continue;
+      const layout = await loadCaptionBlockLayout({ ...layer, block: layer.block }, { width: layer.destination.width, height: layer.destination.height });
+      blocks.set(layer, layout ? { x1: layout.bounds.x, y1: layout.bounds.y, x2: layout.bounds.x + layout.bounds.width, y2: layout.bounds.y + layout.bounds.height } : null);
+    }
+    return captionReachBand(input, { scene: () => built, block: (layer) => blocks.get(layer) ?? null });
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", message: "caption reach could not be measured", error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
 }
 
 // Builds by key and mode, the most recent few: a drag rebuilds per move and a discarded render must not build twice.

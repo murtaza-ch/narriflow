@@ -91,6 +91,8 @@ function context(input: GraphicBuildInput, timing: { introMs: number; outroMs: n
   };
 }
 
+/** The avatar image slot (disc and initials) draws above every other piece (spec 2.6). */
+const AVATAR_Z = 20;
 const pop = (from: number): Move => ({ pose: { scale: from }, ease: "outBack", fadeShare: 0.4 });
 
 /** Name and handle blocks at `maxWidth`. */
@@ -199,7 +201,7 @@ function followCardClassic(input: GraphicBuildInput): GraphicBuildResult {
   const avatarFades = layeredTracks(moveTrack(avatarCentre, { move: pop(0.4), beat: introSpan(ph, 0.24, 0.7) }, ctx.contentExit), introSpan(ph, 0.24, 0.56), ctx.contentExit.beat);
   pieces.push(...avatar({
     id: "avatar",
-    z: 1,
+    z: AVATAR_Z,
     fromMs: input.fromMs,
     toMs: input.toMs,
     x: avatarCentre.x,
@@ -303,7 +305,7 @@ function creatorFollowRow(input: GraphicBuildInput): GraphicBuildResult {
   const avatarGeometry = moveTrack(avatarCentre, avatarEnter, avatarExit);
   pieces.push(...avatar({
     id: "avatar",
-    z: 1,
+    z: AVATAR_Z,
     fromMs: input.fromMs,
     toMs: input.toMs,
     x: avatarCentre.x,

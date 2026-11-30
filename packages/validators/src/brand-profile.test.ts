@@ -72,9 +72,10 @@ describe("Brand Profile contracts", () => {
   test("the identity owns one logo with the template's old bounds, and no asset-id keys", () => {
     expect(brandVisualIdentitySchema.parse({}).logo).toBeNull();
     const logo = brandLogoSchema.parse({ storageKey: "workspaces/w/brand-logos/k.svg" });
-    expect(logo).toEqual({ storageKey: "workspaces/w/brand-logos/k.svg", position: "bot-right", opacity: 80, scalePct: 15 });
+    expect(logo).toEqual({ storageKey: "workspaces/w/brand-logos/k.svg", position: "bot-right", opacity: 80, scalePct: 15, center: null });
     expect(brandVisualIdentitySchema.parse({ logo: { ...logo, position: "top-left", opacity: 10, scalePct: 40 } }).logo?.position).toBe("top-left");
-    for (const bad of [{ opacity: 9 }, { opacity: 101 }, { scalePct: 4 }, { scalePct: 41 }, { position: "middle" }, { storageKey: "" }, { extra: true }]) {
+    expect(brandVisualIdentitySchema.parse({ logo: { ...logo, center: { xPct: 42.5, yPct: 8 } } }).logo?.center).toEqual({ xPct: 42.5, yPct: 8 });
+    for (const bad of [{ opacity: 9 }, { opacity: 101 }, { scalePct: 4 }, { scalePct: 41 }, { position: "middle" }, { storageKey: "" }, { extra: true }, { center: { xPct: -1, yPct: 50 } }, { center: { xPct: 50, yPct: 101 } }]) {
       expect(brandVisualIdentitySchema.safeParse({ logo: { ...logo, ...bad } }).success).toBe(false);
     }
     expect(brandVisualIdentitySchema.safeParse({ primaryLogoAssetId: null }).success).toBe(false);

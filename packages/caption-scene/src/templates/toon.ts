@@ -1,4 +1,4 @@
-import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
+import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, type Frames, kf } from "../ease";
 import { exportFrameAtOrAfter, paintedFrameCount } from "../frame-grid";
@@ -6,7 +6,8 @@ import type { SceneCue } from "../input";
 import { balancedRows, rowVisualOrder } from "../layout";
 import type { Box, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, sparklePath } from "../shapes";
-import { caps, galleryScene, rotatePoint } from "./gallery-layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
+import { galleryScene, rotatePoint } from "./gallery-layout";
 
 /**
  * Toon (`samples/templates/m85-toon.js`, after Motion Array "Clean Toon Type"): heavy slanted Bangers caps with a
@@ -142,13 +143,32 @@ const EXIT_SQUASH = 0.08;
 const BAND_ABOVE = ANCHOR - 860;
 const BAND_BELOW = 1650 - ANCHOR;
 
-const NAVY = "#1A1250";
-const RIM_COLOUR = "#6B5FE0";
+const NAVY: SceneExtraColour = { id: "outline", label: "Outline and drop", default: "#1A1250" };
+const RIM_COLOUR: SceneExtraColour = { id: "rim", label: "Rim", default: "#6B5FE0" };
 const RIBBON_WHITE = "#FFFFFF";
-const GOLD = "#FFC93C";
-const BALL = "#FF5FA2";
+const GOLD: SceneExtraColour = { id: "gold", label: "Sparkle and swoosh stripes", default: "#FFC93C" };
+const BALL: SceneExtraColour = { id: "ball", label: "Ball", default: "#FF5FA2" };
 const BALL_HI = "#FF9CC6";
 const DEFAULT = { primary: "#4DF5B8", highlight: "#C99BFF", accent: "#1FA3F2" } as const;
+
+/** Toon's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "two-tone", label: "Two-tone fill" },
+  { id: "rim", label: "Rim" },
+  { id: "swoosh", label: "Swoosh" },
+  { id: "ball", label: "Ball" },
+  { id: "impact", label: "Impact lines" },
+  { id: "sparkle", label: "Sparkle" },
+]);
+const { element } = ELEMENTS;
+
+export const TOON_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  // A word is two-tone: its lower half in the accent, its upper half in the primary colour.
+  colours: { primary: "Text top", highlight: "Swoosh", accent: "Text bottom" },
+  extraColours: [NAVY, RIM_COLOUR, GOLD, BALL],
+};
 
 /** Scripts whose letters join or stack (a short word in them reads small only when its measured ink allows). */
 const JOINED = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Hebrew}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Tibetan}]/u;
@@ -313,7 +333,10 @@ export const toonProgram = galleryScene(
     const { exit, exitAt, fps, rtl, space } = ctx;
     const pieces: Piece[] = [];
     const words = cue.words;
-    const keep = (colour: string, fallback: string) => (captionColourContrast(colour, NAVY) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
+    const navy = sceneColour(ctx.input, NAVY);
+    const rimColour = sceneColour(ctx.input, RIM_COLOUR);
+    const gold = sceneColour(ctx.input, GOLD);
+    const keep = (colour: string, fallback: string) => (captionColourContrast(colour, navy) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
     const colours = {
       upper: keep(ctx.input.colours.primary, DEFAULT.primary),
       lower: keep(ctx.input.colours.accent, DEFAULT.accent),
@@ -324,7 +347,7 @@ export const toonProgram = galleryScene(
     const heroAt = words.findIndex((word) => word.role === "hero");
     const heroed = heroAt >= 0;
     // Canonically equivalent input lays out the same: decomposed accents and Hangul jamo are composed first.
-    const display = words.map((word) => caps(word, cue).normalize("NFC"));
+    const display = words.map((word) => sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language)).normalize("NFC"));
     const textSeed = textHash(display.join(" "));
     const slant = rtl ? -SLANT : SLANT;
     const shear = Math.tan((slant * Math.PI) / 180);
@@ -729,11 +752,13 @@ export const toonProgram = galleryScene(
         // copy is the whole word to the bounds, so it is named as a part of its word and kept on a one-frame cue.
         const FAR = 4000;
         pieces.push(
-          { ...text, id: oneFrame ? `${ctx.id}:w${at}l${RIM_PART + cell.part}` : `${id}rim`, z: 3, fill: RIM_COLOUR, stroke: { widthPx: RIM * cell.px, colour: RIM_COLOUR } } satisfies TextPiece,
-          { ...text, id, z: 6, fill: colours.lower, stroke: { widthPx: OUTLINE * cell.px, colour: NAVY }, shadows: drop(NAVY) } satisfies TextPiece,
+          { ...text, id: oneFrame ? `${ctx.id}:w${at}l${RIM_PART + cell.part}` : `${id}rim`, element: element("rim"), copy: true, z: 3, fill: rimColour, stroke: { widthPx: RIM * cell.px, colour: rimColour } } satisfies TextPiece,
+          { ...text, id, z: 6, fill: colours.lower, stroke: { widthPx: OUTLINE * cell.px, colour: navy }, shadows: drop(navy) } satisfies TextPiece,
           {
             ...text,
             id: `${ctx.id}:w${at}l${UPPER_PART + cell.part}`,
+            element: element("two-tone"),
+            copy: true,
             z: 7,
             fill: colours.upper,
             clip: { x1: [[from, bounds.x1 - FAR]], x2: [[from, bounds.x2 + FAR]], y1: track.y!, y2: [[from, bounds.y2 + FAR]], inverse: true },
@@ -756,7 +781,7 @@ export const toonProgram = galleryScene(
         const RX = cx0;
         const RY = cy0 + ribbon.dy;
         ribbonBox = toCanvasBox({ ...ribbon.box, y1: ribbon.box.y1 + ribbon.dy, y2: ribbon.box.y2 + ribbon.dy });
-        const fillOf = { highlight: colours.ribbon, white: RIBBON_WHITE, gold: GOLD } as const;
+        const fillOf = { highlight: colours.ribbon, white: RIBBON_WHITE, gold } as const;
         const heroFrom = Math.max(cueFrom, Math.min(...pieces.filter((piece) => piece.id === `${ctx.id}:w${heroAt}` || piece.id === `${ctx.id}:w${heroAt}l0`).map((piece) => piece.fromMs)));
         ribbon.sections.forEach((sec, j) => {
           // On a one-frame cue the section is drawn whole, still, for the key word's frame.
@@ -780,6 +805,7 @@ export const toonProgram = galleryScene(
           pieces.push({
             id: oneFrame ? `${ctx.id}:w${heroAt}l${RIBBON_PART + j}` : `${ctx.id}:rib${j}`,
             kind: "shape",
+            element: element("swoosh"),
             z: 1,
             fromMs: a,
             toMs: to,
@@ -803,8 +829,8 @@ export const toonProgram = galleryScene(
         const track = withExit(ballTrack, pa, by);
         const ballId = (n: number, plain: string) => (oneFrame ? `${ctx.id}:w${heroAt}l${RIBBON_PART + 6 + n}` : `${ctx.id}:${plain}`);
         pieces.push(
-          { id: ballId(0, "ball"), kind: "shape", z: 2, fromMs: pa, toMs: to, path: ellipsePath(0, 0, ball.r), fill: { colour: BALL }, track } satisfies ShapePiece,
-          { id: ballId(1, "ballhi"), kind: "shape", z: 2, fromMs: pa, toMs: to, path: ellipsePath(-ball.r * 0.34, -ball.r * 0.36, ball.r * 0.3), fill: { colour: BALL_HI }, track } satisfies ShapePiece,
+          { id: ballId(0, "ball"), kind: "shape", element: element("ball"), z: 2, fromMs: pa, toMs: to, path: ellipsePath(0, 0, ball.r), fill: { colour: sceneColour(ctx.input, BALL) }, track } satisfies ShapePiece,
+          { id: ballId(1, "ballhi"), kind: "shape", element: element("ball"), z: 2, fromMs: pa, toMs: to, path: ellipsePath(-ball.r * 0.34, -ball.r * 0.36, ball.r * 0.3), fill: { colour: BALL_HI }, track } satisfies ShapePiece,
         );
       }
 
@@ -847,12 +873,13 @@ export const toonProgram = galleryScene(
             pieces.push({
               id: `${ctx.id}:pop${target.word}`,
               kind: "shape",
+              element: element("impact"),
               z: 4,
               fromMs: start,
               toMs: end,
               path,
-              fill: { colour: ord.n % 2 ? RIBBON_WHITE : GOLD },
-              stroke: { widthPx: 2.5 * k, colour: NAVY },
+              fill: { colour: ord.n % 2 ? RIBBON_WHITE : gold },
+              stroke: { widthPx: 2.5 * k, colour: navy },
               track: {
                 x: [[start, corner.x]],
                 y: [[start, corner.y]],
@@ -904,12 +931,13 @@ export const toonProgram = galleryScene(
           pieces.push({
             id: `${ctx.id}:star`,
             kind: "shape",
+            element: element("sparkle"),
             z: 4,
             fromMs: from,
             toMs: to,
             path: sparklePath(r, 0, 0, 0.2),
-            fill: { colour: GOLD },
-            stroke: { widthPx: 3 * k * scale, colour: NAVY },
+            fill: { colour: gold },
+            stroke: { widthPx: 3 * k * scale, colour: navy },
             track: withExit({ x: [[from, x]], y: [[from, y]], sx: sc, sy: sc, rz }, from, y),
           } satisfies ShapePiece);
           break;

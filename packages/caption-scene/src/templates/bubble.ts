@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type Clip, type Piece, type ShapePiece, type TextPiece, type Track, mixColour, pieceBounds } from "../scene";
 import { ellipsePath, polygonPath, roundedRectPath, sparklePath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { hasTwoPaintedFrames, speechLaneSpace, speechWindows } from "./speech-layout";
 
 /**
@@ -89,7 +90,7 @@ const DECO = 64;
 /** The tilted bubble's whole bounding box rests this far (sample px) above the line's top, less the kind's gap. */
 const TILT_CLEAR = 24;
 const IDLE_MIN = 1500;
-const FILL = "#0E051C";
+const FILL: SceneExtraColour = { id: "bubble-fill", label: "Bubble fill", default: "#0E051C" };
 const FILL_ALPHA = 0.82;
 const SIMPLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}]+$/u;
 const PICTO = /\p{Extended_Pictographic}/u;
@@ -107,7 +108,27 @@ interface Palette {
 }
 const SAMPLE_PINK = "#FF3AA0";
 const SAMPLE_FIRE = "#FF8A1E";
-const COOL: Palette = { tube: "#3D7BFF", core: "#4DF3FF" };
+const COOL_TUBE = "#3D7BFF";
+/** The third bubble's tube; its core is a lighter tint of it (the sample's cyan for the default blue). */
+const COOL: SceneExtraColour = { id: "bubble-3", label: "Third bubble", default: COOL_TUBE };
+
+const ELEMENTS = sceneElements([
+  { id: "bubble", label: "Bubble" },
+  { id: "sparks", label: "Sparks" },
+  { id: "rings", label: "Rings" },
+  { id: "twinkle", label: "Sparkle" },
+]);
+const { element } = ELEMENTS;
+
+export const BUBBLE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [FACE] },
+    { id: "hero", label: "Bubble font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "First bubble", accent: "Second bubble", shadow: "Shadow" },
+  extraColours: [COOL, FILL],
+};
 const lighter = (colour: string, core: string, sample: string): string => (colour.toUpperCase() === sample ? core : mixColour(colour, "#FFFFFF", 0.6));
 
 const seeded = (text: string, salt: number) => {
@@ -344,7 +365,7 @@ function layoutCue(cue: SceneCue, input: SceneInput, space: Space, heroCount: nu
 
 /** The label of the hero run, its bubble shape sized to it and fitted, at block scale S = u * f. */
 function layoutBubble(cue: SceneCue, input: SceneInput, kind: Kind, S: number, safeW: number, safeH: number, heroWords: readonly number[], rtl: boolean, key: string, heroCount: number): Omit<BubbleGeo, "px" | "py" | "body"> {
-  const upper = (word: number) => toCaptionUpperCase(cue.words[word]!.text, cue.language);
+  const upper = (word: number) => sceneCase(input, cue.words[word]!.text, (text) => toCaptionUpperCase(text, cue.language));
   const subs = heroWords.flatMap((word) =>
     upper(word)
       .split(/\s+/)
@@ -500,7 +521,7 @@ function sparkPieces(n: number, id: string, sparks: readonly Spark[], at: number
     const len = 28 * S;
     const thick = 8 * S;
     return {
-      id: `bubble:${n}:${id}${k}`, kind: "shape", z, fromMs: at, toMs: to,
+      id: `bubble:${n}:${id}${k}`, kind: "shape", element: element("sparks"), z, fromMs: at, toMs: to,
       track: {
         x: [[at, spark.cx + dx * spark.r0], [at + window, spark.cx + dx * spark.r1, "outExpo"]],
         y: [[at, spark.cy + dyv * spark.r0], [at + window, spark.cy + dyv * spark.r1, "outExpo"]],
@@ -519,7 +540,7 @@ function ringPiece(n: number, k: number, x: number, y: number, r: number, at: nu
   const life = to - at;
   const pop = Math.min(160, life * 0.35);
   return {
-    id: `bubble:${n}:ring${k}`, kind: "shape", z, fromMs: at, toMs: to,
+    id: `bubble:${n}:ring${k}`, kind: "shape", element: element("rings"), z, fromMs: at, toMs: to,
     track: {
       x: [[at, x], [to, x + drift[0], "out"]],
       y: [[at, y], [to, y + drift[1], "out"]],
@@ -581,15 +602,15 @@ function bubblePieces(n: number, cue: SceneCue, geo: Geo, bubble: BubbleGeo, pla
   const bottom = bh / 2 + pad + sinT * (bw / 2);
   const mid = bubble.body[1];
   const glow = (id: string, track: Track, clip?: Clip, fromMs = bs, toMs = goneAt): ShapePiece => ({
-    id: `bubble:${n}:${id}`, kind: "shape", z: z + 2, fromMs, toMs, track: { ...track, blur: [[fromMs, GLOW_BLUR * S]] },
+    id: `bubble:${n}:${id}`, kind: "shape", element: element("bubble"), z: z + 2, fromMs, toMs, track: { ...track, blur: [[fromMs, GLOW_BLUR * S]] },
     ...(clip ? { clip } : {}), path, origin, stroke: { widthPx: GLOW * S, colour: palette.tube },
   });
   const tube = (id: string, track: Track, clip?: Clip, fromMs = bs, toMs = goneAt): ShapePiece => ({
-    id: `bubble:${n}:${id}`, kind: "shape", z: z + 3, fromMs, toMs, track,
-    ...(clip ? { clip } : {}), path, origin, fill: { colour: FILL, alpha: FILL_ALPHA }, stroke: { widthPx: TUBE * S, colour: palette.tube },
+    id: `bubble:${n}:${id}`, kind: "shape", element: element("bubble"), z: z + 3, fromMs, toMs, track,
+    ...(clip ? { clip } : {}), path, origin, fill: { colour: sceneColour(input, FILL), alpha: FILL_ALPHA }, stroke: { widthPx: TUBE * S, colour: palette.tube },
   });
   const core = (id: string, track: Track, clip?: Clip, fromMs = bs, toMs = goneAt): ShapePiece => ({
-    id: `bubble:${n}:${id}`, kind: "shape", z: z + 4, fromMs, toMs, track,
+    id: `bubble:${n}:${id}`, kind: "shape", element: element("bubble"), z: z + 4, fromMs, toMs, track,
     ...(clip ? { clip } : {}), path, origin, stroke: { widthPx: CORE * S, colour: palette.core },
   });
 
@@ -711,7 +732,7 @@ function bubblePieces(n: number, cue: SceneCue, geo: Geo, bubble: BubbleGeo, pla
     const pulse: Frames = [[tw, 0.2], [tw + life * 0.28, 1, "outBack"], [tw + life * 0.55, 0.6], [tw + life * 0.78, 1], [twTo, 0, "in"]];
     if (spot) {
       out.push({
-        id: `bubble:${n}:twinkle`, kind: "shape", z: z + 7, fromMs: tw, toMs: twTo,
+        id: `bubble:${n}:twinkle`, kind: "shape", element: element("twinkle"), z: z + 7, fromMs: tw, toMs: twTo,
         track: { x: [[tw, spot.x]], y: [[tw, spot.y]], sx: pulse, sy: pulse, rz: [[tw, 0], [twTo, 90]] },
         path: sparklePath(sr, sr, sr), origin: { dx: sr, dy: sr }, fill: { colour: palette.core },
       });
@@ -737,7 +758,7 @@ export const bubbleProgram: SceneProgram = {
     const pal: Palette[] = [
       { tube: input.colours.highlight, core: lighter(input.colours.highlight, "#B98CFF", SAMPLE_PINK) },
       { tube: input.colours.accent, core: lighter(input.colours.accent, "#FFE04A", SAMPLE_FIRE) },
-      COOL,
+      { tube: sceneColour(input, COOL), core: lighter(sceneColour(input, COOL), "#4DF3FF", COOL_TUBE) },
     ];
     let heroCount = 0;
     const pieces: Piece[] = [];

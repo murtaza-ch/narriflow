@@ -21,7 +21,8 @@ describe("platform safe zones", () => {
     for (const platform of PLATFORM_SAFE_ZONES) {
       const kinds = new Set(platform.zones.map((zone) => zone.kind));
       for (const kind of ["top", "rail", "caption", "edge"] as const) expect(kinds.has(kind)).toBe(true);
-      for (const { rect } of platform.zones) {
+      // The cropped strips reach past the frame on purpose; the app's own zones sit inside it.
+      for (const { rect } of platform.zones.filter((zone) => zone.kind !== "edge")) {
         expect(rect.w).toBeGreaterThan(0);
         expect(rect.h).toBeGreaterThan(0);
         expect(rect.x).toBeGreaterThanOrEqual(0);
@@ -40,7 +41,8 @@ describe("platform safe zones", () => {
     expect(reels).toBeCloseTo(0.11, 2);
     expect(shorts).toBeCloseTo(0.04, 2);
     // The cut strips, in fractions of the export's width.
-    const edge = (id: "tiktok" | "reels" | "shorts") => platformSafeZones(id).zones.find((zone) => zone.kind === "edge")!.rect.w;
+    // The left strip ends where the screen starts showing the video.
+    const edge = (id: "tiktok" | "reels" | "shorts") => { const rect = platformSafeZones(id).zones.find((zone) => zone.side === "left")!.rect; return rect.x + rect.w; };
     expect(edge("tiktok")).toBeCloseTo(0.045, 3);
     expect(edge("reels")).toBeCloseTo(0.09, 3);
     expect(edge("shorts")).toBeCloseTo(0.037, 3);
@@ -90,6 +92,11 @@ describe("platform safe zones", () => {
         for (const half of halves) expect({ id, ink: half, covered: zones.some((zone) => inside(zone.rect, half)) }).toEqual({ id, ink: half, covered: true });
       }
     }
+  });
+
+  test("an element dragged wholly off the frame still counts as cut off", () => {
+    const [off] = findPreviewCollisions({ title: { x: -0.6, y: 0.3, w: 0.4, h: 0.05 } }, platformSafeZones("tiktok"));
+    expect(off && zoneMark(off.zone)).toBe("edge-left");
   });
 
   test("a cut-off element marks only the side it is cut at", () => {

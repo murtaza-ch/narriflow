@@ -47,6 +47,11 @@ export interface TextBlockLine {
   readonly direction: "ltr" | "rtl";
   /** Baseline, px below the block's top (the first line's cap top). */
   readonly baseline: number;
+  /**
+   * The line continues a word the line above broke (a word wider than the block, or a script written
+   * without spaces): no space separates the two in the text. False for the first line.
+   */
+  readonly continues: boolean;
 }
 
 export interface TextBlock {
@@ -104,10 +109,30 @@ export function ellipsize(line: string, maxWidth: number, advance: (text: string
   return ELLIPSIS;
 }
 
-function wrapAt(options: TextBlockOptions, sizePx: number, measure: Measure): { lines: string[]; advance: (text: string) => number } {
+function wrapAt(options: TextBlockOptions, sizePx: number, measure: Measure): { lines: string[]; continues: boolean[]; advance: (text: string) => number } {
   const spacing = options.letterSpacingEm ?? 0;
   const advance = (text: string) => measure(text, options.font.face, sizePx, spacing).advance;
-  return { lines: wrapTextLayer(drawableText(options.text).trim(), options.maxWidth, advance), advance };
+  const text = drawableText(options.text).trim();
+  const lines = wrapTextLayer(text, options.maxWidth, advance);
+  return { lines, continues: wordContinuations(text, lines), advance };
+}
+
+/**
+ * For each line `wrapTextLayer` made of `text`, whether it continues a word broken at the previous
+ * line's end. The wrapper joins a paragraph's words with single spaces and breaks between words, at
+ * a newline or inside an overlong word, so walking the text with spaces collapsed the same way finds
+ * which: after each line comes a space or newline (a break between words) or the word's next grapheme.
+ */
+function wordContinuations(text: string, lines: readonly string[]): boolean[] {
+  const collapsed = text.split("\n").map((paragraph) => paragraph.split(/ +/u).filter((word) => word.length > 0).join(" ")).join("\n");
+  let at = 0;
+  return lines.map((line, index) => {
+    const between = collapsed[at] === " " || collapsed[at] === "\n";
+    const continues = index > 0 && at < collapsed.length && !between;
+    if (index > 0 && between) at += 1;
+    at += line.length;
+    return continues;
+  });
 }
 
 /**
@@ -150,6 +175,7 @@ export function textBlock(options: TextBlockOptions, measure: Measure): TextBloc
     width: text === "" ? 0 : wrapped.advance(text),
     direction: text === "" ? blockDirection : captionTextDirection(text, blockDirection),
     baseline: cap + index * pitch,
+    continues: wrapped.continues[index]!,
   }));
   return {
     lines,

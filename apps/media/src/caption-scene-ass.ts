@@ -125,7 +125,7 @@ export class SceneMeasurer {
      * was measured.
      */
     readonly literalText = false,
-    /** Uploaded fonts the worker resolved, by `uploadedFaceKey` (Text Layers). A piece whose upload is not here draws its catalog `face`. */
+    /** Uploaded fonts the worker resolved, by `uploadedFaceKey` (Text Layers, a Scene Style's `fontAsset`). A piece whose upload is not here draws its catalog `face`. */
     private readonly uploads: ReadonlyMap<string, SceneUploadFont> = new Map(),
   ) {}
 
@@ -211,11 +211,14 @@ export function sceneInputForLayers(
   fps?: number,
   /** The target's inserted scenes (`insertedSceneRanges`). */
   insertedScenes?: readonly { readonly startSec: number; readonly endSec: number }[],
+  /** The uploads the render resolved, by `uploadedFaceKey`: names the preset's text face upload (`sceneInputFromPreset`'s collision rule). */
+  fonts?: ReadonlyMap<string, SceneUploadFont>,
 ): { name: CaptionSceneName; input: SceneInput } {
   const first = layers[0]!;
+  const uploadName = fonts ? (upload: UploadedFace) => fonts.get(uploadedFaceKey(upload))?.face.assName ?? null : undefined;
   return {
     name: first.preset.scene!,
-    input: sceneInputFromPreset(first.preset, { cues: sceneCuesFromLayers(layers), canvas, measure, anchor: first.anchor, ...(fps ? { fps } : {}), ...(insertedScenes ? { insertedScenes } : {}) }),
+    input: sceneInputFromPreset(first.preset, { cues: sceneCuesFromLayers(layers), canvas, measure, anchor: first.anchor, ...(fps ? { fps } : {}), ...(insertedScenes ? { insertedScenes } : {}), ...(uploadName ? { uploadName } : {}) }),
   };
 }
 
@@ -720,10 +723,12 @@ export function renderCaptionScene(input: {
   readonly forcedOmissions: ReadonlySet<number>;
   readonly fps?: number;
   readonly insertedScenes?: readonly { readonly startSec: number; readonly endSec: number }[];
+  /** The uploads the render resolved (`resolveRenderBrandFonts`), by `brandFontKey`: the preset's `fontAsset` draws the scene's text face. */
+  readonly fonts?: ReadonlyMap<string, SceneUploadFont>;
 }): { events: AssEvent[]; scene: CaptionScene; input: SceneInput; measurer: SceneMeasurer } {
   const language = input.layers[0]?.language ?? null;
-  const measurer = new SceneMeasurer(input.report, input.forcedOmissions, language);
-  const { name, input: sceneInput } = sceneInputForLayers(input.layers, input.canvas, measurer.measure, input.fps, input.insertedScenes);
+  const measurer = new SceneMeasurer(input.report, input.forcedOmissions, language, false, input.fonts);
+  const { name, input: sceneInput } = sceneInputForLayers(input.layers, input.canvas, measurer.measure, input.fps, input.insertedScenes, input.fonts);
   const scene = buildCaptionScene(name, sceneInput);
   return { events: sceneEvents(scene, measurer, { canvas: input.canvas, ...(input.fps ? { fps: input.fps } : {}) }), scene, input: sceneInput, measurer };
 }

@@ -3,7 +3,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import type { AudioAssetKindInput } from "@narriflow/validators";
-import { uploadAudioFile } from "@/lib/audio-upload";
+import { uploadAudioFile, type AudioUploadProgress } from "@/lib/audio-upload";
 import { type BrandData, useBrandApi } from "./brand-api";
 
 const PAGE_SIZE = 30;
@@ -48,5 +48,6 @@ export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
 /** Uploads one file into the Workspace's audio library straight to storage and returns the new asset. Errors carry user-facing copy. */
 export function useAudioUpload() {
   const { mutations } = useBrandApi();
-  return (file: File, kind: AudioAssetKindInput): Promise<{ id: string }> => uploadAudioFile(file, kind, mutations);
+  return (file: File, kind: AudioAssetKindInput, onProgress?: (progress: AudioUploadProgress) => void): Promise<{ id: string }> =>
+    uploadAudioFile(file, kind, mutations, onProgress);
 }

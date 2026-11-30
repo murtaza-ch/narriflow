@@ -1,11 +1,30 @@
 import { toCaptionLowerCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Frames, Piece } from "../scene";
 import { galleryScene, inkCentre, letterCells, rowBounds, rowsOf } from "./gallery-layout";
 
 export const FLOWING_DEMO: DemoScript = {
   lines: ["the:m best:b ideas:b look:b stupid:b at:m first", "just:b start:h", "nobody:b is:m watching:b your:m first:b draft", "momentum:h beats:b motivation:b", "so:m ship:b it:m today:h"],
   options: { rate: 270, cueGap: 140, tail: 800 },
+};
+
+const TEXT_FACE = "Inter Tight SemiBold" as const;
+const HERO_FACE = "Archivo Black" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "boxes", label: "Boxes" },
+  { id: "cursor", label: "Cursor" },
+]);
+const { element } = ELEMENTS;
+
+export const FLOWING_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [TEXT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word and cursor", accent: "Boxes", shadow: "Key word shadow" },
 };
 
 export const flowingProgram = galleryScene("flowing", 1290, (ctx) => {
@@ -23,10 +42,10 @@ export const flowingProgram = galleryScene("flowing", 1290, (ctx) => {
     column: 840, gap: 22, padding: 58, align: "leading",
     groups,
     words: cue.words.map((word) => {
-      if (word.role !== "hero") return { text: word.text, face: "Inter Tight SemiBold", size: 62, spacing: -0.012 };
-      const text = toCaptionLowerCase(word.text, cue.language);
-      const width = ctx.input.measure(text, "Archivo Black", 100, -0.02).advance;
-      return { text, face: "Archivo Black", size: Math.min(236, 86000 / Math.max(1, width)), spacing: -0.02 };
+      if (word.role !== "hero") return { text: word.text, face: TEXT_FACE, size: 62, spacing: -0.012 };
+      const text = sceneCase(ctx.input, word.text, (value) => toCaptionLowerCase(value, cue.language));
+      const width = ctx.input.measure(text, HERO_FACE, 100, -0.02).advance;
+      return { text, face: HERO_FACE, size: Math.min(236, 86000 / Math.max(1, width)), spacing: -0.02 };
     }),
   });
   const pieces: Piece[] = [];
@@ -66,12 +85,14 @@ export const flowingProgram = galleryScene("flowing", 1290, (ctx) => {
       const y = ctx.drift(from, cy, 0, from, 30 * u);
       const chip = ctx.rect(`chip${i}`, from, leading, cy, full, chipHeight, 3 * u, c.accent, { sx, y });
       chip.origin = { dx: -ctx.side * full / 2, dy: 0 };
+      chip.element = element("boxes");
       pieces.push(chip);
       const cursor = ctx.rect(`cursor${i}`, from, leading, cy, 8 * u, 72 * u, 0, c.highlight, {
         x: widths.map(([at, px, ease]) => [at, leading + (px - 4 * u) * ctx.side, ease]),
         y,
       });
       cursor.z = 7;
+      cursor.element = element("cursor");
       cursor.toMs = Math.min(cursor.toMs, Math.max(from + 1, cue.words[sorted.at(-1)!.at]!.endMs + 120));
       pieces.push(cursor);
     }

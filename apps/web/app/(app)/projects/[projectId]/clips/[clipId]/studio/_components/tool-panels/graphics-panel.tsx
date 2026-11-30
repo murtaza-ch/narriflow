@@ -16,6 +16,7 @@ import {
   type GraphicFieldSpec,
   type GraphicTemplateSpec,
   MOTION_GRAPHIC_FIELD_MAX_CHARS,
+  motionGraphicNumberIssue,
   type PricingTier,
   MOTION_GRAPHIC_FONT_ROLES,
   type ResolvedMotionGraphic,
@@ -29,11 +30,12 @@ import { SettingsSection, ToggleCard } from "@/app/(app)/_shared/settings-fields
 import { EmojiSwitch } from "../emoji/emoji-style-controls";
 import { showGraphicsPanelView, useGraphicsPanelView } from "../graphics-panel-view";
 import { graphemeCount } from "../motion-graphic-commands";
+import { motionGraphicPrograms } from "../motion-graphic-scene";
 import { StudioLockGem } from "../studio-lock-gem";
 import { type MotionGraphicCommands, useMotionGraphicCommands } from "../use-motion-graphic-commands";
 import { ColorField } from "./color-field";
 import { GraphicImageSlot } from "./graphic-image-slot";
-import { type GraphicsChip, graphicInitials, graphicPlaceholderSource, graphicSettingsLayout, graphicsEmptyMessage, graphicsLibraryChips, graphicsLibrarySections } from "./graphics-panel-model";
+import { type GraphicsChip, authoredFieldText, graphicInitials, graphicPlaceholderSource, graphicSettingsLayout, graphicsEmptyMessage, graphicsLibraryChips, graphicsLibrarySections } from "./graphics-panel-model";
 import { PANEL_PX, PanelEmpty, SectionLabel, chipProps, softButtonProps, softFieldProps, softFocusWithin } from "./panel-ui";
 import { TextFontMenu } from "./text-style-controls";
 
@@ -64,6 +66,11 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
     if (reducedMotion) setPlaying(null);
   }, [reducedMotion]);
   const preview = (id: string, on: boolean) => setPlaying((current) => (on ? (reducedMotion ? null : id) : current === id ? null : current));
+
+  // A tile places its graphic from its built rest box: start downloading the programs with the library.
+  useEffect(() => {
+    if (!commands.locked) motionGraphicPrograms.load().catch(() => undefined);
+  }, [commands.locked]);
 
   // A locked plan's tile opens the upgrade dialog (the command does) and adds nothing.
   const add = (template: GraphicTemplateSpec) => void commands.insert(template.id);
@@ -226,7 +233,7 @@ export function GraphicSettings({ graphic, commands }: { graphic: StudioMotionGr
       {layout.fields.length > 0 ? (
         <SettingsSection title={`${template.name} content`}>
           {layout.fields.map((field) => (
-            <GraphicField key={field.key} graphicId={graphic.id} field={field} family={family} resolved={resolved} onChange={(value) => commands.setField(graphic.id, field.key, value)} onImage={(image) => commands.setImage(graphic.id, field.key, image)} onEnd={endCoalesce} />
+            <GraphicField key={field.key} graphicId={graphic.id} field={field} family={family} resolved={resolved} authored={authoredFieldText(graphic, template, field)} onChange={(value) => commands.setField(graphic.id, field.key, value)} onImage={(image) => commands.setImage(graphic.id, field.key, image)} onEnd={endCoalesce} />
           ))}
         </SettingsSection>
       ) : null}
@@ -286,18 +293,21 @@ const COUNT_WITHIN = 10;
 type FieldChange = (value: string) => boolean;
 
 /** One content field, drawn from its descriptor. */
-function GraphicField({ graphicId, field, family, resolved, onChange, onImage, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; onChange: FieldChange; onImage: (image: VisualAssetReference | null) => void; onEnd: () => void }) {
+/** One content field, drawn from its descriptor. Its input shows the authored text; the graphic draws the resolved value. */
+function GraphicField({ graphicId, field, family, resolved, authored, onChange, onImage, onEnd }: { graphicId: string; field: GraphicFieldSpec; family: GraphicFamilySpec; resolved: ResolvedMotionGraphic; authored: string; onChange: FieldChange; onImage: (image: VisualAssetReference | null) => void; onEnd: () => void }) {
   if (field.kind === "image") {
     const source = graphicPlaceholderSource(family);
     return <GraphicImageSlot label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} value={resolved.images[field.key] ?? null} onChange={onImage} />;
   }
-  return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} value={resolved.fields[field.key]?.text ?? ""} onChange={onChange} onEnd={onEnd} />;
+  return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} value={authored} onChange={onChange} onEnd={onEnd} />;
 }
 
 /**
  * A text, multiline or number field. Typing writes the document live (one undo step per editing run,
- * closed on blur). The command fits the text to the field's limit; when it had to cut, the field
- * says so, so nothing is lost silently. The count shows near the limit.
+ * closed on blur). The command fits text to the field's limit (a number keeps its whole text, up to
+ * the storage bound); when it had to cut, the field says so, so nothing is lost silently. A number
+ * the graphic cannot use (not a number, or too long) gets a quiet hint: the graphic shows the default.
+ * The count shows near the limit.
  */
 function TextualField({ id, field, value, onChange, onEnd }: { id: string; field: GraphicFieldSpec; value: string; onChange: FieldChange; onEnd: () => void }) {
   const [cut, setCut] = useState(false);
@@ -308,7 +318,10 @@ function TextualField({ id, field, value, onChange, onEnd }: { id: string; field
   const count = cut || used >= max - COUNT_WITHIN ? `${used} / ${max}` : null;
   const change = (next: string) => setCut(onChange(next));
   const noteId = `${id}-note`;
-  const common = { id, value, placeholder: field.placeholder, onBlur: onEnd, fontSize: "14px", "aria-describedby": cut ? noteId : undefined, ...softFieldProps } as const;
+  const hintId = `${id}-hint`;
+  const issue = field.kind === "number" ? motionGraphicNumberIssue(field, value) : null;
+  const describedBy = [cut ? noteId : null, issue ? hintId : null].filter(Boolean).join(" ") || undefined;
+  const common = { id, value, placeholder: field.placeholder, onBlur: onEnd, fontSize: "14px", "aria-describedby": describedBy, ...softFieldProps } as const;
   return (
     <Box>
       <FieldLabel htmlFor={id} count={count}>
@@ -321,7 +334,12 @@ function TextualField({ id, field, value, onChange, onEnd }: { id: string; field
       )}
       {cut ? (
         <Text id={noteId} role="status" mt="1.5" fontSize="12px" color="studio.fgMuted">
-          The text was shortened to fit: this field holds up to {max} characters.
+          The text was shortened to fit: this field holds up to {field.kind === "number" ? MOTION_GRAPHIC_FIELD_MAX_CHARS : max} characters.
+        </Text>
+      ) : null}
+      {issue ? (
+        <Text id={hintId} mt="1.5" fontSize="12px" color="studio.fgMuted">
+          {issue === "invalid" ? "Not a number — the graphic shows the default" : `Too long (up to ${max} characters) — the graphic shows the default`}
         </Text>
       ) : null}
     </Box>

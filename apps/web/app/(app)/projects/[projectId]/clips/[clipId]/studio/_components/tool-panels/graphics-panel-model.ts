@@ -3,6 +3,7 @@ import {
   type GraphicFieldSpec,
   type GraphicTemplateSpec,
   MOTION_GRAPHIC_CATEGORIES,
+  type StudioMotionGraphic,
   type MotionGraphicCategory,
   motionGraphicTemplates,
   searchMotionGraphicTemplates,
@@ -74,6 +75,17 @@ export function graphicInitials(name: string): string {
   const words = name.trim().split(/\s+/u).filter(Boolean);
   const letters = words.slice(0, 2).map((word) => Array.from(word)[0] ?? "");
   return letters.join("").toLocaleUpperCase() || "?";
+}
+
+/**
+ * What a content field's input shows: what the user authored, not what the graphic draws. The stored
+ * value when there is one (an explicit blank included), else the template's default, else the
+ * family's. The graphic itself draws the resolved value (`resolveMotionGraphic`), which can differ:
+ * a rating's "4.8/5" draws 4.8, an invalid number draws the default.
+ */
+export function authoredFieldText(graphic: Pick<StudioMotionGraphic, "fields">, template: Pick<GraphicTemplateSpec, "defaults">, field: Pick<GraphicFieldSpec, "key" | "default">): string {
+  if (Object.hasOwn(graphic.fields, field.key)) return graphic.fields[field.key]!;
+  return template.defaults.fields?.[field.key] ?? field.default;
 }
 
 /**

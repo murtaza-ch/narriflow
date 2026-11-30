@@ -4,6 +4,7 @@ import { captionColourContrast } from "@narriflow/validators";
 import { paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { rowsFromRoles } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Box, Frames, Piece, ShapePiece, TextPiece } from "../scene";
 import { polygonPath, sparklePath, starPath } from "../shapes";
 import { caps, galleryScene, rowsOf } from "./gallery-layout";
@@ -67,8 +68,8 @@ export const RAINBOW_DEMO: DemoScript = {
   options: { rate: 215, gap: 40, cueGap: 200, tail: 660, lead: 320 },
 };
 
-const CAPS_FACE = "Fredoka Bold";
-const SCRIPT_FACE = "Lobster";
+const CAPS_FACE = "Fredoka Bold" as const;
+const SCRIPT_FACE = "Lobster" as const;
 const DEFAULT_FACE = "#FFFFFF";
 const DEFAULT_HERO = "#FFE23F";
 const DEFAULT_EDGE = "#3A1E80";
@@ -84,10 +85,16 @@ const PADDING = 26;
 const EDGE_EM = 0.055;
 const DIR_DEG = 38;
 const DIR = { x: Math.cos((DIR_DEG * Math.PI) / 180), y: Math.sin((DIR_DEG * Math.PI) / 180) };
-const BANDS = ["#FF6B93", "#FFA03C", "#FFD83B", "#4FDB97", "#43B5FF", "#9B79FF"] as const;
+/** The rainbow's six bands, nearest the face first. */
+const BAND_COLOURS: readonly SceneExtraColour[] = ["#FF6B93", "#FFA03C", "#FFD83B", "#4FDB97", "#43B5FF", "#9B79FF"].map((colour, at) => ({
+  id: `band-${at + 1}`,
+  label: `Rainbow band ${at + 1}`,
+  default: colour,
+}));
 /** A support word's short run keeps two of the six (pink and blue) at the full support depth: the key word keeps all six. */
 const SUPPORT_BANDS = [0, 4] as const;
-const ACCENT_COLOURS = ["#FF6B93", "#FFD83B", "#43B5FF", "#4FDB97", "#FFA03C"] as const;
+/** The heart and star take these bands' colours in turn (pink, yellow, blue, green, orange). */
+const ACCENT_BANDS = [0, 2, 4, 3, 1] as const;
 const HERO_DEPTH = 120;
 const SUPPORT_DEPTH: readonly [number, number] = [32, 48];
 const HERO_COPIES = 1;
@@ -97,6 +104,23 @@ const ROW_TILT = [-2.4, 1.6, -1.2] as const;
 const REPEAT_MS = 1500;
 const SWEEP_MS = 330;
 const ACCENT_PX = [52, 44] as const;
+
+const ELEMENTS = sceneElements([
+  { id: "rainbow", label: "Rainbow" },
+  { id: "glint", label: "Glint" },
+  { id: "accents", label: "Heart and star" },
+]);
+const { element } = ELEMENTS;
+
+export const RAINBOW_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [CAPS_FACE] },
+    { id: "hero", label: "Key word font", faces: [SCRIPT_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Text edge" },
+  extraColours: BAND_COLOURS,
+};
 
 const hash = (text: string) => {
   let h = 2166136261;
@@ -151,11 +175,12 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
   const plainFace = reads(c.primary, edgeColour) ? c.primary : DEFAULT_FACE;
   const heroFace = reads(c.highlight, edgeColour) ? c.highlight : DEFAULT_HERO;
   const pieces: Piece[] = [];
+  const BANDS = BAND_COLOURS.map((colour) => sceneColour(ctx.input, colour));
 
   const { lead, hero, tail } = rowsFromRoles(cue.words.map((word) => word.role));
   const heroed = hero.length > 0;
   const isHero = (at: number) => hero.includes(at);
-  const shown = (at: number) => (isHero(at) ? cue.words[at]!.text : caps(cue.words[at]!, cue));
+  const shown = (at: number) => (isHero(at) ? cue.words[at]!.text : sceneCase(ctx.input, cue.words[at]!.text, () => caps(cue.words[at]!, cue)));
   const faceOf = (at: number): TextPiece["face"] => (isHero(at) ? SCRIPT_FACE : CAPS_FACE);
   const spacingOf = (at: number) => (isHero(at) || !SPLITTABLE.test(cue.words[at]!.text) ? 0 : 0.01);
   const at100 = (text: string, face: TextPiece["face"], spacing: number) => ctx.input.measure(text, face, 100 * u, spacing).advance / u;
@@ -390,7 +415,7 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
         const reach = (t: number) => fraction * depth * unroll(t) * (1 - out(t)) * Math.min(1, scale(t));
         const copyId = `${ctx.id}:w${item.word}${item.part ? `l${item.part}` : ""}band${b}c${k}`;
         const piece: TextPiece = {
-          ...base, id: copyId, z: item.hero ? 3 : 2, fill: BANDS[b]!, stroke: { colour: BANDS[b]!, widthPx: bord }, origin,
+          ...base, id: copyId, z: item.hero ? 3 : 2, fill: BANDS[b]!, stroke: { colour: BANDS[b]!, widthPx: bord }, origin, element: element("rainbow"), copy: true,
           track: {
             ...base.track,
             x: frames((t) => px + dirX * reach(t), [], 0.6),
@@ -441,7 +466,7 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
         rz: sweep ? ([[t0, 0], [t1, 90]] as Frames) : ([[t0, 45]] as Frames),
         o: sweep ? ([[t0, 0], [t0 + 40, 1], [t1 - 60, 1], [t1, 0, "in"]] as Frames) : ([[t0, 1]] as Frames),
       };
-      pieces.push({ ...ctx.shape(`glint${burst}`, t0, sparklePath(r), track, "#FFFFFF"), toMs: t1, z: 4 });
+      pieces.push({ ...ctx.shape(`glint${burst}`, t0, sparklePath(r), track, "#FFFFFF"), toMs: t1, z: 4, element: element("glint") });
     }
   }
 
@@ -500,7 +525,7 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
     const motion = a0 > anchorEnter.from || anchorEnter.motion;
     const landed = motion ? Math.min(a0 + 190, exitAt) : a0;
     const rot = (k === 0 ? -1 : 1) * (10 + 8 * hash(`${index}:${k}:${wordStart}`)) * side;
-    const colour = ACCENT_COLOURS[(index + k * 2) % ACCENT_COLOURS.length]!;
+    const colour = BANDS[ACCENT_BANDS[(index + k * 2) % ACCENT_BANDS.length]!]!;
     const twinkle = (t: number) => {
       if (landed >= exitAt - 400) return 1;
       const period = REPEAT_MS;
@@ -519,7 +544,7 @@ export const rainbowProgram = galleryScene("rainbow", 1290, (ctx) => {
       rz: motion ? [[a0, rot - 50 * side], [landed, rot, "out"]] : [[a0, rot]],
       ...(exit ? { o: fade(a0) } : {}),
     }, colour);
-    pieces.push({ ...piece, z: 5, stroke: { colour: "#FFFFFF", widthPx: Math.max(3 * u, accent.size * 0.06) } });
+    pieces.push({ ...piece, z: 5, stroke: { colour: "#FFFFFF", widthPx: Math.max(3 * u, accent.size * 0.06) }, element: element("accents") });
   });
 
   return pieces;

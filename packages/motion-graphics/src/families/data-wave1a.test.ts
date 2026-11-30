@@ -105,6 +105,35 @@ describe("duo-columns", () => {
   });
 });
 
+const pathHeight = (found: Piece | undefined) => {
+  const ys = found?.kind === "shape" ? found.path.flatMap((command) => (command[0] === "Z" ? [] : [command[command.length - 1] as number])) : [];
+  return ys.length === 0 ? 0 : Math.max(...ys) - Math.min(...ys);
+};
+
+describe("duo-columns geometry", () => {
+  test.each(["duo-bar-chart-classic", "duo-columns-two-bars-one-answer"])("%s: a small value beside the maximum keeps its proportional height, its value clear above it", (templateId) => {
+    const pieces = build(templateId, { bar1Value: "1", bar2Value: "100" });
+    const [small, large] = templateId === "duo-bar-chart-classic" ? ["fill:1", "fill:2"] : ["bar:1", "bar:2"];
+    expect(pathHeight(piece(pieces, small)) / pathHeight(piece(pieces, large))).toBeCloseTo(0.01, 4);
+    // At rest the value's ink sits above the column's top.
+    const column = piece(pieces, small)!;
+    const top = kf(3000, column.track.y!);
+    // Every count-up state of the value shares one track.
+    const value = piece(pieces, "value:1:0")!;
+    expect(value.kind).toBe("text");
+    const valueY = kf(3000, value.track.y!);
+    expect(valueY + 0.2 * (value.kind === "text" ? value.sizePx : 0)).toBeLessThanOrEqual(top);
+  });
+
+  test.each(["duo-bar-chart-classic", "duo-columns-two-bars-one-answer"])("%s: a negative value draws no column but shows its typed readout", (templateId) => {
+    const pieces = build(templateId, { bar1Value: "-50", bar2Value: "100" });
+    const [negative, positive] = templateId === "duo-bar-chart-classic" ? ["fill:1", "fill:2"] : ["bar:1", "bar:2"];
+    expect(piece(pieces, negative)).toBeUndefined();
+    expect(pathHeight(piece(pieces, positive))).toBeGreaterThan(300);
+    expect(finalText(pieces, "value:1:")).toEqual(["-50%"]);
+  });
+});
+
 describe("metric-card rolling ticket", () => {
   test("a sixteen-digit value draws at most 72 numeral pieces and every digit settles on its typed value", () => {
     const pieces = build("metric-card-rolling-digit-ticket", { value: "1234567890123456", prefix: "$", suffix: "k" });

@@ -6,6 +6,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, Shadow } from "../scene";
 import { pathBounds, polylinePath } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Heft (`samples/templates/m14-weight.js`, after Motion Array "Kinetic Typography"): two type voices. Ordinary words are an
@@ -102,6 +103,23 @@ const STAR_STROKE = 15;
 const STAR_REACH = 57.5 / STAR_UNITS;
 const SPRING_PEAK = Math.max(...Array.from({ length: 201 }, (_, at) => EASES.spring(at / 200)));
 
+const ELEMENTS = sceneElements([
+  { id: "ghost", label: "Ghost rush" },
+  { id: "echoes", label: "Echoes" },
+  { id: "asterisk", label: "Asterisk" },
+  { id: "brackets", label: "Brackets" },
+]);
+const { element } = ELEMENTS;
+
+export const HEFT_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [LIGHT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word and echoes", accent: "Asterisk and brackets" },
+};
+
 /** Where a seeded value in 0..1 comes from: FNV-1a of the string, finished with a mulberry step. Same cue, same answer. */
 export function heftHash(seed: string, salt = 0): number {
   let h = 0x811c9dc5 ^ salt;
@@ -160,7 +178,7 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
   const seed = `${cue.index}:${cue.words.map((word) => word.text).join(" ")}`;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const hero = heroAt >= 0 ? cue.words[heroAt]! : null;
-  const upper = (text: string) => toCaptionUpperCase(text, cue.language);
+  const upper = (text: string) => sceneCase(input, text, (value) => toCaptionUpperCase(value, cue.language));
   const safeW = space.safe.x2 - space.safe.x1;
   const cx = space.x(540);
   const centreY = space.y(CENTER_Y);
@@ -394,6 +412,8 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
     pieces.push({
       ...face,
       id: `heft:${cueNumber}:ghost`,
+      element: element("ghost"),
+      copy: true,
       z: band + 3,
       fromMs: Math.max(cue.startMs - 60, gFrom + 4),
       toMs: ceilTo(cutAt),
@@ -409,19 +429,21 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
       origin,
     });
 
-    // The hard cut to the solid word, slamming from 1.06x.
+    // The hard cut to the solid word, slamming from 1.06x. Without the ghost rush (all that shows before the cut) it cuts in on
+    // its spoken start instead; the rest of the timing is unchanged.
+    const heroIn = ELEMENTS.hidden(input, "ghost") ? Math.min(cutAt, heroStart) : cutAt;
     pieces.push({
       ...face,
       id: `heft:${cueNumber}:hero`,
       z: band + 2,
-      fromMs: ceilTo(cutAt),
+      fromMs: ceilTo(heroIn),
       toMs: exitTo,
       track: {
-        x: [[cutAt, cx]],
-        y: held(cutAt, pivotY, -rise),
-        sx: [[cutAt, 1.06], [cutAt + SLAM, 1, "outExpo"]],
-        sy: [[cutAt, 1.06], [cutAt + SLAM, 1, "outExpo"]],
-        o: fade(cutAt),
+        x: [[heroIn, cx]],
+        y: held(heroIn, pivotY, -rise),
+        sx: [[heroIn, 1.06], [heroIn + SLAM, 1, "outExpo"]],
+        sy: [[heroIn, 1.06], [heroIn + SLAM, 1, "outExpo"]],
+        o: fade(heroIn),
       },
       origin,
       shadows: shadows(1),
@@ -441,6 +463,8 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
       pieces.push({
         ...face,
         id: `heft:${cueNumber}:echo${i}`,
+        element: element("echoes"),
+        copy: true,
         z: band + 1,
         fromMs: from,
         toMs: exitTo,
@@ -479,6 +503,7 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
       pieces.push({
       id: `heft:${cueNumber}:star`,
       kind: "shape",
+      element: element("asterisk"),
       z: band + 4,
       fromMs: popFrom,
       toMs: exitTo,
@@ -524,6 +549,7 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
       pieces.push({
         id: `heft:${cueNumber}:br${sideSign < 0 ? "L" : "R"}`,
         kind: "shape",
+        element: element("brackets"),
         z: band + 5,
         fromMs: from,
         toMs: exitTo,

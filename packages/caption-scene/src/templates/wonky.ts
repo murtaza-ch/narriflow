@@ -5,6 +5,7 @@ import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, 
 import { sampleFrames } from "../frames";
 import type { PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Wonky (`samples/templates/m01-wonky.js`, the sample's "Candy"): chunky rounded caps, every row on its own tilt with a
@@ -47,6 +48,14 @@ export const WONKY_DEMO: DemoScript = {
 };
 
 const FACE = "Rubik Black" as const;
+
+const ELEMENTS = sceneElements([{ id: "stickers", label: "Stickers" }]);
+
+export const WONKY_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Alternate key word" },
+};
 const LETTER_SPACING = -0.01;
 const GAP_EM = 0.22;
 const CY = 1280;
@@ -279,7 +288,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const seed = wonkyHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
   const rng = wonkyRng(seed);
   const letterRng = wonkyRng(seed ^ 0x9e3779b9);
-  const texts = cue.words.map((word) => wonkyDisplay(word.text));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, wonkyDisplay));
   const hasHero = cue.words.some((word) => word.role === "hero");
   const letters = cue.words.map((word, at) => (word.role === "hero" ? wonkyLetters(texts[at]!) : null));
   const heroCounter = hasHero ? counters.hero++ : 0;
@@ -531,6 +540,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     const sticker: ShapePiece = {
       id: `wonky:${cueNumber}:${id}`,
       kind: "shape",
+      element: ELEMENTS.element("stickers"),
       z: band,
       fromMs: from,
       toMs: exitEnd,

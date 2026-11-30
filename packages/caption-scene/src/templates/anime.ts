@@ -6,7 +6,9 @@ import { sampleFrames } from "../frames";
 import { balancedRows } from "../layout";
 import { type Box, type PathCmd, type Piece, type TextPiece, pieceBounds } from "../scene";
 import { ellipsePath, polygonPath } from "../shapes";
-import { caps, galleryScene, rotatePoint, rowsOf } from "./gallery-layout";
+import { toCaptionUpperCase } from "@narriflow/validators";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
+import { galleryScene, rotatePoint, rowsOf } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 /**
@@ -68,9 +70,10 @@ export const ANIME_DEMO: DemoScript = {
 
 const FACE: TextPiece["face"] = "Pixelify Sans Bold";
 const INLINE = "#0A0E0F";
-const RED = "#FF3B2F";
-const YELLOW = "#FFD60A";
-const BLUE = "#2F6BFF";
+const RED: SceneExtraColour = { id: "doodle-red", label: "Doodle red", default: "#FF3B2F" };
+const YELLOW: SceneExtraColour = { id: "doodle-yellow", label: "Doodle yellow", default: "#FFD60A" };
+const BLUE: SceneExtraColour = { id: "doodle-blue", label: "Doodle blue", default: "#2F6BFF" };
+const RAY_WHITE: SceneExtraColour = { id: "speed-lines", label: "Speed lines", default: "#FFFFFF" };
 const SPACING = 0.02;
 const ANCHOR = 1275;
 const BODY = 128;
@@ -88,6 +91,24 @@ const SLAM = 2 * FRAME + 230;
 const POP = FRAME + 200;
 const EXIT_X = [1.04, 0.96, 0.9, 0.7, 0.4, 0.2] as const;
 const EXIT_Y = [1, 0.8, 0.45, 0.2, 0.1, 0.05] as const;
+
+/** Anime's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "slabs", label: "Slabs" },
+  { id: "outer-outline", label: "Outer outline" },
+  { id: "doodles", label: "Doodles" },
+  { id: "speed-lines", label: "Speed lines" },
+  { id: "ticks", label: "Impact ticks" },
+  { id: "sparks", label: "Sparks" },
+]);
+const { element } = ELEMENTS;
+
+export const ANIME_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text, ticks and sparks", highlight: "Outer outline, ticks and sparks", accent: "Slabs" },
+  extraColours: [YELLOW, RED, BLUE, RAY_WHITE],
+};
 
 function hash(text: string): number {
   let h = 2166136261;
@@ -132,7 +153,7 @@ function doodle(kind: string, k: number): PathCmd[] {
 }
 
 const STICKER_KINDS = ["star", "plus", "circle", "burst", "triangle", "star"] as const;
-const STICKER_COLOURS = [YELLOW, RED, BLUE, YELLOW, RED, BLUE] as const;
+const STICKER_COLOURS = [YELLOW, RED, BLUE, YELLOW, RED, BLUE] as const satisfies readonly SceneExtraColour[];
 // The sample's six slots around the block: which block edge each hangs from, its offset from it (sample px), its size, and
 // whether it tucks over a slab edge (the two front ones).
 const SLOTS = [
@@ -193,7 +214,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
   const { safe } = ctx.space;
   const side = ctx.side;
   const measure = ctx.input.measure;
-  const texts = cue.words.map((word) => caps(word, cue));
+  const texts = cue.words.map((word) => sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const key = hash(`${index}:${texts.join(" ")}`);
   const width100 = texts.map((text) => measure(text, FACE, 100, SPACING).advance);
@@ -360,7 +381,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
         o: [[slabFrom, 1]],
       });
       pieces.push({
-        ...slab, z: 3, toMs: to,
+        ...slab, element: element("slabs"), z: 3, toMs: to,
         ...(line.bare ? { id: idOf(line.words[0]!.unit, `l${80 + line.r}`) } : {
           clip: { x1: stepFrames(stepsL), x2: stepFrames(stepsR), y1: [[slabFrom, -line.h / 2]], y2: [[slabFrom, line.h / 2]], radius: 0 },
         }),
@@ -395,7 +416,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
           o: [[enter.from, 1]] as Frames,
         };
         const face = { ...ctx.face(cell, enter.from, c.primary, track), id: idOf(unit, unit.part > 0 ? `l${unit.part}` : "") };
-        const ring = { ...face, id: idOf(unit, `o${unit.part}`), z: 4, fill: c.highlight };
+        const ring = { ...face, id: idOf(unit, `o${unit.part}`), element: element("outer-outline"), copy: true as const, z: 4, fill: c.highlight };
         if (line.hollow) {
           pieces.push({ ...ring, fillAlpha: 0, stroke: { widthPx: 0.05 * size, colour: c.highlight } });
           pieces.push({ ...face, fillAlpha: 0, stroke: { widthPx: 0.02 * size, colour: c.primary } });
@@ -504,7 +525,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
     const pop = (t: number) => (animated ? (t < from + dur * 0.55 ? 1.18 * prog(t, from, dur * 0.55) : 1.18 - 0.18 * prog(t, from + dur * 0.55, dur * 0.45)) : 1);
     const out = (t: number) => (ctx.exit ? 1 - prog(t, ctx.exitAt, exitFor) : 1);
     const edges = [from, from + dur * 0.55, from + dur, ctx.exitAt, to];
-    const colour = STICKER_COLOURS[(si + colourOffset) % STICKER_COLOURS.length]!;
+    const colour = sceneColour(ctx.input, STICKER_COLOURS[(si + colourOffset) % STICKER_COLOURS.length]!);
     const scale = frames((t) => pop(t) * out(t), edges, 0.004, from, to);
     // The sample's idle bob, as a slow linear ping-pong (one keyframe per half period, phases and periods differ per doodle):
     // a long hold keeps moving for a handful of libass events per second, a short one never starts it.
@@ -528,7 +549,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
     const shape = ctx.shape(`sticker${si}`, from, doodle(kind, size / 100), {
       x: [[from, x]], y: bob, rz: [[from, spin]], sx: scale, sy: scale, o: [[from, 1]],
     }, colour);
-    pieces.push({ ...shape, z: slot.front ? 3.5 : 1.5, toMs: to, stroke: { widthPx: 0.04 * size, colour: INLINE } });
+    pieces.push({ ...shape, element: element("doodles"), z: slot.front ? 3.5 : 1.5, toMs: to, stroke: { widthPx: 0.04 * size, colour: INLINE } });
   });
 
   // The key word's speed lines: 10 white wedges burst out of its slab behind everything, clipped to the caption zone.
@@ -571,8 +592,8 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
           sx: frames((t) => 0.05 + 0.95 * grow(t), edges, 0.004, from, from + dur),
           sy: frames((t) => 2 - grow(t), edges, 0.004, from, from + dur),
           o: frames(alpha, edges, 0.004, from, from + dur),
-        }, "#FFFFFF");
-        pieces.push({ ...shape, z: 1, toMs: from + dur, clip: { x1: [[from, zone.x1]], x2: [[from, zone.x2]], y1: [[from, zone.y1]], y2: [[from, zone.y2]] } });
+        }, sceneColour(ctx.input, RAY_WHITE));
+        pieces.push({ ...shape, element: element("speed-lines"), z: 1, toMs: from + dur, clip: { x1: [[from, zone.x1]], x2: [[from, zone.x2]], y1: [[from, zone.y1]], y2: [[from, zone.y2]] } });
       }
     }
   }
@@ -616,7 +637,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
       sx: [[from, 0.4], [from + grow, 1, "outExpo"]], sy: [[from, 0.4], [from + grow, 1, "outExpo"]],
       o: [[from, 1], [from + dur * 0.5, 1], [from + dur, 0, "in"]],
     }, colour);
-    pieces.push({ ...shape, z: 1.4, toMs: from + dur });
+    pieces.push({ ...shape, element: element("ticks"), z: 1.4, toMs: from + dur });
   }
 
   // Beat 2, every cue: pixel sparks pop off the block's top or bottom edge when the key word (or the last word) is spoken; a
@@ -627,7 +648,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
     const upward = heroAt >= 0 && sparkLine.r <= (lines.length - 1) / 2;
     const from = enters[sparkAt]!.from;
     const dur = Math.min(360, to - from);
-    const palette = [YELLOW, c.highlight, c.primary, RED, BLUE, YELLOW];
+    const palette = [sceneColour(ctx.input, YELLOW), c.highlight, c.primary, sceneColour(ctx.input, RED), sceneColour(ctx.input, BLUE), sceneColour(ctx.input, YELLOW)];
     if (frames2(from, from + dur)) {
       const firstLine = lines[0]!;
       const lastLine = lines[lines.length - 1]!;
@@ -661,7 +682,7 @@ export const animeProgram = galleryScene("anime", ANCHOR, (ctx) => {
             rz: [[from + delay, n % 2 ? 45 : 0]],
             o: [[from + delay, 1], [from + dur * 0.55, 1], [from + dur, 0]],
           }, palette[(n + key) % palette.length]!);
-          pieces.push({ ...shape, z: 1.6, toMs: from + dur });
+          pieces.push({ ...shape, element: element("sparks"), z: 1.6, toMs: from + dur });
         }
       }
     }

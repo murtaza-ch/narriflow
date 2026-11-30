@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Flex, Grid, Stack, TagsInput, Text } from "@chakra-ui/react";
+import { Flex, Grid, Stack, TagsInput, Text } from "@chakra-ui/react";
 import type { ReactNode } from "react";
 import { ColorSwatchField } from "@narriflow/ui/components/color-swatch-field";
 import { Textarea } from "@narriflow/ui/components/textarea";
@@ -15,10 +15,10 @@ export const COLOR_ROLES = [
   { key: "accentColor", label: "Signal" },
 ] as const;
 
-/** The three brand colors as large tiles, each opening a picker. */
+/** The three brand colors as swatch tiles, each opening a picker. */
 export function BrandColorTiles({ colors, onChange, disabled, portalled }: { colors: BrandColors; onChange?: (next: BrandColors) => void; disabled?: boolean; portalled?: boolean }) {
   return (
-    <Grid templateColumns="repeat(3, minmax(0, 1fr))" gap={{ base: "3", md: "4" }}>
+    <Grid templateColumns="repeat(3, minmax(0, 120px))" gap="3" flexShrink={0}>
       {COLOR_ROLES.map((role) => (
         <ColorSwatchField
           key={role.key}
@@ -35,15 +35,17 @@ export function BrandColorTiles({ colors, onChange, disabled, portalled }: { col
   );
 }
 
-/** The palette applied: a title card in the secondary color with primary text and a signal button. */
+/** The palette applied: a title card in the secondary color with primary text, as tall as the swatches beside it. */
 export function BrandColorPreview({ colors, name }: { colors: BrandColors; name: string }) {
   return (
     <Flex
+      flex="1"
+      minW="44"
+      h="88px"
       align="center"
       justify="space-between"
-      gap="4"
-      px={{ base: "4", md: "5" }}
-      py="4"
+      gap="3"
+      px="4"
       borderRadius="l2"
       transition="background 160ms ease"
       style={{ background: colors.secondaryColor }}
@@ -56,9 +58,6 @@ export function BrandColorPreview({ colors, name }: { colors: BrandColors; name:
           New episode out now
         </Text>
       </Stack>
-      <Box flexShrink={0} px="3" py="1.5" borderRadius="full" fontSize="12px" fontWeight="600" style={{ background: colors.accentColor ?? colors.primaryColor, color: colors.secondaryColor }}>
-        Watch
-      </Box>
     </Flex>
   );
 }

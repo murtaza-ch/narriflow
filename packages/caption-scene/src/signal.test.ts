@@ -4,7 +4,8 @@ import { SIGNAL_DEMO, signalProgram, signalSplitPx, signalTyped } from "./templa
 import { evaluatePiece, type Piece, type ShapePiece, type TextPiece } from "./scene";
 import { fakeMeasure, sceneInput } from "./test-support";
 
-const { cues } = demoCues(SIGNAL_DEMO);
+// The sample's formulas hold where a cue's tail after its last word is at least the 190 ms exit (a shorter tail compresses it).
+const { cues } = demoCues({ ...SIGNAL_DEMO, options: { ...SIGNAL_DEMO.options, cueGap: 200 } });
 const input = sceneInput(cues, { anchor: { xPct: 50, yPct: (1290 / 1920) * 100 }, colours: { primary: "#D8FFE9", highlight: "#FFFFFF", accent: "#39FF9C", shadow: "#000000" } });
 const scene = signalProgram.build(input);
 const cueNo = (piece: Piece) => Number(piece.id.split(":")[1]);
@@ -275,13 +276,31 @@ describe("Signal edge cases", () => {
     expect(late.x2).toBe(early.x2);
   });
 
-  test("a hero that starts in the last 190 ms of its cue skips the slices instead of clipping a moving word", () => {
+  test("a cue that ends while its hero is spoken exits at its end, and the slices are cut at the exit", () => {
     const base = cues[1]!;
     const slicesOf = (endMs: number) => signalProgram.build(sceneInput([{ ...base, endMs }], { anchor: { xPct: 50, yPct: (1290 / 1920) * 100 } })).pieces.find((piece) => piece.id === "signal:0:sliceA");
     const start = base.words[4]!.startMs;
-    // 200 ms after the hero starts the exit begins at +10 ms: a slice would last 90 ms, so it is cut at the exit.
-    expect(slicesOf(start + 200)!.toMs).toBe(start + 200 - 190);
-    // The exit begins before the hero is even live: no slices at all.
-    expect(slicesOf(start + 100)).toBeUndefined();
+    // The slices last 90 ms from the hero's lead (30 ms early) when the cue outlasts them.
+    expect(slicesOf(start + 200)!.toMs).toBe(start + 60);
+    // A cue ending 40 ms into its hero cuts them there.
+    expect(slicesOf(start + 40)!.toMs).toBe(start + 40);
+  });
+
+  test("a short tail compresses the exit after the last spoken word: no word collapses while it is spoken", () => {
+    const base = cues[1]!;
+    const last = base.words.at(-1)!;
+    const built = signalProgram.build(sceneInput([{ ...base, endMs: last.endMs + 40 }], { anchor: { xPct: 50, yPct: (1290 / 1920) * 100 } }));
+    const hero = built.pieces.find((piece) => piece.id === "signal:0:white")!;
+    expect(evaluatePiece(hero, last.endMs - 1).sy).toBe(1);
+    expect(hero.toMs).toBeLessThanOrEqual(last.endMs + 40);
+  });
+
+  test("a cue whose last word is spoken to its end leaves nothing alive past it", () => {
+    for (const base of cues) {
+      const last = base.words.at(-1)!;
+      const built = signalProgram.build(sceneInput([{ ...base, endMs: last.endMs }], { anchor: { xPct: 50, yPct: (1290 / 1920) * 100 } }));
+      expect(built.pieces.length).toBeGreaterThan(0);
+      expect(Math.max(...built.pieces.map((piece) => piece.toMs))).toBeLessThanOrEqual(last.endMs);
+    }
   });
 });

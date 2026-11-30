@@ -4,6 +4,7 @@ import { sampleFrames } from "../frames";
 import type { Piece, PathCmd, TextPiece } from "../scene";
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { balancedRows } from "../layout";
+import { type SceneCapabilities, sceneElements } from "../look";
 import { galleryScene, rowsOf } from "./gallery-layout";
 
 /**
@@ -43,6 +44,18 @@ export const TUNNEL_DEMO: DemoScript = {
 };
 
 const FACE: TextPiece["face"] = "Bricolage Grotesque";
+
+const ELEMENTS = sceneElements([
+  { id: "streaks", label: "Speed streaks" },
+  { id: "dashes", label: "Speed dashes" },
+]);
+const { element } = ELEMENTS;
+
+export const TUNNEL_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word and its streaks", accent: "Speed streaks", shadow: "Text glow" },
+};
 const SPACING = -0.02;
 const BODY = 104;
 const HERO_MAX = 280;
@@ -334,7 +347,7 @@ export const tunnelProgram = galleryScene("tunnel", 1290, (ctx) => {
       sx: [[streakFrom, 0.3], [streakFrom + streakFor * 0.6, 1, "out"], [end, 1]], sy: [[streakFrom, 1]], rz: [[streakFrom, (angle * 180) / Math.PI]],
       o: [[streakFrom, 0], [streakFrom + streakFor * 0.2, 1, "out"], [streakFrom + streakFor * 0.45, 1], [end, 0, "in"]],
     }, lime ? c.highlight : c.accent);
-    pieces.push({ ...shape, toMs: streakFrom + streakFor, origin: { dx: 0, dy: thick / 2 }, fill: { colour: lime ? c.highlight : c.accent, alpha: 0.55 } });
+    pieces.push({ ...shape, element: element("streaks"), toMs: streakFrom + streakFor, origin: { dx: 0, dy: thick / 2 }, fill: { colour: lime ? c.highlight : c.accent, alpha: 0.55 } });
   }
 
   // Beat 2, every cue: speed dashes shoot out beside the key word (or the last word of a cue without one). A row that fills
@@ -364,7 +377,7 @@ export const tunnelProgram = galleryScene("tunnel", 1290, (ctx) => {
       sx: [...held(0.25), [start + span * 0.6, 1, "out"], [end, 1]],
       o: [...held(0), [start + span * 0.15, 1, "out"], [start + span * 0.4, 1], [end, 0, "in"]],
     }, colour);
-    pieces.push({ ...shape, toMs: dashFrom + dashFor, fill: { colour, alpha: hasHero ? 0.95 : 0.6 }, origin: { dx: side > 0 || along === "y" ? 0 : length, dy: thick / 2 } });
+    pieces.push({ ...shape, element: element("dashes"), toMs: dashFrom + dashFor, fill: { colour, alpha: hasHero ? 0.95 : 0.6 }, origin: { dx: side > 0 || along === "y" ? 0 : length, dy: thick / 2 } });
   };
   if (dashFor >= 67) {
     let beside = 0;

@@ -5,7 +5,7 @@ import { Box, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
-import { brandTitleOrDefault, planUpgradeHighlight, sceneTemplateDefinitionSchema, type LogoPosition } from "@narriflow/validators";
+import { brandTitleOrDefault, planUpgradeHighlight, sceneTemplateDefinitionSchema } from "@narriflow/validators";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { useWorkspaceBootstrap } from "../../_components/usage";
@@ -104,12 +104,16 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
     // move starts one from the default captions, when the plan has room for another look.
     ...(looks.canEdit && !looks.saving && (looks.current || !looks.createBlocked)
       ? {
-          captions: (positionY: number) => looks.edit((input) => ({ ...input, captionPreset: { ...input.captionPreset, positionY } })),
-          title: (positionY: number) => looks.edit((input) => ({ ...input, title: { ...brandTitleOrDefault(input.title), positionY } })),
+          captions: (patch) => looks.edit((input) => ({ ...input, captionPreset: { ...input.captionPreset, ...patch } })),
+          title: ({ fontSize, ...patch }) =>
+            looks.edit((input) => {
+              const title = brandTitleOrDefault(input.title);
+              return { ...input, title: { ...title, ...patch, ...(fontSize === undefined ? {} : { style: { ...title.style, fontSize } }) } };
+            }),
         }
       : {}),
     ...(editAccess.mode === "edit" && editor.identity.logo
-      ? { logo: (position: LogoPosition) => void editor.editIdentity((identity) => (identity.logo ? { ...identity, logo: { ...identity.logo, position } } : identity)) }
+      ? { logo: (patch) => void editor.editIdentity((identity) => (identity.logo ? { ...identity, logo: { ...identity.logo, ...patch } } : identity)) }
       : {}),
   };
   const definitionOf = (id: string | null) => detail.scenes.find((scene) => scene.id === id)?.definition;
@@ -278,7 +282,7 @@ function MusicSection({ profile, canRemove, canAttach, attachUpgrade }: { profil
       : null;
   // The picker keeps one place in the tree (the header), so its dialog stays open while the first tracks arrive.
   return (
-    <Panel title="Music" action={picker}>
+    <Panel title="Music" count={profile.audio.length} action={picker}>
       {profile.audio.length === 0 ? (
         <Text fontSize="13px" color="fg.muted" mt="-2">
           New clips start with the brand&apos;s default track.

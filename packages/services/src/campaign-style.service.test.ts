@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_CAPTION_PRESET,
+  applyCaptionPresetLook,
+  captionPresetSchema,
+  getCaptionPresetById,
   EDITOR_DOCUMENT_VERSION,
   brandTemplateSnapshotSchema,
   editorDocumentSchema,
@@ -27,6 +30,7 @@ const document = editorDocumentSchema.parse({
       position: "top-left",
       opacity: 40,
       scalePct: 9,
+      center: { xPct: 20, yPct: 30 },
     },
     textLayers: [{ id: "keep", text: "Keep this layer" }],
   }),
@@ -80,6 +84,7 @@ describe("selection-scoped campaign style", () => {
       position: null,
       opacity: null,
       scalePct: null,
+      center: null,
     });
     expect(first.studioEdits.textLayers).toEqual(document.studioEdits.textLayers);
     expect(second).toBe(first);
@@ -89,8 +94,19 @@ describe("selection-scoped campaign style", () => {
     const logoOnly = brandTemplateSnapshotSchema.parse({ ...style, templateId: null, captionPreset: DEFAULT_CAPTION_PRESET });
     const applied = applyCampaignStyleChange(document, logoOnly, true);
     expect(applied.captionPreset).toEqual(document.captionPreset);
-    expect(applied.studioEdits.logo).toEqual({ enabled: true, position: null, opacity: null, scalePct: null });
+    expect(applied.studioEdits.logo).toEqual({ enabled: true, position: null, opacity: null, scalePct: null, center: null });
     // Apply Style never touches per-clip logo overrides.
     expect(applyCampaignStyleChange(document, style, false).studioEdits.logo).toEqual(document.studioEdits.logo);
+  });
+
+  test("a template over a customised Scene look keeps none of its look and still parses", () => {
+    const signal = { ...applyCaptionPresetLook(document.captionPreset, getCaptionPresetById("signal")!), sceneShadow: "glow" as const, sceneHidden: ["rule"] };
+    const sceneDocument = editorDocumentSchema.parse({ ...document, captionPreset: signal });
+    const headline = brandTemplateSnapshotSchema.parse({ ...style, captionPreset: getCaptionPresetById("headline")!.preset });
+    const applied = applyCampaignStyleChange(sceneDocument, headline, false).captionPreset;
+    expect(captionPresetSchema.safeParse(applied).success).toBe(true);
+    // A Scene size is in its template's units, so Headline takes its own (80).
+    expect(applied).toMatchObject({ dynamic: "headline", positionX: 42, positionY: 74, fontSize: 80 });
+    for (const key of ["scene", "presetId", "sceneShadow", "sceneHidden"] as const) expect(applied[key]).toBeUndefined();
   });
 });

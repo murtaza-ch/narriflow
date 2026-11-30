@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Clip, type Frames, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds, sceneBoundsOver } from "../scene";
 import { pathBounds, polygonPath, rectPath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Ledge (`samples/templates/m19-dropbar.js`, after Motion Array "Drop Bar Lower Thirds"): flat isometric label bars. A white slab
@@ -87,9 +88,24 @@ const ANCHOR_LINE = 1290;
 const FACE = "Anton" as const;
 const LS = 0.012;
 const OUT = 5;
-const INK = "#111111";
+/** The words and every keyline: the words are ink on the bars, so the bars are not an element. */
+const INK: SceneExtraColour = { id: "ink", label: "Text and keylines", default: "#111111" };
 /** The sample's red, nudged to clear 3:1 on the catalogue's yellow depth faces (`#E82D37` on `#FFD83A` is 3.1:1). */
 const STICKER_RED = "#E82D37";
+const ELEMENTS = sceneElements([
+  { id: "cube", label: "Cube sticker" },
+  { id: "ticks", label: "Pop ticks" },
+  { id: "dashes", label: "Speed dashes" },
+  { id: "popcorn", label: "Flying cubes" },
+]);
+const { element } = ELEMENTS;
+
+export const LEDGE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Bars", highlight: "Key word bar and depth", shadow: "Bar shadow" },
+  extraColours: [INK],
+};
 const TILTS = [-9, -7.2, -10.4, -8.2] as const;
 const STEPS = [1, 0.8, 1.1, 0.9] as const;
 const BODY = { size: 80, h: 112, dx: -15, dy: 19, pad: 30 } as const;
@@ -287,7 +303,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const paintedFrames = (from: number, to: number) => paintedFrameCount(from, to, fps);
   const rtl = cueDirection(cue) === "rtl";
   const m = rtl ? -1 : 1;
-  const texts = cue.words.map((word) => ledgeCase(word.text));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, ledgeCase));
+  const inkColour = sceneColour(input, INK);
   const seed = ledgeHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
   const rng = ledgeRng(seed);
   const turn = counters.cues++;
@@ -671,7 +688,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     to: number,
     track: Track,
     z: number,
-    paint: Pick<ShapePiece, "fill" | "stroke" | "shadows" | "clip">,
+    paint: Pick<ShapePiece, "fill" | "stroke" | "shadows" | "clip" | "element">,
   ): ShapePiece => {
     const placed = local(path, q);
     return { id: `ledge:${cueNumber}:${id}`, kind: "shape", z, fromMs: from, toMs: to, origin: placed.origin, path: placed.path, track, ...paint };
@@ -730,15 +747,15 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const edgeColour = bar.plan.hero ? input.colours.primary : input.colours.highlight;
     pieces.push(
       shape(`${barId}di`, moved(rectPath(0, h - half, depthW, bar.dy), bar.x, bar.y), origin, from, toMs, trackOf(sxDepth), z, {
-        fill: { colour: INK },
+        fill: { colour: inkColour },
         shadows: [{ dx: 0, dy: SHADOW.dy * bar.f, blur: SHADOW.blur * bar.f, colour: input.colours.shadow, alpha: SHADOW.alpha }],
       }),
       shape(`${barId}df`, moved(rectPath(0, h - half, depthW, bar.dy - bar.out), bar.x, bar.y), origin, from, toMs, trackOf(sxDepth), z + 2, { fill: { colour: edgeColour } }),
-      shape(`${barId}fi`, moved(rectPath(0, 0, bar.full, h), bar.x, bar.y), origin, from, toMs, trackOf(sxFace), z + 4, { fill: { colour: INK } }),
+      shape(`${barId}fi`, moved(rectPath(0, 0, bar.full, h), bar.x, bar.y), origin, from, toMs, trackOf(sxFace), z + 4, { fill: { colour: inkColour } }),
       shape(`${barId}ff`, moved(rectPath(0, bar.out, bar.full, h - 2 * bar.out), bar.x, bar.y), origin, from, toMs, trackOf(sxFace), z + 6, { fill: { colour: faceColour } }),
       shape(`${barId}cl`, moved(polygonPath([[0, half], [0, h - half], [bar.dx, h + bar.dy - half], [bar.dx, bar.dy + half]]), bar.x, bar.y), origin, from, toMs, plain(), z + 8, {
         fill: { colour: edgeColour },
-        stroke: { widthPx: bar.out, colour: INK },
+        stroke: { widthPx: bar.out, colour: inkColour },
       }),
     );
     const capPivot = (t: number) => ({ dx: width(t), dy: dropOf(t) });
@@ -746,7 +763,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     pieces.push(
       shape(`${barId}cr`, moved(polygonPath([[0, half], [0, h - half], [bar.dx, h + bar.dy - half], [bar.dx, h - half]]), bar.x, bar.y), origin, from, toMs, { ...capTrack, rz: [[from, tiltDeg]], o: fade(from) }, z + 9, {
         fill: { colour: edgeColour },
-        stroke: { widthPx: bar.out, colour: INK },
+        stroke: { widthPx: bar.out, colour: inkColour },
       }),
     );
     barInfo.push({ bar, width, dropOf, from, edges });
@@ -775,7 +792,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         face: FACE,
         sizePx: bar.size,
         letterSpacingEm: LS,
-        fill: INK,
+        fill: inkColour,
         anchor: "baseline-left",
         language: cue.language,
       } satisfies TextPiece);
@@ -800,11 +817,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const base = position(stickerAnchor, stickerFrom, toMs, (t) => ({ dx: 0, dy: stickerFall(t) }), edges);
     const scale = sampled(stickerPop, stickerFrom, toMs, edges, 0.002);
     const track: Track = { ...base, sx: scale, sy: scale, rz: sampled((t) => tiltDeg + m * (1 - stickerPop(t)) * -25, stickerFrom, toMs, edges, 0.05), o: fade(stickerFrom) };
-    const stroke = { widthPx: (OUT - 1) * k, colour: INK };
+    const stroke = { widthPx: (OUT - 1) * k, colour: inkColour };
     pieces.push(
-      shape("stk0", cube.depth, stickerAnchor, stickerFrom, toMs, track, zTop, { fill: { colour: input.colours.highlight }, stroke }),
-      shape("stk1", cube.front, stickerAnchor, stickerFrom, toMs, track, zTop + 1, { fill: { colour: input.colours.primary }, stroke }),
-      shape("stk2", moved(svgPath(ICONS[icon], 1.35 * k), stickerAnchor.x, stickerAnchor.y), stickerAnchor, stickerFrom, toMs, track, zTop + 2, { fill: { colour: STICKER_RED } }),
+      shape("stk0", cube.depth, stickerAnchor, stickerFrom, toMs, track, zTop, { fill: { colour: input.colours.highlight }, stroke, element: element("cube") }),
+      shape("stk1", cube.front, stickerAnchor, stickerFrom, toMs, track, zTop + 1, { fill: { colour: input.colours.primary }, stroke, element: element("cube") }),
+      shape("stk2", moved(svgPath(ICONS[icon], 1.35 * k), stickerAnchor.x, stickerAnchor.y), stickerAnchor, stickerFrom, toMs, track, zTop + 2, { fill: { colour: STICKER_RED }, element: element("cube") }),
     );
 
     // --- pop ticks: three keylined ticks burst off the cube as it lands ---
@@ -838,7 +855,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       pieces.push(
         shape(`tk${j}`, roundedRectPath(pivot.x - 10 * k, pivot.y - 4.5 * k, 20 * k, 9 * k, 4.5 * k), pivot, t0, to, tickTrack, zTop - 6, {
           fill: { colour: (j + turn) % 2 === 0 ? input.colours.highlight : input.colours.primary },
-          stroke: { widthPx: 3.5 * k, colour: INK },
+          stroke: { widthPx: 3.5 * k, colour: inkColour },
+          element: element("ticks"),
         }),
       );
     });
@@ -856,7 +874,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const range = bar.full + bar.dx;
     // Red on the depth face it sits on; where the brand colours make that face too close to red, ink.
     const depthColour = bar.plan.hero ? input.colours.primary : input.colours.highlight;
-    const dashColour = [STICKER_RED, INK, "#FFFFFF"].find((colour) => captionColourContrast(colour, depthColour) >= 3) ?? [STICKER_RED, INK, "#FFFFFF"].sort((a, b) => captionColourContrast(b, depthColour) - captionColourContrast(a, depthColour))[0]!;
+    const dashColour = [STICKER_RED, inkColour, "#FFFFFF"].find((colour) => captionColourContrast(colour, depthColour) >= 3) ?? [STICKER_RED, inkColour, "#FFFFFF"].sort((a, b) => captionColourContrast(b, depthColour) - captionColourContrast(a, depthColour))[0]!;
     const order = ledgeShuffle(count, rng);
     order.forEach((slot, j) => {
       // A very short bar (one letter) gets one narrower dash rather than none.
@@ -892,7 +910,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
           sx: popped,
           rz: [[t0, tiltDeg]],
           o: fade(t0),
-        }, band + 3, { fill: { colour: dashColour } }),
+        }, band + 3, { fill: { colour: dashColour }, element: element("dashes") }),
       );
     });
 
@@ -928,10 +946,10 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         rz: sampled((t) => tiltDeg + m * spin * flown(t), at, to, flightEdges, 0.05),
         o: sampled((t) => (1 - prog(t, at + 0.55 * dur, 0.45 * dur)) * fadeOut(t), at, to, flightEdges, 0.01),
       };
-      const stroke = { widthPx: 3 * bar.f, colour: INK };
+      const stroke = { widthPx: 3 * bar.f, colour: inkColour };
       pieces.push(
-        shape(`pc${j}d`, cube.depth, start, at, to, track, zTop - 4, { fill: { colour: depth }, stroke }),
-        shape(`pc${j}f`, cube.front, start, at, to, track, zTop - 3, { fill: { colour: face }, stroke }),
+        shape(`pc${j}d`, cube.depth, start, at, to, track, zTop - 4, { fill: { colour: depth }, stroke, element: element("popcorn") }),
+        shape(`pc${j}f`, cube.front, start, at, to, track, zTop - 3, { fill: { colour: face }, stroke, element: element("popcorn") }),
       );
     }
   }

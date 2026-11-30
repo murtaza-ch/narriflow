@@ -5,6 +5,7 @@ import { clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, sceneSpace, sh
 import { type ColourFrames, type Measure, type Piece, type ShapePiece, type TextPiece, mixColour, sceneBoundsAt } from "../scene";
 import { rectPath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Track (`samples/templates/50-track.js`): four cyan corner brackets lock onto each word as it is
@@ -64,8 +65,26 @@ const LOW = /[gjpqy]/;
 const LATIN = /[\p{Script=Latin}\p{N}]/u;
 
 const FLASH = "#FFFFFF";
-const CHIP_BG = { colour: "#030C11", alpha: 0.86 } as const;
-const CHIP_INK_ON_KEY = "#03141A";
+const CHIP_ALPHA = 0.86;
+const CHIP_BG: SceneExtraColour = { id: "readout-plate", label: "Readout plate", default: "#030C11" };
+const CHIP_INK_ON_KEY: SceneExtraColour = { id: "key-tag-text", label: "KEY tag text", default: "#03141A" };
+
+const ELEMENTS = sceneElements([
+  { id: "frame", label: "Tracking frame" },
+  { id: "readout", label: "Readout" },
+  { id: "scan", label: "Scan line" },
+]);
+const { element } = ELEMENTS;
+
+export const TRACK_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Tracking frame, readout and scan line", shadow: "Shadows" },
+  extraColours: [CHIP_BG, CHIP_INK_ON_KEY],
+};
 const SHADOW_TEXT = [
   { dx: 0, dy: 3, blur: 7, alpha: 0.62 },
   { dx: 0, dy: 1, blur: 1.5, alpha: 0.7 },
@@ -341,6 +360,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         pieces.push({
           id: `track:${cueNumber}:${corner.name}`,
           kind: "shape",
+          element: element("frame"),
           z: 2,
           fromMs,
           toMs,
@@ -384,7 +404,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           y1: y,
           y2: offsetFrames(y, chipHeight),
         };
-        const common = { fromMs: labelFrom, toMs: labelTo, clip };
+        const common = { fromMs: labelFrom, toMs: labelTo, clip, element: element("readout") };
         const shifted = (dx: number, dy: number): TextPiece["track"] => ({ x: offsetFrames(x, dx), y: offsetFrames(y, dy), o });
         const textBaseline = (CHIP.padTop + CHIP.baseline * CHIP.size) * u;
         pieces.push({
@@ -394,7 +414,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           z: 3,
           track: shifted(0, 0),
           path: roundedRectPath(0, 0, chipWidth, chipHeight, CHIP.radius * u),
-          fill: { colour: CHIP_BG.colour, alpha: CHIP_BG.alpha },
+          fill: { colour: sceneColour(input, CHIP_BG), alpha: CHIP_ALPHA },
         } satisfies ShapePiece);
         if (word.hero) {
           pieces.push({
@@ -432,7 +452,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
             face: MONO_FACE,
             sizePx: chipSize,
             letterSpacingEm: CHIP.ls,
-            fill: CHIP_INK_ON_KEY,
+            fill: sceneColour(input, CHIP_INK_ON_KEY),
             anchor: "baseline-left",
             language: null,
           } satisfies TextPiece);
@@ -451,6 +471,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           pieces.push({
             id: `track:${cueNumber}:scan`,
             kind: "shape",
+            element: element("scan"),
             z: 6,
             fromMs: scanFrom,
             toMs: scanTo,

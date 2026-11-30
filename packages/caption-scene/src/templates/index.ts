@@ -6,6 +6,7 @@ import { cueDirection, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { arcPath, centredRect, ellipsePath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, sceneElements } from "../look";
 
 /**
  * Index (`samples/templates/53-index.js`): when the speaker counts points ("three mistakes ... first,
@@ -84,6 +85,22 @@ const BODY_FACE = "Inter SemiBold" as const;
 const HERO_FACE = "Inter" as const;
 const NUMBER_FACE = "Unbounded" as const;
 const SLASH_FACE = "Inter" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "card", label: "Card" },
+  { id: "highlighter", label: "Highlighter" },
+  { id: "dial", label: "Number dial" },
+]);
+const { element } = ELEMENTS;
+
+export const INDEX_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and ring", highlight: "Highlighter, numbers and badge", accent: "Card", shadow: "Card shadow" },
+};
 
 const rounded = (value: number) => Math.round(value);
 
@@ -402,6 +419,7 @@ function build(input: SceneInput) {
       track,
       path,
       fill: { colour: card },
+      element: element("card"),
     });
     // Two bands (overlapping their corners by 2 px so no seam shows) and four discs make the rounded rect.
     pieces.push(
@@ -445,6 +463,7 @@ function build(input: SceneInput) {
       },
       path: roundedRectPath((-widest * u) / 2, (-tallest * u) / 2, widest * u, tallest * u, radius * u),
       fill: { colour: colours.shadow },
+      element: element("card"),
     });
   });
 
@@ -462,7 +481,7 @@ function build(input: SceneInput) {
     const scaleTrack = (from: number, to: number, extra: (t: number) => number = () => 1) => sampled((t) => dial.scale(t) * extra(t), de(from, to), 0.004);
     const disc = scaleTrack(fromMs, toMs);
     const shape = (id: string, z: number, path: ShapePiece["path"], track: ShapePiece["track"], paint: Pick<ShapePiece, "fill" | "stroke">, from = fromMs): void => {
-      pieces.push({ id: `index:dial:${id}`, kind: "shape", z, fromMs: from, toMs, track, path, ...paint });
+      pieces.push({ id: `index:dial:${id}`, kind: "shape", z, fromMs: from, toMs, track, path, ...paint, element: element("dial") });
     };
 
     // A blurred disc 10 px under the dial, at 30 % while the dial is at full size.
@@ -555,6 +574,7 @@ function build(input: SceneInput) {
           ...(alpha < 1 ? { fillAlpha: alpha } : {}),
           anchor: "baseline-left",
           language: null,
+          element: element("dial"),
         });
       text("d", String(digit), NUMBER_FACE, digitSize, digitLs, -rowW / 2, 1);
       if (!isTotal) text("s", slash, SLASH_FACE, slashSize, slashLs, -rowW / 2 + digitW + 3, 0.7);
@@ -563,6 +583,8 @@ function build(input: SceneInput) {
 
   // ── Words ──
   const lastOfRun = new Set(runs.map((run) => run.blocks[run.blocks.length - 1]!.number));
+  // Without the card the light text is drawn in the card's colour, so it does not vanish into the video.
+  const ink = ELEMENTS.hidden(input, "card") ? card : colours.primary;
   for (const block of blocks) {
     const { cue } = block;
     const fromMs = cue.startMs - 90;
@@ -581,7 +603,7 @@ function build(input: SceneInput) {
       const o = fadeFrames(fromMs, toMs, enterAt, exitAt, exitDur);
       // Minor words are the primary colour at 66 % (the sample's `rgba(255,255,255,0.66)`).
       const minorAlpha = word.role === "minor" && !item.ordinal && !item.hero ? MINOR_ALPHA : 1;
-      const fill = item.ordinal ? colours.highlight : colours.primary;
+      const fill = item.ordinal ? colours.highlight : ink;
       const base = `index:${block.number}:w${item.index}`;
       if (item.hero) {
         // Highlighter wipes left to right (an `out` ease on a straight line); the letters it has covered turn ink.
@@ -605,6 +627,7 @@ function build(input: SceneInput) {
           path: roundedRectPath(-barW / 2, -barH / 2, barW, barH, 0.1 * item.size * u),
           fill: { colour: colours.highlight },
           clip: { x1: [[fromMs, barLeft - 24 * u]], x2: wipe(barRight - spanPx, barRight), y1: [[fromMs, barTop - 30 * u]], y2: [[fromMs, barBottom + 30 * u]] },
+          element: element("highlighter"),
         });
         pieces.push(textPiece(`${base}`, 11, item, word.text, fill, 1, { x, y, o }, cue, u));
         pieces.push({
@@ -615,6 +638,8 @@ function build(input: SceneInput) {
             y1: [[fromMs, Y(item.top) - 40 * u]],
             y2: [[fromMs, Y(item.top) + (item.boxH + 40) * u]],
           },
+          element: element("highlighter"),
+          copy: true,
         });
       } else {
         pieces.push(textPiece(base, 11, item, word.text, fill, minorAlpha, { x, y, o }, cue, u));

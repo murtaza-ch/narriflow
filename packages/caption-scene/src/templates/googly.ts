@@ -8,6 +8,7 @@ import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace
 import type { Box, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, polygonPath, roundedRectPath, sparklePath, starPath } from "../shapes";
 import { hasTwoPaintedFrames, speechLaneSpace, speechWindows } from "./speech-layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Googly (`samples/templates/m27-googly.js`, after Motion Array "Creative Titles"): chunky hand-cut caps in white with a deep
@@ -92,7 +93,24 @@ const EXIT_DROP = 14;
 const EXIT_SHRINK = 0.12;
 /** The most a sparkle grows: `outBack(p, 3)` peaks at 1.25 of its size. */
 const SPARK_PEAK = 1.25;
-const INK = "#2A1740";
+/** The violet keyline of the caps, their hard drop, the sticker, the sparkles, the eyes and the confetti. */
+const INK: SceneExtraColour = { id: "keyline", label: "Keylines", default: "#2A1740" };
+
+const ELEMENTS = sceneElements([
+  { id: "sticker", label: "Sticker" },
+  { id: "sheen", label: "Sheen" },
+  { id: "sparkles", label: "Sparkles" },
+  { id: "eyes", label: "Googly eyes" },
+  { id: "confetti", label: "Confetti" },
+]);
+const { element } = ELEMENTS;
+
+export const GOOGLY_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and sparkles", highlight: "First sticker", accent: "First sticker pill" },
+  extraColours: [INK],
+};
 const SIMPLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}]+$/u;
 const PICTO = /\p{Extended_Pictographic}/u;
 
@@ -223,7 +241,7 @@ function layoutCue(cue: SceneCue, input: SceneInput, space: Space, wantEyes: boo
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
   const words = cue.words.map((word) => {
-    const text = toCaptionUpperCase(word.text, cue.language);
+    const text = sceneCase(input, word.text, (value) => toCaptionUpperCase(value, cue.language));
     const simple = SIMPLE.test(text) && !PICTO.test(text);
     return { text, simple, hero: word.role === "hero" };
   });
@@ -298,6 +316,7 @@ interface Sticker {
 function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: readonly Sticker[], confettiFrom: number, ctx: Ctx): Piece[] {
   const { input, fps, frameMs, space } = ctx;
   const { rtl, k, rows } = geo;
+  const ink = sceneColour(input, INK);
   const { dy, from, end, last } = plan;
   if (end <= from) return [];
   const pieces: Piece[] = [];
@@ -362,8 +381,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
       ),
       origin: { dx: cell.w / 2, dy: cy - baseline },
       text: cell.text, face: FACE, sizePx: size, letterSpacingEm: ls, fill: input.colours.primary,
-      stroke: { widthPx: STROKE_B * k, colour: INK },
-      shadows: [{ dx: 0, dy: DROP * k, blur: 0, colour: INK, alpha: 1 }],
+      stroke: { widthPx: STROKE_B * k, colour: ink },
+      shadows: [{ dx: 0, dy: DROP * k, blur: 0, colour: ink, alpha: 1 }],
       anchor: "baseline-left", language: cue.language,
     } satisfies TextPiece);
     // Anchor of a baseline-left text is its left edge, so the pivot x offset above is half the cell's width.
@@ -437,7 +456,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
       clip: { ...grow(plateFrom, to), y1: [[plateFrom, label.y1]], y2: [[plateFrom, label.y2]] },
       path: roundedRectPath(0, 0, W - 6 * k, H - 6 * k, 17 * k),
       origin: { dx: cx - (left + 3 * k), dy: cy - (top + 3 * k) },
-      fill: { colour: sticker.outer }, stroke: { widthPx: 6 * k, colour: INK },
+      fill: { colour: sticker.outer }, stroke: { widthPx: 6 * k, colour: ink },
+      element: element("sticker"),
     } satisfies ShapePiece);
 
     // Pill: opens from the leading edge with a little overshoot, cut by the plate's inner edge.
@@ -464,7 +484,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
         clip: { x1: [[pillStart, left + 6 * k]], x2: [[pillStart, right - 6 * k]], y1: [[pillStart, top]], y2: [[pillStart, top + H]] },
         path: roundedRectPath(0, 0, pillW - 5 * k, pillH - 5 * k, (pillH - 5 * k) / 2),
         origin: { dx: pillPivotX - pillAnchorX, dy: cy - (top + 22.5 * k) },
-        fill: { colour: sticker.pill }, stroke: { widthPx: 5 * k, colour: INK },
+        fill: { colour: sticker.pill }, stroke: { widthPx: 5 * k, colour: ink },
+        element: element("sticker"),
       } satisfies ShapePiece);
     }
 
@@ -500,16 +521,16 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
       clip: { ...stepFrames(), y1: [[typeStart, top - 40 * k]], y2: [[typeStart, top + H + 40 * k]] },
       origin: { dx: cx - textLeft, dy: inkCentre },
       text: cell.text, face: FACE, sizePx: size, letterSpacingEm: ls, fill: input.colours.primary,
-      stroke: { widthPx: STROKE_L * k, colour: INK },
+      stroke: { widthPx: STROKE_L * k, colour: ink },
       anchor: "baseline-left", language: cue.language,
     } satisfies TextPiece);
     // Fix the pivot: the text piece pivots on the label's centre while its anchor is its left edge.
     const textPiece = pieces[pieces.length - 1] as TextPiece;
     textPiece.track = { ...textPiece.track };
 
-    // Sheen: a white skewed bar crosses the label now and then, only inside the plate.
+    // Sheen: a white skewed bar crosses the label now and then, only inside the plate (none without the sticker).
     const crossFrom = done + 350;
-    for (let j = 0; ; j++) {
+    for (let j = 0; !ELEMENTS.hidden(input, "sticker"); j++) {
       const a = Math.round(crossFrom + j * 1300);
       const b = Math.min(a + 360, exitStart);
       if (a >= exitStart || paintedFrameCount(a, b, fps) < 3 || j > 12) break;
@@ -519,6 +540,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
         clip: { x1: [[a, left + 6 * k]], x2: [[a, right - 6 * k]], y1: [[a, top + 6 * k]], y2: [[a, top + H - 6 * k]] },
         path: roundedRectPath(0, 0, 46 * k, 190 * k, 0), origin: { dx: 23 * k, dy: 95 * k },
         fill: { colour: "#FFFFFF", alpha: 0.55 },
+        element: element("sheen"),
       } satisfies ShapePiece);
     }
 
@@ -534,7 +556,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
           rz: [[a, rotFrom], [Math.min(to - 1, a + 360), rotTo, "outExpo"]],
         },
         path: sparklePath(radius, radius, radius, 0.24), origin: { dx: radius, dy: radius },
-        fill: { colour: input.colours.primary }, stroke: { widthPx: strokePx, colour: INK },
+        fill: { colour: input.colours.primary }, stroke: { widthPx: strokePx, colour: ink },
+        element: element("sparkles"),
       };
     };
     const spark1 = sparkPiece(`googly:${n}:w${cell.at}spark1`, 24 * k, 4.8 * k, outer(W - 4 * k), top - 4 * k, Math.round(done - 20), -40 * dir, 12 * dir);
@@ -577,7 +600,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
             id: `googly:${n}:w${cell.at}eye${j}`, kind: "shape", z: zBase + 1, fromMs: eyeFrom, toMs: to,
             track: trackOf({ x: () => px, y: (t) => py + rise(t) + drop(t), sx: shrink, sy: (t) => squash(t) * shrink(t), o: fade }, eyeFrom, to, blinkEdges),
             path: ellipsePath(26.5 * s, 30.5 * s, 26.5 * s, 30.5 * s), origin: { dx: 26.5 * s, dy: 37.1 * s },
-            fill: { colour: "#FFFFFF" }, stroke: { widthPx: 5 * s, colour: INK },
+            fill: { colour: "#FFFFFF" }, stroke: { widthPx: 5 * s, colour: ink },
+            element: element("eyes"),
           } satisfies ShapePiece);
           const lx: Fn = (t) => Math.sin(look(t) * 1.1 + j * 0.15) * 9 * s * shrink(t);
           const ly: Fn = (t) => (4 + Math.cos(look(t) * 0.8) * 5) * s * shrink(t);
@@ -588,7 +612,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
               eyeFrom, to, blinkEdges,
             ),
             path: ellipsePath(12 * s, 14 * s, 12 * s, 14 * s), origin: { dx: 9 * s, dy: 14.6 * s },
-            fill: { colour: INK },
+            fill: { colour: ink },
+            element: element("eyes"),
           } satisfies ShapePiece);
         }
       }
@@ -661,7 +686,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
           id: `googly:${n}:confetti${i}`, kind: "shape", z: zBase + 9, fromMs: c0, toMs: c1,
           track: { ...trackOf({ x, y, sx: s, sy: s, o }, c0, c1, [c0, c0 + pop, c0 + flyMs, fadeAt, c1]), rz: [[c0, 0], [c1, spin, "out"]] },
           path, origin: { dx: half, dy: half },
-          fill: { colour }, stroke: { widthPx: 4 * k, colour: INK },
+          fill: { colour }, stroke: { widthPx: 4 * k, colour: ink },
+          element: element("confetti"),
         } satisfies ShapePiece);
       });
     }
@@ -701,7 +727,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
           t0, to, [t0, t0 + 220, t0 + 360, ...pulses.flatMap((a) => [a, a + 420]), ...exitEdges],
         ),
         path: sparklePath(radius, radius, radius, 0.24), origin: { dx: radius, dy: radius },
-        fill: { colour: input.colours.primary }, stroke: { widthPx: 3 * k, colour: INK },
+        fill: { colour: input.colours.primary }, stroke: { widthPx: 3 * k, colour: ink },
+        element: element("sparkles"),
       } satisfies ShapePiece);
     });
   }

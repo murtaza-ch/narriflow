@@ -2,8 +2,9 @@ import type { DemoScript } from "../demo";
 import { countUpText, parseNumberInWord } from "../detect";
 import { type Ease, type Frames, EASES, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, endAtCue, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Piece, ShapePiece, TextPiece } from "../scene";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { rectPath } from "../shapes";
 
 /**
@@ -49,11 +50,43 @@ const HERO_FACE = "Archivo Black" as const;
 const SMALL_LS = -0.015;
 const HERO_LS = -0.01;
 const SHADOW = { dx: 0, dy: 8, blur: 9, alpha: 0.22 } as const;
-const WHITE = "#FFFFFF";
+/** The ink of words on the hero and tail plates (and every word once the plates are hidden), and the count's rule. */
+const PLATE_INK: SceneExtraColour = { id: "plate-ink", label: "Hero and tail text", default: "#FFFFFF" };
+const RULE: SceneExtraColour = { id: "rule", label: "Count rule", default: "#FFFFFF" };
+
+const ELEMENTS = sceneElements([
+  { id: "plates", label: "Plates" },
+  { id: "bar", label: "Side bar" },
+  { id: "rule", label: "Count rule" },
+]);
+const { element } = ELEMENTS;
+
+export const BULLETIN_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [SMALL_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Plates", highlight: "Hero plate and bar", accent: "Tail plates and text", shadow: "Plate shadow" },
+  extraColours: [PLATE_INK, RULE],
+};
+
 /** Baseline of a `line-height: 1.12` Inter Tight line box, em from its top (Chrome floors it to a whole px: 55 at 60, 60 at 66). */
 const BASELINE_EM = 0.9238;
 /** The sample's exit: the bottom plate leaves first, 30 ms apart, each wipe 110 ms, inside the last 200 ms; the bar shrinks last. */
 const EXIT = { from: 200, step: 30, wipe: 110, bar: 100 } as const;
+type Exit = { readonly [K in keyof typeof EXIT]: number };
+
+/**
+ * The exit of a cue whose last word is spoken until `lastSpokenMs`: the sample's, compressed into the cue's tail when that is
+ * shorter than the exit (real speech often runs to the cue's end), so no plate leaves while a word is spoken.
+ */
+export function bulletinExit(endMs: number, lastSpokenMs: number): Exit {
+  const scale = Math.min(1, Math.max(0, endMs - lastSpokenMs) / EXIT.from);
+  if (scale === 1) return EXIT;
+  const at = (ms: number) => Math.max(1, Math.round(ms * scale));
+  return { from: Math.round(EXIT.from * scale), step: Math.round(EXIT.step * scale), wipe: at(EXIT.wipe), bar: at(EXIT.bar) };
+}
 /** Rows of a no-hero cue split in two once it has more characters than this (the sample's rule). */
 const SOLO_SPLIT_CHARS = 16;
 const FRAME_FPS = 30;
@@ -91,14 +124,14 @@ export function bulletinCounter(text: string): Counter | null {
 const frameMs = (n: number) => Math.round((n * 1000) / FRAME_FPS);
 
 /** The sample's wipe: the share of a plate that shows at `t`, a plate whose first word starts at `startMs`, in a cue ending at `endMs`. */
-export function bulletinPlateVisible(t: number, startMs: number, outAtMs: number): number {
+export function bulletinPlateVisible(t: number, startMs: number, outAtMs: number, exit: Exit = EXIT): number {
   const wipeIn = EASES.outExpo(prog(t, startMs - EARLY, WIPE));
-  const wipeOut = EASES.in(prog(t, outAtMs, EXIT.wipe));
+  const wipeOut = EASES.in(prog(t, outAtMs, exit.wipe));
   return Math.max(0, wipeIn - wipeOut);
 }
 
 /** When plate `index` of `count` starts to leave a cue that ends at `endMs`. */
-export const bulletinPlateOutAt = (endMs: number, index: number, count: number) => endMs - EXIT.from + (count - 1 - index) * EXIT.step;
+export const bulletinPlateOutAt = (endMs: number, index: number, count: number, exit: Exit = EXIT) => endMs - exit.from + (count - 1 - index) * exit.step;
 
 /**
  * `fn` over `edges` (ms where a window starts or ends) as keyframes: an interval becomes one eased segment when `fn` follows
@@ -229,7 +262,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   // The hero: caps uppercased, plate fixed at the width of the final value; it shrinks for a word wider than a plate.
   const heroWord = heroAt < 0 ? null : cue.words[heroAt]!;
   const counter = heroWord ? bulletinCounter(heroWord.text) : null;
-  const heroFinal = heroWord ? (counter ? counter.at(1) : heroWord.text).toUpperCase() : "";
+  const heroFinal = heroWord ? sceneCase(input, counter ? counter.at(1) : heroWord.text) : "";
   let heroS = HERO;
   const heroInk = () => {
     const box = measureBox(heroFinal, HERO_FACE, heroS * u, HERO_LS);
@@ -243,10 +276,15 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const heroPx = heroS * u;
   const heroCap = heroWord ? -input.measure("H", HERO_FACE, heroPx, 0).inkTop : 0;
   const heroInkH = Math.round(heroCap);
+  // The plate fits caps sitting on the baseline, with the bottom pad below it. Ink that stays inside the pad (Q, a comma,
+  // brackets) leaves the plate as drawn; a face or case it was not drawn for (Caveat Brush, a lowercase hero) can pass it, and
+  // the plate and its clip then grow to the word's measured ink bottom plus a small margin instead of cutting descenders.
+  const heroBelow = heroWord ? input.measure(heroFinal, HERO_FACE, heroPx, HERO_LS).inkBottom : 0;
+  const heroDescent = heroBelow > HERO_PAD.bottom * u ? heroBelow - HERO_PAD.bottom * u + 8 * u : 0;
 
   // Stack the plates like the sample's flex column; the block is centred on the anchor line.
   const pad = (s: number) => ({ top: Math.round(0.22 * s) * u, bottom: Math.round(0.26 * s) * u });
-  const heights = rows.map((row) => (row.kind === "hero" ? HERO_PAD.top * u + heroInkH + HERO_PAD.bottom * u : pad(sizeS).top + 1.12 * small + pad(sizeS).bottom));
+  const heights = rows.map((row) => (row.kind === "hero" ? HERO_PAD.top * u + heroInkH + HERO_PAD.bottom * u + heroDescent : pad(sizeS).top + 1.12 * small + pad(sizeS).bottom));
   const blockHeight = heights.reduce((a, b) => a + b, 0);
   const blockTop = space.y(ANCHOR_LINE) - blockHeight / 2;
   let cursor = blockTop;
@@ -279,27 +317,32 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   });
 
   const endMs = cue.endMs;
+  const exit = bulletinExit(endMs, Math.max(...cue.words.map((word) => word.endMs)));
   const count = plates.length;
   const colours = input.colours;
   const fillOf = (kind: Kind) => (kind === "hero" ? colours.highlight : kind === "tail" ? colours.accent : colours.primary);
-  const inkOf = (kind: Kind) => (kind === "hero" || kind === "tail" ? WHITE : colours.accent);
+  // Without plates every word is drawn in the plate ink, so lead words in the accent colour do not vanish into the video.
+  const platesHidden = ELEMENTS.hidden(input, "plates");
+  const plateInk = sceneColour(input, PLATE_INK);
+  const inkOf = (kind: Kind) => (kind === "hero" || kind === "tail" || platesHidden ? plateInk : colours.accent);
   const shadow = [{ dx: SHADOW.dx * u, dy: SHADOW.dy * u, blur: SHADOW.blur * u, colour: colours.shadow, alpha: SHADOW.alpha }];
   const zOf = (role: number) => cueNumber * 4 + role;
   const pieces: Piece[] = [];
 
   // Plates: a rectangle scaled about its left edge by the wipe, so its shadow follows the visible part as the sample's does.
   const platePieces = plates.map((plate, index) => {
-    const outAt = bulletinPlateOutAt(endMs, index, count);
-    const visible = (t: number) => bulletinPlateVisible(t, plate.start, outAt);
+    const outAt = bulletinPlateOutAt(endMs, index, count, exit);
+    const visible = (t: number) => bulletinPlateVisible(t, plate.start, outAt, exit);
     const from = plate.start - EARLY + 1;
-    const to = outAt + EXIT.wipe;
-    const sx = fitFrames(visible, [plate.start - EARLY, plate.start - EARLY + WIPE, outAt, outAt + EXIT.wipe], 0.002);
+    const to = outAt + exit.wipe;
+    const sx = fitFrames(visible, [plate.start - EARLY, plate.start - EARLY + WIPE, outAt, outAt + exit.wipe], 0.002);
     return { plate, index, from, to, sx };
   }).filter((entry) => entry.to > entry.from);
   for (const { plate, index, from, to, sx } of platePieces) {
     pieces.push({
       id: `bulletin:${cueNumber}:plate${index}`,
       kind: "shape",
+      element: element("plates"),
       z: zOf(0),
       fromMs: from,
       toMs: to,
@@ -324,13 +367,14 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       });
       return value;
     };
-    const shrink = (t: number) => EASES.in(prog(t, endMs - EXIT.bar, EXIT.bar));
+    const shrink = (t: number) => EASES.in(prog(t, endMs - exit.bar, exit.bar));
     const scaleY = (t: number) => (reach(t) / blockHeight) * (1 - shrink(t));
     const barFrom = Math.min(...platePieces.map((entry) => entry.from));
-    const edges = [...plates.flatMap((plate) => [plate.start - EARLY, plate.start - EARLY + BAR_GROW]), endMs - EXIT.bar, endMs].filter((edge) => edge >= barFrom - 1 && edge <= endMs);
+    const edges = [...plates.flatMap((plate) => [plate.start - EARLY, plate.start - EARLY + BAR_GROW]), endMs - exit.bar, endMs].filter((edge) => edge >= barFrom - 1 && edge <= endMs);
     pieces.push({
       id: `bulletin:${cueNumber}:bar`,
       kind: "shape",
+      element: element("bar"),
       z: zOf(0),
       fromMs: barFrom,
       toMs: endMs,
@@ -386,7 +430,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       }
       // One piece per displayed value, changing at export frame times: the sample rewrites the text every frame.
       const countMs = spoken.endMs - spoken.startMs + 250;
-      const textAt = (t: number) => countOf.at(EASES.out(prog(t, spoken.startMs, countMs))).toUpperCase();
+      const textAt = (t: number) => sceneCase(input, countOf.at(EASES.out(prog(t, spoken.startMs, countMs))));
       const steps: { at: number; text: string }[] = [{ at: wordFrom, text: textAt(wordFrom) }];
       for (let n = Math.floor((wordFrom * FRAME_FPS) / 1000); frameMs(n) < to; n++) {
         const at = frameMs(n);
@@ -413,18 +457,20 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         pieces.push({
           id: `bulletin:${cueNumber}:rule`,
           kind: "shape",
+          element: element("rule"),
           z: zOf(1),
           fromMs: ruleFrom,
           toMs: to,
           track: { x: [[ruleFrom, plate.left]], y: [[ruleFrom, plate.top + plate.height - RULE_HEIGHT * u]], sx: [[ruleStart, 0], [ruleStart + countMs, 1, "out"]] },
           clip: clipOf(ruleFrom, to),
           path: rectPath(0, 0, plate.width, RULE_HEIGHT * u),
-          fill: { colour: WHITE },
+          fill: { colour: sceneColour(input, RULE) },
         } satisfies ShapePiece);
       }
     }
   }
-  return clampToSafeArea(pieces, space.safe, input.measure);
+  // A zero tail compresses the exit to 1 ms; nothing outlives the cue.
+  return endAtCue(clampToSafeArea(pieces, space.safe, input.measure), cue.endMs);
 }
 
 export const bulletinProgram: SceneProgram = {

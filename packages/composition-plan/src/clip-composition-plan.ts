@@ -586,6 +586,9 @@ export interface CompositionLogoVisualLayer {
   readonly activeRange: CompositionActiveRange;
   readonly destination: CompositionRect;
   readonly position: LogoPosition;
+  /** A free placement: the logo's centre in percent of the output frame. Set,
+   *  it wins over `position` and `margin`. */
+  readonly center: { readonly xPct: number; readonly yPct: number } | null;
   readonly margin: typeof LOGO_MARGIN;
   readonly widthPx: number;
   readonly rotationDeg: 0;
@@ -4210,6 +4213,7 @@ function visualLayersForTarget(input: {
       activeRange: { startSec: 0, endSec: duration },
       destination,
       position: logo.settings.position,
+      center: logo.settings.center,
       margin: LOGO_MARGIN,
       widthPx: Math.max(
         40,

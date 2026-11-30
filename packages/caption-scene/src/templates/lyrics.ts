@@ -6,6 +6,7 @@ import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, ro
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, sceneElements } from "../look";
 
 /**
  * Lyrics (`samples/templates/20-lyrics.js`): the lyric view of a music app. The cue before and the cue
@@ -58,6 +59,18 @@ const LEAD = 120;
 const FEATHER = 20;
 const FACE = "Inter Tight Bold" as const;
 const LETTER_SPACING = -0.022;
+
+const ELEMENTS = sceneElements([
+  { id: "glow", label: "Key word glow" },
+  { id: "dots", label: "Pause dots" },
+]);
+const { element } = ELEMENTS;
+
+export const LYRICS_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", shadow: "Shadow" },
+};
 const COLUMN_GAP_EM = 0.24;
 const LIFT = 4;
 const DOT = 34;
@@ -345,6 +358,8 @@ function buildLyrics(input: SceneInput): Piece[] {
       /** The wipe: the fill's edge in px from the left of the run, as a function of time. */
       readonly wipe?: (t: number) => number;
       readonly edges: readonly number[];
+      /** The feather and the glow are copies of the word; the glow is also hideable. */
+      readonly role?: Pick<TextPiece, "copy" | "element">;
     }): TextPiece | null => {
       const alpha = (t: number) => rootO(t) * pose(item, t).o * spec.opacity(t);
       const span = visibleSpan(alpha, spec.from, spec.to);
@@ -359,6 +374,7 @@ function buildLyrics(input: SceneInput): Piece[] {
       const piece: TextPiece = {
         id: spec.id,
         kind: "text",
+        ...spec.role,
         z: Z[spec.layer],
         fromMs: a,
         toMs: b,
@@ -416,13 +432,13 @@ function buildLyrics(input: SceneInput): Piece[] {
       push(make({ ...common, id: `lyrics:${cue.index}:w${at}:base`, layer: "base", from, to: Math.min(to, word.endMs), fill: input.colours.primary, opacity: baseAlpha, shadows: shadowed }));
       // The fill's edge is `-FEATHER` px at the word's start and the word's width at its end; it is invisible until it is past 0.
       const edge = (t: number) => lerp(-FEATHER, w, clamp((t - startMs) / dur));
-      push(make({ ...common, id: `lyrics:${cue.index}:w${at}:feather`, layer: "feather", from: Math.max(from, startMs), to: Math.min(to, word.endMs), fill: fillColour, opacity: () => 0.5, wipe: (t) => edge(t) + FEATHER }));
+      push(make({ ...common, id: `lyrics:${cue.index}:w${at}:feather`, layer: "feather", from: Math.max(from, startMs), to: Math.min(to, word.endMs), fill: fillColour, opacity: () => 0.5, wipe: (t) => edge(t) + FEATHER, role: { copy: true } }));
       const fillFrom = Math.max(from, startMs + (dur * FEATHER) / (w + FEATHER));
       push(make({ ...common, id: `lyrics:${cue.index}:w${at}:fill`, layer: "fill", from: fillFrom, to, fill: fillColour, opacity: () => 1, ...(hero ? {} : { shadows: shadowed }), wipe: edge }));
       if (hero) {
         const glowAlpha = (t: number) => 0.85 * settledOut(prog(t, word.endMs - 120, 420));
         push(
-          make({ ...common, id: `lyrics:${cue.index}:w${at}:glow`, layer: "glow", from: Math.max(from, word.endMs - 120), to, fill: input.colours.highlight, opacity: glowAlpha, shadows: shadows(GLOWS, input.colours.highlight) }),
+          make({ ...common, id: `lyrics:${cue.index}:w${at}:glow`, layer: "glow", from: Math.max(from, word.endMs - 120), to, fill: input.colours.highlight, opacity: glowAlpha, shadows: shadows(GLOWS, input.colours.highlight), role: { element: element("glow"), copy: true } }),
         );
       }
     });
@@ -487,6 +503,7 @@ function dotPieces(dots: DotsItem, input: SceneInput, context: DotContext): Shap
     out.push({
       id: `lyrics:${dots.after}:dot${index}`,
       kind: "shape",
+      element: element("dots"),
       z: Z.dots,
       fromMs: from,
       toMs: to,

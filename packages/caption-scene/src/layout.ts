@@ -168,6 +168,11 @@ export function shiftPiece<P extends Piece>(piece: P, dx: number, dy: number): P
   return { ...piece, track, ...(clip ? { clip } : {}) };
 }
 
+/** A cue's pieces ending by `endMs`: a piece alive past it is cut there, one that would only start after it is dropped. */
+export function endAtCue<P extends Piece>(pieces: readonly P[], endMs: number): P[] {
+  return pieces.flatMap((piece) => (piece.toMs <= endMs ? [piece] : piece.fromMs < endMs ? [{ ...piece, toMs: endMs }] : []));
+}
+
 /**
  * Shifts a cue's pieces together, by one fixed amount, until everything they ever draw (the union
  * of their boxes over the cue's whole window) is inside `safe`. Never scales: a group wider than the

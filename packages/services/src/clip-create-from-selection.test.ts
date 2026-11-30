@@ -357,7 +357,7 @@ describe("planStudioEditsForClipFromSelection", () => {
         ducking: true,
       },
       sourceAudio: { volume: 80, muted: false },
-      logo: { enabled: true, position: null, opacity: null, scalePct: null },
+      logo: { enabled: true, position: null, center: null, opacity: null, scalePct: null },
     };
 
     const result = planStudioEditsForClipFromSelection(sourceStudioEdits);

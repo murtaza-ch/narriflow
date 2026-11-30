@@ -24,7 +24,7 @@ import { LookGallery } from "../../_shared/look-gallery";
 import { StyleThumb } from "../../_shared/style-thumb";
 import { type BrandData, failureMessage, useBrandApi, useIntent } from "../_components/brand-api";
 import { BrandFontsProvider } from "../_components/brand-fonts";
-import { CoverChip, Panel, plural } from "../_components/brand-kit-ui";
+import { CoverChip, Panel } from "../_components/brand-kit-ui";
 import type { PreviewLook } from "../_components/brand-look-preview";
 import { LookControls } from "../_components/look-controls";
 import {
@@ -425,11 +425,13 @@ export function LooksSection({ ctl, detail, attachUpgrade }: { ctl: StudioLooks;
   }
 
   return (
-    <Panel title="Looks" action={newLook || adder ? <Flex gap="2">{adder}{newLook}</Flex> : null}>
-      <Text fontSize="13px" color="fg.muted" mt="-2">
-        {plural(ctl.looks.length, "look")}
-        {defaultLook ? ` · new projects use ${defaultLook.name}` : ctl.canEdit ? " · make one the default from its menu" : ""}
-      </Text>
+    <Panel title="Looks" count={ctl.looks.length} action={newLook || adder ? <Flex gap="2">{adder}{newLook}</Flex> : null}>
+      {/* The Default chip names the default look; only its absence needs a word. */}
+      {!defaultLook && ctl.canEdit ? (
+        <Text fontSize="13px" color="fg.muted" mt="-2">
+          Make one the default from its menu.
+        </Text>
+      ) : null}
       {limitNote}
       {ctl.restored ? <RestoredNote onDiscard={ctl.discardRestored} disabled={ctl.saving} /> : null}
       <Grid templateColumns="repeat(auto-fill, minmax(104px, 1fr))" gap="3" rowGap="4">
@@ -445,6 +447,7 @@ export function LooksSection({ ctl, detail, attachUpgrade }: { ctl: StudioLooks;
             thumb={<StyleThumb preset={newDraft.input.captionPreset} seed={newDraft.input.name} imageSizes="120px" />}
           />
         ) : null}
+        {ctl.canEdit && !ctl.createBlocked && !newDraft ? <NewLookTile onClick={() => ctl.chooseFromGallery("new")} /> : null}
       </Grid>
       {ctl.editorOpen && ctl.draft ? <LookEditor ctl={ctl} draft={ctl.draft} detail={detail} /> : null}
     </Panel>
@@ -542,6 +545,39 @@ function LookTile({ ctl, look, profileId }: { ctl: StudioLooks; look: Look; prof
       />
       {dialog}
     </>
+  );
+}
+
+/** The tile after the looks that starts another, so the row reads as a set rather than one card on its own. */
+function NewLookTile({ onClick }: { onClick: () => void }) {
+  return (
+    <Stack gap="1.5" minW="0">
+      <chakra.button
+        type="button"
+        onClick={onClick}
+        display="flex"
+        flexDirection="column"
+        alignItems="center"
+        justifyContent="center"
+        gap="2"
+        aspectRatio={9 / 16}
+        borderRadius="l2"
+        bg="bg.soft"
+        color="fg.muted"
+        fontSize="12.5px"
+        fontWeight="500"
+        cursor="pointer"
+        transition="background 150ms ease, color 150ms ease"
+        _hover={{ bg: "bg.softHover", color: "fg" }}
+        _focusVisible={{ outline: "2px solid", outlineColor: "accent.solid", outlineOffset: "2px" }}
+      >
+        <Flex boxSize="8" align="center" justify="center" borderRadius="full" bg="bg.softHover" color="fg">
+          <Plus size={15} />
+        </Flex>
+        New look
+      </chakra.button>
+      <Box h="6" />
+    </Stack>
   );
 }
 
