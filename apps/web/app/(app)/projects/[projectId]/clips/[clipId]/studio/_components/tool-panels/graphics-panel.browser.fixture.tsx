@@ -24,6 +24,8 @@ const studio = {
   seekTo: mock((_t: number) => {}),
   captionLayers: [],
   captionSceneCuts: [],
+  // A new object per read: a pending placement always finds the document changed and leaves the graphic put.
+  getEditorDocument: () => ({}),
   aspectRatio: "9:16",
 };
 const openUpgrade = mock((_prompt: unknown) => {});

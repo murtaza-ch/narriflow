@@ -174,6 +174,9 @@ export function pieceRole(piece: Piece): "word" | "copy" | "element" | "shade" |
 
 export const isWordPiece = (piece: Piece): piece is TextPiece => piece.kind === "text" && piece.element === undefined && !piece.copy && !piece.shade;
 
+/** A piece the look dresses with a shade and an outline copy: a word, or a copy marked as its word's visible `ink`. */
+export const isDressedPiece = (piece: Piece): piece is TextPiece => piece.kind === "text" && !piece.shade && ((piece.element === undefined && !piece.copy) || piece.ink === true);
+
 /** A template outline: a stroke whose colour differs from the fill on a filled word or copy (glyph weight and hollow designs stay). */
 function hasTemplateOutline(piece: TextPiece): boolean {
   return piece.stroke !== undefined && (piece.fillAlpha ?? 1) !== 0 && piece.stroke.colour.toUpperCase() !== piece.fill.toUpperCase();
@@ -196,7 +199,7 @@ const groupOf = (piece: Piece) => `${cueOf(piece)}\0${piece.z}`;
  * the same place by both.
  */
 function shadePiece(word: TextPiece, shadow: Shadow, id: string, bandPx: number): TextPiece {
-  const { shadows: _shadows, stroke: _stroke, track, ...rest } = word;
+  const { shadows: _shadows, stroke: _stroke, ink: _ink, track, ...rest } = word;
   const { colour: _colour, ...motion } = track;
   const origin = word.origin ?? { dx: 0, dy: 0 };
   const o: Frames = motion.o ? motion.o.map(([t, value, ease]) => (ease ? [t, value * shadow.alpha, ease] : [t, value * shadow.alpha])) : [[word.fromMs, shadow.alpha]];
@@ -218,7 +221,7 @@ function shadePiece(word: TextPiece, shadow: Shadow, id: string, bandPx: number)
 
 /**
  * The look over a built scene. Hidden elements are dropped. A set outline strips the template outlines of words and copies, and a
- * width adds one stroke-only copy of each word under the cue's word fills. A set shadow drops the template's word shadows and its
+ * width adds one stroke-only copy of each word under the cue's word fills. A copy marked `ink` is dressed as a word. A set shadow drops the template's word shadows and its
  * shadow pieces and, for a kind, adds one shadow piece per filled word. Shadows and outline copies are pieces placed at the head of
  * their cue's layer (just before its first word): shadows, then outline copies, then the words, so every renderer paints them in
  * that order. With an outline drawn, the template's own word shadows become such pieces too (the outline copy sits between them
@@ -249,12 +252,13 @@ export function applySceneLook(scene: CaptionScene, paint: SceneLookPaint | unde
       continue;
     }
     const word = piece.element === undefined && !piece.copy && !piece.shade;
+    const dressed = isDressedPiece(piece);
     let next: TextPiece = piece;
     if (outline !== undefined && (word || piece.copy) && hasTemplateOutline(piece)) {
       const { stroke: _stroke, ...rest } = next;
       next = rest;
     }
-    if (word) {
+    if (dressed) {
       const group = groupOf(piece);
       const filled = (piece.fillAlpha ?? 1) !== 0;
       const band = (drawn?.widthPx ?? 0) + (next.stroke?.widthPx ?? 0);
@@ -273,7 +277,7 @@ export function applySceneLook(scene: CaptionScene, paint: SceneLookPaint | unde
       }
       for (const [at, template] of (own ?? []).entries()) add(shades, group, shadePiece(next, template, `${piece.id}:look-shade${at}`, band));
       if (drawn) {
-        const { shadows: _shadows, track, ...rest } = next;
+        const { shadows: _shadows, ink: _ink, track, ...rest } = next;
         const { colour: _colour, ...motion } = track;
         add(copies, group, { ...rest, id: `${piece.id}:look-outline`, track: motion, copy: true, fill: drawn.colour, fillAlpha: 0, stroke: { widthPx: drawn.widthPx + (next.stroke?.widthPx ?? 0), colour: drawn.colour } });
       }
@@ -284,7 +288,7 @@ export function applySceneLook(scene: CaptionScene, paint: SceneLookPaint | unde
   if (shades.size === 0 && copies.size === 0) return changed ? { ...scene, pieces: kept } : scene;
   const pieces: Piece[] = [];
   for (const piece of kept) {
-    if (isWordPiece(piece)) {
+    if (isDressedPiece(piece)) {
       const group = groupOf(piece);
       const before = [...(shades.get(group) ?? []), ...(copies.get(group) ?? [])];
       if (before.length > 0) {

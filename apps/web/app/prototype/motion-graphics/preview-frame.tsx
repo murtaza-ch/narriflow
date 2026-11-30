@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { evaluatePiece, memoMeasure, type Box, type Measure, type Piece } from "@narriflow/caption-scene";
 import { buildMotionGraphic } from "@narriflow/motion-graphics";
 import { findMotionGraphicTemplate, motionGraphicTemplateDurationSec } from "@narriflow/validators";
-import { MOTION_GRAPHIC_PREVIEW_BACKDROPS, MOTION_GRAPHIC_PREVIEW_FRAME, motionGraphicPreviewBackground, motionGraphicPreviewCrop, motionGraphicPreviewTimes } from "../../(app)/_shared/motion-graphic-preview-frame";
+import { MOTION_GRAPHIC_PREVIEW_BACKDROP, MOTION_GRAPHIC_PREVIEW_FRAME, motionGraphicPreviewCrop, motionGraphicPreviewTimes } from "../../(app)/_shared/motion-graphic-preview-frame";
 import type { CaptionTimeSource } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter";
 import { CaptionSceneLayers, canvasMeasure, type MeasuredScene } from "../../(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
 
@@ -121,7 +121,7 @@ export function GraphicPreviewFrame({ templateId }: { templateId: string }) {
     <div style={{ padding: 0, margin: 0, background: "#000" }}>
       <div
         data-preview-frame
-        style={{ position: "relative", overflow: "hidden", width: frame.width, height: frame.height, background: motionGraphicPreviewBackground(MOTION_GRAPHIC_PREVIEW_BACKDROPS[template.category]) }}
+        style={{ position: "relative", overflow: "hidden", width: frame.width, height: frame.height, background: MOTION_GRAPHIC_PREVIEW_BACKDROP }}
       >
         {built && crop ? (
           <div style={{ position: "absolute", left: -crop.x * scale, top: -crop.y * scale }}>

@@ -11,6 +11,7 @@ import { pathBounds } from "./shapes";
 import { LEDGE_DEMO, ledgeBarWidth, ledgeBaseline, ledgeCase, ledgeHash, ledgeProgram, ledgeRng, ledgeShuffle } from "./templates/ledge";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "./frame-grid";
 import { fakeMeasure, sceneInput } from "./test-support";
+import { realFixtureCues } from "./readability-support";
 
 const { cues } = demoCues(LEDGE_DEMO);
 const COLOURS = { primary: "#FFFFFF", highlight: "#FFE600", accent: "#FFFFFF", shadow: "#000000" };
@@ -878,5 +879,21 @@ describe("Ledge on the render's own frame grid", () => {
     } finally {
       fps = before;
     }
+  }, 60_000);
+});
+
+describe("Ledge: build time", () => {
+  // Each cue builds the cues after it as probes for every lead it tries, so Ledge is among the slowest programs; the Studio debounces
+  // slow program builds, but a regression here is still felt on every edit. Generous (the 44 s real clip builds in about 0.5 s
+  // unloaded), and the best of three, so a loaded machine does not fail it.
+  test("the 44 s real clip builds in 3 s or less", () => {
+    const input = sceneInput(realFixtureCues());
+    let best = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 3 && best >= 3000; run++) {
+      const started = performance.now();
+      ledgeProgram.build(input);
+      best = Math.min(best, performance.now() - started);
+    }
+    expect(best).toBeLessThan(3000);
   }, 60_000);
 });

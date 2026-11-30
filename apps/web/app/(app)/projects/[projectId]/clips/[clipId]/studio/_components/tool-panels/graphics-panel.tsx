@@ -156,7 +156,7 @@ function GraphicTile({ template, lockTier, playing, onPreview, onAdd }: { templa
       color="studio.fgMuted"
       _hover={{ color: "studio.fg" }}
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
-      css={{ contentVisibility: "auto", containIntrinsicSize: "auto 140px", "&:hover [data-tile-preview]": { bg: "studio.surface" } }}
+      css={{ contentVisibility: "auto", containIntrinsicSize: "auto 140px" }}
       onClick={onAdd}
       onPointerEnter={() => onPreview(true)}
       onPointerLeave={() => onPreview(false)}
@@ -188,7 +188,7 @@ function GraphicTilePreview({ templateId, playing }: { templateId: string; playi
   const [failed, setFailed] = useState(false);
   const shown = urls && !failed ? urls : null;
   return (
-    <Box data-tile-preview position="relative" overflow="hidden" aspectRatio={MOTION_GRAPHIC_PREVIEW_FRAME.aspectRatio} borderRadius="12px" bg="studio.subtle" transition="background 120ms ease" aria-hidden>
+    <Box data-tile-preview position="relative" overflow="hidden" aspectRatio={MOTION_GRAPHIC_PREVIEW_FRAME.aspectRatio} borderRadius="12px" bg="studio.raised" aria-hidden>
       {shown ? (
         <>
           <chakra.img src={shown.poster} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} position="absolute" inset="0" w="full" h="full" objectFit="cover" />

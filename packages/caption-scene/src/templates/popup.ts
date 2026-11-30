@@ -90,6 +90,8 @@ export const POPUP_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Text", highlight: "Hero letters, dots and sparkles", accent: "Hero letters, title bar and starburst" },
   extraColours: [WINDOW],
+  // Pastel letters on the white window need the template's own edge.
+  locks: ["outline"],
 };
 const WORD_POP = 380;
 const WIN_POP = 260;

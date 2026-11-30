@@ -111,6 +111,8 @@ export const TICKER_CAPABILITIES: SceneCapabilities = {
   ],
   elements: ELEMENTS.elements,
   colours: { primary: "Text", highlight: "Key word tape", accent: "Key word, plain tape and outlines", shadow: "Tape shadow" },
+  // The tapes are sized to these faces: a taller hero (Anton) passes the tape and meets the keyline.
+  locks: ["faces"],
 };
 
 interface Win {

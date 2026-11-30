@@ -15,7 +15,7 @@
  * never theme tokens.
  */
 
-import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   type CaptionScene,
@@ -56,6 +56,7 @@ import {
   uploadWordFace,
   wordFace,
 } from "./caption-block-painter";
+import { ProgramIdleGate, programIsSlow, recordProgramBuild } from "./program-idle-gate";
 import { createSceneBuildCache } from "./scene-build-cache";
 import { SceneImageLayer, sceneImageKey } from "./scene-image-layer";
 
@@ -165,7 +166,9 @@ function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult 
   // Once the faces have loaded, one memo serves the build and then the selection box and the painter (every tick asks the
   // bounds of the live pieces, and each ask is a measurement).
   const measure = wanted ? canvasMeasure(input.language, wanted, uploadFace) : memoMeasure(canvasMeasure(input.language, null, uploadFace));
+  const started = performance.now();
   const scene = buildSceneProgram(preset.scene, sceneInputOf(input, measure));
+  recordProgramBuild(preset.scene, performance.now() - started);
   if (wanted && wanted.size > 0) return { status: "pending", load: () => Promise.all([...wanted.values()].map((load) => load())) };
   return {
     status: "ready",
@@ -190,17 +193,15 @@ function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult 
 const sceneBuilds = createSceneBuildCache<CaptionSceneBuildInput, MeasuredScene>({
   build: buildScene,
   keyOf: (input) => captionSceneInputKey(input),
-  // The preview builds a new key in a deferred render; a reader waits this long for it before building its own.
+  // The preview builds a new key in a deferred render; a reader waits this long for it, then goes without.
   waitMs: 4000,
-  // A reader's own build waits for the next frame to paint, so the edit that asked for it shows first.
-  yieldToPaint: () => new Promise((resolve) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => setTimeout(resolve, 0)) : setTimeout(resolve, 0))),
 });
 
 /**
  * The scene the preview paints for `input` (pass it through `withSceneUploads` like the preview does), with its look:
  * for readers outside the paint, such as a new motion graphic's placement. The preview's own build when it has one or is
- * making one (`sceneBuilds`); a build of its own only when the preview has none, made after the next paint. Null for a
- * preset that is not a Scene Style.
+ * making one (`sceneBuilds`); null when the preview has none (a reader never builds a scene: a build of a long clip blocks
+ * the page for seconds) and for a preset that is not a Scene Style.
  */
 export async function loadCaptionScene(input: CaptionSceneBuildInput): Promise<MeasuredScene | null> {
   const program = await sceneBuilds.load(input);
@@ -279,7 +280,9 @@ const subscribeNothing = () => () => undefined;
  *
  * A build is synchronous and a heavy template on a long clip takes a noticeable moment, so it runs in a deferred
  * render: the edit that asked for it (a template picked, a colour changed) paints first, and the previous scene stays
- * on screen until the new one is ready. A first build starts from null for the same reason.
+ * on screen until the new one is ready. A first build starts from null for the same reason. A template whose last program build
+ * was slow builds a program edit only once the input has stood still for a moment (`ProgramIdleGate`), so a colour drag or size
+ * steps queue one build, not one per step; the scene it has stays up meanwhile.
  */
 export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): MeasuredScene | null {
   const client = useSyncExternalStore(subscribeNothing, () => true, () => false);
@@ -289,7 +292,13 @@ export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): Measur
   // The canonical input of its key, claimed: a reader asking for the same scene waits for this build instead of making its own.
   const key = withUploads ? captionSceneInputKey(withUploads) : null;
   stable.current = stableByKey(stable.current, key, withUploads && stable.current?.key !== key ? sceneBuilds.canonical(withUploads, { claim: true }) : withUploads);
-  const input = useDeferredValue(stable.current?.value ?? null, null);
+  const latest = stable.current?.value ?? null;
+  const [, settle] = useReducer((count: number) => count + 1, 0);
+  const gate = useRef<ProgramIdleGate<CaptionSceneBuildInput> | null>(null);
+  gate.current ??= new ProgramIdleGate((candidate) => (candidate.preset.scene ? programIsSlow(candidate.preset.scene) : false), settle);
+  useEffect(() => gate.current?.offer(latest), [latest]);
+  useEffect(() => () => gate.current?.cancel(), []);
+  const input = useDeferredValue(gate.current.target(latest), null);
   const [settledFor, setSettledFor] = useState<CaptionSceneBuildInput | null>(null);
   const result = useMemo(() => (client && input ? sceneBuilds.once(input, settledFor === input) : null), [client, input, settledFor]);
   useEffect(() => {

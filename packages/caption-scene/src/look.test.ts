@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CAPTION_SCENE_NAMES, type CaptionSceneName, getCaptionPresetById } from "@narriflow/validators";
 import { demoCues, SCENE_EDGE_DEMOS, sceneEdgeDemo } from "./demo";
 import type { SceneCue } from "./input";
-import { type SceneLookPaint, applySceneLook, faceMappedMeasure, remapPieceFaces, sceneCase, sceneFaceMap, sceneLocked, sceneLookKey } from "./look";
+import { type SceneLookPaint, applySceneLook, faceMappedMeasure, isDressedPiece, remapPieceFaces, sceneCase, sceneFaceMap, sceneLocked, sceneLookKey } from "./look";
 import { isWordPiece, looseText, realFixtureCues, unreadableWords, wordReadableAt } from "./readability-support";
 import { buildCaptionScene, buildSceneProgram, captionSceneCapabilities, captionSceneDemo, drawableCues, finishCaptionScene, sceneBuildKey, sceneInputFromPreset, sceneLookBuildKey } from "./registry";
 import { type CaptionScene, type Measure, type Piece, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
@@ -155,6 +155,23 @@ describe("applySceneLook", () => {
     const looked = applySceneLook(scene, { outline: { widthPx: 6, colour: "#00FF00" }, shadow: { kind: "hard", colour: "#123456" } });
     const cue0 = looked.pieces.filter((piece) => piece.id.startsWith("t:0:") && piece.z === 1).map((piece) => piece.id);
     expect(cue0).toEqual(["t:0:w0:look-shade", "t:0:w1:look-shade", "t:0:w0:look-outline", "t:0:w1:look-outline", "t:0:w0", "t:0:w1", "t:0:echo"]);
+  });
+
+  test("a copy marked `ink` is dressed as a word: its own shade and outline copy keep its element and clip, at the head of its layer", () => {
+    const clip = { x1: [[0, 0]], x2: [[0, 50]], y1: [[0, -60]], y2: [[0, 60]] } as const;
+    const inked: CaptionScene = {
+      pieces: [word("t:0:w0", 1), { ...plate, id: "t:0:fill", z: 2, element: "flood" }, word("t:0:w0flood", 3, { copy: true, ink: true, element: "flood", clip })],
+    };
+    const looked = applySceneLook(inked, { outline: { widthPx: 6, colour: "#00FF00" }, shadow: { kind: "soft", colour: "#000000" } });
+    expect(looked.pieces.map((piece) => piece.id)).toEqual(["t:0:w0:look-shade", "t:0:w0:look-outline", "t:0:w0", "t:0:fill", "t:0:w0flood:look-shade", "t:0:w0flood:look-outline", "t:0:w0flood"]);
+    for (const id of ["t:0:w0flood:look-shade", "t:0:w0flood:look-outline"]) {
+      const piece = looked.pieces.find((item) => item.id === id)!;
+      expect(piece).toMatchObject({ element: "flood", clip, z: 3 });
+      expect(piece.ink).toBeUndefined();
+    }
+    // Hidden with its element, it takes its look pieces with it.
+    const hidden = applySceneLook(inked, { outline: { widthPx: 6, colour: "#00FF00" }, hidden: ["flood"] });
+    expect(hidden.pieces.map((piece) => piece.id)).toEqual(["t:0:w0:look-outline", "t:0:w0"]);
   });
 
   test("an outline alone turns the shadows a word keeps into shade pieces under its outline copy", () => {
@@ -440,7 +457,7 @@ for (const name of CAPABLE) {
           const wordAt = at.get(look.id.replace(LOOK_SUFFIX, ""))!;
           expect(wordAt, `${input}: ${look.id} paints after its word`).toBeGreaterThan(index);
           for (const between of ordered.slice(index + 1, wordAt)) {
-            if (isWordPiece(between) || isLookPiece(between)) continue;
+            if (isDressedPiece(between) || isLookPiece(between)) continue;
             const overlaps = between.fromMs < look.toMs && look.fromMs < between.toMs;
             expect(overlaps, `${input}: ${between.id} paints between ${look.id} and its word`).toBe(false);
           }

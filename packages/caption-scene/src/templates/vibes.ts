@@ -114,6 +114,8 @@ export const VIBES_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Outline and pill text", highlight: "Highlight wipe, disc and dots", accent: "Text and pill" },
   extraColours: [SWIRL, SWIRL_ALT],
+  // The dark script and caps need their own light edge over dark footage.
+  locks: ["outline"],
 };
 
 const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}\p{P}]+$/u;

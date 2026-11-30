@@ -52,7 +52,7 @@ The service module that owns preview publication and the durable Automatic analy
 _Avoid_: Clip Service preview helper, analysis worker mutex
 
 **Dynamic Style**:
-An entry in `CAPTION_DYNAMIC_STYLES` that a caption preset selects with `dynamic`. It maps Caption Roles to type (font slot, size, case, spacing, colour) and lays each cue out as a Caption Block. A style is data; renderers measure and paint, and shared geometry places every word.
+An entry in `CAPTION_DYNAMIC_STYLES` that a caption preset selects with `dynamic`. It maps Caption Roles to type (font slot, size, case, spacing, colour) and lays each cue out as a Caption Block. A style is data; renderers measure and paint, and shared geometry places every word. Its decorations and hero gradient are elements the user can hide (`dynamicHidden`, read by the shared geometry); its tiles are not.
 _Avoid_: Template, caption theme, animated preset
 
 **Caption Role**:

@@ -91,6 +91,7 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     seekTo: (time: number) => log.push(`seek:${time}`),
     captionLayers: options.captionLayers ?? [],
     captionSceneCuts: [{ startSec: 20, endSec: 21 }],
+    getEditorDocument: () => history.doc.present,
     aspectRatio: "9:16",
   };
   let commands: ReturnType<typeof useMotionGraphicCommands> | null = null;
@@ -192,7 +193,7 @@ describe("Motion Graphic commands in the Studio", () => {
     }
   });
 
-  test("an insert never waits for the caption measurement: the graphic is in at once, then moves in the same undo step", async () => {
+  test("an insert never waits for the caption measurement: in at once, then moved in the same undo step only if nothing else changed", async () => {
     const cue = { cueIndex: 0, activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, words: [{ text: "WATCH" }], language: "en", preset: captionPresetSchema.parse({}) };
     const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
     let release = () => {};
@@ -213,6 +214,40 @@ describe("Motion Graphic commands in the Studio", () => {
       expect(slow.steps()).toBe(1);
       slow.undo();
       expect(slow.edits().motionGraphics).toEqual([]);
+
+      // Any other edit before the measurement settles drops the move: a field typed, a retime, a drag, an undo.
+      const interrupted = async (edit: (commands: ReturnType<typeof studio>["commands"], id: string, harness: ReturnType<typeof studio>) => void) => {
+        reachGate = new Promise((resolve) => {
+          release = resolve;
+        });
+        const harness = studio({ captionLayers: [cue] });
+        const pending = harness.commands.insert(lowerThird.id);
+        const id = harness.edits().motionGraphics[0]!.id;
+        edit(harness.commands, id, harness);
+        const steps = harness.steps();
+        release();
+        await settled(pending);
+        return { harness, steps, graphic: harness.edits().motionGraphics.find((candidate) => candidate.id === id) };
+      };
+      const typed = await interrupted((commands, id) => {
+        commands.setField(id, "name", "Ada");
+        commands.endCoalesce();
+      });
+      expect(typed.graphic!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(typed.harness.steps()).toBe(typed.steps);
+      // Undo walks back the user's edit, then the insert: no stray automatic step between them.
+      typed.harness.undo();
+      expect(typed.harness.edits().motionGraphics[0]!.fields).toEqual({});
+      typed.harness.undo();
+      expect(typed.harness.edits().motionGraphics).toEqual([]);
+
+      const retimed = await interrupted((commands, id) => commands.retime(id, { kind: "move", startSec: 15 }));
+      expect(retimed.graphic).toMatchObject({ startSec: 15, centerY: lowerThird.defaults.centerY });
+      expect(retimed.harness.steps()).toBe(retimed.steps);
+
+      const undone = await interrupted((_commands, _id, harness) => harness.undo());
+      expect(undone.graphic).toBeUndefined();
+      expect(undone.harness.edits().motionGraphics).toEqual([]);
 
       // Moved by the user before the measurement settles: left where the user put it.
       reachGate = new Promise((resolve) => {

@@ -267,7 +267,7 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
       // The box shadow, as a blurred strip under the card: libass blends every bitmap whole, so a card-sized
       // blur (the sample's `0 10px 22px`) costs 3x Headline per frame; the strip is the part that shows.
       const strip = shape("shadow", 0, roundedRectPath(-card.width / 2 + 2 * u, half - 6 * u, card.width - 4 * u, 14 * u, 4 * u), { colour: input.colours.shadow, alpha: SHADOW.alpha }, boardIn, visEnd);
-      pieces.push({ ...strip, track: { ...strip.track, blur: [[boardIn, SHADOW.sigma * u]] }, shade: true });
+      pieces.push({ ...strip, track: { ...strip.track, blur: [[boardIn, SHADOW.sigma * u]] }, shade: true, element: element("cards") });
       pieces.push({ ...shape("card", 1, roundedRectPath(-card.width / 2, -half, card.width, card.height, radius), { colour: topFace }, boardIn, visEnd), element: element("cards") });
 
       // The bottom half darkens while a flap falls over it (`0.35 * sin(pi * min(1, 1.1 p))`).

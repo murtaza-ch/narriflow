@@ -14,6 +14,7 @@ import {
   captionSceneDefaultPositionY,
   captionSceneMeta,
   captionStyleDrawsHero,
+  captionStyleElements,
   captionStyleUsesAccent,
   isDynamicOnlyMotion,
   type CaptionAnimation,
@@ -337,7 +338,7 @@ export function captionCustomizeLayout(preset: Pick<CaptionPreset, "scene" | "dy
         ...(colours.includes("accent") ? [field("accentColor", "Accent")] : []),
       ],
       effects: ["outline", "shadow", "glow"],
-      elements: [],
+      elements: captionStyleElements(style),
       words: { min: 2, max: 5 },
       curve: captionStyleCurves(style),
       animation: true,
@@ -377,13 +378,25 @@ export function withSceneColour(colours: CaptionPreset["sceneColours"], id: stri
   return Object.keys(next).length > 0 ? next : undefined;
 }
 
-/** `sceneHidden` with one element shown or hidden: sorted, unique, absent when nothing is hidden. */
-export function withSceneElement(hidden: CaptionPreset["sceneHidden"], id: string, shown: boolean): CaptionPreset["sceneHidden"] {
+/** A hidden-element list with one element shown or hidden: sorted, unique, absent when nothing is hidden. */
+export function withHiddenElement(hidden: readonly string[] | undefined, id: string, shown: boolean): string[] | undefined {
   const next = new Set(hidden ?? []);
   if (shown) next.delete(id);
   else next.add(id);
   const ids = [...next].sort();
   return ids.length > 0 ? ids : undefined;
+}
+
+/** Whether an Elements switch is on: a Scene Style hides through `sceneHidden`, a Dynamic Style through `dynamicHidden`. */
+export function captionElementShown(preset: Pick<CaptionPreset, "scene" | "sceneHidden" | "dynamicHidden">, id: string): boolean {
+  return !(preset.scene ? preset.sceneHidden : preset.dynamicHidden)?.includes(id);
+}
+
+/** The preset patch for one Elements switch, on the list the preset's kind reads. */
+export function captionElementPatch(preset: Pick<CaptionPreset, "scene" | "sceneHidden" | "dynamicHidden">, id: string, shown: boolean): Partial<CaptionPreset> {
+  return preset.scene
+    ? { sceneHidden: withHiddenElement(preset.sceneHidden, id, shown) }
+    : { dynamicHidden: withHiddenElement(preset.dynamicHidden, id, shown) };
 }
 
 /** The value a font dropdown shows: an upload, the chosen face, or the style's own face (null for a classic font). */

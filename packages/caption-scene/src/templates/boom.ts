@@ -74,6 +74,8 @@ export const BOOM_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Text and back burst", highlight: "Hero", accent: "Burst, dots and extrusion" },
   extraColours: [INK],
+  // White words merge into the white back burst without the template's own edge.
+  locks: ["outline"],
 };
 /** The burst's face is the extrusion's pink lightened (the sample's `#FF85B8` over `#FF3D7F`). */
 const BURST_LIGHTEN = 0.4;

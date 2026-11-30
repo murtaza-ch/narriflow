@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluatePiece, type ImagePiece, imagePieceProblem, imageSourceKey, type Measure, pieceBounds } from "./scene";
+import { evaluatePiece, type ImagePiece, imagePieceProblem, imageSourceKey, type Measure, pieceBounds, pieceBoundsSampler, sceneBoundsOver } from "./scene";
 
 const measure: Measure = () => ({ advance: 0, inkTop: 0, inkBottom: 0, ascent: 0, descent: 0 });
 const image: ImagePiece = {
@@ -37,5 +37,20 @@ describe("image pieces", () => {
     expect(imagePieceProblem({ ...image, track: { ...image.track, colour: [[0, "#FFFFFF"]] } })).toContain("animates colour");
     expect(imagePieceProblem({ ...image, width: 0 })).toContain("empty window");
     expect(imageSourceKey(image.source)).toBe("asset:ff");
+  });
+
+  test("the bounds sampler and sceneBoundsOver give pieceBounds' numbers for an image (uniform scale included)", () => {
+    const moving: ImagePiece = { ...image, track: { ...image.track, x: [[0, 200], [300, 260, "out"], [700, 260], [1000, 230, "in"]], sx: [[0, 0.5], [500, 1.2, "outBack"], [800, 1]] } };
+    const sampler = pieceBoundsSampler(moving, measure);
+    const times = Array.from({ length: 121 }, (_, at) => at * (1000 / 120));
+    for (const t of times) expect(sampler.at(t)).toEqual(pieceBounds(moving, t, measure));
+    // The one scale applies to both axes.
+    const box = sampler.at(400)!;
+    const scale = evaluatePiece(moving, 400).sx;
+    expect([box.x2 - box.x1, box.y2 - box.y1].map((v) => Math.round(v * 1000) / 1000)).toEqual([100 * scale, 60 * scale].map((v) => Math.round(v * 1000) / 1000));
+    // Going back in time restarts the searches.
+    expect(sampler.at(250)).toEqual(pieceBounds(moving, 250, measure));
+    const union = times.map((t) => pieceBounds(moving, t, measure)).filter((box) => box !== null).reduce((a, b) => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) }));
+    expect(sceneBoundsOver([moving], times, measure)).toEqual(union);
   });
 });

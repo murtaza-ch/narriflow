@@ -311,6 +311,22 @@ describe("Index: a clip with no list at all is a plain card without an accent li
   });
 });
 
+describe("Index: the text colour with the card hidden", () => {
+  // Every word but the ordinals, which take the highlight.
+  const words = (overrides: object) => build(INDEX_DEMO, overrides).scene.pieces.filter((piece): piece is TextPiece => piece.kind === "text" && /^index:\d+:w\d+$/.test(piece.id) && piece.fill !== "#B9F227");
+  test("the default palette keeps its white text (the dark card colour would vanish into the video)", () => {
+    const hidden = words({ hidden: ["card"] });
+    expect(hidden.length).toBeGreaterThan(0);
+    for (const piece of hidden) expect(piece.fill, piece.id).toBe("#FFFFFF");
+  });
+
+  test("dark text on a light card takes the card's colour", () => {
+    const colours = { primary: "#111111", highlight: "#B9F227", accent: "#F4F4F4", shadow: "#000000" };
+    for (const piece of words({ colours, hidden: ["card"] })) expect(piece.fill, piece.id).toBe("#F4F4F4");
+    for (const piece of words({ colours })) expect(piece.fill, piece.id).toBe("#111111");
+  });
+});
+
 describe("Index: edges", () => {
   test("a total outside 2..10 draws no dial (a ring of a hundred segments is not a ring)", () => {
     for (const lines of [["100 tips for you", "first, sleep"], ["one thing only", "first, sleep"], ["1 tips", "first, sleep"]]) {

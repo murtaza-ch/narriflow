@@ -95,8 +95,9 @@ export const PREMIERE_CAPABILITIES: SceneCapabilities = {
   ],
   elements: ELEMENTS.elements,
   colours: { primary: "Text and glow", highlight: "Key word", accent: "Sparkle" },
-  // The script's dark knockout is what keeps it readable where it crosses the caps; an outline would strip it.
-  locks: ["outline"],
+  // The script's dark knockout is what keeps it readable where it crosses the caps; an outline would strip it. The script is
+  // placed for this face pair: another hero face covers the support lettering.
+  locks: ["outline", "faces"],
 };
 
 /** The sample's sparkle (radius 50), centred on (0, 0). */

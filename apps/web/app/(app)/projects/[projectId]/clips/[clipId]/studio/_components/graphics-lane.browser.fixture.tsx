@@ -32,6 +32,8 @@ const studio = {
   upgradePrompts: { motionGraphics: null },
   captionLayers: [],
   captionSceneCuts: [],
+  // A new object per read: a pending placement always finds the document changed and leaves the graphic put.
+  getEditorDocument: () => ({}),
   aspectRatio: "9:16",
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));

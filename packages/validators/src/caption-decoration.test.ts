@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_DECORATION, CAPTION_SHAPES, captionShapeAssDrawing, captionShapeSvgPath } from "./caption-decoration";
-import { CAPTION_DYNAMIC_STYLES, captionHeroGradient, captionStyleUsesAccent } from "./caption-dynamic";
+import { CAPTION_DYNAMIC_STYLES, captionHeroGradient, captionStyleDecorations, captionStyleElements, captionStyleUsesAccent } from "./caption-dynamic";
 import { captionPresetSchema, getCaptionPresetById } from "./caption-preset";
 import { CAPTION_MOTIONS } from "./caption-style";
 
@@ -96,6 +96,26 @@ describe("hero gradient", () => {
     for (const id of ["editorial", "marker", "stack", "groove"] as const) {
       expect(captionHeroGradient(getCaptionPresetById(id)!.preset, CAPTION_DYNAMIC_STYLES[id])).toBeNull();
     }
+  });
+});
+
+describe("hideable Dynamic elements", () => {
+  test("each style offers what it draws: decorations, then its hero gradient; tiles never", () => {
+    const offered = Object.fromEntries(Object.entries(CAPTION_DYNAMIC_STYLES).map(([id, entry]) => [id, captionStyleElements(entry).map((element) => element.id)]));
+    expect(offered).toEqual({ headline: ["gradient"], editorial: [], cutout: [], marker: ["underline"], stack: ["stars"], groove: [], arc: [] });
+  });
+
+  test("a hidden decoration is not drawn; the others stay", () => {
+    expect(captionStyleDecorations({}, CAPTION_DYNAMIC_STYLES.stack)).toEqual(["stars"]);
+    expect(captionStyleDecorations({ dynamicHidden: ["stars"] }, CAPTION_DYNAMIC_STYLES.stack)).toEqual([]);
+    expect(captionStyleDecorations({ dynamicHidden: ["stars"] }, CAPTION_DYNAMIC_STYLES.marker)).toEqual(["underline"]);
+  });
+
+  test("a hidden gradient draws the hero flat", () => {
+    const headline = getCaptionPresetById("headline")!.preset;
+    const style = CAPTION_DYNAMIC_STYLES.headline;
+    expect(captionHeroGradient(headline, style)).not.toBeNull();
+    expect(captionHeroGradient({ ...headline, dynamicHidden: ["gradient"] }, style)).toBeNull();
   });
 });
 

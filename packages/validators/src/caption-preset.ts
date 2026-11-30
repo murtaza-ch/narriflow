@@ -214,6 +214,13 @@ export const captionPresetSchema = z.object({
   sceneHidden: z.array(sceneLookId).min(1).max(32)
     .refine((ids) => ids.every((id, at) => at === 0 || ids[at - 1]! < id), { message: "Hidden Scene Elements are sorted and unique" })
     .optional(),
+  /**
+   * Dynamic Style elements the user hid (`captionStyleElements`: a decoration kind, or `gradient`): sorted, unique, absent
+   * when none. Read only by the shared block geometry, so both renderers drop the same element.
+   */
+  dynamicHidden: z.array(sceneLookId).min(1).max(32)
+    .refine((ids) => ids.every((id, at) => at === 0 || ids[at - 1]! < id), { message: "Hidden Dynamic elements are sorted and unique" })
+    .optional(),
   /** Extra template colours by the template's colour id (plates, tapes, bars); absent when none is changed. */
   sceneColours: z.record(sceneLookId, hexColor)
     .refine((colours) => { const count = Object.keys(colours).length; return count >= 1 && count <= 12; }, { message: "1 to 12 Scene colours" })
@@ -266,11 +273,11 @@ export function captionPresetsEqual(
   return true;
 }
 
-/** One field of two presets, the Scene Look's list and record by value. */
+/** One field of two presets, the hidden-element lists and the Scene colour record by value. */
 function lookFieldEqual(key: keyof CaptionPreset, left: CaptionPreset, right: CaptionPreset): boolean {
-  if (key === "sceneHidden") {
-    const a = left.sceneHidden ?? [];
-    const b = right.sceneHidden ?? [];
+  if (key === "sceneHidden" || key === "dynamicHidden") {
+    const a = left[key] ?? [];
+    const b = right[key] ?? [];
     return a.length === b.length && a.every((id, at) => id === b[at]);
   }
   if (key === "sceneColours") {
