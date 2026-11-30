@@ -66,7 +66,6 @@ interface Calls {
   changedVisualScenes: unknown[][];
   introducedVisualScenes: unknown[][];
   visualBroll: unknown[][];
-  motionGraphicImages: unknown[][];
   changedFontScenes: unknown[][];
   introducedFontScenes: unknown[][];
   generatedInsertions: unknown[][];
@@ -99,7 +98,6 @@ function harness(
     changedVisualScenes: [],
     introducedVisualScenes: [],
     visualBroll: [],
-    motionGraphicImages: [],
     changedFontScenes: [],
     introducedFontScenes: [],
     generatedInsertions: [],
@@ -194,9 +192,6 @@ function harness(
       },
       assertVisualBrollReferences: async (...args: unknown[]) => {
         calls.visualBroll.push(args);
-      },
-      assertMotionGraphicImageReferences: async (...args: unknown[]) => {
-        calls.motionGraphicImages.push(args);
       },
       recordGeneratedInsertionsBestEffort: async (...args: unknown[]) => {
         calls.generatedInsertions.push(args);
@@ -722,9 +717,6 @@ describe("Clip Editor persistence routes", () => {
     expect(calls.changedVisualScenes).toHaveLength(1);
     expect(calls.introducedVisualScenes).toHaveLength(1);
     expect(calls.visualBroll).toHaveLength(1);
-    // Motion Graphic image uploads are checked on every replacement, with the document's graphics.
-    expect(calls.motionGraphicImages).toHaveLength(1);
-    expect(calls.motionGraphicImages[0]?.[1]).toEqual(next.studioEdits.motionGraphics);
     expect(calls.changedFontScenes).toHaveLength(1);
     expect(calls.introducedFontScenes).toHaveLength(1);
     expect(calls.mutations[0]).toMatchObject({ intent: { kind: "replace", baseRevision: 7, document: next } });

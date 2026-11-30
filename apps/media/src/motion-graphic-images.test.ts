@@ -10,7 +10,8 @@ import { assScript } from "./caption-ass";
 import { SceneMeasurer } from "./caption-scene-ass";
 import { motionGraphicStageFilters } from "./composition-ffmpeg-adapter";
 import { renderMotionGraphicTrack } from "./motion-graphic-ass";
-import { exifOrientation, imageOverlayFilters, imageOverlayOf, type MotionGraphicImageOverlay, readExifOrientation } from "./motion-graphic-images";
+import sharp from "sharp";
+import { imageOverlayFilters, imageOverlayOf, type MotionGraphicImageOverlay, readExifOrientation } from "./motion-graphic-images";
 
 /**
  * Preview/export parity of Motion Graphic images (motion-graphics spec 2.6). The Studio paints an image
@@ -332,32 +333,64 @@ describe("upload orientation", () => {
     return out;
   };
   const text = (value: string) => new TextEncoder().encode(value);
-  const jpeg = (orientation: number) => {
-    const app1 = concat(text("Exif\0\0"), tiff(orientation));
-    return concat(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, (app1.length + 2) >> 8, (app1.length + 2) & 0xff]), app1, new Uint8Array([0xff, 0xda]));
-  };
 
-  test("reads the EXIF orientation of JPEG, WebP and PNG uploads; none is upright", () => {
-    expect(exifOrientation(jpeg(6))).toBe(6);
-    expect(exifOrientation(jpeg(3))).toBe(3);
-    const exif = tiff(8);
-    const webp = concat(text("RIFF"), new Uint8Array(4), text("WEBP"), text("EXIF"), new Uint8Array([exif.length, 0, 0, 0]), exif);
-    expect(exifOrientation(webp)).toBe(8);
-    const png = concat(new Uint8Array([0x89]), text("PNG\r\n\x1a\n"), new Uint8Array([0, 0, 0, exif.length]), text("eXIf"), exif, new Uint8Array(4));
-    expect(exifOrientation(png)).toBe(8);
-    expect(exifOrientation(new Uint8Array([0xff, 0xd8, 0xff, 0xda]))).toBe(1);
-    expect(exifOrientation(jpeg(42))).toBe(1);
+  /** A JPEG segment: marker, big-endian length (payload + 2), payload. */
+  const segment = (marker: number, payload: Uint8Array) => concat(new Uint8Array([0xff, marker, (payload.length + 2) >> 8, (payload.length + 2) & 0xff]), payload);
+  /** Five 64 KiB APP2 metadata segments: more than any fixed prefix read, ahead of the EXIF APP1. */
+  const app2Padding = () => concat(...Array.from({ length: 5 }, () => segment(0xe2, concat(text("NARRIFLOW_PAD\0"), new Uint8Array(65_500).fill(7)))));
+  /** `jpegBytes` with an orientation APP1 inserted after SOI, behind `before`. */
+  const withExif = (jpegBytes: Uint8Array, orientation: number, before = new Uint8Array(0)) =>
+    concat(jpegBytes.subarray(0, 2), before, segment(0xe1, concat(text("Exif\0\0"), tiff(orientation))), jpegBytes.subarray(2));
+  const plainJpeg = async (work: string) => {
+    const path = join(work, "plain.jpg");
+    // 200 × 100, blue on its left quarter: turned clockwise (orientation 6) the blue is on top.
+    spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=200x100,drawbox=x=0:y=0:w=50:h=100:c=blue:t=fill", "-frames:v", "1", "-update", "1", path]);
+    return new Uint8Array(await Bun.file(path).arrayBuffer());
+  };
+  const indexOf = (bytes: Uint8Array, needle: string) => Buffer.from(bytes).indexOf(needle);
+
+  test.skipIf(!hasFfmpeg)("JPEG: the orientation is found behind any amount of other metadata", async () => {
+    const work = mkdtempSync(join(tmpdir(), "mg-image-orientation-"));
+    const plain = await plainJpeg(work);
+    const cases: Array<[string, Uint8Array, number]> = [
+      ["plain.jpg", plain, 1],
+      ["near.jpg", withExif(plain, 3), 3],
+      // The reviewer's case: five valid APP2 segments (over 320 KB) before the EXIF APP1.
+      ["late.jpg", withExif(plain, 6, app2Padding()), 6],
+      ["bad.jpg", withExif(plain, 42), 1],
+    ];
+    for (const [name, bytes, want] of cases) {
+      writeFileSync(join(work, name), bytes);
+      expect({ name, orientation: await readExifOrientation(join(work, name)) }).toEqual({ name, orientation: want });
+    }
+    expect(indexOf(cases[2]![1], "Exif")).toBeGreaterThan(256 * 1024);
+    expect(await readExifOrientation(join(work, "missing.jpg"))).toBe(1);
   });
 
-  test.skipIf(!hasFfmpeg)("an orientation-6 JPEG is composited upright, as a browser draws it", async () => {
+  test("WebP: an EXIF chunk after the picture data is read; PNG: its eXIf chunk", async () => {
     const work = mkdtempSync(join(tmpdir(), "mg-image-orientation-"));
-    const plain = join(work, "plain.jpg");
-    // 200 × 100, blue on its left quarter: turned clockwise (orientation 6) the blue is on top.
-    spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=200x100,drawbox=x=0:y=0:w=50:h=100:c=blue:t=fill", "-frames:v", "1", "-update", "1", plain]);
-    const bytes = new Uint8Array(await Bun.file(plain).arrayBuffer());
-    const app1 = concat(text("Exif\0\0"), tiff(6));
+    // Noise does not compress, so the picture data runs well past 256 KiB and the EXIF chunk (written after it) is late.
+    const noise = Buffer.alloc(420 * 420 * 3);
+    let seed = 7;
+    for (let at = 0; at < noise.length; at++) {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      noise[at] = seed >>> 24;
+    }
+    const webp = join(work, "late.webp");
+    await sharp(noise, { raw: { width: 420, height: 420, channels: 3 } }).webp({ lossless: true }).withMetadata({ orientation: 8 }).toFile(webp);
+    const bytes = new Uint8Array(await Bun.file(webp).arrayBuffer());
+    expect(indexOf(bytes, "EXIF")).toBeGreaterThan(Math.max(256 * 1024, indexOf(bytes, "VP8L")));
+    expect(await readExifOrientation(webp)).toBe(8);
+    const png = join(work, "tagged.png");
+    await sharp(noise, { raw: { width: 420, height: 420, channels: 3 } }).png().withMetadata({ orientation: 5 }).toFile(png);
+    expect(indexOf(new Uint8Array(await Bun.file(png).arrayBuffer()), "eXIf")).toBeGreaterThan(0);
+    expect(await readExifOrientation(png)).toBe(5);
+  });
+
+  test.skipIf(!hasFfmpeg)("an orientation-6 JPEG with its EXIF behind 320 KB of metadata is composited upright, as a browser draws it", async () => {
+    const work = mkdtempSync(join(tmpdir(), "mg-image-orientation-"));
     const rotated = join(work, "rotated.jpg");
-    writeFileSync(rotated, concat(bytes.subarray(0, 2), new Uint8Array([0xff, 0xe1, (app1.length + 2) >> 8, (app1.length + 2) & 0xff]), app1, bytes.subarray(2)));
+    writeFileSync(rotated, withExif(await plainJpeg(work), 6, app2Padding()));
     const orientation = await readExifOrientation(rotated);
     expect(orientation).toBe(6);
     const piece: ImagePiece = { ...photo(0, 1000, { radius: 0 }), width: 100, height: 200, origin: { dx: 0, dy: 0 }, track: { x: [[0, 100]], y: [[0, 150]] } };

@@ -1,6 +1,6 @@
-import { open } from "node:fs/promises";
 import { evaluatePiece, type ImagePiece, imagePieceProblem, imageSourceKey } from "@narriflow/caption-scene";
 import type { FrameRate } from "@narriflow/validators";
+import sharp from "sharp";
 import { escapeFilterOptionValue } from "./ffmpeg-text";
 
 /**
@@ -103,81 +103,21 @@ export function imageOverlayOf(piece: ImagePiece, rate: FrameRate): MotionGraphi
 // ─── Orientation ─────────────────────────────────────────────────────────────
 
 /**
- * The EXIF orientation (1–8) of a JPEG, WebP or PNG upload; 1 when it has none. Browsers draw an image
- * upright by this tag (CSS `image-orientation: from-image`, the default) and FFmpeg's image decoders
- * ignore it, so the export turns the picture the same way before masking it.
+ * The EXIF orientation (1–8) of the JPEG, WebP or PNG upload at `path`; 1 when it has none. Browsers
+ * draw an image upright by this tag (CSS `image-orientation: from-image`, the default) and FFmpeg's
+ * image decoders ignore it, so the export turns the picture the same way before masking it. libvips
+ * (sharp, the decoder upload validation uses) reads the tag wherever the container holds it: a JPEG
+ * APP1 behind any number of other segments, a WebP EXIF chunk after the picture, a PNG eXIf chunk.
+ * Metadata only: no pixels are decoded. An unreadable file counts as upright; validation already
+ * decoded it, so that only happens to a file that is not a valid upload.
  */
-export function exifOrientation(bytes: Uint8Array): number {
-  const tiff = exifTiff(bytes);
-  if (!tiff || tiff.length < 8) return 1;
-  const little = tiff[0] === 0x49 && tiff[1] === 0x49;
-  if (!little && !(tiff[0] === 0x4d && tiff[1] === 0x4d)) return 1;
-  const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
-  const ifd = view.getUint32(4, little);
-  if (ifd + 2 > tiff.length) return 1;
-  const count = view.getUint16(ifd, little);
-  for (let at = 0; at < count; at++) {
-    const entry = ifd + 2 + at * 12;
-    if (entry + 12 > tiff.length) return 1;
-    if (view.getUint16(entry, little) === 0x0112) {
-      const value = view.getUint16(entry + 8, little);
-      return value >= 1 && value <= 8 ? value : 1;
-    }
-  }
-  return 1;
-}
-
-/** The EXIF orientation of the image file at `path`, read from its first 256 KiB (where the tag lives); 1 when unreadable. */
 export async function readExifOrientation(path: string): Promise<number> {
   try {
-    const file = await open(path, "r");
-    try {
-      const buffer = new Uint8Array(256 * 1024);
-      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-      return exifOrientation(buffer.subarray(0, bytesRead));
-    } finally {
-      await file.close();
-    }
+    const { orientation } = await sharp(path).metadata();
+    return orientation !== undefined && orientation >= 1 && orientation <= 8 ? orientation : 1;
   } catch {
     return 1;
   }
-}
-
-/** The TIFF block of the image's EXIF data: a JPEG's APP1 "Exif", a WebP's EXIF chunk or a PNG's eXIf chunk. */
-function exifTiff(bytes: Uint8Array): Uint8Array | null {
-  const ascii = (at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length));
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-    for (let at = 2; at + 4 <= bytes.length; ) {
-      if (bytes[at] !== 0xff) return null;
-      const marker = bytes[at + 1]!;
-      if (marker === 0xda || marker === 0xd9) return null;
-      const length = (bytes[at + 2]! << 8) | bytes[at + 3]!;
-      if (marker === 0xe1 && ascii(at + 4, 6) === "Exif\0\0") return bytes.subarray(at + 10, at + 2 + length);
-      at += 2 + length;
-    }
-    return null;
-  }
-  if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") {
-    for (let at = 12; at + 8 <= bytes.length; ) {
-      const size = bytes[at + 4]! | (bytes[at + 5]! << 8) | (bytes[at + 6]! << 16) | (bytes[at + 7]! << 24);
-      if (ascii(at, 4) === "EXIF") {
-        const data = bytes.subarray(at + 8, at + 8 + size);
-        return ascii(at + 8, 6) === "Exif\0\0" ? data.subarray(6) : data;
-      }
-      at += 8 + size + (size % 2);
-    }
-    return null;
-  }
-  if (bytes[0] === 0x89 && ascii(1, 3) === "PNG") {
-    for (let at = 8; at + 8 <= bytes.length; ) {
-      const size = ((bytes[at]! << 24) | (bytes[at + 1]! << 16) | (bytes[at + 2]! << 8) | bytes[at + 3]!) >>> 0;
-      const type = ascii(at + 4, 4);
-      if (type === "eXIf") return bytes.subarray(at + 8, at + 8 + size);
-      if (type === "IDAT" || type === "IEND") return null;
-      at += 12 + size;
-    }
-  }
-  return null;
 }
 
 /** FFmpeg filters that turn a picture upright for an EXIF orientation. */

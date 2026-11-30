@@ -4,6 +4,7 @@ import {
   rebaseSceneBlocks,
   type EditorDocument,
   type SceneBlock,
+  type StudioMotionGraphic,
 } from "@narriflow/validators";
 import { requirePlanFeature } from "./plan-features";
 
@@ -204,4 +205,24 @@ export function assertEditorDocumentFeatureDelta(
   if (changedCensor.some((segment) => !currentCensor.has(segment.id) || segment.enabled)) {
     requirePlanFeature(pricingTier, "editor.censoring");
   }
+}
+
+/**
+ * The graphics of `next` whose image slots hold an upload `current` does not (same asset id and
+ * fingerprint), each with only those uploads: what a document change asks the asset library to vouch
+ * for. A kept or removed upload is not listed.
+ */
+export function introducedMotionGraphicImages(
+  current: EditorDocument,
+  next: EditorDocument,
+): Array<Pick<StudioMotionGraphic, "id" | "images">> {
+  const held = new Set(current.studioEdits.motionGraphics.flatMap((graphic) =>
+    Object.values(graphic.images).map((image) => `${image.id}:${image.fingerprint}`),
+  ));
+  return next.studioEdits.motionGraphics.flatMap((graphic) => {
+    const images = Object.fromEntries(
+      Object.entries(graphic.images).filter(([, image]) => !held.has(`${image.id}:${image.fingerprint}`)),
+    );
+    return Object.keys(images).length > 0 ? [{ id: graphic.id, images }] : [];
+  });
 }

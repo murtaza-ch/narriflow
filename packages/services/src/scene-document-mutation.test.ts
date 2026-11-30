@@ -11,6 +11,7 @@ import { PlanRequirementError } from "./plan-features";
 import {
   analyzeSceneDocumentMutation,
   assertEditorDocumentFeatureDelta,
+  introducedMotionGraphicImages,
 } from "./scene-document-mutation";
 
 const SCENE_ID = "10000000-0000-4000-8000-000000000001";
@@ -488,5 +489,22 @@ describe("assertEditorDocumentFeatureDelta censor", () => {
       ...current,
       censorSegments: [{ ...current.censorSegments[0]!, paddingSec: 0.1 }],
     })).toThrow(refusal);
+  });
+});
+
+describe("introducedMotionGraphicImages", () => {
+  const upload = (n: number, fingerprint = "ab".repeat(32)) => ({ kind: "visual_asset" as const, id: `00000000-0000-4000-8000-00000000000${n}`, fingerprint });
+  const doc = (graphics: Array<{ id: string; images: Record<string, ReturnType<typeof upload>> }>) =>
+    ({ studioEdits: { motionGraphics: graphics } }) as unknown as Parameters<typeof introducedMotionGraphicImages>[0];
+
+  test("lists only uploads the change adds, by asset id and fingerprint", () => {
+    const current = doc([{ id: "a", images: { avatar: upload(1) } }]);
+    expect(introducedMotionGraphicImages(current, current)).toEqual([]);
+    expect(introducedMotionGraphicImages(current, doc([]))).toEqual([]);
+    // Moved to another graphic: already held, so not re-vouched.
+    expect(introducedMotionGraphicImages(current, doc([{ id: "b", images: { avatar: upload(1) } }]))).toEqual([]);
+    expect(introducedMotionGraphicImages(current, doc([{ id: "a", images: { avatar: upload(1), photo: upload(2) } }]))).toEqual([{ id: "a", images: { photo: upload(2) } }]);
+    // A different fingerprint for the same asset is a new reference.
+    expect(introducedMotionGraphicImages(current, doc([{ id: "a", images: { avatar: upload(1, "cd".repeat(32)) } }]))).toEqual([{ id: "a", images: { avatar: upload(1, "cd".repeat(32)) } }]);
   });
 });

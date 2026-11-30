@@ -36,7 +36,8 @@ import {
 import { accessibleProjectWhere } from "./project-access";
 import type { ActorScope } from "./actor-scope";
 import { workspaceService } from "./workspace.service";
-import { assertEditorDocumentFeatureDelta } from "./scene-document-mutation";
+import { assertEditorDocumentFeatureDelta, introducedMotionGraphicImages } from "./scene-document-mutation";
+import { visualAssetService } from "./visual-asset.service";
 import { applyTitlePatch, clipEditedDurationSec, clipTitleWords, type TitlePatchOutcome } from "./clip-title-text";
 
 export interface ClipEditorDocumentStoredState {
@@ -479,6 +480,12 @@ export function createClipEditorDocumentPersistence(input: {
     capability: "content.view" | "content.edit",
   ): Promise<{ pricingTier: string }>;
   store: ClipEditorDocumentStore;
+  /**
+   * Vouches for the asset references a change introduces (Motion Graphic image uploads must be live
+   * images of the brand with the stored fingerprint). Every document write passes through here, so a
+   * whole-document replacement and a `set_studio_edits` patch are held to the same rule.
+   */
+  assertIntroducedReferences?(scope: ActorScope, current: EditorDocument, next: EditorDocument): Promise<void>;
   diagnostics?: ClipEditorDocumentDiagnostics;
   now?: () => Date;
   fieldRetryLimit?: number;
@@ -577,6 +584,7 @@ export function createClipEditorDocumentPersistence(input: {
       try {
         next = planNextDocument(state, request.intent);
         if (next !== null) assertEditorDocumentFeatureDelta(pricingTier, state.document, next);
+        if (next !== null && input.assertIntroducedReferences) await input.assertIntroducedReferences(request, state.document, next);
       } catch (error) {
         record({
           attempt: attempt + 1,
@@ -1419,5 +1427,12 @@ const structuredDiagnostics: ClipEditorDocumentDiagnostics = {
 export const clipEditorDocumentPersistence = createClipEditorDocumentPersistence({
   authorize: (scope, capability) => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
   store: prismaClipEditorDocumentStore,
+  async assertIntroducedReferences(scope, current, next) {
+    const graphics = introducedMotionGraphicImages(current, next);
+    if (graphics.length === 0) return;
+    // The brand that owns the uploads: the Workspace's, or the personal owner's.
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
+    await visualAssetService.assertMotionGraphicImageReferences(actor, graphics);
+  },
   diagnostics: structuredDiagnostics,
 });

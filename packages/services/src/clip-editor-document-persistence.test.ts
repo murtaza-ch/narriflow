@@ -1302,3 +1302,53 @@ describe("Apply to all clips: title timing and counts", () => {
     expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
   });
 });
+
+describe("Motion Graphic image references are vouched for on every write", () => {
+  const upload = (n: number) => ({ kind: "visual_asset" as const, id: `00000000-0000-4000-8000-00000000000${n}`, fingerprint: "ab".repeat(32) });
+  const graphic = (images: Record<string, ReturnType<typeof upload>>) => ({
+    id: "11111111-1111-4111-8111-111111111111", templateId: "reply-to-comment-classic", startSec: 1, endSec: 4, centerX: 50, centerY: 40, scale: 1, hideCaptions: false, fields: {}, images, fonts: {}, colours: {},
+  });
+  const withGraphic = (images: Record<string, ReturnType<typeof upload>>) =>
+    document({ studioEdits: studioEditsSchema.parse({ motionGraphics: [graphic(images)] }) });
+
+  function setupChecked(refuse: (introduced: string[]) => boolean, initial = document()) {
+    const state = stored({ document: initial });
+    const store = createInMemoryClipEditorDocumentStore([state]);
+    const checks: string[][] = [];
+    const persistence = createClipEditorDocumentPersistence({
+      authorize: async () => BUSINESS,
+      store,
+      async assertIntroducedReferences(_scope, current, next) {
+        const held = new Set(current.studioEdits.motionGraphics.flatMap((g) => Object.values(g.images).map((image) => image.id)));
+        const introduced = next.studioEdits.motionGraphics.flatMap((g) => Object.values(g.images).map((image) => image.id)).filter((id) => !held.has(id));
+        checks.push(introduced);
+        if (refuse(introduced)) throw new Error("motion_graphic_image_invalid");
+      },
+    });
+    const scope = { ...actorScope(state), projectId: state.projectId, clipId: state.clipId };
+    return { persistence, store, scope, state, checks };
+  }
+
+  test("a studio-edits patch (the clip PATCH) with an unusable upload is refused before anything is written", async () => {
+    const { persistence, store, scope, state, checks } = setupChecked(() => true);
+    await expect(persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits: withGraphic({ avatar: upload(1) }).studioEdits } })).rejects.toThrow("motion_graphic_image_invalid");
+    expect(checks).toEqual([[upload(1).id]]);
+    expect((await store.read(scope))!.revision).toBe(state.revision);
+  });
+
+  test("a whole-document replacement (the editor PUT) with an unusable upload is refused the same way", async () => {
+    const { persistence, store, scope, state, checks } = setupChecked(() => true);
+    await expect(persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: state.revision, document: withGraphic({ avatar: upload(2) }) } })).rejects.toThrow("motion_graphic_image_invalid");
+    expect(checks).toEqual([[upload(2).id]]);
+    expect((await store.read(scope))!.revision).toBe(state.revision);
+  });
+
+  test("a vouched-for upload is written; the check sees the change being made", async () => {
+    const { persistence, store, scope, state, checks } = setupChecked(() => false);
+    await persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits: withGraphic({ avatar: upload(3) }).studioEdits } });
+    expect(checks).toEqual([[upload(3).id]]);
+    const saved = await store.read(scope);
+    expect(saved!.revision).toBe(state.revision + 1);
+    expect(saved!.document.studioEdits.motionGraphics[0]!.images).toEqual({ avatar: upload(3) });
+  });
+});
