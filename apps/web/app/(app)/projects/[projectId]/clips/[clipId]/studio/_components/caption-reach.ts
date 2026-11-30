@@ -57,6 +57,8 @@ export interface CaptionReachGeometry {
   readonly scene: (input: CaptionReachSceneInput) => { readonly scene: CaptionScene; readonly measure: Measure } | null;
   /** A Dynamic Style cue's laid-out block (`CaptionBlockLayout.bounds`: ink, strokes, tiles, details, entrance travel), canvas px. */
   readonly block: (layer: CompositionCaptionVisualLayer) => Box | null;
+  /** A classic line's box height in em when it is drawn in an uploaded brand font; null or absent: its built-in face's. */
+  readonly classicLineEm?: (layer: CompositionCaptionVisualLayer) => number | null;
 }
 
 /** At most this many frames are sampled per span (a 30 s graphic at 60 fps). */
@@ -119,7 +121,7 @@ export function captionReachBand(
     }
     // The line box of the requested face (`ClassicLineMeasure.heightEm`), at the preset's size: the fit only shrinks it.
     const face = captionFontFace(layer.preset.fontName);
-    boxes.push(classicLineReachBox(layer, face.ascent + face.descent, input.canvas).box);
+    boxes.push(classicLineReachBox(layer, geometry.classicLineEm?.(layer) ?? face.ascent + face.descent, input.canvas).box);
   }
   if (boxes.length === 0) return null;
   let top = Number.POSITIVE_INFINITY;
