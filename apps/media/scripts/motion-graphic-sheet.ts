@@ -15,7 +15,8 @@ import { renderMotionGraphicTrack } from "../src/motion-graphic-ass";
  *
  *   bun apps/media/scripts/motion-graphic-sheet.ts [--out dir] [--times 100,300,...] [--seconds 4] [--field key=value ...] [--suffix name] [templateId ...]
  *
- * Defaults: every catalogue template, its default duration, `/private/tmp/claude-501/mg-sheets`.
+ * Defaults: every catalogue template, its default duration, `/private/tmp/claude-501/mg-sheets`. The
+ * backdrop is one still gradient per aspect; only the picked frames are rendered by libass.
  * `--times` are ms from the graphic's start; negative values count back from its end.
  */
 
@@ -54,6 +55,38 @@ function labelEvent(index: number, label: string, durationMs: number, height: nu
 
 mkdirSync(outDir, { recursive: true });
 const work = mkdtempSync(join(tmpdir(), "motion-graphic-sheet-"));
+
+/** The gradient backdrop of one aspect, drawn once (a still image: the gradient does not move). */
+const backdrops = new Map<string, string>();
+function backdrop(canvas: (typeof ASPECTS)[number]): string {
+  const known = backdrops.get(canvas.name);
+  if (known) return known;
+  const path = join(work, `backdrop-${canvas.name}.png`);
+  const source = `gradients=s=${canvas.width}x${canvas.height}:c0=0x1C2541:c1=0x8FA3B8:c2=0xE9C46A:c3=0x2A9D8F:nb_colors=4:type=radial:speed=0:seed=7`;
+  ffmpeg(["-f", "lavfi", "-i", source, "-frames:v", "1", path], path);
+  backdrops.set(canvas.name, path);
+  return path;
+}
+
+function ffmpeg(argv: string[], out: string): void {
+  const run = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...argv], { encoding: "utf8" });
+  if (run.status !== 0) throw new Error(`ffmpeg failed for ${out}: ${run.stderr}`);
+}
+
+/**
+ * Burns `assPath` on the backdrop at the frame numbers `picks` only, then `after`, into `out`. Frames
+ * are picked before libass and the backdrop is composited after the pick, so a 30 s graphic costs
+ * what its picked frames cost (a blank frame per other frame: a memset, no gradient, no ASS render).
+ */
+function burn(assPath: string, canvas: (typeof ASPECTS)[number], durationMs: number, picks: readonly number[], after: string, out: string): void {
+  const select = picks.map((n) => `eq(n,${n})`).join("+");
+  const graph = [
+    `color=c=black:s=${canvas.width}x${canvas.height}:r=${FPS}:d=${durationMs / 1000},select='${select}'[frames]`,
+    `[frames][0:v]overlay=eof_action=repeat,ass='${assPath}':fontsdir='${CAPTION_FONTS_DIRECTORY}',${after}`,
+  ].join(";");
+  ffmpeg(["-i", backdrop(canvas), "-filter_complex", graph, "-frames:v", "1", "-fps_mode", "passthrough", out], out);
+}
+
 const written: string[] = [];
 for (const id of ids) {
   const template = motionGraphicTemplates.find((candidate) => candidate.id === id);
@@ -75,29 +108,13 @@ for (const id of ids) {
     const labels = frames.map((t, index) => labelEvent(t, `${times[index]! < 0 ? `end${times[index]}` : times[index]} ms`, durationMs, canvas.height));
     const assPath = join(work, `${id}-${canvas.name}.ass`);
     writeFileSync(assPath, `${track.ass.trimEnd()}\n${labels.join("\n")}\n`);
-    const picks = frames.map((t) => `eq(n,${Math.round((t * FPS) / 1000)})`).join("+");
     const name = `${id}${suffix ? `-${suffix}` : ""}-${canvas.name}`;
     const out = join(outDir, `${name}.png`);
-    const background = `gradients=s=${canvas.width}x${canvas.height}:r=${FPS}:d=${durationMs / 1000}:c0=0x1C2541:c1=0x8FA3B8:c2=0xE9C46A:c3=0x2A9D8F:nb_colors=4:type=radial:speed=0`;
-    const scale = canvas.width > canvas.height ? 0.3 : 0.4;
-    const run = spawnSync(
-      "ffmpeg",
-      [
-        "-hide_banner", "-loglevel", "error", "-y",
-        "-f", "lavfi", "-i", background,
-        "-vf", `ass='${assPath}':fontsdir='${CAPTION_FONTS_DIRECTORY}',select='${picks}',scale=iw*${scale}:ih*${scale},tile=${frames.length}x1:padding=6:color=0x111111`,
-        "-frames:v", "1", "-fps_mode", "passthrough", out,
-      ],
-      { encoding: "utf8" },
-    );
-    if (run.status !== 0) throw new Error(`ffmpeg failed for ${out}: ${run.stderr}`);
     const hold = join(outDir, `${name}-hold.png`);
-    const holdRun = spawnSync(
-      "ffmpeg",
-      ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", background, "-vf", `ass='${assPath}':fontsdir='${CAPTION_FONTS_DIRECTORY}',select='eq(n,${Math.round(durationMs * 0.5 * FPS / 1000)})'`, "-frames:v", "1", "-fps_mode", "passthrough", hold],
-      { encoding: "utf8" },
-    );
-    if (holdRun.status !== 0) throw new Error(`ffmpeg failed for ${hold}: ${holdRun.stderr}`);
+    const scale = canvas.width > canvas.height ? 0.3 : 0.4;
+    const holdFrame = Math.round((durationMs * 0.5 * FPS) / 1000);
+    burn(assPath, canvas, durationMs, frames.map((t) => Math.round((t * FPS) / 1000)), `scale=iw*${scale}:ih*${scale},tile=${frames.length}x1:padding=6:color=0x111111`, out);
+    burn(assPath, canvas, durationMs, [holdFrame], "null", hold);
     written.push(out, hold);
   }
 }

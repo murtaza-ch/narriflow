@@ -317,8 +317,12 @@ describe("Graphics panel", () => {
   });
 
   test("a stored value shows in its field; an unknown template offers Delete", () => {
-    const key = motionGraphicFamilies.find((family) => family.id === template.family)!.fields.find((field) => field.kind !== "image")!.key;
-    studio({ graphics: [placed(template.id, { fields: { [key]: "Typed by me" } })], selected: "g1" });
+    // A text field that holds the value whole (a number field resolves text that holds no number to its default).
+    const typed = "Typed by me";
+    const key = motionGraphicFamilies
+      .find((family) => family.id === template.family)!
+      .fields.find((field) => (field.kind === "text" || field.kind === "multiline") && (field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) >= typed.length)!.key;
+    studio({ graphics: [placed(template.id, { fields: { [key]: typed } })], selected: "g1" });
     showGraphicsPanelView("settings");
     expect(render(<GraphicsPanel />)).toContain('value="Typed by me"');
 

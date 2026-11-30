@@ -4,6 +4,7 @@ import { commentCard } from "./comment-card";
 import { duoColumns } from "./duo-columns";
 import { followCard } from "./follow-card";
 import { horizontalBars } from "./horizontal-bars";
+import { identityLabel } from "./identity-label";
 import { imagePost } from "./image-post";
 import { imageSequence } from "./image-sequence";
 import { metricCard } from "./metric-card";
@@ -11,8 +12,12 @@ import { reviewCard } from "./review-card";
 import { scoreGauge } from "./score-gauge";
 import { singleProgress } from "./single-progress";
 import { subscribeCta } from "./subscribe-cta";
+import { quoteType } from "./quote-type";
 import { textPost } from "./text-post";
 import { trendLine } from "./trend-line";
+import { rankResult } from "./rank-result";
+import { factTip } from "./fact-tip";
+import { actionButton } from "./action-button";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
@@ -33,4 +38,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   reviewCard,
   chatPair,
   imageSequence,
+  rankResult,
+  factTip,
+  quoteType,
+  actionButton,
+  identityLabel,
 ];

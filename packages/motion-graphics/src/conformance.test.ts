@@ -184,13 +184,17 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
 /**
  * Values that must change a number field's output: one far outside any family's range, and one that
  * differs from the resolved default but parses inside it (half the default, or 1 for a zero default),
- * so a field a program clamps (a rating already at its maximum) still has to show its effect.
+ * so a field a program clamps (a rating already at its maximum) still has to show its effect. Both
+ * fit the field's `maxChars`: a longer value is invalid and resolves to the default.
  */
-function numberProbes(text: string): string[] {
+function numberProbes(text: string, maxChars = MOTION_GRAPHIC_FIELD_MAX_CHARS): string[] {
   const parsed = parseGraphicNumber(text);
   const value = parsed?.value ?? 0;
-  const alternative = value !== 0 ? Math.round((value / 2) * 100) / 100 : 1;
-  return ["987", `${parsed?.prefix ?? ""}${alternative}${parsed?.suffix ?? ""}`];
+  const half = value !== 0 ? Math.round((value / 2) * 100) / 100 : 1;
+  const affixed = (n: number) => `${parsed?.prefix ?? ""}${n}${parsed?.suffix ?? ""}`;
+  // Probes a creator could type: a value longer than the field resolves to the default (an invalid number).
+  const alternative = [...affixed(half)].length <= maxChars ? half : Math.round(half) !== value ? Math.round(half) : value + 1;
+  return [maxChars >= 3 ? "987" : "9".repeat(maxChars), affixed(alternative)];
 }
 
 /**
@@ -206,7 +210,7 @@ function unchangedSlots(template: GraphicTemplateSpec, pieces: (overrides: Parti
   for (const field of textFields(template)) {
     const resolved = template.defaults.fields?.[field.key] ?? field.default;
     if (field.kind === "number") {
-      const probes = numberProbes(resolved);
+      const probes = numberProbes(resolved, maxOf(field));
       if (probes.every((probe) => same({ fields: { [field.key]: probe } }))) unchanged.push(`field ${field.key} = ${probes.map((probe) => JSON.stringify(probe)).join(" or ")}`);
       continue;
     }
@@ -229,6 +233,8 @@ describe("the every-slot-changes-output probe", () => {
     expect(numberProbes("5")).toEqual(["987", "2.5"]);
     expect(numberProbes("$1.2M")).toEqual(["987", "$0.6M"]);
     expect(numberProbes("0")).toEqual(["987", "1"]);
+    // A value the field cannot hold is no probe: a two-character rank gets "99" and a whole alternative.
+    expect(numberProbes("1", 2)).toEqual(["99", "2"]);
   });
 
   test("still catches a number or text field the program ignores", () => {

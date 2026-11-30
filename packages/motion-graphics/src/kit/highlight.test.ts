@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CAPTION_FALLBACK_FONTS, captionFallbackFontPath, captionFontFilePath, type CaptionLineWord, layoutCaptionLine, shapeCaptionRun } from "@narriflow/caption-fonts";
 import type { Measure } from "@narriflow/caption-scene";
 import { MIN_TYPING_MS, messageSchedule, phraseSpans, splitBeat, typingDots } from "./highlight";
 import { graphicFace, textBlock } from "./text";
@@ -55,6 +56,62 @@ describe("phraseSpans", () => {
     const rtl = block("אחת שתיים שלוש", 1000);
     const [span] = phraseSpans(rtl, "אחת", measure);
     expect(span).toEqual({ line: 0, x1: rtl.lines[0]!.width - 15, x2: rtl.lines[0]!.width, text: "אחת" });
+  });
+
+  test("a left-to-right word inside a right-to-left line reads left to right in place", () => {
+    // Drawn left to right: "שלוש Premiere Pro אחת" (5 px per character, 105 px in all).
+    const mixed = block("אחת Premiere Pro שלוש", 1000);
+    expect(mixed.lines[0]!.direction).toBe("rtl");
+    expect(phraseSpans(mixed, "Premiere", measure)).toEqual([{ line: 0, x1: 25, x2: 65, text: "Premiere" }]);
+    expect(phraseSpans(mixed, "Pro", measure)).toEqual([{ line: 0, x1: 70, x2: 85, text: "Pro" }]);
+    expect(phraseSpans(mixed, "שלוש", measure)).toEqual([{ line: 0, x1: 0, x2: 20, text: "שלוש" }]);
+  });
+
+  test("a right-to-left phrase inside a left-to-right line counts from its own run's right edge", () => {
+    // Drawn left to right: "Say ", then "אחת שתיים" mirrored ("שתיים אחת"), then " now".
+    const mixed = block("Say אחת שתיים now", 1000);
+    expect(mixed.lines[0]!.direction).toBe("ltr");
+    expect(phraseSpans(mixed, "אחת", measure)).toEqual([{ line: 0, x1: 50, x2: 65, text: "אחת" }]);
+  });
+});
+
+describe("phraseSpans on shaped Arabic", () => {
+  // HarfBuzz as the worker measures: Arabic in the Arabic fallback face, everything else in Inter.
+  const arabicFont = captionFallbackFontPath(CAPTION_FALLBACK_FONTS.find((font) => font.file === "NotoSansArabic-Regular.ttf")!);
+  const latinFont = captionFontFilePath("Inter-Regular.ttf");
+  const scripts = (text: string) => text.match(/[\u0600-\u06FF]+|[^\u0600-\u06FF]+/gu) ?? [];
+  const fontOf = (part: string) => (/[\u0600-\u06FF]/u.test(part) ? arabicFont : latinFont);
+  const shaped: Measure = (text, _face, sizePx) => ({
+    advance: scripts(text).reduce((sum, part) => sum + shapeCaptionRun(fontOf(part), part).advanceEm, 0) * sizePx,
+    inkTop: -0.7 * sizePx,
+    inkBottom: 0.2 * sizePx,
+    ascent: sizePx,
+    descent: 0.3 * sizePx,
+  });
+  const size = 40;
+  /** The shaper's own visual layout of the line (`layoutCaptionLine`, what libass draws): each word's box, px. */
+  const wordBoxes = (text: string, direction: "ltr" | "rtl") => {
+    const words: CaptionLineWord[] = text.split(" ").map((word, index) => ({
+      parts: scripts(word).map((part) => ({ text: part, fontPath: fontOf(part), spaced: false, inked: false })),
+      gap: index > 0 ? { text: " ", fontPath: latinFont, spaced: false, inked: false } : null,
+      gapExtraEm: 0,
+    }));
+    return layoutCaptionLine(words, 0, direction).words.map((box) => ({ x1: box.leftEm * size, x2: (box.leftEm + box.widthEm) * size }));
+  };
+
+  test.each([
+    ["اصنع النسخة الأولى ثم اجعلها أفضل", "النسخة الأولى", [1, 2]],
+    ["اصنع النسخة الأولى ثم اجعلها أفضل", "أفضل", [5]],
+    ["جرّب Premiere Pro لمدة 30 يوما", "Premiere", [1]],
+    ["جرّب Premiere Pro لمدة 30 يوما", "لمدة 30", [3, 4]],
+  ] as const)("in %p the span of %p covers its rendered glyphs", (text, phrase, indices) => {
+    const line = textBlock({ text, font: inter, sizePx: size, maxWidth: 4000 }, shaped);
+    expect(line.lines).toHaveLength(1);
+    const boxes = wordBoxes(text, line.lines[0]!.direction);
+    const glyphs = { x1: Math.min(...indices.map((index) => boxes[index]!.x1)), x2: Math.max(...indices.map((index) => boxes[index]!.x2)) };
+    const [span] = phraseSpans(line, phrase, shaped);
+    expect(span!.x1).toBeCloseTo(glyphs.x1, 0);
+    expect(span!.x2).toBeCloseTo(glyphs.x2, 0);
   });
 });
 
