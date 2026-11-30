@@ -18,6 +18,11 @@ import { trendLine } from "./trend-line";
 import { rankResult } from "./rank-result";
 import { factTip } from "./fact-tip";
 import { actionButton } from "./action-button";
+import { areaTrend } from "./area-trend";
+import { compareChoice } from "./compare-choice";
+import { checklist } from "./checklist";
+import { reviewReceipt } from "./review-receipt";
+import { quizPoll } from "./quiz-poll";
 import { statCounter } from "./stat-counter";
 import { radialScore } from "./radial-score";
 import { progressTrack } from "./progress-track";
@@ -53,4 +58,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   progressTrack,
   milestonePath,
   ratingSummary,
+  areaTrend,
+  compareChoice,
+  checklist,
+  reviewReceipt,
+  quizPoll,
 ];

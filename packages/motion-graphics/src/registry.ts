@@ -18,6 +18,11 @@ import { trendLineProgram } from "./families/trend-line";
 import { rankResultProgram } from "./families/rank-result";
 import { factTipProgram } from "./families/fact-tip";
 import { actionButtonProgram } from "./families/action-button";
+import { areaTrendProgram } from "./families/area-trend";
+import { compareChoiceProgram } from "./families/compare-choice";
+import { checklistProgram } from "./families/checklist";
+import { reviewReceiptProgram } from "./families/review-receipt";
+import { quizPollProgram } from "./families/quiz-poll";
 import { statCounterProgram } from "./families/stat-counter";
 import { radialScoreProgram } from "./families/radial-score";
 import { progressTrackProgram } from "./families/progress-track";
@@ -51,6 +56,11 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     progressTrackProgram,
     milestonePathProgram,
     ratingSummaryProgram,
+    areaTrendProgram,
+    compareChoiceProgram,
+    checklistProgram,
+    reviewReceiptProgram,
+    quizPollProgram,
   ].map((program) => [program.family, program]),
 );
 
