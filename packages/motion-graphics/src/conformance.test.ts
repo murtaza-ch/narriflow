@@ -24,7 +24,7 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * template a later wave adds is checked the moment its row lands. For every template × aspect ×
  * field set × duration: ≤ 150 pieces, unique prefixed ids, every piece inside the graphic's window,
  * z inside its band, painted bounds inside the canvas at every 60 fps instant, a rest box ≤ 960u
- * square, deterministic builds, ≤ 2 blurred pieces, vendored faces only, images and every image
+ * square (and inside its family's budget where families.md states one), deterministic builds, ≤ 2 blurred pieces, vendored faces only, images and every image
  * slot's pieces (`imageSlotOf`) topmost, an
  * intro that starts hidden and an outro that ends hidden, and no stacked translucency at any 60 fps
  * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
@@ -69,6 +69,16 @@ const VENDORED = new Set<string>(CAPTION_FONT_FACES.map((face) => face.name));
 /** Number field text that holds no valid number: each must resolve to the field's default. */
 const INVALID_NUMBERS = ["abc", "1e999", "NaN", "--3", "5/5", "🔥", "Infinity", "4.8/5"] as const;
 const INTL = ["مرحبا بكم جميعا في هذه القناة الرائعة", "这是一个关于剪辑的非常好的问题吗", "Big win 🔥🚀 👨‍👩‍👧‍👦 thanks"] as const;
+
+/**
+ * Rest-box budgets families.md states beyond the general 960u bound: identity lower thirds are at most
+ * 840u wide and 320u tall (§19), and the small identity and action families placed at 68% Y at most
+ * 480u tall, so their default placement fits square and landscape targets ("Catalog and program rules").
+ */
+const FAMILY_REST_BUDGET_U: Readonly<Record<string, { readonly width: number; readonly height: number }>> = {
+  "identity-label": { width: 840, height: 320 },
+  "action-button": { width: 960, height: 480 },
+};
 
 const familyOf = (template: GraphicTemplateSpec) => findMotionGraphicFamily(template.family)!;
 const textFields = (template: GraphicTemplateSpec) => familyOf(template).fields.filter((field) => field.kind !== "image");
@@ -164,6 +174,10 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
   if (!inside(box, aspect.width, aspect.height)) out.push(`${where}: rest box ${JSON.stringify(box)} leaves the canvas`);
   const bleeds = pieces.some((piece) => piece.bleed);
   if (!bleeds && (box.x2 - box.x1 > 960 * u + EPS || box.y2 - box.y1 > 960 * u + EPS)) out.push(`${where}: rest box ${(box.x2 - box.x1) / u}u x ${(box.y2 - box.y1) / u}u`);
+  const budget = FAMILY_REST_BUDGET_U[template.family];
+  if (budget && (box.x2 - box.x1 > budget.width * u + EPS || box.y2 - box.y1 > budget.height * u + EPS)) {
+    out.push(`${where}: rest box ${((box.x2 - box.x1) / u).toFixed(1)}u x ${((box.y2 - box.y1) / u).toFixed(1)}u, over the family's ${budget.width}u x ${budget.height}u`);
+  }
   if (box.x2 - box.x1 <= 0 || box.y2 - box.y1 <= 0) out.push(`${where}: empty rest box`);
 
   for (const t of instants(FROM_MS, toMs)) {

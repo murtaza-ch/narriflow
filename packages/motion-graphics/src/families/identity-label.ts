@@ -369,7 +369,9 @@ function selectedSpeaker(ctx: Ctx): GraphicBuildResult {
   const PT = 34 * u;
   const PB = 36 * u;
   const BAND = 14 * u;
-  const innerMax = MAX_WIDTH * u - D - GAP - 2 * PX;
+  // The portrait's ring paints past its circle on the outer side.
+  const RING = 6 * u;
+  const innerMax = MAX_WIDTH * u - RING - D - GAP - 2 * PX;
   const name = nameBlock(ctx, innerMax - 2 * BAND);
   const role = roleBlock(ctx, innerMax);
   const tag = tagBlock(ctx, innerMax);
@@ -381,9 +383,9 @@ function selectedSpeaker(ctx: Ctx): GraphicBuildResult {
   const innerW = Math.max(260 * u, band.w, role.width, tag.width);
   const cardW = innerW + 2 * PX;
   const cardH = PT + rows.height + PB;
-  const W = D + GAP + cardW;
+  const W = RING + D + GAP + cardW;
   const left = c.x - W / 2;
-  const card: Rect = { x1: left + D + GAP, y1: c.y - cardH / 2, x2: left + W, y2: c.y + cardH / 2 };
+  const card: Rect = { x1: left + RING + D + GAP, y1: c.y - cardH / 2, x2: left + W, y2: c.y + cardH / 2 };
   const innerL = card.x1 + PX;
   const top = card.y1 + PT;
 
@@ -412,7 +414,7 @@ function selectedSpeaker(ctx: Ctx): GraphicBuildResult {
     { id: "tag", block: tag, x: innerL, top: top + rows.tops[2]!, fill: ctx.muted, dx: -14 * u },
   ], span(ctx, 0.56, 0.98), out(ctx, 0, 0.36)));
 
-  pieces.push(...portraitPop(ctx, { x: left + D / 2, y: c.y, d: D, enter: span(ctx, 0, 0.42), exit: out(ctx, 0.62, 1), ring: { colour: ctx.panel, width: 6 * u } }));
+  pieces.push(...portraitPop(ctx, { x: left + RING + D / 2, y: c.y, d: D, enter: span(ctx, 0, 0.42), exit: out(ctx, 0.62, 1), ring: { colour: ctx.panel, width: RING } }));
   return finish(ctx, pieces, [name, role, tag]);
 }
 
@@ -428,7 +430,8 @@ function profileTabName(ctx: Ctx): GraphicBuildResult {
   const PT = 30 * u;
   const PB = 32 * u;
   const R = 20 * u;
-  const panelMax = MAX_WIDTH * u - D - GAP;
+  const RING = 6 * u;
+  const panelMax = MAX_WIDTH * u - RING - D - GAP;
   const tag = tagBlock(ctx, panelMax - 60 * u - 2 * TAB_PX);
   const name = nameBlock(ctx, panelMax - 2 * PX);
   const role = roleBlock(ctx, panelMax - 2 * PX, 28, 22);
@@ -437,10 +440,10 @@ function profileTabName(ctx: Ctx): GraphicBuildResult {
   const rows = stack([{ block: name, gap: 0 }, { block: role, gap: 18 * u }]);
   const panelW = Math.max(300 * u, tabW + 60 * u, 2 * PX + Math.max(name.width, role.width));
   const panelH = PT + rows.height + PB;
-  const W = D + GAP + panelW;
+  const W = RING + D + GAP + panelW;
   const left = c.x - W / 2;
   const top = c.y - (tabH + panelH) / 2;
-  const panelRect: Rect = { x1: left + D + GAP, y1: top + tabH, x2: left + W, y2: top + tabH + panelH };
+  const panelRect: Rect = { x1: left + RING + D + GAP, y1: top + tabH, x2: left + W, y2: top + tabH + panelH };
   const tabRect: Rect = { x1: panelRect.x1, y1: top, x2: panelRect.x1 + tabW, y2: panelRect.y1 };
 
   const pieces: Piece[] = [];
@@ -461,7 +464,7 @@ function profileTabName(ctx: Ctx): GraphicBuildResult {
     { id: "role", block: role, x: textX, top: rowTop + rows.tops[1]!, fill: ctx.muted, clip, dx: -22 * u },
   ], span(ctx, 0.62, 1), out(ctx, 0, 0.34)));
 
-  pieces.push(...portraitPop(ctx, { x: left + D / 2, y: (panelRect.y1 + panelRect.y2) / 2, d: D, enter: span(ctx, 0, 0.4), exit: out(ctx, 0.62, 1), ring: { colour: ctx.panel, width: 6 * u } }));
+  pieces.push(...portraitPop(ctx, { x: left + RING + D / 2, y: (panelRect.y1 + panelRect.y2) / 2, d: D, enter: span(ctx, 0, 0.4), exit: out(ctx, 0.62, 1), ring: { colour: ctx.panel, width: RING } }));
   return finish(ctx, pieces, [name, role, tag]);
 }
 
@@ -655,16 +658,22 @@ function markerNamePatch(ctx: Ctx): GraphicBuildResult {
   const STROKE = 5 * u;
   const J = 6 * u;
   const compMin = 168 * u;
-  const textMax = MAX_WIDTH * u - compMin - GAP - 2 * PX - OFF - STROKE;
-  const name = nameBlock(ctx, textMax);
-  const role = roleBlock(ctx, textMax, 28, 22);
-  const tag = tagBlock(ctx, textMax);
-  const rows = stack([{ block: name, gap: 0 }, { block: role, gap: 18 * u }, { block: tag, gap: 20 * u }]);
-  const H = Math.max(compMin, PT + rows.height + PB);
-  const C = Math.min(H, 200 * u);
+  // The hand-drawn edges bow and nudge up to about one jitter past their rectangle.
+  const textFor = (comp: number) => {
+    const textMax = MAX_WIDTH * u - comp - GAP - 2 * PX - OFF - STROKE - 2 * J;
+    const name = nameBlock(ctx, textMax);
+    const role = roleBlock(ctx, textMax, 28, 22);
+    const tag = tagBlock(ctx, textMax);
+    const rows = stack([{ block: name, gap: 0 }, { block: role, gap: 18 * u }, { block: tag, gap: 20 * u }]);
+    const H = Math.max(compMin, PT + rows.height + PB);
+    return { name, role, tag, rows, H, C: Math.min(H, 200 * u) };
+  };
+  // The compartment grows with the text's height: fit the text again beside the one it grows to.
+  const first = textFor(compMin);
+  const { name, role, tag, rows, H, C } = first.C > compMin ? textFor(first.C) : first;
   const patchW = Math.max(300 * u, 2 * PX + Math.max(name.width, role.width, tag.width));
-  const W = C + GAP + patchW + OFF + STROKE;
-  const left = c.x - W / 2;
+  const W = C + GAP + patchW + OFF + STROKE + 2 * J;
+  const left = c.x - W / 2 + J;
   const cy = c.y - OFF / 2;
   const patch: Rect = { x1: left + C + GAP, y1: cy - H / 2, x2: left + C + GAP + patchW, y2: cy + H / 2 };
   const outline: Rect = { x1: patch.x1 + OFF, y1: patch.y1 + OFF, x2: patch.x2 + OFF, y2: patch.y2 + OFF };
@@ -724,14 +733,15 @@ function stickyNoteIdentity(ctx: Ctx): GraphicBuildResult {
   const OFF = 14 * u;
   const R = 6 * u;
   const LINE = 3 * u;
-  const textMax = MAX_WIDTH * u - D - GAP - OFF - 2 * PX;
+  // The note and its backing are stroked: half a line paints past each outer edge.
+  const textMax = MAX_WIDTH * u - D - GAP - OFF - LINE - 2 * PX;
   const tag = tagBlock(ctx, textMax);
   const name = nameBlock(ctx, textMax, 44, 30);
   const role = roleBlock(ctx, textMax, 28, 22);
   const rows = stack([{ block: tag, gap: 0 }, { block: name, gap: 18 * u }, { block: role, gap: 16 * u }]);
   const noteW = Math.max(320 * u, 2 * PX + Math.max(name.width, role.width, tag.width));
   const noteH = Math.max(150 * u, PT + rows.height + PB);
-  const W = D + GAP + noteW + OFF;
+  const W = D + GAP + noteW + OFF + LINE / 2;
   const left = c.x - W / 2;
   const top = c.y - (noteH + OFF) / 2;
   const note: Rect = { x1: left + D + GAP, y1: top, x2: left + D + GAP + noteW, y2: top + noteH };
@@ -837,13 +847,18 @@ function iconRailIdentity(ctx: Ctx): GraphicBuildResult {
   const PB = 30 * u;
   const R = 22 * u;
   const compMin = 156 * u;
-  const textMax = MAX_WIDTH * u - compMin - RAIL_IN - RAIL_W - TEXT_GAP - PR;
-  const name = nameBlock(ctx, textMax, 44, 30);
-  const role = roleBlock(ctx, textMax, 28, 22);
-  const tag = tagBlock(ctx, textMax);
-  const rows = stack([{ block: name, gap: 0 }, { block: role, gap: 18 * u }, { block: tag, gap: 20 * u }]);
-  const H = Math.max(compMin, PT + rows.height + PB);
-  const C = Math.min(H, 200 * u);
+  const textFor = (comp: number) => {
+    const textMax = MAX_WIDTH * u - comp - RAIL_IN - RAIL_W - TEXT_GAP - PR;
+    const name = nameBlock(ctx, textMax, 44, 30);
+    const role = roleBlock(ctx, textMax, 28, 22);
+    const tag = tagBlock(ctx, textMax);
+    const rows = stack([{ block: name, gap: 0 }, { block: role, gap: 18 * u }, { block: tag, gap: 20 * u }]);
+    const H = Math.max(compMin, PT + rows.height + PB);
+    return { name, role, tag, rows, H, C: Math.min(H, 200 * u) };
+  };
+  // The compartment is as tall as the card (up to 200 u): fit the text again beside the one it grows to.
+  const first = textFor(compMin);
+  const { name, role, tag, rows, H, C } = first.C > compMin ? textFor(first.C) : first;
   const cardW = RAIL_IN + RAIL_W + TEXT_GAP + Math.max(200 * u, name.width, role.width, tag.width) + PR;
   const W = C + cardW;
   const left = c.x - W / 2;
@@ -886,29 +901,29 @@ function iconRailIdentity(ctx: Ctx): GraphicBuildResult {
 
 function outlineShelfIdentity(ctx: Ctx): GraphicBuildResult {
   const { u, c } = ctx;
-  const D = 104 * u;
-  const RING = 7 * u;
-  const GO = 10 * u;
+  const D = 88 * u;
+  const RING = 6 * u;
+  const GO = 8 * u;
   const SW = 4 * u;
   const CR = 20 * u;
-  const SHELF_H = 54 * u;
-  const SHELF_GAP = 10 * u;
-  const CHIP = { h: 38 * u, px: 16 * u };
-  const name = nameBlock(ctx, 760 * u - 88 * u);
-  const role = roleBlock(ctx, 780 * u - 60 * u, 28, 22);
-  const tag = tagBlock(ctx, 360 * u, 20, 16);
+  const SHELF_H = 44 * u;
+  const SHELF_GAP = 6 * u;
+  const CHIP = { h: 32 * u, px: 14 * u };
+  const name = nameBlock(ctx, 760 * u - 88 * u, 42, 28);
+  const role = roleBlock(ctx, 780 * u - 60 * u, 26, 20);
+  const tag = tagBlock(ctx, 360 * u, 19, 15);
   const cardW = Math.min(760 * u, Math.max(380 * u, name.width + 88 * u, role.width + 60 * u - 2 * GO));
   const chipW = tag.width + 2 * CHIP.px;
   // Rows from the outline's top edge (where the portrait centre sits).
   const cardTop = GO;
-  const nameTop = D / 2 + RING + 16 * u;
-  const cardBottom = nameTop + (has(name) ? capOf(name) : 0) + 28 * u;
+  const nameTop = D / 2 + RING + 10 * u;
+  const cardBottom = nameTop + (has(name) ? capOf(name) : 0) + 20 * u;
   const outlineBottom = cardBottom + GO;
   // The shelf carries the role; with no role it collapses and the tag sits under the outline.
   const shelfTop = outlineBottom + SHELF_GAP;
   const shelfBottom = has(role) ? shelfTop + SHELF_H : outlineBottom;
   const contentTop = -(D / 2 + RING);
-  const CHIP_GAP = 8 * u;
+  const CHIP_GAP = 6 * u;
   const contentBottom = has(tag) ? shelfBottom + CHIP_GAP + CHIP.h : shelfBottom;
   const y0 = c.y - (contentTop + contentBottom) / 2;
   const half = cardW / 2 + GO;
