@@ -70,6 +70,10 @@ export interface TextBlock {
 
 /** How far below the baseline a block's box reaches, em: room for descenders. */
 const DESCENT_EM = 0.24;
+/** A single-line fit aims this share of the exact fitting size, then steps down `FIT_STEP` × 4^k (k < `FIT_STEPS`) while it still wraps. */
+const FIT_SLACK = 1 - 1e-9;
+const FIT_STEP = 1e-6;
+const FIT_STEPS = 4;
 const ELLIPSIS = "…";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -153,9 +157,17 @@ export function textBlock(options: TextBlockOptions, measure: Measure): TextBloc
   if (wrapped.lines.length > maxLines && minSize < size) {
     if (maxLines === 1) {
       // Advance is proportional to size: one measurement finds the size at which the whole line fits.
-      const width = wrapped.advance(drawableText(options.text).trim().replace(/\s*\n\s*/g, " "));
-      size = Math.max(minSize, Math.min(size, (size * options.maxWidth) / Math.max(width, 1e-6)));
+      // Aim a hair under it: float roundoff in the remeasure must never tip a line that fits over
+      // `maxWidth` (the wrapper compares strictly) and cut it with an ellipsis.
+      const drawn = drawableText(options.text).trim();
+      const width = wrapped.advance(drawn.replace(/\s*\n\s*/g, " "));
+      size = Math.max(minSize, Math.min(size, ((size * options.maxWidth) / Math.max(width, 1e-6)) * FIT_SLACK));
       wrapped = wrapAt(options, size, measure);
+      // A measure that is not exactly proportional: a few bounded steps down, never below the minimum.
+      for (let step = 0; step < FIT_STEPS && wrapped.lines.length > 1 && size > minSize && !drawn.includes("\n"); step++) {
+        size = Math.max(minSize, size * (1 - FIT_STEP * 4 ** step));
+        wrapped = wrapAt(options, size, measure);
+      }
     } else {
       while (wrapped.lines.length > maxLines && size > minSize) {
         size = Math.max(minSize, size * 0.92);

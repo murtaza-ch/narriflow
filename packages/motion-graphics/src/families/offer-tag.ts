@@ -46,6 +46,7 @@ import {
   type TextAlign,
   type TextBlock,
   textBlock,
+  type TextState,
   wholeWordBlock,
   wipeClip,
 } from "../kit";
@@ -335,6 +336,10 @@ function lineBox(block: TextBlock, x1: number, width: number, baseline: number):
 
 interface PriceRow {
   readonly value: TextBlock;
+  /** The value's text states: one, or a count whose every state fits the value's width at the block's size. */
+  readonly states: readonly TextState[];
+  /** Room the value takes: its widest state. */
+  readonly valueWidth: number;
   readonly previous: TextBlock;
   readonly gap: number;
   readonly width: number;
@@ -343,19 +348,58 @@ interface PriceRow {
   readonly height: number;
 }
 
-/** The current price (title face) with the previous price beside it on the end side (body face, struck). */
-function priceRow(c: Ctx, maxWidth: number, valueSize: number, valueMin: number, previousSize: number): PriceRow {
-  const previous = fit(c, c.previous, c.body, maxWidth * 0.4, { size: previousSize, min: previousSize * 0.75 });
-  const wanted = previous.lines.length > 0 ? previousSize * 0.55 * c.u : 0;
-  const value = fit(c, c.value, c.title, maxWidth - previous.width - wanted, { size: valueSize, min: valueMin });
-  return rowOf(value, previous, value.lines.length > 0 && previous.lines.length > 0 ? wanted : 0);
+/** A count of the value: over `beat`, from `from` (else 0). */
+interface CountSpec {
+  readonly beat: Beat;
+  readonly from?: number | null;
 }
 
-/** A price row of the given blocks (either may be empty). */
-function rowOf(value: TextBlock, previous: TextBlock, gap: number): PriceRow {
-  const cap = Math.max(value.lines.length > 0 ? capOf(value) : 0, previous.lines.length > 0 ? capOf(previous) : 0);
-  const descent = Math.max(value.lines.length > 0 ? value.sizePx : 0, previous.lines.length > 0 ? previous.sizePx : 0) * 0.24;
-  return { value, previous, gap, width: value.width + gap + previous.width, cap, height: cap > 0 ? cap + descent : 0 };
+interface Counted {
+  readonly block: TextBlock;
+  readonly states: readonly TextState[];
+  readonly width: number;
+}
+
+/**
+ * The value fitted to `maxWidth` with its count: every generated state is measured and one common
+ * size makes the widest fit. When the count cannot fit at the minimum size (a far larger starting
+ * price), or the value holds no number or was cut, it shows only its final authored text.
+ */
+function countedValue(c: Ctx, maxWidth: number, f: Fit, count: CountSpec | null): Counted {
+  const block = fit(c, c.value, c.title, maxWidth, f);
+  const line = block.lines[0];
+  const still = (b: TextBlock): Counted => stillValue(c, b);
+  const parsed = count && line ? parsedValue(c.value, block) : null;
+  if (!count || !parsed) return still(block);
+  const generated = countUp(drawableText(c.value).trim(), parsed, { startMs: count.beat.startMs, durMs: count.beat.durMs, endMs: c.ph.toMs, ...(count.from !== undefined && count.from !== null ? { from: count.from } : {}) });
+  const states = generated.map((state, index) => (index === 0 ? { ...state, fromMs: c.ph.fromMs } : state));
+  const widestAt = (size: number) => Math.max(...states.map((state) => c.measure(state.text, block.font.face, size, block.letterSpacingEm).advance));
+  const widest = widestAt(block.sizePx);
+  if (widest <= maxWidth) return { block, states, width: Math.max(block.width, widest) };
+  const size = ((block.sizePx * maxWidth) / widest) * (1 - 1e-6);
+  if (size < (f.min ?? f.size * 0.72) * c.u) return still(block);
+  const shrunk = fit(c, c.value, c.title, maxWidth, { ...f, size: size / c.u, min: size / c.u });
+  if (shrunk.truncated) return still(block);
+  return { block: shrunk, states, width: Math.max(shrunk.width, widestAt(shrunk.sizePx)) };
+}
+
+/** The current price (title face) with the previous price beside it on the end side (body face, struck); `count` counts the value. */
+function priceRow(c: Ctx, maxWidth: number, valueSize: number, valueMin: number, previousSize: number, count: CountSpec | null = null): PriceRow {
+  const previous = fit(c, c.previous, c.body, maxWidth * 0.4, { size: previousSize, min: previousSize * 0.75 });
+  const wanted = previous.lines.length > 0 ? previousSize * 0.55 * c.u : 0;
+  const value = countedValue(c, maxWidth - previous.width - wanted, { size: valueSize, min: valueMin }, count);
+  return rowOf(value, previous, value.block.lines.length > 0 && previous.lines.length > 0 ? wanted : 0);
+}
+
+/** A value block shown as its final text only. */
+const stillValue = (c: Ctx, block: TextBlock): Counted => ({ block, states: block.lines[0] ? [{ text: block.lines[0].text, fromMs: c.ph.fromMs, toMs: c.ph.toMs }] : [], width: block.width });
+
+/** A price row of the given value and previous price (either may be empty). */
+function rowOf(value: Counted, previous: TextBlock, gap: number): PriceRow {
+  const block = value.block;
+  const cap = Math.max(block.lines.length > 0 ? capOf(block) : 0, previous.lines.length > 0 ? capOf(previous) : 0);
+  const descent = Math.max(block.lines.length > 0 ? block.sizePx : 0, previous.lines.length > 0 ? previous.sizePx : 0) * 0.24;
+  return { value: block, states: value.states, valueWidth: value.width, previous, gap, width: value.width + gap + previous.width, cap, height: cap > 0 ? cap + descent : 0 };
 }
 
 interface PriceDraw {
@@ -372,9 +416,6 @@ interface PriceOptions {
   readonly valueFill: string;
   readonly previousFill: string;
   readonly strikeFill: string;
-  /** Count the value up over this beat (from `from`, else 0), when it holds a number and was not cut. */
-  readonly count?: Beat | null;
-  readonly from?: number | null;
   readonly strike: Beat;
   readonly strikeExit: Beat;
   /** A clip every value state shares (a wipe), and the value's own track. */
@@ -389,10 +430,7 @@ function drawPrice(c: Ctx, row: PriceRow, x1: number, baseline: number, o: Price
   const value: Piece[] = [];
   const line = row.value.lines[0];
   if (line) {
-    const parsed = o.count ? parsedValue(c.value, row.value) : null;
-    const states = o.count && parsed
-      ? countUp(drawableText(c.value).trim(), parsed, { startMs: o.count.startMs, durMs: o.count.durMs, endMs: c.ph.toMs, ...(o.from !== undefined && o.from !== null ? { from: o.from } : {}) })
-      : [{ text: line.text, fromMs: c.ph.fromMs, toMs: c.ph.toMs }];
+    const states = row.states;
     states.forEach((state, index) => {
       value.push({
         ...textPiece(c, `${o.id}:value:${index}`, row.value, index === states.length - 1 ? line.text : state.text, { x: x1, y: baseline }, o.valueFill, "baseline-left", o.z, {
@@ -408,7 +446,7 @@ function drawPrice(c: Ctx, row: PriceRow, x1: number, baseline: number, o: Price
   const strike: Piece[] = [];
   const prevLine = row.previous.lines[0];
   if (prevLine) {
-    const px = x1 + row.value.width + row.gap;
+    const px = x1 + row.valueWidth + row.gap;
     previous.push(textPiece(c, `${o.id}:previous`, row.previous, prevLine.text, { x: px, y: baseline }, o.previousFill, "baseline-left", o.z));
     const thick = Math.max(3 * c.u, row.previous.sizePx * 0.085);
     const y = baseline - capOf(row.previous) * 0.45;
@@ -618,7 +656,7 @@ function pocketPercent(input: GraphicBuildInput): GraphicBuildResult {
   const c = context(input);
   const { u, ph } = c;
   const inner = (POCKET.maxWidth - 2 * POCKET.padX) * u;
-  const row = priceRow(c, inner, POCKET.value, POCKET.valueMin, POCKET.previous);
+  const row = priceRow(c, inner, POCKET.value, POCKET.valueMin, POCKET.previous, { beat: introSpan(ph, 0.2, 0.78) });
   const detail = fit(c, c.detail, c.body, inner, { size: POCKET.detail, min: 28, lines: 2 });
   const width = Math.min(POCKET.maxWidth * u, Math.max(POCKET.minWidth * u, Math.max(row.width, detail.width) + 2 * POCKET.padX * u));
   const body = stack(c, [{ height: row.height, gap: 0 }, { height: heightOf(detail), gap: POCKET.gap }]);
@@ -671,8 +709,7 @@ function pocketPercent(input: GraphicBuildInput): GraphicBuildResult {
     valueFill: c.onAccent,
     previousFill: c.onAccentMuted,
     strikeFill: c.onAccent,
-    count: introSpan(ph, 0.2, 0.78),
-    strike: introSpan(ph, 0.62, 0.82),
+        strike: introSpan(ph, 0.62, 0.82),
     strikeExit: outroSpan(ph, 0, 0.2),
   });
   pieces.push(...price.strike);
@@ -722,8 +759,11 @@ function priceDropPennant(input: GraphicBuildInput): GraphicBuildResult {
   const width = PENNANT.width * u;
   const inner = width - 2 * PENNANT.padX * u;
   const eyebrow = fit(c, c.headline, c.bodyBold, inner, { size: PENNANT.eyebrow, min: 26, lines: 2, spacing: 0.12 });
-  const value = fit(c, c.value, c.title, inner, { size: PENNANT.value, min: PENNANT.valueMin });
   const previous = fit(c, c.previous, c.body, inner, { size: PENNANT.previous, min: 34 });
+  // The price counts down from the previous price: only from a whole, uncut previous price, with one size that fits every state.
+  const from = previous.truncated ? null : previousNumber(c);
+  const counted = countedValue(c, inner, { size: PENNANT.value, min: PENNANT.valueMin }, from === null ? null : { beat: introSpan(ph, 0.38, 0.86), from });
+  const value = counted.block;
   const detail = fit(c, c.detail, c.body, inner, { size: PENNANT.detail, min: 28, lines: 2 });
   const valueRow = value.lines.length > 0 ? capOf(value) + 0.2 * value.sizePx : 0;
   const previousRow = previous.lines.length > 0 ? capOf(previous) + 0.24 * previous.sizePx : 0;
@@ -767,10 +807,7 @@ function priceDropPennant(input: GraphicBuildInput): GraphicBuildResult {
   const valueUnits: Unit[] = [];
   if (value.lines.length > 0) {
     const line = value.lines[0]!;
-    const from = previousNumber(c);
-    const parsed = parsedValue(c.value, value);
-    const count = introSpan(ph, 0.38, 0.86);
-    const states = parsed && from !== null ? countUp(drawableText(c.value).trim(), parsed, { startMs: count.startMs, durMs: count.durMs, endMs: ph.toMs, from }) : [{ text: line.text, fromMs: ph.fromMs, toMs: ph.toMs }];
+    const states = counted.states;
     const baseline = contentTop + body.tops[1]! + capOf(value);
     valueUnits.push(states.map((state, index) => textPiece(c, `value:${index}`, value, index === states.length - 1 ? line.text : state.text, { x: cx, y: baseline }, c.onAccent, "baseline-center", 1, { fromMs: index === 0 ? ph.fromMs : state.fromMs, toMs: state.toMs })));
   }
@@ -944,7 +981,7 @@ function couponStack(input: GraphicBuildInput): GraphicBuildResult {
   const exposed = Math.max(96 * u, band.height + 2 * 40 * u);
 
   // The front slip: price, detail, then a torn-off footer with the deadline and the items.
-  const row = priceRow(c, inner, COUPON.value, COUPON.valueMin, COUPON.previous);
+  const row = priceRow(c, inner, COUPON.value, COUPON.valueMin, COUPON.previous, { beat: introSpan(ph, 0.6, 0.94) });
   const detail = fit(c, c.detail, c.body, inner, { size: COUPON.detail, min: 28, lines: 2 });
   const foot = footer(c, inner, { size: COUPON.foot, withCode: false, withDeadline: true, deadlineFill: c.accentInk });
   const head = stack(c, [{ height: row.height, gap: 0 }, { height: heightOf(detail), gap: 18 }]);
@@ -1002,8 +1039,7 @@ function couponStack(input: GraphicBuildInput): GraphicBuildResult {
     valueFill: c.ink,
     previousFill: c.muted,
     strikeFill: c.accentInk,
-    count: introSpan(ph, 0.6, 0.94),
-    strike: introSpan(ph, 0.8, 0.98),
+        strike: introSpan(ph, 0.8, 0.98),
     strikeExit: outroSpan(ph, 0, 0.2),
   });
   pieces.push(...price.strike);
@@ -1038,7 +1074,7 @@ function offerReceipt(input: GraphicBuildInput): GraphicBuildResult {
   const detail = fit(c, c.detail, c.body, inner, { size: RECEIPT.detail, min: 26, lines: 2 });
   const items = itemRows(c, inner, RECEIPT.item, 1.7);
   const bandInner = inner - 2 * 30 * u;
-  const row = priceRow(c, bandInner, RECEIPT.band, RECEIPT.bandMin, RECEIPT.previous);
+  const row = priceRow(c, bandInner, RECEIPT.band, RECEIPT.bandMin, RECEIPT.previous, { beat: introSpan(ph, 0.6, 0.92) });
   const bandHeight = row.height > 0 ? row.cap + 2 * RECEIPT.bandPadY * u : 0;
   const foot = footer(c, inner, { size: RECEIPT.foot, withCode: true, withDeadline: true, withItems: false, align: "start" });
   const perforation = foot.height > 0 ? 2 * 26 * u : 0;
@@ -1089,22 +1125,21 @@ function offerReceipt(input: GraphicBuildInput): GraphicBuildResult {
     const baseline = bandTop + RECEIPT.bandPadY * u + row.cap;
     const rowX1 = x1 + 30 * u;
     const valueLine = row.value.lines[0];
-    const valueBox = lineBox(row.value, rowX1, row.value.width, baseline);
+    const valueBox = lineBox(row.value, rowX1, row.valueWidth, baseline);
     const price = drawPrice(c, row, rowX1, baseline, {
       id: "price",
       z: 2,
       valueFill: c.onAccent,
       previousFill: c.onAccentMuted,
       strikeFill: c.onAccent,
-      count: introSpan(ph, 0.6, 0.92),
-      strike: introSpan(ph, 0.8, 0.96),
+            strike: introSpan(ph, 0.8, 0.96),
       strikeExit: outroSpan(ph, 0, 0.15),
       ...(valueLine ? { valueClip: wipeClip({ ...valueBox, x2: x2 }, "left", introSpan(ph, 0.6, 0.78), outroSpan(ph, 0, 0.3), "out") } : {}),
     });
     pieces.push(...price.value, ...price.strike);
     const prevLine = row.previous.lines[0];
     if (prevLine) {
-      const px = rowX1 + row.value.width + row.gap;
+      const px = rowX1 + row.valueWidth + row.gap;
       pieces.push({ ...price.previous[0]!, clip: wipeClip(lineBox(row.previous, px, prevLine.width, baseline), "left", introSpan(ph, 0.66, 0.8), outroSpan(ph, 0, 0.3), "out") });
     }
   }
@@ -1229,7 +1264,8 @@ function deadlineSquare(input: GraphicBuildInput): GraphicBuildResult {
   const side = SQUARE.side * u;
   const inner = side - 2 * SQUARE.padX * u;
   const eyebrow = fit(c, c.headline, c.bodyBold, inner, { size: SQUARE.eyebrow, min: 26, lines: 2, spacing: 0.1 });
-  const value = fit(c, c.value, c.title, inner, { size: SQUARE.value, min: SQUARE.valueMin });
+  const counted = countedValue(c, inner, { size: SQUARE.value, min: SQUARE.valueMin }, { beat: introSpan(ph, 0.36, 0.84) });
+  const value = counted.block;
   const deadline = chip(c, c.deadline, c.bodyBold, inner, SQUARE.block, 0.62, 0.5);
   // The base: previous price and detail share a row when they fit, the code chip on the end side.
   const previous = fit(c, c.previous, c.body, inner * 0.45, { size: SQUARE.previous, min: 30 });
@@ -1265,9 +1301,7 @@ function deadlineSquare(input: GraphicBuildInput): GraphicBuildResult {
     const baseline = upperTop + upper.tops[1]! + capOf(value);
     const wipe = introSpan(ph, 0.36, 0.64);
     const box = { x1: x1 - 20 * u, y1: baseline - 1.05 * value.sizePx, x2: x2 + 20 * u, y2: baseline + 0.3 * value.sizePx };
-    const parsed = parsedValue(c.value, value);
-    const count = introSpan(ph, 0.36, 0.84);
-    const states = parsed ? countUp(drawableText(c.value).trim(), parsed, { startMs: count.startMs, durMs: count.durMs, endMs: ph.toMs }) : [{ text: valueLine.text, fromMs: ph.fromMs, toMs: ph.toMs }];
+    const states = counted.states;
     const track: Track = { x: [[ph.fromMs, x1]], y: [[wipe.startMs, baseline + 0.5 * value.sizePx], [wipe.startMs + wipe.durMs, baseline, "outQuint"]] };
     states.forEach((state, index) => {
       pieces.push({
@@ -1426,8 +1460,8 @@ function soldSeal(input: GraphicBuildInput): GraphicBuildResult {
   const side = priceRow(c, 1.55 * textR, SEAL.value * k, SEAL.valueMin, SEAL.previous * k);
   const split = side.value.truncated || side.previous.truncated;
   const empty = fit(c, "", c.body, 1, { size: SEAL.previous });
-  const row = split ? rowOf(fit(c, c.value, c.title, 1.5 * textR, { size: SEAL.value * k, min: 26 }), empty, 0) : side;
-  const under = split ? rowOf(empty, fit(c, c.previous, c.body, 1.3 * textR, { size: SEAL.previous * k, min: 22 }), 0) : rowOf(empty, empty, 0);
+  const row = split ? rowOf(stillValue(c, fit(c, c.value, c.title, 1.5 * textR, { size: SEAL.value * k, min: 26 })), empty, 0) : side;
+  const under = split ? rowOf(stillValue(c, empty), fit(c, c.previous, c.body, 1.3 * textR, { size: SEAL.previous * k, min: 22 }), 0) : rowOf(stillValue(c, empty), empty, 0);
   const headline = fit(c, c.headline, c.title, (row.height > 0 ? 1.62 : 1.68) * textR, { size: SEAL.headline * k, min: SEAL.headlineMin * k, lines: 2, lineHeight: 1.04 });
   const sealBody = stack(c, [{ height: heightOf(headline) - (headline.lines.length > 0 ? 0.24 * headline.sizePx : 0), gap: 0 }, { height: row.height, gap: 22 * k }, { height: under.height, gap: 10 * k }]);
   const total = 2 * radius + (cardHeight > 0 ? CONTEXT.gap * u + cardHeight : 0);
@@ -1511,11 +1545,12 @@ function showTheReceipt(input: GraphicBuildInput): GraphicBuildResult {
   const headerHeight = Math.max(2 * coin, heightOf(headline) - (headline.lines.length > 0 ? 0.24 * headline.sizePx : 0));
   const items = itemRows(c, inner, SLIP.item, 1.75);
   // The total row: its label (the detail) on the start side, the struck previous price and the value on the end side.
-  const sideRow = priceRow(c, inner * 0.7, SLIP.value, SLIP.valueMin, SLIP.previous);
+  const total = { beat: introSpan(ph, 0.64, 0.95) };
+  const sideRow = priceRow(c, inner * 0.7, SLIP.value, SLIP.valueMin, SLIP.previous, total);
   const beside = wholeWordBlock({ text: c.detail, font: c.bodyBold, sizePx: SLIP.total * u, minSizePx: 26 * u, maxWidth: Math.max(1, inner - sideRow.width - (sideRow.width > 0 ? 24 * u : 0)), maxLines: 2, lineHeight: 1.16 }, c.measure);
   // A label that needs more than one line, or would be cut or broken mid-word, beside the price takes its own row above it.
   const stacked = sideRow.height > 0 && (beside.lines.length > 1 || beside.truncated || breaksWord(beside));
-  const row = stacked ? priceRow(c, inner, SLIP.value, SLIP.valueMin, SLIP.previous) : sideRow;
+  const row = stacked ? priceRow(c, inner, SLIP.value, SLIP.valueMin, SLIP.previous, total) : sideRow;
   const label = stacked ? fit(c, c.detail, c.bodyBold, inner, { size: SLIP.total, min: 26, lines: 2 }) : beside;
   const labelHeight = heightOf(label);
   const totalRow = stacked ? labelHeight + 14 * u + row.height : Math.max(row.height, labelHeight);
@@ -1569,8 +1604,7 @@ function showTheReceipt(input: GraphicBuildInput): GraphicBuildResult {
       valueFill: c.ink,
       previousFill: c.muted,
       strikeFill: c.accentInk,
-      count: introSpan(ph, 0.64, 0.95),
-      strike: introSpan(ph, 0.84, 1),
+            strike: introSpan(ph, 0.84, 1),
       strikeExit: outroSpan(ph, 0, 0.15),
     });
     pieces.push(...price.strike);
