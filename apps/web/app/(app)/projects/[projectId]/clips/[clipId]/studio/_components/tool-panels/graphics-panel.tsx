@@ -299,7 +299,7 @@ function GraphicField({ graphicId, field, family, resolved, authored, onChange, 
     const source = graphicPlaceholderSource(family);
     return <GraphicImageSlot label={field.label} shape={field.imageShape} initials={graphicInitials(source ? (resolved.fields[source.key]?.text ?? "") : "")} value={resolved.images[field.key] ?? null} onChange={onImage} />;
   }
-  return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} value={authored} onChange={onChange} onEnd={onEnd} />;
+  return <TextualField id={`graphic-field-${graphicId}-${field.key}`} field={field} resolved={resolved} value={authored} onChange={onChange} onEnd={onEnd} />;
 }
 
 /**
@@ -309,7 +309,7 @@ function GraphicField({ graphicId, field, family, resolved, authored, onChange, 
  * the graphic cannot use (not a number, or too long) gets a quiet hint: the graphic shows the default.
  * The count shows near the limit.
  */
-function TextualField({ id, field, value, onChange, onEnd }: { id: string; field: GraphicFieldSpec; value: string; onChange: FieldChange; onEnd: () => void }) {
+function TextualField({ id, field, resolved, value, onChange, onEnd }: { id: string; field: GraphicFieldSpec; resolved: ResolvedMotionGraphic; value: string; onChange: FieldChange; onEnd: () => void }) {
   const [cut, setCut] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another graphic's field starts without the note.
   useEffect(() => setCut(false), [id]);
@@ -319,7 +319,8 @@ function TextualField({ id, field, value, onChange, onEnd }: { id: string; field
   const change = (next: string) => setCut(onChange(next));
   const noteId = `${id}-note`;
   const hintId = `${id}-hint`;
-  const issue = field.kind === "number" ? motionGraphicNumberIssue(field, value) : null;
+  // A rating out of another field's maximum is judged against that field as the graphic resolves it.
+  const issue = field.kind === "number" ? motionGraphicNumberIssue(field, value, resolved.fields) : null;
   const describedBy = [cut ? noteId : null, issue ? hintId : null].filter(Boolean).join(" ") || undefined;
   const common = { id, value, placeholder: field.placeholder, onBlur: onEnd, fontSize: "14px", "aria-describedby": describedBy, ...softFieldProps } as const;
   return (

@@ -1,5 +1,5 @@
 import { ellipsePath, type Frames, type Measure, type PathCmd, type Piece, roundedRectPath, type ShapePiece, starPath, type Track } from "@narriflow/caption-scene";
-import type { ParsedGraphicNumber } from "@narriflow/validators";
+import { motionGraphicScale, type ParsedGraphicNumber } from "@narriflow/validators";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   type Beat,
@@ -64,7 +64,8 @@ import {
  * - `rating-summary-five-star-emphasis`: five drawn (outline) stars pop above a dark rating pill that
  *   extends from a disc to reveal the score, count and source.
  *
- * The rating is clamped to `0..maximum` (a blank or non-positive maximum reads as 5); stars show it
+ * The rating is clamped to `0..maximum` (`motionGraphicScale`: a blank or non-positive maximum reads as
+ * 5, and a typed "x/d" counts only when d is that maximum); stars show it
  * normalised to five without changing the printed score. A blank rating draws empty stars and no score;
  * a blank maximum hides the "/max" readout. Count and source stay visible in every layout. Stars are
  * gold (the convention that reads as "rating" on any panel); the accent marks one element per layout.
@@ -118,8 +119,9 @@ function context(input: GraphicBuildInput, minDecimals: number): Ctx {
   const panelColour = colours.panel!;
   const ink = colours.text!;
   const maxField = fields.maximum;
+  // The scale a typed "x/d" rating is judged against (validators), so the stars agree with the resolver.
+  const max = motionGraphicScale(maxField);
   const maxValue = maxField?.number?.value ?? 0;
-  const max = maxValue > 0 ? maxValue : RATING_MAX;
   const rating = ratingValue(fields.rating, max, max);
   const decimals = Math.min(2, Math.max(minDecimals, fields.rating?.number?.decimals ?? 0));
   const readout = rating === null ? "" : formatGraphicNumber(rating, decimals, false);

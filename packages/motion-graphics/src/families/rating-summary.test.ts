@@ -35,6 +35,13 @@ describe("rating-summary", () => {
     expect(text(build("rating-summary-frost-review-strip", { rating: "-3" }), "score")).toEqual(["0.0"]);
   });
 
+  test("a typed x/d counts only on the graphic's own maximum", () => {
+    expect(text(build("rating-summary-score-stamp", { rating: "6/10" }), "score")).toEqual(["6"]);
+    // Another scale is invalid: the stamp draws its default 8/10, never 4/10.
+    expect(text(build("rating-summary-score-stamp", { rating: "4/5" }), "score")).toEqual(["8"]);
+    expect(text(build("rating-summary-five-star-score", { rating: "4.5/5" }), "score:0").length).toBe(1);
+  });
+
   test("a stamp prints the score with the decimals typed", () => {
     expect(text(build("rating-summary-score-stamp", {}), "score")).toEqual(["8"]);
     expect(text(build("rating-summary-score-stamp", { rating: "7.5" }), "score")).toEqual(["7.5"]);

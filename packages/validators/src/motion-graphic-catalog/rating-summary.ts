@@ -8,7 +8,7 @@ export const ratingSummary: MotionGraphicFamilyEntry = {
   family: {
     id: "rating-summary",
     fields: [
-      { key: "rating", label: "Rating", kind: "number", maxChars: 5, default: "4.8", outOf: 5 },
+      { key: "rating", label: "Rating", kind: "number", maxChars: 5, default: "4.8", outOf: { field: "maximum" } },
       { key: "maximum", label: "Out of", kind: "number", maxChars: 3, default: "5" },
       { key: "count", label: "Review count", kind: "text", maxChars: 24, default: "128 reviews" },
       { key: "source", label: "Source", kind: "text", maxChars: 32, default: "Creator feedback" },

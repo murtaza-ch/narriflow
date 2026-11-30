@@ -3,6 +3,9 @@ import {
   findMotionGraphicFamily,
   findMotionGraphicTemplate,
   MOTION_GRAPHIC_CATEGORIES,
+  motionGraphicFamilies,
+  motionGraphicScale,
+  motionGraphicScaleOf,
   motionGraphicTemplateDurationSec,
   motionGraphicTemplates,
   motionGraphicNumberIssue,
@@ -217,7 +220,7 @@ describe("motionGraphicNumberIssue", () => {
   });
 
   test("agrees with the resolver on every catalogue number field: an issue draws exactly the default", () => {
-    const samples = ["4.8/5", "4.75 / 5", "Top 10 of 20", "12345678901234567", "abc", "+128%", "7", "", "1/10"];
+    const samples = ["4.8/5", "4.75 / 5", "Top 10 of 20", "12345678901234567", "abc", "+128%", "7", "", "1/10", "6/10"];
     for (const template of motionGraphicTemplates) {
       const family = findMotionGraphicFamily(template.family)!;
       for (const field of family.fields.filter((candidate) => candidate.kind === "number")) {
@@ -225,12 +228,70 @@ describe("motionGraphicNumberIssue", () => {
         const unset = resolveMotionGraphic(base)!.fields[field.key];
         for (const typed of samples) {
           const drawn = resolveMotionGraphic({ ...base, fields: { [field.key]: typed } })!.fields[field.key];
-          const issue = motionGraphicNumberIssue(field, typed);
+          const issue = motionGraphicNumberIssue(field, typed, resolveMotionGraphic(base)!.fields);
           if (issue !== null) expect([template.id, field.key, typed, drawn]).toEqual([template.id, field.key, typed, unset]);
           else if (typed.trim() !== "") expect([template.id, field.key, typed, drawn!.number]).not.toEqual([template.id, field.key, typed, null]);
         }
       }
     }
+  });
+});
+
+describe("a rating out of another field (outOf: { field })", () => {
+  const stamp = "rating-summary-score-stamp"; // rating 8, maximum 10
+  const resolve = (fields: Record<string, string>) => resolveMotionGraphic({ templateId: stamp, fields, images: {}, fonts: {}, colours: {} })!.fields;
+  const rating = findMotionGraphicFamily("rating-summary")!.fields.find((field) => field.key === "rating")!;
+
+  test("every field a rating names is a number field of its family that names none itself", () => {
+    for (const family of motionGraphicFamilies) {
+      for (const field of family.fields) {
+        if (field.outOf === undefined || typeof field.outOf === "number") continue;
+        const named = family.fields.find((candidate) => candidate.key === (field.outOf as { field: string }).field);
+        expect([family.id, field.key, named?.kind, named?.outOf]).toEqual([family.id, field.key, "number", undefined]);
+      }
+    }
+  });
+
+  test("x/d reads as x when d is the resolved maximum", () => {
+    expect(resolve({ rating: "6/10" }).rating!.number?.value).toBe(6);
+    expect(resolve({ rating: "6/10" }).rating!.text).toBe("6");
+    expect(motionGraphicNumberIssue(rating, "6/10", resolve({ rating: "6/10" }))).toBeNull();
+    expect(resolve({ rating: "4.5 / 5", maximum: "5" }).rating!.number?.value).toBe(4.5);
+  });
+
+  test("a fraction on another scale is invalid (hint and default), never converted", () => {
+    const fields = resolve({ rating: "4/5" });
+    expect(motionGraphicNumberIssue(rating, "4/5", fields)).toBe("invalid");
+    expect(fields.rating).toEqual(resolve({}).rating);
+    expect(fields.rating!.number?.value).toBe(8);
+    expect(motionGraphicNumberIssue(rating, "11/10", fields)).toBe("invalid");
+  });
+
+  test("changing the maximum after typing a rating re-judges the fraction", () => {
+    expect(resolve({ rating: "6/10", maximum: "10" }).rating!.number?.value).toBe(6);
+    const narrowed = resolve({ rating: "6/10", maximum: "5" });
+    expect(motionGraphicNumberIssue(rating, "6/10", narrowed)).toBe("invalid");
+    expect(narrowed.rating!.number?.value).toBe(8);
+    expect(resolve({ rating: "3/5", maximum: "5" }).rating!.number?.value).toBe(3);
+  });
+
+  test("a blank, zero or invalid maximum: the scale is 5, or the maximum's resolved default", () => {
+    expect(motionGraphicScale(resolve({ maximum: "" }).maximum)).toBe(5);
+    expect(motionGraphicScale(resolve({ maximum: "0" }).maximum)).toBe(5);
+    expect(resolve({ rating: "4/5", maximum: "" }).rating!.number?.value).toBe(4);
+    // An invalid maximum draws its default (10), and the rating is judged against that.
+    expect(resolve({ rating: "6/10", maximum: "abc" }).rating!.number?.value).toBe(6);
+    expect(motionGraphicScaleOf(rating, resolve({ maximum: "abc" }))).toBe(10);
+  });
+
+  test("a fixed outOf is unchanged", () => {
+    const fixed = { maxChars: 5, outOf: 5 };
+    expect(motionGraphicScaleOf(fixed)).toBe(5);
+    expect(motionGraphicNumberIssue(fixed, "4.8/5")).toBeNull();
+    expect(motionGraphicNumberIssue(fixed, "4.8/5", resolve({ maximum: "10" }))).toBeNull();
+    expect(motionGraphicNumberIssue(fixed, "8/10")).toBe("invalid");
+    const review = resolveMotionGraphic({ templateId: "testimonial-card-classic", fields: { rating: "4.5/5" }, images: {}, fonts: {}, colours: {} })!;
+    expect(review.fields.rating!.number?.value).toBe(4.5);
   });
 });
 

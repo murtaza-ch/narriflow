@@ -12,7 +12,9 @@ import {
   motionGraphicTemplateDurationSec,
   motionGraphicTemplates,
   findMotionGraphicFamily,
+  motionGraphicScaleOf,
   parseGraphicNumber,
+  resolveMotionGraphic,
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
@@ -337,8 +339,9 @@ describe.each(motionGraphicTemplates.map((template) => [template.id, template] a
       const resolved = template.defaults.fields?.[field.key] ?? field.default;
       // Also against a stored valid value, so the fallback is the default, not whatever was there before.
       if (Bun.deepEquals(pieces({ [field.key]: resolved }), base) === false) differs.push(`${field.key}: default`);
-      // A rating field (`outOf`) reads `x/outOf` as x, so a fraction on its own scale is not invalid there.
-      const invalids = INVALID_NUMBERS.filter((invalid) => field.outOf === undefined || !invalid.endsWith(`/${field.outOf}`));
+      // A rating field (`outOf`) reads `x/d` on its scale as x, so a fraction on its own scale is not invalid there.
+      const scale = motionGraphicScaleOf(field, resolveMotionGraphic({ templateId: template.id, fields: {}, images: {}, fonts: {}, colours: {} })!.fields);
+      const invalids = INVALID_NUMBERS.filter((invalid) => scale === undefined || !invalid.endsWith(`/${scale}`));
       for (const invalid of invalids) if (!Bun.deepEquals(pieces({ [field.key]: invalid }), base)) differs.push(`${field.key} = ${JSON.stringify(invalid)}`);
     }
     expect(differs).toEqual([]);

@@ -320,7 +320,9 @@ describe("Number fields keep what was typed", () => {
     const family = motionGraphicFamilies.find((candidate) => candidate.id === entry.family)!;
     return family.fields.filter((field) => field.kind === "number").map((field) => ({ entry, field }));
   });
-  const rating = numberFields.find(({ field }) => field.outOf !== undefined)!;
+  const rating = numberFields.find(({ field }) => typeof field.outOf === "number")!;
+  /** A rating whose scale is its family's editable maximum (`outOf: { field }`). */
+  const scaled = numberFields.find(({ field }) => field.outOf !== undefined && typeof field.outOf !== "number")!;
   const metric = numberFields.find(({ field }) => field.outOf === undefined && (field.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) < 17)!;
   const settings = () => {
     showGraphicsPanelView("settings");
@@ -335,6 +337,19 @@ describe("Number fields keep what was typed", () => {
     expect(inputValue(html, rating.field.key)).toBe(stored);
     expect(html).not.toContain("the graphic shows the default");
     expect(resolveMotionGraphic(placed(rating.entry.id, { fields: { [rating.field.key]: stored } }))!.fields[rating.field.key]!.number?.value).toBe(4.8);
+  });
+
+  test("a rating out of the graphic's maximum: x/d on that maximum draws x, another scale shows the hint", () => {
+    const maximumKey = (scaled.field.outOf as { field: string }).field;
+    const at = (fields: Record<string, string>) => {
+      studio({ graphics: [placed(scaled.entry.id, { fields })], selected: "g1" });
+      return settings();
+    };
+    expect(at({ [scaled.field.key]: "6/10", [maximumKey]: "10" })).not.toContain("the graphic shows the default");
+    expect(resolveMotionGraphic(placed(scaled.entry.id, { fields: { [scaled.field.key]: "6/10", [maximumKey]: "10" } }))!.fields[scaled.field.key]!.number?.value).toBe(6);
+    expect(at({ [scaled.field.key]: "4/5", [maximumKey]: "10" })).toContain("Not a number — the graphic shows the default");
+    // Narrowing the maximum after typing the rating re-judges it.
+    expect(at({ [scaled.field.key]: "6/10", [maximumKey]: "5" })).toContain("Not a number — the graphic shows the default");
   });
 
   test("pasted prose in a rating is stored whole, shows the invalid hint, and draws the default", () => {

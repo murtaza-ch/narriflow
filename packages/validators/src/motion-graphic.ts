@@ -56,10 +56,12 @@ export interface GraphicFieldSpec {
   /** How an image field is masked; image fields only. */
   readonly imageShape?: GraphicImageShape;
   /**
-   * Number fields only: the scale a rating is out of (e.g. 5 stars). A whole-field fraction `x / outOf`
-   * (decimals, optional spaces) then reads as `x` when `0 <= x <= outOf`; any other fraction is invalid.
+   * Number fields only: the scale a rating is out of, fixed (e.g. 5 stars) or the resolved value of
+   * another number field of the family (its editable maximum; see `motionGraphicScaleOf`). A whole-field
+   * fraction `x / d` (decimals, optional spaces) then reads as `x` when `d` is that scale and
+   * `0 <= x <= d`; any other fraction is invalid, never converted. A named field must not itself name one.
    */
-  readonly outOf?: number;
+  readonly outOf?: number | { readonly field: string };
 }
 
 export interface GraphicColourSlot {
@@ -286,6 +288,28 @@ export function parseGraphicNumber(text: string): ParsedGraphicNumber | null {
 
 const RATING_FRACTION = /^\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/u;
 
+/** The scale of a rating whose maximum field is blank or not positive. */
+export const MOTION_GRAPHIC_DEFAULT_SCALE = 5;
+
+/**
+ * A resolved maximum field as a rating scale: its value when positive, else 5. Programs read their
+ * maximum through this, so the scale they draw is the one a typed `x / d` is judged against.
+ */
+export function motionGraphicScale(field: ResolvedGraphicField | undefined): number {
+  const value = field?.number?.value ?? 0;
+  return value > 0 ? value : MOTION_GRAPHIC_DEFAULT_SCALE;
+}
+
+/**
+ * The scale a number field's `x / d` is judged against (`GraphicFieldSpec.outOf`), given the family's
+ * resolved fields: a fixed `outOf`, or `motionGraphicScale` of the field it names. Undefined: no
+ * fraction is accepted.
+ */
+export function motionGraphicScaleOf(spec: Pick<GraphicFieldSpec, "outOf">, fields: Readonly<Record<string, ResolvedGraphicField>> = {}): number | undefined {
+  if (spec.outOf === undefined || typeof spec.outOf === "number") return spec.outOf;
+  return motionGraphicScale(fields[spec.outOf.field]);
+}
+
 /** `x / outOf` → `x` for a rating field (see `GraphicFieldSpec.outOf`); any other text unchanged. */
 function ratingNumerator(text: string, outOf: number | undefined): string {
   if (outOf === undefined) return text;
@@ -303,13 +327,14 @@ function graphemeCount(text: string): number {
 
 /**
  * Why a number field's text would not be drawn as typed, or null when it is (a blank stays blank).
- * `invalid`: no single valid number (`parseGraphicNumber`; a rating's `x / outOf` reads as `x` first).
- * `too-long`: a valid number longer than the field's `maxChars` graphemes. Either way the graphic
+ * `invalid`: no single valid number (`parseGraphicNumber`; a rating's `x / d` on its scale reads as `x`
+ * first). `too-long`: a valid number longer than the field's `maxChars` graphemes. Either way the graphic
  * draws the resolved default. `resolveMotionGraphic` judges number fields with this one rule, and the
- * settings panel uses it to say so under the field.
+ * settings panel uses it to say so under the field. `fields` are the graphic's resolved fields, which a
+ * rating whose scale is another field (`outOf: { field }`) needs.
  */
-export function motionGraphicNumberIssue(spec: Pick<GraphicFieldSpec, "maxChars" | "outOf">, text: string): "invalid" | "too-long" | null {
-  const raw = ratingNumerator(text, spec.outOf);
+export function motionGraphicNumberIssue(spec: Pick<GraphicFieldSpec, "maxChars" | "outOf">, text: string, fields?: Readonly<Record<string, ResolvedGraphicField>>): "invalid" | "too-long" | null {
+  const raw = ratingNumerator(text, motionGraphicScaleOf(spec, fields));
   if (raw.trim() === "") return null;
   if (parseGraphicNumber(raw) === null) return "invalid";
   return graphemeCount(raw) <= (spec.maxChars ?? MOTION_GRAPHIC_FIELD_MAX_CHARS) ? null : "too-long";
@@ -337,7 +362,9 @@ export function resolveMotionGraphic(
 
   const fields: Record<string, ResolvedGraphicField> = {};
   const images: Record<string, VisualAssetReference | null> = {};
-  for (const spec of family.fields) {
+  // A field whose scale is another field resolves after it.
+  const refersTo = (spec: GraphicFieldSpec) => spec.outOf !== undefined && typeof spec.outOf !== "number";
+  for (const spec of [...family.fields.filter((spec) => !refersTo(spec)), ...family.fields.filter(refersTo)]) {
     if (spec.kind === "image") {
       images[spec.key] = Object.hasOwn(graphic.images, spec.key) ? graphic.images[spec.key]! : null;
       continue;
@@ -353,11 +380,12 @@ export function resolveMotionGraphic(
       // the resolved default, text and value together, so every readout and every drawn geometry
       // agree; a blank stays blank (unset).
       const authored = stored ?? fallback;
-      if (motionGraphicNumberIssue(spec, authored) === null) {
-        text = ratingNumerator(authored, spec.outOf);
+      const scale = motionGraphicScaleOf(spec, fields);
+      if (motionGraphicNumberIssue(spec, authored, fields) === null) {
+        text = ratingNumerator(authored, scale);
         number = text.trim() === "" ? null : parseGraphicNumber(text);
       } else {
-        text = cut(ratingNumerator(fallback, spec.outOf));
+        text = cut(ratingNumerator(fallback, scale));
         number = parseGraphicNumber(text);
       }
     } else {
