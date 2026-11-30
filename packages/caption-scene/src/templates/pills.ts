@@ -16,7 +16,7 @@ const ROW_WORDS = 3;
 const TEXT_FACE = "Manrope Bold" as const;
 const HERO_FACE = "Manrope ExtraBold" as const;
 /** The dark glass inside every pill and the arrow's ring. */
-const PILL_FILL: SceneExtraColour = { id: "pill-fill", label: "Pill fill", default: "#08080C" };
+const PILL_FILL: SceneExtraColour = { id: "pill-fill", label: "Pill and arrow fill", default: "#08080C" };
 
 const ELEMENTS = sceneElements([
   { id: "pills", label: "Pill outlines" },
@@ -162,7 +162,8 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
     };
     pieces.push({ ...ctx.rect(`fill${cell.at}`, fillFrom, cell.x, cy, w, h, h / 2, colour, pose), z: 4, clip, toMs: fillTo, element: element("flood") });
     const face = ctx.face(cell, fillFrom, c.accent, pose);
-    pieces.push({ ...face, id: `${face.id}flood`, origin, clip, toMs: fillTo, element: element("flood"), copy: true });
+    // The flooded ink covers the word while the flood shows: the look dresses it as the word (`ink`).
+    pieces.push({ ...face, id: `${face.id}flood`, origin, clip, toMs: fillTo, element: element("flood"), copy: true, ink: true });
 
     if (cell.at !== heroAt) continue;
     const decoration = (at: number, duration: number, turn: number, dx: number, dy: number) => {

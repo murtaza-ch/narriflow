@@ -8,6 +8,8 @@ import {
   captionEffectOn,
   captionEffectPatch,
   captionEffectSwatch,
+  captionElementPatch,
+  captionElementShown,
   captionFontPatch,
   captionFontUploads,
   captionFontRowValue,
@@ -17,8 +19,8 @@ import {
   sceneOutlinePatch,
   sceneShadowPatch,
   withLookOrigin,
+  withHiddenElement,
   withSceneColour,
-  withSceneElement,
 } from "./captions-panel-model";
 
 /** A write as the Customize panel makes it: the origin is stamped before the patch. */
@@ -76,6 +78,13 @@ describe("Customize layout per preset kind (spec section 6)", () => {
     expect(layout.curve).toBe(false);
   });
 
+  test("a Dynamic Style offers its decorations and hero gradient as elements; tiles are not offered", () => {
+    expect(captionCustomizeLayout(picked("marker")).elements).toEqual([{ id: "underline", label: "Underline" }]);
+    expect(captionCustomizeLayout(picked("stack")).elements).toEqual([{ id: "stars", label: "Stars" }]);
+    expect(captionCustomizeLayout(picked("headline")).elements).toEqual([{ id: "gradient", label: "Hero gradient" }]);
+    for (const id of ["cutout", "editorial", "groove", "arc"]) expect(captionCustomizeLayout(picked(id)).elements).toEqual([]);
+  });
+
   test("a tagged Scene Style follows its capabilities: face groups, Auto case, labelled and extra colours, outline and shadow, elements", () => {
     const capabilities = captionSceneCapabilities("signal")!;
     const layout = captionCustomizeLayout(picked("signal"));
@@ -124,10 +133,22 @@ describe("Customize layout per preset kind (spec section 6)", () => {
 
 describe("Scene Look values", () => {
   test("hidden elements stay sorted and unique, and absent when none is hidden", () => {
-    expect(withSceneElement(undefined, "scan", false)).toEqual(["scan"]);
-    expect(withSceneElement(["scan"], "cursor", false)).toEqual(["cursor", "scan"]);
-    expect(withSceneElement(["cursor", "scan"], "cursor", false)).toEqual(["cursor", "scan"]);
-    expect(withSceneElement(["cursor"], "cursor", true)).toBeUndefined();
+    expect(withHiddenElement(undefined, "scan", false)).toEqual(["scan"]);
+    expect(withHiddenElement(["scan"], "cursor", false)).toEqual(["cursor", "scan"]);
+    expect(withHiddenElement(["cursor", "scan"], "cursor", false)).toEqual(["cursor", "scan"]);
+    expect(withHiddenElement(["cursor"], "cursor", true)).toBeUndefined();
+  });
+
+  test("an Elements switch writes the list its kind reads: dynamicHidden on a Dynamic Style, sceneHidden on a Scene Style", () => {
+    const stack = picked("stack");
+    expect(captionElementShown(stack, "stars")).toBe(true);
+    expect(captionElementPatch(stack, "stars", false)).toEqual({ dynamicHidden: ["stars"] });
+    const hidden = edit(stack, captionElementPatch(stack, "stars", false));
+    expect(captionElementShown(hidden, "stars")).toBe(false);
+    expect(captionElementPatch(hidden, "stars", true)).toEqual({ dynamicHidden: undefined });
+    const signal = picked("signal");
+    expect(captionElementPatch(signal, "scan", false)).toEqual({ sceneHidden: ["scan"] });
+    expect(captionElementShown({ ...signal, dynamicHidden: ["scan"] }, "scan")).toBe(true);
   });
 
   test("an extra colour back at the template's own is unset, and an empty record absent", () => {
@@ -176,6 +197,18 @@ describe("Selected card, header and Reset", () => {
     expect(reset.emojis).toBe(true);
     expect(reset.presetId).toBe("signal");
     expect(captionLookReset(reset)).toBeNull();
+  });
+
+  test("a hidden Dynamic element is a look change: the card stays, Reset shows it again, showing it again needs no Reset", () => {
+    const base = picked("marker", { ...DEFAULT_CAPTION_PRESET, positionY: 40 });
+    const hidden = edit(base, captionElementPatch(base, "underline", false));
+    expect(hidden.dynamicHidden).toEqual(["underline"]);
+    expect(captionSelectedPresetId(hidden)).toBe("marker");
+    const reset = captionLookReset(hidden)!;
+    expect(reset).not.toBeNull();
+    expect(reset.dynamicHidden).toBeUndefined();
+    expect(reset.positionY).toBe(40);
+    expect(captionLookReset(edit(hidden, captionElementPatch(hidden, "underline", true)))).toBeNull();
   });
 
   test("a move or a display toggle is not a look change", () => {

@@ -269,6 +269,30 @@ describe("Caption Block ASS", () => {
     });
   });
 
+  test("hidden elements (dynamicHidden) write no decoration or gradient events; a hidden element the style lacks changes no byte", () => {
+    const hide = (cue: BlockLayer, ids: string[]): BlockLayer => ({ ...cue, preset: captionPresetSchema.parse({ ...cue.preset, dynamicHidden: ids }) });
+    const [stack] = blockLayers("stack-en");
+    const shown = dialogues(renderCaptionTrack({ layers: [stack!], canvas: CANVAS }).ass);
+    const starless = dialogues(renderCaptionTrack({ layers: [hide(stack!, ["stars"])], canvas: CANVAS }).ass);
+    expect(shown.some((event) => event.layer >= DECORATION_SHADOW_LAYER)).toBe(true);
+    // Stars take no room in the block, so every other event is unchanged.
+    expect(starless).toEqual(shown.filter((event) => event.layer < DECORATION_SHADOW_LAYER));
+    expect(renderCaptionTrack({ layers: [hide(stack!, ["gradient", "underline"])], canvas: CANVAS }).ass).toBe(renderCaptionTrack({ layers: [stack!], canvas: CANVAS }).ass);
+
+    const [marker] = blockLayers("marker-en");
+    expect(dialogues(renderCaptionTrack({ layers: [hide(marker!, ["underline"])], canvas: CANVAS }).ass).some((event) => event.layer >= DECORATION_SHADOW_LAYER)).toBe(false);
+
+    const [headline] = blockLayers("headline-en");
+    const flat = hide(headline!, ["gradient"]);
+    expect(captionBlockGeometry({ cue: headline!, canvas: CANVAS }).layout.gradient).not.toBeNull();
+    expect(captionBlockGeometry({ cue: flat, canvas: CANVAS }).layout.gradient).toBeNull();
+    const hero = headline!.block.roles.indexOf("hero");
+    const text = dialogues(renderCaptionTrack({ layers: [flat], canvas: CANVAS }).ass)
+      .filter((event) => event.layer === TEXT_LAYER && event.start === assTime(headline!.words[hero]!.startSec));
+    expect(text).toHaveLength(1);
+    expect(clipOf(text[0]!.text)).toBeNull();
+  });
+
   test("drop rule: a hero with under 300 ms of cue left gets no decoration events", () => {
     for (const id of ["marker-en", "stack-en"]) {
       const [cue] = blockLayers(id);

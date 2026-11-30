@@ -15,7 +15,7 @@
  * never theme tokens.
  */
 
-import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   type CaptionScene,
@@ -56,6 +56,7 @@ import {
   uploadWordFace,
   wordFace,
 } from "./caption-block-painter";
+import { ProgramIdleGate, programIsSlow, recordProgramBuild } from "./program-idle-gate";
 import { createSceneBuildCache } from "./scene-build-cache";
 
 // ─── Building the scene ──────────────────────────────────────────────────────
@@ -164,7 +165,9 @@ function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult 
   // Once the faces have loaded, one memo serves the build and then the selection box and the painter (every tick asks the
   // bounds of the live pieces, and each ask is a measurement).
   const measure = wanted ? canvasMeasure(input.language, wanted, uploadFace) : memoMeasure(canvasMeasure(input.language, null, uploadFace));
+  const started = performance.now();
   const scene = buildSceneProgram(preset.scene, sceneInputOf(input, measure));
+  recordProgramBuild(preset.scene, performance.now() - started);
   if (wanted && wanted.size > 0) return { status: "pending", load: () => Promise.all([...wanted.values()].map((load) => load())) };
   return {
     status: "ready",
@@ -276,7 +279,9 @@ const subscribeNothing = () => () => undefined;
  *
  * A build is synchronous and a heavy template on a long clip takes a noticeable moment, so it runs in a deferred
  * render: the edit that asked for it (a template picked, a colour changed) paints first, and the previous scene stays
- * on screen until the new one is ready. A first build starts from null for the same reason.
+ * on screen until the new one is ready. A first build starts from null for the same reason. A template whose last program build
+ * was slow builds a program edit only once the input has stood still for a moment (`ProgramIdleGate`), so a colour drag or size
+ * steps queue one build, not one per step; the scene it has stays up meanwhile.
  */
 export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): MeasuredScene | null {
   const client = useSyncExternalStore(subscribeNothing, () => true, () => false);
@@ -286,7 +291,13 @@ export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): Measur
   // The canonical input of its key, claimed: a reader asking for the same scene waits for this build instead of making its own.
   const key = withUploads ? captionSceneInputKey(withUploads) : null;
   stable.current = stableByKey(stable.current, key, withUploads && stable.current?.key !== key ? sceneBuilds.canonical(withUploads, { claim: true }) : withUploads);
-  const input = useDeferredValue(stable.current?.value ?? null, null);
+  const latest = stable.current?.value ?? null;
+  const [, settle] = useReducer((count: number) => count + 1, 0);
+  const gate = useRef<ProgramIdleGate<CaptionSceneBuildInput> | null>(null);
+  gate.current ??= new ProgramIdleGate((candidate) => (candidate.preset.scene ? programIsSlow(candidate.preset.scene) : false), settle);
+  useEffect(() => gate.current?.offer(latest), [latest]);
+  useEffect(() => () => gate.current?.cancel(), []);
+  const input = useDeferredValue(gate.current.target(latest), null);
   const [settledFor, setSettledFor] = useState<CaptionSceneBuildInput | null>(null);
   const result = useMemo(() => (client && input ? sceneBuilds.once(input, settledFor === input) : null), [client, input, settledFor]);
   useEffect(() => {

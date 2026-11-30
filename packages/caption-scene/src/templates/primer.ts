@@ -26,8 +26,10 @@ const { element } = ELEMENTS;
 export const PRIMER_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
-  colours: { primary: "Text", highlight: "Circles and crosses", accent: "Dots and crosses" },
+  colours: { primary: "Text", highlight: "Circles, dots and crosses", accent: "Circles, dots, crosses and tab dot" },
   extraColours: [RED, GREEN],
+  // White words sit on yellow circles; only the template's own edge keeps them readable.
+  locks: ["outline"],
 };
 
 export const primerProgram = galleryScene("primer", 1300, (ctx) => {

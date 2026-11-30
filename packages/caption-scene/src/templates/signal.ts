@@ -80,7 +80,7 @@ export const SIGNAL_CAPABILITIES: SceneCapabilities = {
     { id: "hero", label: "Hero font", faces: [HERO_FACE] },
   ],
   elements: ELEMENTS.elements,
-  colours: { primary: "Text", highlight: "Hero and exit line", accent: "Cursor, brackets and scan line" },
+  colours: { primary: "Text", highlight: "Hero and exit line", accent: "Cursor, brackets, scan line and counter" },
   extraColours: [SPLIT_A, SPLIT_B],
 };
 

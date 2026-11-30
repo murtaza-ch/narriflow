@@ -27,6 +27,8 @@ import {
   captionCustomizeLayout,
   captionEffectOn,
   captionEffectPatch,
+  captionElementPatch,
+  captionElementShown,
   captionEffectSwatch,
   captionFontPatch,
   captionFontRowValue,
@@ -40,7 +42,6 @@ import {
   sceneShadowPatch,
   withLookOrigin,
   withSceneColour,
-  withSceneElement,
   type CaptionColourSlot,
   type CaptionCustomizeLayout,
   type CaptionEffectId,
@@ -469,8 +470,8 @@ function ElementsSection({ layout }: { layout: CaptionCustomizeLayout }) {
           <SwitchRow
             key={element.id}
             label={element.label}
-            checked={!captionPreset.sceneHidden?.includes(element.id)}
-            onChange={(shown) => update({ sceneHidden: withSceneElement(captionPreset.sceneHidden, element.id, shown) })}
+            checked={captionElementShown(captionPreset, element.id)}
+            onChange={(shown) => update(captionElementPatch(captionPreset, element.id, shown))}
           />
         ))}
       </SoftGroup>

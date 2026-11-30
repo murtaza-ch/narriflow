@@ -81,6 +81,8 @@ export const DOSSIER_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Text", highlight: "Stamp and stamped word", accent: "Paper" },
   extraColours: [BAR_COLOUR],
+  // The paper and stamp plate are sized to these faces: Anton's ink passes the paper top, Unbounded Black rises above the stamp.
+  locks: ["faces"],
 };
 
 /** The clip margin of the sample (px): room for the shadows and the stamp beyond the wipe's own edge. */

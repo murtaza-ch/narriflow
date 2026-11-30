@@ -134,6 +134,8 @@ export const CAPSULE_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Text and capsule", highlight: "Coral capsule and burst", accent: "Burst and smiley" },
   extraColours: [KEY_TEXT],
+  // The navy support text loses its white edge, and with it its contrast, under another outline.
+  locks: ["outline"],
 };
 
 type Key = [number, number, Ease?];

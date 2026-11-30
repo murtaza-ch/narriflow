@@ -95,6 +95,13 @@ const EXIT_SHRINK = 0.12;
 const SPARK_PEAK = 1.25;
 /** The violet keyline of the caps, their hard drop, the sticker, the sparkles, the eyes and the confetti. */
 const INK: SceneExtraColour = { id: "keyline", label: "Keylines", default: "#2A1740" };
+/** The palette of the later stickers (the first takes the highlight and accent) and the confetti. */
+const YELLOW: SceneExtraColour = { id: "yellow", label: "Yellow confetti", default: "#F5C342" };
+const PINK: SceneExtraColour = { id: "pink", label: "Pink pill and confetti", default: "#F7B8D8" };
+const TEAL: SceneExtraColour = { id: "teal", label: "Teal sticker and confetti", default: "#5CCFC4" };
+const CORAL: SceneExtraColour = { id: "coral", label: "Coral sticker, pill and confetti", default: "#F2695C" };
+const LIME: SceneExtraColour = { id: "lime", label: "Lime sticker and confetti", default: "#B9F04A" };
+const VIOLET: SceneExtraColour = { id: "violet", label: "Violet pill and confetti", default: "#8B5CF6" };
 
 const ELEMENTS = sceneElements([
   { id: "sticker", label: "Sticker" },
@@ -109,18 +116,18 @@ export const GOOGLY_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
   colours: { primary: "Text and sparkles", highlight: "First sticker", accent: "First sticker pill" },
-  extraColours: [INK],
+  extraColours: [INK, YELLOW, PINK, TEAL, CORAL, LIME, VIOLET],
 };
 const SIMPLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}]+$/u;
 const PICTO = /\p{Extended_Pictographic}/u;
 
+/** The later stickers (the first is the highlight and accent). */
 const STICKERS = [
-  { outer: "#F5C342", pill: "#F7B8D8" },
-  { outer: "#5CCFC4", pill: "#F2695C" },
-  { outer: "#B9F04A", pill: "#8B5CF6" },
-  { outer: "#F2695C", pill: "#F7B8D8" },
+  { outer: TEAL, pill: CORAL },
+  { outer: LIME, pill: VIOLET },
+  { outer: CORAL, pill: PINK },
 ] as const;
-const CONFETTI = ["#F5C342", "#F7B8D8", "#5CCFC4", "#F2695C", "#B9F04A", "#8B5CF6"] as const;
+const CONFETTI = [YELLOW, PINK, TEAL, CORAL, LIME, VIOLET] as const;
 
 type Fn = (t: number) => number;
 type Space = ReturnType<typeof sceneSpace>;
@@ -668,7 +675,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
         const kind = (fire + i) % 4;
         const r = (kind === 1 ? 14 : kind === 2 ? 15 : 11) * k * (0.9 + 0.2 * seeded(seed, 70 + i));
         const spin = (seeded(seed, 90 + i) < 0.5 ? -1 : 1) * (80 + 70 * seeded(seed, 95 + i));
-        const colour = CONFETTI[(n * 3 + i) % CONFETTI.length]!;
+        const colour = sceneColour(input, CONFETTI[(n * 3 + i) % CONFETTI.length]!);
         const path =
           kind === 0 ? ellipsePath(r, r, r)
           : kind === 1 ? polygonPath([[r * 0.36, 0], [r * 0.64, 0], [r * 0.64, r * 0.36], [r, r * 0.36], [r, r * 0.64], [r * 0.64, r * 0.64], [r * 0.64, r], [r * 0.36, r], [r * 0.36, r * 0.64], [0, r * 0.64], [0, r * 0.36], [r * 0.36, r * 0.36]])
@@ -747,7 +754,10 @@ export const googlyProgram: SceneProgram = {
     // Which cues get eyes: every other key-word cue, by a counter.
     let heroCues = 0;
     const eyes = input.cues.map((cue) => (cue.words.some((word) => word.role === "hero") ? heroCues++ % 2 === 0 : false));
-    const stickers: Sticker[] = [{ outer: input.colours.highlight, pill: input.colours.accent }, ...STICKERS.slice(1)];
+    const stickers: Sticker[] = [
+      { outer: input.colours.highlight, pill: input.colours.accent },
+      ...STICKERS.map(({ outer, pill }) => ({ outer: sceneColour(input, outer), pill: sceneColour(input, pill) })),
+    ];
     const pieces: Piece[] = [];
     let stickerShift = 0;
     for (const window of speechWindows(input, space.safe, LEAD, HOLD)) {

@@ -394,15 +394,41 @@ describe("Scene Look fields", () => {
   });
 });
 
+describe("Dynamic elements (dynamicHidden)", () => {
+  const stack = { ...getCaptionPresetById("stack")!.preset, presetId: "stack" as const };
+
+  test("absent by default; parses sorted unique ids and rejects the rest", () => {
+    for (const named of CAPTION_PRESETS) expect(named.preset.dynamicHidden).toBeUndefined();
+    expect(captionPresetSchema.parse({ ...stack, dynamicHidden: ["gradient", "stars"] }).dynamicHidden).toEqual(["gradient", "stars"]);
+    for (const bad of [[], ["stars", "gradient"], ["stars", "stars"], ["Stars"]]) {
+      expect(captionPresetSchema.safeParse({ ...stack, dynamicHidden: bad }).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  test("compared by value, and any hidden element stops the catalogue match", () => {
+    const hidden = { ...stack, dynamicHidden: ["stars"] };
+    expect(captionPresetsEqual(hidden, { ...hidden, dynamicHidden: ["stars"] })).toBe(true);
+    expect(captionPresetsEqual(hidden, stack)).toBe(false);
+    expect(matchCaptionPreset(stack)?.id).toBe("stack");
+    expect(matchCaptionPreset(hidden)).toBeUndefined();
+  });
+
+  test("picking a preset or applying a template clears it", () => {
+    const hidden = { ...stack, dynamicHidden: ["stars"] };
+    expect(applyCaptionPresetLook(hidden, getCaptionPresetById("stack")!).dynamicHidden).toBeUndefined();
+    expect(applyCaptionTemplate(hidden, getCaptionPresetById("stack")!.preset).dynamicHidden).toBeUndefined();
+  });
+});
+
 describe("applyCaptionTemplate", () => {
-  const LOOK_IDENTITY = ["presetId", "scene", "dynamic", "fontAsset", "heroFontName", "sceneFontName", "sceneOutlineWidth", "sceneShadow", "sceneHidden", "sceneColours"] as const;
+  const LOOK_IDENTITY = ["presetId", "scene", "dynamic", "fontAsset", "heroFontName", "sceneFontName", "sceneOutlineWidth", "sceneShadow", "sceneHidden", "sceneColours", "dynamicHidden"] as const;
 
   test("a template over any customised catalogue look parses and carries none of the clip's look", () => {
     for (const picked of CAPTION_PRESETS) {
       const base = { ...applyCaptionPresetLook({ ...DEFAULT_CAPTION_PRESET, visible: false }, picked), positionX: 30, positionY: 60, fontSize: 70 };
       const clip = captionPresetSchema.parse(base.scene
         ? { ...base, sceneFontName: "Anton", sceneOutlineWidth: 4, sceneShadow: "glow", sceneHidden: ["rule"], sceneColours: { plate: "#123456" } }
-        : base);
+        : base.dynamic ? { ...base, dynamicHidden: ["gradient", "stars", "underline"] } : base);
       for (const named of CAPTION_PRESETS) {
         // A Brand Template stores a parsed preset, sometimes one picked from the catalogue.
         for (const template of [captionPresetSchema.parse(named.preset), captionPresetSchema.parse(applyCaptionPresetLook(DEFAULT_CAPTION_PRESET, named))]) {

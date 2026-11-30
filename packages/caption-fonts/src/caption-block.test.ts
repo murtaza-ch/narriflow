@@ -716,6 +716,21 @@ describe("decorations (spec 5.10)", () => {
     expect(result.decorations.every((star) => star.color === "#FFD248")).toBe(true);
   });
 
+  test("a hidden decoration (dynamicHidden) lays the block out as a style without it", () => {
+    const texts = ["the", "content", "is"];
+    const roles = ["minor", "hero", "minor"] as CaptionWordRole[];
+    const plain = layout({ texts, roles, ...timed, style: { ...MARKER, decorations: [] } });
+    const hidden = layout({ texts, roles, ...timed, style: MARKER, preset: { dynamicHidden: ["underline"] } });
+    expect(hidden.decorations).toEqual([]);
+    expect(hidden.words).toEqual(plain.words);
+    expect(hidden.bounds).toEqual(plain.bounds);
+    const stars = { texts: ["how", "to", "captions"], roles: ["minor", "minor", "hero"] as CaptionWordRole[], ...timed, style: STACK };
+    expect(layout(stars).decorations.length).toBeGreaterThan(0);
+    expect(layout({ ...stars, preset: { dynamicHidden: ["stars"] } }).decorations).toEqual([]);
+    // Hiding another style's element changes nothing.
+    expect(layout({ ...stars, preset: { dynamicHidden: ["underline"] } })).toEqual(layout(stars));
+  });
+
   test("decorations near the frame edge shift the block into the safe area", () => {
     const result = layout({ texts: ["how", "to", "captions"], roles: ["minor", "minor", "hero"], ...timed, style: STACK, anchor: { xPct: 50, yPct: 12 } });
     expectInsideSafeArea(result);
@@ -736,6 +751,15 @@ describe("hero gradient box (spec 5.10)", () => {
       topColor: "#A5EBC5",
       bottomColor: "#36B780",
     });
+  });
+
+  test("a hidden gradient (dynamicHidden) draws the hero flat and moves nothing", () => {
+    const input = { texts: ["I", "made", "20", "dollars"], roles: ["minor", "body", "hero", "hero"] as CaptionWordRole[] };
+    const shown = layout({ ...input, preset });
+    const hidden = layout({ ...input, preset: { ...preset, dynamicHidden: ["gradient"] } });
+    expect(shown.gradient).not.toBeNull();
+    expect(hidden.gradient).toBeNull();
+    expect(hidden.words).toEqual(shown.words);
   });
 
   test("no gradient without a hero, with another hero colour, or with a scaling or turning motion", () => {

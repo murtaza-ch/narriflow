@@ -1,5 +1,5 @@
 import type { CaptionFontName } from "@narriflow/validators";
-import { ease, type Ease, type Frames, kf } from "./ease";
+import { ease, type Ease, type Frames, kf, kfAt, kfIndex } from "./ease";
 import { livePieceIndexes } from "./piece-index";
 import { pathBounds, roundedRectPath } from "./shapes";
 
@@ -86,11 +86,13 @@ export interface PieceBase {
   /**
    * Scene Look roles (ADR 0026); painters ignore them. `element`: a hideable decoration or effect, by the template's element id.
    * `copy`: a duplicate of a word (an echo, a glitch copy, a stack layer). `shade`: a shadow drawn as a piece. An untagged text
-   * piece is a word piece: its text is a spoken word (or part of one).
+   * piece is a word piece: its text is a spoken word (or part of one). `ink`: a copy that shows its word's ink over a decoration
+   * that covers the word (Pills' flood); the look dresses it as it dresses a word, with its own shade and outline copy.
    */
   element?: string;
   copy?: true;
   shade?: true;
+  ink?: true;
 }
 
 export interface TextPiece extends PieceBase {
@@ -316,20 +318,75 @@ function restBox(piece: Piece, measure: Measure): Box {
  * clip leaves nothing. A bound for the selection box and the safe-area shift, not a render.
  */
 export function pieceBounds(piece: Piece, ms: number, measure: Measure): Box | null {
+  return boundsWith(piece, ms, measure, kf);
+}
+
+/** The geometry tracks `pieceBounds` reads, by slot (a sampler keeps one keyframe cursor per slot). */
+const SLOT = { o: 0, clipX1: 1, clipY1: 2, clipX2: 3, clipY2: 4, x: 5, y: 6, sx: 7, sy: 8, rz: 9 } as const;
+const SLOTS = 10;
+type Read = (t: number, frames: Frames, slot: number) => number;
+
+/** `pieceBounds` of one piece sampled in time order (`pieceBoundsSampler`). */
+export interface PieceBoundsSampler {
+  /** `pieceBounds(piece, ms, measure)`, the same numbers. */
+  at(ms: number): Box | null;
+  /**
+   * The latest time up to which the last `at` answer holds: every track it read is before its first frame, after its last, or
+   * between two frames of one value (`lerp(a, a, p)` is `a`), and none of them leaves that stretch before this time.
+   */
+  readonly steadyUntil: number;
+}
+
+/**
+ * `pieceBounds` of one piece at times that mostly grow (fits and probes sample in time order): each track's keyframe search
+ * resumes where the previous sample left it (`kfIndex`, whose answer never moves back as the time grows), so a long sampled track
+ * is not scanned from its start on every sample, and `steadyUntil` tells the caller how long the answer cannot change. A time
+ * earlier than the last one starts the searches over.
+ */
+export function pieceBoundsSampler(piece: Piece, measure: Measure): PieceBoundsSampler {
+  const cursors = new Int32Array(SLOTS).fill(1);
+  let last = Number.NEGATIVE_INFINITY;
+  let steady = Number.NEGATIVE_INFINITY;
+  const read: Read = (t, frames, slot) => {
+    const index = kfIndex(t, frames, cursors[slot]!);
+    if (index > 0) cursors[slot] = index;
+    const until = index === 0 ? frames[0]![0] : index >= frames.length ? Number.POSITIVE_INFINITY : frames[index - 1]![1] === frames[index]![1] ? frames[index]![0] : t;
+    if (until < steady) steady = until;
+    return kfAt(t, frames, index);
+  };
+  return {
+    at(ms) {
+      if (ms < last) cursors.fill(1);
+      last = ms;
+      // Outside the piece's window the answer is null only until the window: no hold is claimed there.
+      if (ms < piece.fromMs || ms >= piece.toMs) {
+        steady = ms;
+        return null;
+      }
+      steady = Number.POSITIVE_INFINITY;
+      return boundsWith(piece, ms, measure, read);
+    },
+    get steadyUntil() {
+      return steady;
+    },
+  };
+}
+
+function boundsWith(piece: Piece, ms: number, measure: Measure, read: Read): Box | null {
   // The geometry part of `evaluatePiece`, the same numbers: fits and safe-area shifts sample bounds
   // thousands of times per build, and colour, blur and the 3D turns do not move the box.
   if (ms < piece.fromMs || ms >= piece.toMs) return null;
   const { track } = piece;
-  if (track.o && kf(ms, track.o) <= 0) return null;
+  if (track.o && read(ms, track.o, SLOT.o) <= 0) return null;
   const clip = piece.clip
-    ? { x1: kf(ms, piece.clip.x1), y1: kf(ms, piece.clip.y1), x2: kf(ms, piece.clip.x2), y2: kf(ms, piece.clip.y2), inverse: piece.clip.inverse === true, ...(piece.clip.radius !== undefined ? { radius: piece.clip.radius } : {}) }
+    ? { x1: read(ms, piece.clip.x1, SLOT.clipX1), y1: read(ms, piece.clip.y1, SLOT.clipY1), x2: read(ms, piece.clip.x2, SLOT.clipX2), y2: read(ms, piece.clip.y2, SLOT.clipY2), inverse: piece.clip.inverse === true, ...(piece.clip.radius !== undefined ? { radius: piece.clip.radius } : {}) }
     : null;
   const pose = {
-    x: track.x ? kf(ms, track.x) : 0,
-    y: track.y ? kf(ms, track.y) : 0,
-    sx: track.sx ? kf(ms, track.sx) : 1,
-    sy: track.sy ? kf(ms, track.sy) : 1,
-    rz: track.rz ? kf(ms, track.rz) : 0,
+    x: track.x ? read(ms, track.x, SLOT.x) : 0,
+    y: track.y ? read(ms, track.y, SLOT.y) : 0,
+    sx: track.sx ? read(ms, track.sx, SLOT.sx) : 1,
+    sy: track.sy ? read(ms, track.sy, SLOT.sy) : 1,
+    rz: track.rz ? read(ms, track.rz, SLOT.rz) : 0,
     clip,
   };
   const local = pieceLocalBox(piece, measure);
@@ -396,8 +453,8 @@ export function sceneBoundsAt(pieces: readonly Piece[], ms: number, measure: Mea
 
 /**
  * The union of `sceneBoundsAt` over every time in `times`: the same box, computed piece by piece. A piece's geometry holds one
- * pose up to its first keyframe and another after its last, so each hold is evaluated once instead of once per sample (fits
- * and safe-area checks sample every few ms, and most of a piece's life is a hold).
+ * pose up to its first keyframe, after its last and wherever its tracks hold a value between two frames, so each hold is
+ * evaluated once instead of once per sample (fits and safe-area checks sample every few ms, and most of a piece's life is a hold).
  */
 export function sceneBoundsOver(pieces: readonly Piece[], times: Iterable<number>, measure: Measure): Box | null {
   const sorted = Float64Array.from(times).sort();
@@ -423,7 +480,8 @@ export function sceneBoundsOver(pieces: readonly Piece[], times: Iterable<number
   };
   for (const piece of pieces) {
     if (piece.bleed) continue;
-    const { first, last } = geometryKeyframeSpan(piece);
+    // Samples run in time order: the sampler resumes each track's keyframe search and says how long its answer holds.
+    const bounds = pieceBoundsSampler(piece, measure);
     let low = 0;
     let high = sorted.length;
     while (low < high) {
@@ -431,47 +489,17 @@ export function sceneBoundsOver(pieces: readonly Piece[], times: Iterable<number
       if (sorted[mid]! < piece.fromMs) low = mid + 1;
       else high = mid;
     }
-    let before = false;
-    let after = false;
+    let steady = Number.NEGATIVE_INFINITY;
     for (let at = low; at < sorted.length; at++) {
       const t = sorted[at]!;
       if (t >= piece.toMs) break;
-      // `kf` answers a track's first value exactly up to its first frame, and its last value exactly after its last.
-      if (t <= first) {
-        if (!before) add(pieceBounds(piece, t, measure));
-        before = true;
-      } else if (t > last) {
-        if (!after) add(pieceBounds(piece, t, measure));
-        after = true;
-      } else add(pieceBounds(piece, t, measure));
+      // Inside a hold the box is the one already added.
+      if (t <= steady) continue;
+      add(bounds.at(t));
+      steady = bounds.steadyUntil;
     }
   }
   return found ? { x1, y1, x2, y2 } : null;
-}
-
-/** The earliest first frame and the latest last frame of the tracks `pieceBounds` reads. */
-function geometryKeyframeSpan(piece: Piece): { first: number; last: number } {
-  let first = Number.POSITIVE_INFINITY;
-  let last = Number.NEGATIVE_INFINITY;
-  const span = (frames: Frames | undefined) => {
-    if (!frames || frames.length === 0) return;
-    first = Math.min(first, frames[0]![0]);
-    last = Math.max(last, frames[frames.length - 1]![0]);
-  };
-  const { track, clip } = piece;
-  span(track.x);
-  span(track.y);
-  span(track.sx);
-  span(track.sy);
-  span(track.rz);
-  span(track.o);
-  if (clip) {
-    span(clip.x1);
-    span(clip.y1);
-    span(clip.x2);
-    span(clip.y2);
-  }
-  return { first, last };
 }
 
 /** The time range a scene covers: first piece start to last piece end. */

@@ -150,7 +150,7 @@ describe("Wonky stickers recur and vary", () => {
   });
 
   test("the five shapes come round, in the demo's order first, on alternating sides", () => {
-    const kind = (piece: ShapePiece) => (piece.stroke ? "donut" : Object.entries(WONKY_STICKERS).find(([, spec]) => spec.colour === piece.fill!.colour && piece.path.length === spec.path.length)?.[0]);
+    const kind = (piece: ShapePiece) => (piece.stroke ? "donut" : Object.entries(WONKY_STICKERS).find(([, spec]) => spec.colour.default === piece.fill!.colour && piece.path.length === spec.path.length)?.[0]);
     const heroCues = [0, 2, 3, 4].map((at) => ofCue(many, at).filter((p) => p.id.endsWith(":st0"))[0] as ShapePiece | undefined);
     expect(heroCues.map((p) => (p ? kind(p) : null))).toEqual(["flower", "blob", "sparkle", "badge"]);
     const used = new Set(stickers(many).map((piece) => kind(piece)));

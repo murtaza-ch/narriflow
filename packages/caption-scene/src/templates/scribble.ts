@@ -9,7 +9,14 @@ export const SCRIBBLE_DEMO: DemoScript = {
   options: { rate: 245, cueGap: 140, tail: 650, lead: 450 },
 };
 
-const PASTELS = ["#B79CFF", "#FFB27A", "#7CC8FF", "#FF9FD0", "#8EE6B8"];
+/** The body strokes' pastels, one per cue in turn. */
+const PASTELS: readonly SceneExtraColour[] = [
+  { id: "stroke-1", label: "Lavender strokes", default: "#B79CFF" },
+  { id: "stroke-2", label: "Peach strokes", default: "#FFB27A" },
+  { id: "stroke-3", label: "Sky strokes", default: "#7CC8FF" },
+  { id: "stroke-4", label: "Pink strokes", default: "#FF9FD0" },
+  { id: "stroke-5", label: "Mint strokes", default: "#8EE6B8" },
+];
 const BADGES = ["!", "", "*", "", "!"];
 const BODY_FACE = "DM Sans Bold" as const;
 const HERO_FACE = "DM Sans Black" as const;
@@ -30,7 +37,7 @@ export const SCRIBBLE_CAPABILITIES: SceneCapabilities = {
   ],
   elements: ELEMENTS.elements,
   colours: { primary: "Text", highlight: "Hero stroke", accent: "Star badge" },
-  extraColours: [HERO_INK],
+  extraColours: [HERO_INK, ...PASTELS],
 };
 
 export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
@@ -86,7 +93,7 @@ export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
         if (ctx.rtl) clip.x2 = [...clip.x2, [ctx.exitAt, right], [to, left, "in"]];
         else clip.x1 = [...clip.x1, [ctx.exitAt, left], [to, right, "in"]];
       }
-      const colour = hero ? c.highlight : PASTELS[index % PASTELS.length]!;
+      const colour = hero ? c.highlight : sceneColour(ctx.input, PASTELS[index % PASTELS.length]!);
       const stroke = ctx.rect(`leg${cell.at}`, from, cell.x, cy, 2 * (halfLength + radius), 2 * radius, radius, colour, { rz: [[from, tilt]] });
       pieces.push({ ...stroke, clip });
       // Put all shadows under all fills, so neighbouring strokes join into a single pastel ribbon.

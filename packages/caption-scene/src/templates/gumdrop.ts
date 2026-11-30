@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { paintedFrameCount } from "../frame-grid";
 import type { Piece } from "../scene";
 import { sparklePath } from "../shapes";
-import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { caps, galleryScene, inkCentre, roleRows, rowsOf } from "./gallery-layout";
 
 export const GUMDROP_DEMO: DemoScript = {
@@ -11,6 +11,12 @@ export const GUMDROP_DEMO: DemoScript = {
 };
 
 const FACE = "Bagel Fat One" as const;
+
+const YELLOW: SceneExtraColour = { id: "yellow", label: "Palette yellow", default: "#FFD21E" };
+const PINK: SceneExtraColour = { id: "pink", label: "Palette pink", default: "#F48FD9" };
+const BLUE: SceneExtraColour = { id: "blue", label: "Palette blue", default: "#1E9BE8" };
+const ORANGE: SceneExtraColour = { id: "orange", label: "Palette orange", default: "#F15A0C" };
+const GREEN: SceneExtraColour = { id: "green", label: "Palette green", default: "#18B21E" };
 
 const ELEMENTS = sceneElements([
   { id: "stack", label: "Colour stack" },
@@ -22,20 +28,22 @@ export const GUMDROP_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
   colours: { primary: "Text", highlight: "Key word (first look)", accent: "Outline and shadow" },
+  extraColours: [YELLOW, PINK, BLUE, ORANGE, GREEN],
 };
 
+/** Each cue's palette: the key word, then its three stacked copies (the first is also the sparkle; the last colours plain words of a cue without a key word). */
 const THEMES = [
-  ["#FFD21E", "#F48FD9", "#1E9BE8", "#F15A0C"],
-  ["#F15A0C", "#FFD21E", "#1E9BE8", "#F48FD9"],
-  ["#F48FD9", "#FFD21E", "#18B21E", "#1E9BE8"],
-  ["#1E9BE8", "#FFD21E", "#F48FD9", "#18B21E"],
+  [YELLOW, PINK, BLUE, ORANGE],
+  [ORANGE, YELLOW, BLUE, PINK],
+  [PINK, YELLOW, GREEN, BLUE],
+  [BLUE, YELLOW, PINK, GREEN],
 ] as const;
 
 export const gumdropProgram = galleryScene("gumdrop", 1290, (ctx) => {
   const { cue, index, to } = ctx.window;
   const c = ctx.input.colours;
   const ink = c.accent;
-  const theme = THEMES[index % THEMES.length]!;
+  const theme = THEMES[index % THEMES.length]!.map((colour) => sceneColour(ctx.input, colour)) as [string, string, string, string];
   const hasHero = cue.words.some((word) => word.role === "hero");
   const { cells, unit: u } = ctx.layout({
     column: 860, gap: 38, padding: 87, groups: roleRows(cue, 2),

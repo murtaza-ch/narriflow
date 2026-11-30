@@ -10,14 +10,14 @@ import { sceneInput } from "./test-support";
 /**
  * The default-output guard of the Scene Look work (caption-customize spec, T1): every template's built pieces for its demo
  * cues and two edge inputs, hashed. A stored clip without look fields must render exactly as before, so this fixture only
- * changes when a template's design is meant to change. The role tags (`element`, `copy`, `shade`) are painter-ignored
+ * changes when a template's design is meant to change. The role tags (`element`, `copy`, `shade`, `ink`) are painter-ignored
  * metadata and are left out of the hash, so tagging a template keeps it green.
  *
  * Regenerate (only for an intended design change): `UPDATE_GOLDEN=1 bun test src/golden.test.ts`.
  */
 
 const FIXTURE = new URL("./__fixtures__/scene-golden.json", import.meta.url).pathname;
-const TAGS = new Set(["element", "copy", "shade"]);
+const TAGS = new Set(["element", "copy", "shade", "ink"]);
 
 /** The inputs each template is hashed over: its sample, one one-word cue pair, and a long-token cue pair. */
 function goldenInputs(name: CaptionSceneName): Record<string, readonly SceneCue[]> {

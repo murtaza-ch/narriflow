@@ -380,6 +380,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const tick = anchored(polylinePath([[-22 * k, 2 * k], [-6 * k, 18 * k], [24 * k, -16 * k]]));
     plan(cx - reach, cx + reach, (sw) => {
       const from = t0 + 8;
+      // A short cue's exit can end before the badge would start: nothing to draw.
+      if (sw.to <= from) return [];
       const track = { x: [[from, cx]], y: [[from, cy]], sx: [[t0, 0], [t0 + 420, 1, "spring"]], sy: [[t0, 0], [t0 + 420, 1, "spring"]], rz: [[t0, -40], [t0 + 420, 0, "spring"]] } as const;
       const clip = exitClip(sw, from, 0, H);
       return [
@@ -396,6 +398,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const shape = anchored(verifiedSparkle(rr));
     plan(cx - reach, cx + reach, (sw) => {
       const from = t0 + 8;
+      if (sw.to <= from) return [];
       const twinkle: [number, number, Ease?][] = [[t0 + 380, 1, "spring"]];
       for (let t = t0 + 380 + 550, low = true; t < sw.from && twinkle.length < 24; t += 550, low = !low) twinkle.push([t, low ? 0.86 : 1, "inOut"]);
       const scale: Frames = seq([[t0, 0], [t0 + 380, 1, "spring"], ...twinkle.slice(1)]);
@@ -584,7 +587,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       const group = { x: posX, y: posY, rz: [[from, angDeg]] } as const;
       const clip = exitClip(sw, from, 0, H);
       const body = anchored(roundedRectPath(0, 0, pw, ph, ph / 2));
-      out.push({
+      // A short cue's exit can end before the pill or its check would start: those draw nothing.
+      if (from < sw.to) out.push({
         id: `verified:${cueNumber}:pill`,
         kind: "shape",
         element: element("pill"),
@@ -600,7 +604,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         shadows: [{ dx: 0, dy: 0.1 * ph, blur: 0.12 * ph, colour: shadow, alpha: 0.5 }],
       });
       const star = anchored(verifiedSparkle(14 * u));
-      out.push({
+      if (from < sw.to) out.push({
         id: `verified:${cueNumber}:pillstar`,
         kind: "shape",
         element: element("pill"),
@@ -668,7 +672,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       const disc = anchored(ellipsePath(0, 0, 19 * u));
       const tick = anchored(polylinePath([[-8 * u, 0], [-2 * u, 7 * u], [9 * u, -6 * u]]));
       const cFrom = Math.max(from, c0 + 8);
-      out.push(
+      if (cFrom < sw.to) out.push(
         { id: `verified:${cueNumber}:pillcheck`, kind: "shape", element: element("pill"), z: band + 5, fromMs: cFrom, toMs: sw.to, bleed: true, track: checkTrack, clip, origin: disc.origin, path: disc.path, fill: { colour: pillInk } },
         { id: `verified:${cueNumber}:pillcheckk`, kind: "shape", element: element("pill"), z: band + 5, fromMs: cFrom, toMs: sw.to, bleed: true, track: checkTrack, clip, origin: tick.origin, path: tick.path, stroke: { widthPx: 5 * u, colour: pal.pill } },
       );

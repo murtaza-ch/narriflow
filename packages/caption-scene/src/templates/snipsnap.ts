@@ -7,7 +7,7 @@ import { type Box, type Frames, type PathCmd, type Piece, type Track, sceneBound
 import { ellipsePath, pathBounds, polygonPath, polylinePath } from "../shapes";
 import { caps, galleryScene, rotatePoint } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
-import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Snip Snap (`samples/templates/m66-snipsnap.js`, after Motion Array "Snip Snap Branding Pack"): a paper-cut collage. Every line
@@ -73,7 +73,17 @@ const POP_FROM = 0.85;
 const BAND_UP = 425 / 1920;
 const BAND_DOWN = 365 / 1920;
 const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{M}]+$/u;
-const LIME = "#93E63E";
+const LIME: SceneExtraColour = { id: "paper-4", label: "Paper colour 4", default: "#93E63E" };
+const BACK_4: SceneExtraColour = { id: "back-4", label: "Back label on paper 4", default: "#7A3BFF" };
+/** The text ink on each paper, drawn for that paper. */
+const INKS: readonly SceneExtraColour[] = [
+  { id: "text-1", label: "Text on paper 1", default: "#3B2BD9" },
+  { id: "text-2", label: "Text on paper 2", default: "#5B1FD4" },
+  { id: "text-3", label: "Text on paper 3", default: "#1E1280" },
+  { id: "text-4", label: "Text on paper 4", default: "#2B1D9E" },
+];
+const SHADOW_3: SceneExtraColour = { id: "shadow-3", label: "Text shadow on paper 3", default: "#FFF04D" };
+const SHADOW_4: SceneExtraColour = { id: "shadow-4", label: "Text shadow on paper 4", default: "#FFFFFF" };
 const BLUE = "#3355FF";
 const ORANGE = "#FF9F1C";
 const DOODLE_SHADOW = "#2B1D9E";
@@ -97,6 +107,7 @@ export const SNIPSNAP_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
   colours: { primary: "Paper colour 1", highlight: "Paper colour 3 and text shadow", accent: "Paper colour 2" },
+  extraColours: [...INKS, LIME, BACK_4, SHADOW_3, SHADOW_4],
 };
 
 type Pt = readonly [number, number];
@@ -277,12 +288,14 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
   const { input, space, side, fps, exit, exitAt } = ctx;
   const u0 = space.u;
   const c = input.colours;
+  const inks = INKS.map((colour) => sceneColour(input, colour));
+  const lime = sceneColour(input, LIME);
   const sets = [
-    { paper: c.primary, peek: c.highlight, ink: "#3B2BD9", shadow: c.highlight },
-    { paper: c.accent, peek: c.primary, ink: "#5B1FD4", shadow: c.highlight },
+    { paper: c.primary, peek: c.highlight, ink: inks[0]!, shadow: c.highlight },
+    { paper: c.accent, peek: c.primary, ink: inks[1]!, shadow: c.highlight },
     // The sample's yellow ink on pink reads at 2.4:1: violet ink (5.2:1) with the yellow as its hard shadow.
-    { paper: c.highlight, peek: c.accent, ink: "#1E1280", shadow: "#FFF04D" },
-    { paper: LIME, peek: "#7A3BFF", ink: "#2B1D9E", shadow: "#FFFFFF" },
+    { paper: c.highlight, peek: c.accent, ink: inks[2]!, shadow: sceneColour(input, SHADOW_3) },
+    { paper: lime, peek: sceneColour(input, BACK_4), ink: inks[3]!, shadow: sceneColour(input, SHADOW_4) },
   ];
   const texts = cue.words.map((word) => sceneCase(input, word.text, () => caps(word, cue)));
   const direction = ctx.rtl ? "rtl" : "ltr";
@@ -714,7 +727,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
         x: bake((t) => lerp(fromX, x, q(t)), 0.2, start, edges), y: bake((t) => lerp(fromY, y, q(t)), 0.2, start, edges), sx: scale, sy: scale,
         rz: bake((t) => turn * (1 - q(t)) + 30 * n, 0.12, start, edges), o: fade(start),
       };
-      const colour = [c.primary, c.highlight, c.accent, LIME][(index + n) % 4]!;
+      const colour = [c.primary, c.highlight, c.accent, lime][(index + n) % 4]!;
       pieces.push({ ...ctx.shape(`scrap${placed}`, start, scrapPath(n, radius), track, colour), element: element("scraps"), z: 18, toMs: to });
       placed++;
       return true;

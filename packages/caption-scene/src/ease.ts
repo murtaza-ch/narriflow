@@ -52,3 +52,26 @@ export function kf(t: number, frames: Frames): number {
   }
   return previous[1];
 }
+
+/**
+ * The frame `kf` interpolates toward at `t`: 0 before the first frame, `frames.length` after the last, else the first index from
+ * 1 whose time is at or after `t`. `from` resumes the search at an index found for an earlier time: that index never moves back
+ * as `t` grows (whatever the frames' order), so a caller sampling in time order skips the frames it has passed.
+ */
+export function kfIndex(t: number, frames: Frames, from = 1): number {
+  const count = frames.length;
+  if (count === 0) throw new Error("kf needs at least one frame");
+  if (t <= frames[0]![0]) return 0;
+  for (let index = from < 1 ? 1 : from; index < count; index++) if (t <= frames[index]![0]) return index;
+  return count;
+}
+
+/** `kf`'s value at `t` toward the frame `kfIndex` found. */
+export function kfAt(t: number, frames: Frames, index: number): number {
+  if (index === 0) return frames[0]![1];
+  if (index >= frames.length) return frames[frames.length - 1]![1];
+  const previous = frames[index - 1]!;
+  const frame = frames[index]!;
+  const previousAt = previous[0];
+  return lerp(previous[1], frame[1], ease(frame[2], (t - previousAt) / (frame[0] - previousAt || 1)));
+}

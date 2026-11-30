@@ -714,11 +714,15 @@ describe("Trail re-check 2: painted text on every frame of a continuous run", ()
 });
 
 describe("Trail re-check 2: build time", () => {
-  test("a 60-cue clip builds in a second or less", () => {
+  test("a 60-cue clip builds in a second or less (the best of three, so a loaded machine does not fail it)", () => {
     const long: DemoScript = { lines: Array.from({ length: 12 }, () => TRAIL_DEMO.lines).flat(), options: TRAIL_DEMO.options };
     const input = sceneInput(demoCues(long).cues, { anchor: ANCHOR, colours: COLOURS });
-    const started = performance.now();
-    trailProgram.build(input);
-    expect(performance.now() - started).toBeLessThan(1000);
-  });
+    let best = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 3 && best >= 1000; run++) {
+      const started = performance.now();
+      trailProgram.build(input);
+      best = Math.min(best, performance.now() - started);
+    }
+    expect(best).toBeLessThan(1000);
+  }, 30_000);
 });

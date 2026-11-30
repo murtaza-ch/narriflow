@@ -93,6 +93,9 @@ const ELEMENTS = sceneElements([
 ]);
 const { element } = ELEMENTS;
 
+/** Perceived lightness of a `#RRGGBB` colour, 0..1 (as Flap reads it). */
+const luminance = (hex: string) => (0.299 * Number.parseInt(hex.slice(1, 3), 16) + 0.587 * Number.parseInt(hex.slice(3, 5), 16) + 0.114 * Number.parseInt(hex.slice(5, 7), 16)) / 255;
+
 export const INDEX_CAPABILITIES: SceneCapabilities = {
   faces: [
     { id: "text", label: "Text font", faces: [BODY_FACE] },
@@ -583,8 +586,9 @@ function build(input: SceneInput) {
 
   // ── Words ──
   const lastOfRun = new Set(runs.map((run) => run.blocks[run.blocks.length - 1]!.number));
-  // Without the card the light text is drawn in the card's colour, so it does not vanish into the video.
-  const ink = ELEMENTS.hidden(input, "card") ? card : colours.primary;
+  // Without the card, dark text (drawn on a light card) takes the card's colour so it does not vanish into the video; light text
+  // keeps its own colour.
+  const ink = ELEMENTS.hidden(input, "card") && luminance(card) > luminance(colours.primary) ? card : colours.primary;
   for (const block of blocks) {
     const { cue } = block;
     const fromMs = cue.startMs - 90;
