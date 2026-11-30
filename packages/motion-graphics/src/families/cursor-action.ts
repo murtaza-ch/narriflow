@@ -43,13 +43,14 @@ import {
  * label, with the instruction beside it (families.md §44). Six layouts, one program:
  *
  * - `click-ripple-pointer`: the action on a panel pill and the instruction on a dark strip under it;
- *   an arrow pointer glides in from the lower right, presses just past the action's last word and
- *   emits one expanding ring.
+ *   an arrow pointer glides down from the upper right (clear of the copy), presses just past the
+ *   action's last word and emits one expanding ring.
  * - `drag-to-reveal-handle`: on a card, an arrow pointer grabs an accent handle at the start of a rail
  *   and drags it across; the rail fills behind it and a mask tied to the handle opens the action
  *   above the rail; the instruction then appears under the rail.
- * - `hand-tap-target`: an accent target disc pops above a card; a vector hand rises onto it, presses
- *   and two short ripples leave the disc's edge; the card holds the action over the instruction.
+ * - `hand-tap-target`: an accent target disc pops above a card; a vector hand slides in onto it from
+ *   the right (above the card), presses and two short ripples leave the disc's edge; the card holds
+ *   the action over the instruction.
  * - `double-click-label`: an arrow pointer arrives past the action's last word on a card and pulses
  *   twice; a selection wipes behind the action in reading order, its two caret handles pop and the
  *   instruction reveals beneath.
@@ -344,12 +345,13 @@ function clickRipplePointer(ctx: Ctx): GraphicBuildResult {
     plate("strip", detail, { x1: c.x - stripW / 2, y1, x2: c.x + stripW / 2, y2: y1 + stripH }, detailRoom, STRIP.padX, ctx.ink, ctx.panel, has(action) ? stripIn : pillIn, out(ctx, 0.16, 0.7));
   }
 
-  // The pointer glides in from the lower right, presses and emits one ring, all before the hold.
+  // The pointer glides in from the upper right, presses and emits one ring, all before the hold. It comes
+  // down over the video and the target's empty end, right of the copy: never across the instruction below.
   const appear = at(ctx, 0.28);
   const arrive = at(ctx, 0.58);
   const tap = at(ctx, 0.6);
   pieces.push(ripple({ id: "ring", z: 3, centre: tip, radius: 46 * u, width: 7 * u, colour: ctx.accent, beat: { startMs: at(ctx, 0.64), durMs: at(ctx, 1) - at(ctx, 0.64) }, fromScale: 0.3, opacity: 0.9, fadeFromMs: at(ctx, 0.64) }));
-  pieces.push(pointer(ctx, { id: "cursor", z: 4, kind: "arrow", size: CURSOR, appearMs: appear, x: glide(appear, tip.x + 160 * u, arrive, tip.x), y: glide(appear, tip.y + 120 * u, arrive, tip.y), presses: press(tap, at(ctx, 0.8) - tap), exit: pointerOut }));
+  pieces.push(pointer(ctx, { id: "cursor", z: 4, kind: "arrow", size: CURSOR, appearMs: appear, x: glide(appear, tip.x + 150 * u, arrive, tip.x), y: glide(appear, tip.y - 140 * u, arrive, tip.y), presses: press(tap, at(ctx, 0.8) - tap), exit: pointerOut }));
   return result(ctx, pieces);
 }
 
@@ -479,10 +481,11 @@ function handTapTarget(ctx: Ctx): GraphicBuildResult {
   pieces.push(ring("ripple:1", at(ctx, 0.6), firstEnd, at(ctx, 0.7)));
   pieces.push(ring("ripple:2", at(ctx, 0.68), at(ctx, 1), firstEnd));
 
+  // The hand slides in from the right at the target's height, above the card: it never crosses the copy.
   const tip = { x: T.x, y: T.y + tipDrop };
   const appear = at(ctx, 0.26);
   const arrive = at(ctx, 0.56);
-  pieces.push(pointer(ctx, { id: "hand", z: 4, kind: "hand", size: HAND, appearMs: appear, x: glide(appear, tip.x + 90 * u, arrive, tip.x), y: glide(appear, tip.y + 200 * u, arrive, tip.y), presses: press(tap, at(ctx, 0.78) - tap, 0.88), exit: out(ctx, 0, 0.36) }));
+  pieces.push(pointer(ctx, { id: "hand", z: 4, kind: "hand", size: HAND, appearMs: appear, x: glide(appear, tip.x + 190 * u, arrive, tip.x), y: glide(appear, tip.y + 16 * u, arrive, tip.y), presses: press(tap, at(ctx, 0.78) - tap, 0.88), exit: out(ctx, 0, 0.36) }));
   return result(ctx, pieces);
 }
 
