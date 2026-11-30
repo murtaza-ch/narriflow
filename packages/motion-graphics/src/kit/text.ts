@@ -74,8 +74,12 @@ const DESCENT_EM = 0.24;
 const FIT_SLACK = 1 - 1e-9;
 const FIT_STEP = 1e-6;
 const FIT_STEPS = 4;
+/** Each multi-line shrink step scales the size by this. */
+const SHRINK_STEP = 0.92;
 const ELLIPSIS = "…";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Characters that wrap between characters, not at spaces: scripts written without spaces (Han, kana, Hangul, Thai, …) and emoji. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
 
 /**
  * `text` with every `{name}` token replaced by `name` (a template's context line follows the viewer
@@ -139,10 +143,32 @@ function wordContinuations(text: string, lines: readonly string[]): boolean[] {
   });
 }
 
+/** The grapheme at the end (`last`) or start of `text`. */
+function edgeGrapheme(text: string, last: boolean): string {
+  const parts = [...graphemes.segment(text)];
+  return (last ? parts.at(-1) : parts[0])?.segment ?? "";
+}
+
+/** True when one of `lines` continues a spaced-script word the line above broke mid-word. */
+function splitsWord(lines: readonly string[], continues: readonly boolean[]): boolean {
+  return lines.some((line, index) => continues[index] === true && !UNSPACED.test(edgeGrapheme(lines[index - 1] ?? "", true)) && !UNSPACED.test(edgeGrapheme(line, false)));
+}
+
+/** True when a line of `block` continues a spaced-script word the line above broke. */
+export function breaksWord(block: TextBlock): boolean {
+  return splitsWord(
+    block.lines.map((line) => line.text),
+    block.lines.map((line) => line.continues),
+  );
+}
+
 /**
  * Lay out `options.text`: wrap at `maxWidth`; if it needs more than `maxLines`, shrink towards
  * `minSizePx` (one line: straight to the size that fits; several: in steps), then cut the last kept
- * line with an ellipsis. Empty text gives an empty block.
+ * line with an ellipsis. Several lines also keep spaced-script words whole: a layout that breaks one
+ * mid-word shrinks on, in the same steps, to the first size whose words all fit whole within
+ * `maxLines`; when no size down to the minimum does, the breaking layout stands. Empty text gives an
+ * empty block.
  */
 export function textBlock(options: TextBlockOptions, measure: Measure): TextBlock {
   const maxLines = Math.max(1, options.maxLines ?? 1);
@@ -170,8 +196,19 @@ export function textBlock(options: TextBlockOptions, measure: Measure): TextBloc
       }
     } else {
       while (wrapped.lines.length > maxLines && size > minSize) {
-        size = Math.max(minSize, size * 0.92);
+        size = Math.max(minSize, size * SHRINK_STEP);
         wrapped = wrapAt(options, size, measure);
+      }
+    }
+  }
+  if (maxLines > 1 && wrapped.lines.length <= maxLines && splitsWord(wrapped.lines, wrapped.continues)) {
+    for (let whole = size; whole > minSize; ) {
+      whole = Math.max(minSize, whole * SHRINK_STEP);
+      const candidate = wrapAt(options, whole, measure);
+      if (candidate.lines.length <= maxLines && !splitsWord(candidate.lines, candidate.continues)) {
+        size = whole;
+        wrapped = candidate;
+        break;
       }
     }
   }
