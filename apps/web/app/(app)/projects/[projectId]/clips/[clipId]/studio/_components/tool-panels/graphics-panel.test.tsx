@@ -15,15 +15,22 @@ import {
   studioMotionGraphicSchema,
 } from "@narriflow/validators";
 import { renderToStaticMarkup } from "react-dom/server";
+import { captionReachBand } from "../caption-reach";
 import { applyUnifiedEditorAction, createUnifiedEditorHistory } from "../unified-editor-history";
 
 type Setter = (update: (prev: StudioEdits) => StudioEdits, coalesceKey?: string) => void;
 
 let fields: Record<string, unknown> = {};
 mock.module("../studio-shell", () => ({ useStudio: () => fields }));
-// A graphic's rest box, as the programs would build it: 20% of the frame tall about its centre.
+// A graphic's rest box, as the programs would build it: 20% of the frame tall about its centre. The caption reach is
+// measured from the layers it is given (`caption-reach.test.ts` covers Scene Styles); the cuts it receives are logged.
 let restBoxes = true;
+const reachCalls: { cuts: unknown; fps: number }[] = [];
 mock.module("../motion-graphic-scene", () => ({
+  measureCaptionReach: async (input: Parameters<typeof captionReachBand>[0]) => {
+    reachCalls.push({ cuts: input.cuts, fps: input.fps });
+    return captionReachBand(input, { scene: () => null, block: () => null });
+  },
   motionGraphicPrograms: { peek: () => null, load: async () => ({}) },
   motionGraphicRestBox: async (graphic: StudioMotionGraphic, canvas: { width: number; height: number }) =>
     restBoxes ? { x1: 0, x2: canvas.width, y1: ((graphic.centerY - 10) / 100) * canvas.height, y2: ((graphic.centerY + 10) / 100) * canvas.height } : null,
@@ -76,10 +83,11 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     compositeToBaseEdited: (time: number) => time,
     baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
     editedTimeMap: { editedDurationSec: 30 },
-    clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true },
+    clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true, renderFrameRate: { numerator: 30, denominator: 1 } },
     upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null },
     seekTo: (time: number) => log.push(`seek:${time}`),
     captionLayers: options.captionLayers ?? [],
+    captionSceneCuts: [{ startSec: 20, endSec: 21 }],
     aspectRatio: "9:16",
   };
   let commands: ReturnType<typeof useMotionGraphicCommands> | null = null;
@@ -140,12 +148,14 @@ describe("Motion Graphic commands in the Studio", () => {
 
   test("a new graphic is moved clear of the captions shown during its span and into the safe band; without a rest box it keeps its place", async () => {
     // Bold Pop cues at 72% for the whole clip on a 1920 px tall frame.
-    const cue = { activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, preset: captionPresetSchema.parse({}) };
+    const cue = { cueIndex: 0, activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, words: [{ text: "WATCH" }], language: "en", preset: captionPresetSchema.parse({}) };
     const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
     const over = studio({ captionLayers: [cue] });
     await over.commands.insert(lowerThird.id);
     const moved = over.edits().motionGraphics[0]!;
-    const captionTop = 72 - ((1.3 * 84) / 2 + 7) / 19.2;
+    const band = captionReachBand({ layers: [cue as never], cuts: [], ranges: [{ startSec: 3, endSec: 7 }], canvas: { width: 1080, height: 1920 }, fps: 30 }, { scene: () => null, block: () => null })!;
+    const captionTop = band.top;
+    expect(reachCalls.at(-1)).toEqual({ cuts: [{ startSec: 20, endSec: 21 }], fps: 30 });
     // Its box (centre ± 10%) ends a 1.5% gap above the captions.
     expect(moved.centerY + 10).toBeCloseTo(captionTop - 1.5, 1);
     expect(over.log).toEqual(["edit:-", `select:${moved.id}`]);

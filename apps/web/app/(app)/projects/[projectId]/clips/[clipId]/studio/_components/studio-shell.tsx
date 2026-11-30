@@ -507,6 +507,9 @@ interface StudioState {
    *  edited time: the one cue derivation the overlay and the Captions panel
    *  preview read (reported by the video preview, which builds the plan). */
   captionLayers: readonly CompositionCaptionVisualLayer[];
+  /** Where the target's Scene Style captions are cut (`captionSceneCutRanges`: inserted scenes and Hide captions
+   *  ranges), composition seconds, reported with `captionLayers`. */
+  captionSceneCuts: readonly { readonly startSec: number; readonly endSec: number }[];
   resetState: "idle" | "resetting";
   canUndo: boolean;
   canRedo: boolean;
@@ -738,7 +741,7 @@ interface StudioFields extends StudioState {
   leavingStudio: boolean;
   handleExport: (options: StudioExportOptions) => void;
   reportCompositionPlanStatus: (status: StudioCompositionPlanStatus) => void;
-  reportCaptionLayers: (layers: readonly CompositionCaptionVisualLayer[]) => void;
+  reportCaptionLayers: (layers: readonly CompositionCaptionVisualLayer[], sceneCuts?: readonly { readonly startSec: number; readonly endSec: number }[]) => void;
   compositionPlanQaFixture: CompositionPlanQaFixture | null;
   handleUndo: () => void;
   handleRedo: () => void;
@@ -1454,8 +1457,12 @@ export function StudioShell({
     [],
   );
   const [captionLayers, setCaptionLayers] = useState<readonly CompositionCaptionVisualLayer[]>([]);
+  const [captionSceneCuts, setCaptionSceneCuts] = useState<readonly { readonly startSec: number; readonly endSec: number }[]>([]);
   const reportCaptionLayers = useCallback(
-    (layers: readonly CompositionCaptionVisualLayer[]) => setCaptionLayers(layers),
+    (layers: readonly CompositionCaptionVisualLayer[], sceneCuts: readonly { readonly startSec: number; readonly endSec: number }[] = []) => {
+      setCaptionLayers(layers);
+      setCaptionSceneCuts(sceneCuts);
+    },
     [],
   );
   const [resetState, setResetState] = useState<"idle" | "resetting">("idle");
@@ -2649,7 +2656,7 @@ export function StudioShell({
     captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
-    saveState: displayedSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers,
+    saveState: displayedSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers, captionSceneCuts,
     resetState, canUndo, canRedo, canReset,
     editingElsewhere: draftRecoveryReady && writeOwnershipReady && !hasWriteOwnership,
     handleTakeOverEditing,

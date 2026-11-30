@@ -143,6 +143,28 @@ function buildSceneOnce(input: CaptionSceneBuildInput, force: boolean): SceneRes
   return byMode.get(force) ?? null;
 }
 
+const loadedInputs = new Map<string, CaptionSceneBuildInput>();
+
+/**
+ * The scene the painter builds for `input` (the same build and cache as `useCaptionScene`), once the faces it draws
+ * have loaded or failed to: for readers outside the paint, such as a new motion graphic's placement. Null for a preset
+ * that is not a Scene Style.
+ */
+export async function loadCaptionScene(requested: CaptionSceneBuildInput): Promise<MeasuredScene | null> {
+  // Inputs with the same content share one build: repeated reads (one per inserted graphic) never rebuild a long clip.
+  const key = captionSceneInputKey(requested);
+  const input = (key && loadedInputs.get(key)) || requested;
+  if (key && input === requested) {
+    loadedInputs.set(key, requested);
+    if (loadedInputs.size > 4) loadedInputs.delete(loadedInputs.keys().next().value!);
+  }
+  const first = buildSceneOnce(input, false);
+  if (!first || first.status === "ready") return first?.built ?? null;
+  await first.load().catch(() => undefined);
+  const forced = buildSceneOnce(input, true);
+  return forced?.status === "ready" ? forced.built : null;
+}
+
 const unusedMeasure: Measure = () => {
   throw new Error("the build key never measures");
 };

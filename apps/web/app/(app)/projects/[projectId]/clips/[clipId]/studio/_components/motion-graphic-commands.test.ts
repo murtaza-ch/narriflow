@@ -1,12 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { type GraphicTemplateSpec, MOTION_GRAPHIC_FIELD_MAX_CHARS, captionPresetSchema, editorDocumentSchema, motionGraphicTemplateDurationSec, motionGraphicTemplates, studioEditsSchema, studioMotionGraphicSchema } from "@narriflow/validators";
-import type { Measure } from "@narriflow/caption-scene";
-import { buildMotionGraphic } from "@narriflow/motion-graphics";
 import { platformSafeBand } from "@/lib/platform-safe-zones";
 import { keyBelongsToTarget } from "./studio-shortcut-target";
 import {
-  type CaptionBandLayer,
-  captionBandDuring,
   duplicateMotionGraphic,
   MOTION_GRAPHIC_CAPTION_GAP_PCT,
   motionGraphicInsertPlacement,
@@ -312,26 +308,7 @@ describe("Arrow keys on an unavailable graphic (review-05)", () => {
   });
 });
 
-describe("Caption-aware insertion (wave 2 review F1)", () => {
-  const boldPop = captionPresetSchema.parse({});
-  const cue = (startSec: number, endSec: number, yPct = 72, preset = boldPop, extra: Partial<CaptionBandLayer> = {}): CaptionBandLayer => ({ activeRange: { startSec, endSec }, anchor: { xPct: 50, yPct }, preset, ...extra });
-
-  test("the caption band is the union of the cues shown during the span, from each preset's size", () => {
-    // Bold Pop: one 84 px line (1.3 em with its pop) plus its 7 px stroke on each side, about 72%.
-    const band = captionBandDuring([cue(0, 1), cue(1, 2)], [{ startSec: 0.5, endSec: 1.5 }], 1080)!;
-    const half = ((1.3 * 84) / 2 + 7) / 1080 * 100;
-    expect(band.top).toBeCloseTo(72 - half);
-    expect(band.bottom).toBeCloseTo(72 + half);
-    expect(captionBandDuring([cue(0, 1)], [{ startSec: 1, endSec: 3 }], 1080)).toBeNull();
-    expect(captionBandDuring([], [{ startSec: 0, endSec: 3 }], 1080)).toBeNull();
-    // Cues at another anchor widen the band; a cue of a Dynamic Style counts its rows and a plate its padding.
-    const stacked = captionBandDuring([cue(0, 1), cue(1, 2, 50, { ...boldPop, dynamic: "stack" }, { block: { style: "stack", roles: [], texts: [], keys: [], rows: [[0], [1], [2]], seed: 0 } })], [{ startSec: 0, endSec: 2 }], 1920)!;
-    expect(stacked.top).toBeCloseTo(50 - ((3 * 1.5 * 84) / 2 + 7) / 1920 * 100);
-    expect(stacked.bottom).toBeCloseTo(72 + ((1.3 * 84) / 2 + 7) / 1920 * 100);
-    const plated = captionBandDuring([cue(0, 1, 72, { ...boldPop, backgroundColor: "#000000" })], [{ startSec: 0, endSec: 1 }], 1080)!;
-    expect(plated.bottom - plated.top).toBeCloseTo(band.bottom - band.top + (2 * 0.3 * 84) / 1080 * 100);
-  });
-
+describe("Caption-aware insertion: the placement solver (wave 2 review F1)", () => {
   const safe = { top: 15, bottom: 80 };
   test("the default place is kept when it is clear of the captions and inside the safe band", () => {
     expect(motionGraphicInsertPlacement({ defaultCenterY: 50, box: { top: 40, bottom: 60 }, captions: { top: 66, bottom: 78 }, safe })).toBe(50);
@@ -368,30 +345,5 @@ describe("Caption-aware insertion (wave 2 review F1)", () => {
     expect(portrait.bottom).toBeCloseTo(0.725, 3);
     expect(platformSafeBand("1:1")).toEqual({ top: 0.15, bottom: 0.8 });
     expect(platformSafeBand("16:9")).toEqual({ top: 0.15, bottom: 0.8 });
-  });
-
-  // Every lower third, built for real, inserted over default Bold Pop captions on each target.
-  const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
-  const targets = [
-    { aspect: "9:16", width: 1080, height: 1920 },
-    { aspect: "1:1", width: 1080, height: 1080 },
-    { aspect: "16:9", width: 1920, height: 1080 },
-  ] as const;
-  const lowerThirds = motionGraphicTemplates.filter((template) => template.family === "action-button" || template.family === "identity-label");
-  test.each(lowerThirds.map((template) => [template.id, template] as const))("%s lands clear of default captions inside the safe band", (_id, template) => {
-    for (const target of targets) {
-      const canvas = { width: target.width, height: target.height };
-      const inserted = newMotionGraphic({ id: "g", template, playheadSec: 0, clipDurationSec: 30 })!;
-      const restBox = (centerY: number) => buildMotionGraphic({ ...inserted, centerY }, { canvas, measure, fromMs: 0, toMs: 4000, zBase: 0 })!.box;
-      const pct = (box: { y1: number; y2: number }) => ({ top: (box.y1 / canvas.height) * 100, bottom: (box.y2 / canvas.height) * 100 });
-      const captions = captionBandDuring([cue(0, 30)], [{ startSec: inserted.startSec, endSec: inserted.endSec }], canvas.height)!;
-      const band = platformSafeBand(target.aspect);
-      const safeBand = { top: band.top * 100, bottom: band.bottom * 100 };
-      const centerY = motionGraphicInsertPlacement({ defaultCenterY: inserted.centerY, box: pct(restBox(inserted.centerY)), captions, safe: safeBand });
-      const placed = pct(restBox(centerY));
-      const where = `${template.id} ${target.aspect} at ${centerY}%`;
-      expect({ where, clear: placed.bottom <= captions.top - MOTION_GRAPHIC_CAPTION_GAP_PCT + 0.02 || placed.top >= captions.bottom }).toEqual({ where, clear: true });
-      expect({ where, inside: placed.top >= safeBand.top - 0.02 && placed.bottom <= safeBand.bottom + 0.02 }).toEqual({ where, inside: true });
-    }
   });
 });

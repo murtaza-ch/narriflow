@@ -28,9 +28,10 @@ const studio = {
   timelineSnapping: false,
   ...identity,
   editedTimeMap: { editedDurationSec: 60 },
-  clipInfo: { canUseMotionGraphics: true },
+  clipInfo: { canUseMotionGraphics: true, renderFrameRate: { numerator: 30, denominator: 1 } },
   upgradePrompts: { motionGraphics: null },
   captionLayers: [],
+  captionSceneCuts: [],
   aspectRatio: "9:16",
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));

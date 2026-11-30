@@ -14,10 +14,9 @@ import { platformSafeBand } from "@/lib/platform-safe-zones";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
-import { motionGraphicRestBox } from "./motion-graphic-scene";
+import { measureCaptionReach, motionGraphicRestBox } from "./motion-graphic-scene";
 import {
   MAX_MOTION_GRAPHICS,
-  captionBandDuring,
   type MotionGraphicPatch,
   type MotionGraphicRetime,
   duplicateMotionGraphic,
@@ -57,10 +56,11 @@ export function useMotionGraphicCommands() {
     upgradePrompts,
     seekTo,
     captionLayers,
+    captionSceneCuts,
     aspectRatio,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "aspectRatio",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -114,7 +114,10 @@ export function useMotionGraphicCommands() {
       const canvas = { width: option.width, height: option.height };
       const box = await motionGraphicRestBox(graphic, canvas);
       if (!box) return graphic;
-      const captions = graphic.hideCaptions ? null : captionBandDuring(captionLayers, baseEditedRangeToComposite(graphic.startSec, graphic.endSec), canvas.height);
+      // What the captions paint while the graphic shows, measured from the painters (a Scene Style's tail included).
+      const fps = clipInfo.renderFrameRate.numerator / clipInfo.renderFrameRate.denominator;
+      const ranges = baseEditedRangeToComposite(graphic.startSec, graphic.endSec);
+      const captions = graphic.hideCaptions ? null : await measureCaptionReach({ layers: captionLayers, cuts: captionSceneCuts, ranges, canvas, fps });
       const safe = platformSafeBand(aspectRatio);
       const centerY = motionGraphicInsertPlacement({
         defaultCenterY: graphic.centerY,
@@ -124,7 +127,7 @@ export function useMotionGraphicCommands() {
       });
       return { ...graphic, centerY };
     },
-    [aspectRatio, captionLayers, baseEditedRangeToComposite],
+    [aspectRatio, captionLayers, captionSceneCuts, clipInfo.renderFrameRate, baseEditedRangeToComposite],
   );
 
   /** Adds `graphic` (unless the clip filled up meanwhile), selects it and brings it on screen. */

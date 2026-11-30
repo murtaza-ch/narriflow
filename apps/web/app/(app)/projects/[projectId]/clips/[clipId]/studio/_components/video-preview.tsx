@@ -1033,9 +1033,7 @@ export function VideoPreview() {
         : NO_CAPTION_LAYERS,
     [aspectRatio, compositionPlanResult],
   );
-  useEffect(() => {
-    reportCaptionLayers(plannedCaptionLayers);
-  }, [plannedCaptionLayers, reportCaptionLayers]);
+
   // Text Layers are one static scene of the whole target on its canvas, painted from the clock like a
   // Scene Style; the worker lays them out on the same canvas (`compileCompositionPlanTextLayers`).
   const plannedTextTarget = useMemo(() => {
@@ -1058,6 +1056,10 @@ export function VideoPreview() {
     const ranges = target ? captionSceneCutRanges(target) : [];
     return ranges.length > 0 ? ranges : NO_INSERTED_SCENES;
   }, [aspectRatio, compositionPlanResult]);
+  // The Captions panel preview and a new motion graphic's placement read the same caption layers the overlay draws.
+  useEffect(() => {
+    reportCaptionLayers(plannedCaptionLayers, plannedCaptionSceneCuts);
+  }, [plannedCaptionLayers, plannedCaptionSceneCuts, reportCaptionLayers]);
   // Motion Graphics are one scene of the target's graphics, cut at the inserted scenes only (spec 2.4).
   const plannedMotionGraphicTarget = useMemo(() => {
     const target = compositionPlanResult && compositionPlanResult.status !== "invalid"
