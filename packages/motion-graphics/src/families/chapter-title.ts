@@ -970,7 +970,8 @@ function stepSlashDivider(ctx: Ctx): GraphicBuildResult {
   const { u, c } = ctx;
   const GAP = 34 * u;
   const SLASH_W = 22 * u;
-  const num = numberBlock(ctx, 230, 60, 340 * u);
+  // The number shrinks before the title strip does: a long label ("Part 128") must not squeeze the title out.
+  const num = numberBlock(ctx, 230, 56, 280 * u);
   const numW = has(num) ? num.width : 0;
   const numStroke = 7 * u;
   const SPX = 34 * u;
@@ -980,10 +981,10 @@ function stepSlashDivider(ctx: Ctx): GraphicBuildResult {
   const guessH = Math.max(has(num) ? capOf(num) * 1.2 : 0, 240 * u);
   const stripMax = Math.min(460 * u, 860 * u - numW - (numW > 0 ? GAP : 0) - SLASH_W - slantFor(guessH) - GAP - 2 * SPX);
   const title = titleBlock(ctx, Math.max(220 * u, stripMax), 60, 30, 4, 1.06);
-  const footer = footerBlock(ctx, Math.max(220 * u, stripMax + 2 * SPX - 40 * u), 26, 16, 1, ctx.bodyBold);
+  const footer = footerBlock(ctx, Math.max(220 * u, stripMax + 2 * SPX - 40 * u), 26, 18, 2, ctx.bodyBold);
   const stripW = Math.max(240 * u, title.width) + 2 * SPX;
   const stripH = Math.max(110 * u, rowHeight(title) + 0.24 * title.sizePx + 2 * SPY);
-  const foot = { w: footer.width + 40 * u, h: capOf(footer) + 30 * u };
+  const foot = { w: footer.width + 40 * u, h: rowHeight(footer) + 30 * u };
   const FOOT_GAP = 16 * u;
   const rightH = stripH + (has(footer) ? FOOT_GAP + foot.h : 0);
   const slashH = Math.max(has(num) ? capOf(num) * 1.3 : 0, rightH + 30 * u);
@@ -1028,8 +1029,12 @@ function stepSlashDivider(ctx: Ctx): GraphicBuildResult {
   const top = strip.y1 + (stripH - rowHeight(title)) / 2 - 0.06 * title.sizePx;
   pieces.push(...fadingRows(ctx, [{ id: "title", block: title, x1: strip.x1 + SPX, x2: strip.x2 - SPX, top, align: "left", fill: onStrip }], { dx: 30 * u, ox: 30 * u }, span(ctx, 0.58, 0.94), out(ctx, 0, 0.32)));
   if (has(footer)) {
+    // A chip of one or two lines: the plate pops at full opacity, the lines fade on it in turn.
     const centre = { x: strip.x1 + foot.w / 2, y: strip.y2 + FOOT_GAP + foot.h / 2 };
-    pieces.push(...chip(ctx, "footer", footer, centre, foot, ctx.panel, ctx.ink, span(ctx, 0.7, 0.96), out(ctx, 0, 0.3)));
+    const enter = span(ctx, 0.7, 0.9);
+    const exit = out(ctx, 0.14, 0.42);
+    pieces.push(popShape("footer:plate", Z.chip, centre, roundedRectPath(-foot.w / 2, -foot.h / 2, foot.w, foot.h, Math.min(foot.h / 2, capOf(footer) / 2 + 15 * u)), ctx.panel, enter, exit));
+    pieces.push(...fadingRows(ctx, [{ id: "footer", block: footer, x1: strip.x1 + 20 * u, x2: strip.x1 + foot.w - 20 * u, top: strip.y2 + FOOT_GAP + 15 * u, align: "left", fill: ctx.ink, z: Z.chipText }], {}, span(ctx, 0.86, 1), out(ctx, 0, 0.12)));
   }
   return finish(ctx, pieces, rtl(title));
 }
