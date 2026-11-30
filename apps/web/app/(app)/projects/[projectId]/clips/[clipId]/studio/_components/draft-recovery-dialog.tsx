@@ -17,6 +17,7 @@ const AREA_LABELS: readonly [prefix: string, label: string][] = [
   ["studioEdits.sceneLayouts", "Layout"],
   ["studioEdits.sfx", "Sound effects"],
   ["studioEdits.visualBroll", "B-roll"],
+  ["studioEdits.motionGraphics", "Motion graphics"],
   ["captionPreset", "Caption style"],
   ["transcriptSlice", "Transcript"],
   ["deletedRanges", "Cuts"],

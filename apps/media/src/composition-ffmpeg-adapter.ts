@@ -25,7 +25,7 @@ import {
 	SCENE_CONTINUITY_EPSILON_SEC,
 	assertCompositionSceneTextRender,
 	compositionAssetRef,
-	insertedSceneRanges,
+	captionSceneCutRanges,
 	type ClipCompositionPlan,
 	type CompositionBrollVideoLayer,
 	type CompositionBrollImageLayer,
@@ -678,6 +678,8 @@ export function compileCompositionPlanVisualLayers(input: {
 	textAssPath?: string | null;
 	/** Fonts the text script draws with; the vendored caption faces by default. */
 	textFontsDirectory?: string;
+	/** The target's Motion Graphic script (`compileCompositionPlanMotionGraphics`); it draws the vendored faces. */
+	motionAssPath?: string | null;
 	logoInputIndex?: number | null;
 	/** Tests only: another copy of the badge to verify and draw. */
 	watermarkArtPath?: string;
@@ -726,6 +728,7 @@ export function compileCompositionPlanVisualLayers(input: {
 	const stages: Stage[] = [];
 	let captionsAdded = false;
 	let textAdded = false;
+	let motionAdded = false;
 	for (const layer of target.visualLayers) {
 		if (layer.kind === "text" && !textAdded) {
 			// Every Text Layer of the target is in one script, burned at the first one's place (under the captions).
@@ -736,6 +739,17 @@ export function compileCompositionPlanVisualLayers(input: {
 				}
 				return {
 					parts: [`${source}ass='${escapeSubtitlePath(input.textAssPath)}':fontsdir='${escapeSubtitlePath(input.textFontsDirectory ?? CAPTION_FONTS_DIRECTORY)}'${output}`],
+				};
+			});
+		} else if (layer.kind === "motion_graphic" && !motionAdded) {
+			// Every graphic of the target is in one script, burned at the first one's place (over the text, under the captions).
+			motionAdded = true;
+			stages.push((source, output) => {
+				if (!input.motionAssPath) {
+					throw new Error("clip_composition_motion_graphic_asset_missing");
+				}
+				return {
+					parts: [`${source}ass='${escapeSubtitlePath(input.motionAssPath)}':fontsdir='${escapeSubtitlePath(CAPTION_FONTS_DIRECTORY)}'${output}`],
 				};
 			});
 		} else if (layer.kind === "caption" && !captionsAdded) {
@@ -2212,6 +2226,8 @@ export interface ClipCompositionCommandInput {
 		subtitlePath: string | null;
 		/** The target's Text Layer script; absent or null when it has none. */
 		textAssPath?: string | null;
+		/** The target's Motion Graphic script; absent or null when it has none. */
+		motionAssPath?: string | null;
 		logo?: LogoOverlay | null;
 		background?: BackgroundPlan | null;
 		broll?: Readonly<Record<string, string>>;
@@ -2253,6 +2269,7 @@ export function compileClipCompositionCommand(
 		mixPeakCeiling: input.mixPeakCeiling,
 		subtitlePath: input.assets.subtitlePath,
 		textAssPath: input.assets.textAssPath ?? null,
+		motionAssPath: input.assets.motionAssPath ?? null,
 		logo: input.assets.logo,
 		background: input.assets.background,
 		resolvedSceneAssets: input.assets.scenes,
@@ -2337,7 +2354,8 @@ export function compileCompositionPlanCaptions(
 		canvas: target.canvas,
 		...(fps && fps > 0 ? { fps } : {}),
 		...(emojiArt ? { emojiArt } : {}),
-		insertedScenes: insertedSceneRanges(target),
+		// Hide-captions ranges cut a Scene Style's pieces too, so exit tails never paint inside one.
+		insertedScenes: captionSceneCutRanges(target),
 		endSec: plan.editedDurationSec,
 	});
 }
@@ -3028,6 +3046,7 @@ function buildSingleVideoArgs(params: {
 	probe: SourceProbe;
 	subtitlePath: string | null;
 	textAssPath?: string | null;
+	motionAssPath?: string | null;
  captionFontsDirectory?: string;
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
@@ -3187,6 +3206,7 @@ function buildSingleVideoArgs(params: {
 		outputLabel: "[outv]",
 		subtitlePath: params.subtitlePath,
 		textAssPath: params.textAssPath,
+		motionAssPath: params.motionAssPath ?? null,
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
@@ -3322,6 +3342,7 @@ function buildBrollVideoArgs(params: {
 	probe: SourceProbe;
 	subtitlePath: string | null;
 	textAssPath?: string | null;
+	motionAssPath?: string | null;
  captionFontsDirectory?: string;
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
@@ -3490,6 +3511,7 @@ function buildBrollVideoArgs(params: {
 		outputLabel: "[outv]",
 		subtitlePath: params.subtitlePath,
 		textAssPath: params.textAssPath,
+		motionAssPath: params.motionAssPath ?? null,
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
@@ -3652,6 +3674,7 @@ function buildAudiogramArgs(params: {
 	clipDurationSec: number;
 	subtitlePath: string | null;
 	textAssPath?: string | null;
+	motionAssPath?: string | null;
  captionFontsDirectory?: string;
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
@@ -3862,6 +3885,7 @@ function buildAudiogramArgs(params: {
 		outputLabel: "[composition_visual]",
 		subtitlePath: params.subtitlePath,
 		textAssPath: params.textAssPath,
+		motionAssPath: params.motionAssPath ?? null,
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,

@@ -1076,3 +1076,45 @@ describe("studioEdits.captionEmojis", () => {
     expect(applyStudioEditsPatchSchema.safeParse({ captionEmojis: { "1200": { id: "fire" } } }).success).toBe(false);
   });
 });
+
+describe("studioEdits.motionGraphics", () => {
+  const graphic = (id: string, overrides: Record<string, unknown> = {}) => ({ id, templateId: "big-number-classic", startSec: 1, endSec: 4, ...overrides });
+
+  test("an old document without the key parses to none, and the default edits hold none", () => {
+    expect(studioEditsSchema.parse({}).motionGraphics).toEqual([]);
+    expect(studioEditsSchema.parse(undefined).motionGraphics).toEqual([]);
+  });
+
+  test("parses graphics with their defaults, up to the limit, with unique ids", () => {
+    expect(STUDIO_EDIT_LIMITS.motionGraphics).toBe(20);
+    expect(studioEditsSchema.parse({ motionGraphics: [graphic("a")] }).motionGraphics[0]).toMatchObject({ id: "a", scale: 1, hideCaptions: false, fields: {} });
+    const many = (count: number) => Array.from({ length: count }, (_, index) => graphic(`g${index}`));
+    expect(studioEditsSchema.safeParse({ motionGraphics: many(20) }).success).toBe(true);
+    expect(studioEditsSchema.safeParse({ motionGraphics: many(21) }).success).toBe(false);
+    expect(studioEditsSchema.safeParse({ motionGraphics: [graphic("a"), graphic("a", { startSec: 6, endSec: 8 })] }).success).toBe(false);
+    // Overlapping graphics are fine: they stack.
+    expect(studioEditsSchema.safeParse({ motionGraphics: [graphic("a"), graphic("b")] }).success).toBe(true);
+  });
+
+  test("studioEditsEqual sees every change to a graphic", () => {
+    const base = studioEditsSchema.parse({ motionGraphics: [graphic("a", { fields: { value: "1M" }, fonts: { title: "Anton" }, colours: { text: "#000000" } })] });
+    expect(studioEditsEqual(base, studioEditsSchema.parse({ motionGraphics: [graphic("a", { fields: { value: "1M" }, fonts: { title: "Anton" }, colours: { text: "#000000" } })] }))).toBe(true);
+    const changed = (patch: Record<string, unknown>) => ({ ...base, motionGraphics: [{ ...base.motionGraphics[0]!, ...patch }] });
+    for (const patch of [
+      { templateId: "reply-to-comment-classic" },
+      { startSec: 2 },
+      { endSec: 5 },
+      { centerX: 40 },
+      { centerY: 40 },
+      { scale: 1.2 },
+      { hideCaptions: true },
+      { fields: { value: "2M" } },
+      { fields: { value: "1M", label: "x" } },
+      { fonts: { title: "Inter" } },
+      { fonts: { title: "Anton", body: "Inter" } },
+      { colours: { text: "#FFFFFF" } },
+      { images: { avatar: { kind: "visual_asset", id: "33333333-3333-4333-8333-333333333333", fingerprint: "a".repeat(64) } } },
+    ]) expect([patch, studioEditsEqual(base, changed(patch))]).toEqual([patch, false]);
+    expect(studioEditsEqual(base, { ...base, motionGraphics: [] })).toBe(false);
+  });
+});

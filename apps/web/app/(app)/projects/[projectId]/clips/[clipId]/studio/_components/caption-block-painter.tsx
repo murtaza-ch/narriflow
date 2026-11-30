@@ -430,6 +430,20 @@ function buildPaint(
   return { status: "ready", paint: { cue, layout, words, language, direction: cueDir } };
 }
 
+/**
+ * A Caption Block cue's layout on `canvas`, as the painter lays it out, once its faces have loaded or failed to: for
+ * readers outside the paint, such as a new motion graphic's placement. Drawn in the preset's built-in faces (an
+ * uploaded brand font is not loaded here). Null when the cue cannot be laid out.
+ */
+export async function loadCaptionBlockLayout(cue: CaptionBlockCueInput, canvas: { readonly width: number; readonly height: number }): Promise<CaptionBlockLayout | null> {
+  const first = buildPaint(cue, canvas, null, false);
+  if (!first) return null;
+  if (first.status === "ready") return first.paint.layout;
+  await first.load().catch(() => undefined);
+  const forced = buildPaint(cue, canvas, null, true);
+  return forced?.status === "ready" ? forced.paint.layout : null;
+}
+
 const subscribeNothing = () => () => undefined;
 
 /**

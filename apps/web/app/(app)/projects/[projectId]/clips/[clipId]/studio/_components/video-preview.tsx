@@ -6,6 +6,7 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import watermarkBadge from "@narriflow/composition-plan/watermark-badge.png";
 import {
   automaticLayoutInputFingerprint,
+  captionSceneCutRanges,
   compositionAssetRef,
   insertedSceneRanges,
   interpolateCompositionCropTrack,
@@ -19,6 +20,7 @@ import {
   type CompositionLogoVisualLayer,
   type CompositionOutputTreatmentVisualLayer,
   type CompositionTextVisualLayer,
+  type CompositionMotionGraphicVisualLayer,
   type CompositionTransitionVisualLayer,
   type CompositionInsertedSceneLayer,
   type CompositionAssetAvailability,
@@ -63,6 +65,7 @@ import { emojiFollowingCue } from "./emoji/held-cue-boxes";
 import { InteractiveSceneOverlay } from "./interactive-scene-overlay";
 import { classicCaptionLayerOf } from "./caption-cue-at";
 import { StudioTextLayers } from "./studio-text-layers";
+import { StudioMotionGraphics } from "./motion-graphic-layer";
 import { PREVIEW_Z } from "./preview-stacking";
 import { MusicPreviewTrack } from "./music-preview-track";
 import { SfxPreviewTrack } from "./sfx-preview-track";
@@ -400,6 +403,8 @@ export function VideoPreview() {
     compositeToBaseEdited,
     deselectCaption,
     deselectTextLayer,
+    selectedMotionGraphicId,
+    deselectMotionGraphic,
     captionSelected,
     selectedTextLayerId,
     setStudioEdits,
@@ -417,7 +422,7 @@ export function VideoPreview() {
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "activeTool", "setActiveTool", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "captionSelected", "selectedTextLayerId", "setStudioEdits", "endCoalesce", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutAnalysis", "layoutAnalysisFailure", "autoLayoutAnalysis", "splitLayoutAnalysis", "splitLayoutFailure", "autoLayoutAnalysisStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "activeTool", "setActiveTool", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "captionSelected", "selectedTextLayerId", "setStudioEdits", "endCoalesce", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutAnalysis", "layoutAnalysisFailure", "autoLayoutAnalysis", "splitLayoutAnalysis", "splitLayoutFailure", "autoLayoutAnalysisStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -1041,9 +1046,7 @@ export function VideoPreview() {
         : NO_CAPTION_LAYERS,
     [aspectRatio, compositionPlanResult],
   );
-  useEffect(() => {
-    reportCaptionLayers(plannedCaptionLayers);
-  }, [plannedCaptionLayers, reportCaptionLayers]);
+
   // Text Layers are one static scene of the whole target on its canvas, painted from the clock like a
   // Scene Style; the worker lays them out on the same canvas (`compileCompositionPlanTextLayers`).
   const plannedTextTarget = useMemo(() => {
@@ -1057,13 +1060,28 @@ export function VideoPreview() {
   const plannedEndMs = compositionPlanResult && compositionPlanResult.status !== "invalid" ? compositionPlanResult.plan.editedDurationSec * 1000 : undefined;
   // A Scene Style draws every cue of the target at once, not the one under the playhead.
   const sceneCaptionLayers = useMemo(() => plannedCaptionLayers.filter((layer) => layer.scene !== undefined), [plannedCaptionLayers]);
-  // Where the scene is cut: the worker reads the same ranges off the same target.
-  const plannedInsertedScenes = useMemo(() => {
+  // Where a Scene Style caption is cut: at inserted scenes and where a motion graphic hides the
+  // captions. The worker reads the same ranges off the same target.
+  const plannedCaptionSceneCuts = useMemo(() => {
     const target = compositionPlanResult && compositionPlanResult.status !== "invalid"
       ? compositionPlanResult.plan.targets.find((candidate) => candidate.id === aspectRatio)
       : undefined;
-    const ranges = target ? insertedSceneRanges(target) : [];
+    const ranges = target ? captionSceneCutRanges(target) : [];
     return ranges.length > 0 ? ranges : NO_INSERTED_SCENES;
+  }, [aspectRatio, compositionPlanResult]);
+  // The Captions panel preview and a new motion graphic's placement read the same caption layers the overlay draws.
+  useEffect(() => {
+    reportCaptionLayers(plannedCaptionLayers, plannedCaptionSceneCuts);
+  }, [plannedCaptionLayers, plannedCaptionSceneCuts, reportCaptionLayers]);
+  // Motion Graphics are one scene of the target's graphics, cut at the inserted scenes only (spec 2.4).
+  const plannedMotionGraphicTarget = useMemo(() => {
+    const target = compositionPlanResult && compositionPlanResult.status !== "invalid"
+      ? compositionPlanResult.plan.targets.find((candidate) => candidate.id === aspectRatio)
+      : undefined;
+    const layers = target?.visualLayers.filter((layer): layer is CompositionMotionGraphicVisualLayer => layer.kind === "motion_graphic") ?? [];
+    if (!target || layers.length === 0) return null;
+    const inserted = insertedSceneRanges(target);
+    return { layers, canvas: target.canvas, insertedScenes: inserted.length > 0 ? inserted : NO_INSERTED_SCENES };
   }, [aspectRatio, compositionPlanResult]);
   const compositionPreview = useMemo(() => {
     if (compositionPlanResult?.status === "invalid") return null;
@@ -1345,9 +1363,10 @@ export function VideoPreview() {
     (role: SpeakerLayerRole) => {
       deselectCaption();
       deselectTextLayer();
+      if (selectedMotionGraphicId) deselectMotionGraphic();
       setSelectedSpeakerRole(role);
     },
-    [deselectCaption, deselectTextLayer],
+    [deselectCaption, deselectTextLayer, selectedMotionGraphicId, deselectMotionGraphic],
   );
 
   const updateSpeakerLayer = useCallback(
@@ -1835,6 +1854,7 @@ export function VideoPreview() {
           if (e.target === e.currentTarget && backgroundPressRef.current) {
             deselectCaption();
             deselectTextLayer();
+            if (selectedMotionGraphicId) deselectMotionGraphic();
           }
           backgroundPressRef.current = false;
         }}
@@ -2310,8 +2330,19 @@ export function VideoPreview() {
             />
           ) : null}
 
+          {plannedMotionGraphicTarget && previewWidth > 0 ? (
+            <StudioMotionGraphics
+              layers={plannedMotionGraphicTarget.layers}
+              insertedScenes={plannedMotionGraphicTarget.insertedScenes}
+              canvas={plannedMotionGraphicTarget.canvas}
+              scale={previewWidth / plannedMotionGraphicTarget.canvas.width}
+              currentTime={currentTime}
+              boundsRef={containerRef}
+            />
+          ) : null}
+
           {sceneCaptionLayers.length > 0 ? (
-            <InteractiveSceneOverlay videoContainerRef={videoContainerRef} layers={sceneCaptionLayers} insertedScenes={plannedInsertedScenes} endMs={plannedEndMs} />
+            <InteractiveSceneOverlay videoContainerRef={videoContainerRef} layers={sceneCaptionLayers} insertedScenes={plannedCaptionSceneCuts} endMs={plannedEndMs} />
           ) : null}
           {plannedCaptionLayer ? (
             <InteractiveCaptionOverlay

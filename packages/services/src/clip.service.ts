@@ -477,9 +477,9 @@ function deriveTitleAndHookFromSlice(
 }
 
 /**
- * `studioEdits.textLayers`, `studioEdits.sfx`, `studioEdits.sceneLayouts`, and
- * `studioEdits.visualBroll` carry edited-timeline seconds relative to the
- * source clip's window. Those
+ * `studioEdits.textLayers`, `studioEdits.sfx`, `studioEdits.sceneLayouts`,
+ * `studioEdits.visualBroll` and `studioEdits.motionGraphics` carry
+ * edited-timeline seconds relative to the source clip's window. Those
  * ranges have no meaning after this action creates a clip with a different
  * window, so the new clip starts without them. Music Blocks are timed the
  * same way, so the new clip keeps only the first block's track as one
@@ -506,6 +506,7 @@ export function planStudioEditsForClipFromSelection(
     sceneLayouts: [],
     sfx: [],
     visualBroll: [],
+    motionGraphics: [],
     music: {
       ...parsed.music,
       blocks: firstBlock

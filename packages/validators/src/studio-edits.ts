@@ -28,6 +28,7 @@ import {
   textLayerTitlePatchSchema,
   type StudioTextLayer,
 } from "./text-layer";
+import { studioMotionGraphicSchema, type StudioMotionGraphic } from "./motion-graphic";
 import {
   sceneLayoutSelectionsEqual,
   studioSceneLayoutSelectionsSchema,
@@ -59,6 +60,7 @@ export const STUDIO_EDIT_LIMITS = {
   sfx: 20,
   visualBroll: 20,
   musicBlocks: 12,
+  motionGraphics: 20,
 } as const;
 
 export const CLIP_TRANSITION_TYPES = [
@@ -545,6 +547,8 @@ export const studioEditsSchema = z
     sceneLayouts: studioSceneLayoutSelectionsSchema,
     sfx: z.array(studioSfxPlacementSchema).max(STUDIO_EDIT_LIMITS.sfx).default([]),
     visualBroll: z.array(studioVisualBrollPlacementSchema).max(STUDIO_EDIT_LIMITS.visualBroll).default([]),
+    /** Motion Graphics in document order (later ones draw on top). */
+    motionGraphics: z.array(studioMotionGraphicSchema).max(STUDIO_EDIT_LIMITS.motionGraphics).default([]),
     /** Hero overrides for Dynamic Style captions. Absent = none. */
     captionEmphasis: studioCaptionEmphasisSchema.optional(),
     /** Caption Emojis by Word Key, drawn when the preset's `emojis` is on. Absent = none. */
@@ -563,6 +567,9 @@ export const studioEditsSchema = z
         context.addIssue({ code: "custom", path: ["visualBroll", index], message: "visual B-roll windows cannot overlap" });
       }
     });
+    if (new Set(edits.motionGraphics.map((graphic) => graphic.id)).size !== edits.motionGraphics.length) {
+      context.addIssue({ code: "custom", path: ["motionGraphics"], message: "motion graphic ids must be unique" });
+    }
   })
   .default({
     textLayers: [],
@@ -576,6 +583,7 @@ export const studioEditsSchema = z
     sceneLayouts: [],
     sfx: [],
     visualBroll: [],
+    motionGraphics: [],
   });
 
 export const updateClipStudioEditsSchema = z.object({
@@ -691,6 +699,32 @@ function studioVisualBrollEqual(
   });
 }
 
+function studioMotionGraphicsEqual(
+  left: readonly StudioMotionGraphic[],
+  right: readonly StudioMotionGraphic[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every((graphic, index) => {
+    const candidate = right[index]!;
+    return graphic === candidate || (
+      graphic.id === candidate.id &&
+      graphic.templateId === candidate.templateId &&
+      graphic.startSec === candidate.startSec &&
+      graphic.endSec === candidate.endSec &&
+      graphic.centerX === candidate.centerX &&
+      graphic.centerY === candidate.centerY &&
+      graphic.scale === candidate.scale &&
+      graphic.hideCaptions === candidate.hideCaptions &&
+      graphic.fonts.title === candidate.fonts.title &&
+      graphic.fonts.body === candidate.fonts.body &&
+      plainDataEqual(graphic.fields, candidate.fields) &&
+      plainDataEqual(graphic.images, candidate.images) &&
+      plainDataEqual(graphic.colours, candidate.colours)
+    );
+  });
+}
+
 /**
  * `edits` with every key in `keys` set to `value`, or cleared when `value`
  * is null. The field is dropped once no override is left. Null when the
@@ -792,6 +826,7 @@ export function studioEditsEqual(
     studioTextLayersEqual(left.textLayers, right.textLayers) &&
     studioSfxPlacementsEqual(left.sfx, right.sfx) &&
     studioVisualBrollEqual(left.visualBroll, right.visualBroll) &&
+    studioMotionGraphicsEqual(left.motionGraphics, right.motionGraphics) &&
     wordKeyRecordEqual(left.captionEmphasis, right.captionEmphasis) &&
     wordKeyRecordEqual(left.captionMerges, right.captionMerges) &&
     captionEmojisEqual(left.captionEmojis, right.captionEmojis) &&

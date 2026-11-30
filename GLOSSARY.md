@@ -91,6 +91,18 @@ _Avoid_: Layer, decoration, effect toggle
 Text the user places over a clip for a stretch of its edited timeline (`studioEdits.textLayers`): words, position, wrap width and a style (font, size, bold, italic, underline, case, alignment, line spacing, colour, stroke, shadow, background box). Drawn as a static Caption Scene built by `layoutTextLayer`, so the Studio and the export draw the same lines and boxes. A layer is a Title or Body text.
 _Avoid_: Overlay, text overlay, headline, drawtext
 
+**Motion Graphic**:
+An animated, editable overlay placed on a stretch of a clip's edited timeline (`studioEdits.motionGraphics`): a Motion Graphic Template plus its timing, centre, uniform scale, content fields, uploaded images, fonts, colours and whether captions hide while it is on screen. Drawn as a Caption Scene built by its family's program, so playback, scrubbing and export show the same animation. A paid-plan feature (`editor.motionGraphics`).
+_Avoid_: Sticker, widget, animated overlay, graphic element
+
+**Motion Graphic Template**:
+One row of the Graphics library (`big-number-classic`): a family drawn as one of its variants, with a name, category, keywords and its own defaults. Its id is an opaque, append-only slug. Variants differ in layout or motion, never only in colour.
+_Avoid_: Preset, graphic style, theme
+
+**Motion Graphic Family**:
+One parametric program (`metric-card`, `comment-card`) and the data its templates share: content fields, title and body font slots, colour slots and a default duration. The data lives in `@narriflow/validators`, the program in `@narriflow/motion-graphics`.
+_Avoid_: Graphic type, template group
+
 **Title**:
 The Text Layer with `role: "title"` (the first one, where code needs one): the clip's own on-video title, seeded from the AI title on new clips in the brand template's title style. It is its own text (editing it does not rename the clip) and it stays pinned to the clip's edited time when the clip is trimmed or cut.
 _Avoid_: Headline (a Dynamic caption style), clip name, hook

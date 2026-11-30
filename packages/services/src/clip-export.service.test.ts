@@ -73,6 +73,26 @@ describe("clip export motion entitlement", () => {
     expect(() => assertClipExportDocumentAllowed("free", without)).not.toThrow();
   }));
 
+  test("Motion Graphics export only on a plan with Motion Graphics; a downgrade keeps them in the document", bindServiceTestEnvironment(() => {
+    const withGraphic = editorDocumentSchema.parse({
+      ...motionDocument,
+      studioEdits: {
+        motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 1, endSec: 4 }],
+      },
+    });
+    expect(withGraphic.studioEdits.motionGraphics).toHaveLength(1);
+    expect(() => assertClipExportDocumentAllowed("free", withGraphic)).toThrow(
+      expect.objectContaining({
+        code: "plan_feature_required",
+        kind: "payment_required",
+        details: expect.objectContaining({ feature: "editor.motionGraphics", requiredTier: "creator" }),
+      }),
+    );
+    expect(() => assertClipExportDocumentAllowed("creator", withGraphic)).not.toThrow();
+    const without = editorDocumentSchema.parse({ ...motionDocument, studioEdits: {} });
+    expect(() => assertClipExportDocumentAllowed("free", without)).not.toThrow();
+  }));
+
   test("refuses enabled Auto Censor segments that no longer match the transcript", bindServiceTestEnvironment(() => {
     const segment = {
       schemaVersion: 1,
