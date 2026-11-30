@@ -20,3 +20,5 @@ export * from "./stars";
 export * from "./signs";
 export * from "./mirror";
 export * from "./image";
+export * from "./ring";
+export * from "./fit";

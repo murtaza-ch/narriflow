@@ -18,6 +18,11 @@ import { trendLineProgram } from "./families/trend-line";
 import { rankResultProgram } from "./families/rank-result";
 import { factTipProgram } from "./families/fact-tip";
 import { actionButtonProgram } from "./families/action-button";
+import { statCounterProgram } from "./families/stat-counter";
+import { radialScoreProgram } from "./families/radial-score";
+import { progressTrackProgram } from "./families/progress-track";
+import { milestonePathProgram } from "./families/milestone-path";
+import { ratingSummaryProgram } from "./families/rating-summary";
 
 /** Every family program, by family id. A new family is one file in `families/` and one line here. */
 export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new Map(
@@ -41,6 +46,11 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     quoteTypeProgram,
     actionButtonProgram,
     identityLabelProgram,
+    statCounterProgram,
+    radialScoreProgram,
+    progressTrackProgram,
+    milestonePathProgram,
+    ratingSummaryProgram,
   ].map((program) => [program.family, program]),
 );
 

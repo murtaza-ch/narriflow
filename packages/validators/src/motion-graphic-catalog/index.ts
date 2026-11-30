@@ -18,6 +18,11 @@ import { trendLine } from "./trend-line";
 import { rankResult } from "./rank-result";
 import { factTip } from "./fact-tip";
 import { actionButton } from "./action-button";
+import { statCounter } from "./stat-counter";
+import { radialScore } from "./radial-score";
+import { progressTrack } from "./progress-track";
+import { milestonePath } from "./milestone-path";
+import { ratingSummary } from "./rating-summary";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
@@ -43,4 +48,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   quoteType,
   actionButton,
   identityLabel,
+  statCounter,
+  radialScore,
+  progressTrack,
+  milestonePath,
+  ratingSummary,
 ];
