@@ -48,7 +48,8 @@ const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use moti
 /**
  * The Studio as the commands see it: every document write goes through the real editor history
  * (`applyUnifiedEditorAction`, which refuses a document the schema rejects), and every write,
- * coalesce end and selection is logged.
+ * coalesce end and selection is logged. Its history revision advances whenever the history changes,
+ * as the editing session's `getHistoryRevision` does.
  */
 function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number; captionLayers?: unknown[] } = {}) {
   let history = createUnifiedEditorHistory(
@@ -64,10 +65,16 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     }),
     [],
   );
+  let revision = 0;
+  const apply = (action: Parameters<typeof applyUnifiedEditorAction>[1]) => {
+    const next = applyUnifiedEditorAction(history, action);
+    if (next !== history) revision += 1;
+    history = next;
+  };
   const edits = (): StudioEdits => history.doc.present.studioEdits;
   const log: string[] = [];
   const setStudioEdits: Setter = (update, coalesceKey) => {
-    history = applyUnifiedEditorAction(history, { kind: "document", action: { type: "setStudioEdits", studioEdits: update(edits()) }, coalesceKey });
+    apply({ kind: "document", action: { type: "setStudioEdits", studioEdits: update(edits()) }, coalesceKey });
     log.push(`edit:${coalesceKey ?? "-"}`);
   };
   fields = {
@@ -76,7 +83,7 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     },
     setStudioEdits,
     endCoalesce: () => {
-      history = applyUnifiedEditorAction(history, { kind: "endCoalesce" });
+      apply({ kind: "endCoalesce" });
       log.push("end");
     },
     selectedMotionGraphicId: options.selected ?? null,
@@ -91,7 +98,7 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     seekTo: (time: number) => log.push(`seek:${time}`),
     captionLayers: options.captionLayers ?? [],
     captionSceneCuts: [{ startSec: 20, endSec: 21 }],
-    getEditorDocument: () => history.doc.present,
+    getHistoryRevision: () => revision,
     aspectRatio: "9:16",
   };
   let commands: ReturnType<typeof useMotionGraphicCommands> | null = null;
@@ -101,9 +108,12 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
   }
   renderToStaticMarkup(<Probe />);
   const undo = () => {
-    history = applyUnifiedEditorAction(history, { kind: "undo" });
+    apply({ kind: "undo" });
   };
-  return { commands: commands!, log, edits, undo, steps: () => history.doc.past.length };
+  const redo = () => apply({ kind: "redo" });
+  /** A timeline segment edit (a split): segment history, as the shell's `segments.replace`. */
+  const splitSegments = () => apply({ kind: "segments", segments: [{ id: "s1", startSec: 0, endSec: 10 }, { id: "s2", startSec: 10, endSec: 30 }] as never });
+  return { commands: commands!, log, edits, undo, redo, splitSegments, steps: () => history.doc.past.length, canRedo: () => history.doc.future.length > 0 };
 }
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
@@ -248,6 +258,38 @@ describe("Motion Graphic commands in the Studio", () => {
       const undone = await interrupted((_commands, _id, harness) => harness.undo());
       expect(undone.graphic).toBeUndefined();
       expect(undone.harness.edits().motionGraphics).toEqual([]);
+
+      // Undo then redo brings back the very document the insert left; the move still does not land, so undo removes the
+      // insert in one step.
+      const restored = await interrupted((_commands, _id, harness) => {
+        harness.undo();
+        harness.redo();
+      });
+      expect(restored.graphic!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(restored.harness.steps()).toBe(1);
+      restored.harness.undo();
+      expect(restored.harness.edits().motionGraphics).toEqual([]);
+
+      // A field edit undone before the measurement settles keeps its redo.
+      const redoable = await interrupted((commands, id, harness) => {
+        commands.setField(id, "name", "Ada");
+        commands.endCoalesce();
+        harness.undo();
+      });
+      expect(redoable.graphic!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(redoable.harness.canRedo()).toBe(true);
+      redoable.harness.redo();
+      expect(redoable.harness.edits().motionGraphics[0]!.fields).toEqual({ name: "Ada" });
+
+      // A gesture ending without a change (a field's blur) closes the insert's step: the move would be a step of its own.
+      const ended = await interrupted((commands) => commands.endCoalesce());
+      expect(ended.graphic!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(ended.harness.steps()).toBe(1);
+
+      // A timeline segment edit in between.
+      const split = await interrupted((_commands, _id, harness) => harness.splitSegments());
+      expect(split.graphic!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(split.harness.steps()).toBe(1);
 
       // Moved by the user before the measurement settles: left where the user put it.
       reachGate = new Promise((resolve) => {

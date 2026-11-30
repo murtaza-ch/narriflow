@@ -24,8 +24,11 @@ const studio = {
   seekTo: mock((_t: number) => {}),
   captionLayers: [],
   captionSceneCuts: [],
-  // A new object per read: a pending placement always finds the document changed and leaves the graphic put.
-  getEditorDocument: () => ({}),
+  // Advances on every read: a pending placement always finds the history moved on and leaves the graphic put.
+  getHistoryRevision: (() => {
+    let revision = 0;
+    return () => ++revision;
+  })(),
   aspectRatio: "9:16",
 };
 const openUpgrade = mock((_prompt: unknown) => {});
@@ -175,13 +178,16 @@ test("Space and Enter on an entitled tile add the template; Space never plays th
 
 test("tiles show lazy posters, and only the tile pointed at or focused mounts its clip", async () => {
   const { motionGraphicPreviewUrls } = await import("@/app/(app)/_shared/motion-graphic-previews");
+  const { graphicsLibrarySections } = await import("./graphics-panel-model");
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
   const [first, second] = motionGraphicTemplates;
   const posters = [...browser.document.querySelectorAll("[data-tile-preview] img")];
   expect(posters.length).toBe(motionGraphicTemplates.length);
   for (const poster of posters) expect(poster.getAttribute("loading")).toBe("lazy");
-  expect(posters.map((poster) => poster.getAttribute("src"))).toEqual(motionGraphicTemplates.map((entry) => motionGraphicPreviewUrls(entry.id)!.poster));
+  // Under All the library groups templates by category (`graphicsLibrarySections`), in the catalogue's order within each.
+  const shown = graphicsLibrarySections("", "all").flatMap((section) => section.templates);
+  expect(posters.map((poster) => poster.getAttribute("src"))).toEqual(shown.map((entry) => motionGraphicPreviewUrls(entry.id)!.poster));
   const videos = () => [...browser.document.querySelectorAll("video")].map((video) => video.getAttribute("src"));
   expect(videos()).toEqual([]);
   const a = button(`Add ${first!.name}`);

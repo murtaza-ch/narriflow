@@ -314,6 +314,43 @@ describe("StudioEditingSession document and history seam", () => {
     expect(session.getSnapshot().document.censorSegments).toHaveLength(2);
   });
 
+  test("the history revision advances on every history change, even when undo and redo restore the same document", () => {
+    const session = makeSession();
+    const revisions = [session.getHistoryRevision()];
+    const step = () => {
+      revisions.push(session.getHistoryRevision());
+      return revisions.at(-1)! > revisions.at(-2)!;
+    };
+    session.dispatch({ type: "document.edit", action: { type: "setBrollUrl", brollUrl: "https://cdn.example.com/a.mp4" }, coalesceKey: "broll" });
+    expect(step()).toBe(true);
+    const edited = session.getSnapshot().document;
+    session.dispatch({ type: "document.edit", action: { type: "setBrollUrl", brollUrl: "https://cdn.example.com/b.mp4" }, coalesceKey: "broll" });
+    expect(step()).toBe(true);
+    // A gesture end changes no document, but closes the step a later write would have joined.
+    session.dispatch({ type: "gesture.end" });
+    expect(step()).toBe(true);
+    session.dispatch({ type: "history.undo" });
+    expect(step()).toBe(true);
+    session.dispatch({ type: "history.redo" });
+    expect(step()).toBe(true);
+    expect(session.getSnapshot().document).not.toBe(edited);
+    session.dispatch({ type: "segments.replace", segments: [{ id: "a", label: "A", startSec: 0, endSec: 15 }, { id: "b", label: "B", startSec: 15, endSec: 30 }] });
+    expect(step()).toBe(true);
+    // Undo then redo hands back the very document object, and the revision has still moved on.
+    session.dispatch({ type: "history.undo" });
+    session.dispatch({ type: "history.undo" });
+    const restored = session.getSnapshot().document;
+    session.dispatch({ type: "history.redo" });
+    session.dispatch({ type: "history.undo" });
+    expect(session.getSnapshot().document).toBe(restored);
+    expect(step()).toBe(true);
+    // Nothing to end, an equal write: no history change, no new revision.
+    session.dispatch({ type: "gesture.end" });
+    session.dispatch({ type: "gesture.end" });
+    session.dispatch({ type: "document.edit", action: { type: "setBrollUrl", brollUrl: session.getSnapshot().document.brollUrl } });
+    expect(step()).toBe(false);
+  });
+
   test("gesture completion prevents later edits from coalescing", () => {
     const session = makeSession();
     session.dispatch({
