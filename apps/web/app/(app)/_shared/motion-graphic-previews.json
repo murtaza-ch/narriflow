@@ -285,27 +285,27 @@
       "assetHash": "2fb46922f50e1ef4d512c7bfae8b8f4f92ce21060365e9adbb91ebbb41f2a1ea"
     },
     "cursor-action-click-ripple-pointer": {
-      "hash": "758bf45841c5f5a2dc1c0432f063ad1cc9016fafb8f9786a521d323e19c1fd94",
-      "assetHash": "86d875c9b051bc064d8e35623c6099fa96a7c786785c08980708d702de5f0944"
+      "hash": "941a235f5f62c2e5d2293e77907d23ef30c4408d60ab3d6aaee12fd49c59e4e7",
+      "assetHash": "6b44361a6ec218051a3cbdfe8ce011786f60b18dfa00ab2ee247b2ef3aa444ed"
     },
     "cursor-action-double-click-label": {
-      "hash": "8104a5f28b107c990de54939ce6cde5e1408593ddf2a0631c076c3cf5256e47c",
+      "hash": "b08fe4b5f3334bde9aa43bc887e0cf134a3857807c404077b07b3095d4697e5a",
       "assetHash": "bb5d7ed6232aaa6559e5ae9173506c926dfbbab3a32c90a5af3f215fcc4ad2d9"
     },
     "cursor-action-drag-to-reveal-handle": {
-      "hash": "fb0c6eb34522e510e249c5e4889b82207f4c790941c1ae71a8c00d4a098c6ef7",
+      "hash": "ecaddc52e3bb00df6a93fa77a237017de4bbae45bcbb0ff50efaa5437dc3f145",
       "assetHash": "33df061602693ee8636312e072b640e93a8b7b024deac317b7c102f8db3d9e8a"
     },
     "cursor-action-hand-tap-target": {
-      "hash": "339223402dcf588e45eb32d788ccf7cbf7064950be55e0ef5651c150ff51a46c",
+      "hash": "180d1bd71902da5a0e95be6e1e3b173858b725c6906a41b8bf7f46a7b57bc878",
       "assetHash": "ea6da6c55f8dead49927ea38754fe200c2dca0dd3128564844854f8487a5caee"
     },
     "cursor-action-hover-reveal-action": {
-      "hash": "c6d95d0b1132ed418e52a13852a363dd651ad9213e4be370d3233624bd824ed5",
+      "hash": "5b7245f4cf4929081d1d0f01f6a15a78986a6e6f82fd165fbf06db7f64e1414f",
       "assetHash": "e23142b50f66aec9543a7194dfcdf7438c3d1a692642d26d3f81ddad0bb1a136"
     },
     "cursor-action-next-step-icon": {
-      "hash": "852ff115caea25541f6a550abfc7511ba4f8eef88c46f2f050c39220cd923418",
+      "hash": "76970ce0e08bf0308ae18a3a9101a12c0a09126b09cc8407ac92f9e60ad7b617",
       "assetHash": "e3aa085d8136fac13fef2d80faf7f1a6f9e4601c3ce822ffb1a861cdaae1955d"
     },
     "device-frame-phone-feature-frame": {
