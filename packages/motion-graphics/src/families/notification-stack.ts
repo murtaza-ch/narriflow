@@ -892,7 +892,7 @@ function pinnedCommentCard(input: GraphicBuildInput): GraphicBuildResult {
     const stubLen = Math.abs(edge - lineX) + 2 * u;
     const path = [
       ...roundedRectPath(-lineW / 2, 0, lineW, lastY - lineTop + lineW / 2, lineW / 2),
-      ...stubs.map((y) => roundedRectPath(ctx.rtl ? -stubLen : -lineW / 2, y - lineTop - lineW / 2, stubLen + lineW / 2, lineW, lineW / 2)).flat(),
+      ...stubs.flatMap((y) => roundedRectPath(ctx.rtl ? -stubLen : -lineW / 2, y - lineTop - lineW / 2, stubLen + lineW / 2, lineW, lineW / 2)),
     ];
     const grow = introSpan(ph, 0.5, 0.72);
     pieces.push({ id: "connector", kind: "shape", z: Z.plate, fromMs: grow.startMs, toMs: end(ctx.innerOut), track: { x: [[grow.startMs, lineX]], y: [[grow.startMs, lineTop]] }, path, fill: { colour: ctx.panel }, clip: dropClip({ x1: Math.min(lineX, edge) - 10 * u, y1: lineTop, x2: Math.max(lineX, edge) + 10 * u }, grow.startMs, [[grow.startMs, lineTop], [end(grow), lastY + 10 * u, "outQuint"], [ctx.innerOut.startMs, lastY + 10 * u], [end(ctx.innerOut), lineTop, "in"]]) });
