@@ -11,6 +11,7 @@ import { useCallback } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
 import { platformSafeBand } from "@/lib/platform-safe-zones";
+import { useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
@@ -31,9 +32,13 @@ import {
   setMotionGraphicTimes,
 } from "./motion-graphic-commands";
 
-/** What adding a graphic (a template or a duplicate) did. `upgrade`: the plan locks graphics, nothing was added, and the upgrade dialog opened. */
+/**
+ * What adding a graphic (a template or a duplicate) did. `added`: it is in the document at once, at its default place;
+ * `placement` settles when it has moved clear of the captions (or stayed). `upgrade`: the plan locks graphics, nothing
+ * was added, and the upgrade dialog opened.
+ */
 export type MotionGraphicInsertOutcome =
-  | { kind: "added"; id: string }
+  | { kind: "added"; id: string; placement: Promise<void> }
   | { kind: "upgrade"; prompt: UpgradePrompt | null }
   | { kind: "full" }
   | { kind: "unavailable" };
@@ -71,6 +76,8 @@ export function useMotionGraphicCommands() {
   const locked = !clipInfo.canUseMotionGraphics;
   const upgradePrompt = locked ? upgradePrompts.motionGraphics : null;
   const { openUpgrade } = useUpgrade();
+  // The brand fonts loaded in the page: captions in an uploaded face are measured in it, as the preview paints them.
+  const uploads = useLoadedBrandFonts();
   const refuseAdding = useCallback((): MotionGraphicInsertOutcome => {
     if (upgradePrompt?.tier) openUpgrade(upgradePrompt);
     return { kind: "upgrade", prompt: upgradePrompt };
@@ -117,7 +124,7 @@ export function useMotionGraphicCommands() {
       // What the captions paint while the graphic shows, measured from the painters (a Scene Style's tail included).
       const fps = clipInfo.renderFrameRate.numerator / clipInfo.renderFrameRate.denominator;
       const ranges = baseEditedRangeToComposite(graphic.startSec, graphic.endSec);
-      const captions = graphic.hideCaptions ? null : await measureCaptionReach({ layers: captionLayers, cuts: captionSceneCuts, ranges, canvas, fps });
+      const captions = graphic.hideCaptions ? null : await measureCaptionReach({ layers: captionLayers, cuts: captionSceneCuts, ranges, canvas, fps, uploads });
       const safe = platformSafeBand(aspectRatio);
       const centerY = motionGraphicInsertPlacement({
         defaultCenterY: graphic.centerY,
@@ -127,23 +134,41 @@ export function useMotionGraphicCommands() {
       });
       return { ...graphic, centerY };
     },
-    [aspectRatio, captionLayers, captionSceneCuts, clipInfo.renderFrameRate, baseEditedRangeToComposite],
+    [aspectRatio, captionLayers, captionSceneCuts, clipInfo.renderFrameRate, baseEditedRangeToComposite, uploads],
   );
 
-  /** Adds `graphic` (unless the clip filled up meanwhile), selects it and brings it on screen. */
+  /**
+   * Adds `graphic` at once (unless the clip filled up meanwhile), selects it and brings it on screen; with `place`, then
+   * moves it clear of the captions when that measurement resolves, in the same undo step. Measuring never holds the
+   * insert up. A graphic moved, scaled or removed in the meantime is left as the user has it.
+   */
   const add = useCallback(
-    (graphic: StudioMotionGraphic): MotionGraphicInsertOutcome => {
-      write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, graphic]));
+    (graphic: StudioMotionGraphic, place: boolean): MotionGraphicInsertOutcome => {
+      const step = `motion-graphic-insert-${graphic.id}`;
+      write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, graphic]), step);
       selectMotionGraphic(graphic.id);
       show(graphic);
-      return { kind: "added", id: graphic.id };
+      const placement = !place
+        ? Promise.resolve()
+        : placeClearOfCaptions(graphic).then(
+            (placed) => {
+              if (placed.centerY === graphic.centerY) return;
+              const untouched = (list: readonly StudioMotionGraphic[]) =>
+                list.some((candidate) => candidate.id === graphic.id && candidate.centerX === graphic.centerX && candidate.centerY === graphic.centerY && candidate.scale === graphic.scale);
+              write((list) => (untouched(list) ? patchMotionGraphic(list, graphic.id, { centerY: placed.centerY }) : list), step);
+            },
+            (error: unknown) => {
+              console.warn(JSON.stringify({ level: "warn", message: "motion graphic placement failed", error: error instanceof Error ? error.message : String(error) }));
+            },
+          );
+      return { kind: "added", id: graphic.id, placement };
     },
-    [write, selectMotionGraphic, show],
+    [write, selectMotionGraphic, show, placeClearOfCaptions],
   );
 
-  /** A library tile: adds the template at the playhead, clear of the captions, and selects it, unless the plan locks graphics. */
+  /** A library tile: adds the template at the playhead and selects it, then moves it clear of the captions; unless the plan locks graphics. */
   const insert = useCallback(
-    async (templateId: string): Promise<MotionGraphicInsertOutcome> => {
+    (templateId: string): MotionGraphicInsertOutcome => {
       if (locked) return refuseAdding();
       const template = findMotionGraphicTemplate(templateId);
       if (!template) return { kind: "unavailable" };
@@ -154,9 +179,9 @@ export function useMotionGraphicCommands() {
       const playheadSec = compositeToBaseEdited(playbackClock.getSnapshot());
       const graphic = newMotionGraphic({ id: crypto.randomUUID(), template, playheadSec, clipDurationSec });
       if (!graphic) return { kind: "unavailable" };
-      return add(await placeClearOfCaptions(graphic));
+      return add(graphic, true);
     },
-    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, add, placeClearOfCaptions],
+    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, add],
   );
 
   /**
@@ -164,7 +189,7 @@ export function useMotionGraphicCommands() {
    * another time is placed clear of the captions there, starting from the original's place.
    */
   const duplicate = useCallback(
-    async (id: string): Promise<MotionGraphicInsertOutcome> => {
+    (id: string): MotionGraphicInsertOutcome => {
       if (locked) return refuseAdding();
       const graphic = graphics.find((candidate) => candidate.id === id);
       if (!graphic) return { kind: "unavailable" };
@@ -173,9 +198,9 @@ export function useMotionGraphicCommands() {
         return { kind: "full" };
       }
       const copy = duplicateMotionGraphic(graphic, crypto.randomUUID(), clipDurationSec);
-      return add(copy.startSec === graphic.startSec ? copy : await placeClearOfCaptions(copy));
+      return add(copy, copy.startSec !== graphic.startSec);
     },
-    [locked, refuseAdding, graphics, atCap, clipDurationSec, add, placeClearOfCaptions],
+    [locked, refuseAdding, graphics, atCap, clipDurationSec, add],
   );
 
   /** A timeline move or trim; a drag passes its gesture name to coalesce and ends it on release. */

@@ -17,9 +17,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { type Box, type CaptionScene, cutAtInsertedScenes, memoMeasure, type Measure, type Piece, type SceneWindow } from "@narriflow/caption-scene";
 import type { StudioMotionGraphic } from "@narriflow/validators";
 import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
+import type { BrandFontChoice } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { loadCaptionBlockLayout } from "./caption-block-painter";
 import { type CanvasBand, captionReachBand, captionReachSceneInput } from "./caption-reach";
-import { canvasMeasure, loadCaptionScene, type MeasuredScene } from "./caption-scene-painter";
+import { canvasMeasure, loadCaptionScene, type MeasuredScene, withSceneUploads } from "./caption-scene-painter";
 
 type MotionGraphicsModule = typeof import("@narriflow/motion-graphics");
 
@@ -150,9 +151,11 @@ export async function motionGraphicRestBox(graphic: StudioMotionGraphic, canvas:
 
 /**
  * Where the target's captions paint during `ranges` (composition seconds), measured from what the Studio paints
- * (`captionReachBand`): the Scene Style scene the painter builds, cut at `cuts` (`captionSceneCutRanges`), and each
- * Dynamic Style cue's laid-out block, once their faces have loaded. Null when nothing paints then, or when the captions
- * cannot be measured (placement then only keeps the graphic in the safe band).
+ * (`captionReachBand`): the Scene Style scene the preview built, cut at `cuts` (`captionSceneCutRanges`), and each
+ * Dynamic Style cue's laid-out block, once their faces have loaded. `uploads` are the brand fonts loaded in the page
+ * (`useLoadedBrandFonts`): a preset's `fontAsset` is measured in the face the preview draws, as the painters do. Null
+ * when nothing paints then, or when the captions cannot be measured (placement then only keeps the graphic in the
+ * safe band).
  */
 export async function measureCaptionReach(input: {
   readonly layers: readonly CompositionCaptionVisualLayer[];
@@ -160,18 +163,30 @@ export async function measureCaptionReach(input: {
   readonly ranges: readonly { readonly startSec: number; readonly endSec: number }[];
   readonly canvas: MotionGraphicCanvasSize;
   readonly fps: number;
+  readonly uploads: readonly BrandFontChoice[];
 }): Promise<CanvasBand | null> {
+  const uploadOf = (layer: CompositionCaptionVisualLayer) => {
+    const asset = layer.preset.fontAsset;
+    return (asset && input.uploads.find((font) => font.id === asset.id && font.fingerprint === asset.fingerprint)) || null;
+  };
   try {
     const sceneInput = captionReachSceneInput(input.layers, input.cuts, input.fps);
-    const built = sceneInput ? await loadCaptionScene(sceneInput) : null;
+    const built = sceneInput ? await loadCaptionScene(withSceneUploads(sceneInput, input.uploads)) : null;
     const blocks = new Map<CompositionCaptionVisualLayer, Box | null>();
     const overlaps = (layer: CompositionCaptionVisualLayer) => input.ranges.some((range) => layer.activeRange.startSec < range.endSec && range.startSec < layer.activeRange.endSec);
     for (const layer of input.layers) {
       if (layer.scene !== undefined || !layer.block || !overlaps(layer)) continue;
-      const layout = await loadCaptionBlockLayout({ ...layer, block: layer.block }, { width: layer.destination.width, height: layer.destination.height });
+      const layout = await loadCaptionBlockLayout({ ...layer, block: layer.block }, { width: layer.destination.width, height: layer.destination.height }, uploadOf(layer));
       blocks.set(layer, layout ? { x1: layout.bounds.x, y1: layout.bounds.y, x2: layout.bounds.x + layout.bounds.width, y2: layout.bounds.y + layout.bounds.height } : null);
     }
-    return captionReachBand(input, { scene: () => built, block: (layer) => blocks.get(layer) ?? null });
+    return captionReachBand(input, {
+      scene: () => built,
+      block: (layer) => blocks.get(layer) ?? null,
+      classicLineEm: (layer) => {
+        const face = uploadOf(layer)?.face;
+        return face ? face.ascent + face.descent : null;
+      },
+    });
   } catch (error) {
     console.warn(JSON.stringify({ level: "warn", message: "caption reach could not be measured", error: error instanceof Error ? error.message : String(error) }));
     return null;

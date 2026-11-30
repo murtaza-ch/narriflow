@@ -26,9 +26,12 @@ mock.module("../studio-shell", () => ({ useStudio: () => fields }));
 // measured from the layers it is given (`caption-reach.test.ts` covers Scene Styles); the cuts it receives are logged.
 let restBoxes = true;
 const reachCalls: { cuts: unknown; fps: number }[] = [];
+/** When set, the caption measurement waits for this promise (a slow scene build): the insert must not. */
+let reachGate: Promise<void> | null = null;
 mock.module("../motion-graphic-scene", () => ({
   measureCaptionReach: async (input: Parameters<typeof captionReachBand>[0]) => {
     reachCalls.push({ cuts: input.cuts, fps: input.fps });
+    if (reachGate) await reachGate;
     return captionReachBand(input, { scene: () => null, block: () => null });
   },
   motionGraphicPrograms: { peek: () => null, load: async () => ({}) },
@@ -107,16 +110,21 @@ const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider v
 const escapeHtml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 const template = motionGraphicTemplates[0]!;
+/** Waits for an added graphic's placement (an outcome that added nothing has none). */
+const settled = async (outcome: { kind: string; placement?: Promise<void> }) => {
+  await outcome.placement;
+};
 const placed = (templateId: string, overrides: Partial<StudioMotionGraphic> = {}) => studioMotionGraphicSchema.parse({ id: "g1", templateId, startSec: 2, endSec: 6, ...overrides });
 
 describe("Motion Graphic commands in the Studio", () => {
   test("a tile adds the template at the playhead and selects it", async () => {
     const { commands, log, edits } = studio({ playhead: 3 });
-    const outcome = await commands.insert(template.id);
+    const outcome = commands.insert(template.id);
     expect(outcome.kind).toBe("added");
     const [added] = edits().motionGraphics;
     expect(added).toMatchObject({ templateId: template.id, startSec: 3 });
-    expect(log).toEqual(["edit:-", `select:${added!.id}`]);
+    expect(log).toEqual([`edit:motion-graphic-insert-${added!.id}`, `select:${added!.id}`]);
+    if (outcome.kind === "added") await outcome.placement;
   });
 
   test("without the plan feature a tile opens the upgrade and adds nothing", async () => {
@@ -151,34 +159,74 @@ describe("Motion Graphic commands in the Studio", () => {
     const cue = { cueIndex: 0, activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, words: [{ text: "WATCH" }], language: "en", preset: captionPresetSchema.parse({}) };
     const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
     const over = studio({ captionLayers: [cue] });
-    await over.commands.insert(lowerThird.id);
+    await settled(over.commands.insert(lowerThird.id));
     const moved = over.edits().motionGraphics[0]!;
     const band = captionReachBand({ layers: [cue as never], cuts: [], ranges: [{ startSec: 3, endSec: 7 }], canvas: { width: 1080, height: 1920 }, fps: 30 }, { scene: () => null, block: () => null })!;
     const captionTop = band.top;
     expect(reachCalls.at(-1)).toEqual({ cuts: [{ startSec: 20, endSec: 21 }], fps: 30 });
     // Its box (centre ± 10%) ends a 1.5% gap above the captions.
     expect(moved.centerY + 10).toBeCloseTo(captionTop - 1.5, 1);
-    expect(over.log).toEqual(["edit:-", `select:${moved.id}`]);
+    // Added at its default place, then moved in the same undo step.
+    expect(over.log).toEqual([`edit:motion-graphic-insert-${moved.id}`, `select:${moved.id}`, `edit:motion-graphic-insert-${moved.id}`]);
+    expect(over.steps()).toBe(1);
 
     // A duplicate later in the clip is placed again from the original's place; one at the same time is a plain copy.
     const again = studio({ graphics: [moved], captionLayers: [cue] });
-    await again.commands.duplicate(moved.id);
+    await settled(again.commands.duplicate(moved.id));
     const copy = again.edits().motionGraphics[1]!;
     expect(copy.startSec).toBe(moved.endSec);
     expect(copy.centerY).toBeCloseTo(moved.centerY, 1);
 
     // Without captions only the 9:16 safe band applies: the box (to 78%) rises to end at 72.5%.
     const clear = studio();
-    await clear.commands.insert(lowerThird.id);
+    await settled(clear.commands.insert(lowerThird.id));
     expect(clear.edits().motionGraphics[0]!.centerY).toBeCloseTo(72.5 - 10, 1);
 
     restBoxes = false;
     try {
       const unbuilt = studio({ captionLayers: [cue] });
-      await unbuilt.commands.insert(lowerThird.id);
+      await settled(unbuilt.commands.insert(lowerThird.id));
       expect(unbuilt.edits().motionGraphics[0]!.centerY).toBe(lowerThird.defaults.centerY);
     } finally {
       restBoxes = true;
+    }
+  });
+
+  test("an insert never waits for the caption measurement: the graphic is in at once, then moves in the same undo step", async () => {
+    const cue = { cueIndex: 0, activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, words: [{ text: "WATCH" }], language: "en", preset: captionPresetSchema.parse({}) };
+    const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
+    let release = () => {};
+    reachGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    try {
+      const slow = studio({ captionLayers: [cue] });
+      const outcome = slow.commands.insert(lowerThird.id);
+      // Synchronously: added at the template's place and selected, one undo step, before any measurement settles.
+      expect(slow.edits().motionGraphics[0]!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(slow.steps()).toBe(1);
+      await Bun.sleep(5);
+      expect(slow.edits().motionGraphics[0]!.centerY).toBe(lowerThird.defaults.centerY);
+      release();
+      await settled(outcome);
+      expect(slow.edits().motionGraphics[0]!.centerY).toBeLessThan(lowerThird.defaults.centerY);
+      expect(slow.steps()).toBe(1);
+      slow.undo();
+      expect(slow.edits().motionGraphics).toEqual([]);
+
+      // Moved by the user before the measurement settles: left where the user put it.
+      reachGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      const dragged = studio({ captionLayers: [cue] });
+      const draggedOutcome = dragged.commands.insert(lowerThird.id);
+      const id = dragged.edits().motionGraphics[0]!.id;
+      dragged.commands.update(id, { centerY: 30 }, "drag");
+      release();
+      await settled(draggedOutcome);
+      expect(dragged.edits().motionGraphics[0]!.centerY).toBe(30);
+    } finally {
+      reachGate = null;
     }
   });
 
@@ -199,11 +247,12 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(trimmed.log).toEqual(["edit:motion-graphic-retime-trim-g1"]);
 
     const { commands, log, edits } = studio({ graphics: [placed(template.id)], playhead: 0 });
-    await commands.duplicate("g1");
+    const outcome = commands.duplicate("g1");
     const copy = edits().motionGraphics[1]!;
     expect(copy).toMatchObject({ startSec: 6, endSec: 10 });
     // The copy is off screen at the playhead: it seeks there.
-    expect(log).toEqual(["edit:-", `select:${copy.id}`, "seek:6"]);
+    expect(log).toEqual([`edit:motion-graphic-insert-${copy.id}`, `select:${copy.id}`, "seek:6"]);
+    if (outcome.kind === "added") await outcome.placement;
   });
 
   test("remove goes through the shell, which clears the selection", () => {
@@ -345,7 +394,7 @@ describe("Graphics panel", () => {
   });
 
   test("on a plan without graphics every tile shows the upgrade gem", () => {
-    const html = render(<GraphicsLibrary commands={{ insert: async () => ({ kind: "upgrade", prompt: creatorPrompt }), locked: true, upgradePrompt: creatorPrompt }} />);
+    const html = render(<GraphicsLibrary commands={{ insert: () => ({ kind: "upgrade", prompt: creatorPrompt }), locked: true, upgradePrompt: creatorPrompt }} />);
     expect(html.split(`(needs ${PLAN_CATALOG.creator.name})`).length - 1).toBe(motionGraphicTemplates.length);
   });
 

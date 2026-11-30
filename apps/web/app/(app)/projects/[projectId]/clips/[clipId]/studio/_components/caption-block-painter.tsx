@@ -432,15 +432,16 @@ function buildPaint(
 
 /**
  * A Caption Block cue's layout on `canvas`, as the painter lays it out, once its faces have loaded or failed to: for
- * readers outside the paint, such as a new motion graphic's placement. Drawn in the preset's built-in faces (an
- * uploaded brand font is not loaded here). Null when the cue cannot be laid out.
+ * readers outside the paint, such as a new motion graphic's placement. `customFont` is the loaded brand font the
+ * painter draws the preset's `fontAsset` in (`useBrandFont`; null when there is none or it has not loaded), so both
+ * lay out the same faces. Null when the cue cannot be laid out.
  */
-export async function loadCaptionBlockLayout(cue: CaptionBlockCueInput, canvas: { readonly width: number; readonly height: number }): Promise<CaptionBlockLayout | null> {
-  const first = buildPaint(cue, canvas, null, false);
+export async function loadCaptionBlockLayout(cue: CaptionBlockCueInput, canvas: { readonly width: number; readonly height: number }, customFont: BrandFontChoice | null = null): Promise<CaptionBlockLayout | null> {
+  const first = buildPaint(cue, canvas, customFont, false);
   if (!first) return null;
   if (first.status === "ready") return first.paint.layout;
   await first.load().catch(() => undefined);
-  const forced = buildPaint(cue, canvas, null, true);
+  const forced = buildPaint(cue, canvas, customFont, true);
   return forced?.status === "ready" ? forced.paint.layout : null;
 }
 
