@@ -349,8 +349,8 @@
       "assetHash": "d8ad6e4a156230f32259c4a1beb11db9f602432a39bf514aedf471b6447952ba"
     },
     "message-sequence-document-message": {
-      "hash": "48833860d80cd16a62ce9b299fed04061038899d2a33ceeb50568e1efa2df1cf",
-      "assetHash": "388007482c4ab5404dad81c53c4c7e67bc15067feb93bb2daa48667a4fc047be"
+      "hash": "f5ac4efecf2dbb02ffa53996eda9c0587656288bcd37cefea74ac19254bf7978",
+      "assetHash": "157fddaf152287745043b29bdc5e006be6ca693434dda919905987f36a6004ed"
     },
     "message-sequence-forwarded-excerpt": {
       "hash": "23d5683574855e0f5f5d5a3b0142ebd1331d94eb53aaa7f555b7059f1dcd16e0",
@@ -365,24 +365,24 @@
       "assetHash": "ed6a5ab1000baa9750f2484c899aba6930d87619db3068af1df5c818ae8b2980"
     },
     "message-sequence-prompt-and-answer-pair": {
-      "hash": "e6c4c3359be1499fb181a9db5bc27b53613b979574539e9460b183d618a37f49",
-      "assetHash": "434bb1c1e57c10198d202a1d0bc4120ae0b958d72a7a8544858765f394dfc723"
+      "hash": "649b03dd4901cb41a5f61f1f44a72e73e650995d22000d9f951970c7fbdb8e0d",
+      "assetHash": "af51070da7422b5f98772a3c054f7634b699e03436b3a5c34ff4c8eb2491a777"
     },
     "message-sequence-question-then-answer": {
-      "hash": "f2badab9c24eb754c533b068d6724d635d2e18ec9463670f9fe81e8231ea07f0",
-      "assetHash": "5d369ff10c21a8b43cd7c45d785225f8b415ba236b78070a27cd6ae6ef77f2b2"
+      "hash": "e652eba6994e4c75471549b89269e2df4e4e8f9b5623cc255f6d526a1fc552c5",
+      "assetHash": "f9072ac632b00b164af961489fc7f781cb8d30f5b3a0acdc647941b7fa2acfb6"
     },
     "message-sequence-two-sided-chat-ribbon": {
       "hash": "afc19bd4d66b977f051ca3f9366e77f471e31baae64c61c5d4ccbb198b8d68ad",
       "assetHash": "d672dc5db9a4950bdf6671001d9ee7b8ee2fd6d313435905d201b4432fcd13b1"
     },
     "message-sequence-typing-to-answer": {
-      "hash": "c9cb52b98267b8bfa328e2fcea54cbdc15e4a8e1303d94305c776dbfeb4c2632",
-      "assetHash": "8e866d643c2e2e7d7553cef253390613ca25ff16e1a764632f01112cc44210f9"
+      "hash": "a87bdb89402707d45b46c19b811076885e72bb14c706d41bcdde6d4b00e67670",
+      "assetHash": "4a718eb3e48f02aefa372c82990f6edfbb2fc6b24bfe1905310b1be16bef158b"
     },
     "message-sequence-voice-reply-capsule": {
-      "hash": "2584f43d44d42a3c9161fcac848cc9b2a906bacfca418081965f1e1cbd61a4ad",
-      "assetHash": "ddc6f6cab9641ac0cc258aec496c0390291a1f506a10efb93e266145aa3195c7"
+      "hash": "48309ad0246a5b4274b00f89a9f2f27f0d12074b35dc5af4c76df6630ed5322d",
+      "assetHash": "3ea394eadddf7e45d15912d8edb5974f2e4a2334359b731535b1137f4c90848d"
     },
     "metric-card-rolling-digit-ticket": {
       "hash": "1e47b94893ee45f47382d5267e53137701ee6773fe37ffd80e5dc2e6c7a80e14",
