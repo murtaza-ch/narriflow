@@ -80,6 +80,8 @@ const ELLIPSIS = "…";
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** Characters that wrap between characters, not at spaces: scripts written without spaces (Han, kana, Hangul, Thai, …) and emoji. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+/** A complete keycap emoji (`1️⃣`, `#️⃣`, `*️⃣`): its base alone is an ordinary digit or sign. */
+const KEYCAP = /^[0-9#*]\uFE0F?\u20E3$/u;
 
 /**
  * `text` with every `{name}` token replaced by `name` (a template's context line follows the viewer
@@ -117,30 +119,48 @@ export function ellipsize(line: string, maxWidth: number, advance: (text: string
   return ELLIPSIS;
 }
 
-function wrapAt(options: TextBlockOptions, sizePx: number, measure: Measure): { lines: string[]; continues: boolean[]; advance: (text: string) => number } {
+interface Wrapped {
+  readonly lines: string[];
+  readonly continues: boolean[];
+  /** Each spaced-script word broken mid-word, once per break. */
+  readonly brokenWords: string[];
+  readonly advance: (text: string) => number;
+}
+
+function wrapAt(options: TextBlockOptions, sizePx: number, measure: Measure): Wrapped {
   const spacing = options.letterSpacingEm ?? 0;
   const advance = (text: string) => measure(text, options.font.face, sizePx, spacing).advance;
   const text = drawableText(options.text).trim();
   const lines = wrapTextLayer(text, options.maxWidth, advance);
-  return { lines, continues: wordContinuations(text, lines), advance };
+  return { ...wordContinuations(text, lines), lines, advance };
 }
 
 /**
  * For each line `wrapTextLayer` made of `text`, whether it continues a word broken at the previous
- * line's end. The wrapper joins a paragraph's words with single spaces and breaks between words, at
- * a newline or inside an overlong word, so walking the text with spaces collapsed the same way finds
- * which: after each line comes a space or newline (a break between words) or the word's next grapheme.
+ * line's end, and the spaced-script words so broken. The wrapper joins a paragraph's words with
+ * single spaces and breaks between words, at a newline or inside an overlong word, so walking the
+ * text with spaces collapsed the same way finds which: after each line comes a space or newline (a
+ * break between words) or the word's next grapheme.
  */
-function wordContinuations(text: string, lines: readonly string[]): boolean[] {
+function wordContinuations(text: string, lines: readonly string[]): { continues: boolean[]; brokenWords: string[] } {
   const collapsed = text.split("\n").map((paragraph) => paragraph.split(/ +/u).filter((word) => word.length > 0).join(" ")).join("\n");
+  const brokenWords: string[] = [];
   let at = 0;
-  return lines.map((line, index) => {
+  const continues = lines.map((line, index) => {
     const between = collapsed[at] === " " || collapsed[at] === "\n";
-    const continues = index > 0 && at < collapsed.length && !between;
+    const continued = index > 0 && at < collapsed.length && !between;
+    if (continued && splitsWordAt(lines[index - 1]!, line)) {
+      let start = at;
+      let end = at;
+      while (start > 0 && collapsed[start - 1] !== " " && collapsed[start - 1] !== "\n") start -= 1;
+      while (end < collapsed.length && collapsed[end] !== " " && collapsed[end] !== "\n") end += 1;
+      brokenWords.push(collapsed.slice(start, end));
+    }
     if (index > 0 && between) at += 1;
     at += line.length;
-    return continues;
+    return continued;
   });
+  return { continues, brokenWords };
 }
 
 /** The grapheme at the end (`last`) or start of `text`. */
@@ -149,26 +169,29 @@ function edgeGrapheme(text: string, last: boolean): string {
   return (last ? parts.at(-1) : parts[0])?.segment ?? "";
 }
 
-/** True when one of `lines` continues a spaced-script word the line above broke mid-word. */
-function splitsWord(lines: readonly string[], continues: readonly boolean[]): boolean {
-  return lines.some((line, index) => continues[index] === true && !UNSPACED.test(edgeGrapheme(lines[index - 1] ?? "", true)) && !UNSPACED.test(edgeGrapheme(line, false)));
+/** True for a grapheme that wraps between characters: a script written without spaces, or an emoji. */
+function unspaced(grapheme: string): boolean {
+  return UNSPACED.test(grapheme) || KEYCAP.test(grapheme);
+}
+
+/** True when a line continuing from `above` (no space between them) splits a spaced-script word. */
+function splitsWordAt(above: string, line: string): boolean {
+  return !unspaced(edgeGrapheme(above, true)) && !unspaced(edgeGrapheme(line, false));
 }
 
 /** True when a line of `block` continues a spaced-script word the line above broke. */
 export function breaksWord(block: TextBlock): boolean {
-  return splitsWord(
-    block.lines.map((line) => line.text),
-    block.lines.map((line) => line.continues),
-  );
+  return block.lines.some((line, index) => line.continues && splitsWordAt(block.lines[index - 1]?.text ?? "", line.text));
 }
 
 /**
  * Lay out `options.text`: wrap at `maxWidth`; if it needs more than `maxLines`, shrink towards
  * `minSizePx` (one line: straight to the size that fits; several: in steps), then cut the last kept
- * line with an ellipsis. Several lines also keep spaced-script words whole: a layout that breaks one
- * mid-word shrinks on, in the same steps, to the first size whose words all fit whole within
- * `maxLines`; when no size down to the minimum does, the breaking layout stands. Empty text gives an
- * empty block.
+ * line with an ellipsis. Several lines also keep spaced-script words whole: a layout that breaks a
+ * word mid-word which would fit the width whole at the minimum size shrinks on, in the same steps,
+ * to the first size whose lines fit `maxLines` with every such word whole. Only a word wider than
+ * the block even at the minimum may break. When no size down to the minimum works, the breaking
+ * layout stands. Empty text gives an empty block.
  */
 export function textBlock(options: TextBlockOptions, measure: Measure): TextBlock {
   const maxLines = Math.max(1, options.maxLines ?? 1);
@@ -201,11 +224,18 @@ export function textBlock(options: TextBlockOptions, measure: Measure): TextBloc
       }
     }
   }
-  if (maxLines > 1 && wrapped.lines.length <= maxLines && splitsWord(wrapped.lines, wrapped.continues)) {
+  // A word may break only where it is wider than the block even at the minimum size.
+  const mustBreak = new Map<string, boolean>();
+  const avoidable = (words: readonly string[]) =>
+    words.some((word) => {
+      if (!mustBreak.has(word)) mustBreak.set(word, measure(word, options.font.face, minSize, letterSpacingEm).advance > options.maxWidth);
+      return !mustBreak.get(word);
+    });
+  if (maxLines > 1 && wrapped.lines.length <= maxLines && avoidable(wrapped.brokenWords)) {
     for (let whole = size; whole > minSize; ) {
       whole = Math.max(minSize, whole * SHRINK_STEP);
       const candidate = wrapAt(options, whole, measure);
-      if (candidate.lines.length <= maxLines && !splitsWord(candidate.lines, candidate.continues)) {
+      if (candidate.lines.length <= maxLines && !avoidable(candidate.brokenWords)) {
         size = whole;
         wrapped = candidate;
         break;

@@ -161,6 +161,47 @@ describe("whole words across lines", () => {
     expect(breaksWord(block)).toBe(false);
   });
 
+  test("keycap emoji wrap between keycaps at the wanted size; bare digits stay whole", () => {
+    const font = graphicFace("Inter", "bold");
+    for (const keycap of ["1️⃣", "#️⃣", "*️⃣", "1⃣"]) {
+      const text = keycap.repeat(10);
+      const maxWidth = advance(keycap.repeat(6), 48, font) + 1e-6;
+      const block = textBlock({ text, font, sizePx: 48, minSizePx: 24, maxWidth, maxLines: 2 }, measure);
+      expect(block.sizePx).toBe(48);
+      expect(block.lines.map((line) => line.text)).toEqual([keycap.repeat(6), keycap.repeat(4)]);
+      expect(breaksWord(block)).toBe(false);
+    }
+    const digits = "1111111111";
+    const maxWidth = advance(digits, 36, font);
+    const block = textBlock({ text: digits, font, sizePx: 48, minSizePx: 24, maxWidth, maxLines: 2 }, measure);
+    expect(block.lines.map((line) => line.text)).toEqual([digits]);
+    expect(block.sizePx).toBeLessThan(48);
+  });
+
+  test("a word too wide even at the minimum may break; a word beside it that fits stays whole", () => {
+    // After the catalogue's partial-input rows: twitter-post body `W×18 W×27` at 42 px painted
+    // `W×17 / W / W×17 / W×10` although at its 34 px floor the first word fits whole.
+    for (const [first, second] of [
+      ["W".repeat(18), "W".repeat(27)],
+      ["M".repeat(25), "W".repeat(27)],
+      ["M".repeat(18), "W".repeat(27)],
+    ] as const) {
+      const size = 42;
+      const min = 34;
+      const maxWidth = advance(first, min) * 1.02;
+      expect(advance(second, min)).toBeGreaterThan(maxWidth);
+      expect(advance(first, size)).toBeGreaterThan(maxWidth);
+      const block = textBlock({ text: `${first} ${second}`, font: bold, sizePx: size, minSizePx: min, maxWidth, maxLines: 6 }, measure);
+      expect(block.lines[0]!.text).toBe(first);
+      expect(block.lines[1]!.continues).toBe(false);
+      expect(block.lines.slice(1).map((line) => line.text).join("")).toBe(second);
+      expect(block.truncated).toBe(false);
+      expect(block.sizePx).toBeLessThan(size);
+      expect(block.sizePx).toBeGreaterThanOrEqual(min);
+      expect(block.width).toBeLessThanOrEqual(maxWidth);
+    }
+  });
+
   test("a typed newline stays a break; the run after it is kept whole", () => {
     const run = "MMMMMMMMMM";
     const maxWidth = advance(run, (SIZE + MIN) / 2);
