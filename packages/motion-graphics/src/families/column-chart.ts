@@ -46,6 +46,7 @@ import {
   softShadow,
   type TextBlock,
   textBlock,
+  wholeWordBlock,
   wipeClip,
 } from "../kit";
 
@@ -275,7 +276,8 @@ const fitWidth = (f: Frame, slot: number, size: number) => slot - 0.8 * size * f
 /** The card sized to `chartHeight` under the title, and the title. Returns the chart's top. */
 function cardAndTitle(f: Frame, chartHeight: number, pieces: Piece[]): number {
   const { u, ph, input } = f;
-  const titleBlock = textBlock(
+  // Whole words first: a word that fits at a smaller allowed size shrinks rather than splitting.
+  const titleBlock = wholeWordBlock(
     { text: input.fields.title?.text ?? "", font: f.titleBold, sizePx: TITLE.size * u, minSizePx: TITLE.min * u, maxWidth: f.inner, maxLines: TITLE.lines, lineHeight: TITLE.lineHeight },
     input.measure,
   );
@@ -966,6 +968,50 @@ function distributionSkyline(input: GraphicBuildInput): GraphicBuildResult {
 
 const GROWTH = { width: 0.5, maxWidth: 100, radius: 12, arrow: 10, head: 30, clear: 26, badge: 34, bow: 0.1 } as const;
 
+/** A box the growth arrow passes above: its x extent and its top, local y. */
+interface Obstacle {
+  readonly x1: number;
+  readonly x2: number;
+  readonly top: number;
+}
+
+/** The curve's y at `x` (it runs left to right), or null outside its span. */
+function curveYAt(points: readonly (readonly [number, number])[], x: number): number | null {
+  for (let k = 1; k < points.length; k++) {
+    const [ax, ay] = points[k - 1]!;
+    const [bx, by] = points[k]!;
+    if ((x - ax) * (x - bx) <= 0) return bx === ax ? Math.max(ay, by) : along(ay, by, (x - ax) / (bx - ax));
+  }
+  return null;
+}
+
+/**
+ * How far the arrow (`points`, its head at the end) must rise so that its stroke stays `GROWTH.clear`
+ * above every obstacle and its head clear of them too. The stroke is probed every 2 u across each
+ * obstacle widened by the stroke's half width; the head by its three corners and its edge midpoints.
+ */
+function arrowLift(f: Frame, points: readonly (readonly [number, number])[], obstacles: readonly Obstacle[]): number {
+  const { u } = f;
+  const half = (GROWTH.arrow / 2) * u;
+  let lift = 0;
+  for (const box of obstacles) {
+    for (let x = box.x1 - half; x <= box.x2 + half; x += 2 * u) {
+      const y = curveYAt(points, x);
+      if (y !== null) lift = Math.max(lift, y + GROWTH.clear * u - box.top);
+    }
+  }
+  const end = pathEnd(points, 24 * u);
+  const angle = (end.angleDeg * Math.PI) / 180;
+  const length = GROWTH.head * u;
+  const along2 = (back: number, side: number): [number, number] => [end.x - Math.cos(angle) * back - Math.sin(angle) * side, end.y - Math.sin(angle) * back + Math.cos(angle) * side];
+  const corners = [along2(0, 0), along2(length, -length / 2), along2(length, length / 2)];
+  const head = [...corners, along2(length / 2, -length / 4), along2(length / 2, length / 4), along2(length, 0)];
+  for (const box of obstacles) {
+    for (const [x, y] of head) if (x >= box.x1 - 4 * u && x <= box.x2 + 4 * u) lift = Math.max(lift, y + 8 * u - box.top);
+  }
+  return lift;
+}
+
 function growthSweep(input: GraphicBuildInput): GraphicBuildResult {
   const f = frame(input);
   const { u, ph, rows } = f;
@@ -983,9 +1029,9 @@ function growthSweep(input: GraphicBuildInput): GraphicBuildResult {
   const topOf = (order: number) => Math.min(plot.zero, rows[order]!.primary.value === null ? plot.zero : plot.at(rows[order]!.primary.value!));
   const bottomOf = (order: number) => Math.max(plot.zero, rows[order]!.primary.value === null ? plot.zero : plot.at(rows[order]!.primary.value!));
   const negative = (order: number) => (rows[order]!.primary.value ?? 0) < 0;
-  /** Where the arrow must stay above at column `order`: its top, less its readout when that sits above. */
   /** The highest point of a category's columns, companions included. */
   const groupTop = (order: number) => Math.min(topOf(order), ...companions.flatMap((name) => (rows[order]![name].value === null ? [] : [plot.at(rows[order]![name].value!)])));
+  /** Where the arrow's tail starts above column `order`: over its columns and its readout. */
   const ceiling = (order: number) => Math.min(groupTop(order), topOf(order) - (negative(order) ? 0 : readoutReach(f, readouts[order]!))) - GROWTH.clear * u;
   const badgeH = badgeBlock ? pillHeight(f, badgeBlock) : 0;
   const badgeW = badgeBlock ? pillWidth(f, badgeBlock) : 0;
@@ -999,7 +1045,20 @@ function growthSweep(input: GraphicBuildInput): GraphicBuildResult {
     const reachesOver = badgeX - badgeW / 2 < mainX(previous) + previousLine.width / 2 + pad;
     if (reachesOver) badgeY = Math.min(badgeY, topOf(previous) - readoutReach(f, readouts[previous]!) - READOUT.gap * u - badgeH / 2);
   }
-  // The arrow runs from above the first column to just short of the badge, bowed upwards, clear of every readout.
+  /** What the arrow must pass above (local y): each readout's painted box and each category's columns. */
+  const arrowObstacles = (): Obstacle[] =>
+    rows.flatMap((_, order) => {
+      const block = readouts[order]!;
+      const line = block.lines[0];
+      const groupRight = mainX(order) + mainW / 2 + companions.length * (SOFT.gap + SOFT.companion) * u;
+      const columns: Obstacle = { x1: mainX(order) - mainW / 2, x2: groupRight, top: groupTop(order) };
+      if (!line || negative(order)) return [columns];
+      const pad = 0.35 * block.sizePx;
+      return [columns, { x1: mainX(order) - line.width / 2 - pad, x2: mainX(order) + line.width / 2 + pad, top: topOf(order) - readoutReach(f, block) - 0.15 * block.sizePx }];
+    });
+  // The arrow runs from above the first column to just short of the badge, bowed upwards. It is then
+  // lifted as a whole until its stroke and head clear every painted readout and every column group,
+  // the first and last categories included, checked along the curve that is actually drawn.
   let arrow: [number, number][] = [];
   if (rows.length >= 2 && badgeBlock?.lines[0]) {
     const tail: [number, number] = [mainX(0), ceiling(0)];
@@ -1008,23 +1067,11 @@ function growthSweep(input: GraphicBuildInput): GraphicBuildResult {
       const a: [number, number] = [tail[0], tail[1] - lift];
       const b: [number, number] = [headX, badgeY - lift];
       const bow = GROWTH.bow * Math.hypot(b[0] - a[0], b[1] - a[1]);
-      return flattenCubics(a, [[[along(a[0], b[0], 0.35), along(a[1], b[1], 0.35) - bow], [along(a[0], b[0], 0.7), along(a[1], b[1], 0.7) - bow], b]], 18);
+      return flattenCubics(a, [[[along(a[0], b[0], 0.35), along(a[1], b[1], 0.35) - bow], [along(a[0], b[0], 0.7), along(a[1], b[1], 0.7) - bow], b]], 24);
     };
-    const yAtX = (points: readonly [number, number][], x: number) => {
-      for (let k = 1; k < points.length; k++) {
-        const [ax, ay] = points[k - 1]!;
-        const [bx, by] = points[k]!;
-        if ((x - ax) * (x - bx) <= 0 && bx !== ax) return along(ay, by, (x - ax) / (bx - ax));
-      }
-      return Number.NEGATIVE_INFINITY;
-    };
-    let lift = 0;
-    const probe = build(0);
-    for (let order = 1; order < last; order++) {
-      const half = (readouts[order]!.lines[0]?.width ?? 0) / 2;
-      for (const x of [mainX(order) - half, mainX(order), mainX(order) + half]) lift = Math.max(lift, yAtX(probe, x) - ceiling(order));
-    }
     if (headX > tail[0] + 40 * u) {
+      const probe = build(0);
+      const lift = arrowLift(f, probe, arrowObstacles());
       arrow = build(lift);
       badgeY -= lift;
     }

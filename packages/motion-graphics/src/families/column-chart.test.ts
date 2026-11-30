@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Measure, Piece } from "@narriflow/caption-scene";
+import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
 import { motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { phases } from "../kit";
@@ -9,7 +9,8 @@ import { phases } from "../kit";
  * reading hold (also for sparse fields and at one second), every entered comparison and third-series
  * value is drawn and printed in every layout, clamped geometry prints its clamped value, the stacked
  * total is the sum of the entered segments, the staircase total is the entered value, and a row
- * collapses only when its label and all three values are blank.
+ * collapses only when its label and all three values are blank. The growth arrow clears every
+ * readout at every 60 fps frame, and the shared title keeps a word whole when it fits at a smaller size.
  */
 
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
@@ -108,5 +109,106 @@ describe("column-chart", () => {
     const gone = pieces(soft, BLANK_ROW(3));
     expect(texts(gone)).not.toContain("#3");
     expect(ids(gone).filter((name) => name.startsWith("bar:"))).toHaveLength(3);
+  });
+
+  test("the growth arrow's stroke and head clear every readout at every 60 fps frame", () => {
+    const shapes: Record<string, string>[] = [
+      { bar1Value: "80", bar2Value: "60", bar3Value: "40", bar4Value: "20" },
+      { bar1Value: "20", bar2Value: "40", bar3Value: "60", bar4Value: "80" },
+      { bar1Value: "30", bar2Value: "90", bar3Value: "10", bar4Value: "70" },
+      { unit: "views", bar1Value: "999999999999", bar2Value: "123456789012", bar3Value: "7", bar4Value: "400000" },
+      { unit: "$", bar1Value: "1200", bar2Value: "3400", bar3Value: "900", bar4Value: "5600" },
+      { ...BLANK_ROW(2), ...BLANK_ROW(3), bar1Value: "90", bar4Value: "10" },
+      { bar1Value: "-20", bar2Value: "0", bar3Value: "60", bar4Value: "1", bar1Compare: "12", bar3Extra: "-8", bar4Extra: "70" },
+      { bar1Value: "20", bar2Value: "30", bar3Value: "40", bar4Value: "50", bar1Extra: "90", bar2Extra: "95", bar3Extra: "99", bar4Extra: "90" },
+      { unit: "km/h", bar1Value: "123456", bar2Value: "7", bar3Value: "98765", bar4Value: "12" },
+    ];
+    const canvases = [
+      { width: 1080, height: 1920 },
+      { width: 1080, height: 1080 },
+      { width: 1920, height: 1080 },
+    ];
+    const near = (x: number, y: number, box: Box) => Math.hypot(Math.max(box.x1 - x, 0, x - box.x2), Math.max(box.y1 - y, 0, y - box.y2));
+    const crossings: string[] = [];
+    for (const canvas of canvases) {
+      for (const toMs of [1000, 4000]) {
+        for (const fields of shapes) {
+          const result = buildMotionGraphic(
+            { id: "g", templateId: id("growth-sweep"), centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: {} },
+            { canvas, measure, fromMs: 0, toMs, zBase: 0 },
+          )!;
+          const list = result.pieces;
+          const readouts = list.filter((piece) => piece.kind === "text" && /^mg:g:value:/.test(piece.id));
+          const chunks = list.filter((piece) => piece.kind === "shape" && /^mg:g:arrow:\d+$/.test(piece.id));
+          const head = list.find((piece) => piece.id === "mg:g:arrow:head");
+          expect(chunks.length > 0).toBe(true);
+          // Every point of each chunk's stroke centre line, 1 px apart.
+          const strokes = chunks.map((piece) => {
+            const points = piece.kind === "shape" ? piece.path.flatMap((command) => (command[0] === "M" || command[0] === "L" ? [[command[1], command[2]] as const] : [])) : [];
+            const dense: (readonly [number, number])[] = [];
+            points.forEach((point, k) => {
+              const previous = points[k - 1];
+              if (!previous) {
+                dense.push(point);
+                return;
+              }
+              const steps = Math.max(1, Math.ceil(Math.hypot(point[0] - previous[0], point[1] - previous[1])));
+              for (let step = 1; step <= steps; step++) dense.push([previous[0] + ((point[0] - previous[0]) * step) / steps, previous[1] + ((point[1] - previous[1]) * step) / steps]);
+            });
+            return { piece, dense, half: piece.kind === "shape" ? (piece.stroke?.widthPx ?? 0) / 2 : 0 };
+          });
+          const shown = (piece: Piece, t: number) => t >= piece.fromMs && t < piece.toMs && evaluatePiece(piece, t).visible && evaluatePiece(piece, t).o > 0.002;
+          for (let t = 0; t < toMs; t += 1000 / 60) {
+            for (const text of readouts) {
+              if (!shown(text, t)) continue;
+              const box = pieceBounds(text, t, measure);
+              if (!box) continue;
+              for (const stroke of strokes) {
+                if (!shown(stroke.piece, t)) continue;
+                if (stroke.dense.some(([x, y]) => near(x, y, box) < stroke.half)) crossings.push(`${canvas.width}x${canvas.height} ${toMs}ms ${JSON.stringify(fields)} @${Math.round(t)} ${stroke.piece.id} × ${text.id}`);
+              }
+              const headBox = head && shown(head, t) ? pieceBounds(head, t, measure) : null;
+              if (headBox && headBox.x1 < box.x2 && box.x1 < headBox.x2 && headBox.y1 < box.y2 && box.y1 < headBox.y2) crossings.push(`${canvas.width}x${canvas.height} ${toMs}ms ${JSON.stringify(fields)} @${Math.round(t)} head × ${text.id}`);
+            }
+          }
+        }
+      }
+    }
+    expect([...new Set(crossings)].slice(0, 20)).toEqual([]);
+  });
+
+  describe("the shared title keeps whole words", () => {
+    /** "M" at 0.896 em (25 fit 716.8 px at the 32 px floor, not at 44 px), "W" at 1.2 em, others 0.55 em. */
+    const wide: Measure = (text, _face, sizePx) => ({
+      advance: [...text].reduce((sum, char) => sum + (char === "M" ? 0.896 : char === "W" ? 1.2 : /\p{Script=Han}/u.test(char) ? 1 : 0.55), 0) * sizePx,
+      inkTop: -0.72 * sizePx,
+      inkBottom: 0.2 * sizePx,
+      ascent: 1.1 * sizePx,
+      descent: 0.3 * sizePx,
+    });
+    const title = (variant: string, text: string) => {
+      const result = buildMotionGraphic(
+        { id: "g", templateId: id(variant), centerX: 50, centerY: 50, scale: 1, fields: { title: text }, images: {}, fonts: {}, colours: {} },
+        { canvas: { width: 1080, height: 1920 }, measure: wide, fromMs: 0, toMs: 4000, zBase: 0 },
+      )!;
+      return result.pieces.flatMap((piece) => (piece.kind === "text" && /^mg:g:title:/.test(piece.id) ? [piece] : []));
+    };
+
+    test("a word that fits at a smaller allowed size shrinks instead of splitting, in every layout", () => {
+      for (const template of TEMPLATES) {
+        const lines = title(template.id.replace("column-chart-", ""), "M".repeat(25));
+        expect(lines.map((line) => line.text)).toEqual(["M".repeat(25)]);
+        expect(lines[0]!.sizePx).toBeCloseTo(32, 5);
+      }
+    });
+
+    test("a word too long even at the floor still breaks and truncates; Han text still wraps by character", () => {
+      const lines = title("soft-column-chart", "W".repeat(40));
+      expect(lines).toHaveLength(2);
+      expect(lines[1]!.text.endsWith("…")).toBe(true);
+      const han = title("soft-column-chart", "这是一个关于剪辑的非常好的问题吗这是一个关于剪辑的非常好的问题吗");
+      expect(han).toHaveLength(2);
+      expect(han[0]!.sizePx).toBeCloseTo(44, 5);
+    });
   });
 });
