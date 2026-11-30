@@ -26,6 +26,7 @@ import {
   mutedText,
   needlePath,
   neutralTrack,
+  numberText,
   outroSpan,
   panel,
   phases,
@@ -77,6 +78,20 @@ type Point = { readonly x: number; readonly y: number };
 
 /** A field's text and number; a blank field has neither. */
 const field = (input: GraphicBuildInput, key: string): ResolvedGraphicField => input.fields[key] ?? { kind: "text", text: "", number: null };
+
+/**
+ * A score field clamped to 0..100, so the readout and its count-up print the value the geometry
+ * draws. An in-range score keeps its text exactly as typed; an out-of-range one is reprinted at the
+ * bound with its own prefix, suffix, decimals and grouping. A blank or non-numeric field is unchanged.
+ */
+function scoreField(raw: ResolvedGraphicField): ResolvedGraphicField {
+  const parsed = raw.number;
+  if (!parsed) return raw;
+  const value = Math.min(100, Math.max(0, parsed.value));
+  if (value === parsed.value) return raw;
+  const number = { ...parsed, value };
+  return { ...raw, text: numberText(number, value), number };
+}
 const filled = (text: string) => text.trim() !== "";
 
 interface Ctx {
@@ -115,8 +130,8 @@ function context(input: GraphicBuildInput): Ctx {
   const ink = input.colours.text!;
   const accent = input.colours.accent!;
   const panelColour = input.colours.panel!;
-  const value = field(input, "value");
-  const cmpValue = field(input, "comparisonValue");
+  const value = scoreField(field(input, "value"));
+  const cmpValue = scoreField(field(input, "comparisonValue"));
   const cmpLabel = field(input, "comparisonLabel").text;
   return {
     input,
@@ -351,8 +366,15 @@ function stack(rows: readonly { readonly height: number; readonly gap: number }[
 /** The lit marks of a discrete dial: at least one for any score above zero. */
 const litCount = (ratio: number, count: number) => (ratio > 0 ? Math.max(1, Math.min(count, Math.round(ratio * count))) : 0);
 
-/** Colour frames lighting a mark at `at`: idle until then, the accent a moment later. */
-const lightAt = (c: Ctx, at: number, idle: string, lit: string): ColourFrames => [[c.input.fromMs, idle], [at, idle], [at + Math.min(90, c.sweep.durMs * 0.2), lit, "out"]];
+/**
+ * Colour frames lighting a mark by `at`: idle until a moment before, fully lit at `at` (never later
+ * than the intro's end), so the colour holds still through the reading hold.
+ */
+const lightAt = (c: Ctx, at: number, idle: string, lit: string): ColourFrames => {
+  const end = Math.min(at, c.ph.introEnd);
+  const start = Math.max(c.input.fromMs, end - Math.min(90, c.sweep.durMs * 0.2));
+  return [[c.input.fromMs, idle], [start, idle], [end, lit, "out"]];
+};
 
 // ─── radial-score-goal-checkpoint ──────────────────────────────────────────
 
@@ -793,7 +815,7 @@ function moodCheckpoint(input: GraphicBuildInput): GraphicBuildResult {
       [c.dialExit.startMs + c.dialExit.durMs, 0, "in"],
     ];
     const track: Track = { x: [[input.fromMs, at.x]], y: [[input.fromMs, at.y]], sx: grow, sy: grow };
-    const turn = (idle: string, lit: string): Partial<Track> => (chosen ? { colour: lightAt(c, landed, idle, lit) } : {});
+    const turn = (idle: string, lit: string): Partial<Track> => (chosen ? { colour: lightAt(c, landed + Math.min(90, c.sweep.durMs * 0.2), idle, lit) } : {});
     pieces.push({ id: `face:${index}`, kind: "shape", z: Z.track, fromMs: input.fromMs, toMs: input.toMs, track: { ...track, ...turn(c.idle, c.accent) }, path: ellipsePath(0, 0, faceR), fill: { colour: c.idle } });
     pieces.push({ id: `face:${index}:features`, kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: { ...track, ...turn(featureInk, contrastText(c.accent)) }, path: faceFeatures(index, faceR), fill: { colour: featureInk } });
   }
