@@ -81,6 +81,7 @@ const FAMILY_REST_BUDGET_U: Readonly<Record<string, { readonly width: number; re
   "action-button": { width: 960, height: 480 },
   "handle-tag": { width: 860, height: 480 },
   "social-actions": { width: 900, height: 480 },
+  "award-badge": { width: 900, height: 480 },
 };
 
 const familyOf = (template: GraphicTemplateSpec) => findMotionGraphicFamily(template.family)!;

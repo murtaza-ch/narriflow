@@ -28,6 +28,11 @@ import { socialActions } from "./social-actions";
 import { messageSequence } from "./message-sequence";
 import { chapterTitle } from "./chapter-title";
 import { deviceFrame } from "./device-frame";
+import { ratingDetail } from "./rating-detail";
+import { quoteFrame } from "./quote-frame";
+import { offerTag } from "./offer-tag";
+import { arrowNote } from "./arrow-note";
+import { awardBadge } from "./award-badge";
 import { statCounter } from "./stat-counter";
 import { radialScore } from "./radial-score";
 import { progressTrack } from "./progress-track";
@@ -73,4 +78,9 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   messageSequence,
   chapterTitle,
   deviceFrame,
+  ratingDetail,
+  quoteFrame,
+  offerTag,
+  arrowNote,
+  awardBadge,
 ];
