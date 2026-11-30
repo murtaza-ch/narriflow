@@ -608,6 +608,14 @@ function computeBlursOutsideSimilarity(piece: Piece): boolean {
 }
 
 /**
+ * Whether a piece's stacks need the canvas-sized wrapper: for a clip, or for a blur that must be applied outside a
+ * non-similarity pose. Otherwise a stack is just its posed container (`StackView`).
+ */
+export function stackNeedsWrapper(piece: Piece): boolean {
+  return piece.clip !== undefined || blursOutsideSimilarity(piece);
+}
+
+/**
  * The element stacks of layers in paint order: consecutive layers of one piece share a stack (one pose, one clip, as
  * the piece's layers did before ticket 11), so a stack is split only where another piece's layer comes between
  * (equal-z shadows and strokes) or where the piece needs a screen-space blur per layer.
@@ -695,7 +703,7 @@ const StackView = memo(function StackView({ piece, index, layers, face, measure,
     content = layerIndexes.map((at) => <ShapeLayer key={at} piece={piece as ShapePiece} layer={specs[at]!} scale={scale} layerIndex={at} />);
   }
   // The canvas-sized wrapper exists only for a clip or a screen-space blur; otherwise the posed container is the stack.
-  if (piece.clip === undefined && !blursOutsideSimilarity(piece)) {
+  if (!stackNeedsWrapper(piece)) {
     return (
       <div data-scene-piece={index} data-scene-container style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0", visibility: "hidden" }}>
         {content}
@@ -872,7 +880,9 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
         const piece = scene.pieces[pieceIndex]!;
         return (
           <StackView
-            key={`${piece.id}\0${layerIndexes.join(",")}`}
+            // The wrapper mode is part of the stack's identity: a rebuilt piece that gains or loses a clip or a
+            // screen-space blur switches DOM shape, so it remounts instead of keeping the other shape's root and styles.
+            key={`${piece.id}\0${layerIndexes.join(",")}\0${stackNeedsWrapper(piece) ? "wrapped" : "compact"}`}
             piece={piece}
             index={pieceIndex}
             layers={layerIndexes.join(",")}

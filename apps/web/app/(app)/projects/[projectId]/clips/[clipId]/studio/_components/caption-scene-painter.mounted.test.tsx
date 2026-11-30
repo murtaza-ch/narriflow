@@ -107,3 +107,79 @@ describe("an image layer when its URL arrives at a held playhead", () => {
   });
 });
 
+describe("a rebuilt piece that switches between compact and wrapped stacks keeps its pose", () => {
+  /** The stack's total translation (root, then its inner container when wrapped), display px, and whether it is wrapped. */
+  const poseOf = (host: { querySelector(selector: string): unknown }) => {
+    const root = host.querySelector('[data-scene-piece="0"]') as HTMLElement;
+    const translate = (element: HTMLElement | null) => {
+      const match = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(element?.style.transform ?? "");
+      return match ? [Number(match[1]), Number(match[2])] : [0, 0];
+    };
+    const compact = root.dataset.sceneContainer !== undefined;
+    const inner = compact ? null : (root.firstElementChild as HTMLElement);
+    const [rx, ry] = translate(root);
+    const [ix, iy] = translate(inner);
+    return { compact, rootTransform: root.style.transform, x: rx! + ix!, y: ry! + iy!, visible: root.style.visibility };
+  };
+
+  async function run(first: Piece, second: Piece, at: (ms: number) => { x: number; y: number }) {
+    const { createElement, act } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { CaptionSceneLayers } = await import("./caption-scene-painter");
+    let time = 1;
+    const listeners = new Set<() => void>();
+    const timeSource = { getSnapshot: () => time, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); } };
+    const host = win.document.createElement("div");
+    win.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    const render = (piece: Piece) => createElement(CaptionSceneLayers, { built: { scene: { pieces: [piece] }, measure, language: null }, canvas: { width: 1080, height: 1920 }, scale: 0.5, timeSource });
+    const states: { label: string; compact: boolean; rootTransform: string; x: number; y: number; visible: string; want: { x: number; y: number } }[] = [];
+    const record = (label: string) => states.push({ label, ...poseOf(host), want: at(time * 1000) });
+    await act(async () => root.render(render(first)));
+    record("first");
+    await act(async () => root.render(render(second)));
+    record("switched at a held playhead");
+    await act(async () => {
+      time = 1.1;
+      for (const listener of [...listeners]) listener();
+    });
+    record("after a tick");
+    await act(async () => root.unmount());
+    return states;
+  }
+
+  const moving = (extra: Partial<Extract<Piece, { kind: "shape" }>> = {}): Piece =>
+    square("same", 0, 6000, { track: { x: [[0, 300], [6000, 600]], y: [[0, 400]] }, ...extra });
+  // Display px at scale 0.5 of the moving piece's pivot.
+  const movingAt = (ms: number) => ({ x: (300 + (300 * ms) / 6000) * 0.5, y: 200 });
+  const clip = { x1: [[0, 0]], y1: [[0, 0]], x2: [[0, 500]], y2: [[0, 600]] } as const;
+  const check = (states: Awaited<ReturnType<typeof run>>, wrapped: [boolean, boolean]) => {
+    const problems = states.flatMap((state, at) => {
+      const out: string[] = [];
+      if (Math.abs(state.x - state.want.x) > 0.01 || Math.abs(state.y - state.want.y) > 0.01) out.push(`${state.label}: at (${state.x}, ${state.y}), want (${state.want.x}, ${state.want.y})`);
+      const shouldWrap = at === 0 ? wrapped[0] : wrapped[1];
+      if (state.compact === shouldWrap) out.push(`${state.label}: ${state.compact ? "compact" : "wrapped"} stack`);
+      if (!state.compact && state.rootTransform !== "") out.push(`${state.label}: the wrapper carries a pose (${state.rootTransform})`);
+      if (state.visible !== "visible") out.push(`${state.label}: not visible`);
+      return out;
+    });
+    expect(problems).toEqual([]);
+  };
+
+  test("a clip added: compact to wrapped", async () => {
+    check(await run(moving(), moving({ clip }), movingAt), [false, true]);
+  });
+
+  test("a clip removed: wrapped to compact", async () => {
+    check(await run(moving({ clip }), moving(), movingAt), [true, false]);
+  });
+
+  test("a blur that comes to need screen space (unequal scales) and back", async () => {
+    // One layer (a fill with a track blur), so only the wrapper mode changes, not the stack's layers.
+    const uniform = moving({ track: { x: [[0, 300], [6000, 600]], y: [[0, 400]], sx: [[0, 2]], sy: [[0, 2]], blur: [[0, 3]] } });
+    const unequal = moving({ track: { x: [[0, 300], [6000, 600]], y: [[0, 400]], sx: [[0, 3]], sy: [[0, 1]], blur: [[0, 3]] } });
+    check(await run(uniform, unequal, movingAt), [false, true]);
+    check(await run(unequal, uniform, movingAt), [true, false]);
+  });
+});
+
