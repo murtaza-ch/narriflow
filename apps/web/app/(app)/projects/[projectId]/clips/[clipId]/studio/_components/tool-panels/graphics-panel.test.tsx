@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
+import { createApiRuntime } from "@narriflow/api-client/core";
 import { system } from "@narriflow/ui/theme";
 import {
   MOTION_GRAPHIC_FIELD_MAX_CHARS,
@@ -22,6 +23,12 @@ type Setter = (update: (prev: StudioEdits) => StudioEdits, coalesceKey?: string)
 
 let fields: Record<string, unknown> = {};
 mock.module("../studio-shell", () => ({ useStudio: () => fields }));
+// Image fields (avatars, photos) read the shared API runtime. No Workspace is selected, so a slot renders but never uploads.
+const apiRuntime = createApiRuntime({ baseUrl: "https://api.test", getToken: async () => null });
+mock.module("../../../../../../../../_components/api-provider", () => ({
+  useApiRuntime: () => apiRuntime,
+  useWorkspaceScope: () => null,
+}));
 // A graphic's rest box, as the loaded programs would build it: 20% of the frame tall about its centre (`restBoxes` off:
 // the programs have not loaded). The caption reach is measured from the layers it is given (`caption-reach.test.ts`
 // covers Scene Styles; `captionsMeasurable` off: no preview build yet); the cuts it receives are logged. Both readers are
