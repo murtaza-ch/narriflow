@@ -10,7 +10,7 @@ import {
   captionEmojisSchema,
   type CaptionEmojiRef,
 } from "./caption-emojis";
-import { logoPositionSchema } from "./logo-position";
+import { logoCenterSchema, logoPositionSchema } from "./logo-position";
 import {
   sourceRangeToEdited,
   sourceToEdited,
@@ -427,6 +427,8 @@ export const studioLogoSchema = z.object({
   position: logoPositionSchema.nullable().default(null),
   opacity: z.number().int().min(10).max(100).nullable().default(null),
   scalePct: z.number().int().min(5).max(40).nullable().default(null),
+  /** A free placement for this clip; set, it wins over `position` and the snapshot. */
+  center: logoCenterSchema.nullable().default(null),
 });
 
 const STUDIO_LOGO_DEFAULT = {
@@ -434,6 +436,7 @@ const STUDIO_LOGO_DEFAULT = {
   position: null,
   opacity: null,
   scalePct: null,
+  center: null,
 } as const;
 
 // Per-clip canvas background (vizard-parity.md Phase C item 2): when enabled,
@@ -814,6 +817,8 @@ export function studioEditsEqual(
     left.logo.position === right.logo.position &&
     left.logo.opacity === right.logo.opacity &&
     left.logo.scalePct === right.logo.scalePct &&
+    left.logo.center?.xPct === right.logo.center?.xPct &&
+    left.logo.center?.yPct === right.logo.center?.yPct &&
     left.background.mode === right.background.mode &&
     left.background.color === right.background.color &&
     left.background.imageUrl === right.background.imageUrl &&

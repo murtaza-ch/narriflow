@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo, type DemoScript } from "./demo";
 import { countUpText, parseNumberInWord } from "./detect";
 import { BULLETIN_DEMO, bulletinCounter, bulletinPlateOutAt, bulletinPlateVisible, bulletinProgram } from "./templates/bulletin";
-import { evaluatePiece, pieceBounds, type Piece, type ShapePiece, type TextPiece } from "./scene";
+import { evaluatePiece, pieceBounds, type Measure, type Piece, type ShapePiece, type TextPiece } from "./scene";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 const COLOURS = { primary: "#FFFFFF", highlight: "#FF4B2B", accent: "#141519", shadow: "#000000" };
 const inputFor = (cues: ReturnType<typeof demoCues>["cues"], overrides = {}) => sceneInput(cues, { anchor: { xPct: 50, yPct: (1320 / 1920) * 100 }, colours: COLOURS, ...overrides });
-const { cues } = demoCues(BULLETIN_DEMO);
+// The sample's formulas hold where a cue's tail after its last word is at least the 200 ms exit (a shorter tail compresses it).
+const { cues } = demoCues({ ...BULLETIN_DEMO, options: { ...BULLETIN_DEMO.options, cueGap: 200 } });
 const scene = bulletinProgram.build(inputFor(cues));
 const of = (cue: number, name: string) => scene.pieces.find((piece) => piece.id === `bulletin:${cue}:${name}`);
 const shape = (cue: number, name: string) => of(cue, name) as ShapePiece;
@@ -211,6 +212,15 @@ describe("Bulletin motion, against the sample's own formulas", () => {
     }
   });
 
+  test("a cue whose last word is spoken to its end leaves nothing alive past it", () => {
+    for (const base of cues) {
+      const last = Math.max(...base.words.map((word) => word.endMs));
+      const pieces = bulletinProgram.build(inputFor([{ ...base, endMs: last }])).pieces;
+      expect(pieces.length).toBeGreaterThan(0);
+      expect(Math.max(...pieces.map((piece) => piece.toMs))).toBeLessThanOrEqual(last);
+    }
+  });
+
   test("a newer cue paints over an older one: its pieces sit in a higher z band", () => {
     const z = (cue: number) => Math.min(...scene.pieces.filter((piece) => cueNo(piece) === cue).map((piece) => piece.z));
     expect(z(1)).toBeGreaterThan(Math.max(...scene.pieces.filter((piece) => cueNo(piece) === 0).map((piece) => piece.z)));
@@ -326,6 +336,26 @@ describe("Bulletin edge cases", () => {
     const { pieces } = build({ lines: ["یہ:m بہت:b اچھا:h@600 ہے:m"], language: "ur" } as DemoScript);
     const x = (name: string) => at(pieces.find((piece) => piece.id === `bulletin:0:${name}`), 900).x;
     expect(x("w0")).toBeGreaterThan(x("w1"));
+  });
+
+  test("the hero plate grows only for ink that passes its 28 px bottom pad", () => {
+    // A measure whose hero word reaches `below` px under the baseline; every other text is the fake measure's.
+    const reaching = (below: number): Measure => (text, face, sizePx, ls, upload) => {
+      const base = fakeMeasure(text, face, sizePx, ls, upload);
+      return text === "PRICING" ? { ...base, inkBottom: below } : base;
+    };
+    const heroPlate = (below: number) => {
+      const pieces = bulletinProgram.build(inputFor(cues, { measure: reaching(below) })).pieces;
+      const plate = pieces.find((piece) => cueNo(piece) === 2 && piece.kind === "shape" && (piece as ShapePiece).fill?.colour === "#FF4B2B") as ShapePiece;
+      return { height: plate.path.reduce((max, cmd) => (cmd[0] === "L" ? Math.max(max, cmd[2]) : max), 0), pieces };
+    };
+    const drawn = heroPlate(0);
+    expect(drawn.height).toBeCloseTo(26 + Math.round(0.72 * 132) + 28, 6);
+    // A descender inside the pad (Q, brackets, a comma) leaves the whole cue as drawn.
+    expect(heroPlate(27).pieces).toEqual(drawn.pieces);
+    expect(heroPlate(28).pieces).toEqual(drawn.pieces);
+    // Past the pad the plate ends 8 px under the ink.
+    expect(heroPlate(60).height).toBeCloseTo(drawn.height + (60 - 28 + 8), 6);
   });
 
   test("the size scale scales the block about its anchor", () => {

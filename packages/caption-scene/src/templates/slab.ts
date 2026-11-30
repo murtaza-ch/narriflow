@@ -5,6 +5,7 @@ import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount, sceneSampl
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Box, type Clip, type Piece, type ShapePiece, type TextPiece, type Track, mixColour } from "../scene";
 import { rectPath } from "../shapes";
 import { hasTwoPaintedFrames, speechLaneSpace, speechWindows } from "./speech-layout";
@@ -80,11 +81,29 @@ const RULE_MS = 240;
 const BULLET = 30;
 const BULLET_GAP = 14;
 const SHADOW_PAD = 36;
-const INK = "#101014";
+/** The dark text on a slab (and on a light key slab). */
+const INK: SceneExtraColour = { id: "slab-text", label: "Text on slabs", default: "#101014" };
 const MINT = "#7CF0C8";
 const BLUE = "#4C6CF5";
 const SIMPLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Common}\p{Script=Inherited}]+$/u;
 const PICTO = /\p{Extended_Pictographic}/u;
+
+const ELEMENTS = sceneElements([
+  { id: "slabs", label: "Slabs" },
+  { id: "key-slab", label: "Key slab" },
+  { id: "flash", label: "Flash" },
+  { id: "scan", label: "Scan bar" },
+  { id: "rule", label: "Rule" },
+  { id: "bullet", label: "Bullet" },
+]);
+const { element } = ELEMENTS;
+
+export const SLAB_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Slabs and text", highlight: "Key slab", accent: "Alternate key slab and bars", shadow: "Text shadow" },
+  extraColours: [INK],
+};
 
 interface Cell {
   /** The word's index in its cue. */
@@ -140,6 +159,8 @@ interface Ctx {
 interface Palette {
   readonly key: string;
   readonly keyInk: string;
+  /** The dark text on a plain slab. */
+  readonly ink: string;
   /** The rule, bullet and scan bars. */
   readonly deco: string;
 }
@@ -178,7 +199,7 @@ function layoutCue(cue: SceneCue, input: SceneInput, space: Space): Geo | null {
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
   const words = cue.words.map((word) => {
-    const text = toCaptionUpperCase(word.text, cue.language);
+    const text = sceneCase(input, word.text, (value) => toCaptionUpperCase(value, cue.language));
     return { text, spacing: SIMPLE.test(text) && !PICTO.test(text) ? TRACKING : 0, hero: word.role === "hero" };
   });
   const maxW = Math.min((space.safe.x2 - space.safe.x1) / KICK, COLUMN * u);
@@ -236,7 +257,7 @@ function layoutCue(cue: SceneCue, input: SceneInput, space: Space): Geo | null {
 }
 
 /** Black ink on a light key colour, white on a dark one. */
-const inkOn = (colour: string) => (captionColourContrast(colour, "#FFFFFF") >= 3 ? "#FFFFFF" : INK);
+const inkOn = (colour: string, ink: string) => (captionColourContrast(colour, "#FFFFFF") >= 3 ? "#FFFFFF" : ink);
 
 function flashOpacity(plate: string, ink: string): number {
   let low = 0;
@@ -348,8 +369,9 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
         fill: { colour: cell.hero ? palette.key : input.colours.primary },
         ...(cell.hero ? { origin: { dx: pivotX - cell.x, dy: pivotY - slabTop } } : {}),
       };
-      const hasSlab = hasTwoPaintedFrames(slab, input);
-      if (hasSlab) pieces.push(slab);
+      // A hidden slab is never drawn: its word then takes the bare-footage ink and shadow, as a slab too short to paint does.
+      const hasSlab = !ELEMENTS.hidden(input, cell.hero ? "key-slab" : "slabs") && hasTwoPaintedFrames(slab, input);
+      if (hasSlab) pieces.push({ ...slab, element: element(cell.hero ? "key-slab" : "slabs") });
 
       if (hasSlab && cell.hero && kickDur > 0 && flashAlpha >= 0.04) {
         const flashDur = Math.min(FLASH_MS, kickDur);
@@ -361,6 +383,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
             clip: clipOf(lo, hi, "lead", () => 1, null, top - 14 * u * f, top + rowH + 14 * u * f, landing, flashEnd, []),
             path: rectPath(0, 0, cell.w, slabH), fill: { colour: "#FFFFFF" },
             origin: { dx: pivotX - cell.x, dy: pivotY - slabTop },
+            element: element("flash"),
           });
         }
       }
@@ -370,7 +393,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
         id: `slab:${n}:w${cell.at}`, kind: "text", z: z + 4, fromMs: rev0, toMs,
         track: cell.hero ? { x: [[rev0, pivotX]], y: [[rev0, pivotY]], ...kick } : { x: [[rev0, textX]], y: [[rev0, baseline]] },
         clip: clipOf(lo, hi, "lead", inkReveal, front, top - 0.4 * rowH, top + 1.4 * rowH, rev0, toMs, edges),
-        text: cell.text, face: FACE, sizePx: size, letterSpacingEm: cell.spacing, fill: hasSlab ? (cell.hero ? palette.keyInk : INK) : input.colours.primary, anchor: "baseline-left", language: cue.language,
+        text: cell.text, face: FACE, sizePx: size, letterSpacingEm: cell.spacing, fill: hasSlab ? (cell.hero ? palette.keyInk : palette.ink) : input.colours.primary, anchor: "baseline-left", language: cue.language,
         ...(!hasSlab ? { shadows: [{ dx: 0, dy: 3 * u * f, blur: 3 * u * f, colour: input.colours.shadow, alpha: 0.75 }] } : {}),
         ...(cell.hero ? { origin: { dx: pivotX - textX, dy: pivotY - baseline } } : {}),
       });
@@ -434,6 +457,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
           track: { x: sampled((t) => frontX(retract(t)), barFrom, barTo, [retractAt, retractAt + retractDur], 0.4), y: [[barFrom, top + SLAB_INSET * u * f]] },
           clip: { x1: [[barFrom, runLo]], x2: [[barFrom, runHi]], y1: [[barFrom, top - 4 * u * f]], y2: [[barFrom, top + rowH + 4 * u * f]] },
           path: rectPath(0, 0, barW, slabH), origin: { dx: barW / 2, dy: 0 }, fill: { colour: palette.deco },
+          element: element("scan"),
         });
       });
     }
@@ -465,6 +489,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
       track: { x: [[ruleFrom, ruleLo]], y: [[ruleFrom, ruleTop]] },
       clip: clipOf(ruleLo, ruleHi, "trail", ruleReveal, front, ruleTop - 2, ruleTop + ruleH + 2, ruleFrom, ruleTo, [ruleFrom, ruleFrom + ruleDur, exitAt(lastIndex), exitAt(lastIndex) + exitDur]),
       path: rectPath(0, 0, ruleWidth, ruleH), fill: { colour: palette.deco },
+      element: element("rule"),
     });
   }
 
@@ -487,6 +512,7 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, palette: Palet
       id: `slab:${n}:bullet`, kind: "shape", z: z + 5, fromMs: decoFrom, toMs: bulletTo,
       track: { x: [[decoFrom, bulletX]], y: [[decoFrom, first.top + dy + first.height / 2]], sx: scale, sy: scale, rz: [[decoFrom, diamond ? 45 : 0]] },
       path: rectPath(0, 0, bulletSize, bulletSize), origin: { dx: bulletSize / 2, dy: bulletSize / 2 }, fill: { colour: palette.deco },
+      element: element("bullet"),
     });
   }
 
@@ -513,7 +539,8 @@ export const slabProgram: SceneProgram = {
       const ctx: Ctx = { input, u: space.u, fps, frameMs: 1000 / sceneSampleRate(fps), space: lane };
       const hero = cue.words.some((word) => word.role === "hero");
       const key = keys[heroCount % keys.length]!;
-      const palette: Palette = { key, keyInk: inkOn(key), deco: hero ? key : keys[(plainCount + 1) % keys.length]! };
+      const ink = sceneColour(input, INK);
+      const palette: Palette = { key, keyInk: inkOn(key, ink), ink, deco: hero ? key : keys[(plainCount + 1) % keys.length]! };
       pieces.push(...buildCue(n, cue, geo, plan, palette, ctx));
       if (hero) heroCount++;
       else plainCount++;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { brandProfileSnapshotSchema, brandTemplateSnapshotSchema, DEFAULT_CAPTION_PRESET } from "@narriflow/validators";
+import { brandProfileSnapshotSchema, brandTemplateSnapshotSchema, DEFAULT_CAPTION_PRESET, type BrandLogo } from "@narriflow/validators";
 import { PENDING_UPLOADS_PREFIX, type BrandActorScope } from "./brand-ownership";
 import {
   BrandProfileLogoError,
@@ -110,14 +110,20 @@ const scope: BrandActorScope = {
 };
 const ownKey = `workspaces/${WORKSPACE}/brand-logos/0b6b1a2e-6a7f-4f0e-9d3c-5a1e2b3c4d5e.svg`;
 const uploadKey = `pending-uploads/brand-logos/workspaces/${WORKSPACE}/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`;
-const logo = { storageKey: ownKey, position: "top-left" as const, opacity: 60, scalePct: 20 };
-const identityWith = (value: typeof logo | null) => ({ primaryColor: "#102A43", secondaryColor: "#F0B429", accentColor: null, logo: value });
+const logo = { storageKey: ownKey, position: "top-left" as const, opacity: 60, scalePct: 20, center: null };
+const identityWith = (value: BrandLogo | null) => ({ primaryColor: "#102A43", secondaryColor: "#F0B429", accentColor: null, logo: value });
 
 describe("the effective brand style", () => {
   test("a look with the profile's logo: captions from the look, logo from the profile", () => {
     const style = effectiveBrandStyle(template, logo)!;
     expect(style).toMatchObject({ templateId: template.id, captionPreset: DEFAULT_CAPTION_PRESET, logoStorageKey: ownKey, logoPosition: "top-left", logoOpacity: 60, logoScalePct: 20 });
     expect(brandTemplateSnapshotSchema.parse(style)).toEqual(style);
+  });
+
+  test("a free logo centre freezes into the style", () => {
+    const style = effectiveBrandStyle(template, { ...logo, center: { xPct: 25, yPct: 60 } })!;
+    expect(style.logoCenter).toEqual({ xPct: 25, yPct: 60 });
+    expect(effectiveBrandStyle(template, logo)!.logoCenter).toBeNull();
   });
 
   test("a logo and no look still freezes a style: no template, the no-template look, the logo", () => {

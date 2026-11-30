@@ -4,6 +4,7 @@ import { clamp, EASES, type Ease, lerp, prog } from "../ease";
 import { exportFrameAtOrAfter, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { balancedRows, rowVisualOrder } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import type { Box, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, polygonPath, roundedRectPath } from "../shapes";
 import { galleryScene, rotatePoint } from "./gallery-layout";
@@ -74,7 +75,7 @@ export const CAPSULE_DEMO: DemoScript = {
   options: { rate: 175, gap: 20, cueGap: 540, tail: 520, lead: 260 },
 };
 
-const FACE = "Gabarito ExtraBold";
+const FACE = "Gabarito ExtraBold" as const;
 const SPACING = -0.01;
 const BODY = 86;
 const SOLO = 114;
@@ -115,6 +116,27 @@ const LATER_ALPHA = 0.35;
 
 const NAVY = "#16286E";
 const WHITE = "#FFFFFF";
+/** The key word's ink on its capsule. */
+const KEY_TEXT: SceneExtraColour = { id: "key-text", label: "Key word text", default: WHITE };
+
+const ELEMENTS = sceneElements([
+  { id: "capsule", label: "Capsule" },
+  { id: "burst", label: "Starburst" },
+  { id: "smiley", label: "Smiley" },
+  { id: "sparkles", label: "Sparkles" },
+  { id: "dashes", label: "Speed dashes" },
+  { id: "blob", label: "Blob" },
+]);
+const { element } = ELEMENTS;
+
+export const CAPSULE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and capsule", highlight: "Coral capsule and burst", accent: "Burst and smiley" },
+  extraColours: [KEY_TEXT],
+  // The navy support text loses its white edge, and with it its contrast, under another outline.
+  locks: ["outline"],
+};
 
 type Key = [number, number, Ease?];
 
@@ -551,8 +573,10 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
     const left = side > 0 ? -r : -(W - r);
     // A one-frame capsule is named as a part of its word, the one name the shared one-frame filter keeps with the word.
     pieces.push(shape(hp.oneFrame ? `w${heroAt}l80` : `w${heroAt}cap`, cf, roundedRectPath(left, -h / 2, W, h, r), track, look.cap, 4, {
-      stroke: { widthPx: rim, colour: WHITE }, shadows: [{ dx: 0, dy: 7 * k, blur: 0, colour: NAVY, alpha: 0.28 }],
+      stroke: { widthPx: rim, colour: WHITE }, shadows: [{ dx: 0, dy: 7 * k, blur: 0, colour: NAVY, alpha: 0.28 }], element: element("capsule"),
     }));
+    // Without its capsule the key word is written like a plain word in the capsule's colour, white keyline included.
+    const bare = ELEMENTS.hidden(ctx.input, "capsule");
     // The word rides the capsule on the same pivot: its anchor sits at the capsule's middle, lines centred on their band.
     const lineH = 1.08 * size;
     const bands = hp.lines.map((line, i) => (i === 0 ? line.inkBottom - line.inkTop : lineH));
@@ -563,8 +587,9 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
       y = baseline;
       const label: TextPiece = {
         id: `${ctx.id}:w${heroAt}${hp.lines.length > 1 ? `l${i}` : ""}`, kind: "text", z: 7, fromMs: cf, toMs: to,
-        text: line.text, face: FACE, sizePx: size, letterSpacingEm: SPACING, fill: WHITE, anchor: "baseline-center", language: cue.language,
+        text: line.text, face: FACE, sizePx: size, letterSpacingEm: SPACING, fill: bare ? look.cap : sceneColour(ctx.input, KEY_TEXT), anchor: "baseline-center", language: cue.language,
         origin: { dx: -mirror(W / 2 - r), dy: -baseline }, track,
+        ...(bare ? { stroke: { widthPx: KEYLINE * size, colour: WHITE } } : {}),
       };
       pieces.push(label);
     }
@@ -575,7 +600,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
     const b0 = beat(s + 10, 380);
     if (b0.ok) {
       const p = at(hp.burst);
-      pieces.push(shape(`w${heroAt}burst`, b0.start, burstPath(hp.burst.R), popTrack(b0, p.x, p.y, 0.15, -26, 0, (q) => outBack(q, BURST_BACK)), look.burst, 2));
+      pieces.push(shape(`w${heroAt}burst`, b0.start, burstPath(hp.burst.R), popTrack(b0, p.x, p.y, 0.15, -26, 0, (q) => outBack(q, BURST_BACK)), look.burst, 2, { element: element("burst") }));
       obstacles.push(around(p.x, p.y, hp.burst.R));
     }
     const b1 = beat(s + 140, 340);
@@ -584,10 +609,10 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
       const sr = hp.smiley.r;
       const pop = popTrack(b1, p.x, p.y, 0.2, -21, -9, EASES.spring);
       pieces.push(
-        shape(`w${heroAt}smile`, b1.start, ellipsePath(0, 0, sr * (26 / 30)), pop, yellow, 8, { stroke: { widthPx: sr * (8 / 30), colour: WHITE } }),
-        shape(`w${heroAt}eyes`, b1.start, [...ellipsePath(-sr * 0.3, -sr * 0.17, sr * 0.12), ...ellipsePath(sr * 0.3, -sr * 0.17, sr * 0.12)], pop, ink, 9),
+        shape(`w${heroAt}smile`, b1.start, ellipsePath(0, 0, sr * (26 / 30)), pop, yellow, 8, { stroke: { widthPx: sr * (8 / 30), colour: WHITE }, element: element("smiley") }),
+        shape(`w${heroAt}eyes`, b1.start, [...ellipsePath(-sr * 0.3, -sr * 0.17, sr * 0.12), ...ellipsePath(sr * 0.3, -sr * 0.17, sr * 0.12)], pop, ink, 9, { element: element("smiley") }),
         shape(`w${heroAt}mouth`, b1.start, [["M", -sr * 0.37, sr * 0.2], ["C", -sr * 0.2, sr * 0.55, sr * 0.2, sr * 0.55, sr * 0.37, sr * 0.2]], pop, null, 9,
-          { stroke: { widthPx: sr * (4 / 30), colour: ink } }),
+          { stroke: { widthPx: sr * (4 / 30), colour: ink }, element: element("smiley") }),
       );
       obstacles.push(around(p.x, p.y, sr));
     }
@@ -595,7 +620,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
       const b = beat(s + 60 + n * 170, 360);
       if (!b.ok) continue;
       const p = at(spark);
-      pieces.push(shape(`w${heroAt}spark${n}`, b.start, curvedSparkle(spark.r), popTrack(b, p.x, p.y, 0.1, -50, 0, outBack), ink, 8));
+      pieces.push(shape(`w${heroAt}spark${n}`, b.start, curvedSparkle(spark.r), popTrack(b, p.x, p.y, 0.1, -50, 0, outBack), ink, 8, { element: element("sparkles") }));
       obstacles.push(around(p.x, p.y, spark.r));
     }
     if (capsuleGroup) {
@@ -621,7 +646,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
     const spot = spots.find((p) => inside(around(p.x, p.y, 1.2 * sr), room) && !obstacles.some((other) => meets(grow(around(p.x, p.y, 1.2 * sr), 4 * u), other)));
     const b = beat(words[Math.min(1, words.length - 1)]!.startMs, 380);
     if (spot && b.ok) {
-      pieces.push(shape("spark", b.start, curvedSparkle(sr), popTrack(b, spot.x, spot.y, 0.1, -60, 0, outBack), coral, 8));
+      pieces.push(shape("spark", b.start, curvedSparkle(sr), popTrack(b, spot.x, spot.y, 0.1, -60, 0, outBack), coral, 8, { element: element("sparkles") }));
       obstacles.push(around(spot.x, spot.y, sr));
     }
   }
@@ -653,7 +678,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
         return roundedRectPath(x, (i - 1) * 0.19 * ref - t / 2, w, t, t / 2);
       });
       const sx = b.still ? [[b.start, 1]] as Key[] : [[b.start, 0.05], [b.end, 1, "out"]] as Key[];
-      pieces.push(shape("dash", b.start, path, { x: [[b.start, spot.x]], y: exitY(b.start, spot.y), sx, o: exitFrames([[b.start, 1]], 1, 0) }, ink, 2));
+      pieces.push(shape("dash", b.start, path, { x: [[b.start, spot.x]], y: exitY(b.start, spot.y), sx, o: exitFrames([[b.start, 1]], 1, 0) }, ink, 2, { element: element("dashes") }));
       obstacles.push({ x1: Math.min(spot.x, spot.x + spot.dir * L), x2: Math.max(spot.x, spot.x + spot.dir * L), y1: spot.y - 0.25 * ref, y2: spot.y + 0.25 * ref });
     }
   }
@@ -688,7 +713,7 @@ export const capsuleProgram = galleryScene("capsule", 1290, (ctx) => {
     const spot = [...order, 4, 5].map((i) => corners[i]!).find((p) => clear(around(p.x, p.y, hw, hh)));
     const b = beat(words.at(-1)!.startMs, 300);
     if (spot && b.ok) {
-      pieces.push(shape("blob", b.start, ellipsePath(0, 0, rx, ry), popTrack(b, spot.x, spot.y, 0.1, 40, tilt, outBack), ink, 2));
+      pieces.push(shape("blob", b.start, ellipsePath(0, 0, rx, ry), popTrack(b, spot.x, spot.y, 0.1, 40, tilt, outBack), ink, 2, { element: element("blob") }));
     }
   }
   return pieces;

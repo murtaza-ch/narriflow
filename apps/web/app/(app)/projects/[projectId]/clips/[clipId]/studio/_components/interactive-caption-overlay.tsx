@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState, useCallback, useEffect, useMemo } from "react";
-import { Box, Flex } from "@chakra-ui/react";
 import { motion, useMotionValue, useReducedMotion } from "framer-motion";
 import { useStudio } from "./studio-shell";
 import { computeSnap, type SnapGuide } from "./snap-guides";
@@ -18,150 +17,10 @@ import { BlockCaptionEmojis, ClassicCaptionEmojis } from "./emoji/cue-caption-em
 import type { ClassicLineSize } from "./emoji/cue-emoji-boxes";
 import type { EmojiFollowingCue } from "./emoji/held-cue-boxes";
 
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-// Handles sit on the selection frame's edge: `left`/`top` are the frame box's
-// own edges, centred on the line by the handle's translate(-50%, -50%).
-const HANDLE_POSITIONS = [
-  { cursor: "nw-resize", style: { top: 0, left: 0 } },
-  { cursor: "n-resize", style: { top: 0, left: "50%" } },
-  { cursor: "ne-resize", style: { top: 0, left: "100%" } },
-  { cursor: "e-resize", style: { top: "50%", left: "100%" } },
-  { cursor: "se-resize", style: { top: "100%", left: "100%" } },
-  { cursor: "s-resize", style: { top: "100%", left: "50%" } },
-  { cursor: "sw-resize", style: { top: "100%", left: 0 } },
-  { cursor: "w-resize", style: { top: "50%", left: 0 } },
-] as const;
-
-// The frame is a 1.5px line drawn 2px outside the object; the handles' box is
-// inset to the middle of that line (-2px + half its width).
-const FRAME_INSET = "-2px";
-const HANDLE_BOX_INSET = "-1.25px";
-
-// ─── Snap Guide Lines ────────────────────────────────────────────────────────
-
-export function SnapGuideLines({ guides }: { guides: SnapGuide[] }) {
-  if (guides.length === 0) return null;
-
-  return (
-    <>
-      {guides.map((g, i) => (
-        <Box
-          key={`${g.axis}-${g.position}-${i}`}
-          position="absolute"
-          {...(g.axis === "x"
-            ? { left: `${g.position}%`, top: 0, bottom: 0, width: "1px" }
-            : { top: `${g.position}%`, left: 0, right: 0, height: "1px" }
-          )}
-          backgroundImage={
-            g.axis === "x"
-              ? "repeating-linear-gradient(to bottom, {colors.studio.accent} 0px, {colors.studio.accent} 4px, transparent 4px, transparent 8px)"
-              : "repeating-linear-gradient(to right, {colors.studio.accent} 0px, {colors.studio.accent} 4px, transparent 4px, transparent 8px)"
-          }
-          pointerEvents="none"
-          zIndex={PREVIEW_Z.snapGuides}
-        />
-      ))}
-    </>
-  );
-}
-
-// ─── Selection frame ─────────────────────────────────────────────────────────
-
-/**
- * The thin accent frame around a canvas object: a faint hairline while hovered,
- * a solid line once selected. Shared by captions and text layers.
- */
-export function SelectionFrame({ selected, hovered }: { selected: boolean; hovered: boolean }) {
-  if (!selected && !hovered) return null;
-  return (
-    <Box
-      position="absolute"
-      inset={FRAME_INSET}
-      borderWidth={selected ? "1.5px" : "1px"}
-      borderColor="studio.accent"
-      opacity={selected ? 1 : 0.6}
-      borderRadius="6px"
-      pointerEvents="none"
-      aria-hidden
-    />
-  );
-}
-
-// ─── Resize Handles ──────────────────────────────────────────────────────────
-
-export function DragResizeHandles({
-  onResizeStart,
-  onResize,
-  onResizeEnd,
-}: {
-  onResizeStart: () => void;
-  onResize: (scale: number) => void;
-  onResizeEnd: () => void;
-}) {
-  const handlePointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-
-      const captionRect =
-        (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
-      const centerX = captionRect.left + captionRect.width / 2;
-      const centerY = captionRect.top + captionRect.height / 2;
-      const initialDist = Math.hypot(
-        e.clientX - centerX,
-        e.clientY - centerY,
-      );
-
-      onResizeStart();
-
-      const handleMove = (me: PointerEvent) => {
-        const currentDist = Math.hypot(
-          me.clientX - centerX,
-          me.clientY - centerY,
-        );
-        const scale = currentDist / Math.max(initialDist, 1);
-        onResize(scale);
-      };
-
-      const handleUp = () => {
-        window.removeEventListener("pointermove", handleMove);
-        window.removeEventListener("pointerup", handleUp);
-        onResizeEnd();
-      };
-
-      window.addEventListener("pointermove", handleMove);
-      window.addEventListener("pointerup", handleUp);
-    },
-    [onResizeStart, onResize, onResizeEnd],
-  );
-
-  return (
-    <Box position="absolute" inset={HANDLE_BOX_INSET} pointerEvents="none" zIndex={10}>
-      {HANDLE_POSITIONS.map((hp, i) => (
-        // A 20px hit area around a 9px dot: easy to grab, quiet to look at.
-        <Flex
-          key={i}
-          position="absolute"
-          boxSize="20px"
-          align="center"
-          justify="center"
-          pointerEvents="auto"
-          cursor={hp.cursor}
-          style={{ ...hp.style, transform: "translate(-50%, -50%)" }}
-          onPointerDown={handlePointerDown}
-          css={{
-            "& > span": { transition: "background 120ms ease, transform 120ms ease" },
-            "&:hover > span": { background: "var(--chakra-colors-studio-accent)", transform: "scale(1.25)" },
-            "@media (prefers-reduced-motion: reduce)": { "& > span": { transition: "none" } },
-          }}
-        >
-          <Box as="span" boxSize="9px" borderRadius="full" bg="studio.fg" borderWidth="1.5px" borderColor="studio.accent" />
-        </Flex>
-      ))}
-    </Box>
-  );
-}
+// The selection frame, resize handles and snap guides live in `selection-chrome.tsx`, shared with the
+// brand studio's preview; re-exported here for the Studio's other overlays.
+import { DragResizeHandles, SelectionFrame, SnapGuideLines } from "./selection-chrome";
+export { DragResizeHandles, SelectionFrame, SnapGuideLines };
 
 // ─── Main Interactive Overlay ────────────────────────────────────────────────
 

@@ -1,12 +1,13 @@
-import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
+import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, ease, kf, lerp, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { balancedRows, rowsFromRoles, rowVisualOrder } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Box, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type Shadow, type TextMeasure, type TextPiece, type Track } from "../scene";
 import { ellipsePath, pathBounds } from "../shapes";
-import { caps, galleryScene, letterCells } from "./gallery-layout";
+import { galleryScene, letterCells } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 /**
@@ -112,13 +113,27 @@ const SQUISH = 0.04;
 const SQUISH_MS = 170;
 const HOLD_SQUISH_EVERY = 1400;
 
-const INK = "#2A0C5E";
+const INK: SceneExtraColour = { id: "outline", label: "Outlines", default: "#2A0C5E" };
 const SHADE = "#1C0646";
 const SHADE_ALPHA = 0.55;
 const SKY = "#52D4FF";
 const VIOLET = "#8A4DFF";
 const BLUE = "#2F7CFF";
-const DOODLE = "#FFFFFF";
+const DOODLE: SceneExtraColour = { id: "doodles", label: "Doodles", default: "#FFFFFF" };
+
+const ELEMENTS = sceneElements([
+  { id: "splat", label: "Paint splat" },
+  { id: "doodles", label: "Doodles" },
+  { id: "spatter", label: "Spatter" },
+]);
+const { element } = ELEMENTS;
+
+export const SPLAT_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Splat and text" },
+  extraColours: [INK, DOODLE],
+};
 
 /** Scripts that may be broken between characters when a word is wider than the lane. */
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{M}\p{N}\p{P}\p{Zs}ー々〆〤]+$/u;
@@ -265,7 +280,8 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
   // ---- colours: the preset's primary, highlight and accent replace the white, yellow and pink, each kept at 3:1 against the
   // dark outline it is drawn in (the Studio's colour controls bypass the Brand Kit's check), else the style's own.
   const defaults = captionSceneMeta("splat").colours;
-  const keep = (colour: string, fallback: string) => (captionColourContrast(colour, INK) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
+  const ink = sceneColour(input, INK);
+  const keep = (colour: string, fallback: string) => (captionColourContrast(colour, ink) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
   const white = keep(input.colours.primary, defaults.primary);
   const yellow = keep(input.colours.highlight, defaults.highlight);
   const pink = keep(input.colours.accent, defaults.accent);
@@ -285,7 +301,7 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
   const plainCount = earlier.length - heroCount;
   const look = looks[heroCount % looks.length]!;
   // Canonical composition first: a decomposed accent (U+0301) measures, breaks and splits like its precomposed letter.
-  const texts = words.map((word) => caps(word, cue).normalize("NFC"));
+  const texts = words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)).normalize("NFC"));
   const seed = index * 7919 + textSeed(texts.join(" "));
   const direction = ctx.rtl ? "rtl" : "ltr";
 
@@ -668,9 +684,9 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
       const face: TextPiece = { ...ctx.face(letter, from, fills[at]!, track), id, origin: { dx: 0, dy: lettered ? wordMid : mid } };
       if (lettered) {
         // Every letter's outline (and shadow) under every letter's face, as the sample's two layers: neighbours never fuse.
-        pieces.push({ ...face, id: `${id}o`, z: 5, fill: INK, stroke: { widthPx: outlineOf(part), colour: INK }, shadows: shadowOf(part.size) });
+        pieces.push({ ...face, id: `${id}o`, z: 5, fill: ink, stroke: { widthPx: outlineOf(part), colour: ink }, shadows: shadowOf(part.size), copy: true });
         pieces.push({ ...face, z: 6 });
-      } else pieces.push({ ...face, z: 6, stroke: { widthPx: outlineOf(part), colour: INK }, shadows: shadowOf(part.size) });
+      } else pieces.push({ ...face, z: 6, stroke: { widthPx: outlineOf(part), colour: ink }, shadows: shadowOf(part.size) });
       if (isHero) heroSettled = Math.max(heroSettled, settled);
     });
   }
@@ -753,6 +769,7 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
       pieces.push({
         id: `${ctx.id}:${suffix}`, kind: "shape", z, fromMs: start, toMs: to, ...fromTopLeft(path),
         fill: { colour },
+        element: element("splat"),
         track: {
           x: sample((t) => pose(t).x, edges, start, 0.25),
           y: sample((t) => pose(t).y, edges, start, 0.25),
@@ -767,7 +784,7 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
       // the word (`w<word>l90`), the one name the shared one-frame filter keeps; the second colour and the doodles are left out.
       pieces.push({
         id: `${ctx.id}:w${heroWord}l90`, kind: "shape", z: 2, fromMs: heroFrom, toMs: to, ...fromTopLeft(blobPath(rx, ry, seed + 11, 0)),
-        fill: { colour: look.front }, track: { x: [[heroFrom, hx]], y: [[heroFrom, hy]] },
+        fill: { colour: look.front }, track: { x: [[heroFrom, hx]], y: [[heroFrom, hy]] }, element: element("splat"),
       });
     } else {
       blob("blobB", 1, look.back, heroFrom + 60, blobPath(rx * 0.98, ry, seed + 5, 0.5, 1.08), hx + dir * rx * 0.07, hy + backDrop(rx, ry), 18 * dir, 40);
@@ -810,7 +827,7 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
     swaps.forEach((t, j) => {
       pieces.push({
         id: `${ctx.id}:dd${k}p${j}`, kind: "shape", z: 3, fromMs: t, toMs: swaps[j + 1] ?? to, ...poses[(j + k) % 3]!,
-        stroke: { widthPx: 0.1 * size, colour: DOODLE }, shadows: doodleShadow(size), track,
+        stroke: { widthPx: 0.1 * size, colour: sceneColour(input, DOODLE) }, shadows: doodleShadow(size), track, element: element("doodles"),
       });
     });
     return true;
@@ -939,8 +956,9 @@ export const splatProgram = galleryScene("splat", 1290, (ctx) => {
           const scale = sample((t) => pose(t).s, edges, start, 0.002);
           pieces.push({
             id: `${ctx.id}:dot${k}`, kind: "shape", z: 2, fromMs: start, toMs: to, path: ellipsePath(r, r, r), origin: { dx: r, dy: r },
-            fill: { colour: colours[k % colours.length]! }, stroke: { widthPx: 0.35 * r, colour: INK },
+            fill: { colour: colours[k % colours.length]! }, stroke: { widthPx: 0.35 * r, colour: ink },
             track: { x: sample((t) => pose(t).x, edges, start, 0.25), y: sample((t) => pose(t).y, edges, start, 0.25), sx: scale, sy: scale },
+            element: element("spatter"),
           });
           break;
         }

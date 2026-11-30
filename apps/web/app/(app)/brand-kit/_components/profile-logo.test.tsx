@@ -41,8 +41,9 @@ describe("the brand's logo section", () => {
     expect(html).toMatch(/aria-checked="true"[^>]*aria-label="Bottom right"/);
     expect(html).toContain("Size");
     expect(html).toContain("Opacity");
-    expect(html).toContain("Replace");
-    expect(html).toContain("Remove");
+    // Replace and Remove live in the logo's menu.
+    expect(html).toContain('aria-label="Logo actions"');
+    expect(html).toContain('type="file"');
   });
 
   test("a plan without profiles can still remove the logo but not replace or move it", () => {
@@ -51,17 +52,18 @@ describe("the brand's logo section", () => {
       "https://assets.test/logo.png",
       <ProfileLogoPanel access={{ mode: "locked", upgrade: { tier: "creator", headline: "Upgrade", canManageBilling: false } }} canClear />,
     );
-    expect(html).not.toContain("Replace");
+    expect(html).not.toContain('type="file"');
     expect(html).not.toContain('aria-label="Logo position"');
-    expect(html).toContain("Remove");
+    // The menu holds only Remove here.
+    expect(html).toContain('aria-label="Logo actions"');
     expect(html).toContain("Bottom right · 15% wide · 80% opacity");
   });
 
   test("a reader sees the logo and where it sits, with no controls", () => {
     const html = render({ ...colors, logo }, "https://assets.test/logo.png", <ProfileLogoPanel access={{ mode: "read" }} canClear={false} />);
     expect(html).toContain('alt="Brand logo"');
-    expect(html).not.toContain("Replace");
-    expect(html).not.toContain("Remove");
+    expect(html).not.toContain('aria-label="Logo actions"');
+    expect(html).not.toContain('type="file"');
     expect(html).not.toContain("Drop your logo");
   });
 

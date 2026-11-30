@@ -7,6 +7,7 @@ import { balancedRows, clampToSafeArea, cueDirection, greedyRows, rowVisualOrder
 import { type CaptionScene, type Clip, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, evaluatePiece, pieceBounds, pieceLocalBox } from "../scene";
 import { polygonPath, polylinePath, roundedRectPath } from "../shapes";
 import type { CaptionFontName } from "@narriflow/validators";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Ransom (`samples/templates/m18-collage.js`, after Motion Array "Collage And Paper Titles"): a paper collage. Every row of the
@@ -88,14 +89,37 @@ const BIG_FACE = "Alfa Slab One" as const;
 const SMALL_FACE = "Anton" as const;
 const HERO_FACES = ["Alfa Slab One", "Anton", "Abril Fatface", "Archivo Black"] as const satisfies readonly CaptionFontName[];
 
-const MAGENTA = "#D81E78";
-const TEAL = "#2E9C93";
-const YELLOW = "#F6D13A";
-const CREAM = "#FFF1D2";
-const NAVY = "#1D2A7A";
+/** The collage's papers and inks (strips, tiles, the loose scrap, the scribble). */
+const MAGENTA: SceneExtraColour = { id: "pink", label: "Pink paper", default: "#D81E78" };
+const TEAL: SceneExtraColour = { id: "teal", label: "Teal paper", default: "#2E9C93" };
+const YELLOW: SceneExtraColour = { id: "yellow", label: "Yellow paper", default: "#F6D13A" };
+const CREAM: SceneExtraColour = { id: "cream", label: "Cream ink and paper", default: "#FFF1D2" };
+const NAVY: SceneExtraColour = { id: "navy", label: "Navy ink and scribble", default: "#1D2A7A" };
 const CURL = "#D9D2C2";
 const TAPES = ["#F4E7A8", "#CDE6E2", "#F6CFDB"] as const;
 const SHADOW = "#281400";
+
+const ELEMENTS = sceneElements([
+  { id: "strips", label: "Paper strips" },
+  { id: "tiles", label: "Letter tiles" },
+  { id: "tape", label: "Tape" },
+  { id: "scrap", label: "Paper scrap" },
+  { id: "scribble", label: "Scribble" },
+  { id: "roll", label: "Paper roll" },
+]);
+const { element } = ELEMENTS;
+
+export const RANSOM_CAPABILITIES: SceneCapabilities = {
+  // The key word's letters cycle four faces: the two text faces follow the text font, the other two the cut-out font, so
+  // picking both keeps the mixed-letter look in the user's faces and every letter answers to a font control.
+  faces: [
+    { id: "text", label: "Font", faces: [BIG_FACE, SMALL_FACE] },
+    { id: "hero", label: "Cut-out letter font", faces: ["Abril Fatface", "Archivo Black"] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Paper", highlight: "Strip and tile colour" },
+  extraColours: [MAGENTA, TEAL, YELLOW, CREAM, NAVY],
+};
 
 /** The sample's seeded generator (mulberry32). */
 export function ransomRng(seed: number): () => number {
@@ -263,10 +287,10 @@ type Row = StripRow | HeroRow;
 const TILE_PAD = (face: CaptionFontName) => (face === "Anton" ? { x: 0.14, t: 0.08, b: 0.06 } : { x: 0.12, t: 0.1, b: 0.08 });
 
 /** Per word: how many letter tiles its hero is split into (0 = not split: a strip word, or one tile for any other script). */
-function heroSplits(cue: SceneCue): number[] {
+function heroSplits(cue: SceneCue, keepCase: boolean | undefined): number[] {
   let total = 0;
   return cue.words.map((word) => {
-    const text = ransomCase(word.text);
+    const text = sceneCase({ keepCase }, word.text, ransomCase);
     const parts = graphemes(text);
     const split = word.role === "hero" && SIMPLE.test(text) && !PICTO.test(text) && parts.length > 1 && parts.length <= MAX_LETTERS && total + parts.length <= MAX_CUE_LETTERS;
     if (split) total += parts.length;
@@ -283,8 +307,8 @@ export function ransomEntryMs(cue: SceneCue, notBefore = Number.NEGATIVE_INFINIT
 }
 
 /** When the cue's last word could be readable for HOLD ms at the sample's own entrance pace (and has been spoken), with no roll: what it asks of the next cue's entry. */
-export function ransomNeedMs(cue: SceneCue, notBefore = Number.NEGATIVE_INFINITY): number {
-  const splits = heroSplits(cue);
+export function ransomNeedMs(cue: SceneCue, notBefore = Number.NEGATIVE_INFINITY, keepCase?: boolean): number {
+  const splits = heroSplits(cue, keepCase);
   const letterTotal = splits.reduce((a, b) => a + b, 0);
   const stagger0 = Math.min(26, 150 / Math.max(1, letterTotal));
   let land = cue.startMs;
@@ -313,13 +337,17 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const seed = ransomHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
   const hl = input.colours.highlight;
   const paper = input.colours.primary;
-  const STRIPS: readonly (readonly [string, string])[] = [[hl, NAVY], [TEAL, CREAM], [MAGENTA, CREAM], [YELLOW, NAVY]];
-  const TILES: readonly (readonly [string, string])[] = [[MAGENTA, CREAM], [YELLOW, NAVY], [CREAM, MAGENTA], [TEAL, YELLOW], [NAVY, CREAM], [hl, NAVY], [CREAM, TEAL]];
+  const [magenta, teal, yellow, cream, navy] = [MAGENTA, TEAL, YELLOW, CREAM, NAVY].map((colour) => sceneColour(input, colour)) as [string, string, string, string, string];
+  const STRIPS: readonly (readonly [string, string])[] = [[hl, navy], [teal, cream], [magenta, cream], [yellow, navy]];
+  const TILES: readonly (readonly [string, string])[] = [[magenta, cream], [yellow, navy], [cream, magenta], [teal, yellow], [navy, cream], [hl, navy], [cream, teal]];
+  // Without its strip or tile a word is drawn in the paper colour (the navy and magenta inks would vanish into the video).
+  const stripsHidden = ELEMENTS.hidden(input, "strips");
+  const tilesHidden = ELEMENTS.hidden(input, "tiles");
 
   // --- words ---
-  const splits = heroSplits(cue);
+  const splits = heroSplits(cue, input.keepCase);
   const words: Word[] = cue.words.map((word, index) => {
-    const text = ransomCase(word.text);
+    const text = sceneCase(input, word.text, ransomCase);
     return { index, text, minor: word.role === "minor", hero: word.role === "hero", letters: splits[index]! > 0 ? graphemes(text) : null };
   });
   const riseAt = (index: number) => cue.words[index]!.startMs - leadOf(cue.words[index]!, notBefore);
@@ -670,14 +698,14 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       const pivot = { x: row.w / 2, y: row.h / 2 };
       const base = `ransom:${cueNumber}:r${ordinal}`;
       pieces.push(
-        shape(`${base}u`, band, from, exitTo, under.path, { dx: pivot.x - under.minX, dy: pivot.y - under.minY }, track, { fill: { colour: paper }, shadows: [{ dx: 0, dy: 6 * u, blur: 4 * u, colour: SHADOW, alpha: 0.25 }], clip }),
-        shape(`${base}s`, band + 1, from, exitTo, strip.path, { dx: pivot.x - strip.minX, dy: pivot.y - strip.minY }, track, { fill: { colour: fill }, clip }),
+        shape(`${base}u`, band, from, exitTo, under.path, { dx: pivot.x - under.minX, dy: pivot.y - under.minY }, track, { fill: { colour: paper }, shadows: [{ dx: 0, dy: 6 * u, blur: 4 * u, colour: SHADOW, alpha: 0.25 }], clip, element: element("strips") }),
+        shape(`${base}s`, band + 1, from, exitTo, strip.path, { dx: pivot.x - strip.minX, dy: pivot.y - strip.minY }, track, { fill: { colour: fill }, clip, element: element("strips") }),
       );
       row.idx.forEach((at, pos) => {
         const gate = finished ? undefined : gated.get(pos);
         const g = gate === undefined ? 0 : Math.max(from + 2, gate);
         const wordTrack: Track = gate === undefined ? track : { ...track, o: [[from, 0], [g - 1, 0], [g, FIRST_O], [g + 43, 1]] };
-        pieces.push(text(`${base}w${pos}`, band + 3, from, exitTo, words[at]!.text, row.face, row.size, row.ls, ink, { dx: pivot.x - row.lefts[pos]!, dy: pivot.y - row.baseline }, wordTrack, { clip }));
+        pieces.push(text(`${base}w${pos}`, band + 3, from, exitTo, words[at]!.text, row.face, row.size, row.ls, stripsHidden ? paper : ink, { dx: pivot.x - row.lefts[pos]!, dy: pivot.y - row.baseline }, wordTrack, { clip }));
       });
       // A translucent tape scrap pins the start of the strip, a little different every row. It is built after the cue's
       // safe-area shift so that its pop (it lands 1.6x) and its boil are checked against the final frame.
@@ -721,7 +749,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
                 sx: tapeScale,
                 sy: tapeScale,
                 o: [[tapeFrom, FIRST_O], [Math.max(tapeFrom + 1, Math.round(tapeAt + 40)), 1]],
-              }, { fill: { colour, alpha: 0.72 }, clip: clipOf(tapeFrom, null) }),
+              }, { fill: { colour, alpha: 0.72 }, clip: clipOf(tapeFrom, null), element: element("tape") }),
               dx,
               dy,
             );
@@ -794,8 +822,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
           const poly = anchored(spec.poly.map(([fx, fy]) => [fx * d.w, fy * d.h] as Pt));
           const id = `ransom:${cueNumber}:h${hw.word.index}l${li}`;
           pieces.push(
-            shape(id, band + 2, from, exitTo, poly.path, { dx: d.w / 2 - poly.minX, dy: d.h / 2 - poly.minY }, track, { fill: { colour: spec.fill }, clip }),
-            text(`${id}t`, band + 3, from, exitTo, spec.ch, spec.face, d.f, 0, spec.ink, { dx: 0, dy: -d.delta }, track, { anchor: "baseline-center", clip }),
+            shape(id, band + 2, from, exitTo, poly.path, { dx: d.w / 2 - poly.minX, dy: d.h / 2 - poly.minY }, track, { fill: { colour: spec.fill }, clip, element: element("tiles") }),
+            text(`${id}t`, band + 3, from, exitTo, spec.ch, spec.face, d.f, 0, tilesHidden ? paper : spec.ink, { dx: 0, dy: -d.delta }, track, { anchor: "baseline-center", clip }),
           );
         });
         if (!focus || focus.row.kind !== "hero") {
@@ -818,7 +846,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       const sh = (42 + dr() * 18) * u * Math.min(1, k + 0.3);
       const pts: Pt[] = [[dr() * 6 * u, dr() * 5 * u], [sw - dr() * 6 * u, dr() * 5 * u], [sw, sh / 2 + (dr() - 0.5) * 8 * u], [sw - dr() * 6 * u, sh - dr() * 5 * u], [dr() * 6 * u, sh - dr() * 5 * u], [0, sh / 2 + (dr() - 0.5) * 8 * u]];
       const scrap = anchored(pts);
-      const fill = [MAGENTA, TEAL, YELLOW, hl, NAVY][(counter * 2 + 1 + (seed % 3)) % 5]!;
+      const fill = [magenta, teal, yellow, hl, navy][(counter * 2 + 1 + (seed % 3)) % 5]!;
       // The scrap is built after the cue's safe-area shift (its rotated entrance must be inside the final frame): see `deferred`.
       const reach = (Math.hypot(sw, sh) / 2) * 1.06;
       const cx0 = f.cx + side * (f.halfW + sw * 0.28);
@@ -844,7 +872,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
               sx: sTrack,
               sy: sTrack,
               o: [[from, FIRST_O], [Math.max(from + 1, at + 50), 1]],
-            }, { fill: { colour: fill }, clip: clipOf(from, null) }),
+            }, { fill: { colour: fill }, clip: clipOf(from, null), element: element("scrap") }),
             dx,
             dy,
           );
@@ -888,9 +916,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         const wipe: Frames = rtl ? [[at, px + W / 2 + 12 * u], [at + dur, px - W / 2 - 12 * u, "outExpo"], [at + dur + 1, L - FAR]] : [[at, px - W / 2 - 12 * u], [at + dur, px + W / 2 + 12 * u, "outExpo"], [at + dur + 1, R + FAR]];
         const mk = (id: string, z: number, width: number, colour: string): ShapePiece => {
           const clip = clipOf(from, wipe);
-          return shape(id, z, from, exitTo, path, { dx: 0, dy: 0 }, { x: [[from, px]], y: [[from, py]], rz: [[from, f.tilt]], o: [[from, FIRST_O], [from + 20, 1]] }, { stroke: { widthPx: width, colour }, clip });
+          return shape(id, z, from, exitTo, path, { dx: 0, dy: 0 }, { x: [[from, px]], y: [[from, py]], rz: [[from, f.tilt]], o: [[from, FIRST_O], [from + 20, 1]] }, { stroke: { widthPx: width, colour }, clip, element: element("scribble") });
         };
-        pieces.push(mk(`ransom:${cueNumber}:qu`, band + 5, 14 * u, paper), mk(`ransom:${cueNumber}:q`, band + 6, 7 * u, NAVY));
+        pieces.push(mk(`ransom:${cueNumber}:qu`, band + 5, 14 * u, paper), mk(`ransom:${cueNumber}:q`, band + 6, 7 * u, navy));
       }
     }
   }
@@ -918,8 +946,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     const curl = anchored(curlPts.map(mirror));
     const track: Track = { x: xTrack, y: [[exitFrom, cyb]], rz, o: [[exitFrom, 1]] };
     pieces.push(
-      shape(`ransom:${cueNumber}:roll`, band + 8, exitFrom, exitTo, pillPath, { dx: Wb / 2, dy: H / 2 }, track, { fill: { colour: paper }, shadows: [{ dx: 0, dy: 8 * u, blur: 9 * u, colour: SHADOW, alpha: 0.32 }] }),
-      shape(`ransom:${cueNumber}:rollc`, band + 9, exitFrom, exitTo, curl.path, { dx: Wb / 2 - curl.minX, dy: H / 2 - curl.minY }, track, { fill: { colour: CURL } }),
+      shape(`ransom:${cueNumber}:roll`, band + 8, exitFrom, exitTo, pillPath, { dx: Wb / 2, dy: H / 2 }, track, { fill: { colour: paper }, shadows: [{ dx: 0, dy: 8 * u, blur: 9 * u, colour: SHADOW, alpha: 0.32 }], element: element("roll") }),
+      shape(`ransom:${cueNumber}:rollc`, band + 9, exitFrom, exitTo, curl.path, { dx: Wb / 2 - curl.minX, dy: H / 2 - curl.minY }, track, { fill: { colour: CURL }, element: element("roll") }),
     );
   }
   // Decorations that cannot paint on two export frames are left out (a flash is not a motion); words, strips and tiles never are.
@@ -1059,7 +1087,7 @@ export const ransomProgram: SceneProgram = {
       let chosen = probe(chosenLead);
       if (previous) {
         const before = live[at - 1]!.cue;
-        const need = ransomNeedMs(before, lead[at - 1]!);
+        const need = ransomNeedMs(before, lead[at - 1]!, input.keepCase);
         const first = Math.min(...cue.words.map((word) => word.startMs));
         let collides = ransomCollision(previous, chosen.pieces, input.measure, fps);
         if (collides < need && spokenEnd(before) > first) {

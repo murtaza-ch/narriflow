@@ -52,7 +52,7 @@ The service module that owns preview publication and the durable Automatic analy
 _Avoid_: Clip Service preview helper, analysis worker mutex
 
 **Dynamic Style**:
-An entry in `CAPTION_DYNAMIC_STYLES` that a caption preset selects with `dynamic`. It maps Caption Roles to type (font slot, size, case, spacing, colour) and lays each cue out as a Caption Block. A style is data; renderers measure and paint, and shared geometry places every word.
+An entry in `CAPTION_DYNAMIC_STYLES` that a caption preset selects with `dynamic`. It maps Caption Roles to type (font slot, size, case, spacing, colour) and lays each cue out as a Caption Block. A style is data; renderers measure and paint, and shared geometry places every word. Its decorations and hero gradient are elements the user can hide (`dynamicHidden`, read by the shared geometry); its tiles are not.
 _Avoid_: Template, caption theme, animated preset
 
 **Caption Role**:
@@ -68,7 +68,7 @@ A cue laid out as one to three rows of role-typed words (`block` on a caption la
 _Avoid_: Caption line, multi-line caption, stack
 
 **Scene Style**:
-A caption look drawn by a program (`@narriflow/caption-scene`) that a caption preset selects with `scene`, listed in the "Motion" picker group. Unlike a Dynamic Style it is code: one program per template builds a Caption Scene for all the cues of a caption target at once, so it can move shapes between words, split letters, show the previous and next cue, and read the words (pauses, lists, numbers, speech rate, speakers). The template owns fonts, shadows, strokes and motion; the preset sets size, position and the colours the template maps.
+A caption look drawn by a program (`@narriflow/caption-scene`) that a caption preset selects with `scene`, listed in the "Motion" picker group. Unlike a Dynamic Style it is code: one program per template builds a Caption Scene for all the cues of a caption target at once, so it can move shapes between words, split letters, show the previous and next cue, and read the words (pauses, lists, numbers, speech rate, speakers). The template owns its motion; the preset sets size, position, the colours the template maps and its Scene Look.
 _Avoid_: Motion template, animated caption, Dynamic Style
 
 **Caption Scene**:
@@ -76,8 +76,16 @@ The output of a Scene Style program: pieces with keyframe tracks, in canvas px a
 _Avoid_: Caption layer, caption animation
 
 **Piece**:
-One text run (a word, a letter, a label) or one vector shape of a Caption Scene, with a pivot, tracks for position, scale, turn, shear, opacity, blur and colour, an optional canvas-space clip, and paint layers (shadows, fill, outline).
-_Avoid_: Element, sprite, glyph
+One text run (a word, a letter, a label) or one vector shape of a Caption Scene, with a pivot, tracks for position, scale, turn, shear, opacity, blur and colour, an optional canvas-space clip, and paint layers (shadows, fill, outline). Its role is explicit: a word piece (untagged text that draws a spoken word), a copy of a word, a piece of a Scene Element, or a shadow drawn as a piece.
+_Avoid_: Element (a Scene Element is a group of pieces), sprite, glyph
+
+**Scene Look**:
+What a user changes on top of a Scene Style without touching its program (ADR 0026): the text and hero faces, the case, an outline, a word shadow, hidden Scene Elements and extra template colours, stored as the preset's `sceneFontName`, `fontAsset`, `heroFontName`, `textTransform`, `sceneOutlineWidth`, `sceneShadow`, `sceneHidden` and `sceneColours`. Absent fields are the template's own. Faces, case and colours are read by the program (it re-fits around them); outline, shadow and hidden elements are painted over its pieces. A template offers only what its capabilities declare.
+_Avoid_: Scene settings, template overrides, customisation
+
+**Scene Element**:
+A decoration or effect of one Scene Style that a user can hide (Signal's cursor, Bulletin's plates, Trail's colour stack), declared in the template's capabilities and tagged on each piece that draws it (`element`). Hiding one never hides a spoken word.
+_Avoid_: Layer, decoration, effect toggle
 
 **Text Layer**:
 Text the user places over a clip for a stretch of its edited timeline (`studioEdits.textLayers`): words, position, wrap width and a style (font, size, bold, italic, underline, case, alignment, line spacing, colour, stroke, shadow, background box). Drawn as a static Caption Scene built by `layoutTextLayer`, so the Studio and the export draw the same lines and boxes. A layer is a Title or Body text.

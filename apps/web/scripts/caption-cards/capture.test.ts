@@ -43,6 +43,24 @@ test("allows the development indicator without an error dialog", async () => {
   expect((await f.capture()).toString()).toBe("frame");
 });
 
+test("allows a stale server's security insight that reports no issues", async () => {
+  const f = fixture();
+  const portal = f.window.document.createElement("nextjs-portal");
+  portal.attachShadow({ mode: "open" }).innerHTML =
+    '<div data-nextjs-dialog role="dialog">No issues<div data-nextjs-vulnerability-insight>Upgrade Next.js to a safe version.</div></div>';
+  f.window.document.body.append(portal);
+  expect((await f.capture()).toString()).toBe("frame");
+});
+
+test("rejects a security insight shown beside real issues", async () => {
+  const f = fixture();
+  const portal = f.window.document.createElement("nextjs-portal");
+  portal.attachShadow({ mode: "open" }).innerHTML =
+    '<div data-nextjs-dialog role="dialog">1 Issue Build Error<div data-nextjs-vulnerability-insight>Upgrade Next.js.</div></div>';
+  f.window.document.body.append(portal);
+  await expect(f.capture()).rejects.toThrow("Next.js error overlay");
+});
+
 test("rejects a build error over a still-mounted caption card", async () => {
   const f = fixture();
   buildError(f.window);

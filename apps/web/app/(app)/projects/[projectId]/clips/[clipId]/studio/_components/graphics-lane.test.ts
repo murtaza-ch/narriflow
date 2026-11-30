@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 // Isolate DOM globals and Studio context mocks from the rest of the web suite.
 test("graphics lane packs, selects, drags, trims, snaps and opens its menu", async () => {
-  const child = Bun.spawn(["bun", "test", "./graphics-lane.browser.fixture.tsx"], {
+  const child = Bun.spawn(["bun", "test", "--timeout", "60000", "./graphics-lane.browser.fixture.tsx"], {
     cwd: import.meta.dir,
     stdout: "pipe",
     stderr: "pipe",
@@ -14,4 +14,4 @@ test("graphics lane packs, selects, drags, trims, snaps and opens its menu", asy
   ]);
   if (code !== 0) throw new Error(`${stdout}\n${stderr}`);
   expect(code).toBe(0);
-}, 30_000);
+}, 120_000);

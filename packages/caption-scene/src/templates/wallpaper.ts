@@ -3,6 +3,7 @@ import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { SAFE_INSET, balancedRows, clampToSafeArea, cueDirection, fitScale, sceneSpace } from "../layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, rectPath } from "../shapes";
 
@@ -73,6 +74,18 @@ const EXIT_MIN = 60;
 const READ_MS = 160;
 const PANEL_RADIUS = 34;
 const COPY_CAP = 84;
+
+const ELEMENTS = sceneElements([
+  { id: "panel", label: "Panel" },
+  { id: "wallpaper", label: "Wallpaper" },
+]);
+const { element } = ELEMENTS;
+
+export const WALLPAPER_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and cream panel", highlight: "Key word and wallpaper tint", accent: "Charcoal panel and dark text" },
+};
 
 const CHARCOAL_WALL = { s: 0.16, l: 0.26 } as const;
 const CREAM_WALL = { s: 0.4, l: 0.76, turn: 163 } as const;
@@ -178,7 +191,8 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
   const schemes = wallpaperSchemes(input.colours);
-  const scheme = schemes[Math.floor(cueNumber / 2) % 2]!;
+  // Without its panel every cue takes the charcoal colourway's light text, so the cream colourway's dark text never sits bare on the footage.
+  const scheme = schemes[ELEMENTS.hidden(input, "panel") ? 0 : Math.floor(cueNumber / 2) % 2]!;
   const band = cueNumber * 10;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const hasHero = heroAt >= 0;
@@ -192,7 +206,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
   // A hero cue's one row is `WRAP` long by the sample's own spaces; its gaps are 1.15 spaces, so the row may run a little over.
   const rowLimit = Math.min(wrapW + 24, safeW - 2 * PADX - 4);
 
-  const display = cue.words.map((word) => capitals(word.text, cue.language));
+  const display = cue.words.map((word) => sceneCase(input, word.text, (text) => capitals(text, cue.language)));
   const measure = (text: string, size: number) => input.measure(text, FACE, size * u, LS).advance / u + LS * size;
   const split = display.map((text, at) => cue.words[at]!.role === "hero" && !rtl && SIMPLE.test(text) && [...text].length <= 24);
   const wordW = (at: number, size: number) => (split[at] ? [...display[at]!].reduce((sum, ch) => sum + measure(ch, size), 0) : measure(display[at]!, size));
@@ -359,6 +373,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
       origin: { dx: DISC / 2, dy: DISC / 2 },
       path: ellipsePath(DISC / 2, DISC / 2, DISC / 2),
       fill: panelFill,
+      element: element("panel"),
     } satisfies ShapePiece);
   };
   disc("tl", -1, -1);
@@ -384,6 +399,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
         origin: { dx: DISC / 2, dy: DISC / 2 },
         path: rectPath(0, 0, DISC, DISC),
         fill: panelFill,
+        element: element("panel"),
       } satisfies ShapePiece);
     });
   };
@@ -539,6 +555,8 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
         fill: scheme.wall,
         anchor: "baseline-left",
         language,
+        element: element("wallpaper"),
+        copy: true,
       } satisfies TextPiece);
     }
   }

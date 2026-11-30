@@ -533,16 +533,14 @@ function ZoneEdges({ layout, collided }: { layout: PlatformLayout; collided: Rea
           style={insetEdge(zone.rect)}
         />
       ))}
-      {/* The video runs past both sides of the screen: a cut-off element lights the side it is cut at. */}
-      {(["left", "right"] as const).map((side) => {
+      {/* A cut-off element lights the screen edge it is cut at. */}
+      {(["left", "right", "top", "bottom"] as const).map((side) => {
         const lit = collided.has(`edge-${side}`);
         return (
           <Box
             key={side}
             position="absolute"
-            top="0"
-            bottom="0"
-            w={pt(5)}
+            {...(side === "left" || side === "right" ? { top: "0", bottom: "0", w: pt(5) } : { left: "0", right: "0", h: pt(5) })}
             data-zone-edge={`edge-${side}`}
             data-collided={lit ? "" : undefined}
             opacity={lit ? 1 : 0}

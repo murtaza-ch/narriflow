@@ -22,7 +22,7 @@ const WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "
   confidence: 1,
 }));
 
-type GraphicInput = { id: string; startSec: number; endSec: number; templateId?: string; hideCaptions?: boolean; fields?: Record<string, string> };
+type GraphicInput = { id: string; startSec: number; endSec: number; templateId?: string; hideCaptions?: boolean; fields?: Record<string, string>; images?: Record<string, { kind: "visual_asset"; id: string; fingerprint: string }> };
 
 let sceneIds = 0;
 function scene(anchorSec: number, durationSec: number) {
@@ -70,13 +70,17 @@ function makeDocument(input: {
   });
 }
 
-function plan(document: ReturnType<typeof makeDocument>, targets = [{ id: "vertical", aspectRatio: "9:16" as const, width: 1080, height: 1920 }]) {
+function plan(
+  document: ReturnType<typeof makeDocument>,
+  targets = [{ id: "vertical", aspectRatio: "9:16" as const, width: 1080, height: 1920 }],
+  motionGraphicImages?: Parameters<typeof planClipComposition>[0]["assets"]["motionGraphicImages"],
+) {
   const result = planClipComposition({
     document,
     captionLanguage: "en",
     source: { identity: "source:motion-graphics", kind: "video", width: 1920, height: 1080 },
     evidence: { automaticLayout: { state: "missing" } },
-    assets: { backgroundImage: { state: "missing" }, music: {} },
+    assets: { backgroundImage: { state: "missing" }, music: {}, ...(motionGraphicImages ? { motionGraphicImages } : {}) },
     capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets,
   });
@@ -160,6 +164,27 @@ describe("Motion Graphic layer", () => {
     expect(result.fidelity).toBe("degraded");
     // A skipped graphic hides nothing.
     expect(result.targets[0]!.captionHiddenRanges).toEqual([]);
+  });
+
+  test("an image upload is drawn only when available; otherwise the slot's placeholder, with a notice", () => {
+    const avatar = { kind: "visual_asset" as const, id: "00000000-0000-4000-8000-000000000001", fingerprint: "ab".repeat(32) };
+    const other = { kind: "visual_asset" as const, id: "00000000-0000-4000-8000-000000000002", fingerprint: "cd".repeat(32) };
+    const document = makeDocument({
+      graphics: [
+        { id: "shown", templateId: "reply-to-comment-classic", startSec: 1, endSec: 3, images: { avatar } },
+        { id: "lost", templateId: "reply-to-comment-classic", startSec: 4, endSec: 6, images: { avatar: other } },
+      ],
+    });
+    const available = { [`${avatar.id}:${avatar.fingerprint}`]: { state: "available" as const, ref: `visual_asset:${avatar.id}` } };
+    const result = plan(document, undefined, { ...available, [`${other.id}:${other.fingerprint}`]: { state: "failed" } });
+    expect(graphicsOf(result.targets[0]!).map((layer) => [layer.value.id, layer.value.images])).toEqual([["shown", { avatar }], ["lost", {}]]);
+    expect(result.notices).toEqual([
+      { code: "motion_graphic_image_unavailable", fidelity: "degraded", targetId: "vertical", sceneId: null, effectiveFallback: "center", userActionPossible: true, assetId: other.id },
+    ]);
+    // An upload the renderer was not told about counts as missing; one still loading is pending.
+    expect(graphicsOf(plan(document).targets[0]!).every((layer) => Object.keys(layer.value.images).length === 0)).toBe(true);
+    const pending = plan(document, undefined, { ...available, [`${other.id}:${other.fingerprint}`]: { state: "pending" } });
+    expect(pending.notices.map((notice) => [notice.code, notice.fidelity])).toEqual([["motion_graphic_image_pending", "pending"]]);
   });
 
   test("the plan fingerprints change when a graphic changes", () => {

@@ -55,6 +55,7 @@ export interface StudioRouteDeps {
     | "list"
     | "resolveSceneReferences"
     | "resolveVisualBrollReferences"
+    | "resolveMotionGraphicImageReferences"
     | "assertSceneReferencesWithPolicy"
     | "assertSceneReferences"
     | "assertVisualBrollReferences"

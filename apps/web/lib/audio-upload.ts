@@ -65,13 +65,35 @@ function failureCopy(error: unknown, fallback: string): string {
   return error instanceof ApiError && error.status > 0 && error.message ? error.message : fallback;
 }
 
+/** Where an upload is: reading the file, sending its bytes (`fraction` 0–1), or saving it to the library. */
+export type AudioUploadProgress = { stage: "reading" } | { stage: "uploading"; fraction: number } | { stage: "saving" };
+
+/** PUTs `file` with upload progress, which `fetch` cannot report. Resolves with the response status (0 on a network failure). */
+function putWithProgress(url: string, file: File, contentType: string, onFraction: (fraction: number) => void): Promise<number> {
+  return new Promise((resolve) => {
+    const request = new XMLHttpRequest();
+    request.open("PUT", url);
+    request.setRequestHeader("Content-Type", contentType);
+    request.withCredentials = false;
+    request.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable && event.total > 0) onFraction(event.loaded / event.total);
+    });
+    request.addEventListener("load", () => resolve(request.status));
+    request.addEventListener("error", () => resolve(0));
+    request.addEventListener("abort", () => resolve(0));
+    request.send(file);
+  });
+}
+
 /** Uploads one file into the owner's audio library and returns the new asset.
  *  The bytes go straight to storage on a presigned URL, without session credentials.
+ *  With `onProgress`, each stage is reported and the bytes go up with progress events.
  *  Throws an Error whose message is user-facing copy. Studio and the Brand Kit both upload through this. */
 export async function uploadAudioFile(
   file: File,
   kind: AudioAssetKindInput,
   mutations: Pick<BrandMutations, "presignAudioUpload" | "finalizeAudioUpload">,
+  onProgress?: (progress: AudioUploadProgress) => void,
 ): Promise<{ id: string }> {
   if (file.size > AUDIO_UPLOAD_MAX_BYTES) {
     throw new Error(`Audio uploads are capped at ${AUDIO_UPLOAD_MAX_MB}MB.`);
@@ -79,6 +101,7 @@ export async function uploadAudioFile(
   const contentType = resolveContentType(file);
   if (!contentType) throw new Error("Upload an MP3, WAV, or M4A file.");
 
+  onProgress?.({ stage: "reading" });
   const durationSec = await readAudioDuration(file);
   let presigned: Awaited<ReturnType<typeof mutations.presignAudioUpload>>;
   try {
@@ -88,14 +111,14 @@ export async function uploadAudioFile(
   }
   const { key, uploadUrl, contentType: signedContentType } = presigned;
 
-  const putRes = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": signedContentType },
-    body: file,
-    credentials: "omit",
-  });
-  if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
+  onProgress?.({ stage: "uploading", fraction: 0 });
+  const status = onProgress
+    ? await putWithProgress(uploadUrl, file, signedContentType, (fraction) => onProgress({ stage: "uploading", fraction }))
+    : (await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": signedContentType }, body: file, credentials: "omit" })).status;
+  if (status === 0) throw new Error("The upload stopped. Check your connection and try again.");
+  if (status < 200 || status >= 300) throw new Error(`Upload failed (${status})`);
 
+  onProgress?.({ stage: "saving" });
   try {
     return await mutations.finalizeAudioUpload({
       key,

@@ -31,3 +31,4 @@ Add an ADR when a decision is costly to reverse, would surprise a reader without
 - [0023: The logo belongs to the Brand Profile; Projects keep the style snapshot's shape](0023-brand-profile-logo.md)
 - [0024: Imports started in Narriflow carry a Recipe's Finishing as explicit settings](0024-browser-recipe-finishing.md)
 - [0025: Motion Graphics are Caption Scene programs, stored as a template id with resolved-at-use content](0025-motion-graphics.md)
+- [0026: A Scene Look is a program stage and a paint stage over every Scene Style, declared per template](0026-scene-look.md)

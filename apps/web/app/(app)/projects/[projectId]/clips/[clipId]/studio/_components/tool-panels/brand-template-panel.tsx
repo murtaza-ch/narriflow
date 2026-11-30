@@ -7,6 +7,7 @@ import { PANEL_PX, PanelEmpty, SectionLabel, chipProps, softButtonProps, studioS
 import { AlertTriangle, Check, ImageOff, LayoutGrid } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import {
+  applyCaptionTemplate,
   resolveEffectiveLogoSettings,
   type BrandTemplateSummary,
   type CaptionPreset,
@@ -39,12 +40,13 @@ const LOGO_POSITIONS: LogoPosition[] = [
 /** Mini position picker: a "frame" with a dot at each of the 9
  *  candidate spots, mirroring where the logo will actually sit on the
  *  canvas (the composition FFmpeg adapter's logo placement uses the same
- *  left/center/right x top/mid/bottom split). */
+ *  left/center/right x top/mid/bottom split). A null value is a free
+ *  position: no cell is selected. */
 function LogoPositionPicker({
   value,
   onChange,
 }: {
-  value: LogoPosition;
+  value: LogoPosition | null;
   onChange: (position: LogoPosition) => void;
 }) {
   return (
@@ -157,8 +159,8 @@ function LogoSection() {
         transition="opacity 120ms ease"
       >
         <LogoPositionPicker
-          value={effective.position}
-          onChange={(position) => updateLogo({ position })}
+          value={effective.center ? null : effective.position}
+          onChange={(position) => updateLogo({ position, center: null })}
         />
 
         <LogoSlider
@@ -370,13 +372,7 @@ export function BrandTemplatePanel() {
       return;
     }
 
-    setCaptionPreset((current) => ({
-      ...current,
-      ...selectedTemplate.captionPreset,
-      positionX: current.positionX,
-      positionY: current.positionY,
-      fontSize: current.fontSize,
-    }));
+    setCaptionPreset((current) => applyCaptionTemplate(current, selectedTemplate.captionPreset));
     setApplyState("applied");
     setTimeout(() => setApplyState("idle"), 2000);
   }

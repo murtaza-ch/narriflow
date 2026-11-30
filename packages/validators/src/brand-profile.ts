@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { brandTemplateSnapshotSchema } from "./brand-template";
-import { logoPositionSchema } from "./logo-position";
+import { logoCenterSchema, logoPositionSchema } from "./logo-position";
 
 const idSchema = z.string().uuid();
 const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/i);
@@ -29,6 +29,8 @@ export const brandLogoSchema = z.strictObject({
   position: logoPositionSchema.default("bot-right"),
   opacity: z.number().int().min(10).max(100).default(80),
   scalePct: z.number().int().min(5).max(40).default(15),
+  /** A free placement; null sits the logo at `position`. */
+  center: logoCenterSchema.nullable().default(null),
 });
 
 export const brandVisualIdentitySchema = z

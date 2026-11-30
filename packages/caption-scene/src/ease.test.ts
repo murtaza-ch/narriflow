@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EASES, clamp, ease, kf, prog } from "./ease";
+import { EASES, type Frames, clamp, ease, kf, kfAt, kfIndex, prog } from "./ease";
 import { colourAt, evaluatePiece, mixColour, type TextPiece } from "./scene";
 
 describe("eases and keyframes (the sample player's, exactly)", () => {
@@ -94,3 +94,27 @@ describe("evaluatePiece", () => {
     expect(colourAt([[0, "#000000"], [100, "#FFFFFF", "in"]], 50)).toBe(mixColour("#000000", "#FFFFFF", 0.125));
   });
 });
+
+describe("kfIndex and kfAt", () => {
+  // Sorted, with a repeated time and a hold, and unsorted (a template's hand-written frames may be).
+  const tracks: Frames[] = [
+    [[0, 0], [100, 10, "out"], [100, 20], [250, 20, "spring"], [400, -5, "inOut"]],
+    [[50, 3], [20, 7], [300, 1, "outBack"], [200, 9]],
+    [[10, 4]],
+  ];
+  const times = Array.from({ length: 90 }, (_, at) => -20 + at * 5.5);
+
+  test("are kf exactly, and resuming from an earlier time's index answers the same", () => {
+    for (const frames of tracks) {
+      let cursor = 1;
+      for (const t of times) {
+        const index = kfIndex(t, frames);
+        expect(kfAt(t, frames, index)).toBe(kf(t, frames));
+        const resumed = kfIndex(t, frames, cursor);
+        expect(resumed).toBe(index);
+        if (index > 0) cursor = index;
+      }
+    }
+  });
+});
+

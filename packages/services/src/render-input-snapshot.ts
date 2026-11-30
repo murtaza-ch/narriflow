@@ -49,7 +49,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       if (!stored) throw new Error("render_input_invalid");
       const doc = preparation.document, workspace = project.workspace;
       const owner = workspace.personalOwnerUserId ? { userId: workspace.personalOwnerUserId, workspaceId: null } : { workspaceId: workspace.id };
-      const visualIds = [...new Set([...doc.sceneBlocks.flatMap(block => block.content.kind === "image" || block.content.kind === "video" ? [block.content.asset.id] : []), ...doc.studioEdits.visualBroll.map(item => item.asset.id)])];
+      const visualIds = [...new Set([...doc.sceneBlocks.flatMap(block => block.content.kind === "image" || block.content.kind === "video" ? [block.content.asset.id] : []), ...doc.studioEdits.visualBroll.map(item => item.asset.id), ...doc.studioEdits.motionGraphics.flatMap(graphic => Object.values(graphic.images).map(image => image.id))])];
       const fontIds = [...new Set([...documentFontReferences(doc).map(font => font.id), ...doc.sceneBlocks.flatMap(block => block.content.kind === "text" && block.content.fontAsset ? [block.content.fontAsset.id] : [])])];
       const audioIds = [...new Set([...doc.studioEdits.music.blocks.map(block => block.assetId), ...doc.studioEdits.sfx.map(item => item.assetId)].filter((id): id is string => id !== null))];
       // The frozen document names these exact library rows. Deleting an asset or font

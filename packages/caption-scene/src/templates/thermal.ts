@@ -6,6 +6,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { type SceneSpace, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type ColourFrames, type Piece, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { centredRect } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Thermal (m31-thermal.js). Inter Tight Bold heats from blue through orange to a white core.
@@ -36,7 +37,20 @@ const HERO = 250;
 const TRACKING = -0.025;
 const LEAD = 95;
 const READ_MS = 150;
-const AMBER = "#FFC24A";
+/** The ember's warm colour, also warming the key word's glow. */
+const AMBER: SceneExtraColour = { id: "ember", label: "Ember", default: "#FFC24A" };
+const ELEMENTS = sceneElements([
+  { id: "glow", label: "Heat glow" },
+  { id: "sparks", label: "Sparks" },
+]);
+const { element } = ELEMENTS;
+
+export const THERMAL_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Hot glow", accent: "Cool glow" },
+  extraColours: [AMBER],
+};
 const SIMPLE_WORD = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{M}\p{P}0-9]+$/u;
 const SIMPLE_LETTER = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u;
 
@@ -217,7 +231,7 @@ function heatText(plan: CuePlan, input: SceneInput, fps: number, exit: number): 
   const words = layout.words;
   const heroCount = words.filter((word) => word.hero).length;
   let extraParts = Math.max(0, Math.floor((SCENE_PIECE_BUDGET - 2 - heroCount) / 2) - words.length);
-  const hotColour = mixColour(highlight, AMBER, 0.24);
+  const hotColour = mixColour(highlight, sceneColour(input, AMBER), 0.24);
 
   return words.flatMap((wordBox): TextPiece[] => {
     const { at, text, hero, size, spacing, simple } = wordBox;
@@ -290,7 +304,7 @@ function heatText(plan: CuePlan, input: SceneInput, fps: number, exit: number): 
         colour.push([exit, restColour], [end, accent, "in"]);
       }
       const halo: TextPiece = {
-        ...common, id: `${id}:halo`, z: 1, fromMs: haloStart, toMs: end, fill: accent,
+        ...common, id: `${id}:halo`, element: element("glow"), copy: true, z: 1, fromMs: haloStart, toMs: end, fill: accent,
         track: {
           x: [[haloStart, x]], y: [[haloStart, haloY]],
           o: opacity,
@@ -302,7 +316,7 @@ function heatText(plan: CuePlan, input: SceneInput, fps: number, exit: number): 
     });
     if (hero && paintedFrameCount(land, exit, fps) >= 2) {
       const ambient: TextPiece = {
-        kind: "text", id: `thermal:${number}:ambient${at}`, z: 0, fromMs: land, toMs: end,
+        kind: "text", id: `thermal:${number}:ambient${at}`, element: element("glow"), copy: true, z: 0, fromMs: land, toMs: end,
         text, face: FACE, sizePx: size, letterSpacingEm: spacing, language: cue.language, anchor: "baseline-left", fill: accent,
         stroke: { colour: accent, widthPx: Math.min(layout.padding * 0.13, size * 0.028) },
         track: {
@@ -348,9 +362,9 @@ function accents(plan: CuePlan, input: SceneInput, fps: number, exit: number, va
     const middle = from + (to - from) * 0.45;
     const pulse: Frames = [[from, 0.35], [middle, spark ? 0.76 : 0.58, "out"], [to, 0, "inOut"]];
     return [{
-      kind: "shape", id: `thermal:${number}:${kind}`, z: 1, fromMs: from, toMs: to,
+      kind: "shape", id: `thermal:${number}:${kind}`, element: element("sparks"), z: 1, fromMs: from, toMs: to,
       path: spark ? centredRect(scale * 0.054, scale * 0.054) : centredRect(scale * (0.12 + nudge * 0.05), scale * 0.025),
-      fill: { colour: spark ? (variant ? highlight : AMBER) : (variant ? accent : highlight) },
+      fill: { colour: spark ? (variant ? highlight : sceneColour(input, AMBER)) : (variant ? accent : highlight) },
       track: {
         x: [[from, x + (spark ? 0 : side * scale * 0.12)], [to, x + (spark ? side * scale * 0.08 : 0), "out"]],
         y: spark ? [[from, y], [to, y - scale * 0.23, "out"]] : [[from, y]],

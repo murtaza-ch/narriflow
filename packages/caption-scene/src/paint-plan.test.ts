@@ -48,3 +48,16 @@ describe("paint plan (libass's paint, which the Studio mirrors)", () => {
     expect(drawn({ track: { sx: [[0, 0]] } })).toBe(false);
   });
 });
+
+describe("an image in the paint plan", () => {
+  test("one layer on sub-layer 7, alpha 1, no blur: over every vector layer of its z", () => {
+    const image: Piece = { id: "img", kind: "image", z: 0, fromMs: 0, toMs: 1000, track: {}, slot: "avatar", source: { id: "a", fingerprint: "f" }, width: 80, height: 80, mask: "circle" };
+    const layers = paintLayers(image);
+    expect(layers).toEqual([{ kind: "fill", sub: 7 }]);
+    expect(paintLayerAlphas(image, layers[0]!)).toEqual({ fill: 1, outline: null });
+    expect(paintLayerBlur(image, layers[0]!, evaluatePiece(image, 0))).toBe(0);
+    const ring = shape("ring", 0, { stroke: { widthPx: 2, colour: "#000000" } });
+    expect(paintOrder([image, ring], [0, 1]).map(({ pieceIndex, layer }) => `${[image, ring][pieceIndex]!.id}:${layer.kind}`)).toEqual(["ring:fill", "ring:stroke", "img:fill"]);
+  });
+});
+

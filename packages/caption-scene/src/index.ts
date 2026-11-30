@@ -8,6 +8,7 @@ export * from "./frames";
 export * from "./inserted-scenes";
 export * from "./input";
 export * from "./layout";
+export * from "./look";
 export * from "./measure-memo";
 export * from "./piece-index";
 export * from "./registry";

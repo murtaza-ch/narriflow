@@ -1,4 +1,5 @@
 import type { DemoScript } from "../demo";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Piece } from "../scene";
 import { starPath } from "../shapes";
 import { caps, galleryScene, rectClip, roleRows, rotatePoint, rowsOf } from "./gallery-layout";
@@ -8,16 +9,44 @@ export const SCRIBBLE_DEMO: DemoScript = {
   options: { rate: 245, cueGap: 140, tail: 650, lead: 450 },
 };
 
-const PASTELS = ["#B79CFF", "#FFB27A", "#7CC8FF", "#FF9FD0", "#8EE6B8"];
+/** The body strokes' pastels, one per cue in turn. */
+const PASTELS: readonly SceneExtraColour[] = [
+  { id: "stroke-1", label: "Lavender strokes", default: "#B79CFF" },
+  { id: "stroke-2", label: "Peach strokes", default: "#FFB27A" },
+  { id: "stroke-3", label: "Sky strokes", default: "#7CC8FF" },
+  { id: "stroke-4", label: "Pink strokes", default: "#FF9FD0" },
+  { id: "stroke-5", label: "Mint strokes", default: "#8EE6B8" },
+];
 const BADGES = ["!", "", "*", "", "!"];
+const BODY_FACE = "DM Sans Bold" as const;
+const HERO_FACE = "DM Sans Black" as const;
+/** The hero's ink on its highlight stroke. */
+const HERO_INK: SceneExtraColour = { id: "hero-text", label: "Hero text", default: "#FFFFFF" };
+
+/**
+ * The pastel strokes are not an element: the body ink is dark (it is drawn for the pastels), so hiding them would leave dark
+ * words on the footage. Their shadows are the strokes' own (they join into one ribbon), not word shadows.
+ */
+const ELEMENTS = sceneElements([{ id: "star", label: "Star badge" }]);
+const { element } = ELEMENTS;
+
+export const SCRIBBLE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Hero stroke", accent: "Star badge" },
+  extraColours: [HERO_INK, ...PASTELS],
+};
 
 export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
   const { cue, index, to } = ctx.window;
   const c = ctx.input.colours;
   const { cells, unit: u } = ctx.layout({
     column: 760, padding: 64, gap: 22, groups: roleRows(cue, 4),
-    words: cue.words.map((word) => ({ text: caps(word, cue), size: word.role === "hero" ? 102 : 68,
-      face: word.role === "hero" ? "DM Sans Black" : "DM Sans Bold", spacing: word.role === "hero" ? 0.01 : 0.04 })),
+    words: cue.words.map((word) => ({ text: sceneCase(ctx.input, word.text, () => caps(word, cue)), size: word.role === "hero" ? 102 : 68,
+      face: word.role === "hero" ? HERO_FACE : BODY_FACE, spacing: word.role === "hero" ? 0.01 : 0.04 })),
   });
   const shade = 9 * u;
   const badgeRadius = 62 * u;
@@ -64,13 +93,13 @@ export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
         if (ctx.rtl) clip.x2 = [...clip.x2, [ctx.exitAt, right], [to, left, "in"]];
         else clip.x1 = [...clip.x1, [ctx.exitAt, left], [to, right, "in"]];
       }
-      const colour = hero ? c.highlight : PASTELS[index % PASTELS.length]!;
+      const colour = hero ? c.highlight : sceneColour(ctx.input, PASTELS[index % PASTELS.length]!);
       const stroke = ctx.rect(`leg${cell.at}`, from, cell.x, cy, 2 * (halfLength + radius), 2 * radius, radius, colour, { rz: [[from, tilt]] });
       pieces.push({ ...stroke, clip });
       // Put all shadows under all fills, so neighbouring strokes join into a single pastel ribbon.
       pieces.push({ ...stroke, id: `${ctx.id}:shade${cell.at}`, z: 1, clip, fill: { colour: "#1A1033", alpha: 0.17 },
         track: { ...stroke.track, y: [[from, cy + shade]] } });
-      const face = ctx.face(cell, from, hero ? "#FFFFFF" : c.primary, { y: [[from, cy]], rz: stroke.track.rz });
+      const face = ctx.face(cell, from, hero ? sceneColour(ctx.input, HERO_INK) : c.primary, { y: [[from, cy]], rz: stroke.track.rz });
       pieces.push({ ...face, clip, origin: { dx: 0, dy: (cell.inkTop + cell.inkBottom) / 2 } });
       if (!hero) continue;
       const x = cell.x + ctx.side * (cell.width / 2 + badgeReach + 5 * u);
@@ -80,14 +109,14 @@ export const scribbleProgram = galleryScene("scribble", 1290, (ctx) => {
       const scale = [[badgeAt, 0.2], [badgeEnd, 1, "spring"]] as const;
       pieces.push({ ...ctx.shape(`star${cell.at}`, badgeAt, starPath(11, badgeRadius, 49 * u), {
         x: [[badgeAt, x]], y: [[badgeAt, badgeY]], sx: scale, sy: scale,
-      }, c.accent), z: 8, shadows: [{ dx: 0, dy: 7 * u, blur: 0, alpha: 0.17, colour: "#1A1033" }] });
+      }, c.accent), element: element("star"), z: 8, shadows: [{ dx: 0, dy: 7 * u, blur: 0, alpha: 0.17, colour: "#1A1033" }] });
       const mark = BADGES[index % BADGES.length];
       if (mark) {
         const sizePx = 78 * u;
         const metric = ctx.input.measure(mark, cell.face, sizePx, cell.spacing);
         pieces.push({
           ...ctx.face(cell, badgeAt, "#1A1033", { x: [[badgeAt, x]], y: [[badgeAt, badgeY]], sx: scale, sy: scale }),
-          id: `${ctx.id}:badge${cell.at}`, z: 9, text: mark, sizePx, origin: { dx: 0, dy: (metric.inkTop + metric.inkBottom) / 2 },
+          id: `${ctx.id}:badge${cell.at}`, element: element("star"), z: 9, text: mark, sizePx, origin: { dx: 0, dy: (metric.inkTop + metric.inkBottom) / 2 },
         });
       }
     }

@@ -4,6 +4,7 @@ import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import { type Clip, type PathCmd, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Premiere (`samples/templates/m04-poster.js`): a film-festival poster set as captions. Tall amber condensed caps (Anton)
@@ -81,6 +82,24 @@ const CASED = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u;
 const SHADOW = "#000000";
 const NON_CASED_SCALE = 0.75;
 
+const ELEMENTS = sceneElements([
+  { id: "glow", label: "Glow" },
+  { id: "sparkle", label: "Sparkle" },
+]);
+const { element } = ELEMENTS;
+
+export const PREMIERE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [CAPS_FACE] },
+    { id: "hero", label: "Key word font", faces: [SCRIPT_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and glow", highlight: "Key word", accent: "Sparkle" },
+  // The script's dark knockout is what keeps it readable where it crosses the caps; an outline would strip it. The script is
+  // placed for this face pair: another hero face covers the support lettering.
+  locks: ["outline", "faces"],
+};
+
 /** The sample's sparkle (radius 50), centred on (0, 0). */
 const SPARKLE_UNIT: readonly PathCmd[] = [
   ["M", 0, -50],
@@ -144,7 +163,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const maxW = Math.min(MAX_W * u, safe.x2 - safe.x1);
 
   // --- size: the sample's tier, then the widest word fits a row (a word cannot wrap), the script fits the width, the block fits the height ---
-  const capsText = (at: number) => upper(cue.words[at]!.text);
+  const capsText = (at: number) => sceneCase(input, cue.words[at]!.text, upper);
   const capsLs = (at: number) => (CASED.test(cue.words[at]!.text) ? CAPS_LS : 0);
   const capsBox = (at: number, size: number) => input.measure(capsText(at), CAPS_FACE, size, capsLs(at)).advance + capsLs(at) * size;
   const capsChars = capsIndices.reduce((sum, at) => sum + length(cue.words[at]!.text) + 1, 0);
@@ -362,6 +381,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
             [startAt, startAt + dur],
           ),
           fill: glow,
+          element: element("glow"),
+          copy: true,
         } satisfies TextPiece);
       }
       pieces.push({
@@ -420,6 +441,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       origin: { dx: radius, dy: radius },
       path,
       fill: { colour: input.colours.accent },
+      element: element("sparkle"),
     };
     pieces.push(shape);
   };

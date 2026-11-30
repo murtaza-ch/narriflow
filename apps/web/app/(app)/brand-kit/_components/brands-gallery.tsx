@@ -27,7 +27,7 @@ export function brandCardOf(profile: KitProfile, looks: readonly BrandTemplateSu
     href: `/brand-kit/${profile.id}`,
     name: profile.name,
     colors: profile.identity,
-    logo: profile.logoUrl ? { ...DEFAULT_LOGO_PLACEMENT, ...(logo ? { position: logo.position, opacity: logo.opacity, scalePct: logo.scalePct } : {}), url: profile.logoUrl } : null,
+    logo: profile.logoUrl ? { ...DEFAULT_LOGO_PLACEMENT, ...(logo ? { position: logo.position, center: logo.center, opacity: logo.opacity, scalePct: logo.scalePct } : {}), url: profile.logoUrl } : null,
     // A brand without a look shows the look its studio starts from.
     preset: defaultLook?.captionPreset ?? DEFAULT_CAPTION_PRESET,
     isDefault: profile.id === defaultProfileId,

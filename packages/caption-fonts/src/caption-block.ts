@@ -13,6 +13,7 @@ import {
   captionBlockPaintLayers,
   captionHeroGradient,
   captionStyleCurves,
+  captionStyleDecorations,
   isNoSpaceScriptChar,
   captionTextDirection,
   languageDirection,
@@ -96,7 +97,7 @@ export function captionBlockCurve(input: {
   }
   const layers = captionBlockPaintLayers(preset, style);
   const clusters = texts.reduce((total, text) => total + captionTextClusters(text).length, 0);
-  const stars = (style.decorations ?? []).includes("stars") ? CAPTION_DECORATION.stars.sizesEm.length * layers : 0;
+  const stars = captionStyleDecorations(preset, style).includes("stars") ? CAPTION_DECORATION.stars.sizesEm.length * layers : 0;
   return clusters * layers + stars <= CAPTION_CURVE.maxEvents ? curve : 0;
 }
 
@@ -578,7 +579,8 @@ export function layoutCaptionBlock(input: CaptionBlockLayoutInput): CaptionBlock
   const heroStartSec = heroIndexes.length > 0 ? words[heroIndexes[0]!]!.startSec : undefined;
   const decorationTime = heroStartSec === undefined || input.cueEndSec === undefined ||
     (input.cueEndSec - heroStartSec) * 1000 >= CAPTION_DECORATION.minRemainingMs;
-  const decorated = (kind: "underline" | "stars") => heroIndexes.length > 0 && decorationTime && (style.decorations ?? []).includes(kind);
+  const drawnDecorations = captionStyleDecorations(preset, style);
+  const decorated = (kind: "underline" | "stars") => heroIndexes.length > 0 && decorationTime && drawnDecorations.includes(kind);
   const heroUpright = !curved && heroIndexes.every((index) =>
     blockTilt === 0 &&
     (!tile || tile.tiltsDeg.length === 0 || tile.tiltsDeg[(index + block.seed) % tile.tiltsDeg.length] === 0) &&

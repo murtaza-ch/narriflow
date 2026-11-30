@@ -1,10 +1,11 @@
-import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
+import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease } from "../ease";
 import { exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
 import { type Box, mixColour, type PathCmd, type Piece, type TextPiece, type Track } from "../scene";
 import { sparklePath } from "../shapes";
-import { caps, galleryScene, letterCells, rotatePoint, rowBounds, rowsOf } from "./gallery-layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
+import { galleryScene, letterCells, rotatePoint, rowBounds, rowsOf } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 /**
@@ -87,11 +88,28 @@ const BLOCK_TILT = [-4, 3.5, -3, 4, -3.5] as const;
 const ROW_TILT = [-1.4, 1.2] as const;
 const LETTER_REST = [-3, 2, -2, 3, -3, 2, -2, 3, -2] as const;
 
-const INK = "#2B0F45";
+/** The dark outline round every letter and the back of its extrusion; each face keeps 3:1 against it. */
+const INK: SceneExtraColour = { id: "ink", label: "Outline and depth", default: "#2B0F45" };
 const SHADOW_INK = "#140828";
 const OUTLINE = 0.07;
 const DEPTH = 0.105;
 const BACK = 1.3;
+const ELEMENTS = sceneElements([
+  { id: "extrusion", label: "Extrusion" },
+  { id: "light-pass", label: "Light pass" },
+  { id: "twinkles", label: "Sparkles" },
+]);
+const { element } = ELEMENTS;
+
+export const GLINT_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  // The accent draws the light pass and sparkles only when it is lighter than both faces (else the style's white), so it is not
+  // offered: on the light faces a user picks, no other colour would ever show.
+  colours: { primary: "Text", highlight: "Key word rows" },
+  extraColours: [INK],
+};
+
 /** Lowest painted point of the stack below the ink, in em: the back copy's offset and its outline. */
 const REACH_BELOW = BACK * DEPTH + OUTLINE;
 
@@ -170,15 +188,16 @@ export const glintProgram = galleryScene("glint", 1290, (ctx) => {
   const c = ctx.input.colours;
   const { words } = cue;
   const heroed = words.some((word) => word.role === "hero");
-  const texts = words.map((word) => caps(word, cue));
+  const texts = words.map((word) => sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
 
   // The scene's colours as drawn: each face keeps 3:1 against the dark outline it sits in, else the style's own; the light pass
   // must be lighter than both faces or it is the style's white (the Studio's colour controls can send any of these).
   const defaults = captionSceneMeta("glint").colours;
-  const keep = (colour: string, fallback: string) => (captionColourContrast(colour, INK) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
+  const ink = sceneColour(ctx.input, INK);
+  const keep = (colour: string, fallback: string) => (captionColourContrast(colour, ink) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
   const faceA = keep(c.primary, defaults.primary);
   const faceB = keep(c.highlight, defaults.highlight);
-  const light = captionColourContrast(c.accent, INK) >= Math.max(captionColourContrast(faceA, INK), captionColourContrast(faceB, INK)) ? c.accent : defaults.accent;
+  const light = captionColourContrast(c.accent, ink) >= Math.max(captionColourContrast(faceA, ink), captionColourContrast(faceB, ink)) ? c.accent : defaults.accent;
 
   // Sizes: the sample's, minor words a little smaller; a word wider than the column shrinks to a floor, then breaks across
   // rows. The whole cue is laid out at the largest scale that packs it into three rows (or the fewest it can reach).
@@ -369,15 +388,15 @@ export const glintProgram = galleryScene("glint", 1290, (ctx) => {
     const { cell } = unit;
     const mid = (cell.inkTop + cell.inkBottom) / 2;
     const d = DEPTH * cell.size;
-    const stroke = { widthPx: OUTLINE * cell.size, colour: INK };
+    const stroke = { widthPx: OUTLINE * cell.size, colour: ink };
     const base = ctx.face(cell, unit.from, unit.fill, poseTrack(unit));
     const layer = (suffix: string, z: number, fill: string, offset: number, extra: Partial<TextPiece> = {}): TextPiece => ({
-      ...base, id: `${unit.id}${suffix}`, z, fill, stroke, origin: { dx: -offset * d, dy: mid - offset * d }, ...extra,
+      ...base, id: `${unit.id}${suffix}`, element: element("extrusion"), copy: true, z, fill, stroke, origin: { dx: -offset * d, dy: mid - offset * d }, ...extra,
     });
     // A hero word's letters skip the dark back copy (and its soft shadow): their extrusion outline is widened to the same reach.
-    if (!unit.letter) pieces.push(layer("b", 3, INK, BACK, { shadows: [{ dx: 0, dy: 0.085 * cell.size, blur: 0.05 * cell.size, colour: SHADOW_INK, alpha: 0.34 }] }));
+    if (!unit.letter) pieces.push(layer("b", 3, ink, BACK, { shadows: [{ dx: 0, dy: 0.085 * cell.size, blur: 0.05 * cell.size, colour: SHADOW_INK, alpha: 0.34 }] }));
     pieces.push(
-      layer("e", 4, unit.depth, 1, unit.letter ? { stroke: { widthPx: (OUTLINE + (BACK - 1) * DEPTH) * cell.size, colour: INK } } : {}),
+      layer("e", 4, unit.depth, 1, unit.letter ? { stroke: { widthPx: (OUTLINE + (BACK - 1) * DEPTH) * cell.size, colour: ink } } : {}),
       { ...base, id: unit.id, origin: { dx: 0, dy: mid }, fill: unit.fill, stroke },
     );
 
@@ -408,7 +427,7 @@ export const glintProgram = galleryScene("glint", 1290, (ctx) => {
       const stripe = 0.18 * h + (frames < 4 ? w : sweep.band) * Math.abs(slope);
       const y1 = (f: number) => (frames < 4 ? topAt(unit.x) - 0.07 * h - 0.5 * w * Math.abs(slope) : topAt((at(f).x1 + at(f).x2) / 2) - 0.07 * h);
       pieces.push({
-        ...base, id: k === 0 ? `${unit.id}h` : `${unit.id}h${k}`, z: 7, fill: light, origin: { dx: 0, dy: mid },
+        ...base, id: k === 0 ? `${unit.id}h` : `${unit.id}h${k}`, element: element("light-pass"), copy: true, z: 7, fill: light, origin: { dx: 0, dy: mid },
         fromMs: sweep.t0, toMs: sweep.t1,
         clip: {
           x1: steps.map((f) => [at(f).t, at(f).x1] as Key),
@@ -465,7 +484,7 @@ export const glintProgram = galleryScene("glint", 1290, (ctx) => {
         sy: still ? [[start, 0.8]] : [[start, 0.2], [start + 0.35 * span, 1, "out"], [end, 0, "in"]],
         rz: still ? [[start, turn]] : [[start, turn], [end, turn + 70 * (span / TWINKLE_MS)]],
       }, light);
-      pieces.push({ ...shape, z: 9, toMs: end, stroke: { widthPx: Math.max(1.5 * u, 0.12 * radius), colour: INK } });
+      pieces.push({ ...shape, element: element("twinkles"), z: 9, toMs: end, stroke: { widthPx: Math.max(1.5 * u, 0.12 * radius), colour: ink } });
     }
   });
   return pieces;

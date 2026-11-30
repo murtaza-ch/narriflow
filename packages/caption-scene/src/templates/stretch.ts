@@ -4,6 +4,7 @@ import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import type { Piece, TextPiece } from "../scene";
+import { type SceneCapabilities, sceneCase } from "../look";
 
 /**
  * Stretch (`samples/templates/m07-stretch.js`): a small heavy line types on word by word, then the hero word springs
@@ -54,6 +55,13 @@ const HERO_FIT = 880;
 const ZONE = 920;
 const GAP = 22;
 const FACE = "Dela Gothic One" as const;
+
+/** Stretch draws only words (no decoration): one face, three colours. */
+export const STRETCH_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: [],
+  colours: { primary: "Text", highlight: "Hero", shadow: "Text shadow" },
+};
 const LINE_LS = 0.01;
 const HERO_LS = -0.01;
 const COLUMN_GAP_EM = 0.26;
@@ -134,6 +142,11 @@ interface Line {
 }
 
 function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: SceneInput): Piece[] {
+  /** The template's capitals, unless the user chose a case (the plan has then cased the words already). */
+  const shape = (text: string) => {
+    const shaped = stretchText(text, cue.language);
+    return { text: sceneCase(input, text, () => shaped.text), cased: shaped.cased };
+  };
   const space = sceneSpace(input, CENTER_Y);
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
@@ -151,7 +164,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: S
   let heroText = "";
   let lineSize = hero ? LINE : LINE_SOLO;
   if (hero) {
-    const shaped = stretchText(hero.text, cue.language);
+    const shaped = shape(hero.text);
     heroText = shaped.text;
     const ls = shaped.cased ? HERO_LS : 0;
     const boxAt = (size: number) => input.measure(heroText, FACE, size, ls).advance + ls * size;
@@ -168,7 +181,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: S
     if (indices.length === 0) return null;
     const widthsAt = (size: number) =>
       indices.map((at) => {
-        const shaped = stretchText(cue.words[at]!.text, cue.language);
+        const shaped = shape(cue.words[at]!.text);
         const ls = shaped.cased ? LINE_LS : 0;
         return { text: shaped.text, ls, width: input.measure(shaped.text, FACE, size, ls).advance + ls * size };
       });
@@ -293,7 +306,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: S
     const heroTop = floor - heroH;
     const pivotY = heroTop + HERO_PIVOT * heroH;
     const baseline = heroTop + baselineOf(heroSize / u, HERO_LINE_HEIGHT * heroSize / u) * u;
-    const shaped = stretchText(hero.text, cue.language);
+    const shaped = shape(hero.text);
     const lean = (heroNumber % 2 === 0 ? 1 : -1) * (2.4 + 2.2 * stretchHash(cue.index, hero.text));
     const leanAt = (t: number) => kf(t - heroStart, [[-HERO_LEAD_MS, lean], [160, -0.4 * lean, "out"], [290, 0.15 * lean, "inOut"], [SPRING_END, 0, "inOut"]]) * (1 - out(t));
     const from = heroOn;

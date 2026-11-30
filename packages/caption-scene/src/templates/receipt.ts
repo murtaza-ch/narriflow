@@ -5,6 +5,7 @@ import { exportFrameAtOrBefore, paintedFrameCount, SCENE_DEFAULT_FPS } from "../
 import { sampleFrames } from "../frames";
 import type { SceneInput, SceneProgram } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth, type SceneSpace, sceneSpace } from "../layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { type Box, evaluatePiece, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece } from "../scene";
 import { polygonPath, rectPath, starPath } from "../shapes";
 import { hasTwoPaintedFrames, speechLaneSpace, type SpeechWindow, speechWindows } from "./speech-layout";
@@ -99,6 +100,22 @@ const ROW_LINE = 1.36;
 const HERO_LINE = 1.5;
 const HERO_PAD = 14;
 
+const ELEMENTS = sceneElements([
+  { id: "paper", label: "Paper" },
+  { id: "paper-shadow", label: "Paper shadow" },
+  { id: "flash", label: "Thermal flash" },
+  { id: "rule", label: "Separator" },
+  { id: "stars", label: "Stars" },
+  { id: "underline", label: "Underline" },
+]);
+const { element } = ELEMENTS;
+
+export const RECEIPT_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Stars", accent: "Paper" },
+};
+
 function hash(text: string): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
@@ -166,7 +183,7 @@ interface Lane {
 }
 
 const adv = (env: Env, text: string, size: number) => env.input.measure(text, FACE, size, 0).advance;
-const heroText = (win: SpeechWindow, at: number) => toCaptionUpperCase(win.cue.words[at]!.text, win.cue.language);
+const heroText = (env: Env, win: SpeechWindow, at: number) => sceneCase(env.input, win.cue.words[at]!.text, (text) => toCaptionUpperCase(text, win.cue.language));
 
 function graphemes(text: string): string[] {
   return [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((part) => part.segment);
@@ -238,7 +255,7 @@ function runBlocks(env: Env, win: SpeechWindow, ats: readonly number[], size: nu
   const direction = cueDirection(win.cue);
   const gap = Math.max(adv(env, " ", size), 0.3 * size);
   const items: Item[] = ats.flatMap((at) => {
-    const text = hero ? heroText(win, at) : win.cue.words[at]!.text;
+    const text = hero ? heroText(env, win, at) : win.cue.words[at]!.text;
     const width = adv(env, text, size);
     if (width <= inner) return [{ at, part: 0, parts: 1, text, width }];
     // Joined scripts (Arabic, Devanagari, ...) are never cut: the strip shrinks until the whole word fits.
@@ -266,7 +283,7 @@ function planBlocks(env: Env, win: SpeechWindow, inner: number, uu: number): Blo
       return;
     }
     flush();
-    const text = heroText(win, at);
+    const text = heroText(env, win, at);
     const per100 = adv(env, text, 100) / 100;
     const starred = Math.min(HERO_MAX, (inner / uu - 2 * STAR_GAP) / (per100 + 2 * STAR));
     if (starred >= HERO_MIN - 1e-6) {
@@ -298,7 +315,7 @@ function neededInner(env: Env, win: SpeechWindow, uu: number): number {
   const bodySize = (solo ? SOLO : BODY) * uu;
   let need = 0;
   words.forEach((word, at) => {
-    if (word.role === "hero") need = Math.max(need, adv(env, heroText(win, at), HERO_MIN * uu) + 2 * (STAR * HERO_MIN + STAR_GAP) * uu);
+    if (word.role === "hero") need = Math.max(need, adv(env, heroText(env, win, at), HERO_MIN * uu) + 2 * (STAR * HERO_MIN + STAR_GAP) * uu);
     else need = Math.max(need, adv(env, word.text, bodySize));
   });
   return need;
@@ -310,7 +327,7 @@ function joinedInner(env: Env, win: SpeechWindow, uu: number): number {
   const bodySize = (solo ? SOLO : BODY) * uu;
   let need = 0;
   win.cue.words.forEach((word, at) => {
-    const text = word.role === "hero" ? heroText(win, at) : word.text;
+    const text = word.role === "hero" ? heroText(env, win, at) : word.text;
     if (!SPLITTABLE.test(text)) need = Math.max(need, adv(env, text, word.role === "hero" ? BODY * uu : bodySize));
   });
   return need;
@@ -465,7 +482,9 @@ function palette(input: SceneInput) {
   const dark = "#17171C";
   const ink = [input.colours.primary, dark, "#FFFFFF"].find(onFlash) ?? (captionColourContrast(dark, paper) >= captionColourContrast("#FFFFFF", paper) ? dark : "#FFFFFF");
   const star = [input.colours.highlight, DEFAULT_STAR, ink].find(onFlash) ?? ink;
-  return { paper, ink, star, rule: mixColour(paper, ink, 0.45), band };
+  // Without the paper the ink takes the paper's colour, so dark ink never sits bare on the footage.
+  const bare = ELEMENTS.hidden(input, "paper");
+  return { paper, ink: bare ? paper : ink, star, rule: mixColour(paper, ink, 0.45), band };
 }
 
 export const receiptProgram: SceneProgram = {
@@ -611,8 +630,11 @@ function buildStrip(env: Env, plan: StripPlan, layout: StripLayout, ruleBase: nu
   };
   const paper = (name: string, z: number, path: PathCmd[], track: ShapePiece["track"], shade: ShapePiece["shadows"] | null): ShapePiece => ({
     id: id(owner, name), kind: "shape", z, fromMs: lead0, toMs: liveEnd, path, fill: { colour: env.paper }, track, ...(shade ? { shadows: shade } : {}),
+    element: element(shade ? "paper-shadow" : "paper"),
   });
-  add(paper("shadow", 1, body, paperTracks.body, shadows));
+  // The paper's shadow is drawn by a paper-coloured copy of the strip: it goes with the paper.
+  const bare = ELEMENTS.hidden(input, "paper");
+  if (!bare) add(paper("shadow", 1, body, paperTracks.body, shadows));
   add(paper("paper", 2, body, paperTracks.body, null));
   // A strip that paints on a single frame is a static plate under its ink: no torn ends to draw.
   if (!still) {
@@ -658,7 +680,7 @@ function buildStrip(env: Env, plan: StripPlan, layout: StripLayout, ruleBase: nu
       const yc = yTrack(at, liveEnd, rel);
       add({
         id: id(ci, "rule"), kind: "shape", z: 3, fromMs: at, toMs: liveEnd, path, fill: { colour: env.rule },
-        track: { x: [[at, cx]], y: yc }, clip: { x1, x2, y1: offset(yc, -half), y2: offset(yc, half) },
+        track: { x: [[at, cx]], y: yc }, clip: { x1, x2, y1: offset(yc, -half), y2: offset(yc, half) }, element: element("rule"),
       });
     }
 
@@ -669,11 +691,13 @@ function buildStrip(env: Env, plan: StripPlan, layout: StripLayout, ruleBase: nu
       // The thermal band: a warm flash behind the row as it prints.
       const bandFrom = Math.max(lead0, firstWord - WIPE_LEAD);
       const bandTo = Math.min(liveEnd, firstWord + 420);
-      if (bandTo > bandFrom) {
+      // The flash is the paper warming as it prints: no paper, no flash (it would sit light behind light ink).
+      if (bandTo > bandFrom && !bare) {
         const bandGrow = sampleFrames((t) => EASES.out(prog(t, growth.start, growth.dur)), [growth.start, growth.start + growth.dur], 0.01, { range: [bandFrom, bandTo] });
         add({
           id: id(ci, `band${b}`), kind: "shape", z: 3, fromMs: bandFrom, toMs: bandTo, path: rectPath(-inner / 2, 0, inner, block.h), fill: { colour: env.band },
           track: { x: [[bandFrom, cx]], y: yTrack(bandFrom, bandTo, block.y), sy: bandGrow, o: [[bandFrom, 0], [bandFrom + 90, 0.85, "out"], [bandTo, 0, "in"]] },
+          element: element("flash"),
         }, false);
       }
 
@@ -710,6 +734,7 @@ function buildStrip(env: Env, plan: StripPlan, layout: StripLayout, ruleBase: nu
           add({
             id: id(ci, `star${cell.at}${name}`), kind: "shape", z: 5, fromMs: from, toMs: to, path: starPath(5, star.size * 0.96 / 2, star.size * 0.42 / 2), fill: { colour: env.star },
             track: { x: [[from, cx + dir * star.reach]], y: yTrack(from, to, centre), sx: [[from, 0], [settle, 1, "spring"]], sy: [[from, 0], [settle, 1, "spring"]], rz: [[from, dir * 120], [settle, 0, "spring"]] },
+            element: element("stars"),
           });
         }
       }
@@ -724,6 +749,7 @@ function buildStrip(env: Env, plan: StripPlan, layout: StripLayout, ruleBase: nu
           add({
             id: id(ci, `bar${cell.at}`), kind: "shape", z: 4, fromMs: from, toMs: to, path, fill: { colour: env.ink },
             track: { x: [[from, cx + (rtl ? w / 2 : -w / 2)]], y: yTrack(from, to, baseline), sx: [[from, 0], [grow, 1, "outExpo"]] },
+            element: element("underline"),
           });
         }
       }
@@ -762,7 +788,8 @@ function buildStrip(env: Env, plan: StripPlan, layout: StripLayout, ruleBase: nu
       const { clip: _clip, ...rest } = piece;
       void _clip;
       const name = piece.id.split(":").slice(2).join(":");
-      result.push({ ...rest, id: `receipt:${piece.id.split(":")[1]}:tear${name.replace(/^w/, "")}`, fromMs: tearStart, toMs: end, bleed: true, track } as Piece);
+      // A word's torn-off copy flies with the strip: a copy of the word, not a word of its own.
+      result.push({ ...rest, id: `receipt:${piece.id.split(":")[1]}:tear${name.replace(/^w/, "")}`, fromMs: tearStart, toMs: end, bleed: true, track, ...(piece.kind === "text" ? { copy: true } : {}) } as Piece);
     }
   }
   return result;

@@ -111,6 +111,34 @@ export interface CaptionDynamicStyle {
 /** Marker's hand-drawn underline under the hero, Stack's stars at the block's corners. */
 export type CaptionDecorationKind = "underline" | "stars";
 
+/** An element a Dynamic Style offers to hide (`dynamicHidden`): one of its decorations, or its hero gradient. */
+export type CaptionDynamicElementId = CaptionDecorationKind | "gradient";
+
+const CAPTION_DYNAMIC_ELEMENT_LABELS: Readonly<Record<CaptionDynamicElementId, string>> = {
+  underline: "Underline",
+  stars: "Stars",
+  gradient: "Hero gradient",
+};
+
+/**
+ * The elements a style offers to hide, read from what it draws: its decorations, then its hero gradient. Tiles are not
+ * offered: Cutout's short words are dark ink on their pink tile, unreadable on footage without it.
+ */
+export function captionStyleElements(style: Pick<CaptionDynamicStyle, "decorations" | "gradient">): readonly { readonly id: CaptionDynamicElementId; readonly label: string }[] {
+  const ids: CaptionDynamicElementId[] = [...(style.decorations ?? []), ...(style.gradient ? (["gradient"] as const) : [])];
+  return ids.map((id) => ({ id, label: CAPTION_DYNAMIC_ELEMENT_LABELS[id] }));
+}
+
+/** The decorations a cue of `style` draws: the style's, less those the preset hides. Shared geometry asks this. */
+export function captionStyleDecorations(
+  preset: Pick<CaptionPreset, "dynamicHidden">,
+  style: Pick<CaptionDynamicStyle, "decorations">,
+): readonly CaptionDecorationKind[] {
+  const decorations = style.decorations ?? [];
+  const hidden = preset.dynamicHidden;
+  return hidden ? decorations.filter((kind) => !hidden.includes(kind)) : decorations;
+}
+
 const textRole = (sizeEm: number, colour: CaptionColourSlot | string = "primary"): CaptionRoleType => ({
   font: "text",
   sizeEm,
@@ -559,13 +587,16 @@ export function captionStyleDrawsHero(style: Pick<CaptionDynamicStyle, "emphasis
   return style.emphasis !== "never";
 }
 
-/** True when some role, hero alternation, tile or decoration of `style` is drawn in the accent slot (`accentColor`). */
-export function captionStyleUsesAccent(style: CaptionDynamicStyle): boolean {
+/**
+ * True when some role, hero alternation, tile or decoration of `style` is drawn in the accent slot (`accentColor`). Decorations
+ * in `dynamicHidden` are not drawn, so they don't count (Stack's accent colours only its stars).
+ */
+export function captionStyleUsesAccent(style: CaptionDynamicStyle, dynamicHidden?: readonly string[]): boolean {
   const slots: readonly (CaptionColourSlot | string)[] = [
     ...Object.values(style.roles).map((role) => role.colour),
     ...style.heroColours,
     ...(style.tile ? [style.tile.fill, ...(style.tile.short ? [style.tile.short.fill, style.tile.short.ink] : [])] : []),
-    ...(style.decorations ?? []).map((kind) => captionDecorationSlot(kind)),
+    ...captionStyleDecorations({ dynamicHidden: dynamicHidden ? [...dynamicHidden] : undefined }, style).map((kind) => captionDecorationSlot(kind)),
   ];
   return slots.includes("accent");
 }
@@ -581,17 +612,17 @@ export function captionDecorationColour(kind: CaptionDecorationKind, preset: Cap
 
 /**
  * The hero gradient a cue draws, or null for the flat hero colour (spec 5.10). Null when the
- * style has none; when the hero colour is not the style's own (the user or a brand picked
+ * style has none or the preset hides it (`dynamicHidden`); when the hero colour is not the style's own (the user or a brand picked
  * another colour, which then wins flat); and when the block's motion scales or turns the hero
  * (scale, rotateX/Z keyframes, or a tilting motion), because the worker's gradient bands are
  * fixed to the screen while the Studio's gradient moves with the word. Both painters ask this.
  */
 export function captionHeroGradient(
-  preset: CaptionPreset,
+  preset: Pick<CaptionPreset, "dynamicHidden" | "highlightColor" | "animation">,
   style: CaptionDynamicStyle,
 ): { readonly top: string; readonly bottom: string } | null {
   const gradient = style.gradient;
-  if (!gradient || preset.highlightColor.toUpperCase() !== gradient.bottom.toUpperCase()) return null;
+  if (!gradient || preset.dynamicHidden?.includes("gradient") || preset.highlightColor.toUpperCase() !== gradient.bottom.toUpperCase()) return null;
   const motion: CaptionMotionSpec = CAPTION_MOTIONS[captionBlockAnimation(preset, style)];
   const posed = captionEntranceKeyframes(motion, true).some((frame) =>
     frame.scaleX !== undefined || frame.scaleY !== undefined || frame.rotateXDeg !== undefined || frame.rotateZDeg !== undefined);

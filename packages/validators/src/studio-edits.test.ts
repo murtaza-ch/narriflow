@@ -83,6 +83,7 @@ describe("studioEditsSchema (source audio + music fades)", () => {
       position: null,
       opacity: null,
       scalePct: null,
+      center: null,
     });
   });
 
@@ -95,6 +96,7 @@ describe("studioEditsSchema (source audio + music fades)", () => {
       position: null,
       opacity: null,
       scalePct: null,
+      center: null,
     });
   });
 
@@ -191,10 +193,15 @@ describe("studioEditsSchema (source audio + music fades)", () => {
       position: "top-left",
       opacity: 50,
       scalePct: 25,
+      center: null,
     });
+    expect(studioEditsSchema.parse({ logo: { center: { xPct: 0, yPct: 100 } } }).logo.center).toEqual({ xPct: 0, yPct: 100 });
 
     expect(() =>
       studioEditsSchema.parse({ logo: { opacity: 9 } }),
+    ).toThrow();
+    expect(() =>
+      studioEditsSchema.parse({ logo: { center: { xPct: 101, yPct: 50 } } }),
     ).toThrow();
     expect(() =>
       studioEditsSchema.parse({ logo: { scalePct: 41 } }),
@@ -600,6 +607,14 @@ describe("studioMusicSchema (Music Blocks) + studioSfxPlacementSchema (Music/SFX
 
   test("exposes a positive minimum block length", () => {
     expect(MUSIC_BLOCK_MIN_DURATION_SEC).toBeGreaterThan(0);
+  });
+
+  test("studioEditsEqual compares the logo's free centre", () => {
+    const at = (center: unknown) => studioEditsSchema.parse({ logo: { center } });
+    expect(studioEditsEqual(at({ xPct: 20, yPct: 30 }), at({ xPct: 20, yPct: 30 }))).toBe(true);
+    expect(studioEditsEqual(at({ xPct: 20, yPct: 30 }), at({ xPct: 20, yPct: 31 }))).toBe(false);
+    expect(studioEditsEqual(at({ xPct: 20, yPct: 30 }), at(null))).toBe(false);
+    expect(studioEditsEqual(at(null), studioEditsSchema.parse({}))).toBe(true);
   });
 
   describe("studioEditsEqual over music blocks", () => {

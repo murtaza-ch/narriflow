@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
+import { createApiRuntime } from "@narriflow/api-client/core";
 import { system } from "@narriflow/ui/theme";
 import {
   MOTION_GRAPHIC_FIELD_MAX_CHARS,
@@ -15,12 +16,35 @@ import {
   studioMotionGraphicSchema,
 } from "@narriflow/validators";
 import { renderToStaticMarkup } from "react-dom/server";
+import { captionReachBand } from "../caption-reach";
 import { applyUnifiedEditorAction, createUnifiedEditorHistory } from "../unified-editor-history";
 
 type Setter = (update: (prev: StudioEdits) => StudioEdits, coalesceKey?: string) => void;
 
 let fields: Record<string, unknown> = {};
 mock.module("../studio-shell", () => ({ useStudio: () => fields }));
+// Image fields (avatars, photos) read the shared API runtime. No Workspace is selected, so a slot renders but never uploads.
+const apiRuntime = createApiRuntime({ baseUrl: "https://api.test", getToken: async () => null });
+mock.module("../../../../../../../../_components/api-provider", () => ({
+  useApiRuntime: () => apiRuntime,
+  useWorkspaceScope: () => null,
+}));
+// A graphic's rest box, as the loaded programs would build it: 20% of the frame tall about its centre (`restBoxes` off:
+// the programs have not loaded). The caption reach is measured from the layers it is given (`caption-reach.test.ts`
+// covers Scene Styles; `captionsMeasurable` off: no preview build yet); the cuts it receives are logged. Both readers are
+// synchronous, as the real ones are.
+let restBoxes = true;
+let captionsMeasurable = true;
+const reachCalls: { cuts: unknown; fps: number }[] = [];
+mock.module("../motion-graphic-scene", () => ({
+  captionReachNow: (input: Parameters<typeof captionReachBand>[0]) => {
+    reachCalls.push({ cuts: input.cuts, fps: input.fps });
+    return captionsMeasurable ? captionReachBand(input, { scene: () => null, block: () => null }) : null;
+  },
+  motionGraphicPrograms: { peek: () => null, load: async () => ({}) },
+  motionGraphicRestBoxNow: (graphic: StudioMotionGraphic, canvas: { width: number; height: number }) =>
+    restBoxes ? { x1: 0, x2: canvas.width, y1: ((graphic.centerY - 10) / 100) * canvas.height, y2: ((graphic.centerY + 10) / 100) * canvas.height } : null,
+}));
 
 const { useMotionGraphicCommands } = await import("../use-motion-graphic-commands");
 const { GraphicsPanel, GraphicsLibrary } = await import("./graphics-panel");
@@ -33,7 +57,7 @@ const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use moti
  * (`applyUnifiedEditorAction`, which refuses a document the schema rejects), and every write,
  * coalesce end and selection is logged.
  */
-function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number } = {}) {
+function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number; captionLayers?: unknown[] } = {}) {
   let history = createUnifiedEditorHistory(
     editorDocumentSchema.parse({
       version: 1,
@@ -47,10 +71,13 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     }),
     [],
   );
+  const apply = (action: Parameters<typeof applyUnifiedEditorAction>[1]) => {
+    history = applyUnifiedEditorAction(history, action);
+  };
   const edits = (): StudioEdits => history.doc.present.studioEdits;
   const log: string[] = [];
   const setStudioEdits: Setter = (update, coalesceKey) => {
-    history = applyUnifiedEditorAction(history, { kind: "document", action: { type: "setStudioEdits", studioEdits: update(edits()) }, coalesceKey });
+    apply({ kind: "document", action: { type: "setStudioEdits", studioEdits: update(edits()) }, coalesceKey });
     log.push(`edit:${coalesceKey ?? "-"}`);
   };
   fields = {
@@ -59,7 +86,7 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     },
     setStudioEdits,
     endCoalesce: () => {
-      history = applyUnifiedEditorAction(history, { kind: "endCoalesce" });
+      apply({ kind: "endCoalesce" });
       log.push("end");
     },
     selectedMotionGraphicId: options.selected ?? null,
@@ -69,9 +96,12 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     compositeToBaseEdited: (time: number) => time,
     baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
     editedTimeMap: { editedDurationSec: 30 },
-    clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true },
+    clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true, renderFrameRate: { numerator: 30, denominator: 1 } },
     upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null },
     seekTo: (time: number) => log.push(`seek:${time}`),
+    captionLayers: options.captionLayers ?? [],
+    captionSceneCuts: [{ startSec: 20, endSec: 21 }],
+    aspectRatio: "9:16",
   };
   let commands: ReturnType<typeof useMotionGraphicCommands> | null = null;
   function Probe() {
@@ -80,9 +110,12 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
   }
   renderToStaticMarkup(<Probe />);
   const undo = () => {
-    history = applyUnifiedEditorAction(history, { kind: "undo" });
+    apply({ kind: "undo" });
   };
-  return { commands: commands!, log, edits, undo, steps: () => history.doc.past.length };
+  const redo = () => apply({ kind: "redo" });
+  /** A timeline segment edit (a split): segment history, as the shell's `segments.replace`. */
+  const splitSegments = () => apply({ kind: "segments", segments: [{ id: "s1", startSec: 0, endSec: 10 }, { id: "s2", startSec: 10, endSec: 30 }] as never });
+  return { commands: commands!, log, edits, undo, redo, splitSegments, steps: () => history.doc.past.length, canRedo: () => history.doc.future.length > 0 };
 }
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
@@ -102,17 +135,17 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(log).toEqual(["edit:-", `select:${added!.id}`]);
   });
 
-  test("without the plan feature a tile opens the upgrade and adds nothing", () => {
+  test("without the plan feature a tile opens the upgrade and adds nothing", async () => {
     const { commands, log, edits } = studio({ canUseMotionGraphics: false });
     expect(commands.locked).toBe(true);
-    expect(commands.insert(template.id)).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(await commands.insert(template.id)).toEqual({ kind: "upgrade", prompt: creatorPrompt });
     expect(edits().motionGraphics).toEqual([]);
     expect(log).toEqual([]);
   });
 
-  test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", () => {
+  test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", async () => {
     const { commands, log, edits } = studio({ graphics: [placed(template.id)], selected: "g1", canUseMotionGraphics: false });
-    expect(commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(await commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: creatorPrompt });
     expect(edits().motionGraphics).toHaveLength(1);
     expect(log).toEqual([]);
     commands.update("g1", { hideCaptions: true });
@@ -121,12 +154,65 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(log).toEqual(["edit:-", "remove:g1"]);
   });
 
-  test("a full clip adds nothing; an unknown template adds nothing", () => {
+  test("a full clip adds nothing; an unknown template adds nothing", async () => {
     const full = Array.from({ length: 20 }, (_, index) => placed(template.id, { id: `g${index}` }));
     const { commands, edits } = studio({ graphics: full });
-    expect(commands.insert(template.id).kind).toBe("full");
+    expect((await commands.insert(template.id)).kind).toBe("full");
     expect(edits().motionGraphics).toHaveLength(20);
-    expect(studio().commands.insert("no-such-template").kind).toBe("unavailable");
+    expect((await studio().commands.insert("no-such-template")).kind).toBe("unavailable");
+  });
+
+  test("an insert is placed clear of the captions in its one write: one undo step, nothing pending", () => {
+    // Bold Pop cues at 72% for the whole clip on a 1920 px tall frame.
+    const cue = { cueIndex: 0, activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, words: [{ text: "WATCH" }], language: "en", preset: captionPresetSchema.parse({}) };
+    const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
+    const over = studio({ captionLayers: [cue] });
+    const outcome = over.commands.insert(lowerThird.id);
+    // A plain outcome, no promise: everything happened inside the call.
+    expect(outcome).toEqual({ kind: "added", id: over.edits().motionGraphics[0]!.id });
+    const moved = over.edits().motionGraphics[0]!;
+    const band = captionReachBand({ layers: [cue as never], cuts: [], ranges: [{ startSec: 3, endSec: 7 }], canvas: { width: 1080, height: 1920 }, fps: 30 }, { scene: () => null, block: () => null })!;
+    expect(reachCalls.at(-1)).toEqual({ cuts: [{ startSec: 20, endSec: 21 }], fps: 30 });
+    // Its box (centre ± 10%) ends a 1.5% gap above the captions.
+    expect(moved.centerY + 10).toBeCloseTo(band.top - 1.5, 1);
+    expect(over.log).toEqual(["edit:-", `select:${moved.id}`]);
+    expect(over.steps()).toBe(1);
+    over.undo();
+    expect(over.edits().motionGraphics).toEqual([]);
+
+    // A duplicate later in the clip is placed the same way, from the original's place, in its one write.
+    const again = studio({ graphics: [moved], captionLayers: [cue] });
+    again.commands.duplicate(moved.id);
+    const copy = again.edits().motionGraphics[1]!;
+    expect(copy.startSec).toBe(moved.endSec);
+    expect(copy.centerY).toBeCloseTo(moved.centerY, 1);
+    expect(again.steps()).toBe(1);
+
+    // Without captions only the 9:16 safe band applies: the box (to 78%) rises to end at 72.5%.
+    const clear = studio();
+    clear.commands.insert(lowerThird.id);
+    expect(clear.edits().motionGraphics[0]!.centerY).toBeCloseTo(72.5 - 10, 1);
+  });
+
+  test("with the captions or the rest box not measurable at that instant, the template's place is kept inside the safe band", () => {
+    const cue = { cueIndex: 0, activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, words: [{ text: "WATCH" }], language: "en", preset: captionPresetSchema.parse({}) };
+    const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
+    try {
+      // No preview build of the captions yet: the box is only kept in the safe band (it ends at 72.5%).
+      captionsMeasurable = false;
+      const unbuilt = studio({ captionLayers: [cue] });
+      unbuilt.commands.insert(lowerThird.id);
+      expect(unbuilt.edits().motionGraphics[0]!.centerY).toBeCloseTo(72.5 - 10, 1);
+      // The programs not loaded either: no box, so the template's centre, already inside the band, stays.
+      restBoxes = false;
+      const unloaded = studio({ captionLayers: [cue] });
+      unloaded.commands.insert(lowerThird.id);
+      expect(unloaded.edits().motionGraphics[0]!.centerY).toBe(lowerThird.defaults.centerY);
+      expect(unloaded.steps()).toBe(1);
+    } finally {
+      captionsMeasurable = true;
+      restBoxes = true;
+    }
   });
 
   test("a field edit burst is one coalesced step per field; a colour drag likewise; fonts are discrete", () => {
@@ -139,7 +225,7 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(edits().motionGraphics[0]).toMatchObject({ fields: { label: "ab" }, colours: { background: "#000000" }, fonts: { title: "Inter" } });
   });
 
-  test("retime clamps to the clip and keeps 1 s; duplicate selects the copy after the original", () => {
+  test("retime clamps to the clip and keeps 1 s; duplicate selects the copy after the original", async () => {
     const trimmed = studio({ graphics: [placed(template.id)] });
     trimmed.commands.retime("g1", { kind: "end", sec: 2.1 }, "trim");
     expect(trimmed.edits().motionGraphics[0]).toMatchObject({ startSec: 2, endSec: 3 });

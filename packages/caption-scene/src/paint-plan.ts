@@ -7,10 +7,12 @@ import type { Piece, PiecePose } from "./scene";
  * `apps/media/src/paint-plan-parity.test.ts` holds the plan to the events the writer emits.
  *
  * - Layers. A piece paints each shadow, then a shape's fill (when it has one) and stroke (when it has one), or a
- *   text piece's one main layer (glyph fill and its outline together).
+ *   text piece's one main layer (glyph fill and its outline together), or an image's one picture.
  * - Order. Every layer of every piece is one ASS event on layer `z × 10 + sub` (shadow `min(index, 4)`, fill or
  *   text 5, stroke 6), and libass paints by that number, then in read order (piece order, then layer order). So
- *   at equal z every shadow lies under every fill, and every shape stroke over every fill.
+ *   at equal z every shadow lies under every fill, and every shape stroke over every fill. An image (sub 7) is
+ *   composited by FFmpeg over every vector layer of its graphic; at equal z it lies over every stroke here too, and
+ *   the Motion Graphics conformance suite (`imageOverdrawAt`) keeps any later vector layer off it.
  * - Alpha. A shape's shadow is its shadow alpha times the fill's alpha (the stroke's, for a shape with no fill).
  *   A text shadow's glyphs are `shadow.alpha × fillAlpha` and its outline `shadow.alpha`. The piece's opacity
  *   multiplies all of them.
@@ -27,12 +29,13 @@ export type PaintLayerKind = "shadow" | "fill" | "stroke";
 export interface PaintLayer {
   readonly kind: PaintLayerKind;
   readonly shadowIndex?: number;
-  /** The ASS sub-layer: shadow `min(index, 4)`, fill (or a text's main layer) 5, stroke 6. */
+  /** The ASS sub-layer: shadow `min(index, 4)`, fill (or a text's main layer) 5, stroke 6; an image 7. */
   readonly sub: number;
 }
 
 /** The layers of a piece, in their order within it. */
 export function paintLayers(piece: Piece): PaintLayer[] {
+  if (piece.kind === "image") return [{ kind: "fill", sub: 7 }];
   const layers: PaintLayer[] = (piece.shadows ?? []).map((_, index) => ({ kind: "shadow", shadowIndex: index, sub: Math.min(index, 4) }));
   if (piece.kind === "shape") {
     if (piece.fill) layers.push({ kind: "fill", sub: 5 });
@@ -62,6 +65,7 @@ export function paintOrder(pieces: readonly Piece[], indexes: readonly number[])
  * layer drawn as a stroke reports it here too). Null where the layer draws no such part.
  */
 export function paintLayerAlphas(piece: Piece, layer: PaintLayer): { fill: number | null; outline: number | null } {
+  if (piece.kind === "image") return { fill: 1, outline: null };
   const shadow = layer.kind === "shadow" ? piece.shadows![layer.shadowIndex!]! : null;
   if (piece.kind === "text") {
     const fillAlpha = piece.fillAlpha ?? 1;

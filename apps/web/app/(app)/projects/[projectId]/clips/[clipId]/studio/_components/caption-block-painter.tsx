@@ -430,6 +430,31 @@ function buildPaint(
   return { status: "ready", paint: { cue, layout, words, language, direction: cueDir } };
 }
 
+/**
+ * A Caption Block cue's layout on `canvas` as the painter lays it out, right now: null when a face it needs has not loaded
+ * (the painter is still waiting for it) or the cue cannot be laid out. `customFont` is the loaded brand font the painter
+ * draws the preset's `fontAsset` in (`useBrandFont`). Synchronous, for a new motion graphic's placement.
+ */
+export function captionBlockLayoutNow(cue: CaptionBlockCueInput, canvas: { readonly width: number; readonly height: number }, customFont: BrandFontChoice | null): CaptionBlockLayout | null {
+  const result = buildPaint(cue, canvas, customFont, false);
+  return result?.status === "ready" ? result.paint.layout : null;
+}
+
+/**
+ * A Caption Block cue's layout on `canvas`, as the painter lays it out, once its faces have loaded or failed to: for
+ * readers outside the paint, such as a new motion graphic's placement. `customFont` is the loaded brand font the
+ * painter draws the preset's `fontAsset` in (`useBrandFont`; null when there is none or it has not loaded), so both
+ * lay out the same faces. Null when the cue cannot be laid out.
+ */
+export async function loadCaptionBlockLayout(cue: CaptionBlockCueInput, canvas: { readonly width: number; readonly height: number }, customFont: BrandFontChoice | null = null): Promise<CaptionBlockLayout | null> {
+  const first = buildPaint(cue, canvas, customFont, false);
+  if (!first) return null;
+  if (first.status === "ready") return first.paint.layout;
+  await first.load().catch(() => undefined);
+  const forced = buildPaint(cue, canvas, customFont, true);
+  return forced?.status === "ready" ? forced.paint.layout : null;
+}
+
 const subscribeNothing = () => () => undefined;
 
 /**

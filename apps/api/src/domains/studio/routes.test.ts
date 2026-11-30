@@ -183,6 +183,7 @@ function harness(
       list: read("activeAssets", []),
       resolveSceneReferences: read("retainedSceneAssets", []),
       resolveVisualBrollReferences: read("retainedBroll", []),
+      resolveMotionGraphicImageReferences: read("retainedGraphicImages", []),
       assertSceneReferencesWithPolicy: async (...args: unknown[]) => {
         calls.changedVisualScenes.push(args);
       },
@@ -389,6 +390,7 @@ describe("Studio bootstrap", () => {
         "project",
         "quietRanges",
         "retainedBroll",
+        "retainedGraphicImages",
         "retainedFonts",
         "retainedSceneAssets",
         "retainedSceneFonts",

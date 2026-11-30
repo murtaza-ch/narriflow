@@ -1,12 +1,14 @@
 import { type PathCmd, type Piece, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { ImageSlotSource } from "../contract";
 import { type ImageSlotWindow, markImageSlot } from "./avatar";
+import { slotImagePiece } from "./image";
 
 /**
  * Photo slots: a fixed rounded-rectangle window that an uploaded photo fills cover-fit (spec 2.6,
  * ticket 10), like `avatar` for a circle. With nothing uploaded the slot draws its placeholder: a
  * soft card in the window's shape with a small landscape glyph (hills and a sun) in its centre. The
- * placeholder is the "no upload" state, not a stub.
+ * placeholder is the "no upload" state, not a stub. With an upload the slot draws it instead
+ * (`slotImagePiece`, on the card's track and z).
  *
  * Image pieces draw above every vector piece of their graphic, so give a photo slot the graphic's
  * highest z values; keep text and badges beside or below the window, never on it.
@@ -72,6 +74,9 @@ export interface PhotoSlotOptions {
 export function photoSlot(options: PhotoSlotOptions): { pieces: Piece[]; slot: ImageSlotWindow } {
   const { width, height } = options;
   const radius = Math.min(options.radius, width / 2, height / 2);
+  const slot: ImageSlotWindow = { key: options.slot, mask: { radius }, x: options.x, y: options.y, width, height, source: options.image };
+  const image = slotImagePiece(slot, { id: options.id, z: options.z, fromMs: options.fromMs, toMs: options.toMs, track: options.track });
+  if (image) return { pieces: markImageSlot<Piece>([image], options.slot), slot };
   const card: ShapePiece = {
     id: options.id,
     kind: "shape",
@@ -92,8 +97,5 @@ export function photoSlot(options: PhotoSlotOptions): { pieces: Piece[]; slot: I
     path: photoGlyphPath(Math.min(width, height) * 0.34),
     fill: { colour: options.ink },
   };
-  return {
-    pieces: markImageSlot<Piece>([card, glyph], options.slot),
-    slot: { key: options.slot, mask: { radius }, x: options.x, y: options.y, width, height, source: options.image },
-  };
+  return { pieces: markImageSlot<Piece>([card, glyph], options.slot), slot };
 }

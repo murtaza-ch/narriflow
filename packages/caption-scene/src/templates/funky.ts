@@ -1,4 +1,4 @@
-import { CAPTION_SCENE_BRAND_MIN_CONTRAST, type CaptionFontName, captionColourContrast, captionFontFace, captionSceneMeta } from "@narriflow/validators";
+import { CAPTION_SCENE_BRAND_MIN_CONTRAST, type CaptionFontName, captionColourContrast, captionFontFace, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, type Ease, ease, type Frames, lerp, prog } from "../ease";
 import { exportFrameTimes, paintedFrameCount } from "../frame-grid";
@@ -6,7 +6,8 @@ import { sampleFrames } from "../frames";
 import { balancedRows, rowsFromRoles, rowVisualOrder } from "../layout";
 import { type Box, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type Shadow, type TextPiece } from "../scene";
 import { ellipsePath, polygonPath } from "../shapes";
-import { caps, galleryScene } from "./gallery-layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
+import { galleryScene } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 /**
@@ -115,7 +116,7 @@ const MAX_TUMBLE = 8;
 /** Letters one cue may draw before every word is drawn whole (a letter is three draws with its two shadow copies). */
 const MAX_LETTERS = 48;
 const CLEAR = 16;
-const INK = "#1B0F3B";
+const INK: SceneExtraColour = { id: "ink", label: "Outlines", default: "#1B0F3B" };
 
 interface Swatch {
   readonly colour: string;
@@ -131,6 +132,37 @@ const DEFAULT_SWATCHES: readonly Swatch[] = [
   { colour: "#FFFFFF", shadow: "#FF3DA8" },
   { colour: "#FF8A1F", shadow: "#7A2CFF" },
 ];
+/** The swatch colours a user may change beyond the preset's three (violet, green, cyan, orange). */
+const SWATCH_COLOURS: readonly (SceneExtraColour | null)[] = [
+  null,
+  null,
+  { id: "letters-4", label: "Letter colour 4", default: "#B05CFF" },
+  { id: "letters-5", label: "Letter colour 5", default: "#19D68A" },
+  { id: "letters-6", label: "Letter colour 6", default: "#33D3FF" },
+  null,
+  { id: "letters-7", label: "Letter colour 7", default: "#FF8A1F" },
+];
+
+/** Funky's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "squiggle", label: "Squiggle" },
+  { id: "confetti", label: "Confetti" },
+]);
+const { element } = ELEMENTS;
+
+export const FUNKY_CAPABILITIES: SceneCapabilities = {
+  // Letters draw in six faces: the three rounded ones follow the text font, the three heavy ones the second font, so picking
+  // both keeps a mixed-letter look in the user's faces and every letter answers to a font control.
+  faces: [
+    { id: "text", label: "Font", faces: ["Luckiest Guy", "Titan One", "Caprasimo"] },
+    { id: "hero", label: "Second font", faces: ["Chango", "Dela Gothic One", "Alfa Slab One"] },
+  ],
+  elements: ELEMENTS.elements,
+  // Each letter takes a colour from seven swatches; the preset's three replace the white, yellow and pink ones.
+  colours: { primary: "Letter colour 1", highlight: "Letter colour 2", accent: "Letter colour 3" },
+  extraColours: [...SWATCH_COLOURS.filter((colour) => colour !== null), INK],
+};
+
 /** Which swatches the preset's colours replace. */
 const BRAND = { primary: 5, highlight: 0, accent: 1 } as const;
 
@@ -258,9 +290,12 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
   // the Brand Kit's mapping, so each is checked here against what it is really drawn on: 3:1 against the dark outline, and
   // visibly apart from the hard shadow behind it (a pink face on the pink shadow would lose its edge); below either, the style's own.
   const defaults = captionSceneMeta("funky").colours;
+  const ink = sceneColour(input, INK);
   const keep = (colour: string, fallback: string, shadow: string) =>
-    captionColourContrast(colour, INK) >= CAPTION_SCENE_BRAND_MIN_CONTRAST && captionColourContrast(colour, shadow) >= 1.5 ? colour : fallback;
+    captionColourContrast(colour, ink) >= CAPTION_SCENE_BRAND_MIN_CONTRAST && captionColourContrast(colour, shadow) >= 1.5 ? colour : fallback;
   const swatches = DEFAULT_SWATCHES.map((swatch, at) => {
+    const extra = SWATCH_COLOURS[at];
+    if (extra) return { ...swatch, colour: sceneColour(input, extra) };
     if (at === BRAND.primary) return { ...swatch, colour: keep(input.colours.primary, defaults.primary, swatch.shadow) };
     if (at === BRAND.highlight) return { ...swatch, colour: keep(input.colours.highlight, defaults.highlight, swatch.shadow) };
     if (at === BRAND.accent) return { ...swatch, colour: keep(input.colours.accent, defaults.accent, swatch.shadow) };
@@ -269,7 +304,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
 
   const { lead, hero: heroAt, tail } = rowsFromRoles(cue.words.map((word) => word.role));
   const heroed = heroAt.length > 0;
-  const texts = cue.words.map((word) => caps(word, cue).replace(/’/g, "'"));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)).replace(/’/g, "'"));
   const lettered = texts.reduce((sum, text) => sum + (LETTERS.test(text) ? [...text].length : 0), 0) <= MAX_LETTERS;
 
   // ---- the words: a glyph per letter, faces and colours from the hash, one cap height, ink-measured gaps -----------------
@@ -678,7 +713,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
       }),
       id: n > 1 ? `${ctx.id}:w${word.at}l${item.index}` : `${ctx.id}:w${word.at}`,
       origin: { dx: 0, dy: -item.cap / 2 },
-      stroke: { widthPx: item.outline, colour: INK },
+      stroke: { widthPx: item.outline, colour: ink },
       shadows,
     };
     pieces.push(face);
@@ -732,11 +767,12 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
       })();
       const build = (suffix: string, width: number, stroke: string): Piece => ({
         ...ctx.shape(suffix, at0, path, { x: [[at0, x0]], y: [[at0, y0]] }),
+        element: element("squiggle"),
         z: 2,
         clip,
         stroke: { widthPx: width, colour: stroke },
       });
-      pieces.push(build("squigInk", sw + 2 * OUTLINE_EM * capBlock, INK), build("squig", sw, colour));
+      pieces.push(build("squigInk", sw + 2 * OUTLINE_EM * capBlock, ink), build("squig", sw, colour));
       drawn += 4;
     }
   }
@@ -777,7 +813,7 @@ export const funkyProgram = galleryScene("funky", 1290, (ctx) => {
         sy: scale,
         rz: [[at, spin], [Math.max(at + 1, Math.min(end, bandHold)), spin + (Math.max(0, Math.min(end, bandHold) - at) / 1000) * 24]],
       }, swatches[(k * 3 + index) % swatches.length]!.colour);
-      pieces.push({ ...shape, z: 2, stroke: { widthPx: 0.08 * size, colour: INK } });
+      pieces.push({ ...shape, element: element("confetti"), z: 2, stroke: { widthPx: 0.08 * size, colour: ink } });
       drawn += 2;
     }
   }

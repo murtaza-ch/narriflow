@@ -9,6 +9,7 @@ import { type Clip, mixColour, type PathCmd, type Piece, type Shadow, type TextP
 import { polygonPath } from "../shapes";
 import { caps, galleryScene } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Horizon (`samples/templates/m74-synthwave.js`, after Motion Array "Retro Style Title Logo"): an 80s synthwave logo badge that
@@ -71,6 +72,28 @@ export const HORIZON_DEMO: DemoScript = {
 const HERO_FACE = "Racing Sans One" as const;
 const LABEL_FACE = "Orbitron Black" as const;
 type FaceName = typeof HERO_FACE | typeof LABEL_FACE;
+
+/** The words keep their glow, extrusion or ink shadow, so they read on the footage without the badge. */
+const ELEMENTS = sceneElements([
+  { id: "badge", label: "Badge" },
+  { id: "skyline", label: "Skyline" },
+  { id: "scan", label: "Scan line" },
+  { id: "sparkles", label: "Sparkles" },
+  { id: "glow", label: "Glow" },
+  { id: "chrome", label: "Chrome bands" },
+  { id: "split", label: "Colour split" },
+]);
+const { element } = ELEMENTS;
+
+export const HORIZON_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    // The headline face sets the key word and every word of a cue without one; the label face sets the words around a key word.
+    { id: "text", label: "Headline font", faces: [HERO_FACE] },
+    { id: "hero", label: "Label font", faces: [LABEL_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Plain text", highlight: "Neon glow, skyline and split", accent: "Lead text and split" },
+};
 
 /** The badge, design px from its centre (the sample's svg is 960 x 560 about 480, 280). */
 const HALF_TOP = 440;
@@ -215,7 +238,7 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
   const heroList = heroed ? cue.words.slice(first, last + 1).map((_, at) => first + at) : [];
   const tail = heroed ? cue.words.slice(last + 1).map((_, at) => last + 1 + at) : [];
   const plainList = heroed ? [] : cue.words.map((_, at) => at);
-  const texts = cue.words.map((word) => caps(word, cue));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, () => caps(word, cue)));
 
   // The palette steps on a pause, so a run of back-to-back cues stays one colour and the colour changes on a real beat.
   const base = THEMES[THEME_ORDER[paletteSteps(input.cues)[index]! % THEME_ORDER.length]!]!;
@@ -588,22 +611,22 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
       const stack: Shadow[] = [
         { dx: 0.0267 * px, dy: 0.068 * px, blur: 0, colour: DEEP, alpha: 1 },
       ];
-      pieces.push(make("g", th.glow, 4, null, { stroke: { widthPx: 0.045 * px, colour: th.glow } }, { blur: [[t0, 0.045 * px]], o: holdAt(0.85) }));
+      pieces.push(make("g", th.glow, 4, null, { stroke: { widthPx: 0.045 * px, colour: th.glow }, element: element("glow"), copy: true }, { blur: [[t0, 0.045 * px]], o: holdAt(0.85) }));
       // The word's own piece is the pale neon edge with the extrusion under it; the six chrome bands are clipped copies over it.
       pieces.push(make("", th.edge, 5, null, { stroke: { widthPx: 0.032 * px, colour: th.edge }, shadows: stack }));
       for (let band = 0; band < 6; band++) {
-        pieces.push(make(`b${band}`, tone[band]!, 7, clipFor(item, bandY[band]!, bandY[band + 1]!, reach)));
+        pieces.push(make(`b${band}`, tone[band]!, 7, clipFor(item, bandY[band]!, bandY[band + 1]!, reach), { element: element("chrome"), copy: true }));
       }
       // The cyan/pink split sits under the chrome and converges in 140 ms.
       const gEnd = Math.min(to, exportFrameAtOrAfter(t0 + 140, fps) + 1);
       if (wipe.staged && paintedFrameCount(t0, gEnd, fps) >= 2) {
         for (const [tag, colour, dir] of [["cy", cyan, -1], ["pk", neon, 1]] as const) {
-          pieces.push(make(tag, colour, 5.5, null, { toMs: gEnd }, { x: [...slideOf(item, wipe, 0.11 * px * dir).filter(([t]) => t < gEnd), [gEnd, item.x]], o: [[t0, 0.85], [gEnd, 0]] }));
+          pieces.push(make(tag, colour, 5.5, null, { toMs: gEnd, element: element("split"), copy: true }, { x: [...slideOf(item, wipe, 0.11 * px * dir).filter(([t]) => t < gEnd), [gEnd, item.x]], o: [[t0, 0.85], [gEnd, 0]] }));
         }
       }
     } else if (item.kind === "plain") {
       const s = px / 104;
-      pieces.push(make("g", plainGlow, 4, null, { stroke: { widthPx: 0.048 * px, colour: plainGlow } }, { blur: [[t0, 7 * s]], o: holdAt(0.8) }));
+      pieces.push(make("g", plainGlow, 4, null, { stroke: { widthPx: 0.048 * px, colour: plainGlow }, element: element("glow"), copy: true }, { blur: [[t0, 7 * s]], o: holdAt(0.8) }));
       pieces.push(make("", pale, 6, null, { shadows: [{ dx: -4 * s, dy: 0, blur: 0, colour: cyan, alpha: 1 }, { dx: 4 * s, dy: 0, blur: 0, colour: neon, alpha: 1 }] }));
     } else {
       const fill = solved.rows[item.row]!.tone === "lead" ? th.top : th.bot;
@@ -649,14 +672,14 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
   const ring = (tag: string, points: readonly (readonly [number, number])[], z: number, width: number, colour: string, halfW: number, track: { o?: Frames; blur?: Frames } = {}, from = cueFrom, until = to) => {
     edges(points).forEach((path, at) => {
       const seg = ctx.shape(`${tag}${at}`, from, path, { ...at0, ...track });
-      pieces.push({ ...seg, z, toMs: until, stroke: { widthPx: width * b, colour }, clip: aperture(halfW) });
+      pieces.push({ ...seg, element: element("badge"), z, toMs: until, stroke: { widthPx: width * b, colour }, clip: aperture(halfW) });
     });
   };
   const at0 = { x: [[cueFrom, cx]] as Frames, y: [[cueFrom, cy]] as Frames };
   const glowTrack: Frames = exit ? [[cueFrom, 0.85], [exitAt, 0.85], [to, 0, "in"]] : [[cueFrom, 0.85]];
   ring("rimglow", OUTER, 1, 10, th.glow, HALF_TOP + 24, { blur: [[cueFrom, 6 * b]], o: glowTrack });
   const plate = ctx.shape("plate", cueFrom, polygon(OUTER), at0, INK);
-  pieces.push({ ...plate, z: 2, fill: { colour: INK, alpha: 0.9 }, clip: aperture(HALF_TOP + 8) });
+  pieces.push({ ...plate, element: element("badge"), z: 2, fill: { colour: INK, alpha: 0.9 }, clip: aperture(HALF_TOP + 8) });
   ring("rim", OUTER, 2.5, 5, th.edge, HALF_TOP + 8);
   ring("inner", INNER, 3, 2.5, th.glow, HALF_TOP);
 
@@ -676,7 +699,7 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
       const fn = (t: number) => 0.8 + 0.2 * Math.sin(t / 380 + phase);
       const sy: Frames = wave ? sampleFrames(fn, [tOpen, bandHold], 0.02, { range: [tOpen, bandHold], wholeMs: true, simplify: true }) : [[cueFrom, 0.92]];
       const bars = ctx.shape(`bars${g}`, cueFrom, path, { x: [[cueFrom, cx]], y: [[cueFrom, cy + base0]], sy }, th.bars);
-      pieces.push({ ...bars, z: 3, fill: { colour: th.bars, alpha: 0.92 }, clip: aperture(HALF_TOP) });
+      pieces.push({ ...bars, element: element("skyline"), z: 3, fill: { colour: th.bars, alpha: 0.92 }, clip: aperture(HALF_TOP) });
     }
   }
 
@@ -685,9 +708,9 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
     const end = exportFrameAfter(T1, fps);
     const lineTrack = { x: [[T0, cx]] as Frames, y: [[T0, cy]] as Frames, sx: [[T0, 0.35], [T1, 1, "outExpo" as Ease]] as Frames, o: [[T0, 1], [T1, 0.9]] as Frames };
     const halo = ctx.shape("linehalo", T0, rectPath(-HALF_TOP * b, -9 * b, HALF_TOP * b, 9 * b), lineTrack, th.edge);
-    pieces.push({ ...halo, z: 3, toMs: end, fill: { colour: th.edge, alpha: 0.55 } });
+    pieces.push({ ...halo, element: element("badge"), z: 3, toMs: end, fill: { colour: th.edge, alpha: 0.55 } });
     const line = ctx.shape("line", T0, rectPath(-HALF_TOP * b, -4 * b, HALF_TOP * b, 4 * b), lineTrack, "#FFFFFF");
-    pieces.push({ ...line, z: 3.5, toMs: end });
+    pieces.push({ ...line, element: element("badge"), z: 3.5, toMs: end });
   }
 
   // The rim flash: 20 % white on the rim for two frames when the plate is up.
@@ -716,7 +739,7 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
         sx: [[a, rowAt(topY) / (2 * HALF_TOP)], [end, rowAt(botY) / (2 * HALF_TOP)]],
         o: [[a, 0], [a + ms * 0.2, 0.55, "out"], [a + ms * 0.8, 0.55], [end, 0]],
       }, th.top);
-      pieces.push({ ...scan, z: 3, toMs: end, clip: aperture(HALF_TOP) });
+      pieces.push({ ...scan, element: element("scan"), z: 3, toMs: end, clip: aperture(HALF_TOP) });
     }
   }
 
@@ -752,9 +775,9 @@ export const horizonProgram = galleryScene("horizon", 1290, (ctx) => {
       }, [t0, ...edges, bandHold], 0.5, { range: [t0, bandHold], wholeMs: true, simplify: true }) : [[t0, 0]];
       const tracks = { x: [[t0, x]] as Frames, y: [[t0, y]] as Frames, sx: grow, sy: grow, rz: spin };
       const halo = ctx.shape(`spark${si}h`, t0, horizonSparklePath(r * 1.5), tracks, th.edge);
-      pieces.push({ ...halo, z: 7, fill: { colour: th.edge, alpha: 0.38 } });
+      pieces.push({ ...halo, element: element("sparkles"), z: 7, fill: { colour: th.edge, alpha: 0.38 } });
       const core = ctx.shape(`spark${si}`, t0, horizonSparklePath(r), tracks, "#FFFFFF");
-      pieces.push({ ...core, z: 7.5 });
+      pieces.push({ ...core, element: element("sparkles"), z: 7.5 });
     });
   }
 

@@ -85,6 +85,25 @@ export function applyCaptionTextTransform(
 
 const hexColor = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 
+/** A Scene Element or extra colour id of a template. */
+const sceneLookId = z.string().regex(/^[a-z0-9-]{1,32}$/);
+
+/** The shadow kinds a Scene Look can give a template's words (`sceneShadow`). */
+export const SCENE_SHADOW_KINDS = ["none", "soft", "hard", "glow"] as const;
+export type SceneShadowKind = (typeof SCENE_SHADOW_KINDS)[number];
+
+/** The classic presets' ids, in catalogue order (Dynamic and Motion presets are named after their style). */
+const CLASSIC_CAPTION_PRESET_IDS = [
+  "bold-pop", "blast", "punch", "spotlight", "street", "electric",
+  "rise", "focus", "glass", "sticker", "frosted-glass", "highlighter",
+  "bubblegum", "jelly", "candy", "retro", "afterglow", "cinema",
+  "karaoke", "neon", "glitch", "flip", "typewriter", "block",
+] as const;
+
+/** Every catalogue preset id (`CAPTION_PRESETS`); a test keeps the two equal. Declared here because the schema names it. */
+export const CAPTION_CATALOG_PRESET_IDS = [...CAPTION_DYNAMIC_NAMES, ...CAPTION_SCENE_NAMES, ...CLASSIC_CAPTION_PRESET_IDS] as const;
+export type CaptionCatalogPresetId = (typeof CAPTION_CATALOG_PRESET_IDS)[number];
+
 /**
  * A caption style. Sizes and stroke widths are canvas pixels (the export
  * frame, e.g. 1080 wide for 9:16); the studio scales them to the preview.
@@ -173,15 +192,56 @@ export const captionPresetSchema = z.object({
    * Scene Style (caption-scene.ts). Absent = classic or Dynamic. When set, a program of that
    * name draws every cue of the target as a Caption Scene. `fontSize` is the sample's body size
    * times the user's size scale, `primaryColor`, `highlightColor`, `accentColor` and
-   * `shadowColor` are the colours the template maps; the template owns fonts, shadows, strokes
-   * and motion, so the other look fields do nothing (the emoji fields still apply). Never
-   * together with `dynamic`.
+   * `shadowColor` are the colours the template maps. The template owns its motion; its Scene
+   * Look (ADR 0026) is what the user may change on top: the text face (`sceneFontName`, or an
+   * upload in `fontAsset`), the hero face (`heroFontName`), the case (`textTransform`, `"none"` =
+   * the template's own), the outline and shadow (`sceneOutlineWidth` + `outlineColor`,
+   * `sceneShadow` + `shadowColor`), hidden Scene Elements (`sceneHidden`), extra template colours
+   * (`sceneColours`) and `wordsPerCue`. Every look field absent = the template's own, so a clip
+   * that sets none renders as the sample. The classic-only fields do nothing here (the emoji
+   * fields still apply). Never together with `dynamic`.
    */
   scene: z.enum(CAPTION_SCENE_NAMES).optional(),
+  /** The catalogue preset this look came from (set when a preset is picked): keeps its name, card and Reset after edits. */
+  presetId: z.enum(CAPTION_CATALOG_PRESET_IDS).optional(),
+  /** Scene Style text face; absent = the template's. With `fontAsset` and no `sceneFontName`, the template's face is the upload's fallback. */
+  sceneFontName: captionFontNameSchema.optional(),
+  /** Scene Style outline, 1080-reference px with `outlineColor`; 0 strips the template's own outlines. Absent = the template's. */
+  sceneOutlineWidth: z.number().int().min(0).max(16).optional(),
+  /** Scene Style word shadow with `shadowColor`; `"none"` removes the template's word shadows. Absent = the template's. */
+  sceneShadow: z.enum(SCENE_SHADOW_KINDS).optional(),
+  /** Scene Elements the user hid (the template's element ids): sorted, unique, absent when none. */
+  sceneHidden: z.array(sceneLookId).min(1).max(32)
+    .refine((ids) => ids.every((id, at) => at === 0 || ids[at - 1]! < id), { message: "Hidden Scene Elements are sorted and unique" })
+    .optional(),
+  /**
+   * Dynamic Style elements the user hid (`captionStyleElements`: a decoration kind, or `gradient`): sorted, unique, absent
+   * when none. Read only by the shared block geometry, so both renderers drop the same element.
+   */
+  dynamicHidden: z.array(sceneLookId).min(1).max(32)
+    .refine((ids) => ids.every((id, at) => at === 0 || ids[at - 1]! < id), { message: "Hidden Dynamic elements are sorted and unique" })
+    .optional(),
+  /** Extra template colours by the template's colour id (plates, tapes, bars); absent when none is changed. */
+  sceneColours: z.record(sceneLookId, hexColor)
+    .refine((colours) => { const count = Object.keys(colours).length; return count >= 1 && count <= 12; }, { message: "1 to 12 Scene colours" })
+    .optional(),
 }).refine((preset) => !(preset.scene && preset.dynamic), {
   message: "A caption preset is either a Dynamic Style or a Scene Style, not both",
   path: ["scene"],
+}).refine((preset) => preset.presetId === undefined || captionPresetIdFits(preset.presetId, preset), {
+  message: "presetId names a catalogue preset of another kind than the look (a Scene or Dynamic id must equal `scene` or `dynamic`; a classic id has neither)",
+  path: ["presetId"],
 });
+
+const SCENE_IDS: ReadonlySet<string> = new Set(CAPTION_SCENE_NAMES);
+const DYNAMIC_IDS: ReadonlySet<string> = new Set(CAPTION_DYNAMIC_NAMES);
+
+/** Whether a catalogue id can be the origin of a look: a Scene or Dynamic preset is named after its style, a classic one draws neither. */
+function captionPresetIdFits(id: string, preset: { readonly scene?: string | undefined; readonly dynamic?: string | undefined }): boolean {
+  if (SCENE_IDS.has(id)) return preset.scene === id;
+  if (DYNAMIC_IDS.has(id)) return preset.dynamic === id;
+  return preset.scene === undefined && preset.dynamic === undefined;
+}
 
 export type CaptionPreset = z.infer<typeof captionPresetSchema>;
 export type CaptionPresetInput = z.input<typeof captionPresetSchema>;
@@ -208,9 +268,25 @@ export function captionPresetsEqual(
       if (!captionEmojiPalettesEqual(left.emojiPalette, right.emojiPalette)) return false;
       continue;
     }
-    if (left[key] !== right[key]) return false;
+    if (!lookFieldEqual(key, left, right)) return false;
   }
   return true;
+}
+
+/** One field of two presets, the hidden-element lists and the Scene colour record by value. */
+function lookFieldEqual(key: keyof CaptionPreset, left: CaptionPreset, right: CaptionPreset): boolean {
+  if (key === "sceneHidden" || key === "dynamicHidden") {
+    const a = left[key] ?? [];
+    const b = right[key] ?? [];
+    return a.length === b.length && a.every((id, at) => id === b[at]);
+  }
+  if (key === "sceneColours") {
+    const a = left.sceneColours ?? {};
+    const b = right.sceneColours ?? {};
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((id) => a[id]?.toUpperCase() === b[id]?.toUpperCase());
+  }
+  return left[key] === right[key];
 }
 
 /**
@@ -232,7 +308,7 @@ export interface NamedCaptionPreset {
   preset: CaptionPreset;
 }
 
-function namedPreset<const Id extends string>(
+function namedPreset<const Id extends CaptionCatalogPresetId>(
   id: Id,
   name: string,
   group: CaptionPresetGroup,
@@ -538,17 +614,17 @@ const CAPTION_PLACEMENT_FIELDS = new Set<keyof CaptionPreset>([
   "punctuation",
 ]);
 
-/** The catalog preset whose look `preset` still has unchanged, if any. */
+/** The catalog preset whose look `preset` still has unchanged, if any (`presetId` is identity, not look, and is not compared). */
 export function matchCaptionPreset(preset: CaptionPreset): NamedCaptionPreset | undefined {
   return CAPTION_PRESETS.find((named) => {
     const keys = new Set([...Object.keys(named.preset), ...Object.keys(preset)]) as Set<keyof CaptionPreset>;
     for (const key of keys) {
-      if (CAPTION_PLACEMENT_FIELDS.has(key)) continue;
+      if (CAPTION_PLACEMENT_FIELDS.has(key) || key === "presetId") continue;
       if (key === "fontAsset") {
         if (named.preset.fontAsset?.id !== preset.fontAsset?.id || named.preset.fontAsset?.fingerprint !== preset.fontAsset?.fingerprint) return false;
         continue;
       }
-      if (named.preset[key] !== preset[key]) return false;
+      if (!lookFieldEqual(key, named.preset, preset)) return false;
     }
     return true;
   });
@@ -563,6 +639,8 @@ function captionHorizontalAnchor(preset: CaptionPreset): "center" | "left" {
  * Applies a catalog preset's look to `current`, keeping the user's placement
  * and display toggles. `positionX` is dropped when the two looks read it
  * differently (centre against left edge), so the new look takes its own default.
+ * Every look field the named preset does not set is cleared (the Scene Look with
+ * them), and `presetId` names the preset picked.
  */
 export function applyCaptionPresetLook(current: CaptionPreset, named: NamedCaptionPreset): CaptionPreset {
   const placement: Partial<CaptionPreset> = {};
@@ -571,5 +649,38 @@ export function applyCaptionPresetLook(current: CaptionPreset, named: NamedCapti
     if (key === "positionX" && anchorChanges) continue;
     if (current[key] !== undefined) Object.assign(placement, { [key]: current[key] });
   }
-  return { ...named.preset, ...placement };
+  // A look built in place (a brand's default captions) is not a catalogue preset and names none.
+  const presetId = isCaptionCatalogPresetId(named.id) ? { presetId: named.id } : {};
+  return { ...named.preset, ...placement, ...presetId };
+}
+
+/**
+ * The Brand Template reducer shared by the Studio and the campaign service: the template's look
+ * replaces the clip's, while the clip keeps its hand-placed X/Y and the placement and display
+ * toggles the template does not set. Only placement fields survive from the clip, so none of its
+ * look (its kind, `presetId`, Scene Look, upload, Dynamic fields) can leak into a template that
+ * does not set them. The clip's font size is kept only between looks that measure it in the same
+ * units (a Scene Style's size is its own sample size times the user's scale, a Dynamic Style's its
+ * own), and `positionX` is dropped when the two looks read it differently (centre against left edge).
+ */
+export function applyCaptionTemplate(current: CaptionPreset, template: CaptionPreset): CaptionPreset {
+  const kept: Partial<CaptionPreset> = {};
+  for (const key of CAPTION_PLACEMENT_FIELDS) {
+    if (current[key] !== undefined) Object.assign(kept, { [key]: current[key] });
+  }
+  const sameUnits = current.scene === template.scene && current.dynamic === template.dynamic;
+  const anchorChanges = captionHorizontalAnchor(current) !== captionHorizontalAnchor(template);
+  const next: CaptionPreset = { ...kept, ...template, ...(sameUnits ? { fontSize: current.fontSize } : {}) };
+  // JSON transport omits absent coordinates; both reducers produce the same canonical value.
+  if (current.positionX === undefined || anchorChanges) delete next.positionX;
+  else next.positionX = current.positionX;
+  if (current.positionY === undefined) delete next.positionY;
+  else next.positionY = current.positionY;
+  return next;
+}
+
+const CATALOG_IDS: ReadonlySet<string> = new Set(CAPTION_CATALOG_PRESET_IDS);
+
+export function isCaptionCatalogPresetId(id: string): id is CaptionCatalogPresetId {
+  return CATALOG_IDS.has(id);
 }

@@ -2,8 +2,9 @@
  * How TikTok, Instagram Reels and YouTube Shorts show a 9:16 video on an
  * iPhone: where the app draws the picture on the screen and where its
  * interface covers it. The brand studio's preview draws each app from these
- * numbers and warns when a caption, title or logo would be covered or cut off.
- * It is a preview aid: no render rule reads this file.
+ * numbers and warns when a caption, title or logo would be covered or cut off,
+ * and the Studio places a newly inserted motion graphic inside the band they
+ * leave clear. It is an editing aid: no render rule reads this file.
  *
  * Measured 2026-11-29 on an iPhone 14 Pro (393 x 852 pt screen, the shape
  * shared by the 14/15/16 non-Max models) through iPhone Mirroring: current
@@ -160,13 +161,14 @@ function safeZones(layout: PlatformLayout): PlatformSafeZones {
   }
   // What the screen shows of the video; everything outside it is cropped away.
   const shown = screenToVideo({ x: 0, y: 0, w: 1, h: 1 }, video)!;
+  // Each strip reaches a whole frame past the edge, so something dragged off the frame entirely still counts as cut off.
   const cropped: [NonNullable<InterfaceZone["side"]>, FrameRect][] = [
-    ["left", { x: 0, y: 0, w: shown.x, h: 1 }],
-    ["right", { x: shown.x + shown.w, y: 0, w: 1 - shown.x - shown.w, h: 1 }],
-    ["top", { x: 0, y: 0, w: 1, h: shown.y }],
-    ["bottom", { x: 0, y: shown.y + shown.h, w: 1, h: 1 - shown.y - shown.h }],
+    ["left", { x: -1, y: -1, w: 1 + shown.x, h: 3 }],
+    ["right", { x: shown.x + shown.w, y: -1, w: 2 - shown.x - shown.w, h: 3 }],
+    ["top", { x: -1, y: -1, w: 3, h: 1 + shown.y }],
+    ["bottom", { x: -1, y: shown.y + shown.h, w: 3, h: 2 - shown.y - shown.h }],
   ];
-  for (const [side, rect] of cropped) if (rect.w > 0.001 && rect.h > 0.001) zones.push({ kind: "edge", side, label: LABEL.edge, rect });
+  for (const [side, rect] of cropped) zones.push({ kind: "edge", side, label: LABEL.edge, rect });
   return { id: layout.id, name: layout.name, possessive: layout.possessive, zones };
 }
 
@@ -181,4 +183,31 @@ export function zoneMark(zone: InterfaceZone): ZoneMark {
 
 export function platformSafeZones(id: PlatformId): PlatformSafeZones {
   return PLATFORM_SAFE_ZONES.find((platform) => platform.id === id)!;
+}
+
+/** A horizontal band of the export frame, in fractions of its height (0 = top). */
+export interface FrameBand {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * The band of a 9:16 frame no platform covers from above or below: under every top bar, above every
+ * caption block and tab bar. The side rails are left out: a graphic moved up or down cannot leave a
+ * rail that reaches into the frame's middle, and wide content under one is expected.
+ */
+export const PORTRAIT_SAFE_BAND: FrameBand = {
+  top: Math.max(...PLATFORM_SAFE_ZONES.flatMap((platform) => platform.zones.filter((zone) => zone.kind === "top").map((zone) => zone.rect.y + zone.rect.h))),
+  bottom: Math.min(...PLATFORM_SAFE_ZONES.flatMap((platform) => platform.zones.filter((zone) => zone.kind === "caption" || zone.kind === "tabs").map((zone) => zone.rect.y))),
+};
+
+/**
+ * The same band for a square, landscape or 4:5 frame, which these measurements do not cover: the
+ * caption-position policy's clearance of the top 15% and bottom 20% (`CAPTION_POSITION_Y_DEFAULTS`).
+ */
+export const FRAME_SAFE_BAND: FrameBand = { top: 0.15, bottom: 0.8 };
+
+/** Where a graphic or title placed on a frame of `aspectRatio` stays clear of platform interface. */
+export function platformSafeBand(aspectRatio: string): FrameBand {
+  return aspectRatio === "9:16" ? PORTRAIT_SAFE_BAND : FRAME_SAFE_BAND;
 }

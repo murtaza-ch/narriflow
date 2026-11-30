@@ -120,7 +120,7 @@ describe("the brand studio", () => {
     expect(html).toContain('value="Acme"');
     expect(html).toContain('aria-label="More brand actions"');
     expect(html).toContain('aria-label="Logo position"');
-    expect(html).toContain("Replace");
+    expect(html).toContain('aria-label="Logo actions"');
     expect(html).toContain("Default");
   });
 
@@ -149,7 +149,7 @@ describe("the brand studio", () => {
     expect(html).not.toContain('aria-label="Brand name"');
     expect(html).not.toContain('aria-label="More brand actions"');
     expect(html).not.toContain('aria-label="Logo position"');
-    expect(html).not.toContain("Replace");
+    expect(html).not.toContain('aria-label="Logo actions"');
     expect(html).not.toContain("Make default");
     expect(html).not.toContain('type="file"');
     expect(html).toContain("Bottom right · 15% wide · 80% opacity");
@@ -167,7 +167,9 @@ describe("the Looks and Title sections", () => {
     expect(looks).toContain(">Default<");
     expect(looks).toContain('aria-label="Actions for Bold pop"');
     expect(looks).toContain("New look");
-    expect(looks).toContain("1 look · new projects use Bold pop");
+    // The heading counts the looks; the Default chip says which one new projects use.
+    expect(looks).toMatch(/>Looks(<style[^>]*>[^<]*<\/style>)?<span[^>]*>1<\/span>/);
+    expect(looks).not.toContain("new projects use");
     // Nothing is edited yet: no editor, no Modified mark, no save bar.
     expect(looks).not.toContain('aria-label="Look name"');
     expect(looks).not.toContain(">Modified<");
@@ -246,8 +248,8 @@ describe("the brand look preview", () => {
 
   test("shows a zone's edge only while something sits under it", () => {
     const html = renderPreview(false);
-    // TikTok's top bar, rail and caption, and the two side strips its crop cuts away.
-    expect(html.match(/data-zone-edge=/g)?.length).toBe(5);
+    // TikTok's top bar, rail and caption, and a bar for each screen edge something can be cut off at.
+    expect(html.match(/data-zone-edge=/g)?.length).toBe(7);
     expect(html).not.toContain("data-collided");
   });
 

@@ -3839,6 +3839,7 @@ describe("Clip Composition Plan", () => {
             position: "top-right" as const,
             opacity: 80,
             scalePct: 12,
+            center: null,
           },
         },
       },
@@ -3927,6 +3928,26 @@ describe("Clip Composition Plan", () => {
       resolution: "1080p",
       scale: { numerator: 1, denominator: 1 },
       watermark: { enabled: false },
+    });
+
+    expect(available.plan.targets[0]?.visualLayers.find((layer) => layer.kind === "logo")).toMatchObject({
+      position: "top-right",
+      center: null,
+    });
+    const freeLogo = planClipComposition({
+      ...common,
+      assets: {
+        backgroundImage: { state: "missing" as const },
+        logo: {
+          state: "available" as const,
+          ref: "logo:brand",
+          settings: { enabled: true, position: "top-right" as const, opacity: 80, scalePct: 12, center: { xPct: 30, yPct: 75 } },
+        },
+      },
+    });
+    if (freeLogo.status === "invalid") throw new Error(freeLogo.error.code);
+    expect(freeLogo.plan.targets[0]?.visualLayers.find((layer) => layer.kind === "logo")).toMatchObject({
+      center: { xPct: 30, yPct: 75 },
     });
 
     const failedLogo = planClipComposition({

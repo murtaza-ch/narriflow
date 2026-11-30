@@ -20,7 +20,7 @@
  * never theme tokens.
  */
 
-import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   type CaptionScene,
@@ -33,8 +33,9 @@ import {
   type TextPiece,
   type UploadedFace,
   SCENE_PERSPECTIVE_PX,
-  buildCaptionScene,
+  buildSceneProgram,
   evaluatePiece,
+  finishCaptionScene,
   memoMeasure,
   pathToSvg,
   type PaintLayer,
@@ -49,9 +50,11 @@ import {
   sceneBoundsAt,
   sceneBuildKey,
   sceneInputFromPreset,
+  sceneLookBuildKey,
   uploadedFaceKey,
 } from "@narriflow/caption-scene";
 import { type CaptionFontName, type CaptionPreset, languageDirection, captionTextDirection } from "@narriflow/validators";
+import { type BrandFontChoice, useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { CaptionText, hexToRgba } from "./caption-style-engine";
 import {
   type CaptionTimeSource,
@@ -62,8 +65,12 @@ import {
   loadFaces,
   measureWord,
   probeBaselineOffsets,
+  uploadWordFace,
   wordFace,
 } from "./caption-block-painter";
+import { ProgramIdleGate, programIsSlow, recordProgramBuild } from "./program-idle-gate";
+import { createSceneBuildCache } from "./scene-build-cache";
+import { SceneImageLayer, sceneImageKey } from "./scene-image-layer";
 
 // ─── Building the scene ──────────────────────────────────────────────────────
 
@@ -77,6 +84,11 @@ export interface CaptionSceneBuildInput {
   readonly insertedScenes?: readonly { readonly startSec: number; readonly endSec: number }[];
   /** The clip's render rate (`ClipInfo.renderFrameRate`), so the scene is planned on the export's frame grid. */
   readonly fps?: number;
+  /**
+   * The loaded brand font the preset's `fontAsset` names, when it has loaded in the page (`withSceneUploads`). The scene's text
+   * face is drawn in it; until it loads the build uses the fallback face, and the upload's arrival changes the build key.
+   */
+  readonly uploads?: readonly BrandFontChoice[];
 }
 
 /** The face an uploaded brand font draws in, with `fallback` for what it lacks; null when it cannot be drawn. */
@@ -95,10 +107,14 @@ export interface MeasuredScene {
   readonly scene: CaptionScene;
   readonly measure: Measure;
   readonly language: string | null;
-  /** Resolves the uploaded fonts of Text Layer pieces (absent: every piece draws its catalog face). */
+  /** Resolves the uploaded fonts of Text Layer and Scene Style pieces (absent: every piece draws its catalog face). */
   readonly uploadFace?: UploadWordFace;
-  /** What the scene was built from (absent for a fixture): its cues, preset, canvas and anchor. */
+  /** What the scene's program was built from (absent for a fixture): its cues, preset, canvas and anchor. */
   readonly input?: CaptionSceneBuildInput;
+  /** `captionSceneInputKey` of the program build, computed once per build (absent for a fixture). */
+  readonly programKey?: string;
+  /** `captionSceneKey` of what is drawn: the program's key and the look's (absent for a fixture). */
+  readonly key?: string;
 }
 
 type SceneResult =
@@ -122,37 +138,84 @@ export function canvasMeasure(language: string | null, wanted: Map<string, () =>
   };
 }
 
+/** The Scene input of a build input (`sceneInputFromPreset`), with a measure; a loaded upload names its face (the collision rule). */
+function sceneInputOf(input: CaptionSceneBuildInput, measure: Measure) {
+  const uploads = input.uploads;
+  const uploadName = uploads?.length ? (upload: UploadedFace) => uploads.find((font) => font.id === upload.id && font.fingerprint === upload.fingerprint)?.face?.assName ?? null : undefined;
+  return sceneInputFromPreset(input.preset, {
+    cues: input.cues,
+    canvas: input.canvas,
+    measure,
+    ...(input.anchor ? { anchor: input.anchor } : {}),
+    ...(input.insertedScenes ? { insertedScenes: input.insertedScenes } : {}),
+    ...(input.fps ? { fps: input.fps } : {}),
+    ...(uploadName ? { uploadName } : {}),
+  });
+}
+
+/** The painter's view of the loaded uploads a scene draws. */
+function sceneUploadFace(uploads: readonly BrandFontChoice[] | undefined): UploadWordFace | undefined {
+  if (!uploads || uploads.length === 0) return undefined;
+  return (upload, fallback, language) => {
+    const font = uploads.find((candidate) => candidate.id === upload.id && candidate.fingerprint === upload.fingerprint && candidate.face);
+    return font ? uploadWordFace(font, fallback, language) : null;
+  };
+}
+
+/** `input` with the loaded upload its preset's `fontAsset` names, if that has loaded; the same object otherwise. */
+export function withSceneUploads(input: CaptionSceneBuildInput, loaded: readonly BrandFontChoice[]): CaptionSceneBuildInput {
+  const asset = input.preset.scene ? input.preset.fontAsset : null;
+  const font = asset ? loaded.find((candidate) => candidate.id === asset.id && candidate.fingerprint === asset.fingerprint && candidate.face) : undefined;
+  return font ? { ...input, uploads: [font] } : input;
+}
+
+/** The program stage of the scene (`buildSceneProgram`): what is cached per program key. The look and the cut come after. */
 function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult | null {
   const { preset } = input;
   if (!preset.scene || input.canvas.width <= 0 || input.canvas.height <= 0) return null;
   const wanted = force ? null : new Map<string, () => Promise<unknown>>();
+  const uploadFace = sceneUploadFace(input.uploads);
   // Once the faces have loaded, one memo serves the build and then the selection box and the painter (every tick asks the
   // bounds of the live pieces, and each ask is a measurement).
-  const measure = wanted ? canvasMeasure(input.language, wanted) : memoMeasure(canvasMeasure(input.language, null));
-  const scene = buildCaptionScene(
-    preset.scene,
-    sceneInputFromPreset(preset, { cues: input.cues, canvas: input.canvas, measure, ...(input.anchor ? { anchor: input.anchor } : {}), ...(input.insertedScenes ? { insertedScenes: input.insertedScenes } : {}), ...(input.fps ? { fps: input.fps } : {}) }),
-  );
+  const measure = wanted ? canvasMeasure(input.language, wanted, uploadFace) : memoMeasure(canvasMeasure(input.language, null, uploadFace));
+  const started = performance.now();
+  const scene = buildSceneProgram(preset.scene, sceneInputOf(input, measure));
+  recordProgramBuild(preset.scene, performance.now() - started);
   if (wanted && wanted.size > 0) return { status: "pending", load: () => Promise.all([...wanted.values()].map((load) => load())) };
-  return { status: "ready", built: { scene, measure: wanted ? memoMeasure(canvasMeasure(input.language, null)) : measure, language: input.language, input } };
+  return {
+    status: "ready",
+    built: {
+      scene,
+      measure: wanted ? memoMeasure(canvasMeasure(input.language, null, uploadFace)) : measure,
+      language: input.language,
+      input,
+      ...(uploadFace ? { uploadFace } : {}),
+      programKey: captionSceneInputKey(input) ?? "",
+    },
+  };
 }
 
 /**
- * `buildScene`, once per input object and mode. React discards a deferred render that an urgent update interrupts, and
- * the memo of a discarded render with it, so a build cached only in `useMemo` ran again from scratch on every
- * interruption (a playing sample, a save badge): a heavy template rebuilt for seconds. Inputs are stable per content key
- * (`stableByKey`), so this cache holds exactly one build per scene the hook asked for.
+ * `buildScene`, once per canonical input and mode, shared by the preview's hook and `peekCaptionScene`
+ * (`createSceneBuildCache`). React discards a deferred render that an urgent update interrupts, and the memo of a
+ * discarded render with it, so a build cached only in `useMemo` ran again from scratch on every interruption (a playing
+ * sample, a save badge): a heavy template rebuilt for seconds. Inputs resolve to one object per content key, so this
+ * cache holds exactly one build per scene, whoever asks for it.
  */
-const builds = new WeakMap<CaptionSceneBuildInput, Map<boolean, SceneResult | null>>();
+const sceneBuilds = createSceneBuildCache<CaptionSceneBuildInput, MeasuredScene>({
+  build: buildScene,
+  keyOf: (input) => captionSceneInputKey(input),
+});
 
-function buildSceneOnce(input: CaptionSceneBuildInput, force: boolean): SceneResult | null {
-  let byMode = builds.get(input);
-  if (!byMode) {
-    byMode = new Map();
-    builds.set(input, byMode);
-  }
-  if (!byMode.has(force)) byMode.set(force, buildScene(input, force));
-  return byMode.get(force) ?? null;
+/**
+ * The scene the preview paints for `input` right now (pass it through `withSceneUploads` like the preview does), with its
+ * look: for readers outside the paint, such as a new motion graphic's placement. The preview's ready build, else null
+ * (also for a preset that is not a Scene Style). Synchronous: it never builds a scene (a long clip's build blocks the page
+ * for seconds) and never waits for one.
+ */
+export function peekCaptionScene(input: CaptionSceneBuildInput): MeasuredScene | null {
+  const program = sceneBuilds.peek(input);
+  return program ? lookedScene(program, input) : null;
 }
 
 const unusedMeasure: Measure = () => {
@@ -160,13 +223,52 @@ const unusedMeasure: Measure = () => {
 };
 
 /**
- * What a scene is built from, as a string (`sceneBuildKey`): the cues, the canvas, the anchor, the colours and size the
- * template reads, the language, the frame rate. Null for a preset that is not a Scene Style. Two inputs with the same key build the same scene.
+ * What a scene's program is built from, as a string (`sceneBuildKey`): the cues, the canvas, the anchor, the colours and size the
+ * template reads, the Scene Look's program inputs (faces, case, extra colours, hidden elements), the language, the frame rate, and
+ * the upload that has loaded for its text face. Null for a preset that is not a Scene Style. Two inputs with the same key build the
+ * same program.
  */
 export function captionSceneInputKey(input: CaptionSceneBuildInput): string | null {
   const { preset } = input;
   if (!preset.scene) return null;
-  return sceneBuildKey(preset.scene, sceneInputFromPreset(preset, { cues: input.cues, canvas: input.canvas, measure: unusedMeasure, ...(input.anchor ? { anchor: input.anchor } : {}), ...(input.insertedScenes ? { insertedScenes: input.insertedScenes } : {}), ...(input.fps ? { fps: input.fps } : {}) }), input.language);
+  const key = sceneBuildKey(preset.scene, sceneInputOf(input, unusedMeasure), input.language);
+  const uploads = (input.uploads ?? []).map((font) => `${font.id}:${font.fingerprint}`);
+  return uploads.length > 0 ? `${key}\u0001${uploads.join(",")}` : key;
+}
+
+/** The look stage's key of an input (`sceneLookBuildKey`): outline, shadow and hidden elements as the template accepts them. */
+export function captionSceneLookKey(input: CaptionSceneBuildInput): string {
+  return input.preset.scene ? sceneLookBuildKey(input.preset.scene, sceneInputOf(input, unusedMeasure)) : "";
+}
+
+/** What a drawn scene is: its program key and its look key. */
+export function captionSceneKey(input: CaptionSceneBuildInput): string | null {
+  const program = captionSceneInputKey(input);
+  return program === null ? null : `${program}\u0002${captionSceneLookKey(input)}`;
+}
+
+/** The look stage over each program build: one entry per program (its latest look), so a slider drag never grows a cache. */
+const looks = new WeakMap<MeasuredScene, { readonly key: string; readonly value: MeasuredScene }>();
+
+/**
+ * `program` finished with the look of `current` (`finishCaptionScene`): the same object while the look key holds, and untouched
+ * pieces keep their objects. The look is `current`'s only while it is the program's Scene Style; after a switch whose program has
+ * not built yet, the program keeps its own (one template's look is not another's: a look Hollow locks must not reach Signal, nor
+ * the reverse). Hidden elements and inserted scenes are the program's own inputs, keyed as the program's template accepts them.
+ */
+export function lookedScene(program: MeasuredScene, current: CaptionSceneBuildInput): MeasuredScene {
+  const built = program.input;
+  const name = built?.preset.scene;
+  if (!built || !name) return program;
+  const own = sceneInputOf(built, unusedMeasure);
+  const look = current.preset.scene === name && current !== built ? sceneInputOf(current, unusedMeasure).look : own.look;
+  const input = { ...(look ? { look } : {}), ...(own.hidden ? { hidden: own.hidden } : {}), ...(own.insertedScenes ? { insertedScenes: own.insertedScenes } : {}) };
+  const lookKey = sceneLookBuildKey(name, input);
+  const cached = looks.get(program);
+  if (cached?.key === lookKey) return cached.value;
+  const value: MeasuredScene = { ...program, scene: finishCaptionScene(name, program.scene, input), key: `${program.programKey ?? captionSceneInputKey(built)}\u0002${lookKey}` };
+  looks.set(program, { key: lookKey, value });
+  return value;
 }
 
 /**
@@ -188,15 +290,28 @@ const subscribeNothing = () => () => undefined;
  *
  * A build is synchronous and a heavy template on a long clip takes a noticeable moment, so it runs in a deferred
  * render: the edit that asked for it (a template picked, a colour changed) paints first, and the previous scene stays
- * on screen until the new one is ready. A first build starts from null for the same reason.
+ * on screen until the new one is ready. A first build starts from null for the same reason. A template whose last program build
+ * was slow builds a program edit only once the input has stood still for a moment (`ProgramIdleGate`), so a colour drag or size
+ * steps queue one build, not one per step; the scene it has stays up meanwhile.
  */
 export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): MeasuredScene | null {
   const client = useSyncExternalStore(subscribeNothing, () => true, () => false);
+  const loadedUploads = useLoadedBrandFonts();
+  const withUploads = rawInput ? withSceneUploads(rawInput, loadedUploads) : null;
   const stable = useRef<{ readonly key: string; readonly value: CaptionSceneBuildInput } | null>(null);
-  stable.current = stableByKey(stable.current, rawInput ? captionSceneInputKey(rawInput) : null, rawInput);
-  const input = useDeferredValue(stable.current?.value ?? null, null);
+  // The canonical input of its key: a reader with an equal input finds this build (`peekCaptionScene`).
+  const key = withUploads ? captionSceneInputKey(withUploads) : null;
+  stable.current = stableByKey(stable.current, key, withUploads && stable.current?.key !== key ? sceneBuilds.canonical(withUploads) : withUploads);
+  const latest = stable.current?.value ?? null;
+  const [, settle] = useReducer((count: number) => count + 1, 0);
+  const gate = useRef<ProgramIdleGate<CaptionSceneBuildInput> | null>(null);
+  gate.current ??= new ProgramIdleGate((candidate) => (candidate.preset.scene ? programIsSlow(candidate.preset.scene) : false), settle);
+  const target = gate.current.target(latest);
+  useEffect(() => gate.current?.offer(latest, target), [latest, target]);
+  useEffect(() => () => gate.current?.cancel(), []);
+  const input = useDeferredValue(target, null);
   const [settledFor, setSettledFor] = useState<CaptionSceneBuildInput | null>(null);
-  const result = useMemo(() => (client && input ? buildSceneOnce(input, settledFor === input) : null), [client, input, settledFor]);
+  const result = useMemo(() => (client && input ? sceneBuilds.once(input, settledFor === input) : null), [client, input, settledFor]);
   useEffect(() => {
     if (result?.status !== "pending" || !input) return;
     let live = true;
@@ -211,7 +326,9 @@ export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): Measur
   const last = useRef<MeasuredScene | null>(null);
   if (result?.status === "ready") last.current = result.built;
   else if (!input) last.current = null;
-  return result?.status === "ready" ? result.built : last.current;
+  const program = result?.status === "ready" ? result.built : last.current;
+  // The look stage is not deferred: it is cheap and cached per program build, so an outline or shadow edit paints at once.
+  return program && withUploads ? lookedScene(program, withUploads) : program;
 }
 
 /** A ready-made scene (a fixture) with its faces loaded: null until they have. For harnesses, not for plan cues. */
@@ -511,6 +628,8 @@ export interface CaptionSceneLayersProps {
   /** Display px per canvas px. */
   readonly scale: number;
   readonly timeSource: CaptionTimeSource;
+  /** Picture URLs of the scene's image pieces, by `imageSourceKey` (Motion Graphic uploads). */
+  readonly imageUrls?: ReadonlyMap<string, string>;
 }
 
 // A 3-minute clip is thousands of pieces (Wordform: 5 300), almost all of them nowhere near the playhead. Only the pieces
@@ -545,6 +664,8 @@ interface StackViewProps {
   readonly language: string | null;
   /** Counts the baseline probes: a piece draws from the probed baseline, so a new probe must re-render it despite the memo. */
   readonly probes: number;
+  /** An image piece's picture URL. */
+  readonly imageUrl?: string | undefined;
 }
 
 /**
@@ -555,7 +676,7 @@ interface StackViewProps {
  * container carries the pose; each layer
  * element carries its own opacity and, under a similarity pose, its blur at sigma / scale (the same picture).
  */
-const StackView = memo(function StackView({ piece, index, layers, face, measure, scale, language }: StackViewProps) {
+const StackView = memo(function StackView({ piece, index, layers, face, measure, scale, language, imageUrl }: StackViewProps) {
   const specs = layersOf(piece);
   const layerIndexes = layers.split(",").map(Number);
   const text = piece.kind === "text" ? piece : null;
@@ -566,6 +687,10 @@ const StackView = memo(function StackView({ piece, index, layers, face, measure,
     const direction = captionTextDirection(text.text, language ? languageDirection(language) : undefined);
     const Layer = (text.fillAlpha ?? 1) < 1 && text.stroke ? HollowTextLayer : TextLayer;
     content = layerIndexes.map((at) => <Layer key={at} piece={text} layer={specs[at]!} face={face!} advance={advance} scale={scale} language={language} direction={direction} layerIndex={at} />);
+  } else if (piece.kind === "image") {
+    // An image is one layer (the paint plan's sub-layer 7): the picture inside the pose container; its element takes the
+    // layer opacity like every other layer's, and it never blurs or clips.
+    content = <SceneImageLayer piece={piece} url={imageUrl} scale={scale} layerIndex={0} />;
   } else {
     content = layerIndexes.map((at) => <ShapeLayer key={at} piece={piece as ShapePiece} layer={specs[at]!} scale={scale} layerIndex={at} />);
   }
@@ -589,7 +714,7 @@ const StackView = memo(function StackView({ piece, index, layers, face, measure,
  * written from `timeSource` (seconds on the clip's edited timeline, as the plan's layers are). A tick looks only at
  * the mounted pieces, and evaluates only those whose window holds the time.
  */
-export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canvas, scale, timeSource }: CaptionSceneLayersProps) {
+export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canvas, scale, timeSource, imageUrls }: CaptionSceneLayersProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   // What each mounted element's styles were last set to, kept across window steps: a stack that survives a step keeps
   // its DOM, so its record must survive too (a fresh "hidden" record over a visible wrapper would skip the hide).
@@ -631,6 +756,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
     return () => document.fonts.removeEventListener("loadingdone", reprobe);
   }, [scene, scale, faces]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `imageUrls`: an image layer swaps its empty element for the <img> when its URL arrives, so the handles are re-read.
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -734,7 +860,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
     };
     paint(true);
     return timeSource.subscribe(() => paint(false));
-  }, [scene, scale, canvas, timeSource, windowStart]);
+  }, [scene, scale, canvas, timeSource, windowStart, imageUrls]);
 
   return (
     <div
@@ -755,6 +881,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
             scale={scale}
             language={language}
             probes={probes}
+            imageUrl={piece.kind === "image" ? imageUrls?.get(sceneImageKey(piece)) : undefined}
           />
         );
       })}

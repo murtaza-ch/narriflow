@@ -230,6 +230,12 @@ function layersOf(piece: Piece, index: number, t: number, measure: Measure): Lay
     const placed = place(local(), piece, pose).map((polygon) => grow(polygon, 3 * sigma));
     return (rectClip ? placed.map((polygon) => intersectConvex(polygon, rectClip)) : placed).filter((polygon) => polygon.length >= 3 && Math.abs(area(polygon)) > 0);
   };
+  if (piece.kind === "image") {
+    // One layer: the picture over its window, at the track's opacity (no shadow, stroke, clip or blur).
+    const layer = paintLayers(piece)[0]!;
+    const window = () => [rectangle(-piece.width / 2, -piece.height / 2, piece.width / 2, piece.height / 2)];
+    return [{ piece: index, what: "image", alphas: [pose.o], order: paintOrderKey(piece, index, 0, layer), cover: false, polygons: finish(window, 0) }];
+  }
   return paintLayers(piece).flatMap((layer, layerIndex): Layer[] => {
     const { fill, outline } = paintLayerAlphas(piece, layer);
     const alphas = [fill, outline].filter((alpha): alpha is number => alpha !== null).map((alpha) => alpha * pose.o);
@@ -373,3 +379,39 @@ export function translucentStackAt(pieces: readonly Piece[], t: number, measure:
   }
   return null;
 }
+
+// ─── Images topmost ─────────────────────────────────────────────────────────
+
+/**
+ * The first vector layer at instant `t` that paints over an image of its graphic, described, or null (spec 2.6: images
+ * are topmost within their graphic). The worker composites a graphic's images over every vector layer of it (FFmpeg
+ * `overlay` after the graphic's `ass=` run); the Studio paints the shared paint plan, where an image is sub-layer 7 of
+ * its z. They agree exactly when no vector layer later than an image in the paint order (`paintOrderKey`: a higher z,
+ * whatever its sub-layer) overlaps it. Extents are the painted polygons above (shadows and blur included), overlap
+ * > 1 px². Pass one graphic's pieces: a later graphic covers an earlier one's images in both renderers.
+ */
+export function imageOverdrawAt(pieces: readonly Piece[], t: number, measure: Measure): string | null {
+  const layers = pieces.flatMap((piece, index) => layersOf(piece, index, t, measure));
+  const normalised = new Map<Layer, Polygon[]>();
+  const polygonsOf = (layer: Layer) => {
+    let found = normalised.get(layer);
+    if (!found) {
+      found = layer.polygons().map((polygon) => (area(polygon) < 0 ? [...polygon].reverse() : polygon));
+      normalised.set(layer, found);
+    }
+    return found;
+  };
+  for (const image of layers) {
+    if (pieces[image.piece]!.kind !== "image") continue;
+    for (const other of layers) {
+      if (pieces[other.piece]!.kind === "image" || !before(image.order, other.order)) continue;
+      const overlaps = polygonsOf(other).some((p) => polygonsOf(image).some((q) => {
+        const overlap = intersectConvex(p, q);
+        return overlap.length >= 3 && Math.abs(area(overlap)) > 1;
+      }));
+      if (overlaps) return `${pieces[other.piece]!.id} ${other.what} paints over the image ${pieces[image.piece]!.id}: images are topmost in their graphic (the export composites them over every vector layer)`;
+    }
+  }
+  return null;
+}
+

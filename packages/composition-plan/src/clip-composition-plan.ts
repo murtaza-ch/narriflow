@@ -284,6 +284,11 @@ export interface ClipCompositionPlanInput {
     >;
 		readonly sceneVisuals?: Readonly<Record<string, CompositionAssetAvailability>>;
 		readonly sceneFonts?: Readonly<Record<string, CompositionAssetAvailability>>;
+    /**
+     * Motion Graphic image uploads, keyed `<visual asset id>:<fingerprint>`. A slot whose upload is not
+     * `available` is drawn as its placeholder, with a notice; a missing key counts as missing.
+     */
+    readonly motionGraphicImages?: Readonly<Record<string, CompositionAssetAvailability>>;
   };
   readonly capabilities: {
     readonly automaticSpeakerLayout: boolean;
@@ -581,6 +586,9 @@ export interface CompositionLogoVisualLayer {
   readonly activeRange: CompositionActiveRange;
   readonly destination: CompositionRect;
   readonly position: LogoPosition;
+  /** A free placement: the logo's centre in percent of the output frame. Set,
+   *  it wins over `position` and `margin`. */
+  readonly center: { readonly xPct: number; readonly yPct: number } | null;
   readonly margin: typeof LOGO_MARGIN;
   readonly widthPx: number;
   readonly rotationDeg: 0;
@@ -4089,18 +4097,30 @@ function captionLayerCanShow(layer: CompositionCaptionVisualLayer) {
 /**
  * The document's Motion Graphics as the plan draws them, in document order: each clamped to the edited
  * timeline, an empty one skipped, and one whose template is not in the catalogue left out and listed.
+ * An image upload that is not available is left out of its graphic (the slot draws its placeholder)
+ * and listed with its availability.
  */
-function plannableMotionGraphics(document: EditorDocument, durationSec: number) {
+function plannableMotionGraphics(document: EditorDocument, durationSec: number, images: Readonly<Record<string, CompositionAssetAvailability>> | undefined) {
   const graphics: StudioMotionGraphic[] = [];
   const unknown: StudioMotionGraphic[] = [];
+  const unavailableImages: { graphic: StudioMotionGraphic; assetId: string; pending: boolean }[] = [];
   for (const graphic of document.studioEdits.motionGraphics) {
     const startSec = Math.max(0, Math.min(durationSec, graphic.startSec));
     const endSec = Math.max(startSec, Math.min(durationSec, graphic.endSec));
     if (endSec <= startSec) continue;
-    if (resolveMotionGraphic(graphic) === null) unknown.push(graphic);
-    else graphics.push({ ...graphic, startSec, endSec });
+    if (resolveMotionGraphic(graphic) === null) {
+      unknown.push(graphic);
+      continue;
+    }
+    const kept: Record<string, StudioMotionGraphic["images"][string]> = {};
+    for (const [slot, reference] of Object.entries(graphic.images)) {
+      const state = images?.[`${reference.id}:${reference.fingerprint}`]?.state ?? "missing";
+      if (state === "available") kept[slot] = reference;
+      else unavailableImages.push({ graphic, assetId: reference.id, pending: state === "pending" });
+    }
+    graphics.push({ ...graphic, startSec, endSec, images: kept });
   }
-  return { graphics, unknown };
+  return { graphics, unknown, unavailableImages };
 }
 
 function visualLayersForTarget(input: {
@@ -4111,6 +4131,7 @@ function visualLayersForTarget(input: {
   logo: CompositionLogoAvailability | undefined;
   captionLanguage: string | null;
   captionOverride?: CaptionOverride | undefined;
+  motionGraphicImages?: Readonly<Record<string, CompositionAssetAvailability>> | undefined;
 }): CompositionVisualLayer[] {
   const { document, target, editedTimeMap, logo, captionLanguage, captionOverride } = input;
   const duration = editedTimeMap.editedDurationSec;
@@ -4139,7 +4160,7 @@ function visualLayersForTarget(input: {
     });
   }
 
-  for (const graphic of plannableMotionGraphics(document, duration).graphics) {
+  for (const graphic of plannableMotionGraphics(document, duration, input.motionGraphicImages).graphics) {
     visualLayers.push({
       id: `layer:motion-graphic:${graphic.id}:${target.id}`,
       kind: "motion_graphic",
@@ -4192,6 +4213,7 @@ function visualLayersForTarget(input: {
       activeRange: { startSec: 0, endSec: duration },
       destination,
       position: logo.settings.position,
+      center: logo.settings.center,
       margin: LOGO_MARGIN,
       widthPx: Math.max(
         40,
@@ -5233,6 +5255,7 @@ export function planClipComposition(
           logo: input.assets.logo,
           captionLanguage: input.captionLanguage ?? null,
           captionOverride: input.captionOverride,
+          motionGraphicImages: input.assets.motionGraphicImages,
         }),
         input.document.sceneBlocks,
         totalEditedDurationSec,
@@ -5295,7 +5318,21 @@ export function planClipComposition(
     }
   }
 
-  for (const graphic of plannableMotionGraphics(input.document, editedTimeMap.editedDurationSec).unknown) {
+  const plannedGraphics = plannableMotionGraphics(input.document, editedTimeMap.editedDurationSec, input.assets.motionGraphicImages);
+  for (const { assetId, pending } of plannedGraphics.unavailableImages) {
+    notices.push(
+      ...targets.map((target) => ({
+        code: pending ? "motion_graphic_image_pending" : "motion_graphic_image_unavailable",
+        fidelity: pending ? ("pending" as const) : ("degraded" as const),
+        targetId: target.id,
+        sceneId: null,
+        effectiveFallback: target.effectiveMode,
+        userActionPossible: !pending,
+        assetId,
+      })),
+    );
+  }
+  for (const graphic of plannedGraphics.unknown) {
     notices.push(
       ...targets.map((target) => ({
         code: "motion_graphic_unknown_template",

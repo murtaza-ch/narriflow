@@ -3,6 +3,7 @@ import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames } from "../ease";
 import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import type { SceneCue, SceneWord } from "../input";
+import { type SceneCapabilities, sceneElements } from "../look";
 import { type Box, type Clip, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece } from "../scene";
 import { ellipsePath } from "../shapes";
 import { galleryScene, rowsOf } from "./gallery-layout";
@@ -84,6 +85,19 @@ export const DRIP_DEMO: DemoScript = {
 };
 
 const FACE = "Knewave" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "brush-tip", label: "Brush tip" },
+  { id: "underline", label: "Underline" },
+  { id: "flecks", label: "Paint flecks" },
+]);
+const { element } = ELEMENTS;
+
+export const DRIP_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Offset, underline and flecks" },
+};
 const ANCHOR = 1290;
 /** Words around a key word, words of a cue with none, the key word (sample px). */
 const BODY = 104;
@@ -422,7 +436,7 @@ export const dripProgram = galleryScene("drip", ANCHOR, (ctx) => {
             y: [[plan.first, cell.baseline]],
             o: [[plan.first, 0.92]],
           }, coral),
-          z: 5, toMs: readsWhole,
+          z: 5, toMs: readsWhole, element: element("brush-tip"),
         });
       }
     }
@@ -469,7 +483,7 @@ export const dripProgram = galleryScene("drip", ANCHOR, (ctx) => {
       // A key word that paints on a single frame keeps its stroke on that frame, named as a part of the word.
       pieces.push({
         ...ctx.shape("under", at, path, { x: [[at, start]], y: [[at, y]], o: [[at, 1]] }, coral),
-        id: `${ctx.id}:w${heroAt}l${STILL_UNDER_PART}`, z: 4, stroke: keyline(size),
+        id: `${ctx.id}:w${heroAt}l${STILL_UNDER_PART}`, z: 4, stroke: keyline(size), element: element("underline"),
       } satisfies ShapePiece);
     } else {
       const box = { y1: y - 2 * thick, y2: y + 2 * thick };
@@ -483,7 +497,7 @@ export const dripProgram = galleryScene("drip", ANCHOR, (ctx) => {
       }
       pieces.push({
         ...ctx.shape("under", at, path, { x: [[at, start]], y: [[at, y]], o: fade(at) }, coral),
-        z: 4, stroke: keyline(size), ...(clip ? { clip } : {}),
+        z: 4, stroke: keyline(size), ...(clip ? { clip } : {}), element: element("underline"),
       } satisfies ShapePiece);
     }
   }
@@ -532,7 +546,7 @@ export const dripProgram = galleryScene("drip", ANCHOR, (ctx) => {
           ...ctx.shape(`fleck${i}`, at, ellipsePath(0, 0, spot.r * squash, spot.r), {
             x: [[at, spot.x]], y: [[at, spot.y]], sx: scale, sy: scale, o: brief ? [[at, 1], [holdEnd, 1], [holdEnd + 120, 0, "in"]] : fade(at),
           }, i === 1 ? last.fill : coral),
-          z: 5, stroke: keyline(size), ...(brief ? { toMs: holdEnd + 120 } : {}),
+          z: 5, stroke: keyline(size), ...(brief ? { toMs: holdEnd + 120 } : {}), element: element("flecks"),
         } satisfies ShapePiece);
       });
     }

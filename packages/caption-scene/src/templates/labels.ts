@@ -7,6 +7,7 @@ import { type SceneSpace, balancedRows, clampToSafeArea, cueDirection, rowVisual
 import { type Box, type Piece, type ShapePiece, type TextPiece, type Track, evaluatePiece, pieceBounds } from "../scene";
 import { polygonPath, polylinePath, rectPath } from "../shapes";
 import { speechLaneSpace, speechWindows } from "./speech-layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Labels (`samples/templates/m26-labels.js`, after Motion Array "Titles Typography"): every spoken word is its own tight white
@@ -60,8 +61,22 @@ export const LABELS_DEMO: DemoScript = {
 const ANCHOR_LINE = 1290;
 const FACE = "Montserrat ExtraBold" as const;
 const LS = -0.02;
-const INK = "#0C0C10";
+const INK: SceneExtraColour = { id: "label-text", label: "Label text", default: "#0C0C10" };
 const SHADOW_INK = "#08080C";
+
+const ELEMENTS = sceneElements([
+  { id: "labels", label: "Labels" },
+  { id: "tape", label: "Tape" },
+  { id: "rays", label: "Rays" },
+]);
+const { element } = ELEMENTS;
+
+export const LABELS_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Labels and rays", highlight: "Key label", accent: "Tape" },
+  extraColours: [INK],
+};
 const FS = 100;
 const KEY_FS = 114;
 const ROW_H = 118;
@@ -355,6 +370,7 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
         { dx: 0, dy: 9 * l.q, blur: 0, colour: SHADOW_INK, alpha: 0.34 },
         { dx: 0, dy: 15 * l.q, blur: 7 * l.q, colour: SHADOW_INK, alpha: 0.3 },
       ],
+      element: element("labels"),
     };
   };
 
@@ -362,7 +378,7 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
     id: `labels:${number}:w${l.at}`, kind: "text",
     z: number * 100 + (l.key ? 1 : 2 + (l.at % 2)) * 2 + 1,
     fromMs: tm.from, toMs: to, track: track(l, tm, withExit),
-    text: words[l.at]!.text, face: FACE, sizePx: l.fs, letterSpacingEm: LS, fill: INK,
+    text: words[l.at]!.text, face: FACE, sizePx: l.fs, letterSpacingEm: LS, fill: sceneColour(input, INK),
     anchor: "baseline-center", origin: { dx: l.cx - l.textCx, dy: l.bottom - l.baseline },
     language: cue.language,
   });
@@ -405,11 +421,19 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
     timings.set(l.at, { ...base, g });
   }
 
+  // Without labels a word is drawn in its label's colour with a small shadow (the label ink would vanish into the video).
+  const labelsHidden = ELEMENTS.hidden(input, "labels");
   for (const l of labels) {
     const tm = timings.get(l.at)!;
     const to = endOf(l.at);
     const text = faceOf(l, tm, to, true);
-    if (paintedFrameCount(tm.from, to, fps) >= 2) {
+    if (labelsHidden) {
+      pieces.push({
+        ...text,
+        fill: l.key ? input.colours.highlight : input.colours.primary,
+        shadows: [{ dx: 0, dy: 2 * l.q, blur: 3 * l.q, colour: SHADOW_INK, alpha: 0.75 }],
+      });
+    } else if (paintedFrameCount(tm.from, to, fps) >= 2) {
       pieces.push(plateOf(l, tm, to, true), text);
     } else {
       pieces.push({
@@ -477,6 +501,7 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
         origin: { dx: tw / 2, dy: th / 2 },
         fill: { colour: input.colours.accent, alpha: 0.9 },
         shadows: [{ dx: 0, dy: 3 * host.q, blur: 0, colour: SHADOW_INK, alpha: 0.25 }],
+        element: element("tape"),
         track: {
           x: frames((t) => pose(t).x, 0.3),
           y: frames((t) => pose(t).y, 0.3),
@@ -548,6 +573,7 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
           path: polylinePath([[0, 0], [ray.length, 0]]),
           stroke: { widthPx: 5 * q, colour: hero ? input.colours.highlight : input.colours.primary },
           shadows: [{ dx: 0, dy: 3 * q, blur: 0, colour: SHADOW_INK, alpha: 0.4 }],
+          element: element("rays"),
           track: {
             x: [[t0, ray.x]],
             y: [[t0, ray.y]],

@@ -5,6 +5,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowsFromRoles, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds, roundedRectPath, starPath } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Slice (`samples/templates/m11-slice.js`): editorial neo-grotesk capitals stepped down a diagonal. Every word cuts in
@@ -87,6 +88,19 @@ const SHADOWS = [
   { dx: 0, dy: 5, blur: 13, colour: "#000000", alpha: 0.55 },
   { dx: 0, dy: 2, blur: 2.5, colour: "#000000", alpha: 0.5 },
 ] as const;
+
+/** Slice's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "plate", label: "Plate" },
+  { id: "starburst", label: "Starburst" },
+]);
+const { element } = ELEMENTS;
+
+export const SLICE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Plate and starburst", accent: "Hero on plate" },
+};
 
 interface StarVariant {
   readonly points: number;
@@ -213,7 +227,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
   const sign = rtl ? -1 : 1;
-  const texts = cue.words.map((word) => word.text.toUpperCase());
+  const texts = cue.words.map((word) => sceneCase(input, word.text));
   const roles = cue.words.map((word) => word.role);
   const split = rowsFromRoles(roles);
   const hasHero = split.hero.length > 0;
@@ -344,7 +358,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
     readonly at: number;
   }
   const landed: Landed[] = [];
-  if (heroRow && heroWord) {
+  // Without the plate no cell lands, so the hero's letters never turn to the plate's ink and stay readable on the video.
+  if (heroRow && heroWord && !ELEMENTS.hidden(input, "plate")) {
     const hero = heroRow;
     const cell = CELL * k;
     const spanLeft = hero.left;
@@ -380,6 +395,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
       pieces.push({
         id: `slice:${cueNumber}:c${at}`,
         kind: "shape",
+        element: element("plate"),
         z: band + 1,
         fromMs: from,
         toMs: to,
@@ -492,6 +508,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
       pieces.push({
         id: `slice:${cueNumber}:star`,
         kind: "shape",
+        element: element("starburst"),
         z: band,
         fromMs: from,
         toMs: to,

@@ -3,6 +3,7 @@ import { clamp, type Frames, lerp } from "../ease";
 import { exportFrameAtOrBefore, exportFrameTimes } from "../frame-grid";
 import type { SceneColours } from "../input";
 import { rowsFromRoles } from "../layout";
+import { type SceneCapabilities, sceneElements } from "../look";
 import { type Box, mixColour, type Piece, type PathCmd, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { CAPTION_SCENES, captionColourContrast } from "@narriflow/validators";
 import { ellipsePath } from "../shapes";
@@ -93,6 +94,18 @@ const WAVE_LEAD = 30;
 const MIN_PULSE = 80;
 const BAND_ABOVE = 430;
 const BAND_BELOW = 380;
+
+const ELEMENTS = sceneElements([
+  { id: "dots", label: "Halftone dots" },
+  { id: "beads", label: "Beads" },
+]);
+const { element } = ELEMENTS;
+
+export const HALFTONE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Alternate text", accent: "Shadow bands and dots" },
+};
 
 interface Palette {
   readonly face: string;
@@ -533,6 +546,7 @@ export const halftoneProgram = galleryScene("halftone", 1290, (ctx) => {
       pieces.push({
         ...plain,
         id: `${id}d${3 - k}`,
+        shade: true,
         z: 3 + k,
         fill: colour,
         ...(k < 2 ? { stroke: { widthPx: BORD_EM * size, colour } } : {}),
@@ -576,7 +590,7 @@ export const halftoneProgram = galleryScene("halftone", 1290, (ctx) => {
         const grow: Frames = [[t, 0.4], [t + pop, 1, "outBack"]];
         const path: PathCmd[] = column.dots.flatMap((dot) => ellipsePath(dot.x - column.cx, dot.y - column.cy, dot.r));
         const shape = ctx.shape(`dot${column.row}-${order}-${at}`, t, path, { x: [[t, column.cx]], y: [[t, column.cy]], sx: grow, sy: grow, o }, pal.dots);
-        pieces.push({ ...shape, fill: { colour: pal.dots, alpha: DOT_FILL } } satisfies ShapePiece);
+        pieces.push({ ...shape, fill: { colour: pal.dots, alpha: DOT_FILL }, element: element("dots") } satisfies ShapePiece);
       });
   }
 
@@ -616,7 +630,7 @@ export const halftoneProgram = galleryScene("halftone", 1290, (ctx) => {
         const pop: Frames = [[t, 0.3], [t + 120, 1, "outBack"]];
         const o: Frames = exit ? [[t, 1], [exitAt, 1], [to, 0, "in"]] : [[t, 1]];
         const shape = ctx.shape(`bead${waveAt}-${k}`, t, ellipsePath(0, 0, spot.r), { x: [[t, spot.x]], y: [[t, spot.y]], sx: pop, sy: pop, o }, colours[k]!);
-        pieces.push({ ...shape, z: 2, stroke: { widthPx: KEYLINE * u, colour: pal.s3 } } satisfies ShapePiece);
+        pieces.push({ ...shape, z: 2, stroke: { widthPx: KEYLINE * u, colour: pal.s3 }, element: element("beads") } satisfies ShapePiece);
       });
       placed = true;
       break;

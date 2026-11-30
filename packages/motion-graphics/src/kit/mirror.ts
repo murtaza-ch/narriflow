@@ -4,7 +4,7 @@ import { imageSlotOf, markImageSlot } from "./avatar";
 /**
  * Right-to-left layouts by reflection. A family lays a graphic out once, left to right, and
  * `mirrorPieces` reflects it about a vertical axis for a right-to-left name: every position, path,
- * clip, pivot offset and turn is reflected; text is not drawn backwards, its anchor moves so the
+ * clip, pivot offset and turn is reflected; text and uploaded images are not drawn backwards, a text's anchor moves so the
  * line keeps its own reading order and ends up against the mirrored edge (a line set at a box's
  * left edge ends up at its right edge).
  */
@@ -62,6 +62,10 @@ function mirrorPiece(piece: Piece, axis: number, measure: Measure): Piece {
       path: reflectPath(piece.path),
       ...(piece.shadows ? { shadows: piece.shadows.map((shadow) => ({ ...shadow, dx: -shadow.dx })) } : {}),
     };
+  }
+  if (piece.kind === "image") {
+    // An uploaded picture moves to the mirrored place but is never drawn backwards (like text).
+    return { ...piece, ...base, ...(piece.origin ? { origin: { dx: -dx, dy } } : {}) };
   }
   // The anchor is the pivot less the origin; a left anchor must land where the line's right end was.
   const width = piece.anchor === "baseline-left" ? measure(piece.text, piece.face, piece.sizePx, piece.letterSpacingEm).advance : 0;

@@ -6,9 +6,11 @@ import {
   STUDIO_EDIT_LIMITS,
   type StudioMotionGraphic,
   type TextLayerFontFamily,
+  type VisualAssetReference,
   findMotionGraphicTemplate,
   motionGraphicTemplateDurationSec,
 } from "@narriflow/validators";
+import type { CanvasBand } from "./caption-reach";
 
 /**
  * Motion Graphic edits the Studio makes (motion-graphics spec 2.9), as pure functions of the graphic
@@ -64,6 +66,46 @@ export function newMotionGraphic(input: { id: string; template: GraphicTemplateS
     fonts: {},
     colours: {},
   };
+}
+
+/** Air between an inserted graphic and the caption band, percent of the canvas height. */
+export const MOTION_GRAPHIC_CAPTION_GAP_PCT = 1.5;
+
+/**
+ * Where a new graphic's centre goes on the vertical axis (percent of the canvas height), given its
+ * rest box at the template's default centre. The default when that box is inside the safe band and
+ * clear of the captions (with `gapPct` of air); else the nearest centre that does both, sitting just
+ * above or just below the captions (or pulled into the safe band where that clears them); else, when
+ * nothing does both, the nearest centre inside the safe band. A box taller than the safe band is
+ * centred on it. The user can drag the graphic anywhere afterwards.
+ */
+export function motionGraphicInsertPlacement(input: {
+  readonly defaultCenterY: number;
+  readonly box: CanvasBand;
+  readonly captions: CanvasBand | null;
+  readonly safe: CanvasBand;
+  readonly gapPct?: number;
+}): number {
+  const { defaultCenterY, box, captions, safe } = input;
+  const gap = input.gapPct ?? MOTION_GRAPHIC_CAPTION_GAP_PCT;
+  const EPS = 1e-6;
+  const height = box.bottom - box.top;
+  const above = defaultCenterY - box.top;
+  const topAt = (centerY: number) => centerY - above;
+  const inSafe = (centerY: number) => topAt(centerY) >= safe.top - EPS && topAt(centerY) + height <= safe.bottom + EPS;
+  const clear = (centerY: number) => !captions || topAt(centerY) + height <= captions.top - gap + EPS || topAt(centerY) >= captions.bottom + gap - EPS;
+  const intoSafe = (centerY: number) => {
+    const room = safe.bottom - safe.top - height;
+    const top = room <= 0 ? safe.top + room / 2 : clamp(topAt(centerY), safe.top, safe.bottom - height);
+    return top + above;
+  };
+  const settle = (centerY: number) => Math.round(clamp(centerY, 0, 100) * 100) / 100;
+  if (inSafe(defaultCenterY) && clear(defaultCenterY)) return settle(defaultCenterY);
+  const candidates = [intoSafe(defaultCenterY)];
+  if (captions) candidates.push(captions.top - gap - height + above, captions.bottom + gap + above);
+  const fits = candidates.filter((centerY) => inSafe(centerY) && clear(centerY));
+  if (fits.length === 0) return settle(intoSafe(defaultCenterY));
+  return settle(fits.reduce((best, centerY) => (Math.abs(centerY - defaultCenterY) < Math.abs(best - defaultCenterY) ? centerY : best)));
 }
 
 /**
@@ -164,6 +206,15 @@ export function graphemeCount(text: string): number {
 /** The graphics with one content field set. */
 export function setMotionGraphicField(graphics: readonly StudioMotionGraphic[], id: string, key: string, value: string): StudioMotionGraphic[] {
   return graphics.map((graphic) => (graphic.id === id ? { ...graphic, fields: { ...graphic.fields, [key]: value } } : graphic));
+}
+
+/** The graphics with one image slot's upload set (a validated visual asset), or cleared with null. */
+export function setMotionGraphicImage(graphics: readonly StudioMotionGraphic[], id: string, key: string, image: VisualAssetReference | null): StudioMotionGraphic[] {
+  return graphics.map((graphic) => {
+    if (graphic.id !== id) return graphic;
+    const { [key]: _removed, ...rest } = graphic.images;
+    return { ...graphic, images: image ? { ...rest, [key]: image } : rest };
+  });
 }
 
 /** The graphics with one font slot set. */

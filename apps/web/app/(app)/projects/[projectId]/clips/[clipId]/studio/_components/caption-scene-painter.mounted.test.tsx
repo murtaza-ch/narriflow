@@ -79,3 +79,31 @@ describe("the mounted painter shows exactly the pieces live at the playhead", ()
     expect(failures).toEqual([]);
   });
 });
+
+describe("an image layer when its URL arrives at a held playhead", () => {
+  test("the empty layer becomes the picture, visible at the piece's opacity, with no reload of the clock", async () => {
+    const { createElement, act } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { CaptionSceneLayers } = await import("./caption-scene-painter");
+    const image: Piece = { id: "img", kind: "image", z: 0, fromMs: 0, toMs: 3000, track: { x: [[0, 300]], y: [[0, 400]], o: [[0, 0.5]] }, slot: "avatar", source: { id: "asset", fingerprint: "f1" }, width: 80, height: 80, mask: "circle" };
+    const time = 1;
+    const listeners = new Set<() => void>();
+    const timeSource = { getSnapshot: () => time, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); } };
+    const host = win.document.createElement("div");
+    win.document.body.append(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    const props = { built: { scene: { pieces: [image] }, measure, language: null }, canvas: { width: 1080, height: 1920 }, scale: 0.5, timeSource };
+    await act(async () => root.render(createElement(CaptionSceneLayers, { ...props, imageUrls: new Map() })));
+    const stack = () => host.querySelector('[data-scene-piece="0"]') as unknown as HTMLElement;
+    expect(stack().style.visibility).toBe("visible");
+    expect(stack().querySelector("img")).toBeNull();
+    await act(async () => root.render(createElement(CaptionSceneLayers, { ...props, imageUrls: new Map([["asset:f1", "blob:picture"]]) })));
+    const picture = stack().querySelector("img") as unknown as HTMLElement;
+    expect(picture?.getAttribute("src")).toBe("blob:picture");
+    // The layer element takes the piece's opacity once; the pose sits on its container.
+    expect([stack().style.visibility, picture.style.opacity, picture.style.filter]).toEqual(["visible", "0.5", "none"]);
+    expect(stack().style.transform).toContain("translate(150px, 200px)");
+    await act(async () => root.unmount());
+  });
+});
+

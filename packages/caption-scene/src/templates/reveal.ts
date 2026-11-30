@@ -4,6 +4,7 @@ import type { SceneInput, SceneProgram, SceneCue } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowsFromRoles, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Piece, TextPiece } from "../scene";
 import { sampleFrames } from "../frames";
+import type { SceneCapabilities } from "../look";
 
 /**
  * Reveal (`samples/templates/10-reveal.js`): every word rises out of an invisible slit and the cue leaves
@@ -38,6 +39,15 @@ const LETTER_SPACING = { body: -0.015, hero: -0.02 } as const;
 const HERO_MARGIN = { top: -18, bottom: -56 } as const;
 const SLIT = { side: 0.12, above: 0.1, below: 0.2, belowHero: 0.32 } as const;
 const GAP_EM = 0.24;
+export const REVEAL_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: [],
+  colours: { primary: "Text", highlight: "Key word", shadow: "Shadow" },
+};
+
 /** Widest a row may be before it wraps, share of the canvas width (the safe area). */
 const MAX_ROW_SHARE = 0.9;
 

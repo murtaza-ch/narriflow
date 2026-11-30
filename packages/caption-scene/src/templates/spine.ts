@@ -5,6 +5,7 @@ import { clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } f
 import type { Clip, Piece, TextPiece } from "../scene";
 import { rectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Spine (`samples/templates/43-spine.js`): a Swiss poster. The hero runs up the left edge of the frame in red
@@ -56,7 +57,21 @@ const PLATE_PAD = { top: 9, side: 16, bottom: 13 } as const;
 const PLATE_GAP = 8;
 /** Baseline of Inter Tight's `line-height: 1` box (50 of 58 px, 62 of 72 in the probe). */
 const PLATE_BASELINE_EM = 0.862;
-const OFFSET_COLOUR = "#141414";
+/** The hero's near-black print offset (a hard shadow drawn as a piece). */
+const OFFSET: SceneExtraColour = { id: "hero-offset", label: "Hero offset", default: "#141414" };
+
+const ELEMENTS = sceneElements([{ id: "plates", label: "Plates" }]);
+const { element } = ELEMENTS;
+
+export const SPINE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [PLATE_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Hero", accent: "Plates" },
+  extraColours: [OFFSET],
+};
 const HERO_EXIT = 180;
 const COL_EXIT = 120;
 const RISE_MS = 520;
@@ -138,6 +153,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
   };
 
   // --- the plates ---
+  // Without plates the words are drawn in the plates' colour, so dark ink does not vanish into the video.
+  const platesHidden = ELEMENTS.hidden(input, "plates");
   if (support.length > 0) {
     const limit = space.px(RIGHT - colX);
     const plateWidths = (size: number) =>
@@ -179,6 +196,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
           clip,
           path: rectPath(0, 0, width, height),
           fill: { colour: input.colours.accent },
+          element: element("plates"),
         });
         pieces.push({
           id: `spine:${cueNumber}:t${index}`,
@@ -192,7 +210,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
           face: PLATE_FACE,
           sizePx: size,
           letterSpacingEm: PLATE_LS,
-          fill: input.colours.primary,
+          fill: platesHidden ? input.colours.accent : input.colours.primary,
           anchor: "baseline-left",
           language: cue.language,
         });
@@ -203,7 +221,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
 
   // --- the hero: a sideways word rising out of the edge at y 1560, masked by its own footprint ---
   if (hero) {
-    const text = hero.text.toUpperCase();
+    const text = sceneCase(input, hero.text);
     // The sample sizes it so it runs 660 px (offsetWidth at 250 px is whole px), clamped 150 to 250 px.
     const at250 = Math.round(input.measure(text, HERO_FACE, 250 * u, HERO_LS).advance / u + HERO_LS * 250);
     let size = Math.min(HERO_SIZE.max, Math.max(HERO_SIZE.min, (250 * SPAN) / at250)) * u;
@@ -230,7 +248,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
       y1: [[heroFrom, base - length]],
       y2: [[heroFrom, base + off + space.px(2)]],
     };
-    const copy = (part: string, z: number, colour: string, dx: number, dy: number): TextPiece => ({
+    const copy = (part: string, z: number, colour: string, dx: number, dy: number, role: Partial<TextPiece> = {}): TextPiece => ({
       id: `spine:${cueNumber}:${part}`,
       kind: "text",
       z: band + z,
@@ -245,8 +263,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
       fill: colour,
       anchor: "baseline-left",
       language: cue.language,
+      ...role,
     });
-    pieces.push(copy("offset", 1, OFFSET_COLOUR, off, off), copy("hero", 2, input.colours.highlight, 0, 0));
+    pieces.push(copy("offset", 1, sceneColour(input, OFFSET), off, off, { shade: true }), copy("hero", 2, input.colours.highlight, 0, 0));
   }
   return clampToSafeArea(pieces, space.safe, input.measure);
 }

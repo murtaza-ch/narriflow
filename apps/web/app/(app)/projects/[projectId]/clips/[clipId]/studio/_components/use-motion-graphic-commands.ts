@@ -9,22 +9,27 @@
 
 import { useCallback } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, type VisualAssetReference, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { platformSafeBand } from "@/lib/platform-safe-zones";
+import { useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
+import { captionReachNow, motionGraphicRestBoxNow } from "./motion-graphic-scene";
 import {
   MAX_MOTION_GRAPHICS,
   type MotionGraphicPatch,
   type MotionGraphicRetime,
   duplicateMotionGraphic,
   fitMotionGraphicFieldText,
+  motionGraphicInsertPlacement,
   newMotionGraphic,
   patchMotionGraphic,
   retimeMotionGraphic,
   setMotionGraphicColour,
   setMotionGraphicField,
   setMotionGraphicFont,
+  setMotionGraphicImage,
   setMotionGraphicTimes,
 } from "./motion-graphic-commands";
 
@@ -52,9 +57,12 @@ export function useMotionGraphicCommands() {
     clipInfo,
     upgradePrompts,
     seekTo,
+    captionLayers,
+    captionSceneCuts,
+    aspectRatio,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -65,6 +73,8 @@ export function useMotionGraphicCommands() {
   const locked = !clipInfo.canUseMotionGraphics;
   const upgradePrompt = locked ? upgradePrompts.motionGraphics : null;
   const { openUpgrade } = useUpgrade();
+  // The brand fonts loaded in the page: captions in an uploaded face are measured in it, as the preview paints them.
+  const uploads = useLoadedBrandFonts();
   const refuseAdding = useCallback((): MotionGraphicInsertOutcome => {
     if (upgradePrompt?.tier) openUpgrade(upgradePrompt);
     return { kind: "upgrade", prompt: upgradePrompt };
@@ -97,7 +107,52 @@ export function useMotionGraphicCommands() {
     [selectMotionGraphic, graphics, show],
   );
 
-  /** A library tile: adds the template at the playhead and selects it, unless the plan locks graphics. */
+  /**
+   * `graphic` moved up or down so its rest box clears the captions shown during its span and stays in the platform-safe
+   * band of the previewed target (`motionGraphicInsertPlacement`), from what is measurable at this instant: its rest box
+   * once the family programs have loaded, and the captions as the preview paints them (`captionReachNow`). Without a rest
+   * box its centre is kept inside the safe band; without measurable captions only the safe band applies. Synchronous:
+   * nothing here builds a caption scene or waits for anything.
+   */
+  const placeClearOfCaptions = useCallback(
+    (graphic: StudioMotionGraphic): StudioMotionGraphic => {
+      const option = clipAspectRatioOptions.find((candidate) => candidate.value === aspectRatio) ?? clipAspectRatioOptions[0]!;
+      const canvas = { width: option.width, height: option.height };
+      const safe = platformSafeBand(aspectRatio);
+      const band = { top: safe.top * 100, bottom: safe.bottom * 100 };
+      const box = motionGraphicRestBoxNow(graphic, canvas);
+      if (!box) return { ...graphic, centerY: Math.min(band.bottom, Math.max(band.top, graphic.centerY)) };
+      // What the captions paint while the graphic shows, measured from the painters (a Scene Style's tail included).
+      const fps = clipInfo.renderFrameRate.numerator / clipInfo.renderFrameRate.denominator;
+      const ranges = baseEditedRangeToComposite(graphic.startSec, graphic.endSec);
+      const captions = graphic.hideCaptions ? null : captionReachNow({ layers: captionLayers, cuts: captionSceneCuts, ranges, canvas, fps, uploads });
+      const centerY = motionGraphicInsertPlacement({
+        defaultCenterY: graphic.centerY,
+        box: { top: (box.y1 / canvas.height) * 100, bottom: (box.y2 / canvas.height) * 100 },
+        captions,
+        safe: band,
+      });
+      return { ...graphic, centerY };
+    },
+    [aspectRatio, captionLayers, captionSceneCuts, clipInfo.renderFrameRate, baseEditedRangeToComposite, uploads],
+  );
+
+  /**
+   * Adds `graphic` (unless the clip filled up), placed clear of the captions when `place`, in one write and one undo step;
+   * selects it and brings it on screen.
+   */
+  const add = useCallback(
+    (graphic: StudioMotionGraphic, place: boolean): MotionGraphicInsertOutcome => {
+      const placed = place ? placeClearOfCaptions(graphic) : graphic;
+      write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, placed]));
+      selectMotionGraphic(placed.id);
+      show(placed);
+      return { kind: "added", id: placed.id };
+    },
+    [write, selectMotionGraphic, show, placeClearOfCaptions],
+  );
+
+  /** A library tile: adds the template at the playhead, clear of the captions, and selects it; unless the plan locks graphics. */
   const insert = useCallback(
     (templateId: string): MotionGraphicInsertOutcome => {
       if (locked) return refuseAdding();
@@ -110,15 +165,15 @@ export function useMotionGraphicCommands() {
       const playheadSec = compositeToBaseEdited(playbackClock.getSnapshot());
       const graphic = newMotionGraphic({ id: crypto.randomUUID(), template, playheadSec, clipDurationSec });
       if (!graphic) return { kind: "unavailable" };
-      write((list) => [...list, graphic]);
-      selectMotionGraphic(graphic.id);
-      show(graphic);
-      return { kind: "added", id: graphic.id };
+      return add(graphic, true);
     },
-    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, add],
   );
 
-  /** A copy right after the original (or stacked); the same plan lock as adding a template. */
+  /**
+   * A copy right after the original (or stacked); the same plan lock as adding a template. A copy at
+   * another time is placed clear of the captions there, starting from the original's place.
+   */
   const duplicate = useCallback(
     (id: string): MotionGraphicInsertOutcome => {
       if (locked) return refuseAdding();
@@ -129,12 +184,9 @@ export function useMotionGraphicCommands() {
         return { kind: "full" };
       }
       const copy = duplicateMotionGraphic(graphic, crypto.randomUUID(), clipDurationSec);
-      write((list) => [...list, copy]);
-      selectMotionGraphic(copy.id);
-      show(copy);
-      return { kind: "added", id: copy.id };
+      return add(copy, copy.startSec !== graphic.startSec);
     },
-    [locked, refuseAdding, graphics, atCap, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, graphics, atCap, clipDurationSec, add],
   );
 
   /** A timeline move or trim; a drag passes its gesture name to coalesce and ends it on release. */
@@ -190,6 +242,14 @@ export function useMotionGraphicCommands() {
     [write],
   );
 
+  /** An upload placed in (or removed from) an image slot: one undo step. */
+  const setImage = useCallback(
+    (id: string, key: string, image: VisualAssetReference | null) => {
+      write((list) => setMotionGraphicImage(list, id, key, image));
+    },
+    [write],
+  );
+
   return {
     graphics,
     selectedId: selectedMotionGraphicId,
@@ -206,6 +266,7 @@ export function useMotionGraphicCommands() {
     setField,
     setFont,
     setColour,
+    setImage,
     endCoalesce,
   };
 }

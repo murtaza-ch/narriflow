@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { kf } from "./ease";
 import { CAPTION_SCENE_PROGRAMS, buildCaptionScene, captionSceneDemo } from "./registry";
-import { type Box, sceneBoundsAt, sceneBoundsOver } from "./scene";
+import { type Box, type Piece, pieceBounds, pieceBoundsSampler, sceneBoundsAt, sceneBoundsOver } from "./scene";
 import { sceneInput } from "./test-support";
 
 /** The per-sample union `sceneBoundsOver` stands in for. */
@@ -32,6 +32,33 @@ describe("sceneBoundsOver", () => {
       }
       expect(sceneBoundsOver(pieces, times, input.measure), name).toEqual(unionAt(pieces, [...times], input.measure));
     }
+  });
+
+  test("pieceBoundsSampler answers pieceBounds at any times, and its answer holds until steadyUntil", () => {
+    const piece: Piece = {
+      id: "t:0:p", kind: "shape", z: 0, fromMs: 0, toMs: 1000, path: [["M", 0, 0], ["L", 40, 0], ["L", 40, 20], ["Z"]],
+      // x moves, then holds between two equal frames, then moves; the clip opens late; y never moves.
+      track: { x: [[100, 0], [300, 50, "out"], [600, 50, "inOut"], [800, 90]], y: [[0, 10]], o: [[0, 0], [50, 1]] },
+      clip: { x1: [[0, -500]], x2: [[700, 500], [900, 20]], y1: [[0, -500]], y2: [[0, 500]] },
+    };
+    const sampler = pieceBoundsSampler(piece, sceneInput([]).measure);
+    const times = [-10, 0, 20, 60, 120, 299, 300, 301, 450, 599, 600, 650, 701, 850, 999, 1000, 400, 30, 760];
+    let steady = Number.NEGATIVE_INFINITY;
+    let held: Box | null = null;
+    for (const t of times) {
+      const box = sampler.at(t);
+      expect(box, String(t)).toEqual(pieceBounds(piece, t, sceneInput([]).measure));
+      // Within the stretch the previous answer claimed, every time answers the same box.
+      if (t <= steady && t >= times[times.indexOf(t) - 1]!) expect(box, `held at ${t}`).toEqual(held);
+      steady = sampler.steadyUntil;
+      held = box;
+    }
+    // The x hold (300..600, both 50) with y, o and the clip steady too: from 301 the answer holds to 600.
+    sampler.at(301);
+    expect(sampler.steadyUntil).toBe(600);
+    // A track still moving claims no hold.
+    sampler.at(150);
+    expect(sampler.steadyUntil).toBe(150);
   });
 
   test("a hold is read at its first sample: values before the first keyframe and after the last are the track's ends", () => {

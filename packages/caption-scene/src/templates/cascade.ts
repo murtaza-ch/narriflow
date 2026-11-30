@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowsFromRoles, sceneSpace } from "../layout";
 import { type Box, type Clip, type Measure, type Piece, type TextPiece, type Track, evaluatePiece, pieceBounds, pieceLocalBox } from "../scene";
 import { polygonPath, rectPath } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Cascade (`samples/templates/m20-mechanica.js`, the sample's "Mechanica"): a machine-precise caption system in heavy wide caps.
@@ -52,6 +53,20 @@ export const CASCADE_DEMO: DemoScript = {
 };
 
 const FACE = "Archivo Black" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "split", label: "Colour split" },
+  { id: "scan", label: "Scan bars" },
+  { id: "echoes", label: "Echoes" },
+  { id: "brackets", label: "Brackets" },
+]);
+const { element } = ELEMENTS;
+
+export const CASCADE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text, echoes and brackets", highlight: "Split and scan colour 1", accent: "Split and scan colour 2", shadow: "Text shadow" },
+};
 const LS = 0.005;
 const BODY = 84;
 const HERO_MAX = 128;
@@ -194,7 +209,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
   const hasHero = roles.hero.length > 0;
   const heroNumber = hasHero ? variant.hero : 0;
   const lockupNumber = hasHero ? 0 : variant.lockup;
-  const texts = cue.words.map((word) => cascadeCase(word.text, cue.language));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, (text) => cascadeCase(text, cue.language)));
   const sheared = (index: number) => cascadeShears(cue.words[index]!.text);
   const adv = (text: string, sizeC: number) => input.measure(text, FACE, sizeC, LS).advance + LS * sizeC;
   const gapOf = (sizeC: number) => input.measure("A B", FACE, sizeC, LS).advance - input.measure("AB", FACE, sizeC, LS).advance;
@@ -309,7 +324,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
     from: number,
     dr: (t: number) => number,
     fill: string,
-    extra: { shadows?: TextPiece["shadows"]; o: Frames; xOff?: (t: number) => number; clip?: boolean; ends?: number; z: number },
+    extra: { shadows?: TextPiece["shadows"]; o: Frames; xOff?: (t: number) => number; clip?: boolean; ends?: number; z: number; split?: boolean },
   ): TextPiece => {
     const cxl = lx + w / 2;
     const cyl = ly + sizeC / 2;
@@ -327,6 +342,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
     return {
       id: `cascade:${cueNumber}:${id}`,
       kind: "text",
+      ...(extra.split ? { element: element("split"), copy: true as const } : {}),
       z: band + extra.z,
       fromMs: from,
       toMs: to,
@@ -411,8 +427,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
       const ends = Math.min(s + split, exitFrom);
       const oFade: Frames = [[s, 1], [s + split, 0]];
       if (split > 0) {
-        pieces.push(word(`w${index}a`, index, sizeC, fr, item.lx, item.w, row.ly, s, dr, swap ? SPLIT_B : SPLIT_A, { o: oFade, xOff: (t) => -off(t), ends, z: 3 }));
-        pieces.push(word(`w${index}b`, index, sizeC, fr, item.lx, item.w, row.ly, s, dr, swap ? SPLIT_A : SPLIT_B, { o: oFade, xOff: off, ends, z: 3 }));
+        pieces.push(word(`w${index}a`, index, sizeC, fr, item.lx, item.w, row.ly, s, dr, swap ? SPLIT_B : SPLIT_A, { o: oFade, xOff: (t) => -off(t), ends, z: 3, split: true }));
+        pieces.push(word(`w${index}b`, index, sizeC, fr, item.lx, item.w, row.ly, s, dr, swap ? SPLIT_A : SPLIT_B, { o: oFade, xOff: off, ends, z: 3, split: true }));
       }
 
       // scan bar: vertical L->R, horizontal top->bottom, vertical R->L, cycled by lockup counter and word
@@ -441,6 +457,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
       if (split > 0) pieces.push({
         id: `cascade:${cueNumber}:scan${index}`,
         kind: "shape",
+        element: element("scan"),
         // Behind the white face (z 4): the scan never recolours landed ink.
         z: band + 3,
         fromMs: s,
@@ -559,8 +576,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
         const ends = Math.min(s + split, exitFrom);
         const oFade: Frames = [[s, 1], [s + split, 0]];
         if (split > 0) {
-          pieces.push(word(`w${item.index}a`, item.index, placed.sizeC, frHero, item.lx, item.w, row.ly, s, dr0, swap ? SPLIT_B : SPLIT_A, { o: oFade, xOff: (t) => -off(t), ends, z: 3 }));
-          pieces.push(word(`w${item.index}b`, item.index, placed.sizeC, frHero, item.lx, item.w, row.ly, s, dr0, swap ? SPLIT_A : SPLIT_B, { o: oFade, xOff: off, ends, z: 3 }));
+          pieces.push(word(`w${item.index}a`, item.index, placed.sizeC, frHero, item.lx, item.w, row.ly, s, dr0, swap ? SPLIT_B : SPLIT_A, { o: oFade, xOff: (t) => -off(t), ends, z: 3, split: true }));
+          pieces.push(word(`w${item.index}b`, item.index, placed.sizeC, frHero, item.lx, item.w, row.ly, s, dr0, swap ? SPLIT_A : SPLIT_B, { o: oFade, xOff: off, ends, z: 3, split: true }));
         }
       }
     }
@@ -624,6 +641,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
         pieces.push({
           id: `cascade:${cueNumber}:e${hp.index}s${step}k${k}`,
           kind: "text",
+          element: element("echoes"),
+          copy: true,
           z: band + 2,
           fromMs: from,
           toMs: to,
@@ -689,6 +708,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
       pieces.push({
         id: `cascade:${cueNumber}:br${spec.id}`,
         kind: "shape",
+        element: element("brackets"),
         z: band + 5,
         fromMs: from,
         toMs: exitTo,

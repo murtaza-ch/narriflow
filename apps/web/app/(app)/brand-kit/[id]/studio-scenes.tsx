@@ -105,13 +105,13 @@ export function IntroOutroSection({ detail }: { detail: Detail }) {
   const outro = slotScene(scenes, "outro");
   const more = scenes.filter((scene) => scene.id !== intro?.id && scene.id !== outro?.id);
   const newScene = access.canManage && access.canCreate ? (
-    <Button size="sm" variant="ghost" onClick={() => open({ mode: "new" })}>
+    <Button size="sm" variant="subtle" onClick={() => open({ mode: "new" })}>
       <Plus size={14} /> New scene
     </Button>
   ) : null;
 
   return (
-    <Panel title="Intro & outro" action={newScene}>
+    <Panel title="Intro & outro" count={scenes.length} action={newScene}>
       {access.canManage && !access.canCreate && !access.createUpgrade && access.createRequirement ? <PlanLimitNotice message={access.createRequirement} upgrade={null} /> : null}
       <Grid templateColumns={{ base: "1fr", sm: "1fr 1fr" }} gap="3">
         {(["intro", "outro"] as const).map((role) => (
@@ -226,9 +226,12 @@ function SceneSlot({ role, scene, scenes, assets, profileId, access, onOpen }: {
           <SceneThumb content={scene.definition.content} mediaUrl={mediaUrlOf(scene.definition, assets)} />
         </Box>
         <Stack gap="0.5" minW="0" flex="1">
-          <Text fontSize="12px" color="fg.muted">
-            {label}
-          </Text>
+          {/* The role only when the name doesn't already say it ("Intro" over "Intro" reads twice). */}
+          {scene.name.trim().toLowerCase() === label.toLowerCase() ? null : (
+            <Text fontSize="12px" color="fg.muted">
+              {label}
+            </Text>
+          )}
           <Text fontSize="14px" fontWeight="500" truncate>
             {scene.name}
           </Text>
@@ -236,15 +239,15 @@ function SceneSlot({ role, scene, scenes, assets, profileId, access, onOpen }: {
             {sceneSummary(scene.definition)}
           </Text>
           {access.canManage ? (
-            <Flex gap="1" mt="auto" pt="2" wrap="wrap" align="center">
+            <Flex gap="1" mt="auto" pt="2" align="center">
               {access.canCreate ? (
                 <>
                   <Button size="xs" variant="subtle" disabled={busy} onClick={() => onOpen({ mode: "slot", role })}>
                     {canChoose ? "Change" : `New ${role}`}
                   </Button>
-                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => onOpen({ mode: "edit", scene })}>
-                    <Pencil size={12} /> Edit
-                  </Button>
+                  <IconButton size="xs" variant="ghost" aria-label={`Edit ${scene.name}`} disabled={busy} onClick={() => onOpen({ mode: "edit", scene })}>
+                    <Pencil size={13} />
+                  </IconButton>
                 </>
               ) : access.createUpgrade ? (
                 <LockedButton size="xs" variant="subtle" prompt={access.createUpgrade}>

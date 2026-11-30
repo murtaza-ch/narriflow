@@ -46,6 +46,7 @@ import {
   SCREEN_LAYOUT_ENGINE_VERSION,
   SCREEN_LAYOUT_VERSION,
   speakerLayoutOverrideFromScene,
+  type LogoCenter,
   type LogoPosition,
   type SpeakerLayerRole,
   type SpeakerLayerTransform,
@@ -64,6 +65,7 @@ import { emojiFollowingCue } from "./emoji/held-cue-boxes";
 import { InteractiveSceneOverlay } from "./interactive-scene-overlay";
 import { classicCaptionLayerOf } from "./caption-cue-at";
 import { StudioTextLayers } from "./studio-text-layers";
+import { motionGraphicImageAvailability } from "./motion-graphic-images";
 import { StudioMotionGraphics } from "./motion-graphic-layer";
 import { PREVIEW_Z } from "./preview-stacking";
 import { MusicPreviewTrack } from "./music-preview-track";
@@ -114,12 +116,23 @@ const SLOW_LOAD_HINT_MS = 10_000;
 /** Absolute-position styles for the 3x3 `LogoPosition` grid, mirroring
  *  logo placement in the composition FFmpeg adapter (left/right/center-x,
  *  top/bottom/center-y) so preview placement matches burn-in. The margins
- *  are in preview pixels: the plan's side and top/bottom insets, scaled. */
+ *  are in preview pixels: the plan's side and top/bottom insets, scaled.
+ *  A free `center` wins, as in the adapter: the logo's centre sits at that
+ *  percent of the frame. */
 function logoPositionStyle(
   position: LogoPosition,
+  center: LogoCenter | null,
   marginX: number,
   marginY: number,
 ): React.CSSProperties {
+  if (center) {
+    return {
+      position: "absolute",
+      left: `${center.xPct}%`,
+      top: `${center.yPct}%`,
+      transform: "translate(-50%, -50%)",
+    };
+  }
   // Mirror the FFmpeg adapter's logoOverlayPosition split("-") parsing.
   // "center" alone has no second segment, so it falls through both branches to the
   // centered default — matching the worker exactly.
@@ -430,6 +443,7 @@ export function VideoPreview() {
           position: brandLogo.position,
           opacity: brandLogo.opacity,
           scalePct: brandLogo.scalePct,
+          center: brandLogo.center,
         },
         studioEdits.logo,
       )
@@ -792,6 +806,10 @@ export function VideoPreview() {
         : { state: "failed" as const }]];
     }),
   ), [editorDocument.sceneBlocks, visualAssets]);
+  const graphicImageAvailability = useMemo(
+    () => motionGraphicImageAvailability(studioEdits.motionGraphics, visualAssets),
+    [studioEdits.motionGraphics, visualAssets],
+  );
   const sceneFontAvailability = useMemo(() => Object.fromEntries(
     editorDocument.sceneBlocks.flatMap((scene) => {
       if (scene.content.kind !== "text" || !scene.content.fontAsset) return [];
@@ -939,6 +957,7 @@ export function VideoPreview() {
         soundEffects: soundEffectAvailability,
 			sceneVisuals: sceneVisualAvailability,
 			sceneFonts: sceneFontAvailability,
+        ...(graphicImageAvailability ? { motionGraphicImages: graphicImageAvailability } : {}),
         ...(visualBrollAvailability
 			? { broll: visualBrollAvailability }
 			: brollUrl
@@ -1008,6 +1027,7 @@ export function VideoPreview() {
     soundEffectAvailability,
 		sceneVisualAvailability,
 		sceneFontAvailability,
+		graphicImageAvailability,
     eligibleSplitLayoutAnalysis,
     autoLayoutAnalysisStatus,
     exactScreenLayoutAnalysis,
@@ -1033,9 +1053,7 @@ export function VideoPreview() {
         : NO_CAPTION_LAYERS,
     [aspectRatio, compositionPlanResult],
   );
-  useEffect(() => {
-    reportCaptionLayers(plannedCaptionLayers);
-  }, [plannedCaptionLayers, reportCaptionLayers]);
+
   // Text Layers are one static scene of the whole target on its canvas, painted from the clock like a
   // Scene Style; the worker lays them out on the same canvas (`compileCompositionPlanTextLayers`).
   const plannedTextTarget = useMemo(() => {
@@ -1058,6 +1076,10 @@ export function VideoPreview() {
     const ranges = target ? captionSceneCutRanges(target) : [];
     return ranges.length > 0 ? ranges : NO_INSERTED_SCENES;
   }, [aspectRatio, compositionPlanResult]);
+  // The Captions panel preview and a new motion graphic's placement read the same caption layers the overlay draws.
+  useEffect(() => {
+    reportCaptionLayers(plannedCaptionLayers, plannedCaptionSceneCuts);
+  }, [plannedCaptionLayers, plannedCaptionSceneCuts, reportCaptionLayers]);
   // Motion Graphics are one scene of the target's graphics, cut at the inserted scenes only (spec 2.4).
   const plannedMotionGraphicTarget = useMemo(() => {
     const target = compositionPlanResult && compositionPlanResult.status !== "invalid"
@@ -2356,6 +2378,7 @@ export function VideoPreview() {
               style={{
                 ...logoPositionStyle(
                   plannedLogoLayer.position,
+                  plannedLogoLayer.center,
                   previewWidth * (plannedLogoLayer.margin.xPx / compositionPreview!.canvas.width),
                   previewWidth * (plannedLogoLayer.margin.yPx / compositionPreview!.canvas.width),
                 ),

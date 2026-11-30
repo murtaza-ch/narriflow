@@ -16,7 +16,12 @@ async function assertHealthy(browser: CaptureBrowser, id: string, take: string, 
     same: window.${control}?.run === ${JSON.stringify(take)},
     error: [...document.querySelectorAll("nextjs-portal")].map((portal) => {
       const dialog = portal.shadowRoot?.querySelector("[data-nextjs-dialog], [data-nextjs-dialog-overlay]");
-      return dialog ? dialog.textContent?.trim().slice(0, 1000) || "error dialog" : null;
+      if (!dialog) return null;
+      const text = dialog.textContent?.trim() ?? "";
+      // A stale dev server opens its security-upgrade insight in the same dialog. With "No issues" it holds no build
+      // or runtime error, so it is not a reason to reject the take; any other dialog still is.
+      if (dialog.querySelector("[data-nextjs-vulnerability-insight]") && text.startsWith("No issues")) return null;
+      return text.slice(0, 1000) || "error dialog";
     }).find(Boolean) ?? null
   }))()`);
   // The overlay leaves the control mounted, so the take check alone cannot detect it. Check even hidden dialogs:

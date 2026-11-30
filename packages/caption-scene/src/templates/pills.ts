@@ -2,6 +2,7 @@ import type { DemoScript } from "../demo";
 import { clamp, EASES, lerp, prog } from "../ease";
 import { exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import type { Piece } from "../scene";
 import { polylinePath } from "../shapes";
 import { galleryScene, rotatePoint, rowsOf } from "./gallery-layout";
@@ -12,6 +13,28 @@ export const PILLS_DEMO: DemoScript = {
 };
 
 const ROW_WORDS = 3;
+const TEXT_FACE = "Manrope Bold" as const;
+const HERO_FACE = "Manrope ExtraBold" as const;
+/** The dark glass inside every pill and the arrow's ring. */
+const PILL_FILL: SceneExtraColour = { id: "pill-fill", label: "Pill and arrow fill", default: "#08080C" };
+
+const ELEMENTS = sceneElements([
+  { id: "pills", label: "Pill outlines" },
+  { id: "flood", label: "Flood" },
+  { id: "star", label: "Star" },
+  { id: "arrow", label: "Arrow badge" },
+]);
+const { element } = ELEMENTS;
+
+export const PILLS_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [TEXT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text, pills, star and arrow", highlight: "Key word pill", accent: "Flooded text" },
+  extraColours: [PILL_FILL],
+};
 
 /** Key words sit alone; the words around them wrap into evenly filled rows, never a lone orphan word. */
 function pillRows(count: number, heroes: ReadonlySet<number>): number[][] {
@@ -47,7 +70,7 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
   const { cells, unit: u } = ctx.layout({
     column: 738, padding: 89, gap: few ? 138 : 98, groups: pillRows(cue.words.length, new Set(cue.words.flatMap((word, at) => word.role === "hero" ? [at] : []))),
     words: cue.words.map((word) => ({ text: word.text, size: word.role === "hero" ? 104 : few ? 92 : 64,
-      face: word.role === "hero" ? "Manrope ExtraBold" : "Manrope Bold", spacing: -0.01 })),
+      face: word.role === "hero" ? HERO_FACE : TEXT_FACE, spacing: -0.01 })),
   });
   const rows = rowsOf(cells);
   const heightOf = (at: number, ink: number) => Math.max((cue.words[at]!.role === "hero" ? 160 : few ? 142 : 112) * u, ink + 24 * u);
@@ -82,6 +105,7 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
   const blockScale = (t: number) => 1 - 0.07 * out(t);
   const floodStarts = cue.words.map((word, at) => Math.max(word.startMs - 55, cue.words[at - 1]?.startMs ?? 0));
   const pieces: Piece[] = [];
+  const glass = sceneColour(ctx.input, PILL_FILL);
   for (const cell of cells) {
     const word = cue.words[cell.at]!;
     const hero = word.role === "hero";
@@ -117,8 +141,8 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
     const h = heightOf(cell.at, inkHeight);
     const border = (hero ? 6 : 5) * u;
     const w = Math.max(h, cell.width + (hero ? 120 : few ? 112 : 72) * u + 2 * border);
-    pieces.push({ ...ctx.rect(`outline${cell.at}`, from, cell.x, cy, w - border, h - border, (h - border) / 2, "#08080C", pose), toMs: endAt,
-      fill: { colour: "#08080C", alpha: 0.55 }, stroke: { colour, widthPx: border } });
+    pieces.push({ ...ctx.rect(`outline${cell.at}`, from, cell.x, cy, w - border, h - border, (h - border) / 2, glass, pose), toMs: endAt,
+      fill: { colour: glass, alpha: 0.55 }, stroke: { colour, widthPx: border }, element: element("pills") });
     const origin = { dx: 0, dy: -BASELINE_BELOW_CENTRE * cell.size };
     const base = ctx.face(cell, from, c.primary, { ...pose, o: frames((t) => alpha(t) * lerp(0.5, 1, flood(t)), 0.004) });
     pieces.push({ ...base, z: 3, origin, toMs: endAt });
@@ -136,9 +160,10 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
       y2: [[fillFrom, h / 2]] as const,
       radius: h / 2,
     };
-    pieces.push({ ...ctx.rect(`fill${cell.at}`, fillFrom, cell.x, cy, w, h, h / 2, colour, pose), z: 4, clip, toMs: fillTo });
+    pieces.push({ ...ctx.rect(`fill${cell.at}`, fillFrom, cell.x, cy, w, h, h / 2, colour, pose), z: 4, clip, toMs: fillTo, element: element("flood") });
     const face = ctx.face(cell, fillFrom, c.accent, pose);
-    pieces.push({ ...face, id: `${face.id}flood`, origin, clip, toMs: fillTo });
+    // The flooded ink covers the word while the flood shows: the look dresses it as the word (`ink`).
+    pieces.push({ ...face, id: `${face.id}flood`, origin, clip, toMs: fillTo, element: element("flood"), copy: true, ink: true });
 
     if (cell.at !== heroAt) continue;
     const decoration = (at: number, duration: number, turn: number, dx: number, dy: number) => {
@@ -157,17 +182,17 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
     const star = decoration(word.startMs - 20, 380, -90, (w / 2 + 30 * u) * ctx.side, h * 0.1);
     for (let a = 0; a < 4; a++) {
       const rz = star.track.rz.map(([t, angle]) => [t, angle + 45 * a] as const);
-      pieces.push({ ...ctx.rect(`star${cell.at}-${a}`, star.start, cell.x, cy, 84 * u, 14 * u, 7 * u, c.primary, { ...star.track, rz }), toMs: endAt, z: 8 });
+      pieces.push({ ...ctx.rect(`star${cell.at}-${a}`, star.start, cell.x, cy, 84 * u, 14 * u, 7 * u, c.primary, { ...star.track, rz }), toMs: endAt, z: 8, element: element("star") });
     }
     if (word.startMs + 90 >= endAt) continue;
     const arrow = decoration(word.startMs + 90, 360, -40, -(w / 2 - 26 * u) * ctx.side, h / 2 + 4 * u);
     const stroke = { colour: c.primary, widthPx: 7.4 * u };
-    pieces.push({ ...ctx.dot(`ring${cell.at}`, arrow.start, cell.x, cy, 39 * u, "#08080C"), track: arrow.track, toMs: endAt,
-      fill: { colour: "#08080C", alpha: 0.55 }, stroke, z: 8 });
+    pieces.push({ ...ctx.dot(`ring${cell.at}`, arrow.start, cell.x, cy, 39 * u, glass), track: arrow.track, toMs: endAt,
+      fill: { colour: glass, alpha: 0.55 }, stroke, z: 8, element: element("arrow") });
     const rz = arrow.track.rz.map(([t, angle]) => [t, angle - 45 * ctx.side] as const);
     pieces.push({ ...ctx.shape(`arrow${cell.at}`, arrow.start,
       polylinePath([[-14 * u, 0], [14 * u, 0], [3 * u, -11 * u], [14 * u, 0], [3 * u, 11 * u]]),
-      { ...arrow.track, rz }), toMs: endAt, stroke, z: 9 });
+      { ...arrow.track, rz }), toMs: endAt, stroke, z: 9, element: element("arrow") });
   }
   return pieces;
 });

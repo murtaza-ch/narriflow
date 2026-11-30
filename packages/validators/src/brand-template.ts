@@ -3,7 +3,7 @@ import { captionDynamicStyle, captionStyleDrawsHero, captionStyleUsesAccent } fr
 import { applyBrandColorsToScene, brandColorsFromScene } from "./caption-scene";
 import type { CaptionPreset } from "./caption-preset";
 import { captionPresetSchema } from "./clip";
-import { logoPositionSchema, type LogoPosition } from "./logo-position";
+import { logoCenterSchema, logoPositionSchema, type LogoPosition } from "./logo-position";
 import { brandTitleSchema } from "./text-layer";
 
 const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
@@ -107,6 +107,8 @@ export const brandTemplateSnapshotSchema = z.object({
   logoPosition: logoPositionSchema,
   logoOpacity: z.number().int().min(10).max(100),
   logoScalePct: z.number().int().min(5).max(40),
+  /** The logo's free placement; null (and absent in older snapshots) sits it at `logoPosition`. */
+  logoCenter: logoCenterSchema.nullable().default(null),
   primaryColor: hexColorSchema,
   secondaryColor: hexColorSchema,
   accentColor: hexColorSchema.nullable(),

@@ -1,8 +1,11 @@
+import { toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { paintedFrameCount } from "../frame-grid";
+import type { SceneWord } from "../input";
 import { rowVisualOrder } from "../layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Piece } from "../scene";
-import { caps, galleryScene, rectClip } from "./gallery-layout";
+import { galleryScene, rectClip } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 export const MANIFESTO_DEMO: DemoScript = {
@@ -14,12 +17,28 @@ export const MANIFESTO_DEMO: DemoScript = {
 const WORD_GAP = 0.2;
 const MAX_BLOCK = 660;
 const JUSTIFY_FROM = 0.85;
+const FACE = "Anton" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "key-bar", label: "Key bar" },
+  { id: "slices", label: "Slice entrance" },
+]);
+const { element } = ELEMENTS;
+
+export const MANIFESTO_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and key bar", highlight: "Key word", accent: "Text shadow" },
+};
 
 export const manifestoProgram = galleryScene("manifesto", 1290, (ctx) => {
   const { cue } = ctx.window;
   const { measure, colours } = ctx.input;
-  const face = "Anton";
+  const face = FACE;
   const u = ctx.space.u;
+  const caps = (word: SceneWord) => sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language));
+  const barHidden = ELEMENTS.hidden(ctx.input, "key-bar");
+  const slicesHidden = ELEMENTS.hidden(ctx.input, "slices");
   const width = Math.min(840 * u, (ctx.space.safe.x2 - ctx.space.safe.x1) * 0.84);
   const rows: number[][] = [];
   for (let i = 0; i < cue.words.length; i += 2) {
@@ -29,7 +48,7 @@ export const manifestoProgram = galleryScene("manifesto", 1290, (ctx) => {
     } else rows.push(i + 1 < cue.words.length ? [i, i + 1] : [i]);
   }
   const rowSizes = rows.map((row) => {
-    const words = row.map((at) => caps(cue.words[at]!, cue));
+    const words = row.map((at) => caps(cue.words[at]!));
     const widthEm = words.reduce((sum, word) => sum + measure(word, face, 100, 0).advance / 100, 0);
     return Math.min(330 * u, width / (widthEm + WORD_GAP * (row.length - 1)));
   });
@@ -44,7 +63,7 @@ export const manifestoProgram = galleryScene("manifesto", 1290, (ctx) => {
     const size = sizes[i]!;
     const centre = y + size * 0.48;
     y += size * 0.96 + gap;
-    const texts = row.map((at) => caps(cue.words[at]!, cue));
+    const texts = row.map((at) => caps(cue.words[at]!));
     const natural = texts.reduce((sum, text) => sum + measure(text, face, size, 0).advance, size * WORD_GAP * (row.length - 1));
     // Only a row that nearly fills the column is justified; a short row keeps its natural gaps and is centred.
     // Letters are never tracked out.
@@ -60,8 +79,8 @@ export const manifestoProgram = galleryScene("manifesto", 1290, (ctx) => {
     const hero = row.some((at) => cue.words[at]!.role === "hero");
     if (hero) {
       const { from, settled, motion } = ctx.enter(cue.words[row[0]!]!, 150);
-      pieces.push(ctx.rect(`bar${i}`, from, ctx.space.x(540), centre, rowWide + 36 * u, size * 0.91, 0, colours.primary,
-        motion ? { sx: [[from, 0.24], [settled, 1, "outExpo"]], sy: [[from, 0.15], [settled, 1, "outExpo"]] } : {}));
+      pieces.push({ ...ctx.rect(`bar${i}`, from, ctx.space.x(540), centre, rowWide + 36 * u, size * 0.91, 0, colours.primary,
+        motion ? { sx: [[from, 0.24], [settled, 1, "outExpo"]], sy: [[from, 0.15], [settled, 1, "outExpo"]] } : {}), element: element("key-bar") });
     }
     for (const j of rowVisualOrder(texts, ctx.rtl ? "rtl" : "ltr")) {
       const at = row[j]!;
@@ -72,8 +91,10 @@ export const manifestoProgram = galleryScene("manifesto", 1290, (ctx) => {
       const word = cue.words[at]!;
       const { from, settled } = ctx.enter(word, 85, 55);
       const snapAt = Math.min(settled, word.startMs);
-      const sliceIn = paintedFrameCount(from, snapAt, ctx.fps) >= 2;
-      const fill = hero ? colours.highlight : colours.primary;
+      const sliceIn = !slicesHidden && paintedFrameCount(from, snapAt, ctx.fps) >= 2;
+      // Without its bar the key word takes the body's ink and shadow, so a dark key colour never sits bare on the footage.
+      const onBar = hero && !barHidden;
+      const fill = onBar ? colours.highlight : colours.primary;
       const base = ctx.face(cell, sliceIn ? snapAt : from, fill);
       // The four slices meet before the word is spoken.
       if (sliceIn) {
@@ -81,12 +102,12 @@ export const manifestoProgram = galleryScene("manifesto", 1290, (ctx) => {
         const band = (metric.inkBottom - metric.inkTop) / 4;
         const shift = Math.min(10 * u, size * 0.04) * ctx.side;
         for (const [slice, direction] of [-1, 0.75, -0.6, 1].entries()) {
-          pieces.push({ ...base, id: `${base.id}s${slice}`, fromMs: from, toMs: snapAt, z: 7,
+          pieces.push({ ...base, id: `${base.id}s${slice}`, element: element("slices"), copy: true, fromMs: from, toMs: snapAt, z: 7,
             clip: rectClip(from, { x1: left - 24 * u, x2: right + 24 * u, y1: top + slice * band - u, y2: top + (slice + 1) * band + u }),
             track: { x: [[from, cell.x + shift * direction], [snapAt, cell.x, "outExpo"]], y: [[from, cell.baseline]] } });
         }
       }
-      if (!hero) base.shadows = [{ dx: 0, dy: size * 0.05, blur: 3 * u, colour: colours.accent, alpha: 0.85 }];
+      if (!onBar) base.shadows = [{ dx: 0, dy: size * 0.05, blur: 3 * u, colour: colours.accent, alpha: 0.85 }];
       pieces.push(base);
     }
   }

@@ -1,6 +1,7 @@
 import type { DemoScript } from "../demo";
 import type { Frames } from "../ease";
 import { paintedFrameCount } from "../frame-grid";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Piece } from "../scene";
 import { polygonPath, polylinePath, sparklePath } from "../shapes";
 import { caps, galleryScene, inkCentre, roleRows, rotatePoint, rowBounds, rowsOf } from "./gallery-layout";
@@ -10,16 +11,44 @@ export const PIXEL_DEMO: DemoScript = {
   options: { rate: 250, cueGap: 150, tail: 780 },
 };
 
-const INK = "#0A0A0C";
+const BODY_FACE = "Space Mono Bold" as const;
+const HERO_FACE = "Silkscreen Bold" as const;
+/** The body labels and the hero's ink (and the spark's edge). */
+const INK: SceneExtraColour = { id: "label", label: "Labels and hero text", default: "#0A0A0C" };
+
+const ELEMENTS = sceneElements([
+  { id: "labels", label: "Labels" },
+  { id: "scramble", label: "Scramble" },
+  { id: "cursor", label: "Cursor" },
+  { id: "spark", label: "Spark" },
+  { id: "bracket", label: "Bracket" },
+  { id: "tab", label: "Corner tab" },
+]);
+const { element } = ELEMENTS;
+
+export const PIXEL_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and spark", highlight: "Hero label, cursor and tab", accent: "Bracket", shadow: "Label shadow" },
+  extraColours: [INK],
+};
 const GLYPHS = "ABCDEFGHKMNOPRSTUVWXZ0123456789#%&*/<>=+?";
 
 export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
   const { cue, index } = ctx.window;
   const c = ctx.input.colours;
+  const labelInk = sceneColour(ctx.input, INK);
+  // Without its lime label the hero is drawn in the label's colour, so dark ink never lands on the footage.
+  const heroInk = ELEMENTS.hidden(ctx.input, "labels") ? c.highlight : labelInk;
+  // Without the scramble a word is simply there from its entrance (the base text waits at 0.02 opacity only behind the copies).
+  const scrambled = !ELEMENTS.hidden(ctx.input, "scramble");
   const { cells, unit: u } = ctx.layout({
     column: 810, padding: 66, gap: 38, groups: roleRows(cue, 9),
-    words: cue.words.map((word) => ({ text: word.role === "hero" ? caps(word, cue) : word.text, size: word.role === "hero" ? 128 : 62,
-      face: word.role === "hero" ? "Silkscreen Bold" : "Space Mono Bold", spacing: 0 })),
+    words: cue.words.map((word) => ({ text: word.role === "hero" ? sceneCase(ctx.input, word.text, () => caps(word, cue)) : word.text, size: word.role === "hero" ? 128 : 62,
+      face: word.role === "hero" ? HERO_FACE : BODY_FACE, spacing: 0 })),
   });
   const pieces: Piece[] = [];
   const hasHero = cue.words.some((word) => word.role === "hero");
@@ -83,17 +112,18 @@ export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
     ]), {
       x: [[from, cx]], y: [[from, cy]], rz: [[from, tilt]],
       sx: resize,
-    }, hero ? c.highlight : INK);
+    }, hero ? c.highlight : labelInk);
+    plate.element = element("labels");
     plate.shadows = [{ dx: 0, dy: 5 * u, blur: 6 * u, alpha: 0.45, colour: c.shadow }];
     pieces.push(plate);
     for (const cell of row) {
       const word = cue.words[cell.at]!;
       const entry = ctx.enter(word, hero ? 235 : 175);
       const pose = { ...local(cell.x - cx, inkCentre(cell) - inkMid), sx: resize };
-      const face = ctx.face(cell, entry.from, hero ? INK : c.primary, pose);
+      const face = ctx.face(cell, entry.from, hero ? heroInk : c.primary, pose);
       face.origin = { dx: 0, dy: inkCentre(cell) - cell.baseline };
       const swaps: Piece[] = [];
-      if (/^[a-z]{2,18}$/i.test(cell.text)) {
+      if (scrambled && /^[a-z]{2,18}$/i.test(cell.text)) {
         for (let tick = 0; tick < 3; tick++) {
           const at = entry.from + tick * 52;
           const end = Math.min(at + 52, entry.settled, word.startMs);
@@ -105,7 +135,7 @@ export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
           }).join("");
           const ink = ctx.input.measure(text, cell.face, cell.size, cell.spacing);
           const sx = resize.map(([time, scale, ease]) => [time, scale * cell.width / Math.max(1, ink.advance), ease] as const);
-          swaps.push({ ...face, id: `${face.id}swap${tick}`, text, z: 7, fromMs: at, toMs: end,
+          swaps.push({ ...face, id: `${face.id}swap${tick}`, element: element("scramble"), copy: true, text, z: 7, fromMs: at, toMs: end,
             origin: { dx: 0, dy: (ink.inkTop + ink.inkBottom) / 2 }, track: { ...pose, sx } });
         }
       }
@@ -119,17 +149,17 @@ export const pixelProgram = galleryScene("pixel", 1290, (ctx) => {
         const next = cue.words[cell.at + 1];
         const cursorEnd = next ? ctx.enter(next, 175).from : ctx.window.to;
         pieces.push({ ...ctx.rect(`cursor${cell.at}`, entry.from, cx, cy, 22 * u, 51 * u, 0, c.highlight,
-          { ...local(x, 0), sx: resize }), toMs: cursorEnd, z: 8 });
+          { ...local(x, 0), sx: resize }), element: element("cursor"), toMs: cursorEnd, z: 8 });
       }
     }
     if (hero) {
       pieces.push({ ...ctx.shape(`spark${i}`, from, sparklePath(33 * u), local((w - 6 * u) * ctx.side, -h + 6 * u), c.primary),
-        z: 8, stroke: { colour: INK, widthPx: 3 * u } });
+        element: element("spark"), z: 8, stroke: { colour: labelInk, widthPx: 3 * u } });
       pieces.push({ ...ctx.shape(`bracket${i}`, from, polylinePath([[0, -25 * u], [0, 0], [-32 * u * ctx.side, 0]]),
         local((w + 10 * u) * ctx.side, h + 12 * u)),
-      z: 5, stroke: { colour: c.accent, widthPx: 7 * u } });
+      element: element("bracket"), z: 5, stroke: { colour: c.accent, widthPx: 7 * u } });
     } else if (i === 0 && !hasHero) {
-      pieces.push({ ...ctx.rect("tab", from, cx - (w + 2 * u) * ctx.side, cy - h + 4 * u, 28 * u, 28 * u, 0, c.highlight), z: 4 });
+      pieces.push({ ...ctx.rect("tab", from, cx - (w + 2 * u) * ctx.side, cy - h + 4 * u, 28 * u, 28 * u, 0, c.highlight), element: element("tab"), z: 4 });
     }
   }
   if (ctx.exit) {

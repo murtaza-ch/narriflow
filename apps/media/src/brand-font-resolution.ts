@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { CAPTION_FALLBACK_FONTS, CAPTION_FONTS_DIRECTORY } from "@narriflow/caption-fonts";
+import { vendoredFaceNamed } from "@narriflow/caption-scene";
 import { rethrowWorkflowAttemptLost } from "@narriflow/services/workflow-attempt-contract";
 import {
   CAPTION_FONT_FACES,
@@ -72,14 +73,20 @@ export async function resolveRenderBrandFonts(input: {
   return fonts;
 }
 
-/** libass accepts one font directory. Keep uploaded and vendored faces together per render. */
+/**
+ * libass accepts one font directory. Keep uploaded and vendored faces together per render. A Scene Style
+ * (`scene`) draws an upload named like a vendored caption face as that face (the Text Layer rule,
+ * `vendoredFaceNamed`, applied by `sceneInputFromPreset` in the Studio and here), so such an upload is not
+ * drawn and the vendored directory is used as it is.
+ */
 export async function prepareCaptionFontsDirectory(
   directory: string,
   fonts: RenderBrandFonts,
   reference: FontReference | null | undefined,
+  scene = false,
 ) {
   const font = reference ? fonts.get(brandFontKey(reference)) : null;
-  if (!font) return CAPTION_FONTS_DIRECTORY;
+  if (!font || (scene && vendoredFaceNamed(font.face.assName))) return CAPTION_FONTS_DIRECTORY;
   const target = join(
     directory,
     `caption-fonts-${reference!.id}-${reference!.fingerprint}`,

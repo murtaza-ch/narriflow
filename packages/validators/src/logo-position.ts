@@ -20,3 +20,13 @@ export const logoPositionSchema = z.enum([
 ]);
 
 export type LogoPosition = z.infer<typeof logoPositionSchema>;
+
+/** A free logo placement: the logo's centre in percent of the output frame
+ * (0-100 on each axis). Null on a logo means "sit at `position`, inset by the
+ * composition margin"; set, it decides placement and `position` is ignored. */
+export const logoCenterSchema = z.object({
+  xPct: z.number().min(0).max(100),
+  yPct: z.number().min(0).max(100),
+});
+
+export type LogoCenter = z.infer<typeof logoCenterSchema>;

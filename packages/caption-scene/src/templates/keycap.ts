@@ -7,6 +7,7 @@ import { sampleFrames } from "../frames";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type Box, type Frames, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { pathBounds, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { galleryScene } from "./gallery-layout";
 
 /**
@@ -65,7 +66,7 @@ export const KEYCAP_DEMO: DemoScript = {
   options: { rate: 245, cueGap: 150, tail: 520, lead: 70 },
 };
 
-const FACE = "Space Grotesk Bold";
+const FACE = "Space Grotesk Bold" as const;
 const SPACING = -0.01;
 
 /** Legend sizes, sample px: ordinary keys, a cue of one or two ordinary words, a key word with words around it, a key word alone. */
@@ -118,7 +119,21 @@ const CLICK_GROW = 1.12;
 const CLICK_RIM = 0.15;
 const CLICK_SPREAD_MAX = (24 * Math.PI) / 180;
 
-const SOCKET = "#14141A";
+const SOCKET: SceneExtraColour = { id: "socket", label: "Key socket", default: "#14141A" };
+
+const ELEMENTS = sceneElements([
+  { id: "keys", label: "Keys" },
+  { id: "arrow", label: "Return arrow" },
+  { id: "click", label: "Click marks" },
+]);
+const { element } = ELEMENTS;
+
+export const KEYCAP_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Legends", highlight: "Return key and click marks", accent: "Keys" },
+  extraColours: [SOCKET],
+};
 const PRESS_TINT = "#28200A";
 const SAMPLE_BEVEL: Record<string, readonly [string, string]> = { "#F6F1E4": ["#B7B2A5", "#8F8A7E"], "#FF5A12": ["#C23F08", "#8F2D05"] };
 const bevelsOf = (face: string) => SAMPLE_BEVEL[face.toUpperCase()] ?? [mixColour(face, "#000000", 0.26), mixColour(face, "#000000", 0.42)];
@@ -211,6 +226,9 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
   const ivory = pairOk ? c.accent : defaults.accent;
   const orange = reads(ink, c.highlight) && captionColourContrast(c.highlight, ivory) >= 1.5 ? c.highlight : defaults.highlight;
   const legendInk = reads(ink, orange) ? ink : defaults.primary;
+  const socket = sceneColour(input, SOCKET);
+  // Without the keys a dark legend would vanish into the video: each legend (and the Return arrow) takes its key's colour.
+  const keysHidden = ELEMENTS.hidden(input, "keys");
 
   // Measurements per 100 sample px.
   const memo = new Map<string, { advance: number; inkTop: number; inkBottom: number }>();
@@ -495,7 +513,7 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
     const shape = (suffix: string, z: number, path: readonly PathCmd[], track: Track, fill?: { colour: string; alpha?: number }): ShapePiece => {
       const b = pathBounds(path);
       return {
-        id: suffix.startsWith(":") ? `${ctx.id}${suffix}` : `${id}${suffix}`, kind: "shape", z, fromMs: from, toMs: to, path: translate(path, -b.x1, -b.y1),
+        id: suffix.startsWith(":") ? `${ctx.id}${suffix}` : `${id}${suffix}`, kind: "shape", element: element("keys"), z, fromMs: from, toMs: to, path: translate(path, -b.x1, -b.y1),
         origin: { dx: pivotLocal.x - b.x1, dy: pivotLocal.y - b.y1 }, track, ...(fill ? { fill } : {}),
       };
     };
@@ -506,7 +524,7 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
     const out = OUT * size;
     const plateTop = key.press - out;
     // The socket: fixed under the key (rim and offset shadow), its top a rim above the face's deepest press.
-    pieces.push(shape(backing("socket", 0), 1, roundedRectPath(U(-out), U(plateTop), U(w + 2 * out), U(total + out + DROP * size - plateTop), U(key.r + out)), still, { colour: SOCKET, alpha: 0.92 }));
+    pieces.push(shape(backing("socket", 0), 1, roundedRectPath(U(-out), U(plateTop), U(w + 2 * out), U(total + out + DROP * size - plateTop), U(key.r + out)), still, { colour: socket, alpha: 0.92 }));
     // The bevel: sides flaring out from under the face down to the front, rounded at the bottom.
     const top0 = 0.42 * key.h;
     const sideY = key.h - 0.08 * size;
@@ -517,7 +535,7 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
     pieces.push(shape(backing("band", 2), 3, pathOf(lowerPart(w, total - band, total, key.r).map(([x, y2]) => [U(x), U(y2)])), still, { colour: bevelDark }));
     // The face, its top-edge highlight, the legend and the arrow travel together.
     // The pressed colour keeps the legend at 3:1 as drawn: the tint is cut back (or dropped) for a key whose ink would dim below it.
-    const legend = hero ? legendInk : ink;
+    const legend = keysHidden ? face : hero ? legendInk : ink;
     let tint = 0.16;
     while (tint > 0 && !reads(legend, mixColour(face, PRESS_TINT, tint))) tint = Math.max(0, tint - 0.02);
     const pressed = mixColour(face, PRESS_TINT, tint);
@@ -549,7 +567,7 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
       const arrow: PathCmd[] = [["M", ...pt(34, 5)], ["L", ...pt(34, 24)], ["L", ...pt(8, 24)], ["M", ...pt(18, 14)], ["L", ...pt(7, 24)], ["L", ...pt(18, 34)]];
       const nudge = own ? (t: number) => -side * 0.06 * size * u * own.fn(t) : null;
       const arrowTrack: Track = nudge ? { ...moving, x: sampleFrames((t) => px + nudge(t), [from, to, ...own!.edges], 0.15, { range: [from, to], simplify: true }) } : moving;
-      pieces.push({ ...shape(backing("arrow", 5), 7, arrow, oneFrame ? still : arrowTrack), stroke: { widthPx: U(5.6 * a), colour: legendInk } });
+      pieces.push({ ...shape(backing("arrow", 5), 7, arrow, oneFrame ? still : arrowTrack), element: element("arrow"), stroke: { widthPx: U(5.6 * a), colour: keysHidden ? face : legendInk } });
     }
   });
 
@@ -619,10 +637,10 @@ export const keycapProgram = galleryScene("keycap", 1290, (ctx) => {
     const fade: Frames = still ? [[at, 1]] : [[at, 1], [t2, 1], [end, 0, "in" as Ease]];
     const track: Track = { x: [[at, ox]], y: [[at, oy]], sx: grow, sy: grow, o: fade };
     const mark = (suffix: string, z: number, width: number, colour: string): ShapePiece => ({
-      id: `${ctx.id}:w${key.cap.word}click${suffix}`, kind: "shape", z, fromMs: at, toMs: end, path: translate(lines, -b.x1, -b.y1),
+      id: `${ctx.id}:w${key.cap.word}click${suffix}`, kind: "shape", element: element("click"), z, fromMs: at, toMs: end, path: translate(lines, -b.x1, -b.y1),
       origin: { dx: -b.x1, dy: -b.y1 }, track, stroke: { widthPx: width * u, colour },
     });
-    pieces.push(mark("r", 8, CLICK_RIM * size, SOCKET), mark("", 9, 0.08 * size, orange));
+    pieces.push(mark("r", 8, CLICK_RIM * size, socket), mark("", 9, 0.08 * size, orange));
   });
   return pieces;
 }, undefined, APPEAR);

@@ -6,6 +6,7 @@ import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, 
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { centredRect, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Velocity (`samples/templates/54-velocity.js`): condensed caps skid in on a forward lean, and the hero rides a
@@ -53,7 +54,21 @@ const HARD_SHADOW_EM = 0.05;
  */
 const GLOW = { em: 0.22, alpha: 0.42 } as const;
 const SLAB_SHADOW_ALPHA = 0.45;
-const LINE = { colour: "#FFFFFF", alpha: 0.78 } as const;
+const LINE = { alpha: 0.78 } as const;
+const LINE_COLOUR: SceneExtraColour = { id: "speed-lines", label: "Speed lines", default: "#FFFFFF" };
+
+const ELEMENTS = sceneElements([
+  { id: "slab", label: "Slab" },
+  { id: "speed-lines", label: "Speed lines" },
+]);
+const { element } = ELEMENTS;
+
+export const VELOCITY_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Slab", accent: "Key word", shadow: "Shadow and glow" },
+  extraColours: [LINE_COLOUR],
+};
 const FRACS = [0.2, 0.4, 0.6, 0.8] as const;
 const LENS = [1.2, 2.0, 1.5, 2.4] as const;
 /** The rock of the whole slab on impact, degrees (CSS `rotate`). */
@@ -89,7 +104,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const { lean: k, lines: lineCount } = speechRate(cue);
   const safeWidth = space.safe.x2 - space.safe.x1;
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
-  const texts = cue.words.map((word) => word.text.toUpperCase());
+  const texts = cue.words.map((word) => sceneCase(input, word.text));
   const boxWidth = (index: number, size: number) => input.measure(texts[index]!, FACE, size, LETTER_SPACING).advance + LETTER_SPACING * size;
   const gapOf = (size: number) => size * 0.22 + Math.abs(k) * CAP * size * 0.6;
   const skid = 0.6 * BODY * u;
@@ -278,6 +293,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         clip,
         path: centredRect(hero.slabW, hero.slabH),
         fill: { colour: input.colours.shadow, alpha: SLAB_SHADOW_ALPHA },
+        element: element("slab"),
+        shade: true,
       } satisfies ShapePiece);
       pieces.push({
         id: `velocity:${cueNumber}:slab`,
@@ -289,6 +306,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         clip,
         path: centredRect(hero.slabW, hero.slabH),
         fill: { colour: input.colours.highlight },
+        element: element("slab"),
       } satisfies ShapePiece);
       const t0 = ws - 60;
       pieces.push({
@@ -311,7 +329,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         face: FACE,
         sizePx: heroSize,
         letterSpacingEm: LETTER_SPACING,
-        fill: input.colours.accent,
+        // Without the slab the key word is drawn in the slab's colour, so a dark ink does not vanish into the video.
+        fill: ELEMENTS.hidden(input, "slab") ? input.colours.highlight : input.colours.accent,
         anchor: "baseline-left",
         language: cue.language,
       } satisfies TextPiece);
@@ -357,7 +376,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           ? { clip: { x1: [[fromMs, space.safe.x1]], x2: [[fromMs, space.safe.x2]], y1: [[fromMs, space.safe.y1]], y2: [[fromMs, space.safe.y2]] } satisfies Clip }
           : {}),
         path: roundedRectPath(m > 0 ? -length : 0, -lineHeight / 2, length, lineHeight, 3 * u),
-        fill: { colour: LINE.colour, alpha: LINE.alpha },
+        fill: { colour: sceneColour(input, LINE_COLOUR), alpha: LINE.alpha },
+        element: element("speed-lines"),
       } satisfies ShapePiece);
     });
   }

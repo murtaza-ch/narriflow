@@ -5,6 +5,7 @@ import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, 
 import { sampleFrames } from "../frames";
 import type { PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Wonky (`samples/templates/m01-wonky.js`, the sample's "Candy"): chunky rounded caps, every row on its own tilt with a
@@ -47,6 +48,21 @@ export const WONKY_DEMO: DemoScript = {
 };
 
 const FACE = "Rubik Black" as const;
+
+const EXTRUDE: SceneExtraColour = { id: "extrusion", label: "Extrusion", default: "#7B2FF7" };
+const STICKER_YELLOW: SceneExtraColour = { id: "sticker-yellow", label: "Badge sticker", default: "#FFE23D" };
+const STICKER_PINK: SceneExtraColour = { id: "sticker-pink", label: "Flower and ring stickers", default: "#FF7AD9" };
+const STICKER_MINT: SceneExtraColour = { id: "sticker-mint", label: "Sparkle sticker", default: "#4CF59A" };
+const STICKER_PURPLE: SceneExtraColour = { id: "sticker-purple", label: "Blob sticker", default: "#7B2FF7" };
+
+const ELEMENTS = sceneElements([{ id: "stickers", label: "Stickers" }]);
+
+export const WONKY_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Alternate key word" },
+  extraColours: [EXTRUDE, STICKER_PINK, STICKER_MINT, STICKER_YELLOW, STICKER_PURPLE],
+};
 const LETTER_SPACING = -0.01;
 const GAP_EM = 0.22;
 const CY = 1280;
@@ -58,13 +74,8 @@ const PLAIN_MAX = 156;
 const SHRINK_FLOOR = 0.62;
 /** A hero cue's lead or tail row keeps one row when it fits at 0.72 of its size (the sample shrinks "are practice" to 0.80). */
 const SHRINK_ONE_ROW = 0.72;
-const EXTRUDE = "#7B2FF7";
 const SOFT = "#140828";
 const SOFT_ALPHA = 0.42;
-const STICKER_YELLOW = "#FFE23D";
-const STICKER_PINK = "#FF7AD9";
-const STICKER_MINT = "#4CF59A";
-const STICKER_PURPLE = "#7B2FF7";
 const EXIT_MS = 130;
 const EXIT_MIN_MS = 70;
 const EXIT_END_MS = 80;
@@ -197,7 +208,7 @@ interface StickerSpec {
   /** The sample's `box` (a layout box around the drawing, used to place it beside a row). */
   readonly box: number;
   readonly path: readonly PathCmd[];
-  readonly colour: string;
+  readonly colour: SceneExtraColour;
   /** A ring (the donut): stroked, not filled. */
   readonly stroke?: number;
 }
@@ -279,7 +290,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const seed = wonkyHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
   const rng = wonkyRng(seed);
   const letterRng = wonkyRng(seed ^ 0x9e3779b9);
-  const texts = cue.words.map((word) => wonkyDisplay(word.text));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, wonkyDisplay));
   const hasHero = cue.words.some((word) => word.role === "hero");
   const letters = cue.words.map((word, at) => (word.role === "hero" ? wonkyLetters(texts[at]!) : null));
   const heroCounter = hasHero ? counters.hero++ : 0;
@@ -431,11 +442,12 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
   // --- words ---
   const pieces: Piece[] = [];
+  const extrude = sceneColour(input, EXTRUDE);
   rows.forEach((row, ri) => {
     const sizeC = row.sizeC;
     const e = Math.max(lp(5), sizeC * 0.05);
     const shadows = [
-      { dx: 0.55 * e, dy: e, blur: 0, colour: EXTRUDE, alpha: 1 },
+      { dx: 0.55 * e, dy: e, blur: 0, colour: extrude, alpha: 1 },
       { dx: 0, dy: 1.6 * e, blur: 1.7 * e, colour: SOFT, alpha: SOFT_ALPHA },
     ];
     const baseline = row.top + wonkyBaseline(sizeC);
@@ -531,6 +543,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     const sticker: ShapePiece = {
       id: `wonky:${cueNumber}:${id}`,
       kind: "shape",
+      element: ELEMENTS.element("stickers"),
       z: band,
       fromMs: from,
       toMs: exitEnd,
@@ -538,8 +551,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       origin: { dx: -bounds.x1, dy: -bounds.y1 },
       path: scalePath(raw, 1, -bounds.x1, -bounds.y1),
       ...(spec.stroke
-        ? { stroke: { widthPx: strokeC, colour: spec.colour } }
-        : { fill: { colour: spec.colour } }),
+        ? { stroke: { widthPx: strokeC, colour: sceneColour(input, spec.colour) } }
+        : { fill: { colour: sceneColour(input, spec.colour) } }),
       shadows: [{ dx: 0, dy: lp(8), blur: lp(7), colour: SOFT, alpha: SOFT_ALPHA }],
     };
     pieces.push(sticker);

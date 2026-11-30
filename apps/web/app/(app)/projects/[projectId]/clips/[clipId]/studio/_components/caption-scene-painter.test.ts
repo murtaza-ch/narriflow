@@ -1,7 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { type Measure, type Piece, type SceneCue, type ShapePiece, type TextPiece, SCENE_PERSPECTIVE_PX, buildCaptionScene, paintLayerAlphas, paintOrder, rectPath, sceneBuildKey, sceneInputFromPreset } from "@narriflow/caption-scene";
+import { type Measure, type Piece, type SceneCue, type ShapePiece, type TextPiece, SCENE_PERSPECTIVE_PX, buildCaptionScene, buildSceneProgram, paintLayerAlphas, paintOrder, rectPath, sceneBuildKey, sceneInputFromPreset } from "@narriflow/caption-scene";
 import { getCaptionPresetById } from "@narriflow/validators";
-import { blurScale, blursOutsideSimilarity, captionSceneInputKey, layersOf, paintStacks, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
+import {
+  type CaptionSceneBuildInput,
+  type MeasuredScene,
+  blurScale,
+  blursOutsideSimilarity,
+  captionSceneInputKey,
+  captionSceneKey,
+  captionSceneLookKey,
+  layersOf,
+  lookedScene,
+  mountWindowStart,
+  mountedPieceIndexes,
+  paintStacks,
+  sceneClipPath,
+  sceneTransform,
+  stableByKey,
+  withSceneUploads,
+} from "./caption-scene-painter";
 
 const rest = { x: 100, y: 200, sx: 1, sy: 1, rz: 0, rx: 0, ry: 0, skx: 0 };
 
@@ -119,6 +136,88 @@ describe("the scene is rebuilt when what it is built from changes, not when the 
   test("a preset that is not a Scene Style has no key", () => {
     expect(captionSceneInputKey({ ...input(), preset: getCaptionPresetById("headline")!.preset })).toBeNull();
     expect(stableByKey(null, null, input())).toBeNull();
+  });
+});
+
+describe("the Scene Look: a program key and a look key (two-stage cache)", () => {
+  const signal = getCaptionPresetById("signal")!.preset;
+  const input = (preset = signal) => ({ preset, cues: cues(3, 4), canvas: { width: 1080, height: 1920 }, language: "en" });
+  const font = { id: "font_1", family: "Brand", style: "normal", weight: 400, fingerprint: "abc", accessUrl: null, face: { assName: "Brand Sans", ascent: 0.9, descent: 0.2 } as never };
+
+  test("an outline or shadow changes only the look key; faces, case, colours and elements change the program key", () => {
+    const program = captionSceneInputKey(input());
+    const look = captionSceneLookKey(input());
+    expect(look).toBe("");
+    const outlined = input({ ...signal, sceneOutlineWidth: 6, sceneShadow: "glow" });
+    expect(captionSceneInputKey(outlined)).toBe(program);
+    expect(captionSceneLookKey(outlined)).not.toBe(look);
+    expect(captionSceneKey(outlined)).not.toBe(captionSceneKey(input()));
+    for (const changed of [{ sceneFontName: "Anton" as const }, { textTransform: "lowercase" as const }, { sceneColours: { "split-left": "#000000" } }, { sceneHidden: ["cursor"] }]) {
+      expect(captionSceneInputKey(input({ ...signal, ...changed })), JSON.stringify(changed)).not.toBe(program);
+    }
+  });
+
+  test("a locked control does not change the look key (Hollow's outline)", () => {
+    const hollow = getCaptionPresetById("hollow")!.preset;
+    expect(captionSceneLookKey(input({ ...hollow, sceneOutlineWidth: 0 }))).toBe(captionSceneLookKey(input(hollow)));
+  });
+
+  test("a loaded upload the preset names joins the program key; others are ignored", () => {
+    const plain = input({ ...signal, fontAsset: { id: "font_1", fingerprint: "abc" } });
+    expect(withSceneUploads(plain, [])).toBe(plain);
+    expect(withSceneUploads(plain, [{ ...font, id: "other" }])).toBe(plain);
+    const loaded = withSceneUploads(plain, [font]);
+    expect(loaded.uploads).toEqual([font]);
+    expect(captionSceneInputKey(loaded)).not.toBe(captionSceneInputKey(plain));
+    expect(withSceneUploads(input(), [font])).toEqual(input());
+  });
+
+  test("a loaded upload named like a vendored caption face is drawn as that face, as the worker draws it", () => {
+    const named = { ...font, face: { assName: "anton regular", ascent: 0.9, descent: 0.2 } as never };
+    const loaded = withSceneUploads(input({ ...signal, fontAsset: { id: "font_1", fingerprint: "abc" } }), [named]);
+    expect(captionSceneInputKey(loaded)).toBe(`${captionSceneInputKey(input({ ...signal, sceneFontName: "Anton" }))}\u0001font_1:abc`);
+  });
+});
+
+describe("lookedScene: the look stage over a cached program build", () => {
+  const preset = (id: string, extra = {}) => ({ ...getCaptionPresetById(id)!.preset, ...extra });
+  const input = (look: ReturnType<typeof preset>): CaptionSceneBuildInput => ({ preset: look, cues: cues(3, 4), canvas: { width: 1080, height: 1920 }, language: "en" });
+  const programOf = (built: CaptionSceneBuildInput): MeasuredScene => ({
+    scene: buildSceneProgram(built.preset.scene!, sceneInputFromPreset(built.preset, { cues: built.cues, canvas: built.canvas, measure: fakeMeasure })),
+    measure: fakeMeasure,
+    language: "en",
+    input: built,
+    programKey: captionSceneInputKey(built)!,
+  });
+  const outlines = (built: MeasuredScene) => built.scene.pieces.filter((piece) => piece.id.endsWith(":look-outline")).length;
+
+  test("a look edit on the same Style repaints over the cached program, the same object while its key holds", () => {
+    const program = programOf(input(preset("signal")));
+    const plain = lookedScene(program, input(preset("signal")));
+    expect(plain.scene).toBe(program.scene);
+    expect(plain.key).toBe(captionSceneKey(input(preset("signal")))!);
+    const outlined = lookedScene(program, input(preset("signal", { sceneOutlineWidth: 6 })));
+    expect(outlines(outlined)).toBeGreaterThan(0);
+    expect(outlined.key).toBe(captionSceneKey(input(preset("signal", { sceneOutlineWidth: 6 })))!);
+    // A new but equal input (every render makes one) is the same drawing.
+    expect(lookedScene(program, input(preset("signal", { sceneOutlineWidth: 6 })))).toBe(outlined);
+    // One entry per program: another look replaces it.
+    const wider = lookedScene(program, input(preset("signal", { sceneOutlineWidth: 8 })));
+    expect(wider).not.toBe(outlined);
+    expect(lookedScene(program, input(preset("signal", { sceneOutlineWidth: 8 })))).toBe(wider);
+  });
+
+  test("after a Style switch whose program has not built yet, the program keeps its own look", () => {
+    // Hollow (outline locked) built with an outline set, then Signal picked: Signal's look is not Hollow's, and Hollow's lock holds.
+    const hollow = programOf(input(preset("hollow", { sceneOutlineWidth: 6 })));
+    const drawn = lookedScene(hollow, input(preset("signal")));
+    expect(outlines(drawn)).toBe(0);
+    expect(drawn.scene).toBe(hollow.scene);
+    expect(drawn.key).not.toBe(captionSceneKey(input(preset("signal"))));
+    expect(lookedScene(hollow, input(preset("signal", { sceneOutlineWidth: 6 })))).toBe(drawn);
+    // Signal built without a look, then Hollow picked with an outline: Signal does not draw it.
+    const signal = programOf(input(preset("signal")));
+    expect(outlines(lookedScene(signal, input(preset("hollow", { sceneOutlineWidth: 6 }))))).toBe(0);
   });
 });
 
