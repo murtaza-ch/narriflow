@@ -105,8 +105,9 @@ async function record(browser: Browser, template: GraphicTemplateSpec): Promise<
     const count = Math.round(clipSec * FRAME.fps);
     for (let frame = 0; frame < count; frame++) await shoot(frame / FRAME.fps, join(frames, `${String(frame).padStart(5, "0")}.png`));
     await shoot(posterSec, join(frames, "poster.png"));
+    // Test the painted layers, not the stacks: a compact stack is a zero-size container its layers overflow.
     const drawn = await evaluate<boolean>(
-      `[...document.querySelectorAll("[data-scene-piece]")].some((el) => getComputedStyle(el).visibility !== "hidden" && el.getBoundingClientRect().width > 0)`,
+      `[...document.querySelectorAll("[data-scene-piece] [data-scene-layer]")].some((el) => getComputedStyle(el).visibility !== "hidden" && el.getBoundingClientRect().width > 0)`,
     );
     if (!drawn) throw new Error(`${template.id}: nothing is drawn at the poster (${posterSec}s)`);
 
