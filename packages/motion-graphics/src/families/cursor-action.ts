@@ -43,8 +43,8 @@ import {
  * label, with the instruction beside it (families.md §44). Six layouts, one program:
  *
  * - `click-ripple-pointer`: the action on a panel pill and the instruction on a dark strip under it;
- *   an arrow pointer glides down from the upper right (clear of the copy), presses just past the
- *   action's last word and emits one expanding ring.
+ *   an arrow pointer slides in level from the right (clear of every line and plate), presses just
+ *   past the action's last word and emits one expanding ring.
  * - `drag-to-reveal-handle`: on a card, an arrow pointer grabs an accent handle at the start of a rail
  *   and drags it across; the rail fills behind it and a mask tied to the handle opens the action
  *   above the rail; the instruction then appears under the rail.
@@ -321,10 +321,12 @@ function clickRipplePointer(ctx: Ctx): GraphicBuildResult {
   const stripIn = span(ctx, 0.12, 0.42);
   const pointerOut = out(ctx, 0, 0.36);
   let tip: Pt = { x: c.x, y: c.y };
+  let rightEdge = c.x;
   /** A plate with its lines, popping and shrinking as one about the plate's centre (opaque throughout). */
   const plate = (id: string, b: TextBlock, r: Rect, room: number, padX: number, fill: string, ink: string, enter: Beat, exit: Beat) => {
     const centre = { x: (r.x1 + r.x2) / 2, y: (r.y1 + r.y2) / 2 };
     const h = r.y2 - r.y1;
+    rightEdge = Math.max(rightEdge, r.x2);
     const w = r.x2 - r.x1;
     const radius = b.lines.length > 1 ? Math.min(h / 2, 40 * u) : h / 2;
     pieces.push(popShape(id, 1, centre, roundedRectPath(-w / 2, -h / 2, w, h, radius), fill, enter, exit));
@@ -345,13 +347,16 @@ function clickRipplePointer(ctx: Ctx): GraphicBuildResult {
     plate("strip", detail, { x1: c.x - stripW / 2, y1, x2: c.x + stripW / 2, y2: y1 + stripH }, detailRoom, STRIP.padX, ctx.ink, ctx.panel, has(action) ? stripIn : pillIn, out(ctx, 0.16, 0.7));
   }
 
-  // The pointer glides in from the upper right, presses and emits one ring, all before the hold. It comes
-  // down over the video and the target's empty end, right of the copy: never across the instruction below.
+  // The pointer pops in over the video right of every plate and slides in level with its tip, presses and
+  // emits one ring, all before the hold. Level is what keeps it off the copy: the tip sits past the end of
+  // the target's last line at that line's mid cap height, so every earlier line lies wholly above the
+  // pointer's top (a line pitch up, less its descent) and the rest of the last line lies left of the tip;
+  // the pointer's lower end clears the target plate's bottom by a few units, well above the strip under it.
   const appear = at(ctx, 0.28);
   const arrive = at(ctx, 0.58);
   const tap = at(ctx, 0.6);
   pieces.push(ripple({ id: "ring", z: 3, centre: tip, radius: 46 * u, width: 7 * u, colour: ctx.accent, beat: { startMs: at(ctx, 0.64), durMs: at(ctx, 1) - at(ctx, 0.64) }, fromScale: 0.3, opacity: 0.9, fadeFromMs: at(ctx, 0.64) }));
-  pieces.push(pointer(ctx, { id: "cursor", z: 4, kind: "arrow", size: CURSOR, appearMs: appear, x: glide(appear, tip.x + 150 * u, arrive, tip.x), y: glide(appear, tip.y - 140 * u, arrive, tip.y), presses: press(tap, at(ctx, 0.8) - tap), exit: pointerOut }));
+  pieces.push(pointer(ctx, { id: "cursor", z: 4, kind: "arrow", size: CURSOR, appearMs: appear, x: glide(appear, Math.max(tip.x + 150 * u, rightEdge + 40 * u), arrive, tip.x), y: still(appear, tip.y), presses: press(tap, at(ctx, 0.8) - tap), exit: pointerOut }));
   return result(ctx, pieces);
 }
 
