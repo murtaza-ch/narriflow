@@ -61,6 +61,15 @@ describe("reaction-sticker programs", () => {
     }
   });
 
+  test("the one-word patch keeps every word whole when it has to wrap", () => {
+    // "Extraordinary reactions" fits two lines whole above the 72 px minimum; so does the 24-character maximum.
+    for (const label of ["Extraordinary reactions", "Extraordinary editing ti"]) {
+      const lines = pieces("reaction-sticker-one-word-reaction", { label }).filter((piece) => /^word:\d+$/u.test(local(piece))).map((piece) => (piece.kind === "text" ? piece.text : ""));
+      expect([label, lines.length]).toEqual([label, 2]);
+      expect([label, lines.join(" ")]).toEqual([label, label]);
+    }
+  });
+
   test("a blank text removes only its own card or pill; the motif stays", () => {
     for (const template of templates) {
       const blank = pieces(template.id, { label: "", detail: "" }).map(local);

@@ -35,6 +35,7 @@ import {
   type TextBlock,
   textBlock,
   type TextBlockOptions,
+  wholeWordBlock,
 } from "../kit";
 
 /**
@@ -153,11 +154,13 @@ const scaleFrames = (enter: Beat, exit: Beat): Frames => [[enter.startMs, 0], [e
 
 /**
  * A text block on one line, shrinking towards `minSizePx`, when that fits whole; wrapped to `maxLines`
- * only when one line would be cut (no orphaned last word for text that fits a little smaller).
+ * only when one line would be cut (no orphaned last word for text that fits a little smaller). The
+ * wrapped fallback shrinks further before it splits a spaced-script word (`wholeWordBlock`); scripts
+ * written without spaces still wrap between characters.
  */
 function fitBlock(c: Ctx, o: Omit<TextBlockOptions, "maxLines"> & { maxLines: number }): TextBlock {
   const single = textBlock({ ...o, maxLines: 1 }, c.input.measure);
-  return single.truncated && o.maxLines > 1 ? textBlock(o, c.input.measure) : single;
+  return single.truncated && o.maxLines > 1 ? wholeWordBlock(o, c.input.measure) : single;
 }
 
 /**
