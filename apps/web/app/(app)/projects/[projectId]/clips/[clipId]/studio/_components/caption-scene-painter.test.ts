@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type Measure, type Piece, type SceneCue, type ShapePiece, type TextPiece, SCENE_PERSPECTIVE_PX, buildCaptionScene, paintLayerAlphas, paintOrder, rectPath, sceneBuildKey, sceneInputFromPreset } from "@narriflow/caption-scene";
 import { getCaptionPresetById } from "@narriflow/validators";
-import { captionSceneInputKey, layersOf, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
+import { blursOutsideSimilarity, captionSceneInputKey, layersOf, paintStacks, mountWindowStart, mountedPieceIndexes, sceneClipPath, sceneTransform, stableByKey } from "./caption-scene-painter";
 
 const rest = { x: 100, y: 200, sx: 1, sy: 1, rz: 0, rx: 0, ry: 0, skx: 0 };
 
@@ -190,6 +190,26 @@ describe("the painter paints what the export burns (motion graphics ticket 11)",
   test("layers are mounted in libass's order: equal-z shadows under fills, strokes over them", () => {
     const pieces: Piece[] = [shape({ id: "a", shadows: [shadow], stroke: { widthPx: 2, colour: "#000000" } }), shape({ id: "b", shadows: [shadow] })];
     expect(paintOrder(pieces, [0, 1]).map(({ pieceIndex, layer }) => `${pieces[pieceIndex]!.id}:${layer.kind}`)).toEqual(["a:shadow", "b:shadow", "a:fill", "b:fill", "a:stroke"]);
+  });
+});
+
+describe("element stacks: a piece's consecutive layers share one, split only where libass's order or a screen-space blur needs it", () => {
+  const still = (value: number) => [[0, value]] as const;
+  const shape = (id: string, z: number, extra: Partial<ShapePiece> = {}): ShapePiece => ({ id, kind: "shape", z, fromMs: 0, toMs: 1000, track: { x: still(0), y: still(0) }, path: rectPath(0, 0, 10, 10), fill: { colour: "#FFFFFF" }, ...extra });
+  const shadow = { dx: 2, dy: 2, blur: 3, colour: "#000000", alpha: 0.5 };
+  const stacks = (pieces: Piece[]) => paintStacks(pieces, paintOrder(pieces, pieces.map((_, index) => index))).map(({ pieceIndex, layerIndexes }) => `${pieces[pieceIndex]!.id}:${layerIndexes.join("+")}`);
+
+  test("pieces at different z keep one stack each; equal-z shadows and strokes split them in libass's order", () => {
+    expect(stacks([shape("a", 0, { shadows: [shadow] }), shape("b", 1, { shadows: [shadow] })])).toEqual(["a:0+1", "b:0+1"]);
+    expect(stacks([shape("a", 0, { shadows: [shadow], stroke: { widthPx: 2, colour: "#000000" } }), shape("b", 0, { shadows: [shadow] })])).toEqual(["a:0", "b:0", "a:1", "b:1", "a:2"]);
+  });
+
+  test("a piece blurred under a shear, a 3D turn or unequal scales gets a stack per layer", () => {
+    expect(blursOutsideSimilarity(shape("a", 0, { shadows: [shadow], track: { sx: still(2), sy: still(2) } }))).toBe(false);
+    expect(blursOutsideSimilarity(shape("a", 0, { shadows: [shadow], track: { sx: still(3), sy: still(1) } }))).toBe(true);
+    expect(blursOutsideSimilarity(shape("a", 0, { track: { blur: still(2), skx: still(10) } }))).toBe(true);
+    expect(blursOutsideSimilarity(shape("a", 0, { track: { sx: still(3), sy: still(1) } }))).toBe(false);
+    expect(stacks([shape("a", 0, { shadows: [shadow], track: { sx: still(3), sy: still(1) } })])).toEqual(["a:0", "a:1"]);
   });
 });
 

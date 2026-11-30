@@ -5,10 +5,12 @@
  *
  * The shared program (`@narriflow/caption-scene`) builds the Caption Scene of a target's cues from
  * Canvas `measureText` once the scene's faces have loaded; this file only paints. It paints what the export burns
- * (motion graphics ticket 11): every paint layer of the plan (`paintLayers`: each shadow, then the fill and the
- * stroke) is its own element stack in libass's order (`paintOrder`: z × 10 + sub-layer, then piece order), so at
- * equal z every shadow lies under every fill and every shape stroke over them; a layer's blur is applied outside the
- * pose, in screen space, as libass blurs the rendered bitmap; layer alphas, the drawn test and a text outline that
+ * (motion graphics ticket 11): the paint layers of the plan (`paintLayers`: each shadow, then the fill and the stroke)
+ * are mounted in libass's order (`paintOrder`: z × 10 + sub-layer, then piece order), a piece's consecutive layers
+ * sharing one element stack (`paintStacks`), so at equal z every shadow lies under every fill and every shape stroke
+ * over them; a layer's blur is in screen space, as
+ * libass blurs the rendered bitmap (on the posed content at sigma / scale for a similarity pose, which is the same
+ * picture, else on the unposed wrapper); layer alphas, the drawn test and a text outline that
  * leaves the glyph's own area out follow the plan too. On each tick of the time source the pose comes from
  * `evaluatePiece`, the evaluator the worker's tags are written to agree with, and goes straight to
  * the elements' transform, opacity, filter, colour and clip: no React state per frame, so playback,
@@ -411,19 +413,87 @@ function ShapeLayer({ piece, layer, scale, layerIndex }: { piece: ShapePiece; la
   );
 }
 
-/** One paint layer's elements: the clip wrapper (canvas space), the blur box (screen space) and the posed container. */
-interface LayerHandle {
-  readonly wrapper: HTMLElement;
-  readonly blur: HTMLElement;
-  readonly container: HTMLElement;
+/** One layer element in a stack: its opacity and (for a similarity pose) its blur are its own. */
+interface LayerEntry {
   readonly element: HTMLElement;
   readonly spec: LayerSpec;
+  readonly last: { opacity: string; innerBlur: string; colour: string };
+}
+
+/** One stack: the wrapper (canvas space: clip, and a screen-space blur when its one layer needs it) and the posed container. */
+interface StackHandle {
+  readonly wrapper: HTMLElement;
+  readonly container: HTMLElement;
+  readonly layers: LayerEntry[];
+  readonly last: { visibility: string; clip: string; transform: string; outerBlur: string };
 }
 
 interface PieceHandle {
   readonly piece: Piece;
-  readonly layers: LayerHandle[];
+  readonly stacks: StackHandle[];
   written: string;
+}
+
+/** Sets a style only when it changes (playback writes every frame; an unchanged value is not written again). */
+function setStyle<K extends string>(element: HTMLElement | SVGElement, last: Record<K, string>, key: K, property: "visibility" | "clipPath" | "transform" | "opacity" | "filter", value: string): void {
+  if (last[key] === value) return;
+  last[key] = value;
+  element.style[property] = value;
+}
+
+/**
+ * Whether a piece can be blurred under a pose that is not a similarity (a shear, a 3D turn, unequal scales): such a
+ * blur must be applied outside the pose, per layer, so each of its layers gets its own stack.
+ */
+export function blursOutsideSimilarity(piece: Piece): boolean {
+  let known = outsideSimilarity.get(piece);
+  if (known === undefined) {
+    known = computeBlursOutsideSimilarity(piece);
+    outsideSimilarity.set(piece, known);
+  }
+  return known;
+}
+
+// Asked for every mounted layer at every window step: a piece's tracks can hold hundreds of sampled keyframes.
+const outsideSimilarity = new WeakMap<Piece, boolean>();
+
+type Keyframes = readonly (readonly [number, number, unknown?])[] | undefined;
+const anyNonZero = (frames: Keyframes) => {
+  if (!frames) return false;
+  for (let at = 0; at < frames.length; at++) if (frames[at]![1] !== 0) return true;
+  return false;
+};
+const sameFrames = (a: Keyframes, b: Keyframes) => {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let at = 0; at < a.length; at++) {
+    const x = a[at]!;
+    const y = b[at]!;
+    if (x[0] !== y[0] || x[1] !== y[1] || x[2] !== y[2]) return false;
+  }
+  return true;
+};
+
+function computeBlursOutsideSimilarity(piece: Piece): boolean {
+  const { track } = piece;
+  const blurred = anyNonZero(track.blur) || (piece.shadows ?? []).some((shadow) => shadow.blur > 0);
+  if (!blurred) return false;
+  return anyNonZero(track.skx) || anyNonZero(track.rx) || anyNonZero(track.ry) || !sameFrames(track.sx, track.sy);
+}
+
+/**
+ * The element stacks of layers in paint order: consecutive layers of one piece share a stack (one pose, one clip, as
+ * the piece's layers did before ticket 11), so a stack is split only where another piece's layer comes between
+ * (equal-z shadows and strokes) or where the piece needs a screen-space blur per layer.
+ */
+export function paintStacks(pieces: readonly Piece[], order: readonly { readonly pieceIndex: number; readonly layerIndex: number }[]): { pieceIndex: number; layerIndexes: number[] }[] {
+  const stacks: { pieceIndex: number; layerIndexes: number[] }[] = [];
+  for (const { pieceIndex, layerIndex } of order) {
+    const last = stacks[stacks.length - 1];
+    if (last && last.pieceIndex === pieceIndex && !blursOutsideSimilarity(pieces[pieceIndex]!)) last.layerIndexes.push(layerIndex);
+    else stacks.push({ pieceIndex, layerIndexes: [layerIndex] });
+  }
+  return stacks;
 }
 
 export interface CaptionSceneLayersProps {
@@ -454,10 +524,11 @@ export function mountedPieceIndexes(pieces: readonly Piece[], start: number): nu
   return pieceIndexesBetween(pieces, start - MOUNT_BEHIND_MS, start + MOUNT_STEP_MS + MOUNT_AHEAD_MS);
 }
 
-interface LayerViewProps {
+interface StackViewProps {
   readonly piece: Piece;
   readonly index: number;
-  readonly layerIndex: number;
+  /** The stack's layer indexes, comma-joined: a string, so `memo` sees an unchanged stack as unchanged across window steps. */
+  readonly layers: string;
   readonly face: WordFace | undefined;
   readonly measure: Measure;
   readonly scale: number;
@@ -467,13 +538,15 @@ interface LayerViewProps {
 }
 
 /**
- * One paint layer's elements, memoised (a window step re-renders only the layers that entered it). The wrapper covers
- * the canvas and carries the clip; inside it the blur box (zero-sized at the canvas origin, never transformed) carries
- * the blur and the opacity, so the blur is in screen space and applied before the clip, as libass does; the container
- * inside it carries the pose.
+ * One stack of a piece's consecutive paint layers, memoised (a window step re-renders only the stacks that entered
+ * it). The wrapper covers the canvas, is never transformed and carries the clip, and for a stack whose one layer is
+ * blurred under a non-similarity pose, the blur (CSS applies an element's filter before its clip-path, so the blur is
+ * in screen space and comes before the clip, as libass does). The container inside it carries the pose; each layer
+ * element carries its own opacity and, under a similarity pose, its blur at sigma / scale (the same picture).
  */
-const LayerView = memo(function LayerView({ piece, index, layerIndex, face, measure, scale, language }: LayerViewProps) {
-  const spec = layersOf(piece)[layerIndex]!;
+const StackView = memo(function StackView({ piece, index, layers, face, measure, scale, language }: StackViewProps) {
+  const specs = layersOf(piece);
+  const layerIndexes = layers.split(",").map(Number);
   const text = piece.kind === "text" ? piece : null;
   if (text && !face) return null;
   let content: ReactNode;
@@ -481,15 +554,13 @@ const LayerView = memo(function LayerView({ piece, index, layerIndex, face, meas
     const advance = (text.upload ? measure(text.text, text.face, text.sizePx, text.letterSpacingEm, text.upload) : measure(text.text, text.face, text.sizePx, text.letterSpacingEm)).advance;
     const direction = captionTextDirection(text.text, language ? languageDirection(language) : undefined);
     const Layer = (text.fillAlpha ?? 1) < 1 && text.stroke ? HollowTextLayer : TextLayer;
-    content = <Layer piece={text} layer={spec} face={face!} advance={advance} scale={scale} language={language} direction={direction} layerIndex={layerIndex} />;
+    content = layerIndexes.map((at) => <Layer key={at} piece={text} layer={specs[at]!} face={face!} advance={advance} scale={scale} language={language} direction={direction} layerIndex={at} />);
   } else {
-    content = <ShapeLayer piece={piece as ShapePiece} layer={spec} scale={scale} layerIndex={layerIndex} />;
+    content = layerIndexes.map((at) => <ShapeLayer key={at} piece={piece as ShapePiece} layer={specs[at]!} scale={scale} layerIndex={at} />);
   }
   return (
-    <div data-scene-piece={index} data-scene-layer-of={layerIndex} style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", visibility: "hidden" }}>
-      <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0 }}>
-        <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0" }}>{content}</div>
-      </div>
+    <div data-scene-piece={index} style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", visibility: "hidden" }}>
+      <div style={{ position: "absolute", left: 0, top: 0, width: 0, height: 0, transformOrigin: "0 0" }}>{content}</div>
     </div>
   );
 });
@@ -516,7 +587,7 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
   }, [scene, language, uploadFace]);
 
   // The mounted pieces' layers, in libass's paint order (`paintOrder`).
-  const mounted = useMemo(() => paintOrder(scene.pieces, mountedPieceIndexes(scene.pieces, windowStart)), [scene, windowStart]);
+  const mounted = useMemo(() => paintStacks(scene.pieces, paintOrder(scene.pieces, mountedPieceIndexes(scene.pieces, windowStart))), [scene, windowStart]);
 
   useLayoutEffect(() => {
     // Every size a face is drawn at, once each: a piece that enters the window later finds its baseline already probed.
@@ -541,26 +612,28 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    // One handle per piece, holding its layers' elements (they sit apart in the paint order).
+    // One handle per piece, holding its stacks (a piece's stacks sit apart in the paint order when another piece's layer comes between).
     const byPiece = new Map<number, PieceHandle>();
     root.querySelectorAll<HTMLElement>("[data-scene-piece]").forEach((wrapper) => {
       const index = Number(wrapper.dataset.scenePiece);
       const piece = scene.pieces[index]!;
-      const blur = wrapper.firstElementChild as HTMLElement;
-      const container = blur.firstElementChild as HTMLElement;
-      const element = container.firstElementChild as HTMLElement | null;
-      if (!element) return;
+      const container = wrapper.firstElementChild as HTMLElement;
+      const specs = layersOf(piece);
+      const layers = [...container.children]
+        .filter((element): element is HTMLElement => element instanceof HTMLElement || element instanceof SVGElement)
+        .map((element): LayerEntry => ({ element: element as HTMLElement, spec: specs[Number((element as HTMLElement).dataset.sceneLayer)]!, last: { opacity: "", innerBlur: "", colour: "" } }));
+      if (layers.length === 0) return;
       let handle = byPiece.get(index);
       if (!handle) {
-        handle = { piece, layers: [], written: "" };
+        handle = { piece, stacks: [], written: "" };
         byPiece.set(index, handle);
       }
-      handle.layers.push({ wrapper, blur, container, element, spec: layersOf(piece)[Number(wrapper.dataset.sceneLayerOf)]! });
+      handle.stacks.push({ wrapper, container, layers, last: { visibility: "hidden", clip: "", transform: "", outerBlur: "" } });
     });
     const handles = [...byPiece.values()];
     const hide = (handle: PieceHandle) => {
       if (handle.written === "hidden") return;
-      for (const layer of handle.layers) layer.wrapper.style.visibility = "hidden";
+      for (const stack of handle.stacks) setStyle(stack.wrapper, stack.last, "visibility", "visibility", "hidden");
       handle.written = "hidden";
     };
     // `inEffect`: called by React (this layout effect), where a synchronous re-render is not allowed; from a tick it is, and the frame must not wait.
@@ -597,20 +670,32 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
         const key = `${transform}|${clip}|${pose.o}|${pose.blur}|${pose.colour}`;
         if (key === handle.written) continue;
         handle.written = key;
-        for (const { wrapper, blur, container, element, spec } of handle.layers) {
-          wrapper.style.visibility = "visible";
-          wrapper.style.clipPath = clip;
-          container.style.transform = transform;
-          blur.style.opacity = String(Math.min(1, spec.alpha * pose.o));
-          // Screen space: the blur box is outside the pose, so scale and perspective never stretch the blur.
-          const sigma = paintLayerBlur(piece, spec.layer, pose) * scale;
-          blur.style.filter = sigma > 0.01 ? `blur(${sigma}px)` : "none";
-          if (spec.kind === "main" && piece.kind === "text" && (piece.fillAlpha ?? 1) > 0) {
-            const fill = element.querySelector<SVGElement>("[data-scene-fill]");
-            if (fill) fill.setAttribute("fill", pose.colour);
-            else element.style.color = hexToRgba(pose.colour, piece.fillAlpha ?? 1);
+        // libass blurs in screen space. An isotropic blur is unchanged by a turn and only rescaled by a uniform scale, so
+        // for such a pose the blur stays on the posed content at sigma / scale (the same picture, and the browser keeps
+        // the blurred bitmap while the pose moves); a shear, a 3D turn or unequal scales blur on the unposed wrapper.
+        const similar = pose.rx === 0 && pose.ry === 0 && pose.skx === 0 && Math.abs(Math.abs(pose.sx) - Math.abs(pose.sy)) < 1e-6;
+        for (const stack of handle.stacks) {
+          setStyle(stack.wrapper, stack.last, "visibility", "visibility", "visible");
+          setStyle(stack.wrapper, stack.last, "clip", "clipPath", clip);
+          setStyle(stack.container, stack.last, "transform", "transform", transform);
+          let outer = "none";
+          for (const { element, spec, last } of stack.layers) {
+            setStyle(element, last, "opacity", "opacity", String(Math.min(1, spec.alpha * pose.o)));
+            const sigma = paintLayerBlur(piece, spec.layer, pose) * scale;
+            // A stack blurred outside the pose holds one layer (`paintStacks`).
+            if (sigma > 0.01 && !similar) outer = `blur(${sigma}px)`;
+            setStyle(element, last, "innerBlur", "filter", sigma > 0.01 && similar ? `blur(${sigma / Math.abs(pose.sx)}px)` : "none");
+            if (last.colour !== pose.colour) {
+              last.colour = pose.colour;
+              if (spec.kind === "main" && piece.kind === "text" && (piece.fillAlpha ?? 1) > 0) {
+                const fill = element.querySelector<SVGElement>("[data-scene-fill]");
+                if (fill) fill.setAttribute("fill", pose.colour);
+                else element.style.color = hexToRgba(pose.colour, piece.fillAlpha ?? 1);
+              }
+              if (spec.kind === "main" && piece.kind === "shape") element.querySelector("path")?.setAttribute("fill", pose.colour);
+            }
           }
-          if (spec.kind === "main" && piece.kind === "shape") element.querySelector("path")?.setAttribute("fill", pose.colour);
+          setStyle(stack.wrapper, stack.last, "outerBlur", "filter", outer);
         }
       }
     };
@@ -624,14 +709,14 @@ export const CaptionSceneLayers = memo(function CaptionSceneLayers({ built, canv
       lang={language ?? undefined}
       style={{ position: "absolute", left: 0, top: 0, width: px(canvas.width * scale), height: px(canvas.height * scale), pointerEvents: "none", userSelect: "none" }}
     >
-      {mounted.map(({ pieceIndex, layerIndex }) => {
+      {mounted.map(({ pieceIndex, layerIndexes }) => {
         const piece = scene.pieces[pieceIndex]!;
         return (
-          <LayerView
-            key={`${piece.id}\0${layerIndex}`}
+          <StackView
+            key={`${piece.id}\0${layerIndexes.join(",")}`}
             piece={piece}
             index={pieceIndex}
-            layerIndex={layerIndex}
+            layers={layerIndexes.join(",")}
             face={piece.kind === "text" ? faces.get(pieceFaceKey(piece)) : undefined}
             measure={measure}
             scale={scale}
