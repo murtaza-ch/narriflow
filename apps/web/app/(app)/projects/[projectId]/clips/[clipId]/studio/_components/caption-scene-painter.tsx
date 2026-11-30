@@ -183,7 +183,7 @@ function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult 
 }
 
 /**
- * `buildScene`, once per canonical input and mode, shared by the preview's hook and `loadCaptionScene`
+ * `buildScene`, once per canonical input and mode, shared by the preview's hook and `peekCaptionScene`
  * (`createSceneBuildCache`). React discards a deferred render that an urgent update interrupts, and the memo of a
  * discarded render with it, so a build cached only in `useMemo` ran again from scratch on every interruption (a playing
  * sample, a save badge): a heavy template rebuilt for seconds. Inputs resolve to one object per content key, so this
@@ -192,18 +192,16 @@ function buildScene(input: CaptionSceneBuildInput, force: boolean): SceneResult 
 const sceneBuilds = createSceneBuildCache<CaptionSceneBuildInput, MeasuredScene>({
   build: buildScene,
   keyOf: (input) => captionSceneInputKey(input),
-  // The preview builds a new key in a deferred render; a reader waits this long for it, then goes without.
-  waitMs: 4000,
 });
 
 /**
- * The scene the preview paints for `input` (pass it through `withSceneUploads` like the preview does), with its look:
- * for readers outside the paint, such as a new motion graphic's placement. The preview's own build when it has one or is
- * making one (`sceneBuilds`); null when the preview has none (a reader never builds a scene: a build of a long clip blocks
- * the page for seconds) and for a preset that is not a Scene Style.
+ * The scene the preview paints for `input` right now (pass it through `withSceneUploads` like the preview does), with its
+ * look: for readers outside the paint, such as a new motion graphic's placement. The preview's ready build, else null
+ * (also for a preset that is not a Scene Style). Synchronous: it never builds a scene (a long clip's build blocks the page
+ * for seconds) and never waits for one.
  */
-export async function loadCaptionScene(input: CaptionSceneBuildInput): Promise<MeasuredScene | null> {
-  const program = await sceneBuilds.load(input);
+export function peekCaptionScene(input: CaptionSceneBuildInput): MeasuredScene | null {
+  const program = sceneBuilds.peek(input);
   return program ? lookedScene(program, input) : null;
 }
 
@@ -288,9 +286,9 @@ export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): Measur
   const loadedUploads = useLoadedBrandFonts();
   const withUploads = rawInput ? withSceneUploads(rawInput, loadedUploads) : null;
   const stable = useRef<{ readonly key: string; readonly value: CaptionSceneBuildInput } | null>(null);
-  // The canonical input of its key, claimed: a reader asking for the same scene waits for this build instead of making its own.
+  // The canonical input of its key: a reader with an equal input finds this build (`peekCaptionScene`).
   const key = withUploads ? captionSceneInputKey(withUploads) : null;
-  stable.current = stableByKey(stable.current, key, withUploads && stable.current?.key !== key ? sceneBuilds.canonical(withUploads, { claim: true }) : withUploads);
+  stable.current = stableByKey(stable.current, key, withUploads && stable.current?.key !== key ? sceneBuilds.canonical(withUploads) : withUploads);
   const latest = stable.current?.value ?? null;
   const [, settle] = useReducer((count: number) => count + 1, 0);
   const gate = useRef<ProgramIdleGate<CaptionSceneBuildInput> | null>(null);
@@ -300,9 +298,6 @@ export function useCaptionScene(rawInput: CaptionSceneBuildInput | null): Measur
   const input = useDeferredValue(gate.current.target(latest), null);
   const [settledFor, setSettledFor] = useState<CaptionSceneBuildInput | null>(null);
   const result = useMemo(() => (client && input ? sceneBuilds.once(input, settledFor === input) : null), [client, input, settledFor]);
-  useEffect(() => {
-    if (result?.status === "ready" && input) sceneBuilds.ready(input);
-  }, [result, input]);
   useEffect(() => {
     if (result?.status !== "pending" || !input) return;
     let live = true;

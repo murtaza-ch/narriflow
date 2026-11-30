@@ -24,11 +24,6 @@ const studio = {
   seekTo: mock((_t: number) => {}),
   captionLayers: [],
   captionSceneCuts: [],
-  // Advances on every read: a pending placement always finds the history moved on and leaves the graphic put.
-  getHistoryRevision: (() => {
-    let revision = 0;
-    return () => ++revision;
-  })(),
   aspectRatio: "9:16",
 };
 const openUpgrade = mock((_prompt: unknown) => {});

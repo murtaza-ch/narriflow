@@ -270,12 +270,6 @@ export type StudioOperationResult =
 
 export interface StudioEditingSession {
   getSnapshot(): StudioSessionSnapshot;
-  /**
-   * A counter that advances on every change to the document and segment history: edits, coalesced writes, gesture ends,
-   * undo, redo, segment edits and replacements. Equal values mean nothing in the history has happened in between, even
-   * when undo and redo have brought back the same document object.
-   */
-  getHistoryRevision(): number;
   subscribe(listener: Listener): () => void;
   dispatch(intent: StudioSessionIntent): IntentReceipt;
   perform(operation: StudioSessionOperation): Promise<StudioOperationResult>;
@@ -666,20 +660,7 @@ interface CloudWaiter {
 
 class StudioEditingSessionImplementation implements StudioEditingSession {
   private readonly listeners = new Set<Listener>();
-  private unifiedState!: UnifiedEditorHistory;
-  private historyRevision = 0;
-  /**
-   * The document and segment history. Every change to it (an edit, a coalesced write, a gesture end, undo, redo, a
-   * segment edit, a replacement from the cloud or a reset) advances `historyRevision`; an action that changes nothing
-   * leaves both alone.
-   */
-  private get unified(): UnifiedEditorHistory {
-    return this.unifiedState;
-  }
-  private set unified(next: UnifiedEditorHistory) {
-    if (next !== this.unifiedState) this.historyRevision += 1;
-    this.unifiedState = next;
-  }
+  private unified: UnifiedEditorHistory;
   private snapshot: StudioSessionSnapshot;
   private projection: SessionProjection;
   private readonly dependencies?: StudioSessionDependencies;
@@ -838,8 +819,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   }
 
   getSnapshot = (): StudioSessionSnapshot => this.snapshot;
-
-  getHistoryRevision = (): number => this.historyRevision;
 
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener);
@@ -3343,7 +3322,6 @@ export function createStudioEditingSession(
   );
   const session: StudioEditingSession = {
     getSnapshot: implementation.getSnapshot,
-    getHistoryRevision: implementation.getHistoryRevision,
     subscribe: implementation.subscribe,
     dispatch: implementation.dispatch,
     perform: implementation.perform,

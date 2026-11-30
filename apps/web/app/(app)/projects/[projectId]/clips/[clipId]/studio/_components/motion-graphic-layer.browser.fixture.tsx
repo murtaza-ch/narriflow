@@ -39,11 +39,6 @@ const studio = {
   upgradePrompts: { motionGraphics: null },
   captionLayers: [],
   captionSceneCuts: [],
-  // Advances on every read: a pending placement always finds the history moved on and leaves the graphic put.
-  getHistoryRevision: (() => {
-    let revision = 0;
-    return () => ++revision;
-  })(),
   aspectRatio: "9:16",
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));

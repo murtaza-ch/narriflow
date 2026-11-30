@@ -530,10 +530,6 @@ interface StudioFields extends StudioState {
   saveIssueActions: SaveIssueSessionActions;
   /** Current immutable Clip Editor Document projection owned by the session. */
   editorDocument: EditorDocument;
-  /** The editing session's history revision (`StudioEditingSession.getHistoryRevision`): it advances on every edit,
-   *  gesture end, undo, redo, segment edit and replacement, so a deferred write can tell whether anything happened since
-   *  it was scheduled. */
-  getHistoryRevision: () => number;
   motionPreview: StudioSessionSnapshot["preview"]["motion"];
   setMotionPreview: (motion: StudioMotionPreview | null) => void;
   editorRevision: number;
@@ -2670,7 +2666,6 @@ export function StudioShell({
     saveIssue,
     saveIssueActions,
     editorDocument: doc,
-    getHistoryRevision: studioSession.getHistoryRevision,
     motionPreview: preview.motion,
     setMotionPreview,
     editorRevision: cloud.revision,

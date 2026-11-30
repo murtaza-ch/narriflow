@@ -18,9 +18,9 @@ import { type Box, type CaptionScene, cutAtInsertedScenes, memoMeasure, type Mea
 import type { StudioMotionGraphic } from "@narriflow/validators";
 import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import type { BrandFontChoice } from "@/app/(app)/brand-kit/_components/brand-fonts";
-import { loadCaptionBlockLayout } from "./caption-block-painter";
+import { captionBlockLayoutNow } from "./caption-block-painter";
 import { type CanvasBand, captionReachBand, captionReachSceneInput } from "./caption-reach";
-import { canvasMeasure, loadCaptionScene, type MeasuredScene, withSceneUploads } from "./caption-scene-painter";
+import { canvasMeasure, type MeasuredScene, peekCaptionScene, withSceneUploads } from "./caption-scene-painter";
 
 type MotionGraphicsModule = typeof import("@narriflow/motion-graphics");
 
@@ -122,26 +122,15 @@ function buildMotionGraphicScene(programs: MotionGraphicPrograms, entries: reado
 }
 
 /**
- * The rest box of `graphic` on `canvas` (canvas px), measured once its family program and the faces it
- * draws have loaded: what the insert placement reads. Null when the programs cannot be downloaded or
- * the template has no program.
+ * The rest box of `graphic` on `canvas` (canvas px), right now: what the insert placement reads. Null when the family
+ * programs have not loaded yet (the Graphics library starts loading them when it opens) or the template has no program.
+ * Synchronous: it measures with the faces that have loaded, and never waits for one.
  */
-export async function motionGraphicRestBox(graphic: StudioMotionGraphic, canvas: MotionGraphicCanvasSize, loader: MotionGraphicProgramsLoader = motionGraphicPrograms): Promise<Box | null> {
-  let programs: MotionGraphicsModule;
-  try {
-    programs = await loader.load();
-  } catch (error) {
-    console.warn(JSON.stringify({ level: "warn", message: "motion graphic programs failed to load for placement", error: error instanceof Error ? error.message : String(error) }));
-    return null;
-  }
+export function motionGraphicRestBoxNow(graphic: StudioMotionGraphic, canvas: MotionGraphicCanvasSize, programs: MotionGraphicsModule | null = motionGraphicPrograms.peek()): Box | null {
+  if (!programs) return null;
   const toMs = Math.max(1000, Math.round((graphic.endSec - graphic.startSec) * 1000));
-  const restBox = (measure: Measure) => programs.buildMotionGraphic(graphic, { canvas, measure, fromMs: 0, toMs, zBase: 0, language: null })?.box ?? null;
   try {
-    const wanted = new Map<string, () => Promise<unknown>>();
-    const box = restBox(canvasMeasure(null, wanted));
-    if (wanted.size === 0) return box;
-    await Promise.all([...wanted.values()].map((load) => load().catch(() => undefined)));
-    return restBox(memoMeasure(canvasMeasure(null, null)));
+    return programs.buildMotionGraphic(graphic, { canvas, measure: memoMeasure(canvasMeasure(null, null)), fromMs: 0, toMs, zBase: 0, language: null })?.box ?? null;
   } catch (error) {
     // Placement is a convenience: a graphic that cannot be measured is added at its default place.
     console.warn(JSON.stringify({ level: "warn", message: "motion graphic rest box failed", templateId: graphic.templateId, error: error instanceof Error ? error.message : String(error) }));
@@ -150,35 +139,37 @@ export async function motionGraphicRestBox(graphic: StudioMotionGraphic, canvas:
 }
 
 /**
- * Where the target's captions paint during `ranges` (composition seconds), measured from what the Studio paints
- * (`captionReachBand`): the Scene Style scene the preview built, cut at `cuts` (`captionSceneCutRanges`; nothing here
- * builds one: without a preview build the Scene Style is not measured), and each
- * Dynamic Style cue's laid-out block, once their faces have loaded. `uploads` are the brand fonts loaded in the page
- * (`useLoadedBrandFonts`): a preset's `fontAsset` is measured in the face the preview draws, as the painters do. Null
- * when nothing paints then, or when the captions cannot be measured (placement then only keeps the graphic in the
- * safe band).
+ * Where the target's captions paint during `ranges` (composition seconds), right now, measured from what the Studio
+ * paints (`captionReachBand`): the Scene Style scene the preview has built (`peekCaptionScene`, cut at `cuts`,
+ * `captionSceneCutRanges`), each Dynamic Style cue's block as the painter lays it out with its loaded faces, and each
+ * classic line's box. `uploads` are the brand fonts loaded in the page (`useLoadedBrandFonts`), so a preset's `fontAsset`
+ * is measured in the face the preview draws. Null when nothing paints then, and also when the captions cannot be measured
+ * at this instant (no preview build of the Scene Style yet, a cue's face still loading): placement then only keeps the
+ * graphic in the safe band. Synchronous: it never builds a scene and never waits.
  */
-export async function measureCaptionReach(input: {
+export function captionReachNow(input: {
   readonly layers: readonly CompositionCaptionVisualLayer[];
   readonly cuts: readonly { readonly startSec: number; readonly endSec: number }[];
   readonly ranges: readonly { readonly startSec: number; readonly endSec: number }[];
   readonly canvas: MotionGraphicCanvasSize;
   readonly fps: number;
   readonly uploads: readonly BrandFontChoice[];
-}): Promise<CanvasBand | null> {
+}): CanvasBand | null {
   const uploadOf = (layer: CompositionCaptionVisualLayer) => {
     const asset = layer.preset.fontAsset;
     return (asset && input.uploads.find((font) => font.id === asset.id && font.fingerprint === asset.fingerprint)) || null;
   };
   try {
     const sceneInput = captionReachSceneInput(input.layers, input.cuts, input.fps);
-    const built = sceneInput ? await loadCaptionScene(withSceneUploads(sceneInput, input.uploads)) : null;
-    const blocks = new Map<CompositionCaptionVisualLayer, Box | null>();
+    const built = sceneInput ? peekCaptionScene(withSceneUploads(sceneInput, input.uploads)) : null;
+    if (sceneInput && !built) return null;
+    const blocks = new Map<CompositionCaptionVisualLayer, Box>();
     const overlaps = (layer: CompositionCaptionVisualLayer) => input.ranges.some((range) => layer.activeRange.startSec < range.endSec && range.startSec < layer.activeRange.endSec);
     for (const layer of input.layers) {
       if (layer.scene !== undefined || !layer.block || !overlaps(layer)) continue;
-      const layout = await loadCaptionBlockLayout({ ...layer, block: layer.block }, { width: layer.destination.width, height: layer.destination.height }, uploadOf(layer));
-      blocks.set(layer, layout ? { x1: layout.bounds.x, y1: layout.bounds.y, x2: layout.bounds.x + layout.bounds.width, y2: layout.bounds.y + layout.bounds.height } : null);
+      const layout = captionBlockLayoutNow({ ...layer, block: layer.block }, { width: layer.destination.width, height: layer.destination.height }, uploadOf(layer));
+      if (!layout) return null;
+      blocks.set(layer, { x1: layout.bounds.x, y1: layout.bounds.y, x2: layout.bounds.x + layout.bounds.width, y2: layout.bounds.y + layout.bounds.height });
     }
     return captionReachBand(input, {
       scene: () => built,
