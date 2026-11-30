@@ -5,7 +5,7 @@
  * `/prototype/caption-parity`, flat grey, headless Chrome) | their difference (×4), with the mean absolute
  * difference over the pixels either frame inked.
  *
- *   bun apps/media/scripts/painter-parity.ts --label before|after [--studio http://localhost:3290] [--out dir]
+ *   bun apps/media/scripts/painter-parity.ts --label before|after [--studio http://localhost:3290] [--out dir] [--templates id,id]
  *
  * Needs `bunx next dev -p 3290` in apps/web. Writes `<out>/<label>/<case>.png` (default out
  * `/private/tmp/claude-501/mg-sheets/11`) and `<out>/<label>/summary.json`.
@@ -32,6 +32,7 @@ const studio = option("--studio", "http://localhost:3290");
 const outDir = join(option("--out", "/private/tmp/claude-501/mg-sheets/11"), label);
 const FLAT = 0x70;
 const CANVAS = { width: 1080, height: 1920 };
+const templateFilter = option("--templates", "");
 const SCENE_STYLES: readonly CaptionSceneName[] = ["orbit", "wonky", "labels", "lyrics", "boom", "liquid"];
 
 mkdirSync(outDir, { recursive: true });
@@ -110,7 +111,9 @@ await compare("probes", paintProbesScene(), fresh(), 0, `${studio}/prototype/cap
 
 // 2. The reference Motion Graphics, default and with a typed reply.
 const graphicCases = [
-  ...motionGraphicTemplates.map((template) => ({ id: template.id, suffix: "", fields: {} as Record<string, string> })),
+  ...motionGraphicTemplates
+    .filter((template) => !templateFilter || templateFilter.split(",").includes(template.id))
+    .map((template) => ({ id: template.id, suffix: "", fields: {} as Record<string, string> })),
   { id: "reply-to-comment-classic", suffix: "-reply", fields: { reply: "Start with a clear hook, then cut every pause." } },
 ];
 for (const { id, suffix, fields } of graphicCases) {
