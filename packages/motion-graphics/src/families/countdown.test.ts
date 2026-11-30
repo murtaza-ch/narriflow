@@ -106,6 +106,49 @@ describe("countdown programs", () => {
     expect(arcs.length).toBe(plan(fields, 30000).beats.length);
   });
 
+  test("the work underline reads each shown beat's value over its phase at the beat's start, sampled or not", () => {
+    // The left and right ends of the full bar: the quiet track's path, where its track places it.
+    const barEnds = (all: Piece[]): [number, number] => {
+      const bar = all.find((piece) => local(piece) === "bar")!;
+      const xs = (bar.kind === "shape" ? bar.path : []).flatMap((cmd) => (cmd[0] === "M" || cmd[0] === "L" ? [cmd[1]] : cmd[0] === "C" ? [cmd[1], cmd[3], cmd[5]] : []));
+      const x = bar.track.x![0]![1];
+      return [x + Math.min(...xs), x + Math.max(...xs)];
+    };
+    const at = (frames: readonly (readonly [number, number, unknown?])[], t: number): number => {
+      let value = frames[0]![1];
+      for (let k = 0; k < frames.length; k++) {
+        const [time, v] = frames[k]!;
+        if (time <= t) value = v;
+        const next = frames[k + 1];
+        if (time <= t && next && next[0] > t) return v + ((next[1] - v) * (t - time)) / (next[0] - time);
+      }
+      return value;
+    };
+    const cases: { fields: Record<string, string>; toMs: number; sampled: boolean }[] = [
+      { fields: { seconds: "12", restSeconds: "8" }, toMs: 1700, sampled: true },
+      { fields: { seconds: "12", restSeconds: "8" }, toMs: 3000, sampled: true },
+      { fields: { seconds: "0", restSeconds: "15" }, toMs: 1500, sampled: true },
+      { fields: { seconds: "4", restSeconds: "2" }, toMs: 30000, sampled: false },
+    ];
+    for (const { fields, toMs, sampled } of cases) {
+      const p = plan(fields, toMs);
+      expect([toMs, p.beats.length < p.main + p.rest]).toEqual([toMs, sampled]);
+      const all = pieces("countdown-work-and-reset", fields, toMs);
+      const [x1, x2] = barEnds(all);
+      const fills = all.filter((piece) => /^fill:\d+$/u.test(local(piece)));
+      expect(fills.length).toBe(p.beats.length);
+      for (const beat of p.beats) {
+        const visible = fills.filter((piece) => piece.fromMs <= beat.startMs && beat.startMs < piece.toMs);
+        expect(visible.length).toBe(1);
+        const share = (at(visible[0]!.clip!.x2 as readonly (readonly [number, number])[], beat.startMs) - x1) / (x2 - x1);
+        expect([toMs, beat.phase, beat.value, share]).toEqual([toMs, beat.phase, beat.value, expect.closeTo(beat.value / beat.total, 6)]);
+      }
+    }
+    // The reviewed case: 12 + 8 in 1.7 s keeps 12, then 2, then rest 1; at 700 ms the readout says 2 and the bar shows 2/12.
+    const p = plan({ seconds: "12", restSeconds: "8" }, 1700);
+    expect(p.beats.map((beat) => `${beat.phase}${beat.value}`)).toEqual(["main12", "main2", "rest1"]);
+  });
+
   test("ticks go dark through each beat, the time left in the phase at every beat start", () => {
     const beats = plan({ seconds: "4", restSeconds: "0" }, 30000).beats;
     const dark = tickDarkTimes(beats, 24);

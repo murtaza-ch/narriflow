@@ -807,25 +807,24 @@ function workAndReset(input: GraphicBuildInput): GraphicBuildResult {
     });
   });
 
-  // The underline: a quiet track and, per phase, a full rounded bar clipped at the time left.
+  // The underline: a quiet track and, per shown beat, a full rounded bar clipped at the time left in
+  // its phase: value/total at the beat's start, draining to (value − 1)/total by its end (the tick
+  // timer's policy), so a sampled sequence jumps with its readout instead of interpolating past it.
   const barX1 = cardCentre.x - (P.barW / 2) * u;
   const barX2 = cardCentre.x + (P.barW / 2) * u;
   const barCy = top + barY;
   const barPath = roundedRectPath(-(P.barW / 2) * u, -(P.bar / 2) * u, P.barW * u, P.bar * u, (P.bar / 2) * u);
   pieces.push(shape(c, "bar", WORK_Z.bar, { x: still(ph.fromMs, cardCentre.x), y: still(ph.fromMs, barCy), o: fadeFrames(introSpan(ph, 0.3, 0.46), outroSpan(ph, 0.3, 0.4)) }, barPath, c.idle));
   const wipe = introSpan(ph, 0.55, 0.85);
-  for (const phase of ["main", "rest"] as const) {
-    const beats = plan.beats.filter((beat) => beat.phase === phase);
-    if (beats.length === 0) continue;
-    const firstPhase = plan.beats[0]!.phase === phase;
-    const fromMs = firstPhase ? ph.fromMs : beats[0]!.startMs;
-    const drainTo = beats[beats.length - 1]!.endMs;
-    // The time left in the phase: the first shown value over the phase's seconds, running down linearly.
-    const startX = barX1 + (barX2 - barX1) * (beats[0]!.value / beats[0]!.total);
-    const right: Frames = firstPhase ? [[wipe.startMs, barX1], [end(wipe), startX, "inOut"], [beats[0]!.startMs, startX], [drainTo, barX1, "linear"]] : [[fromMs, startX], [drainTo, barX1, "linear"]];
+  const shareX = (value: number, total: number) => barX1 + (barX2 - barX1) * (Math.max(0, value) / Math.max(1, total));
+  plan.beats.forEach((beat, index) => {
+    const fromMs = index === 0 ? ph.fromMs : beat.startMs;
+    const startX = shareX(beat.value, beat.total);
+    const drain: Frames = [[beat.startMs, startX], [beat.endMs, shareX(beat.value - 1, beat.total), "linear"]];
+    const right: Frames = index === 0 ? [[wipe.startMs, barX1], [end(wipe), startX, "inOut"], ...drain] : drain;
     const clip: Clip = { x1: still(fromMs, barX1 - P.bar * u), y1: still(fromMs, barCy - P.bar * u), x2: right, y2: still(fromMs, barCy + P.bar * u) };
-    pieces.push(shape(c, `fill:${phase}`, WORK_Z.fill, { x: still(fromMs, cardCentre.x), y: still(fromMs, barCy) }, barPath, phaseColour(c, phase), { clip }, fromMs, drainTo));
-  }
+    pieces.push(shape(c, `fill:${index}`, WORK_Z.fill, { x: still(fromMs, cardCentre.x), y: still(fromMs, barCy) }, barPath, phaseColour(c, beat.phase), { clip }, fromMs, beat.endMs));
+  });
 
   pieces.push(...contextLine(c, { z: WORK_Z.text, cx: cardCentre.x, baseline: top + ctxBaseline, size: P.ctx, maxWidth: inner, enter: introSpan(ph, 0.75, 1), exit: outroSpan(ph, 0, 0.15) }).pieces);
   return finish(c, pieces);
