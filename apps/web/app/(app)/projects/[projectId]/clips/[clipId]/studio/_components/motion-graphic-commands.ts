@@ -1,3 +1,4 @@
+import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import {
   type GraphicFontRole,
   type GraphicTemplateSpec,
@@ -64,6 +65,84 @@ export function newMotionGraphic(input: { id: string; template: GraphicTemplateS
     fonts: {},
     colours: {},
   };
+}
+
+/** A horizontal band of the canvas, percent of its height (0 = top). */
+export interface CanvasBand {
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** What the caption band reads of a planned caption cue. */
+export type CaptionBandLayer = Pick<CompositionCaptionVisualLayer, "activeRange" | "anchor" | "preset" | "block" | "scene">;
+
+/**
+ * Line height of one caption row in em of the preset's `fontSize`, with room for its entrance pop:
+ * a classic line, a Dynamic Style row (hero rows are drawn larger) and a Scene Style row.
+ */
+const CAPTION_ROW_EM = { classic: 1.3, dynamic: 1.5, scene: 1.6 } as const;
+
+/**
+ * Where the captions are drawn while any of `ranges` (composition seconds) plays: the union of the
+ * planned cues shown then, each estimated from its preset (rows × row height of `fontSize` canvas px,
+ * plus its strokes and plate) about its anchor line. Null when no cue shows.
+ */
+export function captionBandDuring(layers: readonly CaptionBandLayer[], ranges: readonly { readonly startSec: number; readonly endSec: number }[], canvasHeight: number): CanvasBand | null {
+  let band: CanvasBand | null = null;
+  for (const layer of layers) {
+    if (!ranges.some((range) => layer.activeRange.startSec < range.endSec && range.startSec < layer.activeRange.endSec)) continue;
+    const { preset } = layer;
+    const kind = preset.scene ? "scene" : preset.dynamic ? "dynamic" : "classic";
+    const rows = layer.block ? Math.max(1, layer.block.rows.length) : kind === "classic" ? 1 : 2;
+    const strokes = preset.outlineWidth + (preset.outerOutlineWidth ?? 0);
+    const plate = preset.backgroundColor ? 0.3 * preset.fontSize : 0;
+    const half = (rows * CAPTION_ROW_EM[kind] * preset.fontSize) / 2 + strokes + plate;
+    const centre = (layer.anchor.yPct / 100) * canvasHeight;
+    const top = ((centre - half) / canvasHeight) * 100;
+    const bottom = ((centre + half) / canvasHeight) * 100;
+    band = band ? { top: Math.min(band.top, top), bottom: Math.max(band.bottom, bottom) } : { top, bottom };
+  }
+  return band;
+}
+
+/** Air between an inserted graphic and the caption band, percent of the canvas height. */
+export const MOTION_GRAPHIC_CAPTION_GAP_PCT = 1.5;
+
+/**
+ * Where a new graphic's centre goes on the vertical axis (percent of the canvas height), given its
+ * rest box at the template's default centre. The default when that box is inside the safe band and
+ * clear of the captions (with `gapPct` of air); else the nearest centre that does both, sitting just
+ * above or just below the captions (or pulled into the safe band where that clears them); else, when
+ * nothing does both, the nearest centre inside the safe band. A box taller than the safe band is
+ * centred on it. The user can drag the graphic anywhere afterwards.
+ */
+export function motionGraphicInsertPlacement(input: {
+  readonly defaultCenterY: number;
+  readonly box: CanvasBand;
+  readonly captions: CanvasBand | null;
+  readonly safe: CanvasBand;
+  readonly gapPct?: number;
+}): number {
+  const { defaultCenterY, box, captions, safe } = input;
+  const gap = input.gapPct ?? MOTION_GRAPHIC_CAPTION_GAP_PCT;
+  const EPS = 1e-6;
+  const height = box.bottom - box.top;
+  const above = defaultCenterY - box.top;
+  const topAt = (centerY: number) => centerY - above;
+  const inSafe = (centerY: number) => topAt(centerY) >= safe.top - EPS && topAt(centerY) + height <= safe.bottom + EPS;
+  const clear = (centerY: number) => !captions || topAt(centerY) + height <= captions.top - gap + EPS || topAt(centerY) >= captions.bottom + gap - EPS;
+  const intoSafe = (centerY: number) => {
+    const room = safe.bottom - safe.top - height;
+    const top = room <= 0 ? safe.top + room / 2 : clamp(topAt(centerY), safe.top, safe.bottom - height);
+    return top + above;
+  };
+  const settle = (centerY: number) => Math.round(clamp(centerY, 0, 100) * 100) / 100;
+  if (inSafe(defaultCenterY) && clear(defaultCenterY)) return settle(defaultCenterY);
+  const candidates = [intoSafe(defaultCenterY)];
+  if (captions) candidates.push(captions.top - gap - height + above, captions.bottom + gap + above);
+  const fits = candidates.filter((centerY) => inSafe(centerY) && clear(centerY));
+  if (fits.length === 0) return settle(intoSafe(defaultCenterY));
+  return settle(fits.reduce((best, centerY) => (Math.abs(centerY - defaultCenterY) < Math.abs(best - defaultCenterY) ? centerY : best)));
 }
 
 /**

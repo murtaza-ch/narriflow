@@ -22,6 +22,8 @@ const studio = {
   clipInfo: { canUseMotionGraphics: true },
   upgradePrompts: { motionGraphics: null as typeof creatorPrompt | null },
   seekTo: mock((_t: number) => {}),
+  captionLayers: [],
+  aspectRatio: "9:16",
 };
 const openUpgrade = mock((_prompt: unknown) => {});
 mock.module("../studio-shell", () => ({ useStudio: () => studio }));
@@ -157,10 +159,12 @@ test("Space and Enter on an entitled tile add the template; Space never plays th
   await mount(<GraphicsPanel />);
   const tile = button(`Add ${template.name}`);
   await press(tile, " ");
+  await until(() => studio.setStudioEdits.mock.calls.length === 1);
   expect(studio.setStudioEdits).toHaveBeenCalledTimes(1);
   expect(studio.selectMotionGraphic).toHaveBeenCalledTimes(1);
   expect(togglePlay).not.toHaveBeenCalled();
   await press(tile, "Enter");
+  await until(() => studio.setStudioEdits.mock.calls.length === 2);
   expect(studio.setStudioEdits).toHaveBeenCalledTimes(2);
   expect(togglePlay).not.toHaveBeenCalled();
   expect(openUpgrade).not.toHaveBeenCalled();
@@ -377,3 +381,8 @@ test("a focused slider keeps its arrows and Home/End: no seeking", async () => {
   for (const name of ["ArrowLeft", "ArrowRight", "Home", "End"]) await key(slider, name);
   expect(shellSeek).not.toHaveBeenCalled();
 });
+
+/** Acts until `done()` holds (an insert awaits the programs before it writes), at most about 3 s. */
+async function until(done: () => boolean) {
+  for (let tries = 0; tries < 150 && !done(); tries++) await act(async () => { await Bun.sleep(20); });
+}

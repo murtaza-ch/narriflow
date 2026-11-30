@@ -117,6 +117,34 @@ function buildMotionGraphicScene(programs: MotionGraphicPrograms, entries: reado
   return { status: "ready", value: { built: { scene, measure, language: null }, boxes } };
 }
 
+/**
+ * The rest box of `graphic` on `canvas` (canvas px), measured once its family program and the faces it
+ * draws have loaded: what the insert placement reads. Null when the programs cannot be downloaded or
+ * the template has no program.
+ */
+export async function motionGraphicRestBox(graphic: StudioMotionGraphic, canvas: MotionGraphicCanvasSize, loader: MotionGraphicProgramsLoader = motionGraphicPrograms): Promise<Box | null> {
+  let programs: MotionGraphicsModule;
+  try {
+    programs = await loader.load();
+  } catch (error) {
+    console.warn(JSON.stringify({ level: "warn", message: "motion graphic programs failed to load for placement", error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
+  const toMs = Math.max(1000, Math.round((graphic.endSec - graphic.startSec) * 1000));
+  const restBox = (measure: Measure) => programs.buildMotionGraphic(graphic, { canvas, measure, fromMs: 0, toMs, zBase: 0, language: null })?.box ?? null;
+  try {
+    const wanted = new Map<string, () => Promise<unknown>>();
+    const box = restBox(canvasMeasure(null, wanted));
+    if (wanted.size === 0) return box;
+    await Promise.all([...wanted.values()].map((load) => load().catch(() => undefined)));
+    return restBox(memoMeasure(canvasMeasure(null, null)));
+  } catch (error) {
+    // Placement is a convenience: a graphic that cannot be measured is added at its default place.
+    console.warn(JSON.stringify({ level: "warn", message: "motion graphic rest box failed", templateId: graphic.templateId, error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
+}
+
 // Builds by key and mode, the most recent few: a drag rebuilds per move and a discarded render must not build twice.
 const builds = new Map<string, BuildResult>();
 const BUILDS_KEPT = 48;

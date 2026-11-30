@@ -30,6 +30,8 @@ const studio = {
   editedTimeMap: { editedDurationSec: 60 },
   clipInfo: { canUseMotionGraphics: true },
   upgradePrompts: { motionGraphics: null },
+  captionLayers: [],
+  aspectRatio: "9:16",
 };
 mock.module("./studio-shell", () => ({ useStudio: () => studio }));
 
@@ -246,6 +248,7 @@ test("right-click selects and offers Duplicate and Delete", async () => {
   const button = (label: string) => [...(menu()?.querySelectorAll("button") ?? [])].find((el) => el.textContent?.includes(label)) as unknown as HTMLButtonElement;
 
   await act(async () => { button("Duplicate").click(); });
+  await until(() => edited().motionGraphics.length === 2);
   const after = edited().motionGraphics;
   expect(after).toHaveLength(2);
   expect(after[1]).toMatchObject({ templateId: "big-number-classic", startSec: 15, endSec: 20 });
@@ -446,3 +449,8 @@ test("a playhead inside an inserted scene is no snap target", async () => {
   });
   expect(edited().motionGraphics[0]!.startSec).toBeCloseTo(5.3, 6);
 });
+
+/** Acts until `done()` holds (an insert awaits the programs before it writes), at most about 3 s. */
+async function until(done: () => boolean) {
+  for (let tries = 0; tries < 150 && !done(); tries++) await act(async () => { await Bun.sleep(20); });
+}

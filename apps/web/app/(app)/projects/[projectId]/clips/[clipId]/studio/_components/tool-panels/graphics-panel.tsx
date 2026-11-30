@@ -29,6 +29,7 @@ import { SettingsSection, ToggleCard } from "@/app/(app)/_shared/settings-fields
 import { EmojiSwitch } from "../emoji/emoji-style-controls";
 import { showGraphicsPanelView, useGraphicsPanelView } from "../graphics-panel-view";
 import { graphemeCount } from "../motion-graphic-commands";
+import { motionGraphicPrograms } from "../motion-graphic-scene";
 import { StudioLockGem } from "../studio-lock-gem";
 import { type MotionGraphicCommands, useMotionGraphicCommands } from "../use-motion-graphic-commands";
 import { ColorField } from "./color-field";
@@ -63,6 +64,11 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
     if (reducedMotion) setPlaying(null);
   }, [reducedMotion]);
   const preview = (id: string, on: boolean) => setPlaying((current) => (on ? (reducedMotion ? null : id) : current === id ? null : current));
+
+  // A tile places its graphic from its built rest box: start downloading the programs with the library.
+  useEffect(() => {
+    if (!commands.locked) motionGraphicPrograms.load().catch(() => undefined);
+  }, [commands.locked]);
 
   // A locked plan's tile opens the upgrade dialog (the command does) and adds nothing.
   const add = (template: GraphicTemplateSpec) => void commands.insert(template.id);

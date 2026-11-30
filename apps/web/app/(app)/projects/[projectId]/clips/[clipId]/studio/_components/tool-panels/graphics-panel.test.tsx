@@ -21,6 +21,13 @@ type Setter = (update: (prev: StudioEdits) => StudioEdits, coalesceKey?: string)
 
 let fields: Record<string, unknown> = {};
 mock.module("../studio-shell", () => ({ useStudio: () => fields }));
+// A graphic's rest box, as the programs would build it: 20% of the frame tall about its centre.
+let restBoxes = true;
+mock.module("../motion-graphic-scene", () => ({
+  motionGraphicPrograms: { peek: () => null, load: async () => ({}) },
+  motionGraphicRestBox: async (graphic: StudioMotionGraphic, canvas: { width: number; height: number }) =>
+    restBoxes ? { x1: 0, x2: canvas.width, y1: ((graphic.centerY - 10) / 100) * canvas.height, y2: ((graphic.centerY + 10) / 100) * canvas.height } : null,
+}));
 
 const { useMotionGraphicCommands } = await import("../use-motion-graphic-commands");
 const { GraphicsPanel, GraphicsLibrary } = await import("./graphics-panel");
@@ -33,7 +40,7 @@ const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use moti
  * (`applyUnifiedEditorAction`, which refuses a document the schema rejects), and every write,
  * coalesce end and selection is logged.
  */
-function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number } = {}) {
+function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number; captionLayers?: unknown[] } = {}) {
   let history = createUnifiedEditorHistory(
     editorDocumentSchema.parse({
       version: 1,
@@ -72,6 +79,8 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true },
     upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null },
     seekTo: (time: number) => log.push(`seek:${time}`),
+    captionLayers: options.captionLayers ?? [],
+    aspectRatio: "9:16",
   };
   let commands: ReturnType<typeof useMotionGraphicCommands> | null = null;
   function Probe() {
@@ -93,26 +102,26 @@ const template = motionGraphicTemplates[0]!;
 const placed = (templateId: string, overrides: Partial<StudioMotionGraphic> = {}) => studioMotionGraphicSchema.parse({ id: "g1", templateId, startSec: 2, endSec: 6, ...overrides });
 
 describe("Motion Graphic commands in the Studio", () => {
-  test("a tile adds the template at the playhead and selects it", () => {
+  test("a tile adds the template at the playhead and selects it", async () => {
     const { commands, log, edits } = studio({ playhead: 3 });
-    const outcome = commands.insert(template.id);
+    const outcome = await commands.insert(template.id);
     expect(outcome.kind).toBe("added");
     const [added] = edits().motionGraphics;
     expect(added).toMatchObject({ templateId: template.id, startSec: 3 });
     expect(log).toEqual(["edit:-", `select:${added!.id}`]);
   });
 
-  test("without the plan feature a tile opens the upgrade and adds nothing", () => {
+  test("without the plan feature a tile opens the upgrade and adds nothing", async () => {
     const { commands, log, edits } = studio({ canUseMotionGraphics: false });
     expect(commands.locked).toBe(true);
-    expect(commands.insert(template.id)).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(await commands.insert(template.id)).toEqual({ kind: "upgrade", prompt: creatorPrompt });
     expect(edits().motionGraphics).toEqual([]);
     expect(log).toEqual([]);
   });
 
-  test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", () => {
+  test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", async () => {
     const { commands, log, edits } = studio({ graphics: [placed(template.id)], selected: "g1", canUseMotionGraphics: false });
-    expect(commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: creatorPrompt });
+    expect(await commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: creatorPrompt });
     expect(edits().motionGraphics).toHaveLength(1);
     expect(log).toEqual([]);
     commands.update("g1", { hideCaptions: true });
@@ -121,12 +130,46 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(log).toEqual(["edit:-", "remove:g1"]);
   });
 
-  test("a full clip adds nothing; an unknown template adds nothing", () => {
+  test("a full clip adds nothing; an unknown template adds nothing", async () => {
     const full = Array.from({ length: 20 }, (_, index) => placed(template.id, { id: `g${index}` }));
     const { commands, edits } = studio({ graphics: full });
-    expect(commands.insert(template.id).kind).toBe("full");
+    expect((await commands.insert(template.id)).kind).toBe("full");
     expect(edits().motionGraphics).toHaveLength(20);
-    expect(studio().commands.insert("no-such-template").kind).toBe("unavailable");
+    expect((await studio().commands.insert("no-such-template")).kind).toBe("unavailable");
+  });
+
+  test("a new graphic is moved clear of the captions shown during its span and into the safe band; without a rest box it keeps its place", async () => {
+    // Bold Pop cues at 72% for the whole clip on a 1920 px tall frame.
+    const cue = { activeRange: { startSec: 0, endSec: 30 }, anchor: { xPct: 50, yPct: 72 }, preset: captionPresetSchema.parse({}) };
+    const lowerThird = motionGraphicTemplates.find((candidate) => candidate.defaults.centerY === 68)!;
+    const over = studio({ captionLayers: [cue] });
+    await over.commands.insert(lowerThird.id);
+    const moved = over.edits().motionGraphics[0]!;
+    const captionTop = 72 - ((1.3 * 84) / 2 + 7) / 19.2;
+    // Its box (centre ± 10%) ends a 1.5% gap above the captions.
+    expect(moved.centerY + 10).toBeCloseTo(captionTop - 1.5, 1);
+    expect(over.log).toEqual(["edit:-", `select:${moved.id}`]);
+
+    // A duplicate later in the clip is placed again from the original's place; one at the same time is a plain copy.
+    const again = studio({ graphics: [moved], captionLayers: [cue] });
+    await again.commands.duplicate(moved.id);
+    const copy = again.edits().motionGraphics[1]!;
+    expect(copy.startSec).toBe(moved.endSec);
+    expect(copy.centerY).toBeCloseTo(moved.centerY, 1);
+
+    // Without captions only the 9:16 safe band applies: the box (to 78%) rises to end at 72.5%.
+    const clear = studio();
+    await clear.commands.insert(lowerThird.id);
+    expect(clear.edits().motionGraphics[0]!.centerY).toBeCloseTo(72.5 - 10, 1);
+
+    restBoxes = false;
+    try {
+      const unbuilt = studio({ captionLayers: [cue] });
+      await unbuilt.commands.insert(lowerThird.id);
+      expect(unbuilt.edits().motionGraphics[0]!.centerY).toBe(lowerThird.defaults.centerY);
+    } finally {
+      restBoxes = true;
+    }
   });
 
   test("a field edit burst is one coalesced step per field; a colour drag likewise; fonts are discrete", () => {
@@ -139,14 +182,14 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(edits().motionGraphics[0]).toMatchObject({ fields: { label: "ab" }, colours: { background: "#000000" }, fonts: { title: "Inter" } });
   });
 
-  test("retime clamps to the clip and keeps 1 s; duplicate selects the copy after the original", () => {
+  test("retime clamps to the clip and keeps 1 s; duplicate selects the copy after the original", async () => {
     const trimmed = studio({ graphics: [placed(template.id)] });
     trimmed.commands.retime("g1", { kind: "end", sec: 2.1 }, "trim");
     expect(trimmed.edits().motionGraphics[0]).toMatchObject({ startSec: 2, endSec: 3 });
     expect(trimmed.log).toEqual(["edit:motion-graphic-retime-trim-g1"]);
 
     const { commands, log, edits } = studio({ graphics: [placed(template.id)], playhead: 0 });
-    commands.duplicate("g1");
+    await commands.duplicate("g1");
     const copy = edits().motionGraphics[1]!;
     expect(copy).toMatchObject({ startSec: 6, endSec: 10 });
     // The copy is off screen at the playhead: it seeks there.
@@ -292,7 +335,7 @@ describe("Graphics panel", () => {
   });
 
   test("on a plan without graphics every tile shows the upgrade gem", () => {
-    const html = render(<GraphicsLibrary commands={{ insert: () => ({ kind: "upgrade", prompt: creatorPrompt }), locked: true, upgradePrompt: creatorPrompt }} />);
+    const html = render(<GraphicsLibrary commands={{ insert: async () => ({ kind: "upgrade", prompt: creatorPrompt }), locked: true, upgradePrompt: creatorPrompt }} />);
     expect(html.split(`(needs ${PLAN_CATALOG.creator.name})`).length - 1).toBe(motionGraphicTemplates.length);
   });
 

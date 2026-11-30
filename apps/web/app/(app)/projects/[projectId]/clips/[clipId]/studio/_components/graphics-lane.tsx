@@ -250,7 +250,7 @@ export function GraphicsLane({ left, top, width, height, rows, pxPerSec, guideTo
         onClose={() => setMenu(null)}
         onDuplicate={(id) => {
           setMenu(null);
-          duplicate(id);
+          void duplicate(id);
         }}
         onDelete={(id) => {
           setMenu(null);

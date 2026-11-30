@@ -9,16 +9,20 @@
 
 import { useCallback } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
+import { platformSafeBand } from "@/lib/platform-safe-zones";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
+import { motionGraphicRestBox } from "./motion-graphic-scene";
 import {
   MAX_MOTION_GRAPHICS,
+  captionBandDuring,
   type MotionGraphicPatch,
   type MotionGraphicRetime,
   duplicateMotionGraphic,
   fitMotionGraphicFieldText,
+  motionGraphicInsertPlacement,
   newMotionGraphic,
   patchMotionGraphic,
   retimeMotionGraphic,
@@ -52,9 +56,11 @@ export function useMotionGraphicCommands() {
     clipInfo,
     upgradePrompts,
     seekTo,
+    captionLayers,
+    aspectRatio,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "aspectRatio",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -97,9 +103,44 @@ export function useMotionGraphicCommands() {
     [selectMotionGraphic, graphics, show],
   );
 
-  /** A library tile: adds the template at the playhead and selects it, unless the plan locks graphics. */
+  /**
+   * `graphic` moved up or down so its rest box clears the captions shown during its span and stays in
+   * the platform-safe band of the previewed target (`motionGraphicInsertPlacement`); unmoved when its
+   * program cannot load.
+   */
+  const placeClearOfCaptions = useCallback(
+    async (graphic: StudioMotionGraphic): Promise<StudioMotionGraphic> => {
+      const option = clipAspectRatioOptions.find((candidate) => candidate.value === aspectRatio) ?? clipAspectRatioOptions[0]!;
+      const canvas = { width: option.width, height: option.height };
+      const box = await motionGraphicRestBox(graphic, canvas);
+      if (!box) return graphic;
+      const captions = graphic.hideCaptions ? null : captionBandDuring(captionLayers, baseEditedRangeToComposite(graphic.startSec, graphic.endSec), canvas.height);
+      const safe = platformSafeBand(aspectRatio);
+      const centerY = motionGraphicInsertPlacement({
+        defaultCenterY: graphic.centerY,
+        box: { top: (box.y1 / canvas.height) * 100, bottom: (box.y2 / canvas.height) * 100 },
+        captions,
+        safe: { top: safe.top * 100, bottom: safe.bottom * 100 },
+      });
+      return { ...graphic, centerY };
+    },
+    [aspectRatio, captionLayers, baseEditedRangeToComposite],
+  );
+
+  /** Adds `graphic` (unless the clip filled up meanwhile), selects it and brings it on screen. */
+  const add = useCallback(
+    (graphic: StudioMotionGraphic): MotionGraphicInsertOutcome => {
+      write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, graphic]));
+      selectMotionGraphic(graphic.id);
+      show(graphic);
+      return { kind: "added", id: graphic.id };
+    },
+    [write, selectMotionGraphic, show],
+  );
+
+  /** A library tile: adds the template at the playhead, clear of the captions, and selects it, unless the plan locks graphics. */
   const insert = useCallback(
-    (templateId: string): MotionGraphicInsertOutcome => {
+    async (templateId: string): Promise<MotionGraphicInsertOutcome> => {
       if (locked) return refuseAdding();
       const template = findMotionGraphicTemplate(templateId);
       if (!template) return { kind: "unavailable" };
@@ -110,17 +151,17 @@ export function useMotionGraphicCommands() {
       const playheadSec = compositeToBaseEdited(playbackClock.getSnapshot());
       const graphic = newMotionGraphic({ id: crypto.randomUUID(), template, playheadSec, clipDurationSec });
       if (!graphic) return { kind: "unavailable" };
-      write((list) => [...list, graphic]);
-      selectMotionGraphic(graphic.id);
-      show(graphic);
-      return { kind: "added", id: graphic.id };
+      return add(await placeClearOfCaptions(graphic));
     },
-    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, atCap, compositeToBaseEdited, playbackClock, clipDurationSec, add, placeClearOfCaptions],
   );
 
-  /** A copy right after the original (or stacked); the same plan lock as adding a template. */
+  /**
+   * A copy right after the original (or stacked); the same plan lock as adding a template. A copy at
+   * another time is placed clear of the captions there, starting from the original's place.
+   */
   const duplicate = useCallback(
-    (id: string): MotionGraphicInsertOutcome => {
+    async (id: string): Promise<MotionGraphicInsertOutcome> => {
       if (locked) return refuseAdding();
       const graphic = graphics.find((candidate) => candidate.id === id);
       if (!graphic) return { kind: "unavailable" };
@@ -129,12 +170,9 @@ export function useMotionGraphicCommands() {
         return { kind: "full" };
       }
       const copy = duplicateMotionGraphic(graphic, crypto.randomUUID(), clipDurationSec);
-      write((list) => [...list, copy]);
-      selectMotionGraphic(copy.id);
-      show(copy);
-      return { kind: "added", id: copy.id };
+      return add(copy.startSec === graphic.startSec ? copy : await placeClearOfCaptions(copy));
     },
-    [locked, refuseAdding, graphics, atCap, clipDurationSec, write, selectMotionGraphic, show],
+    [locked, refuseAdding, graphics, atCap, clipDurationSec, add, placeClearOfCaptions],
   );
 
   /** A timeline move or trim; a drag passes its gesture name to coalesce and ends it on release. */
