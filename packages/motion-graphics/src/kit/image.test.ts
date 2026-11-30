@@ -51,10 +51,23 @@ describe("images topmost (imageOverdrawAt)", () => {
   });
 
   test("a later piece over the image is refused (the export composites the image over it)", () => {
-    expect(imageOverdrawAt([image, square("badge", 3, 320)], 500, measure)).toContain("badge paints over the image");
-    // Equal z: array order decides, as in both painters.
-    expect(imageOverdrawAt([image, square("badge", 2, 320)], 500, measure)).toContain("badge");
+    expect(imageOverdrawAt([image, square("badge", 3, 320)], 500, measure)).toContain("badge fill paints over the image");
+    // Equal z: the paint plan puts an image on sub-layer 7, over that z's fills (5) and strokes (6), whatever the array
+    // order, and the export composites it over every vector layer: both paint the image on top, so this complies.
+    expect(imageOverdrawAt([image, square("badge", 2, 320)], 500, measure)).toBeNull();
     expect(imageOverdrawAt([square("under", 2, 320), image], 500, measure)).toBeNull();
+  });
+
+  test("real paint-layer keys decide: an equal-z stroke stays under the image, a higher-z stroke over it is refused", () => {
+    const ring = (z: number): Piece => ({
+      id: `ring-${z}`, kind: "shape", z, fromMs: 0, toMs: 1000, track: { x: [[0, 300]], y: [[0, 400]] },
+      // Its stroke band runs along the image's edge (the image window is 80 x 80 on the same centre).
+      path: [["M", -40, -40], ["L", 40, -40], ["L", 40, 40], ["L", -40, 40], ["Z"]], stroke: { widthPx: 24, colour: "#FFFFFF" },
+    });
+    // Same z, later in the array: its stroke (sub 6) is still under the image (sub 7).
+    expect(imageOverdrawAt([image, ring(2)], 500, measure)).toBeNull();
+    // A higher z paints over the image in the Studio, while the export composites the image over it.
+    expect(imageOverdrawAt([image, ring(3)], 500, measure)).toContain("ring-3 stroke paints over the image");
   });
 });
 

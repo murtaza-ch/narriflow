@@ -16,3 +16,5 @@ export * from "./scene";
 export * from "./shapes";
 export * from "./sheet";
 export * from "./text-layer";
+export * from "./paint-probes";
+export * from "./paint-plan";

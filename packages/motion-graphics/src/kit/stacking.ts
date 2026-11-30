@@ -1,4 +1,4 @@
-import { evaluatePiece, type Measure, type PathCmd, type Piece, type PiecePose, SCENE_PERSPECTIVE_PX } from "@narriflow/caption-scene";
+import { comparePaintOrder, evaluatePiece, type Measure, paintDrawn, paintLayerAlphas, paintLayerBlur, paintLayers, paintOrderKey, type PathCmd, type Piece, type PiecePose, SCENE_PERSPECTIVE_PX } from "@narriflow/caption-scene";
 
 /**
  * The no-stacked-translucency rule (spec 2.7: "no group opacity in the engine; never overlap
@@ -6,17 +6,15 @@ import { evaluatePiece, type Measure, type PathCmd, type Piece, type PiecePose, 
  * `sceneEvents` in apps/media/src/caption-scene-ass.ts and the Studio's caption-scene-painter.tsx).
  * Every family is checked with it at every 60 fps instant (conformance.test.ts).
  *
- * PAINT LAYERS. A piece is drawn when it is live, its opacity `o` > 0.002 and |sx|, |sy| ≥ 1e-4. It
- * paints, in this order: each shadow; then a shape's fill (if `fill`) and then its stroke (if
- * `stroke`); or a text piece's one main layer (glyph fill plus its outline).
+ * PAINT LAYERS, ORDER AND ALPHA come from the shared paint plan (`@narriflow/caption-scene` paint-plan.ts), which
+ * both renderers paint (the Studio mirrors libass since motion graphics ticket 11). A piece draws when `paintDrawn`
+ * says so (opacity > 0.002, |sx|, |sy| ≥ 1e-4, no empty or reversed rectangular clip). It paints each shadow, then a
+ * shape's fill and stroke, or a text piece's one main layer; layers are painted by `z × 10 + sub-layer` (shadow
+ * 0..4, fill 5, stroke 6), then piece order, then layer order.
  *
- * ALPHA. A layer is PARTLY TRANSPARENT when any part of it has an effective alpha strictly between
- * 0.02 and 0.98:
- * - shape fill `o × fill.alpha`; shape stroke `o × stroke.alpha`;
- * - shape shadow `o × shadow.alpha` (Studio) and `o × shadow.alpha × fill.alpha` (worker; the stroke's
- *   alpha for a shape with no fill); both are tested;
- * - text main: glyphs `o × fillAlpha` (when > 0) and outline `o × stroke.alpha` (when stroked);
- * - text shadow: glyphs `o × shadow.alpha × fillAlpha` (when > 0) and outline `o × shadow.alpha`.
+ * A layer is PARTLY TRANSPARENT when any part of it (`paintLayerAlphas`: glyph or shape fill, outline) times the
+ * piece's opacity is strictly between 0.02 and 0.98. A shape's shadow carries its fill's alpha (its stroke's without
+ * a fill); a text shadow's glyphs carry `fillAlpha`.
  *
  * EXTENT, as convex polygons in canvas px. Local geometry, relative to the piece's anchor:
  * - shape fill: the convex hull of each subpath's control points (a Bézier lies inside its control
@@ -34,30 +32,9 @@ import { evaluatePiece, type Measure, type PathCmd, type Piece, type PiecePose, 
  * the piece's clip when that clip is an axis-aligned canvas rectangle (a rounded or inverse clip is
  * ignored, which only enlarges the extent).
  *
- * PAINT ORDER differs between the renderers for pieces of equal z: the Studio paints piece by piece
- * (z, then array order) with each piece's layers together; the worker sorts events by
- * `z × 10 + sub` (shadow 0..4, fill 5, stroke 6), so every shadow of equal-z pieces goes under every
- * fill. The rule holds under both orders.
- *
- * THE TWO RENDERER DISAGREEMENTS (left as they are: changing either would shift shipped caption output):
- * 1. Equal-z order. Worker: apps/media/src/caption-scene-ass.ts:679 (`layer: piece.z * 10 + layer.sub`)
- *    sorted at :706, so all shadows of equal-z pieces paint under all their fills and strokes.
- *    Studio: apps/web/app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter.tsx:487
- *    sorts pieces by (z, index) and paints each piece's layers (from `layersOf`, :239) together.
- * 2. Shape shadow alpha. Worker: caption-scene-ass.ts:667 multiplies a shape's shadow alpha by its fill
- *    alpha (its stroke alpha when it has no fill). Studio: caption-scene-painter.tsx:240 uses
- *    `shadow.alpha` alone.
- *
- * PARITY GUARDS (`parityBreachAt`), so every Motion Graphic paints the same in both renderers:
- * - EQUAL-Z: at an instant, two drawn pieces with the same z whose painted extents overlap (the union
- *   of their layer polygons above, area above 1 px²) must both have no shadows. Programs give
- *   overlapping shadowed pieces distinct z.
- * - SHAPE SHADOW: a drawn shape piece with shadows has fill alpha 1 (stroke alpha 1 when it has no
- *   fill), so the worker's multiplication changes nothing.
- *
  * THE RULE: two partly transparent layers of DIFFERENT pieces may not overlap, the overlap being the
  * exact intersection of their convex polygons with an area above 1 px² (so extents that only touch
- * pass), unless, in BOTH paint orders, one OPAQUE COVER lies between them and contains the whole
+ * pass), unless one OPAQUE COVER lies between them in the paint order and contains the whole
  * overlap. A cover is a shape's fill layer with `o × fill.alpha ≥ 0.98`, no blur, no clip and no 3D
  * turn; containment is exact against its path flattened at 24 chords per curve (nonzero rule, so
  * rounded corners and holes count): every vertex of the overlap, shrunk 0.25 px, lies inside the
@@ -231,68 +208,52 @@ function place(polygons: readonly Polygon[], piece: Piece, pose: PiecePose): Pol
 interface Layer {
   readonly piece: number;
   readonly what: string;
-  /** Effective alphas of its parts (both renderers' where they differ). */
+  /** Effective alphas of its parts (glyph or shape fill, outline), times the piece's opacity. */
   readonly alphas: readonly number[];
-  /** Studio order: (piece rank, layer index). */
-  readonly studio: readonly [number, number];
-  /** Worker order: (z, sub, piece index, layer index). */
-  readonly worker: readonly [number, number, number, number];
+  /** Its place in the paint order (`paintOrderKey`). */
+  readonly order: readonly number[];
   readonly cover: boolean;
   polygons(): Polygon[];
 }
 
-const before = (a: readonly number[], b: readonly number[]) => {
-  for (let at = 0; at < a.length; at++) if (a[at] !== b[at]) return a[at]! < b[at]!;
-  return false;
-};
+const before = (a: readonly number[], b: readonly number[]) => comparePaintOrder(a, b) < 0;
 
-function layersOf(piece: Piece, index: number, rank: number, t: number, measure: Measure): Layer[] {
+function layersOf(piece: Piece, index: number, t: number, measure: Measure): Layer[] {
   const pose = evaluatePiece(piece, t);
-  if (!pose.visible || pose.o <= 0.002 || Math.abs(pose.sx) < 1e-4 || Math.abs(pose.sy) < 1e-4) return [];
+  if (!paintDrawn(pose)) return [];
   const clip = pose.clip;
-  if (clip && !clip.inverse && (clip.x2 <= clip.x1 || clip.y2 <= clip.y1)) return [];
   const rectClip = clip && !clip.inverse && clip.radius === undefined ? rectangle(Math.min(clip.x1, clip.x2), Math.min(clip.y1, clip.y2), Math.max(clip.x1, clip.x2), Math.max(clip.y1, clip.y2)) : null;
-  const o = pose.o;
-  if (piece.kind === "image") {
-    // One layer: the picture over its window, at the track's opacity.
-    const window = () => [rectangle(-piece.width / 2, -piece.height / 2, piece.width / 2, piece.height / 2)];
-    const placed = () => place(window(), piece, pose).filter((polygon) => polygon.length >= 3 && Math.abs(area(polygon)) > 0);
-    return [{ piece: index, what: "image", alphas: [pose.o], studio: [rank, 0], worker: [piece.z, 7, index, 0], cover: false, polygons: placed }];
-  }
   const shape = piece.kind === "shape" ? piece : null;
   const text = piece.kind === "text" ? piece : null;
-  const fillAlpha = text ? (text.fillAlpha ?? 1) : (shape?.fill?.alpha ?? 1);
-  const strokeAlpha = (shape ?? text)?.stroke?.alpha ?? 1;
   const own = (): Polygon[] => (text ? [textBox(text, measure)] : shape!.fill ? fillPolygons(shape!.path) : strokePolygons(shape!.path, shape!.stroke?.widthPx ?? 0));
   const finish = (local: () => Polygon[], sigma: number) => () => {
     const placed = place(local(), piece, pose).map((polygon) => grow(polygon, 3 * sigma));
     return (rectClip ? placed.map((polygon) => intersectConvex(polygon, rectClip)) : placed).filter((polygon) => polygon.length >= 3 && Math.abs(area(polygon)) > 0);
   };
-  const layers: Layer[] = [];
-  let layer = 0;
-  (piece.shadows ?? []).forEach((shadow, at) => {
-    const alphas = text
-      ? [...(fillAlpha > 0 ? [o * shadow.alpha * fillAlpha] : []), ...(text.stroke ? [o * shadow.alpha] : [])]
-      : [o * shadow.alpha, o * shadow.alpha * (shape!.fill ? fillAlpha : strokeAlpha)];
-    const moved = () => own().map((polygon) => polygon.map(([x, y]) => [x + shadow.dx, y + shadow.dy] as Point));
-    layers.push({ piece: index, what: `shadow ${at}`, alphas, studio: [rank, layer], worker: [piece.z, Math.min(at, 4), index, layer], cover: false, polygons: finish(moved, Math.hypot(pose.blur, shadow.blur)) });
-    layer++;
-  });
-  if (shape) {
-    if (shape.fill) {
-      const alpha = o * fillAlpha;
-      const cover = alpha >= OPAQUE && pose.blur === 0 && !clip && pose.rx === 0 && pose.ry === 0;
-      layers.push({ piece: index, what: "fill", alphas: [alpha], studio: [rank, layer], worker: [piece.z, 5, index, layer], cover, polygons: finish(() => fillPolygons(shape.path), pose.blur) });
-      layer++;
-    }
-    if (shape.stroke && shape.stroke.widthPx > 0) {
-      layers.push({ piece: index, what: "stroke", alphas: [o * strokeAlpha], studio: [rank, layer], worker: [piece.z, 6, index, layer], cover: false, polygons: finish(() => strokePolygons(shape.path, shape.stroke!.widthPx), pose.blur) });
-    }
-  } else {
-    const alphas = [...(fillAlpha > 0 ? [o * fillAlpha] : []), ...(text!.stroke ? [o * strokeAlpha] : [])];
-    layers.push({ piece: index, what: "text", alphas, studio: [rank, layer], worker: [piece.z, 5, index, layer], cover: false, polygons: finish(own, pose.blur) });
+  if (piece.kind === "image") {
+    // One layer: the picture over its window, at the track's opacity (no shadow, stroke, clip or blur).
+    const layer = paintLayers(piece)[0]!;
+    const window = () => [rectangle(-piece.width / 2, -piece.height / 2, piece.width / 2, piece.height / 2)];
+    return [{ piece: index, what: "image", alphas: [pose.o], order: paintOrderKey(piece, index, 0, layer), cover: false, polygons: finish(window, 0) }];
   }
-  return layers;
+  return paintLayers(piece).flatMap((layer, layerIndex): Layer[] => {
+    const { fill, outline } = paintLayerAlphas(piece, layer);
+    const alphas = [fill, outline].filter((alpha): alpha is number => alpha !== null).map((alpha) => alpha * pose.o);
+    const order = paintOrderKey(piece, index, layerIndex, layer);
+    const sigma = paintLayerBlur(piece, layer, pose);
+    if (layer.kind === "shadow") {
+      const shadow = piece.shadows![layer.shadowIndex!]!;
+      const moved = () => own().map((polygon) => polygon.map(([x, y]) => [x + shadow.dx, y + shadow.dy] as Point));
+      return [{ piece: index, what: `shadow ${layer.shadowIndex}`, alphas, order, cover: false, polygons: finish(moved, sigma) }];
+    }
+    if (text) return [{ piece: index, what: "text", alphas, order, cover: false, polygons: finish(own, sigma) }];
+    if (layer.kind === "fill") {
+      const cover = (alphas[0] ?? 0) >= OPAQUE && pose.blur === 0 && !clip && pose.rx === 0 && pose.ry === 0;
+      return [{ piece: index, what: "fill", alphas, order, cover, polygons: finish(() => fillPolygons(shape!.path), sigma) }];
+    }
+    if (!shape!.stroke || shape!.stroke.widthPx <= 0) return [];
+    return [{ piece: index, what: "stroke", alphas, order, cover: false, polygons: finish(() => strokePolygons(shape!.path, shape!.stroke!.widthPx), sigma) }];
+  });
 }
 
 // ─── Cover containment ──────────────────────────────────────────────────────
@@ -374,8 +335,7 @@ const partlyTransparent = (layer: Layer) => layer.alphas.some((alpha) => alpha >
 
 /** The first breach of the rule above at instant `t`, described, or null when the pieces comply. */
 export function translucentStackAt(pieces: readonly Piece[], t: number, measure: Measure): string | null {
-  const ranks = pieces.map((_, index) => index).sort((a, b) => pieces[a]!.z - pieces[b]!.z || a - b);
-  const layers = ranks.flatMap((index, rank) => layersOf(pieces[index]!, index, rank, t, measure));
+  const layers = pieces.flatMap((piece, index) => layersOf(piece, index, t, measure));
   const translucent = layers.filter(partlyTransparent);
   if (translucent.length < 2) return null;
   const polygons = new Map<Layer, Polygon[]>();
@@ -408,12 +368,10 @@ export function translucentStackAt(pieces: readonly Piece[], t: number, measure:
         for (const q of polygonsOf(second)) {
           const overlap = intersectConvex(p, q);
           if (overlap.length < 3 || Math.abs(area(overlap)) <= 1) continue;
-          for (const order of ["studio", "worker"] as const) {
-            const [lower, upper] = before(first[order], second[order]) ? [first, second] : [second, first];
-            const covered = covers.some((cover) => cover.piece !== upper.piece && before(lower[order], cover[order]) && before(cover[order], upper[order]) && contains(ringsOf(cover), overlap));
-            if (!covered) {
-              return `${pieces[lower.piece]!.id} ${lower.what} under ${pieces[upper.piece]!.id} ${upper.what}: both partly transparent over ${Math.round(Math.abs(area(overlap)))} px² with no opaque cover between (${order} order)`;
-            }
+          const [lower, upper] = before(first.order, second.order) ? [first, second] : [second, first];
+          const covered = covers.some((cover) => cover.piece !== upper.piece && before(lower.order, cover.order) && before(cover.order, upper.order) && contains(ringsOf(cover), overlap));
+          if (!covered) {
+            return `${pieces[lower.piece]!.id} ${lower.what} under ${pieces[upper.piece]!.id} ${upper.what}: both partly transparent over ${Math.round(Math.abs(area(overlap)))} px² with no opaque cover between`;
           }
         }
       }
@@ -422,76 +380,38 @@ export function translucentStackAt(pieces: readonly Piece[], t: number, measure:
   return null;
 }
 
-// ─── Parity guards ──────────────────────────────────────────────────────────
-
-/**
- * The first breach of the two parity guards (see the head of this file) at instant `t`, or null:
- * equal-z pieces that overlap while either has a shadow, or a shadowed shape whose fill (or stroke)
- * alpha is not 1.
- */
-export function parityBreachAt(pieces: readonly Piece[], t: number, measure: Measure): string | null {
-  const drawn = pieces.flatMap((piece, index) => {
-    const layers = layersOf(piece, index, index, t, measure);
-    return layers.length > 0 ? [{ piece, layers }] : [];
-  });
-  for (const { piece } of drawn) {
-    if (piece.kind !== "shape" || !piece.shadows?.length) continue;
-    const alpha = piece.fill ? (piece.fill.alpha ?? 1) : (piece.stroke?.alpha ?? 1);
-    if (alpha !== 1) return `${piece.id} casts a shadow with ${piece.fill ? "fill" : "stroke"} alpha ${alpha}: the renderers shade it differently`;
-  }
-  const extent = new Map<Piece, Polygon[]>();
-  const extentOf = (entry: (typeof drawn)[number]) => {
-    let found = extent.get(entry.piece);
-    if (!found) {
-      found = entry.layers.flatMap((layer) => layer.polygons()).map((polygon) => (area(polygon) < 0 ? [...polygon].reverse() : polygon));
-      extent.set(entry.piece, found);
-    }
-    return found;
-  };
-  for (let a = 0; a < drawn.length; a++) {
-    for (let b = a + 1; b < drawn.length; b++) {
-      const first = drawn[a]!;
-      const second = drawn[b]!;
-      if (first.piece.z !== second.piece.z || !(first.piece.shadows?.length || second.piece.shadows?.length)) continue;
-      const overlaps = extentOf(first).some((p) => extentOf(second).some((q) => {
-        const overlap = intersectConvex(p, q);
-        return overlap.length >= 3 && Math.abs(area(overlap)) > 1;
-      }));
-      if (overlaps) return `${first.piece.id} and ${second.piece.id} share z ${first.piece.z}, overlap and one casts a shadow: the renderers stack them differently`;
-    }
-  }
-  return null;
-}
-
 // ─── Images topmost ─────────────────────────────────────────────────────────
 
 /**
- * The first piece at instant `t` that paints over an image of its graphic, described, or null (spec 2.6:
- * images are topmost within their graphic). The worker composites a graphic's images after all of its
- * vector pieces (FFmpeg `overlay` after the graphic's `ass=` run), while the Studio paints by z: they agree
- * exactly when no vector piece that paints later than an image (higher z, or equal z later in the array)
- * overlaps it. Extents are the painted polygons above (shadows and blur included), overlap > 1 px².
- * Pass one graphic's pieces: a later graphic covers an earlier one's images in both renderers.
+ * The first vector layer at instant `t` that paints over an image of its graphic, described, or null (spec 2.6: images
+ * are topmost within their graphic). The worker composites a graphic's images over every vector layer of it (FFmpeg
+ * `overlay` after the graphic's `ass=` run); the Studio paints the shared paint plan, where an image is sub-layer 7 of
+ * its z. They agree exactly when no vector layer later than an image in the paint order (`paintOrderKey`: a higher z,
+ * whatever its sub-layer) overlaps it. Extents are the painted polygons above (shadows and blur included), overlap
+ * > 1 px². Pass one graphic's pieces: a later graphic covers an earlier one's images in both renderers.
  */
 export function imageOverdrawAt(pieces: readonly Piece[], t: number, measure: Measure): string | null {
-  const drawn = pieces.flatMap((piece, index) => {
-    const layers = layersOf(piece, index, index, t, measure);
-    return layers.length > 0 ? [{ piece, index, layers }] : [];
-  });
-  const extentOf = (entry: (typeof drawn)[number]) => entry.layers.flatMap((layer) => layer.polygons()).map((polygon) => (area(polygon) < 0 ? [...polygon].reverse() : polygon));
-  for (const image of drawn) {
-    if (image.piece.kind !== "image") continue;
-    const under = extentOf(image);
-    for (const other of drawn) {
-      if (other.piece.kind === "image") continue;
-      const later = other.piece.z > image.piece.z || (other.piece.z === image.piece.z && other.index > image.index);
-      if (!later) continue;
-      const overlaps = extentOf(other).some((p) => under.some((q) => {
+  const layers = pieces.flatMap((piece, index) => layersOf(piece, index, t, measure));
+  const normalised = new Map<Layer, Polygon[]>();
+  const polygonsOf = (layer: Layer) => {
+    let found = normalised.get(layer);
+    if (!found) {
+      found = layer.polygons().map((polygon) => (area(polygon) < 0 ? [...polygon].reverse() : polygon));
+      normalised.set(layer, found);
+    }
+    return found;
+  };
+  for (const image of layers) {
+    if (pieces[image.piece]!.kind !== "image") continue;
+    for (const other of layers) {
+      if (pieces[other.piece]!.kind === "image" || !before(image.order, other.order)) continue;
+      const overlaps = polygonsOf(other).some((p) => polygonsOf(image).some((q) => {
         const overlap = intersectConvex(p, q);
         return overlap.length >= 3 && Math.abs(area(overlap)) > 1;
       }));
-      if (overlaps) return `${other.piece.id} paints over the image ${image.piece.id}: images are topmost in their graphic (the export composites them over every vector piece)`;
+      if (overlaps) return `${pieces[other.piece]!.id} ${other.what} paints over the image ${pieces[image.piece]!.id}: images are topmost in their graphic (the export composites them over every vector layer)`;
     }
   }
   return null;
 }
+

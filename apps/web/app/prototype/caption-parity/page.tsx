@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { notFound } from "next/navigation";
 import manifest from "../../../../../packages/composition-plan/src/__fixtures__/dynamic-captions/manifest.json";
 import { CAPTION_SCENE_NAMES, type CaptionSceneName } from "@narriflow/validators";
-import { CaptionParity, DynamicCaptionParity, RealSceneParity, SceneParity, SheetParity, type DynamicCaptionCase } from "./caption-parity";
+import { CaptionParity, DynamicCaptionParity, GraphicParity, ProbeParity, RealSceneParity, SceneParity, SheetParity, type DynamicCaptionCase } from "./caption-parity";
 import { SCENE_EDGE_DEMOS, type SceneEdgeDemo } from "@narriflow/caption-scene";
 
 export const metadata = {
@@ -28,6 +28,10 @@ export const metadata = {
 //     time. `bg=frame` paints over renders/bg/<t>.png (the clip's frame rendered without captions), else flat grey.
 //   ?sheet=1&t=<ms>
 //     the primitives sheet (`primitivesSheet`) on a 1080x2400 canvas, over flat grey.
+//   ?probe=1&t=<ms>
+//     the paint-parity probes (`paintProbesScene`) on 1080x1920 over flat grey (`painter-parity.ts`).
+//   ?graphic=<template id>&t=<ms>[&duration=<ms>][&size=WxH][&fields=<json>]
+//     one Motion Graphic template at its default placement, built and painted as the Studio does, over flat grey.
 //   ?preset=<preset id>&t=<seconds>
 //     the classic engine on a fixed script (the original harness).
 /** The worker frames' pinned backgrounds (`caption-frames.ts`) are these Studio preset backdrops. */
@@ -37,10 +41,22 @@ const parityBackdrop = (bg: string | undefined) => FIXTURE_BACKDROPS[bg ?? ""] ?
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ real?: string; preset?: string; case?: string; scene?: string; sheet?: string; edge?: string; size?: string; t?: string; scale?: string; play?: string; bg?: string }>;
+  searchParams: Promise<{ probe?: string; graphic?: string; duration?: string; fields?: string; real?: string; preset?: string; case?: string; scene?: string; sheet?: string; edge?: string; size?: string; t?: string; scale?: string; play?: string; bg?: string }>;
 }) {
   if (process.env.NODE_ENV === "production") notFound();
-  const { real, preset = "bold-pop", case: caseId, scene, sheet, edge, size, t, scale, play, bg } = await searchParams;
+  const { probe, graphic, duration, fields, real, preset = "bold-pop", case: caseId, scene, sheet, edge, size, t, scale, play, bg } = await searchParams;
+  if (probe !== undefined) return <ProbeParity timeMs={Number(t ?? 0)} />;
+  if (graphic !== undefined) {
+    const [width, height] = (size ?? "1080x1920").split("x").map(Number);
+    let parsed: Record<string, string> = {};
+    try {
+      const value: unknown = JSON.parse(fields ?? "{}");
+      if (value && typeof value === "object") parsed = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    } catch {
+      notFound();
+    }
+    return <GraphicParity templateId={graphic} timeMs={Number(t ?? 0)} durationMs={Number(duration ?? 4000)} fields={parsed} size={{ width: width || 1080, height: height || 1920 }} />;
+  }
   if (real !== undefined) {
     if (!/^[A-Za-z0-9_-]+$/.test(real)) notFound();
     const dir = join(resolve(process.cwd(), "../.."), ".scratch/motion-captions/out/real", real);
