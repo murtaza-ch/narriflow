@@ -1,3 +1,4 @@
+import type { SceneFaces, SceneLookInput } from "./look";
 import type { CaptionScene, Measure, SceneWindow } from "./scene";
 
 /** One caption cue of a target as a scene program sees it, in clip ms. */
@@ -27,6 +28,8 @@ export interface SceneColours {
   readonly highlight: string;
   readonly accent: string;
   readonly shadow: string;
+  /** The user's extra template colours by id (`sceneColours`); a program reads them through `sceneColour`. */
+  readonly extra?: Readonly<Record<string, string>>;
 }
 
 export interface SceneInput {
@@ -49,6 +52,17 @@ export interface SceneInput {
    * pieces after the program has run.
    */
   readonly insertedScenes?: readonly SceneWindow[];
+  /**
+   * The Scene Look's program stage (ADR 0026). `faces`: the user's faces; the registry maps the template's faces inside the
+   * program's `measure` and on its pieces, so programs never read it. `keepCase`: the user chose a case, which the plan has
+   * already applied, so a template's own capitals are skipped (`sceneCase`). `hidden`: element ids the user hid; the look stage
+   * drops their pieces, and a program reads it (`sceneElements(…).hidden`) only where hiding an effect must leave a whole word.
+   */
+  readonly faces?: SceneFaces;
+  readonly keepCase?: boolean;
+  readonly hidden?: readonly string[];
+  /** The Scene Look's look stage (`applySceneLook`): outline and shadow over the built pieces (hidden elements come from `hidden`). Programs never read it. */
+  readonly look?: SceneLookInput;
 }
 
 export interface SceneProgram {

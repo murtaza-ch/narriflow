@@ -1,7 +1,9 @@
+import { toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { balancedRows, rowVisualOrder } from "../layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Piece } from "../scene";
-import { caps, galleryScene, inkCentre, rectClip, roleRows } from "./gallery-layout";
+import { galleryScene, inkCentre, rectClip, roleRows } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
 export const MDRN_DEMO: DemoScript = {
@@ -22,6 +24,23 @@ const STAR_GAP = 8;
 const DASH_GAP = 28;
 const DASH_WIDTH = 83;
 const STAR_FACE = "Archivo Expanded Black" as const;
+const TEXT_FACE = "Archivo Expanded Black" as const;
+const PILL_FACE = "Archivo Expanded ExtraBold" as const;
+
+/** Mdrn's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "pill", label: "Pill" },
+  { id: "asterisk", label: "Asterisk" },
+  { id: "dash", label: "Dash" },
+]);
+const { element } = ELEMENTS;
+
+export const MDRN_CAPABILITIES: SceneCapabilities = {
+  // The pill word is a smaller cut of the same family: one text face for both.
+  faces: [{ id: "text", label: "Text font", faces: [TEXT_FACE, PILL_FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and pill", highlight: "Asterisk and dash", shadow: "Shadow" },
+};
 
 interface Item {
   readonly at: number;
@@ -40,9 +59,9 @@ export const mdrnProgram = galleryScene("mdrn", 1290, (ctx) => {
   const dir = ctx.rtl ? "rtl" : "ltr";
   const pillAt = cue.words.findIndex((word) => word.role === "minor");
   const items: Item[] = cue.words.map((word, at) => ({
-    at, text: caps(word, cue), pill: at === pillAt, hero: word.role === "hero",
+    at, text: sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language)), pill: at === pillAt, hero: word.role === "hero",
     size: at === pillAt ? 53.6 : word.role === "hero" ? 171.5 : word.role === "minor" ? 67 : 134,
-    face: at === pillAt ? "Archivo Expanded ExtraBold" : "Archivo Expanded Black",
+    face: at === pillAt ? PILL_FACE : TEXT_FACE,
     spacing: at === pillAt ? 0.06 : -0.012,
   }));
   // Rows: the pill leads the words that follow it. The hero always closes its row, so the asterisk has free space after it.
@@ -140,7 +159,7 @@ export const mdrnProgram = galleryScene("mdrn", 1290, (ctx) => {
       if (items[at]!.pill) {
         const cy = inkCentre(cell);
         pieces.push({ ...ctx.rect("pill", from, cell.x, cy, cell.width + 2 * PILL_PAD * k, PILL_HEIGHT * k, 40 * k, c.primary, { y: ctx.drift(from, cy, travel, settled, -40 * u) }),
-          fill: undefined, stroke: { colour: c.primary, widthPx: 2 * u } });
+          fill: undefined, stroke: { colour: c.primary, widthPx: 2 * u }, element: element("pill") });
       } else {
         shown.clip = rectClip(from, { x1: cell.x - cell.width / 2 - 12 * u, x2: cell.x + cell.width / 2 + 12 * u,
           y1: cell.baseline + cell.inkTop - 44 * u, y2: cell.baseline + cell.inkBottom + 2 * u });
@@ -155,7 +174,7 @@ export const mdrnProgram = galleryScene("mdrn", 1290, (ctx) => {
         const rest = cell.baseline + cell.inkTop - size * stars.inkTop;
         const hold = { x1: cx - size * stars.advance / 2 - 2 * u, x2: cx + size * stars.advance / 2 + 2 * u, y1: cell.baseline + cell.inkTop - 3 * u, y2: cell.baseline + cell.inkBottom };
         pieces.push({ ...ctx.face(cell, from, c.highlight, { x: [[from, cx]], y: ctx.drift(from, rest, motion ? -58 * u : 0, settled, -40 * u) }),
-          id: `${ctx.id}:asterisk${cell.at}`, z: 8, text: "*", face: STAR_FACE, sizePx: size, letterSpacingEm: 0,
+          id: `${ctx.id}:asterisk${cell.at}`, element: element("asterisk"), z: 8, text: "*", face: STAR_FACE, sizePx: size, letterSpacingEm: 0,
           clip: rectClip(from, hold) });
       }
     }
@@ -166,8 +185,8 @@ export const mdrnProgram = galleryScene("mdrn", 1290, (ctx) => {
       const word = cue.words[Math.max(...row)]!;
       const { from, settled, motion } = ctx.enter(word, 230, 20);
       const mid = baseline + (Math.min(...order.map((at) => cells.get(at)!.inkTop)) + Math.max(...order.map((at) => cells.get(at)!.inkBottom))) / 2;
-      pieces.push(ctx.rect("dash", from, edgeX + (DASH_GAP * k + DASH_WIDTH * k / 2) * ctx.side, mid, DASH_WIDTH * k, 13 * k, 0, c.highlight,
-        motion ? { sx: [[from, 0.1], [settled, 1, "outExpo"]] } : {}));
+      pieces.push({ ...ctx.rect("dash", from, edgeX + (DASH_GAP * k + DASH_WIDTH * k / 2) * ctx.side, mid, DASH_WIDTH * k, 13 * k, 0, c.highlight,
+        motion ? { sx: [[from, 0.1], [settled, 1, "outExpo"]] } : {}), element: element("dash") });
     }
   }
   return pieces;

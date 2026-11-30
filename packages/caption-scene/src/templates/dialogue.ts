@@ -4,6 +4,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece } from "../scene";
 import { ellipsePath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Dialogue (`samples/templates/31-dialogue.js`): the conversation as a chat thread. The first speaker
@@ -59,9 +60,9 @@ const POP = 380;
 const MOVE = 320;
 const TAIL_FADE = 160;
 const CLEAR = 200;
-const A_FILL = "#F2F2F4";
+const A_FILL: SceneExtraColour = { id: "left-bubble", label: "Left bubble", default: "#F2F2F4" };
 const A_DOT = "#8E8E93";
-const B_TEXT = "#FFFFFF";
+const B_TEXT: SceneExtraColour = { id: "right-text", label: "Right text", default: "#FFFFFF" };
 const B_DOT = { colour: "#FFFFFF", alpha: 0.78 } as const;
 const B_MARK = { colour: "#FFFFFF", alpha: 0.25 } as const;
 const SHADOWS = [
@@ -70,6 +71,27 @@ const SHADOWS = [
 ] as const;
 const BODY_FACE = "Inter SemiBold" as const;
 const HERO_FACE = "Inter" as const; // ExtraBold, weight 800
+/**
+ * Dialogue's hideable elements (the `element` tags of its pieces). The bubbles themselves are not one: the left speaker's dark
+ * words would vanish into the video without theirs.
+ */
+const ELEMENTS = sceneElements([
+  { id: "tail", label: "Tails" },
+  { id: "marker", label: "Marker" },
+  { id: "typing", label: "Typing bubble" },
+]);
+const { element } = ELEMENTS;
+
+export const DIALOGUE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Left text", highlight: "Left marker", accent: "Right bubble", shadow: "Bubble shadow" },
+  extraColours: [A_FILL, B_TEXT],
+};
+
 /** The silence that shows the next speaker typing, ms. */
 const TYPING_PAUSE_MS = 500;
 /** How long before its cue the typing bubble appears at most, ms: a long silence is not a long typing. */
@@ -241,7 +263,7 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
   const withOpacity = (fn: Fn, extra?: readonly number[]) => ({ ...common, track: { ...common.track, o: opacityOf(fn, extra) } });
 
   const zBase = slot.number * 8;
-  const fill = left ? A_FILL : input.colours.accent;
+  const fill = left ? sceneColour(input, A_FILL) : input.colours.accent;
   const shadows = SHADOWS.map((shadow) => ({ dx: 0, dy: shadow.dy * u, blur: shadow.blur * u, colour: input.colours.shadow, alpha: shadow.alpha }));
   const id = (part: string) => `dialogue:${slot.number}:${part}`;
   const pieces: Piece[] = [];
@@ -261,6 +283,7 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
   const tail: ShapePiece = {
     id: id("tail"),
     kind: "shape",
+    element: element("tail"),
     z: zBase + 3,
     ...withOpacity((t) => wrapOpacity(t) * tailFade(t), [slot.tailUntil, slot.tailUntil + TAIL_FADE]),
     path: tailPath(side, u),
@@ -298,6 +321,7 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
         pieces.push({
           id: id(`mark${item.index}`),
           kind: "shape",
+          element: element("marker"),
           z: zBase + 4,
           ...withOpacity(wordOpacity, markEdges),
           clip,
@@ -315,7 +339,7 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
         face: hero ? HERO_FACE : BODY_FACE,
         sizePx: layout.size,
         letterSpacingEm: LETTER_SPACING,
-        fill: left ? input.colours.primary : B_TEXT,
+        fill: left ? input.colours.primary : sceneColour(input, B_TEXT),
         anchor: "baseline-left",
         language: cue.language,
       });
@@ -335,7 +359,7 @@ function buildTyping(slot: Slot, input: SceneInput, space: ReturnType<typeof sce
   const width = TYPING.width * u;
   const height = TYPING.height * u;
   const zBase = slot.number * 8;
-  const fill = left ? A_FILL : input.colours.accent;
+  const fill = left ? sceneColour(input, A_FILL) : input.colours.accent;
   const id = (part: string) => `dialogue:${slot.number}:ty-${part}`;
   const { from, until } = typing;
   const edges = (extra: readonly number[] = []) => [from, until, from + POP * 0.22, from + POP, ...extra].filter((edge) => edge >= from && edge <= until);
@@ -350,6 +374,7 @@ function buildTyping(slot: Slot, input: SceneInput, space: ReturnType<typeof sce
     {
       id: id("body"),
       kind: "shape",
+      element: element("typing"),
       z: zBase,
       ...base,
       track: { ...track, o: opacity },
@@ -357,7 +382,7 @@ function buildTyping(slot: Slot, input: SceneInput, space: ReturnType<typeof sce
       fill: { colour: fill },
       shadows,
     },
-    { id: id("tail"), kind: "shape", z: zBase, ...base, track: { ...track, o: opacity }, path: tailPath(side, u), fill: { colour: fill } },
+    { id: id("tail"), kind: "shape", element: element("typing"), z: zBase, ...base, track: { ...track, o: opacity }, path: tailPath(side, u), fill: { colour: fill } },
   ];
   // Each dot hops in turn: a 900 ms cycle, 150 ms apart, the rest of the cycle still.
   const bump = (t: number, k: number) => {
@@ -381,6 +406,7 @@ function buildTyping(slot: Slot, input: SceneInput, space: ReturnType<typeof sce
     pieces.push({
       id: id(`dot${k}`),
       kind: "shape",
+      element: element("typing"),
       z: zBase + 1,
       ...base,
       track: { x: track.x, y: frames.y, sx: track.sx, sy: track.sy, o: frames.o },

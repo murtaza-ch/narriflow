@@ -6,6 +6,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { type ColourFrames, mixColour, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Strike, gallery 3's m29-strike: grey ghosts light as spoken, with a tint-to-solid hero
@@ -37,9 +38,24 @@ const READ = 150;
 const GHOST = 0.34;
 const WHITE = "#FFFFFF";
 const DARK = "#161008";
-const ORANGE = "#F59A1B";
-const PINK = "#E8176B";
+/** The key word box cycles the highlight, then these two, by key-word cue. */
+const ORANGE: SceneExtraColour = { id: "box-2", label: "Second key word box", default: "#F59A1B" };
+const PINK: SceneExtraColour = { id: "box-3", label: "Third key word box", default: "#E8176B" };
 const NEGATIONS = new Set(["not", "never", "no", "don't", "doesn't", "can't", "won't", "isn't", "nothing"]);
+const ELEMENTS = sceneElements([
+  { id: "box", label: "Key word box" },
+  { id: "strike", label: "Strike-through" },
+  { id: "rail", label: "Progress rail" },
+]);
+const { element } = ELEMENTS;
+type StrikeElement = Parameters<typeof element>[0];
+
+export const STRIKE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and rail", highlight: "Key word box", accent: "Strike-through", shadow: "Shadow" },
+  extraColours: [ORANGE, PINK],
+};
 const TRACKED_SCRIPT = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}\p{N}\p{P}\s]+$/u;
 
 interface Timing {
@@ -55,7 +71,7 @@ type Space = ReturnType<typeof sceneSpace>;
 function layoutCue(cue: SceneCue, input: SceneInput, space: Space, maxHeight: number) {
   const safeWidth = space.safe.x2 - space.safe.x1;
   const rtl = cueDirection(cue) === "rtl";
-  const texts = cue.words.map((word) => toCaptionUpperCase(word.text, cue.language));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
   const atScale = (q: number) => {
     const maxWidth = Math.min(880 * q, safeWidth - 46 * q);
     const words = texts.map((text) => {
@@ -140,7 +156,7 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
   const { fps, colours } = input;
   const id = `strike:${cue.index}`;
   const pieces: Piece[] = [];
-  const palette = [colours.highlight, ORANGE, PINK];
+  const palette = [colours.highlight, sceneColour(input, ORANGE), sceneColour(input, PINK)];
   const heroFill = palette[beatNumber % palette.length]!;
   const railFill = boxes.some(({ index }) => cue.words[index]!.role === "hero") ? heroFill : colours.primary;
   const english = normalizeProviderLanguageCode(cue.language) === "en";
@@ -149,12 +165,12 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
   const decoEnd = exit ? exitFrom : to;
   const fades = (opacity: number): Frames => (exit ? [[exitFrom, opacity], [to, 0, "in"]] : [[from, opacity]]);
   const shape = (
-    name: string, z: number, x: number, y: number, w: number, h: number, r: number,
+    name: string, part: StrikeElement, z: number, x: number, y: number, w: number, h: number, r: number,
     fill: string, begin: number, end: number, track: Track, pivotX = 0, pivotY = 0,
   ): void => {
     if (paintedFrameCount(begin, end, fps) < 2) return;
     const piece: ShapePiece = {
-      kind: "shape", id: `${id}:${name}`, z, fromMs: begin, toMs: end,
+      kind: "shape", id: `${id}:${name}`, element: element(part), z, fromMs: begin, toMs: end,
       path: roundedRectPath(0, 0, w, h, r), fill: { colour: fill },
       origin: { dx: pivotX, dy: pivotY },
       track: { x: [[begin, x + pivotX]], y: [[begin, y + pivotY]], ...track },
@@ -164,8 +180,8 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
 
   const railTop = top + 6 * q;
   const railHeight = height - 12 * q;
-  shape("rail", 0, railX, railTop, 6 * q, railHeight, 3 * q, colours.primary, from, to, { o: fades(0.22) });
-  shape("progress", 1, railX, railTop, 6 * q, railHeight, 3 * q, railFill, start, to, {
+  shape("rail", "rail", 0, railX, railTop, 6 * q, railHeight, 3 * q, colours.primary, from, to, { o: fades(0.22) });
+  shape("progress", "rail", 1, railX, railTop, 6 * q, railHeight, 3 * q, railFill, start, to, {
     sy: [[start, 0.025], [spoken, 1], ...(exit ? [[exitFrom, 1], [to, 0.025, "in"]] as const : [])],
     o: fades(1),
   });
@@ -176,7 +192,7 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
   const gateY = beatNumber % 2 === 0 ? railTop : railTop + railHeight - 4 * q;
   const gateEnd = Math.min(decoEnd, from + 310);
   const gateLand = Math.min(from + 95, exportFrameAtOrBefore(gateEnd - 1, fps));
-  shape("gate", 2, rtl ? railX - gateWidth : railX + 6 * q, gateY, gateWidth, 4 * q, 1 * q, railFill, from, gateEnd, {
+  shape("gate", "rail", 2, rtl ? railX - gateWidth : railX + 6 * q, gateY, gateWidth, 4 * q, 1 * q, railFill, from, gateEnd, {
     sx: gateLand > from ? [[from, 0.3], [gateLand, 1, "out"]] : [[from, 1]],
     o: [[gateLand, 0.85], [gateEnd, 0.28, "in"]],
   }, rtl ? gateWidth : 0);
@@ -205,14 +221,15 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
       });
     }
 
-    const hasBox = hero && paintedFrameCount(first, to, fps) >= 2;
+    // Without the box the key word keeps the primary ink, as every other word.
+    const hasBox = hero && !ELEMENTS.hidden(input, "box") && paintedFrameCount(first, to, fps) >= 2;
     const knockout = hasBox ? inkFor(heroFill, colours.primary) : colours.primary;
     const boxLanded = Math.max(first, Math.min(spokenWord.startMs + 190, lastSpokenFrame));
     const tint = Math.min(spokenWord.startMs + 35, first + 0.55 * (boxLanded - first));
     // On bright holders, switch to dark ink once the wipe covers the word and the tint is dense.
     const inkAt = Math.max(first + 0.52 * (boxLanded - first), tint + 0.33 * (boxLanded - tint));
     if (hasBox) {
-      shape(`w${index}box`, 4, left, top + rowTop, word.width, rowHeight, 2 * q, heroFill, first, to, {
+      shape(`w${index}box`, "box", 4, left, top + rowTop, word.width, rowHeight, 2 * q, heroFill, first, to, {
         sx: boxLanded > first ? [[first, 0.12], [boxLanded, 1, "outExpo"]] : [[first, 1]],
         o: boxLanded > first ? [[first, 0.26], [tint, 0.42, "out"], [boxLanded, 1, "out"], ...(exit ? fades(1) : [])] : fades(1),
       }, rtl ? word.width : 0);
@@ -237,7 +254,7 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
       const strokeAt = Math.min(spokenWord.endMs, strokeFrom + 245);
       const strikeColour = hasBox && captionColourContrast(colours.accent, heroFill) < 3 ? inkFor(heroFill, colours.accent) : colours.accent;
       const strikeWidth = word.width + 4 * q;
-      shape(`w${index}strike`, 6, left - 2 * q, top + rowTop + rowHeight / 2 - 3 * q, strikeWidth, 10 * q, 1 * q, strikeColour, strokeFrom, to, {
+      shape(`w${index}strike`, "strike", 6, left - 2 * q, top + rowTop + rowHeight / 2 - 3 * q, strikeWidth, 10 * q, 1 * q, strikeColour, strokeFrom, to, {
         sx: [[strokeFrom, 0.12], [strokeAt, 1, "out"]],
         rz: [[strokeFrom, rtl ? 1.6 : -1.6]],
         o: fades(1),
@@ -250,7 +267,7 @@ function cuePieces(timing: Timing, layout: Layout, top: number, beatNumber: numb
     const tickFrom = spokenWord.startMs;
     const tickTo = Math.min(decoEnd, tickFrom + 150);
     const tickLand = Math.min(tickFrom + 70, exportFrameAtOrBefore(tickTo - 1, fps));
-    shape(`pulse${index}`, 2, rtl ? railX - tickWidth : railX + 6 * q, tickY, tickWidth, 3 * q, 1 * q, railFill, tickFrom, tickTo, {
+    shape(`pulse${index}`, "rail", 2, rtl ? railX - tickWidth : railX + 6 * q, tickY, tickWidth, 3 * q, 1 * q, railFill, tickFrom, tickTo, {
       sx: tickLand > tickFrom ? [[tickFrom, 0.4], [tickLand, 1, "out"]] : [[tickFrom, 1]],
       o: [[tickLand, 0.85], [tickTo, 0.18, "in"]],
     }, rtl ? tickWidth : 0);

@@ -2,6 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, sparklePath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -58,7 +59,24 @@ const HERO_BELOW = 4;
 const BAND = 46;
 const RISE = 24;
 
-const RIM = "#0A1636";
+const RIM: SceneExtraColour = { id: "rim", label: "Chrome rim", default: "#0A1636" };
+
+const ELEMENTS = sceneElements([
+  { id: "glow", label: "Glow" },
+  { id: "glint", label: "Glint" },
+  { id: "sparkle", label: "Sparkle" },
+]);
+const { element } = ELEMENTS;
+
+export const CHROME_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [SUPPORT_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Last word without a hero", accent: "Hero glow", shadow: "Text shadow" },
+  extraColours: [RIM],
+};
 const SHINE = "#FFFFFF";
 /** Hard bands, top to bottom, as percent of the cap box (the sample's own). */
 const CHROME: readonly (readonly [number, string])[] = [
@@ -125,7 +143,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const supportOf = (indices: readonly number[], nominal: number): SupportRows | null => {
     if (indices.length === 0) return null;
     const maxRow = SUPPORT_MAX_ROW * u;
-    const texts = indices.map((index) => cue.words[index]!.text.toLowerCase());
+    const texts = indices.map((index) => sceneCase(input, cue.words[index]!.text, (text) => text.toLowerCase()));
     const widths = (sampleSize: number) => texts.map((text) => input.measure(text, SUPPORT_FACE, sampleSize * u, LETTER_SPACING).advance + LETTER_SPACING * sampleSize * u);
     // A word wider than a row shrinks the whole stack (the sample never meets one).
     const sampleSize = nominal * fitScale(Math.max(...widths(nominal)), maxRow);
@@ -152,7 +170,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const lead = supportOf(heroAt < 0 ? cue.words.map((_, index) => index) : cue.words.slice(0, heroAt).map((_, index) => index), heroAt < 0 ? PLAIN : SUPPORT);
   const tail = heroAt < 0 ? null : supportOf(cue.words.slice(heroAt + 1).map((_, index) => heroAt + 1 + index), SUPPORT);
 
-  const heroText = heroAt < 0 ? "" : cue.words[heroAt]!.text.toUpperCase();
+  const heroText = heroAt < 0 ? "" : sceneCase(input, cue.words[heroAt]!.text);
   const heroSize = heroAt < 0 ? 0 : heroSizeFor(heroText, input, u, 0.9 * space.canvas.width);
   const capH = CAP * heroSize;
   // The badge's box is the cap box; a script whose ink reaches well past it (Arabic, Devanagari, a comma's tail)
@@ -230,6 +248,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
               fill: SHINE,
               anchor: "baseline-left",
               language: cue.language,
+              element: element("glint"),
+              copy: true,
             });
           });
         }
@@ -284,13 +304,14 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     pieces.push({ ...heroText0, ...look, id: `chrome:${cueNumber}:${id}`, z, fromMs: landFrom, toMs: landEnd, bleed: true, track: { ...landPose, o: landing.o, blur: landing.blur }, ...(landing.clip ? { clip: landing.clip } : {}) });
     if (landEnd < toMs) pieces.push({ ...heroText0, ...look, id: `chrome:${cueNumber}:${id}r`, z, fromMs: landEnd, toMs, track: { ...restPose, ...(rest.o ? { o: rest.o } : {}), ...(rest.blur ? { blur: rest.blur } : {}) }, ...(rest.clip ? { clip: rest.clip } : {}) });
   };
-  badgeLayer("glow", 2, { fill: colours.accent }, { o: fade(GLOW_ALPHA), blur: glowBlur }, { o: [[landEnd, GLOW_ALPHA]], blur: [[landEnd, glowSigma]] });
+  badgeLayer("glow", 2, { fill: colours.accent, element: element("glow"), copy: true }, { o: fade(GLOW_ALPHA), blur: glowBlur }, { o: [[landEnd, GLOW_ALPHA]], blur: [[landEnd, glowSigma]] });
 
   // The chrome: one clipped copy per band, each wearing the navy rim (the sample's separate rim layer costs a
   // full-size raster per frame in libass; clipped to its band it costs a slice). The first band's clip reaches up
   // and the last band's down so the rim is complete above and below the glyphs. Every clip edge rides the
   // landing's scale about the pivot.
   const rim = heroSize * 0.025;
+  const rimColour = sceneColour(input, RIM);
   const extentX = heroWidth / 2 + lean + 8 * u + rim;
   const edgeReach = rim + 0.03 * heroSize;
   CHROME.forEach(([at, colour], index) => {
@@ -302,7 +323,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     badgeLayer(
       `band${index}`,
       4,
-      { fill: colour, stroke: { widthPx: rim, colour: RIM } },
+      { fill: colour, stroke: { widthPx: rim, colour: rimColour } },
       { o: fade(1), blur: landBlur, clip: { x1: edge(-extentX, cx), x2: edge(extentX, cx), y1: edge(top, pivotY), y2: edge(bottom, pivotY) } },
       { clip: { x1: fixed(-extentX, cx), x2: fixed(extentX, cx), y1: fixed(top, pivotY), y2: fixed(bottom, pivotY) } },
     );
@@ -322,6 +343,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         toMs: sweepEnd,
         track: { x: [[sweepStart, cx]], y: [[sweepStart, pivotY]], skx: [[sweepStart, SHEAR]], o: [[sweepStart, glint.o]] },
         clip: sweepClip(sweepStart, 440, heroLeft, heroWidth, lean + 6 * u, glint, badgeTop - 0.4 * boxH, badgeTop + 1.4 * boxH, u),
+        element: element("glint"),
+        copy: true,
       });
     });
   }
@@ -347,6 +370,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     track: { ...sparkleTrack, ...(o ? { o } : {}) },
     path,
     fill: { colour: SHINE },
+    element: element("sparkle"),
   });
   if (sparkleEnd > sparkleStart + 8) {
     pieces.push(sparkle("star", sparklePath(sparkleSize / 2), undefined));

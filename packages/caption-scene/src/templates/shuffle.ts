@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { type SceneSpace, balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Piece, type ShapePiece, type TextPiece, type Track, SCENE_PERSPECTIVE_PX, sceneBoundsAt } from "../scene";
 import { roundedRectPath } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { hasTwoPaintedFrames, renderWithReadingHolds, speechLaneSpace, speechWindows } from "./speech-layout";
 
 /**
@@ -67,6 +68,18 @@ export const SHUFFLE_DEMO: DemoScript = {
 
 const FACE = "Montserrat" as const;
 const ANCHOR_LINE = 1290;
+
+// The tiles are not an element: the letters are dark ink on them.
+const ELEMENTS = sceneElements([{ id: "chips", label: "Gold chips" }]);
+const { element } = ELEMENTS;
+
+export const SHUFFLE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Tiles", highlight: "Solved tiles", accent: "Letters", shadow: "Tile shadow" },
+  // A key word is a tile per letter: a copy per letter takes a long key word past the piece budget (160 of 150 for either).
+  locks: ["outline", "shadow"],
+};
 const MAX_W = 900;
 const WORD_GAP = 30;
 const ROW_GAP = 18;
@@ -264,7 +277,7 @@ const cueSeed = (cue: SceneCue, index: number, salt: string) => shuffleHash(`${i
 
 function wordInfo(ctx: Ctx, cue: SceneCue, cueNumber: number, at: number, name: SpecName, loose: boolean): WordInfo {
   const word = cue.words[at]!;
-  const text = shuffleCase(word.text);
+  const text = sceneCase(ctx.input, word.text, shuffleCase);
   const letters = SIMPLE.test(text) && !PICTO.test(text);
   const units = letters ? captionTextClusters(text) : [text];
   const spec = SPECS[name];
@@ -625,7 +638,7 @@ function cuePieces(ctx: Ctx, plan: Plan): Piece[] {
     const p = (t: number) => prog(t, from, until - from);
     const edges = [from, until];
     pieces.push({
-      id: `shuffle:${plan.index}:chip${n}`, kind: "shape", z: band + 490, fromMs: from, toMs: until,
+      id: `shuffle:${plan.index}:chip${n}`, kind: "shape", element: element("chips"), z: band + 490, fromMs: from, toMs: until,
       path: roundedRectPath(0, 0, size, size, size * 0.22), fill: { colour: n % 2 === 0 ? ctx.solved : ctx.tile }, origin: { dx: size / 2, dy: size / 2 },
       track: {
         x: windowOf(from, until, edges, (t) => chip.x + dx * EASES.out(p(t)), 0.2),
@@ -646,7 +659,7 @@ function cuePieces(ctx: Ctx, plan: Plan): Piece[] {
     const x = ctx.space.x(540);
     const y = keyRow.y + keyRow.h + 9 * S;
     pieces.push({
-      id: `shuffle:${plan.index}:chipmarks`, kind: "shape", z: band + 2, fromMs: chipFrom, toMs: firstExit,
+      id: `shuffle:${plan.index}:chipmarks`, kind: "shape", element: element("chips"), z: band + 2, fromMs: chipFrom, toMs: firstExit,
       path: [...roundedRectPath(0, 0, size, size, size / 4), ...roundedRectPath(2 * size, 0, size, size, size / 4)],
       fill: { colour: ctx.solved }, origin: { dx: 1.5 * size, dy: 0 },
       track: { x: [[chipFrom, x]], y: [[chipFrom, y]] },

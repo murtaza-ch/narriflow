@@ -5,6 +5,7 @@ import { exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import type { SceneWord } from "../input";
 import { rowsFromRoles } from "../layout";
+import { type SceneCapabilities, sceneElements } from "../look";
 import { mixColour, type Piece, type TextPiece, type Track } from "../scene";
 import { ellipsePath } from "../shapes";
 import { galleryScene, letterCells } from "./gallery-layout";
@@ -50,7 +51,16 @@ export const RIPPLE_DEMO: DemoScript = {
   options: { rate: 275, cueGap: 150, tail: 820, lead: 380 },
 };
 
-const FACE = "Fredoka Bold";
+const FACE = "Fredoka Bold" as const;
+
+const ELEMENTS = sceneElements([{ id: "rings", label: "Water rings" }]);
+const { element } = ELEMENTS;
+
+export const RIPPLE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word", accent: "Wave flash and rings", shadow: "Text shadow" },
+};
 const SPACING = 0.005;
 const COLUMN = 880;
 const BODY_HERO_CUE = 92;
@@ -315,7 +325,7 @@ export const rippleProgram = galleryScene("ripple", 1290, (ctx) => {
       const ring = ctx.shape(`ring${burst}-${k}`, t0, ellipsePath(0, 0, radius, flatness), {
         x: [[t0, cx]], y: [[t0, cy]], sx: frames(grow, 0.003), sy: frames(grow, 0.003), o: frames(alpha, 0.004),
       });
-      pieces.push({ ...ring, toMs: t1, stroke: { widthPx: 5 * unit, colour: c.accent } });
+      pieces.push({ ...ring, toMs: t1, stroke: { widthPx: 5 * unit, colour: c.accent }, element: element("rings") });
     }
   }
   return pieces;

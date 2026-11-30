@@ -1,10 +1,11 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Ease, type Frames, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, endAtCue, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { centredRect, polygonPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Signal (`samples/templates/40-signal.js`): a terminal that glitches when it matters. The support
@@ -58,8 +59,31 @@ const COUNTER = { size: 28, spacing: 0.04, baseline: 24, rise: 44 } as const;
 /** Widest a support row may be before it wraps, share of the canvas width (the safe area). */
 const MAX_ROW_SHARE = 0.9;
 
-const SPLIT_A = "#00F0FF";
-const SPLIT_B = "#FF2BD6";
+const SPLIT_A: SceneExtraColour = { id: "split-left", label: "Split left", default: "#00F0FF" };
+const SPLIT_B: SceneExtraColour = { id: "split-right", label: "Split right", default: "#FF2BD6" };
+
+/** Signal's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "cursor", label: "Cursor" },
+  { id: "rgb-split", label: "RGB split" },
+  { id: "slices", label: "Slice glitch" },
+  { id: "brackets", label: "Brackets" },
+  { id: "scan", label: "Scan line" },
+  { id: "counter", label: "Counter" },
+  { id: "exit-line", label: "Exit line" },
+]);
+const { element } = ELEMENTS;
+
+export const SIGNAL_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [MONO] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Hero and exit line", accent: "Cursor, brackets and scan line" },
+  extraColours: [SPLIT_A, SPLIT_B],
+};
+
 const SHADE = "#000804";
 const SHADE_ALPHA = 0.9;
 const BLACK = "#000000";
@@ -142,11 +166,16 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
   const support = cue.words.filter((word) => word !== hero);
   const cx = space.x(540);
 
-  const exitFrom = cue.endMs - EXIT_MS;
-  const exitTo = exitFrom + COLLAPSE_MS;
+  // The exit plays in the cue's tail after its last spoken word, compressed when that tail is shorter than the exit (real speech
+  // often runs to the cue's end), so a word never collapses while it is spoken; a word spoken past the cue's end exits at it.
+  const lastSpoken = Math.min(cue.endMs, Math.max(...cue.words.map((word) => word.endMs)));
+  const exitScale = Math.min(1, Math.max(0, cue.endMs - lastSpoken) / EXIT_MS);
+  const collapseMs = Math.max(1, Math.round(COLLAPSE_MS * exitScale));
+  const exitFrom = Math.max(cue.endMs - Math.round(EXIT_MS * exitScale), lastSpoken);
+  const exitTo = exitFrom + collapseMs;
   const pieces: Piece[] = [];
   /** 1 - the collapse's ease, the typed words' scale and opacity, and the brackets' opacity. */
-  const squash = (t: number) => EASES.out(prog(t, exitFrom, COLLAPSE_MS));
+  const squash = (t: number) => EASES.out(prog(t, exitFrom, collapseMs));
   const collapseWindow: Window = { from: exitFrom, to: exitTo, ease: "out" };
 
   // ---- The typed line ---------------------------------------------------------------------------
@@ -268,6 +297,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
       pieces.push({
         id: `signal:${number}:cursor`,
         kind: "shape",
+        element: element("cursor"),
         z: 2,
         fromMs: cursorFrom,
         toMs: cursorTo,
@@ -286,7 +316,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
   // ---- The hero ---------------------------------------------------------------------------------
   if (hero && hero.startMs - 30 < exitTo) {
     const lead = hero.startMs - 30;
-    const text = hero.text.toUpperCase();
+    const text = sceneCase(input, hero.text);
     const nominal = HERO_FS * u;
     const natural = input.measure(text, HERO_FACE, nominal, LETTER_SPACING).advance + LETTER_SPACING * nominal;
     // A long word shrinks to the width, the sample's one fit.
@@ -303,7 +333,8 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
     const bandY = BANDS.map(([a, b]) => [boxTop + (CAP_TOP + CAP_H * a) * size, boxTop + (CAP_TOP + CAP_H * b) * size] as const);
 
     // Slices and the white copy's holes last 90 ms, or until the exit starts to scale the word.
-    const slicing = Math.max(lead, Math.min(lead + SLICE_MS, exitFrom));
+    // With the slice glitch hidden, the white copy is whole from the lead.
+    const slicing = ELEMENTS.hidden(input, "slices") ? lead : Math.max(lead, Math.min(lead + SLICE_MS, exitFrom));
     const dtOf = (t: number) => t - lead;
 
     // The hero collapses to a 4 px line about the cap box's centre: scale Y of every copy.
@@ -311,7 +342,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
     const floor = lineHeight / capH;
     const collapse = (t: number) => Math.max(floor, 1 - squash(t));
     // The scale hits the floor where `1 - out(p) = floor`.
-    const floorAt = exitFrom + COLLAPSE_MS * (1 - Math.cbrt(Math.min(1, floor)));
+    const floorAt = exitFrom + collapseMs * (1 - Math.cbrt(Math.min(1, floor)));
     const collapseFrames = (from: number): Frames => sampleFrames(collapse, [from, exitFrom, floorAt, exitTo].filter((t) => t >= from), 0.002);
     const common = {
       kind: "text" as const,
@@ -345,10 +376,12 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
       track: { x: stepped((t) => cx + (dtOf(t) < STEP_MS ? firstX : thenX) * u * sign, lead, slicing, [lead + STEP_MS]), y: still(lead, heroY) },
       clip: { x1: still(lead, 0), x2: still(lead, canvas.width), y1: still(lead, bandY[index]![0]), y2: still(lead, bandY[index]![1]) },
       fill: input.colours.highlight,
+      element: element("slices"),
+      copy: true,
     });
 
-    pieces.push(whole("cyan", 3, SPLIT_A, lead, exitTo, fringe(-1)));
-    pieces.push(whole("magenta", 3, SPLIT_B, lead, exitTo, fringe(1)));
+    pieces.push(whole("cyan", 3, sceneColour(input, SPLIT_A), lead, exitTo, fringe(-1), { element: element("rgb-split"), copy: true }));
+    pieces.push(whole("magenta", 3, sceneColour(input, SPLIT_B), lead, exitTo, fringe(1), { element: element("rgb-split"), copy: true }));
     // The white copy: in parts while it is sliced (a hole per band), whole afterwards.
     if (slicing > lead) {
       const holes = (x1: number, y1: number, x2: number, y2: number, inverse?: boolean): Clip => ({ x1: still(lead, x1), y1: still(lead, y1), x2: still(lead, x2), y2: still(lead, y2), ...(inverse ? { inverse } : {}) });
@@ -385,6 +418,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
       pieces.push({
         id: `signal:${number}:bracket${at}`,
         kind: "shape",
+        element: element("brackets"),
         z: 6,
         fromMs: lead,
         toMs: exitTo,
@@ -402,6 +436,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
       pieces.push({
         id: `signal:${number}:scan`,
         kind: "shape",
+        element: element("scan"),
         z: 7,
         fromMs: scanFrom,
         toMs: scanTo,
@@ -418,10 +453,11 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
       pieces.push({
         id: `signal:${number}:counter`,
         kind: "text",
+        element: element("counter"),
         z: 8,
         fromMs: counterFrom,
         toMs: exitTo,
-        track: { x: still(counterFrom, left), y: still(counterFrom, top - (COUNTER.rise - COUNTER.baseline) * u), o: windowed((t) => 1 - prog(t, exitFrom, COLLAPSE_MS), [{ from: exitFrom, to: exitTo, ease: "linear" }], counterFrom, exitTo) },
+        track: { x: still(counterFrom, left), y: still(counterFrom, top - (COUNTER.rise - COUNTER.baseline) * u), o: windowed((t) => 1 - prog(t, exitFrom, collapseMs), [{ from: exitFrom, to: exitTo, ease: "linear" }], counterFrom, exitTo) },
         text: `${String(number + 1).padStart(2, "0")}/${String(total).padStart(2, "0")}`,
         face: MONO,
         sizePx: COUNTER.size * u,
@@ -434,19 +470,21 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
     }
 
     // The tube-off line the hero collapses into: from the collapse's last quarter until it shrinks away.
-    const lineFrom = Math.max(lead, Math.ceil(exitFrom + 0.75 * COLLAPSE_MS));
-    const lineTo = cue.endMs - 30;
+    const lineFrom = Math.max(lead, Math.ceil(exitFrom + 0.75 * collapseMs));
+    const lineTo = cue.endMs - Math.round(30 * exitScale);
+    const shrinkFrom = lineTo - Math.max(1, Math.round(60 * exitScale));
     if (lineTo > lineFrom) {
       pieces.push({
         id: `signal:${number}:line`,
         kind: "shape",
+        element: element("exit-line"),
         z: 9,
         fromMs: lineFrom,
         toMs: lineTo,
         track: {
           x: still(lineFrom, cx),
           y: still(lineFrom, heroY),
-          sx: windowed((t) => 1 - EASES.in(prog(t, cue.endMs - 90, 60)), [{ from: cue.endMs - 90, to: lineTo, ease: "in" }], lineFrom, lineTo),
+          sx: windowed((t) => 1 - EASES.in(prog(t, shrinkFrom, lineTo - shrinkFrom)), [{ from: shrinkFrom, to: lineTo, ease: "in" }], lineFrom, lineTo),
         },
         path: centredRect(width, lineHeight),
         fill: { colour: input.colours.highlight },
@@ -458,7 +496,8 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
     }
   }
 
-  return clampToSafeArea(pieces, space.safe, input.measure);
+  // A zero tail compresses the exit to 1 ms; nothing outlives the cue.
+  return endAtCue(clampToSafeArea(pieces, space.safe, input.measure), cue.endMs);
 }
 
 export const signalProgram: SceneProgram = {

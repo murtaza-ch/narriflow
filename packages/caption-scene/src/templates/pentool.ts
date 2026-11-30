@@ -3,6 +3,7 @@ import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, kf, lerp, prog } from "../ease";
 import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount, SCENE_DEFAULT_FPS, sceneSampleRate } from "../frame-grid";
 import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { type Box, type Clip, type PathCmd, type Piece, pieceBounds, type ShapePiece, type TextPiece } from "../scene";
 import { ellipsePath, rectPath, roundedRectPath } from "../shapes";
 import { galleryScene, rowBounds, rowsOf } from "./gallery-layout";
@@ -98,8 +99,27 @@ const PREVIEW_MAX = 100;
 
 const INK = "#15121F";
 const WHITE = "#FFFFFF";
-const LIME = "#C8F23A";
-const LILAC = "#BBA6FF";
+const LIME: SceneExtraColour = { id: "lime", label: "Lime chip and caret", default: "#C8F23A" };
+const LILAC: SceneExtraColour = { id: "lilac", label: "Lilac chip and caret", default: "#BBA6FF" };
+const CHIP_TEXT: SceneExtraColour = { id: "chip-text", label: "Hashtag text", default: INK };
+
+const ELEMENTS = sceneElements([
+  { id: "preview", label: "Typing preview" },
+  { id: "caret", label: "Caret" },
+  { id: "curve", label: "Pen curve and anchors" },
+  { id: "chip", label: "Hashtag chip" },
+  { id: "pen", label: "Pen" },
+  { id: "handles", label: "Selection handles" },
+  { id: "path", label: "Closing path" },
+]);
+const { element } = ELEMENTS;
+
+export const PENTOOL_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Chip and caret", accent: "Typing preview" },
+  extraColours: [LIME, LILAC, CHIP_TEXT],
+};
 
 const CHIP_FONT = 40;
 const CHIP_FONT_FLOOR = 30;
@@ -221,14 +241,15 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
   const reads = (colour: string) => captionColourContrast(colour, INK) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
   const faceFill = reads(c.primary) ? c.primary : WHITE;
   const preview = reads(c.accent) ? c.accent : defaults.accent;
-  const chips = [reads(c.highlight) ? c.highlight : defaults.highlight, LIME, LILAC];
+  const lilac = sceneColour(ctx.input, LILAC);
+  const chips = [reads(c.highlight) ? c.highlight : defaults.highlight, sceneColour(ctx.input, LIME), lilac];
 
   // Counters over the whole clip, so the variants keep cycling however many cues there are.
   const earlier = ctx.input.cues.slice(0, index).filter((other) => other.words.length > 0);
   const heroed = hasHero(cue);
   const ordinal = earlier.filter((other) => hasHero(other) === heroed).length;
   const seed = cueSeed(cue);
-  const accent = heroed ? chips[ordinal % chips.length]! : LILAC;
+  const accent = heroed ? chips[ordinal % chips.length]! : lilac;
 
   // ---- layout: fit each word to the column, break the ones that cannot fit at the floor, pack into two rows ----------
   const spacingOf = (text: string) => (TRACKED.test(text) ? SPACING : 0);
@@ -418,7 +439,7 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
         pieces.push({
           id: `${ctx.id}:w${plan.at}g${fragment.part}`, kind: "text", z: 4, fromMs: greyStart, toMs: greyUntil,
           text: cell.text, face: cell.face, sizePx: cell.size, letterSpacingEm: cell.spacing, fill: preview,
-          anchor: "baseline-center", language: cue.language, stroke,
+          anchor: "baseline-center", language: cue.language, stroke, element: element("preview"), copy: true,
           shadows: [{ dx: 0, dy: 0.05 * cell.size, blur: 0, colour: INK, alpha: 0.5 }],
           origin: { dx: 0, dy: mid },
           track: { x: [[greyStart, cell.x]], y: [[greyStart, pivotY]], ...sizeTrack },
@@ -469,7 +490,7 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
         y: stepped(poses.map((pose) => [pose.t, pose.y])),
         o: [[fadeFrom, 1], [caretEnd, 0, "in"]],
       }, accent),
-      z: 5, toMs: caretEnd, stroke: { widthPx: 4 * u, colour: INK },
+      z: 5, toMs: caretEnd, stroke: { widthPx: 4 * u, colour: INK }, element: element("caret"),
     });
   }
 
@@ -575,7 +596,7 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
     const deco = (suffix: string, z: number, from: number, path: readonly PathCmd[], fill: string | undefined, extra: Partial<ShapePiece> = {}, track: ShapePiece["track"] = {}): void => {
       if (paintedFrameCount(from, to, fps) < 2) return;
       // Explicit position tracks: the shared lane and safe-area shift only moves an axis that has one.
-      pieces.push({ ...ctx.shape(suffix, from, path, { x: [[from, 0]], y: [[from, 0]], ...track }, fill), z, ...extra });
+      pieces.push({ ...ctx.shape(suffix, from, path, { x: [[from, 0]], y: [[from, 0]], ...track }, fill), z, ...extra, element: element("curve") });
     };
     const wipeOf = (from: number, until: number): Clip => {
       const x = (t: number) => bez(EASES.inOut(prog(t, drawFrom, arrive - drawFrom))).x;
@@ -625,14 +646,14 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
       if (paintedFrameCount(pinAt, to, fps) >= 2) {
         pieces.push({
           ...ctx.shape("chip", pinAt, roundedRectPath(local.x1, local.y1, chipW, chipH, 15 * u * cs), track, accent),
-          z: 8, shadows: [{ dx: 0, dy: 6 * u * cs, blur: 0, colour: INK, alpha: 0.9 }],
+          z: 8, element: element("chip"), shadows: [{ dx: 0, dy: 6 * u * cs, blur: 0, colour: INK, alpha: 0.9 }],
         });
         const ink = ctx.input.measure(label, FACE, fontPx, spacingOf(label));
         const centreX = (local.x1 + local.x2) / 2;
         const baseline = (local.y1 + local.y2) / 2 - (ink.inkTop + ink.inkBottom) / 2;
         pieces.push({
           id: `${ctx.id}:chiptext`, kind: "text", z: 9, fromMs: pinAt, toMs: to,
-          text: label, face: FACE, sizePx: fontPx, letterSpacingEm: spacingOf(label), fill: INK,
+          text: label, face: FACE, sizePx: fontPx, letterSpacingEm: spacingOf(label), fill: sceneColour(ctx.input, CHIP_TEXT), element: element("chip"),
           anchor: "baseline-center", language: cue.language,
           origin: { dx: -centreX, dy: -baseline }, track,
         } satisfies TextPiece);
@@ -675,8 +696,8 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
         const key = (pick: (pose: (typeof poses)[number]) => number): Key[] => poses.map((pose) => [pose.t, pick(pose)]);
         const track = { x: key((p) => p.x), y: key((p) => p.y), rz: key((p) => p.rz), sx: key((p) => p.s), sy: key((p) => p.s), o: key((p) => p.o) };
         const scale = 1.5 * u * cs;
-        pieces.push({ ...ctx.shape("pen", penFrom, penBody(scale), track, WHITE), z: 10, toMs: penTo, stroke: { widthPx: 4.5 * u * cs, colour: INK } });
-        pieces.push({ ...ctx.shape("pennib", penFrom, penDetail(scale), track, INK), z: 11, toMs: penTo });
+        pieces.push({ ...ctx.shape("pen", penFrom, penBody(scale), track, WHITE), z: 10, toMs: penTo, stroke: { widthPx: 4.5 * u * cs, colour: INK }, element: element("pen") });
+        pieces.push({ ...ctx.shape("pennib", penFrom, penDetail(scale), track, INK), z: 11, toMs: penTo, element: element("pen") });
       }
     }
   }
@@ -703,7 +724,7 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
       for (const [name, x, y] of corners) {
         pieces.push({
           ...ctx.shape(`handle${name}`, from, squarePath(0, 0, size), { x: [[from, x]], y: [[from, y]], sx: scale, sy: scale, o: [[from, 1], [fadeFrom, 1], [until, 0, "in"]] }, WHITE),
-          z: 3, toMs: until, stroke: { widthPx: 3 * u, colour: INK },
+          z: 3, toMs: until, stroke: { widthPx: 3 * u, colour: INK }, element: element("handles"),
         });
       }
     }
@@ -736,7 +757,7 @@ const pentoolScene = galleryScene("pentool", ANCHOR, (ctx) => {
           ? { x1: span, x2: [[from, reach.x2]], y1: [[from, top]], y2: [[from, bottom]] }
           : { x1: [[from, reach.x1]], x2: span, y1: [[from, top]], y2: [[from, bottom]] }
         : rectClipOf(from, { x1: reach.x1, x2: reach.x2, y1: top, y2: bottom });
-      pieces.push({ ...ctx.shape("path", from, path, { x: [[from, 0]], y: ctx.drift(from, 0, 0, from, 10 * u) }, WHITE), z: 3, clip, stroke: { widthPx: 2.5 * u, colour: INK, alpha: 0.85 } });
+      pieces.push({ ...ctx.shape("path", from, path, { x: [[from, 0]], y: ctx.drift(from, 0, 0, from, 10 * u) }, WHITE), z: 3, clip, stroke: { widthPx: 2.5 * u, colour: INK, alpha: 0.85 }, element: element("path") });
     }
   }
   return pieces;

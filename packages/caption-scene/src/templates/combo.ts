@@ -5,6 +5,7 @@ import { paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import type { SceneInput, SceneProgram } from "../input";
 import { type SceneSpace, sceneSpace } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Box, Frames, Piece } from "../scene";
 import { ellipsePath, polygonPath } from "../shapes";
 import { caps, galleryScene, rowsOf } from "./gallery-layout";
@@ -57,9 +58,23 @@ export const COMBO_DEMO: DemoScript = {
   options: { rate: 240, gap: 20, cueGap: 90, tail: 700 },
 };
 
-const HOT = "#FF2E88";
-const COOL = "#00E5FF";
-const FACE: CaptionFontName = "Archivo Black";
+const HOT_COLOUR: SceneExtraColour = { id: "split-pink", label: "Split pink", default: "#FF2E88" };
+const COOL_COLOUR: SceneExtraColour = { id: "split-cyan", label: "Split cyan", default: "#00E5FF" };
+const FACE = "Archivo Black" as const satisfies CaptionFontName;
+
+const ELEMENTS = sceneElements([
+  { id: "split", label: "Colour split" },
+  { id: "rings", label: "Hit rings" },
+  { id: "shards", label: "Shards" },
+]);
+const { element } = ELEMENTS;
+
+export const COMBO_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word and ring", accent: "Text outline" },
+  extraColours: [HOT_COLOUR, COOL_COLOUR],
+};
 const S = 76;
 /** The key word, at the sample's 1.55x of the body. */
 const HERO = Math.round(S * 1.55);
@@ -97,6 +112,8 @@ function comboCuesFor(grow: number): SceneProgram {
   const { safe } = ctx.space;
   const c = ctx.input.colours;
   const ink = c.accent;
+  const HOT = sceneColour(ctx.input, HOT_COLOUR);
+  const COOL = sceneColour(ctx.input, COOL_COLOUR);
   const side = ctx.side;
   const frame = 1000 / (ctx.fps || 30);
   const heroAt = new Set(cue.words.flatMap((word, at) => (word.role === "hero" ? [at] : [])));
@@ -106,7 +123,7 @@ function comboCuesFor(grow: number): SceneProgram {
   // Units: a word, or the pieces of an overlong breakable word, each on a row of its own at a readable size.
   const units: Unit[] = [];
   cue.words.forEach((word, at) => {
-    const text = caps(word, cue);
+    const text = sceneCase(ctx.input, word.text, () => caps(word, cue));
     const hero = heroAt.has(at);
     const normal = hero ? Math.min(HERO, Math.max(HERO_FLOOR, fitSize(text))) : S;
     const floor = hero ? HERO_FLOOR : BODY_FLOOR;
@@ -257,7 +274,7 @@ function comboCuesFor(grow: number): SceneProgram {
     for (const [suffix, fill, [dx, dy]] of [["h", HOT, [1, 1]], ["k", COOL, [-1, -0.6]]] as const) {
       pieces.push({
         ...ctx.face(cell, from, fill, { ...positions(dx, dy), sx: scaleFrames, sy: scaleFrames }),
-        id: `${name}${suffix}`, z: 5, origin, stroke: { colour: fill, widthPx: outline },
+        id: `${name}${suffix}`, z: 5, origin, stroke: { colour: fill, widthPx: outline }, element: element("split"), copy: true,
       });
     }
     const face = ctx.face(cell, from, hero ? c.highlight : c.primary, { ...positions(0, 0), sx: scaleFrames, sy: scaleFrames });
@@ -284,7 +301,7 @@ function comboCuesFor(grow: number): SceneProgram {
         sx: [[from, 0.5], [ringEnd, ringTo, "out"]], sy: [[from, 0.5], [ringEnd, ringTo, "out"]],
         o: [[from, 1], [from + (ringEnd - from) * 0.18, 1], [ringEnd, 0]],
       }),
-      z: 1.5, toMs: ringEnd, stroke: { colour: c.highlight, widthPx: ringStroke },
+      z: 1.5, toMs: ringEnd, stroke: { colour: c.highlight, widthPx: ringStroke }, element: element("rings"),
     });
     const palette = [c.highlight, c.primary, HOT, COOL, c.highlight, c.primary];
     const turn = ((h % 5) - 2) * 9;
@@ -311,7 +328,7 @@ function comboCuesFor(grow: number): SceneProgram {
           sx: frames((t) => s * (1 - 0.35 * flight(t))), sy: frames((t) => s * (1 - 0.35 * flight(t))),
           o: frames((t) => 1 - EASES.in(prog(t, start + span * 0.3, span * 0.7))),
         }, palette[(i + h) % palette.length]!),
-        z: 1.5, toMs: shardEnd, stroke: { colour: ink, widthPx: 0.025 * size },
+        z: 1.5, toMs: shardEnd, stroke: { colour: ink, widthPx: 0.025 * size }, element: element("shards"),
       });
     });
   }
@@ -331,7 +348,7 @@ function comboCuesFor(grow: number): SceneProgram {
           sx: [[from, 0.55], [from + dur, grow, "out"]], sy: [[from, 0.55], [from + dur, grow, "out"]],
           o: [[from, 0.9], [from + dur, 0, "in"]],
         }),
-        z: 1.5, toMs: from + dur, stroke: { colour: COOL, widthPx: 0.05 * size },
+        z: 1.5, toMs: from + dur, stroke: { colour: COOL, widthPx: 0.05 * size }, element: element("rings"),
       });
     }
   }

@@ -4,6 +4,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import type { Piece } from "../scene";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Hollow (`samples/templates/21-hollow.js`): tall condensed caps wait as outlines and fill solid as each
@@ -43,6 +44,16 @@ export const HOLLOW_DEMO: DemoScript = {
 };
 
 const FACE = "Anton" as const;
+
+const ELEMENTS = sceneElements([{ id: "echoes", label: "Echoes" }]);
+
+export const HOLLOW_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and outline", highlight: "Hero and echoes" },
+  // The outline is the design: a waiting word is its outline, and the fill's same-colour stroke is its weight.
+  locks: ["outline"],
+};
 const LETTER_SPACING = 0.012;
 const BODY = 124;
 const PLAIN = 156; // a no-hero cue's two rows (then justified to one width)
@@ -115,7 +126,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const space = sceneSpace(input, CENTER);
   const { u } = space;
   const direction = cueDirection(cue);
-  const texts = cue.words.map((word) => word.text.toUpperCase());
+  const texts = cue.words.map((word) => sceneCase(input, word.text));
   /** A word's flex box in sample px: CSS adds the letter spacing after every character, the last included. */
   const boxWidth = (text: string, size: number) => {
     const m = input.measure(text, FACE, size * u, LETTER_SPACING);
@@ -279,6 +290,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           pieces.push({
             ...common,
             id: `hollow:${cueNumber}:w${at}:echo${echo}`,
+            element: ELEMENTS.element("echoes"),
+            copy: true,
             z: base,
             fromMs: pieceFrom,
             fill: heroColour,
@@ -307,6 +320,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       pieces.push({
         ...common,
         id: `hollow:${cueNumber}:w${at}:shade`,
+        shade: true,
         z: base + 1,
         fromMs: from,
         fill: SHADE,

@@ -5,6 +5,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds, rectPath } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Beat (`samples/templates/m06-beat.js`, after Motion Array "Rhythmic Beats"): heavy white caps in Archivo Black, stacked flush
@@ -96,6 +97,18 @@ const MARK_MIN = 120;
 const MARK_REACH = 52;
 const CURSOR_REACH = 16 + 52;
 const SOFT_ALPHA = 0.5;
+
+const ELEMENTS = sceneElements([
+  { id: "mark", label: "Key word mark" },
+  { id: "cursor", label: "Cursor" },
+]);
+const { element } = ELEMENTS;
+
+export const BEAT_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and label bar", highlight: "Marks and cursor", accent: "Hard shadow and label text", shadow: "Soft shadow" },
+};
 
 export type BeatMark = "swipe" | "label" | "loop";
 const MARKS: readonly BeatMark[] = ["swipe", "label", "loop"];
@@ -213,7 +226,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const heroNumber = hasHero ? counters.heroes++ : 0;
 
   const words: WordInfo[] = cue.words.map((word, index) => {
-    const text = beatCase(word.text);
+    const text = sceneCase(input, word.text, beatCase);
     const hero = word.role === "hero";
     const parts = graphemes(text);
     const letters = hero && !rtl && SIMPLE.test(text) && !PICTO.test(text) && parts.length > 1 && parts.length <= MAX_LETTERS ? parts : null;
@@ -333,7 +346,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   // --- words ---
   const markRow = hasHero ? rows.find((row) => row.hero) ?? null : null;
   const markKind = MARKS[heroNumber % MARKS.length]!;
-  const labelled = markRow !== null && markKind === "label";
+  // Without the mark the label bar's words are drawn as every other word (they would be dark ink on the video).
+  const labelled = markRow !== null && markKind === "label" && !ELEMENTS.hidden(input, "mark");
   const centreOf = (row: RowGeo) => row.top + 0.45 * row.sizeC;
   const wordsOnScreen: { row: RowGeo; placed: PlacedWord }[] = [];
   for (const row of rows) {
@@ -400,6 +414,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       path: local,
       track: track(bounds),
       ...extra,
+      element: element("mark"),
     } as ShapePiece;
   };
   /** An axis-aligned wipe rectangle (canvas px, rest position) that grows from `start` along the reading direction, carried by the block's scale. */
@@ -551,6 +566,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         fill: { colour: input.colours.highlight },
         shadows: [{ dx: 0, dy: 6 * f * u, blur: 0, colour: hard, alpha: 1 }],
         track: { x: cut(track.x!), y: cut(track.y!), sx: cut(sxFrames), sy: cut(track.sy!), o: to >= exitTo ? fade(from) : [[from, 1]] },
+        element: element("cursor"),
       });
     });
   }

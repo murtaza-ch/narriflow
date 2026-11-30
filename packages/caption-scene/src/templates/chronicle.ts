@@ -4,6 +4,7 @@ import { exportFrameAtOrBefore, exportFrameTimes, SCENE_DEFAULT_FPS } from "../f
 import { sampleFrames } from "../frames";
 import type { SceneInput, SceneProgram } from "../input";
 import { balancedRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { type SceneCapabilities, sceneElements } from "../look";
 import { type Box, type ColourFrames, type Frames, type Piece, type TextPiece, pieceBounds } from "../scene";
 import { ellipsePath, polygonPath, rectPath } from "../shapes";
 import { galleryScene } from "./gallery-layout";
@@ -64,6 +65,25 @@ const ASK_SIZE = Math.round(BODY * 4.4);
 const BODY_FACE = "Newsreader Medium";
 const HERO_FACE = "Newsreader SemiBold Italic";
 const NUMERAL_FACE = "DM Serif Display";
+
+const ELEMENTS = sceneElements([
+  { id: "ticks", label: "Word ticks" },
+  { id: "ruler", label: "Ruler and baseline" },
+  { id: "playhead", label: "Playhead" },
+  { id: "brackets", label: "Cue brackets" },
+  { id: "rings", label: "Pings" },
+  { id: "numerals", label: "Big years and question marks" },
+]);
+const { element } = ELEMENTS;
+
+export const CHRONICLE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and timeline", highlight: "Key words and playhead", shadow: "Shadow" },
+};
 /** A word starts to appear this long before it is said. */
 const WORD_LEAD = 60;
 const MIN_RISE = 84;
@@ -235,7 +255,7 @@ function timeline(input: SceneInput, geo: Geometry): Piece[] {
       const bump: Frames = [[Math.min(move.from, word.startMs), 1], [word.startMs, 1], [word.startMs + 80, 1.5, "out"], [word.startMs + 200, 1, "in"]];
       const flash: ColourFrames = hero ? [[move.enter, c.highlight]] : [[move.enter, c.primary], [word.startMs, c.primary], [word.startMs + 33, c.highlight], [word.startMs + 200, c.highlight], [word.startMs + 260, c.primary]];
       pieces.push({
-        id: move.id, kind: "shape", z: 2, fromMs: move.from, toMs: move.to, path: rectPath(-w / 2, -h, w, h), fill: { colour: hero ? c.highlight : c.primary },
+        id: move.id, kind: "shape", z: 2, fromMs: move.from, toMs: move.to, path: rectPath(-w / 2, -h, w, h), fill: { colour: hero ? c.highlight : c.primary }, element: element("ticks"),
         track: { x: move.x, y: [[move.enter, baseY]], sy: bump[0]![0] === word.startMs ? bump.slice(1) : bump, o: sampled(opacity, edges, move.from, move.to), colour: flash },
         shadows: [{ dx: 0, dy: u, blur: 2.5 * u, colour: c.shadow, alpha: 0.6 }],
       });
@@ -249,14 +269,14 @@ function timeline(input: SceneInput, geo: Geometry): Piece[] {
     if (move.to <= move.from) continue;
     const opacity = (t: number) => 0.32 * move.edge(t) * strip(t);
     pieces.push({
-      id: move.id, kind: "shape", z: 1, fromMs: move.from, toMs: move.to, path: rectPath(-u, -9 * u, 2 * u, 9 * u), fill: { colour: c.primary },
+      id: move.id, kind: "shape", z: 1, fromMs: move.from, toMs: move.to, path: rectPath(-u, -9 * u, 2 * u, 9 * u), fill: { colour: c.primary }, element: element("ruler"),
       track: { x: move.x, y: [[move.enter, baseY]], o: sampled(opacity, [move.enter, move.enter + edge / speed, move.exit - edge / speed, move.exit, ...stripEdges], move.from, move.to) },
     });
   }
 
   // Baseline.
   pieces.push({
-    id: "chronicle:tl:line", kind: "shape", z: 2, fromMs: tlFrom, toMs: tlTo, path: rectPath(0, -1.5 * u, right - left, 3 * u), fill: { colour: c.primary },
+    id: "chronicle:tl:line", kind: "shape", z: 2, fromMs: tlFrom, toMs: tlTo, path: rectPath(0, -1.5 * u, right - left, 3 * u), fill: { colour: c.primary }, element: element("ruler"),
     track: { x: [[tlFrom, left]], y: [[tlFrom, baseY]], o: sampled((t) => 0.6 * strip(t), stripEdges, tlFrom, tlTo) },
     shadows: [{ dx: 0, dy: u, blur: 3 * u, colour: c.shadow, alpha: 0.6 }],
   });
@@ -264,12 +284,12 @@ function timeline(input: SceneInput, geo: Geometry): Piece[] {
   // Playhead: an amber rule with a triangle cap, fixed.
   const fade = { o: sampled(strip, stripEdges, tlFrom, tlTo) };
   pieces.push({
-    id: "chronicle:tl:playhead", kind: "shape", z: 4, fromMs: tlFrom, toMs: tlTo, path: rectPath(-1.5 * u, 0, 3 * u, 120 * u), fill: { colour: c.highlight },
+    id: "chronicle:tl:playhead", kind: "shape", z: 4, fromMs: tlFrom, toMs: tlTo, path: rectPath(-1.5 * u, 0, 3 * u, 120 * u), fill: { colour: c.highlight }, element: element("playhead"),
     track: { x: [[tlFrom, playX]], y: [[tlFrom, baseY - 96 * u]], ...fade },
     shadows: [{ dx: 0, dy: 0, blur: 5 * u, colour: c.highlight, alpha: 0.45 }],
   });
   pieces.push({
-    id: "chronicle:tl:cap", kind: "shape", z: 4, fromMs: tlFrom, toMs: tlTo, path: polygonPath([[-17 * u, 0], [17 * u, 0], [0, 26 * u]]), fill: { colour: c.highlight },
+    id: "chronicle:tl:cap", kind: "shape", z: 4, fromMs: tlFrom, toMs: tlTo, path: polygonPath([[-17 * u, 0], [17 * u, 0], [0, 26 * u]]), fill: { colour: c.highlight }, element: element("playhead"),
     track: { x: [[tlFrom, playX]], y: [[tlFrom, baseY - 118 * u]], ...fade },
     shadows: [{ dx: 0, dy: 2 * u, blur: 2 * u, colour: c.shadow, alpha: 0.6 }],
   });
@@ -285,7 +305,7 @@ function timeline(input: SceneInput, geo: Geometry): Piece[] {
     if (move.to > move.from) {
       const opacity = (t: number) => (0.5 + 0.5 * prog(t, first.startMs, 60) * (1 - prog(t, last.endMs, 60))) * strip(t);
       pieces.push({
-        id: move.id, kind: "shape", z: 2, fromMs: move.from, toMs: move.to, path: rectPath(0, 0, span * speed, 5 * u), fill: { colour: c.primary },
+        id: move.id, kind: "shape", z: 2, fromMs: move.from, toMs: move.to, path: rectPath(0, 0, span * speed, 5 * u), fill: { colour: c.primary }, element: element("brackets"),
         track: {
           x: move.x, y: [[move.enter, baseY + 8 * u]], o: sampled(opacity, [first.startMs, first.startMs + 60, last.endMs, last.endMs + 60, ...stripEdges], move.from, move.to),
           colour: [[move.enter, c.primary], [first.startMs, c.primary], [first.startMs + 60, c.highlight], [last.endMs, c.highlight], [last.endMs + 60, c.primary]],
@@ -300,7 +320,7 @@ function timeline(input: SceneInput, geo: Geometry): Piece[] {
       const dur = Math.min(360, tlTo - at);
       if (at < tlFrom || dur < MIN_RISE) return;
       pieces.push({
-        id: `chronicle:tl:${id}`, kind: "shape", z: 3, fromMs: at, toMs: at + dur, path: ellipsePath(0, 0, radius), stroke: { widthPx: 3 * u, colour },
+        id: `chronicle:tl:${id}`, kind: "shape", z: 3, fromMs: at, toMs: at + dur, path: ellipsePath(0, 0, radius), stroke: { widthPx: 3 * u, colour }, element: element("rings"),
         track: { x: [[at, playX]], y: [[at, baseY]], sx: [[at, 0.2], [at + dur, 1, "out"]], sy: [[at, 0.2], [at + dur, 1, "out"]], o: [[at, alpha], [at + dur, 0, "in"]] },
       });
     };
@@ -437,7 +457,7 @@ function chronicleCaptions(input: SceneInput, geo: Geometry, linger: ReadonlyMap
         const rise = 320 * scale;
         const origin = { dx: -0.2 * sized.advance * side, dy: 0.05 * size };
         pieces.push({
-          id: `${ctx.id}:ask${k}`, kind: "text", z: 4, fromMs: at, toMs: end, text: "?", face: NUMERAL_FACE, sizePx: size, letterSpacingEm: 0,
+          id: `${ctx.id}:ask${k}`, kind: "text", z: 4, element: element("numerals"), fromMs: at, toMs: end, text: "?", face: NUMERAL_FACE, sizePx: size, letterSpacingEm: 0,
           fill: c.primary, fillAlpha: 0, stroke: { widthPx: numeralStrokes, colour: c.primary }, anchor: "baseline-center", language: cue.language, origin,
           track: {
             x: [[at, left + sized.advance / 2 + origin.dx]],
@@ -464,7 +484,7 @@ function chronicleCaptions(input: SceneInput, geo: Geometry, linger: ReadonlyMap
         const cx = left + x0 + w / 2;
         const o = finish([[at, 1]]);
         pieces.push({
-          id: `${ctx.id}:num${k}d${i}`, kind: "text", z: 4, fromMs: at, toMs: end, text: digit, face: NUMERAL_FACE, sizePx: size, letterSpacingEm: 0,
+          id: `${ctx.id}:num${k}d${i}`, kind: "text", z: 4, element: element("numerals"), fromMs: at, toMs: end, text: digit, face: NUMERAL_FACE, sizePx: size, letterSpacingEm: 0,
           fill: c.primary, fillAlpha: 0, stroke: { widthPx: numeralStrokes, colour: c.primary, alpha: 0.92 }, anchor: "baseline-center", language: cue.language,
           track: { x: [[at, cx]], y: [[at, baseline + size], [at + rise, baseline, "out"]], o },
           clip: { x1: [[at, cx - w / 2 - 2 * numeralStrokes]], x2: [[at, cx + w / 2 + 2 * numeralStrokes]], y1: [[at, baseline - size]], y2: [[at, baseline + 0.04 * size]] },

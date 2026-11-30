@@ -5,6 +5,7 @@ import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, 
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, sceneElements } from "../look";
 
 /**
  * Wordform (`samples/templates/55-wordform.js`): under the caption runs a strip of up to 44 bars laid out on the
@@ -59,6 +60,22 @@ const PIVOT_Y = 0.7 * LINE;
 const GAP = Math.round(BODY * 0.26);
 /** Widest a row may be, share of the canvas width (the safe area). */
 const MAX_ROW_SHARE = 0.9;
+
+/** Wordform's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "waveform", label: "Waveform" },
+  { id: "playhead", label: "Playhead" },
+]);
+const { element } = ELEMENTS;
+
+export const WORDFORM_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text, bars and playhead", highlight: "Hero and its bars", shadow: "Shadow" },
+};
 
 /** The sample's deterministic variation in [0, 1) from (word, cue, bar). */
 export function wordformHash(text: string): number {
@@ -191,6 +208,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const bar: ShapePiece = {
       id: `wordform:${cueNumber}:bar${i}`,
       kind: "shape",
+      element: element("waveform"),
       z,
       fromMs: from,
       toMs: to,
@@ -223,6 +241,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       const playhead: ShapePiece = {
         id: `wordform:${cueNumber}:playhead`,
         kind: "shape",
+        element: element("playhead"),
         z: z + 1,
         fromMs: from,
         toMs: to,

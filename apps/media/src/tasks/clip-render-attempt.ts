@@ -3418,7 +3418,7 @@ async function renderClipGroup(input: {
    const font = customFonts.get(brandFontKey(reference));
    if (font) resolvedSceneFonts[compositionAssetRef("brand_font", brandFontKey(reference))] = font.path;
  }
- const captionFontsDirectory = await prepareCaptionFontsDirectory(tempDir, customFonts, captionPreset.fontAsset);
+ const captionFontsDirectory = await prepareCaptionFontsDirectory(tempDir, customFonts, captionPreset.fontAsset, captionPreset.scene !== undefined);
 	const sceneVisualAvailability = Object.fromEntries(
 		compositionDocument.sceneBlocks.flatMap((scene) =>
 			scene.content.kind === "image" || scene.content.kind === "video"

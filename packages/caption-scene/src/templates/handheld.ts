@@ -8,6 +8,7 @@ import { balancedRows, cueDirection, rowVisualOrder, sceneSpace } from "../layou
 import { type Box, type Clip, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { rectPath, roundedRectPath } from "../shapes";
 import { caps, galleryScene } from "./gallery-layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { type SpeechWindow, speechLaneSpace, speechWindows } from "./speech-layout";
 
 /**
@@ -139,6 +140,25 @@ const MAX_LAYERS = 150;
 const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{M}\p{N}\p{P}\p{S}]+$/u;
 
 const SCREEN_EDGE: Readonly<Record<string, string>> = { "#B8D18B": "#93AE66" };
+
+const ELEMENTS = sceneElements([
+  { id: "screen", label: "Screen" },
+  { id: "grid", label: "Pixel grid" },
+  { id: "ghost", label: "Ghost" },
+  { id: "cursor", label: "Cursor" },
+  { id: "scan", label: "Refresh band" },
+  { id: "pips", label: "Status pips" },
+]);
+const { element } = ELEMENTS;
+
+export const HANDHELD_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text, grid and pips", highlight: "Key word and cursor", accent: "Screen" },
+};
 const CASE = "#1A1F16";
 
 /** A step function as keyframes: each value holds until just before the next time, then jumps. */
@@ -193,7 +213,7 @@ interface Block {
 type Measure = SceneInput["measure"];
 
 /** A cue's rows at size factor `u` (canvas px per sample px), its widest row inside `column`, or the smallest that fits `innerH`. */
-function layoutCue(cue: SceneCue, measure: Measure, u: number, column: number, innerH: number): Block {
+function layoutCue(cue: SceneCue, measure: Measure, u: number, column: number, innerH: number, keepCase: boolean | undefined): Block {
   const rtl = cueDirection(cue) === "rtl";
   const heroed = cue.words.some((word) => word.role === "hero");
   const memo = new Map<string, { advance: number; inkTop: number; inkBottom: number }>();
@@ -209,7 +229,7 @@ function layoutCue(cue: SceneCue, measure: Measure, u: number, column: number, i
     return m;
   };
   // Composed (NFC) before it is measured and broken, so a decomposed accent lays out exactly like the precomposed spelling.
-  const texts = cue.words.map((word) => caps(word, cue).normalize("NFC"));
+  const texts = cue.words.map((word) => sceneCase({ keepCase }, word.text, () => caps(word, cue)).normalize("NFC"));
 
   const plan = (scale: number): Block => {
     const items: Item[] = [];
@@ -355,7 +375,7 @@ function layoutCue(cue: SceneCue, measure: Measure, u: number, column: number, i
   // Taller than the window even at the smallest step: shrink until it fits (a lane on a short canvas).
   for (let tries = 0; tries < 6 && block.height > innerH; tries++) {
     u *= Math.max(0.5, (innerH / block.height) * 0.99);
-    block = layoutCue(cue, measure, u, column, Number.POSITIVE_INFINITY);
+    block = layoutCue(cue, measure, u, column, Number.POSITIVE_INFINITY, keepCase);
   }
   return block;
 }
@@ -461,7 +481,7 @@ function prepare(input: SceneInput, fps: number): Shared {
     // its own time only, its top edge where the run's is.
     const wide = glassAt(bounds, Number.POSITIVE_INFINITY);
     const column = wide.w - 2 * wide.padX;
-    const blocks = run.map((w) => layoutCue(w.cue, input.measure, u, column, Number.POSITIVE_INFINITY));
+    const blocks = run.map((w) => layoutCue(w.cue, input.measure, u, column, Number.POSITIVE_INFINITY, input.keepCase));
     const pad = 2 * PAD_Y * u;
     const ordinary = blocks.filter((block) => block.rows.length <= 3).map((block) => block.height + pad);
     const runH = Math.min(maxH(bounds), Math.max(GLASS_MIN_H * u, ...ordinary));
@@ -510,16 +530,22 @@ export const handheldProgram: SceneProgram = {
     const shared = prepare(input, fps);
     const defaults = captionSceneMeta("handheld").colours;
     const c = input.colours;
-    // Colours as drawn: both inks read at 3:1 on the plain glass, on the grid and on the grid under the refresh band, else the
-    // style's own three colours are used.
+    // Colours as drawn: an ink reads at 3:1 on the plain glass, on the grid and on the grid under the refresh band. The text ink
+    // and the glass go together (the style's own pair when the text ink does not read on the glass); the key word's ink is kept
+    // when it reads on that glass, else the style's own (or the text ink, when neither reads).
     const backings = (primary: string, glassColour: string) => {
       const grid = mixColour(glassColour, primary, GRID_ALPHA);
       return [glassColour, grid, mixColour(grid, primary, SCAN_ALPHA)];
     };
-    const brandOk = backings(c.primary, c.accent).every((backing) => reads(c.primary, backing) && reads(c.highlight, backing));
-    const ink = brandOk ? c.primary : defaults.primary;
-    const heroInk = brandOk ? c.highlight : defaults.highlight;
-    const screen = brandOk ? c.accent : defaults.accent;
+    const readsOn = (colour: string, primary: string, glassColour: string) => backings(primary, glassColour).every((backing) => reads(colour, backing));
+    const brandGlass = readsOn(c.primary, c.primary, c.accent);
+    const screen = brandGlass ? c.accent : defaults.accent;
+    const textInk = brandGlass ? c.primary : defaults.primary;
+    const keyInk = readsOn(c.highlight, textInk, screen) ? c.highlight : readsOn(defaults.highlight, textInk, screen) ? defaults.highlight : textInk;
+    // Without the screen the lettering is drawn in the glass colour (the LCD inks are dark and would vanish into the video).
+    const screenHidden = ELEMENTS.hidden(input, "screen");
+    const ink = screenHidden ? screen : textInk;
+    const heroInk = screenHidden ? screen : keyInk;
     const edge = SCREEN_EDGE[screen.toUpperCase()] ?? mixColour(screen, "#000000", 0.2);
     // Per-cue counters: cues with a key word and cues without count apart.
     const counters: number[] = [];
@@ -537,7 +563,7 @@ export const handheldProgram: SceneProgram = {
       const words = cue.words;
       const { cx, cy, w: gw, h: gh, padX, padY } = span.rect;
       const column = gw - 2 * padX;
-      const block = layoutCue(cue, input.measure, u, column, gh - 2 * padY);
+      const block = layoutCue(cue, input.measure, u, column, gh - 2 * padY, input.keepCase);
       const top = cy - block.height / 2;
       const inner = { x1: cx - gw / 2 + RING * u, x2: cx + gw / 2 - RING * u, y1: cy - gh / 2 + RING * u, y2: cy + gh / 2 - RING * u };
       const to = span.textEnd;
@@ -577,7 +603,7 @@ export const handheldProgram: SceneProgram = {
           ...(glass.offAt !== null ? [[glass.offAt, 0.5] as const] : []),
         ]);
         const track: Track = { x: [[glass.from, cx]], y: [[glass.from, cy]], ...(sy.length > 1 ? { sy } : {}) };
-        const at = (suffix: string, z: number, path: readonly PathCmd[], extra: Partial<ShapePiece>) => pieces.push(shape(suffix, z, glass.from, glass.to, path, track, extra));
+        const at = (suffix: string, z: number, path: readonly PathCmd[], extra: Partial<ShapePiece>) => pieces.push(shape(suffix, z, glass.from, glass.to, path, track, { ...extra, element: element(suffix === "lcdgrid" ? "grid" : "screen") }));
         // The case: a dark edge round the glass with a deeper chin under it, so it reads as a device and stands off the
         // footage without a blurred shadow layer.
         at("lcdcase", 0, roundedRectPath(-gw / 2 - BEZEL * u, -gh / 2 - BEZEL * u, gw + 2 * BEZEL * u, gh + (2 * BEZEL + CHIN) * u, (RADIUS + BEZEL) * u), { fill: { colour: CASE } });
@@ -589,7 +615,8 @@ export const handheldProgram: SceneProgram = {
         const grid: PathCmd[] = [];
         for (let x = -gx + pitch; x < gx - bar; x += pitch) grid.push(...rectPath(x, -reach, bar, 2 * reach));
         for (let y = -reach + pitch; y < reach - bar; y += pitch) grid.push(...rectPath(-gx, y, 2 * gx, bar));
-        at("lcdgrid", 2, grid, { fill: { colour: ink, alpha: GRID_ALPHA } });
+        // No grid without the glass it is drawn on.
+        if (!screenHidden) at("lcdgrid", 2, grid, { fill: { colour: ink, alpha: GRID_ALPHA } });
         at("lcdring", 3, roundedRectPath(-gw / 2 + (RING / 2) * u, -gh / 2 + (RING / 2) * u, gw - RING * u, gh - RING * u, (RADIUS - RING / 2) * u), {
           stroke: { widthPx: RING * u, colour: edge },
         });
@@ -638,6 +665,8 @@ export const handheldProgram: SceneProgram = {
               id: `${id}ghost`, kind: "text", z: 5, fromMs: landing, toMs: ghostEnd, text: item.text, face: item.face, sizePx: item.size, letterSpacingEm: 0,
               fill: ink, anchor: "baseline-center", language: cue.language, clip: textClip,
               track: { x: [[landing, restX - side * 0.1 * item.size]], y: [[landing, baseline - 0.1 * item.size]], o: steps(fades) },
+              element: element("ghost"),
+              copy: true,
             });
           }
         }
@@ -668,7 +697,7 @@ export const handheldProgram: SceneProgram = {
         const end = blinks.length > 1 && blinks.at(-1)![1] === 0 ? blinks.pop()![0] : until;
         pieces.push(shape(`w${word}cursor`, 6, blinks[0]![0], end, rectPath(0, -CAP * size, CURSOR_W * size, CAP * size), {
           x: [[blinks[0]![0], cx + row.cursorX!]], y: [[blinks[0]![0], baseline]], ...(blinks.length > 1 ? { o: steps(blinks) } : {}),
-        }, { fill: { colour: heroInk }, clip: textClip }));
+        }, { fill: { colour: heroInk }, clip: textClip, element: element("cursor") }));
       });
 
       // Beat: a refresh band scans the glass in four hard steps when the cue's first word lands.
@@ -686,7 +715,7 @@ export const handheldProgram: SceneProgram = {
       if (scanTimes.length >= 2 && scanEnd <= stop) {
         const travel = inner.y2 - inner.y1 - band;
         const ys = scanTimes.map((t, k) => [t, inner.y1 + (travel * (down ? k : scanTimes.length - 1 - k)) / (scanTimes.length - 1)] as [number, number]);
-        pieces.push(shape("scan", 3, scanTimes[0]!, scanEnd, rectPath(0, 0, inner.x2 - inner.x1, band), { x: [[scanTimes[0]!, inner.x1]], y: steps(ys) }, { fill: { colour: ink, alpha: SCAN_ALPHA }, clip: textClip }));
+        pieces.push(shape("scan", 3, scanTimes[0]!, scanEnd, rectPath(0, 0, inner.x2 - inner.x1, band), { x: [[scanTimes[0]!, inner.x1]], y: steps(ys) }, { fill: { colour: ink, alpha: SCAN_ALPHA }, clip: textClip, element: element("scan") }));
       }
 
       // Beat: status pips in the glass's top corner (bottom corner when the text reaches up there), one lit per spoken word.
@@ -718,7 +747,7 @@ export const handheldProgram: SceneProgram = {
           const lit = Math.max(pipFrom, landings.get(`${wordAt}:0`) ?? pipFrom);
           const x = startX + (rtl ? count - 1 - k : k) * (pip + pipGap);
           const o = lit > pipFrom ? steps([[pipFrom, 0.22], [lit, 0.9]]) : [[pipFrom, 0.9] as const];
-          pieces.push(shape(`pip${k}`, 3, pipFrom, stop, rectPath(0, 0, pip, pip), { x: [[pipFrom, x]], y: [[pipFrom, pipY]], o }, { fill: { colour: ink }, clip: textClip }));
+          pieces.push(shape(`pip${k}`, 3, pipFrom, stop, rectPath(0, 0, pip, pip), { x: [[pipFrom, x]], y: [[pipFrom, pipY]], o }, { fill: { colour: ink }, clip: textClip, element: element("pips") }));
         }
       }
       // At most 150 layers a cue, shadows counted: the beats go first, then the text's LCD shadow.

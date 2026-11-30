@@ -3,6 +3,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, ease } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import { balancedRows, rowVisualOrder, rowsFromRoles } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Box, type PathCmd, type Piece, type TextPiece, type Track, mixColour } from "../scene";
 import { arcPath, ellipsePath, polygonPath, rectPath, roundedRectPath, sparklePath } from "../shapes";
 import { caps, galleryScene } from "./gallery-layout";
@@ -69,7 +70,8 @@ export const MARQUEE_DEMO: DemoScript = {
 
 const SCRIPT: CaptionFontName = "Oleo Script Bold";
 const CAPS: CaptionFontName = "Lilita One";
-const NAVY = "#222838";
+/** The navy of the key word's outline and extrusion, the arch words' and stars' drop and the alternate disc. */
+const NAVY: SceneExtraColour = { id: "navy", label: "Navy extrusion and disc", default: "#222838" };
 const HERO_SIZE = 250;
 const TILT = -6;
 const PLAIN_TILT = -4;
@@ -90,6 +92,27 @@ const MINOR = 0.82;
 const SPAN = 1.89; // 108 degrees of the ring
 const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}\p{P}]+$/u;
 const RAYS = 22;
+
+const ELEMENTS = sceneElements([
+  { id: "plate", label: "Plate" },
+  { id: "rays", label: "Rays" },
+  { id: "rim", label: "Rim" },
+  { id: "bulbs", label: "Bulbs" },
+  { id: "disc", label: "Disc" },
+  { id: "swoosh", label: "Swoosh" },
+  { id: "stars", label: "Stars" },
+]);
+const { element } = ELEMENTS;
+
+export const MARQUEE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Script font", faces: [SCRIPT] },
+    { id: "hero", label: "Arch font", faces: [CAPS] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and trim", highlight: "Disc and alternate plate", accent: "Plate" },
+  extraColours: [NAVY],
+};
 
 const hash = (text: string) => {
   let h = 2166136261;
@@ -223,11 +246,12 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
   const c = ctx.input.colours;
   const defaults = captionSceneMeta("marquee").colours;
   const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
+  const navy = sceneColour(ctx.input, NAVY);
   // The face is checked against the navy outline, and then against the disc and plate colours that will really be drawn: a
   // disc or plate that fails against the face falls back to its default, and when even that fails (a red or orange face on
   // the default red disc) the face goes back to the default too and the disc and plate are chosen again against it.
   const choose = (face: string) => ({ disc: reads(face, c.highlight) ? c.highlight : defaults.highlight, plate: reads(face, c.accent) ? c.accent : defaults.accent });
-  let cream = reads(c.primary, NAVY) ? c.primary : defaults.primary;
+  let cream = reads(c.primary, navy) ? c.primary : defaults.primary;
   let drawn = choose(cream);
   if (!reads(cream, drawn.disc) || !reads(cream, drawn.plate)) {
     cream = defaults.primary;
@@ -243,7 +267,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
   const count = earlier.filter((other) => other.words.some((word) => word.role === "hero") === heroed).length;
   const flip = count % 2 === 1;
   const plateColour = flip ? red : teal;
-  const discColour = flip ? NAVY : red;
+  const discColour = flip ? navy : red;
   const rayColour = mixColour(plateColour, "#FFFFFF", 0.1);
   const seed = hash(`${cue.words.map((word) => word.text).join(" ")}|${index}`);
 
@@ -367,7 +391,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
   const lettersOf = (text: string) => [...text];
   const ring = (idxs: readonly number[], below: boolean, D: number, extra: number, force: "auto" | "whole"): Ring => {
     if (idxs.length === 0) return { words: [], cx: 0, cy: 0, radius: 0, below, boxes: [], box: null };
-    const texts = idxs.map((word) => caps(cue.words[word]!, cue));
+    const texts = idxs.map((word) => sceneCase(ctx.input, cue.words[word]!.text, () => caps(cue.words[word]!, cue)));
     const letterCount = texts.reduce((sum, text) => sum + lettersOf(text).length, 0);
     const whole = force === "whole" || !texts.every((text) => SPLITTABLE.test(text)) || letterCount > 36;
     const sizeOf = (word: number, fs: number) => fs * (cue.words[word]!.role === "minor" ? MINOR : 1);
@@ -566,7 +590,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
     y2: [[t0, py2 + 2]] as [number, number][],
   };
   const radius = Math.min(46, 0.1 * Math.min(plateW, plateH) + 14);
-  pieces.push(shape("plate", t0, roundedRectPath(-S(plateW) / 2, -S(plateH) / 2, S(plateW), S(plateH), S(radius)), midX, midY, plateColour, 1, { clip: plateClip }));
+  pieces.push(shape("plate", t0, roundedRectPath(-S(plateW) / 2, -S(plateH) / 2, S(plateW), S(plateH), S(radius)), midX, midY, plateColour, 1, { clip: plateClip, element: element("plate") }));
 
   // Rays: wedges trimmed to the plate, drawn in four strips round the disc (a square inside the disc is left bare: the disc
   // covers it, and a bitmap of the whole plate is what the render budget measures). A pose at rest and, on a long hold, one
@@ -606,7 +630,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
     const end = rayStarts[step + 1] ?? to;
     for (const [name, path] of rayPaths(phase0 + step * wedge * 0.3)) {
       const until = name === "c" ? Math.min(end, discDone) : end;
-      if (path.length > 0 && until > from) pieces.push(shape(`rays${step}${name}`, from, path, midX, midY, rayColour, 2, { clip: plateClip, toMs: until }));
+      if (path.length > 0 && until > from) pieces.push(shape(`rays${step}${name}`, from, path, midX, midY, rayColour, 2, { clip: plateClip, toMs: until, element: element("rays") }));
     }
   });
 
@@ -616,13 +640,13 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
     const rr = Math.max(8, radius - 10);
     const hw = plateW / 2 - inset;
     const hh = plateH / 2 - inset;
-    const line = (name: string, x: number, y: number, w: number, h: number) => pieces.push(shape(name, t0, rectPath(-S(w) / 2, -S(h) / 2, S(w), S(h)), midX + S(x), midY + S(y), cream, 3, { clip: plateClip }));
+    const line = (name: string, x: number, y: number, w: number, h: number) => pieces.push(shape(name, t0, rectPath(-S(w) / 2, -S(h) / 2, S(w), S(h)), midX + S(x), midY + S(y), cream, 3, { clip: plateClip, element: element("rim") }));
     line("rim-top", 0, -hh, 2 * (hw - rr), 3);
     line("rim-bottom", 0, hh, 2 * (hw - rr), 3);
     line("rim-left", -hw, 0, 3, 2 * (hh - rr));
     line("rim-right", hw, 0, 3, 2 * (hh - rr));
     for (const [name, sx, sy, a0] of [["rim-tl", -1, -1, 180], ["rim-tr", 1, -1, 270], ["rim-br", 1, 1, 0], ["rim-bl", -1, 1, 90]] as const) {
-      const piece = shape(name, t0, arcPath(0, 0, S(rr), a0, a0 + 90), midX + S(sx * (hw - rr)), midY + S(sy * (hh - rr)), undefined, 3, { clip: plateClip });
+      const piece = shape(name, t0, arcPath(0, 0, S(rr), a0, a0 + 90), midX + S(sx * (hw - rr)), midY + S(sy * (hh - rr)), undefined, 3, { clip: plateClip, element: element("rim") });
       pieces.push({ ...piece, stroke: { widthPx: S(3), colour: cream } } as Piece);
     }
   }
@@ -642,7 +666,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
       for (const [name, list, first] of [["a", evens, 1], ["b", odds, 0.3]] as const) {
         const o: [number, number][] = animated ? stairs(steps.map((at, n) => [at, n % 2 === 0 ? first : 1.3 - first] as const)) : [[openAt, 1]];
         const track = exit ? ([...o, [exitAt, o.at(-1)![1]], [to, 0, "in"]] as unknown as Frames) : o;
-        const piece = shape(`bulbs-${rail}-${name}`, openAt, phaseOf(list), midX, y, cream, 3);
+        const piece = shape(`bulbs-${rail}-${name}`, openAt, phaseOf(list), midX, y, cream, 3, { element: element("bulbs") });
         pieces.push({ ...piece, track: { ...piece.track, o: track } } as Piece);
       }
     }
@@ -656,6 +680,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
     ...ctx.shape("disc", heroAt, ellipsePath(dr, dr, dr), { x: [[heroAt, X(0)]], y: [[heroAt, Y(0)]], sx: discScale, sy: discScale }, discColour),
     z: 4,
     origin: { dx: dr, dy: dr },
+    element: element("disc"),
   });
 
   // ---- The swoosh: a 7 px cream arc beside the disc, drawn along its length from the end away from the key word ----
@@ -690,6 +715,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
     const animated = wipe.length >= 3;
     const clips = animated ? wipe.map((t, n): readonly [number, ReturnType<typeof reveal>] => [t, reveal(ease("out", n / (wipe.length - 1)))]) : [[heroAt, reveal(1)] as const];
     const piece = shape("swoosh", clips[0]![0], arcPath(0, 0, S(swooshRadius), swoosh.from, swoosh.to), X(0), Y(0), undefined, 5, {
+      element: element("swoosh"),
       clip: {
         x1: clips.map(([t, b]): [number, number] => [t, b.x1]), x2: clips.map(([t, b]): [number, number] => [t, b.x2]),
         y1: clips.map(([t, b]): [number, number] => [t, b.y1]), y2: clips.map(([t, b]): [number, number] => [t, b.y2]),
@@ -718,8 +744,8 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
     pieces.push(text(wid(item.word, item.part, item.parts), from, item.text, SCRIPT, size, cream, {
       x: [[from, X(item.x)]], y: [[from, Y(item.y)]], rz, sx: scale, sy: scale,
     }, 7, {
-      stroke: { widthPx: OUTLINE * size, colour: NAVY },
-      shadows: [1, 2].map((step) => ({ dx: (len * EXT_X * step) / 2, dy: (len * EXT_Y * step) / 2, blur: 0, colour: NAVY, alpha: 1 })),
+      stroke: { widthPx: OUTLINE * size, colour: navy },
+      shadows: [1, 2].map((step) => ({ dx: (len * EXT_X * step) / 2, dy: (len * EXT_Y * step) / 2, blur: 0, colour: navy, alpha: 1 })),
     }));
   }
 
@@ -736,7 +762,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
         const dx: [number, number][] = n > 1 ? along(frames, (p) => X(w.x) + S(30 * side) * (1 - ease("out", p))) : [[from, X(w.x)]];
         pieces.push(text(wid(entry.word), from, w.text, CAPS, size, cream, { x: dx, y: [[from, Y(w.y)]] }, 6, {
           letterSpacingEm: 0.04,
-          shadows: [{ dx: 0.05 * size, dy: 0.07 * size, blur: 0, colour: NAVY, alpha: 1 }],
+          shadows: [{ dx: 0.05 * size, dy: 0.07 * size, blur: 0, colour: navy, alpha: 1 }],
         }));
         continue;
       }
@@ -761,7 +787,7 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
           rs.push([from, pose.rz]);
         }
         pieces.push(text(wid(entry.word, part, entry.letters.length), from, l.text, CAPS, size, cream, { x: xs, y: ys, rz: rs }, 6, {
-          shadows: [{ dx: 0.05 * size, dy: 0.07 * size, blur: 0, colour: NAVY, alpha: 1 }],
+          shadows: [{ dx: 0.05 * size, dy: 0.07 * size, blur: 0, colour: navy, alpha: 1 }],
         }));
       });
     }
@@ -805,7 +831,8 @@ export const marqueeProgram = galleryScene("marquee", 1280, (ctx) => {
       ...ctx.shape(name, at, sparklePath(S(r), S(r), S(r), 0.2), { x: [[at, X(spot[0])]], y: [[at, Y(spot[1])]], sx: points, sy: points }, cream),
       z: 8,
       origin: { dx: S(r), dy: S(r) },
-      shadows: [{ dx: S(2.5), dy: S(3), blur: 0, colour: NAVY, alpha: 1 }],
+      shadows: [{ dx: S(2.5), dy: S(3), blur: 0, colour: navy, alpha: 1 }],
+      element: element("stars"),
     });
   };
   const starA = claim(30, [[east ? hb.x2 + 4 : hb.x1 - 4, hb.y1 - 42], ...corners(30, east)]);

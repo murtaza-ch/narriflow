@@ -7,6 +7,7 @@ import { PANEL_PX, PanelEmpty, SectionLabel, chipProps, softButtonProps, studioS
 import { AlertTriangle, Check, ImageOff, LayoutGrid } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import {
+  applyCaptionTemplate,
   resolveEffectiveLogoSettings,
   type BrandTemplateSummary,
   type CaptionPreset,
@@ -371,13 +372,7 @@ export function BrandTemplatePanel() {
       return;
     }
 
-    setCaptionPreset((current) => ({
-      ...current,
-      ...selectedTemplate.captionPreset,
-      positionX: current.positionX,
-      positionY: current.positionY,
-      fontSize: current.fontSize,
-    }));
+    setCaptionPreset((current) => applyCaptionTemplate(current, selectedTemplate.captionPreset));
     setApplyState("applied");
     setTimeout(() => setApplyState("idle"), 2000);
   }

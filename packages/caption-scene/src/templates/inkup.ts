@@ -5,6 +5,7 @@ import { sampleFrames } from "../frames";
 import type { SceneProgram } from "../input";
 import { sceneSpace } from "../layout";
 import { SCENE_PIECE_BUDGET, type Piece, type TextPiece } from "../scene";
+import type { SceneCapabilities } from "../look";
 import { layoutSpeechWords, speechWindows } from "./speech-layout";
 
 /** Inkup holds the layout at the heavy weights' widths. Light and medium faces cross-fade
@@ -24,6 +25,21 @@ const ANCHOR = 1300;
 const LEAD = 70;
 const HOLD = 150;
 const BODY = 86;
+const TEXT_FACES = ["Inter Tight ExtraBold", "Inter Tight Light", "Inter Tight Medium"] as const;
+const KEY_FACES = ["Inter Tight ExtraBold Italic", "Inter Tight Light Italic", "Inter Tight Medium Italic"] as const;
+
+/**
+ * The light and medium weights cross-fade into the heavy one: each is the word in its weight of the moment (not a copy), and each
+ * face group holds all three weights of its style.
+ */
+export const INKUP_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: TEXT_FACES },
+    { id: "hero", label: "Key word font", faces: KEY_FACES },
+  ],
+  elements: [],
+  colours: { primary: "Text", highlight: "Key word", accent: "Key word glow", shadow: "Shadow" },
+};
 const WEIGHTED_SCRIPT = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}\p{N}\p{P}\s]+$/u;
 
 export const inkupProgram: SceneProgram = {

@@ -323,6 +323,8 @@ function sceneEvents(
 		readonly canvas: { width: number; height: number };
 		readonly fps?: number | undefined;
 		readonly insertedScenes?: readonly { readonly startSec: number; readonly endSec: number }[] | undefined;
+		/** The uploads the render resolved: a Scene Style's text face upload (`fontAsset`) is drawn from them. */
+		readonly fonts?: RenderBrandFonts | undefined;
 	},
 	collector: TrackCollector,
 	classic: (cue: CompositionCaptionVisualLayer) => AssEvent[],
@@ -337,6 +339,7 @@ function sceneEvents(
 			forcedOmissions: collector.forcedOmissions,
 			...(input.fps ? { fps: input.fps } : {}),
 			...(input.insertedScenes ? { insertedScenes: input.insertedScenes } : {}),
+			...(input.fonts ? { fonts: input.fonts } : {}),
 		});
 	} catch (error) {
 		const scene = layers[0]!.preset.scene ?? "unknown";

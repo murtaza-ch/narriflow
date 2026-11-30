@@ -4,6 +4,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds } from "../shapes";
+import { type SceneCapabilities, sceneElements } from "../look";
 
 /**
  * Doodle (`samples/templates/42-doodle.js`): the caption is handwritten with a paint marker as it is
@@ -52,6 +53,24 @@ const MAX_ROW_SHARE = 0.9;
 const UNDERLINE_ROOM = 18 + 26 + 2 * PEN;
 const BODY_FACE = "Caveat Brush" as const;
 const HERO_FACE = "Permanent Marker" as const;
+
+const ELEMENTS = sceneElements([
+  { id: "underline", label: "Underline" },
+  { id: "circle", label: "Circle" },
+  { id: "ticks", label: "Ticks" },
+  { id: "arrow", label: "Arrow" },
+]);
+type DoodleElement = Parameters<typeof ELEMENTS.element>[0];
+
+export const DOODLE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and pen marks", highlight: "Key word", shadow: "Shadow" },
+};
+
 /** Baseline of a `line-height: 1` box, em from its top: (1 - (ascent + descent)) / 2 + ascent. */
 const BASELINE = { body: 0.83, hero: 0.896 } as const;
 const TEXT_SHADOWS = [
@@ -161,6 +180,7 @@ type MarkKind = "wipeR" | "wipeL" | "wipeD" | "pop";
 /** One pen mark in the sample's px: its commands, the box the sample's svg gets, and how it is revealed. */
 interface Mark {
   readonly id: string;
+  readonly element: DoodleElement;
   readonly kind: MarkKind;
   readonly start: number;
   readonly dur: number;
@@ -350,11 +370,13 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       path: mapCmds(mark.cmds, (x, y) => [(x - anchor[0]) * u, (y - anchor[1]) * u]),
       stroke: { widthPx: PEN * u, colour: input.colours.primary },
       shadows: shadowsOf([MARK_SHADOW]),
+      element: mark.element,
     } satisfies ShapePiece);
   };
 
-  const strokeMark = (id: string, kind: MarkKind, start: number, dur: number, paths: readonly PathCmd[][], pts: readonly Pt[], pivot?: Pt): Mark => ({
+  const strokeMark = (id: string, element: DoodleElement, kind: MarkKind, start: number, dur: number, paths: readonly PathCmd[][], pts: readonly Pt[], pivot?: Pt): Mark => ({
     id,
+    element,
     kind,
     start,
     dur,
@@ -391,7 +413,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     ];
     const w = cue.words[last.index]!;
     const [ws, wd] = doodleWriteWindow(w.startMs, w.endMs);
-    marks.push(strokeMark("underline", rtl ? "wipeL" : "wipeR", ws + wd + 20, 220, [smoothPath(pts)], pts));
+    marks.push(strokeMark("underline", "underline", rtl ? "wipeL" : "wipeR", ws + wd + 20, 220, [smoothPath(pts)], pts));
   } else {
     const word = cue.words[heroAt]!;
     const lead = cue.words.slice(0, heroAt).map((_, index) => index);
@@ -448,12 +470,12 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
 
     // Loop: top half left to right, then bottom half right to left.
     const lp = loopPoints(CX, hy - 8, rx, ry, 1.3 + cueNumber * 0.9);
-    marks.push(strokeMark("loopTop", "wipeR", written + 20, 180, [smoothPath(lp.top)], lp.top));
-    marks.push(strokeMark("loopBottom", "wipeL", written + 200, 180, [smoothPath(lp.bottom)], lp.bottom));
+    marks.push(strokeMark("loopTop", "circle", "wipeR", written + 20, 180, [smoothPath(lp.top)], lp.top));
+    marks.push(strokeMark("loopBottom", "circle", "wipeL", written + 200, 180, [smoothPath(lp.bottom)], lp.bottom));
 
     // Three ticks off the loop's top right, popping 50 ms apart.
     tickPoints(CX, hy, rx, ry).forEach((pts, i) => {
-      marks.push(strokeMark(`tick${i}`, "pop", written + 380 + i * 50, 150, [smoothPath(pts)], pts, pts[0]!));
+      marks.push(strokeMark(`tick${i}`, "ticks", "pop", written + 380 + i * 50, 150, [smoothPath(pts)], pts, pts[0]!));
     });
 
     // Hooked arrow from the end of the lead row down to the loop, wiped along its direction just before the hero is written.
@@ -466,7 +488,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       const flip = (p: Pt): Pt => (rtl ? [2 * CX - p[0], p[1]] : p);
       const [h1, tip, h2] = head.map(flip) as [Pt, Pt, Pt];
       const cmds: PathCmd[][] = [smoothPath(shaft.map(flip)), [["M", h1[0], h1[1]], ["L", tip[0], tip[1]], ["L", h2[0], h2[1]]]];
-      marks.push(strokeMark("arrow", "wipeD", word.startMs - 230, 210, cmds, [...shaft, ...head].map(flip)));
+      marks.push(strokeMark("arrow", "arrow", "wipeD", word.startMs - 230, 210, cmds, [...shaft, ...head].map(flip)));
     }
   }
   for (const mark of marks) markPiece(mark);

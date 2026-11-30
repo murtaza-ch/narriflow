@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace, type SceneSpace } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, sceneBoundsAt } from "../scene";
 import { ellipsePath, rectPath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Squash (`samples/templates/m24-squash.js`, after Motion Array "Kinetic Typography Intro"): every new line rises out of the
@@ -103,6 +104,25 @@ const OPEN = 20000;
 const MAX_SKIDS = 3;
 
 /** FNV-1a of a string: the seed that makes a cue's variety a pure function of its index and words. */
+/** Squash's hideable elements (the `element` tags of its pieces). */
+const ELEMENTS = sceneElements([
+  { id: "plate", label: "Plate" },
+  { id: "tab", label: "Tab" },
+  { id: "skids", label: "Skid marks" },
+]);
+const { element } = ELEMENTS;
+
+export const SQUASH_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Tall font", faces: [TALL_FACE] },
+    // The line a squashed row becomes: a copy of its words, drawn wide.
+    { id: "hero", label: "Squashed font", faces: [WIDE_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  // Cues alternate: light words on a dark plate, then dark words on a light plate.
+  colours: { primary: "Text and plate, alternating", accent: "Plate and text, alternating", highlight: "Tab and skid marks", shadow: "Plate shadow" },
+};
+
 export function squashHash(text: string): number {
   let h = 0x811c9dc5;
   for (let at = 0; at < text.length; at++) {
@@ -215,10 +235,12 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
   const cx = space.x(540);
   const baseBottom = space.y(BOTTOM) + PADY * u;
   const safeW = space.safe.x2 - space.safe.x1;
-  const upper = cue.words.map((word) => toCaptionUpperCase(word.text, cue.language));
+  const upper = cue.words.map((word) => sceneCase(input, word.text, (text) => toCaptionUpperCase(text, cue.language)));
   const heroCue = cue.words.some((word) => word.role === "hero");
   const dark = number % 2 === 0;
-  const fg = dark ? input.colours.primary : input.colours.accent;
+  // Without the plate every cue's words are drawn in the primary colour, so a dark cue does not vanish into the video.
+  const plateHidden = ELEMENTS.hidden(input, "plate");
+  const fg = dark || plateHidden ? input.colours.primary : input.colours.accent;
   const plateColour = dark ? input.colours.accent : input.colours.primary;
   const seed = squashHash(`${number}:${cue.words.map((word) => word.text).join(" ")}`);
   const rand = mulberry32(seed);
@@ -443,9 +465,9 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
   const scaleTol = 0.004;
 
   const pieces: Piece[] = [];
-  const shape = (id: string, path: ShapePiece["path"], origin: { dx: number; dy: number }, fill: string, z: number, a: number, b: number, track: ShapePiece["track"], shadows?: ShapePiece["shadows"]) => {
+  const shape = (id: string, tag: "plate" | "tab" | "skids", path: ShapePiece["path"], origin: { dx: number; dy: number }, fill: string, z: number, a: number, b: number, track: ShapePiece["track"], shadows?: ShapePiece["shadows"]) => {
     if (b <= a) return;
-    const piece: ShapePiece = { id: `squash:${number}:${id}`, kind: "shape", z, fromMs: a, toMs: b, path, origin, fill: { colour: fill }, track, ...(shadows ? { shadows } : {}) };
+    const piece: ShapePiece = { id: `squash:${number}:${id}`, kind: "shape", element: element(tag), z, fromMs: a, toMs: b, path, origin, fill: { colour: fill }, track, ...(shadows ? { shadows } : {}) };
     pieces.push(piece);
   };
 
@@ -461,7 +483,7 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
     if (s) plateH = Math.max(plateH, pb - s.top);
   }
   const start = lineFrom[0]!;
-  shape("plate", rectPath(0, 0, plateW, plateH), { dx: plateW / 2, dy: plateH }, plateColour, 1, start, to, {
+  shape("plate", "plate", rectPath(0, 0, plateW, plateH), { dx: plateW / 2, dy: plateH }, plateColour, 1, start, to, {
     x: [[start, cx]],
     y: [[start, pb]],
     sx: sample((t) => gx(t) * ((stack(t)?.width ?? plateW) / plateW), start, to, Math.min(scaleTol, (2 * posTol) / plateW)),
@@ -503,7 +525,7 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
     if (Number.isFinite(morphAt[i]!)) {
       const a = Math.ceil(morphAt[i]! + SQUASH_SHUT);
       pieces.push({
-          id: `squash:${number}:wide${i}`, kind: "text", z: 2, fromMs: a, toMs: to,
+          id: `squash:${number}:wide${i}`, kind: "text", copy: true, z: 2, fromMs: a, toMs: to,
           text: line.text, face: WIDE_FACE, sizePx: line.wide.size, letterSpacingEm: WIDE_LS, fill: fg, anchor: "baseline-center", language: cue.language,
           origin: { dx: 0, dy: line.wide.up },
           track: {
@@ -541,7 +563,7 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
   const edges2 = [...edgeSet].filter((e) => e > from && e < to).sort((a, b) => a - b);
   const sampleTab = (fn: (t: number) => number, tol: number): Frames => sampleFrames(fn, edges2, tol, { range: [tabFrom, Math.max(to, tabFrom + 1)] });
   if (!staticCue) {
-    shape("tab", rectPath(0, 0, tabW, TAB_H * k), { dx: tabW / 2, dy: TAB_H * k }, wideTab ? input.colours.highlight : fg, 3, tabFrom, to, {
+    shape("tab", "tab", rectPath(0, 0, tabW, TAB_H * k), { dx: tabW / 2, dy: TAB_H * k }, wideTab ? input.colours.highlight : fg, 3, tabFrom, to, {
       x: sampleTab(gX(tabX), posTol),
       y: sampleTab(gY((t) => (stack(t)?.top ?? pb) + 1 * u), posTol),
       sx: sampleTab((t) => gx(t) * Math.min(1, (stack(t)?.width ?? plateW) / tabW), scaleTol),
@@ -581,7 +603,7 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
         return cx + spec.dir * Math.min(half + slide(t) * (style === 2 ? 0.8 : 1), Math.max(0, width / 2 - reach));
       };
       const y = () => pb + spec.dy;
-      shape(spec.id, spec.path, spec.origin, input.colours.highlight, 4, land, end, {
+      shape(spec.id, "skids", spec.path, spec.origin, input.colours.highlight, 4, land, end, {
         x: sampleFrames(gX(x), edges2, posTol, { range: [land, end] }),
         y: sampleFrames(gY(y), edges2, posTol, { range: [land, end] }),
         sx: sampleFrames(gx, edges2, scaleTol, { range: [land, end] }),

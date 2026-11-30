@@ -6,6 +6,7 @@ import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameAtOrBefore, exportF
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Clip, type Measure, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
 import { ellipsePath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Trail (`samples/templates/m17-trail.js`, after Motion Array "Fun Colorful Intro"): toon-pop rounded caps, white with a navy
@@ -62,10 +63,27 @@ const MAX_ROW = 900;
 const BASELINE_EM = 0.8515;
 const CAP_EM = 0.701;
 export const TRAIL_KEYLINE = "#1D2152";
-const MINT = "#7DF58A";
-const BLUE = "#5BB8F0";
-const PURPLE = "#7A3CE6";
+const KEYLINE: SceneExtraColour = { id: "keyline", label: "Keyline", default: TRAIL_KEYLINE };
+const MINT: SceneExtraColour = { id: "stack-middle", label: "Stack middle", default: "#7DF58A" };
+const BLUE: SceneExtraColour = { id: "stack-bottom", label: "Stack bottom", default: "#5BB8F0" };
+const PURPLE: SceneExtraColour = { id: "key-stack-bottom", label: "Key word stack bottom", default: "#7A3CE6" };
 const WHITE = "#FFFFFF";
+
+const ELEMENTS = sceneElements([
+  { id: "stack", label: "Colour stack" },
+  { id: "stripes", label: "Stripes" },
+  { id: "bar", label: "Landing bar" },
+  { id: "ticks", label: "Pop ticks" },
+]);
+const { element } = ELEMENTS;
+type TrailElement = Parameters<typeof element>[0];
+
+export const TRAIL_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Stack top", accent: "Key word stack middle" },
+  extraColours: [KEYLINE, MINT, BLUE, PURPLE],
+};
 /** The visible keyline: the outside half of the sample's 0.085 em centred stroke. */
 const STROKE_EM = 0.0425;
 const LAG = 38;
@@ -143,6 +161,9 @@ const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}\p
 
 /** `text-transform: uppercase`, for the scripts that have case only. */
 export const trailDisplay = (text: string): string => (CASED.test(text) ? text.toUpperCase() : text);
+
+/** A word as Trail draws it: its capitals, unless the user chose a case. */
+const trailText = (input: SceneInput, text: string) => sceneCase(input, text, trailDisplay);
 
 /** A key word's letters, or null when it must punch in as one word (shaped scripts, CJK, very long words). */
 export function trailLetters(text: string): string[] | null {
@@ -269,8 +290,12 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
   const rng = trailRng(trailHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`));
   const band = cueNumber * 48;
   const { highlight, accent, primary } = input.colours;
-  const bodyStack = [highlight, MINT, BLUE];
-  const heroStack = [highlight, accent, PURPLE];
+  const keyline = sceneColour(input, KEYLINE);
+  const mint = sceneColour(input, MINT);
+  const blue = sceneColour(input, BLUE);
+  const purple = sceneColour(input, PURPLE);
+  const bodyStack = [highlight, mint, blue];
+  const heroStack = [highlight, accent, purple];
 
   // --- timing: the cue handoff rule (gallery3-brief.md), in painted frames ---
   // Entrances are locked to speech: a word's first painted frame is the export frame at or after 60 ms before it is spoken (never
@@ -280,7 +305,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
   const makeItems = (whole: ReadonlySet<number>): Item[] =>
     cue.words.map((word, index) => {
       const hero = word.role === "hero";
-      const text = trailDisplay(word.text);
+      const text = trailText(input, word.text);
       return { index, hero, text, letters: hero && !whole.has(index) ? trailLetters(text) : null };
     });
   const startOf = (item: Item) => cue.words[item.index]!.startMs;
@@ -495,7 +520,8 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
             sizePx: unit.size * u,
             letterSpacingEm: LS,
             fill: layer === 0 ? primary : stack[layer - 1]!,
-            stroke: { widthPx: STROKE_EM * unit.size * u, colour: TRAIL_KEYLINE },
+            stroke: { widthPx: STROKE_EM * unit.size * u, colour: keyline },
+            ...(layer === 0 ? {} : { element: element("stack"), copy: true as const }),
             anchor: "baseline-left",
             language: cue.language,
           } satisfies TextPiece);
@@ -535,7 +561,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
     // --- the decoration: stripes above, a bar below, ticks off the key word; each recurs on every cue and cycles by `counter` ---
     const first = rows[0]!;
     const last = rows[rows.length - 1]!;
-    const palette = hasHero ? [highlight, accent, PURPLE] : [highlight, MINT, BLUE];
+    const palette = hasHero ? [highlight, accent, purple] : [highlight, mint, blue];
     const rotated = (at: number) => palette[(at + counter) % palette.length]!;
     const beatStart = firstBegin;
     type Rect = { x1: number; y1: number; x2: number; y2: number };
@@ -554,7 +580,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
       });
 
     /** A pill that wipes in from its leading edge, trailing edge or middle (`kind`), cut by a canvas clip that follows the block's exit. */
-    const makeWipe = (id: string, z: number, from: number, to: number, path: PathCmd[], fill: string, strokePx: number, bounds: Rect, kind: number, ms: number, delay = 0, strokeColour = TRAIL_KEYLINE): ShapePiece => {
+    const makeWipe = (tag: TrailElement, id: string, z: number, from: number, to: number, path: PathCmd[], fill: string, strokePx: number, bounds: Rect, kind: number, ms: number, delay = 0, strokeColour = keyline): ShapePiece => {
       const w = bounds.x2 - bounds.x1;
       const h = bounds.y2 - bounds.y1;
       const pad = strokePx + 2;
@@ -575,6 +601,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
       return {
         id,
         kind: "shape",
+        element: tag,
         z,
         fromMs: from,
         toMs: to,
@@ -615,7 +642,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
         for (let lift = 0; lift <= 12; lift++) {
           const y2 = bottom - at * pitch - lift * 4 * u;
           top2 = y2;
-          piece = makeWipe(`trail:${cueNumber}:s${at}`, band + at, from, to, pillPath(length, thickness), rotated(at), stroke, { x1, y1: y2 - thickness, x2: x1 + length, y2 }, kind, wipeMs, at * delay);
+          piece = makeWipe("stripes", `trail:${cueNumber}:s${at}`, band + at, from, to, pillPath(length, thickness), rotated(at), stroke, { x1, y1: y2 - thickness, x2: x1 + length, y2 }, kind, wipeMs, at * delay);
           if (!meets(piece, 3)) break;
         }
         pieces.push(piece!);
@@ -667,6 +694,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
           pieces.push({
             id: `trail:${cueNumber}:b${at}`,
             kind: "shape",
+            element: element("bar"),
             z: band + 1,
             fromMs: Math.round(start),
             toMs: to,
@@ -679,19 +707,19 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
             origin: { dx: 0, dy: 0 },
             path: ellipsePath(0, 0, radius),
             fill: { colour: rotated(at + 1) },
-            stroke: { widthPx: 0.34 * thickness, colour: TRAIL_KEYLINE },
+            stroke: { widthPx: 0.34 * thickness, colour: keyline },
           } satisfies ShapePiece);
           used += 2;
         }
       } else if (variant === 0) {
-        pieces.push(makeWipe(`trail:${cueNumber}:b0`, band + 1, from, to, pillPath(length, thickness), TRAIL_KEYLINE, 0.22 * thickness, bounds, kind, ms, 0, WHITE));
+        pieces.push(makeWipe("bar", `trail:${cueNumber}:b0`, band + 1, from, to, pillPath(length, thickness), keyline, 0.22 * thickness, bounds, kind, ms, 0, WHITE));
         // A thin yellow edge along the bar's top.
         const edge = 0.26 * thickness;
         const inner = { x1: bounds.x1 + 0.4 * thickness, y1: top + 0.2 * thickness, x2: bounds.x2 - 0.4 * thickness, y2: top + 0.2 * thickness + edge };
-        pieces.push(makeWipe(`trail:${cueNumber}:b1`, band + 2, from, to, pillPath(inner.x2 - inner.x1, edge), highlight, 0.01, inner, kind, ms, Math.min(40, ms * 0.15)));
+        pieces.push(makeWipe("bar", `trail:${cueNumber}:b1`, band + 2, from, to, pillPath(inner.x2 - inner.x1, edge), highlight, 0.01, inner, kind, ms, Math.min(40, ms * 0.15)));
         used += 4;
       } else {
-        pieces.push(makeWipe(`trail:${cueNumber}:b0`, band + 1, from, to, pillPath(length, thickness), rotated(0), stroke, bounds, kind, ms));
+        pieces.push(makeWipe("bar", `trail:${cueNumber}:b0`, band + 1, from, to, pillPath(length, thickness), rotated(0), stroke, bounds, kind, ms));
         used += 2;
       }
     }
@@ -723,7 +751,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
         const variants = [[-24, 0, 24], [-36, -8, 20], [-14, 12, 36]] as const;
         const offsets = variants[counter % 3]!;
         const shift = counter % 2 === 0 ? 0 : 8;
-        const colours = hasHero ? [highlight, WHITE, accent, PURPLE] : [highlight, WHITE, MINT, BLUE];
+        const colours = hasHero ? [highlight, WHITE, accent, purple] : [highlight, WHITE, mint, blue];
         let made = 0;
         const clear = (x: number, y: number, r: number, t: number) => {
           const box = { x1: x - r, y1: y - r, x2: x + r, y2: y + r };
@@ -759,6 +787,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
           pieces.push({
             id: `trail:${cueNumber}:t${made}`,
             kind: "shape",
+            element: element("ticks"),
             z: band + 44,
             fromMs: start,
             toMs: end,
@@ -773,7 +802,7 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
             origin: { dx: len / 2, dy: width / 2 },
             path: pillPath(len, width),
             fill: { colour: colours[(made + counter) % colours.length]! },
-            stroke: { widthPx: 0.34 * width, colour: TRAIL_KEYLINE },
+            stroke: { widthPx: 0.34 * width, colour: keyline },
           } satisfies ShapePiece);
           made++;
           used += 2;

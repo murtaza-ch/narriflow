@@ -3,6 +3,7 @@ import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import { balancedRows, rowsFromRoles, rowVisualOrder } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Box, mixColour, type PathCmd, type Piece, pieceBounds, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { ellipsePath, pathBounds, polylinePath, roundedRectPath, sparklePath } from "../shapes";
 import { caps, galleryScene } from "./gallery-layout";
@@ -84,14 +85,36 @@ const CLEAR = 18;
 const HERO_TILTS = [-3, 2.5, -2, 3] as const;
 const WORD_TILTS = [-2, 1.5, -1.5, 2] as const;
 const PINK_ALT = "#C8AEFF";
-const HOT = "#FF4FA3";
-const VIOLET = "#8B6CF2";
+/** The swirl's two colours, alternating every other pair of cues. */
+const SWIRL: SceneExtraColour = { id: "swirl", label: "Swirl", default: "#8B6CF2" };
+const SWIRL_ALT: SceneExtraColour = { id: "swirl-alt", label: "Second swirl", default: "#FF4FA3" };
 const GLOW = "#3C1446";
 const DEFAULT_PAPER = "#FFFFFF";
 const DEFAULT_INK = "#17111F";
 const DEFAULT_PASTEL = "#FFA9D2";
 
 const SIDE_GAP = 44;
+
+const ELEMENTS = sceneElements([
+  { id: "pill", label: "Pill" },
+  { id: "sweep", label: "Highlight wipe" },
+  { id: "disc", label: "Pastel disc" },
+  { id: "sunburst", label: "Sunburst" },
+  { id: "swirl", label: "Swirl" },
+  { id: "sparkles", label: "Sparkles" },
+  { id: "dots", label: "Dots" },
+]);
+const { element } = ELEMENTS;
+
+export const VIBES_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Script font", faces: [SCRIPT] },
+    { id: "hero", label: "Caps font", faces: [CAPS_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Outline and pill text", highlight: "Highlight wipe, disc and dots", accent: "Text and pill" },
+  extraColours: [SWIRL, SWIRL_ALT],
+};
 
 const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}\p{P}]+$/u;
 
@@ -230,7 +253,7 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
   const kindOf = (at: number): Kind => (!heroed ? "script" : hero.includes(at) ? "hero" : "caps");
   // Scripts without case draw small beside tracked Latin caps in the fallback face, so they get a larger nominal size.
   const nominalOf = (kind: Kind, text = "") => (kind === "hero" ? HERO_FS : kind === "script" ? WORD_FS : SPLITTABLE.test(text) ? CAPS_FS : CAPS_FS * 1.3);
-  const textOf = (at: number, kind: Kind) => (kind === "caps" ? caps(cue.words[at]!, cue) : cue.words[at]!.text);
+  const textOf = (at: number, kind: Kind) => (kind === "caps" ? sceneCase(ctx.input, cue.words[at]!.text, () => caps(cue.words[at]!, cue)) : cue.words[at]!.text);
   const toLocal = (box: Box): Box => ({ x1: (box.x1 - ox) / u, x2: (box.x2 - ox) / u, y1: (box.y1 - oy) / u, y2: (box.y2 - oy) / u });
   const area = toLocal({ x1: bounds.x1 + 4, y1: bounds.y1 + 4, x2: bounds.x2 - 4, y2: bounds.y2 - 4 });
   const availW = area.x2 - area.x1;
@@ -464,6 +487,8 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
 
   // ---- The words. ----
   const heroItems = placed.filter((p) => p.kind === "hero");
+  // Without its pill the pill word is written like the other caps words (ink in a paper outline), so it stays readable.
+  const pillHidden = ELEMENTS.hidden(ctx.input, "pill");
   let heroFrom = cueFrom;
   for (const p of placed) {
     const word = cue.words[p.word]!;
@@ -487,17 +512,18 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
     };
     const base = { origin: { dx: 0, dy: p.c * u } };
     if (p.kind === "caps") {
+      const onPill = p.pill && !pillHidden;
       const face: TextPiece = {
-        ...ctx.face(cell, from, p.pill ? paper : ink, track),
+        ...ctx.face(cell, from, onPill ? paper : ink, track),
         id: wid, ...base,
-        ...(p.pill ? {} : { stroke: { widthPx: CAPS_STROKE * u, colour: paper } }),
+        ...(onPill ? {} : { stroke: { widthPx: CAPS_STROKE * u, colour: paper } }),
       };
       if (p.pill) {
         const pw = (p.w + 2 * PILL_PX) * u;
         const ph = (p.inkBottom - p.inkTop + 2 * PILL_PY) * u;
         const plate: ShapePiece = {
           ...ctx.shape("pill", from, roundedRectPath(-pw / 2, -ph / 2, pw, ph, ph / 2), { ...track, x: [[from, px]], y: track.y }, ink),
-          id: `${wid}pill`, z: 5,
+          id: `${wid}pill`, z: 5, element: element("pill"),
         };
         pieces.push(plate);
       }
@@ -536,7 +562,7 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
         ? { x1: [[t0, right - head0], [end, left - band, "out" as const]] as Frames, x2: [[t0, right - head0 + band], [end, left, "out" as const]] as Frames }
         : { x1: [[t0, left + head0 - band], [end, right, "out" as const]] as Frames, x2: [[t0, left + head0], [end, right + band, "out" as const]] as Frames };
       return {
-        ...face, id: `${wid}sweep`, z: 7, fromMs: t0, toMs: end, fill: pastelNow, stroke: { widthPx: 0.025 * p.size * u, colour: ink }, shadows: undefined,
+        ...face, id: `${wid}sweep`, z: 7, fromMs: t0, toMs: end, fill: pastelNow, stroke: { widthPx: 0.025 * p.size * u, colour: ink }, shadows: undefined, element: element("sweep"), copy: true,
         track: { ...track, o: [[t0, 1]] },
         clip: { ...clip, y1: [[t0, py - tall]], y2: [[t0, py + tall]] },
       } as TextPiece;
@@ -674,7 +700,7 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
       const turn: Frames = paintedFrameCount(at, at + popMs, fps) >= 3 ? [[at, -20], [at + popMs, 0, "out"]] : [[at, 0]];
       const grow = ramp(at, 160, 0.4, 1.08);
       const blob = stamp("blob", at, path, bx, by, { rz: turn, sx: grow, sy: grow }, pastelNow);
-      pieces.push({ ...blob, z: 1 });
+      pieces.push({ ...blob, z: 1, element: element("disc") });
     }
   }
 
@@ -718,11 +744,11 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
         const centred = path.map((cmd): PathCmd => (cmd[0] === "M" || cmd[0] === "L" ? [cmd[0], cmd[1] - mx, cmd[2] - my] : cmd));
         const grow = ramp(at, 240, 0.35);
         const rays = stamp("rays", at, centred, fit.spot.x, fit.spot.y, { sx: grow, sy: grow }, undefined);
-        pieces.push({ ...rays, z: 7, stroke: { widthPx: 15 * k * u, colour: ink } });
+        pieces.push({ ...rays, z: 7, stroke: { widthPx: 15 * k * u, colour: ink }, element: element("sunburst") });
       }
     }
     if (at !== null && !burst) {
-      const hot = (count >> 1) % 2 === 0 ? VIOLET : HOT;
+      const hot = sceneColour(ctx.input, (count >> 1) % 2 === 0 ? SWIRL : SWIRL_ALT);
       const fit = claimFit((k) => {
         const size = 2 * 29 * k + 12 * k;
         return {
@@ -740,7 +766,7 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
         const turn: Frames = paintedFrameCount(at, at + run, fps) >= 3 ? [[at, 160 * away], [at + run, 0, "out"]] : [[at, 0]];
         const grow = ramp(at, 300, 0.4, 1.1);
         const swirl = stamp("swirl", at, spiralPath(29 * fit.k, 2.25), fit.spot.x, fit.spot.y, { rz: turn, sx: grow, sy: grow }, undefined);
-        pieces.push({ ...swirl, z: 7, stroke: { widthPx: 6 * fit.k * u, colour: hot } });
+        pieces.push({ ...swirl, z: 7, stroke: { widthPx: 6 * fit.k * u, colour: hot }, element: element("swirl") });
       }
     }
   }
@@ -786,7 +812,7 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
       } else if (room >= 140 && entry >= 2) scale.push([settled, 1], [settled + 66, 1.15, "out"], [settled + 133, 1, "inOut"]);
       const turn: Frames = entry >= 3 ? [[at, spark.spin], [at + run, -0.4 * spark.spin, "out"]] : [[at, 0]];
       const piece = stamp(`spark${k}`, at, sparkle(r), fit.spot.x, fit.spot.y, { rz: turn, sx: scale, sy: scale }, spark.fill);
-      pieces.push({ ...piece, z: 7, stroke: { widthPx: 3 * u, colour: spark.line } });
+      pieces.push({ ...piece, z: 7, stroke: { widthPx: 3 * u, colour: spark.line }, element: element("sparkles") });
     });
   }
 
@@ -817,11 +843,11 @@ export const vibesProgram = galleryScene("vibes", 1290, (ctx) => {
           if (paintedFrameCount(start, hold, fps) < 2) return;
           const grow = ramp(start, 140, 0.3, 1.15);
           const dot = stamp(i === 0 ? "dots" : `dots${i}`, start, ellipsePath(0, 0, r), fit.spot.x + dx, fit.spot.y + dy, { sx: grow, sy: grow }, pastelNow);
-          pieces.push({ ...dot, z: 7, stroke: { widthPx: 2.5 * k * u, colour: ink } });
+          pieces.push({ ...dot, z: 7, stroke: { widthPx: 2.5 * k * u, colour: ink }, element: element("dots") });
         });
       } else {
         const trail = stamp("dots", at, centres.flatMap(([dx, dy, r]) => ellipsePath(dx, dy, r)), fit.spot.x, fit.spot.y, {}, pastelNow);
-        pieces.push({ ...trail, z: 7, stroke: { widthPx: 2.5 * k * u, colour: ink } });
+        pieces.push({ ...trail, z: 7, stroke: { widthPx: 2.5 * k * u, colour: ink }, element: element("dots") });
       }
     }
   }

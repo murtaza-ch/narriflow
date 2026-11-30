@@ -5,6 +5,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Tape (`samples/templates/m05-tape.js`, after Motion Array "Minimal Kinetic Titles"): wide white caps on a zine wall. Each
@@ -67,7 +68,23 @@ const ROW_MAX = 900;
 /** Chrome's baseline of a `line-height: 1.04` Archivo box, as a share of the size (78 of 92 px, 135 of 158 px). */
 const BASELINE_BODY = 78 / 92;
 const BASELINE_HERO = 135 / 158;
-const INK = "#101010";
+/** The ink printed on the lime tape label. */
+const INK: SceneExtraColour = { id: "label-text", label: "Label text", default: "#101010" };
+
+/** The label's face prints decoration (the hero word repeated), so it is not a caption face group. */
+const ELEMENTS = sceneElements([
+  { id: "tape", label: "Tape" },
+  { id: "label", label: "Tape label" },
+  { id: "tick", label: "Tick" },
+]);
+const { element } = ELEMENTS;
+
+export const TAPE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Tape", accent: "Label and tick", shadow: "Text shadow" },
+  extraColours: [INK],
+};
 const TAPE_ALPHA = 0.74;
 const PUSH = 0.035;
 const PUSH_MAX = 1 + PUSH;
@@ -188,7 +205,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   const cueSeed = tapeHash(`${cue.index}|${cue.words.map((word) => word.text).join(" ")}`);
 
   const words: Word[] = cue.words.map((word, index) => {
-    const text = tapeCase(word.text);
+    const text = sceneCase(input, word.text, tapeCase);
     const hero = word.role === "hero";
     const parts = graphemes(text);
     const letters = hero && !rtl && SIMPLE.test(text) && !PICTO.test(text) && parts.length > 1 && parts.length <= MAX_LETTERS ? parts : null;
@@ -391,6 +408,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     return {
       id,
       kind: "shape",
+      element: element("tape"),
       z: band,
       fromMs: from,
       toMs: exitTo,
@@ -502,6 +520,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         const polygon: ShapePiece = {
           id: `tape:${cueNumber}:lab${h}`,
           kind: "shape",
+          element: element("label"),
           z: band + 2,
           fromMs: from,
           toMs: exitTo,
@@ -513,6 +532,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         const label: TextPiece = {
           id: `tape:${cueNumber}:lab${h}t`,
           kind: "text",
+          element: element("label"),
           z: band + 3,
           fromMs: from,
           toMs: exitTo,
@@ -522,7 +542,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
           face: LABEL_FACE,
           sizePx: sizeLabel,
           letterSpacingEm: LABEL.ls,
-          fill: INK,
+          fill: sceneColour(input, INK),
           anchor: "baseline-left",
           language: cue.language,
         };
@@ -554,6 +574,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         const growing: ShapePiece = {
           id: `${id}w`,
           kind: "shape",
+          element: element("tick"),
           z: band + 2,
           fromMs: from,
           toMs: wipeEnd,
@@ -565,6 +586,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         const done: ShapePiece = {
           id: `${id}r`,
           kind: "shape",
+          element: element("tick"),
           z: band + 2,
           fromMs: wipeEnd,
           toMs: exitTo,

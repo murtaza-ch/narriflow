@@ -9,6 +9,7 @@ import {
   clipAspectRatioFromDb,
   applyProjectBrandProfileSelectedSchema,
   applyStyleSelectedSchema,
+  applyCaptionTemplate,
   applyEditorAction,
   applyMotionSelectedSchema,
   applySceneTemplateSchema,
@@ -507,9 +508,9 @@ const INHERITED_STUDIO_LOGO = {
 } as const;
 
 /**
- * Applies the exact Brand Template reducer policy used by single-clip Studio:
- * template caption fields win, while the clip's hand-positioned caption X/Y
- * and font size remain local. A style without a saved look (a logo-only
+ * Applies the Brand Template reducer single-clip Studio uses
+ * (`applyCaptionTemplate`): the template's look wins, while the clip's
+ * hand-positioned caption X/Y and font size remain local. A style without a saved look (a logo-only
  * brand, null `templateId`) leaves captions alone. Applying the Project Brand
  * Profile additionally clears per-clip logo presentation overrides so the
  * Project's frozen logo snapshot is authoritative again; Apply Style keeps them.
@@ -521,18 +522,7 @@ export function applyCampaignStyleChange(
 ): EditorDocument {
   let next = document;
   if (style?.templateId) {
-    const captionPreset = {
-      ...document.captionPreset,
-      ...style.captionPreset,
-      positionX: document.captionPreset.positionX,
-      positionY: document.captionPreset.positionY,
-      fontSize: document.captionPreset.fontSize,
-    };
-    // Studio preserves clip-local caption coordinates. JSON transport omits
-    // absent optional coordinates; the service reducer must produce the same
-    // canonical value before writing directly through Prisma.
-    if (captionPreset.positionX === undefined) delete captionPreset.positionX;
-    if (captionPreset.positionY === undefined) delete captionPreset.positionY;
+    const captionPreset = applyCaptionTemplate(document.captionPreset, style.captionPreset);
     next = applyEditorAction(document, {
       type: "setCaptionPreset",
       captionPreset,

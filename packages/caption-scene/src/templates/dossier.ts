@@ -5,6 +5,7 @@ import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, 
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Dossier (`samples/templates/51-dossier.js`): the rest of the sentence waits as black redaction bars on
@@ -51,7 +52,7 @@ const ROW_INDENT = 22;
 const BASELINE_EM = 51 / 72;
 const CAP_TOP_EM = 0.14;
 const CAP_BOTTOM_EM = 0.72;
-const BAR_COLOUR = "#0D0D0D";
+const BAR_COLOUR: SceneExtraColour = { id: "bar", label: "Redaction bars", default: "#0D0D0D" };
 const BAR_SIDE = 3;
 const BAR_TOP_EM = CAP_TOP_EM - 0.1;
 const BAR_HEIGHT_EM = CAP_BOTTOM_EM - CAP_TOP_EM + 0.2;
@@ -68,6 +69,20 @@ const TILTS = [
   [-0.6, 0.9],
   [0.8, -0.8],
 ] as const;
+const ELEMENTS = sceneElements([
+  { id: "paper", label: "Paper strips" },
+  { id: "bars", label: "Redaction bars" },
+  { id: "stamp", label: "Stamp" },
+]);
+const { element } = ELEMENTS;
+
+export const DOSSIER_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Stamp and stamped word", accent: "Paper" },
+  extraColours: [BAR_COLOUR],
+};
+
 /** The clip margin of the sample (px): room for the shadows and the stamp beyond the wipe's own edge. */
 const CLIP_MARGIN = 70;
 const ENTER_LEAD = 140;
@@ -151,7 +166,9 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
   const space = sceneSpace(input, ANCHOR_LINE);
   const { u } = space;
   const rtl = cueDirection(cue) === "rtl";
-  const texts = cue.words.map((word) => word.text.toUpperCase());
+  const texts = cue.words.map((word) => sceneCase(input, word.text));
+  // Without the paper the typed ink would be dark on the footage: words are drawn in the paper's colour instead.
+  const ink = ELEMENTS.hidden(input, "paper") ? input.colours.accent : input.colours.primary;
   const maxRow = Math.min(MAX_W * u, space.safe.x2 - space.safe.x1);
 
   // A word's flex item is 0.02 em narrower than its advance plus tracking (`margin-right: -0.02em`).
@@ -238,6 +255,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
     const paper: ShapePiece = {
       id: `dossier:${number}:r${ri}`,
       kind: "shape",
+      element: element("paper"),
       z: z + 1,
       fromMs,
       toMs,
@@ -279,7 +297,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
         language: cue.language,
       });
       const inkEnd = isHero ? Math.min(stampStart, toMs) : toMs;
-      if (tearFrom < inkEnd) pieces.push(textPiece("", tearFrom, inkEnd, input.colours.primary));
+      if (tearFrom < inkEnd) pieces.push(textPiece("", tearFrom, inkEnd, ink));
       if (isHero && stampStart < toMs) pieces.push(textPiece("h", Math.max(stampStart, tearFrom), toMs, input.colours.highlight));
 
       // The bar: wiped away from its leading edge, and blinking when a long pause came before the word.
@@ -304,6 +322,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
         const bar: ShapePiece = {
           id: `dossier:${number}:b${item.index}`,
           kind: "shape",
+          element: element("bars"),
           z: z + 3,
           fromMs,
           toMs: barEnd,
@@ -319,7 +338,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
           clip: clipOf(low, high),
           origin: originFor(rest.x, rest.y),
           path: roundedRectPath(-barW / 2, -barH / 2, barW, barH, BAR_RADIUS * f),
-          fill: { colour: BAR_COLOUR, alpha: 1 },
+          fill: { colour: sceneColour(input, BAR_COLOUR), alpha: 1 },
         };
         pieces.push(bar);
       }
@@ -344,6 +363,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
         const stamp: ShapePiece = {
           id: `dossier:${number}:s${item.index}`,
           kind: "shape",
+          element: element("stamp"),
           z: z + 4,
           fromMs: stampStart,
           toMs,

@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, pathBounds, polylinePath, starPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Orbit, gallery-3's m21-mood: cream grotesk, closing tracking, an orange ellipse and moving
@@ -26,7 +27,30 @@ const REST = -0.03;
 const SIMPLE = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}\p{P}\p{S}]+$/u;
 // 60 text pieces with one shadow each leave room for the largest sticker's 29 shape pieces.
 const TEXT_PIECE_LIMIT = 60;
-const INK = "#1C1B1F";
+const TEXT_FACE = "Inter Tight Regular" as const;
+const HERO_FACE = "Inter Tight Medium" as const;
+const INK: SceneExtraColour = { id: "sticker-ink", label: "Sticker ink", default: "#1C1B1F" };
+const PILL: SceneExtraColour = { id: "pill-sticker", label: "Pill sticker", default: "#F6E926" };
+const DOTS: SceneExtraColour = { id: "dot-sticker", label: "Dot sticker", default: "#39E75F" };
+
+const ELEMENTS = sceneElements([
+  { id: "ring", label: "Ring" },
+  { id: "planet", label: "Planet" },
+  { id: "sticker", label: "Sticker" },
+  { id: "sparkles", label: "Sparkles" },
+]);
+const { element } = ELEMENTS;
+type OrbitElement = Parameters<typeof element>[0];
+
+export const ORBIT_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [TEXT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Ring, planet and star sticker", accent: "Sparkles", shadow: "Text shadow" },
+  extraColours: [PILL, DOTS, INK],
+};
 
 interface WordBox {
   at: number;
@@ -48,7 +72,7 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
   const maxWidth = Math.max(1, Math.min(880 * space.u, (space.safe.x2 - space.safe.x1) - 160 * space.u));
   const measureAt = (at: number, size: number) => {
     const word = cue.words[at]!;
-    const face: TextPiece["face"] = word.role === "hero" ? "Inter Tight Medium" : "Inter Tight Regular";
+    const face: TextPiece["face"] = word.role === "hero" ? HERO_FACE : TEXT_FACE;
     const spacing = SIMPLE.test(word.text) ? REST : 0;
     const m = input.measure(word.text, face, size, spacing);
     return { at, size, face, spacing, width: Math.max(1, m.advance + spacing * size), height: Math.max(size * 1.06, m.inkBottom - m.inkTop), m };
@@ -141,13 +165,13 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
   }
 
   // Drawings are anchored by their top-left in libass. Keep the pivot at the path's original zero.
-  const shape = (id: string, path: readonly PathCmd[], x: number, y: number, from: number, z: number, fill?: string, stroke?: ShapePiece["stroke"]) => {
+  const shape = (id: string, tag: OrbitElement, path: readonly PathCmd[], x: number, y: number, from: number, z: number, fill?: string, stroke?: ShapePiece["stroke"]) => {
     if (from >= end || paintedFrameCount(from + 1, end, input.fps) < 2) return null;
     const bounds = pathBounds(path);
     const moved = path.map((cmd): PathCmd => cmd[0] === "Z" ? cmd : cmd[0] === "C"
       ? ["C", cmd[1] - bounds.x1, cmd[2] - bounds.y1, cmd[3] - bounds.x1, cmd[4] - bounds.y1, cmd[5] - bounds.x1, cmd[6] - bounds.y1]
       : [cmd[0], cmd[1] - bounds.x1, cmd[2] - bounds.y1]);
-    const piece: ShapePiece = { id: `orbit:${number}:${id}`, kind: "shape", z, fromMs: from, toMs: end, path: moved,
+    const piece: ShapePiece = { id: `orbit:${number}:${id}`, kind: "shape", element: element(tag), z, fromMs: from, toMs: end, path: moved,
       origin: { dx: -bounds.x1, dy: -bounds.y1 }, track: position(x, y, from), ...(fill ? { fill: { colour: fill } } : {}), ...(stroke ? { stroke } : {}) };
     pieces.push(piece);
     return piece;
@@ -167,7 +191,7 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
     const path = ellipsePath(0, 0, rx, ry).map((cmd): PathCmd => cmd[0] === "Z" ? cmd : cmd[0] === "C"
       ? ["C", ...rotate(cmd[1], cmd[2]), ...rotate(cmd[3], cmd[4]), ...rotate(cmd[5], cmd[6])]
       : [cmd[0], ...rotate(cmd[1], cmd[2])]);
-    const ring = shape("ring", path, cx, cy, hs + 60, 1, undefined, { widthPx: 3.5 * u, colour: input.colours.highlight });
+    const ring = shape("ring", "ring", path, cx, cy, hs + 60, 1, undefined, { widthPx: 3.5 * u, colour: input.colours.highlight });
     const wipeMs = Math.min(560, Math.max(1, end - hs - 60));
     const x1 = cx - rx - 10 * u;
     const x2 = cx + rx + 10 * u;
@@ -176,7 +200,7 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
       x2: rtl ? [[ring.fromMs, x2]] : sample((t) => x1 + (x2 - x1) * EASES.inOut(prog(t, hs + 60, wipeMs)), ring.fromMs, [hs + 60 + wipeMs]),
       y1: [[ring.fromMs, cy - rx - 20 * u]], y2: [[ring.fromMs, cy + rx + 20 * u]],
     };
-    const planet = shape("planet", ellipsePath(0, 0, 9 * u), cx, cy, hs + 520, 1, input.colours.highlight);
+    const planet = shape("planet", "planet", ellipsePath(0, 0, 9 * u), cx, cy, hs + 520, 1, input.colours.highlight);
     if (planet) {
       const planetAt = (t: number) => {
         const a = ((t - hs) / 5200) * Math.PI * 2 + Math.PI * 0.85;
@@ -195,11 +219,12 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
     const stickerY = firstRow ? hero.top - size * 0.1 : cy + ry * 0.92;
     const r = size / 120;
     const stickerFrom = hs + 140;
-    const sticker = shape("sticker", kind === 0 ? starPath(16, 58 * r, 42 * r) : ellipsePath(0, 0, (kind === 1 ? 58 : 56) * r, (kind === 1 ? 30 : 56) * r), stickerX, stickerY, stickerFrom, 1,
-      [input.colours.highlight, "#F6E926", "#39E75F"][kind]);
+    const inkColour = sceneColour(input, INK);
+    const sticker = shape("sticker", "sticker", kind === 0 ? starPath(16, 58 * r, 42 * r) : ellipsePath(0, 0, (kind === 1 ? 58 : 56) * r, (kind === 1 ? 30 : 56) * r), stickerX, stickerY, stickerFrom, 1,
+      [input.colours.highlight, sceneColour(input, PILL), sceneColour(input, DOTS)][kind]);
     const stickerPieces = sticker ? [sticker] : [];
     const ink = (id: string, p: PathCmd[]) => {
-      const piece = shape(id, p, stickerX, stickerY, stickerFrom, 1, undefined, { widthPx: (kind === 1 ? 3.5 : 3) * r, colour: INK });
+      const piece = shape(id, "sticker", p, stickerX, stickerY, stickerFrom, 1, undefined, { widthPx: (kind === 1 ? 3.5 : 3) * r, colour: inkColour });
       if (piece) stickerPieces.push(piece);
     };
     if (sticker) {
@@ -211,7 +236,7 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
         // Round dots reproduce the sample's dashed circle without a renderer-specific dash primitive.
         for (let i = 0; i < 24; i++) {
           const a = i * Math.PI / 12;
-          const dot = shape(`sticker-dot${i}`, ellipsePath(Math.cos(a) * 42 * r, Math.sin(a) * 42 * r, 1.5 * r), stickerX, stickerY, stickerFrom, 1, INK);
+          const dot = shape(`sticker-dot${i}`, "sticker", ellipsePath(Math.cos(a) * 42 * r, Math.sin(a) * 42 * r, 1.5 * r), stickerX, stickerY, stickerFrom, 1, inkColour);
           if (dot) stickerPieces.push(dot);
         }
       }
@@ -235,7 +260,7 @@ function buildCue(cue: SceneCue, number: number, heroNumber: number, end: number
     const k = radius * 0.18;
     const path: PathCmd[] = [["M", 0, -radius], ["C", k, -k, k, -k, radius, 0], ["C", k, k, k, k, 0, radius], ["C", -k, k, -k, k, -radius, 0], ["C", -k, -k, -k, -k, 0, -radius], ["Z"]];
     const from = sparkBase + (hero ? 200 + i * 100 : i * 90);
-    const piece = shape(`spark${i}`, path, x, y, from, 3, input.colours.accent);
+    const piece = shape(`spark${i}`, "sparkles", path, x, y, from, 3, input.colours.accent);
     if (!piece) return;
     const duration = Math.min(380, end - from);
     const pop = (t: number) => Math.max(0, EASES.spring(prog(t, from, duration)));

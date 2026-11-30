@@ -5,6 +5,7 @@ import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, sceneBoundsAt } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, roundedRectPath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 
 /**
  * Popup (`samples/templates/m16-y2k.js`): a Y2K desktop sticker pop. Spoken words are chunky white Lilita One letters
@@ -70,7 +71,26 @@ const DOT = { box: 24, gap: 10, pad: 18 } as const;
 const INK = "#2A1A5E";
 const MINT = "#7DE0C1";
 const VIOLET = "#B58CFF";
-const WINDOW = "#FFFFFF";
+/** The window's body, behind the hero letters. */
+const WINDOW: SceneExtraColour = { id: "window", label: "Window", default: "#FFFFFF" };
+
+/** The letters keep their ink outline and hard shadow, so they read on the footage without the window. */
+const ELEMENTS = sceneElements([
+  { id: "window", label: "Window" },
+  { id: "burst", label: "Starburst" },
+  { id: "sparkles", label: "Sparkles" },
+]);
+const { element } = ELEMENTS;
+
+export const POPUP_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [BODY_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Hero letters, dots and sparkles", accent: "Hero letters, title bar and starburst" },
+  extraColours: [WINDOW],
+};
 const WORD_POP = 380;
 const WIN_POP = 260;
 const EXIT = 170;
@@ -352,7 +372,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       edges: [at, at + 360, at + 560, ...quarterEdges(at + 560, 225, ctx.exitFrom)],
     });
     if (!moved) return null;
-    return { id: `popup:${cueNumber}:${part}`, kind: "shape", z: band + z, ...moved, origin: shape.origin, path: shape.path, fill: { colour }, stroke: { widthPx: 3 * vb * u, colour: INK } };
+    return { id: `popup:${cueNumber}:${part}`, kind: "shape", element: element("sparkles"), z: band + z, ...moved, origin: shape.origin, path: shape.path, fill: { colour }, stroke: { widthPx: 3 * vb * u, colour: INK } };
   };
 
   if (!hero) {
@@ -424,13 +444,13 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       const parts: { name: string; path: PathCmd[]; fill: string }[] = [
         { name: "frame", path: roundedRectPath(0, 0, W, H, RADIUS * u), fill: INK },
         { name: "bar", path: roundedRectPath(EDGE * u, EDGE * u, W - 2 * EDGE * u, (BAR - EDGE) * u, [(RADIUS - EDGE) * u, (RADIUS - EDGE) * u, 0, 0]), fill: accent },
-        { name: "body", path: roundedRectPath(EDGE * u, (BAR + EDGE) * u, W - 2 * EDGE * u, H - (BAR + 2 * EDGE) * u, [0, 0, (RADIUS - EDGE) * u, (RADIUS - EDGE) * u]), fill: WINDOW },
+        { name: "body", path: roundedRectPath(EDGE * u, (BAR + EDGE) * u, W - 2 * EDGE * u, H - (BAR + 2 * EDGE) * u, [0, 0, (RADIUS - EDGE) * u, (RADIUS - EDGE) * u]), fill: sceneColour(input, WINDOW) },
       ];
       parts.forEach((item, i) => {
         const shape = anchored(item.path, { x: W / 2, y: H / 2 });
         const moved = trackOf(ctx, motion);
         if (!moved) return;
-        out.push({ id: `popup:${cueNumber}:${part}-${item.name}`, kind: "shape", z: band + z + i, ...moved, origin: shape.origin, path: shape.path, fill: { colour: item.fill } });
+        out.push({ id: `popup:${cueNumber}:${part}-${item.name}`, kind: "shape", element: element("window"), z: band + z + i, ...moved, origin: shape.origin, path: shape.path, fill: { colour: item.fill } });
       });
     };
     for (const copy of [2, 1]) {
@@ -451,7 +471,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       const spring = (t: number) => Math.max(0, EASES.spring(prog(t, at, 240)));
       const shape = anchored(ellipsePath(0, 0, ((DOT.box - 3) / 2) * u));
       const moved = trackOf(ctx, { from: at + 4, x: pos.x, y: pos.y, sx: (t) => sw(t) * spring(t), sy: (t) => sw(t) * spring(t), edges: [...winEdges, at, at + 240] });
-      if (moved) out.push({ id: `popup:${cueNumber}:dot${i}`, kind: "shape", z: band + 20, ...moved, origin: shape.origin, path: shape.path, fill: { colour: dotColours[i]! }, stroke: { widthPx: 3 * u, colour: INK } });
+      if (moved) out.push({ id: `popup:${cueNumber}:dot${i}`, kind: "shape", element: element("window"), z: band + 20, ...moved, origin: shape.origin, path: shape.path, fill: { colour: dotColours[i]! }, stroke: { widthPx: 3 * u, colour: INK } });
     }
 
     // The starburst behind the word's start (or end, or middle), spinning slowly.
@@ -473,7 +493,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       rz: (t) => -140 * (1 - grow(t)) + (t - hs) * 0.006,
       edges: [...winEdges, winAt + 380, winAt + 760],
     });
-    if (burstMoved) out.push({ id: `popup:${cueNumber}:burst`, kind: "shape", z: band + 22, ...burstMoved, origin: burstShape.origin, path: burstShape.path, fill: { colour: accent }, stroke: { widthPx: 3.5 * k, colour: INK } });
+    if (burstMoved) out.push({ id: `popup:${cueNumber}:burst`, kind: "shape", element: element("burst"), z: band + 22, ...burstMoved, origin: burstShape.origin, path: burstShape.path, fill: { colour: accent }, stroke: { widthPx: 3.5 * k, colour: INK } });
 
     // The hero, letter by letter, bobbing while it holds.
     const spanTop = contentTop + 0.16 * size;

@@ -5,6 +5,7 @@ import { sampleFrames } from "../frames";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import type { SceneCue } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import type { Frames, PathCmd, Piece, Track } from "../scene";
 import { ellipsePath, polylinePath } from "../shapes";
 import { galleryScene } from "./gallery-layout";
@@ -85,9 +86,26 @@ const GROW_LEAD = 110;
 const CAMERA_MS = 300;
 const DARK = "#17181C";
 const WHITE = "#FFFFFF";
-const SAGE = { bg: "#CBDCCB", fg: "#14241A" };
-const SKY = { bg: "#D2DFF1", fg: "#112340" };
-const SAND = { bg: "#E7D6BC", fg: "#2B1D0B" };
+const SAGE = { bg: { id: "sage", label: "Sage card", default: "#CBDCCB" } as SceneExtraColour, fg: "#14241A" };
+const SKY = { bg: { id: "sky", label: "Sky card", default: "#D2DFF1" } as SceneExtraColour, fg: "#112340" };
+const SAND = { bg: { id: "sand", label: "Sand card", default: "#E7D6BC" } as SceneExtraColour, fg: "#2B1D0B" };
+
+const ELEMENTS = sceneElements([
+  { id: "cards", label: "Cards" },
+  { id: "badges", label: "Badges" },
+  { id: "chip", label: "Arrow chip" },
+]);
+const { element } = ELEMENTS;
+
+export const BENTO_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [FACE_BODY] },
+    { id: "hero", label: "Key word font", faces: [FACE_HERO] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Ivory card (text without cards)", highlight: "Key card, badges and arrow", accent: "Accent card", shadow: "Card shadow" },
+  extraColours: [SAGE.bg, SKY.bg, SAND.bg],
+};
 
 /** The sample's ink for the fill when it passes the shared brand guard (3:1), else whichever of dark and white reads better. */
 const inkOn = (fill: string, preferred: string = DARK) =>
@@ -365,12 +383,18 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
   const others = cards.map((_, k) => k).filter((k) => k !== keyCard);
   const badged = new Set(others.filter((_, j) => (j + index) % 2 === 0));
   if (badged.size === 0 && others.length > 0) badged.add(others[0]!);
+  // A card's own ink; with the cards hidden every word is set in the primary, on the footage.
+  const cardsHidden = ELEMENTS.hidden(input, "cards");
+  const paper = (tone: { readonly bg: SceneExtraColour; readonly fg: string }) => {
+    const bg = sceneColour(input, tone.bg);
+    return { bg, fg: inkOn(bg, tone.fg) };
+  };
   const tones = [
     { bg: c.primary, fg: inkOn(c.primary) },
     { bg: c.accent, fg: inkOn(c.accent, WHITE) },
-    SAGE,
-    SKY,
-    SAND,
+    paper(SAGE),
+    paper(SKY),
+    paper(SAND),
   ];
 
   cardOrder.forEach(({ card, k }) => {
@@ -425,15 +449,15 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
     // whole, no clip), the one name the shared one-frame filter leaves: it paints with the word and goes with it, never under the next
     // cue's words, and the word is not bare. No shadow then.
     if (paintedFrameCount(from, to, ctx.fps) < 2) {
-      pieces.push({ ...ctx.rect(`w${card.ids[0]}l${80 + k}`, from, card.cx, card.cy, card.width, card.height, radius, tone.bg, base), z: 3 });
-    } else pieces.push({ ...ctx.rect(`card${k}`, from, card.cx, card.cy, card.width, card.height, radius, tone.bg, base), clip, z: 3 });
+      pieces.push({ ...ctx.rect(`w${card.ids[0]}l${80 + k}`, from, card.cx, card.cy, card.width, card.height, radius, tone.bg, base), z: 3, element: element("cards") });
+    } else pieces.push({ ...ctx.rect(`card${k}`, from, card.cx, card.cy, card.width, card.height, radius, tone.bg, base), clip, z: 3, element: element("cards") });
     // The soft shadow widens with the card (a shadow under a clip would be cut off at the card's edge).
     const shadowTrack: Track = {
       x: bake((t) => X(t) + ((growth(t)[0] + growth(t)[1]) / 2) * scale(t), 0.15, from),
       y: bake((t) => Y(t) + 12 * u * scale(t), 0.15, from),
       sx: bake((t) => ((growth(t)[1] - growth(t)[0]) / card.width) * scale(t), 0.003, from), sy: s, o: base.o, blur: [[from, 5 * u]],
     };
-    pieces.push({ ...ctx.rect(`shadow${k}`, from, card.cx, card.cy, card.width, card.height, radius, c.shadow, shadowTrack), fill: { colour: c.shadow, alpha: 0.34 }, z: 2 });
+    pieces.push({ ...ctx.rect(`shadow${k}`, from, card.cx, card.cy, card.width, card.height, radius, c.shadow, shadowTrack), fill: { colour: c.shadow, alpha: 0.34 }, z: 2, element: element("cards") });
 
     // The words.
     for (const seg of card.segs) {
@@ -457,7 +481,7 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
         o: bake((t) => lerp(0.3, 1, clamp(wp(t) * 3)) * alpha(t), 0.01, start, wedges),
       };
       const cell: SpeechCell = { at: seg.at, text: seg.text, face: card.hero ? FACE_HERO : FACE_BODY, size: card.size, spacing: SPACING, x: card.cx + seg.cx, baseline: card.cy + seg.baseline, width: seg.width, inkTop: seg.inkTop, inkBottom: seg.inkBottom };
-      const face = ctx.face(cell, start, tone.fg, track);
+      const face = ctx.face(cell, start, cardsHidden ? c.primary : tone.fg, track);
       pieces.push({ ...face, id: seg.part === null ? face.id : `${face.id}l${seg.part}`, z: 6, origin: { dx: 0, dy: ink } });
     }
 
@@ -480,11 +504,11 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
       const cTurn = bake((t) => (1 - EASES.out(prog(t, onset, chipMs))) * -80 * side, 0.15, onset, chipEdges);
       const cAlpha = bake((t) => clamp(prog(t, onset, chipMs) * 6) * (1 - out(t)), 0.004, onset, chipEdges);
       const chip: Track = { x: t0, y: t1, sx: cScale, sy: cScale, rz: cTurn, o: cAlpha };
-      pieces.push({ ...ctx.dot(`chip${card.ids[0]}`, onset, card.cx, card.cy, cs / 2, WHITE, chip), z: 9 });
+      pieces.push({ ...ctx.dot(`chip${card.ids[0]}`, onset, card.cx, card.cy, cs / 2, WHITE, chip), z: 9, element: element("chip") });
       const arrow = (cs / 64) * 1;
       pieces.push({
         ...ctx.shape(`chiparrow${card.ids[0]}`, onset, polylinePath([[-10 * arrow, 10 * arrow], [10 * arrow, -10 * arrow], [-5 * arrow, -10 * arrow], [10 * arrow, -10 * arrow], [10 * arrow, 5 * arrow]]), chip),
-        z: 10, stroke: { widthPx: 5 * arrow, colour: c.highlight },
+        z: 10, stroke: { widthPx: 5 * arrow, colour: c.highlight }, element: element("chip"),
       });
     }
 
@@ -505,11 +529,11 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
       const owner = card.ids[0]!;
       // The dot is one piece (accent with a white ring); plus and check sit on a white disc.
       const plain = kind % 3 === 0;
-      pieces.push({ ...ctx.dot(`badge${owner}`, onset, card.cx, card.cy, plain ? r * 0.8 : r, plain ? c.highlight : WHITE, track), z: 9, ...(plain ? { stroke: { widthPx: r * 0.3, colour: WHITE } } : {}) });
+      pieces.push({ ...ctx.dot(`badge${owner}`, onset, card.cx, card.cy, plain ? r * 0.8 : r, plain ? c.highlight : WHITE, track), z: 9, element: element("badges"), ...(plain ? { stroke: { widthPx: r * 0.3, colour: WHITE } } : {}) });
       if (plain) return;
       badgePaths(kind, r).forEach((part, g) => {
         const piece = ctx.shape(`badgeglyph${owner}-${g}`, onset, part.path, track);
-        pieces.push(part.fill ? { ...piece, z: 10, fill: { colour: c.highlight } } : { ...piece, z: 10, stroke: { widthPx: part.stroke!, colour: c.highlight } });
+        pieces.push(part.fill ? { ...piece, z: 10, element: element("badges"), fill: { colour: c.highlight } } : { ...piece, z: 10, element: element("badges"), stroke: { widthPx: part.stroke!, colour: c.highlight } });
       });
     
     };

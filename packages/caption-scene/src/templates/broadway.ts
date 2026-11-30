@@ -5,6 +5,7 @@ import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { SAFE_INSET, balancedRows } from "../layout";
 import type { PathCmd, Piece, TextPiece, Track } from "../scene";
 import { ellipsePath, roundedRectPath, sparklePath } from "../shapes";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { galleryScene, rowsOf } from "./gallery-layout";
 
 /**
@@ -86,12 +87,29 @@ const GROW_LEAD = 160;
 const MIN_SIZE = 70;
 const FLASH = [0, 110, 190, 300, 380, 490, 560] as const;
 
-const PLATE = "#33101B";
-const FRAME = "#1B0E0A";
-const RULE = "#C9993F";
+const PLATE: SceneExtraColour = { id: "sign", label: "Sign", default: "#33101B" };
+const FRAME: SceneExtraColour = { id: "frame", label: "Frame", default: "#1B0E0A" };
+const RULE: SceneExtraColour = { id: "rule", label: "Gold line", default: "#C9993F" };
 const BULB_OFF = "#6A4727";
 const GLOW = "#FFBE50";
 
+const ELEMENTS = sceneElements([
+  { id: "sign", label: "Sign" },
+  { id: "bulbs", label: "Bulbs" },
+  { id: "sweep", label: "Light sweep" },
+  { id: "glints", label: "Sparkles" },
+  { id: "rays", label: "Rays" },
+]);
+const { element } = ELEMENTS;
+
+export const BROADWAY_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word and rays", accent: "Bulbs and sparkles" },
+  extraColours: [PLATE, FRAME, RULE],
+  // The growing sign's bulb rings spend the piece budget (149 of 150 on a nine-word cue): no room for a copy per word.
+  locks: ["outline", "shadow"],
+};
 function hash(text: string): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
@@ -346,8 +364,8 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
       sx: horizontal ? frames(stretch, 0.003) : frames(popScale, 0.003),
       sy: horizontal ? frames(popScale, 0.003) : frames(stretch, 0.003),
       o: frames(alive, 0.004),
-    }, FRAME);
-    pieces.push({ ...shape, z: 1 });
+    }, sceneColour(ctx.input, FRAME));
+    pieces.push({ ...shape, element: element("sign"), z: 1 });
   };
   rim("sign-top", true, -1);
   rim("sign-bottom", true, 1);
@@ -357,8 +375,8 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
     x: hold(cx), y: hold(cy),
     sx: frames((t) => (popScale(t) * (size(t).pw - inset)) / innerW, 0.003), sy: frames((t) => (popScale(t) * (size(t).ph - inset)) / innerH, 0.003),
     o: frames(alive, 0.004),
-  }, PLATE);
-  pieces.push({ ...plate, z: 2 });
+  }, sceneColour(ctx.input, PLATE));
+  pieces.push({ ...plate, element: element("sign"), z: 2 });
   // The gold line round the plate is four thin rules (a stroke on the plate would double its bitmap, the biggest on screen).
   const rule = 3 * u;
   const ruleSide = (name: string, horizontal: boolean, towards: number) => {
@@ -375,8 +393,8 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
       sx: horizontal ? frames(stretch, 0.003) : frames(popScale, 0.003),
       sy: horizontal ? frames(popScale, 0.003) : frames(stretch, 0.003),
       o: frames(alive, 0.004),
-    }, RULE);
-    pieces.push({ ...shape, z: 3 });
+    }, sceneColour(ctx.input, RULE));
+    pieces.push({ ...shape, element: element("sign"), z: 3 });
   };
   ruleSide("rule-top", true, -1);
   ruleSide("rule-bottom", true, 1);
@@ -471,7 +489,7 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
     const piece = (id: string, path: PathCmd[], fill: string, alpha: number, z: number, o: Frames, halo = false) => {
       const shape = ctx.shape(id, from, path, track(o), fill);
       // A lit bulb's halo is the border of its cream disc (one piece, not two): a soft amber ring about as wide as the bulb.
-      pieces.push({ ...shape, z, toMs: until, bleed: true, fill: { colour: fill, alpha }, ...(halo ? { stroke: { widthPx: BULB_R * u * 1.1, colour: GLOW, alpha: 0.34 } } : {}) });
+      pieces.push({ ...shape, element: element("bulbs"), z, toMs: until, bleed: true, fill: { colour: fill, alpha }, ...(halo ? { stroke: { widthPx: BULB_R * u * 1.1, colour: GLOW, alpha: 0.34 } } : {}) });
     };
     for (let side = 0; side < 4; side++) {
       const onSide = ring.map((point, i) => ({ ...point, i })).filter((point) => point.side === side);
@@ -541,7 +559,7 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
       x: span((t) => cx + across(t) * (size(t).pw / 2 + (still ? 0 : 40 * u)), 0.2), y: hold(cy),
     }, colour);
     pieces.push({
-      ...shape, z: 3, fromMs: at, toMs: Math.min(to, at + dur + 1), fill: { colour, alpha },
+      ...shape, element: element("sweep"), z: 3, fromMs: at, toMs: Math.min(to, at + dur + 1), fill: { colour, alpha },
       track: { ...shape.track, o: [[at, 1]] },
       clip: {
         x1: span((t) => cx - (size(t).pw - inset) / 2, 0.2), x2: span((t) => cx + (size(t).pw - inset) / 2, 0.2),
@@ -574,7 +592,7 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
         x: hold(gx), y: [[at, gy]], sx: grows, sy: grows,
         rz: still ? [[at, 0]] : [[at, -30 * sx], [at + life, 60 * sx]], o: [[at, 1]],
       }, c.accent);
-      pieces.push({ ...shape, z: 8, toMs: Math.min(to, at + life + 1) });
+      pieces.push({ ...shape, element: element("glints"), z: 8, toMs: Math.min(to, at + life + 1) });
     });
   }
 
@@ -611,7 +629,7 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
         sx: span((p) => 0.3 + 0.7 * EASES.out(clamp(p * 2)), 0.004), sy: [[at, 1]], rz: [[at, (angle * 180) / Math.PI]],
         o: span((p) => EASES.out(clamp(p / 0.2)) * (1 - EASES.in(clamp((p - 0.4) / 0.6))), 0.004),
       }, c.highlight);
-      pieces.push({ ...shape, z: 7, toMs: Math.min(to, at + dur + 1), origin: { dx: 0, dy: thick / 2 }, fill: { colour: c.highlight, alpha: 0.9 } });
+      pieces.push({ ...shape, element: element("rays"), z: 7, toMs: Math.min(to, at + dur + 1), origin: { dx: 0, dy: thick / 2 }, fill: { colour: c.highlight, alpha: 0.9 } });
     }
   }
   return pieces;

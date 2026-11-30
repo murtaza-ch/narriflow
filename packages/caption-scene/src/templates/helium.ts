@@ -6,6 +6,7 @@ import { sampleFrames } from "../frames";
 import { type Box, mixColour, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { balancedRows, greedyRows } from "../layout";
 import { ellipsePath, pathBounds } from "../shapes";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { caps, galleryScene, letterCells, rowsOf } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
 
@@ -93,6 +94,21 @@ export const HELIUM_DEMO: DemoScript = {
 
 const FACE: CaptionFontName = "Fredoka Bold";
 const FACE_LIGHT: CaptionFontName = "Fredoka SemiBold";
+
+const ELEMENTS = sceneElements([
+  { id: "shading", label: "Balloon shading" },
+  { id: "shine", label: "Shine" },
+  { id: "string", label: "String" },
+  { id: "balloons", label: "Little balloons" },
+]);
+const { element } = ELEMENTS;
+
+export const HELIUM_CAPABILITIES: SceneCapabilities = {
+  // A long key word is drawn in the lighter weight of the same face: one font for both.
+  faces: [{ id: "text", label: "Font", faces: [FACE, FACE_LIGHT] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Balloon hue 1", highlight: "Balloon hue 2", accent: "Balloon hue 3" },
+};
 const LS = 0.05;
 const LS_LONG = 0.015;
 const CY = 1290;
@@ -393,7 +409,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
   const heroAt = words.findIndex((word) => word.role === "hero");
   const heroed = heroAt >= 0;
   // Composed, so a decomposed accent measures, breaks and splits exactly as its precomposed spelling.
-  const texts = words.map((word) => caps(word, cue).normalize("NFC"));
+  const texts = words.map((word) => sceneCase(input, word.text, () => caps(word, cue)).normalize("NFC"));
 
   // One hue per cue, cycling cobalt, coral, mint (the preset's primary, highlight and accent).
   const defaults = captionSceneMeta("helium").colours;
@@ -721,13 +737,14 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
     if (plain || paintedFrameCount(unit.from, to, fps) < 2) {
       return [{ ...face, stroke: { widthPx: outline(cell), colour: pal.shadow }, shadows: [{ dx: 0, dy: DROP * size, blur: 0, colour: pal.shadow, alpha: 1 }] }];
     }
+    const shading = { element: element("shading"), copy: true } as const;
     const copy = (suffix: string, dz: number, fill: string, dx: number, dy: number, extra: Partial<TextPiece> = {}): TextPiece => ({
       ...face, id: `${unit.id}${suffix}`, z: z + dz, fill, origin: { dx: origin.dx - dx, dy: origin.dy - dy }, ...extra,
     });
     const out: Piece[] = [
-      copy("s", 0, pal.shadow, 0, DROP * size, { stroke: { widthPx: outline(cell), colour: pal.shadow } }),
-      unit.small ? copy("r", 1, pal.shadow, 0, 0, { stroke: { widthPx: key + rim, colour: pal.shadow } }) : copy("r", 1, pal.rim, 0, 0, { stroke: { widthPx: key + rim, colour: pal.rim } }),
-      copy("d", 2, pal.deep, deep[0] * size + key, deep[1] * size + key),
+      copy("s", 0, pal.shadow, 0, DROP * size, { stroke: { widthPx: outline(cell), colour: pal.shadow }, shade: true }),
+      unit.small ? copy("r", 1, pal.shadow, 0, 0, { stroke: { widthPx: key + rim, colour: pal.shadow }, ...shading }) : copy("r", 1, pal.rim, 0, 0, { stroke: { widthPx: key + rim, colour: pal.rim }, ...shading }),
+      copy("d", 2, pal.deep, deep[0] * size + key, deep[1] * size + key, shading),
       face,
     ];
     if (unit.hero) {
@@ -736,6 +753,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
       const height = FREDOKA.test(cell.text) ? CAP * size : cell.inkBottom - cell.inkTop;
       const capTop = FREDOKA.test(cell.text) ? -CAP * size : inkTop;
       out.push(copy("b", 4, band, 0, 0, {
+        ...shading,
         clip: { x1: [[unit.from, -(cell.width / 2) - 4 * lu - origin.dx]], x2: [[unit.from, cell.width / 2 + 4 * lu - origin.dx]], y1: [[unit.from, inkTop - 6 * lu - origin.dy]], y2: [[unit.from, capTop + BAND_SHARE * height - origin.dy]], radius: 0 },
       }));
     }
@@ -752,7 +770,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
       if (raw.length) {
         const placed = fromTopLeft(raw);
         out.push({
-          id: `${unit.id}g`, kind: "shape", z: z + 5, fromMs: unit.from, toMs: to, track,
+          id: `${unit.id}g`, kind: "shape", element: element("shine"), z: z + 5, fromMs: unit.from, toMs: to, track,
           origin: { dx: origin.dx - placed.x, dy: origin.dy - placed.y }, path: placed.path, fill: { colour: SHINE },
         });
       }
@@ -761,7 +779,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
       if (gloss) {
         const { stroke: _drop, ...bare } = face;
         out.push({
-          ...bare, id: `${unit.id}g`, z: z + 5, fill: SHINE,
+          ...bare, id: `${unit.id}g`, element: element("shine"), copy: true, z: z + 5, fill: SHINE,
           clip: { x1: [[unit.from, gloss.x1 - origin.dx]], x2: [[unit.from, gloss.x2 - origin.dx]], y1: [[unit.from, gloss.y1 - origin.dy]], y2: [[unit.from, gloss.y2 - origin.dy]], radius: (gloss.y2 - gloss.y1) / 2 },
         });
       }
@@ -817,7 +835,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
         };
         const shape = (id: string, path: PathCmd[], extra: Partial<ShapePiece>): ShapePiece => {
           const placed = fromTopLeft(path);
-          return { id: `${ctx.id}:${id}`, kind: "shape", z: 6, fromMs: start, toMs: to, track: stringTrack, origin: { dx: -placed.x, dy: -placed.y }, path: placed.path, clip: { x1: [...clip.x1], x2: [...clip.x2], y1: [...clip.y1], y2: [...clip.y2] }, ...extra };
+          return { id: `${ctx.id}:${id}`, kind: "shape", element: element("string"), z: 6, fromMs: start, toMs: to, track: stringTrack, origin: { dx: -placed.x, dy: -placed.y }, path: placed.path, clip: { x1: [...clip.x1], x2: [...clip.x2], y1: [...clip.y1], y2: [...clip.y2] }, ...extra };
         };
         decorations.push(
           shape("str", curl, { stroke: { widthPx: 8 * lu, colour: pal.shadow } }),
@@ -910,7 +928,7 @@ export const heliumProgram = galleryScene("helium", CY, (ctx) => {
     for (const [suffix, path, fill, z] of [["", bodyPath, pal.face, 4], ["g", glint, SHINE, 5]] as const) {
       const placed = fromTopLeft(path);
       decorations.push({
-        id: `${ctx.id}:bal${j}${suffix}`, kind: "shape", z, fromMs: from, toMs: end, track: motion,
+        id: `${ctx.id}:bal${j}${suffix}`, kind: "shape", element: element("balloons"), z, fromMs: from, toMs: end, track: motion,
         origin: { dx: -placed.x, dy: -placed.y }, path: placed.path, fill: { colour: fill },
         ...(suffix === "" ? { stroke: { widthPx: 3 * lu, colour: pal.shadow } } : {}),
       });

@@ -5,6 +5,7 @@ import { clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } f
 import { type PathCmd, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { ellipsePath, pathBounds, polygonPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Boom (`samples/templates/41-boom.js`): a comic-book panel bursting out of the caption. The hero is a fat yellow
@@ -54,7 +55,26 @@ const FACE_STROKE = 28;
 const RIM_STROKE = FACE_STROKE + 16;
 const STEP = [1.7, 2.15] as const;
 const BURST_STROKE = 8;
-const INK = "#000000";
+/** The comic ink: outlines, the hero's rim, the speed lines and the support words' hard shadow. */
+const INK: SceneExtraColour = { id: "ink", label: "Ink outlines and speed lines", default: "#000000" };
+
+const ELEMENTS = sceneElements([
+  { id: "burst", label: "Burst" },
+  { id: "dots", label: "Halftone dots" },
+  { id: "speed-lines", label: "Speed lines" },
+  { id: "extrusion", label: "Extrusion" },
+]);
+const { element } = ELEMENTS;
+
+export const BOOM_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [SUPPORT_FACE] },
+    { id: "hero", label: "Hero font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and back burst", highlight: "Hero", accent: "Burst, dots and extrusion" },
+  extraColours: [INK],
+};
 /** The burst's face is the extrusion's pink lightened (the sample's `#FF85B8` over `#FF3D7F`). */
 const BURST_LIGHTEN = 0.4;
 /** Chrome puts Luckiest Guy's baseline this far below the top of a `line-height: 1` box (162 of 230, 134 of 190 px). */
@@ -141,6 +161,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
   const exitFrom = cue.endMs - 50 - EXIT;
   const exitTo = cue.endMs - 50;
   const burstFace = mixColour(input.colours.accent, "#FFFFFF", BURST_LIGHTEN);
+  const ink = sceneColour(input, INK);
+  const upper = (text: string) => sceneCase(input, text);
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const pieces: Piece[] = [];
 
@@ -177,7 +199,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
   const rows: Row[] = [];
   const maxRow = 0.9 * space.canvas.width;
   const makeRow = (indices: readonly number[], nominal: number, cy: number) => {
-    const widthsAt = (size: number) => indices.map((at) => input.measure(cue.words[at]!.text.toUpperCase(), SUPPORT_FACE, size, SUPPORT_LS).advance + SUPPORT_LS * size);
+    const widthsAt = (size: number) => indices.map((at) => input.measure(upper(cue.words[at]!.text), SUPPORT_FACE, size, SUPPORT_LS).advance + SUPPORT_LS * size);
     let size = nominal * u;
     let widths = widthsAt(size);
     // A row is fitted at its widest moment: each word pops about its own centre past its rest size (the spring's peak), so the
@@ -205,7 +227,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
   const burst = (seedBack: number, seedFront: number, rx: number, ry: number, spikes: number, inner: number, backScale: [number, number], x: number, y: number, start: number, big: boolean) => {
     const b0 = start - 60;
     const turn = (t: number) => -9 + (8 * (t - b0)) / 1000;
-    const layer = (part: string, z: number, path: PathCmd[], fill: string, stroke: boolean, delay: number, dur: number, extra: number) => {
+    const layer = (part: string, z: number, path: PathCmd[], fill: string, stroke: boolean, delay: number, dur: number, extra: number, tag: "burst" | "dots") => {
       const shape = anchored(path);
       const from = Math.max(fromMs, b0 + delay + 4);
       const ownScale: Frames = [[b0 + delay, 0], [b0 + delay + dur, 1, "spring"]];
@@ -229,7 +251,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
         origin: shape.origin,
         path: shape.path,
         fill: { colour: fill },
-        ...(stroke ? { stroke: { widthPx: BURST_STROKE * u, colour: INK } } : {}),
+        ...(stroke ? { stroke: { widthPx: BURST_STROKE * u, colour: ink } } : {}),
+        element: element(tag),
       };
       pieces.push(piece);
     };
@@ -238,9 +261,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
     const dots = boomHalftone(rx, ry, big ? 0.64 : 0.6).flatMap((dot) => ellipsePath(dot.x * u, dot.y * u, dot.r * u));
     const frontDelay = big ? 30 : 0;
     const frontDur = big ? 360 : 380;
-    layer("burst-back", 0, polygonPath(back), input.colours.primary, true, 0, 380, big ? 3 : 0);
-    layer("burst-front", 1, polygonPath(front), burstFace, true, frontDelay, frontDur, 0);
-    if (dots.length > 0) layer("dots", 2, dots, input.colours.accent, false, frontDelay, frontDur, 0);
+    layer("burst-back", 0, polygonPath(back), input.colours.primary, true, 0, 380, big ? 3 : 0, "burst");
+    layer("burst-front", 1, polygonPath(front), burstFace, true, frontDelay, frontDur, 0, "burst");
+    if (dots.length > 0) layer("dots", 2, dots, input.colours.accent, false, frontDelay, frontDur, 0, "dots");
   };
 
   if (heroAt < 0) {
@@ -335,7 +358,8 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
         track,
         origin: { dx: shape.origin.dx, dy: shape.origin.dy },
         path: shape.path,
-        fill: { colour: INK },
+        fill: { colour: ink },
+        element: element("speed-lines"),
       });
     }
 
@@ -368,9 +392,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
       language: cue.language,
     });
     // The rim copies' insides are always under the pink stack, so they are outline only (one image each in libass, not two).
-    for (const step of BOOM_RIM_STEPS) pieces.push({ ...copy(`rim${step}`, 4, INK, { widthPx: (RIM_STROKE / 2) * u, colour: INK }, step), fillAlpha: 0 });
-    for (const step of BOOM_EXTRUDE_STEPS) pieces.push(copy(`ext${step}`, 5, input.colours.accent, { widthPx: (FACE_STROKE / 2) * u, colour: input.colours.accent }, step));
-    pieces.push(copy("hero", 6, input.colours.highlight, { widthPx: (FACE_STROKE / 2) * u, colour: INK }, 0));
+    for (const step of BOOM_RIM_STEPS) pieces.push({ ...copy(`rim${step}`, 4, ink, { widthPx: (RIM_STROKE / 2) * u, colour: ink }, step), fillAlpha: 0, element: element("extrusion"), copy: true });
+    for (const step of BOOM_EXTRUDE_STEPS) pieces.push({ ...copy(`ext${step}`, 5, input.colours.accent, { widthPx: (FACE_STROKE / 2) * u, colour: input.colours.accent }, step), element: element("extrusion"), copy: true });
+    pieces.push(copy("hero", 6, input.colours.highlight, { widthPx: (FACE_STROKE / 2) * u, colour: ink }, 0));
 
     if (lead.length) makeRow(lead, SUPPORT, space.y(hy - leadOff));
     if (tail.length) makeRow(tail, SUPPORT, space.y(hy + tailOff));
@@ -405,13 +429,13 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
           o: exitOpacity,
         },
         origin: { dx: item.width / 2, dy: pivot.y - baseline },
-        text: word.text.toUpperCase(),
+        text: upper(word.text),
         face: SUPPORT_FACE,
         sizePx: row.size,
         letterSpacingEm: SUPPORT_LS,
         fill: input.colours.primary,
-        stroke: { widthPx: 0.1165 * row.size, colour: INK },
-        shadows: [{ dx: 0.07 * row.size, dy: 0.09 * row.size, blur: 0, colour: INK, alpha: 1 }],
+        stroke: { widthPx: 0.1165 * row.size, colour: ink },
+        shadows: [{ dx: 0.07 * row.size, dy: 0.09 * row.size, blur: 0, colour: ink, alpha: 1 }],
         anchor: "baseline-left",
         language: cue.language,
       });

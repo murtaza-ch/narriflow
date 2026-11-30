@@ -1,20 +1,46 @@
+import { toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Piece } from "../scene";
 import { sparklePath } from "../shapes";
-import { caps, galleryScene, inkCentre, roleRows, rotatePoint, rowBounds, rowsOf } from "./gallery-layout";
+import { galleryScene, inkCentre, roleRows, rotatePoint, rowBounds, rowsOf } from "./gallery-layout";
 
 export const SWIPE_DEMO: DemoScript = {
   lines: ["nobody:b wants:b your:m perfect:b plan:h@520", "start:b messy:h@500", "post:b before:b you:m feel:b ready:h@520", "done:b beats:b perfect:b", "trust:b the:m process:h@560"],
   options: { rate: 230, gap: 22, cueGap: 150, tail: 700, lead: 350 },
 };
 
+const TEXT_FACE = "Barlow Condensed Medium" as const;
+const HERO_FACE = "Barlow Condensed Bold" as const;
+/** The ink of the key word on its strip. */
+const HERO_INK: SceneExtraColour = { id: "key-text", label: "Key word text", default: "#101014" };
+
+const ELEMENTS = sceneElements([
+  { id: "strips", label: "Strips" },
+  { id: "sparkle", label: "Sparkle" },
+  { id: "bullet", label: "Bullet" },
+]);
+const { element } = ELEMENTS;
+
+export const SWIPE_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [TEXT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Strips", highlight: "Key word strip", accent: "Text, sparkle and bullet", shadow: "Strip shadow" },
+  extraColours: [HERO_INK],
+};
+
 export const swipeProgram = galleryScene("swipe", 1300, (ctx) => {
   const { cue, to } = ctx.window;
   const c = ctx.input.colours;
   const hasHero = cue.words.some((word) => word.role === "hero");
+  // Without strips the words take the strips' colours, so neither the dark key word nor the body ink vanishes into the video.
+  const stripsHidden = ELEMENTS.hidden(ctx.input, "strips");
   const groups = roleRows(cue, hasHero ? 9 : 3);
-  const words = cue.words.map((word) => ({ text: caps(word, cue), size: word.role === "hero" ? 150 : hasHero ? 88 : 112,
-    face: word.role === "hero" ? "Barlow Condensed Bold" : "Barlow Condensed Medium", spacing: 0.03 } as const));
+  const words = cue.words.map((word) => ({ text: sceneCase(ctx.input, word.text, (text) => toCaptionUpperCase(text, cue.language)), size: word.role === "hero" ? 150 : hasHero ? 88 : 112,
+    face: word.role === "hero" ? HERO_FACE : TEXT_FACE, spacing: 0.03 } as const));
   for (const row of groups) {
     const width = row.reduce((sum, at) => {
       const { face, text, size, spacing } = words[at]!;
@@ -81,6 +107,7 @@ export const swipeProgram = galleryScene("swipe", 1300, (ctx) => {
       ],
     });
     mask.origin = { dx: -w * ctx.side / 2, dy: 0 };
+    mask.element = element("strips");
     mask.shadows = [{ dx: 0, dy: 8 * u, blur: 9 * u, alpha: 0.34, colour: c.shadow }];
     if (hero) mask.z = 3;
     pieces.push(mask);
@@ -88,7 +115,8 @@ export const swipeProgram = galleryScene("swipe", 1300, (ctx) => {
       const word = cue.words[cell.at]!;
       const entry = ctx.enter(word, 155);
       const [dx, dy] = rotatePoint(cell.x - (line.x1 + line.x2) / 2, inkCentre(cell) - (line.y1 + line.y2) / 2, tilt);
-      const face = ctx.face(cell, entry.from, hero ? "#101014" : c.accent, {
+      const ink = stripsHidden ? (hero ? c.highlight : c.primary) : hero ? sceneColour(ctx.input, HERO_INK) : c.accent;
+      const face = ctx.face(cell, entry.from, ink, {
         x: ctx.drift(entry.from, cx + dx, entry.motion ? -18 * u * ctx.side : 0, entry.settled),
         y: [[entry.from, cy + dy]], rz: [[entry.from, tilt]],
       });
@@ -98,8 +126,8 @@ export const swipeProgram = galleryScene("swipe", 1300, (ctx) => {
     if (hero) {
       pieces.push({ ...ctx.shape(`spark${i}`, from, sparklePath(sparkRadius, 0, 0, 0.24),
         { x: [[from, cx + sparkX]], y: [[from, cy + sparkY]], rz: [[from, tilt]] }, c.accent),
-        stroke: { colour: c.primary, widthPx: sparkStroke / 2 }, z: 8 });
-    } else if (i === 0) pieces.push({ ...ctx.dot("bullet", from, cx - (w / 2 - 27 * u) * ctx.side, cy, 9 * u, c.accent), z: 5 });
+        stroke: { colour: c.primary, widthPx: sparkStroke / 2 }, z: 8, element: element("sparkle") });
+    } else if (i === 0) pieces.push({ ...ctx.dot("bullet", from, cx - (w / 2 - 27 * u) * ctx.side, cy, 9 * u, c.accent), z: 5, element: element("bullet") });
   }
   return pieces;
 });

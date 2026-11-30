@@ -3,6 +3,7 @@ import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
 import { sampleFrames } from "../frames";
 import { rowsFromRoles } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { type Box, mixColour, type PathCmd, type Piece, type TextPiece, type Track } from "../scene";
 import { roundedRectPath } from "../shapes";
 import { caps, galleryScene, letterCells, rectClip, rowsOf } from "./gallery-layout";
@@ -89,11 +90,13 @@ const SLATE_AT = 0.75;
 const SLATE_BORD_EM = 0.04;
 const DEPTH_EM = 0.12;
 const DEPTH_X = 0.62;
-const INK = "#11112B";
-const RAYS_EDGE = "#12B76A";
+/** The navy keyline round every word, the depth's rim and the decorations' outlines (the brand guard checks colours against it). */
+const INK: SceneExtraColour = { id: "keyline", label: "Keyline and rim", default: "#11112B" };
+const RAYS_EDGE: SceneExtraColour = { id: "sunburst-edge", label: "Sunburst edge", default: "#12B76A" };
 const SLATE_NEAR = "#A8B7CC";
 const SLATE_FAR = "#5E6F89";
-const VIOLET = "#B18CFF";
+const SLATE: SceneExtraColour = { id: "slate", label: "Depth", default: mixColour(SLATE_NEAR, SLATE_FAR, 0.5) };
+const VIOLET: SceneExtraColour = { id: "violet", label: "Violet letters", default: "#B18CFF" };
 const DEFAULT_PRIMARY = "#F4172B";
 const DEFAULT_HIGHLIGHT = "#FFD21F";
 const DEFAULT_ACCENT = "#FF5CB6";
@@ -113,6 +116,21 @@ const BAND_ABOVE = 430;
 const BAND_BELOW = 380;
 const RAY_COUNT = 10;
 const RAY_ALPHA = 0.85;
+
+const ELEMENTS = sceneElements([
+  { id: "depth", label: "Depth" },
+  { id: "sunburst", label: "Sunburst" },
+  { id: "sparkles", label: "Sparkles" },
+  { id: "dashes", label: "Action dashes" },
+]);
+const { element } = ELEMENTS;
+
+export const TILT_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key letters, sunburst and dashes", accent: "Key letters" },
+  extraColours: [INK, VIOLET, SLATE, RAYS_EDGE],
+};
 
 const SPLITTABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}\p{P}]+$/u;
 const rad = (degrees: number) => (degrees * Math.PI) / 180;
@@ -173,18 +191,19 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
   const { exit, exitAt, fps, side, input, space } = ctx;
   const pieces: Piece[] = [];
   // Brand guard: each colour is checked against the navy keyline it is actually drawn on, and falls back to the default palette.
-  const keep = (colour: string, fallback: string) => (captionColourContrast(colour, INK) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
+  const ink = sceneColour(input, INK);
+  const keep = (colour: string, fallback: string) => (captionColourContrast(colour, ink) >= CAPTION_SCENE_BRAND_MIN_CONTRAST ? colour : fallback);
   const colours = {
     primary: keep(input.colours.primary, DEFAULT_PRIMARY),
     highlight: keep(input.colours.highlight, DEFAULT_HIGHLIGHT),
     accent: keep(input.colours.accent, DEFAULT_ACCENT),
   };
   const body = colours.primary;
-  const fills = [VIOLET, colours.highlight, colours.accent, colours.primary] as const;
+  const fills = [sceneColour(input, VIOLET), colours.highlight, colours.accent, colours.primary] as const;
 
   const { lead, hero, tail } = rowsFromRoles(cue.words.map((word) => word.role));
   const heroed = hero.length > 0;
-  const texts = cue.words.map((word) => caps(word, cue));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, () => caps(word, cue)));
   const lastWord = cue.words.length - 1;
 
   // The caption band of the sample, at the user's position but not at the user's size (a larger size shrinks to fit it).
@@ -474,10 +493,10 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
     };
 
     // The three depth layers are drawn once per shaped word or wrapped row, behind every face; letters only draw coloured faces.
-    const slateMid = mixColour(SLATE_NEAR, SLATE_FAR, 0.5);
+    const slateMid = sceneColour(input, SLATE);
     const depthId = `${ctx.id}:w${item.word}${chunks[item.word]!.length > 1 ? `c${item.part}` : ""}`;
     const layers = [
-      { id: "d3", z: 3, depth: 1, fill: INK, bord: (EDGE_EM + RIM_EM) * size, colour: INK },
+      { id: "d3", z: 3, depth: 1, fill: ink, bord: (EDGE_EM + RIM_EM) * size, colour: ink },
       { id: "d2", z: 4, depth: SLATE_AT, fill: slateMid, bord: SLATE_BORD_EM * size, colour: slateMid },
     ] as const;
     for (const layer of layers) {
@@ -489,6 +508,8 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
         letterSpacingEm: SPACING,
         stroke: { widthPx: layer.bord, colour: layer.colour },
         origin: { dx: -DEPTH_EM * DEPTH_X * size * layer.depth, dy: item.centre - DEPTH_EM * size * layer.depth },
+        element: element("depth"),
+        copy: true,
       };
       pieces.push(copy);
     }
@@ -506,7 +527,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
         const step = letters > 1 ? 45 / (letters - 1) : 0;
         const start = Math.min(t0 + number * step, settled);
         // A blend between two colours that dips under 3:1 on the keyline is a hard switch on the letter's own beat instead.
-        const blends = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].every((k) => captionColourContrast(mixColour(body, fill, k), INK) >= CAPTION_SCENE_BRAND_MIN_CONTRAST);
+        const blends = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].every((k) => captionColourContrast(mixColour(body, fill, k), ink) >= CAPTION_SCENE_BRAND_MIN_CONTRAST);
         track.colour = number === 0 || fill === body ? [[t0, fill]] : blends ? [[t0, body], [start, body], [Math.min(start + 50, Math.max(start + 1, settled)), fill, "out"]] : [[t0, body], [start, body], [start + 0.001, fill]];
       }
       const origin = { dx: cell.x - piece.x, dy: item.centre };
@@ -515,7 +536,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
         id,
         origin,
         letterSpacingEm: SPACING,
-        stroke: { widthPx: EDGE_EM * size, colour: INK },
+        stroke: { widthPx: EDGE_EM * size, colour: ink },
       };
       pieces.push(face);
     });
@@ -567,7 +588,8 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
         toMs: end,
         clip: rectClip(b0, { x1: inside.x1, x2: inside.x2, y1: Math.max(inside.y1, band.y1), y2: Math.min(inside.y2, band.y2) }),
         // The sample's green edge: one offset copy of the rays, down and right.
-        shadows: [{ dx: 0.04 * reach, dy: 0.04 * reach, blur: 0, colour: RAYS_EDGE, alpha: 1 }],
+        shadows: [{ dx: 0.04 * reach, dy: 0.04 * reach, blur: 0, colour: sceneColour(input, RAYS_EDGE), alpha: 1 }],
+        element: element("sunburst"),
       });
     }
   }
@@ -610,7 +632,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
         sy: grow,
         rz: [[t0, 0], [lifeEnd, (lifeEnd - t0) * 0.03]],
       }, SPARK[(si + index) % SPARK.length]!);
-      pieces.push({ ...shape, z: 7, stroke: { widthPx: 3 * u, colour: INK } });
+      pieces.push({ ...shape, z: 7, stroke: { widthPx: 3 * u, colour: ink }, element: element("sparkles") });
     });
   }
 
@@ -649,7 +671,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
           sy: pop,
           o: compact ? [[at, 1], [end, 0, "in"]] : [[at, 1], [Math.min(at + 200, end - 1), 1], [end, 0, "in"]],
         }, colours.highlight);
-        pieces.push({ ...shape, z: 7, toMs: end, stroke: { widthPx: 2.5 * u, colour: INK } });
+        pieces.push({ ...shape, z: 7, toMs: end, stroke: { widthPx: 2.5 * u, colour: ink }, element: element("dashes") });
       });
       break;
     }

@@ -5,9 +5,11 @@ import {
   CAPTION_SCENES,
   CAPTION_SCENE_NAMES,
   captionSceneDefaultPositionY,
+  CAPTION_CATALOG_PRESET_IDS,
   CAPTION_PRESETS,
   DEFAULT_CAPTION_PRESET,
   applyCaptionPresetLook,
+  applyCaptionTemplate,
   applyCaptionTextTransform,
   captionBlockAnimation,
   captionPresetIdSchema,
@@ -225,7 +227,7 @@ describe("caption preset catalog", () => {
     expect(matchCaptionPreset({ ...headline.preset, emphasisScale: 1.2 })).toBeUndefined();
     expect(matchCaptionPreset({ ...headline.preset, dynamic: undefined })).toBeUndefined();
     const boldPop = CAPTION_PRESETS.find((named) => named.id === "bold-pop")!;
-    expect(applyCaptionPresetLook({ ...headline.preset, positionY: 40 }, boldPop)).toEqual({ ...boldPop.preset, positionY: 40 });
+    expect(applyCaptionPresetLook({ ...headline.preset, positionY: 40 }, boldPop)).toEqual({ ...boldPop.preset, positionY: 40, presetId: "bold-pop" });
   });
 
   test("keeps the classic presets by id so stored references stay valid", () => {
@@ -294,6 +296,150 @@ describe("caption preset catalog", () => {
     const applied = applyCaptionPresetLook(current, neon);
     expect(matchCaptionPreset(applied)?.id).toBe("neon");
     expect(applied).toMatchObject({ position: "top", positionX: 41, positionY: 19, visible: false, punctuation: false });
+  });
+});
+
+describe("Scene Look fields", () => {
+  const signal = getCaptionPresetById("signal")!;
+  const look = {
+    ...signal.preset,
+    presetId: "signal" as const,
+    sceneFontName: "Anton" as const,
+    sceneOutlineWidth: 6,
+    outlineColor: "#112233",
+    sceneShadow: "glow" as const,
+    sceneHidden: ["cursor", "scan"],
+    sceneColours: { plate: "#AABBCC" },
+  };
+
+  test("the catalogue id list names exactly the catalogue presets", () => {
+    expect([...CAPTION_CATALOG_PRESET_IDS].sort()).toEqual(CAPTION_PRESETS.map((named) => named.id).sort());
+  });
+
+  test("absent by default, so every stored preset keeps the template's own look", () => {
+    for (const named of CAPTION_PRESETS) {
+      for (const key of ["presetId", "sceneFontName", "sceneOutlineWidth", "sceneShadow", "sceneHidden", "sceneColours"] as const) {
+        expect(named.preset[key]).toBeUndefined();
+      }
+    }
+    expect(captionPresetSchema.parse({ scene: "signal" }).sceneHidden).toBeUndefined();
+  });
+
+  test("parse and reject", () => {
+    expect(captionPresetSchema.parse(look)).toEqual(look);
+    for (const bad of [
+      { sceneHidden: [] },
+      { sceneHidden: ["scan", "cursor"] },
+      { sceneHidden: ["cursor", "cursor"] },
+      { sceneHidden: ["Cursor"] },
+      { sceneHidden: Array.from({ length: 33 }, (_, at) => `e${String(at).padStart(2, "0")}`) },
+      { sceneColours: {} },
+      { sceneColours: { plate: "red" } },
+      { sceneColours: { Plate: "#FFFFFF" } },
+      { sceneColours: Object.fromEntries(Array.from({ length: 13 }, (_, at) => [`c${at}`, "#FFFFFF"])) },
+      { sceneOutlineWidth: 17 },
+      { sceneOutlineWidth: 2.5 },
+      { sceneShadow: "extrude" },
+      { presetId: "brand_default" },
+      { presetId: "nope" },
+    ]) expect(captionPresetSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  test("captionPresetsEqual compares the hidden list and the colour record by value", () => {
+    expect(captionPresetsEqual(look, { ...look, sceneHidden: [...look.sceneHidden], sceneColours: { ...look.sceneColours } })).toBe(true);
+    expect(captionPresetsEqual(look, { ...look, sceneColours: { plate: "#aabbcc" } })).toBe(true);
+    expect(captionPresetsEqual(look, { ...look, sceneHidden: ["cursor"] })).toBe(false);
+    expect(captionPresetsEqual(look, { ...look, sceneHidden: undefined })).toBe(false);
+    expect(captionPresetsEqual(look, { ...look, sceneColours: { plate: "#000000" } })).toBe(false);
+    expect(captionPresetsEqual(look, { ...look, sceneColours: { plate: "#AABBCC", tape: "#000000" } })).toBe(false);
+    expect(captionPresetsEqual(look, { ...look, presetId: "hollow" })).toBe(false);
+  });
+
+  test("matchCaptionPreset ignores presetId and stops matching on any look field", () => {
+    expect(matchCaptionPreset({ ...signal.preset, presetId: "signal" })?.id).toBe("signal");
+    expect(matchCaptionPreset({ ...signal.preset, sceneHidden: ["cursor"] })).toBeUndefined();
+    expect(matchCaptionPreset({ ...signal.preset, sceneColours: { plate: "#000000" } })).toBeUndefined();
+    expect(matchCaptionPreset({ ...signal.preset, sceneShadow: "none" })).toBeUndefined();
+    expect(matchCaptionPreset({ ...signal.preset, sceneFontName: "Anton" })).toBeUndefined();
+  });
+
+  test("applyCaptionPresetLook sets presetId and clears the Scene Look", () => {
+    const hollow = getCaptionPresetById("hollow")!;
+    const placed = { ...look, positionY: 40, visible: false };
+    const applied = applyCaptionPresetLook(placed, hollow);
+    expect(applied.presetId).toBe("hollow");
+    expect(applied).toMatchObject({ positionY: 40, visible: false, scene: "hollow" });
+    for (const key of ["sceneFontName", "sceneOutlineWidth", "sceneShadow", "sceneHidden", "sceneColours"] as const) expect(applied[key]).toBeUndefined();
+    expect(matchCaptionPreset(applied)?.id).toBe("hollow");
+    expect(captionPresetSchema.parse(applied)).toEqual(applied);
+    // A look built in place (a brand's default captions) names no catalogue preset.
+    expect(applyCaptionPresetLook(placed, { id: "default", name: "Default", group: "Clean", preset: DEFAULT_CAPTION_PRESET }).presetId).toBeUndefined();
+  });
+
+  test("presetId names a catalogue preset of the look's own kind", () => {
+    const hollow = getCaptionPresetById("hollow")!.preset;
+    const headline = getCaptionPresetById("headline")!.preset;
+    expect(captionPresetSchema.safeParse({ ...hollow, presetId: "hollow" }).success).toBe(true);
+    expect(captionPresetSchema.safeParse({ ...hollow, presetId: "signal" }).success).toBe(false);
+    expect(captionPresetSchema.safeParse({ ...hollow, presetId: "bold-pop" }).success).toBe(false);
+    expect(captionPresetSchema.safeParse({ ...hollow, presetId: "headline" }).success).toBe(false);
+    expect(captionPresetSchema.safeParse({ ...headline, presetId: "headline" }).success).toBe(true);
+    expect(captionPresetSchema.safeParse({ ...headline, presetId: "hollow" }).success).toBe(false);
+    expect(captionPresetSchema.safeParse({ ...DEFAULT_CAPTION_PRESET, presetId: "bold-pop" }).success).toBe(true);
+    expect(captionPresetSchema.safeParse({ ...DEFAULT_CAPTION_PRESET, presetId: "hollow" }).success).toBe(false);
+    // Every catalogue preset picked onto any look parses.
+    for (const named of CAPTION_PRESETS) {
+      for (const from of [DEFAULT_CAPTION_PRESET, hollow, headline]) expect(captionPresetSchema.safeParse(applyCaptionPresetLook(from, named)).success, `${named.id} over ${from.scene ?? from.dynamic ?? "classic"}`).toBe(true);
+    }
+  });
+});
+
+describe("applyCaptionTemplate", () => {
+  const LOOK_IDENTITY = ["presetId", "scene", "dynamic", "fontAsset", "heroFontName", "sceneFontName", "sceneOutlineWidth", "sceneShadow", "sceneHidden", "sceneColours"] as const;
+
+  test("a template over any customised catalogue look parses and carries none of the clip's look", () => {
+    for (const picked of CAPTION_PRESETS) {
+      const base = { ...applyCaptionPresetLook({ ...DEFAULT_CAPTION_PRESET, visible: false }, picked), positionX: 30, positionY: 60, fontSize: 70 };
+      const clip = captionPresetSchema.parse(base.scene
+        ? { ...base, sceneFontName: "Anton", sceneOutlineWidth: 4, sceneShadow: "glow", sceneHidden: ["rule"], sceneColours: { plate: "#123456" } }
+        : base);
+      for (const named of CAPTION_PRESETS) {
+        // A Brand Template stores a parsed preset, sometimes one picked from the catalogue.
+        for (const template of [captionPresetSchema.parse(named.preset), captionPresetSchema.parse(applyCaptionPresetLook(DEFAULT_CAPTION_PRESET, named))]) {
+          const applied = applyCaptionTemplate(clip, template);
+          const label = `${named.id} over ${picked.id}`;
+          expect(captionPresetSchema.safeParse(applied).success, label).toBe(true);
+          for (const key of LOOK_IDENTITY) expect(applied[key], `${label}: ${key}`).toEqual(template[key]);
+          // The clip's size survives only between looks of the same units; its X only between looks of the same anchor.
+          const sameUnits = clip.scene === template.scene && clip.dynamic === template.dynamic;
+          const anchor = (preset: typeof clip) => (preset.dynamic ? CAPTION_DYNAMIC_STYLES[preset.dynamic].align : "center");
+          expect(applied).toMatchObject({ positionY: 60, fontSize: sameUnits ? 70 : template.fontSize, visible: false });
+          expect(applied.positionX, label).toBe(anchor(clip) === anchor(template) ? 30 : undefined);
+        }
+      }
+    }
+  });
+
+  test("a Signal clip under a Hollow template draws Hollow at Hollow's size; a Hollow clip keeps its scaled size", () => {
+    const signal = { ...getCaptionPresetById("signal")!.preset, fontSize: 70 };
+    const hollow = getCaptionPresetById("hollow")!.preset;
+    expect(applyCaptionTemplate(signal, hollow).fontSize).toBe(hollow.fontSize);
+    expect(applyCaptionTemplate({ ...hollow, fontSize: 150 }, hollow).fontSize).toBe(150);
+  });
+
+  test("a centred clip's X is dropped under a left-aligned template", () => {
+    const left = Object.entries(CAPTION_DYNAMIC_STYLES).find(([, style]) => style.align === "left")![0];
+    const template = CAPTION_PRESETS.find((named) => named.preset.dynamic === left)!.preset;
+    const applied = applyCaptionTemplate({ ...DEFAULT_CAPTION_PRESET, positionX: 30, positionY: 60 }, template);
+    expect("positionX" in applied).toBe(false);
+    expect(applied.positionY).toBe(60);
+  });
+
+  test("absent clip coordinates stay absent", () => {
+    const template = captionPresetSchema.parse({ ...getCaptionPresetById("hollow")!.preset, positionX: 10, positionY: 20 });
+    const applied = applyCaptionTemplate(DEFAULT_CAPTION_PRESET, template);
+    expect("positionX" in applied).toBe(false);
+    expect("positionY" in applied).toBe(false);
   });
 });
 

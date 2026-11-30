@@ -7,6 +7,7 @@ import { type Box, type Frames, type PathCmd, type Piece, type Track, sceneBound
 import { ellipsePath, pathBounds, polygonPath, polylinePath } from "../shapes";
 import { caps, galleryScene, rotatePoint } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
+import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
 /**
  * Snip Snap (`samples/templates/m66-snipsnap.js`, after Motion Array "Snip Snap Branding Pack"): a paper-cut collage. Every line
@@ -78,6 +79,25 @@ const ORANGE = "#FF9F1C";
 const DOODLE_SHADOW = "#2B1D9E";
 const KINDS = ["burst", "zigzag", "heart", "hand", "flower", "spiral"] as const;
 type Kind = (typeof KINDS)[number];
+
+/**
+ * The front labels are not an element: the words' ink is dark (drawn for the paper), so hiding the paper would leave dark
+ * words on the footage. The doodles' offset copies are the doodles' own cut-paper shadow, not word shadows. The three colours
+ * are the cut paper: labels, back labels, doodles and scraps.
+ */
+const ELEMENTS = sceneElements([
+  { id: "back-label", label: "Back label" },
+  { id: "doodles", label: "Doodles" },
+  { id: "tape", label: "Washi tape" },
+  { id: "scraps", label: "Paper scraps" },
+]);
+const { element } = ELEMENTS;
+
+export const SNIPSNAP_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Paper colour 1", highlight: "Paper colour 3 and text shadow", accent: "Paper colour 2" },
+};
 
 type Pt = readonly [number, number];
 interface Rect {
@@ -264,7 +284,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
     { paper: c.highlight, peek: c.accent, ink: "#1E1280", shadow: "#FFF04D" },
     { paper: LIME, peek: "#7A3BFF", ink: "#2B1D9E", shadow: "#FFFFFF" },
   ];
-  const texts = cue.words.map((word) => caps(word, cue));
+  const texts = cue.words.map((word) => sceneCase(input, word.text, () => caps(word, cue)));
   const direction = ctx.rtl ? "rtl" : "ltr";
 
   // Items: a word on one label, or a long word cut into the fewest segments that each read at the minimum size.
@@ -452,7 +472,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
           rz: bake((t) => holder(t).r + row.peekRot * slide(t), 0.12, step.from, lineEdges), o: paperTrack.o,
         };
         const z = li * 2;
-        pieces.push({ ...ctx.shape(`p${li}s${k}peek`, step.from, polygonPath(peekPts), peekTrack, row.set.peek), z: 2 + z, toMs });
+        pieces.push({ ...ctx.shape(`p${li}s${k}peek`, step.from, polygonPath(peekPts), peekTrack, row.set.peek), element: element("back-label"), z: 2 + z, toMs });
         pieces.push({ ...ctx.shape(`p${li}s${k}`, step.from, polygonPath(paperPts), paperTrack, row.set.paper), z: 3 + z, toMs });
       });
 
@@ -620,14 +640,14 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
       const moved = part.path.map((cmd): PathCmd => (cmd[0] === "Z" ? cmd : cmd[0] === "C" ? ["C", cmd[1] + 5 * kk, cmd[2] + 6 * kk, cmd[3] + 5 * kk, cmd[4] + 6 * kk, cmd[5] + 5 * kk, cmd[6] + 6 * kk] : [cmd[0], cmd[1] + 5 * kk, cmd[2] + 6 * kk]));
       pieces.push({
         ...ctx.shape(`doodle${di}-${pi}s`, onset, moved, track),
-        z: 50, toMs: to,
+        element: element("doodles"), z: 50, toMs: to,
         ...(part.stroke ? { stroke: { widthPx: part.stroke.widthPx, colour: DOODLE_SHADOW } } : { fill: { colour: DOODLE_SHADOW } }),
       });
     });
     parts.forEach((part, pi) => {
       pieces.push({
         ...ctx.shape(`doodle${di}-${pi}`, onset, part.path, track),
-        z: 52 + pi, toMs: to,
+        element: element("doodles"), z: 52 + pi, toMs: to,
         ...(part.stroke ? { stroke: { widthPx: part.stroke.widthPx, colour: part.stroke.colour } } : { fill: { colour: part.fill! } }),
       });
     });
@@ -665,7 +685,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
         rz: bake((t) => holderOf.pose(t).r - row.rot + angle * (0.5 + 0.5 * q(t)), 0.12, onset, edges), o: fade(onset),
       };
       const colour = TAPE_COLOURS[(index + (hash > 0 ? 1 : 0)) % TAPE_COLOURS.length]!;
-      pieces.push({ ...ctx.shape("tape", onset, polygonPath(TAPE.map(([x, y]): Pt => [x * u, y * u])), track), fill: { colour, alpha: 0.9 }, z: 20, toMs: to });
+      pieces.push({ ...ctx.shape("tape", onset, polygonPath(TAPE.map(([x, y]): Pt => [x * u, y * u])), track), element: element("tape"), fill: { colour, alpha: 0.9 }, z: 20, toMs: to });
     }
   }
 
@@ -695,7 +715,7 @@ export const snipsnapProgram = galleryScene("snipsnap", ANCHOR, (ctx) => {
         rz: bake((t) => turn * (1 - q(t)) + 30 * n, 0.12, start, edges), o: fade(start),
       };
       const colour = [c.primary, c.highlight, c.accent, LIME][(index + n) % 4]!;
-      pieces.push({ ...ctx.shape(`scrap${placed}`, start, scrapPath(n, radius), track, colour), z: 18, toMs: to });
+      pieces.push({ ...ctx.shape(`scrap${placed}`, start, scrapPath(n, radius), track, colour), element: element("scraps"), z: 18, toMs: to });
       placed++;
       return true;
     };

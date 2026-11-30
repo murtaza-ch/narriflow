@@ -1,4 +1,5 @@
 import type { DemoScript } from "../demo";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Box, PathCmd, Piece } from "../scene";
 import { ellipsePath, polygonPath, roundedRectPath } from "../shapes";
 import { caps, galleryScene, inkCentre } from "./gallery-layout";
@@ -9,14 +10,38 @@ export const STICKY_DEMO: DemoScript = {
   options: { rate: 215, gap: 35, cueGap: 170, tail: 600, lead: 300 },
 };
 
-const BLUE = "#5B6BB5";
-const RED = "#E8343F";
-const MAUVE = "#9A6B9E";
-const INK = "#1B1D26";
-const FILLS = [BLUE, "#8E8A64", MAUVE, RED];
+const FACE = "Space Mono Bold" as const;
+const BLUE: SceneExtraColour = { id: "blue", label: "Blue tags and eye", default: "#5B6BB5" };
+const OLIVE: SceneExtraColour = { id: "olive", label: "Olive tags", default: "#8E8A64" };
+const MAUVE: SceneExtraColour = { id: "mauve", label: "Mauve tags and pointer", default: "#9A6B9E" };
+const RED: SceneExtraColour = { id: "red", label: "Red tags and icons", default: "#E8343F" };
+const SMALL: SceneExtraColour = { id: "small-tags", label: "Small word tags", default: "#2B2E3B" };
+/** The text on a highlight tag (and the eye's pupil). */
+const INK: SceneExtraColour = { id: "ink", label: "Text on key tags", default: "#1B1D26" };
 type IconLayer = readonly [readonly PathCmd[], string];
+interface Palette {
+  readonly blue: string;
+  readonly red: string;
+  readonly mauve: string;
+  readonly ink: string;
+  readonly lime: string;
+}
 
-function iconLayers(index: number, lime: string): readonly IconLayer[] {
+const ELEMENTS = sceneElements([
+  { id: "tags", label: "Tags" },
+  { id: "icons", label: "Icons" },
+]);
+const { element } = ELEMENTS;
+
+export const STICKY_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key tags and icons", shadow: "Tag shadow" },
+  extraColours: [BLUE, OLIVE, MAUVE, RED, SMALL, INK],
+};
+
+function iconLayers(index: number, palette: Palette): readonly IconLayer[] {
+  const { blue, red, mauve, ink, lime } = palette;
   const eye: PathCmd[] = [["M", 4, 50], ["C", 34, 21, 66, 21, 96, 50], ["C", 66, 79, 34, 79, 4, 50], ["Z"]];
   const flame: PathCmd[] = [["M", 52, 3], ["C", 58, 26, 86, 38, 86, 64], ["C", 86, 112, 14, 112, 14, 64],
     ["C", 14, 46, 28, 38, 34, 20], ["C", 40, 30, 46, 22, 52, 3], ["Z"]];
@@ -24,11 +49,11 @@ function iconLayers(index: number, lime: string): readonly IconLayer[] {
   const heart: PathCmd[] = [["M", 50, 76], ["C", 20, 56, 22, 30, 38, 28], ["C", 45, 27, 50, 31, 50, 38],
     ["C", 50, 31, 55, 27, 62, 28], ["C", 78, 30, 80, 56, 50, 76], ["Z"]];
   switch (index % 5) {
-    case 0: return [[eye, BLUE], [ellipsePath(50, 50, 23), INK], [ellipsePath(58, 42, 8), "#FFFFFF"]];
-    case 1: return [[flame, RED], [innerFlame, lime]];
+    case 0: return [[eye, blue], [ellipsePath(50, 50, 23), ink], [ellipsePath(58, 42, 8), "#FFFFFF"]];
+    case 1: return [[flame, red], [innerFlame, lime]];
     case 2: return [[polygonPath([[60, 2], [14, 56], [44, 56], [36, 98], [86, 40], [56, 40]]), lime]];
-    case 3: return [[ellipsePath(50, 50, 47), RED], [heart, "#FFFFFF"]];
-    default: return [[polygonPath([[18, 6], [18, 80], [37, 63], [49, 92], [64, 86], [52, 58], [78, 58]]), MAUVE]];
+    case 3: return [[ellipsePath(50, 50, 47), red], [heart, "#FFFFFF"]];
+    default: return [[polygonPath([[18, 6], [18, 80], [37, 63], [49, 92], [64, 86], [52, 58], [78, 58]]), mauve]];
   }
 }
 
@@ -140,6 +165,9 @@ function arrange(tags: readonly Tag[], u: number, side: number, seed: number, sa
 export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
   const { cue, index } = ctx.window;
   const c = ctx.input.colours;
+  const palette: Palette = { blue: sceneColour(ctx.input, BLUE), red: sceneColour(ctx.input, RED), mauve: sceneColour(ctx.input, MAUVE), ink: sceneColour(ctx.input, INK), lime: c.highlight };
+  const fills = [palette.blue, sceneColour(ctx.input, OLIVE), palette.mauve, palette.red];
+  const tagsHidden = ELEMENTS.hidden(ctx.input, "tags");
   // Two words to a row, but two key words never share one: their big labels would run into each other.
   const groups: number[][] = [];
   for (const [at, word] of cue.words.entries()) {
@@ -149,7 +177,7 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
   }
   const { cells, unit: u } = ctx.layout({
     column: 800, padding: 70, gap: 74,
-    words: cue.words.map((word) => ({ text: caps(word, cue), size: word.role === "hero" ? 104 : word.role === "minor" ? 48 : 60, face: "Space Mono Bold", spacing: 0.02 })),
+    words: cue.words.map((word) => ({ text: sceneCase(ctx.input, word.text, () => caps(word, cue)), size: word.role === "hero" ? 104 : word.role === "minor" ? 48 : 60, face: FACE, spacing: 0.02 })),
     groups,
   });
   const tags = cells.map((cell): Tag => {
@@ -176,13 +204,14 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
     const g = cell.at + index;
     const cy = inkCentre(cell);
     const { from, settled, motion } = ctx.enter(word, 245);
-    const fill = hero ? (heroes % 3 === 1 ? RED : c.highlight) : small ? "#2B2E3B" : FILLS[g % FILLS.length]!;
+    const fill = hero ? (heroes % 3 === 1 ? palette.red : c.highlight) : small ? sceneColour(ctx.input, SMALL) : fills[g % fills.length]!;
     const sx = motion ? [[from, 0.29], [settled, 1, "outBack"]] as const : [[from, 1]] as const;
     const track = { x: [[from, cell.x]] as const, y: ctx.drift(from, cy, motion ? 14 * u : 0, settled, 20 * u), sx, sy: sx, rz: [[from, tilt]] as const };
     const edge = (g % 3 === 0 && !small) ? polygonPath([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2 - 13 * u, 0], [w / 2, h / 2], [-w / 2, h / 2]]) : roundedRectPath(-w / 2, -h / 2, w, h, 8 * u);
-    pieces.push({ ...ctx.shape(`tag${cell.at}`, from, edge, track, fill), z: 5,
+    pieces.push({ ...ctx.shape(`tag${cell.at}`, from, edge, track, fill), z: 5, element: element("tags"),
       shadows: [{ dx: 0, dy: 6 * u, blur: 4 * u, alpha: 0.34, colour: c.shadow }] });
-    const text = ctx.face(cell, from, fill === c.highlight ? INK : c.primary, track);
+    // Dark text on a key tag; with the tags hidden every word takes the text colour, on the footage.
+    const text = ctx.face(cell, from, fill === c.highlight && !tagsHidden ? palette.ink : c.primary, track);
     text.origin = { dx: 0, dy: cy - cell.baseline };
     pieces.push(text);
     if (!hero) continue;
@@ -191,9 +220,9 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
     if (!icon) continue;
     const enterAt = Math.min(word.endMs, word.startMs + 150);
     const scale = [[enterAt, 0.2 * u], [Math.min(enterAt + 180, ctx.window.to - 1), 1.24 * u, "outBack"]] as const;
-    for (const [j, [path, colour]] of iconLayers(kind, c.highlight).entries()) {
+    for (const [j, [path, colour]] of iconLayers(kind, palette).entries()) {
       pieces.push({ ...ctx.shape(`icon${cell.at}-${j}`, enterAt, path, { x: [[enterAt, icon.x]], y: [[enterAt, cy]], sx: scale, sy: scale, rz: [[enterAt, 11 * icon.dir]] }, colour),
-        origin: { dx: 50, dy: 50 }, z: j + 8, shadows: [{ dx: 0, dy: 6 * u, blur: 2 * u, alpha: 0.34, colour: c.shadow }] });
+        origin: { dx: 50, dy: 50 }, z: j + 8, element: element("icons"), shadows: [{ dx: 0, dy: 6 * u, blur: 2 * u, alpha: 0.34, colour: c.shadow }] });
     }
   }
   return pieces;

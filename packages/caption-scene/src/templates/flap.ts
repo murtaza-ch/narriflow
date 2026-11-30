@@ -5,6 +5,7 @@ import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, ro
 import { type Piece, SCENE_PERSPECTIVE_PX, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
+import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
 /**
  * Flap (`samples/templates/32-flap.js`): a split-flap departure board. A cue's cards stand blank and
@@ -55,10 +56,24 @@ const READ = 150;
 const BOARD_IN = 110;
 const BOARD_FROM = 0.96;
 const SHADOW = { alpha: 0.6, sigma: 5 } as const;
-const SPLIT = "#000000";
+const SPLIT: SceneExtraColour = { id: "split-line", label: "Split line", default: "#000000" };
 /** `perspective()` of the sample's flap. */
 const SAMPLE_PERSPECTIVE_PX = 1100;
-const DARK_INK = "#17130A";
+/** The key word's ink on a light card. */
+const DARK_INK: SceneExtraColour = { id: "key-text", label: "Key word text", default: "#17130A" };
+
+const ELEMENTS = sceneElements([
+  { id: "cards", label: "Cards" },
+  { id: "split-line", label: "Split line" },
+]);
+const { element } = ELEMENTS;
+
+export const FLAP_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word card", accent: "Cards", shadow: "Card shadow" },
+  extraColours: [DARK_INK, SPLIT],
+};
 /** How far toward white a face is lightened for its top half and for a falling flap (the sample's `#1B1D22` and `#3A3E46` over `#16181C`, `#FFB712` and `#FFD36A` over `#FFB000`). */
 const TONE = { body: { top: 0.023, flash: 0.165 }, hero: { top: 0.08, flash: 0.43 } } as const;
 const HIGHLIGHT_ALPHA = { body: 0.13, hero: 0.38 } as const;
@@ -109,7 +124,9 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
   const direction = cueDirection(cue);
   const maxRow = MAX_ROW * u;
   const face = { body: input.colours.accent, hero: input.colours.highlight };
-  const ink = { body: input.colours.primary, hero: luminance(input.colours.highlight) > 0.4 ? DARK_INK : input.colours.primary };
+  // Without cards the key word is drawn in its card's colour, so a dark ink on a light card does not vanish into the video.
+  const cardsHidden = ELEMENTS.hidden(input, "cards");
+  const ink = { body: input.colours.primary, hero: cardsHidden ? input.colours.highlight : luminance(input.colours.highlight) > 0.4 ? sceneColour(input, DARK_INK) : input.colours.primary };
 
   // The sample's rows: the words before the first hero, the hero alone, the rest (a later hero keeps its size).
   const indices = cue.words.map((_, at) => at);
@@ -117,7 +134,7 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
   const groups = first < 0 ? [indices] : [indices.slice(0, first), [first], indices.slice(first + 1)];
   const measureCard = (at: number, hero: boolean, nominal: number, shrink: number): Card => {
     const size = nominal * shrink;
-    const text = cue.words[at]!.text.toUpperCase();
+    const text = sceneCase(input, cue.words[at]!.text);
     const ls = LETTER_SPACING;
     const boxWidth = input.measure(text, FACE, size, ls).advance + ls * size;
     const cap = -input.measure("H", FACE, size, 0).inkTop;
@@ -250,8 +267,8 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
       // The box shadow, as a blurred strip under the card: libass blends every bitmap whole, so a card-sized
       // blur (the sample's `0 10px 22px`) costs 3x Headline per frame; the strip is the part that shows.
       const strip = shape("shadow", 0, roundedRectPath(-card.width / 2 + 2 * u, half - 6 * u, card.width - 4 * u, 14 * u, 4 * u), { colour: input.colours.shadow, alpha: SHADOW.alpha }, boardIn, visEnd);
-      pieces.push({ ...strip, track: { ...strip.track, blur: [[boardIn, SHADOW.sigma * u]] } });
-      pieces.push(shape("card", 1, roundedRectPath(-card.width / 2, -half, card.width, card.height, radius), { colour: topFace }, boardIn, visEnd));
+      pieces.push({ ...strip, track: { ...strip.track, blur: [[boardIn, SHADOW.sigma * u]] }, shade: true });
+      pieces.push({ ...shape("card", 1, roundedRectPath(-card.width / 2, -half, card.width, card.height, radius), { colour: topFace }, boardIn, visEnd), element: element("cards") });
 
       // The bottom half darkens while a flap falls over it (`0.35 * sin(pi * min(1, 1.1 p))`).
       const shade: [number, string][] = [[boardIn, cardFace]];
@@ -274,20 +291,21 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
         else if (frame[1] !== previous[1]) colour.push([previous[0] + 1, frame[1]]);
       }
       const bottom = shape("lower", 2, roundedRectPath(-card.width / 2, 0, card.width, half, [0, 0, radius, radius]), { colour: cardFace }, boardIn, visEnd);
-      pieces.push({ ...bottom, track: { ...bottom.track, colour } });
+      pieces.push({ ...bottom, track: { ...bottom.track, colour }, element: element("cards") });
 
       const highlight = card.hero ? HIGHLIGHT_ALPHA.hero : HIGHLIGHT_ALPHA.body;
       const inset = radius * 0.6;
-      pieces.push(
-        shape(
+      pieces.push({
+        ...shape(
           "light",
-          3,
+          2,
           polygonPath([[-card.width / 2 + radius, -half], [card.width / 2 - radius, -half], [card.width / 2 - inset, -half + 1.2 * u], [card.width / 2 - inset, -half + 2 * u], [-card.width / 2 + inset, -half + 2 * u], [-card.width / 2 + inset, -half + 1.2 * u]]),
           { colour: "#FFFFFF", alpha: highlight },
           boardIn,
           visEnd,
         ),
-      );
+        element: element("cards"),
+      });
 
       pieces.push(textPiece("top", topWindow, clipTop), textPiece("bottom", bottomWindow, clipBottom));
 
@@ -301,6 +319,7 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
         pieces.push({
           ...flapShape,
           track: { ...flapShape.track, sy, rx, colour: [[swing.from, flash], [swing.from + 0.8 * swing.dur, cardFace, "out"]] },
+          element: element("cards"),
         });
         if (swing.kind === "word") {
           const flapText = textPiece("flap-text", { from: swing.from, to: swing.until }, clipBottom);
@@ -309,6 +328,8 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
             z: 5,
             track: { ...flapText.track, ...board(swing.from, cx, splitY), sy, rx },
             origin: { dx: cx - textLeft, dy: splitY - baselineY },
+            // The word's lower half on the falling flap: a moving copy of the word.
+            copy: true,
           });
         }
       }
@@ -316,16 +337,17 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
       // The split line with its two hinge notches, one outline.
       const w = card.width / 2;
       const notch = 4 * u;
-      pieces.push(
-        shape(
+      pieces.push({
+        ...shape(
           "split",
           6,
           polygonPath([[-w, -5 * u], [-w + notch, -5 * u], [-w + notch, -u], [w - notch, -u], [w - notch, -5 * u], [w, -5 * u], [w, 5 * u], [w - notch, 5 * u], [w - notch, u], [-w + notch, u], [-w + notch, 5 * u], [-w, 5 * u]]),
-          { colour: SPLIT },
+          { colour: sceneColour(input, SPLIT) },
           boardIn,
           visEnd,
         ),
-      );
+        element: element("split-line"),
+      });
     }
   }
   return clampToSafeArea(pieces, space.safe, input.measure);

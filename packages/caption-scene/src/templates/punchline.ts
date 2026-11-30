@@ -3,6 +3,7 @@ import { detectPunchlines } from "../detect";
 import { type Frames, EASES, clamp, kf, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace, shiftPiece, type SceneSpace } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { type Box, type PathCmd, type Piece, type ShapePiece, type TextPiece, sceneBoundsAt } from "../scene";
 import { arcPath, ellipsePath, polygonPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -31,8 +32,24 @@ export const PUNCHLINE_DEMO: DemoScript = {
 };
 
 const FACE = "Lilita One" as const;
-const OUTLINE = "#1B0B2E";
-const PUNCH_INK = "#1B0B2E";
+/** The dark of every sticker outline and hard shadow, the burst's outline and the dots' rings. */
+const OUTLINE: SceneExtraColour = { id: "outline", label: "Outlines", default: "#1B0B2E" };
+/** The punchline's ink on its starburst. */
+const PUNCH_INK: SceneExtraColour = { id: "punch-text", label: "Punchline text", default: "#1B0B2E" };
+
+const ELEMENTS = sceneElements([
+  { id: "burst", label: "Starburst" },
+  { id: "ring", label: "Shock ring" },
+  { id: "dots", label: "Drumroll dots" },
+]);
+const { element } = ELEMENTS;
+
+export const PUNCHLINE_CAPABILITIES: SceneCapabilities = {
+  faces: [{ id: "text", label: "Text font", faces: [FACE] }],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text and dots", highlight: "Key word", accent: "Starburst and ring" },
+  extraColours: [OUTLINE, PUNCH_INK],
+};
 const ANCHOR_LINE = 1290;
 const BODY = 80;
 const HERO = Math.round(BODY * 1.4);
@@ -239,12 +256,14 @@ function textPiece(item: Placed, cue: SceneCue, id: string, z: number, from: num
     anchor: "baseline-left" as const,
     language: cue.language,
   };
-  if (punch) return { ...base, fill: PUNCH_INK };
+  // Without its starburst a punchline is a sticker in the burst's colour, so its dark ink never sits bare on the footage.
+  if (punch && !ELEMENTS.hidden(input, "burst")) return { ...base, fill: sceneColour(input, PUNCH_INK) };
+  const outline = sceneColour(input, OUTLINE);
   return {
     ...base,
-    fill: item.hero ? input.colours.highlight : input.colours.primary,
-    stroke: { widthPx: OUTLINE_EM * item.size, colour: OUTLINE },
-    shadows: [{ dx: 0, dy: SHADOW_EM * item.size, blur: 0, colour: OUTLINE, alpha: 1 }],
+    fill: punch ? input.colours.accent : item.hero ? input.colours.highlight : input.colours.primary,
+    stroke: { widthPx: OUTLINE_EM * item.size, colour: outline },
+    shadows: [{ dx: 0, dy: SHADOW_EM * item.size, blur: 0, colour: outline, alpha: 1 }],
   };
 }
 
@@ -312,8 +331,10 @@ function burstPieces(cue: SceneCue, cueNumber: number, block: Block, end: number
     sy: starScale,
     rz: sampled(turn, from, end, edges, TOL.degrees),
   };
+  const outline = sceneColour(input, OUTLINE);
   const star: ShapePiece = {
     id: `punchline:${cueNumber}:star`,
+    element: element("burst"),
     kind: "shape",
     z: zOf(cueNumber, Z.star),
     fromMs: from,
@@ -321,18 +342,19 @@ function burstPieces(cue: SceneCue, cueNumber: number, block: Block, end: number
     track: starTrack,
     path,
     fill: { colour: input.colours.accent },
-    stroke: { widthPx: STAR_STROKE * u, colour: OUTLINE },
+    stroke: { widthPx: STAR_STROKE * u, colour: outline },
     // `drop-shadow(0 14px 0)` on the whole drawing moves the star's silhouette with its outline down. The writer draws a
     // shape's shadow from its fill alone, which is 3.5 px (half the outline) smaller all round: 17.5 px down lands its
     // lower edges where the sample's are and keeps the rest under the outline. One layer, not two: the burst is the
     // biggest bitmap on screen, and libass blends every layer's whole box on every frame.
-    shadows: [{ dx: 0, dy: (STAR_SHADOW_DY + STAR_STROKE / 2) * u, blur: 0, colour: OUTLINE, alpha: 1 }],
+    shadows: [{ dx: 0, dy: (STAR_SHADOW_DY + STAR_STROKE / 2) * u, blur: 0, colour: outline, alpha: 1 }],
   };
   const ringTo = Math.min(end, cs + 280);
   const ringFrom = cs + 20;
   const ringScale = sampled((t) => Math.max(MIN_SCALE, lerp(1, 1.45, ringProgress(t, cs)) * group(t)), ringFrom, ringTo, edges, TOL.scale);
   const ring: ShapePiece = {
     id: `punchline:${cueNumber}:ring`,
+    element: element("ring"),
     kind: "shape",
     z: zOf(cueNumber, Z.ring),
     fromMs: ringFrom,
@@ -381,8 +403,8 @@ function dotPieces(cue: SceneCue, cueNumber: number, k: number, centre: { x: num
   const ringPath: PathCmd[] = [...lower, ...upper.slice(1), ["Z"], ...inner, ["Z"]];
   const base = { kind: "shape" as const, z: DOT_Z, fromMs: from, toMs: to, track };
   return [
-    { ...base, id: `punchline:${cueNumber}:dot${k}`, path: ringPath, fill: { colour: OUTLINE } },
-    { ...base, id: `punchline:${cueNumber}:dot${k}:face`, z: DOT_Z + 1, path: ellipsePath(0, 0, hole + 0.5 * u), fill: { colour: input.colours.primary } },
+    { ...base, id: `punchline:${cueNumber}:dot${k}`, path: ringPath, fill: { colour: sceneColour(input, OUTLINE) }, element: element("dots") },
+    { ...base, id: `punchline:${cueNumber}:dot${k}:face`, z: DOT_Z + 1, path: ellipsePath(0, 0, hole + 0.5 * u), fill: { colour: input.colours.primary }, element: element("dots") },
   ];
 }
 

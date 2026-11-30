@@ -2,6 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth } from "../layout";
+import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { type PathCmd, type Piece, type ShapePiece, mixColour } from "../scene";
 import { arcPath, polylinePath, roundedRectPath, sparklePath } from "../shapes";
 import { galleryScene } from "./gallery-layout";
@@ -63,16 +64,37 @@ const ROW_GAP = 16;
 const SPACING = -0.02;
 // Inter's baseline sits this far below the middle of its line box (cap height centred in the pill).
 const BASELINE_BELOW_CENTRE = 0.364;
-const SMOKE = "#16223D";
+const TEXT_FACE = "Inter SemiBold" as const;
+const HERO_FACE = "Inter" as const;
+/** The glass body's tint. */
+const GLASS: SceneExtraColour = { id: "glass", label: "Glass", default: "#16223D" };
+/** The cyan half of the chromatic split (the accent is the other half). */
+const SPLIT: SceneExtraColour = { id: "split-cyan", label: "Split cyan", default: "#4FD8FF" };
+
+const ELEMENTS = sceneElements([
+  { id: "glass", label: "Glass pill" },
+  { id: "thumb", label: "Key word thumb" },
+  { id: "sweep", label: "Light sweep" },
+  { id: "glint", label: "Glint" },
+  { id: "split", label: "Colour split" },
+]);
+const { element } = ELEMENTS;
+
+export const LIQUID_CAPABILITIES: SceneCapabilities = {
+  faces: [
+    { id: "text", label: "Text font", faces: [TEXT_FACE] },
+    { id: "hero", label: "Key word font", faces: [HERO_FACE] },
+  ],
+  elements: ELEMENTS.elements,
+  colours: { primary: "Text", highlight: "Key word thumb", accent: "Split pink" },
+  extraColours: [GLASS, SPLIT],
+};
 const BODY_ALPHA = 0.55;
 const THUMB_ALPHA = 0.7;
 /** The dark edge that keeps a glyph readable on the light, translucent glass. */
 const HALO = "#0B1226";
 const ICE = "#EAF4FF";
 const BLUE = "#7FB0FF";
-const COOL = "#4FD8FF";
-/** The glass body over a white frame, the lightest ground a caption text has to read against. */
-const BODY_WORST = mixColour("#FFFFFF", SMOKE, BODY_ALPHA);
 
 const channel = (hex: string, at: number) => Number.parseInt(hex.slice(1 + 2 * at, 3 + 2 * at), 16) / 255;
 const luminance = (hex: string) => {
@@ -116,7 +138,7 @@ interface Item {
   readonly text: string;
   readonly hero: boolean;
   readonly size: number;
-  readonly face: "Inter" | "Inter SemiBold";
+  readonly face: typeof HERO_FACE | typeof TEXT_FACE;
   readonly advance: number;
   readonly inkTop: number;
   readonly inkBottom: number;
@@ -138,6 +160,10 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
 
   // An accepted brand colour (the shared 3:1 guard against the fills in `readsOn`) is painted as given.
   const text = c.primary;
+  const SMOKE = sceneColour(ctx.input, GLASS);
+  const COOL = sceneColour(ctx.input, SPLIT);
+  /** The glass body over a white frame, the lightest ground a caption text has to read against. */
+  const BODY_WORST = mixColour("#FFFFFF", SMOKE, BODY_ALPHA);
   // The thumb is translucent tinted glass: the highlight lightened and desaturated, then darkened only until the text on it
   // (the thumb over the body over the lightest ground) reaches 4:1. `readsOn` lists the same two composited fills for
   // the default highlight.
@@ -156,7 +182,7 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
   cue.words.forEach((word, at) => {
     const hero = word.role === "hero";
     const size = (hero ? HERO : BODY) * u;
-    const face = hero ? "Inter" as const : "Inter SemiBold" as const;
+    const face = hero ? HERO_FACE : TEXT_FACE;
     const pad = hero ? 2 * IPAD * u : 0;
     const make = (part: number | null, run: string): Item => {
       const m = ctx.input.measure(run, face, size, SPACING);
@@ -276,10 +302,10 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
     const lensL = W / 2 - r * 0.85;
     pieces.push(
       // One faint offset capsule is the shadow, under the same rounded clip as the body so its corners follow the pill.
-      shape(id("shadow"), capStart, capsule(W, H), { ...pose, y: [[capStart, cy + 8 * u]] as Frames }, { z: 0, clip, fill: { colour: "#000000", alpha: 0.13 } }),
-      shape(id("smoke"), capStart, capsule(W, H), pose, { z: 1, clip, fill: { colour: SMOKE, alpha: BODY_ALPHA } }),
-      shape(id("spec"), capStart, move(lens(lensL, 15 * u), 0, -H / 2 + 4 * u), pose, { z: 3, clip, fill: { colour: ICE, alpha: 0.48 } }),
-      shape(id("under"), capStart, move(lens(lensL * 0.9, -12 * u), 0, H / 2 - 3 * u), pose, { z: 3, clip, fill: { colour: BLUE, alpha: 0.18 } }),
+      shape(id("shadow"), capStart, capsule(W, H), { ...pose, y: [[capStart, cy + 8 * u]] as Frames }, { z: 0, clip, fill: { colour: "#000000", alpha: 0.13 }, element: element("glass") }),
+      shape(id("smoke"), capStart, capsule(W, H), pose, { z: 1, clip, fill: { colour: SMOKE, alpha: BODY_ALPHA }, element: element("glass") }),
+      shape(id("spec"), capStart, move(lens(lensL, 15 * u), 0, -H / 2 + 4 * u), pose, { z: 3, clip, fill: { colour: ICE, alpha: 0.48 }, element: element("glass") }),
+      shape(id("under"), capStart, move(lens(lensL * 0.9, -12 * u), 0, H / 2 - 3 * u), pose, { z: 3, clip, fill: { colour: BLUE, alpha: 0.18 }, element: element("glass") }),
     );
     // The rim is drawn against the same moving contour instead of being clipped: two end caps that ride the leading and
     // trailing edges and two straight runs between them, so nothing pops onto an edge when the pill widens.
@@ -297,10 +323,10 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
       o: pose.o,
     });
     pieces.push(
-      shape(id("rimlead"), capStart, ctx.rtl ? arcPath(0, 0, rr, -90, 90) : arcPath(0, 0, rr, 90, 270), capTrack(true), { z: 3, stroke: rim }),
-      shape(id("rimtrail"), capStart, ctx.rtl ? arcPath(0, 0, rr, 90, 270) : arcPath(0, 0, rr, -90, 90), capTrack(false), { z: 3, stroke: rim }),
-      shape(id("rimtop"), capStart, polylinePath([[-W / 2, 0], [W / 2, 0]]), runTrack(-1), { z: 3, stroke: rim }),
-      shape(id("rimbottom"), capStart, polylinePath([[-W / 2, 0], [W / 2, 0]]), runTrack(1), { z: 3, stroke: rim }),
+      shape(id("rimlead"), capStart, ctx.rtl ? arcPath(0, 0, rr, -90, 90) : arcPath(0, 0, rr, 90, 270), capTrack(true), { z: 3, stroke: rim, element: element("glass") }),
+      shape(id("rimtrail"), capStart, ctx.rtl ? arcPath(0, 0, rr, 90, 270) : arcPath(0, 0, rr, -90, 90), capTrack(false), { z: 3, stroke: rim, element: element("glass") }),
+      shape(id("rimtop"), capStart, polylinePath([[-W / 2, 0], [W / 2, 0]]), runTrack(-1), { z: 3, stroke: rim, element: element("glass") }),
+      shape(id("rimbottom"), capStart, polylinePath([[-W / 2, 0], [W / 2, 0]]), runTrack(1), { z: 3, stroke: rim, element: element("glass") }),
     );
 
     // Light sweep: rides inside the opening capsule once the row's last word has landed, then an idle shimmer on long holds.
@@ -328,7 +354,7 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
       const sweepX = sampleFrames(xs, sweepEdges, 0.3, { range: [at, at + dur], simplify: true });
       for (const band of bands) {
         pieces.push(shape(`${id("sweep")}-${k}${band.name}`, at, bandOf(band.width), { x: sweepX, y: [[at, cy]], o: [[at, 1]] },
-          { z: 3, toMs: at + dur, clip: sweepClip, fill: { colour: "#FFFFFF", alpha: band.alpha * (k === 0 ? 1.3 : 0.8) } }));
+          { z: 3, toMs: at + dur, clip: sweepClip, fill: { colour: "#FFFFFF", alpha: band.alpha * (k === 0 ? 1.3 : 0.8) }, element: element("sweep") }));
       }
     });
 
@@ -350,7 +376,7 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
         rz: [[glintAt, -30], [glintAt + gd, 40]] as Frames,
         o: [[glintAt, 1]] as Frames,
       };
-      pieces.push(shape(id("glint"), glintAt, sparklePath(13 * u), glintTrack, { z: 5, toMs: glintAt + gd, fill: { colour: "#FFFFFF", alpha: 0.95 } }));
+      pieces.push(shape(id("glint"), glintAt, sparklePath(13 * u), glintTrack, { z: 5, toMs: glintAt + gd, fill: { colour: "#FFFFFF", alpha: 0.95 }, element: element("glint") }));
     }
   }
 
@@ -389,7 +415,7 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
           y: track.y, o: [[en.from, 0.6], [en.settled, 0]],
           sx: track.sx, sy: track.sy,
         });
-        pieces.push({ ...copy, id: `${ctx.id}:${name}${suffix}`, z: 5, toMs: en.settled });
+        pieces.push({ ...copy, id: `${ctx.id}:${name}${suffix}`, z: 5, toMs: en.settled, element: element("split"), copy: true });
       }
     }
 
@@ -420,12 +446,13 @@ export const liquidProgram = galleryScene("liquid", 1290, (ctx) => {
       ...pose,
       o: sampleFrames((t) => kf(t, pose.o) * settling(t), [ts, ts + 0.5 * D, ts + D, exitAt, to], 0.01, { range: [ts, to], simplify: true }),
     };
+    const thumb = element("thumb");
     pieces.push(
-      shape(tag("glow"), ts, capsule(tw + 12 * u, th + 12 * u), quiet, { z: 4, fill: { colour: c.highlight, alpha: 0.13 } }),
-      shape(tag("fill"), ts, capsule(tw, th), pose, { z: 4, fill: { colour: tint, alpha: THUMB_ALPHA } }),
-      shape(tag("spec"), ts, move(lens(tw / 2 - th * 0.45, 8 * u), 0, -th / 2 + 5 * u), quiet, { z: 4, fill: { colour: "#FFFFFF", alpha: 0.34 } }),
-      shape(tag("under"), ts, move(lens(tw / 2 - th * 0.5, -6 * u), 0, th / 2 - 4 * u), quiet, { z: 4, fill: { colour: bright, alpha: 0.24 } }),
-      shape(tag("rim"), ts, capsule(tw, th, 1 * u), quiet, { z: 4, stroke: { widthPx: 2.2 * u, colour: bright, alpha: 0.9 } }),
+      shape(tag("glow"), ts, capsule(tw + 12 * u, th + 12 * u), quiet, { z: 4, fill: { colour: c.highlight, alpha: 0.13 }, element: thumb }),
+      shape(tag("fill"), ts, capsule(tw, th), pose, { z: 4, fill: { colour: tint, alpha: THUMB_ALPHA }, element: thumb }),
+      shape(tag("spec"), ts, move(lens(tw / 2 - th * 0.45, 8 * u), 0, -th / 2 + 5 * u), quiet, { z: 4, fill: { colour: "#FFFFFF", alpha: 0.34 }, element: thumb }),
+      shape(tag("under"), ts, move(lens(tw / 2 - th * 0.5, -6 * u), 0, th / 2 - 4 * u), quiet, { z: 4, fill: { colour: bright, alpha: 0.24 }, element: thumb }),
+      shape(tag("rim"), ts, capsule(tw, th, 1 * u), quiet, { z: 4, stroke: { widthPx: 2.2 * u, colour: bright, alpha: 0.9 }, element: thumb }),
     );
   });
   return pieces;

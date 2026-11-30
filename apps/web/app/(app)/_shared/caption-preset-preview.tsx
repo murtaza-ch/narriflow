@@ -15,8 +15,9 @@ import {
   staticTimeSource,
   type CaptionTimeSource,
 } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter";
-import { captionSceneDemo, captionSceneStillMs } from "@narriflow/caption-scene";
-import { CaptionSceneFrame, captionSceneInputKey, type MeasuredScene } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
+import { type Box as SceneBox, captionSceneSampleCues, captionSceneStillMs, sceneBoundsOver, type SceneCue } from "@narriflow/caption-scene";
+import { useLoadedBrandFonts } from "../brand-kit/_components/brand-fonts";
+import { CaptionSceneFrame, captionSceneKey, type MeasuredScene, withSceneUploads } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-scene-painter";
 import { captionPresetBackdropSrc } from "./caption-preset-backdrops";
 import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleAnchor, captionSampleBlockCue } from "./caption-sample-cue";
 
@@ -141,6 +142,31 @@ function BlockSample({
   );
 }
 
+/** The gap kept between a fitted scene and the stage's edges, in stage px on each side. */
+const STAGE_FIT_INSET = 8;
+
+/** The moment each sample cue shows every word: its last word's last spoken instant. */
+export const sceneSampleFitTimes = (cues: readonly SceneCue[]): number[] =>
+  cues.flatMap((cue) => {
+    const last = cue.words.at(-1);
+    return last ? [Math.max(last.startMs, last.endMs - 1)] : [];
+  });
+
+/**
+ * The transform (`transform-origin: 0 0`) that centres `box` (canvas px, drawn at `scale` stage px each) in a stage
+ * `width` × `height`, shrunk only as far as needed to keep it `STAGE_FIT_INSET` clear of every edge (never grown), as
+ * `CaptionBlockFit` fits a Dynamic Style.
+ */
+export function sceneStageFit(box: SceneBox, scale: number, width: number, height: number): { x: number; y: number; k: number } {
+  const boxWidth = (box.x2 - box.x1) * scale;
+  const boxHeight = (box.y2 - box.y1) * scale;
+  const room = (stage: number, size: number) => (size > 0 ? Math.max(0, stage - 2 * STAGE_FIT_INSET) / size : 1);
+  const k = Math.min(1, room(width, boxWidth), room(height, boxHeight));
+  const cx = ((box.x1 + box.x2) / 2) * scale;
+  const cy = ((box.y1 + box.y2) / 2) * scale;
+  return { x: width / 2 - k * cx, y: height / 2 - k * cy, k };
+}
+
 /**
  * A Scene Style's sample: its own script played by the scene painter on the shared looping clock,
  * laid out on a virtual canvas like `BlockSample`. Still, it is the moment its sample reads best.
@@ -154,6 +180,7 @@ export function SceneSample({
   animate,
   timeSource: clock,
   onBuilt,
+  fill = false,
 }: {
   preset: CaptionPreset;
   width: number;
@@ -161,35 +188,67 @@ export function SceneSample({
   captionTopPct: number;
   boost: number;
   animate: boolean;
+  /**
+   * For a stage wider than tall (the Customize preview strip): a template sizes itself by the canvas's short side, so the
+   * stage's own aspect would draw it a few px tall. The scene is laid out centred on a square canvas of the stage's width
+   * instead, at the size a portrait frame of that width shows; what it draws once each cue is spoken is then centred in the
+   * stage and shrunk to fit it (`sceneStageFit`), so an off-anchor or tall block is never cut off.
+   */
+  fill?: boolean;
   /** Plays the sample from this clock instead of the shared loop (the card renderer steps it frame by frame). */
   timeSource?: CaptionTimeSource;
   onBuilt?: (built: MeasuredScene) => void;
 }) {
-  const demo = useMemo(() => captionSceneDemo(preset.scene!), [preset.scene]);
+  // The sample in the preset's case, as the plan cases a clip's words; the look (faces, outline, shadow, elements) comes with the preset.
+  const demo = useMemo(() => captionSceneSampleCues(preset.scene!, preset.textTransform), [preset.scene, preset.textTransform]);
   const canvasWidth = 1080 / boost;
-  const canvas = useMemo(() => ({ width: canvasWidth, height: (canvasWidth * height) / width }), [canvasWidth, width, height]);
+  const canvasHeight = (canvasWidth * height) / width;
+  const canvas = useMemo(() => ({ width: canvasWidth, height: fill ? Math.max(canvasHeight, canvasWidth) : canvasHeight }), [canvasWidth, canvasHeight, fill]);
+  const scale = width / canvasWidth;
+  // The stage's own anchor in fill mode: a caption dragged off-centre on the clip still previews centred.
   const input = useMemo(
-    () => ({ preset, cues: demo.cues, canvas, anchor: captionSampleAnchor(preset, captionTopPct), language: "en" }),
-    [preset, demo, canvas, captionTopPct],
+    () => ({ preset, cues: demo.cues, canvas, anchor: fill ? { xPct: 50, yPct: 50 } : captionSampleAnchor(preset, captionTopPct), language: "en" }),
+    [preset, demo, canvas, captionTopPct, fill],
   );
+  // The scene on screen, kept in fill mode only, to fit the stage to what it draws.
+  const [fitted, setFitted] = useState<MeasuredScene | null>(null);
+  const fitTimes = useMemo(() => sceneSampleFitTimes(demo.cues), [demo]);
+  const fit = useMemo(() => {
+    const box = fitted ? sceneBoundsOver(fitted.scene.pieces, fitTimes, fitted.measure) : null;
+    return box ? sceneStageFit(box, scale, width, height) : null;
+  }, [fitted, fitTimes, scale, width, height]);
   const timeSource = useMemo(
     () => clock ?? (animate ? loopTimeSource(demo.duration / 1000) : staticTimeSource(captionSceneStillMs(preset.scene!) / 1000)),
     [clock, animate, demo, preset.scene],
   );
   // The painter builds in a deferred render and keeps the last scene up meanwhile; until a build for the
   // current input lands, the drawing is marked stale so a measurement of it is not taken as this look's.
-  const inputKey = captionSceneInputKey(input);
+  const loadedUploads = useLoadedBrandFonts();
+  const inputKey = captionSceneKey(withSceneUploads(input, loadedUploads));
   const onBuiltRef = useRef(onBuilt);
   onBuiltRef.current = onBuilt;
   // The key of what the scene on screen was actually built from: an earlier input's build that lands late stays stale.
   const [builtKey, setBuiltKey] = useState<string | null>(null);
-  const handleBuilt = useCallback((built: MeasuredScene) => {
-    setBuiltKey(built.input ? captionSceneInputKey(built.input) : null);
-    onBuiltRef.current?.(built);
-  }, []);
+  const handleBuilt = useCallback(
+    (built: MeasuredScene) => {
+      setBuiltKey(built.key ?? null);
+      if (fill) setFitted(built);
+      onBuiltRef.current?.(built);
+    },
+    [fill],
+  );
+  // Until the first build is measured, the anchor line (the canvas's middle) sits in the middle of the stage.
+  const transform = !fill ? undefined : fit ? `translate(${fit.x}px, ${fit.y}px) scale(${fit.k})` : `translateY(${height / 2 - (canvas.height * scale) / 2}px)`;
   return (
-    <Box position="absolute" inset="0" pointerEvents="none" data-preview-part="caption" data-preview-stale={builtKey === inputKey ? undefined : ""}>
-      <CaptionSceneFrame input={input} scale={width / canvasWidth} timeSource={timeSource} onBuilt={handleBuilt} />
+    <Box
+      position="absolute"
+      inset="0"
+      pointerEvents="none"
+      data-preview-part="caption"
+      data-preview-stale={builtKey === inputKey ? undefined : ""}
+      style={transform ? { transform, transformOrigin: "0 0" } : undefined}
+    >
+      <CaptionSceneFrame input={input} scale={scale} timeSource={timeSource} onBuilt={handleBuilt} />
     </Box>
   );
 }
