@@ -7,7 +7,7 @@
  * and its caller ends the burst with `endCoalesce()` (a field's blur, a picker's release, a pointer up).
  */
 
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
 import { platformSafeBand } from "@/lib/platform-safe-zones";
@@ -138,25 +138,35 @@ export function useMotionGraphicCommands() {
     [aspectRatio, captionLayers, captionSceneCuts, clipInfo.renderFrameRate, baseEditedRangeToComposite, uploads],
   );
 
+  // What a placement is measured from besides the document: the previewed target, the brand fonts loaded in the page
+  // and the render's frame grid. None of them is in the editing history, so a pending move compares them on completion.
+  // (Caption layers follow from the document and the target; they are rebuilt after every write, so they are not compared.)
+  const frameGrid = `${clipInfo.renderFrameRate.numerator}/${clipInfo.renderFrameRate.denominator}`;
+  const measuredFrom = useRef({ aspectRatio, uploads, frameGrid });
+  const previous = measuredFrom.current;
+  if (previous.aspectRatio !== aspectRatio || previous.uploads !== uploads || previous.frameGrid !== frameGrid) measuredFrom.current = { aspectRatio, uploads, frameGrid };
+
   /**
    * Adds `graphic` at once (unless the clip filled up meanwhile), selects it and brings it on screen; with `place`, then
    * moves it clear of the captions when that measurement resolves. Measuring never holds the insert up. The move lands
-   * only while the editing history is exactly where the insert left it (`getHistoryRevision`), so it joins the insert's
-   * undo step and was measured from what is on screen; after any edit, gesture end, undo, redo, segment edit or
-   * replacement in between it is dropped and the graphic stays where it is.
+   * only while the editing history is exactly where the insert left it (`getHistoryRevision`) and the preview still shows
+   * what it was measured on (`measuredFrom`: target, loaded fonts, frame grid), so it joins the insert's undo step and
+   * fits what is on screen; after any edit, gesture end, undo, redo, segment edit, replacement or target switch in
+   * between it is dropped and the graphic stays where it is.
    */
   const add = useCallback(
     (graphic: StudioMotionGraphic, place: boolean): MotionGraphicInsertOutcome => {
       const step = `motion-graphic-insert-${graphic.id}`;
       write((list) => (list.length >= MAX_MOTION_GRAPHICS ? list : [...list, graphic]), step);
       const inserted = getHistoryRevision();
+      const measuredOn = measuredFrom.current;
       selectMotionGraphic(graphic.id);
       show(graphic);
       const placement = !place
         ? Promise.resolve()
         : placeClearOfCaptions(graphic).then(
             (placed) => {
-              if (placed.centerY === graphic.centerY || getHistoryRevision() !== inserted) return;
+              if (placed.centerY === graphic.centerY || getHistoryRevision() !== inserted || measuredFrom.current !== measuredOn) return;
               write((list) => patchMotionGraphic(list, graphic.id, { centerY: placed.centerY }), step);
             },
             (error: unknown) => {
