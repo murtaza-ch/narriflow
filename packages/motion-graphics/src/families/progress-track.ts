@@ -13,7 +13,6 @@ import {
   type GraphicFace,
   graphicFace,
   growClip,
-  growingBar,
   introSpan,
   lineAnchor,
   moveTrack,
@@ -168,6 +167,45 @@ function readoutPieces(ctx: Ctx, value: Readout, block: TextBlock, at: { x: numb
     const track = moveTrack({ x, y: at.baseline }, { move: rise(16 * u), beat: enter }, { move: combine(sink(10 * u), fade()), beat: ctx.textExit });
     return blockTextPiece(block, { id: `readout:${index}`, z: Z.text, fromMs: index === 0 ? input.fromMs : state.fromMs, toMs: state.toMs, text: state.text, fill, anchor: anchor.anchor, track, language: input.language });
   });
+}
+
+/**
+ * A continuous fill of its true scaled `length` from `left` (canvas px): the whole rounded bar (at
+ * least one end cap long) clipped at the exact endpoint, so a tiny value is the sliver of the bar's
+ * rounded start, never a dot-sized minimum, and stays inside its track's rounded end. It grows to the
+ * endpoint over `grow` (easing out, as the count-up does) and retreats over `shrink`. `endFrames` is
+ * the clip's moving edge: paired clips (the status word over the fill) follow the same endpoint.
+ */
+export function continuousFill(options: {
+  readonly id: string;
+  readonly z: number;
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly left: number;
+  readonly top: number;
+  readonly length: number;
+  readonly height: number;
+  readonly radius: number;
+  readonly colour: string;
+  readonly grow: Beat;
+  readonly shrink: Beat;
+}): { piece: ShapePiece; endFrames: Frames } {
+  const { left, top, length, height, radius } = options;
+  const clip = growClip({ x1: left, y1: top - 1, x2: left + length, y2: top + height + 1 }, "left", options.grow, options.shrink, "out");
+  return {
+    piece: {
+      id: options.id,
+      kind: "shape",
+      z: options.z,
+      fromMs: options.fromMs,
+      toMs: options.toMs,
+      track: still(options.fromMs, left, top),
+      clip,
+      path: roundedRectPath(0, 0, Math.max(length, 2 * radius), height, radius),
+      fill: { colour: options.colour },
+    },
+    endFrames: clip.x2,
+  };
 }
 
 // ─── Card and text ──────────────────────────────────────────────────────────
@@ -327,29 +365,12 @@ function labelInsideTheFill(input: GraphicBuildInput): GraphicBuildResult {
   const inset = CAPSULE.inset * u;
   const fillLeft = x1 + inset;
   const fillHeight = capsuleHeight - 2 * inset;
-  const fillLength = value.ratio > 0 ? Math.max(fillHeight, (innerWidth - 2 * inset) * value.ratio) : 0;
-  const shrinkBeat = outroSpan(ph, 0.2, 0.45);
+  const fillLength = (innerWidth - 2 * inset) * value.ratio;
   let endFrames: Frames = [[fromMs, fillLeft]];
   if (fillLength > 0) {
-    const bar = growingBar({
-      id: "fill",
-      z: Z.fill,
-      fromMs,
-      toMs,
-      orientation: "horizontal",
-      base: fillLeft,
-      end: fillLeft + fillLength,
-      cross: midY,
-      thickness: fillHeight,
-      radius: fillHeight / 2,
-      fill: ctx.accent,
-      grow: fillSpan,
-      shrink: shrinkBeat,
-      // The count-up eases out too, so the fill edge and the readout agree.
-      ease: "out",
-    });
-    pieces.push(bar.piece);
-    endFrames = bar.endFrames;
+    const fill = continuousFill({ id: "fill", z: Z.fill, fromMs, toMs, left: fillLeft, top: midY - fillHeight / 2, length: fillLength, height: fillHeight, radius: fillHeight / 2, colour: ctx.accent, grow: fillSpan, shrink: outroSpan(ph, 0.2, 0.45) });
+    pieces.push(fill.piece);
+    endFrames = fill.endFrames;
   }
 
   // The status word, twice: panel ink outside the fill, contrast ink over it (paired clips on the fill's moving edge).
@@ -706,23 +727,8 @@ function percentAboveTheRail(input: GraphicBuildInput): GraphicBuildResult {
     fill: { colour: ctx.track },
   });
   const fillLength = innerWidth * value.ratio;
-  if (fillLength > 0.5) {
-    pieces.push(growingBar({
-      id: "fill",
-      z: Z.fill,
-      fromMs,
-      toMs,
-      orientation: "horizontal",
-      base: x1,
-      end: x1 + Math.max(fillLength, RAIL.radius * 2 * u),
-      cross: railY + railHeight / 2,
-      thickness: railHeight,
-      radius: RAIL.radius * u,
-      fill: ctx.accent,
-      grow: fillSpan,
-      shrink: outroSpan(ph, 0, 0.3),
-      ease: "out",
-    }).piece);
+  if (fillLength > 0) {
+    pieces.push(continuousFill({ id: "fill", z: Z.fill, fromMs, toMs, left: x1, top: railY, length: fillLength, height: railHeight, radius: RAIL.radius * u, colour: ctx.accent, grow: fillSpan, shrink: outroSpan(ph, 0, 0.3) }).piece);
   }
   const readoutLine = readoutBlock.lines[0];
   if (readoutLine) {
