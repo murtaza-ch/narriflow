@@ -2,6 +2,7 @@ import { type Clip, type Measure, type Piece, roundedRectPath } from "@narriflow
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import { type Beat, contrastText, type GraphicFace, graphicFace, introSpan, outroSpan, type Phases, phases, readableOn, type TextBlock, textBlock } from "../kit";
 import { blockLines, centredLines, centreOnRestBox, connector, type DiagramRect, type DiagramWindow, diagramTitle, elbowPoints, nodeCard, rectAround } from "../kit/diagram";
+import { physicalAlign } from "../kit/diagram-layout";
 import { wholeWordBlock } from "../kit/fit";
 
 /**
@@ -139,7 +140,7 @@ function indentedList(input: GraphicBuildInput): GraphicBuildResult {
   const parent = parentBlock(c, P.parentW * u, 38);
   const plate: DiagramRect = { x1: 0, y1: 0, x2: Math.max(P.minPlateW * u, parent.width + 2 * P.padX * u), y2: Math.max(P.minPlateH * u, parent.height + 2 * P.padY * u) };
   pieces.push(nodeCard({ id: "parent", z: OUTLINE_Z.plate, window: c.win, rect: plate, radius: 24 * u, fill: c.accent, enter: introSpan(ph, 0, 0.28), exit: outroSpan(ph, 0.5, 0.95), motion: "rise", riseBy: 18 * u }));
-  pieces.push(...blockLines({ id: "parent:text", z: OUTLINE_Z.plate + 1, window: c.win, block: parent, x1: plate.x1 + P.padX * u, x2: plate.x2 - P.padX * u, top: (plate.y1 + plate.y2) / 2 - parent.height / 2, align: "start", fill: contrastText(c.accent), fadeIn: introSpan(ph, 0.24, 0.44), fadeOut: c.textExit, language: c.input.language }));
+  pieces.push(...blockLines({ id: "parent:text", z: OUTLINE_Z.plate + 1, window: c.win, block: parent, x1: plate.x1 + P.padX * u, x2: plate.x2 - P.padX * u, top: (plate.y1 + plate.y2) / 2 - parent.height / 2, align: physicalAlign(parent, "start"), fill: contrastText(c.accent), fadeIn: introSpan(ph, 0.24, 0.44), fadeOut: c.textExit, language: c.input.language }));
   const railX = plate.x1 + P.rail * u;
   const rowX1 = railX + P.indent * u;
   let y = plate.y2 + P.firstGap * u;
@@ -161,7 +162,7 @@ function indentedList(input: GraphicBuildInput): GraphicBuildResult {
     const still = (value: number): [number, number][] => [[ph.fromMs, value]];
     const clip: Clip = { x1: still(rowX1 - 2 * u), y1: still(top - 20 * u), x2: [[open.startMs, rowX1 - 2 * u], [end(open), x2 + 4 * u, "inOut"], [close.startMs, x2 + 4 * u], [end(close), rowX1 - 2 * u, "in"]], y2: still(top + height + 20 * u) };
     pieces.push({ id: `child${index + 1}`, kind: "shape", z: OUTLINE_Z.row, fromMs: ph.fromMs, toMs: ph.toMs, track: { x: still(rowX1 + width / 2), y: still(cy) }, path: roundedRectPath(-width / 2, -height / 2, width, height, Math.min(height / 2, 24 * u)), fill: { colour: c.panel }, clip });
-    pieces.push(...blockLines({ id: `child${index + 1}:text`, z: OUTLINE_Z.rowText, window: c.win, block, x1: rowX1 + P.rowPadX * u, x2: x2 - P.rowPadX * u, top: cy - block.height / 2, align: "start", fill: c.ink, fadeIn: open, fadeOut: close, language: c.input.language, clip }));
+    pieces.push(...blockLines({ id: `child${index + 1}:text`, z: OUTLINE_Z.rowText, window: c.win, block, x1: rowX1 + P.rowPadX * u, x2: x2 - P.rowPadX * u, top: cy - block.height / 2, align: physicalAlign(block, "start"), fill: c.ink, fadeIn: open, fadeOut: close, language: c.input.language, clip }));
   });
   pieces.push(...titleChip(c, 0, plate.y1, OUTLINE_Z.title, plate.x1));
   return centreOnRestBox(pieces, c.measure, ph, c.input.centerPx, c.rtl);
