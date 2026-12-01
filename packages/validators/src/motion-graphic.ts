@@ -22,9 +22,10 @@ export const MOTION_GRAPHIC_CATEGORIES = [
   { id: "social", label: "Social" },
   { id: "promo", label: "Promo" },
   { id: "text", label: "Text" },
-  { id: "proof", label: "Proof" },
+  { id: "proof", label: "Evidence" },
   { id: "titles", label: "Titles" },
   { id: "steps", label: "Steps" },
+  { id: "diagrams", label: "Diagrams" },
   { id: "callouts", label: "Callouts" },
   { id: "doodles", label: "Doodles" },
 ] as const;

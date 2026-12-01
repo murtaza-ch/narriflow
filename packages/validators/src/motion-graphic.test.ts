@@ -334,15 +334,16 @@ describe("catalogue search", () => {
     expect(ids("qxqxq")).toEqual([]);
   });
 
-  test("categories are the nine library chips, in chip order, with labels", () => {
+  test("categories are the ten library chips, in chip order, with labels", () => {
     expect(MOTION_GRAPHIC_CATEGORIES.map((category) => [category.id, category.label])).toEqual([
       ["data", "Data"],
       ["social", "Social"],
       ["promo", "Promo"],
       ["text", "Text"],
-      ["proof", "Proof"],
+      ["proof", "Evidence"],
       ["titles", "Titles"],
       ["steps", "Steps"],
+      ["diagrams", "Diagrams"],
       ["callouts", "Callouts"],
       ["doodles", "Doodles"],
     ]);
