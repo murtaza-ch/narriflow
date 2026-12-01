@@ -23,7 +23,7 @@ const arrived = (piece: Piece, introEnd: number) => Math.max(piece.fromMs, ...ke
 
 describe("doodle-chalk", () => {
   test("twenty text-free marks; only the twinkling, bobbing and rocking decorations declare hold motion", () => {
-    expect(TEMPLATES).toHaveLength(20);
+    expect(TEMPLATES).toHaveLength(25);
     expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual([
       "doodle-chalk-sparkle-trio",
       "doodle-chalk-cloud",
@@ -31,6 +31,9 @@ describe("doodle-chalk", () => {
       "doodle-chalk-heart-trio",
       "doodle-chalk-flower",
       "doodle-chalk-dizzy",
+      "doodle-chalk-zzz",
+      "doodle-chalk-music-notes",
+      "doodle-chalk-flame",
     ]);
   });
 
@@ -93,22 +96,50 @@ describe("doodle-chalk", () => {
     expect(halo.every((piece) => evaluatePiece(piece, ph.introEnd + 400).y !== evaluatePiece(piece, ph.introEnd).y)).toBe(true);
   });
 
-  test("the flower rocks every piece about one pivot at its stem base, at most 1.5°", () => {
+  test.each(["doodle-chalk-flower", "doodle-chalk-flame"])("%s rocks every piece about one pivot at its base, at most 1.5°", (id) => {
     const ph = decorativePhases(0, 4000);
-    const template = TEMPLATES.find((candidate) => candidate.id === "doodle-chalk-flower")!;
-    const flower = build(template, 4000);
-    expect(flower.length).toBeLessThanOrEqual(12);
-    const pivots = new Set(flower.map((piece) => `${evaluatePiece(piece, ph.introEnd).x},${evaluatePiece(piece, ph.introEnd).y}`));
+    const template = TEMPLATES.find((candidate) => candidate.id === id)!;
+    const pieces = build(template, 4000);
+    expect(pieces.length).toBeLessThanOrEqual(12);
+    const pivots = new Set(pieces.map((piece) => `${evaluatePiece(piece, ph.introEnd).x},${evaluatePiece(piece, ph.introEnd).y}`));
     expect(pivots.size).toBe(1);
-    const turns = flower.map((piece) => Math.max(...Array.from({ length: 160 }, (_, k) => Math.abs(evaluatePiece(piece, ph.introEnd + k * 20).rz))));
+    const turns = pieces.map((piece) => Math.max(...Array.from({ length: 160 }, (_, k) => Math.abs(evaluatePiece(piece, ph.introEnd + k * 20).rz))));
     for (const turn of turns) expect(turn > 1 && turn <= 1.5 + 1e-9).toBe(true);
-    // The pivot is the stem's foot: below the rest of the drawing.
+    // The pivot is the drawing's foot: below the rest of it.
     const [pivotY] = [...pivots].map((key) => Number(key.split(",")[1]));
     const box = buildMotionGraphic(
       { id: "g", templateId: template.id, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: 1, fields: {}, images: {}, fonts: {}, colours: { ink: INK, accent: ACCENT } },
       { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs: 4000, zBase: 0 },
     )!.box;
     expect(pivotY!).toBeGreaterThan(box.y2 - 20);
+  });
+
+  test("sleepy Zzz bobs every piece; chalk notes twinkle exactly their three accent heads", () => {
+    const ph = decorativePhases(0, 4000);
+    const zzz = build(TEMPLATES.find((template) => template.id === "doodle-chalk-zzz")!, 4000);
+    expect(zzz.every((piece) => evaluatePiece(piece, ph.introEnd + 400).y !== evaluatePiece(piece, ph.introEnd).y)).toBe(true);
+    const scales = (piece: Piece) => Array.from({ length: 160 }, (_, k) => evaluatePiece(piece, ph.introEnd + k * 20).sx);
+    const notes = build(TEMPLATES.find((template) => template.id === "doodle-chalk-music-notes")!, 4000);
+    const twinkling = notes.filter((piece) => scales(piece).some((sx) => sx < 0.999));
+    expect(twinkling.map(colourOf)).toEqual([ACCENT, ACCENT, ACCENT]);
+    for (const piece of twinkling) for (const sx of scales(piece)) expect(sx >= 0.85 - 1e-9 && sx <= 1.05 + 1e-9).toBe(true);
+  });
+
+  test.each([
+    ["doodle-chalk-zzz", 200, 200],
+    ["doodle-chalk-music-notes", 220, 200],
+    ["doodle-chalk-flame", 150, 230],
+    ["doodle-chalk-bullseye", 220, 220],
+    ["doodle-chalk-speech-dots", 240, 180],
+  ] as const)("%s holds inside its catalogue size, %i × %iu", (id, width, height) => {
+    const template = TEMPLATES.find((row) => row.id === id)!;
+    const { box } = buildMotionGraphic(
+      { id: "g", templateId: template.id, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: 1, fields: {}, images: {}, fonts: {}, colours: { ink: INK, accent: ACCENT } },
+      { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs: 4000, zBase: 0 },
+    )!;
+    expect(box.x2 - box.x1).toBeLessThanOrEqual(width + 2);
+    expect(box.y2 - box.y1).toBeLessThanOrEqual(height + 2);
+    expect(box.x2 - box.x1).toBeGreaterThanOrEqual(width * 0.8);
   });
 
   test("dizzy swirl holds at its authored size, about 240 × 140u", () => {

@@ -53,5 +53,10 @@ export const doodleChalk: MotionGraphicFamilyEntry = {
     row("doodle-chalk-heart-trio", "Floating hearts", "#FFFFFF", "#FF927F", ["hearts", "love", "crush", "like"], 70, 28, true),
     row("doodle-chalk-flower", "Doodle flower", "#FF9AC5", "#FFD84D", ["flower", "daisy", "cute", "spring"], 70, 28, true),
     row("doodle-chalk-dizzy", "Dizzy swirl", "#C7ACFF", "#F5E779", ["dizzy", "spiral", "confused", "stars"], 50, 22, true),
+    row("doodle-chalk-zzz", "Sleepy Zzz", "#FFFFFF", "#63E4EF", ["sleep", "zzz", "tired", "bored", "snore"], 70, 28, true),
+    row("doodle-chalk-music-notes", "Chalk notes", "#FFD84D", "#FF9AC5", ["music", "notes", "song", "sing", "melody"], 70, 28, true),
+    row("doodle-chalk-flame", "Chalk flame", "#FF927F", "#FFD84D", ["fire", "flame", "hot", "lit"], 70, 28, true),
+    row("doodle-chalk-bullseye", "Bullseye", "#C7F549", "#FF9AC5", ["target", "bullseye", "dart", "goal", "aim"], 70, 28),
+    row("doodle-chalk-speech-dots", "Typing bubble", "#C7ACFF", "#FFFFFF", ["typing", "speech", "bubble", "chat", "dots"], 70, 28),
   ],
 };

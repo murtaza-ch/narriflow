@@ -179,6 +179,33 @@ function petal(cx: number, cy: number, deg: number, length: number, spread: numb
   return curve(polar(cx, cy, 15, deg - 22), [[polar(cx, cy, length * 1.08, deg - spread), polar(cx, cy, length * 1.08, deg + spread), polar(cx, cy, 15, deg + 22)]]);
 }
 
+/**
+ * A hand-drawn Z about (cx, cy), `w` × `h`, tilted `tiltDeg`, as one joined stroke: a top bar that dips a little, the
+ * diagonal bowed, and a longer bottom bar that kicks up at its end.
+ */
+function zee(cx: number, cy: number, w: number, h: number, tiltDeg: number, extra: { diagonal?: Omit<Leg, "pts">; bottom?: Omit<Leg, "pts"> } = {}): Leg[] {
+  const tilt = rad(tiltDeg);
+  const at = (x: number, y: number): PathPoint => [cx + (x * Math.cos(tilt) - y * Math.sin(tilt)) * w, cy + (x * Math.sin(tilt) + y * Math.cos(tilt)) * h];
+  const [a, b, c, d] = [at(-0.44, -0.46), at(0.44, -0.5), at(-0.48, 0.46), at(0.54, 0.4)];
+  return [
+    curve(a, [[at(-0.15, -0.44), at(0.15, -0.53), b]]),
+    curve(b, [[at(0.16, -0.24), at(-0.18, 0.2), c]], extra.diagonal),
+    curve(c, [[at(-0.12, 0.5), at(0.26, 0.48), d]], extra.bottom),
+  ];
+}
+
+/** A filled note head about (cx, cy): a tilted, slightly lopsided oval. */
+function noteHead(cx: number, cy: number, rx: number, ry: number, twinkle: number): Fill {
+  const tilt = rad(-24);
+  const pts = Array.from({ length: 16 }, (_, index): PathPoint => {
+    const a = (index / 16) * Math.PI * 2;
+    const k = 1 + 0.06 * Math.sin(2 * a + 0.8) + 0.04 * Math.cos(3 * a);
+    const [x, y] = [rx * k * Math.cos(a), ry * k * Math.sin(a)];
+    return [cx + x * Math.cos(tilt) - y * Math.sin(tilt), cy + x * Math.sin(tilt) + y * Math.cos(tilt)];
+  });
+  return { kind: "fill", role: "accent", pts, at: [cx, cy], twinkle };
+}
+
 // ─── The marks ──────────────────────────────────────────────────────────────
 
 const STAR_RADII = [88, 38, 80, 36, 92, 40, 78, 37, 86, 39];
@@ -472,6 +499,109 @@ const DESIGNS: Readonly<Record<string, Design>> = {
         },
       ],
       [filledStar(-73, -26, 18, -8, 0), filledStar(66, -27, 20, 10, 100), filledStar(55, 31, 15, 4, 200)],
+    ],
+  },
+  // ─── Set 3 (catalogue-3 §2) ───
+  "doodle-chalk-zzz": {
+    hold: "bob",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 14, seed: 120, legs: zee(54, -52, 80, 72, -10, { diagonal: { chunks: 2, split: [0.4, 0.68] } }) }],
+      [{ kind: "stroke", role: "ink", width: 12, seed: 121, legs: zee(-16, 20, 56, 50, -6, { diagonal: { split: [0.3, 0.6] } }) }],
+      [{ kind: "stroke", role: "accent", width: 10, seed: 122, legs: zee(-68, 72, 38, 34, -3) }],
+    ],
+  },
+  "doodle-chalk-music-notes": {
+    hold: "twinkle",
+    steps: [
+      [
+        { kind: "stroke", role: "ink", width: 9, seed: 123, legs: [seg([-62, 52], [-60, -46])] },
+        { kind: "stroke", role: "ink", width: 9, seed: 124, legs: [seg([6, 36], [9, -64])] },
+      ],
+      [{ kind: "stroke", role: "ink", width: 16, seed: 125, legs: [curve([-64, -44], [[[-40, -52], [-12, -60], [12, -66]]], { split: [0.35, 0.6] })] }],
+      [{ kind: "stroke", role: "ink", width: 9, seed: 126, legs: [seg([78, 74], [81, -26])] }],
+      [{ kind: "stroke", role: "ink", width: 10, seed: 127, legs: [curve([81, -24], [[[88, -4], [112, 2], [104, 34]]])] }],
+      [noteHead(-77, 60, 18, 12.5, 0), noteHead(-9, 44, 18, 12.5, 100), noteHead(63, 82, 18, 12.5, 200)],
+    ],
+  },
+  "doodle-chalk-flame": {
+    hold: "rock",
+    pivot: [0, 110],
+    steps: [
+      [
+        {
+          kind: "stroke",
+          role: "ink",
+          width: 12,
+          seed: 128,
+          legs: [
+            curve([0, 106], [[[-34, 106], [-60, 80], [-58, 46]]]),
+            curve([-58, 46], [[[-56, 12], [-62, -14], [-46, -42]]]),
+            curve([-46, -42], [[[-38, -28], [-32, -24], [-24, -20]]]),
+            curve([-24, -20], [[[-26, -60], [-10, -84], [6, -110]]], { gaps: [0.55] }),
+            curve([6, -110], [[[18, -88], [28, -66], [24, -44]]]),
+            curve([24, -44], [[[34, -52], [44, -60], [50, -74]]]),
+            curve([50, -74], [[[64, -44], [68, -6], [62, 30]]], { split: [0.3, 0.6] }),
+            curve([62, 30], [[[56, 76], [30, 106], [0, 106]]]),
+          ],
+        },
+      ],
+      [
+        {
+          kind: "stroke",
+          role: "accent",
+          width: 11,
+          seed: 129,
+          legs: [
+            curve([2, 88], [[[-16, 88], [-28, 70], [-24, 50]]]),
+            curve([-24, 50], [[[-22, 30], [-12, 16], [-6, -2]]]),
+            curve([-6, -2], [[[8, 14], [26, 30], [24, 52]]]),
+            curve([24, 52], [[[22, 74], [14, 88], [2, 88]]]),
+          ],
+        },
+      ],
+    ],
+  },
+  "doodle-chalk-bullseye": {
+    hold: "still",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 12, seed: 130, legs: [arc(-14, 14, (deg) => 88 + 4 * Math.sin(rad(2 * deg) + 0.4) - 3 * Math.sin(rad(3 * deg)), -58, 270, { chunks: 4, gaps: [0.62] })] }],
+      [{ kind: "stroke", role: "ink", width: 11, seed: 131, legs: [arc(-14, 14, (deg) => 47 + 3 * Math.sin(rad(2 * deg) + 2), 122, 450, { chunks: 2 })] }],
+      [
+        { kind: "stroke", role: "ink", width: 10, seed: 132, legs: [seg([-10, 10], [70, -62], { chunks: 2 })] },
+        { kind: "stroke", role: "ink", width: 8, seed: 133, legs: [seg([92, -60], [70, -62]), seg([70, -62], [71, -86])] },
+        { kind: "stroke", role: "ink", width: 8, seed: 134, legs: [seg([80, -49], [57, -51]), seg([57, -51], [58, -75])] },
+      ],
+      [{ kind: "dot", role: "accent", at: [-13, 13], r: 15, seed: 135 }],
+    ],
+  },
+  "doodle-chalk-speech-dots": {
+    hold: "still",
+    steps: [
+      [
+        {
+          kind: "stroke",
+          role: "ink",
+          width: 12,
+          seed: 136,
+          legs: [
+            curve([-42, 52], [[[-54, 64], [-74, 80], [-90, 88]]]),
+            curve([-90, 88], [[[-80, 76], [-74, 64], [-72, 52]]]),
+            curve([-72, 52], [[[-100, 52], [-112, 36], [-112, 12]]]),
+            curve([-112, 12], [[[-114, -6], [-113, -24], [-111, -38]]]),
+            curve([-111, -38], [[[-110, -64], [-94, -78], [-68, -78]]]),
+            curve([-68, -78], [[[-20, -80], [24, -77], [70, -79]]], { chunks: 2, gaps: [0.72] }),
+            curve([70, -79], [[[96, -79], [113, -64], [112, -36]]]),
+            curve([112, -36], [[[112, -18], [113, -2], [111, 12]]], { split: [0.2, 0.7] }),
+            curve([111, 12], [[[110, 38], [94, 53], [68, 52]]]),
+            curve([68, 52], [[[30, 51], [0, 53], [-20, 52]]], { chunks: 2 }),
+          ],
+        },
+      ],
+      [
+        { kind: "dot", role: "accent", at: [-50, -13], r: 12.5, seed: 137 },
+        { kind: "dot", role: "accent", at: [0, -15], r: 13.5, seed: 138 },
+        { kind: "dot", role: "accent", at: [50, -13], r: 12.5, seed: 139 },
+      ],
     ],
   },
 };
