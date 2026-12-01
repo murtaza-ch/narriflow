@@ -9,6 +9,7 @@
       "@narriflow/caption-fonts/fallback-line-boxes": ["../../packages/caption-fonts/src/fallback-line-boxes.ts"],
       "@narriflow/caption-fonts/glyph-coverage": ["../../packages/caption-fonts/src/glyph-coverage.ts"],
       "@narriflow/caption-fonts/graphemes": ["../../packages/caption-fonts/src/graphemes.ts"],
+      "@narriflow/caption-fonts/libass-script-runs": ["../../packages/caption-fonts/src/libass-script-runs.ts"],
       "@narriflow/caption-fonts/locale-precedence": ["../../packages/caption-fonts/src/locale-precedence.ts"],
       "@narriflow/caption-scene": ["../../packages/caption-scene/src/index.ts"],
       "@narriflow/motion-graphics": ["../../packages/motion-graphics/src/index.ts"],

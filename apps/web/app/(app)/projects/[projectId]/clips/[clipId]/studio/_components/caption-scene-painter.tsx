@@ -53,6 +53,7 @@ import {
   sceneLookBuildKey,
   uploadedFaceKey,
 } from "@narriflow/caption-scene";
+import { libassDrawnText } from "@narriflow/caption-fonts/libass-script-runs";
 import { type CaptionFontName, type CaptionPreset, languageDirection, captionTextDirection } from "@narriflow/validators";
 import { type BrandFontChoice, useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { CaptionText, hexToRgba } from "./caption-style-engine";
@@ -124,7 +125,8 @@ type SceneResult =
 /**
  * Canvas `measureText` of scene text at 100 px, as `measureWord` does for Caption Blocks. A word whose faces have
  * loaded is cached (the browser-wide cache of `measureWord`); while faces are still loading (`wanted` collects them) the
- * answer comes from a fallback face and must not be remembered.
+ * answer comes from a fallback face and must not be remembered. The text is measured as the painter draws it
+ * (`libassDrawnText`: an emoji-only piece's ZWJ sequences and keycaps as the separate pictures libass burns).
  */
 export function canvasMeasure(language: string | null, wanted: Map<string, () => Promise<unknown>> | null, uploadFace: UploadWordFace | null = null): Measure {
   return (text, fontName, sizePx, letterSpacingEm, upload): TextMeasure => {
@@ -133,7 +135,7 @@ export function canvasMeasure(language: string | null, wanted: Map<string, () =>
     const loaded = !wanted || facesLoaded(text, face, language);
     if (wanted && !loaded) wanted.set(`${upload ? face.requestedFamily : fontName}\0${text}`, () => loadFaces(text, face, language));
     const direction = captionTextDirection(text, language ? languageDirection(language) : undefined);
-    const m = measureWord(text, face, letterSpacingEm, direction, language, loaded);
+    const m = measureWord(libassDrawnText(text), face, letterSpacingEm, direction, language, loaded);
     return { advance: m.advanceEm * sizePx, inkTop: -m.inkTopEm * sizePx, inkBottom: m.inkBottomEm * sizePx, ascent: face.ascent * sizePx, descent: face.descent * sizePx };
   };
 }
@@ -442,7 +444,7 @@ function TextLayer({ piece, layer, face, advance, scale, language, direction, la
   };
   return (
     <span aria-hidden data-scene-layer={layerIndex} dir={direction} lang={language ?? undefined} style={style}>
-      <CaptionText text={piece.text} />
+      <CaptionText text={libassDrawnText(piece.text)} />
     </span>
   );
 }
@@ -475,6 +477,7 @@ function HollowTextLayer({ piece, layer, face, advance, scale, language, directi
   };
   // SVG text starts at its anchor and a right-to-left run starts at its right edge: put that edge at the end of the advance.
   const textX = direction === "rtl" ? advance * scale : 0;
+  const drawn = libassDrawnText(piece.text);
   const reach = stroke.widthPx * 2 * scale + fontPx;
   const box = { x: -reach, y: -fontPx * 1.6 - reach, width: advance * scale + 2 * reach, height: fontPx * 2.6 + 2 * reach };
   return (
@@ -490,15 +493,15 @@ function HollowTextLayer({ piece, layer, face, advance, scale, language, directi
       <defs>
         <mask id={id} maskUnits="userSpaceOnUse" {...box}>
           <rect {...box} fill="white" />
-          <text x={textX} y={0} fill="black" style={font} lang={language ?? undefined}>{piece.text}</text>
+          <text x={textX} y={0} fill="black" style={font} lang={language ?? undefined}>{drawn}</text>
         </mask>
       </defs>
       <text x={textX} y={0} fill="none" stroke={colour} strokeOpacity={strokeOpacity} strokeWidth={stroke.widthPx * 2 * scale} strokeLinejoin="round" mask={`url(#${id})`} style={font} lang={language ?? undefined}>
-        {piece.text}
+        {drawn}
       </text>
       {fillAlpha > 0 ? (
         <text data-scene-fill x={textX} y={0} fill={fillColour} fillOpacity={fillAlpha} style={font} lang={language ?? undefined}>
-          {piece.text}
+          {drawn}
         </text>
       ) : null}
     </svg>

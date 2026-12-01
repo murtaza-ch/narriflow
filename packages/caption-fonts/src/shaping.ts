@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import * as hb from "harfbuzzjs";
 import { reorderByLevels, resolveBidiLevels } from "./bidi-order";
 import { captionClusterPositions } from "./caption-block";
+import { libassScriptBreaks } from "./libass-script-runs";
 import { isWoff2, woff2ToSfnt } from "./woff2";
 
 /**
@@ -14,7 +15,9 @@ import { isWoff2, woff2ToSfnt } from "./woff2";
  * Unicode bidi algorithm (bidi-js) over the whole logical text, a shaping run
  * per contiguous stretch of one face and one embedding level (shaped with the
  * line's text around it as context, so joining forms hold across a face
- * change), runs placed in visual order (UAX #9 rule L2). The result is the box
+ * change), cut again where libass's script itemization cuts it
+ * (`libassScriptBreaks`: an emoji-only event draws a ZWJ sequence or a keycap
+ * as its separate pictures), runs placed in visual order (UAX #9 rule L2). The result is the box
  * of every word in the order the viewer sees it, so pills, plates, active-word
  * overlays and emoji land on the right word of an RTL or mixed line.
  *
@@ -251,6 +254,7 @@ export function layoutCaptionLine(
   });
   const text = segments.map((segment) => segment.part.text).join("");
   const levels = resolveBidiLevels(text, direction);
+  const scriptBreaks = new Set(libassScriptBreaks(text));
 
   const runs: VisualRun[] = [];
   let offset = 0;
@@ -260,7 +264,7 @@ export function layoutCaptionLine(
     while (start < part.text.length) {
       const level = levels[offset + start]!;
       let end = start + 1;
-      while (end < part.text.length && levels[offset + end] === level) end++;
+      while (end < part.text.length && levels[offset + end] === level && !scriptBreaks.has(offset + end)) end++;
       const piece = part.text.slice(start, end);
       const run = shapeCaptionRun(part.fontPath, piece, level % 2 === 1, { before: text.slice(0, offset + start), after: text.slice(offset + end) });
       // libass adds the letter spacing after every cluster; the pill's extra advance belongs to the space.

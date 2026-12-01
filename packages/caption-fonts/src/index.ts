@@ -38,4 +38,5 @@ export {
   fontFileMetricsEm,
 } from "./fallback-fonts";
 export { captionGraphemes, isCaptionEmojiCluster } from "./graphemes";
+export { libassDrawnText, libassScriptBreaks } from "./libass-script-runs";
 export { captionCodePointLabel, captionUndrawableCodePoints } from "./glyph-coverage";
