@@ -716,8 +716,8 @@ function speech(input: GraphicBuildInput): GraphicBuildResult {
 function hangTag(input: GraphicBuildInput): GraphicBuildResult {
   const c = context(input);
   const { ph } = c;
-  const block = fitWord(c, 60, 218);
-  const w = clamp(widthU(c, block) + 112, 236, 330);
+  const block = fitWord(c, 60, 202);
+  const w = clamp(widthU(c, block) + 112, 236, 314);
   const h = 128;
   const [l, r, t, b] = [-w / 2 + 16, w / 2 + 16, -h / 2, h / 2];
   const hole: Pt = [l + 28, 0];
