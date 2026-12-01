@@ -46,6 +46,12 @@ import { radialScore } from "./radial-score";
 import { progressTrack } from "./progress-track";
 import { milestonePath } from "./milestone-path";
 import { ratingSummary } from "./rating-summary";
+import { doodleLine } from "./doodle-line";
+import { doodleChalk } from "./doodle-chalk";
+import { doodleCutout } from "./doodle-cutout";
+import { doodlePixel } from "./doodle-pixel";
+import { doodleCozy } from "./doodle-cozy";
+import { doodleWord } from "./doodle-word";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
@@ -100,4 +106,10 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   placeDate,
   notificationStack,
   comparisonMark,
+  doodleLine,
+  doodleChalk,
+  doodleCutout,
+  doodlePixel,
+  doodleCozy,
+  doodleWord,
 ];

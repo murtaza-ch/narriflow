@@ -46,6 +46,12 @@ import { radialScoreProgram } from "./families/radial-score";
 import { progressTrackProgram } from "./families/progress-track";
 import { milestonePathProgram } from "./families/milestone-path";
 import { ratingSummaryProgram } from "./families/rating-summary";
+import { doodleLineProgram } from "./families/doodle-line";
+import { doodleChalkProgram } from "./families/doodle-chalk";
+import { doodleCutoutProgram } from "./families/doodle-cutout";
+import { doodlePixelProgram } from "./families/doodle-pixel";
+import { doodleCozyProgram } from "./families/doodle-cozy";
+import { doodleWordProgram } from "./families/doodle-word";
 
 /** Every family program, by family id. A new family is one file in `families/` and one line here. */
 export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new Map(
@@ -97,6 +103,12 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     placeDateProgram,
     notificationStackProgram,
     comparisonMarkProgram,
+    doodleLineProgram,
+    doodleChalkProgram,
+    doodleCutoutProgram,
+    doodlePixelProgram,
+    doodleCozyProgram,
+    doodleWordProgram,
   ].map((program) => [program.family, program]),
 );
 
