@@ -19,7 +19,7 @@ const row = (id: string, name: string, fill: Hex, accent: Hex, ink: Hex, keyword
  * Cozy and seasonal icons (doodles catalogue §5): soft, slightly imperfect filled silhouettes with flat colours and an ink
  * contour of uneven width, no paper rim, landing softly about one shared pivot and shrinking away. No text. Every motif shows
  * a visible accent detail. Set 1's everyday motifs come first, its seasonal ones after, then set 2's everyday objects. The
- * rows that rock (or, the drop, cloud and moon, bob) during the hold declare decorative hold motion; the others hold still.
+ * rows that rock (or, the drop, cloud, moon and balloon, bob) during the hold declare decorative hold motion; the others hold still.
  * Default colours come from `palettes.md`.
  */
 export const doodleCozy: MotionGraphicFamilyEntry = {
@@ -55,5 +55,10 @@ export const doodleCozy: MotionGraphicFamilyEntry = {
     row("doodle-cozy-candle", "Little candle", "#FF9AC5", "#FFD84D", "#2D1734", ["candle", "calm", "relax", "birthday", "night"]),
     row("doodle-cozy-moon", "Sleepy moon", "#F5E779", "#FF9AC5", "#122332", ["moon", "night", "sleep", "dream", "calm"], true),
     row("doodle-cozy-cactus", "Potted cactus", "#1F9A54", "#FFAE86", "#17221B", ["cactus", "plant", "desert", "home", "cute"], true),
+    row("doodle-cozy-teapot", "Little teapot", "#63E4EF", "#FF927F", "#122332", ["teapot", "tea", "kitchen", "cozy", "morning"]),
+    row("doodle-cozy-strawberry", "Strawberry", "#FF927F", "#C7F549", "#27131C", ["strawberry", "fruit", "sweet", "summer", "healthy"], true),
+    row("doodle-cozy-cupcake", "Cupcake", "#FFF9E6", "#D95C93", "#2D1734", ["cupcake", "birthday", "sweet", "baking", "dessert"], true),
+    row("doodle-cozy-envelope", "Love letter", "#C7ACFF", "#FF927F", "#201433", ["letter", "love", "mail", "valentine", "message"]),
+    row("doodle-cozy-balloon", "Party balloon", "#FF9AC5", "#FFD84D", "#2D1734", ["balloon", "party", "birthday", "celebrate", "fun"], true),
   ],
 };

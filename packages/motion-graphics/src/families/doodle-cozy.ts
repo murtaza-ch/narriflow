@@ -554,6 +554,109 @@ function cactus(): Design {
   };
 }
 
+/** A plump heart outline about (cx, cy), `size` units from its centre to its lobes' sides. */
+const heartOutline = (cx: number, cy: number, size: number): OutlinePt[] =>
+  ([[0, 0.92, true], [-0.62, 0.36], [-0.98, -0.12], [-0.86, -0.62], [-0.44, -0.8], [0, -0.44, true], [0.44, -0.8], [0.86, -0.62], [0.98, -0.12], [0.62, 0.36]] as const).map(
+    (p): OutlinePt => (p.length === 3 ? [cx + p[0] * size, cy + p[1] * size, true] : [cx + p[0] * size, cy + p[1] * size]),
+  );
+
+function teapot(): Design {
+  const body: OutlinePt[] = [[-66, -34], [-32, -44], [4, -46], [38, -42], [70, -30], [86, 0], [84, 40], [64, 70], [30, 84], [-28, 86], [-62, 72], [-84, 42], [-88, 4]];
+  const spout = ribbonPath(smoothPolyline([[-64, 40], [-92, 30], [-104, 6], [-110, -20]], 8), (t) => 30 - 12 * t);
+  const handle = ribbonPath(smoothPolyline([[62, -18], [94, -22], [110, 8], [100, 42], [68, 52]], 8), 18);
+  const lid: OutlinePt[] = [[-44, -40, true], [-38, -58], [-18, -70], [18, -70], [38, -58], [44, -40, true]];
+  const rim = roundedPolygonPath([[-58, -48], [56, -50], [60, -34], [-60, -32]], 7);
+  return {
+    hold: "still",
+    parts: [
+      { path: handle, fill: "fill", contour: true },
+      { path: spout, fill: "fill", contour: true },
+      { outlines: [body], fill: "fill", contour: true },
+      { path: O([[-60, -8], [-66, 18], [-58, 44]]), stroke: [8, "light"] },
+      { outlines: [heartOutline(14, 26, 22)], fill: "accent", contour: true, appear: 0.4 },
+      { outlines: [lid], fill: "shade", contour: true },
+      { path: rim, fill: "fill", contour: true },
+      { outlines: [blob(0, -82, 12, 11, 81, 8)], fill: "accent", contour: true, appear: 0.3, pop: [0, -82] },
+      { path: O([[-108, -40], [-98, -58], [-112, -78], [-102, -98]]), stroke: [7, "light"], contour: true, appear: 0.35, wipe: [-32, -106] },
+    ],
+  };
+}
+
+function strawberry(): Design {
+  const body: OutlinePt[] = [[-74, -50], [-38, -64], [0, -60], [38, -64], [74, -50], [88, -14], [78, 26], [52, 64], [20, 94], [0, 102], [-20, 94], [-52, 64], [-78, 26], [-88, -14]];
+  const crown: OutlinePt[] = [
+    [0, -72], [14, -84], [36, -84, true], [30, -70], [58, -70], [72, -52, true], [44, -52], [26, -46], [18, -28, true], [4, -46],
+    [-6, -46], [-18, -28, true], [-28, -48], [-46, -52], [-72, -54, true], [-56, -70], [-30, -72], [-38, -86, true], [-14, -84],
+  ];
+  const seed = (x: number, y: number, deg: number): PathCmd[] => {
+    const [dx, dy] = polar(4, deg);
+    return [["M", x - dx, y - dy], ["L", x + dx, y + dy]];
+  };
+  const seeds = join(seed(-46, -22, 70), seed(-6, -26, 100), seed(36, -24, 110), seed(-58, 14, 60), seed(-22, 10, 80), seed(18, 8, 100), seed(56, 10, 120), seed(-36, 46, 70), seed(2, 44, 90), seed(36, 48, 110), seed(-14, 76, 80), seed(16, 76, 100));
+  return {
+    hold: "rock",
+    parts: [
+      { outlines: [body], fill: "fill", contour: true },
+      { path: O([[-64, -30], [-66, -4], [-58, 20]]), stroke: [9, "light"] },
+      { path: seeds, stroke: [6, "ink"], appear: 0.4 },
+      { path: O([[0, -74], [2, -94], [14, -106]]), stroke: [9, "accent"], contour: true, appear: 0.25, settle: [0, -12] },
+      { outlines: [crown], fill: "accent", contour: true, appear: 0.25, settle: [0, -12] },
+    ],
+  };
+}
+
+function cupcake(): Design {
+  const wrapper = roundedPolygonPath([[-64, 22], [64, 22], [50, 98], [-50, 98]], 9);
+  const ribs = join(...[-40, -20, 0, 20, 40].map((x) => O([[x, 30], [x * 0.8, 90]])));
+  const lower: OutlinePt[] = [[-82, 30], [-90, 6], [-74, -14], [-40, -24], [0, -28], [40, -24], [74, -14], [90, 6], [82, 30], [58, 36], [30, 30], [0, 36], [-30, 30], [-58, 36]];
+  const middle: OutlinePt[] = [[-66, -6], [-68, -30], [-44, -48], [0, -54], [44, -48], [68, -30], [66, -6], [30, 0], [-30, 0]];
+  const top: OutlinePt[] = [[-42, -44], [-34, -66], [-12, -78], [6, -98, true], [16, -80], [38, -68], [44, -46], [16, -38], [-18, -38]];
+  const pop = { appear: 0.45, settle: [0, -14] as Pt };
+  return {
+    hold: "rock",
+    parts: [
+      { path: wrapper, fill: "glow", contour: true },
+      { path: ribs, stroke: [LINE, "ink"] },
+      // The middle ring of the swirl sits behind the bottom ring and the tip, so the three read as one piped swirl.
+      { outlines: [middle], fill: "fill", contour: true },
+      { outlines: [lower, top], fill: "fill", contour: true },
+      { path: join(O([[-64, 4], [-50, -8]]), O([[-28, -50], [-14, -60]])), stroke: [7, "shade"], appear: 0.3 },
+      { path: O([[10, -112], [16, -128], [30, -136]]), stroke: [7, "cream"], contour: true, ...pop },
+      { outlines: [blob(8, -106, 21, 20, 91, 10)], fill: "accent", contour: true, ...pop },
+    ],
+  };
+}
+
+function envelope(): Design {
+  const body: OutlinePt[] = [[-112, -66, true], [110, -70, true], [114, 66, true], [-110, 70, true]];
+  const flap: OutlinePt[] = [[-112, -66, true], [110, -70, true], [2, 16, true]];
+  return {
+    hold: "still",
+    parts: [
+      { outlines: [body], fill: "fill", contour: true },
+      { path: join(O([[-108, 66], [-28, 4]]), O([[110, 62], [30, 2]])), stroke: [LINE, "ink"] },
+      { outlines: [flap], fill: "light", stroke: [LINE, "ink"], appear: 0.25 },
+      { outlines: [heartOutline(2, 14, 26)], fill: "accent", contour: true, appear: 0.45, pop: [2, 14] },
+      { path: O([[-8, 4], [-4, 0]]), stroke: [6, "glow"], appear: 0.45, pop: [2, 14] },
+    ],
+  };
+}
+
+function balloon(): Design {
+  const body: OutlinePt[] = [[0, -112], [40, -104], [68, -78], [78, -40], [70, 0], [46, 32], [16, 50], [0, 54, true], [-16, 50], [-46, 32], [-70, 0], [-78, -40], [-68, -78], [-40, -104]];
+  const knot: OutlinePt[] = [[0, 48, true], [15, 68, true], [-15, 68, true]];
+  return {
+    hold: "bob",
+    parts: [
+      { path: O([[0, 66], [9, 84], [-6, 100], [7, 116], [0, 128]]), stroke: [6, "cream"], contour: true, appear: 0.3 },
+      { outlines: [body], fill: "fill", contour: true },
+      { path: O([[-46, -74], [-56, -50], [-54, -28]]), stroke: [9, "light"] },
+      { path: O([[-34, -94], [-26, -99]]), stroke: [8, "light"] },
+      { outlines: [knot], fill: "accent", contour: true },
+    ],
+  };
+}
+
 const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-cozy-warm-mug": warmMug,
   "doodle-cozy-sun": sun,
@@ -575,6 +678,11 @@ const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-cozy-candle": candle,
   "doodle-cozy-moon": moon,
   "doodle-cozy-cactus": cactus,
+  "doodle-cozy-teapot": teapot,
+  "doodle-cozy-strawberry": strawberry,
+  "doodle-cozy-cupcake": cupcake,
+  "doodle-cozy-envelope": envelope,
+  "doodle-cozy-balloon": balloon,
 };
 
 const designs = new Map<string, Design>();
