@@ -35,7 +35,7 @@ import { introAt, outroAt } from "../kit/phases";
  * opaque and overlapping layers never fade.
  */
 
-type Role = "fill" | "accent" | "ink" | "light" | "shade" | "cream" | "stem";
+type Role = "fill" | "accent" | "ink" | "light" | "shade" | "cream" | "stem" | "glow";
 
 interface Part extends PartTiming {
   /** Smooth closed outlines (one compound shape), or `path`. */
@@ -305,6 +305,255 @@ function scarf(): Design {
   };
 }
 
+/** An ellipse wound against `ellipsePath`: inside a filled path it cuts a hole (nonzero fill). */
+const hole = (cx: number, cy: number, rx: number, ry: number): PathCmd[] => {
+  const K = 0.5522847498307936;
+  return [
+    ["M", cx + rx, cy],
+    ["C", cx + rx, cy - ry * K, cx + rx * K, cy - ry, cx, cy - ry],
+    ["C", cx - rx * K, cy - ry, cx - rx, cy - ry * K, cx - rx, cy],
+    ["C", cx - rx, cy + ry * K, cx - rx * K, cy + ry, cx, cy + ry],
+    ["C", cx + rx * K, cy + ry, cx + rx, cy + ry * K, cx + rx, cy],
+    ["Z"],
+  ];
+};
+
+/** The part of the line a → b inside the convex polygon `poly` (any winding), or null. */
+function clipToConvex(a: Pt, b: Pt, poly: readonly Pt[]): [Pt, Pt] | null {
+  const sign = Math.sign(poly.reduce((sum, p, i) => { const q = poly[(i + 1) % poly.length]!; return sum + p[0] * q[1] - q[0] * p[1]; }, 0));
+  let t0 = 0;
+  let t1 = 1;
+  const d: Pt = [b[0] - a[0], b[1] - a[1]];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i]!;
+    const q = poly[(i + 1) % poly.length]!;
+    // Inside is where cross(q − p, x − p) has the polygon's sign.
+    const num = sign * ((q[0] - p[0]) * (a[1] - p[1]) - (q[1] - p[1]) * (a[0] - p[0]));
+    const den = sign * ((q[0] - p[0]) * d[1] - (q[1] - p[1]) * d[0]);
+    if (Math.abs(den) < 1e-9) {
+      if (num < 0) return null;
+      continue;
+    }
+    const t = -num / den;
+    if (den > 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+  }
+  return t1 - t0 > 1e-6 ? [[a[0] + d[0] * t0, a[1] + d[1] * t0], [a[0] + d[0] * t1, a[1] + d[1] * t1]] : null;
+}
+
+/** A soft five-point star outline about (cx, cy): sharp tips, rounded valleys. */
+const starOutline = (cx: number, cy: number, r: number, deg = 0): OutlinePt[] =>
+  Array.from({ length: 10 }, (_, i): OutlinePt => {
+    const [x, y] = polar(i % 2 === 0 ? r : r * 0.5, -90 + deg + 36 * i, cx, cy);
+    return i % 2 === 0 ? [x, y, true] : [x, y];
+  });
+
+function cloud(): Design {
+  const puffs = [blob(0, 24, 108, 42, 11, 14, 0.03), blob(-56, -4, 46, 42, 12), blob(6, -30, 56, 54, 13), blob(62, 0, 42, 40, 14)];
+  return {
+    hold: "bob",
+    parts: [
+      { outlines: puffs, fill: "fill", contour: true },
+      { path: O([[-82, 46], [-30, 56], [30, 56], [82, 46]]), stroke: [8, "shade"] },
+      { path: join(O([[-38, 8], [-28, 16], [-18, 8]]), O([[18, 8], [28, 16], [38, 8]])), stroke: [6, "ink"] },
+      { path: O([[-8, 26], [0, 32], [8, 26]]), stroke: [5, "ink"] },
+      { path: join(ellipsePath(-48, 28, 12, 7), ellipsePath(48, 28, 12, 7)), fill: "accent", appear: 0.45 },
+    ],
+  };
+}
+
+function rainbow(): Design {
+  const arc = (radius: number): Pt[] => Array.from({ length: 25 }, (_, i) => polar(radius, 180 + (180 * i) / 24, 0, 30));
+  const left = [blob(-96, 40, 26, 20, 31, 10), blob(-72, 26, 28, 26, 32, 10), blob(-46, 42, 26, 19, 33, 10)];
+  const right = [blob(48, 44, 24, 18, 34, 10), blob(72, 28, 28, 27, 35, 10), blob(98, 42, 25, 20, 36, 10)];
+  return {
+    hold: "rock",
+    parts: [
+      { path: ribbonPath(arc(90), 26), fill: "fill", contour: true },
+      { path: ribbonPath(arc(64), 26), fill: "accent", contour: true, appear: 0.2 },
+      { path: ribbonPath(arc(38), 26), fill: "light", contour: true, appear: 0.35 },
+      { outlines: [...left, ...right], fill: "cream", contour: true },
+      { path: join(O([[-90, 30], [-74, 18], [-60, 20]]), O([[58, 22], [72, 16], [86, 22]])), stroke: [6, "light"] },
+    ],
+  };
+}
+
+function donut(): Design {
+  const body = join(smoothClosedPath(blob(0, 0, 100, 92, 21, 14, 0.025)), hole(0, -4, 28, 24));
+  const icing: OutlinePt[] = Array.from({ length: 18 }, (_, i) => {
+    const deg = (360 * i) / 18;
+    const below = Math.sin((deg * Math.PI) / 180) > 0.15;
+    const k = below ? (i % 2 === 0 ? 1.04 : 0.86) : 1 + 0.02 * wobble(-1, 1, 22)(i);
+    const [x, y] = polar(1, deg);
+    return [x * 84 * k, y * 76 * k - 8];
+  });
+  const sprinkle = (deg: number, radius: number, turn: number): PathCmd[] => {
+    const [x, y] = polar(radius, deg, 0, -8);
+    const [dx, dy] = polar(8, turn);
+    return [["M", x - dx, y - dy], ["L", x + dx, y + dy]];
+  };
+  return {
+    hold: "rock",
+    parts: [
+      { path: body, fill: "fill", contour: true },
+      { path: O([[-84, 34], [-66, 62], [-38, 80]]), stroke: [8, "light"] },
+      { path: join(smoothClosedPath(icing), hole(0, -4, 38, 34)), fill: "accent", stroke: [LINE, "ink"] },
+      { path: join(sprinkle(-150, 58, 30), sprinkle(-40, 60, 110), sprinkle(60, 56, 20)), stroke: [8, "cream"], appear: 0.45 },
+      { path: join(sprinkle(-95, 58, -20), sprinkle(10, 60, 70), sprinkle(130, 56, -40)), stroke: [8, "ink"], appear: 0.55 },
+    ],
+  };
+}
+
+function iceCream(): Design {
+  const cone: Pt[] = [[-60, 14], [60, 14], [4, 128]];
+  const inner: Pt[] = [[-50, 20], [50, 20], [4, 112]];
+  const hatch: PathCmd[] = [];
+  for (const slope of [1.2, -1.2]) {
+    for (let c = -140; c <= 160; c += 24) {
+      const segment = clipToConvex([-100, c - slope * -100], [100, c - slope * 100], inner);
+      if (segment && Math.hypot(segment[1][0] - segment[0][0], segment[1][1] - segment[0][1]) > 10) hatch.push(["M", ...segment[0]], ["L", ...segment[1]]);
+    }
+  }
+  const lower: OutlinePt[] = [[-72, 6], [-74, -22], [-50, -46], [0, -54], [50, -46], [74, -22], [72, 6], [56, 22], [38, 14], [20, 26], [0, 16], [-20, 26], [-40, 14], [-58, 22]];
+  const drip: OutlinePt[] = [[24, 16], [40, 14], [42, 46], [34, 58], [26, 48]];
+  const upper = blob(4, -76, 58, 48, 41, 12, 0.04);
+  return {
+    hold: "rock",
+    parts: [
+      { path: roundedPolygonPath(cone, 10), fill: "shade", contour: true },
+      { path: hatch, stroke: [4, "ink"] },
+      { outlines: [lower, drip], fill: "fill", contour: true },
+      { outlines: [upper], fill: "accent", contour: true, appear: 0.3, settle: [0, -18] },
+      { path: O([[-34, -84], [-26, -104], [-6, -114]]), stroke: [8, "light"], appear: 0.3, settle: [0, -18] },
+      { path: O([[-52, -20], [-36, -34]]), stroke: [7, "light"] },
+    ],
+  };
+}
+
+function cookie(): Design {
+  const outline: OutlinePt[] = [];
+  for (let deg = -180; deg < 180; deg += 20) {
+    if (deg > -70 && deg < -10) continue;
+    if (deg === 0) {
+      // The bite: a concave scallop between -70° and -10°, sharp at both ends.
+      const c = polar(100, -40);
+      for (const t of [222, 180, 140, 100, 58]) {
+        const [x, y] = polar(36, t, c[0], c[1]);
+        outline.push(t === 222 || t === 58 ? [x, y, true] : [x, y]);
+      }
+    }
+    outline.push(polar(100 * (1 + 0.035 * wobble(-1, 1, 51)(deg / 20 + 9)), deg));
+  }
+  const chip = (cx: number, cy: number, deg: number, seed: number) => rotatePoints(blob(cx, cy, 13, 10, seed, 7, 0.12), deg, cx, cy);
+  return {
+    hold: "still",
+    parts: [
+      { outlines: [outline], fill: "fill", contour: true },
+      { path: O([[-78, 22], [-70, 50], [-50, 70]]), stroke: [8, "light"] },
+      { path: join(O([[-14, -70], [-4, -72]]), O([[34, 50], [44, 46]]), O([[-70, -16], [-64, -24]]), O([[0, 6], [10, 8]])), stroke: [LINE, "shade"] },
+      { outlines: [chip(-46, -36, 20, 52), chip(12, -50, -30, 53), chip(-22, 32, 60, 54), chip(46, 14, 10, 55), chip(-62, 22, -50, 56)], fill: "accent", contour: true, appear: 0.4 },
+      { outlines: [blob(104, -84, 9, 7, 57, 7)], fill: "fill", contour: true, appear: 0.55, pop: [104, -84] },
+    ],
+  };
+}
+
+function cherries(): Design {
+  const leaf: OutlinePt[] = [[4, -94, true], [30, -118], [64, -124], [84, -112], [66, -94], [34, -86]];
+  const settle = { appear: 0.35, settle: [10, -12] as Pt };
+  return {
+    hold: "rock",
+    tilt: -8,
+    parts: [
+      { path: join(O([[-44, 14], [-34, -36], [-12, -76], [2, -94]]), O([[40, 26], [34, -30], [18, -72], [4, -94]])), stroke: [8, "cream"], contour: true },
+      { outlines: [blob(-46, 54, 46, 44, 61, 12, 0.03), blob(42, 66, 44, 42, 62, 12, 0.03)], fill: "fill", contour: true },
+      { path: join(ellipsePath(-64, 38, 9, 12), ellipsePath(24, 50, 8, 11)), fill: "light" },
+      { path: join(O([[-56, 16], [-45, 21], [-34, 16]]), O([[32, 28], [41, 33], [50, 28]])), stroke: [LINE, "ink"] },
+      { outlines: [leaf], fill: "accent", contour: true, ...settle },
+      { path: O([[8, -94], [40, -104], [70, -110]]), stroke: [LINE, "ink"], ...settle },
+    ],
+  };
+}
+
+function book(): Design {
+  const cover: OutlinePt[] = [[-118, -56], [-58, -68], [0, -58, true], [58, -68], [118, -56], [122, 62], [58, 54], [0, 68, true], [-58, 54], [-122, 62]];
+  const leftPage: OutlinePt[] = [[-106, -64], [-54, -76], [-4, -64, true], [-4, 56, true], [-54, 44], [-108, 52]];
+  const rightPage: OutlinePt[] = [[4, -64, true], [54, -76], [106, -64], [108, 52], [54, 44], [4, 56, true]];
+  const line = (x1: number, x2: number, y: number, sag: number) => O([[x1, y], [(x1 + x2) / 2, y - sag], [x2, y]]);
+  return {
+    hold: "still",
+    parts: [
+      { outlines: [cover], fill: "fill", contour: true },
+      { outlines: [leftPage, rightPage], fill: "accent", contour: true },
+      { path: O([[0, -60], [0, 58]]), stroke: [LINE, "ink"] },
+      { path: join(line(-88, -24, -40, 5), line(-88, -24, -16, 5), line(-88, -40, 8, 5), line(-88, -24, 30, 4)), stroke: [LINE, "ink"], appear: 0.35 },
+      { path: join(line(54, 88, -40, 4), line(54, 88, -16, 4), line(54, 80, 8, 4), line(24, 88, 30, 4)), stroke: [LINE, "ink"], appear: 0.45 },
+      { outlines: [[[25, -76, true], [39, -76, true], [44, 30], [48, 98, true], [40, 89, true], [32, 100, true], [30, 30]]], fill: "fill", contour: true, appear: 0.3, settle: [0, -14] },
+    ],
+  };
+}
+
+function candle(): Design {
+  const flame: OutlinePt[] = [[0, -134, true], [16, -108], [26, -80], [22, -54], [0, -34], [-22, -54], [-26, -80], [-14, -106]];
+  const core: OutlinePt[] = [[0, -102, true], [10, -82], [11, -64], [0, -50], [-11, -64], [-10, -82]];
+  const drip: OutlinePt[] = [[-42, -28, true], [42, -28, true], [42, -6], [26, -4], [22, 26], [14, 32], [6, 24], [4, -2], [-18, 0], [-24, 14], [-34, 12], [-42, 0]];
+  return {
+    hold: "still",
+    parts: [
+      { outlines: [blob(0, 104, 78, 18, 71, 12, 0.02)], fill: "shade", contour: true },
+      { path: roundedPolygonPath([[-42, -28], [42, -28], [42, 100], [-42, 100]], 10), fill: "fill", contour: true },
+      { path: O([[-28, 30], [-28, 84]]), stroke: [8, "light"] },
+      { outlines: [drip], fill: "light", stroke: [LINE, "ink"] },
+      { outlines: [flame], fill: "accent", contour: true, appear: 0.3, pop: [0, -80] },
+      { outlines: [core], fill: "glow", appear: 0.3, pop: [0, -80] },
+      { path: O([[0, -36], [0, -60]]), stroke: [LINE, "ink"], appear: 0.3, pop: [0, -80] },
+    ],
+  };
+}
+
+function moon(): Design {
+  // Outer circle r 96 about the origin, cut by a circle of r 84 about (60, 0) through both tips.
+  const outer = [-60, -90, -120, -150, 180, 150, 120, 90, 60].map((deg, i, all): OutlinePt => {
+    const [x, y] = polar(96, deg);
+    return i === 0 || i === all.length - 1 ? [x, y, true] : [x, y];
+  });
+  const inner = [125, 152, 180, 208, 235].map((deg): OutlinePt => polar(84, deg, 60, 0));
+  return {
+    hold: "bob",
+    parts: [
+      { outlines: [[...outer, ...inner]], fill: "fill", contour: true },
+      { path: O([polar(80, 200), polar(80, 222), polar(80, 244)]), stroke: [8, "light"] },
+      { path: O([[-78, -10], [-63, 0], [-48, -10]]), stroke: [6, "ink"] },
+      { path: ellipsePath(-64, 22, 11, 7), fill: "accent", appear: 0.45 },
+      { outlines: [starOutline(64, -62, 24, 8), starOutline(86, 34, 16, -12)], fill: "accent", contour: true, appear: 0.45 },
+    ],
+  };
+}
+
+function cactus(): Design {
+  const main: OutlinePt[] = [[-30, 40], [-32, -58], [-24, -90], [0, -102], [24, -90], [32, -58], [30, 40]];
+  const leftArm: OutlinePt[] = [[-28, 16], [-62, 16], [-80, 2], [-84, -28], [-80, -50], [-66, -58], [-54, -50], [-52, -22], [-28, -20]];
+  const rightArm: OutlinePt[] = [[28, -4], [56, -4], [72, -20], [76, -54], [70, -74], [56, -80], [46, -70], [44, -36], [28, -34]];
+  const pot: OutlinePt[] = [[-54, 40, true], [54, 40, true], [46, 110], [38, 118], [-38, 118], [-46, 110]];
+  const tick = (x: number, y: number, side: number): PathCmd[] => O([[x - 5 * side, y - 5], [x, y], [x - 5 * side, y + 5]]);
+  return {
+    hold: "rock",
+    parts: [
+      { outlines: [main, leftArm, rightArm], fill: "fill", contour: true },
+      { path: O([[-18, -74], [-20, 20]]), stroke: [7, "light"] },
+      { path: join(O([[0, -90], [0, 30]]), O([[-68, -44], [-68, -6]]), O([[60, -66], [60, -28]])), stroke: [4, "shade"] },
+      {
+        path: join(tick(-18, -50, -1), tick(18, -36, 1), tick(-16, 4, -1), tick(16, 12, 1), tick(-74, -24, -1), tick(64, -50, 1), tick(18, -80, 1)),
+        stroke: [LINE, "cream"],
+        appear: 0.4,
+      },
+      { outlines: [pot], fill: "accent", contour: true },
+      { path: roundedPolygonPath([[-66, 28], [66, 28], [68, 52], [-68, 52]], 8), fill: "accent", contour: true },
+      { path: join(ellipsePath(-18, 80, 5, 6), ellipsePath(18, 80, 5, 6)), fill: "ink" },
+      { path: O([[-8, 92], [0, 97], [8, 92]]), stroke: [LINE, "ink"] },
+    ],
+  };
+}
+
 const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-cozy-warm-mug": warmMug,
   "doodle-cozy-sun": sun,
@@ -316,6 +565,16 @@ const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-cozy-acorn": acorn,
   "doodle-cozy-pumpkin": pumpkin,
   "doodle-cozy-scarf": scarf,
+  "doodle-cozy-cloud": cloud,
+  "doodle-cozy-rainbow": rainbow,
+  "doodle-cozy-donut": donut,
+  "doodle-cozy-ice-cream": iceCream,
+  "doodle-cozy-cookie": cookie,
+  "doodle-cozy-cherries": cherries,
+  "doodle-cozy-book": book,
+  "doodle-cozy-candle": candle,
+  "doodle-cozy-moon": moon,
+  "doodle-cozy-cactus": cactus,
 };
 
 const designs = new Map<string, Design>();
@@ -336,7 +595,7 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
   const ph = decorativePhases(input.fromMs, input.toMs);
   const u = input.u;
   const { fill, accent, ink } = input.colours as Record<"fill" | "accent" | "ink", string>;
-  const colours: Readonly<Record<Role, string>> = { fill, accent, ink, light: mixColour(fill, "#FFFFFF", 0.5), shade: mixColour(fill, ink, 0.22), cream: mixColour(fill, "#FFFFFF", 0.78), stem: mixColour(accent, ink, 0.3) };
+  const colours: Readonly<Record<Role, string>> = { fill, accent, ink, light: mixColour(fill, "#FFFFFF", 0.5), shade: mixColour(fill, ink, 0.22), cream: mixColour(fill, "#FFFFFF", 0.78), stem: mixColour(accent, ink, 0.3), glow: mixColour(accent, "#FFFFFF", 0.6) };
   const px = input.centerPx.x;
   const py = input.centerPx.y;
   const local = (path: readonly PathCmd[]) => transformPath(path, { scale: u });

@@ -25,8 +25,11 @@ const keys = (piece: Piece): [string, number][] =>
   );
 
 describe("doodle-cozy", () => {
-  test("ten icons, everyday ones before seasonal ones; the rows that move declare decorative hold motion, and only they", () => {
-    expect(TEMPLATES.map((template) => template.id.replace("doodle-cozy-", ""))).toEqual(["warm-mug", "sun", "sprout", "raindrop", "mushroom", "pie", "leaf", "acorn", "pumpkin", "scarf"]);
+  test("twenty icons: set 1's everyday then seasonal ones, then set 2's; the rows that move declare decorative hold motion, and only they", () => {
+    expect(TEMPLATES.map((template) => template.id.replace("doodle-cozy-", ""))).toEqual([
+      ...["warm-mug", "sun", "sprout", "raindrop", "mushroom", "pie", "leaf", "acorn", "pumpkin", "scarf"],
+      ...["cloud", "rainbow", "donut", "ice-cream", "cookie", "cherries", "book", "candle", "moon", "cactus"],
+    ]);
     for (const template of TEMPLATES) expect([template.id, template.holdMotion === "decorative"]).toEqual([template.id, cozyDesign(template.variant).hold !== "still"]);
   });
 
