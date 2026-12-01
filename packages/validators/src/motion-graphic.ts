@@ -25,6 +25,7 @@ export const MOTION_GRAPHIC_CATEGORIES = [
   { id: "titles", label: "Titles" },
   { id: "steps", label: "Steps" },
   { id: "callouts", label: "Callouts" },
+  { id: "doodles", label: "Doodles" },
 ] as const;
 
 export type MotionGraphicCategory = (typeof MOTION_GRAPHIC_CATEGORIES)[number]["id"];
@@ -97,6 +98,13 @@ export interface GraphicTemplateSpec {
   readonly name: string;
   readonly category: MotionGraphicCategory;
   readonly keywords: readonly string[];
+  /**
+   * `"decorative"`: the template may move during its reading hold, with the bounded rock, bob or twinkle
+   * of `@narriflow/motion-graphics`' `kit/hold-motion.ts` (at most three neutral-to-neutral cycles, then
+   * still). Only text-free, non-instructional Doodles declare it; every other template holds still. The
+   * conformance suite checks the declared ones against those limits.
+   */
+  readonly holdMotion?: "decorative";
   readonly defaults: {
     readonly fields?: Readonly<Record<string, string>>;
     readonly fonts?: { readonly title?: TextLayerFontFamily; readonly body?: TextLayerFontFamily };

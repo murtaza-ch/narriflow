@@ -334,7 +334,7 @@ describe("catalogue search", () => {
     expect(ids("zzz")).toEqual([]);
   });
 
-  test("categories are the eight library chips, in chip order, with labels", () => {
+  test("categories are the nine library chips, in chip order, with labels", () => {
     expect(MOTION_GRAPHIC_CATEGORIES.map((category) => [category.id, category.label])).toEqual([
       ["data", "Data"],
       ["social", "Social"],
@@ -344,6 +344,7 @@ describe("catalogue search", () => {
       ["titles", "Titles"],
       ["steps", "Steps"],
       ["callouts", "Callouts"],
+      ["doodles", "Doodles"],
     ]);
   });
 
@@ -353,6 +354,10 @@ describe("catalogue search", () => {
     expect(searchMotionGraphicTemplates("comment", "data")).toEqual([]);
     for (const { id } of MOTION_GRAPHIC_CATEGORIES)
       expect(motionGraphicTemplatesByCategory(id)).toEqual(motionGraphicTemplates.filter((template) => template.category === id));
+  });
+
+  test("only Doodles may declare decorative hold motion", () => {
+    expect(motionGraphicTemplates.filter((template) => template.holdMotion !== undefined && template.category !== "doodles").map((template) => template.id)).toEqual([]);
   });
 
   test("a template's duration is its own, else its family's", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Box, evaluatePiece, imagePieceProblem, type Measure, type Piece, pieceBounds, sceneBoundsOver } from "@narriflow/caption-scene";
+import { type Box, evaluatePiece, imagePieceProblem, type Measure, type Piece, pieceBounds, sceneBoundsOver, type ShapePiece } from "@narriflow/caption-scene";
 import { captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
 import {
   CAPTION_FONT_FACES,
@@ -18,7 +18,8 @@ import {
   TEXT_LAYER_FONT_FAMILIES,
 } from "@narriflow/validators";
 import { buildMotionGraphic, MOTION_GRAPHIC_Z_BAND, type MotionGraphicBuildInput } from "./build";
-import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, imageOverdrawAt, imageSlotOf, isBlurred, translucentStackAt } from "./kit";
+import { GRAPHIC_BLUR_BUDGET, GRAPHIC_PIECE_BUDGET, graphicFace, imageOverdrawAt, imageSlotOf, isBlurred, translucentStackAt } from "./kit";
+import { decorativePhases, HOLD_MOTION_MAX_PIECES, HOLD_MOTION_PERIOD_MS, holdCycles, withHoldMotion } from "./kit/hold-motion";
 import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
 
 /**
@@ -33,6 +34,8 @@ import { MOTION_GRAPHIC_PROGRAMS } from "./registry";
  * instant (`translucentStackAt`, kit/stacking.ts, states the rule: per paint layer, shadows and blur
  * included, unless an opaque fill painted between covers the overlap). Every field and colour/font slot must change the output, also
  * for a text value that keeps the same initials (a name must be drawn, not only abbreviated). One pass repeats the bounds checks with real HarfBuzz measurement.
+ * A template declaring `holdMotion: "decorative"` may move during its hold only as `kit/hold-motion.ts` allows
+ * (`holdMotionViolations`); a Doodle without the declaration holds still. Every other template is unaffected.
  */
 
 /** A deterministic stand-in for a renderer's measurement: 0.55 em per character (as caption-scene's tests). */
@@ -141,6 +144,48 @@ const hidden = (piece: Piece, t: number, measure: Measure) => {
   return !pose.visible || pose.o < 0.15 || box === null || (box.x2 - box.x1) * (box.y2 - box.y1) < 4;
 };
 
+/** Every keyframe time of a piece: its track's channels and its clip's. */
+function keyTimes(piece: Piece): number[] {
+  const channels = [...Object.values(piece.track), ...(piece.clip ? [piece.clip.x1, piece.clip.y1, piece.clip.x2, piece.clip.y2] : [])];
+  return channels.flatMap((frames) => (frames ?? []).map((frame) => frame[0]));
+}
+
+/** Two poses paint the same (position, scale, turn, opacity, blur, colour and clip). */
+function samePose(a: ReturnType<typeof evaluatePiece>, b: ReturnType<typeof evaluatePiece>): boolean {
+  const near = (x: number, y: number) => Math.abs(x - y) <= 1e-6;
+  const clips = a.clip === null || b.clip === null ? a.clip === b.clip : near(a.clip.x1, b.clip.x1) && near(a.clip.y1, b.clip.y1) && near(a.clip.x2, b.clip.x2) && near(a.clip.y2, b.clip.y2);
+  return (["x", "y", "sx", "sy", "rz", "rx", "ry", "skx", "o", "blur"] as const).every((key) => near(a[key], b[key])) && a.colour === b.colour && clips;
+}
+
+/**
+ * The decorative hold motion rules (kit/hold-motion.ts) for one build on `[FROM_MS, toMs)` timed by `decorativePhases`:
+ * keys inside the hold only within its n complete cycles, every cycle ending at the rest pose (the pose at introEnd), the
+ * rest pose at every 60 fps instant from the last cycle to the outro, no text piece moving, and at most 12 moving pieces.
+ * `declared` false (a Doodle without the declaration) allows no cycles: the whole hold is still.
+ */
+function holdMotionViolations(pieces: readonly Piece[], toMs: number, declared: boolean, where: string): string[] {
+  const ph = decorativePhases(FROM_MS, toMs);
+  const cycles = declared ? holdCycles(ph) : { startMs: ph.introEnd, count: 0, endMs: ph.introEnd };
+  const out: string[] = [];
+  const holdInstants = instants(ph.introEnd, ph.outroStart);
+  let moving = 0;
+  for (const piece of pieces) {
+    const rest = evaluatePiece(piece, ph.introEnd);
+    const late = keyTimes(piece).filter((t) => t > cycles.endMs + 1e-6 && t < ph.outroStart - 1e-6);
+    if (late.length > 0) out.push(`${where}: ${piece.id} keys the hold after its ${cycles.count} complete cycle(s), at ${late.map((t) => Math.round(t - FROM_MS)).join(", ")} ms`);
+    for (let k = 1; k <= cycles.count; k++) {
+      if (!samePose(evaluatePiece(piece, cycles.startMs + k * HOLD_MOTION_PERIOD_MS), rest)) out.push(`${where}: ${piece.id} cycle ${k} does not end at the rest pose`);
+    }
+    const restless = holdInstants.find((t) => t >= cycles.endMs && !samePose(evaluatePiece(piece, t), rest));
+    if (restless !== undefined) out.push(`${where}: ${piece.id} moves at ${Math.round(restless - FROM_MS)} ms, after its last hold cycle`);
+    const moves = holdInstants.some((t) => t < cycles.endMs && !samePose(evaluatePiece(piece, t), rest));
+    if (moves) moving++;
+    if (moves && piece.kind === "text") out.push(`${where}: text ${piece.id} moves during the hold`);
+  }
+  if (moving > HOLD_MOTION_MAX_PIECES) out.push(`${where}: ${moving} pieces move during the hold, over ${HOLD_MOTION_MAX_PIECES}`);
+  return out;
+}
+
 /** Every failed rule of one build, as readable strings (empty: conformant). */
 function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[number], durationSec: number, set: FieldSet, measure: Measure, withImages = false): string[] {
   const overrides = { fields: fieldValues(template, set), ...(withImages ? { images: uploads(template) } : {}) };
@@ -205,6 +250,8 @@ function violations(template: GraphicTemplateSpec, aspect: (typeof ASPECTS)[numb
       break;
     }
   }
+
+  if (template.holdMotion === "decorative" || template.category === "doodles") out.push(...holdMotionViolations(pieces, toMs, template.holdMotion === "decorative", where));
 
   const entering = pieces.filter((piece) => !hidden(piece, FROM_MS, measure)).map((piece) => piece.id);
   if (entering.length > 0) out.push(`${where}: visible at the first instant: ${entering.join(", ")}`);
@@ -290,6 +337,30 @@ describe("the every-slot-changes-output probe", () => {
       };
       expect(unchangedSlots(template, deaf).some((slot) => slot.startsWith(`field ${key} `))).toBe(true);
     }
+  });
+});
+
+describe("the decorative hold motion check", () => {
+  const toMs = FROM_MS + 4000;
+  const ph = decorativePhases(FROM_MS, toMs);
+  const shape = (id: string, track: Piece["track"]): Piece => ({ kind: "shape", id, z: 0, fromMs: FROM_MS, toMs, track, path: [["M", 0, 0], ["L", 10, 0], ["L", 10, 10], ["Z"]], fill: { colour: "#FFFFFF" } });
+  const rocking = (id: string) => withHoldMotion([shape(id, { x: [[FROM_MS, 100]], y: [[FROM_MS, 100]] }) as ShapePiece], { kind: "rock" }, ph)[0]!;
+
+  test("passes the kit's motion and a still hold", () => {
+    expect(holdMotionViolations([rocking("a"), shape("b", { x: [[FROM_MS, 5]] })], toMs, true, "t")).toEqual([]);
+    expect(holdMotionViolations([shape("b", { x: [[FROM_MS, 5]] })], toMs, false, "t")).toEqual([]);
+  });
+
+  test("catches motion past the last cycle, a cycle off rest, moving text, too many movers, and any motion undeclared", () => {
+    const { endMs } = holdCycles(ph);
+    const late = shape("late", { rz: [[ph.introEnd, 0], [endMs + 100, 3], [endMs + 200, 0]] });
+    expect(holdMotionViolations([late], toMs, true, "t").join("\n")).toContain("after its 2 complete cycle(s)");
+    const offRest = shape("off", { y: [[ph.introEnd, 0], [ph.introEnd + HOLD_MOTION_PERIOD_MS, 4]] });
+    expect(holdMotionViolations([offRest], toMs, true, "t").join("\n")).toContain("cycle 1 does not end at the rest pose");
+    const text: Piece = { kind: "text", id: "word", z: 0, fromMs: FROM_MS, toMs, track: rocking("w").track, text: "Hi", face: graphicFace("Inter"), sizePx: 40, letterSpacingEm: 0, fill: "#FFFFFF", anchor: "baseline-center" };
+    expect(holdMotionViolations([text], toMs, true, "t")).toEqual(["t: text word moves during the hold"]);
+    expect(holdMotionViolations(Array.from({ length: 13 }, (_, index) => rocking(`p${index}`)), toMs, true, "t")).toEqual([`t: 13 pieces move during the hold, over ${HOLD_MOTION_MAX_PIECES}`]);
+    expect(holdMotionViolations([rocking("a")], toMs, false, "t").length).toBeGreaterThan(0);
   });
 });
 

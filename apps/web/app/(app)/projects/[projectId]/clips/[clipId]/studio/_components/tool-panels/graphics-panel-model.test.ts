@@ -24,6 +24,13 @@ describe("Graphics library", () => {
     ]);
   });
 
+  test("the real categories: Doodles is the last chip once it has a template, and absent without one", () => {
+    const callout = row("arrow", "Arrow", "callouts");
+    const doodle = row("crown", "Tiny crown", "doodles");
+    expect(graphicsLibraryChips([doodle, callout]).map((chip) => chip.label)).toEqual(["All", "Callouts", "Doodles"]);
+    expect(graphicsLibraryChips([callout]).map((chip) => chip.label)).toEqual(["All", "Callouts"]);
+  });
+
   test("All shows one headed section per category with a match, templates in catalogue order", () => {
     const sections = graphicsLibrarySections("", "all", search, categories);
     expect(sections.map((section) => [section.label, section.templates.map((template) => template.id)])).toEqual([
