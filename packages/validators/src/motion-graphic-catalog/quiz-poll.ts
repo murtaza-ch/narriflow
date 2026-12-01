@@ -39,6 +39,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-audience-vote",
       name: "Audience vote",
       category: "steps",
+      palette: "peach-punch",
       keywords: KEYWORDS,
       defaults: {
         fields: { question: "Which version would you watch?", answer1Label: "Version A", answer1Value: "64", answer2Label: "Version B", answer2Value: "36", answer3Label: "", answer3Value: "", answer4Label: "", answer4Value: "" },
@@ -51,6 +52,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-yes-or-no-poll",
       name: "Yes or no poll",
       category: "steps",
+      palette: "midnight-pool",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -60,6 +62,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-mood-scale-sticker",
       name: "Mood scale sticker",
       category: "steps",
+      palette: "lilac-pop",
       keywords: KEYWORDS,
       defaults: {
         fields: {
@@ -84,6 +87,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-recommend-survey",
       name: "Recommend survey",
       category: "steps",
+      palette: "night-lime",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -93,6 +97,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-audience-mood-meter",
       name: "Audience mood meter",
       category: "steps",
+      palette: "peach-punch",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -102,6 +107,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-question-and-answer",
       name: "Question and answer",
       category: "steps",
+      palette: "midnight-pool",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -111,6 +117,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-send-a-question-bar",
       name: "Send a question bar",
       category: "steps",
+      palette: "lilac-pop",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -120,6 +127,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-four-choice-quiz",
       name: "Four choice quiz",
       category: "steps",
+      palette: "night-lime",
       keywords: KEYWORDS,
       defaults: {
         fields: {
@@ -142,6 +150,7 @@ export const quizPoll: MotionGraphicFamilyEntry = {
       variant: "quiz-poll-audience-poll-results",
       name: "Audience poll results",
       category: "steps",
+      palette: "peach-punch",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },

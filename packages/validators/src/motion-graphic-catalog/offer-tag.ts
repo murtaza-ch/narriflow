@@ -1,10 +1,11 @@
 import type { GraphicTemplateSpec, MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const PLACEMENT = { centerX: 50, centerY: 50, scale: 1 } as const;
 const KEYWORDS = ["offer", "price", "coupon", "launch"];
 
-function template(id: string, name: string, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec {
-  return { id, family: "offer-tag", variant: id, name, category: "promo", keywords: KEYWORDS, defaults: { ...(fields ? { fields } : {}), ...PLACEMENT } };
+function template(id: string, name: string, palette: MotionGraphicPaletteId, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec {
+  return { id, family: "offer-tag", variant: id, name, category: "promo", palette, keywords: KEYWORDS, defaults: { ...(fields ? { fields } : {}), ...PLACEMENT } };
 }
 
 /** An offer with current and previous prices, deadline and coupon detail. */
@@ -37,15 +38,15 @@ export const offerTag: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    template("offer-tag-pocket-percent", "Pocket percent", { headline: "Launch offer", value: "40% off", previous: "", detail: "For new creators", code: "CREATE", deadline: "Ends Sunday" }),
-    template("offer-tag-price-drop-pennant", "Price drop pennant", { headline: "Price drop", value: "$29", previous: "$49", detail: "Save $20", code: "CREATE", deadline: "Ends Sunday" }),
-    template("offer-tag-fresh-arrival-hanger", "Fresh arrival hanger", { headline: "New arrival", detail: "Made for creators" }),
-    template("offer-tag-coupon-stack", "Coupon stack"),
-    template("offer-tag-offer-receipt", "Offer receipt", { headline: "Your offer", value: "$29", previous: "$49", detail: "Launch price", code: "CREATE", deadline: "Ends Sunday" }),
-    template("offer-tag-launch-switch", "Launch switch", { headline: "Now live", deadline: "Start today" }),
-    template("offer-tag-deadline-square", "Deadline square"),
-    template("offer-tag-new-stamp", "New stamp", { headline: "New launch", detail: "A fresh creator toolkit" }),
-    template("offer-tag-show-the-receipt", "Show the receipt", {
+    template("offer-tag-pocket-percent", "Pocket percent", "lilac-pop", { headline: "Launch offer", value: "40% off", previous: "", detail: "For new creators", code: "CREATE", deadline: "Ends Sunday" }),
+    template("offer-tag-price-drop-pennant", "Price drop pennant", "night-lime", { headline: "Price drop", value: "$29", previous: "$49", detail: "Save $20", code: "CREATE", deadline: "Ends Sunday" }),
+    template("offer-tag-fresh-arrival-hanger", "Fresh arrival hanger", "coral-club", { headline: "New arrival", detail: "Made for creators" }),
+    template("offer-tag-coupon-stack", "Coupon stack", "mint-studio"),
+    template("offer-tag-offer-receipt", "Offer receipt", "lilac-pop", { headline: "Your offer", value: "$29", previous: "$49", detail: "Launch price", code: "CREATE", deadline: "Ends Sunday" }),
+    template("offer-tag-launch-switch", "Launch switch", "night-lime", { headline: "Now live", deadline: "Start today" }),
+    template("offer-tag-deadline-square", "Deadline square", "coral-club"),
+    template("offer-tag-new-stamp", "New stamp", "mint-studio", { headline: "New launch", detail: "A fresh creator toolkit" }),
+    template("offer-tag-show-the-receipt", "Show the receipt", "lilac-pop", {
       headline: "The cost breakdown",
       value: "$29",
       previous: "",

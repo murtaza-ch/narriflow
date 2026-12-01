@@ -15,6 +15,7 @@ import {
   growClip,
   introSpan,
   lineAnchor,
+  mixColour,
   moveTrack,
   mutedText,
   neutralTrack,
@@ -431,7 +432,7 @@ function tenSlotGoal(input: GraphicBuildInput): GraphicBuildResult {
     track: still(fromMs, x1 + frameWidth / 2, frameY + frameHeight / 2),
     clip: wipeClip(frameBox, "left", introSpan(ph, 0.2, 0.45), outroSpan(ph, 0.3, 0.55)),
     path: outlineRingPath(frameWidth, frameHeight, SLOTS.frameRadius * u, frame),
-    fill: { colour: mutedText(ctx.ink, ctx.panel, 0.55) },
+    fill: { colour: mixColour(ctx.ink, ctx.panel, 0.55) },
   });
   const lightBeats = markLights(value.ratio, SLOTS.count, lightSpan, lightSpan.durMs * 0.18);
   for (let index = 0; index < SLOTS.count; index++) {

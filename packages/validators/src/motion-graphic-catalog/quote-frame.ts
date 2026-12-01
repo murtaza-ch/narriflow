@@ -1,14 +1,16 @@
 import type { MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["quote", "speech", "thought", "frame"];
 const PLACEMENT = { centerX: 50, centerY: 50, scale: 1 } as const;
 
-const template = (id: string, name: string) => ({
+const template = (id: string, name: string, palette: MotionGraphicPaletteId) => ({
   id,
   family: "quote-frame",
   variant: id,
   name,
   category: "text" as const,
+  palette,
   keywords: KEYWORDS,
   defaults: { ...PLACEMENT },
 });
@@ -34,13 +36,13 @@ export const quoteFrame: MotionGraphicFamilyEntry = {
     defaultDurationSec: 6,
   },
   templates: [
-    template("quote-frame-wavy-margin-quote", "Wavy margin quote"),
-    template("quote-frame-offset-reply-paper", "Offset reply paper"),
-    template("quote-frame-double-quote-frame", "Double quote frame"),
-    template("quote-frame-quote-punctuation", "Quote punctuation"),
-    template("quote-frame-margin-thought", "Margin thought"),
-    template("quote-frame-cloud-quote", "Cloud quote"),
-    template("quote-frame-big-quote-burst", "Big quote burst"),
-    template("quote-frame-quote-capsule", "Quote capsule"),
+    template("quote-frame-wavy-margin-quote", "Wavy margin quote", "peach-punch"),
+    template("quote-frame-offset-reply-paper", "Offset reply paper", "midnight-pool"),
+    template("quote-frame-double-quote-frame", "Double quote frame", "lilac-pop"),
+    template("quote-frame-quote-punctuation", "Quote punctuation", "night-lime"),
+    template("quote-frame-margin-thought", "Margin thought", "peach-punch"),
+    template("quote-frame-cloud-quote", "Cloud quote", "midnight-pool"),
+    template("quote-frame-big-quote-burst", "Big quote burst", "lilac-pop"),
+    template("quote-frame-quote-capsule", "Quote capsule", "night-lime"),
   ],
 };

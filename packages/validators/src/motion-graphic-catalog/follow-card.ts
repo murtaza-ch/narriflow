@@ -29,6 +29,7 @@ export const followCard: MotionGraphicFamilyEntry = {
       variant: "follow-card-classic",
       name: "Follow card",
       category: "social",
+      palette: "paper-noir",
       keywords: ["follow", "creator", "profile", "account"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },

@@ -16,12 +16,14 @@ import { phases } from "../kit";
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
 const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "column-chart");
 const id = (variant: string) => `column-chart-${variant}`;
+/** The Comparison colour, pinned on every build so the rules do not depend on a template's palette. */
+const SECONDARY = "#F59E0B";
 const BLANK_ROW = (n: number) => ({ [`bar${n}Label`]: "", [`bar${n}Value`]: "", [`bar${n}Compare`]: "", [`bar${n}Extra`]: "" });
 const ALL_BLANK = { title: "", unit: "", ...BLANK_ROW(1), ...BLANK_ROW(2), ...BLANK_ROW(3), ...BLANK_ROW(4) };
 
 function pieces(templateId: string, fields: Record<string, string> = {}, toMs = 4000): Piece[] {
   const result = buildMotionGraphic(
-    { id: "g", templateId, centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: {} },
+    { id: "g", templateId, centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: { secondary: SECONDARY } },
     { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs, zBase: 0 },
   );
   if (!result) throw new Error(`no build for ${templateId}`);
@@ -71,15 +73,15 @@ describe("column-chart", () => {
       for (const value of ["17", "27", "37", "47"]) expect(`${template.id}: ${printed}`).toContain(value);
       // The comparison is printed wherever no geometry carries a readout of its own (stacked, funnel, soft …) or rides its column.
       for (const value of ["33", "44", "52", "61"]) expect(`${template.id}: ${printed}`).toContain(value);
-      expect(colours(list)).toContain("#F59E0B");
+      expect(colours(list)).toContain(SECONDARY);
     }
   });
 
   test("the Comparison colour marks the highlight only while no comparison is drawn", () => {
     for (const variant of ["soft-column-chart", "funnel-steps", "capsule-score-rows", "growth-sweep", "contribution-staircase"]) {
-      expect(colours(pieces(id(variant)))).toContain("#F59E0B");
+      expect(colours(pieces(id(variant)))).toContain(SECONDARY);
       const withCompare = pieces(id(variant), { bar1Compare: "5" });
-      const amber = withCompare.filter((piece) => piece.kind === "shape" && piece.fill?.colour === "#F59E0B").map((piece) => piece.id.replace(/^mg:g:/, ""));
+      const amber = withCompare.filter((piece) => piece.kind === "shape" && piece.fill?.colour === SECONDARY).map((piece) => piece.id.replace(/^mg:g:/, ""));
       // Only comparison marks (and their swatches) are amber now.
       expect(amber.every((name) => name.includes("compare") || name.includes("swatch") || name.startsWith("level:"))).toBe(true);
     }

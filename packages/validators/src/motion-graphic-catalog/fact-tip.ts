@@ -27,6 +27,7 @@ export const factTip: MotionGraphicFamilyEntry = {
       variant: "fact-tip-one-useful-fact",
       name: "One useful fact",
       category: "callouts",
+      palette: "peach-punch",
       keywords: ["fact", "tip", "warning", "lesson"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },
@@ -36,6 +37,7 @@ export const factTip: MotionGraphicFamilyEntry = {
       variant: "fact-tip-did-you-know-note",
       name: "Did you know note",
       category: "callouts",
+      palette: "midnight-pool",
       keywords: ["fact", "tip", "warning", "lesson"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },
@@ -45,6 +47,7 @@ export const factTip: MotionGraphicFamilyEntry = {
       variant: "fact-tip-pen-check-tip",
       name: "Pen check tip",
       category: "callouts",
+      palette: "lilac-pop",
       keywords: ["fact", "tip", "warning", "lesson"],
       defaults: {
         fields: { eyebrow: "Tip", body: "Lead with one useful promise.", source: "Try it in the first sentence" },
@@ -59,6 +62,7 @@ export const factTip: MotionGraphicFamilyEntry = {
       variant: "fact-tip-caution-triangle",
       name: "Caution triangle",
       category: "callouts",
+      palette: "night-lime",
       keywords: ["fact", "tip", "warning", "lesson"],
       defaults: {
         fields: { eyebrow: "Warning", body: "A long introduction can hide the useful part.", source: "Show the payoff early" },

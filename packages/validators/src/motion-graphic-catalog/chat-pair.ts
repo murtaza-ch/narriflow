@@ -34,8 +34,9 @@ export const chatPair: MotionGraphicFamilyEntry = {
       variant: "chat-classic",
       name: "Chat",
       category: "social",
+      palette: "lemon-ink",
       keywords: KEYWORDS,
-      defaults: { ...PLACEMENT },
+      defaults: { colours: { panel: "#FFFFFF", text: "#111111", accent: "#725000", secondary: "#FACC15" }, ...PLACEMENT },
     },
   ],
 };

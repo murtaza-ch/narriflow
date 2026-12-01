@@ -27,6 +27,7 @@ export const singleProgress: MotionGraphicFamilyEntry = {
       variant: "percent-bar-vertical",
       name: "Percent bar",
       category: "data",
+      palette: "midnight-pool",
       keywords: ["percent", "completion", "progress", "retention"],
       defaults: { colours: { panel: "#404040", text: "#FFFFFF", accent: "#FFFFFF" }, centerX: 50, centerY: 50, scale: 1 },
     },

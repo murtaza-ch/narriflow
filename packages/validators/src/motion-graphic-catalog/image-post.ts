@@ -30,8 +30,9 @@ export const imagePost: MotionGraphicFamilyEntry = {
       variant: "tweet-card-photo",
       name: "Tweet card",
       category: "social",
+      palette: "paper-noir",
       keywords: ["tweet", "post", "photo", "account"],
-      defaults: { centerX: 50, centerY: 50, scale: 1 },
+      defaults: { colours: { panel: "#FFFFFF", text: "#111111" }, centerX: 50, centerY: 50, scale: 1 },
     },
   ],
 };

@@ -14,9 +14,12 @@ import { phases } from "../kit";
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
 const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "compare-choice");
 
+/** The accent, pinned on every build so the rules do not depend on a template's palette. */
+const ACCENT = "#3B82F6";
+
 function pieces(templateId: string, fields: Record<string, string> = {}, toMs = 4000): Piece[] {
   const result = buildMotionGraphic(
-    { id: "g", templateId, centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: {} },
+    { id: "g", templateId, centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: { accent: ACCENT } },
     { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs, zBase: 0 },
   );
   if (!result) throw new Error(`no build for ${templateId}`);
@@ -79,7 +82,7 @@ describe("compare-choice", () => {
   test("Pick one selects the second tile: it alone fills with the accent", () => {
     const tiles = pieces("compare-choice-pick-one").filter((piece) => /^mg:g:tile:\d$/.test(piece.id));
     expect(tiles.filter((piece) => piece.track.colour).map((piece) => piece.id)).toEqual(["mg:g:tile:1"]);
-    expect(tiles[1]!.track.colour!.at(-1)![1]).toBe("#3B82F6");
+    expect(tiles[1]!.track.colour!.at(-1)![1]).toBe(ACCENT);
   });
 
   test("the verdict shows in every layout when filled and is absent when blank", () => {

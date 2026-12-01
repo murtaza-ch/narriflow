@@ -37,6 +37,7 @@ export const trendLine: MotionGraphicFamilyEntry = {
       variant: "trend-line-classic",
       name: "Trend line",
       category: "data",
+      palette: "lilac-pop",
       keywords: ["trend", "growth", "line", "history"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },

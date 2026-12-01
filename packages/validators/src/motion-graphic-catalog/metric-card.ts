@@ -29,12 +29,13 @@ export const metricCard: MotionGraphicFamilyEntry = {
       variant: "big-number-classic",
       name: "Big number",
       category: "data",
+      palette: "paper-noir",
       keywords: ["number", "stat", "count", "result"],
       defaults: {
         fields: { value: "2.4", suffix: "M", label: "views in 30 days", change: "+128%" },
         fonts: { title: "DM Serif Display", body: "Inter" },
         // OpusClip's Big number: a black change badge on the white card.
-        colours: { accent: "#111111" },
+        colours: { panel: "#FFFFFF", text: "#111111", accent: "#111111" },
         centerX: 50,
         centerY: 50,
         scale: 1,
@@ -46,10 +47,11 @@ export const metricCard: MotionGraphicFamilyEntry = {
       variant: "number-pill-outline",
       name: "Number pill",
       category: "data",
+      palette: "signal-red",
       keywords: ["number", "stat", "count", "result"],
       defaults: {
         fields: { value: "87", prefix: "$", suffix: "M", label: "Annual revenue", change: "+24%" },
-        colours: { accent: "#EF4444" },
+        colours: { accent: "#B91C1C" },
         centerX: 50,
         centerY: 50,
         scale: 1,
@@ -61,6 +63,7 @@ export const metricCard: MotionGraphicFamilyEntry = {
       variant: "metric-card-rolling-digit-ticket",
       name: "Rolling digit ticket",
       category: "data",
+      palette: "peach-punch",
       keywords: ["number", "stat", "count", "result"],
       defaults: {
         fields: { value: "128", suffix: "", label: "Clips published", change: "+28" },

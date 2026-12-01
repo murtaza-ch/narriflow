@@ -1,13 +1,15 @@
 import type { GraphicTemplateSpec, MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["chapter", "episode", "title", "section"];
 
-const template = (id: string, name: string): GraphicTemplateSpec => ({
+const template = (id: string, name: string, palette: MotionGraphicPaletteId): GraphicTemplateSpec => ({
   id,
   family: "chapter-title",
   variant: id,
   name,
   category: "titles",
+  palette,
   keywords: KEYWORDS,
   defaults: { centerX: 50, centerY: 50, scale: 1 },
 });
@@ -33,12 +35,12 @@ export const chapterTitle: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    template("chapter-title-chapter-tabs", "Chapter tabs"),
-    template("chapter-title-episode-pass", "Episode pass"),
-    template("chapter-title-ribbon-headline", "Ribbon headline"),
-    template("chapter-title-lesson-border-title", "Lesson border title"),
-    template("chapter-title-folder-chapter", "Folder chapter"),
-    template("chapter-title-underline-thesis", "Underline thesis"),
-    template("chapter-title-step-slash-divider", "Step slash divider"),
+    template("chapter-title-chapter-tabs", "Chapter tabs", "lemon-ink"),
+    template("chapter-title-episode-pass", "Episode pass", "lilac-pop"),
+    template("chapter-title-ribbon-headline", "Ribbon headline", "midnight-pool"),
+    template("chapter-title-lesson-border-title", "Lesson border title", "mint-studio"),
+    template("chapter-title-folder-chapter", "Folder chapter", "lemon-ink"),
+    template("chapter-title-underline-thesis", "Underline thesis", "lilac-pop"),
+    template("chapter-title-step-slash-divider", "Step slash divider", "midnight-pool"),
   ],
 };

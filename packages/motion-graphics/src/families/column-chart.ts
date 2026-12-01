@@ -1123,7 +1123,7 @@ function capsuleScoreRows(input: GraphicBuildInput): GraphicBuildResult {
     });
     pieces.push(trackPiece(`track:${order}`, centreY, 2 * half));
     if (scale && scale.zero > 0) {
-      pieces.push(rule({ id: `zero:${order}`, z: Z.rule, fromMs: input.fromMs, toMs: input.toMs, x1: zeroX, y1: centreY - half + 8 * u, x2: zeroX, y2: centreY + half - 8 * u, width: SCORE.tick * u, colour: mutedText(f.ink, f.panelColour, 0.55), opacity: fadeFrames(introSpan(ph, 0.4, 0.44), outroSpan(ph, 0.36, 0.42)) }));
+      pieces.push(rule({ id: `zero:${order}`, z: Z.rule, fromMs: input.fromMs, toMs: input.toMs, x1: zeroX, y1: centreY - half + 8 * u, x2: zeroX, y2: centreY + half - 8 * u, width: SCORE.tick * u, colour: mixColour(f.ink, f.panelColour, 0.55), opacity: fadeFrames(introSpan(ph, 0.4, 0.44), outroSpan(ph, 0.36, 0.42)) }));
     }
     const value = row.primary.value;
     if (value !== null && Math.abs(xAt(value) - zeroX) > 0.5) {

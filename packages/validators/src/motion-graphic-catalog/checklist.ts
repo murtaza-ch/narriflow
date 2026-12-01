@@ -1,13 +1,15 @@
 import type { GraphicTemplateSpec, MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["checklist", "steps", "tasks", "complete"];
 
-const template = (id: string, name: string, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec => ({
+const template = (id: string, name: string, palette: MotionGraphicPaletteId, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec => ({
   id,
   family: "checklist",
   variant: id,
   name,
   category: "steps",
+  palette,
   keywords: KEYWORDS,
   defaults: { ...(fields ? { fields } : {}), centerX: 50, centerY: 50, scale: 1 },
 });
@@ -41,11 +43,11 @@ export const checklist: MotionGraphicFamilyEntry = {
     defaultDurationSec: 5,
   },
   templates: [
-    template("checklist-tick-the-essentials", "Tick the essentials"),
-    template("checklist-write-the-list", "Write the list"),
-    template("checklist-notes-that-stack", "Notes that stack"),
-    template("checklist-three-numbered-moves", "Three numbered moves"),
-    template("checklist-open-the-steps", "Open the steps"),
-    template("checklist-checklist-answer-card", "Checklist answer card"),
+    template("checklist-tick-the-essentials", "Tick the essentials", "plum-electric"),
+    template("checklist-write-the-list", "Write the list", "mint-studio"),
+    template("checklist-notes-that-stack", "Notes that stack", "peach-punch"),
+    template("checklist-three-numbered-moves", "Three numbered moves", "sunflower"),
+    template("checklist-open-the-steps", "Open the steps", "mint-studio"),
+    template("checklist-checklist-answer-card", "Checklist answer card", "plum-electric"),
   ],
 };

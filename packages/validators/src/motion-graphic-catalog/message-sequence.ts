@@ -1,14 +1,16 @@
 import type { MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["chat", "messages", "reply", "dialogue"];
 const PLACEMENT = { centerX: 50, centerY: 50, scale: 1 } as const;
 
-const row = (id: string, name: string) => ({
+const row = (id: string, name: string, palette: MotionGraphicPaletteId) => ({
   id,
   family: "message-sequence",
   variant: id,
   name,
   category: "social" as const,
+  palette,
   keywords: KEYWORDS,
   defaults: { ...PLACEMENT },
 });
@@ -40,12 +42,12 @@ export const messageSequence: MotionGraphicFamilyEntry = {
     defaultDurationSec: 5,
   },
   templates: [
-    row("message-sequence-message-ladder", "Message ladder"),
-    row("message-sequence-voice-reply-capsule", "Voice reply capsule"),
-    row("message-sequence-prompt-and-answer-pair", "Prompt and answer pair"),
-    row("message-sequence-document-message", "Document message"),
-    row("message-sequence-typing-to-answer", "Typing to answer"),
-    row("message-sequence-forwarded-excerpt", "Forwarded excerpt"),
-    row("message-sequence-question-then-answer", "Question then answer"),
+    row("message-sequence-message-ladder", "Message ladder", "paper-noir"),
+    row("message-sequence-voice-reply-capsule", "Voice reply capsule", "night-lime"),
+    row("message-sequence-prompt-and-answer-pair", "Prompt and answer pair", "peach-punch"),
+    row("message-sequence-document-message", "Document message", "lilac-pop"),
+    row("message-sequence-typing-to-answer", "Typing to answer", "paper-noir"),
+    row("message-sequence-forwarded-excerpt", "Forwarded excerpt", "night-lime"),
+    row("message-sequence-question-then-answer", "Question then answer", "peach-punch"),
   ],
 };

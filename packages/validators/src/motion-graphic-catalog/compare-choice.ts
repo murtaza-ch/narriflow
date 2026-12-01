@@ -39,6 +39,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-pros-and-cons",
       name: "Pros and cons",
       category: "steps",
+      palette: "lemon-ink",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -48,6 +49,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-two-options",
       name: "Two options",
       category: "steps",
+      palette: "lilac-pop",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -57,6 +59,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-reveal-the-difference",
       name: "Reveal the difference",
       category: "steps",
+      palette: "midnight-pool",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -66,6 +69,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-time-or-money",
       name: "Time or money",
       category: "steps",
+      palette: "mint-studio",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -75,6 +79,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-switch-the-approach",
       name: "Switch the approach",
       category: "steps",
+      palette: "lemon-ink",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -84,6 +89,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-pick-one",
       name: "Pick one",
       category: "steps",
+      palette: "lilac-pop",
       keywords: KEYWORDS,
       defaults: {
         fields: {
@@ -106,6 +112,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-price-and-payoff",
       name: "Price and payoff",
       category: "steps",
+      palette: "midnight-pool",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
@@ -115,6 +122,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-replace-this-habit",
       name: "Replace this habit",
       category: "steps",
+      palette: "mint-studio",
       keywords: KEYWORDS,
       defaults: {
         fields: {
@@ -136,6 +144,7 @@ export const compareChoice: MotionGraphicFamilyEntry = {
       variant: "compare-choice-cheap-or-expensive",
       name: "Cheap or expensive",
       category: "steps",
+      palette: "lemon-ink",
       keywords: KEYWORDS,
       defaults: {
         fields: {

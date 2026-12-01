@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MOTION_GRAPHIC_CATALOG } from "./motion-graphic-catalog";
+import { type MotionGraphicPaletteId, paletteColours } from "./motion-graphic-palettes";
 import { TEXT_LAYER_FONTS, type TextLayerFontFamily } from "./text-layer";
 import { visualAssetReferenceSchema, type VisualAssetReference } from "./timed-edits";
 
@@ -105,6 +106,11 @@ export interface GraphicTemplateSpec {
    * conformance suite checks the declared ones against those limits.
    */
   readonly holdMotion?: "decorative";
+  /**
+   * The row's default palette (`MOTION_GRAPHIC_PALETTES`), authoring data only: the catalogue expands its
+   * roles into `defaults.colours` for the family's slots, under the row's own colours. Never stored.
+   */
+  readonly palette?: MotionGraphicPaletteId;
   readonly defaults: {
     readonly fields?: Readonly<Record<string, string>>;
     readonly fonts?: { readonly title?: TextLayerFontFamily; readonly body?: TextLayerFontFamily };
@@ -170,8 +176,17 @@ export type StudioMotionGraphic = z.infer<typeof studioMotionGraphicSchema>;
 /** Every family, in display order. */
 export const motionGraphicFamilies: readonly GraphicFamilySpec[] = MOTION_GRAPHIC_CATALOG.map((entry) => entry.family);
 
-/** Every template, in display order (families in catalogue order, then each family's templates). */
-export const motionGraphicTemplates: readonly GraphicTemplateSpec[] = MOTION_GRAPHIC_CATALOG.flatMap((entry) => entry.templates);
+/**
+ * Every template, in display order (families in catalogue order, then each family's templates), with its
+ * palette expanded into `defaults.colours` (`paletteColours`).
+ */
+export const motionGraphicTemplates: readonly GraphicTemplateSpec[] = MOTION_GRAPHIC_CATALOG.flatMap(({ family, templates }) =>
+  templates.map((template) =>
+    template.palette === undefined
+      ? template
+      : { ...template, defaults: { ...template.defaults, colours: paletteColours(template.palette, family.colours.map((slot) => slot.key), template.defaults.colours) } },
+  ),
+);
 
 const familiesById = new Map(motionGraphicFamilies.map((family) => [family.id, family]));
 const templatesById = new Map(motionGraphicTemplates.map((template) => [template.id, template]));

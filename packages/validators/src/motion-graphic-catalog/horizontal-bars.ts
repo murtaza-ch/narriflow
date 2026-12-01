@@ -32,8 +32,9 @@ export const horizontalBars: MotionGraphicFamilyEntry = {
       variant: "bar-chart-classic",
       name: "Bar chart",
       category: "data",
+      palette: "paper-noir",
       keywords: ["bars", "compare", "chart", "watch time"],
-      defaults: { centerX: 50, centerY: 50, scale: 1 },
+      defaults: { colours: { panel: "#FFFFFF", text: "#111111", accent: "#FACC15" }, centerX: 50, centerY: 50, scale: 1 },
     },
   ],
 };

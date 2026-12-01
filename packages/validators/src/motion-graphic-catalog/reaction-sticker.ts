@@ -1,14 +1,16 @@
 import type { MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["reaction", "sticker", "face", "emphasis"];
 const PLACEMENT = { centerX: 50, centerY: 50, scale: 1 } as const;
 
-const row = (id: string, name: string, overrides: { fields?: Record<string, string> } = {}) => ({
+const row = (id: string, name: string, palette: MotionGraphicPaletteId, overrides: { fields?: Record<string, string> } = {}) => ({
   id,
   family: "reaction-sticker",
   variant: id,
   name,
   category: "callouts" as const,
+  palette,
   keywords: KEYWORDS,
   defaults: { ...PLACEMENT, ...overrides },
 });
@@ -33,14 +35,14 @@ export const reactionSticker: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    row("reaction-sticker-drawn-reaction-wink", "Drawn reaction wink"),
-    row("reaction-sticker-thumb-tap-pop", "Thumb tap pop"),
-    row("reaction-sticker-one-word-reaction", "One-word reaction", { fields: { label: "Wow", detail: "That changes things" } }),
-    row("reaction-sticker-drawn-applause-heart", "Drawn applause heart"),
-    row("reaction-sticker-lightbulb-moment-bolt", "Lightbulb moment bolt"),
-    row("reaction-sticker-raised-eyebrow-eyes", "Raised eyebrow eyes"),
-    row("reaction-sticker-surprise-face", "Surprise face"),
-    row("reaction-sticker-orbiting-idea-star", "Orbiting idea star"),
-    row("reaction-sticker-nudge-sticker", "Nudge sticker"),
+    row("reaction-sticker-drawn-reaction-wink", "Drawn reaction wink", "mint-studio"),
+    row("reaction-sticker-thumb-tap-pop", "Thumb tap pop", "plum-electric"),
+    row("reaction-sticker-one-word-reaction", "One-word reaction", "peach-punch", { fields: { label: "Wow", detail: "That changes things" } }),
+    row("reaction-sticker-drawn-applause-heart", "Drawn applause heart", "mint-studio"),
+    row("reaction-sticker-lightbulb-moment-bolt", "Lightbulb moment bolt", "plum-electric"),
+    row("reaction-sticker-raised-eyebrow-eyes", "Raised eyebrow eyes", "peach-punch"),
+    row("reaction-sticker-surprise-face", "Surprise face", "mint-studio"),
+    row("reaction-sticker-orbiting-idea-star", "Orbiting idea star", "plum-electric"),
+    row("reaction-sticker-nudge-sticker", "Nudge sticker", "peach-punch"),
   ],
 };

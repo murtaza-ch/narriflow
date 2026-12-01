@@ -1,13 +1,15 @@
 import type { GraphicTemplateSpec, MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["handle", "account", "profile", "link"];
 
-const template = (id: string, name: string, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec => ({
+const template = (id: string, name: string, palette: MotionGraphicPaletteId, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec => ({
   id,
   family: "handle-tag",
   variant: id,
   name,
   category: "social",
+  palette,
   keywords: KEYWORDS,
   defaults: { ...(fields ? { fields } : {}), centerX: 50, centerY: 68, scale: 1 },
 });
@@ -37,10 +39,10 @@ export const handleTag: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    template("handle-tag-handle-ribbon", "Handle ribbon"),
-    template("handle-tag-handle-tab-snap", "Handle tab snap"),
-    template("handle-tag-split-colour-handle", "Split colour handle"),
-    template("handle-tag-account-directory", "Account directory", {
+    template("handle-tag-handle-ribbon", "Handle ribbon", "lilac-pop"),
+    template("handle-tag-handle-tab-snap", "Handle tab snap", "night-lime"),
+    template("handle-tag-split-colour-handle", "Split colour handle", "coral-club"),
+    template("handle-tag-account-directory", "Account directory", "mint-studio", {
       account1Platform: "Instagram",
       account1Handle: "@mayamakes",
       account2Platform: "YouTube",
@@ -49,8 +51,8 @@ export const handleTag: MotionGraphicFamilyEntry = {
       account3Handle: "Maya Chen",
       action: "Find me here",
     }),
-    template("handle-tag-link-in-bio-capsule", "Link in bio capsule", { action: "Link in bio" }),
-    template("handle-tag-find-my-handle", "Find my handle", { action: "Search my handle" }),
-    template("handle-tag-clear-follow-chip", "Clear follow chip"),
+    template("handle-tag-link-in-bio-capsule", "Link in bio capsule", "lilac-pop", { action: "Link in bio" }),
+    template("handle-tag-find-my-handle", "Find my handle", "night-lime", { action: "Search my handle" }),
+    template("handle-tag-clear-follow-chip", "Clear follow chip", "coral-club"),
   ],
 };

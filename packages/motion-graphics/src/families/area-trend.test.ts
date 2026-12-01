@@ -14,12 +14,13 @@ import { phases } from "../kit";
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
 const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "area-trend");
 const COMPARE = { point1Compare: "30", point2Compare: "14", point3Compare: "26", point4Compare: "36", point5Compare: "40" };
+/** Colours pinned on every build, so the role rules do not depend on a template's palette. */
 const SECONDARY = "#F59E0B";
 const ACCENT = "#3B82F6";
 
 function pieces(templateId: string, fields: Record<string, string> = {}, toMs = 4000): Piece[] {
   const result = buildMotionGraphic(
-    { id: "g", templateId, centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: {} },
+    { id: "g", templateId, centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: { accent: ACCENT, secondary: SECONDARY } },
     { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs, zBase: 0 },
   );
   if (!result) throw new Error(`no build for ${templateId}`);

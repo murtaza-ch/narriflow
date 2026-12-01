@@ -29,11 +29,12 @@ export const commentCard: MotionGraphicFamilyEntry = {
       variant: "reply-to-comment-classic",
       name: "Reply to comment",
       category: "social",
+      palette: "lemon-ink",
       keywords: ["reply", "comment", "question", "viewer"],
       // OpusClip's card is a white bubble with the context line and the comment only; a typed reply still draws.
       defaults: {
         fields: { reply: "", meta: "Reply to {name}'s comment" },
-        colours: { panel: "#FFFFFF", text: "#161823" },
+        colours: { panel: "#FFFFFF", text: "#111111" },
         centerX: 50,
         centerY: 50,
         scale: 1,
@@ -45,6 +46,7 @@ export const commentCard: MotionGraphicFamilyEntry = {
       variant: "instagram-comment-classic",
       name: "Instagram comment",
       category: "social",
+      palette: "lilac-pop",
       keywords: ["reply", "comment", "question", "viewer"],
       defaults: { fields: { meta: "Replying on Instagram" }, centerX: 50, centerY: 50, scale: 1 },
     },
@@ -54,6 +56,7 @@ export const commentCard: MotionGraphicFamilyEntry = {
       variant: "comment-card-anchored-reply",
       name: "Anchored reply",
       category: "social",
+      palette: "midnight-pool",
       keywords: ["reply", "comment", "question", "viewer"],
       defaults: {
         fields: { name: "Alex", comment: "How did you make this?", reply: "Start with one useful idea.", meta: "Creator reply" },

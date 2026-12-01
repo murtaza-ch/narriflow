@@ -1,13 +1,15 @@
 import type { GraphicTemplateSpec, MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["badge", "award", "availability", "announcement"];
 
-const template = (id: string, name: string, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec => ({
+const template = (id: string, name: string, palette: MotionGraphicPaletteId, fields?: Readonly<Record<string, string>>): GraphicTemplateSpec => ({
   id,
   family: "award-badge",
   variant: id,
   name,
   category: "promo",
+  palette,
   keywords: KEYWORDS,
   defaults: { ...(fields ? { fields } : {}), centerX: 50, centerY: 68, scale: 1 },
 });
@@ -33,8 +35,8 @@ export const awardBadge: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    template("award-badge-award-burst", "Award burst"),
-    template("award-badge-open-for-bookings-sign", "Open-for-bookings sign", { title: "Bookings open", detail: "Creator sessions", tag: "December" }),
-    template("award-badge-limited-seats-ticket", "Limited seats ticket", { title: "Limited seats", detail: "Creator workshop", tag: "12 left" }),
+    template("award-badge-award-burst", "Award burst", "paper-noir"),
+    template("award-badge-open-for-bookings-sign", "Open-for-bookings sign", "night-lime", { title: "Bookings open", detail: "Creator sessions", tag: "December" }),
+    template("award-badge-limited-seats-ticket", "Limited seats ticket", "peach-punch", { title: "Limited seats", detail: "Creator workshop", tag: "12 left" }),
   ],
 };

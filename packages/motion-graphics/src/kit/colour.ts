@@ -32,8 +32,19 @@ export function contrastText(background: string, dark = "#111111", light = "#FFF
   return contrastRatio(background, dark) >= onLight ? dark : light;
 }
 
-/** Secondary text: the text colour pulled `amount` of the way to the panel it sits on. */
-export const mutedText = (text: string, panel: string, amount = 0.38): string => mixColour(text, panel, amount);
+/** Small copy's contrast floor (WCAG AA); 3 is the floor for large copy. */
+export const SMALL_TEXT_CONTRAST = 4.5;
+
+/**
+ * Secondary text: the text colour pulled `amount` of the way to the panel it sits on, but never past
+ * `minContrast` against that panel. A blend that already passes is returned unchanged; one that does not
+ * moves back towards the text colour (in 1% steps) until it passes, at most to the text colour itself.
+ */
+export function mutedText(text: string, panel: string, amount = 0.38, minContrast = SMALL_TEXT_CONTRAST): string {
+  let muted = mixColour(text, panel, amount);
+  for (let step = Math.floor(amount * 100) - 1; step >= 0 && contrastRatio(muted, panel) < minContrast; step -= 1) muted = mixColour(text, panel, step / 100);
+  return muted;
+}
 
 /** A quiet track or divider on `panel`: the panel nudged towards the text colour. */
 export const neutralTrack = (panel: string, text: string, amount = 0.12): string => mixColour(panel, text, amount);

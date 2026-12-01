@@ -28,8 +28,9 @@ export const scoreGauge: MotionGraphicFamilyEntry = {
       variant: "gauge-needle",
       name: "Gauge",
       category: "data",
+      palette: "lemon-ink",
       keywords: ["score", "needle", "dial", "hook"],
-      defaults: { colours: { accent: "#FACC15" }, centerX: 50, centerY: 50, scale: 1 },
+      defaults: { colours: { panel: "#FFF9E6", text: "#191511", accent: "#FACC15" }, centerX: 50, centerY: 50, scale: 1 },
     },
   ],
 };

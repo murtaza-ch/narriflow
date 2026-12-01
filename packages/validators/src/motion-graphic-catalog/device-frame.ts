@@ -1,13 +1,15 @@
 import type { GraphicTemplateSpec, MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["browser", "phone", "demo", "app"];
 
-const template = (id: string, name: string): GraphicTemplateSpec => ({
+const template = (id: string, name: string, palette: MotionGraphicPaletteId): GraphicTemplateSpec => ({
   id,
   family: "device-frame",
   variant: id,
   name,
   category: "promo",
+  palette,
   keywords: KEYWORDS,
   defaults: { centerX: 50, centerY: 50, scale: 1 },
 });
@@ -35,6 +37,6 @@ export const deviceFrame: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    template("device-frame-tiny-browser-demo", "Tiny browser demo"),
+    template("device-frame-tiny-browser-demo", "Tiny browser demo", "mint-studio"),
   ],
 };

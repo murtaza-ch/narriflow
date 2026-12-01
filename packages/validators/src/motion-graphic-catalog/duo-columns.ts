@@ -30,6 +30,7 @@ export const duoColumns: MotionGraphicFamilyEntry = {
       variant: "duo-bar-chart-classic",
       name: "Duo bar chart",
       category: "data",
+      palette: "chalk",
       keywords: ["audience", "compare", "columns", "split"],
       defaults: { colours: { panel: "#404040", text: "#FFFFFF", accent: "#FFFFFF" }, centerX: 50, centerY: 50, scale: 1 },
     },

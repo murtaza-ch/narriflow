@@ -1,14 +1,16 @@
 import type { MotionGraphicFamilyEntry } from "../motion-graphic";
+import type { MotionGraphicPaletteId } from "../motion-graphic-palettes";
 
 const KEYWORDS = ["notification", "comment", "message", "thread"];
 const PLACEMENT = { centerX: 50, centerY: 50, scale: 1 } as const;
 
-const row = (id: string, name: string, fields?: Record<string, string>) => ({
+const row = (id: string, name: string, palette: MotionGraphicPaletteId, fields?: Record<string, string>) => ({
   id,
   family: "notification-stack",
   variant: id,
   name,
   category: "social" as const,
+  palette,
   keywords: KEYWORDS,
   defaults: { ...(fields ? { fields } : {}), ...PLACEMENT },
 });
@@ -44,9 +46,9 @@ export const notificationStack: MotionGraphicFamilyEntry = {
     defaultDurationSec: 5,
   },
   templates: [
-    row("notification-stack-live-comment-stack", "Live comment stack"),
-    row("notification-stack-comment-speech-hook", "Comment speech hook"),
-    row("notification-stack-discussion-card", "Discussion card", {
+    row("notification-stack-live-comment-stack", "Live comment stack", "midnight-pool"),
+    row("notification-stack-comment-speech-hook", "Comment speech hook", "lilac-pop"),
+    row("notification-stack-discussion-card", "Discussion card", "peach-punch", {
       title: "Creator discussion",
       message1Sender: "Maya",
       message1Body: "What makes a useful clip?",
