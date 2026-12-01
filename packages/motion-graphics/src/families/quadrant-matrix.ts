@@ -120,9 +120,31 @@ const dotZone = (c: Ctx, r: number, ring: number, gap: number): DiagramRect => {
   return { x1: c.marker.x - reach, y1: c.marker.y - reach, x2: c.marker.x + reach, y2: c.marker.y + reach };
 };
 
-/** The first of `candidates` whose painted ink keeps out of `zone` (the first when none does). */
+/**
+ * The first of `candidates` whose painted ink keeps out of `zone`. The last candidate must be placed
+ * past the zone by construction (`pastZone`), so it is the answer when no earlier one clears.
+ */
 function clearOf(c: Ctx, block: TextBlock, candidates: readonly DiagramRect[], zone: DiagramRect): DiagramRect {
-  return candidates.find((rect) => !overlaps(paintedRect(c, block, rect), zone)) ?? candidates[0]!;
+  return candidates.find((rect) => !overlaps(paintedRect(c, block, rect), zone)) ?? candidates.at(-1)!;
+}
+
+/** The clearance a stepped-aside axis label keeps past the dot zone, u (no exact-edge placements). */
+const ZONE_CLEAR = 2;
+
+/**
+ * Where `block` goes to paint just past `zone` on one side, by the same painted bounds `clearOf` tests
+ * (box and ink together), `ZONE_CLEAR` beyond its edge: the box's top (y1) above or below it, or its
+ * left (x1) right or left of it.
+ */
+function pastZone(c: Ctx, block: TextBlock, zone: DiagramRect, side: "above" | "below" | "right" | "left"): number {
+  const at = paintedRect(c, block, blockRect(block, 0, 0));
+  const clear = ZONE_CLEAR * c.u;
+  switch (side) {
+    case "above": return zone.y1 - clear - at.y2;
+    case "below": return zone.y2 + clear - at.y1;
+    case "right": return zone.x2 + clear - at.x1;
+    case "left": return zone.x1 - clear - at.x2;
+  }
 }
 
 /** `rect` moved up (`dir` -1) or down (1) until its pop's peak clears every obstacle by `gap`. */
@@ -152,12 +174,6 @@ function popPeak(rect: DiagramRect): DiagramRect {
 function popClearPlacement(candidates: readonly DiagramRect[], obstacles: readonly DiagramRect[], copy: readonly DiagramRect[], bounds: DiagramRect): number {
   const clear = candidates.findIndex((rect) => rectInside(rect, bounds) && !obstacles.some((obstacle) => overlaps(rect, obstacle)) && !copy.some((text) => overlaps(popPeak(rect), text)));
   return clear >= 0 ? clear : clearestPlacement(candidates, obstacles, bounds);
-}
-
-/** A block's painted ink from its first cap top: `top` (negative when the ink rises above the cap) and `bottom`. */
-function inkReach(c: Ctx, block: TextBlock): { readonly top: number; readonly bottom: number } {
-  const ink = blockInk(block, 0, 0, c.measure);
-  return ink ? { top: ink.y1, bottom: ink.y2 } : { top: 0, bottom: 0 };
 }
 
 const titleChip = (c: Ctx, above: number, z: number): Piece[] =>
@@ -375,20 +391,21 @@ function crossAxes(input: GraphicBuildInput): GraphicBuildResult {
   const zone = dotZone(c, r, P.ring * u, P.labelGap * u);
   const xBlock = axisBlock(c, c.texts.xAxis, half - 48 * u);
   const yBlock = axisBlock(c, c.texts.yAxis, half - 48 * u);
-  const xInk = inkReach(c, xBlock);
-  const yInk = inkReach(c, yBlock);
+  // The last of each list clears the zone by construction, so neither label falls back onto the dot.
   const xRect = clearOf(c, xBlock, [
     blockRect(xBlock, half - xBlock.width, -16 * u - xBlock.height),
     blockRect(xBlock, half - xBlock.width, 16 * u),
-    blockRect(xBlock, half - xBlock.width, Math.min(-16 * u - xBlock.height, zone.y1 - xInk.bottom)),
-    blockRect(xBlock, half - xBlock.width, Math.max(16 * u, zone.y2 - xInk.top)),
+    blockRect(xBlock, half - xBlock.width, Math.min(-16 * u - xBlock.height, pastZone(c, xBlock, zone, "above"))),
+    blockRect(xBlock, half - xBlock.width, Math.max(16 * u, pastZone(c, xBlock, zone, "below"))),
   ], zone);
+  const yRight = pastZone(c, yBlock, zone, "right");
+  const yLeft = pastZone(c, yBlock, zone, "left");
   const yRect = clearOf(c, yBlock, [
     blockRect(yBlock, 26 * u, -half + 2 * u),
     blockRect(yBlock, -26 * u - yBlock.width, -half + 2 * u),
-    ...(zone.x2 + yBlock.width <= half ? [blockRect(yBlock, zone.x2, -half + 2 * u)] : []),
-    ...(zone.x1 - yBlock.width >= -half ? [blockRect(yBlock, zone.x1 - yBlock.width, -half + 2 * u)] : []),
-    blockRect(yBlock, 26 * u, Math.max(-half + 2 * u, zone.y2 - yInk.top)),
+    ...(yRight + yBlock.width <= half ? [blockRect(yBlock, yRight, -half + 2 * u)] : []),
+    ...(yLeft >= -half ? [blockRect(yBlock, yLeft, -half + 2 * u)] : []),
+    blockRect(yBlock, 26 * u, Math.max(-half + 2 * u, pastZone(c, yBlock, zone, "below"))),
   ], zone);
   pieces.push(...textIn(c, "xAxis:text", CROSS_Z.label, xBlock, xRect, "end", c.ink, introSpan(ph, 0.46, 0.6)));
   pieces.push(...textIn(c, "yAxis:text", CROSS_Z.label, yBlock, yRect, "start", c.ink, introSpan(ph, 0.46, 0.6)));

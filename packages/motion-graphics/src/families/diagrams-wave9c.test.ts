@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_FALLBACK_FONTS, captionFallbackFontPath, captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
 import { type Box, type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
-import { captionFontFace, motionGraphicTemplates } from "@narriflow/validators";
+import { captionFontFace, cutGraphemes, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { DRAWN_PATH_MAX_CHUNKS, phases } from "../kit";
 import { CAUSE_CHAIN_TIMING } from "./cause-chain";
@@ -150,15 +150,27 @@ describe("quadrant-matrix marker", () => {
     }
   });
 
-  // HarfBuzz as the worker measures: Arabic runs in the Arabic fallback face, everything else in the requested face.
-  const arabicFace = captionFallbackFontPath(CAPTION_FALLBACK_FONTS.find((font) => font.file === "NotoSansArabic-Regular.ttf")!);
+  // HarfBuzz as the worker measures: Arabic, Han and emoji runs in their fallback faces, everything else in the requested face.
+  const fallbackFace = (file: string) => captionFallbackFontPath(CAPTION_FALLBACK_FONTS.find((font) => font.file === file)!);
+  const runFaces = [
+    { script: /\p{Script=Arabic}/u, path: fallbackFace("NotoSansArabic-Regular.ttf") },
+    { script: /\p{Script=Han}/u, path: fallbackFace("NotoSansSC-Regular.otf") },
+    { script: /\p{Extended_Pictographic}/u, path: fallbackFace("NotoEmoji-Regular.ttf") },
+  ];
   const shapedCache = new Map<string, ReturnType<Measure>>();
   const shaped: Measure = (text, face, sizePx, letterSpacingEm) => {
     const key = `${face}|${sizePx}|${letterSpacingEm}|${text}`;
     const hit = shapedCache.get(key);
     if (hit) return hit;
     const font = captionFontFace(face);
-    const runs = (text.match(/[\u0600-\u06FF]+|[^\u0600-\u06FF]+/gu) ?? []).map((part) => shapeCaptionRun(/[\u0600-\u06FF]/u.test(part) ? arabicFace : captionFontFilePath(font.file), part));
+    const faceOf = (char: string) => runFaces.find((run) => run.script.test(char))?.path ?? captionFontFilePath(font.file);
+    const parts: { path: string; text: string }[] = [];
+    for (const char of text) {
+      const path = faceOf(char);
+      if (parts.at(-1)?.path === path) parts.at(-1)!.text += char;
+      else parts.push({ path, text: char });
+    }
+    const runs = parts.map((part) => shapeCaptionRun(part.path, part.text));
     const clusters = runs.reduce((sum, run) => sum + run.clusters.length, 0);
     const metrics = {
       advance: runs.reduce((sum, run) => sum + run.advanceEm, 0) * sizePx + letterSpacingEm * sizePx * Math.max(0, clusters - 1),
@@ -171,17 +183,28 @@ describe("quadrant-matrix marker", () => {
     return metrics;
   };
   const GRID = ["0", "1", "15", "49", "50", "51", "84", "85", "99", "100"];
-  // Every text field at its maximum length, Latin and Arabic (the Arabic set is the re-check's R3 input).
+  // Every text field at its maximum length, Latin, Arabic and CJK with emoji (the Arabic set is the
+  // re-check's R3 input; at markerY 51 the CJK set's dot once covered the stepped-aside horizontal label).
   const ARABIC_MAX = { title: "مرحبا بكم جميعا في هذه القناة الرائعة مر", xAxis: "مرحبا بكم جميعا في ه", yAxis: "مرحبا بكم جميعا في ه", marker: "مرحبا بكم جميعا في هذه ا", quadrant: "مرحبا بكم جميعا في ه" };
+  const cjkCut = (graphemes: number) => cutGraphemes("快速制作短视频的秘诀🎬".repeat(4), graphemes);
+  const CJK_MAX = { title: cjkCut(40), xAxis: cjkCut(20), yAxis: cjkCut(20), marker: cjkCut(24), quadrant: cjkCut(20) };
   const COPY = {
     default: {},
     long: { title: LONG.slice(0, 40), xAxis: LONG.slice(0, 20), yAxis: LONG.slice(0, 20), marker: LONG.slice(0, 24), quadrant: LONG.slice(0, 20) },
     rtl: { xAxis: "الجهد المبذول للفريق", yAxis: "التأثير على المشاهدين", marker: "خطافات أفضل للمقاطع", quadrant: "مكاسب سريعة جدا" },
     arabicMax: ARABIC_MAX,
+    cjkMax: CJK_MAX,
   } as const;
   const hits = (a: Box, b: Box) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+  /**
+   * The painted clearance, px on the 1080 square, an axis label keeps from each mark: from the dot and
+   * the pin it steps aside from, a real gap (an edge placement could otherwise round onto them); from
+   * everything else, no overlap.
+   */
+  const clearance = (mover: string) => (/^(marker:dot|pin)$/u.test(mover) ? 4 : 0);
+  const grown = (box: Box, by: number): Box => ({ x1: box.x1 - by, y1: box.y1 - by, x2: box.x2 + by, y2: box.y2 + by });
 
-  test("the pin, marker, its label and the quadrant label never paint over the axis copy (or Tile grid's axis arrows) through the entrance and the hold, across the grid", () => {
+  test("no axis label (or Tile grid axis arrow) is painted over by the pin, marker dot, marker pill, leader or quadrant label, and each keeps a gap from the dot and pin, through the entrance and the hold, across the grid", () => {
     // The layout is in design units, so one square aspect covers the others.
     const canvas = { width: 1080, height: 1080 };
     for (const template of familyTemplates("quadrant-matrix")) {
@@ -200,7 +223,7 @@ describe("quadrant-matrix marker", () => {
               for (const mover of movers) {
                 const box = pieceBounds(mover, t, shaped);
                 if (!box || box.x2 - box.x1 < 0.5 || box.y2 - box.y1 < 0.5) continue;
-                for (const [id, rest] of axis) if (hits(box, rest)) failures.push(`${name} ${x},${y} ${local(mover)} × ${id} @${Math.round(t)}`);
+                for (const [id, rest] of axis) if (hits(box, grown(rest, clearance(local(mover))))) failures.push(`${name} ${x},${y} ${local(mover)} × ${id} @${Math.round(t)}`);
               }
             }
           }
@@ -220,6 +243,23 @@ describe("quadrant-matrix marker", () => {
       // Painted glyphs, in the hold: the label sits wholly above the horizontal-axis label.
       const lowest = Math.max(...quadrant.map((piece) => pieceBounds(piece, 3000, shaped)!.y2));
       expect([markerX, lowest < xAxis.y1]).toEqual([markerX, true]);
+    }
+  });
+
+  test("Cross axes: a horizontal-axis label the dot would cover steps clear of it, the dot on its typed coordinate (maximum CJK at markerY 51)", () => {
+    const canvas = { width: 1080, height: 1080 };
+    const rest = (piece: Piece, axis: "x" | "y") => piece.track[axis]!.at(-1)![1] as number;
+    for (const markerX of ["84", "85", "99", "100"]) {
+      const { pieces } = buildMotionGraphic({ id: "g", templateId: "quadrant-matrix-cross-axes", centerX: 50, centerY: 45, scale: 1, fields: { ...CJK_MAX, markerX, markerY: "51" }, images: {}, fonts: {}, colours: {} }, { canvas, measure: shaped, fromMs: 0, toMs: 6000, zBase: 0 })!;
+      const find = (key: string) => pieces.find((piece) => local(piece) === key)!;
+      const dot = find("marker:dot");
+      // The plot is 520 u about the card's centre (u = 1 on the 1080 square).
+      expect(rest(dot, "x") - rest(find("card"), "x")).toBeCloseTo(-260 + Number(markerX) * 5.2, 6);
+      expect(rest(dot, "y") - rest(find("card"), "y")).toBeCloseTo(260 - 51 * 5.2, 6);
+      // Painted: the label's glyphs end above the dot at the peak of its pop, with room to spare.
+      const label = pieceBounds(find("xAxis:text:0"), 3000, shaped)!;
+      const peak = Math.min(...Array.from({ length: 60 }, (_, i) => pieceBounds(dot, (i * 1000) / 60, shaped)?.y1 ?? Number.POSITIVE_INFINITY));
+      expect([markerX, peak - label.y2 >= 4]).toEqual([markerX, true]);
     }
   });
 
