@@ -52,6 +52,26 @@ import { doodleCutoutProgram } from "./families/doodle-cutout";
 import { doodlePixelProgram } from "./families/doodle-pixel";
 import { doodleCozyProgram } from "./families/doodle-cozy";
 import { doodleWordProgram } from "./families/doodle-word";
+import { questionOpenerProgram } from "./families/question-opener";
+import { setupPayoffProgram } from "./families/setup-payoff";
+import { contextRibbonProgram } from "./families/context-ribbon";
+import { sourceCitationProgram } from "./families/source-citation";
+import { documentExcerptProgram } from "./families/document-excerpt";
+import { sourceInsetProgram } from "./families/source-inset";
+import { beforeAfterExhibitProgram } from "./families/before-after-exhibit";
+import { studyFindingProgram } from "./families/study-finding";
+import { overlapVennProgram } from "./families/overlap-venn";
+import { decisionForkProgram } from "./families/decision-fork";
+import { feedbackLoopProgram } from "./families/feedback-loop";
+import { hierarchyTreeProgram } from "./families/hierarchy-tree";
+import { quadrantMatrixProgram } from "./families/quadrant-matrix";
+import { causeChainProgram } from "./families/cause-chain";
+import { funnelStagesProgram } from "./families/funnel-stages";
+import { keyComboProgram } from "./families/key-combo";
+import { menuPathProgram } from "./families/menu-path";
+import { ingredientMeasureProgram } from "./families/ingredient-measure";
+import { exerciseSetProgram } from "./families/exercise-set";
+import { matchScoreProgram } from "./families/match-score";
 
 /** Every family program, by family id. A new family is one file in `families/` and one line here. */
 export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new Map(
@@ -109,6 +129,26 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     doodlePixelProgram,
     doodleCozyProgram,
     doodleWordProgram,
+    questionOpenerProgram,
+    setupPayoffProgram,
+    contextRibbonProgram,
+    sourceCitationProgram,
+    documentExcerptProgram,
+    sourceInsetProgram,
+    beforeAfterExhibitProgram,
+    studyFindingProgram,
+    overlapVennProgram,
+    decisionForkProgram,
+    feedbackLoopProgram,
+    hierarchyTreeProgram,
+    quadrantMatrixProgram,
+    causeChainProgram,
+    funnelStagesProgram,
+    keyComboProgram,
+    menuPathProgram,
+    ingredientMeasureProgram,
+    exerciseSetProgram,
+    matchScoreProgram,
   ].map((program) => [program.family, program]),
 );
 

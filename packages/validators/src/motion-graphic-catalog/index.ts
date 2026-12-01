@@ -52,6 +52,26 @@ import { doodleCutout } from "./doodle-cutout";
 import { doodlePixel } from "./doodle-pixel";
 import { doodleCozy } from "./doodle-cozy";
 import { doodleWord } from "./doodle-word";
+import { questionOpener } from "./question-opener";
+import { setupPayoff } from "./setup-payoff";
+import { contextRibbon } from "./context-ribbon";
+import { sourceCitation } from "./source-citation";
+import { documentExcerpt } from "./document-excerpt";
+import { sourceInset } from "./source-inset";
+import { beforeAfterExhibit } from "./before-after-exhibit";
+import { studyFinding } from "./study-finding";
+import { overlapVenn } from "./overlap-venn";
+import { decisionFork } from "./decision-fork";
+import { feedbackLoop } from "./feedback-loop";
+import { hierarchyTree } from "./hierarchy-tree";
+import { quadrantMatrix } from "./quadrant-matrix";
+import { causeChain } from "./cause-chain";
+import { funnelStages } from "./funnel-stages";
+import { keyCombo } from "./key-combo";
+import { menuPath } from "./menu-path";
+import { ingredientMeasure } from "./ingredient-measure";
+import { exerciseSet } from "./exercise-set";
+import { matchScore } from "./match-score";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
@@ -112,4 +132,24 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   doodlePixel,
   doodleCozy,
   doodleWord,
+  questionOpener,
+  setupPayoff,
+  contextRibbon,
+  sourceCitation,
+  documentExcerpt,
+  sourceInset,
+  beforeAfterExhibit,
+  studyFinding,
+  overlapVenn,
+  decisionFork,
+  feedbackLoop,
+  hierarchyTree,
+  quadrantMatrix,
+  causeChain,
+  funnelStages,
+  keyCombo,
+  menuPath,
+  ingredientMeasure,
+  exerciseSet,
+  matchScore,
 ];
