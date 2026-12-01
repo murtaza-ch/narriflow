@@ -19,9 +19,9 @@ const build = (template: GraphicTemplateSpec, toMs: number) =>
 const keyTimes = (piece: Piece) => Object.values(piece.track).flatMap((frames) => (frames ?? []).map((frame) => frame[0]));
 
 describe("doodle-pixel", () => {
-  test("eighteen text-free icons; only the pixel sparkle, star and gem declare hold motion", () => {
-    expect(TEMPLATES).toHaveLength(18);
-    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual(["doodle-pixel-sparkle", "doodle-pixel-star", "doodle-pixel-gem"]);
+  test("twenty-three text-free icons; only the pixel sparkle, star, gem and flame declare hold motion", () => {
+    expect(TEMPLATES).toHaveLength(23);
+    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual(["doodle-pixel-sparkle", "doodle-pixel-star", "doodle-pixel-gem", "doodle-pixel-flame"]);
     expect(Object.keys(DOODLE_PIXEL_DESIGNS).sort()).toEqual(TEMPLATES.map((template) => template.id).sort());
   });
 
@@ -55,6 +55,7 @@ describe("doodle-pixel", () => {
     ["doodle-pixel-sparkle", ["mg:g:r2:accent", "mg:g:r3:accent"]],
     ["doodle-pixel-star", ["mg:g:r2:light", "mg:g:r3:ink", "mg:g:r3:accent", "mg:g:r4:ink", "mg:g:r4:accent"]],
     ["doodle-pixel-gem", ["mg:g:r3:ink", "mg:g:r3:accent", "mg:g:r4:ink", "mg:g:r4:accent"]],
+    ["doodle-pixel-flame", ["mg:g:r3:ink", "mg:g:r3:accent", "mg:g:r4:ink", "mg:g:r4:accent"]],
   ] as const)("%s twinkles only its glints and detached cells, within 0.92..1, each about its own centre", (id, expected) => {
     const ph = decorativePhases(0, 4000);
     const pieces = build(TEMPLATES.find((template) => template.id === id)!, 4000);
@@ -73,6 +74,15 @@ describe("doodle-pixel", () => {
     expect(ons).toHaveLength(3);
     expect(pieces.filter((piece) => piece.fromMs === ons[1]).map((piece) => piece.id)).toEqual(["mg:g:r2:accent"]);
     expect(pieces.filter((piece) => piece.fromMs === ons[2]).map((piece) => piece.id)).toEqual(["mg:g:r3:accent"]);
+  });
+
+  test.each([
+    ["doodle-pixel-clock", ["mg:g:r2:ink", "mg:g:r2:accent"]],
+    ["doodle-pixel-crown", ["mg:g:r3:light"]],
+  ] as const)("%s: the last step lights only its details (hands, gems) over a slot the first step already filled", (id, expected) => {
+    const pieces = build(TEMPLATES.find((template) => template.id === id)!, 4000);
+    const ons = [...new Set(pieces.map((piece) => piece.fromMs))].sort((a, b) => a - b);
+    expect(pieces.filter((piece) => piece.fromMs === ons.at(-1)).map((piece) => piece.id)).toEqual([...expected]);
   });
 
   /**

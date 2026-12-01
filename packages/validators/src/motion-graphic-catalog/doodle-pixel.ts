@@ -18,8 +18,8 @@ const row = (id: string, name: string, accent: Hex, keywords: readonly string[],
 /**
  * Pixel icons (doodles catalogue §4): small icons on an integer design grid (at most 24 × 24), one compound path per colour
  * and grid region (`kit/pixel.ts`). Ink draws the contour and details, accent the fill (with a lighter tint of it for shine
- * and pale bodies). Regions switch on in two or three opaque steps and off in reverse. No text. The pixel sparkle, star and
- * gem declare decorative hold motion (their glints and detached cells twinkle); the other icons hold still.
+ * and pale bodies). Regions switch on in two or three opaque steps and off in reverse. No text. The pixel sparkle, star, gem
+ * and flame declare decorative hold motion (their glints, detached cells and embers twinkle); the other icons hold still.
  */
 export const doodlePixel: MotionGraphicFamilyEntry = {
   family: {
@@ -51,5 +51,10 @@ export const doodlePixel: MotionGraphicFamilyEntry = {
     row("doodle-pixel-hourglass", "Pixel hourglass", "#FF927F", ["hourglass", "time", "wait", "countdown"], 70, 28),
     row("doodle-pixel-battery", "Pixel battery", "#C7F549", ["battery", "charge", "energy", "power"], 70, 28),
     row("doodle-pixel-potion", "Pixel potion", "#D95C93", ["potion", "magic", "flask", "game"], 70, 28),
+    row("doodle-pixel-sword", "Pixel sword", "#63E4EF", ["sword", "quest", "battle", "game"], 70, 28),
+    row("doodle-pixel-key", "Pixel key", "#FFAE86", ["key", "unlock", "secret", "access"], 70, 28),
+    row("doodle-pixel-clock", "Pixel clock", "#C7ACFF", ["clock", "time", "late", "schedule"], 70, 28),
+    row("doodle-pixel-flame", "Pixel flame", "#FF927F", ["fire", "flame", "hot", "lit"], 70, 28, true),
+    row("doodle-pixel-crown", "Pixel crown", "#FFD84D", ["crown", "king", "queen", "winner"], 70, 28),
   ],
 };
