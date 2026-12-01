@@ -312,7 +312,8 @@ function winPennant(input: GraphicBuildInput): GraphicBuildResult {
   const left = -(w + 16) / 2 + 8;
   const px = left + 6;
   const pieces: Piece[] = [];
-  // The pole grows up from its foot.
+  // The pole grows up from its foot: a panel-coloured staff in an ink contour, like the badge, so its exposed ends
+  // read on dark footage (the fill) and on light footage (the contour).
   const poleIn = introSpan(ph, 0, 0.3);
   const poleOut = outroSpan(ph, 0.62, 0.9);
   const [footX, footY] = at(c, left, 86);
@@ -320,7 +321,8 @@ function winPennant(input: GraphicBuildInput): GraphicBuildResult {
     id: "pole",
     z: 1,
     path: polygonPath(local(c, [[-6, -168], [6, -168], [6, 0], [-6, 0]])),
-    fill: c.ink,
+    fill: c.panel,
+    stroke: { width: 4.5, colour: c.ink },
     track: { x: [[poleIn.startMs, footX]], y: [[poleIn.startMs, footY]], sy: [[poleIn.startMs, 0], [end(poleIn), 1, "outQuint"], [poleOut.startMs, 1], [end(poleOut), 0, "in"]] },
   }));
   // The swallowtail pennant wipes out from the pole and retracts into it.
