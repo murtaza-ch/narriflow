@@ -18,8 +18,10 @@ import { translatePath } from "../kit/sticker";
  * (a bubble's dots, an envelope's flap), so an icon never shows holes while it assembles. The main silhouette is always a
  * fill (accent or light) inside an ink contour, never ink: an ink body vanishes on dark footage.
  *
- * Motion (recipe X): the regions switch on one after another, about 90 ms apart, with no interpolation, and off in reverse.
- * The hold is still, except the pixel sparkle (declared decorative): its two glints twinkle about their own centres.
+ * Motion (recipe X): the regions switch on in two or three steps, about 90 ms apart, with no interpolation, and off in
+ * reverse; regions that share a step (`steps`) differ only to twinkle apart. The hold is still, except the rows declared
+ * decorative: the pixel sparkle's two glints, the pixel star's glint and two detached cells, and the pixel gem's two sparkle
+ * cells twinkle about their own centres.
  */
 
 /** Light: the accent's lighter tint. */
@@ -35,6 +37,8 @@ interface PixelDesign {
   readonly region: (row: number, column: number, colour: string) => number;
   /** The colour a later region's cell shows in the first region, before its own region arrives. */
   readonly underpaint?: (row: number, column: number) => "1" | "2" | "3" | null;
+  /** The reveal step (0, 1, 2) of each region, when regions share one: by default each region is its own step. */
+  readonly steps?: Readonly<Record<number, number>>;
   /** Regions that twinkle during the hold about their own centres, with each one's delay, ms. */
   readonly twinkle?: Readonly<Record<number, number>>;
 }
@@ -211,6 +215,236 @@ const DESIGNS: Readonly<Record<string, PixelDesign>> = {
     region: (row, column) => ((row >= 1 && row <= 4 && column >= 4 && column <= 10) || (row >= 7 && row <= 13 && column >= 2 && column <= 13) ? 2 : 1),
     underpaint: () => "3",
   },
+  "doodle-pixel-star": {
+    cell: 11,
+    grid: [
+      "..............1....",
+      ".............121...",
+      ".......1......1....",
+      "......121..........",
+      "......121..........",
+      ".....12321.........",
+      ".1111122211111.....",
+      "122222222222221....",
+      ".1222222222221.....",
+      "..12222222221......",
+      "...122222221.....1.",
+      "...122222221....121",
+      "..12222122221....1.",
+      ".122221.122221.....",
+      ".12221...12221.....",
+      "12211.....11221....",
+      ".11.........11.....",
+    ],
+    // The star, then its glint and the two detached cells together; each of those three twinkles about its own centre.
+    region: (row, column, colour) => (column >= 16 ? 4 : row <= 2 && column >= 13 ? 3 : colour === "3" ? 2 : 1),
+    steps: { 1: 0, 2: 1, 3: 1, 4: 1 },
+    underpaint: (row, column) => (row === 5 && column === 8 ? "2" : null),
+    twinkle: { 2: 0, 3: 100, 4: 200 },
+  },
+  "doodle-pixel-bell": {
+    cell: 10,
+    grid: [
+      "..........1..........",
+      "11.......121.......11",
+      "121.....12221.....121",
+      ".121...1322221...121.",
+      "..11..132222221..11..",
+      "......132222221......",
+      "......122222221......",
+      "......122222221......",
+      ".....12222222221.....",
+      "....1222222222221....",
+      "....1333333333331....",
+      ".....11111111111.....",
+      ".........121.........",
+      "..........1..........",
+    ],
+    // The bell, then its clapper and the two ring ticks.
+    region: (row, column) => (row >= 12 || column <= 3 || column >= 17 ? 2 : 1),
+  },
+  "doodle-pixel-bulb": {
+    cell: 11,
+    grid: [
+      "........1........",
+      ".......121.......",
+      ".......121.......",
+      "11......1......11",
+      "121...........121",
+      ".121.........121.",
+      "..11..11111..11..",
+      ".....1222221.....",
+      "....122222221....",
+      "...12322222221...",
+      "...13222222221...",
+      "...13221112221...",
+      "...12221212221...",
+      "....122121221....",
+      ".....1212121.....",
+      ".....1333331.....",
+      "......11111......",
+      ".....1333331.....",
+      "......13331......",
+      ".......111.......",
+    ],
+    // The bulb, then the three rays.
+    region: (row, column) => (row <= 3 || (row <= 6 && (column <= 4 || column >= 12)) ? 2 : 1),
+  },
+  "doodle-pixel-trophy": {
+    cell: 12,
+    grid: [
+      "...11111111111...",
+      "11113333333331111",
+      "12213222222221221",
+      "12113222222221121",
+      "12113222222221121",
+      "12212222222221221",
+      ".111222222222111.",
+      "....122222221....",
+      ".....1222221.....",
+      "......12221......",
+      ".......121.......",
+      ".......121.......",
+      ".....1111111.....",
+      ".....1222221.....",
+      "...11111111111...",
+      "...13333333331...",
+      "...11111111111...",
+    ],
+    // The two-step base and stem, then the cup with its handles.
+    region: (row) => (row >= 10 ? 1 : 2),
+  },
+  "doodle-pixel-bolt": {
+    cell: 13,
+    grid: [
+      ".......11111.",
+      "......1322221",
+      ".....1322221.",
+      "....1322221..",
+      "...132222111.",
+      "..12222222221",
+      "..12222222221",
+      "...111122221.",
+      ".....122221..",
+      ".....12221...",
+      "....12221....",
+      "....1221.....",
+      "...1221......",
+      "...121.......",
+      "....1........",
+    ],
+    // The upper band and jog, then the spike down to the tip.
+    region: (row) => (row <= 6 ? 1 : 2),
+  },
+  "doodle-pixel-note": {
+    cell: 13,
+    grid: [
+      ".........1111.",
+      ".....111122221",
+      "....1222222221",
+      "....1222221121",
+      "....121111.121",
+      "....121....121",
+      "....121....121",
+      "....121...1121",
+      "...1121..13221",
+      "..13221.122221",
+      ".122221.12221.",
+      ".12221...111..",
+      "..111.........",
+    ],
+    // The two heads, then the stems and the beam.
+    region: (row) => (row >= 7 ? 1 : 2),
+  },
+  "doodle-pixel-gem": {
+    cell: 11,
+    grid: [
+      ".1................",
+      "121.............1.",
+      ".1....1111111..121",
+      ".....133222221..1.",
+      "....13332222231...",
+      "....11111111111...",
+      "...1322222222221..",
+      "....13222222221...",
+      ".....132222221....",
+      "......1322221.....",
+      ".......13221......",
+      "........121.......",
+      ".........1........",
+    ],
+    // The pavilion, then the crown and girdle, then the two sparkle cells, which twinkle about their own centres.
+    region: (row, column) => (column <= 2 && row <= 2 ? 3 : column >= 15 && row <= 3 ? 4 : row <= 5 ? 2 : 1),
+    steps: { 1: 0, 2: 1, 3: 2, 4: 2 },
+    twinkle: { 3: 0, 4: 160 },
+  },
+  "doodle-pixel-hourglass": {
+    cell: 11,
+    grid: [
+      ".1111111111111.",
+      "122222222222221",
+      "122222222222221",
+      ".1111111111111.",
+      ".1333333333331.",
+      ".1333333333331.",
+      "..13333333331..",
+      "...133333331...",
+      "....1332331....",
+      ".....13231.....",
+      "....1332331....",
+      "...133323331...",
+      "..13332223331..",
+      ".1332222222331.",
+      ".1222222222221.",
+      ".1111111111111.",
+      "122222222222221",
+      "122222222222221",
+      ".1111111111111.",
+    ],
+    // The caps and glass, then the sand (empty glass until it arrives).
+    region: (row, _column, colour) => (colour === "2" && row >= 4 && row <= 15 ? 2 : 1),
+    underpaint: () => "3",
+  },
+  "doodle-pixel-battery": {
+    cell: 10,
+    grid: [
+      ".1111111111111111....",
+      "133333333333333331...",
+      "13222232222322223111.",
+      "132222322223222231221",
+      "132222322223222231221",
+      "132222322223222231221",
+      "13222232222322223111.",
+      "133333333333333331...",
+      ".1111111111111111....",
+    ],
+    // The shell with its first charge bar, then the second bar, then the third (an empty slot until each lights).
+    region: (_row, column, colour) => (colour !== "2" || column >= 17 ? 1 : column >= 12 ? 3 : column >= 7 ? 2 : 1),
+    underpaint: () => "3",
+  },
+  "doodle-pixel-potion": {
+    cell: 12,
+    grid: [
+      ".....11111.....",
+      "....1333331....",
+      "....1333331....",
+      ".....11111.....",
+      ".....13331.....",
+      "....1133311....",
+      "...133333331...",
+      "..13333333331..",
+      ".1332222222331.",
+      ".1322222232221.",
+      ".1222322222221.",
+      ".1222222222221.",
+      "..12222222221..",
+      "...122222221...",
+      "....1111111....",
+    ],
+    // The flask with its liquid, then the cork, then the two bubbles.
+    region: (row, column, colour) => (row <= 2 ? 2 : colour === "3" && row >= 9 && column >= 4 && column <= 10 ? 3 : 1),
+    underpaint: (row) => (row >= 9 ? "2" : null),
+  },
 };
 
 /** Every rectangle of a `pixelPaths` path grown by `by` px per side (they then overlap, which a nonzero fill paints once). */
@@ -293,9 +527,12 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
   const regions = regionsOf(design);
   const pieces: ShapePiece[] = [];
   const twinkling: { ids: Set<string>; delayMs: number }[] = [];
+  const stepOf = (region: number) => design.steps?.[region] ?? regions.indexOf(region);
+  const lastStep = Math.max(...regions.map(stepOf));
   regions.forEach((region, order) => {
-    const fromMs = introAt(ph, 0.25 + 0.22 * order);
-    const toMs = outroAt(ph, 0.2 + 0.3 * (regions.length - 1 - order));
+    const step = stepOf(region);
+    const fromMs = introAt(ph, 0.25 + 0.22 * step);
+    const toMs = outroAt(ph, 0.2 + 0.3 * (lastStep - step));
     const twinkle = design.twinkle?.[region];
     // A twinkling region pivots on its own centre; the rest on the icon's.
     const pivot = twinkle !== undefined ? regionCentre(design, region) : { x: columns / 2, y: rows / 2 };

@@ -19,9 +19,9 @@ const build = (template: GraphicTemplateSpec, toMs: number) =>
 const keyTimes = (piece: Piece) => Object.values(piece.track).flatMap((frames) => (frames ?? []).map((frame) => frame[0]));
 
 describe("doodle-pixel", () => {
-  test("eight text-free icons; only the pixel sparkle declares hold motion", () => {
-    expect(TEMPLATES).toHaveLength(8);
-    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual(["doodle-pixel-sparkle"]);
+  test("eighteen text-free icons; only the pixel sparkle, star and gem declare hold motion", () => {
+    expect(TEMPLATES).toHaveLength(18);
+    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual(["doodle-pixel-sparkle", "doodle-pixel-star", "doodle-pixel-gem"]);
     expect(Object.keys(DOODLE_PIXEL_DESIGNS).sort()).toEqual(TEMPLATES.map((template) => template.id).sort());
   });
 
@@ -51,13 +51,28 @@ describe("doodle-pixel", () => {
     }
   });
 
-  test("the pixel sparkle twinkles only its two glints, within 0.92..1", () => {
+  test.each([
+    ["doodle-pixel-sparkle", ["mg:g:r2:accent", "mg:g:r3:accent"]],
+    ["doodle-pixel-star", ["mg:g:r2:light", "mg:g:r3:ink", "mg:g:r3:accent", "mg:g:r4:ink", "mg:g:r4:accent"]],
+    ["doodle-pixel-gem", ["mg:g:r3:ink", "mg:g:r3:accent", "mg:g:r4:ink", "mg:g:r4:accent"]],
+  ] as const)("%s twinkles only its glints and detached cells, within 0.92..1, each about its own centre", (id, expected) => {
     const ph = decorativePhases(0, 4000);
-    const pieces = build(TEMPLATES.find((template) => template.id === "doodle-pixel-sparkle")!, 4000);
+    const pieces = build(TEMPLATES.find((template) => template.id === id)!, 4000);
     const scales = (piece: Piece) => Array.from({ length: 160 }, (_, k) => evaluatePiece(piece, ph.introEnd + k * 20).sx);
-    const twinkling = pieces.filter((piece) => scales(piece).some((sx) => sx < 0.999)).map((piece) => piece.id);
-    expect(twinkling).toEqual(["mg:g:r2:accent", "mg:g:r3:accent"]);
+    const twinkling = pieces.filter((piece) => scales(piece).some((sx) => sx < 0.999));
+    expect(twinkling.map((piece) => piece.id)).toEqual([...expected]);
     for (const piece of pieces) for (const sx of scales(piece)) expect(sx >= 0.92 - 1e-9 && sx <= 1 + 1e-9).toBe(true);
+    // Each twinkling region pivots on its own centre, so no two regions share a pivot.
+    const pivots = new Set(twinkling.map((piece) => `${piece.id.split(":")[2]}@${evaluatePiece(piece, ph.introEnd).x},${evaluatePiece(piece, ph.introEnd).y}`));
+    expect(new Set([...pivots].map((key) => key.split("@")[1])).size).toBe(new Set(twinkling.map((piece) => piece.id.split(":")[2])).size);
+  });
+
+  test("the pixel battery lights its three charge bars in steps: shell with one bar, then the second, then the third", () => {
+    const pieces = build(TEMPLATES.find((template) => template.id === "doodle-pixel-battery")!, 4000);
+    const ons = [...new Set(pieces.map((piece) => piece.fromMs))].sort((a, b) => a - b);
+    expect(ons).toHaveLength(3);
+    expect(pieces.filter((piece) => piece.fromMs === ons[1]).map((piece) => piece.id)).toEqual(["mg:g:r2:accent"]);
+    expect(pieces.filter((piece) => piece.fromMs === ons[2]).map((piece) => piece.id)).toEqual(["mg:g:r3:accent"]);
   });
 
   /**

@@ -18,8 +18,8 @@ const row = (id: string, name: string, accent: Hex, keywords: readonly string[],
 /**
  * Pixel icons (doodles catalogue §4): small icons on an integer design grid (at most 24 × 24), one compound path per colour
  * and grid region (`kit/pixel.ts`). Ink draws the contour and details, accent the fill (with a lighter tint of it for shine
- * and pale bodies). Regions switch on in two or three opaque steps and off in reverse. No text. Only the pixel sparkle
- * declares decorative hold motion (its two glints twinkle); the other icons hold still.
+ * and pale bodies). Regions switch on in two or three opaque steps and off in reverse. No text. The pixel sparkle, star and
+ * gem declare decorative hold motion (their glints and detached cells twinkle); the other icons hold still.
  */
 export const doodlePixel: MotionGraphicFamilyEntry = {
   family: {
@@ -41,5 +41,15 @@ export const doodlePixel: MotionGraphicFamilyEntry = {
     row("doodle-pixel-bubble", "Pixel bubble", "#C7ACFF", ["speech", "bubble", "chat", "typing"], 70, 28),
     row("doodle-pixel-pointer", "Pixel pointer", "#1F9A54", ["arrow", "pointer", "right", "next"], 50, 45),
     row("doodle-pixel-save-disc", "Save disc", "#63E4EF", ["save", "floppy", "disk", "retro"], 70, 28),
+    row("doodle-pixel-star", "Pixel star", "#F5E779", ["star", "favorite", "shine", "win"], 70, 28, true),
+    row("doodle-pixel-bell", "Pixel bell", "#FF9AC5", ["bell", "notification", "subscribe", "alert"], 70, 28),
+    row("doodle-pixel-bulb", "Pixel bulb", "#FFD84D", ["idea", "bulb", "light", "tip"], 70, 28),
+    row("doodle-pixel-trophy", "Pixel trophy", "#FFAE86", ["trophy", "win", "award", "champion"], 70, 28),
+    row("doodle-pixel-bolt", "Pixel bolt", "#C7F549", ["lightning", "bolt", "energy", "fast"], 70, 28),
+    row("doodle-pixel-note", "Pixel note", "#C7ACFF", ["music", "note", "song", "audio"], 70, 28),
+    row("doodle-pixel-gem", "Pixel gem", "#63E4EF", ["gem", "diamond", "jewel", "rare"], 70, 28, true),
+    row("doodle-pixel-hourglass", "Pixel hourglass", "#FF927F", ["hourglass", "time", "wait", "countdown"], 70, 28),
+    row("doodle-pixel-battery", "Pixel battery", "#C7F549", ["battery", "charge", "energy", "power"], 70, 28),
+    row("doodle-pixel-potion", "Pixel potion", "#D95C93", ["potion", "magic", "flask", "game"], 70, 28),
   ],
 };
