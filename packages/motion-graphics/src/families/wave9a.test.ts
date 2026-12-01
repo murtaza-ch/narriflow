@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { Measure, Piece } from "@narriflow/caption-scene";
-import { motionGraphicTemplates } from "@narriflow/validators";
+import { CAPTION_FALLBACK_FONTS, captionFallbackFontPath, captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
+import { type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
+import { captionFontFace, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { contrastRatio, phases } from "../kit";
 import { CONTEXT_RIBBON_TIMING } from "./context-ribbon";
@@ -173,5 +174,55 @@ describe("wave 9 titles and evidence families", () => {
     const ys = (path: typeof withTab) => path.flatMap((command) => (command[0] === "L" ? [command[2]] : []));
     expect(Math.min(...ys(withTab))).toBeCloseTo(-50, 6);
     expect(Math.max(...ys(plain))).toBeCloseTo(200, 6);
+  });
+});
+
+/** HarfBuzz as the worker measures: Arabic runs in the Arabic fallback face, everything else in the requested face. */
+const ARABIC_FACE = captionFallbackFontPath(CAPTION_FALLBACK_FONTS.find((font) => font.file === "NotoSansArabic-Regular.ttf")!);
+const shaped: Measure = (text, face, sizePx, letterSpacingEm) => {
+  const font = captionFontFace(face);
+  const runs = (text.match(/[\u0600-\u06FF]+|[^\u0600-\u06FF]+/gu) ?? []).map((part) => shapeCaptionRun(/[\u0600-\u06FF]/u.test(part) ? ARABIC_FACE : captionFontFilePath(font.file), part));
+  const clusters = runs.reduce((sum, run) => sum + run.clusters.length, 0);
+  return {
+    advance: runs.reduce((sum, run) => sum + run.advanceEm, 0) * sizePx + letterSpacingEm * sizePx * Math.max(0, clusters - 1),
+    inkTop: -Math.max(0, ...runs.map((run) => run.inkTopEm)) * sizePx,
+    inkBottom: Math.max(0, ...runs.map((run) => run.inkBottomEm)) * sizePx,
+    ascent: font.ascent * sizePx,
+    descent: font.descent * sizePx,
+  };
+};
+
+describe("study-finding-big-result result clearance (real HarfBuzz measurement)", () => {
+  const ARABIC_FINDING = "من المشاهدين شاهدوا حتى النهاية عندما سمى الخطاف المكافأة";
+  test.each([
+    ["a short Arabic result over the default finding", { result: "نصفهم" }],
+    ["a short Arabic result over an Arabic finding", { result: "نصفهم", finding: ARABIC_FINDING, sample: "١٢٠٠ مقطع", source: "اختبار ٢٠٢٦" }],
+    ["a short Arabic result with no finding, over the footer", { result: "نصفهم", finding: "" }],
+    ["a Latin result with descenders", { result: "majority" }],
+    ["the defaults", {}],
+  ] as const)("%s keeps a positive gap below the result's painted ink, through its pop and the hold", (_name, fields) => {
+    for (const canvas of [CANVAS, { width: 1080, height: 1080 }, { width: 1920, height: 1080 }]) {
+      const u = Math.min(canvas.width, canvas.height) / 1080;
+      for (const toMs of [1000, 4000]) {
+        const ph = phases(0, toMs, STUDY_FINDING_TIMING);
+        const built = buildMotionGraphic({ id: "g", templateId: "study-finding-big-result", centerX: 50, centerY: 50, scale: 1, fields, images: {}, fonts: {}, colours: {} }, { canvas, measure: shaped, fromMs: 0, toMs, zBase: 0 })!;
+        const result = built.pieces.filter((piece) => local(piece).startsWith("result:"));
+        const below = built.pieces.filter((piece) => /^(finding|divider|sample|source)/u.test(local(piece)));
+        expect(result.length).toBeGreaterThan(0);
+        let closest = Number.POSITIVE_INFINITY;
+        // Every 60 fps frame from the first through the hold (the result pops while the finding fades in).
+        for (let t = 0; t < ph.outroStart; t += 1000 / 60) {
+          for (const piece of result) {
+            const ink = pieceBounds(piece, t, shaped);
+            if (!ink || ink.x2 - ink.x1 < 0.5) continue;
+            for (const other of below) {
+              const box = pieceBounds(other, t, shaped);
+              if (box && box.x2 - box.x1 >= 0.5 && box.x1 < ink.x2 && ink.x1 < box.x2) closest = Math.min(closest, box.y1 - ink.y2);
+            }
+          }
+        }
+        expect([canvas.width, toMs, closest >= 10 * u]).toEqual([canvas.width, toMs, true]);
+      }
+    }
   });
 });

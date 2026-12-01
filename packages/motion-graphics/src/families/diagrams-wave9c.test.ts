@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
-import { motionGraphicTemplates } from "@narriflow/validators";
+import { CAPTION_FALLBACK_FONTS, captionFallbackFontPath, captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
+import { type Box, type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
+import { captionFontFace, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { DRAWN_PATH_MAX_CHUNKS, phases } from "../kit";
 import { CAUSE_CHAIN_TIMING } from "./cause-chain";
@@ -147,6 +148,77 @@ describe("quadrant-matrix marker", () => {
         expect([template.id, x, y, pill.x1 >= card.x1 && pill.x2 <= card.x2 && pill.y1 >= card.y1 && pill.y2 <= card.y2]).toEqual([template.id, x, y, true]);
       }
     }
+  });
+
+  // HarfBuzz as the worker measures: Arabic runs in the Arabic fallback face, everything else in the requested face.
+  const arabicFace = captionFallbackFontPath(CAPTION_FALLBACK_FONTS.find((font) => font.file === "NotoSansArabic-Regular.ttf")!);
+  const shapedCache = new Map<string, ReturnType<Measure>>();
+  const shaped: Measure = (text, face, sizePx, letterSpacingEm) => {
+    const key = `${face}|${sizePx}|${letterSpacingEm}|${text}`;
+    const hit = shapedCache.get(key);
+    if (hit) return hit;
+    const font = captionFontFace(face);
+    const runs = (text.match(/[\u0600-\u06FF]+|[^\u0600-\u06FF]+/gu) ?? []).map((part) => shapeCaptionRun(/[\u0600-\u06FF]/u.test(part) ? arabicFace : captionFontFilePath(font.file), part));
+    const clusters = runs.reduce((sum, run) => sum + run.clusters.length, 0);
+    const metrics = {
+      advance: runs.reduce((sum, run) => sum + run.advanceEm, 0) * sizePx + letterSpacingEm * sizePx * Math.max(0, clusters - 1),
+      inkTop: -Math.max(0, ...runs.map((run) => run.inkTopEm)) * sizePx,
+      inkBottom: Math.max(0, ...runs.map((run) => run.inkBottomEm)) * sizePx,
+      ascent: font.ascent * sizePx,
+      descent: font.descent * sizePx,
+    };
+    shapedCache.set(key, metrics);
+    return metrics;
+  };
+  const GRID = ["0", "1", "15", "49", "50", "51", "85", "99", "100"];
+  const COPY = {
+    default: {},
+    long: { title: LONG.slice(0, 40), xAxis: LONG.slice(0, 20), yAxis: LONG.slice(0, 20), marker: LONG.slice(0, 24), quadrant: LONG.slice(0, 20) },
+    rtl: { xAxis: "الجهد المبذول للفريق", yAxis: "التأثير على المشاهدين", marker: "خطافات أفضل للمقاطع", quadrant: "مكاسب سريعة جدا" },
+  } as const;
+  const hits = (a: Box, b: Box) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+
+  test("the pin, marker, its label and the quadrant label never paint over the axis copy (or Tile grid's axis arrows) at any frame, across the grid", () => {
+    // The layout is in design units, so one square aspect covers the others.
+    const canvas = { width: 1080, height: 1080 };
+    for (const template of familyTemplates("quadrant-matrix")) {
+      const failures: string[] = [];
+      for (const [name, copy] of Object.entries(COPY)) {
+        for (const x of GRID) {
+          for (const y of GRID) {
+            const built = buildMotionGraphic({ id: "g", templateId: template.id, centerX: 50, centerY: 45, scale: 1, fields: { ...copy, markerX: x, markerY: y }, images: {}, fonts: {}, colours: {} }, { canvas, measure: shaped, fromMs: 0, toMs: 6000, zBase: 0 })!;
+            const ph = phases(0, 6000, QUADRANT_MATRIX_TIMING);
+            const axis = built.pieces
+              .filter((piece) => /^(xAxis|yAxis):text/u.test(local(piece)) || (template.id === "quadrant-matrix-tile-grid" && local(piece).startsWith("axis:")))
+              .map((piece) => [local(piece), pieceBounds(piece, ph.introEnd + 1, shaped)!] as const);
+            const movers = built.pieces.filter((piece) => /^(pin|marker|quadrant:text|leader)/u.test(local(piece)));
+            for (let t = 0; t <= ph.introEnd + 1; t += 1000 / 60) {
+              for (const mover of movers) {
+                const box = pieceBounds(mover, t, shaped);
+                if (!box || box.x2 - box.x1 < 0.5 || box.y2 - box.y1 < 0.5) continue;
+                for (const [id, rest] of axis) if (hits(box, rest)) failures.push(`${name} ${x},${y} ${local(mover)} × ${id} @${Math.round(t)}`);
+              }
+            }
+          }
+        }
+      }
+      expect([template.id, [...new Set(failures.map((failure) => failure.replace(/ @\d+$/u, "")))]]).toEqual([template.id, []]);
+    }
+  });
+
+  test("Tile grid's pin keeps its tip on the coordinate, hanging from it near the top edge", () => {
+    const rest = (piece: Piece, axis: "x" | "y") => piece.track[axis]!.at(-1)![1] as number;
+    const pin = (y: string) => {
+      const pieces = build("quadrant-matrix-tile-grid", { markerX: "40", markerY: y }).pieces;
+      const piece = pieces.find((candidate) => local(candidate) === "pin")!;
+      const card = pieces.find((candidate) => local(candidate) === "card")!;
+      const ys = piece.kind === "shape" ? piece.path.flatMap((command) => (command[0] === "Z" ? [] : [command[2]])) : [];
+      return { x: rest(piece, "x") - rest(card, "x"), y: rest(piece, "y") - rest(card, "y"), headAbove: Math.min(...ys) < -1 };
+    };
+    // The tip moves exactly with the coordinate whichever way the pin points.
+    expect(pin("100").x).toBeCloseTo(pin("80").x, 6);
+    expect(pin("80").y - pin("100").y).toBeCloseTo(pin("60").y - pin("80").y, 6);
+    expect([pin("80").headAbove, pin("100").headAbove]).toEqual([true, false]);
   });
 
   test("a blank marker label or quadrant label draws none", () => {

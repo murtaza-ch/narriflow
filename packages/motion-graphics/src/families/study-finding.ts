@@ -25,6 +25,7 @@ import {
   wholeWordBlock,
 } from "../kit";
 import { at, beatEnd, capOf, centreOn, clipped, fadeInTurn, filled, grouped, inkHeight, type Pt, rectAbout, shapePiece, still, textPieces } from "../kit/compose";
+import { lineInk, POP_PEAK } from "../kit/painted";
 
 /**
  * study-finding: one authored result with its sample and source (families-2.md §57). `result` is text,
@@ -165,14 +166,21 @@ function bigResult(input: GraphicBuildInput): GraphicBuildResult {
   const x2 = W - P.padX * u;
   // Lay out from the top, then size the card around it.
   const resultTop = P.padY * u;
-  const findingTop = resultTop + result.height + gap - (result.lines.length > 0 ? result.sizePx * 0.12 : 0);
-  const footTop = findingTop + finding.height + (hasFoot && (result.lines.length > 0 || finding.lines.length > 0) ? P.footGap * u : 0);
+  const resultPivot = { x: x1, y: resultTop + capOf(result) };
+  // The result pops about its baseline, so while the finding fades in its painted descent reaches
+  // `POP_PEAK` times as far below; a fallback script (Arabic) descends well past the box's allowance.
+  const resultFloor = result.lines.length > 0 ? resultPivot.y + POP_PEAK * Math.max(0, lineInk(result, 0, c.measure).bottom) : resultTop;
+  const designedTop = resultTop + result.height + gap - (result.lines.length > 0 ? result.sizePx * 0.12 : 0);
+  // The finding's painted top keeps a gap below that floor.
+  const findingTop = gap > 0 ? Math.max(designedTop, resultFloor + gap - (finding.lines[0]!.baseline + lineInk(finding, 0, c.measure).top)) : designedTop;
+  const designedFoot = findingTop + finding.height + (hasFoot && (result.lines.length > 0 || finding.lines.length > 0) ? P.footGap * u : 0);
+  const footTop = hasFoot && result.lines.length > 0 ? Math.max(designedFoot, resultFloor + P.gap * u) : designedFoot;
   const foot = footer(c, x1, x2, footTop, BIG_Z.text, { divider: introSpan(ph, 0.66, 0.86), copy: introSpan(ph, 0.78, 1), exit: outroSpan(ph, 0, 0.35) });
   const H = Math.max(160 * u, footTop + foot.height + P.padY * u);
   pieces.push(shapePiece(ph, { id: "card", z: BIG_Z.card, path: rectAbout(W, H, P.radius * u), fill: c.panel, shadowU: u, track: cardTrack(c, { x: W / 2, y: H / 2 }, introSpan(ph, 0, 0.34), outroSpan(ph, 0.45, 0.95)) }));
   if (result.lines.length > 0) {
     const pieceSet = textPieces(ph, result, { id: "result", z: BIG_Z.text, x1, x2: x1 + result.width, top: resultTop, fill: c.accentInk, language: c.language });
-    pieces.push(...popGroup(pieceSet, { x: x1, y: resultTop + capOf(result) }, introSpan(ph, 0.3, 0.62), outroSpan(ph, 0.1, 0.45)));
+    pieces.push(...popGroup(pieceSet, resultPivot, introSpan(ph, 0.3, 0.62), outroSpan(ph, 0.1, 0.45)));
   }
   pieces.push(...fadeInTurn(textPieces(ph, finding, { id: "finding", z: BIG_Z.text, x1, x2: x1 + finding.width, top: findingTop, fill: c.ink, language: c.language }), introSpan(ph, 0.5, 0.76), outroSpan(ph, 0, 0.4), 8 * u));
   pieces.push(...foot.pieces);

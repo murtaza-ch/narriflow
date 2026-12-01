@@ -2,22 +2,24 @@ import { arcPath, ellipsePath, type Measure, type PathCmd, type Piece, type Shap
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import { type Beat, contrastText, type GraphicFace, graphicFace, introSpan, mixColour, moveTrack, mutedText, neutralTrack, outroSpan, type Phases, phases, popOpaque, readableOn, shrinkOpaque, type TextAlign, type TextBlock, textBlock } from "../kit";
 import { blockLines, centreOnRestBox, connector, type DiagramRect, type DiagramWindow, diagramTitle, growRect, nodeCard, rectAround, rectExit } from "../kit/diagram";
-import { clearestPlacement, physicalAlign } from "../kit/diagram-layout";
+import { clearestPlacement, physicalAlign, rectInside } from "../kit/diagram-layout";
 import { wholeWordBlock } from "../kit/fit";
+import { blockInk, POP_PEAK } from "../kit/painted";
 
 /**
  * quadrant-matrix: two axes, four regions and one marked example (families-2.md §62). The marker sits
  * at (markerX, markerY), each clamped to 0–100 across and up the plot; `quadrant` labels the quadrant
  * that holds it. The marker's label and the quadrant label each take the first of their candidate
  * places that stays inside the plot and clears the axis labels and each other, so they flip side near
- * an edge and never cover the axis copy.
+ * an edge and never cover the axis copy; an axis label steps aside from a marker that would cover it.
  *
  * - `quadrant-matrix-cross-axes`: a panel card; two axes (secondary) draw outward from the centre,
  *   with arrowheads at the right and top ends and the axis labels beside them; the marker dot pops
  *   with an accent label pill; the quadrant label sits faint in its quadrant.
  * - `quadrant-matrix-tile-grid`: four rounded tiles on a panel card; the marker's tile fills with an
- *   accent tint holding the quadrant label; an accent pin drops onto the marker; axis labels with
- *   short arrows run along the card's top and bottom margins.
+ *   accent tint holding the quadrant label; an accent pin drops onto the marker (near the top edge it
+ *   hangs from it instead, clear of the axis row); axis labels with short arrows run along the card's
+ *   top and bottom margins.
  * - `quadrant-matrix-corner-axes`: L-shaped axes from the plot's bottom-left corner, light grid lines
  *   at the halves; the marker is an accent disc with a leader to an outlined label pill.
  *
@@ -103,6 +105,60 @@ const textIn = (c: Ctx, id: string, z: number, block: TextBlock, rect: DiagramRe
 
 const blockRect = (block: TextBlock, x1: number, y1: number): DiagramRect => ({ x1, y1, x2: x1 + block.width, y2: y1 + block.height });
 
+const overlaps = (a: DiagramRect, b: DiagramRect): boolean => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+
+/** A block's box and its painted ink together (a fallback script can paint past the box), for obstacles. */
+function paintedRect(c: Ctx, block: TextBlock, rect: DiagramRect): DiagramRect {
+  const ink = blockInk(block, rect.x1, rect.y1, c.measure);
+  return ink ? { x1: Math.min(rect.x1, ink.x1), y1: Math.min(rect.y1, ink.y1), x2: Math.max(rect.x2, ink.x2), y2: Math.max(rect.y2, ink.y2) } : rect;
+}
+
+/** Where a marker disc of radius `r` with a `ring`-wide outline paints at the peak of its pop, grown by `gap`: axis copy keeps out. */
+const dotZone = (c: Ctx, r: number, ring: number, gap: number): DiagramRect => {
+  const reach = (r + ring) * POP_PEAK + gap;
+  return { x1: c.marker.x - reach, y1: c.marker.y - reach, x2: c.marker.x + reach, y2: c.marker.y + reach };
+};
+
+/** The first of `candidates` whose painted ink keeps out of `zone` (the first when none does). */
+function clearOf(c: Ctx, block: TextBlock, candidates: readonly DiagramRect[], zone: DiagramRect): DiagramRect {
+  return candidates.find((rect) => !overlaps(paintedRect(c, block, rect), zone)) ?? candidates[0]!;
+}
+
+/** `rect` moved up (`dir` -1) or down (1) until its pop's peak clears every obstacle by `gap`. */
+function slidPast(rect: DiagramRect, dir: -1 | 1, obstacles: readonly DiagramRect[], gap: number): DiagramRect {
+  let at = rect;
+  for (let step = 0; step < obstacles.length; step++) {
+    const hit = obstacles.find((obstacle) => overlaps(popPeak(at), obstacle));
+    if (!hit) break;
+    const grow = (popPeak(at).y2 - popPeak(at).y1 - (at.y2 - at.y1)) / 2;
+    const dy = dir < 0 ? hit.y1 - gap - grow - at.y2 : hit.y2 + gap + grow - at.y1;
+    at = { ...at, y1: at.y1 + dy, y2: at.y2 + dy };
+  }
+  return at;
+}
+
+/** A rect at the peak of a pop about its centre (`POP_PEAK`). */
+function popPeak(rect: DiagramRect): DiagramRect {
+  const dx = ((rect.x2 - rect.x1) * (POP_PEAK - 1)) / 2;
+  const dy = ((rect.y2 - rect.y1) * (POP_PEAK - 1)) / 2;
+  return { x1: rect.x1 - dx, y1: rect.y1 - dy, x2: rect.x2 + dx, y2: rect.y2 + dy };
+}
+
+/**
+ * `clearestPlacement` for a pill that pops: the first candidate inside `bounds` that overlaps no
+ * obstacle and, at the pop's peak (`POP_PEAK` about its centre), no copy; when none, `clearestPlacement`'s choice.
+ */
+function popClearPlacement(candidates: readonly DiagramRect[], obstacles: readonly DiagramRect[], copy: readonly DiagramRect[], bounds: DiagramRect): number {
+  const clear = candidates.findIndex((rect) => rectInside(rect, bounds) && !obstacles.some((obstacle) => overlaps(rect, obstacle)) && !copy.some((text) => overlaps(popPeak(rect), text)));
+  return clear >= 0 ? clear : clearestPlacement(candidates, obstacles, bounds);
+}
+
+/** A block's painted ink from its first cap top: `top` (negative when the ink rises above the cap) and `bottom`. */
+function inkReach(c: Ctx, block: TextBlock): { readonly top: number; readonly bottom: number } {
+  const ink = blockInk(block, 0, 0, c.measure);
+  return ink ? { top: ink.y1, bottom: ink.y2 } : { top: 0, bottom: 0 };
+}
+
 const titleChip = (c: Ctx, above: number, z: number): Piece[] =>
   diagramTitle({ text: c.texts.title, font: c.title, u: c.u, measure: c.measure, window: c.win, z, cx: 0, above, panel: c.panel, ink: c.ink, enter: introSpan(c.ph, 0, 0.3), textIn: introSpan(c.ph, 0.26, 0.46), textOut: c.textExit, exit: outroSpan(c.ph, 0.4, 0.9), language: c.input.language });
 
@@ -144,7 +200,18 @@ function quadrantLabel(c: Ctx, region: DiagramRect, obstacles: readonly DiagramR
     blockRect(block, outerX, innerY),
     blockRect(block, innerX, innerY),
   ];
-  const rect = candidates[clearestPlacement(candidates, obstacles.map((o) => growRect(o, 18 * u)), region)]!;
+  const roomy = clearestPlacement(candidates, obstacles.map((o) => growRect(o, 18 * u)), region);
+  // In a crowded quadrant no place keeps the roomy margin: then the first whose ink keeps a narrow one
+  // (else merely clears), trying the places above, then every height from the outer edge inward.
+  const clashes = (rect: DiagramRect, margin: number) => obstacles.some((o) => overlaps(paintedRect(c, block, rect), growRect(o, margin)));
+  let rect = candidates[roomy]!;
+  if (clashes(rect, 0)) {
+    const heights: number[] = [];
+    for (let y = region.y1; y <= region.y2 - h; y += 2 * u) heights.push(y);
+    if (!c.top) heights.reverse();
+    const places = [...candidates, ...heights.flatMap((y) => [cx - w / 2, outerX, innerX].map((x) => blockRect(block, x, y)))].filter((place) => rectInside(place, region));
+    rect = places.find((place) => !clashes(place, 4 * u)) ?? places.find((place) => !clashes(place, 0)) ?? rect;
+  }
   return { pieces: textIn(c, "quadrant:text", z, block, rect, "center", fill, fadeIn), rect };
 }
 
@@ -204,7 +271,7 @@ const HEAD = 24;
 
 // ─── quadrant-matrix-cross-axes ─────────────────────────────────────────────
 
-const CROSS = { margin: 44, line: 6, dot: 17 } as const;
+const CROSS = { margin: 44, line: 6, dot: 17, ring: 5, labelGap: 8 } as const;
 const CROSS_Z = { card: 0, axis: 1, label: 3, dot: 5, pill: 6, title: 9 } as const;
 
 function crossAxes(input: GraphicBuildInput): GraphicBuildResult {
@@ -239,23 +306,42 @@ function crossAxes(input: GraphicBuildInput): GraphicBuildResult {
     );
   }
   // Axis labels: the horizontal one above the right arm's end, the vertical one beside the top arrow.
+  // Where the marker dot would cover one, it moves: the vertical label to the arrow's other side, past
+  // the dot, else below it; the horizontal one below the arm, else above or below the dot.
+  const r = P.dot * u;
+  const zone = dotZone(c, r, P.ring * u, P.labelGap * u);
   const xBlock = axisBlock(c, c.texts.xAxis, half - 48 * u);
   const yBlock = axisBlock(c, c.texts.yAxis, half - 48 * u);
-  const xRect = blockRect(xBlock, half - xBlock.width, -16 * u - xBlock.height);
-  const yRect = blockRect(yBlock, 26 * u, -half + 2 * u);
+  const xInk = inkReach(c, xBlock);
+  const yInk = inkReach(c, yBlock);
+  const xRect = clearOf(c, xBlock, [
+    blockRect(xBlock, half - xBlock.width, -16 * u - xBlock.height),
+    blockRect(xBlock, half - xBlock.width, 16 * u),
+    blockRect(xBlock, half - xBlock.width, Math.min(-16 * u - xBlock.height, zone.y1 - xInk.bottom)),
+    blockRect(xBlock, half - xBlock.width, Math.max(16 * u, zone.y2 - xInk.top)),
+  ], zone);
+  const yRect = clearOf(c, yBlock, [
+    blockRect(yBlock, 26 * u, -half + 2 * u),
+    blockRect(yBlock, -26 * u - yBlock.width, -half + 2 * u),
+    ...(zone.x2 + yBlock.width <= half ? [blockRect(yBlock, zone.x2, -half + 2 * u)] : []),
+    ...(zone.x1 - yBlock.width >= -half ? [blockRect(yBlock, zone.x1 - yBlock.width, -half + 2 * u)] : []),
+    blockRect(yBlock, 26 * u, Math.max(-half + 2 * u, zone.y2 - yInk.top)),
+  ], zone);
   pieces.push(...textIn(c, "xAxis:text", CROSS_Z.label, xBlock, xRect, "end", c.ink, introSpan(ph, 0.46, 0.6)));
   pieces.push(...textIn(c, "yAxis:text", CROSS_Z.label, yBlock, yRect, "start", c.ink, introSpan(ph, 0.46, 0.6)));
   const heads = [rectAround(half - (HEAD / 2) * u, 0, (HEAD + 4) * u, (HEAD + 4) * u), rectAround(0, -half + (HEAD / 2) * u, (HEAD + 4) * u, (HEAD + 4) * u)];
-  const axisCopy = [...(xBlock.lines.length ? [xRect] : []), ...(yBlock.lines.length ? [yRect] : []), ...heads];
+  const labels = [...(xBlock.lines.length ? [paintedRect(c, xBlock, xRect)] : []), ...(yBlock.lines.length ? [paintedRect(c, yBlock, yRect)] : [])];
+  const axisCopy = [...labels, ...heads];
   // The marker and its pill.
-  const r = P.dot * u;
   pieces.push(markerDot(c, r, c.accent, c.panel, CROSS_Z.dot, introSpan(ph, 0.5, 0.68)));
   const dotRect = rectAround(c.marker.x, c.marker.y, 2 * r, 2 * r);
   const size = markerPillSize(c);
   let pillRect: DiagramRect | null = null;
   if (size) {
-    const candidates = besideCandidates(dotRect, size.width, size.height, 12 * u, growRect(plot, 16 * u));
-    pillRect = candidates[clearestPlacement(candidates, axisCopy, growRect(plot, 16 * u))]!;
+    const beside = besideCandidates(dotRect, size.width, size.height, 12 * u, growRect(plot, 16 * u));
+    // Above and below once more, slid on past any axis label they would pop over.
+    const candidates = [...beside, slidPast(beside[0]!, -1, labels, 8 * u), slidPast(beside[1]!, 1, labels, 8 * u)];
+    pillRect = candidates[popClearPlacement(candidates, axisCopy, labels, growRect(plot, 16 * u))]!;
     pieces.push(...markerPill(c, size, pillRect, { fill: c.accent, ink: contrastText(c.accent) }, CROSS_Z.pill, introSpan(ph, 0.6, 0.8), introSpan(ph, 0.8, 1)));
   }
   const quiet = mutedText(c.ink, c.panel);
@@ -266,13 +352,21 @@ function crossAxes(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── quadrant-matrix-tile-grid ──────────────────────────────────────────────
 
-const TILES = { gap: 16, side: 36, row: 70, pin: 20, arrow: 34 } as const;
+const TILES = { gap: 16, side: 36, row: 70, pin: 20, arrow: 34, drop: 80, pinStroke: 4 } as const;
 const TILES_Z = { card: 0, tile: 1, tint: 2, label: 3, axis: 3, pin: 5, pinDot: 6, pill: 7, title: 9 } as const;
 
-/** A map pin with its tip at (0, 0): a head of radius `r` centred 2r above the tip. */
-function pinPath(r: number): PathCmd[] {
+/** A map pin with its tip at (0, 0): a head of radius `r` centred 2r above the tip (`down` 1), or below it hanging (-1). */
+function pinPath(r: number, down: 1 | -1): PathCmd[] {
   // The tangents from the tip touch the head 30° below its horizontal on each side.
-  return [["M", 0, 0], ["L", r * Math.cos(Math.PI / 6), -2 * r + r * Math.sin(Math.PI / 6)], ...arcPath(0, -2 * r, r, 30, -210).slice(1), ["Z"]];
+  const path: PathCmd[] = [["M", 0, 0], ["L", r * Math.cos(Math.PI / 6), -2 * r + r * Math.sin(Math.PI / 6)], ...arcPath(0, -2 * r, r, 30, -210).slice(1), ["Z"]];
+  if (down === 1) return path;
+  return path.map((command): PathCmd => {
+    switch (command[0]) {
+      case "Z": return command;
+      case "C": return ["C", command[1], -command[2], command[3], -command[4], command[5], -command[6]];
+      default: return [command[0], command[1], -command[2]];
+    }
+  });
 }
 
 function tileGrid(input: GraphicBuildInput): GraphicBuildResult {
@@ -311,18 +405,22 @@ function tileGrid(input: GraphicBuildInput): GraphicBuildResult {
   const xBlock = axisBlock(c, c.texts.xAxis, PLOT * u - 60 * u);
   pieces.push(...textIn(c, "yAxis:text", TILES_Z.axis, yBlock, blockRect(yBlock, plot.x1 + 36 * u, topY - yBlock.height / 2), "start", c.ink, introSpan(ph, 0.44, 0.58)));
   pieces.push(...textIn(c, "xAxis:text", TILES_Z.axis, xBlock, blockRect(xBlock, plot.x2 - arrow - 18 * u - xBlock.width, bottomY - xBlock.height / 2), "end", c.ink, introSpan(ph, 0.44, 0.58)));
-  // The pin drops onto the marker, its tip on the point.
+  // The pin drops onto the marker, its tip on the point. Upright, its drop starts `P.drop` above the
+  // point; within that of the plot's top it would sweep the axis row and the title, so there it hangs
+  // from the point (head below, rising onto it without overshooting past the plot's top), the tip still
+  // on the typed coordinate.
   const r = P.pin * u;
+  const down: 1 | -1 = c.marker.y - (P.drop + P.pinStroke) * u >= plot.y1 ? 1 : -1;
   pieces.push({
     id: "pin",
     kind: "shape",
     z: TILES_Z.pin,
     fromMs: ph.fromMs,
     toMs: ph.toMs,
-    track: moveTrack(c.marker, { move: { pose: { dy: -80 * u, scale: 0, opacity: 1 }, ease: "outBack", fadeShare: 1 }, beat: introSpan(ph, 0.52, 0.76) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.35, 0.7) }),
-    path: pinPath(r),
+    track: moveTrack(c.marker, { move: { pose: { dy: -down * P.drop * u, scale: 0, opacity: 1 }, ease: down === 1 ? "outBack" : "outQuint", fadeShare: 1 }, beat: introSpan(ph, 0.52, 0.76) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.35, 0.7) }),
+    path: pinPath(r, down),
     fill: { colour: c.accent },
-    stroke: { widthPx: 4 * u, colour: c.panel },
+    stroke: { widthPx: P.pinStroke * u, colour: c.panel },
   });
   pieces.push({
     id: "pin:dot",
@@ -330,11 +428,11 @@ function tileGrid(input: GraphicBuildInput): GraphicBuildResult {
     z: TILES_Z.pinDot,
     fromMs: ph.fromMs,
     toMs: ph.toMs,
-    track: moveTrack({ x: c.marker.x, y: c.marker.y - 2 * r }, { move: popOpaque(0), beat: introSpan(ph, 0.72, 0.86) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.2, 0.4) }),
+    track: moveTrack({ x: c.marker.x, y: c.marker.y - down * 2 * r }, { move: popOpaque(0), beat: introSpan(ph, 0.72, 0.86) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.2, 0.4) }),
     path: ellipsePath(0, 0, 0.42 * r),
     fill: { colour: c.panel },
   });
-  const pinRect: DiagramRect = { x1: c.marker.x - r - 2 * u, y1: c.marker.y - 3 * r - 2 * u, x2: c.marker.x + r + 2 * u, y2: c.marker.y + 2 * u };
+  const pinRect: DiagramRect = down === 1 ? { x1: c.marker.x - r - 2 * u, y1: c.marker.y - 3 * r - 2 * u, x2: c.marker.x + r + 2 * u, y2: c.marker.y + 2 * u } : { x1: c.marker.x - r - 2 * u, y1: c.marker.y - 2 * u, x2: c.marker.x + r + 2 * u, y2: c.marker.y + 3 * r + 2 * u };
   const size = markerPillSize(c);
   let pillRect: DiagramRect | null = null;
   if (size) {
@@ -350,7 +448,7 @@ function tileGrid(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── quadrant-matrix-corner-axes ────────────────────────────────────────────
 
-const CORNER = { left: 40, right: 54, row: 66, line: 6, grid: 3, dot: 18, leader: 4 } as const;
+const CORNER = { left: 40, right: 54, row: 66, line: 6, grid: 3, dot: 18, leader: 4, ring: 5, labelGap: 8, cardPad: 14 } as const;
 const CORNER_Z = { card: 0, grid: 1, axis: 2, label: 4, leader: 5, dot: 7, pill: 8, title: 10 } as const;
 
 function cornerAxes(input: GraphicBuildInput): GraphicBuildResult {
@@ -358,7 +456,29 @@ function cornerAxes(input: GraphicBuildInput): GraphicBuildResult {
   const { u, ph, plot } = c;
   const P = CORNER;
   const pieces: Piece[] = [];
-  const card: DiagramRect = { x1: plot.x1 - P.left * u, y1: plot.y1 - P.row * u, x2: plot.x2 + P.right * u, y2: plot.y2 + P.row * u };
+  // The vertical label beside the top arrow, the horizontal one under the right arrow's end. A marker
+  // dot near the top or bottom edge would cover one: that label then moves up or down clear of the dot
+  // (the card grows only if the moved ink would leave its margin).
+  const reach = 22 * u;
+  const r = P.dot * u;
+  const zone = dotZone(c, r, P.ring * u, P.labelGap * u);
+  const yBlock = axisBlock(c, c.texts.yAxis, PLOT * u - 60 * u);
+  const xBlock = axisBlock(c, c.texts.xAxis, PLOT * u - 60 * u);
+  const topY = plot.y1 - reach - (HEAD / 2) * u;
+  const bottomY = plot.y2 + (P.row / 2) * u;
+  const yAt = blockRect(yBlock, plot.x1 + 26 * u, topY - yBlock.height / 2);
+  const yPainted = paintedRect(c, yBlock, yAt);
+  const yRect = yBlock.lines.length > 0 && overlaps(yPainted, zone) ? blockRect(yBlock, yAt.x1, yAt.y1 - (yPainted.y2 - zone.y1)) : yAt;
+  const xAt = blockRect(xBlock, plot.x2 + reach - xBlock.width, bottomY - xBlock.height / 2 + 4 * u);
+  const xPainted = paintedRect(c, xBlock, xAt);
+  const xRect = xBlock.lines.length > 0 && overlaps(xPainted, zone) ? blockRect(xBlock, xAt.x1, xAt.y1 + (zone.y2 - xPainted.y1)) : xAt;
+  const margin = P.cardPad * u;
+  const card: DiagramRect = {
+    x1: plot.x1 - P.left * u,
+    y1: Math.min(plot.y1 - P.row * u, yRect !== yAt ? paintedRect(c, yBlock, yRect).y1 - margin : Number.POSITIVE_INFINITY),
+    x2: plot.x2 + P.right * u,
+    y2: Math.max(plot.y2 + P.row * u, xRect !== xAt ? paintedRect(c, xBlock, xRect).y2 + margin : Number.NEGATIVE_INFINITY),
+  };
   pieces.push(nodeCard({ id: "card", z: CORNER_Z.card, window: c.win, rect: card, radius: 34 * u, fill: c.panel, enter: introSpan(ph, 0, 0.26), exit: outroSpan(ph, 0.5, 0.95), motion: "rise", riseBy: 20 * u }));
   // Light grid lines at the halves.
   const gridColour = neutralTrack(c.panel, c.ink, 0.16);
@@ -366,18 +486,11 @@ function cornerAxes(input: GraphicBuildInput): GraphicBuildResult {
   pieces.push(...connector({ id: "grid:h", z: CORNER_Z.grid, window: c.win, points: [[plot.x1, 0], [plot.x2, 0]], colour: gridColour, width: P.grid * u, chunks: 6, reveal: introSpan(ph, 0.34, 0.54), conceal: outroSpan(ph, 0.1, 0.4) }));
   // The L from the bottom-left corner: up and right, each with an arrowhead past the plot.
   const head = { length: HEAD * u, width: HEAD * u, enter: introSpan(ph, 0.4, 0.54), exit: outroSpan(ph, 0.05, 0.3) };
-  const reach = 22 * u;
   pieces.push(...connector({ id: "axis:up", z: CORNER_Z.axis, window: c.win, points: [[plot.x1, plot.y2], [plot.x1, plot.y1 - reach]], colour: c.secondary, width: P.line * u, chunks: 8, reveal: introSpan(ph, 0.18, 0.44), conceal: outroSpan(ph, 0.1, 0.45), head }));
   pieces.push(...connector({ id: "axis:right", z: CORNER_Z.axis, window: c.win, points: [[plot.x1, plot.y2], [plot.x2 + reach, plot.y2]], colour: c.secondary, width: P.line * u, chunks: 8, reveal: introSpan(ph, 0.18, 0.44), conceal: outroSpan(ph, 0.1, 0.45), head }));
-  // The vertical label beside the top arrow, the horizontal one under the right arrow's end.
-  const yBlock = axisBlock(c, c.texts.yAxis, PLOT * u - 60 * u);
-  const xBlock = axisBlock(c, c.texts.xAxis, PLOT * u - 60 * u);
-  const topY = plot.y1 - reach - (HEAD / 2) * u;
-  pieces.push(...textIn(c, "yAxis:text", CORNER_Z.label, yBlock, blockRect(yBlock, plot.x1 + 26 * u, topY - yBlock.height / 2), "start", c.ink, introSpan(ph, 0.46, 0.6)));
-  const bottomY = plot.y2 + (P.row / 2) * u;
-  pieces.push(...textIn(c, "xAxis:text", CORNER_Z.label, xBlock, blockRect(xBlock, plot.x2 + reach - xBlock.width, bottomY - xBlock.height / 2 + 4 * u), "end", c.ink, introSpan(ph, 0.46, 0.6)));
+  pieces.push(...textIn(c, "yAxis:text", CORNER_Z.label, yBlock, yRect, "start", c.ink, introSpan(ph, 0.46, 0.6)));
+  pieces.push(...textIn(c, "xAxis:text", CORNER_Z.label, xBlock, xRect, "end", c.ink, introSpan(ph, 0.46, 0.6)));
   // The marker disc, a leader to its outlined pill.
-  const r = P.dot * u;
   pieces.push(markerDot(c, r, c.accent, c.panel, CORNER_Z.dot, introSpan(ph, 0.5, 0.66)));
   const dotRect = rectAround(c.marker.x, c.marker.y, 2 * r, 2 * r);
   const size = markerPillSize(c);
