@@ -5,6 +5,7 @@ import { blockLines, centreOnRestBox, connector, type DiagramRect, type DiagramW
 import { clearestPlacement, physicalAlign, rectInside } from "../kit/diagram-layout";
 import { wholeWordBlock } from "../kit/fit";
 import { blockInk, POP_PEAK } from "../kit/painted";
+import { breaksWord } from "../kit/text";
 
 /**
  * quadrant-matrix: two axes, four regions and one marked example (families-2.md §62). The marker sits
@@ -178,41 +179,103 @@ interface Placed {
 
 /**
  * The quadrant label in `region`: centred at the region's outer edge, its inner edge, its middle, or
- * a corner, the first that clears `obstacles`.
+ * a corner, the first that clears `obstacles`. When no place clears them at full size, the label fits
+ * the space left: smaller, then narrower over more whole-word lines, and only then cut to one line
+ * with an ellipsis; with no room at all it is left out rather than painted over the copy.
  */
 function quadrantLabel(c: Ctx, region: DiagramRect, obstacles: readonly DiagramRect[], fill: string, z: number, fadeIn: Beat, size = 26): Placed {
   const { u } = c;
   if (c.texts.quadrant.trim() === "") return { pieces: [], rect: null };
-  const block = wholeWordBlock({ text: c.texts.quadrant, font: c.body, sizePx: size * u, minSizePx: 20 * u, maxWidth: region.x2 - region.x1, maxLines: 2, lineHeight: 1.12 }, c.measure);
-  const w = block.width;
-  const h = block.height;
+  const regionWidth = region.x2 - region.x1;
+  const fit = (sizePx: number, minSizePx: number, maxWidth: number, maxLines: number) => wholeWordBlock({ text: c.texts.quadrant, font: c.body, sizePx, minSizePx, maxWidth, maxLines, lineHeight: 1.12 }, c.measure);
+  const block = fit(size * u, 20 * u, regionWidth, 2);
   const cx = (region.x1 + region.x2) / 2;
-  const outerY = c.top ? region.y1 : region.y2 - h;
-  const innerY = c.top ? region.y2 - h : region.y1;
-  const outerX = c.right ? region.x2 - w : region.x1;
-  const innerX = c.right ? region.x1 : region.x2 - w;
-  const candidates = [
-    blockRect(block, cx - w / 2, outerY),
-    blockRect(block, cx - w / 2, innerY),
-    blockRect(block, cx - w / 2, (region.y1 + region.y2) / 2 - h / 2),
-    blockRect(block, outerX, outerY),
-    blockRect(block, innerX, outerY),
-    blockRect(block, outerX, innerY),
-    blockRect(block, innerX, innerY),
-  ];
-  const roomy = clearestPlacement(candidates, obstacles.map((o) => growRect(o, 18 * u)), region);
-  // In a crowded quadrant no place keeps the roomy margin: then the first whose ink keeps a narrow one
-  // (else merely clears), trying the places above, then every height from the outer edge inward.
-  const clashes = (rect: DiagramRect, margin: number) => obstacles.some((o) => overlaps(paintedRect(c, block, rect), growRect(o, margin)));
-  let rect = candidates[roomy]!;
-  if (clashes(rect, 0)) {
+  /** The preferred places for `b`, then every height from the outer edge inward, each inside the region. */
+  const placesFor = (b: TextBlock) => {
+    const { width: w, height: h } = b;
+    const outerY = c.top ? region.y1 : region.y2 - h;
+    const innerY = c.top ? region.y2 - h : region.y1;
+    const outerX = c.right ? region.x2 - w : region.x1;
+    const innerX = c.right ? region.x1 : region.x2 - w;
+    const candidates = [
+      blockRect(b, cx - w / 2, outerY),
+      blockRect(b, cx - w / 2, innerY),
+      blockRect(b, cx - w / 2, (region.y1 + region.y2) / 2 - h / 2),
+      blockRect(b, outerX, outerY),
+      blockRect(b, innerX, outerY),
+      blockRect(b, outerX, innerY),
+      blockRect(b, innerX, innerY),
+    ];
     const heights: number[] = [];
     for (let y = region.y1; y <= region.y2 - h; y += 2 * u) heights.push(y);
     if (!c.top) heights.reverse();
-    const places = [...candidates, ...heights.flatMap((y) => [cx - w / 2, outerX, innerX].map((x) => blockRect(block, x, y)))].filter((place) => rectInside(place, region));
-    rect = places.find((place) => !clashes(place, 4 * u)) ?? places.find((place) => !clashes(place, 0)) ?? rect;
+    const scan = () => [...candidates, ...heights.flatMap((y) => [cx - w / 2, outerX, innerX].map((x) => blockRect(b, x, y)))].filter((place) => rectInside(place, region));
+    return { candidates, scan };
+  };
+  const clashes = (b: TextBlock, rect: DiagramRect, margin: number) => obstacles.some((o) => overlaps(paintedRect(c, b, rect), growRect(o, margin)));
+  /** The first place whose ink keeps `margin` from every obstacle; null when none does. */
+  const clearPlace = (b: TextBlock, margin: number): DiagramRect | null => placesFor(b).scan().find((place) => !clashes(b, place, margin)) ?? null;
+  const { candidates } = placesFor(block);
+  const roomy = clearestPlacement(candidates, obstacles.map((o) => growRect(o, 18 * u)), region);
+  // In a crowded quadrant no place keeps the roomy margin: then the first whose ink keeps a narrow one
+  // (else merely clears), trying the places above, then every height from the outer edge inward.
+  let rect = candidates[roomy]!;
+  if (clashes(block, rect, 0)) {
+    const placed = clearPlace(block, 4 * u) ?? clearPlace(block, 0);
+    if (placed) rect = placed;
+    else {
+      const fitted = fittedLabel(c, block, regionWidth, size, fit, clearPlace);
+      if (!fitted) return { pieces: [], rect: null };
+      return { pieces: textIn(c, "quadrant:text", z, fitted.block, fitted.rect, "center", fill, fadeIn), rect: fitted.rect };
+    }
   }
   return { pieces: textIn(c, "quadrant:text", z, block, rect, "center", fill, fadeIn), rect };
+}
+
+/** The smallest a crowded quadrant label shrinks to, u. */
+const QUADRANT_FLOOR = 16;
+
+/**
+ * A quadrant label that no full-size place clears: the first block that `clearPlace` finds room for.
+ * Whole text first: smaller at each step across the region, then in narrower columns over up to three
+ * lines, words kept whole (unless the full-size label already had to break one); then one line at the
+ * floor size cut with an ellipsis, in narrower widths, never down to the bare ellipsis. Each kind keeps
+ * a narrow margin from the obstacles before it merely clears them. Null when nothing fits.
+ */
+function fittedLabel(
+  c: Ctx,
+  full: TextBlock,
+  regionWidth: number,
+  size: number,
+  fit: (sizePx: number, minSizePx: number, maxWidth: number, maxLines: number) => TextBlock,
+  clearPlace: (block: TextBlock, margin: number) => DiagramRect | null,
+): { block: TextBlock; rect: DiagramRect } | null {
+  const { u } = c;
+  const floor = QUADRANT_FLOOR * u;
+  const sizes = [0.92, 0.84, 0.76, 0.68].map((share) => share * size * u).filter((px) => px < full.sizePx && px > floor);
+  sizes.push(floor);
+  const distinct = (blocks: TextBlock[]) => {
+    const seen = new Set<string>();
+    return blocks.filter((block) => {
+      const key = `${block.sizePx}|${block.lines.map((line) => line.text).join("\n")}`;
+      if (block.lines.length === 0 || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const keepsWords = (block: TextBlock) => !block.truncated && (breaksWord(full) || !breaksWord(block));
+  const shrunk = distinct(sizes.map((px) => fit(px, px, regionWidth, 3)).filter(keepsWords));
+  const narrowed = distinct([0.75, 0.5].flatMap((width) => sizes.map((px) => fit(px, px, regionWidth * width, 3))).filter(keepsWords));
+  const cut = distinct([1, 0.75, 0.5, 0.35].map((width) => fit(floor, floor, regionWidth * width, 1)).filter((block) => block.lines[0]?.text.trim() !== "…"));
+  for (const blocks of [shrunk, narrowed, cut]) {
+    for (const margin of [4 * u, 0]) {
+      for (const block of blocks) {
+        const rect = clearPlace(block, margin);
+        if (rect) return { block, rect };
+      }
+    }
+  }
+  return null;
 }
 
 interface PillStyle {

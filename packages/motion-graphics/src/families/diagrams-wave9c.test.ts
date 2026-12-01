@@ -170,15 +170,18 @@ describe("quadrant-matrix marker", () => {
     shapedCache.set(key, metrics);
     return metrics;
   };
-  const GRID = ["0", "1", "15", "49", "50", "51", "85", "99", "100"];
+  const GRID = ["0", "1", "15", "49", "50", "51", "84", "85", "99", "100"];
+  // Every text field at its maximum length, Latin and Arabic (the Arabic set is the re-check's R3 input).
+  const ARABIC_MAX = { title: "مرحبا بكم جميعا في هذه القناة الرائعة مر", xAxis: "مرحبا بكم جميعا في ه", yAxis: "مرحبا بكم جميعا في ه", marker: "مرحبا بكم جميعا في هذه ا", quadrant: "مرحبا بكم جميعا في ه" };
   const COPY = {
     default: {},
     long: { title: LONG.slice(0, 40), xAxis: LONG.slice(0, 20), yAxis: LONG.slice(0, 20), marker: LONG.slice(0, 24), quadrant: LONG.slice(0, 20) },
     rtl: { xAxis: "الجهد المبذول للفريق", yAxis: "التأثير على المشاهدين", marker: "خطافات أفضل للمقاطع", quadrant: "مكاسب سريعة جدا" },
+    arabicMax: ARABIC_MAX,
   } as const;
   const hits = (a: Box, b: Box) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
 
-  test("the pin, marker, its label and the quadrant label never paint over the axis copy (or Tile grid's axis arrows) at any frame, across the grid", () => {
+  test("the pin, marker, its label and the quadrant label never paint over the axis copy (or Tile grid's axis arrows) through the entrance and the hold, across the grid", () => {
     // The layout is in design units, so one square aspect covers the others.
     const canvas = { width: 1080, height: 1080 };
     for (const template of familyTemplates("quadrant-matrix")) {
@@ -192,7 +195,8 @@ describe("quadrant-matrix marker", () => {
               .filter((piece) => /^(xAxis|yAxis):text/u.test(local(piece)) || (template.id === "quadrant-matrix-tile-grid" && local(piece).startsWith("axis:")))
               .map((piece) => [local(piece), pieceBounds(piece, ph.introEnd + 1, shaped)!] as const);
             const movers = built.pieces.filter((piece) => /^(pin|marker|quadrant:text|leader)/u.test(local(piece)));
-            for (let t = 0; t <= ph.introEnd + 1; t += 1000 / 60) {
+            // The entrance frame by frame, then the hold.
+            for (const t of [...Array.from({ length: Math.ceil((ph.introEnd + 1) / (1000 / 60)) + 1 }, (_, i) => (i * 1000) / 60), 3000]) {
               for (const mover of movers) {
                 const box = pieceBounds(mover, t, shaped);
                 if (!box || box.x2 - box.x1 < 0.5 || box.y2 - box.y1 < 0.5) continue;
@@ -203,6 +207,19 @@ describe("quadrant-matrix marker", () => {
         }
       }
       expect([template.id, [...new Set(failures.map((failure) => failure.replace(/ @\d+$/u, "")))]]).toEqual([template.id, []]);
+    }
+  });
+
+  test("a quadrant label crowded out at full size fits the room left, its text whole, clear of the axis copy (R3: maximum Arabic at 84/84 and 85/84)", () => {
+    const canvas = { width: 1080, height: 1080 };
+    for (const markerX of ["84", "85"]) {
+      const built = buildMotionGraphic({ id: "g", templateId: "quadrant-matrix-cross-axes", centerX: 50, centerY: 45, scale: 1, fields: { ...ARABIC_MAX, markerX, markerY: "84" }, images: {}, fonts: {}, colours: {} }, { canvas, measure: shaped, fromMs: 0, toMs: 6000, zBase: 0 })!;
+      const quadrant = built.pieces.filter((piece) => local(piece).startsWith("quadrant:text"));
+      const xAxis = pieceBounds(built.pieces.find((piece) => local(piece) === "xAxis:text:0")!, 3000, shaped)!;
+      expect([markerX, quadrant.map((piece) => (piece.kind === "text" ? piece.text : "")).join(" ")]).toEqual([markerX, ARABIC_MAX.quadrant]);
+      // Painted glyphs, in the hold: the label sits wholly above the horizontal-axis label.
+      const lowest = Math.max(...quadrant.map((piece) => pieceBounds(piece, 3000, shaped)!.y2));
+      expect([markerX, lowest < xAxis.y1]).toEqual([markerX, true]);
     }
   });
 
