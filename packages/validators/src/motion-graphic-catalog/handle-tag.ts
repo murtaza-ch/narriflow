@@ -40,7 +40,6 @@ export const handleTag: MotionGraphicFamilyEntry = {
     template("handle-tag-handle-ribbon", "Handle ribbon"),
     template("handle-tag-handle-tab-snap", "Handle tab snap"),
     template("handle-tag-split-colour-handle", "Split colour handle"),
-    template("handle-tag-handle-square-tile", "Handle square tile"),
     template("handle-tag-account-directory", "Account directory", {
       account1Platform: "Instagram",
       account1Handle: "@mayamakes",
@@ -51,7 +50,6 @@ export const handleTag: MotionGraphicFamilyEntry = {
       action: "Find me here",
     }),
     template("handle-tag-link-in-bio-capsule", "Link in bio capsule", { action: "Link in bio" }),
-    template("handle-tag-handle-thought", "Handle thought"),
     template("handle-tag-find-my-handle", "Find my handle", { action: "Search my handle" }),
     template("handle-tag-clear-follow-chip", "Clear follow chip"),
   ],

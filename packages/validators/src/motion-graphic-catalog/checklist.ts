@@ -42,15 +42,10 @@ export const checklist: MotionGraphicFamilyEntry = {
   },
   templates: [
     template("checklist-tick-the-essentials", "Tick the essentials"),
-    template("checklist-checklist-complete", "Checklist complete", { item3State: "done" }),
     template("checklist-write-the-list", "Write the list"),
     template("checklist-notes-that-stack", "Notes that stack"),
     template("checklist-three-numbered-moves", "Three numbered moves"),
-    template("checklist-survey-result-list", "Survey result list"),
-    template("checklist-settings-checklist", "Settings checklist"),
     template("checklist-open-the-steps", "Open the steps"),
-    template("checklist-feedback-checklist", "Feedback checklist"),
     template("checklist-checklist-answer-card", "Checklist answer card"),
-    template("checklist-checklist-completion", "Checklist completion", { item1State: "done", item2State: "done", item3State: "done" }),
   ],
 };

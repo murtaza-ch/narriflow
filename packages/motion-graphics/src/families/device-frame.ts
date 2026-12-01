@@ -13,7 +13,6 @@ import {
   type IconName,
   inTurn,
   introSpan,
-  layeredTracks,
   lineAnchor,
   type Move,
   moveTrack,
@@ -34,19 +33,16 @@ import {
 } from "../kit";
 
 /**
- * device-frame: an editable vector browser or phone demo with a title, two content rows and one
- * action (families.md §34). Two layouts, one program; every string slot is drawn as vector UI (no
+ * device-frame: an editable vector browser demo with a title, two content rows and one
+ * action (families.md §34). One layout, one program; every string slot is drawn as vector UI (no
  * screenshot upload):
  *
  * - `tiny-browser-demo`: a browser window scales in, its top bar with the address field wipes
  *   across, the title and the two rows reveal and the action button pops; a cursor then glides onto
  *   the button, presses it and leaves a focus ring on it, all before the reading hold.
- * - `phone-feature-frame`: a compact phone rises, its two feature cards slide in from opposite edges
- *   of the screen, the action pops at the bottom of the screen; the address sits in a separate strip
- *   under the phone.
  *
  * Each row puts its icon on the side its text starts (right for right-to-left text). Stacking
- * (kit/stacking.ts): the window or phone casts the only shadow; parts on it are revealed by clips or
+ * (kit/stacking.ts): the window casts the only shadow; parts on it are revealed by clips or
  * opaque pops, text fades only on opaque plates, and lines that may touch fade in turn. Every track
  * settles by the intro's end and holds still until the outro. Layout in design units, within 900u.
  */
@@ -324,129 +320,9 @@ function tinyBrowserDemo(ctx: Ctx): GraphicBuildResult {
 
 // ——— 2. Phone feature frame ———
 
-function phoneFeatureFrame(ctx: Ctx): GraphicBuildResult {
-  const { u, c } = ctx;
-  const W = 440 * u;
-  const BEZEL = 16 * u;
-  const PX = 28 * u;
-  const screenW = W - 2 * BEZEL;
-  const inner = screenW - 2 * PX;
-  const CARD = { icon: 46 * u, gap: 18 * u, padX: 20 * u, padY: 22 * u, space: 18 * u };
-  const title = block(ctx, "title", ctx.title, 44, 30, inner, 2);
-  const rowText = inner - 2 * CARD.padX - CARD.icon - CARD.gap;
-  const rows: Row[] = ["row1", "row2"].map((key) => {
-    const b = block(ctx, key, ctx.body, 28, 20, rowText, 3);
-    return { key, block: b, rtl: has(b) && b.direction === "rtl" };
-  });
-  const action = block(ctx, "action", ctx.bodyBold, 28, 20, inner - 48 * u);
-  const address = block(ctx, "address", ctx.body, 26, 18, W - 40 * u);
-  const cardH = (row: Row) => Math.max(CARD.icon, rowHeight(row.block) + 0.24 * row.block.sizePx) + 2 * CARD.padY;
-  const titleH = has(title) ? rowHeight(title) + 0.24 * title.sizePx : 0;
-  const button = { w: inner, h: 70 * u };
-  const NOTCH_SPACE = 70 * u;
-  const contentH = titleH + (has(title) ? 30 * u : 0) + cardH(rows[0]!) + CARD.space + cardH(rows[1]!);
-  const screenH = Math.max(560 * u, NOTCH_SPACE + contentH + 60 * u + button.h + 40 * u);
-  const H = screenH + 2 * BEZEL;
-  const strip = { w: Math.min(W, Math.max(200 * u, address.width + 56 * u)), h: capOf(address) + 36 * u };
-  const STRIP_GAP = 24 * u;
-  const total = H + (has(address) ? STRIP_GAP + strip.h : 0);
-  const phone: Rect = { x1: c.x - W / 2, y1: c.y - total / 2, x2: c.x + W / 2, y2: c.y - total / 2 + H };
-  const screen: Rect = { x1: phone.x1 + BEZEL, y1: phone.y1 + BEZEL, x2: phone.x2 - BEZEL, y2: phone.y2 - BEZEL };
-  const pc = centreOf(phone);
-
-  const pieces: Piece[] = [];
-  // The phone rises: its body fades in, then its screen on the same geometry; on the way out the screen goes first.
-  const geometry = moveTrack(pc, { move: { ...rise(70 * u), fadeShare: 1 }, beat: span(ctx, 0, 0.42) }, { move: { pose: { dy: 70 * u }, ease: "in", fadeShare: 1 }, beat: out(ctx, 0.46, 1) });
-  const { backing, foreground } = layeredTracks(geometry, span(ctx, 0, 0.38), out(ctx, 0.46, 1));
-  pieces.push({ id: "phone", kind: "shape", z: Z.body, fromMs: ctx.input.fromMs, toMs: ctx.input.toMs, track: backing, path: roundedRectPath(-W / 2, -H / 2, W, H, 66 * u), fill: { colour: ctx.ink }, shadows: [softShadow(u, 0.26)] });
-  pieces.push({ id: "screen", kind: "shape", z: Z.screen, fromMs: ctx.input.fromMs, toMs: ctx.input.toMs, track: foreground, path: roundedRectPath(-screenW / 2, -screenH / 2, screenW, screenH, 50 * u), fill: { colour: ctx.panel } });
-  pieces.push(popShape("notch", Z.bar, { x: c.x, y: screen.y1 + 30 * u }, roundedRectPath(-62 * u, -15 * u, 124 * u, 30 * u, 15 * u), ctx.ink, span(ctx, 0.4, 0.56), out(ctx, 0.3, 0.46)));
-
-  const left = screen.x1 + PX;
-  const right = screen.x2 - PX;
-  let y = screen.y1 + NOTCH_SPACE;
-  const titleTop = y;
-  y += titleH + (has(title) ? 30 * u : 0);
-  const texts: Laid[] = [{ id: "title", block: title, x1: left, x2: right, top: titleTop, align: "start", fill: ctx.ink }];
-  pieces.push(...fadingRows(ctx, texts, 14 * u, span(ctx, 0.44, 0.66), out(ctx, 0, 0.24)));
-
-  // The feature cards slide in from opposite screen edges, behind the screen's edge (a fixed clip), carrying their icon and text.
-  const screenClip: Clip = { x1: [[ctx.input.fromMs, screen.x1]], y1: [[ctx.input.fromMs, screen.y1]], x2: [[ctx.input.fromMs, screen.x2]], y2: [[ctx.input.fromMs, screen.y2]] };
-  const cardFills = [ctx.accent, neutralTrack(ctx.panel, ctx.ink, 0.07)];
-  const cardInks = [ctx.onAccent, ctx.ink];
-  rows.forEach((row, index) => {
-    const r: Rect = { x1: left, y1: y, x2: right, y2: y + cardH(row) };
-    y = r.y2 + CARD.space;
-    const from = index === 0 ? -(screenW + 20 * u) : screenW + 20 * u;
-    const enter = span(ctx, 0.5 + index * 0.1, 0.84 + index * 0.08);
-    const exit = out(ctx, 0.04 + (1 - index) * 0.08, 0.36 + (1 - index) * 0.08);
-    const slideTo = -from;
-    const slideTrack = (rest: Pt): Track => ({
-      x: [[enter.startMs, rest.x + from], [endOf(enter), rest.x, "outQuint"], [exit.startMs, rest.x], [endOf(exit), rest.x + slideTo, "in"]],
-      y: [[enter.startMs, rest.y]],
-    });
-    const window = { fromMs: enter.startMs, toMs: endOf(exit), clip: screenClip };
-    const rc = centreOf(r);
-    pieces.push({ id: `card:${index + 1}`, kind: "shape", z: Z.plate, ...window, track: slideTrack(rc), path: roundedRectPath(-(r.x2 - r.x1) / 2, -(r.y2 - r.y1) / 2, r.x2 - r.x1, r.y2 - r.y1, 20 * u), fill: { colour: cardFills[index]! } });
-    const iconAt = { x: row.rtl ? r.x2 - CARD.padX - CARD.icon / 2 : r.x1 + CARD.padX + CARD.icon / 2, y: rc.y };
-    const disc = index === 0 ? ctx.panel : ctx.accent;
-    pieces.push({ id: `card:${index + 1}:icon`, kind: "shape", z: Z.plateMark, ...window, track: slideTrack(iconAt), path: ellipsePath(0, 0, CARD.icon / 2, CARD.icon / 2), fill: { colour: disc } });
-    pieces.push({ id: `card:${index + 1}:glyph`, kind: "shape", z: Z.plateMark + 1, ...window, track: slideTrack(iconAt), path: icon(index === 0 ? "check" : "star", CARD.icon * 0.56).body, fill: { colour: index === 0 ? ctx.accent : ctx.onAccent } });
-    const textX1 = row.rtl ? r.x1 + CARD.padX : r.x1 + CARD.padX + CARD.icon + CARD.gap;
-    const textX2 = row.rtl ? r.x2 - CARD.padX - CARD.icon - CARD.gap : r.x2 - CARD.padX;
-    const textTop = rc.y - (rowHeight(row.block) + 0.24 * row.block.sizePx) / 2;
-    pieces.push(...linePieces(ctx, { id: `card:${index + 1}:text`, block: row.block, x1: textX1, x2: textX2, top: textTop, align: "start", fill: cardInks[index]! }, slideTrack).map((piece) => ({ ...piece, ...window })));
-  });
-
-  // The action button pops at the bottom of the screen.
-  const buttonRect: Rect = { x1: left, y1: screen.y2 - 40 * u - button.h, x2: right, y2: screen.y2 - 40 * u };
-  const bc = centreOf(buttonRect);
-  const buttonIn = span(ctx, 0.72, 0.94);
-  const buttonOut = out(ctx, 0.2, 0.44);
-  pieces.push(popShape("action", Z.plate, bc, roundedRectPath(-button.w / 2, -button.h / 2, button.w, button.h, button.h / 2), ctx.accent, buttonIn, buttonOut));
-  if (has(action)) {
-    const labelIn: Beat = { startMs: endOf(buttonIn) - buttonIn.durMs * 0.3, durMs: buttonIn.durMs * 0.3 };
-    const labelOut = out(ctx, 0.1, 0.2);
-    pieces.push(blockTextPiece(action, {
-      id: "action:text",
-      z: Z.text,
-      fromMs: labelIn.startMs,
-      toMs: endOf(labelOut),
-      text: action.lines[0]!.text,
-      fill: ctx.onAccent,
-      anchor: "baseline-center",
-      track: { x: [[labelIn.startMs, bc.x]], y: [[labelIn.startMs, bc.y + capOf(action) / 2]], o: [[labelIn.startMs, 0], [endOf(labelIn), 1], [labelOut.startMs, 1], [endOf(labelOut), 0]] },
-      language: ctx.input.language,
-    }));
-  }
-
-  // The address in its own strip under the phone: the strip pops (it sits over the phone's shadow), its text fades on it.
-  if (has(address)) {
-    const sc = { x: c.x, y: phone.y2 + STRIP_GAP + strip.h / 2 };
-    const stripIn = span(ctx, 0.62, 0.84);
-    const stripOut = out(ctx, 0.12, 0.4);
-    pieces.push(popShape("address-strip", Z.plate, sc, roundedRectPath(-strip.w / 2, -strip.h / 2, strip.w, strip.h, strip.h / 2), ctx.panel, stripIn, stripOut));
-    const textIn: Beat = { startMs: endOf(stripIn) - stripIn.durMs * 0.3, durMs: stripIn.durMs * 0.3 };
-    const textOut = out(ctx, 0.04, 0.14);
-    pieces.push(blockTextPiece(address, {
-      id: "address",
-      z: Z.text,
-      fromMs: textIn.startMs,
-      toMs: endOf(textOut),
-      text: address.lines[0]!.text,
-      fill: ctx.muted,
-      anchor: "baseline-center",
-      track: { x: [[textIn.startMs, sc.x]], y: [[textIn.startMs, sc.y + capOf(address) / 2]], o: [[textIn.startMs, 0], [endOf(textIn), 1], [textOut.startMs, 1], [endOf(textOut), 0]] },
-      language: ctx.input.language,
-    }));
-  }
-  return { pieces, box: restBox(pieces, ctx.input.measure, ctx.ph, c) };
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (ctx: Ctx) => GraphicBuildResult>> = {
   "device-frame-tiny-browser-demo": tinyBrowserDemo,
-  "device-frame-phone-feature-frame": phoneFeatureFrame,
 };
 
 export const deviceFrameProgram: GraphicProgram = {

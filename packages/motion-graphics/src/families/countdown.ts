@@ -1,4 +1,4 @@
-import { type Clip, ellipsePath, type Frames, type Measure, type PathCmd, type Piece, polylinePath, roundedRectPath, type ShapePiece, type TextPiece, type Track } from "@narriflow/caption-scene";
+import { type Clip, ellipsePath, type Frames, type Measure, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track } from "@narriflow/caption-scene";
 import type { ParsedGraphicNumber, ResolvedGraphicField } from "@narriflow/validators";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
@@ -25,7 +25,6 @@ import {
   panel,
   type Phases,
   phases,
-  polar,
   popOpaque,
   restBox,
   rise,
@@ -48,17 +47,11 @@ import {
  * - `countdown-quiet-ring-timer`: a disc pops in with a thin track ring; the accent arc shows the
  *   share of the phase left and shortens with every count; the rest phase draws its arc in the text
  *   colour; the end label lands in the centre.
- * - `countdown-tick-mark-timer`: a square panel holds 24 ticks around the readout; the ticks go dark
- *   one by one, clockwise from the top, as the phase runs out, relight for the rest phase and are
- *   all dark when the end label appears.
  * - `countdown-minutes-and-seconds`: a rounded tab slides in with a large MM:SS readout that swaps
  *   once per beat over the still context line.
  * - `countdown-fill-down-countdown`: a large outlined numeral on a plate; its solid accent duplicate
  *   drains downward through a clip over each beat. At the end the hollow 0 stays and the end label
  *   pops on a strip under the plate.
- * - `countdown-work-and-reset`: the phase label over the count and a shrinking underline; the
- *   main-to-rest handoff (and the end) replaces label and count with a short upward slide inside
- *   their rows.
  *
  * Timing (`countdownPlan`): seconds and rest seconds are whole, nonnegative and together at most 20.
  * The count starts when the intro ends, one beat per second, then the end label (or a 0 when the
@@ -492,66 +485,6 @@ function quietRingTimer(input: GraphicBuildInput): GraphicBuildResult {
   return finish(c, pieces);
 }
 
-// ─── countdown-tick-mark-timer ──────────────────────────────────────────────
-
-const TICK = { width: 580, height: 640, radius: 60, cy: -36, r1: 184, r2: 222, stroke: 12, ticks: 24, count: 200, countMaxW: 280, end: 104, endMin: 38, endMaxW: 290, ctx: 26, ctxBaseline: 264, ctxMaxW: 480 } as const;
-const TICK_Z = { panel: 0, dim: 1, lit: 2, text: 3 } as const;
-
-/**
- * When each of 24 ticks goes dark in one phase: the time left runs down linearly through every
- * beat (from its value to one less); tick `p` (0 at the top, clockwise) is lit while more than
- * (23 − p)/24 of the phase is left. A tick whose threshold falls in a sampled-out stretch goes dark
- * when the next shown beat starts; the rest at the phase's last beat end.
- */
-export function tickDarkTimes(beats: readonly CountBeat[], ticks: number): number[] {
-  if (beats.length === 0) return [];
-  const total = beats[0]!.total;
-  const last = beats[beats.length - 1]!;
-  return Array.from({ length: ticks }, (_, position) => {
-    const threshold = ((ticks - 1 - position) / ticks) * total;
-    for (const beat of beats) {
-      if (threshold >= beat.value) return beat.startMs;
-      if (threshold >= beat.value - 1) return beat.startMs + (beat.value - threshold) * (beat.endMs - beat.startMs);
-    }
-    return last.endMs;
-  });
-}
-
-function tickMarkTimer(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, ph, plan } = c;
-  const P = TICK;
-  const pieces: Piece[] = [];
-  const pivot = at(c, 0, 0);
-  const track = groupTrack(c, pivot, introSpan(ph, 0, 0.5));
-  pieces.push(panel({ id: "panel", z: TICK_Z.panel, fromMs: ph.fromMs, toMs: ph.toMs, width: P.width * u, height: P.height * u, radius: P.radius * u, fill: c.panel, shadow: softShadow(u, 0.22), track }));
-  const tickPath = (position: number): PathCmd[] => {
-    const deg = 270 + (360 * position) / P.ticks;
-    const a = polar(0, P.cy * u, P.r1 * u, deg);
-    const b = polar(0, P.cy * u, P.r2 * u, deg);
-    return polylinePath([[a.x, a.y], [b.x, b.y]]);
-  };
-  const tick = (id: string, z: number, position: number, colour: string, fromMs = ph.fromMs, toMs = ph.toMs): ShapePiece => ({ id, kind: "shape", z, fromMs, toMs, track, path: tickPath(position), stroke: { widthPx: P.stroke * u, colour } });
-  for (let position = 0; position < P.ticks; position++) pieces.push(tick(`dim:${position}`, TICK_Z.dim, position, mixColour(c.panel, c.ink, 0.16)));
-  // Lit ticks of each phase, on from the phase's start (the graphic's start for the first) until they go dark.
-  for (const phase of ["main", "rest"] as const) {
-    const beats = plan.beats.filter((beat) => beat.phase === phase);
-    if (beats.length === 0) continue;
-    const from = plan.beats[0]!.phase === phase ? ph.fromMs : beats[0]!.startMs;
-    tickDarkTimes(beats, P.ticks).forEach((dark, position) => {
-      if (dark > from) pieces.push(tick(`${phase}:${position}`, TICK_Z.lit, position, phaseColour(c, phase), from, dark));
-    });
-  }
-
-  const format = (beat: CountBeat) => plainCount(c, beat.phase, beat.value);
-  const endB = endBlock(c, { size: P.end, min: P.endMin, maxWidth: P.endMaxW * u, maxLines: 2 });
-  const states = readStates(c, format, endB ? "" : zeroText(c, (value, phase) => plainCount(c, phase, value)));
-  const size = commonSize(c, states.filter((state) => state.beat !== null || !endB).map((state) => state.text), c.title, P.count * u, P.countMaxW * u);
-  pieces.push(...readout(c, { id: "count", z: TICK_Z.text, centre: at(c, 0, P.cy), states, sizePx: size, fill: () => c.ink, end: endB, endFill: c.accentInk, enter: introSpan(ph, 0.4, 0.72), exit: outroSpan(ph, 0.2, 0.4) }));
-  pieces.push(...contextLine(c, { z: TICK_Z.text, cx: pivot.x, baseline: pivot.y + P.ctxBaseline * u, size: P.ctx, maxWidth: P.ctxMaxW * u, enter: introSpan(ph, 0.72, 1), exit: outroSpan(ph, 0, 0.2) }).pieces);
-  return finish(c, pieces);
-}
-
 // ─── countdown-minutes-and-seconds ──────────────────────────────────────────
 
 const TAB = { padX: 56, padTop: 66, padBottom: 52, radius: 40, read: 156, readMaxW: 560, gap: 40, ctx: 30, ctxMaxW: 520, minW: 440, end: 132, endMin: 52 } as const;
@@ -695,148 +628,11 @@ function fillDownCountdown(input: GraphicBuildInput): GraphicBuildResult {
   return finish(c, pieces);
 }
 
-// ─── countdown-work-and-reset ───────────────────────────────────────────────
-
-const WORK = { width: 560, padX: 52, padTop: 52, padBottom: 46, radius: 40, label: 34, labelMin: 24, gapLabel: 50, count: 210, countMaxW: 440, end: 120, endMin: 48, gapBar: 48, bar: 14, barW: 320, gapCtx: 44, ctx: 24, slideMs: 240 } as const;
-const WORK_Z = { card: 0, bar: 1, fill: 2, text: 3 } as const;
-
-/** A row's vertical track about `y`: optionally rising in from `distance` below at `fromMs`, rising out by `distance` before `toMs`. */
-function rowFrames(y: number, distance: number, fromMs: number, toMs: number, slideIn: boolean, slideOut: boolean): Frames {
-  const dur = Math.min(WORK.slideMs, (toMs - fromMs) * 0.5);
-  const frames: [number, number, "inOut"?][] = [];
-  if (slideIn) frames.push([fromMs, y + distance], [fromMs + dur, y, "inOut"]);
-  if (slideOut) frames.push([toMs - dur, y], [toMs, y - distance, "inOut"]);
-  return frames.length > 0 ? frames : still(fromMs, y);
-}
-
-function workAndReset(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, ph, plan } = c;
-  const P = WORK;
-  const pieces: Piece[] = [];
-  const inner = (P.width - 2 * P.padX) * u;
-  const labelBlock = (text: string) => textBlock({ text, font: c.bodyBold, sizePx: P.label * u, minSizePx: P.labelMin * u, maxWidth: inner, maxLines: 1 }, c.measure);
-  const labels = { main: labelBlock(c.label), rest: labelBlock(c.restLabel) };
-  const labelSize = Math.min(labels.main.sizePx, labels.rest.sizePx);
-  const labelCap = capOf(c.bodyBold, labelSize);
-  const format = (beat: CountBeat) => plainCount(c, beat.phase, beat.value);
-  const endB = endBlock(c, { size: P.end, min: P.endMin, maxWidth: inner, maxLines: 1 });
-  const zero = zeroText(c, (value, phase) => plainCount(c, phase, value));
-  // Outgoing states stay on through their slide; the row clip hides what has left.
-  const states = readStates(c, format, endB ? "" : zero, P.slideMs);
-  const size = commonSize(c, states.filter((state) => state.beat !== null || !endB).map((state) => state.text), c.title, P.count * u, P.countMaxW * u);
-  const countCap = capOf(c.title, size);
-  const ctxProbe = contextLine(c, { z: WORK_Z.text, cx: 0, baseline: 0, size: P.ctx, maxWidth: inner, enter: introSpan(ph, 0, 1), exit: outroSpan(ph, 0, 1) });
-
-  // Rows, from the card's top.
-  const labelBaseline = P.padTop * u + labelCap;
-  const countTop = labelBaseline + P.gapLabel * u;
-  const countBaseline = countTop + countCap;
-  const barY = countBaseline + P.gapBar * u + (P.bar / 2) * u;
-  const ctxBaseline = barY + (P.bar / 2) * u + (ctxProbe.cap > 0 ? P.gapCtx * u + ctxProbe.cap : 0);
-  const height = ctxBaseline + (ctxProbe.cap > 0 ? 0.24 * P.ctx * u : 0) + P.padBottom * u;
-  const cardCentre = at(c, 0, 0);
-  const top = cardCentre.y - height / 2;
-  const x1 = cardCentre.x - (P.width / 2) * u;
-  const x2 = cardCentre.x + (P.width / 2) * u;
-  pieces.push(panel({
-    id: "card",
-    z: WORK_Z.card,
-    fromMs: ph.fromMs,
-    toMs: ph.toMs,
-    width: P.width * u,
-    height,
-    radius: P.radius * u,
-    fill: c.panel,
-    shadow: softShadow(u, 0.22),
-    track: moveTrack(cardCentre, { move: { ...combine(rise(30 * u), fadeScale(0.94)), fadeShare: 0.35 }, beat: introSpan(ph, 0, 0.45) }, { move: shrink(0.94), beat: outroSpan(ph, 0.4, 0.85) }),
-  }));
-  const rowClip = (fromMs: number, y1: number, y2: number): Clip => ({ x1: still(fromMs, x1), y1: still(fromMs, y1), x2: still(fromMs, x2), y2: still(fromMs, y2) });
-
-  // The label row: the main label until the handoff, the rest label until the end state; each rises out, the next rises in.
-  const labelRow = { y1: top + labelBaseline - labelCap - 0.32 * labelSize, y2: top + labelBaseline + 0.3 * labelSize };
-  const labelEnter = introSpan(ph, 0.34, 0.5);
-  for (const phase of ["main", "rest"] as const) {
-    const window = activeWindows(c, phase);
-    const line = labels[phase].lines[0];
-    if (!window || !line) continue;
-    const toMs = Math.min(ph.outroStart, window.toMs + P.slideMs);
-    const first = window.fromMs === ph.fromMs;
-    const y = top + labelBaseline;
-    const slideY = rowFrames(y, labelRow.y2 - labelRow.y1, window.fromMs, toMs, !first, true);
-    const track: Track = first
-      ? { x: still(ph.fromMs, cardCentre.x), y: [[labelEnter.startMs, y + 12 * u], [end(labelEnter), y, "outQuint"], ...slideY], o: [[labelEnter.startMs, 0], [end(labelEnter), 1]] }
-      : { x: still(window.fromMs, cardCentre.x), y: slideY };
-    pieces.push({
-      ...blockTextPiece({ font: c.bodyBold, sizePx: labelSize, letterSpacingEm: 0 }, { id: `label:${phase}`, z: WORK_Z.text, fromMs: window.fromMs, toMs, text: line.text, fill: phase === "main" ? c.accentInk : c.ink, anchor: "baseline-center", track, language: c.input.language }),
-      clip: rowClip(window.fromMs, labelRow.y1, labelRow.y2),
-    });
-  }
-
-  // The count row: pops within a phase; slides at the handoff and into the end state.
-  const countRow = { y1: top + countTop - 0.14 * size, y2: top + countBaseline + 0.22 * size };
-  const countH = countRow.y2 - countRow.y1;
-  const pivot = { x: cardCentre.x, y: top + countTop + countCap / 2 };
-  const countEnter = introSpan(ph, 0.5, 0.7);
-  const countExit = outroSpan(ph, 0.15, 0.3);
-  states.forEach((state, index) => {
-    const prev = states[index - 1];
-    const next = states[index + 1];
-    const changes = (a: ReadState, b: ReadState) => b.beat === null || a.beat?.phase !== b.beat.phase;
-    const slideOut = next !== undefined && changes(state, next);
-    const slideIn = prev !== undefined && changes(prev, state);
-    const toMs = slideOut ? Math.min(ph.outroStart, state.toMs) : next ? next.fromMs : ph.toMs;
-    const isEnd = state.beat === null && endB !== null;
-    const block = isEnd ? endB : { font: c.title, sizePx: size, letterSpacingEm: 0 };
-    const text = isEnd ? (endB.lines[0]?.text ?? "") : state.text;
-    const anchor = { x: pivot.x, y: pivot.y + capOf(c.title, block.sizePx) / 2 };
-    const slideY = rowFrames(pivot.y, countH, state.fromMs, toMs, slideIn, slideOut);
-    let track: Track;
-    if (state.first) {
-      track = { x: still(ph.fromMs, pivot.x), y: [[countEnter.startMs, pivot.y + 12 * u], [end(countEnter), pivot.y, "outQuint"], ...(slideOut ? slideY : [])], o: [[countEnter.startMs, 0], [end(countEnter), 1]] };
-    } else if (slideIn) {
-      track = { x: still(state.fromMs, pivot.x), y: slideY };
-    } else {
-      const pop = moveTrack(pivot, { move: popOpaque(0.86), beat: { startMs: state.fromMs, durMs: Math.min(POP_MS, (toMs - state.fromMs) * 0.5) } }, null);
-      track = slideOut ? { ...pop, y: slideY } : pop;
-    }
-    if (state.last) track.o = [...(track.o ?? []), [countExit.startMs, 1], [end(countExit), 0]];
-    pieces.push({
-      ...blockTextPiece(block, { id: `count:${index}`, z: WORK_Z.text, fromMs: state.fromMs, toMs, text, fill: isEnd ? c.accentInk : c.ink, anchor: "baseline-center", track, origin: originFor(pivot, anchor), language: c.input.language }),
-      clip: rowClip(state.fromMs, countRow.y1, countRow.y2),
-    });
-  });
-
-  // The underline: a quiet track and, per shown beat, a full rounded bar clipped at the time left in
-  // its phase: value/total at the beat's start, draining to (value − 1)/total by its end (the tick
-  // timer's policy), so a sampled sequence jumps with its readout instead of interpolating past it.
-  const barX1 = cardCentre.x - (P.barW / 2) * u;
-  const barX2 = cardCentre.x + (P.barW / 2) * u;
-  const barCy = top + barY;
-  const barPath = roundedRectPath(-(P.barW / 2) * u, -(P.bar / 2) * u, P.barW * u, P.bar * u, (P.bar / 2) * u);
-  pieces.push(shape(c, "bar", WORK_Z.bar, { x: still(ph.fromMs, cardCentre.x), y: still(ph.fromMs, barCy), o: fadeFrames(introSpan(ph, 0.3, 0.46), outroSpan(ph, 0.3, 0.4)) }, barPath, c.idle));
-  const wipe = introSpan(ph, 0.55, 0.85);
-  const shareX = (value: number, total: number) => barX1 + (barX2 - barX1) * (Math.max(0, value) / Math.max(1, total));
-  plan.beats.forEach((beat, index) => {
-    const fromMs = index === 0 ? ph.fromMs : beat.startMs;
-    const startX = shareX(beat.value, beat.total);
-    const drain: Frames = [[beat.startMs, startX], [beat.endMs, shareX(beat.value - 1, beat.total), "linear"]];
-    const right: Frames = index === 0 ? [[wipe.startMs, barX1], [end(wipe), startX, "inOut"], ...drain] : drain;
-    const clip: Clip = { x1: still(fromMs, barX1 - P.bar * u), y1: still(fromMs, barCy - P.bar * u), x2: right, y2: still(fromMs, barCy + P.bar * u) };
-    pieces.push(shape(c, `fill:${index}`, WORK_Z.fill, { x: still(fromMs, cardCentre.x), y: still(fromMs, barCy) }, barPath, phaseColour(c, beat.phase), { clip }, fromMs, beat.endMs));
-  });
-
-  pieces.push(...contextLine(c, { z: WORK_Z.text, cx: cardCentre.x, baseline: top + ctxBaseline, size: P.ctx, maxWidth: inner, enter: introSpan(ph, 0.75, 1), exit: outroSpan(ph, 0, 0.15) }).pieces);
-  return finish(c, pieces);
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "countdown-quiet-ring-timer": quietRingTimer,
-  "countdown-tick-mark-timer": tickMarkTimer,
   "countdown-minutes-and-seconds": minutesAndSeconds,
   "countdown-fill-down-countdown": fillDownCountdown,
-  "countdown-work-and-reset": workAndReset,
 };
 
 export const countdownProgram: GraphicProgram = {

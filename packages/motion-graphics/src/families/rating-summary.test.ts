@@ -24,15 +24,15 @@ const fills = (pieces: Piece[]) => pieces.filter((piece) => /^mg:g:star:\d+:fill
 
 describe("rating-summary", () => {
   test("the score is clamped to 0..maximum; the stars show it normalised to five", () => {
-    const over = build("rating-summary-frost-review-strip", { rating: "987", maximum: "5" });
+    const over = build("rating-summary-five-star-emphasis", { rating: "987", maximum: "5" });
     expect(text(over, "score")).toEqual(["5.0"]);
     expect(fills(over)).toBe(5);
     // 8 out of 10 is four stars, printed as typed.
-    const outOfTen = build("rating-summary-frost-review-strip", { rating: "8", maximum: "10" });
+    const outOfTen = build("rating-summary-five-star-emphasis", { rating: "8", maximum: "10" });
     expect(text(outOfTen, "score")).toEqual(["8.0"]);
     expect(text(outOfTen, "out")).toEqual(["/10"]);
     expect(fills(outOfTen)).toBe(4);
-    expect(text(build("rating-summary-frost-review-strip", { rating: "-3" }), "score")).toEqual(["0.0"]);
+    expect(text(build("rating-summary-five-star-emphasis", { rating: "-3" }), "score")).toEqual(["0.0"]);
   });
 
   test("a typed x/d counts only on the graphic's own maximum", () => {
@@ -48,10 +48,10 @@ describe("rating-summary", () => {
   });
 
   test("a blank or non-positive maximum reads as 5; only a blank one hides the readout", () => {
-    const blank = build("rating-summary-frost-review-strip", { rating: "4", maximum: "" });
+    const blank = build("rating-summary-five-star-emphasis", { rating: "4", maximum: "" });
     expect(text(blank, "out")).toEqual([]);
     expect(fills(blank)).toBe(4);
-    const zero = build("rating-summary-frost-review-strip", { rating: "4", maximum: "0" });
+    const zero = build("rating-summary-five-star-emphasis", { rating: "4", maximum: "0" });
     expect(text(zero, "out")).toEqual(["/5"]);
   });
 

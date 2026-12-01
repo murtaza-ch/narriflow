@@ -95,14 +95,5 @@ export const keywordPop: MotionGraphicFamilyEntry = {
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
-    {
-      id: "keyword-pop-margin-hashtag",
-      family: "keyword-pop",
-      variant: "keyword-pop-margin-hashtag",
-      name: "Margin hashtag",
-      category: "text",
-      keywords: KEYWORDS,
-      defaults: { ...PLACEMENT },
-    },
   ],
 };

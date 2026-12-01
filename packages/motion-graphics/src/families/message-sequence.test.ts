@@ -29,9 +29,9 @@ const ids = (list: readonly Piece[]) => list.map((piece) => piece.id.replace(/^m
 const slots = (list: readonly Piece[]) => [0, 1, 2, 3].filter((slot) => ids(list).some((id) => id === `message:${slot}` || (slot === 0 && id.startsWith("excerpt:0"))));
 
 describe("message-sequence", () => {
-  test("nine templates, one per variant", () => {
+  test("seven templates, one per variant", () => {
     expect(TEMPLATES.map((template) => template.variant)).toEqual(TEMPLATES.map((template) => template.id));
-    expect(TEMPLATES).toHaveLength(9);
+    expect(TEMPLATES).toHaveLength(7);
   });
 
   test("every track and clip holds still from the intro's end to the outro, for sparse exchanges too, also compressed", () => {

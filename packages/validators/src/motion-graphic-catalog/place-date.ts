@@ -35,8 +35,6 @@ export const placeDate: MotionGraphicFamilyEntry = {
   templates: [
     template("place-date-here-in-one-line", "Here, in one line", { headline: "Lahore", detail: "Pakistan", tag: "Meet us here" }),
     template("place-date-pin-with-a-note", "Pin with a note", { headline: "The studio", detail: "Second floor", tag: "Recording here" }),
-    template("place-date-from-here-to-there", "From here to there", { headline: "Home", detail: "The studio", tag: "12 km" }),
-    template("place-date-within-reach", "Within reach", { headline: "Within reach", detail: "5 km", tag: "Our local community" }),
     template("place-date-save-this-date", "Save this date", { headline: "29", detail: "NOV", tag: "Creator workshop" }),
     template("place-date-weekday-marker", "Weekday marker", { headline: "Sunday", detail: "29 November", tag: "New episode day" }),
     template("place-date-meet-us-here", "Meet us here", { headline: "Creator meetup", detail: "Lahore · The studio", tag: "Join us" }),

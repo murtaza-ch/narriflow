@@ -3,7 +3,7 @@ import type { Measure, Piece } from "@narriflow/caption-scene";
 import { motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { phases } from "../kit";
-import { REACTION_STICKER_TIMING, REACTION_STREAM_MAX_ICONS } from "./reaction-sticker";
+import { REACTION_STICKER_TIMING } from "./reaction-sticker";
 
 /**
  * reaction-sticker rules the conformance suite cannot state: every track and window holds still
@@ -25,8 +25,8 @@ function pieces(templateId: string, fields: Record<string, string> = {}, toMs = 
 const local = (piece: Piece) => piece.id.slice("mg:g:".length);
 
 describe("reaction-sticker programs", () => {
-  test("eleven templates", () => {
-    expect(templates.length).toBe(11);
+  test("nine templates", () => {
+    expect(templates.length).toBe(9);
   });
 
   test("every track and window holds still from the intro's end to the outro, also sparse and at one second", () => {
@@ -51,13 +51,6 @@ describe("reaction-sticker programs", () => {
           }
         }
       }
-    }
-  });
-
-  test("streams draw at most eighteen icons", () => {
-    for (const id of ["reaction-sticker-heart-and-like-drift", "reaction-sticker-edge-reaction-stream"]) {
-      const icons = pieces(id).filter((piece) => /^(badge|drop)\d+$/u.test(local(piece)));
-      expect([id, icons.length > 0 && icons.length <= REACTION_STREAM_MAX_ICONS]).toEqual([id, true]);
     }
   });
 

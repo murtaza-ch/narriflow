@@ -37,17 +37,5 @@ export const chatPair: MotionGraphicFamilyEntry = {
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
     },
-    {
-      id: "chat-pair-screenshot-receipt",
-      family: "chat-pair",
-      variant: "chat-pair-screenshot-receipt",
-      name: "Screenshot receipt",
-      category: "social",
-      keywords: KEYWORDS,
-      defaults: {
-        fields: { sender: "Alex", time: "12:42", message1: "Can I try it first?", message2: "Yes. Start with one lesson.", message3: "Thanks, I'm in.", status: "Read" },
-        ...PLACEMENT,
-      },
-    },
   ],
 };

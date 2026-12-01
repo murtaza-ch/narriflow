@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
-import { evaluatePiece, type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
-import { captionFontFace, cutGraphemes, motionGraphicTemplates } from "@narriflow/validators";
+import { evaluatePiece, type Measure, type Piece } from "@narriflow/caption-scene";
+import { cutGraphemes, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { phases } from "../kit";
 import { NOTIFICATION_STACK_TIMING } from "./notification-stack";
@@ -11,22 +10,10 @@ import { NOTIFICATION_STACK_TIMING } from "./notification-stack";
  * text fade finishes inside the intro, so every track, clip and window holds still through the reading
  * hold, for every sparse field set (all blank, each single slot, gaps such as rows 1 + 3) and also
  * compressed to one second; an empty row collapses while a fully empty stack keeps three skeleton rows;
- * the preference cursor never covers painted copy on any frame of its approach or rest; right-to-left
- * text mirrors the layout.
+ * right-to-left text mirrors the layout.
  */
 
 const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
-const shaped = new Map<string, ReturnType<Measure>>();
-const harfBuzz: Measure = (text, face, sizePx, letterSpacingEm) => {
-  const key = `${face}|${sizePx}|${letterSpacingEm}|${text}`;
-  const hit = shaped.get(key);
-  if (hit) return hit;
-  const font = captionFontFace(face);
-  const run = shapeCaptionRun(captionFontFilePath(font.file), text);
-  const metrics = { advance: run.advanceEm * sizePx + letterSpacingEm * sizePx * Math.max(0, run.clusters.length - 1), inkTop: -run.inkTopEm * sizePx, inkBottom: run.inkBottomEm * sizePx, ascent: font.ascent * sizePx, descent: font.descent * sizePx };
-  shaped.set(key, metrics);
-  return metrics;
-};
 
 const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "notification-stack");
 const SLOTS = ["Sender", "Body", "Meta"] as const;
@@ -53,9 +40,9 @@ const rows = (keep: readonly number[], extra: Record<string, string> = {}) => ({
 });
 
 describe("notification-stack", () => {
-  test("nine templates, one per variant, each with its timing", () => {
+  test("three templates, one per variant, each with its timing", () => {
     expect(TEMPLATES.map((template) => template.variant)).toEqual(TEMPLATES.map((template) => template.id));
-    expect(TEMPLATES).toHaveLength(9);
+    expect(TEMPLATES).toHaveLength(3);
     for (const template of TEMPLATES) expect(NOTIFICATION_STACK_TIMING[template.id]).toBeDefined();
   });
 
@@ -116,52 +103,6 @@ describe("notification-stack", () => {
       const withAvatar = pieces(template.id, rows([1]), 5000, measure, undefined, { avatar3: UPLOAD });
       expect([template.id, withAvatar.some((piece) => piece.kind === "image" && piece.slot === "avatar3")]).toEqual([template.id, true]);
     }
-  });
-
-  test("the preference cursor never covers painted copy on any frame of the intro or hold", () => {
-    const id = "notification-stack-notify-preferences";
-    const sets: Record<string, string>[] = [
-      {},
-      { message1Meta: "", message2Meta: "Picked", message3Meta: "" },
-      { message1Meta: "", message2Meta: "", message3Meta: "Chosen" },
-      { message1Body: LONG, message2Body: LONG, message3Body: LONG, message3Meta: "Selected option" },
-      { message1Sender: "Extraordinary editing tip", message1Meta: "Extraordinary ed" },
-      { message1Sender: "الكل", message1Body: "كل حلقة جديدة", message1Meta: "محدد", message2Sender: "أبرز", message2Body: "اللحظات المهمة", message3Sender: "إيقاف", message3Body: "بلا تذكير" },
-    ];
-    for (const canvas of [{ width: 1080, height: 1920 }, { width: 1080, height: 1080 }, { width: 1920, height: 1080 }]) {
-      for (const toMs of [1000, 5000]) {
-        const ph = phases(0, toMs, NOTIFICATION_STACK_TIMING[id]!);
-        for (const fields of sets) {
-          const all = pieces(id, fields, toMs, harfBuzz, canvas);
-          const cursor = all.find((piece) => local(piece) === "cursor")!;
-          const texts = all.filter((piece) => piece.kind === "text");
-          const hits: string[] = [];
-          for (let t = 0; t < ph.outroStart && hits.length === 0; t += 1000 / 60) {
-            const box = pieceBounds(cursor, t, harfBuzz);
-            if (!box || evaluatePiece(cursor, t).o < 0.02) continue;
-            for (const text of texts) {
-              const pose = evaluatePiece(text, t);
-              const ink = pose.visible && pose.o >= 0.02 ? pieceBounds(text, t, harfBuzz) : null;
-              if (ink && Math.min(box.x2, ink.x2) > Math.max(box.x1, ink.x1) && Math.min(box.y2, ink.y2) > Math.max(box.y1, ink.y1)) hits.push(`${canvas.width}x${canvas.height} ${toMs}ms ${JSON.stringify(fields)} ${local(text)} @${Math.round(t)}`);
-            }
-          }
-          expect(hits).toEqual([]);
-        }
-      }
-    }
-  });
-
-  test("the cursor taps the authored choice: the first row with metadata", () => {
-    const id = "notification-stack-notify-preferences";
-    const choiceY = (fields: Record<string, string>) => {
-      const all = pieces(id, fields);
-      const choice = all.find((piece) => local(piece) === "choice")!;
-      return choice.track.y![0]![1];
-    };
-    const radioY = (fields: Record<string, string>, index: number) => pieces(id, fields).find((piece) => local(piece) === `option:${index}:radio`)!.track.y![0]![1];
-    expect(choiceY({})).toBe(radioY({}, 0));
-    const third = { message1Meta: "", message3Meta: "Chosen" };
-    expect(choiceY(third)).toBe(radioY(third, 2));
   });
 
   test("right-to-left text puts the avatars on the right", () => {

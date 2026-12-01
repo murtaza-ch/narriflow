@@ -1,4 +1,4 @@
-import type { ColourFrames, Frames, Piece, ShapePiece } from "@narriflow/caption-scene";
+import type { Frames, Piece, ShapePiece } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   arcBandPath,
@@ -12,7 +12,6 @@ import {
   fadeFrames,
   fadeScale,
   graphicFace,
-  growClip,
   halfDialSweep,
   introAt,
   introSpan,
@@ -34,7 +33,6 @@ import {
   softShadow,
   type TextBlock,
   textBlock,
-  wedgeSpans,
   wipeClip,
 } from "../kit";
 
@@ -46,11 +44,6 @@ import {
  * `gauge-needle` (OpusClip's Gauge): the label above a semicircular ticked dial; the band draws on
  * left to right, then the needle swings to the score (one small overshoot) while the accent fill
  * sweeps behind it and the score counts up under the pivot, the verdict below.
- *
- * `score-gauge-half-wheel-score` (D020): seven chunky half-dial wedges rise from the baseline, then
- * the highlight steps across them to the score, leaving the lit wedges tinted and the active one
- * bright. The score sits inside the wheel on its baseline and appears through a short vertical
- * wipe; label and verdict sit under the wheel. No needle.
  *
  * Dial pieces never fade (they reveal and leave through clips), so they can overlap freely; the
  * card fades only while nothing is on it. Layout in design units (1 u = 1 px on a 1080-wide 9:16
@@ -67,10 +60,6 @@ const NEEDLE = { inset: 58, base: 18, hub: 17, overshootDeg: 5 } as const;
 const GAUGE_LABEL = { size: 36, min: 28 } as const;
 const GAUGE_SCORE = { gap: 30, size: 132, min: 64 } as const;
 const VERDICT = { gap: 14, size: 34, min: 28, lines: 2, lineHeight: 1.2 } as const;
-
-const WHEEL = { outer: 248, inner: 152, count: 7, gapDeg: 3.2 } as const;
-const WHEEL_SCORE = { size: 128, min: 52, inset: 26 } as const;
-const WHEEL_LABEL = { gap: 34, size: 40, min: 30, lines: 2, lineHeight: 1.18 } as const;
 
 interface Common {
   readonly ph: ReturnType<typeof phases>;
@@ -246,99 +235,9 @@ function gaugeNeedle(input: GraphicBuildInput): GraphicBuildResult {
   return { pieces, box: restBox(pieces, measure, ph, centre) };
 }
 
-function halfWheelScore(input: GraphicBuildInput): GraphicBuildResult {
-  const { u, measure, fields, fromMs, toMs, language } = input;
-  const c = common(input);
-  const { ph, centre, panelColour, ink, accent, ratio } = c;
-  const innerWidth = (CARD.width - 2 * CARD.padX) * u;
-  const title = graphicFace(input.fonts.title ?? "Space Grotesk", "bold");
-  const body = graphicFace(input.fonts.body ?? "Inter");
-  const bodyBold = graphicFace(input.fonts.body ?? "Inter", "bold");
-  const outer = WHEEL.outer * u;
-  const inner = WHEEL.inner * u;
-
-  const value = fields.value ?? { kind: "number" as const, text: "", number: null };
-  const scoreBlock = textBlock({ text: value.text, font: title, sizePx: WHEEL_SCORE.size * u, minSizePx: WHEEL_SCORE.min * u, maxWidth: 2 * (inner - WHEEL_SCORE.inset * u) }, measure);
-  const labelBlock = textBlock(
-    { text: fields.label?.text ?? "", font: bodyBold, sizePx: WHEEL_LABEL.size * u, minSizePx: WHEEL_LABEL.min * u, maxWidth: innerWidth, maxLines: WHEEL_LABEL.lines, lineHeight: WHEEL_LABEL.lineHeight },
-    measure,
-  );
-  const verdictBlock = textBlock(
-    { text: fields.detail?.text ?? "", font: body, sizePx: VERDICT.size * u, minSizePx: VERDICT.min * u, maxWidth: innerWidth, maxLines: VERDICT.lines, lineHeight: VERDICT.lineHeight },
-    measure,
-  );
-
-  // Rows from the content's top: wheel (its baseline carries the score), label, verdict.
-  const baselineY = outer;
-  const labelTop = baselineY + (labelBlock.height > 0 ? WHEEL_LABEL.gap * u : 0);
-  const labelBottom = labelBlock.height > 0 ? labelTop + labelBlock.height : baselineY;
-  const verdictTop = labelBottom + (labelBlock.height > 0 ? VERDICT.gap : WHEEL_LABEL.gap) * u;
-  const contentHeight = verdictBlock.height > 0 ? verdictTop + verdictBlock.height : labelBottom;
-  const cardHeight = contentHeight + (CARD.padTop + CARD.padBottom) * u;
-  const top = centre.y - cardHeight / 2 + CARD.padTop * u;
-  const hub = { x: centre.x, y: top + baselineY };
-
-  const pieces: Piece[] = [card(input, c, cardHeight)];
-  const spans = wedgeSpans(WHEEL.count, 180, 360, WHEEL.gapDeg);
-  const lit = ratio > 0 ? Math.max(1, Math.round(ratio * WHEEL.count)) : 0;
-  const idle = neutralTrack(panelColour, ink, 0.1);
-  const trail = mixColour(accent, panelColour, 0.5);
-  // The highlight steps across the lit wedges, one step each, after the wedges have risen.
-  const steps = introSpan(ph, 0.5, 1);
-  const stepMs = lit > 0 ? steps.durMs / lit : 0;
-  const still = (x: number, y: number) => ({ x: [[fromMs, x]] as Frames, y: [[fromMs, y]] as Frames });
-  spans.forEach((span, index) => {
-    const reveal = introSpan(ph, 0.24 + 0.035 * index, 0.5 + 0.035 * index);
-    const on = steps.startMs + stepMs * index;
-    const colour: ColourFrames = index >= lit
-      ? [[fromMs, idle]]
-      : index < lit - 1
-        ? [[on, idle], [on + stepMs * 0.5, accent, "out"], [on + stepMs, accent], [on + stepMs * 2, trail, "out"]]
-        : [[on, idle], [on + stepMs * 0.5, accent, "out"]];
-    pieces.push({
-      id: `wedge:${index}`,
-      kind: "shape",
-      z: Z.track,
-      fromMs,
-      toMs,
-      track: { ...still(hub.x, hub.y), colour },
-      // Each wedge rises out of the baseline; on the way out it drops back into it.
-      // Each wedge rises out of the baseline; on the way out they all drop back into it (a clip, never a fade).
-      clip: growClip({ x1: hub.x - outer - 2, y1: hub.y - outer - 2, x2: hub.x + outer + 2, y2: hub.y + 1 }, "bottom", reveal, c.dialExit),
-      path: arcBandPath(0, 0, outer, inner, span.startDeg, span.endDeg),
-      fill: { colour: idle },
-    });
-  });
-
-  if (scoreBlock.lines.length > 0) {
-    const line = scoreBlock.lines[0]!;
-    const cap = title.capHeight * scoreBlock.sizePx;
-    const y = hub.y - WHEEL_SCORE.inset * u * 0.4;
-    const wipe = introSpan(ph, 0.5, 0.8);
-    const reach = scoreBlock.width / 2 + 8 * u;
-    const score = blockTextPiece(scoreBlock, {
-      id: "score",
-      z: Z.text,
-      fromMs,
-      toMs,
-      text: line.text,
-      fill: ink,
-      anchor: "baseline-center",
-      track: moveTrack({ x: hub.x, y }, null, c.contentExit),
-      language,
-    });
-    // A short vertical wipe up out of the wheel's baseline.
-    pieces.push({ ...score, clip: wipeClip({ x1: hub.x - reach, y1: y - cap - 0.3 * scoreBlock.sizePx, x2: hub.x + reach, y2: y + 0.3 * scoreBlock.sizePx }, "bottom", wipe, null, "out") });
-  }
-  pieces.push(...centredLines(input, c, labelBlock, "label", top + labelTop, ink, 0.4));
-  pieces.push(...centredLines(input, c, verdictBlock, "detail", top + verdictTop, mutedText(ink, panelColour, 0.36), 0.5));
-  return { pieces, box: restBox(pieces, measure, ph, centre) };
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "gauge-needle": gaugeNeedle,
-  "score-gauge-half-wheel-score": halfWheelScore,
 };
 
 export const scoreGaugeProgram: GraphicProgram = {

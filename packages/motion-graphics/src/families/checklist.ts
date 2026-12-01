@@ -50,22 +50,13 @@ import {
  * detail stays a one-line subtitle, and every layout marks the active row.
  *
  * - `tick-the-essentials` (D073): a card rises, its rows reveal, each done box draws a two-stroke tick.
- * - `checklist-complete` (D074): a ruled sheet checks its rows in order, then stamps a large completion
- *   mark on its corner (the done count when the list is unfinished).
  * - `write-the-list` (D075): a numbered note; each line wipes in as a vector pencil travels down and
  *   marks the row; the pencil leaves after the last row settles.
  * - `notes-that-stack` (D076): three note cards slide out from behind one another into a stepped stack.
  * - `three-numbered-moves` (D077): connected number discs; rows enter in turn, then the active row's
  *   label is underlined.
- * - `survey-result-list` (D078): check, dash or cross verdicts stamp in; the done fraction settles in a
- *   corner tab.
- * - `settings-checklist` (D079): switch rows whose thumbs slide to the authored states in turn.
  * - `open-the-steps` (D081): numbered panels assemble, then the active panel opens to show its detail.
- * - `feedback-checklist` (S052): a sheet opens from a strip under a header band; verdict rings draw,
- *   then the active detail appears in a callout.
  * - `checklist-answer-card` (S076): an answer panel drops open under a question bubble.
- * - `checklist-completion` (P088): completed rows reveal, a large check replaces the progress dot and a
- *   DONE tab slides out beneath the card.
  *
  * Marks and plates are opaque (they pop by scale or arrive through clips); text fades only on an opaque
  * card that is not fading (`stacking.ts`). Every track settles by the intro's end. A right-to-left list
@@ -85,8 +76,8 @@ const DETAIL_GAP = 10;
 const TAG = { size: 23, min: 18, padX: 14, height: 40, maxWidth: 190, gap: 16 } as const;
 const ROW_GAP = 30;
 
-/** Paint order. A tab tucked under the card sits below it; stamps and tabs that cross an edge sit above. */
-const Z = { under: 0, underText: 1, card: 2, band: 3, plate: 4, rule: 5, mark: 6, glyph: 7, text: 8, over: 9, overText: 10, overGlyph: 11 } as const;
+/** Paint order. The question bubble, the pencil and badges that cross an edge sit above. */
+const Z = { card: 2, plate: 4, rule: 5, mark: 6, glyph: 7, text: 8, over: 9, overText: 10, overGlyph: 11 } as const;
 
 // ─── Items ───────────────────────────────────────────────────────────────────
 
@@ -212,10 +203,6 @@ const endOf = (beat: Beat) => beat.startMs + beat.durMs;
 const still = (fromMs: number, at: Pt): Track => ({ x: [[fromMs, at.x]], y: [[fromMs, at.y]] });
 const capOf = (block: TextBlock) => (block.lines.length > 0 ? block.font.capHeight * block.sizePx : 0);
 
-/** The done count over the present rows, "2/3". */
-const doneFraction = (ctx: Ctx) => `${ctx.items.filter((item) => item.state === "done").length}/${ctx.items.length}`;
-const allDone = (ctx: Ctx) => ctx.items.length > 0 && ctx.items.every((item) => item.state === "done");
-
 // ─── Text ────────────────────────────────────────────────────────────────────
 
 /** One line of text, placed; its pieces are made once every line of the graphic is known (one exit order). */
@@ -316,7 +303,7 @@ const shiftedClip = (clip: Clip, shift: Shift): Clip => ({ ...clip, y1: shifted(
 
 type Glyph = "check" | "cross" | "dash";
 /** box: a checkbox; disc: a filled verdict disc; outline: a ring; bare: the glyph alone (a small ring when pending). */
-type MarkShape = "box" | "disc" | "outline" | "bare";
+type MarkShape = "box" | "disc" | "bare";
 
 /** A glyph's pen strokes for a mark `s` px across, centred on (0, 0), in drawing order. */
 function glyphStrokes(glyph: Glyph, s: number): (readonly [number, number, number, number])[] {
@@ -394,8 +381,6 @@ interface MarkOptions {
   readonly exit: Beat;
   readonly surface: Surface;
   readonly z?: number;
-  /** Pop with a stamp: from a little larger, settling turned. */
-  readonly move?: Move;
   readonly shift?: Shift;
 }
 
@@ -424,10 +409,6 @@ function markPieces(ctx: Ctx, options: MarkOptions): ShapePiece[] {
       base = { path: ellipsePath(0, 0, s / 2), colour: state === "done" ? surface.accent : state === "no" ? muted : quiet };
       glyph = state === "done" ? { glyph: "check", colour: surface.onAccent, size: s } : state === "no" ? { glyph: "cross", colour: contrastText(muted), size: s } : { glyph: "dash", colour: muted, size: s };
       break;
-    case "outline":
-      base = { path: discRing(s, 0.085 * s), colour: state === "done" ? surface.accent : state === "no" ? muted : quiet };
-      glyph = { glyph: state === "done" ? "check" : state === "no" ? "cross" : "dash", colour: state === "done" ? surface.accent : muted, size: s };
-      break;
     case "bare":
       if (state === "pending") base = { path: discRing(0.62 * s, 0.1 * s), colour: mixColour(surface.bg, surface.fg, 0.34) };
       else glyph = { glyph: state === "done" ? "check" : "cross", colour: state === "done" ? surface.accent : muted, size: state === "done" ? 1.15 * s : 0.95 * s };
@@ -435,7 +416,7 @@ function markPieces(ctx: Ctx, options: MarkOptions): ShapePiece[] {
   }
   const pieces: ShapePiece[] = [];
   if (base) {
-    const track = moveTrack(options.centre, { move: options.move ?? popOpaque(0), beat: options.pop }, { move: shrinkOpaque(), beat: options.exit });
+    const track = moveTrack(options.centre, { move: popOpaque(0), beat: options.pop }, { move: shrinkOpaque(), beat: options.exit });
     pieces.push({ id: options.id, kind: "shape", z, fromMs: input.fromMs, toMs: input.toMs, track: options.shift ? { ...track, y: shifted(track.y!, options.shift) } : track, path: base.path, fill: { colour: base.colour } });
   }
   if (glyph) {
@@ -450,14 +431,11 @@ interface RowOptions {
   /** Leading column width (a mark or number), 0 for none, and the gap after it. */
   readonly lead: number;
   readonly leadGap: number;
-  /** Trailing column width (a mark or switch), 0 for none, and the gap before it. */
+  /** Trailing column width (a mark), 0 for none, and the gap before it. */
   readonly trail: number;
   readonly trailGap: number;
   /** The indicator's height: the first label line centres on it. */
   readonly indicator: number;
-  readonly labelSize?: number;
-  /** The active label in the bold body face. */
-  readonly boldActive?: boolean;
   /** Extra room between the active label and its detail (an underline). */
   readonly activeGap?: number;
   readonly fg?: string;
@@ -500,9 +478,8 @@ function measureRows(ctx: Ctx, x1: number, x2: number, options: RowOptions): Row
     const tagWidth = tag.lines.length > 0 ? tag.width + 2 * TAG.padX * u : 0;
     const textX2 = tagWidth > 0 ? right - tagWidth - TAG.gap * u : right;
     const width = Math.max(40 * u, textX2 - textX1);
-    const size = (options.labelSize ?? LABEL.size) * u;
-    const font = active && options.boldActive ? ctx.bodyBold : ctx.body;
-    const label = wholeWordBlock({ text: item.label || `Item ${item.n}`, font, sizePx: size, minSizePx: Math.min(size, LABEL.min * u), maxWidth: width, maxLines: LABEL.lines, lineHeight: LABEL.lineHeight }, input.measure);
+    const size = LABEL.size * u;
+    const label = wholeWordBlock({ text: item.label || `Item ${item.n}`, font: ctx.body, sizePx: size, minSizePx: Math.min(size, LABEL.min * u), maxWidth: width, maxLines: LABEL.lines, lineHeight: LABEL.lineHeight }, input.measure);
     const style = active ? DETAIL_ACTIVE : DETAIL_COMPACT;
     const detail = wholeWordBlock({ text: item.detail, font: ctx.body, sizePx: style.size * u, minSizePx: style.min * u, maxWidth: width, maxLines: style.lines, lineHeight: style.lineHeight }, input.measure);
     const cap = capOf(label);
@@ -577,7 +554,7 @@ interface Rect {
 }
 
 /** How a card arrives: rises and settles, opens from a horizontal strip, or drops open from its top edge. */
-type CardOpen = "rise" | "strip" | "drop";
+type CardOpen = "rise" | "drop";
 
 function cardPiece(ctx: Ctx, rect: Rect, open: CardOpen, options: { id?: string; fill?: string; shadow?: boolean; enter?: Beat; exit?: Beat } = {}): ShapePiece {
   const { input, ph, u } = ctx;
@@ -599,15 +576,15 @@ function cardPiece(ctx: Ctx, rect: Rect, open: CardOpen, options: { id?: string;
     track: moveTrack(centre, { move: { ...combine(rise(36 * u), fadeScale(0.95)), fadeShare: 0.45 }, beat: enter }, { move: shrink(0.95), beat: exit }),
   });
   if (open === "rise") return base;
-  // Strip and drop: the height grows from a sliver (about the centre, or about the top edge) while it fades in.
-  const pivot = open === "strip" ? centre : { x: centre.x, y: rect.y1 };
+  // Drop: the height grows from a sliver about the top edge while it fades in.
+  const pivot = { x: centre.x, y: rect.y1 };
   const opaqueAt = enter.startMs + enter.durMs * 0.3;
   const sy: Frames = [[enter.startMs, 0.08], [endOf(enter), 1, "outQuint"], [exit.startMs, 1], [endOf(exit), 0.94, "in"]];
   const sx: Frames = [[exit.startMs, 1], [endOf(exit), 0.94, "in"]];
   return {
     ...base,
     track: { x: [[enter.startMs, pivot.x]], y: [[enter.startMs, pivot.y]], sx, sy, o: [[enter.startMs, 0], [opaqueAt, 1], [exit.startMs, 1], [endOf(exit), 0]] },
-    ...(open === "drop" ? { origin: { dx: 0, dy: rect.y1 - centre.y } } : {}),
+    origin: { dx: 0, dy: rect.y1 - centre.y },
   };
 }
 
@@ -647,46 +624,24 @@ function finish(ctx: Ctx, pieces: Piece[], lines: readonly LineSpec[]): GraphicB
 
 // ─── List card variants ──────────────────────────────────────────────────────
 
-type ListVariant =
-  | "tick"
-  | "complete"
-  | "write"
-  | "numbered"
-  | "survey"
-  | "settings"
-  | "feedback"
-  | "answer"
-  | "completion";
+type ListVariant = "tick" | "write" | "numbered" | "answer";
 
 interface ListSpec {
   readonly width: number;
   readonly lead: { readonly kind: MarkShape | "numeral" | "number-disc"; readonly size: number; readonly gap: number } | null;
-  readonly trail: { readonly kind: MarkShape | "switch"; readonly size: number; readonly width: number; readonly gap: number } | null;
+  readonly trail: { readonly kind: MarkShape; readonly size: number; readonly width: number; readonly gap: number } | null;
   readonly open: CardOpen;
   readonly rowGap: number;
-  readonly padBottom?: number;
-  readonly padLeft?: number;
 }
 
 const SPECS: Readonly<Record<ListVariant, ListSpec>> = {
   tick: { width: 800, lead: { kind: "box", size: 52, gap: 26 }, trail: null, open: "rise", rowGap: ROW_GAP },
-  complete: { width: 780, lead: { kind: "box", size: 46, gap: 24 }, trail: null, open: "rise", rowGap: 40, padBottom: 92, padLeft: 64 },
   write: { width: 800, lead: { kind: "numeral", size: 44, gap: 30 }, trail: { kind: "bare", size: 44, width: 44, gap: 20 }, open: "rise", rowGap: 34 },
   numbered: { width: 800, lead: { kind: "number-disc", size: 66, gap: 28 }, trail: null, open: "rise", rowGap: 38 },
-  survey: { width: 800, lead: null, trail: { kind: "disc", size: 54, width: 54, gap: 24 }, open: "rise", rowGap: ROW_GAP },
-  settings: { width: 780, lead: null, trail: { kind: "switch", size: 48, width: 84, gap: 24 }, open: "rise", rowGap: 26 },
-  feedback: { width: 800, lead: { kind: "outline", size: 50, gap: 26 }, trail: null, open: "strip", rowGap: ROW_GAP },
   answer: { width: 800, lead: { kind: "numeral", size: 40, gap: 22 }, trail: { kind: "disc", size: 46, width: 46, gap: 22 }, open: "drop", rowGap: ROW_GAP },
-  completion: { width: 800, lead: { kind: "bare", size: 44, gap: 24 }, trail: null, open: "rise", rowGap: ROW_GAP },
 };
 
-const SWITCH = { width: 84, height: 48, thumb: 38 } as const;
-const STAMP = { size: 128, inset: 10, tilt: -8 } as const;
-const CORNER_TAB = { size: 40, padX: 26, height: 84 } as const;
-const BAND = { padY: 30 } as const;
 const BUBBLE = { padX: 36, padY: 28, gap: 30, radius: 30, tail: { inset: 54, width: 40, height: 22 } } as const;
-const DOT = { small: 22, big: 88 } as const;
-const DONE_TAB = { size: 28, padX: 30, visible: 56, tuck: 22, radius: 16 } as const;
 const PENCIL = { length: 120, width: 24 } as const;
 
 /** The pencil of `write-the-list`, tip at (0, 0), lying up and to the right: wood cone, graphite, body and eraser. */
@@ -710,25 +665,18 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
   const width = spec.width * u;
   const cardX1 = c.x - width / 2;
   const cardX2 = c.x + width / 2;
-  const x1 = cardX1 + (spec.padLeft ?? CARD.padX) * u;
+  const x1 = cardX1 + CARD.padX * u;
   const x2 = cardX2 - CARD.padX * u;
   const inner = x2 - x1;
   const pieces: Piece[] = [];
   const lines: LineSpec[] = [];
 
   // Header: what sits above the rows inside the card, and what sits above or below the card.
-  const reserve = variant === "survey" && ctx.items.length > 0 ? CORNER_TAB.padX * 2 * u + 70 * u : variant === "completion" ? (DOT.big + 20) * u : 0;
   const bubbleTitle = variant === "answer" ? titleBlock(ctx, width - 2 * BUBBLE.padX * u - 40 * u, 42) : null;
-  const title = variant === "answer" ? null : titleBlock(ctx, (variant === "feedback" ? inner : inner - reserve), variant === "settings" ? 42 : TITLE.size);
-  const titleH = title ? title.height : 0;
-  const bandH = variant === "feedback" && titleH > 0 ? titleH + 2 * BAND.padY * u : 0;
-  // The survey's corner tab hangs from the card's top edge: rows start below it even without a title.
-  const tabRoom = variant === "survey" && ctx.items.length > 0 ? (CORNER_TAB.height - CARD.padTop - TITLE.gap + 20) * u : 0;
-  const headerH = variant === "feedback" ? bandH : variant === "completion" ? Math.max(titleH, ctx.items.length > 0 ? DOT.big * u : 0) : Math.max(titleH, tabRoom);
+  const title = variant === "answer" ? null : titleBlock(ctx, inner, TITLE.size);
+  const headerH = title ? title.height : 0;
   const bubbleH = bubbleTitle && bubbleTitle.lines.length > 0 ? bubbleTitle.height + 2 * BUBBLE.padY * u : 0;
   const above = bubbleH > 0 ? bubbleH + BUBBLE.tail.height * u + BUBBLE.gap * u : 0;
-  const tabShown = variant === "completion" && allDone(ctx);
-  const below = tabShown ? (DONE_TAB.visible - DONE_TAB.tuck) * u : 0;
 
   const leadWidth = spec.lead ? spec.lead.size * u : 0;
   const trailWidth = spec.trail ? spec.trail.width * u : 0;
@@ -739,20 +687,15 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
     trail: trailWidth,
     trailGap: (spec.trail?.gap ?? 0) * u,
     indicator,
-    ...(variant === "settings" ? { labelSize: 36 } : {}),
-    ...(variant === "feedback" ? { boldActive: true } : {}),
     ...(variant === "numbered" ? { activeGap: 14 } : {}),
   });
-  // The feedback callout pads the active detail.
-  const callout = variant === "feedback" ? { padX: 18 * u, padY: 14 * u } : null;
-  const calloutExtra = (row: Row) => (callout && row.active && row.detail.lines.length > 0 ? 2 * callout.padY + 6 * u : 0);
-  const heights = rows.map((row) => row.height + calloutExtra(row));
+  const heights = rows.map((row) => row.height);
   const rowsH = heights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows.length - 1) * spec.rowGap * u;
-  const padTop = variant === "feedback" && bandH > 0 ? 0 : CARD.padTop * u;
-  const gapAfterHeader = headerH > 0 && rows.length > 0 ? (variant === "feedback" ? 30 : TITLE.gap) * u : 0;
-  const padBottom = (spec.padBottom ?? CARD.padBottom) * u;
+  const padTop = CARD.padTop * u;
+  const gapAfterHeader = headerH > 0 && rows.length > 0 ? TITLE.gap * u : 0;
+  const padBottom = CARD.padBottom * u;
   const cardH = Math.max(CARD.minHeight * u, padTop + headerH + gapAfterHeader + rowsH + padBottom);
-  const cardY1 = c.y + (above - below) / 2 - cardH / 2;
+  const cardY1 = c.y + above / 2 - cardH / 2;
   const cardY2 = cardY1 + cardH;
   const card: Rect = { x1: cardX1, y1: cardY1, x2: cardX2, y2: cardY2 };
   pieces.push(cardPiece(ctx, card, spec.open));
@@ -762,16 +705,11 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
   const titleRise = introSpan(ph, 0.2, 0.5);
 
   // ── Header ──
-  if (variant === "feedback" && bandH > 0) {
-    const band = roundedRectPath(cardX1, cardY1, width, bandH, [CARD.radius * u, CARD.radius * u, 0, 0]);
-    pieces.push({ id: "band", kind: "shape", z: Z.band, fromMs: input.fromMs, toMs: input.toMs, track: still(input.fromMs, { x: 0, y: 0 }), clip: wipeClip({ x1: cardX1 - 1, y1: cardY1 - 1, x2: cardX2 + 1, y2: cardY1 + bandH + 1 }, "left", introSpan(ph, 0.4, 0.58), ctx.plateExit, "inOut"), path: band, fill: { colour: ctx.accent } });
-    addRuns(ctx, lines, [{ id: "title", block: title!, x1, x2, top: cardY1 + BAND.padY * u, fill: ctx.onAccent }], introSpan(ph, 0.5, 0.6), introSpan(ph, 0.5, 0.75));
-  } else if (title && titleH > 0) {
-    const top = variant === "completion" ? headerTop + (headerH - titleH) / 2 : headerTop;
-    addRuns(ctx, lines, [{ id: "title", block: title, x1, x2: x2 - reserve, top, fill: ctx.ink }], titleWindow, titleRise);
+  if (title && headerH > 0) {
+    addRuns(ctx, lines, [{ id: "title", block: title, x1, x2, top: headerTop, fill: ctx.ink }], titleWindow, titleRise);
   }
-  if (variant === "tick" && titleH > 0 && rows.length > 0) {
-    pieces.push(hairline(ctx, "title:rule", x1, x2, headerTop + titleH + (TITLE.gap / 2) * u, introSpan(ph, 0.4, 0.62)));
+  if (variant === "tick" && headerH > 0 && rows.length > 0) {
+    pieces.push(hairline(ctx, "title:rule", x1, x2, headerTop + headerH + (TITLE.gap / 2) * u, introSpan(ph, 0.4, 0.62)));
   }
   if (bubbleTitle && bubbleH > 0) {
     // The question bubble pops opaque above the answer panel, its text riding with it.
@@ -814,13 +752,8 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
     // Active row decoration.
     if (row.active) {
       const rect = { x1: x1 - 18 * u, y1: top - 14 * u, x2: x2 + 18 * u, y2: top + heights[r]! + 14 * u };
-      if (variant === "tick" || variant === "survey" || variant === "settings" || variant === "answer" || variant === "completion") {
+      if (variant === "tick" || variant === "answer") {
         pieces.push(plate(ctx, "active:plate", rect, introSpan(ph, plateStart, plateStart + 0.24)));
-      } else if (variant === "complete") {
-        const x = cardX1 + 26 * u;
-        const t = 8 * u;
-        const box = { x1: x - t, y1: top - 4 * u, x2: x + t, y2: top + row.height + 4 * u };
-        pieces.push({ id: "active:bar", kind: "shape", z: Z.plate, fromMs: input.fromMs, toMs: input.toMs, track: still(input.fromMs, { x: 0, y: 0 }), clip: wipeClip(box, "top", introSpan(ph, plateStart, plateStart + 0.24), ctx.plateExit, "out"), path: capsulePath(x, box.y1 + t / 2, x, box.y2 - t / 2, t), fill: { colour: ctx.accent } });
       } else if (variant === "write") {
         // A marker band behind each label line, swept on once the pencil has left.
         row.label.lines.forEach((line, index) => {
@@ -842,22 +775,15 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
       }
     }
 
-    // Text. The feedback callout holds the active detail, which appears last.
-    if (callout && row.active && row.detail.lines.length > 0) {
-      const detailTop = top + row.detailTop + callout.padY;
-      const box = { x1: row.textX1 - 4 * u, y1: top + row.detailTop - 2 * u, x2: row.textX2 + 4 * u, y2: detailTop + row.detail.height + callout.padY };
-      pieces.push(plate(ctx, "active:callout", box, introSpan(ph, 0.72, 0.86), ctx.tint, 14));
-      addRuns(ctx, lines, runs.filter((run) => !run.id.startsWith("detail")), beats.window, beats.rise);
-      addRuns(ctx, lines, [{ ...runs[1]!, x1: row.textX1 + callout.padX - 4 * u, x2: row.textX2 - callout.padX + 4 * u, top: detailTop }], introSpan(ph, 0.86, 1), null);
-    } else if (variant === "write") {
+    // Text.
+    if (variant === "write") {
       addWipedRuns(ctx, lines, runs, beats.window);
     } else {
       addRuns(ctx, lines, runs, beats.window, beats.rise);
     }
     pieces.push(...tagPill(ctx, row, top, beats.pop, ctx.faint));
 
-    // Dividers and notebook rules.
-    if (variant === "complete" && r < rows.length - 1) pieces.push(hairline(ctx, `divider:${r}`, x1, x2, top + heights[r]! + (spec.rowGap / 2) * u, introSpan(ph, 0.4 + 0.1 * r, 0.6 + 0.1 * r)));
+    // Notebook rules.
     if (variant === "write") pieces.push(hairline(ctx, `ruled:${r}`, x1, x2, top + heights[r]! + (spec.rowGap / 2) * u, beats.window, ctx.faint, 2.5));
 
     // Leading indicator.
@@ -880,13 +806,7 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
     const trail = spec.trail;
     if (trail) {
       const centre = { x: row.trailX, y: markCentreY };
-      if (trail.kind === "switch") pieces.push(...switchPieces(ctx, row, centre, beats));
-      else {
-        const stamp = variant === "survey" ? { pose: { scale: 1.45, opacity: 0 }, ease: "out" as const, fadeShare: 0.4 } : undefined;
-        const pop = variant === "survey" ? introSpan(ph, 0.5 + 0.13 * r, 0.6 + 0.13 * r) : beats.pop;
-        const draw = variant === "survey" ? introSpan(ph, 0.6 + 0.13 * r, 0.72 + 0.13 * r) : beats.draw;
-        pieces.push(...markPieces(ctx, { id: `verdict:${row.item.n}`, centre, size: trail.size * u, shape: trail.kind, state: row.item.state, pop, draw, exit: ctx.markExit, surface: ctx.surface, ...(stamp ? { move: stamp } : {}) }));
-      }
+      pieces.push(...markPieces(ctx, { id: `verdict:${row.item.n}`, centre, size: trail.size * u, shape: trail.kind, state: row.item.state, pop: beats.pop, draw: beats.draw, exit: ctx.markExit, surface: ctx.surface }));
     }
   });
 
@@ -942,70 +862,6 @@ function listCard(ctx: Ctx, variant: ListVariant): GraphicBuildResult {
     }
   }
 
-  // Completion stamp (sheet) and big check (completion card).
-  if ((variant === "complete" || variant === "completion") && ctx.items.length > 0) {
-    const complete = allDone(ctx);
-    const size = (variant === "complete" ? STAMP.size : DOT.big) * u;
-    const centre = variant === "complete"
-      ? { x: cardX2 - size / 2 + STAMP.inset * u + 24 * u, y: cardY2 - size / 2 + STAMP.inset * u + 24 * u }
-      : { x: x2 - size / 2, y: headerTop + headerH / 2 };
-    const pop = introSpan(ph, 0.74, 0.88);
-    const rz = variant === "complete" ? STAMP.tilt : 0;
-    const z = variant === "complete" ? Z.over : Z.mark;
-    if (variant === "completion") {
-      // The small progress dot, replaced by the big mark.
-      const dotTrack: Track = { ...still(input.fromMs, centre), sx: [[introAt(ph, 0.24), 0], [introAt(ph, 0.4), 1, "outBack"], [pop.startMs, 1], [pop.startMs + pop.durMs * 0.5, 0, "in"]] };
-      dotTrack.sy = dotTrack.sx;
-      pieces.push({ id: "progress:dot", kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: dotTrack, path: ellipsePath(0, 0, (DOT.small * u) / 2), fill: { colour: ctx.accent } });
-    }
-    const stampMove: Move = { pose: { scale: 0, opacity: 1 }, ease: "outBack", fadeShare: 1 };
-    const baseTrack = moveTrack(centre, { move: stampMove, beat: variant === "completion" ? { startMs: pop.startMs + pop.durMs * 0.3, durMs: pop.durMs * 0.7 } : pop }, { move: shrinkOpaque(), beat: ctx.markExit });
-    const track: Track = rz ? { ...baseTrack, rz: [[pop.startMs, rz - 14], [endOf(pop), rz, "out"]] } : baseTrack;
-    pieces.push({ id: "big", kind: "shape", z, fromMs: input.fromMs, toMs: input.toMs, track, path: ellipsePath(0, 0, size / 2), fill: { colour: complete ? ctx.accent : ctx.faint } });
-    if (complete) {
-      pieces.push(...glyphPieces(ctx, { id: "big:check", z: z + 1, centre, size: size * 0.92, glyph: "check", colour: ctx.onAccent, draw: introSpan(ph, 0.88, 1), exit: ctx.markExit, ...(rz ? { rz } : {}) }));
-    } else {
-      const block = textBlock({ text: doneFraction(ctx), font: ctx.title, sizePx: size * 0.34, maxWidth: size * 0.8 }, input.measure);
-      const line = block.lines[0]!;
-      const baseline = centre.y + capOf(block) / 2;
-      pieces.push(blockTextPiece(block, { id: "big:count", z: z + 1, fromMs: input.fromMs, toMs: input.toMs, text: line.text, fill: ctx.ink, anchor: "baseline-center", track, origin: { dx: 0, dy: centre.y - baseline }, language: input.language }));
-    }
-  }
-
-  // Survey corner tab with the done fraction.
-  if (variant === "survey" && ctx.items.length > 0) {
-    const block = textBlock({ text: doneFraction(ctx), font: ctx.title, sizePx: CORNER_TAB.size * u, maxWidth: 200 * u }, input.measure);
-    const tabW = block.width + 2 * CORNER_TAB.padX * u;
-    const tabH = CORNER_TAB.height * u;
-    const r = CARD.radius * u;
-    const centre = { x: cardX2 - tabW / 2, y: cardY1 + tabH / 2 };
-    const track = moveTrack({ x: cardX2, y: cardY1 }, { move: popOpaque(0), beat: introSpan(ph, 0.8, 1) }, { move: shrinkOpaque(), beat: ctx.markExit });
-    const origin = { dx: cardX2 - centre.x, dy: cardY1 - centre.y };
-    pieces.push({ id: "fraction:tab", kind: "shape", z: Z.band, fromMs: input.fromMs, toMs: input.toMs, track, origin, path: roundedRectPath(-tabW / 2, -tabH / 2, tabW, tabH, [0, r, 0, r * 0.75]), fill: { colour: ctx.accent } });
-    const line = block.lines[0]!;
-    const baseline = centre.y + capOf(block) / 2;
-    pieces.push(blockTextPiece(block, { id: "fraction", z: Z.text, fromMs: input.fromMs, toMs: input.toMs, text: line.text, fill: ctx.onAccent, anchor: "baseline-center", track, origin: { dx: cardX2 - centre.x, dy: cardY1 - baseline }, language: input.language }));
-  }
-
-  // DONE tab sliding out from under the card.
-  if (tabShown) {
-    const block = textBlock({ text: "DONE", font: ctx.title, sizePx: DONE_TAB.size * u, maxWidth: 300 * u, letterSpacingEm: 0.14 }, input.measure);
-    const tabW = block.width + 2 * DONE_TAB.padX * u;
-    const tabH = (DONE_TAB.visible + DONE_TAB.tuck) * u;
-    const restCentre = { x: c.x, y: cardY2 - DONE_TAB.tuck * u + tabH / 2 };
-    // Hidden: wholly behind the (opaque, settled) card. It exists only while the card covers its hidden place.
-    const hidden = cardY2 - tabH / 2 - 6 * u;
-    const slide = introSpan(ph, 0.86, 1);
-    const back = outroSpan(ph, 0, 0.45);
-    const y: Frames = [[slide.startMs, hidden], [endOf(slide), restCentre.y, "outQuint"], [back.startMs, restCentre.y], [endOf(back), hidden, "in"]];
-    const track: Track = { x: [[slide.startMs, restCentre.x]], y };
-    const window = { fromMs: slide.startMs, toMs: endOf(back) };
-    pieces.push({ id: "done:tab", kind: "shape", z: Z.under, ...window, track, path: roundedRectPath(-tabW / 2, -tabH / 2, tabW, tabH, [0, 0, DONE_TAB.radius * u, DONE_TAB.radius * u]), fill: { colour: ctx.accent } });
-    const line = block.lines[0]!;
-    const baseline = restCentre.y + (DONE_TAB.tuck * u) / 2 + capOf(block) / 2;
-    pieces.push(blockTextPiece(block, { id: "done", z: Z.underText, ...window, text: line.text, fill: ctx.onAccent, anchor: "baseline-center", track, origin: { dx: 0, dy: restCentre.y - baseline }, language: input.language }));
-  }
-
   return finish(ctx, pieces, lines);
 }
 
@@ -1032,39 +888,6 @@ function numberDisc(ctx: Ctx, row: Row, centre: Pt, size: number, beats: RowBeat
     const badgeTrack = moveTrack(badge, { move: popOpaque(0), beat: beats.draw }, { move: shrinkOpaque(), beat: ctx.markExit });
     pieces.push({ id: `disc:${row.item.n}:badge`, kind: "shape", z: Z.over, fromMs: input.fromMs, toMs: input.toMs, track: badgeTrack, path: ellipsePath(0, 0, s / 2), fill: { colour: muted } });
     pieces.push(...glyphStrokes("cross", s).map(([ax, ay, bx, by], index): ShapePiece => ({ id: `disc:${row.item.n}:badge:${index}`, kind: "shape", z: Z.overGlyph, fromMs: input.fromMs, toMs: input.toMs, track: badgeTrack, path: capsulePath(ax, ay, bx, by, 0.14 * s), fill: { colour: contrastText(muted) } })));
-  }
-  return pieces;
-}
-
-/** A settings switch: a track and a thumb; done slides the thumb across and fills the track with the accent. */
-function switchPieces(ctx: Ctx, row: Row, centre: Pt, beats: RowBeats): Piece[] {
-  const { input, u } = ctx;
-  const w = SWITCH.width * u;
-  const h = SWITCH.height * u;
-  const d = SWITCH.thumb * u;
-  const travel = (w - h) / 2;
-  const state = row.item.state;
-  const offColour = state === "no" ? mixColour(ctx.panel, ctx.ink, 0.45) : ctx.quiet;
-  const slide = beats.draw;
-  const trackGeometry = moveTrack(centre, { move: popOpaque(0), beat: beats.pop }, { move: shrinkOpaque(), beat: ctx.markExit });
-  const switchTrack: Track = state === "done" ? { ...trackGeometry, colour: [[slide.startMs, offColour], [endOf(slide), ctx.accent, "inOut"]] } : trackGeometry;
-  const pieces: Piece[] = [{ id: `switch:${row.item.n}`, kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: switchTrack, path: roundedRectPath(-w / 2, -h / 2, w, h, h / 2), fill: { colour: offColour } }];
-  // The thumb grows with the track about the track's centre, then slides.
-  const off = { x: centre.x - travel, y: centre.y };
-  const on = { x: centre.x + travel, y: centre.y };
-  const scale: Frames = [[beats.pop.startMs, 0], [endOf(beats.pop), 1, "outBack"], [ctx.markExit.startMs, 1], [endOf(ctx.markExit), 0, "in"]];
-  const x: Frames = state === "done" ? [[slide.startMs, off.x], [endOf(slide), on.x, "inOut"]] : [[input.fromMs, off.x]];
-  const thumbTrack: Track = { x, y: [[input.fromMs, centre.y]], sx: scale, sy: scale };
-  pieces.push({ id: `switch:${row.item.n}:thumb`, kind: "shape", z: Z.glyph, fromMs: input.fromMs, toMs: input.toMs, track: thumbTrack, path: ellipsePath(0, 0, d / 2), fill: { colour: ctx.panel } });
-  // Its state glyph rides on the thumb, growing in as the thumb settles.
-  if (state !== "pending") {
-    const s = d * 0.9;
-    const glyphScale: Frames = [[slide.startMs, 0], [endOf(slide), 1, "outBack"], [ctx.markExit.startMs, 1], [endOf(ctx.markExit), 0, "in"]];
-    const glyphTrack: Track = { x, y: [[input.fromMs, centre.y]], sx: glyphScale, sy: glyphScale };
-    const flip = state === "done" && ctx.mirrored ? -1 : 1;
-    glyphStrokes(state === "done" ? "check" : "cross", s).forEach(([ax, ay, bx, by], index) => {
-      pieces.push({ id: `switch:${row.item.n}:glyph:${index}`, kind: "shape", z: Z.text, fromMs: input.fromMs, toMs: input.toMs, track: glyphTrack, path: capsulePath(ax * flip, ay, bx * flip, by, 0.13 * s), fill: { colour: state === "done" ? ctx.accent : mixColour(ctx.panel, ctx.ink, 0.45) } });
-    });
   }
   return pieces;
 }
@@ -1240,14 +1063,9 @@ function openTheSteps(ctx: Ctx): GraphicBuildResult {
 
 const LIST_VARIANTS: Readonly<Record<string, ListVariant>> = {
   "checklist-tick-the-essentials": "tick",
-  "checklist-checklist-complete": "complete",
   "checklist-write-the-list": "write",
   "checklist-three-numbered-moves": "numbered",
-  "checklist-survey-result-list": "survey",
-  "checklist-settings-checklist": "settings",
-  "checklist-feedback-checklist": "feedback",
   "checklist-checklist-answer-card": "answer",
-  "checklist-checklist-completion": "completion",
 };
 
 export const checklistProgram: GraphicProgram = {

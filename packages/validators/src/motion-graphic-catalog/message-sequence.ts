@@ -45,9 +45,7 @@ export const messageSequence: MotionGraphicFamilyEntry = {
     row("message-sequence-prompt-and-answer-pair", "Prompt and answer pair"),
     row("message-sequence-document-message", "Document message"),
     row("message-sequence-typing-to-answer", "Typing to answer"),
-    row("message-sequence-phone-conversation", "Phone conversation"),
     row("message-sequence-forwarded-excerpt", "Forwarded excerpt"),
     row("message-sequence-question-then-answer", "Question then answer"),
-    row("message-sequence-two-sided-chat-ribbon", "Two-sided chat ribbon"),
   ],
 };

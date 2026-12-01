@@ -47,23 +47,15 @@ describe("radial-score", () => {
   });
 
   test("a comparison label shows without its value; a value alone gets a neutral caption; both blank collapse", () => {
-    const labelOnly = pieces("radial-score-twelve-dot-score", { comparisonLabel: "Last week" });
+    const labelOnly = pieces("radial-score-halo-percentage", { comparisonLabel: "Last week" });
     expect(texts(labelOnly)).toContain("Last week");
-    expect(ids(labelOnly)).not.toContain("ref:ring");
-    const valueOnly = pieces("radial-score-twelve-dot-score", { comparisonValue: "40" });
+    expect(ids(labelOnly)).not.toContain("ref:value");
+    const valueOnly = pieces("radial-score-halo-percentage", { comparisonValue: "40" });
     expect(texts(valueOnly)).toEqual(expect.arrayContaining(["Comparison", "40"]));
-    expect(ids(valueOnly)).toContain("ref:ring");
-    expect(ids(pieces("radial-score-twelve-dot-score")).some((id) => id.startsWith("ref:"))).toBe(false);
+    expect(ids(valueOnly)).toContain("ref:value");
+    expect(ids(pieces("radial-score-halo-percentage")).some((id) => id.startsWith("ref:"))).toBe(false);
     expect(ids(pieces("radial-score-nested-targets", { comparisonValue: "", comparisonLabel: "" })).some((id) => id.startsWith("track:inner") || id.startsWith("comparison:"))).toBe(false);
     expect(ids(pieces("radial-score-twin-arc-comparison", { comparisonValue: "", comparisonLabel: "" })).some((id) => id.startsWith("b:"))).toBe(false);
-  });
-
-  test("the mood layout lights the face the score falls in", () => {
-    const lit = (value: string) => pieces("radial-score-mood-checkpoint", { value }).filter((piece) => /^mg:g:face:\d$/.test(piece.id) && piece.track.colour).map((piece) => piece.id);
-    expect(lit("10")).toEqual(["mg:g:face:0"]);
-    expect(lit("50")).toEqual(["mg:g:face:1"]);
-    expect(lit("90")).toEqual(["mg:g:face:2"]);
-    expect(lit("")).toEqual([]);
   });
 
   test("every track holds still from the intro's end to the outro, also compressed to one second", () => {

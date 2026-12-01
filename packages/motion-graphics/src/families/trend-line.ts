@@ -1,4 +1,4 @@
-import { ellipsePath, type Frames, type Piece, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
+import { ellipsePath, type Piece, type ShapePiece } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   blockTextPiece,
@@ -31,7 +31,6 @@ import {
   restBox,
   revealedArea,
   revealedLine,
-  revealedSections,
   rise,
   sequentialFades,
   rule,
@@ -51,9 +50,6 @@ import {
  * five day labels under it. A tinted area and its line draw left to right, each node popping as the
  * line reaches it; once the line has drawn, the last value lands in a bubble at the endpoint (above
  * it, or below when the line comes down into it) and the summary pill pops under the title.
- *
- * `trend-line-point-by-point`: no grid. A thick line in the text colour joins oversized accent
- * nodes that carry their values; one node pops, then the next segment draws, then the next node.
  *
  * Lines use the values' own range (a line needs no zero baseline); one repeated value sits mid-plot.
  * A blank value keeps its label on the axis and the line joins the entered neighbours; a point with
@@ -346,139 +342,9 @@ function trendLineClassic(input: GraphicBuildInput): GraphicBuildResult {
   return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
 }
 
-const STRIP = { width: 860, radius: 40, padX: 48, padTop: 48, padBottom: 46, minHeight: 200 } as const;
-const STRIP_SUMMARY = { size: 32, min: 24, gap: 14 } as const;
-const STEPS = { gap: 48, labelGap: 32, range: 200, line: 12, node: 92, valuePad: 20, valueSize: 34, valueMin: 20, apart: 16 } as const;
-/** The first node pops at `start`; each later node `span / (n - 1)` after it; a segment draws between two pops. */
-const SEQUENCE = { start: 0.28, span: 0.52, pop: 0.2, segmentFrom: 0.3 } as const;
-
-function pointByPoint(input: GraphicBuildInput): GraphicBuildResult {
-  const f = frame(input, STRIP.width, STRIP.padX);
-  const { u, ph, scale } = f;
-  const { fromMs, toMs, measure, language } = input;
-  const innerWidth = f.right - f.left;
-  const pieces: Piece[] = [];
-
-  const title = titleBlock(f);
-  const summary = textBlock({ text: f.summary, font: f.body, sizePx: STRIP_SUMMARY.size * u, minSizePx: STRIP_SUMMARY.min * u, maxWidth: innerWidth, maxLines: 1 }, measure);
-  const n = f.points.length;
-  const slot = innerWidth / Math.max(1, n);
-  const labels = axisLabels(f, Math.max(1, slot - AXIS_LABEL.spare * u));
-  // Oversized nodes: a disc, widening to a capsule for a long value, never into its neighbour.
-  const maxNode = Math.max(STEPS.node * u, slot - STEPS.apart * u);
-  const values = f.points.map((point) =>
-    textBlock({ text: sampleReadout(point, f.unit), font: f.titleBold, sizePx: STEPS.valueSize * u, minSizePx: STEPS.valueMin * u, maxWidth: maxNode - 2 * STEPS.valuePad * u }, measure));
-  const nodeWidths = values.map((block) => Math.max(STEPS.node * u, block.width + 2 * STEPS.valuePad * u));
-  const span = plotSpan(f, labels.map((block, order) => ({ ...block, width: Math.max(block.width, nodeWidths[order]!) })), (STEPS.node / 2) * u);
-
-  const titleHeight = title.lines.length > 0 ? title.height : 0;
-  const summaryHeight = summary.lines.length > 0 ? summary.height : 0;
-  const headHeight = titleHeight + (titleHeight > 0 && summaryHeight > 0 ? STRIP_SUMMARY.gap * u : 0) + summaryHeight;
-  const plotHeight = (STEPS.range + STEPS.node) * u;
-  const labelHeight = Math.max(0, ...labels.map((block) => (block.lines.length > 0 ? f.body.capHeight * block.sizePx + 0.24 * block.sizePx : 0)));
-  const showPlot = n > 0;
-  const contentHeight = headHeight + (showPlot ? (headHeight > 0 ? STEPS.gap * u : 0) + plotHeight + (labelHeight > 0 ? STEPS.labelGap * u + labelHeight : 0) : 0);
-  const cardHeight = Math.max(STRIP.minHeight * u, contentHeight + (STRIP.padTop + STRIP.padBottom) * u);
-  const contentTop = input.centerPx.y - contentHeight / 2;
-  pieces.push(card(f, STRIP.width, cardHeight, STRIP.radius));
-  pushTitle(f, title, contentTop, pieces);
-
-  // The summary lands once the last node has popped.
-  const summaryLine = summary.lines[0];
-  if (summaryLine) {
-    const at = lineAnchor(summaryLine, "start", f.left, f.right);
-    const top = contentTop + titleHeight + (titleHeight > 0 ? STRIP_SUMMARY.gap * u : 0);
-    pieces.push(blockTextPiece(summary, {
-      id: "summary",
-      z: 6,
-      fromMs,
-      toMs,
-      text: summaryLine.text,
-      fill: mutedText(f.ink, f.panelColour, 0.3),
-      anchor: at.anchor,
-      track: moveTrack({ x: at.x, y: top + summaryLine.baseline }, { move: rise(14 * u), beat: introSpan(ph, 0.66, 1) }, f.textExit),
-      language,
-    }));
-  }
-  if (!showPlot) return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
-
-  const plotTop = contentTop + headHeight + (headHeight > 0 ? STEPS.gap * u : 0);
-  const plotBottom = plotTop + plotHeight;
-  const half = (STEPS.node / 2) * u;
-  const points = linePoints(f.points, scale, { x1: span.x1, x2: span.x2, y1: plotTop + half, y2: plotBottom - half });
-
-  // The sequence: node, segment, node, … over the entered points.
-  const entered = points.flatMap((point, order) => (point.y === null ? [] : [{ point, order }]));
-  const step = entered.length > 1 ? SEQUENCE.span / (entered.length - 1) : 0;
-  const popAt = (k: number) => SEQUENCE.start + step * k;
-  const segments = entered.slice(1).map((_, k) => introSpan(ph, popAt(k) + step * SEQUENCE.segmentFrom, popAt(k + 1) + step * 0.15));
-  if (entered.length >= 2) {
-    pieces.push(...revealedSections({
-      idPrefix: "segment:",
-      z: 1,
-      fromMs,
-      toMs,
-      points: entered.map(({ point }) => [point.x, point.y!] as [number, number]),
-      width: STEPS.line * u,
-      colour: f.ink,
-      reveals: segments,
-      conceal: outroSpan(ph, 0.3, 0.58),
-    }));
-  }
-
-  // On the way out the value goes first, then the node shrinks away fully opaque (a translucent node
-  // would show the line through it).
-  const valueExit = outroSpan(ph, 0, 0.12);
-  const nodeShrink = outroSpan(ph, 0.1, 0.46);
-  entered.forEach(({ point, order }, k) => {
-    const centre = { x: point.x, y: point.y! };
-    const width = nodeWidths[order]!;
-    const enter = introSpan(ph, popAt(k), Math.min(1, popAt(k) + SEQUENCE.pop));
-    const fadeIn = introSpan(ph, popAt(k), Math.min(1, popAt(k) + SEQUENCE.pop * 0.8));
-    const halfIn = (second: boolean) => ({ startMs: fadeIn.startMs + (second ? fadeIn.durMs / 2 : 0), durMs: fadeIn.durMs / 2 });
-    const geometry = moveTrack(centre, { move: pop(0.35), beat: enter }, { move: shrinkOpaque(), beat: nodeShrink });
-    const settle = halfIn(false);
-    const backing = { ...geometry, o: [[settle.startMs, 0], [settle.startMs + settle.durMs, 1]] as Frames };
-    const foreground = { ...geometry, o: fadeFrames(halfIn(true), valueExit) };
-    pieces.push({
-      id: `node:${order}`,
-      kind: "shape",
-      z: 3,
-      fromMs,
-      toMs,
-      track: backing,
-      path: roundedRectPath(-width / 2, -half, width, 2 * half, half),
-      fill: { colour: f.accent },
-    });
-    const value = values[order]!;
-    const valueLine = value.lines[0];
-    if (valueLine) {
-      const cap = f.titleBold.capHeight * value.sizePx;
-      pieces.push(blockTextPiece(value, {
-        id: `value:${order}`,
-        z: 4,
-        fromMs,
-        toMs,
-        text: valueLine.text,
-        fill: contrastText(f.accent),
-        anchor: "baseline-center",
-        track: foreground,
-        origin: originFor(centre, { x: centre.x, y: centre.y + cap / 2 }),
-        language,
-      }));
-    }
-  });
-
-  // Each label arrives with its node (a label whose value is blank arrives in slot order).
-  const enteredAt = new Map(entered.map(({ order }, k) => [order, popAt(k)]));
-  pushAxisLabels(f, labels, points, plotBottom + STEPS.labelGap * u, (order) => Math.min(0.7, enteredAt.get(order) ?? SEQUENCE.start + (SEQUENCE.span * order) / Math.max(1, n - 1)), pieces);
-  return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "trend-line-classic": trendLineClassic,
-  "trend-line-point-by-point": pointByPoint,
 };
 
 export const trendLineProgram: GraphicProgram = {

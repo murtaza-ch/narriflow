@@ -11,7 +11,6 @@ import {
   contrastRatio,
   contrastText,
   fade,
-  fadeScale,
   type GraphicFace,
   graphicFace,
   icon,
@@ -22,7 +21,6 @@ import {
   mixColour,
   moveTrack,
   mutedText,
-  neutralTrack,
   originFor,
   outroSpan,
   panel,
@@ -31,10 +29,8 @@ import {
   polar,
   popOpaque,
   restBox,
-  ribbonTailPath,
   rise,
   roundedPolygonPath,
-  shrink,
   shrinkOpaque,
   sink,
   softShadow,
@@ -47,22 +43,14 @@ import {
 /**
  * award-badge: a creator-authored badge, announcement or availability ticket (families.md §39). One
  * label (`title`), a context line of up to three lines (`detail`) and a short extra label (`tag`: a
- * year, a date or a count). Seven layouts, one program:
+ * year, a date or a count). Three layouts, one program:
  *
- * - `verified-ribbon`: a scalloped badge grows from a dot inside a card, its inner ring draws round,
- *   a two-stroke check draws, ribbon tails drop under it; tag chip, title and context reveal beside it.
  * - `award-burst`: an angular rosette settles from one turn with the title inside; its inner ring
  *   draws, a tag pill pops on its upper corner and the context plate pops below it.
  * - `open-for-bookings-sign`: a nail, then two straps extend down; the sign hangs from them and swings
  *   level; title, then context and a date chip reveal on it.
- * - `mini-feature-toggle`: the feature pill extends from its start; below it, a switch's knob travels
- *   to the active end while the track takes the accent; tag and context settle beside the switch.
  * - `limited-seats-ticket`: a ribbon with folded tails slides out of a mask, the count pill drops onto
  *   its corner and a dark context strip unrolls below.
- * - `fold-corner-play-label`: a folded corner pops, the play sticker grows out of it onto a label card;
- *   the title reveals, the play triangle nudges once, then context and tag settle.
- * - `certified-note`: a certificate grows from its folded corner, its title, rule and up to three
- *   context lines wipe in, then a seal with ribbon tails and the tag land in its own column.
  *
  * Blank text collapses its row; marks, plates and frames keep a minimum size, so an empty graphic still
  * shows its badge. A right-to-left first field mirrors the side-by-side layouts (checks stay upright).
@@ -79,13 +67,9 @@ type Rect = { readonly x1: number; readonly y1: number; readonly x2: number; rea
 
 /** Intro and outro per layout (ms before `phases` compression). Each stays within 800 ms. */
 export const AWARD_BADGE_TIMING: Readonly<Record<string, { readonly introMs: number; readonly outroMs: number }>> = {
-  "award-badge-verified-ribbon": { introMs: 800, outroMs: 320 },
   "award-badge-award-burst": { introMs: 700, outroMs: 320 },
   "award-badge-open-for-bookings-sign": { introMs: 800, outroMs: 340 },
-  "award-badge-mini-feature-toggle": { introMs: 760, outroMs: 320 },
   "award-badge-limited-seats-ticket": { introMs: 720, outroMs: 320 },
-  "award-badge-fold-corner-play-label": { introMs: 760, outroMs: 320 },
-  "award-badge-certified-note": { introMs: 800, outroMs: 340 },
 };
 const DEFAULT_TIMING = { introMs: 760, outroMs: 320 } as const;
 
@@ -280,28 +264,6 @@ function chipPieces(ctx: Ctx, id: string, chip: ChipLayout, centre: Pt, fill: st
   ];
 }
 
-/**
- * A scalloped disc of radius `r` (to the valleys) centred on (0, 0): `count` round lobes bulging about
- * `depth` beyond it, one closed clockwise contour.
- */
-export function scallopPath(r: number, depth: number, count: number): PathCmd[] {
-  const step = 360 / count;
-  const reach = r + depth * 1.33;
-  const path: PathCmd[] = [];
-  for (let index = 0; index < count; index++) {
-    const a0 = -90 + index * step;
-    const a1 = a0 + step;
-    const p0 = polar(0, 0, r, a0);
-    const p1 = polar(0, 0, r, a1);
-    const c1 = polar(0, 0, reach, a0 + step * 0.16);
-    const c2 = polar(0, 0, reach, a1 - step * 0.16);
-    if (index === 0) path.push(["M", p0.x, p0.y]);
-    path.push(["C", c1.x, c1.y, c2.x, c2.y, p1.x, p1.y]);
-  }
-  path.push(["Z"]);
-  return path;
-}
-
 /** An angular rosette: a `points`-pointed star with softened corners, centred on (0, 0). */
 function rosettePath(r: number, points: number, innerRatio: number, round: number): PathCmd[] {
   const corners: [number, number][] = [];
@@ -310,23 +272,6 @@ function rosettePath(r: number, points: number, innerRatio: number, round: numbe
     corners.push([point.x, point.y]);
   }
   return roundedPolygonPath(corners, round);
-}
-
-/** A play triangle `size` px tall, pointing right, centred on its ink box. */
-function playPath(size: number): PathCmd[] {
-  const h = size / 2;
-  return roundedPolygonPath([[-h * 0.82, -h], [h * 1.02, 0], [-h * 0.82, h]], size * 0.12);
-}
-
-/**
- * The two strokes of a check `r` across (the badge's inner radius), centred on (0, 0): the short
- * stroke down to the joint, the long one up from it.
- */
-function checkStrokes(r: number, width: number): { a: Pt; joint: Pt; b: Pt; short: PathCmd[]; long: PathCmd[] } {
-  const a = { x: -0.44 * r, y: 0.02 * r };
-  const joint = { x: -0.12 * r, y: 0.34 * r };
-  const b = { x: 0.46 * r, y: -0.28 * r };
-  return { a, joint, b, short: capsulePath(a.x, a.y, joint.x, joint.y, width), long: capsulePath(joint.x, joint.y, b.x, b.y, width) };
 }
 
 /** Ring draw-on: arc states round an annulus about (0, 0), each a piece on `track`, starting at the top. */
@@ -343,28 +288,6 @@ function drawnRing(ctx: Ctx, id: string, outer: number, inner: number, beat: Bea
   }));
 }
 
-/** Two ribbon tails hanging from a disc at `centre`, growing out of their attach points. */
-function ribbonTails(ctx: Ctx, id: string, centre: Pt, size: { readonly width: number; readonly length: number; readonly notch: number; readonly angle: number; readonly attachX: number; readonly attachY: number }, enter: Beat, exit: Beat, colour: string, z: number): ShapePiece[] {
-  const u = ctx.u;
-  const scale: Frames = [[enter.startMs, 0], [endOf(enter), 1, "outBack"], [exit.startMs, 1], [endOf(exit), 0, "in"]];
-  return ([-1, 1] as const).map((side) => ({
-    id: `${id}:${side < 0 ? "left" : "right"}`,
-    kind: "shape",
-    z,
-    fromMs: ctx.input.fromMs,
-    toMs: ctx.input.toMs,
-    track: { x: [[ctx.input.fromMs, centre.x + side * size.attachX * u]], y: [[ctx.input.fromMs, centre.y + size.attachY * u]], rz: [[ctx.input.fromMs, -side * size.angle]], sx: scale, sy: scale },
-    path: ribbonTailPath(size.width * u, size.length * u, size.notch * u),
-    fill: { colour },
-  }));
-}
-
-/** How far below its attach point a tail turned by `angle` reaches, design units. */
-const tailReach = (size: { readonly width: number; readonly length: number; readonly angle: number }) => {
-  const angle = (size.angle * Math.PI) / 180;
-  return size.length * Math.cos(angle) + (size.width / 2) * Math.sin(angle);
-};
-
 /**
  * `pieces` mirrored about `axis` for a right-to-left graphic, except glyphs that must stay upright
  * (checks): those are reflected back about their own resting x, landing at the mirrored place.
@@ -376,91 +299,7 @@ function mirrored(ctx: Ctx, pieces: readonly Piece[], axis: number, upright: (pi
 
 const result = (ctx: Ctx, pieces: Piece[]): GraphicBuildResult => ({ pieces, box: restBox(pieces, ctx.input.measure, ctx.ph, ctx.c) });
 
-/** A card that rises and settles, opaque early in its beat; it shrinks and fades last. */
-function cardTrack(ctx: Ctx, centre: Pt, enter: Beat, exit: Beat): Track {
-  return moveTrack(centre, { move: { ...combine(rise(36 * ctx.u), fadeScale(0.95)), fadeShare: 0.35 }, beat: enter }, { move: shrink(0.95), beat: exit });
-}
-
 // ——— verified-ribbon ———
-
-const VR = {
-  disc: 78,
-  depth: 7,
-  scallops: 16,
-  ringOuter: 62,
-  ringInner: 57,
-  check: 11,
-  padX: 44,
-  padY: 38,
-  gap: 40,
-  radius: 34,
-  textMax: 500,
-  chip: { size: 26, padX: 16, padY: 11, gap: 18 },
-  titleGap: 16,
-} as const;
-const VR_TAIL = { width: 40, length: 80, notch: 15, angle: 17, attachX: 26, attachY: 36 } as const;
-
-function verifiedRibbon(ctx: Ctx): GraphicBuildResult {
-  const { u, c, input } = ctx;
-  const chip = chipLayout(ctx, ctx.tagText, VR.chip.size, VR.textMax * u, VR.chip.padX, VR.chip.padY);
-  const titleB = block(ctx, ctx.titleText, ctx.title, 58, 40, VR.textMax * u, 2, 1.04);
-  const detailB = block(ctx, ctx.detailText, ctx.body, 32, 26, VR.textMax * u, 2, 1.22);
-  const textWidth = Math.max(chip.width, titleB.width, detailB.width);
-  const rows = stack([{ height: chip.height, gap: VR.chip.gap * u }, { height: titleB.height, gap: VR.titleGap * u }, { height: detailB.height, gap: 0 }]);
-
-  const discOuter = (VR.disc + VR.depth) * u;
-  const markWidth = 2 * discOuter;
-  const markTop = -discOuter;
-  const markBottom = (VR_TAIL.attachY + tailReach(VR_TAIL)) * u;
-  const markHeight = markBottom - markTop;
-  const cardWidth = 2 * VR.padX * u + markWidth + (textWidth > 0 ? VR.gap * u + textWidth : 0);
-  const cardHeight = 2 * VR.padY * u + Math.max(markHeight, rows.height);
-  const left = c.x - cardWidth / 2;
-  const discCentre = { x: left + VR.padX * u + discOuter, y: c.y - markHeight / 2 - markTop };
-  const textX = left + VR.padX * u + markWidth + VR.gap * u;
-  const textTop = c.y - rows.height / 2;
-
-  const pieces: Piece[] = [];
-  pieces.push(panel({ id: "card", z: Z.surface, fromMs: input.fromMs, toMs: input.toMs, width: cardWidth, height: cardHeight, radius: VR.radius * u, fill: ctx.panel, shadow: softShadow(u), track: cardTrack(ctx, c, span(ctx, 0, 0.5), out(ctx, 0.55, 1)) }));
-
-  // The badge: a dot that holds a beat, then grows with a turn; disc, ring and check share its track.
-  const dotAt = span(ctx, 0.12, 0.2);
-  const grow = span(ctx, 0.26, 0.56);
-  const leave = out(ctx, 0.28, 0.62);
-  const scale: Frames = [[dotAt.startMs, 0], [endOf(dotAt), 0.16, "out"], [grow.startMs, 0.16], [endOf(grow), 1, "outBack"], [leave.startMs, 1], [endOf(leave), 0, "in"]];
-  const badge: Track = { x: [[input.fromMs, discCentre.x]], y: [[input.fromMs, discCentre.y]], sx: scale, sy: scale, rz: [[grow.startMs, -50], [endOf(grow), 0, "out"]] };
-  pieces.push(...ribbonTails(ctx, "tail", discCentre, VR_TAIL, span(ctx, 0.44, 0.7), out(ctx, 0.12, 0.42), ctx.deep, Z.back));
-  pieces.push({ id: "badge", kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: badge, path: scallopPath(VR.disc * u, VR.depth * u, VR.scallops), fill: { colour: ctx.accent } });
-  pieces.push(...drawnRing(ctx, "ring", VR.ringOuter * u, VR.ringInner * u, span(ctx, 0.48, 0.72), badge, ctx.onAccent, Z.markInk));
-  const check = checkStrokes(VR.ringInner * u, VR.check * u);
-  const half = (VR.check / 2) * u;
-  const at = (p: Pt) => ({ x: discCentre.x + p.x, y: discCentre.y + p.y });
-  const a = at(check.a);
-  const j = at(check.joint);
-  const b = at(check.b);
-  const shortBox: Rect = { x1: a.x - half - 1, y1: a.y - half - 1, x2: j.x + half + 1, y2: j.y + half + 1 };
-  const longBox: Rect = { x1: j.x - half - 1, y1: b.y - half - 1, x2: b.x + half + 1, y2: j.y + half + 1 };
-  pieces.push({ id: "check:short", kind: "shape", z: Z.markInk, fromMs: input.fromMs, toMs: input.toMs, track: badge, path: check.short, fill: { colour: ctx.onAccent }, clip: wipeClip(shortBox, "left", span(ctx, 0.64, 0.74), null, "in") });
-  pieces.push({ id: "check:long", kind: "shape", z: Z.markInk, fromMs: input.fromMs, toMs: input.toMs, track: badge, path: check.long, fill: { colour: ctx.onAccent }, clip: wipeClip(longBox, "left", span(ctx, 0.74, 0.9), null, "out") });
-
-  // Text column: the tag chip pops, title and context rise and fade in turn on the opaque card.
-  const textExit = out(ctx, 0, 0.45);
-  if (has(chip.block)) {
-    const chipCentre = { x: textX + chip.width / 2, y: textTop + rows.tops[0]! + chip.height / 2 };
-    const tint = mixColour(ctx.accent, ctx.panel, 0.86);
-    const chipInk = contrastRatio(ctx.accent, tint) >= 3 ? ctx.accent : ctx.ink;
-    pieces.push(...chipPieces(ctx, "tag", chip, chipCentre, tint, chipInk, popTrack(chipCentre, span(ctx, 0.52, 0.78), out(ctx, 0.1, 0.4))));
-  }
-  const textIn = span(ctx, 0.56, 0.98);
-  const textLines = [
-    ...linePieces(ctx, { id: "title", block: titleB, top: textTop + rows.tops[1]!, x1: textX, x2: textX + textWidth, align: "left", fill: ctx.ink, geometry: risingText(ctx, 16, textIn, textExit) }),
-    ...linePieces(ctx, { id: "detail", block: detailB, top: textTop + rows.tops[2]!, x1: textX, x2: textX + textWidth, align: "left", fill: ctx.muted, geometry: risingText(ctx, 16, textIn, textExit) }),
-  ];
-  pieces.push(...inTurn(textLines, textIn, textExit));
-
-  const rtl = rightToLeft(titleB, detailB, chip.block);
-  return result(ctx, rtl ? mirrored(ctx, pieces, c.x, (piece) => piece.id.startsWith("check:")) : pieces);
-}
 
 // ——— award-burst ———
 
@@ -614,80 +453,6 @@ function openForBookingsSign(ctx: Ctx): GraphicBuildResult {
 
 // ——— mini-feature-toggle ———
 
-const MT = {
-  pill: { size: 50, min: 34, padX: 34, padY: 24, maxWidth: 760 },
-  pillGap: 14,
-  padX: 32,
-  padY: 30,
-  radius: 30,
-  gap: 26,
-  textMax: 500,
-  sw: { width: 112, height: 62, inset: 6 },
-  tagGap: 10,
-} as const;
-
-function miniFeatureToggle(ctx: Ctx): GraphicBuildResult {
-  const { u, c, input } = ctx;
-  const titleB = block(ctx, ctx.titleText, ctx.title, MT.pill.size, MT.pill.min, (MT.pill.maxWidth - 2 * MT.pill.padX) * u);
-  const tagB = block(ctx, ctx.tagText, ctx.bodyBold, 30, 24, MT.textMax * u);
-  const detailB = block(ctx, ctx.detailText, ctx.body, 30, 24, MT.textMax * u, 2, 1.2);
-  const pillWidth = has(titleB) ? titleB.width + 2 * MT.pill.padX * u : 0;
-  const pillHeight = has(titleB) ? capOf(titleB) + 2 * MT.pill.padY * u : 0;
-  const rows = stack([{ height: tagB.height, gap: MT.tagGap * u }, { height: detailB.height, gap: 0 }]);
-  const textWidth = Math.max(tagB.width, detailB.width);
-  const swW = MT.sw.width * u;
-  const swH = MT.sw.height * u;
-  const cardWidth = 2 * MT.padX * u + swW + (textWidth > 0 ? MT.gap * u + textWidth : 0);
-  const cardHeight = 2 * MT.padY * u + Math.max(swH, rows.height);
-  const width = Math.max(pillWidth, cardWidth);
-  const height = (pillHeight > 0 ? pillHeight + MT.pillGap * u : 0) + cardHeight;
-  const left = c.x - width / 2;
-  const top = c.y - height / 2;
-  const cardTop = top + (pillHeight > 0 ? pillHeight + MT.pillGap * u : 0);
-  const cardCentre = { x: left + cardWidth / 2, y: cardTop + cardHeight / 2 };
-
-  const pieces: Piece[] = [];
-  pieces.push(panel({ id: "card", z: Z.surface, fromMs: input.fromMs, toMs: input.toMs, width: cardWidth, height: cardHeight, radius: MT.radius * u, fill: ctx.panel, shadow: softShadow(u), track: cardTrack(ctx, cardCentre, span(ctx, 0.16, 0.56), out(ctx, 0.55, 1)) }));
-
-  if (has(titleB)) {
-    // The feature pill extends from its start edge, opaque, its label inside the same mask.
-    const pillCentre = { x: left + pillWidth / 2, y: top + pillHeight / 2 };
-    const box: Rect = { x1: left - 2 * u, y1: top - 2 * u, x2: left + pillWidth + 2 * u, y2: top + pillHeight + 2 * u };
-    const clip = wipeClip(box, "left", span(ctx, 0, 0.42), out(ctx, 0.36, 0.8), "out");
-    const still: Track = { x: [[input.fromMs, pillCentre.x]], y: [[input.fromMs, pillCentre.y]] };
-    pieces.push({ ...panel({ id: "pill", z: Z.plate, fromMs: input.fromMs, toMs: input.toMs, width: pillWidth, height: pillHeight, radius: pillHeight / 2, fill: ctx.accent, track: still }), clip });
-    const line = titleB.lines[0]!;
-    pieces.push({ ...blockTextPiece(titleB, { id: "title", z: Z.text, fromMs: input.fromMs, toMs: input.toMs, text: line.text, fill: ctx.onAccent, anchor: "baseline-left", track: { x: [[input.fromMs, left + MT.pill.padX * u]], y: [[input.fromMs, pillCentre.y + capOf(titleB) / 2]] }, language: input.language }), clip });
-  }
-
-  // The switch pops onto the card, then its knob travels to the active end as the track takes the accent.
-  const swCentre = { x: left + MT.padX * u + swW / 2, y: cardCentre.y };
-  const knobR = swH / 2 - MT.sw.inset * u;
-  const offX = swCentre.x - swW / 2 + swH / 2;
-  const onX = swCentre.x + swW / 2 - swH / 2;
-  const pop = span(ctx, 0.36, 0.58);
-  const leave = out(ctx, 0.3, 0.6);
-  const travel = span(ctx, 0.58, 0.8);
-  const back = out(ctx, 0, 0.3);
-  const offColour = neutralTrack(ctx.panel, ctx.ink, 0.2);
-  pieces.push({ id: "switch", kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: { ...popTrack(swCentre, pop, leave), colour: [[travel.startMs, offColour], [endOf(travel), ctx.accent, "inOut"], [back.startMs, ctx.accent], [endOf(back), offColour, "inOut"]] }, path: roundedRectPath(-swW / 2, -swH / 2, swW, swH, swH / 2), fill: { colour: offColour } });
-  const knob = popTrack({ x: offX, y: swCentre.y }, pop, leave);
-  pieces.push({ id: "knob", kind: "shape", z: Z.markInk, fromMs: input.fromMs, toMs: input.toMs, track: { ...knob, x: [[travel.startMs, offX], [endOf(travel), onX, "inOut"], [back.startMs, onX], [endOf(back), offX, "inOut"]] }, path: ellipsePath(0, 0, knobR), fill: { colour: ctx.panel } });
-
-  // Tag (the status) and context settle beside the switch.
-  const textX = swCentre.x + swW / 2 + MT.gap * u;
-  const textTop = cardCentre.y - rows.height / 2;
-  const enter = span(ctx, 0.7, 1);
-  const exit = out(ctx, 0, 0.36);
-  const textLines = [
-    ...linePieces(ctx, { id: "tag", block: tagB, top: textTop + rows.tops[0]!, x1: textX, x2: textX + textWidth, align: "left", fill: ctx.accentOnPanel, geometry: risingText(ctx, 10, enter, exit) }),
-    ...linePieces(ctx, { id: "detail", block: detailB, top: textTop + rows.tops[1]!, x1: textX, x2: textX + textWidth, align: "left", fill: ctx.muted, geometry: risingText(ctx, 10, enter, exit) }),
-  ];
-  pieces.push(...inTurn(textLines, enter, exit));
-
-  return result(ctx, rightToLeft(titleB, tagB, detailB) ? mirrored(ctx, pieces, c.x, () => false) : pieces);
-}
-
 // ——— limited-seats-ticket ———
 
 /** `path` reflected about its anchor's vertical (a right-hand shape made left-handed). */
@@ -779,226 +544,16 @@ function limitedSeatsTicket(ctx: Ctx): GraphicBuildResult {
 
 // ——— fold-corner-play-label ———
 
-const FP = {
-  sticker: { width: 216, height: 150, radius: 30, fold: 56, tilt: -5, play: 62 },
-  overlap: 46,
-  card: { padX: 40, padBottom: 32, gapTop: 22, radius: 30, minWidth: 340, maxWidth: 680 },
-  titleGap: 12,
-  detailGap: 16,
-  chip: { size: 26, padX: 18, padY: 11 },
-} as const;
-
-function foldCornerPlayLabel(ctx: Ctx): GraphicBuildResult {
-  const { u, c, input } = ctx;
-  const inner = (FP.card.maxWidth - 2 * FP.card.padX) * u;
-  const titleB = block(ctx, ctx.titleText, ctx.title, 54, 36, inner);
-  const detailB = block(ctx, ctx.detailText, ctx.body, 30, 24, inner, 2, 1.2);
-  const chip = chipLayout(ctx, ctx.tagText, FP.chip.size, inner, FP.chip.padX, FP.chip.padY);
-  const rows = stack([{ height: titleB.height, gap: FP.titleGap * u }, { height: detailB.height, gap: FP.detailGap * u }, { height: chip.height, gap: 0 }]);
-  const sw = FP.sticker.width * u;
-  const sh = FP.sticker.height * u;
-  const hasCard = rows.height > 0;
-  const cardWidth = Math.min(FP.card.maxWidth * u, Math.max(FP.card.minWidth * u, Math.max(titleB.width, detailB.width, chip.width) + 2 * FP.card.padX * u));
-  const cardHeight = hasCard ? FP.overlap * u + FP.card.gapTop * u + rows.height + FP.card.padBottom * u : 0;
-  const total = sh + (hasCard ? cardHeight - FP.overlap * u : 0);
-  const stickerCentre = { x: c.x, y: c.y - total / 2 + sh / 2 };
-  const cardTop = stickerCentre.y + sh / 2 - FP.overlap * u;
-  const cardCentre = { x: c.x, y: cardTop + cardHeight / 2 };
-  const contentTop = cardTop + (FP.overlap + FP.card.gapTop) * u;
-
-  const pieces: Piece[] = [];
-  if (hasCard) pieces.push(panel({ id: "card", z: Z.surface, fromMs: input.fromMs, toMs: input.toMs, width: cardWidth, height: cardHeight, radius: FP.card.radius * u, fill: ctx.panel, shadow: softShadow(u), track: cardTrack(ctx, cardCentre, span(ctx, 0.22, 0.6), out(ctx, 0.55, 1)) }));
-
-  // The folded corner pops first; the sticker grows out of it. Both turn about the fold's centre.
-  const fold = FP.sticker.fold * u;
-  const w = sw / 2;
-  const h = sh / 2;
-  const foldCentre = { x: stickerCentre.x + w - fold / 3, y: stickerCentre.y - h + fold / 3 };
-  const leave = out(ctx, 0.34, 0.7);
-  const tilt = FP.sticker.tilt;
-  const stickerTrack = popTrack(foldCentre, span(ctx, 0.12, 0.5), leave, 0, { fromDeg: 12, restDeg: tilt });
-  const foldTrack = popTrack(foldCentre, span(ctx, 0, 0.22), leave, 0, { fromDeg: -20, restDeg: tilt });
-  const origin = originFor(foldCentre, stickerCentre);
-  pieces.push({ id: "sticker", kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: stickerTrack, origin, path: roundedPolygonPath([[-w, -h], [w - fold, -h], [w, -h + fold], [w, h], [-w, h]], FP.sticker.radius * u), fill: { colour: ctx.accent } });
-  pieces.push({ id: "fold", kind: "shape", z: Z.markInk, fromMs: input.fromMs, toMs: input.toMs, track: foldTrack, origin, path: roundedPolygonPath([[w - fold, -h], [w - fold, -h + fold], [w, -h + fold]], 6 * u), fill: { colour: mixColour(ctx.panel, ctx.ink, 0.1) } });
-
-  // The play triangle sits at the sticker's centre (turned with it), pops, then nudges once forward.
-  const turn = (tilt * Math.PI) / 180;
-  const rel = { x: stickerCentre.x - 6 * u - foldCentre.x, y: stickerCentre.y - foldCentre.y };
-  const playCentre = { x: foldCentre.x + rel.x * Math.cos(turn) - rel.y * Math.sin(turn), y: foldCentre.y + rel.x * Math.sin(turn) + rel.y * Math.cos(turn) };
-  const nudge = 16 * u;
-  const n0 = startOf(ctx, 0.66);
-  const n1 = startOf(ctx, 0.78);
-  const n2 = startOf(ctx, 0.94);
-  const play = popTrack(playCentre, span(ctx, 0.4, 0.62), out(ctx, 0.2, 0.46));
-  pieces.push({
-    id: "play",
-    kind: "shape",
-    z: Z.top,
-    fromMs: input.fromMs,
-    toMs: input.toMs,
-    track: {
-      ...play,
-      x: [[n0, playCentre.x], [n1, playCentre.x + nudge * Math.cos(turn), "out"], [n2, playCentre.x, "inOut"]],
-      y: [[n0, playCentre.y], [n1, playCentre.y + nudge * Math.sin(turn), "out"], [n2, playCentre.y, "inOut"]],
-      rz: [[input.fromMs, tilt]],
-    },
-    path: playPath(FP.sticker.play * u),
-    fill: { colour: ctx.onAccent },
-  });
-
-  // Title, then context and tag, on the opaque card below the sticker.
-  if (hasCard) {
-    const exit = out(ctx, 0, 0.4);
-    // Title first, then the context lines, one after another (their ink boxes may meet).
-    const textIn = span(ctx, 0.52, 1);
-    pieces.push(...inTurn([
-      ...linePieces(ctx, { id: "title", block: titleB, top: contentTop + rows.tops[0]!, x1: c.x, x2: c.x, align: "center", fill: ctx.ink, geometry: risingText(ctx, 12, textIn, exit) }),
-      ...linePieces(ctx, { id: "detail", block: detailB, top: contentTop + rows.tops[1]!, x1: c.x, x2: c.x, align: "center", fill: ctx.muted, geometry: risingText(ctx, 10, textIn, exit) }),
-    ], textIn, exit));
-    if (has(chip.block)) {
-      const chipCentre = { x: c.x, y: contentTop + rows.tops[2]! + chip.height / 2 };
-      const tint = neutralTrack(ctx.panel, ctx.ink, 0.08);
-      const chipInk = contrastRatio(ctx.accentOnPanel, tint) >= 3 ? ctx.accentOnPanel : ctx.ink;
-      pieces.push(...chipPieces(ctx, "tag", chip, chipCentre, tint, chipInk, popTrack(chipCentre, span(ctx, 0.76, 1), out(ctx, 0.1, 0.4))));
-    }
-  }
-  return result(ctx, pieces);
-}
-
 // ——— certified-note ———
-
-const CN = {
-  padX: 48,
-  padTop: 46,
-  padBottom: 44,
-  radius: 22,
-  fold: 60,
-  colGap: 34,
-  sealCol: 170,
-  textMax: 430,
-  textMin: 250,
-  ruleGap: 18,
-  rule: { width: 64, height: 5 },
-  detailGap: 22,
-  bullet: 24,
-  bulletGap: 12,
-  seal: { r: 56, depth: 6, scallops: 14, ringOuter: 44, ringInner: 40.5, star: 40 },
-  tagGap: 14,
-} as const;
-const CN_TAIL = { width: 30, length: 58, notch: 11, angle: 16, attachX: 18, attachY: 30 } as const;
-
-/** Which lines of `block` begin a paragraph of `text` (rather than continue a wrapped one). */
-function paragraphStarts(text: string, block: TextBlock): boolean[] {
-  const collapsed = text.trim().split("\n").map((paragraph) => paragraph.trim().split(/ +/u).filter((word) => word.length > 0).join(" ")).join("\n");
-  let at = 0;
-  return block.lines.map((line, index) => {
-    const starts = index === 0 || collapsed[at] === "\n";
-    if (index > 0 && (collapsed[at] === " " || collapsed[at] === "\n")) at += 1;
-    at += line.text.replace(/…$/u, "").length;
-    return starts;
-  });
-}
-
-function certifiedNote(ctx: Ctx): GraphicBuildResult {
-  const { u, c, input } = ctx;
-  const paragraphs = ctx.detailText.split("\n").filter((paragraph) => paragraph.trim() !== "").length;
-  const bullets = paragraphs >= 2;
-  const indent = bullets ? (CN.bullet + CN.bulletGap) * u : 0;
-  const titleB = block(ctx, ctx.titleText, ctx.title, 50, 34, CN.textMax * u, 2, 1.05);
-  const detailB = block(ctx, ctx.detailText, ctx.body, 31, 24, CN.textMax * u - indent, 3, 1.5);
-  const tagB = block(ctx, ctx.tagText, ctx.bodyBold, 26, 18, CN.sealCol * u);
-  const ruleH = has(titleB) ? CN.rule.height * u : 0;
-  const rows = stack([{ height: titleB.height, gap: CN.ruleGap * u }, { height: ruleH, gap: CN.detailGap * u }, { height: detailB.height, gap: 0 }]);
-  const textWidth = Math.max(CN.textMin * u, titleB.width, detailB.width + indent);
-  const sealR = (CN.seal.r + CN.seal.depth) * u;
-  const sealColHeight = 2 * sealR + (CN_TAIL.attachY + tailReach(CN_TAIL)) * u - sealR + (has(tagB) ? CN.tagGap * u + tagB.height : 0);
-  const pageWidth = 2 * CN.padX * u + textWidth + CN.colGap * u + CN.sealCol * u;
-  const pageHeight = (CN.padTop + CN.padBottom) * u + Math.max(rows.height, sealColHeight, 180 * u);
-  const left = c.x - pageWidth / 2;
-  const top = c.y - pageHeight / 2;
-  const right = left + pageWidth;
-  const fold = CN.fold * u;
-
-  const pieces: Piece[] = [];
-  // The page grows out of its folded corner (opaque, so its shadow never meets a fading piece);
-  // the corner flap pops first and leaves before the page fades.
-  const cornerPivot = { x: right - fold / 3, y: top + fold / 3 };
-  const pageCentre = { x: c.x, y: c.y };
-  const w = pageWidth / 2;
-  const h = pageHeight / 2;
-  const pageTrack = moveTrack(cornerPivot, { move: popOpaque(0), beat: span(ctx, 0.08, 0.46) }, { move: shrink(0.95), beat: out(ctx, 0.5, 1) });
-  pieces.push({ id: "page", kind: "shape", z: Z.surface, fromMs: input.fromMs, toMs: input.toMs, track: pageTrack, origin: originFor(cornerPivot, pageCentre), path: roundedPolygonPath([[-w, -h], [w - fold, -h], [w, -h + fold], [w, h], [-w, h]], CN.radius * u), fill: { colour: ctx.panel }, shadows: [softShadow(u)] });
-  pieces.push({ id: "flap", kind: "shape", z: Z.plate, fromMs: input.fromMs, toMs: input.toMs, track: popTrack(cornerPivot, span(ctx, 0, 0.2), out(ctx, 0.28, 0.5)), origin: originFor(cornerPivot, pageCentre), path: roundedPolygonPath([[w - fold, -h], [w - fold, -h + fold], [w, -h + fold]], 6 * u), fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.14) } });
-
-  // Title fades up, the rule wipes, each context line wipes in from its start.
-  const textX = left + CN.padX * u;
-  const textTop = top + CN.padTop * u + (Math.max(rows.height, sealColHeight, 180 * u) - rows.height) / 2;
-  const exit = out(ctx, 0, 0.4);
-  const titleIn = span(ctx, 0.42, 0.62);
-  pieces.push(...inTurn(linePieces(ctx, { id: "title", block: titleB, top: textTop + rows.tops[0]!, x1: textX, x2: textX + textWidth, align: "left", fill: ctx.ink, geometry: risingText(ctx, 12, titleIn, exit) }), titleIn, exit));
-  if (ruleH > 0) {
-    const ruleTop = textTop + rows.tops[1]!;
-    const ruleWidth = CN.rule.width * u;
-    const box: Rect = { x1: textX - 1, y1: ruleTop - 1, x2: textX + ruleWidth + 1, y2: ruleTop + ruleH + 1 };
-    pieces.push({ id: "rule", kind: "shape", z: Z.text, fromMs: input.fromMs, toMs: input.toMs, track: { x: [[input.fromMs, textX + ruleWidth / 2]], y: [[input.fromMs, ruleTop + ruleH / 2]] }, path: roundedRectPath(-ruleWidth / 2, -ruleH / 2, ruleWidth, ruleH, ruleH / 2), fill: { colour: ctx.accent }, clip: wipeClip(box, "left", span(ctx, 0.5, 0.66), exit, "out") });
-  }
-  const detailTop = textTop + rows.tops[2]!;
-  const starts = bullets ? paragraphStarts(ctx.detailText, detailB) : [];
-  const lineBeat = (index: number) => span(ctx, 0.54 + index * 0.08, 0.7 + index * 0.08);
-  const sizeOf = detailB.sizePx;
-  pieces.push(...linePieces(ctx, {
-    id: "detail",
-    block: detailB,
-    top: detailTop,
-    x1: textX + indent,
-    x2: textX + textWidth,
-    align: "left",
-    fill: ctx.muted,
-    geometry: (anchor) => ({ x: [[input.fromMs, anchor.x]], y: [[input.fromMs, anchor.y]] }),
-    clip: (index) => {
-      const line = detailB.lines[index]!;
-      const baseline = detailTop + line.baseline;
-      return wipeClip({ x1: textX + indent - 0.4 * sizeOf, y1: baseline - 1.1 * sizeOf, x2: textX + indent + line.width + 0.4 * sizeOf, y2: baseline + 0.45 * sizeOf }, "left", lineBeat(index), exit, "out");
-    },
-  }));
-  detailB.lines.forEach((line, index) => {
-    if (!starts[index]) return;
-    const centre = { x: textX + (CN.bullet / 2) * u, y: detailTop + line.baseline - capOf(detailB) / 2 };
-    pieces.push({ id: `bullet:${index}`, kind: "shape", z: Z.text, fromMs: input.fromMs, toMs: input.toMs, track: popTrack(centre, lineBeat(index), out(ctx, 0.04, 0.36)), path: icon("check", CN.bullet * u).body, fill: { colour: ctx.accentOnPanel } });
-  });
-
-  // The seal lands in its own column with a small settling turn; tails drop, the tag fades in under it.
-  const colX = right - CN.padX * u - (CN.sealCol / 2) * u;
-  const seal = { x: colX, y: c.y - sealColHeight / 2 + sealR };
-  const land = span(ctx, 0.66, 0.92);
-  const sealLeave = out(ctx, 0.08, 0.44);
-  const sealTrack = popTrack(seal, land, sealLeave, 0, { fromDeg: -36 });
-  pieces.push(...ribbonTails(ctx, "seal:tail", seal, CN_TAIL, span(ctx, 0.76, 0.96), out(ctx, 0.04, 0.3), ctx.deep, Z.plate));
-  pieces.push({ id: "seal", kind: "shape", z: Z.mark, fromMs: input.fromMs, toMs: input.toMs, track: sealTrack, path: scallopPath(CN.seal.r * u, CN.seal.depth * u, CN.seal.scallops), fill: { colour: ctx.accent } });
-  pieces.push({ id: "seal:ring", kind: "shape", z: Z.markInk, fromMs: input.fromMs, toMs: input.toMs, track: sealTrack, path: capsuleArcPath(0, 0, CN.seal.ringOuter * u, CN.seal.ringInner * u, -90, 270), fill: { colour: ctx.onAccent } });
-  pieces.push({ id: "seal:star", kind: "shape", z: Z.markInk, fromMs: input.fromMs, toMs: input.toMs, track: sealTrack, path: icon("star", CN.seal.star * u).body, fill: { colour: ctx.onAccent } });
-  if (has(tagB)) {
-    const tagTop = seal.y - sealR + sealColHeight - tagB.height;
-    const enter = span(ctx, 0.8, 1);
-    pieces.push(...inTurn(linePieces(ctx, { id: "tag", block: tagB, top: tagTop, x1: colX, x2: colX, align: "center", fill: ctx.accentOnPanel, geometry: risingText(ctx, 8, enter, exit) }), enter, exit));
-  }
-  const rtl = rightToLeft(titleB, detailB, tagB);
-  return result(ctx, rtl ? mirrored(ctx, pieces, c.x, (piece) => piece.id.startsWith("bullet:")) : pieces);
-}
 
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (ctx: Ctx) => GraphicBuildResult>> = {
-  "award-badge-verified-ribbon": verifiedRibbon,
   "award-badge-award-burst": awardBurst,
   "award-badge-open-for-bookings-sign": openForBookingsSign,
-  "award-badge-mini-feature-toggle": miniFeatureToggle,
   "award-badge-limited-seats-ticket": limitedSeatsTicket,
-  "award-badge-fold-corner-play-label": foldCornerPlayLabel,
-  "award-badge-certified-note": certifiedNote,
 };
 
 export const awardBadgeProgram: GraphicProgram = {
   family: "award-badge",
-  build: (input) => (VARIANTS[input.variant] ?? verifiedRibbon)(context(input)),
+  build: (input) => (VARIANTS[input.variant] ?? awardBurst)(context(input)),
 };

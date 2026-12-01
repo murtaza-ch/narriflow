@@ -46,25 +46,12 @@ describe("score-gauge", () => {
     expect(needleAt({ value: "50", maximum: "0" })).toBe(180);
     expect(piece(build("gauge-needle", { maximum: "0" }), "fill")).toBeUndefined();
   });
-
-  test("the half wheel lights the share of seven wedges, the last one brightest", () => {
-    const pieces = build("score-gauge-half-wheel-score", { value: "3", maximum: "7" });
-    const colourAt = (index: number) => {
-      const frames = piece(pieces, `wedge:${index}`)!.track.colour!;
-      return frames[frames.length - 1]![1];
-    };
-    const accent = "#3B82F6";
-    expect(colourAt(2)).toBe(accent);
-    expect(colourAt(0)).not.toBe(accent);
-    expect(colourAt(0)).toBe(colourAt(1));
-    expect(colourAt(3)).toBe(colourAt(6));
-    expect(colourAt(3)).not.toBe(colourAt(0));
-  });
 });
 
 describe("single-progress", () => {
-  test.each(["percent-bar-vertical", "single-progress-endpoint-tag"])("%s clamps the readout to 0..100 and keeps typed decimals", (templateId) => {
-    const readoutPrefix = templateId === "percent-bar-vertical" ? "readout:" : "tag:";
+  test("percent-bar-vertical clamps the readout to 0..100 and keeps typed decimals", () => {
+    const templateId = "percent-bar-vertical";
+    const readoutPrefix = "readout:";
     expect(finalText(build(templateId, { value: "150" }), readoutPrefix)).toEqual(["100%"]);
     expect(finalText(build(templateId, { value: "-3" }), readoutPrefix)).toEqual(["0%"]);
     expect(finalText(build(templateId, { value: "42.5" }), readoutPrefix)).toEqual(["42.5%"]);
@@ -73,17 +60,6 @@ describe("single-progress", () => {
 });
 
 describe("duo-columns", () => {
-  test("the answer badge is the signed difference, second minus first, in the unit", () => {
-    const badge = (fields: Record<string, string>) => {
-      const found = piece(build("duo-columns-two-bars-one-answer", fields), "badge:text");
-      return found?.kind === "text" ? found.text : null;
-    };
-    expect(badge({})).toBe("+28%");
-    expect(badge({ bar1Value: "64", bar2Value: "36" })).toBe("-28%");
-    expect(badge({ bar1Value: "1.5", bar2Value: "3", unit: "x" })).toBe("+1.5x");
-    expect(badge({ bar1Value: "5", bar2Value: "5" })).toBe("0%");
-    expect(badge({ bar2Value: "" })).toBeNull();
-  });
 
   test("an empty column collapses and the other centres; a value without a label is captioned", () => {
     const pieces = build("duo-bar-chart-classic", { bar1Label: "", bar1Value: "" });
@@ -94,14 +70,13 @@ describe("duo-columns", () => {
     expect(label?.kind === "text" ? label.text : null).toBe("Bar 1");
   });
 
-  test("tracks show the whole percent scale; the capsules scale to the larger value", () => {
+  test("tracks show the whole percent scale", () => {
     const fillHeight = (templateId: string, id: string) => {
       const found = piece(build(templateId, { bar1Value: "25", bar2Value: "50" }), id)!;
       const ys = found.kind === "shape" ? found.path.flatMap((command) => (command[0] === "Z" ? [] : [command[command.length - 1] as number])) : [];
       return Math.max(...ys) - Math.min(...ys);
     };
     expect(fillHeight("duo-bar-chart-classic", "fill:2") / fillHeight("duo-bar-chart-classic", "track:2")).toBeCloseTo(0.5);
-    expect(fillHeight("duo-columns-two-bars-one-answer", "bar:2")).toBeCloseTo(360);
   });
 });
 
@@ -111,9 +86,9 @@ const pathHeight = (found: Piece | undefined) => {
 };
 
 describe("duo-columns geometry", () => {
-  test.each(["duo-bar-chart-classic", "duo-columns-two-bars-one-answer"])("%s: a small value beside the maximum keeps its proportional height, its value clear above it", (templateId) => {
-    const pieces = build(templateId, { bar1Value: "1", bar2Value: "100" });
-    const [small, large] = templateId === "duo-bar-chart-classic" ? ["fill:1", "fill:2"] : ["bar:1", "bar:2"];
+  test("a small value beside the maximum keeps its proportional height, its value clear above it", () => {
+    const pieces = build("duo-bar-chart-classic", { bar1Value: "1", bar2Value: "100" });
+    const [small, large] = ["fill:1", "fill:2"];
     expect(pathHeight(piece(pieces, small)) / pathHeight(piece(pieces, large))).toBeCloseTo(0.01, 4);
     // At rest the value's ink sits above the column's top.
     const column = piece(pieces, small)!;
@@ -125,9 +100,9 @@ describe("duo-columns geometry", () => {
     expect(valueY + 0.2 * (value.kind === "text" ? value.sizePx : 0)).toBeLessThanOrEqual(top);
   });
 
-  test.each(["duo-bar-chart-classic", "duo-columns-two-bars-one-answer"])("%s: a negative value draws no column but shows its typed readout", (templateId) => {
-    const pieces = build(templateId, { bar1Value: "-50", bar2Value: "100" });
-    const [negative, positive] = templateId === "duo-bar-chart-classic" ? ["fill:1", "fill:2"] : ["bar:1", "bar:2"];
+  test("a negative value draws no column but shows its typed readout", () => {
+    const pieces = build("duo-bar-chart-classic", { bar1Value: "-50", bar2Value: "100" });
+    const [negative, positive] = ["fill:1", "fill:2"];
     expect(piece(pieces, negative)).toBeUndefined();
     expect(pathHeight(piece(pieces, positive))).toBeGreaterThan(300);
     expect(finalText(pieces, "value:1:")).toEqual(["-50%"]);

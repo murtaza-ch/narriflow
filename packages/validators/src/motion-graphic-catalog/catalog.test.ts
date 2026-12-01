@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  findMotionGraphicFamily,
+  findMotionGraphicTemplate,
   MOTION_GRAPHIC_CATEGORIES,
   MOTION_GRAPHIC_FIELD_MAX_CHARS,
   MOTION_GRAPHIC_MIN_SEC,
   motionGraphicFamilies,
   motionGraphicTemplates,
+  resolveMotionGraphic,
+  studioMotionGraphicSchema,
 } from "../motion-graphic";
 import { TEXT_LAYER_FONTS } from "../text-layer";
 import snapshotIds from "./ids.snapshot.json";
@@ -15,13 +19,24 @@ const graphemes = (text: string) => [...new Intl.Segmenter(undefined, { granular
 const duplicates = (values: readonly string[]) => values.filter((value, index) => values.indexOf(value) !== index);
 
 describe("Motion Graphic catalogue", () => {
-  test("template ids are unique, and every snapshotted id is still in the catalogue (ids are append-only)", () => {
+  test("template ids are unique and match the snapshot exactly", () => {
     const ids = motionGraphicTemplates.map((template) => template.id);
     expect(duplicates(ids)).toEqual([]);
     expect(snapshotIds.filter((id) => !ids.includes(id))).toEqual([]);
-    // A new template's id is appended to ids.snapshot.json in the same change.
+    // A new template's id is appended to ids.snapshot.json in the same change; a removed template's id leaves it in the same change.
     expect(ids.filter((id) => !snapshotIds.includes(id))).toEqual([]);
     expect(duplicates(snapshotIds)).toEqual([]);
+  });
+
+  test("a saved graphic naming a removed template still parses and resolves to nothing, with its values kept", () => {
+    // Removed 2026-12-01 (rating-detail and review-receipt left whole). Painters and the export plan skip an unresolved graphic.
+    for (const templateId of ["rating-detail-rating-distribution", "review-receipt-sunny-review-slab", "checklist-checklist-complete"]) {
+      expect(findMotionGraphicTemplate(templateId)).toBeUndefined();
+      const saved = studioMotionGraphicSchema.parse({ id: "g1", templateId, startSec: 1, endSec: 4, fields: { title: "Kept" } });
+      expect([saved.templateId, saved.fields.title]).toEqual([templateId, "Kept"]);
+      expect(resolveMotionGraphic(saved)).toBeNull();
+    }
+    for (const family of ["rating-detail", "review-receipt"]) expect(findMotionGraphicFamily(family)).toBeUndefined();
   });
 
   test("families are unique, with sound field, font and colour slots", () => {

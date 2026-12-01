@@ -5,7 +5,6 @@ import {
   actionGlyph,
   type Beat,
   blockTextPiece,
-  chevronUpPath,
   contrastText,
   cursorPath,
   fadeFrames,
@@ -40,8 +39,6 @@ import {
  * featured action with two smaller companions, all visible. Presses and checks are illustrative: they
  * never execute anything or alter a count.
  *
- * - `vertical-action-rail`: a narrow rail of glyphs with counts and labels reveals downward; the featured
- *   action sits last, beside the handle footer, and enlarges once into the accent.
  * - `three-tile-actions`: three tiles (the middle one wider) rise with alternating tilts and settle; a
  *   cursor presses each in turn and it turns accent.
  * - `share-route`: a share disc pops and a pill wipes out of it; a destination chip with the handle
@@ -54,8 +51,6 @@ import {
  *   action label behind a vertical mask, settling on the first; glyphs, counts and handle sit in a footer.
  * - `speech-share-sticker`: a speech sticker swings level; its featured label lifts once above two
  *   smaller companion rows and the handle.
- * - `swipe-up-chevrons`: two chevrons make two upward passes above a featured action and handle pill;
- *   the companions stay below.
  * - `action-checklist`: three action rows reveal as a checklist under the handle; a cursor draws each
  *   row's confirmation mark in turn.
  *
@@ -524,74 +519,6 @@ function handleChipPieces(ctx: Ctx, chip: ReturnType<typeof handleChip>, centre:
 const textWindows = (ctx: Ctx, a: number, b: number): [Beat, Beat] => [span(ctx, a, b), out(ctx, 0, 0.4)];
 
 // ——— Vertical action rail ———
-
-const RAIL = { minW: 176, maxW: 290, padX: 20, padY: 24, glyph: 44, glyphGap: 10, count: 30, countMin: 21, label: 21, labelMin: 15, labelGap: 5, itemGap: 18, radius: 46, footGap: 12, feature: 1.32 } as const;
-
-function verticalActionRail(ctx: Ctx): GraphicBuildResult {
-  const { u, centre } = ctx;
-  const { featured, companions } = featuredOf(ctx, 1);
-  const items = [...companions, featured];
-  const widest = Math.max(...items.flatMap((a) => [natural(ctx, a.count, ctx.title, RAIL.count), natural(ctx, a.label, ctx.body, RAIL.label)]));
-  const width = Math.min(RAIL.maxW * u, Math.max(RAIL.minW * u, widest + 2 * RAIL.padX * u));
-  const inner = width - 2 * RAIL.padX * u;
-  const laid = items.map((action) => {
-    const count = block(ctx, action.count, ctx.title, RAIL.count, RAIL.countMin, inner);
-    const label = block(ctx, action.label, ctx.body, RAIL.label, RAIL.labelMin, inner);
-    const height = RAIL.glyph * u + (count.lines.length ? RAIL.glyphGap * u + count.height : 0) + (label.lines.length ? (count.lines.length ? RAIL.labelGap : RAIL.glyphGap) * u + label.height : 0);
-    return { action, count, label, height };
-  });
-  const railH = 2 * RAIL.padY * u + laid.reduce((sum, item) => sum + item.height, 0) + (laid.length - 1) * RAIL.itemGap * u;
-  const chip = handleChip(ctx, 460 * u);
-  const total = railH + (chip.height ? RAIL.footGap * u + chip.height : 0);
-  const top = centre.y - total / 2;
-  const railCentre = { x: centre.x, y: top + railH / 2 };
-  const pieces: Piece[] = [];
-  const runs: Run[] = [];
-  const slideOut = out(ctx, 0.5, 1);
-  pieces.push({
-    id: "rail",
-    kind: "shape",
-    z: 0,
-    fromMs: ctx.input.fromMs,
-    toMs: ctx.input.toMs,
-    track: { ...moveTrack(railCentre, { move: rise(36 * u), beat: span(ctx, 0, 0.4) }, { move: { pose: { dx: 40 * u }, ease: "in", fadeShare: 1 }, beat: slideOut }), o: fadeFrames(span(ctx, 0, 0.22), slideOut) },
-    path: pill(width, railH, Math.min(RAIL.radius * u, width / 2)),
-    fill: { colour: ctx.panel },
-  });
-  let y = top + RAIL.padY * u;
-  laid.forEach((item, k) => {
-    const isFeatured = item.action === featured;
-    const glyphCentre = { x: centre.x, y: y + (RAIL.glyph / 2) * u };
-    const pop = span(ctx, 0.24 + 0.1 * k, 0.46 + 0.1 * k);
-    pieces.push(glyphPiece(ctx, {
-      id: `glyph${item.action.slot}`,
-      z: 2,
-      path: glyphPath(item.action.glyph, RAIL.glyph * u),
-      centre: glyphCentre,
-      fill: ctx.ink,
-      pop,
-      exit: out(ctx, 0.3, 0.55),
-      ...(isFeatured ? {
-        scale: [[at(ctx, 0.74), 1], [at(ctx, 0.84), RAIL.feature, "out"], [at(ctx, 0.97), 1, "outBack"]] as F,
-        colour: [[at(ctx, 0.74), ctx.ink], [at(ctx, 0.84), ctx.accent, "out"]] as ColourFrames,
-      } : {}),
-    }));
-    y += RAIL.glyph * u;
-    if (item.count.lines.length) {
-      y += RAIL.glyphGap * u;
-      runs.push({ id: `count${item.action.slot}`, block: item.count, x1: centre.x - inner / 2, x2: centre.x + inner / 2, top: y, align: "center", fill: ctx.ink, z: 2 });
-      y += item.count.height;
-    }
-    if (item.label.lines.length) {
-      y += (item.count.lines.length ? RAIL.labelGap : RAIL.glyphGap) * u;
-      runs.push({ id: `label${item.action.slot}`, block: item.label, x1: centre.x - inner / 2, x2: centre.x + inner / 2, top: y, align: "center", fill: ctx.muted, z: 2 });
-      y += item.label.height;
-    }
-    y += RAIL.itemGap * u;
-  });
-  handleChipPieces(ctx, chip, { x: centre.x, y: top + railH + RAIL.footGap * u + chip.height / 2 }, span(ctx, 0.14, 0.36), pieces, runs);
-  return finish(ctx, pieces, runs, ...textWindows(ctx, 0.38, 0.96));
-}
 
 // ——— Three tile actions ———
 
@@ -1101,72 +1028,6 @@ function speechShareSticker(ctx: Ctx): GraphicBuildResult {
 
 // ——— Swipe up chevrons ———
 
-const SWIPE = { chevW: 72, chevH: 28, chevT: 10, chevGap: 10, chevPill: 18, pass: 16, pill: 108, disc: 80, glyph: 40, padStart: 14, padEnd: 36, gap: 20, label: 38, labelMin: 24, handle: 24, handleMin: 17, lineGap: 10, count: 34, countMin: 20, countGap: 24, minW: 440, maxW: 780, compGap: 18 } as const;
-
-function swipeUpChevrons(ctx: Ctx): GraphicBuildResult {
-  const { u, centre } = ctx;
-  const { featured, companions } = featuredOf(ctx, 1);
-  const countNat = natural(ctx, featured.count, ctx.title, SWIPE.count);
-  const fixed = (SWIPE.padStart + SWIPE.disc + SWIPE.gap + SWIPE.padEnd) * u;
-  const count = block(ctx, featured.count, ctx.title, SWIPE.count, SWIPE.countMin, Math.min(countNat, 200 * u));
-  const room = SWIPE.maxW * u - fixed - (count.width ? count.width + SWIPE.countGap * u : 0);
-  const label = block(ctx, featured.label, ctx.title, SWIPE.label, SWIPE.labelMin, room);
-  const handle = block(ctx, ctx.handle, ctx.body, SWIPE.handle, SWIPE.handleMin, room);
-  const textW = Math.max(label.width, handle.width);
-  const pillW = textW + count.width === 0 ? (2 * SWIPE.padStart + SWIPE.disc) * u : Math.min(SWIPE.maxW * u, Math.max(SWIPE.minW * u, fixed + textW + (count.width ? count.width + SWIPE.countGap * u : 0)));
-  const pillH = SWIPE.pill * u;
-  const chevStack = (2 * SWIPE.chevH + SWIPE.chevGap) * u;
-  const comps = companionRow(ctx, companions, 820 * u);
-  const total = chevStack + SWIPE.chevPill * u + pillH + (comps.height ? SWIPE.compGap * u + comps.height : 0);
-  const top = centre.y - total / 2;
-  const pillTop = top + chevStack + SWIPE.chevPill * u;
-  const pc = { x: centre.x, y: pillTop + pillH / 2 };
-  const px1 = pc.x - pillW / 2;
-  const px2 = pc.x + pillW / 2;
-  const pieces: Piece[] = [];
-  const runs: Run[] = [];
-
-  pieces.push(platePiece(ctx, { id: "pill", z: 0, path: pill(pillW, pillH), centre: pc, fill: ctx.panel, fadeIn: span(ctx, 0.04, 0.24), fadeOut: out(ctx, 0.55, 1), riseU: 22 }));
-  const discC = { x: ctx.rtl ? px2 - (SWIPE.padStart + SWIPE.disc / 2) * u : px1 + (SWIPE.padStart + SWIPE.disc / 2) * u, y: pc.y };
-  pieces.push(glyphPiece(ctx, { id: "disc", z: 1, path: disc((SWIPE.disc / 2) * u), centre: discC, fill: ctx.accent, pop: span(ctx, 0.18, 0.42), exit: out(ctx, 0.35, 0.6) }));
-  pieces.push(glyphPiece(ctx, { id: "disc:glyph", z: 2, path: glyphPath(featured.glyph, SWIPE.glyph * u), centre: discC, fill: ctx.onAccent, pop: span(ctx, 0.22, 0.44), exit: out(ctx, 0.3, 0.55) }));
-  const tx1 = ctx.rtl ? px1 + SWIPE.padEnd * u + (count.width ? count.width + SWIPE.countGap * u : 0) : discC.x + (SWIPE.disc / 2 + SWIPE.gap) * u;
-  const tx2 = ctx.rtl ? discC.x - (SWIPE.disc / 2 + SWIPE.gap) * u : px2 - SWIPE.padEnd * u - (count.width ? count.width + SWIPE.countGap * u : 0);
-  const textH = (label.lines.length ? capOf(label) : 0) + (handle.lines.length ? (label.lines.length ? SWIPE.lineGap * u : 0) + capOf(handle) : 0);
-  let ty = pc.y - textH / 2;
-  if (label.lines.length) {
-    runs.push({ id: "label", block: label, x1: tx1, x2: tx2, top: ty, align: "start", fill: ctx.ink, z: 1 });
-    ty += capOf(label) + SWIPE.lineGap * u;
-  }
-  if (handle.lines.length) runs.push({ id: "handle", block: handle, x1: tx1, x2: tx2, top: ty, align: "start", fill: ctx.muted, z: 1 });
-  if (count.lines.length) {
-    const cx1 = ctx.rtl ? px1 + SWIPE.padEnd * u : px2 - SWIPE.padEnd * u - count.width;
-    runs.push({ id: "count", block: count, x1: cx1, x2: cx1 + count.width, top: pc.y - capOf(count) / 2, align: "start", fill: ctx.accent, z: 1 });
-  }
-  if (comps.height) companionPieces(ctx, comps, pillTop + pillH + SWIPE.compGap * u, { fadeIn: span(ctx, 0.2, 0.36), pop: span(ctx, 0.34, 0.54) }, pieces, runs);
-
-  // Two chevrons as one piece: rise in, then two upward passes (fade out going up, back in from below).
-  const cy = top + chevStack / 2;
-  const half = ((SWIPE.chevH + SWIPE.chevGap) / 2) * u;
-  const chevrons: PathCmd[] = [
-    ...chevronUpPath(SWIPE.chevW * u, SWIPE.chevH * u, SWIPE.chevT * u).map((cmd): PathCmd => (cmd[0] === "Z" ? cmd : [cmd[0], cmd[1], cmd[2] - half] as PathCmd)),
-    ...chevronUpPath(SWIPE.chevW * u, SWIPE.chevH * u, SWIPE.chevT * u).map((cmd): PathCmd => (cmd[0] === "Z" ? cmd : [cmd[0], cmd[1], cmd[2] + half] as PathCmd)),
-  ];
-  const d = SWIPE.pass * u;
-  const y: F = [[at(ctx, 0.28), cy + d], [at(ctx, 0.44), cy, "outQuint"]];
-  const o: F = [[at(ctx, 0.28), 0], [at(ctx, 0.38), 1]];
-  for (const startAt of [0.48, 0.7]) {
-    const upEnd = at(ctx, startAt + 0.08);
-    y.push([at(ctx, startAt), cy], [upEnd, cy - d, "in"], [upEnd + 0.5, cy + d], [at(ctx, startAt + 0.2), cy, "outQuint"]);
-    o.push([at(ctx, startAt), 1], [upEnd, 0], [upEnd + 0.5, 0], [at(ctx, startAt + 0.18), 1]);
-  }
-  const leave = out(ctx, 0, 0.5);
-  y.push([leave.startMs, cy], [endOf(leave), cy - 2 * d, "in"]);
-  o.push([leave.startMs, 1], [endOf(leave), 0]);
-  pieces.push({ id: "chevrons", kind: "shape", z: 1, fromMs: ctx.input.fromMs, toMs: ctx.input.toMs, track: { x: [[ctx.input.fromMs, centre.x]], y, o }, path: chevrons, fill: { colour: ctx.accent } });
-  return finish(ctx, pieces, runs, ...textWindows(ctx, 0.4, 0.96));
-}
-
 // ——— Action checklist ———
 
 const LIST = { width: 660, padX: 26, padTop: 28, padBottom: 26, radius: 36, handle: 26, handleMin: 18, headGap: 18, row: 82, rowGap: 12, rowRadius: 24, rowPad: 16, disc: 54, glyph: 28, gap: 18, label: 32, labelMin: 22, count: 26, countMin: 18, countGap: 18, box: 42, boxRing: 4, check: 26 } as const;
@@ -1231,21 +1092,19 @@ function actionChecklist(ctx: Ctx): GraphicBuildResult {
 // ——— Program ———
 
 const VARIANTS: Readonly<Record<string, (ctx: Ctx) => GraphicBuildResult>> = {
-  "social-actions-vertical-action-rail": verticalActionRail,
   "social-actions-three-tile-actions": threeTileActions,
   "social-actions-share-route": shareRoute,
   "social-actions-outline-like-counter": outlineLikeCounter,
   "social-actions-like-confirmation-pill": likeConfirmationPill,
   "social-actions-one-slot-cta-cycle": oneSlotCtaCycle,
   "social-actions-speech-share-sticker": speechShareSticker,
-  "social-actions-swipe-up-chevrons": swipeUpChevrons,
   "social-actions-action-checklist": actionChecklist,
 };
 
 export const socialActionsProgram: GraphicProgram = {
   family: "social-actions",
   build(input) {
-    const variant = VARIANTS[input.variant] ?? verticalActionRail;
+    const variant = VARIANTS[input.variant] ?? threeTileActions;
     return variant(context(input));
   },
 };

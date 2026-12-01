@@ -8,7 +8,6 @@ import {
   drawnPath,
   fadeFrames,
   fadeScale,
-  flattenCubics,
   type GraphicFace,
   graphicFace,
   icon,
@@ -22,8 +21,6 @@ import {
   type PathPoint,
   type Phases,
   phases,
-  pointAlong,
-  polylineLength,
   popOpaque,
   restBox,
   reversedPath,
@@ -40,21 +37,15 @@ import {
 import { growClip, type Rect } from "../kit/reveal";
 
 /**
- * place-date: a place or date identifier with optional route and event context (families.md §47).
+ * place-date: a place or date identifier with optional event context (families.md §47).
  * Three text slots: `headline` (the main label), `detail` (the second label) and `tag` (context).
- * Route reads them as origin, destination and distance; calendar as day, month and event; the weekday
- * marker as weekday, date and context. No maps, coordinates or geocoding: every pin and route is a
- * fixed vector drawing.
+ * Calendar reads them as day, month and event; the weekday marker as weekday, date and context. No
+ * maps, coordinates or geocoding: every pin is a fixed vector drawing.
  *
  * - `place-date-here-in-one-line`: a pin drops beside a one-line strip that extends right twice (place,
  *   then the second label after an accent dot); the context pill wipes in under it.
  * - `place-date-pin-with-a-note`: an outlined pin pops, a bent leader draws from its head and a note card
  *   opens at the leader's end (context eyebrow, place, detail).
- * - `place-date-from-here-to-there`: a dotted arc draws between two pins with their labels; the
- *   destination lands before the distance badge pops at the arc's midpoint.
- * - `place-date-within-reach`: a large pin settles above two outline ellipses that expand from its tip;
- *   a dashed radius draws to the outer ellipse, the radius badge pops and a card brings the headline and
- *   context.
  * - `place-date-save-this-date`: a calendar card reveals its month strip and large day, then a check badge
  *   pops on its corner and the event pill wipes open beside it.
  * - `place-date-weekday-marker`: a weekday/date plate swings in to a slight angle, a broad marker band wipes
@@ -65,7 +56,7 @@ import { growClip, type Rect } from "../kit/reveal";
  *   pops over their left ends and the event tag wipes in below.
  *
  * Clip-revealed parts (strips, rails, pills) never fade, so they may overlap anything; text fades only on
- * a settled, unclipped card, and leaves before it. Pins, badges and ellipses pop and shrink fully opaque.
+ * a settled, unclipped card, and leaves before it. Pins and badges pop and shrink fully opaque.
  * Every reveal finishes inside the intro; the hold is still. Layouts are drawn left to right, centred on
  * the placement by their rest box and reflected for right-to-left text (`mirrorPieces`).
  *
@@ -415,112 +406,6 @@ function pinWithANote(input: GraphicBuildInput): GraphicBuildResult {
   return finish(c, pieces);
 }
 
-// ─── place-date-from-here-to-there ─────────────────────────────────────────
-
-const ROUTE = { half: 270, pin: 100, bulge: 190, labelGap: 22, labelH: 64, labelMax: 250, badgeH: 62 } as const;
-const ROUTE_Z = { route: 0, pin: 1, label: 3, badge: 5 } as const;
-
-function fromHereToThere(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, ph } = c;
-  const P = ROUTE;
-  const pieces: Piece[] = [];
-  const cy = c.centre.y;
-  const a = { x: c.centre.x - P.half * u, y: cy };
-  const b = { x: c.centre.x + P.half * u, y: cy };
-  const pinH = P.pin * u;
-
-  const route = flattenCubics([a.x + 34 * u, cy - 8 * u], [[[a.x + 150 * u, cy - P.bulge * u], [b.x - 150 * u, cy - P.bulge * u], [b.x - 34 * u, cy - 8 * u]]], 24);
-  pieces.push(...drawnPath({ id: "route", z: ROUTE_Z.route, points: route, chunks: 22, width: 9 * u, colour: c.accent, gapShare: 0.5, reveal: introSpan(ph, 0.18, 0.62), conceal: outroSpan(ph, 0.15, 0.6) }));
-
-  const ends = [
-    { id: "from", tip: a, text: c.headline, field: "headline", pin: introSpan(ph, 0, 0.26), label: introSpan(ph, 0.12, 0.4) },
-    { id: "to", tip: b, text: c.detail, field: "detail", pin: introSpan(ph, 0.55, 0.8), label: introSpan(ph, 0.64, 0.9) },
-  ];
-  for (const e of ends) {
-    const track = moveTrack(e.tip, { move: pinDrop(56 * u), beat: e.pin }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.5, 0.95) });
-    pieces.push(...solidPin(c, { id: `${e.id}:pin`, z: ROUTE_Z.pin, height: pinH, track, body: c.accent, dot: c.panel }));
-    if (!has(e.text)) continue;
-    const block = lines(c, e.text, c.title, 36, P.labelMax * u, { lineHeight: 1.1 });
-    const width = block.width + 48 * u;
-    const top = e.tip.y + P.labelGap * u;
-    const p = pill(c, { id: e.field, z: ROUTE_Z.label, block, x1: e.tip.x - width / 2, top, height: Math.max(P.labelH * u, inkHeight(block) + 40 * u), padX: 24 * u, fill: c.panel, text: c.ink, shadow: true, radius: 20 * u });
-    const pivot = { x: e.tip.x, y: top };
-    const geometry = moveTrack(pivot, { move: popOpaque(0), beat: e.label }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.1, 0.5) });
-    pieces.push(...grouped([p.plate, ...p.text], pivot, geometry));
-  }
-
-  if (has(c.tag)) {
-    const mid = pointAlong(route, polylineLength(route) / 2);
-    const block = oneLine(c, c.tag, c.body, 30, 300 * u, 0.7);
-    const width = block.width + 52 * u;
-    const top = mid[1] - (P.badgeH * u) / 2;
-    const p = pill(c, { id: "tag", z: ROUTE_Z.badge, block, x1: mid[0] - width / 2, top, height: P.badgeH * u, padX: 26 * u, fill: c.accent, text: c.onAccent });
-    const pivot = { x: mid[0], y: mid[1] };
-    const geometry = moveTrack(pivot, { move: popOpaque(0), beat: introSpan(ph, 0.76, 1) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0, 0.4) });
-    pieces.push(...grouped([p.plate, ...p.text], pivot, geometry));
-  }
-  return finish(c, pieces);
-}
-
-// ─── place-date-within-reach ───────────────────────────────────────────────
-
-const REACH = { pin: 168, inner: [150, 48], outer: [262, 84], cardGap: 46, maxText: 560, padX: 42, padY: 30, minW: 300, badgeH: 60 } as const;
-const REACH_Z = { outer: 0, inner: 1, radius: 2, pin: 3, badge: 5, card: 7, text: 8 } as const;
-
-function withinReach(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, ph } = c;
-  const P = REACH;
-  const pieces: Piece[] = [];
-  const e = { x: c.centre.x, y: c.centre.y };
-  const expand = (from: number, to: number): Track => moveTrack(e, { move: { pose: { scale: 0, opacity: 1 }, ease: "outQuint", fadeShare: 1 }, beat: introSpan(ph, from, to) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.35, 0.8) });
-  pieces.push(shape(c, { id: "ring:outer", z: REACH_Z.outer, path: ellipsePath(0, 0, P.outer[0] * u, P.outer[1] * u), stroke: { widthPx: 5 * u, colour: mixColour(c.accent, c.panel, 0.45) }, track: expand(0.28, 0.64) }));
-  pieces.push(shape(c, { id: "ring:inner", z: REACH_Z.inner, path: ellipsePath(0, 0, P.inner[0] * u, P.inner[1] * u), stroke: { widthPx: 6 * u, colour: c.accent }, track: expand(0.16, 0.52) }));
-  const pinTrack = moveTrack(e, { move: pinDrop(70 * u), beat: introSpan(ph, 0, 0.32) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.55, 0.95) });
-  pieces.push(...solidPin(c, { id: "pin", z: REACH_Z.pin, height: P.pin * u, track: pinTrack, body: c.accent, dot: c.panel }));
-
-  if (has(c.detail)) {
-    const edge = { x: e.x + P.outer[0] * u, y: e.y };
-    pieces.push(...drawnPath({ id: "radius", z: REACH_Z.radius, points: [[e.x + 22 * u, e.y], [edge.x, edge.y]], chunks: 8, width: 5 * u, colour: c.accent, gapShare: 0.42, reveal: introSpan(ph, 0.46, 0.66), conceal: outroSpan(ph, 0.1, 0.45) }));
-    const block = oneLine(c, c.detail, c.title, 32, 300 * u, 0.6);
-    const width = block.width + 48 * u;
-    const p = pill(c, { id: "detail", z: REACH_Z.badge, block, x1: edge.x - width / 2, top: edge.y - (P.badgeH * u) / 2, height: P.badgeH * u, padX: 24 * u, fill: c.accent, text: c.onAccent });
-    const geometry = moveTrack(edge, { move: popOpaque(0), beat: introSpan(ph, 0.6, 0.84) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.05, 0.4) });
-    pieces.push(...grouped([p.plate, ...p.text], edge, geometry));
-  }
-
-  const maxText = P.maxText * u;
-  const name = lines(c, c.headline, c.title, 50, maxText, { lineHeight: 1.08 });
-  const tag = lines(c, c.tag, c.body, 30, maxText, { lineHeight: 1.2 });
-  const blocks = [name, tag].filter((block) => block.lines.length > 0);
-  if (blocks.length > 0) {
-    const gap = blocks.length === 2 ? 12 * u : 0;
-    const contentH = blocks.reduce((sum, block) => sum + block.height, 0) + gap;
-    const width = Math.max(P.minW * u, Math.max(...blocks.map((block) => block.width)) + 2 * P.padX * u);
-    const height = contentH + 2 * P.padY * u;
-    const top = e.y + P.outer[1] * u + P.cardGap * u;
-    const centre = { x: e.x, y: top + height / 2 };
-    pieces.push(shape(c, {
-      id: "card",
-      z: REACH_Z.card,
-      path: rectAbout(width, height, 28 * u),
-      fill: c.panel,
-      shadow: true,
-      track: moveTrack(centre, { move: { ...combine(rise(20 * u), fadeScale(0.94)), fadeShare: 0.35 }, beat: introSpan(ph, 0.58, 0.84) }, { move: shrink(0.94), beat: outroSpan(ph, 0.3, 0.68) }),
-    }));
-    let y = top + P.padY * u;
-    const texts: TextPiece[] = [];
-    for (const block of blocks) {
-      const isName = block === name;
-      texts.push(...textPieces(c, block, { id: isName ? "headline" : "tag", z: REACH_Z.text, x: e.x, top: y, fill: isName || name.lines.length === 0 ? c.ink : c.muted, centred: true }));
-      y += block.height + gap;
-    }
-    pieces.push(...fadeInTurn(c, texts, introSpan(ph, 0.7, 1), outroSpan(ph, 0, 0.3)));
-  }
-  return finish(c, pieces);
-}
-
 // ─── place-date-save-this-date ─────────────────────────────────────────────
 
 const CAL = { minW: 300, maxW: 476, height: 330, strip: 96, radius: 34, dayPad: 48, tick: 36, pillGap: 34, pillMax: 330 } as const;
@@ -785,8 +670,6 @@ function dateLocationRail(input: GraphicBuildInput): GraphicBuildResult {
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "place-date-here-in-one-line": hereInOneLine,
   "place-date-pin-with-a-note": pinWithANote,
-  "place-date-from-here-to-there": fromHereToThere,
-  "place-date-within-reach": withinReach,
   "place-date-save-this-date": saveThisDate,
   "place-date-weekday-marker": weekdayMarker,
   "place-date-meet-us-here": meetUsHere,

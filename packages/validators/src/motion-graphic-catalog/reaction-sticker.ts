@@ -33,9 +33,7 @@ export const reactionSticker: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    row("reaction-sticker-heart-and-like-drift", "Heart and like drift"),
     row("reaction-sticker-drawn-reaction-wink", "Drawn reaction wink"),
-    row("reaction-sticker-edge-reaction-stream", "Edge reaction stream"),
     row("reaction-sticker-thumb-tap-pop", "Thumb tap pop"),
     row("reaction-sticker-one-word-reaction", "One-word reaction", { fields: { label: "Wow", detail: "That changes things" } }),
     row("reaction-sticker-drawn-applause-heart", "Drawn applause heart"),

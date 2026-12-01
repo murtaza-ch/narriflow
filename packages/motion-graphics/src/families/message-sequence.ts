@@ -962,108 +962,6 @@ function typingToAnswer(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Phone conversation ─────────────────────────────────────────────────────
 
-const PHONE = { width: 600, height: 880, radius: 82, bezel: 16, notchW: 130, notchH: 30, notchTop: 18, headTop: 66, disc: 60, headGap: 18, name: 30, nameMin: 24, ruleGap: 18, barH: 64, barInset: 24, areaPad: 16 } as const;
-const PHONE_BUBBLE: BubbleStyle = { maxWidth: 410, padX: 22, padY: 16, size: 30, min: 26, lines: 3, lineHeight: 1.22, radius: 26, tailRadius: 7 };
-const PHONE_FOOTER: FooterStyle = { height: 64, padX: 22, glyph: 22, glyphGap: 8, chipGap: 20, size: 22, min: 17, maxWidth: 520 };
-
-/** A vector phone rises; its header, then four messages pushing up from its input bar, fill the fixed screen. */
-function phoneConversation(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, true);
-  const { u, measure, faces, centre, ph } = ctx;
-  const P = PHONE;
-  const W = P.width * u;
-  const H = P.height * u;
-  const screen = { x1: centre.x - W / 2 + P.bezel * u, y1: centre.y - H / 2 + P.bezel * u, x2: centre.x + W / 2 - P.bezel * u, y2: centre.y + H / 2 - P.bezel * u };
-  const pieces: Piece[] = [];
-
-  // The phone: its body, then the screen on it, rising together; leaving in reverse after its content.
-  const rise = introSpan(ph, 0, 0.26);
-  const geometry = (rest: { x: number; y: number }): Track => ({ x: [[rise.startMs, rest.x]], y: [[rise.startMs, rest.y + 70 * u], [end(rise), rest.y, "outQuint"], [ctx.cardOut.startMs, rest.y], [end(ctx.cardOut), rest.y + 40 * u, "in"]] });
-  const half = (beat: Beat, second: boolean): Beat => ({ startMs: beat.startMs + (second ? beat.durMs / 2 : 0), durMs: beat.durMs / 2 });
-  const fadeIn = { startMs: rise.startMs, durMs: rise.durMs * 0.7 };
-  pieces.push({ id: "phone", kind: "shape", z: Z.card, fromMs: input.fromMs, toMs: input.toMs, track: { ...geometry(centre), o: fadeFrames(half(fadeIn, false), half(ctx.cardOut, true)) }, path: roundedRectPath(-W / 2, -H / 2, W, H, P.radius * u), fill: { colour: ctx.ink } });
-  const sw = screen.x2 - screen.x1;
-  const sh = screen.y2 - screen.y1;
-  pieces.push({ id: "phone:screen", kind: "shape", z: Z.screen, fromMs: input.fromMs, toMs: input.toMs, track: { ...geometry(centre), o: fadeFrames(half(fadeIn, true), half(ctx.cardOut, false)) }, path: roundedRectPath(-sw / 2, -sh / 2, sw, sh, (P.radius - P.bezel) * u), fill: { colour: ctx.panel } });
-
-  // Fixed screen content: still once the phone stands, gone before it lowers.
-  const stand = end(rise);
-  const still = (from: number, x: number, y: number): Track => ({ x: [[from, x]], y: [[from, y]] });
-  const chrome = introSpan(ph, 0.24, 0.36);
-  const notch = { x: centre.x, y: screen.y1 + (P.notchTop + P.notchH / 2) * u };
-  pieces.push({ id: "phone:notch", kind: "shape", z: Z.bubble, fromMs: stand, toMs: input.toMs, track: { ...still(stand, notch.x, notch.y), o: fadeFrames(chrome, ctx.shapeOut) }, path: roundedRectPath((-P.notchW / 2) * u, (-P.notchH / 2) * u, P.notchW * u, P.notchH * u, (P.notchH / 2) * u), fill: { colour: ctx.ink } });
-
-  // Header: a contact disc and the title, a rule under them.
-  const headY = screen.y1 + (P.headTop + P.disc / 2) * u;
-  const discR = (P.disc / 2) * u;
-  const discX = ctx.rtl ? screen.x2 - 28 * u - discR : screen.x1 + 28 * u + discR;
-  const head = introSpan(ph, 0.28, 0.42);
-  const discScale: Frames = [[head.startMs, 0], [end(head), 1, "outBack"], [ctx.shapeOut.startMs, 1], [end(ctx.shapeOut), 0, "in"]];
-  const discTrack: Track = { x: [[head.startMs, discX]], y: [[head.startMs, headY]], sx: discScale, sy: discScale };
-  pieces.push({ id: "phone:disc", kind: "shape", z: Z.glyph, fromMs: head.startMs, toMs: input.toMs, track: discTrack, path: ellipsePath(0, 0, discR, discR), fill: { colour: ctx.secondary } });
-  pieces.push({ id: "phone:disc:mark", kind: "shape", z: Z.mark, fromMs: head.startMs, toMs: input.toMs, track: discTrack, path: icon("comment", discR * 1.05).body, fill: { colour: contrastText(ctx.secondary, ctx.ink, ctx.panel) } });
-  const nameRoom = sw - 2 * 28 * u - 2 * discR - P.headGap * u;
-  const name = textBlock({ text: ctx.title, font: faces.messageBold, sizePx: P.name * u, minSizePx: P.nameMin * u, maxWidth: nameRoom }, measure);
-  const nameLine = name.lines[0];
-  if (nameLine) {
-    const nx1 = ctx.rtl ? discX - discR - P.headGap * u - nameLine.width : discX + discR + P.headGap * u;
-    const at = lineAnchor(nameLine, "start", nx1, nx1 + nameLine.width);
-    const nameIn = introSpan(ph, 0.34, 0.46);
-    pieces.push(blockTextPiece(name, { id: "phone:title", z: Z.text, fromMs: nameIn.startMs, toMs: input.toMs, text: nameLine.text, fill: ctx.ink, anchor: at.anchor, track: { ...still(nameIn.startMs, at.x, headY + (name.font.capHeight * name.sizePx) / 2), o: fadeFrames(nameIn, ctx.textOut) }, language: ctx.language }));
-  }
-  const ruleY = headY + discR + P.ruleGap * u;
-  const ruleH = 2 * u;
-  pieces.push({ id: "phone:rule", kind: "shape", z: Z.bubble, fromMs: stand, toMs: input.toMs, track: { ...still(stand, 0, 0), o: fadeFrames(chrome, ctx.shapeOut) }, path: roundedRectPath(screen.x1, ruleY, sw, ruleH, 0), fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.12) } });
-
-  // Input bar: the shared footer's chips on a neutral bar at the screen's foot.
-  const barW = sw - 2 * P.barInset * u;
-  const barH = P.barH * u;
-  const barCy = screen.y2 - (P.barInset + P.barH / 2) * u;
-  const bar = introSpan(ph, 0.3, 0.42);
-  pieces.push({ id: "phone:bar", kind: "shape", z: Z.bubble, fromMs: bar.startMs, toMs: input.toMs, track: { ...still(bar.startMs, centre.x, barCy), o: fadeFrames(bar, ctx.shapeOut) }, path: roundedRectPath(-barW / 2, -barH / 2, barW, barH, barH / 2), fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.07) } });
-  const list = chips(ctx, ["attachment", "voice", "status"], PHONE_FOOTER, barW - 2 * PHONE_FOOTER.padX * u, { text: ctx.ink, muted: ctx.muted });
-  const chipsIn = introSpan(ph, 0.86, 1);
-  pieces.push(...inTurn(chipPieces(ctx, list, PHONE_FOOTER, centre.x, barCy, rowWidth(list, PHONE_FOOTER, u), (x, y) => still(chipsIn.startMs, x, y), chipsIn.startMs, "footer"), chipsIn, ctx.textOut));
-
-  // Messages, bottom-anchored above the bar: each arrival pushes the stack up by its height.
-  const area = { top: ruleY + ruleH + P.areaPad * u, bottom: barCy - barH / 2 - P.areaPad * u };
-  const gap = 12 * u;
-  const mx = { x1: screen.x1 + 22 * u, x2: screen.x2 - 22 * u };
-  const styles = ladderOf(PHONE_BUBBLE);
-  let bubbles: Bubble[] = [];
-  for (const style of styles) {
-    bubbles = layoutBubbles(ctx, style, cardPalette(ctx));
-    if (bubbles.reduce((sum, b) => sum + b.height, 0) + gap * (bubbles.length - 1) <= area.bottom - area.top) break;
-  }
-  const schedule = messageSchedule(messageWindow(ctx, 0.42, 0.86), bubbles.length, { ...MESSAGES, typed: (index) => !bubbles[index]!.incoming });
-  const pushes = schedule.map((beat, index) => ({ startMs: beat.typing?.startMs ?? beat.arrive.startMs, durMs: Math.min(220, (beat.typing?.durMs ?? beat.arrive.durMs) * 0.5), by: bubbles[index]!.height + gap }));
-  const stackHeight = bubbles.reduce((sum, b) => sum + b.height, 0) + gap * (bubbles.length - 1);
-  let cursor = area.bottom - stackHeight;
-  bubbles.forEach((bubble, index) => {
-    const at = place(ctx, bubble, cursor, mx.x1, mx.x2);
-    cursor += bubble.height + gap;
-    const later = pushes.slice(index + 1);
-    const { arrive, typing } = schedule[index]!;
-    const y = (rest: number): Frames => {
-      let current = rest + later.reduce((sum, push) => sum + push.by, 0);
-      const frames: [number, number, Ease?][] = [[arrive.startMs, current]];
-      for (const push of later) {
-        frames.push([push.startMs, current], [push.startMs + push.durMs, current - push.by, "outQuint"]);
-        current -= push.by;
-      }
-      return frames;
-    };
-    // Inside the screen nothing sinks: the bubbles shrink in place before the phone lowers.
-    const pop = popAnim(ctx, arrive, y);
-    pieces.push(...bubblePieces(ctx, `message:${bubble.slot}`, at, pop));
-    if (typing) {
-      const delay = Math.min(80, typing.durMs * 0.15);
-      pieces.push(...typingPieces(ctx, `typing:${bubble.slot}`, { left: at.left, edge: at.pivot.x, bottom: area.bottom }, bubble.fill, mutedText(bubble.ink, bubble.fill, 0.35), bubble.radius, { startMs: typing.startMs + delay, durMs: typing.durMs - delay }, 0.86));
-    }
-  });
-  return finish(ctx, pieces);
-}
-
 // ─── Forwarded excerpt ──────────────────────────────────────────────────────
 
 const FORWARD = { width: 780, padX: 36, padY: 32, radius: 36, badge: 52, badgeGap: 14, label: 26, labelMin: 20, gap: 22, bar: 6, barGap: 22, excerpt: 40, excerptMin: 32, ruleGap: 24 } as const;
@@ -1233,54 +1131,6 @@ function questionThenAnswer(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Two-sided chat ribbon ──────────────────────────────────────────────────
 
-const RIBBON: BubbleStyle = { maxWidth: 740, width: 740, padX: 34, padY: 24, size: 38, min: 30, lines: 3, lineHeight: 1.2, radius: 20, tailRadius: 20, tail: { inset: 46, width: 38, height: 28 }, bold: true };
-const RIBBON_OFFSET = 12;
-
-/** Broad ribbons with alternating tails and solid offset backings wipe in from opposing sides, in two pairs. */
-function twoSidedChatRibbon(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, false);
-  const { u } = ctx;
-  const offset = RIBBON_OFFSET * u;
-  const { x1 } = COLUMN_X(ctx);
-  const x2 = x1 + COLUMN_WIDTH * u - offset;
-  const items = fitColumn(ladderOf(RIBBON), (style) => {
-    const bubbles = layoutBubbles(ctx, style, freePalette(ctx));
-    const schedule = messageSchedule(messageWindow(ctx, 0.1, 0.86), bubbles.length, { ...MESSAGES, arriveMs: 380, typed: () => false });
-    // Each ribbon reserves room for its tail and backing; the second pair stands apart.
-    const below = (b: Bubble) => b.height + (b.tail?.height ?? 0) + offset;
-    const gaps = bubbles.map((bubble, index) => (index === 0 ? 0 : bubble.incoming ? 30 * u : 10 * u));
-    const stackHeight = bubbles.reduce((sum, b, index) => sum + below(b) + gaps[index]!, 0);
-    const stack: Item = {
-      height: stackHeight,
-      gap: 24 * u,
-      draw: (top) => {
-        let cursor = top;
-        return bubbles.flatMap((bubble, index) => {
-          cursor += gaps[index]!;
-          const at = place(ctx, bubble, cursor, x1, x2);
-          cursor += below(bubble);
-          const { arrive } = schedule[index]!;
-          const box = bubbleBox(ctx, at, offset);
-          // In from the tail's side and back towards it.
-          const side = at.left ? "left" : "right";
-          const exit = outroSpan(ctx.ph, 0.05, 0.95);
-          const dx = (at.left ? -1 : 1) * 70 * u;
-          return bubblePieces(ctx, `message:${bubble.slot}`, at, {
-            from: arrive.startMs,
-            x: (rest) => [[arrive.startMs, rest + dx], [end(arrive), rest, "outQuint"]],
-            y: (rest) => [[arrive.startMs, rest]],
-            clip: sideClip(box, side, arrive, exit),
-            textFade: null,
-            textFrom: arrive.startMs,
-          }, { offset, fill: ctx.ink });
-        });
-      },
-    };
-    return [headerItem(ctx, introSpan(ctx.ph, 0, 0.16)), stack, footerItem(ctx, ["attachment", "voice", "status"], introSpan(ctx.ph, 0.84, 1), 24 * u)].filter((item): item is Item => item !== null);
-  }, u);
-  return finish(ctx, drawColumn(items, ctx.centre.y));
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "message-sequence-message-ladder": messageLadder,
@@ -1288,10 +1138,8 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
   "message-sequence-prompt-and-answer-pair": promptAndAnswerPair,
   "message-sequence-document-message": documentMessage,
   "message-sequence-typing-to-answer": typingToAnswer,
-  "message-sequence-phone-conversation": phoneConversation,
   "message-sequence-forwarded-excerpt": forwardedExcerpt,
   "message-sequence-question-then-answer": questionThenAnswer,
-  "message-sequence-two-sided-chat-ribbon": twoSidedChatRibbon,
 };
 
 export const messageSequenceProgram: GraphicProgram = {

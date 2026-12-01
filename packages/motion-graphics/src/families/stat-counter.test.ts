@@ -25,8 +25,8 @@ const texts = (pieces: readonly Piece[], prefix: string) => pieces.filter((piece
 const finalValue = (pieces: readonly Piece[]) => texts(pieces, "value:").at(-1);
 
 describe("stat-counter", () => {
-  test("there are twelve templates", () => {
-    expect(TEMPLATES).toHaveLength(12);
+  test("there are nine templates", () => {
+    expect(TEMPLATES).toHaveLength(9);
   });
 
   test.each(TEMPLATES.filter((id) => id !== "stat-counter-three-metrics-rail"))("%s groups thousands and settles on the typed value with its affixes", (id) => {

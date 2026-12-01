@@ -5,7 +5,6 @@ import {
   type Beat,
   blockTextPiece,
   contrastText,
-  fade,
   fadeFrames,
   type GraphicFace,
   graphicFace,
@@ -32,7 +31,7 @@ import {
 
 /**
  * identity-label: a named speaker with a role and an extra label, as a lower third or name tag
- * beside a portrait circle (families.md §19). Eleven layouts, one program:
+ * beside a portrait circle (families.md §19). Nine layouts, one program:
  *
  * - `selected-speaker`: an editor's selection band wipes behind the name on a card, its corner
  *   handles pop, role and tag follow; the portrait sits apart on the left.
@@ -46,12 +45,8 @@ import {
  *   draws after it, a tick lands on the corner; the portrait slides into its own compartment.
  * - `sticky-note-identity`: an offset backing appears, a note with a folded corner drops onto it,
  *   name and role reveal downwards; the portrait disc stands beside it.
- * - `three-strip-identity`: name, role and tag strips enter from alternating sides, then the
- *   portrait settles in the column beside them.
  * - `icon-rail-identity`: the portrait compartment opens, the identity card grows out of it, a
  *   vertical rail draws down and each line wipes down in turn.
- * - `outline-shelf-identity`: a solid shelf grows from its centre, an open outline draws above it,
- *   the name and role appear; the portrait sits in the outline's top gap and the tag under the shelf.
  * - `guest-browser-badge`: a browser-style title strip (the tag) opens, the badge body unrolls under
  *   it, the portrait and the name and role arrive inside.
  * - `episode-guest-capsule`: a low capsule extends from the portrait; name, role and a tag chip
@@ -792,49 +787,6 @@ function stickyNoteIdentity(ctx: Ctx): GraphicBuildResult {
 
 // ——— 7. Three-strip identity ———
 
-function threeStripIdentity(ctx: Ctx): GraphicBuildResult {
-  const { u, c } = ctx;
-  const D = 160 * u;
-  const GAP = 24 * u;
-  const SPEC = [
-    { h: 72 * u, pad: 26 * u, offset: 0 },
-    { h: 52 * u, pad: 22 * u, offset: 30 * u },
-    { h: 42 * u, pad: 18 * u, offset: 12 * u },
-  ];
-  const room = (at: number) => MAX_WIDTH * u - D - GAP - SPEC[at]!.offset - 2 * SPEC[at]!.pad;
-  const blocks = [nameBlock(ctx, room(0), 44, 30), roleBlock(ctx, room(1), 28, 22), tagBlock(ctx, room(2))];
-  const fills = [ctx.panel, ctx.accent, ctx.ink];
-  const inks = [ctx.ink, ctx.onAccent, ctx.panel];
-  const ids = ["name", "role", "tag"];
-  const present = [0, 1, 2].filter((at) => has(blocks[at]!));
-  const STRIP_GAP = 8 * u;
-  const stackH = present.reduce((sum, at) => sum + SPEC[at]!.h, 0) + Math.max(0, present.length - 1) * STRIP_GAP;
-  const stripsW = Math.max(0, ...present.map((at) => SPEC[at]!.offset + blocks[at]!.width + 2 * SPEC[at]!.pad));
-  const W = D + (present.length > 0 ? GAP + stripsW : 0);
-  const left = c.x - W / 2;
-  const stripsLeft = left + D + GAP;
-
-  const pieces: Piece[] = [];
-  let y = c.y - stackH / 2;
-  present.forEach((at, order) => {
-    const spec = SPEC[at]!;
-    const block = blocks[at]!;
-    const r: Rect = { x1: stripsLeft + spec.offset, y1: y, x2: stripsLeft + spec.offset + block.width + 2 * spec.pad, y2: y + spec.h };
-    const fromLeft = order % 2 === 0;
-    const dx = (fromLeft ? -60 : 60) * u;
-    const enter = span(ctx, 0.08 * order, 0.4 + 0.08 * order);
-    const exit = out(ctx, 0.08 * order, 0.42 + 0.08 * order);
-    const clip = sweep(r, fromLeft ? "left" : "right", enter, exit, { pad: u });
-    pieces.push({ ...shape(ctx, `strip:${ids[at]}`, Z.plate, rectPath(r, 4 * u), fills[at]!, { clip, track: { x: offsetFrames(0, dx, enter, exit), y: [[enter.startMs, 0]] } }), fromMs: enter.startMs, toMs: endOf(exit) });
-    // The line rides in on its strip, cut by the same clip, at full opacity.
-    pieces.push(...textPieces(ctx, { id: ids[at]!, block, x: r.x1 + spec.pad, top: centredTop(block, (r.y1 + r.y2) / 2), fill: inks[at]! }, (rest) => ({ x: offsetFrames(rest.x, dx, enter, exit), y: [[enter.startMs, rest.y]] }), { clip, fromMs: enter.startMs, toMs: endOf(exit) }));
-    y += spec.h + STRIP_GAP;
-  });
-
-  pieces.push(...portraitPop(ctx, { x: left + D / 2, y: c.y, d: D, enter: span(ctx, 0.46, 0.86), exit: out(ctx, 0.5, 1) }));
-  return finish(ctx, pieces, blocks);
-}
-
 // ——— 8. Icon rail identity ———
 
 function iconRailIdentity(ctx: Ctx): GraphicBuildResult {
@@ -898,79 +850,6 @@ function iconRailIdentity(ctx: Ctx): GraphicBuildResult {
 }
 
 // ——— 9. Outline shelf identity ———
-
-function outlineShelfIdentity(ctx: Ctx): GraphicBuildResult {
-  const { u, c } = ctx;
-  const D = 88 * u;
-  const RING = 6 * u;
-  const GO = 8 * u;
-  const SW = 4 * u;
-  const CR = 20 * u;
-  const SHELF_H = 44 * u;
-  const SHELF_GAP = 6 * u;
-  const CHIP = { h: 32 * u, px: 14 * u };
-  const name = nameBlock(ctx, 760 * u - 88 * u, 42, 28);
-  const role = roleBlock(ctx, 780 * u - 60 * u, 26, 20);
-  const tag = tagBlock(ctx, 360 * u, 19, 15);
-  const cardW = Math.min(760 * u, Math.max(380 * u, name.width + 88 * u, role.width + 60 * u - 2 * GO));
-  const chipW = tag.width + 2 * CHIP.px;
-  // Rows from the outline's top edge (where the portrait centre sits).
-  const cardTop = GO;
-  const nameTop = D / 2 + RING + 10 * u;
-  const cardBottom = nameTop + (has(name) ? capOf(name) : 0) + 20 * u;
-  const outlineBottom = cardBottom + GO;
-  // The shelf carries the role; with no role it collapses and the tag sits under the outline.
-  const shelfTop = outlineBottom + SHELF_GAP;
-  const shelfBottom = has(role) ? shelfTop + SHELF_H : outlineBottom;
-  const contentTop = -(D / 2 + RING);
-  const CHIP_GAP = 6 * u;
-  const contentBottom = has(tag) ? shelfBottom + CHIP_GAP + CHIP.h : shelfBottom;
-  const y0 = c.y - (contentTop + contentBottom) / 2;
-  const half = cardW / 2 + GO;
-  const card: Rect = { x1: c.x - cardW / 2, y1: y0 + cardTop, x2: c.x + cardW / 2, y2: y0 + cardBottom };
-  const shelf: Rect = { x1: c.x - half, y1: y0 + shelfTop, x2: c.x + half, y2: y0 + shelfBottom };
-  const oTop = y0;
-  const oBottom = y0 + outlineBottom;
-  const OR = CR + GO;
-  const gapHalf = D / 2 + RING + 12 * u;
-  const k = OR * 0.5523;
-
-  const pieces: Piece[] = [];
-  const shelfIn = span(ctx, 0, 0.34);
-  const shelfOut = out(ctx, 0.6, 1);
-  if (has(role)) pieces.push(...swept(shape(ctx, "shelf", Z.back, rectPath(shelf, 18 * u), ctx.accent), (a, b) => sweep(shelf, "centre", a, b, { pad: u }), shelfIn, shelfOut));
-
-  const outlineIn = span(ctx, 0.16, 0.56);
-  const outlineOut = out(ctx, 0.3, 0.72);
-  for (const side of [1, -1] as const) {
-    const x = (dx: number) => c.x + side * dx;
-    const path: PathCmd[] = [
-      ["M", x(gapHalf), oTop],
-      ["L", x(half - OR), oTop],
-      ["C", x(half - OR + k), oTop, x(half), oTop + OR - k, x(half), oTop + OR],
-      ["L", x(half), oBottom - OR],
-      ["C", x(half), oBottom - OR + k, x(half - OR + k), oBottom, x(half - OR), oBottom],
-      ["L", x(0), oBottom],
-    ];
-    const r: Rect = side === 1 ? { x1: c.x, y1: oTop, x2: c.x + half, y2: oBottom } : { x1: c.x - half, y1: oTop, x2: c.x, y2: oBottom };
-    pieces.push(...swept({ id: side === 1 ? "outline:right" : "outline:left", kind: "shape", z: Z.outline, fromMs: outlineIn.startMs, toMs: endOf(outlineOut), track: atOrigin(ctx), path, stroke: { widthPx: SW, colour: ctx.accent } }, (a, b) => sweep(r, "top", a, b, { pad: SW, ease: "inOut" }), outlineIn, outlineOut));
-  }
-
-  const cardIn = span(ctx, 0.26, 0.44);
-  const cardOut = out(ctx, 0.32, 0.56);
-  pieces.push({ id: "card", kind: "shape", z: Z.plate, fromMs: cardIn.startMs, toMs: endOf(cardOut), track: moveTrack({ x: 0, y: 0 }, { move: fade(), beat: cardIn }, { move: fade(), beat: cardOut }), path: rectPath(card, CR), fill: { colour: ctx.panel } });
-
-  const chipY = y0 + shelfBottom + CHIP_GAP + CHIP.h / 2;
-  if (has(tag)) pieces.push(popShape("chip", Z.mark, { x: c.x, y: chipY }, roundedRectPath(-chipW / 2, -CHIP.h / 2, chipW, CHIP.h, CHIP.h / 2), ctx.ink, span(ctx, 0.64, 0.88), out(ctx, 0.08, 0.34)));
-  pieces.push(...fadingRows(ctx, [
-    { id: "name", block: name, x: c.x, align: "center", top: y0 + nameTop, fill: ctx.ink, dy: 8 * u },
-    { id: "role", block: role, x: c.x, align: "center", top: centredTop(role, (shelf.y1 + shelf.y2) / 2), fill: ctx.onAccent },
-    { id: "tag", block: tag, x: c.x, align: "center", top: centredTop(tag, chipY), fill: ctx.panel },
-  ], span(ctx, 0.48, 0.92), out(ctx, 0, 0.3)));
-
-  pieces.push(...portraitPop(ctx, { x: c.x, y: oTop, d: D, enter: span(ctx, 0.6, 0.96), exit: out(ctx, 0, 0.34), ring: { colour: ctx.panel, width: RING } }));
-  return finish(ctx, pieces, [name, role, tag]);
-}
 
 // ——— 10. Guest browser badge ———
 
@@ -1070,9 +949,7 @@ const VARIANTS: Readonly<Record<string, (ctx: Ctx) => GraphicBuildResult>> = {
   "identity-label-split-label-identity": splitLabelIdentity,
   "identity-label-marker-name-patch": markerNamePatch,
   "identity-label-sticky-note-identity": stickyNoteIdentity,
-  "identity-label-three-strip-identity": threeStripIdentity,
   "identity-label-icon-rail-identity": iconRailIdentity,
-  "identity-label-outline-shelf-identity": outlineShelfIdentity,
   "identity-label-guest-browser-badge": guestBrowserBadge,
   "identity-label-episode-guest-capsule": episodeGuestCapsule,
 };

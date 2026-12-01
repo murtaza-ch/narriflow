@@ -1,45 +1,28 @@
-import { chatBubblePath, type Ease, type Frames, type PathCmd, type Piece, roundedRectPath, type Track } from "@narriflow/caption-scene";
+import { chatBubblePath, type Ease, type Frames, type PathCmd, type Piece, type Track } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
-  avatar,
   type Beat,
   blockTextPiece,
-  combine,
   contrastText,
   dotPath,
-  fade,
   fadeFrames,
-  fadeScale,
   type GraphicFace,
   graphicFace,
   icon,
-  introAt,
   inTurn,
   introSpan,
-  layeredTracks,
   lineAnchor,
   type MessageBeat,
   messageSchedule,
-  type Move,
-  moveTrack,
   mutedText,
-  neutralTrack,
   originFor,
   outroSpan,
-  panel,
   type Phases,
   phases,
-  pop,
   restBox,
-  rise,
-  shrink,
-  sink,
-  softShadow,
-  type Step,
   type TextBlock,
   textBlock,
   typingDots,
-  wipeClip,
 } from "../kit";
 
 /**
@@ -50,9 +33,6 @@ import {
  *   reply in the comparison colour, arrive from alternating sides; each new message pushes the stack
  *   up, after a typing bubble for the reply and the follow-up. The sender names the first bubble; the
  *   time and status sit in the reply's footer.
- * - `chat-pair-screenshot-receipt` (S008): a vector message receipt. Its sender/time header opens
- *   first, then the question lands, a typing pause brings the reply (with its status under it), and a
- *   compact follow-up bubble closes it. The receipt keeps its final size; nothing moves inside it.
  *
  * Messages follow the kit's bounded message policy (`messageSchedule`): every message has arrived
  * by 45% of the time before the outro, and a short graphic drops its typing pauses. A slot whose
@@ -404,162 +384,9 @@ function chatClassic(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Screenshot receipt ───────────────────────────────────────────────────
 
-const RECEIPT = {
-  card: { width: 760, minWidth: 600, radius: 36, padX: 32, padY: 30 },
-  header: { disc: 56, gap: 16, name: 32, nameMin: 24, time: 26, timeMin: 20, ruleGap: 22, rule: 2 },
-  gap: 14,
-  bubbleShare: 0.8,
-  style: { maxWidth: 0, minWidth: 0, padX: 26, padY: 18, size: 36, min: 30, lines: 3, lineHeight: 1.26, labelSize: 24, labelGap: 12, checkSize: 24 },
-  compact: { size: 30, min: 26, lines: 2, padX: 22, padY: 14 },
-  status: { gap: 10, size: 24, min: 20, check: 24 },
-  timing: { introMs: 450, outroMs: 340 },
-} as const;
-
-function screenshotReceipt(input: GraphicBuildInput): GraphicBuildResult {
-  const L = RECEIPT;
-  const { u, colours, fromMs, toMs, measure, language } = input;
-  const ph = phases(fromMs, toMs, L.timing);
-  const centre = input.centerPx;
-  const faces = facesOf(input);
-  const panelColour = colours.panel!;
-  const ink = colours.text!;
-  const accent = colours.accent!;
-  const secondary = colours.secondary!;
-  const muted = mutedText(ink, panelColour, 0.45);
-  const incoming = neutralTrack(panelColour, ink, 0.09);
-
-  const inner = (L.card.width - 2 * L.card.padX) * u;
-  const style = { ...L.style, maxWidth: inner * L.bubbleShare };
-  const compact = { ...style, ...L.compact };
-  const sender = field(input, "sender");
-  const timeBlock = textBlock({ text: field(input, "time"), font: faces.body, sizePx: L.header.time * u, minSizePx: L.header.timeMin * u, maxWidth: inner * 0.3 }, measure);
-  const nameRoom = inner - (L.header.disc + L.header.gap) * u - (timeBlock.lines.length > 0 ? timeBlock.width + L.header.gap * u : 0);
-  const nameBlock = textBlock({ text: sender, font: faces.titleBold, sizePx: L.header.name * u, minSizePx: L.header.nameMin * u, maxWidth: nameRoom }, measure);
-  const outgoingInk = contrastText(accent, ink, panelColour);
-  const bubbles = [
-    layoutBubble(input, faces, { side: "start", fill: incoming, ink, text: field(input, "message1") }, style),
-    layoutBubble(input, faces, { side: "end", fill: accent, ink: outgoingInk, text: field(input, "message2") }, style),
-    layoutBubble(input, faces, { side: "start", fill: incoming, ink, text: field(input, "message3") }, compact),
-  ];
-  const statusBlock = textBlock({ text: field(input, "status"), font: faces.body, sizePx: L.status.size * u, minSizePx: L.status.min * u, maxWidth: inner * 0.6 }, measure);
-  const hasStatus = statusBlock.lines.length > 0;
-
-  // Rows, relative to the content's top.
-  const header = L.header.disc * u;
-  const ruleY = header + L.header.ruleGap * u;
-  let cursor = ruleY + L.header.rule * u + L.header.ruleGap * u;
-  const tops: number[] = [];
-  let statusTop: number | null = null;
-  bubbles.forEach((bubble, index) => {
-    tops.push(cursor);
-    if (bubble) cursor += bubble.height + L.gap * u;
-    // The status reads under the reply (or where it would be).
-    if (index === 1 && hasStatus) {
-      statusTop = cursor - (bubble ? L.gap * u - L.status.gap * u : 0);
-      cursor = statusTop + faces.body.capHeight * statusBlock.sizePx + 0.24 * statusBlock.sizePx + L.gap * u;
-    }
-  });
-  const contentHeight = cursor - L.gap * u;
-  const cardWidth = L.card.width * u;
-  const cardHeight = contentHeight + 2 * L.card.padY * u;
-  const left = centre.x - inner / 2;
-  const right = centre.x + inner / 2;
-  const top = centre.y - contentHeight / 2;
-  const rtl = (bubbles.find((bubble) => bubble && bubble.text.lines.length > 0)?.text.direction ?? nameBlock.direction) === "rtl";
-  const start = (offset: number) => (rtl ? right - offset : left + offset);
-
-  const pieces: Piece[] = [];
-  // Out: every text leaves first, then the bubbles and header pieces, then the card.
-  const textExit: Step = { move: combine(sink(8 * u), fade()), beat: outroSpan(ph, 0, 0.3) };
-  const shapeOut = outroSpan(ph, 0.3, 0.56);
-  const shapeExit: Step = { move: combine(shrink(0.9), fade()), beat: shapeOut };
-  const enter = (from: number, to: number, move: Move = rise(12 * u)): Step => ({ move, beat: introSpan(ph, from, to) });
-
-  pieces.push(panel({
-    id: "card",
-    z: Z.card,
-    fromMs,
-    toMs,
-    width: cardWidth,
-    height: cardHeight,
-    radius: L.card.radius * u,
-    fill: panelColour,
-    shadow: softShadow(u, 0.24),
-    track: moveTrack(centre, { move: { ...combine(rise(36 * u), fadeScale(0.95)), fadeShare: 0.35 }, beat: introSpan(ph, 0, 0.6) }, { move: sink(30 * u), beat: outroSpan(ph, 0.56, 1) }),
-  }));
-
-  // Header: the sender's disc and name, the time at the far end, a rule under them.
-  const discAt = { x: start((L.header.disc / 2) * u), y: top + header / 2 };
-  const discGeometry = moveTrack(discAt, { move: pop(0.4), beat: introSpan(ph, 0.25, 0.75) }, shapeExit);
-  const layered = layeredTracks(discGeometry, introSpan(ph, 0.25, 0.6), { startMs: textExit.beat.startMs, durMs: shapeOut.startMs + shapeOut.durMs - textExit.beat.startMs });
-  pieces.push(...avatar({ id: "disc", z: Z.bubble, fromMs, toMs, x: discAt.x, y: discAt.y, diameter: L.header.disc * u, name: sender, slot: "sender", image: null, fill: secondary, ink: contrastText(secondary), font: faces.bodyBold, track: layered.backing, inkTrack: layered.foreground, language }, measure).pieces);
-  const nameLine = nameBlock.lines[0];
-  const headerRow: Piece[] = [];
-  if (nameLine) {
-    const nx1 = rtl ? right - (L.header.disc + L.header.gap) * u - nameLine.width : left + (L.header.disc + L.header.gap) * u;
-    const at = lineAnchor(nameLine, "start", nx1, nx1 + nameLine.width);
-    headerRow.push(blockTextPiece(nameBlock, { id: "sender", z: Z.text, fromMs: introAt(ph, 0.3), toMs, text: nameLine.text, fill: ink, anchor: at.anchor, track: moveTrack({ x: at.x, y: discAt.y + (faces.titleBold.capHeight * nameBlock.sizePx) / 2 }, enter(0.3, 0.75), textExit), language }));
-  }
-  const timeLine = timeBlock.lines[0];
-  if (timeLine) {
-    const tx1 = rtl ? left : right - timeLine.width;
-    const at = lineAnchor(timeLine, "start", tx1, tx1 + timeLine.width);
-    headerRow.push(blockTextPiece(timeBlock, { id: "time", z: Z.text, fromMs: introAt(ph, 0.36), toMs, text: timeLine.text, fill: muted, anchor: at.anchor, track: moveTrack({ x: at.x, y: discAt.y + (faces.body.capHeight * timeBlock.sizePx) / 2 }, enter(0.36, 0.8, combine(rise(8 * u), fade())), textExit), language }));
-  }
-  // The name and the time share a row (their ink boxes can meet): they fade in turn.
-  pieces.push(...inTurn(headerRow, introSpan(ph, 0.3, 0.8), textExit.beat));
-  const ruleBox = { x1: left, x2: right, y1: top + ruleY, y2: top + ruleY + L.header.rule * u };
-  const ruleDraw = introSpan(ph, 0.4, 0.95);
-  pieces.push({
-    id: "rule",
-    kind: "shape",
-    z: Z.rule,
-    fromMs: ruleDraw.startMs,
-    toMs: shapeOut.startMs + shapeOut.durMs,
-    track: still(ruleDraw.startMs, 0, 0),
-    path: roundedRectPath(ruleBox.x1, ruleBox.y1, ruleBox.x2 - ruleBox.x1, ruleBox.y2 - ruleBox.y1, (L.header.rule / 2) * u),
-    fill: { colour: neutralTrack(panelColour, ink, 0.14) },
-    clip: wipeClip({ ...ruleBox, y1: ruleBox.y1 - 2, y2: ruleBox.y2 + 2 }, rtl ? "right" : "left", ruleDraw, shapeOut),
-  });
-
-  // The conversation: question, typing pause, reply, typing pause, follow-up.
-  const live = bubbles.map((bubble, index) => (bubble ? { bubble, index } : null)).filter((entry): entry is { bubble: Bubble; index: number } => entry !== null);
-  const schedule = messageSchedule({ startMs: introAt(ph, 0.6), endMs: arrivalDeadline(ph, ph.introEnd) }, live.length, { ...TIMING_MESSAGES, typed: (order) => live[order]!.index > 0 });
-  live.forEach(({ bubble, index }, order) => {
-    const at = place(bubble, top + tops[index]!, left, right, rtl);
-    const { arrive, typing } = schedule[order]!;
-    const textIn = { startMs: arrive.startMs + arrive.durMs * 0.5, durMs: Math.max(1, arrive.durMs * 0.5) };
-    const y = (restY: number): Frames => [[arrive.startMs, restY], [textExit.beat.startMs, restY], [shapeOut.startMs + shapeOut.durMs, restY + 8 * u, "in"]];
-    pieces.push(...bubblePieces(input, `message:${index}`, at, { y, arrive, textIn, textOut: textExit.beat, bubbleOut: shapeOut }, rtl));
-    if (typing) {
-      const leftSide = at.pivot.x < at.cx;
-      // The typing bubble stands where the message will land, on its side, from its top.
-      const typingBottom = top + tops[index]! + Math.min(bubble.height, 70 * u);
-      pieces.push(...typingPieces(input, `typing:${index}`, { left: leftSide, x: at.pivot.x, bottom: typingBottom }, bubble.fill, mutedText(bubble.ink, bubble.fill, 0.35), typing));
-    }
-    if (index === 1 && hasStatus && statusTop !== null) {
-      // The status (with a read check) under the reply, once it has landed.
-      const statusIn = { startMs: arrive.startMs + arrive.durMs, durMs: Math.max(1, Math.min(220, arrive.durMs * 0.6)) };
-      const line = statusBlock.lines[0]!;
-      const baseline = top + statusTop + faces.body.capHeight * statusBlock.sizePx;
-      const checkSize = L.status.check * u;
-      const reserve = checkSize + 8 * u;
-      const sx1 = rtl ? left + reserve : right - reserve - line.width;
-      const anchorAt = lineAnchor(line, "start", sx1, sx1 + line.width);
-      const statusTrack = (x: number, restY: number): Track => ({ x: [[statusIn.startMs, x]], y: [[statusIn.startMs, restY]], o: fadeFrames(statusIn, textExit.beat) });
-      pieces.push(blockTextPiece(statusBlock, { id: "status", z: Z.text, fromMs: statusIn.startMs, toMs, text: line.text, fill: muted, anchor: anchorAt.anchor, track: statusTrack(anchorAt.x, baseline), language }));
-      const checkX = rtl ? left + checkSize / 2 : right - checkSize / 2;
-      pieces.push({ id: "status:check", kind: "shape", z: Z.text, fromMs: statusIn.startMs, toMs, track: statusTrack(checkX, baseline - (faces.body.capHeight * statusBlock.sizePx) / 2), path: icon("check", checkSize).body, fill: { colour: accent } });
-    }
-  });
-
-  return { pieces, box: restBox(pieces, measure, ph, centre) };
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "chat-classic": chatClassic,
-  "chat-pair-screenshot-receipt": screenshotReceipt,
 };
 
 export const chatPairProgram: GraphicProgram = {

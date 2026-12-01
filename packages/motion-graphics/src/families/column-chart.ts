@@ -1,4 +1,4 @@
-import { ellipsePath, type Frames, type PathCmd, type Piece, polygonPath, roundedRectPath, type ShapePiece, starPath, type Track } from "@narriflow/caption-scene";
+import { type Frames, type PathCmd, type Piece, polygonPath, roundedRectPath, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { ParsedGraphicNumber, ResolvedGraphicField } from "@narriflow/validators";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
@@ -60,18 +60,12 @@ import {
  *   third; values below zero stack downwards) and the computed total lands above each column.
  * - `column-chart-funnel-steps`: centred stage capsules, widths by value, open from their centres top
  *   to bottom; comparisons are thin companion capsules, the third series a pair of end markers.
- * - `column-chart-grouped-mini-columns`: adjacent primary/comparison columns rise cluster by cluster,
- *   both values riding their tops, and a star lands over the strongest result.
  * - `column-chart-contribution-staircase`: a start column, floating contribution steps joined by
  *   connector rules, and the last entered value as its own total column from zero.
  * - `column-chart-capsule-score-rows`: label, visible track and a growing rounded fill per row; the
  *   comparison is a thin companion track under it, the third series a marker on the track.
- * - `column-chart-distribution-skyline`: four broad adjacent bins grow centre-out, with label and
- *   value captions under the baseline; companions are level marks on the bins.
  * - `column-chart-growth-sweep`: columns rise in sequence, then a broad arrow sweeps above them to
  *   the endpoint result, which settles in a badge.
- * - `column-chart-floating-capsule-range`: vertical tracks hold capsules stretched between the
- *   primary and comparison values; the third series is a marker on the track.
  * - `column-chart-left-versus-right`: label chips on a central spine, primary bars growing left and
  *   comparison bars growing right; the third series is a marker on the primary side.
  *
@@ -103,7 +97,7 @@ const CARD = { width: 820, radius: 32, padX: 50, padTop: 50, padBottom: 52, minH
 const TITLE = { size: 44, min: 32, lines: 2, lineHeight: 1.2, gap: 40 } as const;
 const Z = { card: 0, track: 1, rule: 2, bar: 3, companion: 4, connector: 5, marker: 6, text: 8, pill: 9, pillText: 10 } as const;
 /** Caption lines under a category: nominal sizes keep every slot's baselines aligned. */
-const CAPTION = { label: 28, value: 30, legend: 22, min: 15, spacing: 12, gap: 24 } as const;
+const CAPTION = { label: 28, legend: 22, min: 15, spacing: 12, gap: 24 } as const;
 const SWATCH = { size: 14, radius: 4, gap: 10 } as const;
 const READOUT = { size: 30, small: 26, min: 15, gap: 12 } as const;
 const PILL = { padX: 16, padY: 11 } as const;
@@ -743,75 +737,6 @@ function stackedTotals(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Grouped mini columns ──────────────────────────────────────────────────
 
-const GROUP = { width: 0.36, maxWidth: 66, gap: 8, companion: 14, radius: 0.32, star: 15 } as const;
-
-function groupedMiniColumns(input: GraphicBuildInput): GraphicBuildResult {
-  const f = frame(input);
-  const { u, ph, rows } = f;
-  const pieces: Piece[] = [];
-  const { slot, centre } = slotsOf(f, rows.length);
-  const plot = vplot(f, rows.flatMap((row) => [row.primary.value, row.compare.value, row.extra.value]));
-  const w = Math.min(GROUP.width * slot, GROUP.maxWidth * u);
-  const bars: ("primary" | "compare")[] = f.hasCompare ? ["primary", "compare"] : ["primary"];
-  const groupW = bars.length * w + (bars.length - 1) * GROUP.gap * u + (f.hasExtra ? (GROUP.gap + GROUP.companion) * u : 0);
-  const pitch = w + GROUP.gap * u;
-  const readouts = rows.map((row) => bars.map((name) => oneLine(f, readout(f, row[name]), f.titleBold, READOUT.small, bars.length > 1 ? fitWidth(f, pitch, READOUT.small) : fitWidth(f, slot, READOUT.small))));
-  // The strongest result across both series: the first in reading order when tied.
-  let best: { readonly order: number; readonly bar: number } | null = null;
-  let bestValue = Number.NEGATIVE_INFINITY;
-  for (const [order, row] of rows.entries()) {
-    for (const [bar, name] of bars.entries()) {
-      const value = row[name].value;
-      if (value !== null && value > bestValue) {
-        best = { order, bar };
-        bestValue = value;
-      }
-    }
-  }
-  const isBest = (order: number, bar: number) => best !== null && best.order === order && best.bar === bar;
-  const starReach = (2 * GROUP.star + 10) * u;
-  const extents = rows.flatMap((row, order) => bars.map((name, bar) => {
-    const value = row[name].value;
-    const end = value === null ? plot.zero : plot.at(value);
-    const reach = readoutReach(f, readouts[order]![bar]!) + (isBest(order, bar) ? starReach : 0);
-    return (value ?? 0) < 0 ? { y1: end, y2: end + reach } : { y1: end - reach, y2: end };
-  }));
-  const captions = rows.map((row) => [labelLine(f, row, slot), ...legendLines(f, row, ["extra"], slot)]);
-  const captionHeight = captions[0] ? columnHeight(f, captions[0]) : 0;
-  const { plotTop, captionTop } = placeVertical(f, plot, extents, captionHeight, pieces);
-  if (rows.length === 0) return { pieces, box: restBox(pieces, input.measure, ph, input.centerPx) };
-  const Y = (local: number) => plotTop + local;
-  const zeroY = Y(plot.zero);
-  baselineRule(f, zeroY, pieces);
-
-  rows.forEach((row, order) => {
-    const x0 = centre(order) - groupW / 2;
-    bars.forEach((name, bar) => {
-      const start = 0.28 + 0.1 * order + 0.05 * bar;
-      const beat = introSpan(ph, start, start + 0.36);
-      const x = x0 + w / 2 + bar * pitch;
-      const value = row[name].value;
-      const end = value === null ? zeroY : Y(plot.at(value));
-      const frames = column(f, `${name}:${order}`, x, w, zeroY, end, w * GROUP.radius, seriesColour(f, name), beat, pieces);
-      const block = readouts[order]![bar]!;
-      const up = (value ?? 0) >= 0;
-      riderV(f, `value:${order}:${name}`, block, x, frames, up, beat, f.ink, pieces);
-      if (isBest(order, bar)) {
-        const reach = readoutReach(f, block) + (GROUP.star + 8) * u;
-        const centreY = up ? end - reach : end + reach;
-        pieces.push(markPiece(f, "star", { x, y: centreY }, starPath(5, GROUP.star * u, GROUP.star * 0.45 * u), f.ink, introSpan(ph, 0.82, 1)));
-      }
-    });
-    if (f.hasExtra && row.extra.value !== null) {
-      const start = 0.34 + 0.1 * order;
-      const x = x0 + bars.length * w + (bars.length - 1) * GROUP.gap * u + (GROUP.gap + GROUP.companion / 2) * u;
-      column(f, `extra:${order}`, x, GROUP.companion * u, zeroY, Y(plot.at(row.extra.value)), (GROUP.companion / 2) * u, f.third, introSpan(ph, start, start + 0.36), pieces, true, Z.companion);
-    }
-  });
-  pushSlotCaptions(f, captions, centre, slot, captionTop, (order) => 0.3 + 0.08 * order, pieces);
-  return { pieces, box: restBox(pieces, input.measure, ph, input.centerPx) };
-}
-
 // ─── Contribution staircase ────────────────────────────────────────────────
 
 const STAIR = { width: 0.5, maxWidth: 104, radius: 10, companion: 14, gap: 8 } as const;
@@ -917,52 +842,6 @@ function contributionStaircase(input: GraphicBuildInput): GraphicBuildResult {
 }
 
 // ─── Distribution skyline ──────────────────────────────────────────────────
-
-const SKY = { gap: 6, radius: 10, level: 8, inset: 28 } as const;
-
-function distributionSkyline(input: GraphicBuildInput): GraphicBuildResult {
-  const f = frame(input);
-  const { u, ph, rows } = f;
-  const pieces: Piece[] = [];
-  const { slot, centre } = slotsOf(f, rows.length);
-  const plot = vplot(f, rows.flatMap((row) => [row.primary.value, row.compare.value, row.extra.value]));
-  const binW = Math.min(slot - SKY.gap * u, 260 * u);
-  const top = strongest(rows);
-  const markReach = (DIAMOND + 4) * u;
-  const extents = rows.flatMap((row) => [row.primary.value, row.compare.value, row.extra.value].flatMap((value) => (value === null ? [] : [{ y1: plot.at(value) - markReach, y2: plot.at(value) + markReach }])));
-  const captions = rows.map((row) => [
-    labelLine(f, row, slot),
-    { block: oneLine(f, readout(f, row.primary), f.titleBold, CAPTION.value, fitWidth(f, slot, CAPTION.value)), size: CAPTION.value, fill: f.ink, swatch: null },
-    ...legendLines(f, row, ["compare", "extra"], slot),
-  ]);
-  const captionHeight = captions[0] ? columnHeight(f, captions[0]) : 0;
-  const { plotTop, captionTop } = placeVertical(f, plot, extents, captionHeight, pieces);
-  if (rows.length === 0) return { pieces, box: restBox(pieces, input.measure, ph, input.centerPx) };
-  const Y = (local: number) => plotTop + local;
-  const zeroY = Y(plot.zero);
-  baselineRule(f, zeroY, pieces);
-  // Bins grow from the centre outwards: the middle pair first, then each pair further out.
-  const mid = (rows.length - 1) / 2;
-  const ring = (order: number) => Math.floor(Math.abs(order - mid) + 0.01);
-  const binStart = (order: number) => 0.28 + 0.16 * ring(order);
-  const quiet = mixColour(f.accent, f.panelColour, 0.38);
-
-  rows.forEach((row, order) => {
-    const x = centre(order);
-    const beat = introSpan(ph, binStart(order), binStart(order) + 0.38);
-    const value = row.primary.value;
-    column(f, `bin:${order}`, x, binW, zeroY, value === null ? zeroY : Y(plot.at(value)), SKY.radius * u, top.has(row.index) ? f.highlight : quiet, beat, pieces);
-    const markAt = introSpan(ph, binStart(order) + 0.34, binStart(order) + 0.5);
-    if (row.compare.value !== null) {
-      const levelW = Math.max(SKY.level * u, binW - 2 * SKY.inset * u);
-      const h = SKY.level * u;
-      pieces.push(markPiece(f, `level:${order}`, { x, y: Y(plot.at(row.compare.value)) }, roundedRectPath(-levelW / 2, -h / 2, levelW, h, h / 2), f.secondary, markAt));
-    }
-    if (row.extra.value !== null) pieces.push(diamond(f, `extra:${order}`, { x, y: Y(plot.at(row.extra.value)) }, markAt));
-  });
-  pushSlotCaptions(f, captions, centre, slot, captionTop, (order) => 0.34 + 0.1 * ring(order), pieces);
-  return { pieces, box: restBox(pieces, input.measure, ph, input.centerPx) };
-}
 
 // ─── Growth sweep ──────────────────────────────────────────────────────────
 
@@ -1121,96 +1000,6 @@ function growthSweep(input: GraphicBuildInput): GraphicBuildResult {
 }
 
 // ─── Floating capsule range ────────────────────────────────────────────────
-
-const RANGE = { track: 0.36, maxTrack: 56, inset: 8 } as const;
-
-function floatingCapsuleRange(input: GraphicBuildInput): GraphicBuildResult {
-  const f = frame(input);
-  const { u, ph, rows } = f;
-  const pieces: Piece[] = [];
-  const { slot, centre } = slotsOf(f, rows.length);
-  const plot = vplot(f, rows.flatMap((row) => [row.primary.value, row.compare.value, row.extra.value]));
-  const trackW = Math.min(RANGE.track * slot, RANGE.maxTrack * u);
-  const capsuleW = trackW - 2 * RANGE.inset * u;
-  const dotR = Math.max(3 * u, capsuleW / 2 - 7 * u);
-  const ends = rows.map((row) => {
-    const p = row.primary.value;
-    const c = row.compare.value;
-    const hiIsPrimary = p !== null && (c === null || p >= c);
-    const hi = hiIsPrimary ? row.primary : row.compare;
-    const lo = hiIsPrimary ? row.compare : row.primary;
-    return { hi, lo, hiSeries: hiIsPrimary ? "primary" : "compare", loSeries: hiIsPrimary ? "compare" : "primary" } as const;
-  });
-  const text = (entry: Entry) => oneLine(f, readout(f, entry), f.titleBold, READOUT.small, fitWidth(f, slot, READOUT.small));
-  const his = ends.map((end) => text(end.hi));
-  const los = ends.map((end) => text(end.lo));
-  const half = capsuleW / 2;
-  const extents = ends.flatMap((end, order) => [
-    ...(end.hi.value !== null ? [{ y1: plot.at(end.hi.value) - half - readoutReach(f, his[order]!), y2: plot.at(end.hi.value) }] : []),
-    ...(end.lo.value !== null ? [{ y1: plot.at(end.lo.value), y2: plot.at(end.lo.value) + half + readoutReach(f, los[order]!) }] : []),
-  ]);
-  const captions = rows.map((row) => [labelLine(f, row, slot), ...legendLines(f, row, ["extra"], slot)]);
-  const captionHeight = captions[0] ? columnHeight(f, captions[0]) : 0;
-  const { plotTop, captionTop } = placeVertical(f, plot, extents, captionHeight, pieces);
-  if (rows.length === 0) return { pieces, box: restBox(pieces, input.measure, ph, input.centerPx) };
-  const Y = (local: number) => plotTop + local;
-  const trackColour = neutralTrack(f.panelColour, f.ink, 0.08);
-  const trackLength = plot.height + capsuleW;
-
-  rows.forEach((row, order) => {
-    const x = centre(order);
-    pieces.push({
-      id: `track:${order}`,
-      kind: "shape",
-      z: Z.track,
-      fromMs: input.fromMs,
-      toMs: input.toMs,
-      track: { x: [[input.fromMs, x]], y: [[input.fromMs, Y(plot.height / 2)]], o: fadeFrames(introSpan(ph, 0.16 + 0.03 * order, 0.3 + 0.03 * order), trackExit(f)) },
-      path: roundedRectPath(-trackW / 2, -trackLength / 2, trackW, trackLength, trackW / 2),
-      fill: { colour: trackColour },
-    });
-    const end = ends[order]!;
-    const start = 0.34 + 0.1 * order;
-    const beat = introSpan(ph, start, start + 0.34);
-    const hiY = end.hi.value === null ? null : Y(plot.at(end.hi.value));
-    const loY = end.lo.value === null ? null : Y(plot.at(end.lo.value));
-    const a = hiY ?? loY;
-    const b = loY ?? hiY;
-    if (a !== null && b !== null) {
-      // The capsule spans both endpoints, capped half a width beyond each so the dots sit inside its ends.
-      const capsule = spreadingCapsule(f, `range:${order}`, Z.bar, { x, y: (a + b) / 2 }, "y", b - a + capsuleW, capsuleW, f.accent, beat);
-      if (capsule) pieces.push(capsule);
-      const dotsAt = introSpan(ph, start + 0.26, start + 0.42);
-      const dot = (y: number | null, series: Series, id: string) => {
-        if (y === null) return;
-        pieces.push(markPiece(f, id, { x, y }, ellipsePath(0, 0, dotR, dotR), series === "primary" ? f.panelColour : f.secondary, dotsAt));
-      };
-      dot(hiY, end.hiSeries, `dot:${order}:hi`);
-      dot(loY, end.loSeries, `dot:${order}:lo`);
-    }
-    const fadeAt = (share: number) => ({ startMs: beat.startMs + beat.durMs * share, durMs: beat.durMs * 0.4 });
-    const pushReadout = (block: TextBlock, id: string, baseline: number) => {
-      const line = block.lines[0];
-      if (!line) return;
-      pieces.push(blockTextPiece(block, {
-        id,
-        z: Z.text,
-        fromMs: input.fromMs,
-        toMs: input.toMs,
-        text: line.text,
-        fill: f.ink,
-        anchor: "baseline-center",
-        track: { ...moveTrack({ x, y: baseline }, null, { move: f.textMove, beat: f.textExit }), o: fadeFrames(fadeAt(0.55), f.textExit) },
-        language: input.language,
-      }));
-    };
-    if (hiY !== null) pushReadout(his[order]!, `value:${order}:hi`, hiY - half - READOUT.gap * u - 0.24 * his[order]!.sizePx);
-    if (loY !== null) pushReadout(los[order]!, `value:${order}:lo`, loY + half + READOUT.gap * u + capOf(los[order]!));
-    if (row.extra.value !== null) pieces.push(diamond(f, `extra:${order}`, { x, y: Y(plot.at(row.extra.value)) }, introSpan(ph, start + 0.3, start + 0.46)));
-  });
-  pushSlotCaptions(f, captions, centre, slot, captionTop, (order) => 0.3 + 0.08 * order, pieces);
-  return { pieces, box: restBox(pieces, input.measure, ph, input.centerPx) };
-}
 
 // ─── Rows: funnel, capsule scores, left versus right ───────────────────────
 
@@ -1448,12 +1237,9 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
   "column-chart-soft-column-chart": softColumnChart,
   "column-chart-stacked-totals": stackedTotals,
   "column-chart-funnel-steps": funnelSteps,
-  "column-chart-grouped-mini-columns": groupedMiniColumns,
   "column-chart-contribution-staircase": contributionStaircase,
   "column-chart-capsule-score-rows": capsuleScoreRows,
-  "column-chart-distribution-skyline": distributionSkyline,
   "column-chart-growth-sweep": growthSweep,
-  "column-chart-floating-capsule-range": floatingCapsuleRange,
   "column-chart-left-versus-right": leftVersusRight,
 };
 

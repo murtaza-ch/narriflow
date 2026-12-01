@@ -35,7 +35,7 @@ import {
 
 /**
  * chapter-title: a chapter or episode number with its title and a guest or section footer
- * (families.md §33). Eight layouts, one program:
+ * (families.md §33). Seven layouts, one program:
  *
  * - `chapter-tabs`: an accent tab with the number slides out from the left, a panel tab with the
  *   title and footer from the right; the text rises onto them and a small spark pops on a corner.
@@ -49,8 +49,6 @@ import {
  *   to the right and the footer reveals below.
  * - `underline-thesis`: two headline lines rise in stagger, a pen underline and a loose circle around
  *   one keyword draw; the number chip and footer stay clear of the annotations.
- * - `outline-echo-title`: two outlined echoes of the title wipe in at offsets, then the filled title
- *   slides into alignment over them; number and footer settle around it.
  * - `step-slash-divider`: a slash sweeps down, a large number drops beside it, the title strip
  *   extends from the slash and a small footer chip pops below.
  *
@@ -911,59 +909,6 @@ function underlineThesis(ctx: Ctx): GraphicBuildResult {
 
 // ——— 7. Outline echo title ———
 
-function outlineEchoTitle(ctx: Ctx): GraphicBuildResult {
-  const { u, c } = ctx;
-  // Echo offsets: mostly sideways, a little down, so a line's echoes stay clear of the next line.
-  const ECHO = { x: 15 * u, y: 5 * u };
-  const PX = 66 * u;
-  const PT = 56 * u;
-  const PB = 54 * u;
-  const title = titleBlock(ctx, 640 * u, 84, 46, 3, 1.12);
-  const footer = footerBlock(ctx, 640 * u, 30, 22, 2);
-  const num = numberBlock(ctx, 32, 24, 260 * u);
-  const chipSize = { w: num.width + 44 * u, h: capOf(num) + 32 * u };
-  const titleH = rowHeight(title);
-  const chipH = has(num) ? chipSize.h + 36 * u : 0;
-  const titleBlockH = has(title) ? titleH + 0.24 * title.sizePx + 2 * ECHO.y : 0;
-  const footGap = has(footer) && has(title) ? 30 * u : 0;
-  const contentH = chipH + titleBlockH + footGap + rowHeight(footer);
-  const innerW = Math.max(380 * u, title.width + 2 * ECHO.x, footer.width, chipSize.w);
-  const W = innerW + 2 * PX;
-  const H = Math.max(260 * u, contentH + PT + PB);
-  const R: Rect = { x1: c.x - W / 2, y1: c.y - H / 2, x2: c.x + W / 2, y2: c.y + H / 2 };
-  const top = R.y1 + (H - contentH) / 2;
-  // The filled title sits a step up-left of centre so it and its two echoes balance in the card.
-  const titleTop = top + chipH;
-  const col = { x1: R.x1 + PX - ECHO.x, x2: R.x2 - PX - ECHO.x };
-
-  const pieces: Piece[] = [card(ctx, R, 26 * u, span(ctx, 0, 0.36), out(ctx, 0.62, 1))];
-  if (has(num)) pieces.push(...chip(ctx, "number", num, { x: c.x, y: top + chipSize.h / 2 }, chipSize, ctx.accent, ctx.onAccent, span(ctx, 0.16, 0.42), out(ctx, 0.34, 0.6)));
-
-  // Two hollow echoes wipe in at their offsets (the far one first), then the filled title slides over them.
-  const echoes = [
-    { id: "echo:2", step: 2, colour: mixColour(ctx.accent, ctx.panel, 0.5), enter: 0.2, exit: 0.44 },
-    { id: "echo:1", step: 1, colour: ctx.accent, enter: 0.32, exit: 0.3 },
-  ];
-  echoes.forEach((echo) => {
-    const laid: Laid = { id: echo.id, block: title, x1: col.x1 + echo.step * ECHO.x, x2: col.x2 + echo.step * ECHO.x, top: titleTop + echo.step * ECHO.y, align: "center", fill: ctx.panel, z: Z.echo };
-    pieces.push(...linePieces(ctx, laid, (rest) => still(ctx, rest), (_rest, index) => {
-      const box = lineBox(title, index, R.x1 + 8 * u, R.x2 - 8 * u, laid.top);
-      const enter = span(ctx, echo.enter + 0.04 * index, echo.enter + 0.3 + 0.04 * index);
-      const exit = out(ctx, echo.exit, echo.exit + 0.26);
-      return { fillAlpha: 0, stroke: { widthPx: 2.6 * u, colour: echo.colour }, clip: sweep(box, "left", enter, exit, { ease: "outQuint" }), fromMs: enter.startMs, toMs: endOf(exit) };
-    }));
-  });
-  const fillIn = span(ctx, 0.52, 0.96);
-  const fillOut = out(ctx, 0, 0.3);
-  const fillLaid: Laid = { id: "title", block: title, x1: col.x1, x2: col.x2, top: titleTop, align: "center", fill: ctx.ink };
-  const rows: Laid[] = [fillLaid];
-  if (has(footer)) rows.push({ id: "footer", block: footer, x1: R.x1 + PX, x2: R.x2 - PX, top: titleTop + titleBlockH + footGap, align: "center", fill: ctx.muted });
-  // The filled title wears a thin panel-coloured outline: the echoes stop short of its letters instead of running through their gaps.
-  const knockout = (piece: TextPiece): TextPiece => (piece.id.startsWith("title") && !piece.stroke ? { ...piece, stroke: { widthPx: 5 * u, colour: ctx.panel } } : piece);
-  pieces.push(...fadingRows(ctx, rows, { dx: -2 * ECHO.x, dy: -2 * ECHO.y, oy: -26 * u }, fillIn, fillOut).map(knockout));
-  return finish(ctx, pieces, false);
-}
-
 // ——— 8. Step slash divider ———
 
 function stepSlashDivider(ctx: Ctx): GraphicBuildResult {
@@ -1047,7 +992,6 @@ const VARIANTS: Readonly<Record<string, (ctx: Ctx) => GraphicBuildResult>> = {
   "chapter-title-lesson-border-title": lessonBorderTitle,
   "chapter-title-folder-chapter": folderChapter,
   "chapter-title-underline-thesis": underlineThesis,
-  "chapter-title-outline-echo-title": outlineEchoTitle,
   "chapter-title-step-slash-divider": stepSlashDivider,
 };
 

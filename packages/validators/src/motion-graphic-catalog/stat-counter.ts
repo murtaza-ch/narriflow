@@ -64,15 +64,6 @@ export const statCounter: MotionGraphicFamilyEntry = {
       defaults: { fields: { value: "320", label: "Shares", detail: "A useful idea travels" }, centerX: 50, centerY: 50, scale: 1 },
     },
     {
-      id: "stat-counter-live-audience-tab",
-      family: "stat-counter",
-      variant: "stat-counter-live-audience-tab",
-      name: "Live audience tab",
-      category: "data",
-      keywords: ["count", "reach", "milestone", "engagement"],
-      defaults: { fields: { value: "842", label: "Viewers", detail: "Live session" }, centerX: 50, centerY: 50, scale: 1 },
-    },
-    {
       id: "stat-counter-audience-milestone",
       family: "stat-counter",
       variant: "stat-counter-audience-milestone",
@@ -91,15 +82,6 @@ export const statCounter: MotionGraphicFamilyEntry = {
       defaults: { fields: { value: "24000", label: "Views", detail: "This week's results", metric2Label: "Likes", metric2Value: "1200", metric3Label: "Shares", metric3Value: "320" }, centerX: 50, centerY: 50, scale: 1 },
     },
     {
-      id: "stat-counter-million-reached",
-      family: "stat-counter",
-      variant: "stat-counter-million-reached",
-      name: "Million reached",
-      category: "social",
-      keywords: ["count", "reach", "milestone", "engagement"],
-      defaults: { fields: { value: "1000000", label: "Views", detail: "A creator milestone" }, centerX: 50, centerY: 50, scale: 1 },
-    },
-    {
       id: "stat-counter-follower-count-balloon",
       family: "stat-counter",
       variant: "stat-counter-follower-count-balloon",
@@ -107,15 +89,6 @@ export const statCounter: MotionGraphicFamilyEntry = {
       category: "social",
       keywords: ["count", "reach", "milestone", "engagement"],
       defaults: { fields: { value: "10000", label: "Followers", detail: "Thanks for being here" }, centerX: 50, centerY: 50, scale: 1 },
-    },
-    {
-      id: "stat-counter-shooting-star-count",
-      family: "stat-counter",
-      variant: "stat-counter-shooting-star-count",
-      name: "Shooting star count",
-      category: "social",
-      keywords: ["count", "reach", "milestone", "engagement"],
-      defaults: { fields: { value: "1000", label: "A new milestone", detail: "One useful idea at a time" }, centerX: 50, centerY: 50, scale: 1 },
     },
     {
       id: "stat-counter-mint-view-counter",

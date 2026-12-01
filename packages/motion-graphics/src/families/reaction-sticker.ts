@@ -14,7 +14,6 @@ import {
   flattenCubics,
   type GraphicFace,
   graphicFace,
-  icon,
   inTurn,
   introSpan,
   mixColour,
@@ -42,12 +41,8 @@ import {
  * reaction-sticker: a labelled reaction drawn as one vector sticker or a bounded icon stream
  * (families.md §41).
  *
- * - `heart-and-like-drift`: twelve heart and thumb badges drift up on swaying paths along the right
- *   of the footer card and come to rest scattered there, smaller the higher they float.
  * - `drawn-reaction-wink`: an outlined sunny face pops in with a small tilt, swaps one eye to a wink
  *   for a beat (three accent rays pop beside it) and settles.
- * - `edge-reaction-stream`: eighteen mixed heart, smile and thumb discs rise through one narrow
- *   column at the card's right edge, top ones first, and rest stacked up it.
  * - `thumb-tap-pop`: a die-cut thumb grows from a small shape, leans upright once, then six stars pop
  *   around it.
  * - `one-word-reaction`: the label snaps into a tilted accent patch on an offset slab under a small
@@ -76,8 +71,6 @@ import {
  */
 
 export const REACTION_STICKER_TIMING = { introMs: 780, outroMs: 320 } as const;
-/** Most icons a stream draws (families.md §41). */
-export const REACTION_STREAM_MAX_ICONS = 18;
 
 /** Fixed reaction motif hues, like the emoji palette (subscribe-cta's smile): motifs, not roles. */
 const HEART = "#F43F5E";
@@ -227,104 +220,6 @@ function compose(c: Ctx, motif: Piece[], height: number, gap: number, enter: num
 }
 
 // ─── Reaction discs ────────────────────────────────────────────────────────
-
-type DiscKind = "heart" | "thumb" | "smile";
-
-/** Two eyes and a crescent smile on a face `d` across, centred on (0, 0): one ink path. */
-function smilePath(d: number): PathCmd[] {
-  const k = d / 150;
-  return [
-    ...ellipsePath(-24 * k, -16 * k, 8 * k, 12 * k),
-    ...ellipsePath(24 * k, -16 * k, 8 * k, 12 * k),
-    ["M", -40 * k, 12 * k],
-    ["C", -30 * k, 44 * k, 30 * k, 44 * k, 40 * k, 12 * k],
-    ["C", 26 * k, 28 * k, -26 * k, 28 * k, -40 * k, 12 * k],
-    ["Z"],
-  ];
-}
-
-/**
- * A reaction disc `d` px across: a panel rim, the coloured disc and its glyph, all fills on `track` at
- * one z (opaque throughout). Fills of one z paint in array order, so a later disc covers an earlier
- * disc's glyph where they meet.
- */
-function disc(c: Ctx, o: { id: string; z: number; kind: DiscKind; d: number; track: Track }): ShapePiece[] {
-  const fill = o.kind === "heart" ? HEART : o.kind === "thumb" ? c.accent : SUN;
-  const glyph = o.kind === "heart" ? icon("heart", o.d * 0.62).body : o.kind === "thumb" ? actionGlyph("thumb", o.d * 0.58) : smilePath(o.d * 0.86);
-  return [
-    shape(c, { id: `${o.id}:rim`, z: o.z, path: ellipsePath(0, 0, o.d * 0.54), track: o.track, fill: c.panel }),
-    shape(c, { id: o.id, z: o.z, path: ellipsePath(0, 0, o.d * 0.47), track: o.track, fill }),
-    shape(c, { id: `${o.id}:glyph`, z: o.z, path: glyph, track: o.track, fill: o.kind === "smile" ? c.ink : c.panel }),
-  ];
-}
-
-/** A disc that rises from `from` to `to` (motif u) on a gentle sway over `beat`, growing in its first third. */
-function flight(c: Ctx, from: readonly [number, number], to: readonly [number, number], beat: Beat, exit: Beat): Track {
-  const a = at(c, from[0], from[1]);
-  const b = at(c, to[0], to[1]);
-  const grow = { startMs: beat.startMs, durMs: beat.durMs * 0.34 };
-  const scale = scaleFrames(grow, exit);
-  return {
-    x: [[beat.startMs, a.x], [end(beat), b.x, "inOut"]],
-    y: [[beat.startMs, a.y], [end(beat), b.y, "out"]],
-    sx: scale,
-    sy: scale,
-  };
-}
-
-// ─── reaction-sticker-heart-and-like-drift ─────────────────────────────────
-
-/** Rest x, y (motif u), diameter and kind, top first. */
-const DRIFT: readonly (readonly [number, number, number, DiscKind])[] = [
-  [205, -232, 38, "heart"],
-  [90, -214, 42, "thumb"],
-  [160, -160, 50, "heart"],
-  [40, -132, 46, "heart"],
-  [232, -96, 54, "thumb"],
-  [118, -74, 60, "heart"],
-  [20, -18, 56, "thumb"],
-  [210, 2, 70, "heart"],
-  [100, 52, 66, "heart"],
-  [12, 104, 74, "thumb"],
-  [222, 116, 82, "thumb"],
-  [118, 168, 104, "heart"],
-];
-
-function heartAndLikeDrift(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const pieces: Piece[] = [];
-  DRIFT.forEach(([x, y, d, kind], index) => {
-    // Top badges launch first so all land by the intro's end; each sways in from alternate sides.
-    const beat = introSpan(c.ph, index * 0.04, index * 0.04 + 0.52);
-    const exit = outroSpan(c.ph, 0.06 + index * 0.025, 0.36 + index * 0.025);
-    const sway = index % 2 === 0 ? -46 : 40;
-    pieces.push(...disc(c, { id: `badge${index}`, z: 4, kind, d: d * c.u, track: flight(c, [x + sway, 236], [x, y], beat, exit) }));
-  });
-  return compose(c, pieces, 470, 40, 0.22);
-}
-
-// ─── reaction-sticker-edge-reaction-stream ─────────────────────────────────
-
-const STREAM_KINDS: readonly DiscKind[] = ["heart", "thumb", "smile", "heart", "heart", "thumb", "smile", "heart", "thumb", "heart", "smile", "heart", "thumb", "heart", "smile", "heart", "thumb", "heart"];
-const STREAM_JITTER: readonly number[] = [0, -40, 34, -22, 40, -34, 16, -42, 36, -14, 40, -32, 22, -40, 30, -18, 36, -28];
-
-function edgeReactionStream(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const pieces: Piece[] = [];
-  const count = REACTION_STREAM_MAX_ICONS;
-  const column = 170;
-  // Index 0 rests lowest and paints last (on top). The column fills from the top: the highest disc launches first.
-  for (let index = count - 1; index >= 0; index--) {
-    const y = 280 - index * 34;
-    const d = 64 - index * 1.6;
-    const order = count - 1 - index;
-    const beat = introSpan(c.ph, order * 0.03, order * 0.03 + 0.46);
-    const exit = outroSpan(c.ph, 0.06 + order * 0.018, 0.34 + order * 0.018);
-    const x = column + STREAM_JITTER[index]!;
-    pieces.push(...disc(c, { id: `drop${index}`, z: 4, kind: STREAM_KINDS[index]!, d: d * c.u, track: flight(c, [x - STREAM_JITTER[index]! * 0.6, 310], [x, y], beat, exit) }));
-  }
-  return compose(c, pieces, 640, 40, 0.22);
-}
 
 // ─── reaction-sticker-drawn-reaction-wink ──────────────────────────────────
 
@@ -675,9 +570,7 @@ function nudgeSticker(input: GraphicBuildInput): GraphicBuildResult {
 // ─── Program ───────────────────────────────────────────────────────────────
 
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
-  "reaction-sticker-heart-and-like-drift": heartAndLikeDrift,
   "reaction-sticker-drawn-reaction-wink": drawnReactionWink,
-  "reaction-sticker-edge-reaction-stream": edgeReactionStream,
   "reaction-sticker-thumb-tap-pop": thumbTapPop,
   "reaction-sticker-one-word-reaction": oneWordReaction,
   "reaction-sticker-drawn-applause-heart": drawnApplauseHeart,
@@ -691,7 +584,7 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
 export const reactionStickerProgram: GraphicProgram = {
   family: "reaction-sticker",
   build(input) {
-    const variant = VARIANTS[input.variant] ?? heartAndLikeDrift;
+    const variant = VARIANTS[input.variant] ?? drawnReactionWink;
     return variant(input);
   },
 };

@@ -32,14 +32,5 @@ export const followCard: MotionGraphicFamilyEntry = {
       keywords: ["follow", "creator", "profile", "account"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },
-    {
-      id: "follow-card-creator-follow-row",
-      family: "follow-card",
-      variant: "follow-card-creator-follow-row",
-      name: "Creator follow row",
-      category: "social",
-      keywords: ["follow", "creator", "profile", "account"],
-      defaults: { fields: { action: "Follow", completed: "Following", name: "Maya Chen", handle: "@mayamakes" }, centerX: 50, centerY: 50, scale: 1 },
-    },
   ],
 };

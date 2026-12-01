@@ -26,15 +26,6 @@ export const socialActions: MotionGraphicFamilyEntry = {
   },
   templates: [
     {
-      id: "social-actions-vertical-action-rail",
-      family: "social-actions",
-      variant: "social-actions-vertical-action-rail",
-      name: "Vertical action rail",
-      category: "social",
-      keywords: ["like", "share", "save", "action"],
-      defaults: { centerX: 50, centerY: 68, scale: 1 },
-    },
-    {
       id: "social-actions-three-tile-actions",
       family: "social-actions",
       variant: "social-actions-three-tile-actions",
@@ -84,15 +75,6 @@ export const socialActions: MotionGraphicFamilyEntry = {
       family: "social-actions",
       variant: "social-actions-speech-share-sticker",
       name: "Speech share sticker",
-      category: "social",
-      keywords: ["like", "share", "save", "action"],
-      defaults: { centerX: 50, centerY: 68, scale: 1 },
-    },
-    {
-      id: "social-actions-swipe-up-chevrons",
-      family: "social-actions",
-      variant: "social-actions-swipe-up-chevrons",
-      name: "Swipe up chevrons",
       category: "social",
       keywords: ["like", "share", "save", "action"],
       defaults: { centerX: 50, centerY: 68, scale: 1 },

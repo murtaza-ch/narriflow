@@ -1,4 +1,4 @@
-import { type Clip, ellipsePath, type Frames, kf, mixColour, type PathCmd, type Piece, roundedRectPath, sampleFrames, type ShapePiece, type Track } from "@narriflow/caption-scene";
+import { ellipsePath, type Frames, kf, mixColour, type PathCmd, type Piece, roundedRectPath, sampleFrames, type ShapePiece, type Track } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   type Beat,
@@ -11,7 +11,6 @@ import {
   type GraphicFace,
   graphicFace,
   growClip,
-  growingBar,
   icon,
   introSpan,
   layeredTracks,
@@ -39,7 +38,6 @@ import {
   type TextBlock,
   textBlock,
   wholeWordBlock,
-  wipeClip,
 } from "../kit";
 
 /**
@@ -51,12 +49,8 @@ import {
  *
  * - `four-milestones` (D068): a rule wipes across, four dots pop as it reaches them with details above
  *   and labels below; the travelled part turns accent and the current dot grows once.
- * - `winding-journey` (D069): a serpentine route (a row, a bend, a row back) revealed one section at
- *   a time; numbered stops pop as the route reaches them.
  * - `diamond-checkpoints` (D070): four connected diamonds turn level and settle left to right, labels
  *   and detail pills below; the current diamond fills after its label appears.
- * - `plan-in-lanes` (D071): four labelled lanes grow evenly offset phase bars, then a current-stage
- *   marker drops through the group.
  * - `joined-steps` (D072): four arrow-ended tabs join into a ribbon at staggered starts; the current
  *   tab lifts slightly.
  *
@@ -343,136 +337,6 @@ function fourMilestones(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── winding-journey ────────────────────────────────────────────────────────
 
-const ROUTE = { width: 9, stop: 25, ring: 6, halo: 9, gap: 20, rowInset: 10, minBend: 62, textGap: 14 } as const;
-const K = 0.5522847498307936;
-
-/** `box` wiped in from `side` over `enter`, then wiped back into that side over `exit` (a stroke drawn, then retracted). */
-function retractClip(box: { x1: number; y1: number; x2: number; y2: number }, side: "left" | "right" | "top", enter: Beat, exit: Beat): Clip {
-  const hold = (value: number): Frames => [[enter.startMs, value]];
-  const move = (from: number, to: number): Frames => [[enter.startMs, from], [enter.startMs + enter.durMs, to, "linear"], [exit.startMs, to], [exit.startMs + exit.durMs, from, "linear"]];
-  if (side === "left") return { x1: hold(box.x1), y1: hold(box.y1), x2: move(box.x1, box.x2), y2: hold(box.y2) };
-  if (side === "right") return { x1: move(box.x2, box.x1), y1: hold(box.y1), x2: hold(box.x2), y2: hold(box.y2) };
-  return { x1: hold(box.x1), y1: hold(box.y1), x2: hold(box.x2), y2: move(box.y1, box.y2) };
-}
-
-function windingJourney(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input);
-  const { u, measure, fromMs, toMs } = input;
-  const { ph } = ctx;
-  const centre = input.centerPx;
-  const innerWidth = (CARD.width - 2 * CARD.padX) * u;
-  const title = titleBlock(ctx, innerWidth);
-  const stopR = ROUTE.stop * u;
-  const stroke = ROUTE.width * u;
-  // Row 1 runs right to a bend and row 2 back; the bend's radius leaves room for row 1's text. Stops
-  // sit at fixed shares of the width, each text column as wide as their spacing allows.
-  const stopShares = [0.17, 0.56] as const;
-  const columnWidth = innerWidth * (stopShares[1] - stopShares[0]) - 40 * u;
-  const blocks = stepBlocks(ctx, columnWidth, { labelLines: 1, detailLines: 1, labelSize: 30, detailSize: 25 });
-  const textHeight = (pair: { label: TextBlock; detail: TextBlock }) => pair.label.height + (pair.label.height > 0 && pair.detail.height > 0 ? 6 * u : 0) + pair.detail.height;
-  const row1Text = Math.max(textHeight(blocks[0]!), textHeight(blocks[1]!));
-  const row2Text = Math.max(textHeight(blocks[2]!), textHeight(blocks[3]!));
-  const halo = stopR + ROUTE.halo * u;
-  const gap = ROUTE.gap * u;
-  const bend = Math.max(ROUTE.minBend * u, (halo + gap + row1Text + gap * 1.4) / 2);
-  const titleSpace = title.height > 0 ? title.height + TITLE.gap * u : 0;
-  const below = Math.max(halo, row2Text > 0 ? stopR + gap + row2Text : 0);
-  const contentHeight = titleSpace + halo + 2 * bend + below;
-  const cardHeight = contentHeight + (CARD.padTop + CARD.padBottom) * u;
-  const top = centre.y - cardHeight / 2 + CARD.padTop * u;
-  const x1 = centre.x - innerWidth / 2;
-  const x2 = centre.x + innerWidth / 2;
-  const y1 = top + titleSpace + halo;
-  const y2 = y1 + 2 * bend;
-  const left = x1 + ROUTE.rowInset * u;
-  const bendX = x2 - bend - stroke / 2;
-  const stops = [
-    { x: x1 + innerWidth * stopShares[0], y: y1 },
-    { x: x1 + innerWidth * stopShares[1], y: y1 },
-    { x: x1 + innerWidth * stopShares[1], y: y2 },
-    { x: x1 + innerWidth * stopShares[0], y: y2 },
-  ];
-
-  // Sections: start→1, 1→2, 2→bend, bend, bend→3, 3→4, 4→end.
-  type Section = { readonly path: PathCmd[]; readonly box: { x1: number; y1: number; x2: number; y2: number }; readonly side: "left" | "right" | "top"; readonly length: number };
-  const straight = (ax: number, bx: number, y: number): Section => ({
-    path: [["M", ax, y], ["L", bx, y]],
-    box: { x1: Math.min(ax, bx) - stroke, y1: y - stroke, x2: Math.max(ax, bx) + stroke, y2: y + stroke },
-    side: bx >= ax ? "left" : "right",
-    length: Math.abs(bx - ax),
-  });
-  const arc: Section = {
-    path: [["M", bendX, y1], ["C", bendX + bend * K, y1, bendX + bend, y1 + bend - bend * K, bendX + bend, y1 + bend], ["C", bendX + bend, y1 + bend + bend * K, bendX + bend * K, y2, bendX, y2]],
-    box: { x1: bendX - stroke, y1: y1 - stroke, x2: bendX + bend + stroke, y2: y2 + stroke },
-    side: "top",
-    length: Math.PI * bend,
-  };
-  const sections: Section[] = [
-    straight(left, stops[0]!.x, y1),
-    straight(stops[0]!.x, stops[1]!.x, y1),
-    straight(stops[1]!.x, bendX, y1),
-    arc,
-    straight(bendX, stops[2]!.x, y2),
-    straight(stops[2]!.x, stops[3]!.x, y2),
-    straight(stops[3]!.x, left, y2),
-  ];
-  // The section each stop ends; sections up to the current stop are travelled (accent).
-  const stopSection = [0, 1, 4, 5];
-  const travelledUntil = ctx.active > 0 ? stopSection[ctx.active - 1]! : -1;
-  const reveal = introSpan(ph, 0.18, 0.86);
-  const beats = splitBeat(reveal, sections.map((section) => section.length));
-  // The route retracts end first, back towards its start, one section after another.
-  const conceals = splitBeat(outroSpan(ph, 0.26, 0.6), [...sections].reverse().map((section) => section.length)).reverse();
-
-  const pieces: Piece[] = [card(ctx, CARD.width, cardHeight)];
-  sections.forEach((section, index) => {
-    pieces.push({
-      id: `route:${index}`,
-      kind: "shape",
-      z: index <= travelledUntil ? Z.path : Z.track,
-      fromMs,
-      toMs,
-      track: still(fromMs, 0, 0),
-      clip: retractClip(section.box, section.side, beats[index]!, conceals[index]!),
-      path: section.path,
-      stroke: { widthPx: stroke, colour: index <= travelledUntil ? ctx.accent : ctx.quiet },
-    });
-  });
-  stops.forEach((stop, index) => {
-    const status = ctx.steps[index]!.status;
-    const reached = beats[stopSection[index]!]!;
-    const landing = reached.startMs + reached.durMs;
-    const appear = { startMs: landing - ph.introMs * 0.05, durMs: ph.introMs * 0.16 };
-    const leave = outroSpan(ph, 0.3, 0.55);
-    const track = discTrack(stop, appear, leave);
-    const base = { kind: "shape" as const, fromMs, toMs, track };
-    const filled = status !== "upcoming";
-    pieces.push({ ...base, id: `stop:${index}`, z: Z.mark, path: ellipsePath(0, 0, status === "current" ? halo : stopR), fill: { colour: filled ? ctx.accent : ctx.panel } });
-    if (status === "current") pieces.push({ ...base, id: `stop:${index}:gap`, z: Z.markTop, path: ringPath(halo - ROUTE.ring * u * 0.5, ROUTE.halo * u - ROUTE.ring * u * 0.5), fill: { colour: ctx.panel } });
-    if (status === "upcoming") pieces.push({ ...base, id: `stop:${index}:ring`, z: Z.markTop, path: ringPath(stopR, ROUTE.ring * u), fill: { colour: ctx.quiet } });
-    const numberIn = { startMs: Math.min(appear.startMs + appear.durMs, ph.introEnd), durMs: ph.introMs * 0.12 };
-    pieces.push(markNumber(ctx, index, stop, 26 * u, filled ? ctx.onAccent : ctx.muted, numberIn, outroSpan(ph, 0, 0.25)));
-
-    const { label, detail } = blocks[index]!;
-    const textTop = stop.y + halo + ROUTE.textGap * u;
-    const colX1 = stop.x - columnWidth / 2;
-    const colX2 = stop.x + columnWidth / 2;
-    const enter = { startMs: Math.max(appear.startMs, introSpan(ph, TEXT_START, 1).startMs), durMs: ph.introMs * 0.24 };
-    pieces.push(
-      ...textRows(
-        ctx,
-        [
-          { block: label, id: `label:${index}`, top: textTop, fill: status === "upcoming" ? ctx.muted : ctx.ink, x1: colX1, x2: colX2, align: "center" },
-          { block: detail, id: `detail:${index}`, top: textTop + (label.height > 0 ? label.height + 6 * u : 0), fill: ctx.muted, x1: colX1, x2: colX2, align: "center" },
-        ],
-        enter,
-      ),
-    );
-  });
-  pieces.push(...titlePieces(ctx, title, top, x1, x2));
-  return { pieces, box: restBox(pieces, measure, ph, centre) };
-}
-
 // ─── diamond-checkpoints ────────────────────────────────────────────────────
 
 const DIAMOND = { half: 58, ring: 6, radius: 10, connector: 5, labelGap: 24, pillGap: 12, pillPadX: 14, pillPadY: 9, number: 36 } as const;
@@ -601,117 +465,6 @@ function diamondCheckpoints(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── plan-in-lanes ──────────────────────────────────────────────────────────
 
-const LANES = { labelColumn: 250, columnGap: 28, bar: 40, rowGap: 20, barShare: 0.4, marker: 4, head: 10, markerReach: 16 } as const;
-
-function planInLanes(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input);
-  const { u, measure, fromMs, toMs } = input;
-  const { ph } = ctx;
-  const centre = input.centerPx;
-  const innerWidth = (CARD.width - 2 * CARD.padX) * u;
-  const title = titleBlock(ctx, innerWidth);
-  const labelWidth = LANES.labelColumn * u;
-  const blocks = stepBlocks(ctx, labelWidth, { labelLines: 1, detailLines: 1, labelSize: 30, detailSize: 24 });
-  const barHeight = LANES.bar * u;
-  const pairHeight = (pair: { label: TextBlock; detail: TextBlock }) => pair.label.height + (pair.label.height > 0 && pair.detail.height > 0 ? 4 * u : 0) + pair.detail.height;
-  const laneHeight = Math.max(barHeight, ...blocks.map(pairHeight));
-  const titleSpace = title.height > 0 ? title.height + TITLE.gap * u : 0;
-  const lanesHeight = STEPS * laneHeight + (STEPS - 1) * LANES.rowGap * u;
-  const headRoom = ctx.active > 0 ? (LANES.markerReach + LANES.head * 2) * u : 0;
-  const contentHeight = titleSpace + headRoom + lanesHeight + (ctx.active > 0 ? LANES.markerReach * u : 0);
-  const cardHeight = contentHeight + (CARD.padTop + CARD.padBottom) * u;
-  const top = centre.y - cardHeight / 2 + CARD.padTop * u;
-  const x1 = centre.x - innerWidth / 2;
-  const x2 = centre.x + innerWidth / 2;
-  const plotLeft = x1 + labelWidth + LANES.columnGap * u;
-  const plotWidth = x2 - plotLeft;
-  const lanesTop = top + titleSpace + headRoom;
-  const barLength = plotWidth * LANES.barShare;
-  const barStart = (index: number) => plotLeft + ((plotWidth - barLength) * index) / (STEPS - 1);
-  const barFill = (status: Status) => (status === "current" ? ctx.accent : status === "done" ? mixColour(ctx.accent, ctx.panel, 0.55) : neutralTrack(ctx.panel, ctx.ink, 0.3));
-
-  const pieces: Piece[] = [card(ctx, CARD.width, cardHeight)];
-  ctx.steps.forEach((step, index) => {
-    const laneTop = lanesTop + index * (laneHeight + LANES.rowGap * u);
-    const laneMid = laneTop + laneHeight / 2;
-    const r = barHeight / 2;
-    // The lane: a quiet track fading in on the card and out once its bar has gone.
-    pieces.push({
-      id: `lane:${index}`,
-      kind: "shape",
-      z: Z.track,
-      fromMs,
-      toMs,
-      track: { ...still(fromMs, plotLeft, laneMid - r), o: fadeFrames(introSpan(ph, TEXT_START + 0.04 * index, 0.36 + 0.04 * index), outroSpan(ph, 0.42, 0.6)) },
-      path: roundedRectPath(0, 0, plotWidth, barHeight, r),
-      fill: { colour: ctx.track },
-    });
-    const grow = introSpan(ph, 0.34 + 0.09 * index, 0.64 + 0.09 * index);
-    pieces.push(growingBar({
-      id: `bar:${index}`,
-      z: Z.mark,
-      fromMs,
-      toMs,
-      orientation: "horizontal",
-      base: barStart(index),
-      end: barStart(index) + barLength,
-      cross: laneMid,
-      thickness: barHeight,
-      radius: r,
-      fill: barFill(step.status),
-      grow,
-      shrink: outroSpan(ph, 0.2 + 0.04 * (STEPS - 1 - index), 0.4 + 0.04 * (STEPS - 1 - index)),
-      ease: "outQuint",
-    }).piece);
-    const { label, detail } = blocks[index]!;
-    const textTop = laneMid - pairHeight(blocks[index]!) / 2;
-    pieces.push(
-      ...textRows(
-        ctx,
-        [
-          { block: label, id: `label:${index}`, top: textTop, fill: step.status === "upcoming" ? ctx.muted : ctx.ink, x1, x2: x1 + labelWidth, align: "start" },
-          { block: detail, id: `detail:${index}`, top: textTop + (label.height > 0 ? label.height + 4 * u : 0), fill: ctx.muted, x1, x2: x1 + labelWidth, align: "start" },
-        ],
-        introSpan(ph, TEXT_START + 0.07 * index, 0.5 + 0.07 * index),
-      ),
-    );
-  });
-  if (ctx.active > 0) {
-    // The current-stage marker drops through the lanes at the middle of the current bar.
-    const x = barStart(ctx.active - 1) + barLength / 2;
-    const head = LANES.head * u;
-    const lineTop = lanesTop - LANES.markerReach * u;
-    const lineBottom = lanesTop + lanesHeight + LANES.markerReach * u;
-    const width = LANES.marker * u;
-    const drop = introSpan(ph, 0.78, 1);
-    const leave = outroSpan(ph, 0, 0.3);
-    pieces.push({
-      id: "marker",
-      kind: "shape",
-      z: Z.fill,
-      fromMs,
-      toMs,
-      track: still(fromMs, x - width / 2, lineTop),
-      clip: wipeClip({ x1: x - width, y1: lineTop - 1, x2: x + width, y2: lineBottom + 1 }, "top", drop, leave, "outQuint"),
-      path: roundedRectPath(0, 0, width, lineBottom - lineTop, width / 2),
-      fill: { colour: ctx.ink },
-    });
-    const headAt = { x, y: lineTop - head };
-    pieces.push({
-      id: "marker:head",
-      kind: "shape",
-      z: Z.fill,
-      fromMs,
-      toMs,
-      track: moveTrack(headAt, { move: { ...popOpaque(0), pose: { scale: 0, dy: -18 * u, opacity: 1 } }, beat: { startMs: drop.startMs, durMs: drop.durMs * 0.6 } }, { move: shrinkOpaque(), beat: leave }),
-      path: ellipsePath(0, 0, head),
-      fill: { colour: ctx.ink },
-    });
-  }
-  pieces.push(...titlePieces(ctx, title, top, x1, x2));
-  return { pieces, box: restBox(pieces, measure, ph, centre) };
-}
-
 // ─── joined-steps ───────────────────────────────────────────────────────────
 
 const TABS = { point: 30, gap: 8, radius: 10, padX: 16, padY: 26, minHeight: 132, lift: 12, number: 24 } as const;
@@ -810,9 +563,7 @@ function joinedSteps(input: GraphicBuildInput): GraphicBuildResult {
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "milestone-path-four-milestones": fourMilestones,
-  "milestone-path-winding-journey": windingJourney,
   "milestone-path-diamond-checkpoints": diamondCheckpoints,
-  "milestone-path-plan-in-lanes": planInLanes,
   "milestone-path-joined-steps": joinedSteps,
 };
 

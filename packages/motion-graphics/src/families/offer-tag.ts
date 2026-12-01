@@ -2,11 +2,9 @@ import { arcPath, type Clip, type Ease, ellipsePath, type Measure, type PathCmd,
 import { captionTextDirection, type ParsedGraphicNumber, parseGraphicNumber, type ResolvedGraphicField } from "@narriflow/validators";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
-  arcStates,
   type Beat,
   blockTextPiece,
   breaksWord,
-  capsuleArcPath,
   capsulePath,
   combine,
   contrastRatio,
@@ -31,7 +29,6 @@ import {
   panelPath,
   type Phases,
   phases,
-  polar,
   popOpaque,
   receiptPath,
   restBox,
@@ -74,8 +71,6 @@ import {
  *   pops beneath it, then pricing and code settle at the base.
  * - `offer-tag-new-stamp`: a framed stamp lands from larger with one rotation settle; an info card
  *   with the detail, price and deadline footer reveals below.
- * - `offer-tag-sold-seal`: a scalloped seal turns in, two rings draw on around it, the headline
- *   appears at its centre and the restock context on a card below.
  * - `offer-tag-show-the-receipt`: a narrow receipt rises; its cost rows wipe on, the total rule
  *   extends and the total counts up; code and deadline sit in its footer.
  *
@@ -1418,119 +1413,6 @@ function newStamp(input: GraphicBuildInput): GraphicBuildResult {
   return finish(c, pieces);
 }
 
-// ─── offer-tag-sold-seal ───────────────────────────────────────────────────
-
-const SEAL = { budget: 900, radius: 250, bumps: 22, depth: 16, ring1: 224, ring1Thick: 6, ring2: 206, ring2Thick: 3, text: 186, headline: 84, headlineMin: 44, value: 56, valueMin: 34, previous: 34, states: 14 } as const;
-const CONTEXT = { width: 620, radius: 28, padX: 44, padTop: 36, padBottom: 38, gap: 34, detail: 36, deadline: 32, foot: 30 } as const;
-
-/** A scalloped disc centred on (0, 0): `bumps` rounded lobes reaching `radius`, notched `depth` deep between them, clockwise. */
-function scallopPath(radius: number, bumps: number, depth: number): PathCmd[] {
-  const valley = radius - depth;
-  const step = 360 / bumps;
-  const start = polar(0, 0, valley, -90);
-  const path: PathCmd[] = [["M", start.x, start.y]];
-  for (let index = 0; index < bumps; index++) {
-    const a0 = -90 + index * step;
-    const a1 = a0 + step;
-    const reach = radius + depth * 0.32;
-    const p1 = polar(0, 0, reach, a0 + step * 0.12);
-    const p2 = polar(0, 0, reach, a1 - step * 0.12);
-    const end = polar(0, 0, valley, a1);
-    path.push(["C", p1.x, p1.y, p2.x, p2.y, end.x, end.y]);
-  }
-  path.push(["Z"]);
-  return path;
-}
-
-function soldSeal(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, ph } = c;
-  const cardWidth = CONTEXT.width * u;
-  const inner = cardWidth - 2 * CONTEXT.padX * u;
-  const detail = fit(c, c.detail, c.body, inner, { size: CONTEXT.detail, min: 28, lines: 2 });
-  const foot = footer(c, inner, { size: CONTEXT.foot, withCode: true, withDeadline: true, deadlineFill: c.accentInk });
-  const body = stack(c, [{ height: heightOf(detail), gap: 0 }, { height: foot.height, gap: 18 }]);
-  const cardHeight = body.height > 0 ? body.height + (CONTEXT.padTop + CONTEXT.padBottom) * u : 0;
-  // A tall card shrinks the seal (to 80% at most), keeping the whole graphic within 900 u.
-  const room = (SEAL.budget * u - (cardHeight > 0 ? CONTEXT.gap * u + cardHeight : 0)) / 2;
-  const k = Math.max(0.8, Math.min(1, room / (SEAL.radius * u)));
-  const radius = SEAL.radius * k * u;
-  const textR = SEAL.text * k * u;
-  // The value and the previous price share a row when neither is cut, else the previous price goes under the value.
-  const side = priceRow(c, 1.55 * textR, SEAL.value * k, SEAL.valueMin, SEAL.previous * k);
-  const split = side.value.truncated || side.previous.truncated;
-  const empty = fit(c, "", c.body, 1, { size: SEAL.previous });
-  const row = split ? rowOf(stillValue(c, fit(c, c.value, c.title, 1.5 * textR, { size: SEAL.value * k, min: 26 })), empty, 0) : side;
-  const under = split ? rowOf(stillValue(c, empty), fit(c, c.previous, c.body, 1.3 * textR, { size: SEAL.previous * k, min: 22 }), 0) : rowOf(stillValue(c, empty), empty, 0);
-  const headline = fit(c, c.headline, c.title, (row.height > 0 ? 1.62 : 1.68) * textR, { size: SEAL.headline * k, min: SEAL.headlineMin * k, lines: 2, lineHeight: 1.04 });
-  const sealBody = stack(c, [{ height: heightOf(headline) - (headline.lines.length > 0 ? 0.24 * headline.sizePx : 0), gap: 0 }, { height: row.height, gap: 22 * k }, { height: under.height, gap: 10 * k }]);
-  const total = 2 * radius + (cardHeight > 0 ? CONTEXT.gap * u + cardHeight : 0);
-  const top = c.centre.y - total / 2;
-  const cx = c.centre.x;
-  const seal = { x: cx, y: top + radius };
-
-  const pieces: Piece[] = [];
-  const turnIn = introSpan(ph, 0, 0.42);
-  const sealExit = outroSpan(ph, 0.5, 0.94);
-  pieces.push(shape(c, "seal", 0, scallopPath(radius, SEAL.bumps, SEAL.depth * k * u), c.accent, { ...popTrack(seal, turnIn, sealExit), rz: [[turnIn.startMs, 20], [turnIn.startMs + turnIn.durMs, 0, "outQuint"]] }));
-  // Two rings draw on round the settled seal (bounded arc states), then leave with it.
-  const rings = [
-    { id: "ring1", r: SEAL.ring1, thick: SEAL.ring1Thick, beat: introSpan(ph, 0.4, 0.74) },
-    { id: "ring2", r: SEAL.ring2, thick: SEAL.ring2Thick, beat: introSpan(ph, 0.5, 0.86) },
-  ];
-  for (const ring of rings) {
-    const outer = (ring.r * k + ring.thick / 2) * u;
-    const innerR = (ring.r * k - ring.thick / 2) * u;
-    const states = arcStates({ startMs: ring.beat.startMs, durMs: ring.beat.durMs, endMs: ph.toMs, maxStates: SEAL.states, ease: "inOut" });
-    states.forEach((state, index) => {
-      const last = index === states.length - 1;
-      pieces.push(shape(c, `${ring.id}:${index}`, 1, last ? ringPath(0, 0, outer, innerR) : capsuleArcPath(0, 0, outer, innerR, -90, -90 + 360 * state.progress), c.onAccent, last ? moveTrack(seal, null, { move: shrinkOpaque(), beat: sealExit }) : still(c, seal), {
-        fromMs: state.fromMs,
-        toMs: last ? ph.toMs : state.toMs,
-      }));
-    });
-  }
-  const sealTop = seal.y - sealBody.height / 2;
-  const units: Unit[] = lineUnits(c, "headline", headline, cx - textR, cx + textR, sealTop, "center", c.onAccent, 2);
-  const price = drawPrice(c, row, cx - row.width / 2, sealTop + sealBody.tops[1]! + row.cap, {
-    id: "price",
-    z: 2,
-    valueFill: c.onAccent,
-    previousFill: c.onAccentMuted,
-    strikeFill: c.onAccent,
-    strike: introSpan(ph, 0.84, 1),
-    strikeExit: outroSpan(ph, 0, 0.15),
-  });
-  const below = drawPrice(c, under, cx - under.width / 2, sealTop + sealBody.tops[2]! + under.cap, {
-    id: "under",
-    z: 2,
-    valueFill: c.onAccent,
-    previousFill: c.onAccentMuted,
-    strikeFill: c.onAccent,
-    strike: introSpan(ph, 0.84, 1),
-    strikeExit: outroSpan(ph, 0, 0.15),
-  });
-  pieces.push(...price.strike, ...below.strike);
-  units.push(price.value, price.previous, below.previous);
-  const groups: Group[] = [{ units, enter: introSpan(ph, 0.44, 0.66) }];
-  if (cardHeight > 0) {
-    const cardTop = top + 2 * radius + CONTEXT.gap * u;
-    const cardCentre = { x: cx, y: cardTop + cardHeight / 2 };
-    pieces.push(shape(c, "card", 4, roundedRectPath(-cardWidth / 2, -cardHeight / 2, cardWidth, cardHeight, CONTEXT.radius * u), c.panel, moveTrack(cardCentre, { move: { ...combine(rise(30 * u), fadeScale(0.96)), fadeShare: 0.4 }, beat: introSpan(ph, 0.46, 0.72) }, { move: combine(sink(8 * u), fade()), beat: outroSpan(ph, 0.3, 0.6) }), { shadows: [softShadow(u, 0.18)] }));
-    const contentTop = cardTop + CONTEXT.padTop * u;
-    const x1 = cx - inner / 2;
-    const x2 = cx + inner / 2;
-    const cardUnits: Unit[] = lineUnits(c, "detail", detail, x1, x2, contentTop + body.tops[0]!, "center", c.ink, 5);
-    if (foot.height > 0) {
-      const parts = foot.units(contentTop + body.tops[1]!, x1, x2, 5);
-      cardUnits.push(...parts.codeAndDeadline, ...parts.items);
-    }
-    groups.push({ units: cardUnits, enter: introSpan(ph, 0.68, 1) });
-  }
-  pieces.push(...fadeGroups(c, groups, outroSpan(ph, 0, 0.3)));
-  return finish(c, pieces);
-}
-
 // ─── offer-tag-show-the-receipt ────────────────────────────────────────────
 
 const SLIP = { width: 540, radius: 20, tooth: 30, depth: 14, padX: 46, padTop: 46, padBottom: 58, coin: 30, headline: 44, headlineMin: 30, item: 32, total: 34, value: 76, valueMin: 42, previous: 34, foot: 28 } as const;
@@ -1630,7 +1512,6 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
   "offer-tag-launch-switch": launchSwitch,
   "offer-tag-deadline-square": deadlineSquare,
   "offer-tag-new-stamp": newStamp,
-  "offer-tag-sold-seal": soldSeal,
   "offer-tag-show-the-receipt": showTheReceipt,
 };
 

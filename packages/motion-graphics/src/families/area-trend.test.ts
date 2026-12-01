@@ -73,18 +73,6 @@ describe("area-trend", () => {
     expect(ids(gone).filter((id) => id.startsWith("label:"))).toHaveLength(4);
   });
 
-  test("peaks stand on a zero baseline: heights stay proportional and a negative value is a valley", () => {
-    const peak = "area-trend-peak-sequence";
-    const height = (piece: Piece | undefined) => (piece?.kind === "shape" ? Math.min(...piece.path.flatMap((command) => (command[0] === "L" || command[0] === "M" ? [command[2]] : []))) : 0);
-    const list = pieces(peak, { point1Value: "10", point2Value: "20", point3Value: "40", point4Value: "", point5Value: "" });
-    expect(height(byId(list, "peak:1")) / height(byId(list, "peak:2"))).toBeCloseTo(0.5, 5);
-    const valley = byId(pieces(peak, { point2Value: "-6" }), "peak:1");
-    const apex = valley?.kind === "shape" ? valley.path.find((command) => command[0] === "L" && command[1] === 0) : undefined;
-    expect(apex && apex[0] === "L" ? apex[2] : 0).toBeGreaterThan(0);
-    // The tallest peak carries its value with the unit.
-    expect(texts(pieces(peak, {}))).toContain("48K");
-  });
-
   test("every track and clip holds still from the intro's end to the outro, also compressed to one second", () => {
     for (const toMs of [1000, 4000]) {
       const ph = phases(0, toMs, { introMs: 800, outroMs: 320 });

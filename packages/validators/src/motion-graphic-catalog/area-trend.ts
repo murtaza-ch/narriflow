@@ -59,15 +59,6 @@ export const areaTrend: MotionGraphicFamilyEntry = {
       defaults: { ...PLACEMENT },
     },
     {
-      id: "area-trend-peak-sequence",
-      family: "area-trend",
-      variant: "area-trend-peak-sequence",
-      name: "Peak sequence",
-      category: "data",
-      keywords: KEYWORDS,
-      defaults: { ...PLACEMENT },
-    },
-    {
       id: "area-trend-sparkline-result",
       family: "area-trend",
       variant: "area-trend-sparkline-result",

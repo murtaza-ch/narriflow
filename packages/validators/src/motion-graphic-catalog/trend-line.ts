@@ -40,19 +40,5 @@ export const trendLine: MotionGraphicFamilyEntry = {
       keywords: ["trend", "growth", "line", "history"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },
-    {
-      id: "trend-line-point-by-point",
-      family: "trend-line",
-      variant: "trend-line-point-by-point",
-      name: "Point by point",
-      category: "data",
-      keywords: ["trend", "growth", "line", "history"],
-      defaults: {
-        fields: { title: "Five useful steps", summary: "Keep improving", unit: "", point1Label: "Start", point2Label: "Try", point3Label: "Edit", point4Label: "Share", point5Label: "Learn" },
-        centerX: 50,
-        centerY: 50,
-        scale: 1,
-      },
-    },
   ],
 };

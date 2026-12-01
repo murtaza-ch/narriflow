@@ -36,7 +36,6 @@ export const quoteFrame: MotionGraphicFamilyEntry = {
   templates: [
     template("quote-frame-wavy-margin-quote", "Wavy margin quote"),
     template("quote-frame-offset-reply-paper", "Offset reply paper"),
-    template("quote-frame-open-line-thought", "Open line thought"),
     template("quote-frame-double-quote-frame", "Double quote frame"),
     template("quote-frame-quote-punctuation", "Quote punctuation"),
     template("quote-frame-margin-thought", "Margin thought"),

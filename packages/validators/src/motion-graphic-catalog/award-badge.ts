@@ -33,12 +33,8 @@ export const awardBadge: MotionGraphicFamilyEntry = {
     defaultDurationSec: 4,
   },
   templates: [
-    template("award-badge-verified-ribbon", "Verified ribbon"),
     template("award-badge-award-burst", "Award burst"),
     template("award-badge-open-for-bookings-sign", "Open-for-bookings sign", { title: "Bookings open", detail: "Creator sessions", tag: "December" }),
-    template("award-badge-mini-feature-toggle", "Mini feature toggle"),
     template("award-badge-limited-seats-ticket", "Limited seats ticket", { title: "Limited seats", detail: "Creator workshop", tag: "12 left" }),
-    template("award-badge-fold-corner-play-label", "Fold corner play label", { title: "Watch next", detail: "The next useful lesson", tag: "Part 2" }),
-    template("award-badge-certified-note", "Certified note", { title: "Course complete", detail: "Clarity\nPractice\nConsistency", tag: "2026" }),
   ],
 };

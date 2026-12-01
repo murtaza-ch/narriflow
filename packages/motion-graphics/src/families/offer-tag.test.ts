@@ -65,8 +65,8 @@ describe("offer-tag items", () => {
 });
 
 describe("offer-tag programs", () => {
-  test("ten promo templates centred on the frame, one per variant", () => {
-    expect(TEMPLATES).toHaveLength(10);
+  test("nine promo templates centred on the frame, one per variant", () => {
+    expect(TEMPLATES).toHaveLength(9);
     expect(TEMPLATES.map((template) => template.variant)).toEqual(TEMPLATES.map((template) => template.id));
     for (const template of TEMPLATES) expect([template.category, template.defaults.centerX, template.defaults.centerY]).toEqual(["promo", 50, 50]);
   });

@@ -60,12 +60,8 @@ describe("checklist programs", () => {
     }
   });
 
-  test("an active item above 3 builds as 3; the done counts read the present rows", () => {
+  test("an active item above 3 builds as 3", () => {
     for (const template of templates) expect(pieces(template.id, { activeItem: "99" })).toEqual(pieces(template.id, { activeItem: "3" }));
-    expect(texts(pieces("checklist-survey-result-list"))).toContain("2/3");
-    expect(texts(pieces("checklist-survey-result-list", { item3Label: "", item3State: "" }))).toContain("2/2");
-    expect(texts(pieces("checklist-checklist-completion"))).toContain("DONE");
-    expect(texts(pieces("checklist-checklist-completion", { item2State: "no" }))).toContain("2/3");
   });
 
   test("every track and clip holds still from the intro's end to the outro, also compressed to one second", () => {

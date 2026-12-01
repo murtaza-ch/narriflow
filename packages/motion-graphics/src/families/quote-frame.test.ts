@@ -77,7 +77,7 @@ describe("quote-frame programs", () => {
   test("drawn outlines, brackets and frames never fade: they draw and undraw by clip", () => {
     for (const template of templates) {
       const drawn = pieces(template.id).filter((piece) => /^(outline|frame|bracket)/u.test(local(piece)));
-      if (["quote-frame-wavy-margin-quote", "quote-frame-open-line-thought", "quote-frame-double-quote-frame", "quote-frame-margin-thought"].includes(template.id)) expect([template.id, drawn.length > 0]).toEqual([template.id, true]);
+      if (["quote-frame-wavy-margin-quote", "quote-frame-double-quote-frame", "quote-frame-margin-thought"].includes(template.id)) expect([template.id, drawn.length > 0]).toEqual([template.id, true]);
       for (const piece of drawn) expect([template.id, piece.id, piece.track.o, piece.clip !== undefined]).toEqual([template.id, piece.id, undefined, true]);
     }
   });

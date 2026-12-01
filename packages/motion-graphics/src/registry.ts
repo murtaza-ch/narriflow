@@ -21,14 +21,12 @@ import { actionButtonProgram } from "./families/action-button";
 import { areaTrendProgram } from "./families/area-trend";
 import { compareChoiceProgram } from "./families/compare-choice";
 import { checklistProgram } from "./families/checklist";
-import { reviewReceiptProgram } from "./families/review-receipt";
 import { quizPollProgram } from "./families/quiz-poll";
 import { handleTagProgram } from "./families/handle-tag";
 import { socialActionsProgram } from "./families/social-actions";
 import { messageSequenceProgram } from "./families/message-sequence";
 import { chapterTitleProgram } from "./families/chapter-title";
 import { deviceFrameProgram } from "./families/device-frame";
-import { ratingDetailProgram } from "./families/rating-detail";
 import { quoteFrameProgram } from "./families/quote-frame";
 import { offerTagProgram } from "./families/offer-tag";
 import { arrowNoteProgram } from "./families/arrow-note";
@@ -79,14 +77,12 @@ export const MOTION_GRAPHIC_PROGRAMS: ReadonlyMap<string, GraphicProgram> = new 
     areaTrendProgram,
     compareChoiceProgram,
     checklistProgram,
-    reviewReceiptProgram,
     quizPollProgram,
     handleTagProgram,
     socialActionsProgram,
     messageSequenceProgram,
     chapterTitleProgram,
     deviceFrameProgram,
-    ratingDetailProgram,
     quoteFrameProgram,
     offerTagProgram,
     arrowNoteProgram,

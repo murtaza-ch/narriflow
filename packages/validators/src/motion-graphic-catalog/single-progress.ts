@@ -30,14 +30,5 @@ export const singleProgress: MotionGraphicFamilyEntry = {
       keywords: ["percent", "completion", "progress", "retention"],
       defaults: { colours: { panel: "#404040", text: "#FFFFFF", accent: "#FFFFFF" }, centerX: 50, centerY: 50, scale: 1 },
     },
-    {
-      id: "single-progress-endpoint-tag",
-      family: "single-progress",
-      variant: "single-progress-endpoint-tag",
-      name: "Endpoint tag",
-      category: "data",
-      keywords: ["percent", "completion", "progress", "retention"],
-      defaults: { fields: { value: "70", label: "Your weekly goal", detail: "Keep going" }, centerX: 50, centerY: 50, scale: 1 },
-    },
   ],
 };

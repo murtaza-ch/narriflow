@@ -1,13 +1,10 @@
-import { type Clip, type Ease, ellipsePath, type Frames, type PathCmd, type Piece, polygonPath, roundedRectPath, type Track } from "@narriflow/caption-scene";
+import { type Clip, type Ease, type Frames, type PathCmd, type Piece, roundedRectPath, type Track } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram, ImageSlotSource } from "../contract";
 import {
-  actionGlyph,
   avatar,
   type Beat,
-  bellRingArcs,
   blockTextPiece,
   contrastText,
-  cursorPath,
   drawableText,
   dotPath,
   fadeFrames,
@@ -16,7 +13,6 @@ import {
   icon,
   introSpan,
   type Move,
-  mixColour,
   moveTrack,
   mutedText,
   neutralTrack,
@@ -26,9 +22,7 @@ import {
   type Phases,
   phases,
   restBox,
-  reversedPath,
   sequentialFades,
-  softShadow,
   type TextBlock,
   type TextBlockLine,
   textBlock,
@@ -59,13 +53,7 @@ import {
 const Z = { card: 0, bar: 1, plate: 2, highlight: 3, rule: 4, glyph: 6, mark: 7, text: 8, cursor: 12, avatar: 20 } as const;
 
 const TIMING = {
-  notes: { introMs: 1150, outroMs: 320 },
-  preferences: { introMs: 1300, outroMs: 320 },
   live: { introMs: 1600, outroMs: 340 },
-  saved: { introMs: 1150, outroMs: 320 },
-  pinned: { introMs: 1100, outroMs: 320 },
-  banner: { introMs: 1050, outroMs: 320 },
-  call: { introMs: 1100, outroMs: 320 },
   hook: { introMs: 1000, outroMs: 320 },
   discussion: { introMs: 1200, outroMs: 320 },
 } as const;
@@ -83,14 +71,6 @@ const translate = (path: readonly PathCmd[], dx: number, dy: number): PathCmd[] 
       case "Z": return command;
       case "C": return ["C", command[1] + dx, command[2] + dy, command[3] + dx, command[4] + dy, command[5] + dx, command[6] + dy];
       default: return [command[0], command[1] + dx, command[2] + dy];
-    }
-  });
-const mirrorX = (path: readonly PathCmd[]): PathCmd[] =>
-  path.map((command): PathCmd => {
-    switch (command[0]) {
-      case "Z": return command;
-      case "C": return ["C", -command[1], command[2], -command[3], command[4], -command[5], command[6]];
-      default: return [command[0], -command[1], command[2]];
     }
   });
 
@@ -283,11 +263,6 @@ function layoutRow(ctx: Ctx, row: Row, style: RowStyle, width: number, options: 
   return { ...base, sender, meta, body, baseline, bodyTop, textHeight, height: Math.max(base.avatar, textHeight), metaBeside, line };
 }
 
-/** A row's height down to the end of its sender line (0 with no sender line), from the row's top. */
-const senderStripHeight = (L: RowLayout) => {
-  return L.line > 0 ? (L.height - L.textHeight) / 2 + L.line : 0;
-};
-
 interface RowMotion {
   readonly from: number;
   readonly x: (rest: number) => Frames;
@@ -414,18 +389,6 @@ interface Item {
   readonly draw: (top: number) => Piece[];
 }
 
-const columnHeight = (items: readonly Item[]) => items.reduce((sum, item, index) => sum + item.height + (index > 0 ? item.gap : 0), 0);
-
-function drawColumn(items: readonly Item[], cy: number): Piece[] {
-  let top = cy - columnHeight(items) / 2;
-  return items.flatMap((item, index) => {
-    if (index > 0) top += item.gap;
-    const pieces = item.draw(top);
-    top += item.height;
-    return pieces;
-  });
-}
-
 const finish = (ctx: Ctx, pieces: Piece[]): GraphicBuildResult => ({ pieces, box: restBox(pieces, ctx.input.measure, ctx.ph, ctx.input.centerPx) });
 
 const PILL = { height: 56, padX: 24, dot: 7, dotGap: 12, size: 26, min: 20 } as const;
@@ -482,192 +445,7 @@ const fadeOnly: Move = { pose: {}, ease: "linear", fadeShare: 1 };
 
 // ─── Three incoming notes ───────────────────────────────────────────────────
 
-const NOTE_LEAD: RowStyle = { avatar: 76, avatarGap: 22, sender: 34, senderMin: 26, meta: 25, metaMin: 20, body: 36, bodyMin: 28, lines: 3, lineHeight: 1.24, lineGap: 10 };
-const NOTE: RowStyle = { avatar: 60, avatarGap: 18, sender: 30, senderMin: 24, meta: 23, metaMin: 19, body: 30, bodyMin: 25, lines: 1, lineHeight: 1.2, lineGap: 8 };
-const NOTES = { padX: 30, padY: 24, radius: 30, gap: 16, leadWidth: 780, width: 700, offsets: [-30, 50, 10], rise: 30, badge: 13 } as const;
-
-/** Offset notes spring in one after another; then the lead note unfolds its full message and the others make room. */
-function threeIncomingNotes(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, TIMING.notes);
-  const { u, ph } = ctx;
-  const N = NOTES;
-  const side = ctx.rtl ? -1 : 1;
-  const widths = ctx.rows.map((_, index) => (index === 0 ? N.leadWidth : N.width) * u);
-  const layouts = ctx.rows.map((row, index) => layoutRow(ctx, row, index === 0 ? NOTE_LEAD : NOTE, widths[index]! - 2 * N.padX * u, { avatarFill: index === 0 ? ctx.accent : ctx.avatarSoft }));
-  const heights = layouts.map((L) => L.height + 2 * N.padY * u);
-  const lead = layouts[0]!;
-  // Arriving, the lead note is a slim strip with its sender line; its avatar and message unfold with it.
-  const compactH = Math.min(heights[0]!, Math.max(20 * u, senderStripHeight(lead)) + 2 * N.padY * u);
-  const delta = heights[0]! - compactH;
-  const expands = delta > 0.5 * u;
-  const arrivals = staggered(ph, layouts.length, 0.12, 0.62, 0.3, 0.1);
-  const expand = introSpan(ph, 0.66, 0.86);
-  const extra = introSpan(ph, 0.86, 1);
-  const retract = ctx.innerOut;
-  const plateOut = ctx.cardOut;
-  const r = N.radius * u;
-  const leadLeft = input.centerPx.x + side * N.offsets[0]! * u - widths[0]! / 2;
-  const items: Item[] = [];
-  const pill = titlePill(ctx, introSpan(ph, 0, 0.18), plateOut, leadLeft, leadLeft + widths[0]!, "start", 0);
-  if (pill) items.push(pill);
-  layouts.forEach((L, index) => {
-    const w = widths[index]!;
-    const h = heights[index]!;
-    const cx = input.centerPx.x + side * N.offsets[index]! * u;
-    const beat = arrivals[index]!;
-    const plateIn = sub(beat, 0, 0.5);
-    const shift = index > 0 && expands ? delta : 0;
-    items.push({
-      height: h,
-      gap: (items.length === 0 ? 0 : index === 0 ? 20 : N.gap) * u,
-      draw: (top) => {
-        const pieces: Piece[] = [];
-        const y = (rest: number): Frames => {
-          const frames: [number, number, Ease?][] = [[beat.startMs, rest - shift + N.rise * u], [end(plateIn), rest - shift, "outQuint"]];
-          if (shift > 0) frames.push([expand.startMs, rest - shift], [end(expand), rest, "inOut"], [retract.startMs, rest], [end(retract), rest - shift, "inOut"]);
-          return frames;
-        };
-        const ownH = index === 0 ? compactH : h;
-        const pivot = { x: ctx.rtl ? cx + w / 2 : cx - w / 2, y: top };
-        const scale: Frames = [[beat.startMs, 0.6], [end(plateIn), 1, "spring"]];
-        pieces.push({
-          id: `note:${index}`,
-          kind: "shape",
-          z: Z.plate,
-          fromMs: beat.startMs,
-          toMs: input.toMs,
-          track: { x: [[beat.startMs, pivot.x]], y: y(pivot.y), sx: scale, sy: scale, o: fadeFrames(sub(plateIn, 0, 0.45), plateOut) },
-          origin: originFor(pivot, { x: cx, y: top + ownH / 2 }),
-          path: roundedRectPath(-w / 2, -ownH / 2, w, ownH, r),
-          fill: { colour: ctx.panel },
-        });
-        if (index === 0 && expands) {
-          // The unfolded part: the full plate below the compact one's straight edge, opened by its clip.
-          const y1 = top + compactH - r;
-          pieces.push({
-            id: "note:0:unfold",
-            kind: "shape",
-            z: Z.plate,
-            fromMs: expand.startMs,
-            toMs: end(retract),
-            track: { x: [[expand.startMs, cx]], y: [[expand.startMs, top + h / 2]] },
-            path: roundedRectPath(-w / 2, -h / 2, w, h, r),
-            fill: { colour: ctx.panel },
-            clip: dropClip({ x1: cx - w / 2 - 2 * u, y1, x2: cx + w / 2 + 2 * u }, expand.startMs, [[expand.startMs, y1], [end(expand), top + h + 2 * u, "inOut"], [retract.startMs, top + h + 2 * u], [end(retract), y1, "inOut"]]),
-          });
-        }
-        const unfolds = index === 0 && expands;
-        const base = rowMotion(beat, ctx.textOut, { y, avatar: [0.5, 0.85], text: [0.45, 1] });
-        const m = unfolds ? { ...base, avatar: popFrames(sub(expand, 0.45, 1), ctx.textOut) } : base;
-        const drawn = drawRow(ctx, L, { x1: cx - w / 2 + N.padX * u, x2: cx + w / 2 - N.padX * u, top: top + N.padY * u }, m, `note:${index}`);
-        pieces.push(...rowPieces(drawn, m, unfolds ? { beat: extra, test: (entry) => entry.part === "body" || entry.part === "skeleton" || (L.metaBeside && entry.part === "meta") } : undefined));
-        if (index === 0) {
-          // An unread badge on the lead note's end corner.
-          const at = { x: ctx.rtl ? cx - w / 2 + 8 * u : cx + w / 2 - 8 * u, y: top + 8 * u };
-          pieces.push(popGlyph(ctx, "note:0:badge", Z.glyph, at, dotPath(N.badge * u), ctx.accent, sub(beat, 0.7, 1), ctx.textOut));
-        }
-        return pieces;
-      },
-    });
-  });
-  return finish(ctx, drawColumn(items, input.centerPx.y));
-}
-
 // ─── Notify preferences ─────────────────────────────────────────────────────
-
-const OPTION: RowStyle = { avatar: 56, avatarGap: 20, sender: 32, senderMin: 25, meta: 23, metaMin: 19, body: 26, bodyMin: 22, lines: 2, lineHeight: 1.22, lineGap: 6 };
-const PREFS = { width: 780, padX: 32, padY: 30, radius: 34, bell: 64, header: 64, titleSize: 34, titleMin: 26, ruleGap: 22, rule: 2, rowPad: 14, rowGap: 6, listGap: 14, inset: 16, radio: 18, radioGap: 22, cursor: 50 } as const;
-
-/** A bell header opens a three-row choice list; a cursor glides in and selects the authored row. */
-function notifyPreferences(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, TIMING.preferences);
-  const { u, ph } = ctx;
-  const P = PREFS;
-  const cx = input.centerPx.x;
-  const width = P.width * u;
-  const inner = width - 2 * P.padX * u;
-  const radioRoom = (2 * P.radio + P.radioGap) * u;
-  const layouts = ctx.rows.map((row) => layoutRow(ctx, row, OPTION, inner - radioRoom));
-  // The authored choice: the first row with metadata ("Selected"), else the first row.
-  const selected = Math.max(0, ctx.rows.findIndex((row) => !row.skeleton && row.meta.trim() !== ""));
-  const title = titleLine(ctx, P.titleSize, P.titleMin, inner - (P.bell + 20) * u);
-  const header = P.header * u;
-  const rowHeights = layouts.map((L) => L.height + 2 * P.rowPad * u);
-  const listHeight = rowHeights.reduce((sum, h) => sum + h, 0) + P.rowGap * u * (layouts.length - 1);
-  // The list starts a little under the rule and ends as far from the card's bottom as from its sides (the highlight's inset).
-  const height = (P.padY + P.ruleGap + P.rule + P.listGap + P.inset) * u + header + listHeight;
-  const top = input.centerPx.y - height / 2;
-  const left = cx - width / 2;
-  const right = cx + width / 2;
-  const x1 = left + P.padX * u;
-  const x2 = right - P.padX * u;
-  const s = (offset: number) => (ctx.rtl ? x2 - offset : x1 + offset);
-  const pieces: Piece[] = [];
-  const cardIn = introSpan(ph, 0, 0.22);
-  const card: Move = { pose: { dy: 18 * u, scale: 0.96 }, ease: "outQuint", fadeShare: 0.6 };
-  pieces.push({ id: "card", kind: "shape", z: Z.card, fromMs: cardIn.startMs, toMs: input.toMs, track: moveTrack({ x: cx, y: top + height / 2 }, { move: card, beat: cardIn }, { move: { pose: { scale: 0.96 }, ease: "in", fadeShare: 1 }, beat: ctx.cardOut }), path: roundedRectPath(-width / 2, -height / 2, width, height, P.radius * u), fill: { colour: ctx.panel }, shadows: [softShadow(u, 0.26)] });
-  // Header: the bell disc, then the title.
-  const bellAt = { x: s((P.bell / 2) * u), y: top + P.padY * u + header / 2 };
-  const bellIn = introSpan(ph, 0.14, 0.3);
-  pieces.push(popGlyph(ctx, "bell", Z.glyph, bellAt, ellipsePath(0, 0, (P.bell / 2) * u), ctx.accent, bellIn, ctx.textOut));
-  pieces.push(popGlyph(ctx, "bell:glyph", Z.mark, bellAt, actionGlyph("bell", 34 * u), ctx.accentInk, bellIn, ctx.textOut));
-  if (title) {
-    const tx = ctx.rtl ? x2 - (P.bell + 20) * u - title.line.width : x1 + (P.bell + 20) * u;
-    pieces.push(titlePiece(ctx, title, tx, bellAt.y + (title.block.font.capHeight * title.block.sizePx) / 2, ctx.ink, introSpan(ph, 0.2, 0.32)));
-  }
-  const ruleY = top + P.padY * u + header + P.ruleGap * u;
-  const ruleIn = introSpan(ph, 0.2, 0.34);
-  pieces.push({ id: "rule", kind: "shape", z: Z.rule, fromMs: ruleIn.startMs, toMs: input.toMs, track: { x: [[ruleIn.startMs, ctx.rtl ? x2 : x1]], y: [[ruleIn.startMs, ruleY]], sx: [[ruleIn.startMs, 0], [end(ruleIn), 1, "outQuint"]], o: fadeFrames({ startMs: ruleIn.startMs, durMs: 0 }, ctx.innerOut) }, origin: originFor({ x: ctx.rtl ? x2 : x1, y: ruleY }, { x: x1, y: ruleY }), path: roundedRectPath(0, 0, x2 - x1, P.rule * u, (P.rule / 2) * u), fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.14) } });
-  // Rows.
-  const beats = staggered(ph, layouts.length, 0.28, 0.62, 0.2, 0.1);
-  const tap = introAtMs(ph, 0.84);
-  let cursorTarget = { x: 0, y: 0 };
-  let rowTop = ruleY + (P.rule + P.listGap) * u;
-  layouts.forEach((L, index) => {
-    const h = rowHeights[index]!;
-    const beat = beats[index]!;
-    const m = rowMotion(beat, ctx.textOut);
-    const isSelected = index === selected;
-    const radioAt = { x: ctx.rtl ? x1 + P.radio * u : x2 - P.radio * u, y: rowTop + h / 2 };
-    if (isSelected) {
-      cursorTarget = radioAt;
-      const hi = { x1: left + P.inset * u, x2: right - P.inset * u };
-      const fadeIn = { startMs: tap, durMs: introAtMs(ph, 1) - tap };
-      pieces.push({ id: "highlight", kind: "shape", z: Z.highlight, fromMs: tap, toMs: input.toMs, track: { x: [[tap, (hi.x1 + hi.x2) / 2]], y: [[tap, rowTop + h / 2]], o: fadeFrames(fadeIn, ctx.innerOut) }, path: roundedRectPath(-(hi.x2 - hi.x1) / 2, -h / 2, hi.x2 - hi.x1, h, 22 * u), fill: { colour: mixColour(ctx.panel, ctx.accent, 0.22) } });
-    }
-    const drawn = drawRow(ctx, isSelected ? { ...L, ink: { ...L.ink, meta: ctx.accent } } : L, { x1: ctx.rtl ? x1 + radioRoom : x1, x2: ctx.rtl ? x2 : x2 - radioRoom, top: rowTop + P.rowPad * u }, m, `option:${index}`);
-    pieces.push(...rowPieces(drawn, m));
-    const ringIn = sub(beat, 0.4, 0.9);
-    pieces.push(popGlyph(ctx, `option:${index}:radio`, Z.glyph, radioAt, [...ellipsePath(0, 0, P.radio * u), ...reversedPath(ellipsePath(0, 0, P.radio * u - 3.5 * u))], neutralTrack(ctx.panel, ctx.ink, 0.34), ringIn, ctx.textOut));
-    if (isSelected) {
-      const checkIn = { startMs: tap, durMs: introAtMs(ph, 1) - tap };
-      pieces.push(popGlyph(ctx, "choice", Z.glyph, radioAt, ellipsePath(0, 0, P.radio * u), ctx.accent, checkIn, ctx.textOut));
-      pieces.push(popGlyph(ctx, "choice:check", Z.mark, radioAt, icon("check", 24 * u).body, ctx.accentInk, checkIn, ctx.textOut));
-    }
-    rowTop += h + P.rowGap * u;
-  });
-  // The cursor glides in from beyond the card's end edge and taps the chosen radio, then rests on it.
-  const size = P.cursor * u;
-  const tip = { x: cursorTarget.x + (ctx.rtl ? -9 : 9) * u, y: cursorTarget.y + 9 * u };
-  const startAt = { x: tip.x + (ctx.rtl ? -130 : 130) * u, y: tip.y + 90 * u };
-  const appear = introSpan(ph, 0.6, 0.66);
-  const glide = introSpan(ph, 0.62, 0.8);
-  const press: Frames = [[appear.startMs, 0], [end(appear), 1, "outBack"], [introAtMs(ph, 0.8), 1], [tap, 0.86, "out"], [introAtMs(ph, 0.94), 1, "outBack"], [ctx.textOut.startMs, 1], [end(ctx.textOut), 0, "in"]];
-  pieces.push({
-    id: "cursor",
-    kind: "shape",
-    z: Z.cursor,
-    fromMs: appear.startMs,
-    toMs: input.toMs,
-    track: { x: [[glide.startMs, startAt.x], [end(glide), tip.x, "outQuint"]], y: [[glide.startMs, startAt.y], [end(glide), tip.y, "outQuint"]], sx: press, sy: press },
-    path: ctx.rtl ? mirrorX(cursorPath(size)) : cursorPath(size),
-    fill: { colour: ctx.ink },
-    stroke: { widthPx: size * 0.07, colour: ctx.panel },
-  });
-  return finish(ctx, pieces);
-}
-
-const introAtMs = (ph: Phases, fraction: number) => ph.fromMs + ph.introMs * fraction;
 
 // ─── Live comment stack ─────────────────────────────────────────────────────
 
@@ -730,356 +508,13 @@ function liveCommentStack(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Saved comment window ───────────────────────────────────────────────────
 
-const LEAD_ROW: RowStyle = { avatar: 72, avatarGap: 20, sender: 32, senderMin: 25, meta: 24, metaMin: 19, body: 34, bodyMin: 27, lines: 3, lineHeight: 1.24, lineGap: 8 };
 const REPLY_ROW: RowStyle = { avatar: 46, avatarGap: 16, sender: 26, senderMin: 21, meta: 21, metaMin: 18, body: 28, bodyMin: 23, lines: 2, lineHeight: 1.2, lineGap: 4 };
-const WINDOW = { width: 780, radius: 30, bar: 70, dot: 7, dotGap: 22, padX: 32, padTop: 28, padBottom: 30, leadGap: 24, replyGap: 14, indent: 76, subPadX: 22, subPadY: 18, subRadius: 22, line: 4, titleSize: 26, titleMin: 20, mark: 30 } as const;
-
-/** A window opens from its title bar, the lead comment fills it, then two smaller connected replies join in soft plates. */
-function savedCommentWindow(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, TIMING.saved);
-  const { u, ph } = ctx;
-  const W = WINDOW;
-  const cx = input.centerPx.x;
-  const width = W.width * u;
-  const inner = width - 2 * W.padX * u;
-  const [leadRow, ...replyRows] = ctx.rows;
-  const lead = layoutRow(ctx, leadRow!, LEAD_ROW, inner, { avatarFill: ctx.accent });
-  const replyWidth = inner - W.indent * u;
-  const replies = replyRows.map((row) => layoutRow(ctx, row, REPLY_ROW, replyWidth - 2 * W.subPadX * u));
-  const replyHeights = replies.map((L) => L.height + 2 * W.subPadY * u);
-  const repliesHeight = replyHeights.reduce((sum, h) => sum + h, 0) + W.replyGap * u * Math.max(0, replies.length - 1);
-  const bar = W.bar * u;
-  const height = bar + W.padTop * u + lead.height + (replies.length > 0 ? W.leadGap * u + repliesHeight : 0) + W.padBottom * u;
-  const top = input.centerPx.y - height / 2;
-  const left = cx - width / 2;
-  const right = cx + width / 2;
-  const x1 = left + W.padX * u;
-  const x2 = right - W.padX * u;
-  const s = (offset: number) => (ctx.rtl ? x2 - offset : x1 + offset);
-  const pieces: Piece[] = [];
-  // The card shows its title bar first, then opens downward.
-  const cardIn = introSpan(ph, 0, 0.14);
-  const open = introSpan(ph, 0.16, 0.4);
-  pieces.push({
-    id: "card",
-    kind: "shape",
-    z: Z.card,
-    fromMs: cardIn.startMs,
-    toMs: input.toMs,
-    track: { x: [[cardIn.startMs, cx]], y: [[cardIn.startMs, top + height / 2]], o: fadeFrames(cardIn, ctx.cardOut) },
-    path: roundedRectPath(-width / 2, -height / 2, width, height, W.radius * u),
-    fill: { colour: ctx.panel },
-    clip: dropClip({ x1: left - 80 * u, y1: top - 80 * u, x2: right + 80 * u }, cardIn.startMs, [[open.startMs, top + bar], [end(open), top + height + 80 * u, "inOut"]]),
-  });
-  const barIn = introSpan(ph, 0.14, 0.24);
-  pieces.push({ id: "bar", kind: "shape", z: Z.bar, fromMs: barIn.startMs, toMs: input.toMs, track: { x: [[barIn.startMs, cx]], y: [[barIn.startMs, top + bar / 2]], o: fadeFrames(barIn, ctx.innerOut) }, path: roundedRectPath(-width / 2, -bar / 2, width, bar, [W.radius * u, W.radius * u, 0, 0]), fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.08) } });
-  const chromeIn = introSpan(ph, 0.24, 0.4);
-  const dots = [0, 1, 2].flatMap((index) => translate(dotPath(W.dot * u), (ctx.rtl ? -1 : 1) * index * W.dotGap * u, 0));
-  pieces.push(popGlyph(ctx, "bar:dots", Z.glyph, { x: s(W.dot * u), y: top + bar / 2 }, dots, neutralTrack(ctx.panel, ctx.ink, 0.3), sub(chromeIn, 0, 0.6), ctx.textOut));
-  const markAt = { x: ctx.rtl ? x1 + (W.mark / 2) * u : x2 - (W.mark / 2) * u, y: top + bar / 2 };
-  pieces.push(popGlyph(ctx, "bar:bookmark", Z.glyph, markAt, actionGlyph("bookmark", W.mark * u), ctx.accent, sub(chromeIn, 0.3, 1), ctx.textOut));
-  const titleX = (W.dot * 2 + W.dotGap * 2 + 22) * u;
-  const title = titleLine(ctx, W.titleSize, W.titleMin, inner - titleX - (W.mark + 20) * u);
-  if (title) pieces.push(titlePiece(ctx, title, ctx.rtl ? x2 - titleX - title.line.width : x1 + titleX, top + bar / 2 + (title.block.font.capHeight * title.block.sizePx) / 2, ctx.ink, sub(chromeIn, 0.2, 0.8)));
-  // The lead comment.
-  const leadTop = top + bar + W.padTop * u;
-  const leadM = rowMotion(introSpan(ph, 0.38, 0.62), ctx.textOut);
-  pieces.push(...rowPieces(drawRow(ctx, lead, { x1, x2, top: leadTop }, leadM, "lead"), leadM));
-  // Replies in soft plates, joined to the lead avatar by one connector.
-  if (replies.length > 0) {
-    const avatarX = s((LEAD_ROW.avatar / 2) * u);
-    const lineTop = leadTop + LEAD_ROW.avatar * u + 8 * u;
-    const px1 = ctx.rtl ? x1 : x1 + W.indent * u;
-    const px2 = ctx.rtl ? x2 - W.indent * u : x2;
-    const beats = staggered(ph, replies.length, 0.64, 1, 0.24, 0.14);
-    let replyTop = leadTop + lead.height + W.leadGap * u;
-    const stubs: { y: number }[] = [];
-    replies.forEach((L, index) => {
-      const h = replyHeights[index]!;
-      const beat = beats[index]!;
-      const plateIn = sub(beat, 0, 0.4);
-      const pcx = (px1 + px2) / 2;
-      pieces.push({ id: `reply:${index}:plate`, kind: "shape", z: Z.plate, fromMs: plateIn.startMs, toMs: input.toMs, track: { x: [[plateIn.startMs, pcx]], y: [[plateIn.startMs, replyTop + h / 2]], o: fadeFrames(plateIn, ctx.innerOut) }, path: roundedRectPath(-(px2 - px1) / 2, -h / 2, px2 - px1, h, W.subRadius * u), fill: { colour: ctx.soft } });
-      const m = rowMotion(beat, ctx.textOut, { avatar: [0.35, 0.8], text: [0.4, 1] });
-      pieces.push(...rowPieces(drawRow(ctx, L, { x1: px1 + W.subPadX * u, x2: px2 - W.subPadX * u, top: replyTop + W.subPadY * u }, m, `reply:${index}`), m));
-      stubs.push({ y: replyTop + h / 2 });
-      replyTop += h + W.replyGap * u;
-    });
-    const lineW = W.line * u;
-    const lastY = stubs[stubs.length - 1]!.y;
-    const plateEdge = ctx.rtl ? px2 : px1;
-    const stubLen = Math.abs(plateEdge - avatarX);
-    const path = [
-      ...roundedRectPath(-lineW / 2, 0, lineW, lastY - lineTop + lineW / 2, lineW / 2),
-      ...stubs.flatMap((stub) => roundedRectPath(ctx.rtl ? -stubLen : -lineW / 2, stub.y - lineTop - lineW / 2, stubLen + lineW / 2, lineW, lineW / 2)),
-    ];
-    const grow = introSpan(ph, 0.6, 0.8);
-    pieces.push({ id: "connector", kind: "shape", z: Z.rule, fromMs: grow.startMs, toMs: end(ctx.innerOut), track: { x: [[grow.startMs, avatarX]], y: [[grow.startMs, lineTop]] }, path, fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.22) }, clip: dropClip({ x1: Math.min(avatarX, plateEdge) - 10 * u, y1: lineTop - 2 * u, x2: Math.max(avatarX, plateEdge) + 10 * u }, grow.startMs, [[grow.startMs, lineTop - 2 * u], [end(grow), lastY + 10 * u, "inOut"], [ctx.innerOut.startMs, lastY + 10 * u], [end(ctx.innerOut), lineTop - 2 * u, "in"]]) });
-  }
-  return finish(ctx, pieces);
-}
 
 // ─── Pinned comment card ────────────────────────────────────────────────────
 
-const PINNED = { width: 760, radius: 30, padX: 32, padTop: 30, padBottom: 30, labelSize: 24, labelMin: 19, labelGap: 18, pin: 34, replyIndent: 64, replyPadX: 26, replyPadY: 20, replyRadius: 26, gap: 14, line: 6 } as const;
-
-/** A pin drops onto the lead comment card; two reply rows extend beneath it and the metadata fades in last. */
-function pinnedCommentCard(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, TIMING.pinned);
-  const { u, ph } = ctx;
-  const P = PINNED;
-  const cx = input.centerPx.x;
-  const width = P.width * u;
-  const inner = width - 2 * P.padX * u;
-  const [leadRow, ...replyRows] = ctx.rows;
-  // The label leaves room for the pin badge at the card's end corner.
-  const label = titleLine(ctx, P.labelSize, P.labelMin, inner - (P.pin * 2 + 24) * u);
-  const labelH = label ? label.block.font.capHeight * label.block.sizePx + 0.24 * label.block.sizePx : 0;
-  const lead = layoutRow(ctx, leadRow!, LEAD_ROW, inner, { avatarFill: ctx.accent });
-  const cardH = (P.padTop + P.padBottom) * u + (label ? labelH + P.labelGap * u : 0) + lead.height;
-  const replyWidth = width - P.replyIndent * u;
-  const replies = replyRows.map((row) => layoutRow(ctx, row, REPLY_ROW, replyWidth - 2 * P.replyPadX * u));
-  const replyHeights = replies.map((L) => L.height + 2 * P.replyPadY * u);
-  const total = cardH + replyHeights.reduce((sum, h) => sum + h + P.gap * u, 0);
-  const top = input.centerPx.y - total / 2 + (P.pin * u) / 2;
-  const left = cx - width / 2;
-  const right = cx + width / 2;
-  const x1 = left + P.padX * u;
-  const x2 = right - P.padX * u;
-  const pieces: Piece[] = [];
-  const cardIn = introSpan(ph, 0, 0.2);
-  pieces.push({ id: "card", kind: "shape", z: Z.plate, fromMs: cardIn.startMs, toMs: input.toMs, track: moveTrack({ x: cx, y: top + cardH / 2 }, { move: { pose: { dy: 16 * u }, ease: "outQuint", fadeShare: 0.6 }, beat: cardIn }, { move: fadeOnly, beat: ctx.cardOut }), path: roundedRectPath(-width / 2, -cardH / 2, width, cardH, P.radius * u), fill: { colour: ctx.panel } });
-  // The pin drops onto the end corner, opaque all the way (it crosses the card's edge).
-  const pinAt = { x: ctx.rtl ? left + 70 * u : right - 70 * u, y: top };
-  const drop = introSpan(ph, 0.16, 0.4);
-  const dropY: Frames = [[drop.startMs, pinAt.y - 70 * u], [end(drop), pinAt.y, "outBack"]];
-  const pinScale = popFrames(sub(drop, 0, 0.6), ctx.textOut, 0.4);
-  pieces.push({ id: "pin", kind: "shape", z: Z.glyph, fromMs: drop.startMs, toMs: input.toMs, track: { x: [[drop.startMs, pinAt.x]], y: dropY, sx: pinScale, sy: pinScale }, path: ellipsePath(0, 0, P.pin * u), fill: { colour: ctx.accent } });
-  pieces.push({ id: "pin:glyph", kind: "shape", z: Z.mark, fromMs: drop.startMs, toMs: input.toMs, track: { x: [[drop.startMs, pinAt.x]], y: dropY, sx: pinScale, sy: pinScale, rz: [[drop.startMs, ctx.rtl ? -30 : 30]] }, path: pinGlyph(36 * u), fill: { colour: ctx.accentInk } });
-  let contentTop = top + P.padTop * u;
-  if (label) {
-    const tx = ctx.rtl ? x2 - label.line.width : x1;
-    pieces.push(titlePiece(ctx, label, tx, contentTop + label.block.font.capHeight * label.block.sizePx, ctx.accent, introSpan(ph, 0.24, 0.34)));
-    contentTop += labelH + P.labelGap * u;
-  }
-  const metaLast = introSpan(ph, 0.86, 1);
-  const isMeta = (entry: TextEntry) => entry.part === "meta";
-  const leadM = rowMotion(introSpan(ph, 0.3, 0.56), ctx.textOut);
-  pieces.push(...rowPieces(drawRow(ctx, lead, { x1, x2, top: contentTop }, leadM, "lead"), leadM, { beat: metaLast, test: isMeta }));
-  // Replies extend beneath, joined by a connector down the start side.
-  if (replies.length > 0) {
-    const rx1 = ctx.rtl ? left : left + P.replyIndent * u;
-    const rx2 = ctx.rtl ? right - P.replyIndent * u : right;
-    const lineX = ctx.rtl ? right - 30 * u : left + 30 * u;
-    const beats = staggered(ph, replies.length, 0.54, 0.86, 0.24, 0.12);
-    let replyTop = top + cardH + P.gap * u;
-    const stubs: number[] = [];
-    replies.forEach((L, index) => {
-      const h = replyHeights[index]!;
-      const beat = beats[index]!;
-      const unfold = sub(beat, 0, 0.5);
-      const rcx = (rx1 + rx2) / 2;
-      pieces.push({ id: `reply:${index}:plate`, kind: "shape", z: Z.plate, fromMs: unfold.startMs, toMs: end(ctx.innerOut), track: { x: [[unfold.startMs, rcx]], y: [[unfold.startMs, replyTop + h / 2]] }, path: roundedRectPath(-(rx2 - rx1) / 2, -h / 2, rx2 - rx1, h, P.replyRadius * u), fill: { colour: ctx.panel }, clip: dropClip({ x1: rx1 - 2 * u, y1: replyTop - 2 * u, x2: rx2 + 2 * u }, unfold.startMs, [[unfold.startMs, replyTop - 2 * u], [end(unfold), replyTop + h + 2 * u, "outQuint"], [ctx.innerOut.startMs, replyTop + h + 2 * u], [end(ctx.innerOut), replyTop - 2 * u, "in"]]) });
-      const m = rowMotion(beat, ctx.textOut, { avatar: [0.45, 0.85], text: [0.5, 1] });
-      pieces.push(...rowPieces(drawRow(ctx, L, { x1: rx1 + P.replyPadX * u, x2: rx2 - P.replyPadX * u, top: replyTop + P.replyPadY * u }, m, `reply:${index}`), m, { beat: metaLast, test: isMeta }));
-      stubs.push(replyTop + h / 2);
-      replyTop += h + P.gap * u;
-    });
-    const lineW = P.line * u;
-    const lineTop = top + cardH - 2 * u;
-    const lastY = stubs[stubs.length - 1]!;
-    const edge = ctx.rtl ? rx2 : rx1;
-    const stubLen = Math.abs(edge - lineX) + 2 * u;
-    const path = [
-      ...roundedRectPath(-lineW / 2, 0, lineW, lastY - lineTop + lineW / 2, lineW / 2),
-      ...stubs.flatMap((y) => roundedRectPath(ctx.rtl ? -stubLen : -lineW / 2, y - lineTop - lineW / 2, stubLen + lineW / 2, lineW, lineW / 2)),
-    ];
-    const grow = introSpan(ph, 0.5, 0.72);
-    pieces.push({ id: "connector", kind: "shape", z: Z.plate, fromMs: grow.startMs, toMs: end(ctx.innerOut), track: { x: [[grow.startMs, lineX]], y: [[grow.startMs, lineTop]] }, path, fill: { colour: ctx.panel }, clip: dropClip({ x1: Math.min(lineX, edge) - 10 * u, y1: lineTop, x2: Math.max(lineX, edge) + 10 * u }, grow.startMs, [[grow.startMs, lineTop], [end(grow), lastY + 10 * u, "outQuint"], [ctx.innerOut.startMs, lastY + 10 * u], [end(ctx.innerOut), lineTop, "in"]]) });
-  }
-  return finish(ctx, pieces);
-}
-
-/** A push pin `size` tall, centred on (0, 0): head, body, flange and needle, as touching parts of one path. */
-function pinGlyph(size: number): PathCmd[] {
-  const k = size / 24;
-  const at = (points: readonly (readonly [number, number])[]) => polygonPath(points.map(([x, y]) => [x * k, y * k] as const));
-  return [
-    ...roundedRectPath(-5.4 * k, -10.5 * k, 10.8 * k, 3.4 * k, 1.6 * k),
-    ...at([[-3.4, -7.1], [3.4, -7.1], [4.4, 0.4], [-4.4, 0.4]]),
-    ...roundedRectPath(-7.6 * k, 0.4 * k, 15.2 * k, 3 * k, 1.5 * k),
-    ...at([[-1, 3.4], [1, 3.4], [0.25, 11], [-0.25, 11]]),
-  ];
-}
-
 // ─── New message banner ─────────────────────────────────────────────────────
 
-const BANNER_ROW: RowStyle = { avatar: 72, avatarGap: 20, sender: 32, senderMin: 25, meta: 22, metaMin: 18, body: 30, bodyMin: 24, lines: 2, lineHeight: 1.22, lineGap: 6 };
-const COMPACT_ROW: RowStyle = { avatar: 48, avatarGap: 16, sender: 26, senderMin: 21, meta: 21, metaMin: 18, body: 26, bodyMin: 22, lines: 1, lineHeight: 1.2, lineGap: 4 };
-const BANNER = { width: 820, radius: 40, padX: 30, padY: 26, app: 40, header: 40, headerGap: 18, titleSize: 24, titleMin: 19, metaSize: 22, unread: 8, compact: [780, 740], compactPadX: 26, compactPadY: 18, compactRadius: 30, gap: 12 } as const;
-
-/** A wide push banner slides down from its top edge, then two compact message rows unfold beneath it. */
-function newMessageBanner(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, TIMING.banner);
-  const { u, ph, input: inp } = ctx;
-  const B = BANNER;
-  const cx = input.centerPx.x;
-  const width = B.width * u;
-  const inner = width - 2 * B.padX * u;
-  const [leadRow, ...restRows] = ctx.rows;
-  // The lead's metadata sits at the header's end; the unread dot follows its sender.
-  const meta = textBlock({ text: leadRow!.skeleton ? "" : leadRow!.meta, font: ctx.faces.body, sizePx: B.metaSize * u, minSizePx: 18 * u, maxWidth: inner * 0.3 }, inp.measure);
-  const metaLine = meta.lines[0];
-  const title = titleLine(ctx, B.titleSize, B.titleMin, inner - (B.app + 14) * u - (metaLine ? metaLine.width + 20 * u : 0));
-  const lead = layoutRow(ctx, leadRow!, BANNER_ROW, inner - (B.unread * 2 + 14) * u, { meta: false, avatarFill: ctx.accent });
-  const bannerH = 2 * B.padY * u + B.header * u + B.headerGap * u + lead.height;
-  const compacts = restRows.map((row, index) => layoutRow(ctx, row, COMPACT_ROW, (B.compact[index] ?? B.compact[1]) * u - 2 * B.compactPadX * u));
-  const compactHeights = compacts.map((L) => L.height + 2 * B.compactPadY * u);
-  const total = bannerH + compactHeights.reduce((sum, h) => sum + h + B.gap * u, 0);
-  const top = input.centerPx.y - total / 2;
-  const left = cx - width / 2;
-  const x1 = left + B.padX * u;
-  const x2 = left + width - B.padX * u;
-  const s = (offset: number) => (ctx.rtl ? x2 - offset : x1 + offset);
-  const pieces: Piece[] = [];
-  // Slides down from above with one small overshoot; leaves upward.
-  const slide = introSpan(ph, 0, 0.3);
-  const banner = moveTrack({ x: cx, y: top + bannerH / 2 }, { move: { pose: { dy: -50 * u }, ease: "outBack", fadeShare: 0.55 }, beat: slide }, { move: { pose: { dy: -40 * u }, ease: "in", fadeShare: 1 }, beat: ctx.cardOut });
-  pieces.push({ id: "banner", kind: "shape", z: Z.plate, fromMs: slide.startMs, toMs: input.toMs, track: banner, path: roundedRectPath(-width / 2, -bannerH / 2, width, bannerH, B.radius * u), fill: { colour: ctx.panel } });
-  const headerY = top + B.padY * u + (B.header * u) / 2;
-  const appIn = introSpan(ph, 0.22, 0.38);
-  const appAt = { x: s((B.app / 2) * u), y: headerY };
-  pieces.push(popGlyph(ctx, "app", Z.glyph, appAt, roundedRectPath((-B.app / 2) * u, (-B.app / 2) * u, B.app * u, B.app * u, 11 * u), ctx.accent, appIn, ctx.textOut));
-  pieces.push(popGlyph(ctx, "app:glyph", Z.mark, appAt, icon("comment", 24 * u).body, ctx.accentInk, appIn, ctx.textOut));
-  const headerText: { piece: Piece; fadeIn: Beat }[] = [];
-  const headerFade = introSpan(ph, 0.26, 0.4);
-  if (title) {
-    const tx = ctx.rtl ? x2 - (B.app + 14) * u - title.line.width : x1 + (B.app + 14) * u;
-    headerText.push({ piece: blockTextPiece(title.block, { id: "title", z: Z.text, fromMs: headerFade.startMs, toMs: input.toMs, text: title.line.text, fill: mutedText(ctx.ink, ctx.panel, 0.2), anchor: "baseline-left", track: { x: [[headerFade.startMs, tx]], y: [[headerFade.startMs, headerY + (title.block.font.capHeight * title.block.sizePx) / 2]] }, language: inp.language }), fadeIn: headerFade });
-  }
-  if (metaLine) {
-    const mx = ctx.rtl ? x1 : x2 - metaLine.width;
-    headerText.push({ piece: blockTextPiece(meta, { id: "lead:meta", z: Z.text, fromMs: headerFade.startMs, toMs: input.toMs, text: metaLine.text, fill: ctx.muted, anchor: "baseline-left", track: { x: [[headerFade.startMs, mx]], y: [[headerFade.startMs, headerY + (meta.font.capHeight * meta.sizePx) / 2]] }, language: inp.language }), fadeIn: headerFade });
-  }
-  const headerShares = shares(headerFade, headerText.length);
-  pieces.push(...inOrder(headerText.map((entry, index) => ({ ...entry, fadeIn: headerShares[index]! })), ctx.textOut));
-  const rowTop = top + B.padY * u + B.header * u + B.headerGap * u;
-  const leadM = rowMotion(introSpan(ph, 0.3, 0.58), ctx.textOut);
-  const drawn = drawRow(ctx, lead, { x1: ctx.rtl ? x1 + (B.unread * 2 + 14) * u : x1, x2: ctx.rtl ? x2 : x2 - (B.unread * 2 + 14) * u, top: rowTop }, leadM, "lead");
-  pieces.push(...rowPieces(drawn, leadM));
-  const unreadAt = { x: ctx.rtl ? x1 + B.unread * u : x2 - B.unread * u, y: rowTop + (lead.sender.lines.length > 0 ? (lead.height - lead.textHeight) / 2 + lead.baseline - (lead.sender.font.capHeight * lead.sender.sizePx) / 2 : lead.height / 2) };
-  pieces.push(popGlyph(ctx, "unread", Z.glyph, unreadAt, dotPath(B.unread * u), ctx.accent, introSpan(ph, 0.5, 0.64), ctx.textOut));
-  // Compact rows unfold beneath, one after the other.
-  const beats = staggered(ph, compacts.length, 0.56, 1, 0.3, 0.14);
-  let compactTop = top + bannerH + B.gap * u;
-  compacts.forEach((L, index) => {
-    const h = compactHeights[index]!;
-    const w = (B.compact[index] ?? B.compact[1]) * u;
-    const beat = beats[index]!;
-    const unfold = sub(beat, 0, 0.5);
-    pieces.push({ id: `compact:${index}:plate`, kind: "shape", z: Z.plate, fromMs: unfold.startMs, toMs: end(ctx.innerOut), track: { x: [[unfold.startMs, cx]], y: [[unfold.startMs, compactTop + h / 2]] }, path: roundedRectPath(-w / 2, -h / 2, w, h, B.compactRadius * u), fill: { colour: ctx.panel }, clip: dropClip({ x1: cx - w / 2 - 2 * u, y1: compactTop - 2 * u, x2: cx + w / 2 + 2 * u }, unfold.startMs, [[unfold.startMs, compactTop - 2 * u], [end(unfold), compactTop + h + 2 * u, "outQuint"], [ctx.innerOut.startMs, compactTop + h + 2 * u], [end(ctx.innerOut), compactTop - 2 * u, "in"]]) });
-    const m = rowMotion(beat, ctx.textOut, { avatar: [0.42, 0.85], text: [0.5, 1] });
-    pieces.push(...rowPieces(drawRow(ctx, L, { x1: cx - w / 2 + B.compactPadX * u, x2: cx + w / 2 - B.compactPadX * u, top: compactTop + B.compactPadY * u }, m, `compact:${index}`), m));
-    compactTop += h + B.gap * u;
-  });
-  return finish(ctx, pieces);
-}
-
 // ─── Incoming guest call ────────────────────────────────────────────────────
-
-const CALL_ROW: RowStyle = { avatar: 48, avatarGap: 16, sender: 26, senderMin: 21, meta: 21, metaMin: 18, body: 28, bodyMin: 23, lines: 2, lineHeight: 1.2, lineGap: 4 };
-const CALL = { width: 760, radius: 44, padX: 34, padTop: 34, padBottom: 32, avatar: 108, avatarGap: 24, nameSize: 40, nameMin: 30, labelSize: 26, labelMin: 20, labelGap: 12, disc: 76, ruleGap: 26, rule: 2, rowGap: 18 } as const;
-
-/** A call-style header reveals the caller and a call glyph with ringing arcs; the three messages open beneath as the call's context. */
-function incomingGuestCall(input: GraphicBuildInput): GraphicBuildResult {
-  const ctx = context(input, TIMING.call);
-  const { u, ph } = ctx;
-  const C = CALL;
-  const { measure, language } = input;
-  const cx = input.centerPx.x;
-  const width = C.width * u;
-  const inner = width - 2 * C.padX * u;
-  const caller = ctx.rows[0]!;
-  // Clear of the call disc and its ringing arcs.
-  const textRoom = inner - (C.avatar + C.avatarGap) * u - (C.disc + 56) * u;
-  const name = textBlock({ text: caller.skeleton ? "" : caller.sender, font: ctx.faces.sender, sizePx: C.nameSize * u, minSizePx: C.nameMin * u, maxWidth: textRoom }, measure);
-  const label = textBlock({ text: ctx.title, font: ctx.faces.body, sizePx: C.labelSize * u, minSizePx: C.labelMin * u, maxWidth: textRoom }, measure);
-  const header = C.avatar * u;
-  // The thread: the caller's own message (identity already in the header), then the others with avatars.
-  const thread = ctx.rows
-    .map((row, index) => layoutRow(ctx, row, CALL_ROW, inner, index === 0 ? { avatar: "space", sender: false } : {}))
-    .filter((L) => L.height > 0);
-  const threadH = thread.reduce((sum, L) => sum + L.height, 0) + C.rowGap * u * Math.max(0, thread.length - 1);
-  const height = (C.padTop + C.padBottom) * u + header + (thread.length > 0 ? (2 * C.ruleGap + C.rule) * u + threadH : 0);
-  const top = input.centerPx.y - height / 2;
-  const left = cx - width / 2;
-  const right = cx + width / 2;
-  const x1 = left + C.padX * u;
-  const x2 = right - C.padX * u;
-  const s = (offset: number) => (ctx.rtl ? x2 - offset : x1 + offset);
-  const pieces: Piece[] = [];
-  const cardIn = introSpan(ph, 0, 0.22);
-  pieces.push({ id: "card", kind: "shape", z: Z.card, fromMs: cardIn.startMs, toMs: input.toMs, track: moveTrack({ x: cx, y: top + height / 2 }, { move: { pose: { scale: 0.86 }, ease: "outQuint", fadeShare: 0.6 }, beat: cardIn }, { move: { pose: { scale: 0.92 }, ease: "in", fadeShare: 1 }, beat: ctx.cardOut }), path: roundedRectPath(-width / 2, -height / 2, width, height, C.radius * u), fill: { colour: ctx.panel }, shadows: [softShadow(u, 0.26)] });
-  const headerY = top + C.padTop * u + header / 2;
-  const avatarAt = { x: s(header / 2), y: headerY };
-  const avatarScale = popFrames(introSpan(ph, 0.18, 0.4), ctx.textOut);
-  pieces.push(...avatarDisc(ctx, "caller:avatar", caller, avatarAt, header, ctx.accent, { x: [[introAtMs(ph, 0.18), avatarAt.x]], y: [[introAtMs(ph, 0.18), avatarAt.y]], sx: avatarScale, sy: avatarScale }, introAtMs(ph, 0.18)));
-  // Name over the call label, centred on the avatar.
-  const nameLine = name.lines[0];
-  const labelLine = label.lines[0];
-  const nameH = nameLine ? name.font.capHeight * name.sizePx : 0;
-  const labelH = labelLine ? label.font.capHeight * label.sizePx : 0;
-  const stackH = nameH + labelH + (nameLine && labelLine ? C.labelGap * u + 0.24 * name.sizePx : 0);
-  const textX = (width: number) => (ctx.rtl ? x2 - header - C.avatarGap * u - width : x1 + header + C.avatarGap * u);
-  const idFade = introSpan(ph, 0.26, 0.44);
-  const identity: { piece: Piece; fadeIn: Beat }[] = [];
-  if (nameLine) identity.push({ piece: blockTextPiece(name, { id: "caller:name", z: Z.text, fromMs: idFade.startMs, toMs: input.toMs, text: nameLine.text, fill: ctx.ink, anchor: "baseline-left", track: { x: [[idFade.startMs, textX(nameLine.width)]], y: [[idFade.startMs, headerY - stackH / 2 + nameH]] }, language }), fadeIn: idFade });
-  if (labelLine) identity.push({ piece: blockTextPiece(label, { id: "title", z: Z.text, fromMs: idFade.startMs, toMs: input.toMs, text: labelLine.text, fill: ctx.muted, anchor: "baseline-left", track: { x: [[idFade.startMs, textX(labelLine.width)]], y: [[idFade.startMs, headerY + stackH / 2]] }, language }), fadeIn: idFade });
-  const idShares = shares(idFade, identity.length);
-  pieces.push(...inOrder(identity.map((entry, index) => ({ ...entry, fadeIn: idShares[index]! })), ctx.textOut));
-  // The call disc with its handset, then two ringing arcs.
-  const discAt = { x: ctx.rtl ? x1 + (C.disc / 2) * u : x2 - (C.disc / 2) * u, y: headerY };
-  const discIn = introSpan(ph, 0.3, 0.46);
-  pieces.push(popGlyph(ctx, "call", Z.glyph, discAt, ellipsePath(0, 0, (C.disc / 2) * u), ctx.accent, discIn, ctx.textOut));
-  pieces.push(popGlyph(ctx, "call:glyph", Z.mark, discAt, ctx.rtl ? mirrorX(handsetGlyph(38 * u)) : handsetGlyph(38 * u), ctx.accentInk, discIn, ctx.textOut));
-  const arcs = bellRingArcs(124 * u);
-  const arcsIn = introSpan(ph, 0.44, 0.58);
-  for (const [key, path] of [["left", arcs.left], ["right", arcs.right]] as const) {
-    const scale = popFrames(arcsIn, ctx.textOut, 0.7, "out");
-    pieces.push({ id: `call:ring:${key}`, kind: "shape", z: Z.glyph, fromMs: arcsIn.startMs, toMs: input.toMs, track: { x: [[arcsIn.startMs, discAt.x]], y: [[arcsIn.startMs, discAt.y]], sx: scale, sy: scale }, path, stroke: { widthPx: 4.5 * u, colour: ctx.accent } });
-  }
-  if (thread.length > 0) {
-    const ruleY = top + C.padTop * u + header + C.ruleGap * u;
-    const ruleIn = introSpan(ph, 0.44, 0.58);
-    pieces.push({ id: "rule", kind: "shape", z: Z.rule, fromMs: ruleIn.startMs, toMs: input.toMs, track: { x: [[ruleIn.startMs, cx]], y: [[ruleIn.startMs, ruleY]], sx: [[ruleIn.startMs, 0], [end(ruleIn), 1, "outQuint"]], o: fadeFrames({ startMs: ruleIn.startMs, durMs: 0 }, ctx.innerOut) }, path: roundedRectPath(-inner / 2, 0, inner, C.rule * u, (C.rule / 2) * u), fill: { colour: neutralTrack(ctx.panel, ctx.ink, 0.14) } });
-    const beats = staggered(ph, thread.length, 0.52, 1, 0.24, 0.16);
-    let rowTop = ruleY + (C.rule + C.ruleGap) * u;
-    thread.forEach((L, index) => {
-      const m = rowMotion(beats[index]!, ctx.textOut);
-      pieces.push(...rowPieces(drawRow(ctx, L, { x1, x2, top: rowTop }, m, `thread:${index}`), m));
-      rowTop += L.height + C.rowGap * u;
-    });
-  }
-  return finish(ctx, pieces);
-}
-
-/** A telephone handset `size` across, centred on (0, 0): a bowed grip that thickens into ear and mouth pads, one closed outline. */
-function handsetGlyph(size: number): PathCmd[] {
-  const k = size / 24;
-  const centre = { x: 4.2, y: -4.2 };
-  const from = 85;
-  const to = 185;
-  const steps = 24;
-  const radius = 10.6;
-  const thickness = (t: number) => 3 + 4.6 * Math.max(0, 1 - Math.min(t, 1 - t) / 0.24) ** 0.6;
-  const at = (t: number, r: number): [number, number] => {
-    const a = ((from + (to - from) * t) * Math.PI) / 180;
-    return [(centre.x + r * Math.cos(a)) * k, (centre.y + r * Math.sin(a)) * k];
-  };
-  const outer = Array.from({ length: steps + 1 }, (_, index) => at(index / steps, radius + thickness(index / steps) / 2));
-  const innerSide = Array.from({ length: steps + 1 }, (_, index) => at(1 - index / steps, radius - thickness(1 - index / steps) / 2));
-  return polygonPath([...outer, ...innerSide]);
-}
 
 // ─── Comment speech hook ────────────────────────────────────────────────────
 
@@ -1248,26 +683,14 @@ function discussionCard(input: GraphicBuildInput): GraphicBuildResult {
 
 /** Each template's intro and outro (its `phases` timing). */
 export const NOTIFICATION_STACK_TIMING: Readonly<Record<string, { readonly introMs: number; readonly outroMs: number }>> = {
-  "notification-stack-three-incoming-notes": TIMING.notes,
-  "notification-stack-notify-preferences": TIMING.preferences,
   "notification-stack-live-comment-stack": TIMING.live,
-  "notification-stack-saved-comment-window": TIMING.saved,
-  "notification-stack-pinned-comment-card": TIMING.pinned,
-  "notification-stack-new-message-banner": TIMING.banner,
-  "notification-stack-incoming-guest-call": TIMING.call,
   "notification-stack-comment-speech-hook": TIMING.hook,
   "notification-stack-discussion-card": TIMING.discussion,
 };
 
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
-  "notification-stack-three-incoming-notes": threeIncomingNotes,
-  "notification-stack-notify-preferences": notifyPreferences,
   "notification-stack-live-comment-stack": liveCommentStack,
-  "notification-stack-saved-comment-window": savedCommentWindow,
-  "notification-stack-pinned-comment-card": pinnedCommentCard,
-  "notification-stack-new-message-banner": newMessageBanner,
-  "notification-stack-incoming-guest-call": incomingGuestCall,
   "notification-stack-comment-speech-hook": commentSpeechHook,
   "notification-stack-discussion-card": discussionCard,
 };
@@ -1275,7 +698,7 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
 export const notificationStackProgram: GraphicProgram = {
   family: "notification-stack",
   build(input) {
-    const variant = VARIANTS[input.variant] ?? threeIncomingNotes;
+    const variant = VARIANTS[input.variant] ?? liveCommentStack;
     return variant(input);
   },
 };

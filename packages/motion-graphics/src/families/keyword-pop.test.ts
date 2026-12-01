@@ -28,8 +28,8 @@ const texts = (templateId: string, fields: Record<string, string>, prefix: strin
   pieces(templateId, fields).filter((piece) => piece.kind === "text" && piece.id.startsWith(`mg:g:${prefix}:`)).map((piece) => (piece.kind === "text" ? piece.text : "")).join(" ");
 
 describe("keyword-pop programs", () => {
-  test("there are nine templates", () => {
-    expect(templates.length).toBe(9);
+  test("there are eight templates", () => {
+    expect(templates.length).toBe(8);
   });
 
   test("every track, clip and window holds still from the intro's end to the outro, also sparse and at one second", () => {

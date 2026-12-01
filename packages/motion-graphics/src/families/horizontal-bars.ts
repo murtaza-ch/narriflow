@@ -1,4 +1,4 @@
-import { type Frames, type Piece, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
+import { type Frames, type Piece } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   along,
@@ -8,7 +8,6 @@ import {
   chartSamples,
   chartScale,
   combine,
-  contrastText,
   fade,
   fadeFrames,
   fadeScale,
@@ -46,9 +45,6 @@ import {
  * `bar-chart-classic` (OpusClip's Bar chart): a white card, the title top left, three rows whose
  * labels sit in a left column; the bars stand on one zero axis, values ride just past the moving bar
  * ends, and the strongest row is the only one in the accent colour.
- *
- * `horizontal-bars-label-first-bars`: each label sits above a thick capsule track; the fill advances
- * inside it and its value appears inside the fill's end (just past it when the fill is too short).
  *
  * Every row shares one scale with an honest zero baseline: a negative value grows the other way from
  * zero, an all-zero chart draws no fills. A blank value keeps its label; a row with both blank goes.
@@ -294,116 +290,9 @@ function barChartClassic(input: GraphicBuildInput): GraphicBuildResult {
   return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
 }
 
-const STACK = { labelSize: 32, labelMin: 24, labelGap: 16, thickness: 60, rowGap: 32, valueSize: 32, valueMin: 22, pad: 22, tick: 4 } as const;
-
-function labelFirstBars(input: GraphicBuildInput): GraphicBuildResult {
-  const f = frame(input);
-  const { u, ph, samples, scale } = f;
-  const { fromMs, toMs, language, measure } = input;
-  const innerWidth = f.right - f.left;
-  const pieces: Piece[] = [];
-
-  const labels = samples.map((sample) => textBlock({ text: sample.caption, font: f.body, sizePx: STACK.labelSize * u, minSizePx: STACK.labelMin * u, maxWidth: innerWidth }, measure));
-  // A readout fits inside its fill, or just past its end on the free part of the track: never wider than half of it.
-  const values = samples.map((sample) => textBlock({ text: sampleReadout(sample, f.unit), font: f.titleBold, sizePx: STACK.valueSize * u, minSizePx: STACK.valueMin * u, maxWidth: innerWidth / 2 - 2 * STACK.pad * u }, measure));
-  const labelCap = f.body.capHeight * STACK.labelSize * u;
-  const rowHeight = labelCap + (STACK.labelGap + STACK.thickness) * u;
-  const rowsHeight = samples.length > 0 ? samples.length * rowHeight + (samples.length - 1) * STACK.rowGap * u : 0;
-  const { rowsTop } = cardAndTitle(f, rowsHeight, pieces);
-  const zeroX = scale ? along(f.left, f.right, scale.zero) : f.left;
-  const strongest = strongestIndexes(samples);
-  const trackColour = neutralTrack(f.panelColour, f.ink, 0.1);
-  const half = (STACK.thickness / 2) * u;
-
-  samples.forEach((sample, order) => {
-    const rowTop = rowsTop + order * (rowHeight + STACK.rowGap * u);
-    const centreY = rowTop + labelCap + (STACK.labelGap + STACK.thickness / 2) * u;
-    const label = labels[order]!;
-    const labelLine = label.lines[0];
-    if (labelLine) {
-      const at = lineAnchor(labelLine, "start", f.left, f.right);
-      pieces.push(blockTextPiece(label, {
-        id: `label:${order}`,
-        z: 3,
-        fromMs,
-        toMs,
-        text: labelLine.text,
-        fill: f.ink,
-        anchor: at.anchor,
-        track: moveTrack({ x: at.x, y: rowTop + (f.body.capHeight * label.sizePx + labelCap) / 2 }, { move: rise(14 * u), beat: introSpan(ph, 0.26 + 0.06 * order, 0.62 + 0.06 * order) }, f.textExit),
-        language,
-      }));
-    }
-
-    // The track settles before its fill grows and leaves after the fill has shrunk back.
-    const trackPiece: ShapePiece = {
-      id: `track:${order}`,
-      kind: "shape",
-      z: 1,
-      fromMs,
-      toMs,
-      track: { x: [[fromMs, f.left]], y: [[fromMs, centreY]], o: fadeFrames(introSpan(ph, 0.18, 0.26), outroSpan(ph, 0.4, 0.58)) },
-      path: roundedRectPath(0, -half, innerWidth, 2 * half, half),
-      fill: { colour: trackColour },
-    };
-    pieces.push(trackPiece);
-    if (scale && scale.zero > 0) {
-      // Values below zero: a short mark on the track shows where zero is.
-      pieces.push(rule({
-        id: `zero:${order}`,
-        z: 2,
-        fromMs,
-        toMs,
-        x1: zeroX,
-        y1: centreY - half + 10 * u,
-        x2: zeroX,
-        y2: centreY + half - 10 * u,
-        width: STACK.tick * u,
-        colour: mutedText(f.ink, f.panelColour, 0.55),
-        opacity: fadeFrames(introSpan(ph, 0.26, 0.32), outroSpan(ph, 0.28, 0.36)),
-      }));
-    }
-
-    const beat = growBeat(ph, order);
-    const end = scale && sample.value !== null ? along(f.left, f.right, barSpan(scale, sample.value).to) : zeroX;
-    const fill = strongest.has(sample.index) ? f.accent : mixColour(f.accent, f.panelColour, 0.45);
-    let endFrames: Frames = [[beat.startMs, zeroX], [beat.startMs + beat.durMs, end, "outQuint"]];
-    if (Math.abs(end - zeroX) > 0.5) {
-      const bar = growingBar({ id: `fill:${order}`, z: 2, fromMs, toMs, orientation: "horizontal", base: zeroX, end, cross: centreY, thickness: STACK.thickness * u, radius: half, fill, grow: beat, shrink: outroSpan(ph, 0.05, 0.4) });
-      pieces.push(bar.piece);
-      endFrames = bar.endFrames;
-    }
-
-    const value = values[order]!;
-    const valueLine = value.lines[0];
-    if (valueLine) {
-      const negative = (sample.value ?? 0) < 0;
-      const inside = Math.abs(end - zeroX) >= valueLine.width + 2 * STACK.pad * u;
-      // Inside: against the fill's end, turned towards zero. Outside: just past the end, on the track.
-      const towardsZero = negative ? STACK.pad * u : -STACK.pad * u - valueLine.width;
-      const pastEnd = negative ? -STACK.pad * u - valueLine.width : STACK.pad * u;
-      pieces.push(blockTextPiece(value, {
-        id: `value:${order}`,
-        z: 4,
-        fromMs,
-        toMs,
-        text: valueLine.text,
-        fill: inside ? contrastText(fill) : f.ink,
-        anchor: "baseline-left",
-        // Late in the growth, when the end has all but arrived, so the readout never trails outside its row.
-        track: riderTrack({ ...f, textExit: { ...f.textExit, beat: outroSpan(ph, 0, 0.28) } }, endFrames, inside ? towardsZero : pastEnd, centreY + (f.titleBold.capHeight * value.sizePx) / 2, beat, 0.55, 0.9),
-        language,
-      }));
-    }
-  });
-
-  return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "bar-chart-classic": barChartClassic,
-  "horizontal-bars-label-first-bars": labelFirstBars,
 };
 
 export const horizontalBarsProgram: GraphicProgram = {

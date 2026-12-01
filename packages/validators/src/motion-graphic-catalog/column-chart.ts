@@ -71,15 +71,6 @@ export const columnChart: MotionGraphicFamilyEntry = {
       defaults: { ...PLACEMENT },
     },
     {
-      id: "column-chart-grouped-mini-columns",
-      family: "column-chart",
-      variant: "column-chart-grouped-mini-columns",
-      name: "Grouped mini columns",
-      category: "data",
-      keywords: KEYWORDS,
-      defaults: { fields: { bar1Compare: "20", bar2Compare: "35", bar3Compare: "55", bar4Compare: "65" }, ...PLACEMENT },
-    },
-    {
       id: "column-chart-contribution-staircase",
       family: "column-chart",
       variant: "column-chart-contribution-staircase",
@@ -101,15 +92,6 @@ export const columnChart: MotionGraphicFamilyEntry = {
       defaults: { ...PLACEMENT },
     },
     {
-      id: "column-chart-distribution-skyline",
-      family: "column-chart",
-      variant: "column-chart-distribution-skyline",
-      name: "Distribution skyline",
-      category: "data",
-      keywords: KEYWORDS,
-      defaults: { ...PLACEMENT },
-    },
-    {
       id: "column-chart-growth-sweep",
       family: "column-chart",
       variant: "column-chart-growth-sweep",
@@ -117,18 +99,6 @@ export const columnChart: MotionGraphicFamilyEntry = {
       category: "data",
       keywords: KEYWORDS,
       defaults: { ...PLACEMENT },
-    },
-    {
-      id: "column-chart-floating-capsule-range",
-      family: "column-chart",
-      variant: "column-chart-floating-capsule-range",
-      name: "Floating capsule range",
-      category: "data",
-      keywords: KEYWORDS,
-      defaults: {
-        fields: { bar1Value: "10", bar2Value: "25", bar3Value: "40", bar4Value: "55", bar1Compare: "30", bar2Compare: "45", bar3Compare: "65", bar4Compare: "85" },
-        ...PLACEMENT,
-      },
     },
     {
       id: "column-chart-left-versus-right",

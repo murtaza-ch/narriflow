@@ -87,19 +87,4 @@ describe("award-badge programs", () => {
       }
     }
   });
-
-  test("a right-to-left badge mirrors its layout but keeps its check upright", () => {
-    const latin = pieces("award-badge-verified-ribbon", { title: "Best", detail: "", tag: "" });
-    const arabic = pieces("award-badge-verified-ribbon", { title: "مقطع", detail: "", tag: "" });
-    const get = (list: Piece[], id: string) => list.find((piece) => piece.id === `mg:g:${id}`)!;
-    // The badge moves to the other side of the centre…
-    const x = (piece: Piece) => piece.track.x![0]![1];
-    expect(Math.round(x(get(arabic, "badge")) - 540)).toBe(Math.round(540 - x(get(latin, "badge"))));
-    // …but its check strokes are drawn exactly as on the left-to-right badge.
-    for (const id of ["check:short", "check:long"]) {
-      const a = get(latin, id);
-      const b = get(arabic, id);
-      expect(b.kind === "shape" && a.kind === "shape" && b.path).toEqual(a.kind === "shape" ? a.path : []);
-    }
-  });
 });

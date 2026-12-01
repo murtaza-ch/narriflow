@@ -7,7 +7,7 @@ import { PLACE_DATE_TIMING, pinPath, pinRingPath } from "./place-date";
 
 /**
  * place-date rules the conformance suite cannot state: every track, clip and window holds still from
- * the intro's end to the outro (sparse fields and a one-second graphic included), drawn routes and
+ * the intro's end to the outro (sparse fields and a one-second graphic included), drawn
  * leaders stay within the chunk budget, an empty slot collapses its own part while the rest stays, and
  * the pin drawings rest on their tip.
  */
@@ -26,12 +26,10 @@ function pieces(templateId: string, fields: Record<string, string> = {}, toMs = 
 const local = (piece: Piece) => piece.id.slice("mg:g:".length);
 
 describe("place-date programs", () => {
-  test("there are the eight templates of families.md §47", () => {
+  test("there are the six templates of families.md §47", () => {
     expect(templates.map((template) => template.id)).toEqual([
       "place-date-here-in-one-line",
       "place-date-pin-with-a-note",
-      "place-date-from-here-to-there",
-      "place-date-within-reach",
       "place-date-save-this-date",
       "place-date-weekday-marker",
       "place-date-meet-us-here",
@@ -68,16 +66,15 @@ describe("place-date programs", () => {
     }
   });
 
-  test("drawn routes, leaders and radii have at most 24 chunks", () => {
+  test("drawn leaders have at most 24 chunks", () => {
     for (const template of templates) {
       const counts = new Map<string, number>();
       for (const piece of pieces(template.id)) {
-        const match = /^(route|leader|radius):\d+$/u.exec(local(piece));
+        const match = /^(leader):\d+$/u.exec(local(piece));
         if (match) counts.set(match[1]!, (counts.get(match[1]!) ?? 0) + 1);
       }
       for (const [path, count] of counts) expect([template.id, path, count <= DRAWN_PATH_MAX_CHUNKS]).toEqual([template.id, path, true]);
     }
-    expect(pieces("place-date-from-here-to-there").some((piece) => local(piece).startsWith("route:"))).toBe(true);
     expect(pieces("place-date-pin-with-a-note").some((piece) => local(piece).startsWith("leader:"))).toBe(true);
   });
 
@@ -94,9 +91,8 @@ describe("place-date programs", () => {
       // Nothing typed: the pin, calendar or plate still draws.
       expect([template.id, ids(template.id, BLANK).length > 0]).toEqual([template.id, true]);
     }
-    // The note's leader goes with its card; the route's badge with its distance.
+    // The note's leader goes with its card.
     expect(ids("place-date-pin-with-a-note", BLANK).some((id) => id.startsWith("leader:") || id === "card")).toBe(false);
-    expect(ids("place-date-within-reach", { detail: "" }).some((id) => id.startsWith("radius:"))).toBe(false);
   });
 
   test("a pin rests on its tip; its ring keeps the outline and cuts a hole", () => {

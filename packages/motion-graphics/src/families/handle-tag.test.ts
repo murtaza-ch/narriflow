@@ -69,8 +69,8 @@ describe("handle-tag accounts", () => {
 });
 
 describe("handle-tag programs", () => {
-  test("there are nine social templates at 68% height, one per variant", () => {
-    expect(TEMPLATES).toHaveLength(9);
+  test("there are seven social templates at 68% height, one per variant", () => {
+    expect(TEMPLATES).toHaveLength(7);
     expect(TEMPLATES.map((template) => template.variant)).toEqual(TEMPLATES.map((template) => template.id));
     for (const template of TEMPLATES) expect([template.category, template.defaults.centerX, template.defaults.centerY]).toEqual(["social", 50, 68]);
   });
@@ -162,8 +162,7 @@ describe("handle-tag programs", () => {
       const ltr = pieces(template.id);
       const mirrored = pieces(template.id, rtl);
       expect(shapeOf(mirrored).path).toEqual(shapeOf(ltr).path);
-      // The mark leads the handle: left of it, or right of it once mirrored (the square tile stacks them, centred).
-      if (template.id === "handle-tag-handle-square-tile") continue;
+      // The mark leads the handle: left of it, or right of it once mirrored.
       expect([template.id, restX(ltr, mark) < restX(ltr, `${prefix}handle`)]).toEqual([template.id, true]);
       expect([template.id, restX(mirrored, mark) > restX(mirrored, `${prefix}handle`)]).toEqual([template.id, true]);
     }

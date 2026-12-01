@@ -60,8 +60,6 @@ import {
  *   the context pill settles below the motif.
  * - `keyword-pop-crowned-takeaway`: the headline rises on a card, a crown draws itself over its first
  *   word, then a loose baseline and the context appear.
- * - `keyword-pop-margin-hashtag`: four outlined hashtag strokes reveal in alternating directions,
- *   the phrase card extends to the right and the context tab opens beneath it.
  *
  * The emphasis variants draw the phrase in the title font with the context smaller below in the body
  * font; a blank phrase hands its place (and its mark) to the context line. The correction variant
@@ -731,55 +729,6 @@ function crownedTakeaway(input: GraphicBuildInput): GraphicBuildResult {
   return finish(c, pieces, false);
 }
 
-// ─── keyword-pop-margin-hashtag ────────────────────────────────────────────
-
-const HASH = { mark: 150, core: 15, casing: 25, slant: 0.08, bar: 0.19, cardGap: 22, size: 80, min: 52, maxW: 500, padX: 40, padY: 30, minW: 200, radius: 18, ctxSize: 34, ctxMin: 28, ctxMaxW: 520, tabPadX: 24, tabPadY: 16, tabGap: 12 } as const;
-const HASH_Z = { casing: 0, core: 1, card: 2, text: 3 } as const;
-
-function marginHashtag(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, ph } = c;
-  const P = HASH;
-  const prim = primaryBlock(c, { size: P.size, min: P.min, maxWidth: P.maxW });
-  const ctx = contextBlock(c, { size: P.ctxSize, min: P.ctxMin, maxWidth: P.ctxMaxW });
-  const S = P.mark * u;
-  const { x: hx, y: hy } = c.centre;
-  const out = exits(ph);
-  const pieces: Piece[] = [];
-  // Four strokes, each an ink casing under an accent core, revealed in alternating directions.
-  const strokes: { a: PathPoint; b: PathPoint; side: "top" | "bottom" | "left" | "right" }[] = [
-    { a: [(-P.bar + P.slant) * S, -S / 2], b: [(-P.bar - P.slant) * S, S / 2], side: "top" },
-    { a: [(P.bar + P.slant) * S, -S / 2], b: [(P.bar - P.slant) * S, S / 2], side: "bottom" },
-    { a: [-S / 2, -P.bar * S], b: [S / 2, -P.bar * S], side: "left" },
-    { a: [-S / 2, P.bar * S], b: [S / 2, P.bar * S], side: "right" },
-  ];
-  strokes.forEach((stroke, index) => {
-    const reach = (P.casing / 2) * u;
-    const box = { x1: hx + Math.min(stroke.a[0], stroke.b[0]) - reach, y1: hy + Math.min(stroke.a[1], stroke.b[1]) - reach, x2: hx + Math.max(stroke.a[0], stroke.b[0]) + reach, y2: hy + Math.max(stroke.a[1], stroke.b[1]) + reach };
-    const clip = wipeClip(box, stroke.side, introSpan(ph, 0.08 * index, 0.16 + 0.08 * index), outroSpan(ph, 0.5 + 0.06 * index, 0.66 + 0.06 * index), "inOut");
-    const path = polylinePath([stroke.a, stroke.b]);
-    pieces.push(clippedShape(c, { id: `hash:casing${index}`, z: HASH_Z.casing, anchor: c.centre, path, stroke: { widthPx: P.casing * u, colour: c.ink }, clip }));
-    pieces.push(clippedShape(c, { id: `hash:core${index}`, z: HASH_Z.core, anchor: c.centre, path, stroke: { widthPx: P.core * u, colour: c.accent }, clip }));
-  });
-  // The phrase card extends to the right of the mark; the context tab opens beneath it.
-  const primH = prim.lines.length > 0 ? inkHeight(prim) : capOf(c.title, P.size * u);
-  const cardW = Math.max(P.minW * u, prim.width + 2 * P.padX * u);
-  const cardH = primH + 2 * P.padY * u;
-  const left = hx + S / 2 + P.cardGap * u;
-  const cardBox = { x1: left, y1: hy - cardH / 2, x2: left + cardW, y2: hy + cardH / 2 };
-  pieces.push(clippedShape(c, { id: "card", z: HASH_Z.card, anchor: { x: left + cardW / 2, y: hy }, path: roundedRectPath(-cardW / 2, -cardH / 2, cardW, cardH, P.radius * u), fill: c.panel, clip: wipeClip(cardBox, "left", introSpan(ph, 0.36, 0.58), outroSpan(ph, 0.38, 0.7), "outQuint") }));
-  pieces.push(...textLines(c, prim, { id: "word", z: HASH_Z.text, x: left + P.padX * u, align: "left", top: hy - primH / 2, fill: c.ink, enter: introSpan(ph, 0.52, 0.76), exit: out.primary, rise: 10 }));
-  if (ctx.lines.length > 0) {
-    const tabW = ctx.width + 2 * P.tabPadX * u;
-    const tabH = inkHeight(ctx) + 2 * P.tabPadY * u;
-    const tabTop = cardBox.y2 + P.tabGap * u;
-    const tabBox = { x1: left, y1: tabTop, x2: left + tabW, y2: tabTop + tabH };
-    pieces.push(clippedShape(c, { id: "tab", z: HASH_Z.card, anchor: { x: left + tabW / 2, y: tabTop + tabH / 2 }, path: roundedRectPath(-tabW / 2, -tabH / 2, tabW, tabH, 12 * u), fill: c.ink, clip: wipeClip(tabBox, "top", introSpan(ph, 0.6, 0.78), outroSpan(ph, 0.18, 0.4), "outQuint") }));
-    pieces.push(...textLines(c, ctx, { id: "context", z: HASH_Z.text, x: left + P.tabPadX * u, align: "left", top: tabTop + P.tabPadY * u, fill: readableOn(c.panel, c.ink), enter: introSpan(ph, 0.78, 0.98), exit: out.context, rise: 8 }));
-  }
-  return finish(c, pieces);
-}
-
 /** Variant (= template id) → layout and motion branch. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "keyword-pop-sharp-rebuttal": sharpRebuttal,
@@ -790,7 +739,6 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
   "keyword-pop-double-underline-punch": doubleUnderlinePunch,
   "keyword-pop-radiant-keyword": radiantKeyword,
   "keyword-pop-crowned-takeaway": crownedTakeaway,
-  "keyword-pop-margin-hashtag": marginHashtag,
 };
 
 export const keywordPopProgram: GraphicProgram = {

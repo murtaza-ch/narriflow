@@ -45,7 +45,6 @@ export const offerTag: MotionGraphicFamilyEntry = {
     template("offer-tag-launch-switch", "Launch switch", { headline: "Now live", deadline: "Start today" }),
     template("offer-tag-deadline-square", "Deadline square"),
     template("offer-tag-new-stamp", "New stamp", { headline: "New launch", detail: "A fresh creator toolkit" }),
-    template("offer-tag-sold-seal", "Sold seal", { headline: "Sold out", value: "", previous: "", detail: "Join the restock list", code: "", deadline: "Next drop soon" }),
     template("offer-tag-show-the-receipt", "Show the receipt", {
       headline: "The cost breakdown",
       value: "$29",

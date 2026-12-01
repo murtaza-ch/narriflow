@@ -31,14 +31,5 @@ export const scoreGauge: MotionGraphicFamilyEntry = {
       keywords: ["score", "needle", "dial", "hook"],
       defaults: { colours: { accent: "#FACC15" }, centerX: 50, centerY: 50, scale: 1 },
     },
-    {
-      id: "score-gauge-half-wheel-score",
-      family: "score-gauge",
-      variant: "score-gauge-half-wheel-score",
-      name: "Half-wheel score",
-      category: "data",
-      keywords: ["score", "needle", "dial", "hook"],
-      defaults: { fields: { value: "86", maximum: "100", label: "Hook score", detail: "A strong start" }, centerX: 50, centerY: 50, scale: 1 },
-    },
   ],
 };

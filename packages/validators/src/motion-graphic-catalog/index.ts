@@ -21,14 +21,12 @@ import { actionButton } from "./action-button";
 import { areaTrend } from "./area-trend";
 import { compareChoice } from "./compare-choice";
 import { checklist } from "./checklist";
-import { reviewReceipt } from "./review-receipt";
 import { quizPoll } from "./quiz-poll";
 import { handleTag } from "./handle-tag";
 import { socialActions } from "./social-actions";
 import { messageSequence } from "./message-sequence";
 import { chapterTitle } from "./chapter-title";
 import { deviceFrame } from "./device-frame";
-import { ratingDetail } from "./rating-detail";
 import { quoteFrame } from "./quote-frame";
 import { offerTag } from "./offer-tag";
 import { arrowNote } from "./arrow-note";
@@ -51,7 +49,8 @@ import { ratingSummary } from "./rating-summary";
 
 /**
  * Every Motion Graphic family with its templates, in library display order. A new family is one
- * file in this folder and one line here; a new template id is also appended to `ids.snapshot.json`.
+ * file in this folder and one line here; a new template id is also appended to `ids.snapshot.json`, and a
+ * removed template's id leaves it.
  */
 export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   metricCard,
@@ -81,14 +80,12 @@ export const MOTION_GRAPHIC_CATALOG: readonly MotionGraphicFamilyEntry[] = [
   areaTrend,
   compareChoice,
   checklist,
-  reviewReceipt,
   quizPoll,
   handleTag,
   socialActions,
   messageSequence,
   chapterTitle,
   deviceFrame,
-  ratingDetail,
   quoteFrame,
   offerTag,
   arrowNote,

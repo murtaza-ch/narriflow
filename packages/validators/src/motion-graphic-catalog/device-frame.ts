@@ -36,6 +36,5 @@ export const deviceFrame: MotionGraphicFamilyEntry = {
   },
   templates: [
     template("device-frame-tiny-browser-demo", "Tiny browser demo"),
-    template("device-frame-phone-feature-frame", "Phone feature frame"),
   ],
 };

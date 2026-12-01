@@ -35,19 +35,5 @@ export const horizontalBars: MotionGraphicFamilyEntry = {
       keywords: ["bars", "compare", "chart", "watch time"],
       defaults: { centerX: 50, centerY: 50, scale: 1 },
     },
-    {
-      id: "horizontal-bars-label-first-bars",
-      family: "horizontal-bars",
-      variant: "horizontal-bars-label-first-bars",
-      name: "Label-first bars",
-      category: "data",
-      keywords: ["bars", "compare", "chart", "watch time"],
-      defaults: {
-        fields: { title: "Average watch time", unit: "s", bar1Label: "Hook A", bar1Value: "3.1", bar2Label: "Hook B", bar2Value: "7.8", bar3Label: "Hook C", bar3Value: "12.4" },
-        centerX: 50,
-        centerY: 50,
-        scale: 1,
-      },
-    },
   ],
 };

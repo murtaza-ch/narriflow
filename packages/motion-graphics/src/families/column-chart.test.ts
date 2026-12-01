@@ -76,7 +76,7 @@ describe("column-chart", () => {
   });
 
   test("the Comparison colour marks the highlight only while no comparison is drawn", () => {
-    for (const variant of ["soft-column-chart", "funnel-steps", "capsule-score-rows", "distribution-skyline", "growth-sweep", "contribution-staircase"]) {
+    for (const variant of ["soft-column-chart", "funnel-steps", "capsule-score-rows", "growth-sweep", "contribution-staircase"]) {
       expect(colours(pieces(id(variant)))).toContain("#F59E0B");
       const withCompare = pieces(id(variant), { bar1Compare: "5" });
       const amber = withCompare.filter((piece) => piece.kind === "shape" && piece.fill?.colour === "#F59E0B").map((piece) => piece.id.replace(/^mg:g:/, ""));

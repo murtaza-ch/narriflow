@@ -33,19 +33,5 @@ export const duoColumns: MotionGraphicFamilyEntry = {
       keywords: ["audience", "compare", "columns", "split"],
       defaults: { colours: { panel: "#404040", text: "#FFFFFF", accent: "#FFFFFF" }, centerX: 50, centerY: 50, scale: 1 },
     },
-    {
-      id: "duo-columns-two-bars-one-answer",
-      family: "duo-columns",
-      variant: "duo-columns-two-bars-one-answer",
-      name: "Two bars, one answer",
-      category: "data",
-      keywords: ["audience", "compare", "columns", "split"],
-      defaults: {
-        fields: { title: "One test, two results", unit: "%", bar1Label: "Before", bar1Value: "36", bar2Label: "After", bar2Value: "64" },
-        centerX: 50,
-        centerY: 50,
-        scale: 1,
-      },
-    },
   ],
 };

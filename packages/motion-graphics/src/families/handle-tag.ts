@@ -7,7 +7,6 @@ import {
   contrastText,
   drawableText,
   fadeFrames,
-  fadeScale,
   type GraphicFace,
   graphicFace,
   icon,
@@ -28,7 +27,6 @@ import {
   reversedPath,
   rise,
   sequentialFades,
-  shrink,
   shrinkOpaque,
   sink,
   slide,
@@ -50,14 +48,10 @@ import {
  *   its edge and the handle wipes in through the tab.
  * - `split-colour-handle`: a platform compartment and an account bar slide towards each other
  *   inside one window, a narrow divider settles at their join; on exit both flatten to a line.
- * - `handle-square-tile`: a platform square opens vertically from a line, the handle capsule
- *   widens beneath it into a stacked identity tile.
  * - `account-directory`: an action header slides in, the card extends down from it, and each row's
  *   compartment pops before its handle label extends beside it.
  * - `link-in-bio-capsule`: a capsule grows out of a chain disc, the action wipes in above the
  *   handle and its platform; an arrow lands at the far end.
- * - `handle-thought`: a hand-drawn thought bubble pops and its outline draws in two halves around
- *   the platform and handle, its trailing dots follow and the action note rises beneath.
  * - `find-my-handle`: a search bar opens from its centre around the handle, the magnifier and the
  *   action button reveal at opposite ends.
  * - `clear-follow-chip`: an outlined chip extends from a platform disc, the handle slides into its
@@ -651,37 +645,6 @@ function splitColourHandle(ctx: Ctx): Block {
 
 // ─── Handle square tile ────────────────────────────────────────────────────
 
-const SQ = { size: 140, radius: 34, mark: 70, gap: 14, h: 92, padX: 40, minW: 200, maxW: 760, lineGap: 6, handle: 40, handleMin: 28, platform: 22, platformMin: 18 } as const;
-
-function handleSquareTile(ctx: Ctx): Block {
-  const { u } = ctx;
-  const rows = identityRows(ctx, ctx.primary, (SQ.maxW - 2 * SQ.padX) * u, SQ);
-  const text = columnSize(rows, SQ.lineGap * u);
-  const capsuleW = Math.max(SQ.minW * u, text.width + 2 * SQ.padX * u);
-  const w = Math.max(SQ.size * u, capsuleW);
-  return {
-    w,
-    h: (SQ.size + SQ.gap + SQ.h) * u,
-    draw(box) {
-      const cx = (box.x1 + box.x2) / 2;
-      const size = SQ.size * u;
-      const h = SQ.h * u;
-      const squareAt = { x: cx, y: box.y1 + size / 2 };
-      const capsuleAt = { x: cx, y: box.y1 + size + SQ.gap * u + h / 2 };
-      // The square opens vertically from a line; its mark settles in once it is open.
-      const open = inSpan(ctx, 0, 0.42);
-      const pieces: Piece[] = [
-        shape(ctx, "square", 1, roundedRectPath(-size / 2, -size / 2, size, size, SQ.radius * u), ctx.accent, { ...still(squareAt, open.startMs), sy: openFrames(open, outSpan(ctx, 0.5, LAST)) }),
-        shape(ctx, "capsule", 1, roundedRectPath(-capsuleW / 2, -h / 2, capsuleW, h, h / 2), ctx.panel, { ...still(capsuleAt, open.startMs), sx: openFrames(inSpan(ctx, 0.36, 0.76), outSpan(ctx, 0.25, 0.62)) }),
-      ];
-      const markTrack = moveTrack(squareAt, { move: fadeScale(0.8), beat: inSpan(ctx, 0.36, 0.62) }, { move: shrink(0.8), beat: outSpan(ctx, 0.2, 0.48) });
-      pieces.push(glyph(ctx, ctx.primary, "mark", 6, squareAt, SQ.mark * u, ctx.onAccent, markTrack));
-      pieces.push(...textColumn(ctx, rows, { col: { x1: cx - capsuleW / 2, x2: cx + capsuleW / 2 }, top: capsuleAt.y - text.height / 2, gap: SQ.lineGap * u, align: "center", z: 4, reveal: { kind: "fade", beat: inSpan(ctx, 0.66, 0.98), dy: 8 }, exit: outSpan(ctx, 0, 0.3) }));
-      return pieces;
-    },
-  };
-}
-
 // ─── Account directory ─────────────────────────────────────────────────────
 
 const DIR = { headerH: 58, headerPad: 26, header: 30, headerMin: 22, radius: 26, padX: 26, padTop: 22, padBottom: 26, row: 72, rowGap: 14, comp: 64, compRadius: 18, mark: 34, gap: 20, minW: 440, maxW: 820, lineGap: 6, handle: 34, handleMin: 24, platform: 22, platformMin: 18 } as const;
@@ -820,78 +783,6 @@ function linkInBioCapsule(ctx: Ctx): Block {
 
 // ─── Handle thought ────────────────────────────────────────────────────────
 
-const TH = { disc: 72, mark: 36, gap: 20, padX: 50, padY: 30, stroke: 4, dotStroke: 3.5, minText: 120, maxW: 820, tail: 62, lineGap: 6, handle: 40, handleMin: 28, platform: 22, platformMin: 18 } as const;
-
-/**
- * A hand-drawn thought outline `w` × `h` about (0, 0), wobbling a few units off a stadium: `top` and
- * `bottom` are the two strokes (the bottom one overshoots its start, as a pen does), `fill` the
- * closed area behind them.
- */
-function thoughtOutline(w: number, h: number, u: number): { fill: PathCmd[]; top: PathCmd[]; bottom: PathCmd[] } {
-  const r = h / 2;
-  const k = 0.5523 * r;
-  const l = -w / 2;
-  const rt = w / 2;
-  const top: PathCmd[] = [
-    ["M", l, 2 * u],
-    ["C", l, -k, l + r - k, -r - 2 * u, l + r, -r - 2 * u],
-    ["C", l + r + w * 0.18, -r - 7 * u, rt - r - w * 0.2, -r + 3 * u, rt - r, -r],
-    ["C", rt - r + k, -r, rt + 3 * u, -k, rt + 2 * u, 0],
-  ];
-  const bottom: PathCmd[] = [
-    ["M", rt + 2 * u, 0],
-    ["C", rt + 1 * u, k, rt - r + k, r + 3 * u, rt - r, r + 3 * u],
-    ["C", rt - r - w * 0.22, r + 7 * u, l + r + w * 0.2, r - 2 * u, l + r, r],
-    ["C", l + r - k, r, l - 3 * u, k, l, 2 * u],
-  ];
-  const overshoot: PathCmd = ["C", l + 1 * u, -6 * u, l + 4 * u, -12 * u, l + 10 * u, -r * 0.62];
-  const fill: PathCmd[] = [...top, ...bottom.slice(1), ["Z"]];
-  return { fill, top, bottom: [...bottom, overshoot] };
-}
-
-function handleThought(ctx: Ctx): Block {
-  const { u } = ctx;
-  const rows = identityRows(ctx, ctx.primary, (TH.maxW - 2 * TH.padX - TH.disc - TH.gap) * u, TH);
-  const text = columnSize(rows, TH.lineGap * u);
-  const contentW = (TH.disc + TH.gap) * u + Math.max(text.width, TH.minText * u);
-  const bubbleW = contentW + 2 * TH.padX * u;
-  const bubbleH = Math.max(TH.disc * u, text.height) + 2 * TH.padY * u;
-  return {
-    w: bubbleW,
-    h: bubbleH + TH.tail * u,
-    draw(box) {
-      const at = { x: (box.x1 + box.x2) / 2, y: box.y1 + bubbleH / 2 };
-      const outline = thoughtOutline(bubbleW, bubbleH, u);
-      const flip = (path: PathCmd[]) => facing(ctx, path);
-      const pieces: Piece[] = [shape(ctx, "bubble", 1, flip(outline.fill), ctx.panel, popTrack(at, inSpan(ctx, 0, 0.34), outSpan(ctx, 0.55, LAST)))];
-      // The outline draws in two halves, top from the start edge, bottom back from the far end, and wipes away on exit.
-      const strokeBox = grown({ x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y1 + bubbleH }, 12 * u);
-      const stroke = { widthPx: TH.stroke * u, colour: ctx.ink };
-      const first = grow(ctx);
-      const second = ctx.rtl ? "left" : "right";
-      pieces.push(shape(ctx, "outline:top", 2, flip(outline.top), ctx.ink, still(at, input0(ctx)), { hollow: true, stroke, clip: wipeClip(strokeBox, first, inSpan(ctx, 0.3, 0.6), outSpan(ctx, 0.22, 0.56), "inOut") }));
-      pieces.push(shape(ctx, "outline:bottom", 2, flip(outline.bottom), ctx.ink, still(at, input0(ctx)), { hollow: true, stroke, clip: wipeClip(strokeBox, second, inSpan(ctx, 0.38, 0.68), outSpan(ctx, 0.22, 0.56), "inOut") }));
-      // Trailing thought dots under the start end.
-      const dots = [
-        { r: 15, along: 0.2, below: 24 },
-        { r: 9, along: 0.1, below: 52 },
-      ];
-      dots.forEach((dot, index) => {
-        const dotAt = { x: xAt(ctx, box, bubbleW * dot.along), y: box.y1 + bubbleH + dot.below * u };
-        pieces.push(shape(ctx, `dot${index + 1}`, 2, ellipsePath(0, 0, dot.r * u), ctx.panel, popTrack(dotAt, inSpan(ctx, 0.5 + 0.08 * index, 0.72 + 0.08 * index), outSpan(ctx, 0.2 - 0.08 * index, 0.5 - 0.08 * index)), { stroke: { widthPx: TH.dotStroke * u, colour: ctx.ink } }));
-      });
-      const contentLeft = { x1: at.x - contentW / 2, y1: box.y1, x2: at.x + contentW / 2, y2: box.y2 };
-      const discAt = { x: xAt(ctx, contentLeft, (TH.disc / 2) * u), y: at.y };
-      const discTrack = popTrack(discAt, inSpan(ctx, 0.34, 0.64), outSpan(ctx, 0.3, 0.6));
-      pieces.push(shape(ctx, "disc", 5, ellipsePath(0, 0, (TH.disc / 2) * u), ctx.accent, discTrack));
-      pieces.push(glyph(ctx, ctx.primary, "mark", 6, discAt, TH.mark * u, ctx.onAccent, { ...discTrack }));
-      const col = spanAt(ctx, contentLeft, (TH.disc + TH.gap) * u, contentW);
-      pieces.push(...textColumn(ctx, rows, { col, top: at.y - text.height / 2, gap: TH.lineGap * u, align: "start", z: 4, reveal: { kind: "fade", beat: inSpan(ctx, 0.6, 0.94), dy: 8 }, exit: outSpan(ctx, 0, 0.28) }));
-      return pieces;
-    },
-  };
-}
-
 // ─── Find my handle ────────────────────────────────────────────────────────
 
 const FIND = { h: 104, stroke: 3, padStart: 30, mag: 46, gap: 20, buttonGap: 22, buttonH: 76, buttonPad: 26, buttonInset: 14, padEnd: 36, button: 28, buttonMin: 22, buttonMax: 300, minText: 140, maxW: 854, lineGap: 6, mark: 22, markGap: 8, handle: 40, handleMin: 26, platform: 22, platformMin: 18 } as const;
@@ -1013,10 +904,8 @@ const LAYOUTS: Readonly<Record<string, Layout>> = {
   "handle-tag-handle-ribbon": { main: handleRibbon, chip: "pop", align: "start" },
   "handle-tag-handle-tab-snap": { main: handleTabSnap, chip: "pop", align: "start" },
   "handle-tag-split-colour-handle": { main: splitColourHandle, chip: "pop", align: "start" },
-  "handle-tag-handle-square-tile": { main: handleSquareTile, chip: "pop", align: "center" },
   "handle-tag-account-directory": { main: accountDirectory, chip: null, align: "start" },
   "handle-tag-link-in-bio-capsule": { main: linkInBioCapsule, chip: null, align: "start" },
-  "handle-tag-handle-thought": { main: handleThought, chip: "rise", align: "center" },
   "handle-tag-find-my-handle": { main: findMyHandle, chip: null, align: "start" },
   "handle-tag-clear-follow-chip": { main: clearFollowChip, chip: "pop", align: "center" },
 };

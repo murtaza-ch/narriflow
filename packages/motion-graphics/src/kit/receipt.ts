@@ -30,21 +30,3 @@ export function receiptPath(width: number, height: number, radius: number, tooth
   path.push(["L", -w, -h + r], ["C", -w, -h + r - r * K, -w + r - r * K, -h, -w + r, -h], ["Z"]);
   return path;
 }
-
-/**
- * The angled corner of a card's top-right: a right triangle with legs `size` px along the top and the
- * right edge of a `width` × `height` card centred on (0, 0), its outer corner following the card's
- * `radius` so it never pokes past the card's outline.
- */
-export function cornerFlagPath(width: number, height: number, radius: number, size: number): PathCmd[] {
-  const w = width / 2;
-  const h = height / 2;
-  const r = Math.max(0, Math.min(radius, size * 0.6, w, h));
-  return [
-    ["M", w - size, -h],
-    ["L", w - r, -h],
-    ["C", w - r + r * K, -h, w, -h + r - r * K, w, -h + r],
-    ["L", w, -h + size],
-    ["Z"],
-  ];
-}

@@ -46,8 +46,6 @@ import { quoteMarkPath } from "./quote-type";
  *   gaps, where corner quotation marks then land; the author line reveals last. The contour is still.
  * - `offset-reply-paper` (S043): an accent speech panel with a tail slides in sideways, the quote
  *   card lands above it offset, leaving the tail; an author footer behind a short rule.
- * - `open-line-thought` (S044): three ring dots rise toward a cloud whose scalloped outline draws in
- *   two clipped runs; the quote and attribution fade into its centre.
  * - `double-quote-frame` (S072): a plate; two thin rectangular frames draw from the bottom gap in
  *   opposite directions, offset in time; the attribution rises through that gap.
  * - `quote-punctuation` (S077): two large quotation marks travel in from opposite corners, a plate
@@ -701,56 +699,6 @@ function offsetReplyPaper(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Open line thought ──────────────────────────────────────────────────────
 
-const OPEN = {
-  base: { max: 720, min: 420, radius: 80, minHeight: 190 },
-  pad: { x: 46, y: 40 },
-  bump: 64,
-  bulge: 0.34,
-  stroke: 5,
-  quote: { size: 46, min: 32, lines: 5, lineHeight: 1.22 },
-  attrGap: 24,
-  attr: { name: 25, role: 21, layout: "stack" },
-  /** Thought rings, relative to the base's bottom-left corner: nearest the cloud first. */
-  dots: [{ r: 19, x: 34, y: 70 }, { r: 13, x: -6, y: 116 }, { r: 8, x: -36, y: 150 }],
-  ring: 4.5,
-} as const;
-
-function openLineThought(input: GraphicBuildInput): GraphicBuildResult {
-  const L = OPEN;
-  const c = context(input);
-  const { u, ph, centre } = c;
-  const inner = (L.base.max - 2 * L.pad.x) * u;
-  const quote = quoteBlock(c, inner, L.quote);
-  const attr = attribution(c, inner, L.attr);
-  const stack = textStack(quote, attr, L.attrGap * u);
-  const baseW = clamp(Math.max(quote.width, attr.width) + 2 * L.pad.x * u, L.base.min * u, L.base.max * u);
-  const baseH = Math.max(L.base.minHeight * u, stack.height + 2 * L.pad.y * u);
-  const probe = cloudShape({ x1: 0, y1: 0, x2: baseW, y2: baseH }, L.base.radius * u, L.bump * u, L.bulge);
-  const lastDot = L.dots[L.dots.length - 1]!;
-  const below = (lastDot.y + lastDot.r) * u;
-  const groupH = probe.reach + baseH + below;
-  const base: Rect = { x1: centre.x - baseW / 2, y1: centre.y - groupH / 2 + probe.reach, x2: centre.x + baseW / 2, y2: centre.y - groupH / 2 + probe.reach + baseH };
-  const cloud = cloudShape(base, L.base.radius * u, L.bump * u, L.bulge);
-  const pieces: Piece[] = [];
-
-  pieces.push(shape(c, "cloud", Z.fill, mpath(c, cloud.fill), c.panel, moveTrack({ x: 0, y: 0 }, { move: fade(), beat: introSpan(ph, 0.28, 0.52) }, { move: fade(), beat: outroSpan(ph, 0.42, 0.66) })));
-  pieces.push(...drawChain(c, "outline:0", cloud.chains[0]!, { width: L.stroke * u, colour: c.accent }, introSpan(ph, 0.22, 0.7), outroSpan(ph, 0.36, 0.84)));
-  pieces.push(...drawChain(c, "outline:1", cloud.chains[1]!, { width: L.stroke * u, colour: c.accent }, introSpan(ph, 0.22, 0.7), outroSpan(ph, 0.36, 0.84)));
-  // The rings rise from the farthest towards the cloud and leave top to bottom.
-  L.dots.forEach((dot, index) => {
-    const at = { x: mx(c, base.x1 + dot.x * u), y: base.y2 + dot.y * u };
-    const turn = L.dots.length - 1 - index;
-    const track = moveTrack(at, { move: popOpaque(0), beat: introSpan(ph, 0.08 * turn, 0.08 * turn + 0.2) }, { move: shrinkOpaque(), beat: outroSpan(ph, 0.6 + 0.1 * index, 0.8 + 0.1 * index) });
-    pieces.push({ id: `dot:${index}`, kind: "shape", z: Z.line, fromMs: input.fromMs, toMs: input.toMs, track, path: ellipsePath(0, 0, dot.r * u), stroke: { widthPx: L.ring * u, colour: c.accent } });
-  });
-
-  const textTop = base.y1 + (baseH - stack.height) / 2;
-  const slot = { x1: base.x1 + L.pad.x * u, x2: base.x2 - L.pad.x * u };
-  pieces.push(...quoteLines(c, quote, placeLines(quote, slot.x1, slot.x2, textTop, "center"), c.ink, introSpan(ph, 0.5, 0.84), outroSpan(ph, 0.1, 0.4), fadeScale(0.94), fade()));
-  pieces.push(...drawAttribution(c, attr, { ...slot, top: textTop + stack.attrTop, align: "center", fadeIn: introSpan(ph, 0.72, 1), fadeOut: outroSpan(ph, 0, 0.12), enter: fadeScale(0.94), leave: fade(), nameColour: c.ink, roleColour: c.muted }));
-  return result(c, pieces);
-}
-
 // ─── Double quote frame ─────────────────────────────────────────────────────
 
 const DOUBLE = {
@@ -1076,7 +1024,6 @@ function quoteCapsule(input: GraphicBuildInput): GraphicBuildResult {
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "quote-frame-wavy-margin-quote": wavyMarginQuote,
   "quote-frame-offset-reply-paper": offsetReplyPaper,
-  "quote-frame-open-line-thought": openLineThought,
   "quote-frame-double-quote-frame": doubleQuoteFrame,
   "quote-frame-quote-punctuation": quotePunctuation,
   "quote-frame-margin-thought": marginThought,

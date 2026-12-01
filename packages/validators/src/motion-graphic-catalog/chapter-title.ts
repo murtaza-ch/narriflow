@@ -39,7 +39,6 @@ export const chapterTitle: MotionGraphicFamilyEntry = {
     template("chapter-title-lesson-border-title", "Lesson border title"),
     template("chapter-title-folder-chapter", "Folder chapter"),
     template("chapter-title-underline-thesis", "Underline thesis"),
-    template("chapter-title-outline-echo-title", "Outline echo title"),
     template("chapter-title-step-slash-divider", "Step slash divider"),
   ],
 };

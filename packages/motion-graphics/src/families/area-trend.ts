@@ -1,4 +1,4 @@
-import { ellipsePath, type Frames, type Piece, polygonPath, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
+import { ellipsePath, type Piece, roundedRectPath, type ShapePiece } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import {
   type Beat,
@@ -45,7 +45,6 @@ import {
   sink,
   softShadow,
   spreadLabels,
-  strongestIndexes,
   type TextBlock,
   textBlock,
   wipeClip,
@@ -61,8 +60,6 @@ import {
  * - `area-trend-area-under-the-story`: a quiet title over a large summary with a marker underline;
  *   beneath it a tinted area and its outline wipe across together and the last value lands in a
  *   bubble at the endpoint.
- * - `area-trend-peak-sequence`: five flat triangular peaks rise from one zero baseline at staggered
- *   starts, tinted by height, in fixed overlap order; the tallest carries its value.
  * - `area-trend-sparkline-result`: a compact card whose upper part is the summary, with a small
  *   sparkline revealing underneath and its last value at its end.
  *
@@ -83,9 +80,9 @@ import {
 
 const SLOTS = [1, 2, 3, 4, 5].map((n) => ({ label: `point${n}Label`, value: `point${n}Value`, compare: `point${n}Compare` }));
 const TIMING = { introMs: 800, outroMs: 320 } as const;
-const Z = { card: 0, area: 1, grid: 2, peak: 3, compare: 4, line: 5, node: 6, text: 8, pill: 9, pillText: 10 } as const;
+const Z = { card: 0, area: 1, grid: 2, compare: 4, line: 5, node: 6, text: 8, pill: 9, pillText: 10 } as const;
 const AXIS_LABEL = { size: 28, min: 20, gap: 22, spare: 12 } as const;
-const CHIP = { size: 30, min: 22, padX: 20, padY: 14, gap: 20 } as const;
+const CHIP = { size: 30, min: 22, padX: 20, padY: 14 } as const;
 const TAG = { size: 30, min: 18, padX: 16, padY: 12, gap: 14 } as const;
 
 interface Row {
@@ -599,98 +596,6 @@ function areaUnderTheStory(input: GraphicBuildInput): GraphicBuildResult {
 
 // ─── Peak sequence ─────────────────────────────────────────────────────────
 
-const PEAK = { width: 860, radius: 32, padX: 52, padTop: 48, padBottom: 46, minHeight: 200, titleSize: 44, titleMin: 34, plot: 340, gap: 40, base: 4, foot: 0.66, outline: 3 } as const;
-const PEAK_RISE = { start: 0.24, step: 0.09, dur: 0.4 } as const;
-const PEAK_COMPARE = { start: 0.62, end: 0.9 } as const;
-
-function peakSequence(input: GraphicBuildInput): GraphicBuildResult {
-  const f = frame(input, PEAK.width, PEAK.padX);
-  const { u, ph } = f;
-  const { fromMs, toMs, measure } = input;
-  const innerWidth = f.right - f.left;
-  const pieces: Piece[] = [];
-
-  const title = textBlock({ text: text(f, "title"), font: f.titleBold, sizePx: PEAK.titleSize * u, minSizePx: PEAK.titleMin * u, maxWidth: innerWidth, maxLines: 2, lineHeight: 1.22 }, measure);
-  const summary = chipBlock(f, innerWidth);
-  const n = f.rows.length;
-  const slot = innerWidth / Math.max(1, n);
-  const labels = axisLabels(f, Math.max(1, slot - AXIS_LABEL.spare * u));
-  const scale = chartScale(f.rows.flatMap((row) => [row.primary.value, row.compare.value]), { zero: true });
-
-  // The tallest peak carries its value in a tag above its apex.
-  const strongest = strongestIndexes(f.rows.map((row) => row.primary));
-  const topRow = f.rows.find((row) => strongest.has(row.primary.index));
-  const topTag = topRow ? tagBlock(f, topRow.primary, innerWidth * 0.5) : null;
-  const topTagSize = topTag ? pillSize(f, topTag, TAG.padX, TAG.padY) : { width: 0, height: 0 };
-  const band = topTagSize.height > 0 ? topTagSize.height + TAG.gap * u : 0;
-
-  const titleHeight = title.lines.length > 0 ? title.height : 0;
-  const chip = pillSize(f, summary, CHIP.padX, CHIP.padY);
-  const headHeight = titleHeight + (titleHeight > 0 && chip.height > 0 ? CHIP.gap * u : 0) + chip.height;
-  const showPlot = n > 0;
-  const labelHeight = labelRowHeight(labels);
-  const plotHeight = PEAK.plot * u;
-  const contentHeight = headHeight + (showPlot ? (headHeight > 0 ? PEAK.gap * u : 0) + plotHeight + (labelHeight > 0 ? AXIS_LABEL.gap * u + labelHeight : 0) : 0);
-  const cardHeight = Math.max(PEAK.minHeight * u, contentHeight + (PEAK.padTop + PEAK.padBottom) * u);
-  const contentTop = input.centerPx.y - contentHeight / 2;
-  pieces.push(card(f, PEAK.width, cardHeight, PEAK.radius));
-  pushBlock(f, "title", title, contentTop, f.ink, introSpan(ph, 0.16, 0.54), pieces);
-  if (chip.height > 0) summaryChip(f, summary, contentTop + titleHeight + (titleHeight > 0 ? CHIP.gap * u : 0), 0.78, pieces);
-  if (!showPlot) return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
-
-  const plotTop = contentTop + headHeight + (headHeight > 0 ? PEAK.gap * u : 0);
-  const plotBottom = plotTop + plotHeight;
-  const valueTop = plotTop + band;
-  const yOf = (value: number) => (scale ? plotBottom - scale.at(value) * (plotBottom - valueTop) : plotBottom);
-  const baseY = scale ? yOf(0) : plotBottom;
-  const xs = f.rows.map((_, order) => f.left + (order + 0.5) * slot);
-  const foot = slot * PEAK.foot;
-
-  // Peaks, tinted by height (the tallest in the accent), overlapping in fixed slot order.
-  const entered = f.rows.map((row) => row.primary.value).filter((value): value is number => value !== null).sort((a, b) => a - b);
-  const exit = outroSpan(ph, 0.08, 0.5);
-  f.rows.forEach((row, order) => {
-    const value = row.primary.value;
-    if (value === null || !scale || value === 0) return;
-    const rank = entered.length > 1 ? entered.indexOf(value) / (entered.length - 1) : 1;
-    const tint = strongest.has(row.primary.index) ? 1 : 0.32 + 0.4 * rank;
-    const cx = xs[order]!;
-    const apex = yOf(value) - baseY;
-    const leftFoot = Math.max(f.left, cx - foot) - cx;
-    const rightFoot = Math.min(f.right, cx + foot) - cx;
-    const start = PEAK_RISE.start + PEAK_RISE.step * order;
-    const enter = introSpan(ph, start, Math.min(1, start + PEAK_RISE.dur));
-    const sy: Frames = [[enter.startMs, 0], [enter.startMs + enter.durMs, 1, "outQuint"], [exit.startMs, 1], [exit.startMs + exit.durMs, 0, "in"]];
-    pieces.push({
-      id: `peak:${order}`,
-      kind: "shape",
-      z: Z.peak,
-      fromMs,
-      toMs,
-      track: { x: [[fromMs, cx]], y: [[fromMs, baseY]], sy },
-      path: polygonPath([[leftFoot, 0], [0, apex], [rightFoot, 0]]),
-      fill: { colour: mixColour(f.panelColour, f.accent, tint) },
-      stroke: { widthPx: PEAK.outline * u, colour: f.panelColour },
-    });
-  });
-  const lastRise = PEAK_RISE.start + PEAK_RISE.step * Math.max(0, n - 1) + PEAK_RISE.dur * 0.6;
-  pieces.push(wipedRule(f, "base", f.left, f.right, baseY, PEAK.base * u, neutralTrack(f.panelColour, f.ink, 0.24), introSpan(ph, 0.12, 0.34), outroSpan(ph, 0.5, 0.62)));
-
-  // The comparison runs over the peaks once they have risen.
-  const comparePoints: LinePoint[] = f.rows.map((row, order) => ({ sample: row.compare, x: xs[order]!, y: row.compare.value === null || !scale ? null : yOf(row.compare.value) }));
-  pushCompare(f, comparePoints, 4, 7, { start: Math.min(0.7, Math.max(PEAK_COMPARE.start, lastRise - 0.1)), end: PEAK_COMPARE.end }, outroSpan(ph, 0.04, 0.3), pieces);
-
-  if (topRow && topTag && topTag.lines.length > 0) {
-    const order = f.rows.indexOf(topRow);
-    const value = topRow.primary.value!;
-    const apexY = value > 0 ? yOf(value) : baseY;
-    const x = Math.min(f.right - topTagSize.width / 2, Math.max(f.left + topTagSize.width / 2, xs[order]!));
-    pill(f, "top", topTag, { x, y: apexY - TAG.gap * u - topTagSize.height / 2 }, f.ink, TAG.padX, TAG.padY, Math.min(0.8, lastRise), pieces);
-  }
-  pushAxisLabels(f, labels, xs, plotBottom + AXIS_LABEL.gap * u, (order) => PEAK_RISE.start + PEAK_RISE.step * order, pieces);
-  return { pieces, box: restBox(pieces, measure, ph, input.centerPx) };
-}
-
 // ─── Sparkline result ──────────────────────────────────────────────────────
 
 const SPARK = { width: 680, radius: 40, padX: 52, padTop: 50, padBottom: 46, minHeight: 200, titleSize: 30, titleMin: 24, summarySize: 132, summaryMin: 56, bar: 14, barGap: 26, plot: 130, gap: 40 } as const;
@@ -804,7 +709,6 @@ function sparklineResult(input: GraphicBuildInput): GraphicBuildResult {
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "area-trend-crossing-trends": crossingTrends,
   "area-trend-area-under-the-story": areaUnderTheStory,
-  "area-trend-peak-sequence": peakSequence,
   "area-trend-sparkline-result": sparklineResult,
 };
 

@@ -5,7 +5,6 @@ import {
   actionGlyph,
   type Beat,
   blockTextPiece,
-  capsulePath,
   combine,
   contrastRatio,
   contrastText,
@@ -23,7 +22,6 @@ import {
   neutralTrack,
   numberText,
   originFor,
-  outlineRingPath,
   outroSpan,
   panel,
   panelPath,
@@ -38,7 +36,6 @@ import {
   shrink,
   shrinkOpaque,
   sink,
-  slide,
   softShadow,
   type Tail,
   type TextAlign,
@@ -474,34 +471,6 @@ function dotsPath(size: number): PathCmd[] {
   return [-1, 0, 1].flatMap((i) => ellipsePath(i * size * 0.32, 0, r, r));
 }
 
-/**
- * Eight short rays around a rounded rectangle `halfW` × `halfH` (corner `radius`) centred on (0, 0): one
- * off each edge's middle and one off each corner at 45°, each starting `margin` clear of the outline.
- * Each path is local to the ray's middle, so it pops about itself.
- */
-function raysAroundRect(halfW: number, halfH: number, radius: number, margin: number, length: number, width: number): { path: PathCmd[]; angle: number; at: { x: number; y: number } }[] {
-  const d = Math.SQRT1_2;
-  const starts: { x: number; y: number; dx: number; dy: number }[] = [
-    { x: 0, y: -halfH, dx: 0, dy: -1 },
-    { x: halfW - radius + radius * d, y: -(halfH - radius + radius * d), dx: d, dy: -d },
-    { x: halfW, y: 0, dx: 1, dy: 0 },
-    { x: halfW - radius + radius * d, y: halfH - radius + radius * d, dx: d, dy: d },
-    { x: 0, y: halfH, dx: 0, dy: 1 },
-    { x: -(halfW - radius + radius * d), y: halfH - radius + radius * d, dx: -d, dy: d },
-    { x: -halfW, y: 0, dx: -1, dy: 0 },
-    { x: -(halfW - radius + radius * d), y: -(halfH - radius + radius * d), dx: -d, dy: -d },
-  ];
-  return starts.map((start) => {
-    const x1 = start.x + start.dx * margin;
-    const y1 = start.y + start.dy * margin;
-    const x2 = x1 + start.dx * length;
-    const y2 = y1 + start.dy * length;
-    const mx = (x1 + x2) / 2;
-    const my = (y1 + y2) / 2;
-    return { path: capsulePath(x1 - mx, y1 - my, x2 - mx, y2 - my, width), angle: Math.atan2(start.dy, start.dx), at: { x: mx, y: my } };
-  });
-}
-
 // ─── Icon card: an icon beside a left-aligned value column ──────────────────
 
 interface IconCardSpec {
@@ -717,54 +686,6 @@ const audienceMilestone = (input: GraphicBuildInput) =>
     },
   });
 
-// ─── stat-counter-shooting-star-count ──────────────────────────────────────
-
-/** A star travels a short diagonal and lands beside the count; small stars spread once and vanish. */
-const shootingStarCount = (input: GraphicBuildInput) =>
-  iconCard(input, {
-    width: 820,
-    radius: 40,
-    padX: 56,
-    padY: 54,
-    iconX: 56 + 56,
-    columnX: 56 + 112 + 36,
-    iconSize: 112,
-    valueSize: 120,
-    iconAlign: "value",
-    motion: "rise",
-    icon: (c, at) => {
-      const travel = span(c, [0.14, 0.56]);
-      const end = travel.startMs + travel.durMs;
-      const from = { x: at.icon.x - 150 * c.u, y: at.icon.y - 120 * c.u };
-      const exit = outSpan(c, OUT.icon);
-      const star = shape(c, "star", Z.mark, icon("star", 116 * c.u).body, c.accent, {
-        x: [[travel.startMs, from.x], [end, at.icon.x, "outQuint"]],
-        y: [[travel.startMs, from.y], [end, at.icon.y, "outQuint"]],
-        sx: [[travel.startMs, 0], [travel.startMs + travel.durMs * 0.35, 0.7, "out"], [end, 1, "outBack"], [exit.startMs, 1], [exit.startMs + exit.durMs, 0, "in"]],
-        sy: [[travel.startMs, 0], [travel.startMs + travel.durMs * 0.35, 0.7, "out"], [end, 1, "outBack"], [exit.startMs, 1], [exit.startMs + exit.durMs, 0, "in"]],
-        rz: [[travel.startMs, -72], [end, 0, "outQuint"]],
-      });
-      // Small stars burst from the landing point and shrink away before the hold.
-      const burst = introSpan(c.ph, 0.5, 1);
-      const sparks = [-150, -80, 40, 120].map((deg, index) => {
-        const a = (deg * Math.PI) / 180;
-        const reach = (index % 2 === 0 ? 92 : 76) * c.u;
-        const size = (index % 2 === 0 ? 30 : 24) * c.u;
-        const to = { x: at.icon.x + Math.cos(a) * reach, y: at.icon.y + Math.sin(a) * reach };
-        const b0 = burst.startMs;
-        const b1 = burst.startMs + burst.durMs;
-        const scale: Frames = [[b0, 0], [b0 + burst.durMs * 0.35, 1, "outBack"], [b1, 0, "in"]];
-        return shape(c, `spark:${index}`, Z.mark, icon("star", size).body, c.accent, {
-          x: [[b0, at.icon.x], [b1, to.x, "out"]],
-          y: [[b0, at.icon.y], [b1, to.y, "out"]],
-          sx: scale,
-          sy: scale,
-        }, { fromMs: b0, toMs: b1 });
-      });
-      return [star, ...sparks];
-    },
-  });
-
 // ─── stat-counter-conversation-count ───────────────────────────────────────
 
 /** A speech balloon pops first, then the number tab slides out from behind it while the count advances. */
@@ -871,120 +792,7 @@ function seenBy(input: GraphicBuildInput): GraphicBuildResult {
   return { pieces, box: restBox(pieces, input.measure, c.ph, centre) };
 }
 
-// ─── stat-counter-live-audience-tab ────────────────────────────────────────
-
-const LIVE = { tabHeight: 96, tabPadX: 30, dot: 11, dotGap: 14, size: 40, tuck: 28, boxPadX: 44, boxPadY: 40, eye: 64, eyeGap: 22, valueSize: 108, minBox: 420, maxWidth: 880, radius: 32 } as const;
-
-/** A LIVE tab slides in, then the viewer box beside it widens; the count updates inside the stationary box. */
-function liveAudienceTab(input: GraphicBuildInput): GraphicBuildResult {
-  const c = context(input);
-  const { u, centre, measure } = c;
-  const liveBlock = textBlock({ text: "LIVE", font: c.bodyBold, sizePx: LIVE.size * u, maxWidth: 400 * u, letterSpacingEm: 0.08 }, measure);
-  const tabWidth = (2 * LIVE.tabPadX + 2 * LIVE.dot + LIVE.dotGap) * u + liveBlock.width + LIVE.tuck * u;
-  const tabHeight = LIVE.tabHeight * u;
-  const boxMaxInner = (LIVE.maxWidth - 2 * LIVE.boxPadX) * u - tabWidth + LIVE.tuck * u;
-  const value = mainValue(c);
-  const vBlock = valueBlock(c, value.full, LIVE.valueSize, boxMaxInner - (LIVE.eye + LIVE.eyeGap) * u);
-  const metrics = secondaryMetrics(c);
-  // The box is as wide as its widest row (fixed while the count runs).
-  const probe = labelColumn(c, boxMaxInner, { scale: 0.9 });
-  const footerProbe = footerLayout(c, metrics, boxMaxInner);
-  const valueRowWidth = (LIVE.eye + LIVE.eyeGap) * u + vBlock.width;
-  const innerWidth = Math.min(boxMaxInner, Math.max((LIVE.minBox - 2 * LIVE.boxPadX) * u, valueRowWidth, ...probe.map((entry) => entry.block.width), footerProbe?.width ?? 0));
-  const entries = labelColumn(c, innerWidth, { scale: 0.9 });
-  const footer = footerLayout(c, metrics, innerWidth);
-  const boxWidth = innerWidth + 2 * LIVE.boxPadX * u;
-  const valueCap = vBlock.lines.length > 0 ? c.title.capHeight * vBlock.sizePx : 0;
-  const valueRow = Math.max(LIVE.eye * u, valueCap + 0.14 * vBlock.sizePx);
-  const rest = columnHeight(entries);
-  const contentHeight = valueRow + (rest > 0 ? COLUMN.labelGap * u + rest : 0);
-  const boxHeight = Math.max(tabHeight + 24 * u, 2 * LIVE.boxPadY * u + contentHeight + footerBlockHeight(c, footer));
-  const total = tabWidth - LIVE.tuck * u + boxWidth;
-  const left = centre.x - total / 2;
-  const boxLeft = left + tabWidth - LIVE.tuck * u;
-  const boxCentre = { x: boxLeft + boxWidth / 2, y: centre.y };
-  const top = centre.y - boxHeight / 2;
-  const contentTop = top + LIVE.boxPadY * u;
-  const tabCentre = { x: left + tabWidth / 2, y: contentTop + valueRow / 2 };
-  const pieces: Piece[] = [];
-
-  // The tab: slides in alone, fully opaque before the box's shadow reaches it; leaves last.
-  pieces.push(panel({
-    id: "tab",
-    z: Z.back,
-    fromMs: c.fromMs,
-    toMs: c.toMs,
-    width: tabWidth,
-    height: tabHeight,
-    radius: tabHeight / 2,
-    fill: c.accent,
-    track: moveTrack(tabCentre, { move: slide(-60 * u, 0), beat: span(c, [0, 0.3]) }, { move: combine(sink(0), fade(), slide(-40 * u, 0)), beat: outSpan(c, [0.8, 1]) }),
-  }));
-  const dotX = left + (LIVE.tabPadX + LIVE.dot) * u;
-  pieces.push(shape(c, "tab:dot", Z.mark, ellipsePath(0, 0, LIVE.dot * u, LIVE.dot * u), c.onAccent, moveTrack({ x: dotX, y: tabCentre.y }, { move: popOpaque(), beat: span(c, [0.3, 0.55]) }, { move: shrinkOpaque(), beat: outSpan(c, [0.72, 0.8]) })));
-  const liveLine = liveBlock.lines[0]!;
-  pieces.push(blockTextPiece(liveBlock, {
-    id: "tab:live",
-    z: Z.text,
-    fromMs: c.fromMs,
-    toMs: c.toMs,
-    text: liveLine.text,
-    fill: c.onAccent,
-    anchor: "baseline-left",
-    track: moveTrack({ x: dotX + (LIVE.dot + LIVE.dotGap) * u, y: tabCentre.y + (c.bodyBold.capHeight * liveBlock.sizePx) / 2 }, { move: fade(), beat: span(c, [0.16, 0.3]) }, leave(c, [0.72, 0.8])),
-    language: c.input.language,
-  }));
-
-  // The box widens from its left edge at full opacity (its shadow lands on the opaque tab).
-  const grow = span(c, [0.3, 0.58]);
-  const collapse = outSpan(c, [0.5, 0.72]);
-  const pivot = { x: boxLeft, y: boxCentre.y };
-  pieces.push(panel({
-    id: "box",
-    z: Z.card,
-    fromMs: c.fromMs,
-    toMs: c.toMs,
-    width: boxWidth,
-    height: boxHeight,
-    radius: LIVE.radius * u,
-    fill: c.panel,
-    shadow: softShadow(u),
-    origin: originFor(pivot, boxCentre),
-    track: { x: still(c, pivot.x), y: still(c, pivot.y), sx: [[grow.startMs, 0], [grow.startMs + grow.durMs, 1, "outQuint"], [collapse.startMs, 1], [collapse.startMs + collapse.durMs, 0, "in"]] },
-  }));
-  const innerLeft = boxLeft + LIVE.boxPadX * u;
-  const rowMid = contentTop + valueRow / 2;
-  pieces.push(shape(c, "eye", Z.mark, eyePath(LIVE.eye * u), c.accentText, popTrack(c, { x: innerLeft + (LIVE.eye / 2) * u, y: rowMid }, [0.5, 0.76])));
-  if (vBlock.lines.length > 0) {
-    pieces.push(...countPieces(c, {
-      id: "value",
-      z: Z.text,
-      block: vBlock,
-      value,
-      x: innerLeft + (LIVE.eye + LIVE.eyeGap) * u,
-      baseline: rowMid + valueCap / 2,
-      anchor: "baseline-left",
-      enter: { move: fade(), beat: span(c, [0.52, 0.64]) },
-      exit: leave(c, OUT.value),
-      count: span(c, [0.52, 1]),
-      fill: c.ink,
-    }));
-  }
-  pieces.push(...columnPieces(c, entries, { x1: innerLeft, x2: innerLeft + innerWidth, top: contentTop + valueRow + COLUMN.labelGap * u, align: "start", z: Z.text, enter: span(c, [0.66, 0.9]) }));
-  if (footer) {
-    pieces.push(...footerPieces(c, footer, {
-      centreX: innerLeft + innerWidth / 2,
-      top: contentTop + contentHeight,
-      z: Z.rule,
-      valueFill: c.ink,
-      labelFill: c.muted,
-      rule: { x1: innerLeft, x2: innerLeft + innerWidth, colour: neutralTrack(c.panel, c.ink, 0.12) },
-    }));
-  }
-  return { pieces, box: restBox(pieces, input.measure, c.ph, centre) };
-}
-
-// ─── Centred card: million reached, follower balloon ───────────────────────
+// ─── Centred card: follower balloon ────────────────────────────────────────
 
 interface CentredSpec {
   readonly width: number;
@@ -1071,40 +879,6 @@ function centredCard(input: GraphicBuildInput, spec: CentredSpec): GraphicBuildR
   }
   return { pieces, box: restBox(pieces, input.measure, c.ph, c.centre) };
 }
-
-// ─── stat-counter-million-reached ──────────────────────────────────────────
-
-/** A rounded milestone frame reveals before the count grows; the final value punches once and eight rays settle around it. */
-const millionReached = (input: GraphicBuildInput) =>
-  centredCard(input, {
-    width: 700,
-    radius: 52,
-    padX: 76,
-    padTop: 70,
-    padBottom: 66,
-    valueSize: 132,
-    punch: true,
-    cardMotion: (c, frame) => ({ track: cardTrack(c, frame.centre), pivot: frame.centre }),
-    decorate: (c, frame) => {
-      const inset = 16 * c.u;
-      const ring = shape(c, "frame", Z.rule, outlineRingPath(frame.width - 2 * inset, frame.height - 2 * inset, (52 - 16) * c.u, 7 * c.u), c.accent, moveTrack(frame.centre, { move: fade(), beat: span(c, [0.17, 0.26]) }, { move: fade(), beat: outSpan(c, [0.5, 0.55]) }));
-      // The rays: eight short capsules around the card, popping out from it as the value lands.
-      const rays = raysAroundRect(frame.width / 2, frame.height / 2, 52 * c.u, 26 * c.u, 42 * c.u, 12 * c.u).map((ray, index) => {
-        const at = { x: frame.centre.x + ray.at.x, y: frame.centre.y + ray.at.y };
-        const pop = introSpan(c.ph, Math.min(0.94, 0.8 + index * 0.012), 1);
-        const out = outSpan(c, OUT.icon);
-        const scale: Frames = [[pop.startMs, 0], [pop.startMs + pop.durMs, 1, "outBack"], [out.startMs, 1], [out.startMs + out.durMs, 0, "in"]];
-        const push = 18 * c.u;
-        return shape(c, `ray:${index}`, Z.mark, ray.path, c.accent, {
-          x: [[pop.startMs, at.x - Math.cos(ray.angle) * push], [pop.startMs + pop.durMs, at.x, "out"]],
-          y: [[pop.startMs, at.y - Math.sin(ray.angle) * push], [pop.startMs + pop.durMs, at.y, "out"]],
-          sx: scale,
-          sy: scale,
-        });
-      });
-      return [ring, ...rays];
-    },
-  });
 
 // ─── stat-counter-follower-count-balloon ───────────────────────────────────
 
@@ -1497,12 +1271,9 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
   "stat-counter-conversation-count": conversationCount,
   "stat-counter-seen-by": seenBy,
   "stat-counter-share-burst": shareBurst,
-  "stat-counter-live-audience-tab": liveAudienceTab,
   "stat-counter-audience-milestone": audienceMilestone,
   "stat-counter-three-metrics-rail": threeMetricsRail,
-  "stat-counter-million-reached": millionReached,
   "stat-counter-follower-count-balloon": followerCountBalloon,
-  "stat-counter-shooting-star-count": shootingStarCount,
   "stat-counter-mint-view-counter": mintViewCounter,
   "stat-counter-view-gain-pop": viewGainPop,
 };
