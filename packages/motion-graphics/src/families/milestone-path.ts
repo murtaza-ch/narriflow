@@ -512,7 +512,9 @@ function joinedSteps(input: GraphicBuildInput): GraphicBuildResult {
 
   const pieces: Piece[] = [card(ctx, CARD.width, cardHeight)];
   const tabFill = (status: Status) => (status === "current" ? ctx.accent : status === "done" ? mixColour(ctx.accent, ctx.panel, 0.78) : ctx.track);
-  const tabInk = (status: Status) => (status === "current" ? ctx.onAccent : status === "done" ? ctx.ink : ctx.muted);
+  // Muted copy is muted against its own tab, not the card.
+  const tabMuted = (status: Status) => mutedText(ctx.ink, tabFill(status), 0.42);
+  const tabInk = (status: Status) => (status === "current" ? ctx.onAccent : status === "done" ? ctx.ink : tabMuted(status));
   // Interlocking outlines: tabs fade one at a time, in from the left and out from the right.
   const exits = splitBeat(outroSpan(ph, 0.32, 0.6), Array.from({ length: STEPS }, () => 1)).reverse();
   const tabs: ShapePiece[] = [];
@@ -547,7 +549,7 @@ function joinedSteps(input: GraphicBuildInput): GraphicBuildResult {
         [
           { block: numberLine, id: `number:${index}`, top: stackTop, fill: step.status === "current" ? ctx.onAccent : ctx.accent, x1: tx1, x2: tx2, align: "start" },
           { block: label, id: `label:${index}`, top: labelTop, fill: ink, x1: tx1, x2: tx2, align: "start" },
-          { block: detail, id: `detail:${index}`, top: label.height > 0 ? labelTop + label.height + 6 * u : labelTop, fill: step.status === "current" ? ctx.onAccent : ctx.muted, x1: tx1, x2: tx2, align: "start" },
+          { block: detail, id: `detail:${index}`, top: label.height > 0 ? labelTop + label.height + 6 * u : labelTop, fill: step.status === "current" ? ctx.onAccent : tabMuted(step.status), x1: tx1, x2: tx2, align: "start" },
         ],
         textIn,
         textOut,

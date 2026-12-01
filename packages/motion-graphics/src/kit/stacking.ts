@@ -284,6 +284,14 @@ function coverRings(piece: Extract<Piece, { kind: "shape" }>, pose: PiecePose): 
   return place(rings, piece, pose);
 }
 
+/**
+ * Whether a shape's fill outline covers canvas point (`x`, `y`) at `t`, placed by its pose (clip, opacity
+ * and visibility not considered). The text-contrast suite finds the backing behind a text piece with it.
+ */
+export function shapeOutlineCovers(piece: Extract<Piece, { kind: "shape" }>, t: number, x: number, y: number): boolean {
+  return insideRings(coverRings(piece, evaluatePiece(piece, t)), x, y);
+}
+
 function insideRings(rings: readonly Polygon[], x: number, y: number): boolean {
   let winding = 0;
   for (const ring of rings) {

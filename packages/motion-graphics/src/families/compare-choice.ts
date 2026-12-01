@@ -1192,7 +1192,8 @@ function replaceThisHabit(input: GraphicBuildInput): GraphicBuildResult {
   // The old approach: arrives, is struck through, then dims.
   const oldIn = { move: rise(14 * u), beat: introSpan(ph, 0.18, 0.44) };
   const dim = introSpan(ph, 0.56, 0.72);
-  const dimTo = (from: string): ColourFrames => [[dim.startMs, from], [dim.startMs + dim.durMs, mixColour(from, c.panel, 0.45), "inOut"]];
+  // Dimmed, but never below small copy's contrast on the card.
+  const dimTo = (from: string): ColourFrames => [[dim.startMs, from], [dim.startMs + dim.durMs, mutedText(from, c.panel, 0.45), "inOut"]];
   const oldDiscAt = { x: cardLeft + padX + newDisc / 2, y: top + oldTop + oldDisc / 2 };
   pieces.push(...markDisc(c, "old:mark", 3, oldDiscAt, oldDisc, c.secondary, crossPath(10 * u, 6 * u), contrastText(c.secondary), introSpan(ph, 0.16, 0.4), c.textOut.beat));
   const oldBody = top + oldTop + Math.max(0, (oldDisc - oldRows.height) / 2);

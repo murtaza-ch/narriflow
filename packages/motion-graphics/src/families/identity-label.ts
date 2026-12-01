@@ -21,6 +21,7 @@ import {
   type Phases,
   phases,
   popOpaque,
+  readableOn,
   restBox,
   sequentialFades,
   shrinkOpaque,
@@ -699,7 +700,8 @@ function markerNamePatch(ctx: Ctx): GraphicBuildResult {
   pieces.push(...fadingRows(ctx, [
     { id: "name", block: name, x: textX, top: top + rows.tops[0]!, fill: ctx.panel, dy: 10 * u },
     { id: "role", block: role, x: textX, top: top + rows.tops[1]!, fill: mixColour(ctx.panel, ctx.ink, 0.28), dy: 10 * u },
-    { id: "tag", block: tag, x: textX, top: top + rows.tops[2]!, fill: ctx.accent, dy: 10 * u },
+    // The accent tag sits on the ink patch: it keeps the accent wherever that reads there.
+    { id: "tag", block: tag, x: textX, top: top + rows.tops[2]!, fill: readableOn(ctx.accent, ctx.ink), dy: 10 * u },
   ], span(ctx, 0.46, 0.94), out(ctx, 0, 0.3)));
 
   const tick = icon("check", 58 * u).body;

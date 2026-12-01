@@ -1053,8 +1053,10 @@ function coralMarkerQuote(input: GraphicBuildInput): GraphicBuildResult {
 
   const trayW = cardW - 2 * T.inset * u;
   const trayAt = { x: centre.x, y: cardTop + cardH - T.inset * u - trayH / 2 };
-  pieces.push(shape("tray", Z.band, c, rectPath(trayW, trayH, T.radius * u), mixColour(c.panel, c.accent, 0.1), moveTrack(trayAt, { move: fade(), beat: introSpan(ph, 0.55, 0.75) }, { move: fade(), beat: outroSpan(ph, 0.3, 0.48) })));
-  pieces.push(...drawFooter(c, footer, { x: centre.x - trayW / 2 + T.padX * u, top: trayAt.y - footer.height / 2, fadeIn: introSpan(ph, 0.75, 1), fadeOut: outroSpan(ph, 0, 0.3), lift: 8 }));
+  const tray = mixColour(c.panel, c.accent, 0.1);
+  pieces.push(shape("tray", Z.band, c, rectPath(trayW, trayH, T.radius * u), tray, moveTrack(trayAt, { move: fade(), beat: introSpan(ph, 0.55, 0.75) }, { move: fade(), beat: outroSpan(ph, 0.3, 0.48) })));
+  // The role is muted against the tray it sits on, not the card.
+  pieces.push(...drawFooter(c, footer, { x: centre.x - trayW / 2 + T.padX * u, top: trayAt.y - footer.height / 2, fadeIn: introSpan(ph, 0.75, 1), fadeOut: outroSpan(ph, 0, 0.3), lift: 8, roleColour: mutedText(c.ink, tray, 0.42) }));
   return result(c, pieces);
 }
 

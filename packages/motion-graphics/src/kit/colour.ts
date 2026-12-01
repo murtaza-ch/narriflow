@@ -46,5 +46,17 @@ export function mutedText(text: string, panel: string, amount = 0.38, minContras
   return muted;
 }
 
+/**
+ * `colour` as copy on `backing`: unchanged when it reaches `minContrast` there, else moved (in 1% steps)
+ * towards whichever of near-black and white contrasts more with the backing until it does. An editable
+ * accent stays recognisable wherever it already reads, and never vanishes into its own plate.
+ */
+export function readableOn(colour: string, backing: string, minContrast = SMALL_TEXT_CONTRAST): string {
+  const target = contrastRatio(backing, "#FFFFFF") >= contrastRatio(backing, "#111111") ? "#FFFFFF" : "#111111";
+  let readable = colour;
+  for (let step = 1; step <= 100 && contrastRatio(readable, backing) < minContrast; step += 1) readable = mixColour(colour, target, step / 100);
+  return readable;
+}
+
 /** A quiet track or divider on `panel`: the panel nudged towards the text colour. */
 export const neutralTrack = (panel: string, text: string, amount = 0.12): string => mixColour(panel, text, amount);
