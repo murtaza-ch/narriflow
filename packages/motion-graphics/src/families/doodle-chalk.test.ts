@@ -22,9 +22,16 @@ const colourOf = (piece: Piece) => (piece.kind === "shape" ? piece.fill?.colour 
 const arrived = (piece: Piece, introEnd: number) => Math.max(piece.fromMs, ...keyTimes(piece).filter((t) => t < introEnd - 1e-6));
 
 describe("doodle-chalk", () => {
-  test("ten text-free marks; only the sparkle trio and the cloud declare hold motion", () => {
-    expect(TEMPLATES).toHaveLength(10);
-    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual(["doodle-chalk-sparkle-trio", "doodle-chalk-cloud"]);
+  test("twenty text-free marks; only the twinkling, bobbing and rocking decorations declare hold motion", () => {
+    expect(TEMPLATES).toHaveLength(20);
+    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual([
+      "doodle-chalk-sparkle-trio",
+      "doodle-chalk-cloud",
+      "doodle-chalk-halo",
+      "doodle-chalk-heart-trio",
+      "doodle-chalk-flower",
+      "doodle-chalk-dizzy",
+    ]);
   });
 
   test.each(TEMPLATES.map((template) => [template.id, template] as const))("%s: at most 24 chunks per stroke and 48 drawn chunks in all", (_id, template) => {
@@ -66,6 +73,42 @@ describe("doodle-chalk", () => {
     const cloud = build(TEMPLATES.find((template) => template.id === "doodle-chalk-cloud")!, 4000);
     expect(cloud.every((piece) => evaluatePiece(piece, ph.introEnd + 400).y !== evaluatePiece(piece, ph.introEnd).y)).toBe(true);
     expect(cloud.length).toBeLessThanOrEqual(12);
+  });
+
+  test("floating hearts twinkle the three hearts and the small fill as one; dizzy twinkles its three stars; the halo bobs", () => {
+    const ph = decorativePhases(0, 4000);
+    const scales = (piece: Piece) => Array.from({ length: 160 }, (_, k) => evaluatePiece(piece, ph.introEnd + k * 20).sx);
+    const twinkling = (id: string) => build(TEMPLATES.find((template) => template.id === id)!, 4000).filter((piece) => scales(piece).some((sx) => sx < 0.999));
+    const hearts = twinkling("doodle-chalk-heart-trio");
+    expect(hearts.map(colourOf)).toEqual([INK, INK, INK, ACCENT]);
+    // The small heart's fill scales about its outline's centre, in step with it.
+    const [small, , , fill] = hearts;
+    for (const t of [ph.introEnd, ph.introEnd + 700, ph.introEnd + 1500]) {
+      const [a, b] = [evaluatePiece(small!, t), evaluatePiece(fill!, t)];
+      expect([b.x, b.y, b.sx]).toEqual([a.x, a.y, a.sx]);
+    }
+    const stars = twinkling("doodle-chalk-dizzy");
+    expect(stars.map(colourOf)).toEqual([ACCENT, ACCENT, ACCENT]);
+    const halo = build(TEMPLATES.find((template) => template.id === "doodle-chalk-halo")!, 4000);
+    expect(halo.every((piece) => evaluatePiece(piece, ph.introEnd + 400).y !== evaluatePiece(piece, ph.introEnd).y)).toBe(true);
+  });
+
+  test("the flower rocks every piece about one pivot at its stem base, at most 1.5°", () => {
+    const ph = decorativePhases(0, 4000);
+    const template = TEMPLATES.find((candidate) => candidate.id === "doodle-chalk-flower")!;
+    const flower = build(template, 4000);
+    expect(flower.length).toBeLessThanOrEqual(12);
+    const pivots = new Set(flower.map((piece) => `${evaluatePiece(piece, ph.introEnd).x},${evaluatePiece(piece, ph.introEnd).y}`));
+    expect(pivots.size).toBe(1);
+    const turns = flower.map((piece) => Math.max(...Array.from({ length: 160 }, (_, k) => Math.abs(evaluatePiece(piece, ph.introEnd + k * 20).rz))));
+    for (const turn of turns) expect(turn > 1 && turn <= 1.5 + 1e-9).toBe(true);
+    // The pivot is the stem's foot: below the rest of the drawing.
+    const [pivotY] = [...pivots].map((key) => Number(key.split(",")[1]));
+    const box = buildMotionGraphic(
+      { id: "g", templateId: template.id, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: 1, fields: {}, images: {}, fonts: {}, colours: { ink: INK, accent: ACCENT } },
+      { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs: 4000, zBase: 0 },
+    )!.box;
+    expect(pivotY!).toBeGreaterThan(box.y2 - 20);
   });
 
   test("every design names a catalogue row", () => {

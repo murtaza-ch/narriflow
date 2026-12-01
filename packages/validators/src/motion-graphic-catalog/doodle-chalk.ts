@@ -18,8 +18,8 @@ const row = (id: string, name: string, ink: Hex, accent: Hex, keywords: readonly
 /**
  * Chalk marks and accents (doodles catalogue §2): small chalk-style marks of irregular opaque strokes (authored uneven
  * widths, broken ends and a few gaps) with one small accent in every variant, staggered on stroke by stroke and taken off in
- * reverse. No text. Only the sparkle trio (twinkle) and the thought cloud (bob) declare decorative hold motion; the other
- * marks point at or annotate something, so they hold still. Default colours come from the bright accents of `palettes.md`.
+ * reverse. No text. Only the sparkle trio, floating hearts and dizzy swirl (twinkle), the thought cloud and tiny halo (bob) and the
+ * doodle flower (rock) declare decorative hold motion; the other marks point at, annotate or react to something, so they hold still. Default colours come from the bright accents of `palettes.md`.
  */
 export const doodleChalk: MotionGraphicFamilyEntry = {
   family: {
@@ -43,5 +43,15 @@ export const doodleChalk: MotionGraphicFamilyEntry = {
     row("doodle-chalk-cross", "Scratch cross", "#FF927F", "#FFD84D", ["cross", "x", "no", "wrong"], 70, 28),
     row("doodle-chalk-star", "Wonky star", "#FFD84D", "#C7ACFF", ["star", "favourite", "best"], 70, 28),
     row("doodle-chalk-burst-ring", "Sunburst ring", "#FFAE86", "#FFFFFF", ["sun", "burst", "ring", "shine"], 70, 28),
+    row("doodle-chalk-smiley", "Chalk smiley", "#FFD84D", "#FF9AC5", ["smiley", "smile", "happy", "face"], 70, 28),
+    row("doodle-chalk-exclaim", "Double bang", "#FFFFFF", "#FF927F", ["exclamation", "wow", "alert", "surprise"], 70, 28),
+    row("doodle-chalk-question", "Chalk question", "#63E4EF", "#FFD84D", ["question", "what", "confused", "why"], 70, 28),
+    row("doodle-chalk-halo", "Tiny halo", "#FFD84D", "#FFFFFF", ["halo", "angel", "innocent"], 50, 22, true),
+    row("doodle-chalk-wide-eyes", "Wide eyes", "#FFFFFF", "#C7ACFF", ["eyes", "look", "shocked", "watch"], 50, 30),
+    row("doodle-chalk-sweat-drops", "Sweat drops", "#63E4EF", "#FFFFFF", ["sweat", "nervous", "drops", "awkward"], 70, 28),
+    row("doodle-chalk-anger-mark", "Pop vein", "#FF927F", "#FFD84D", ["angry", "annoyed", "mad", "vein"], 70, 28),
+    row("doodle-chalk-heart-trio", "Floating hearts", "#FFFFFF", "#FF927F", ["hearts", "love", "crush", "like"], 70, 28, true),
+    row("doodle-chalk-flower", "Doodle flower", "#FF9AC5", "#FFD84D", ["flower", "daisy", "cute", "spring"], 70, 28, true),
+    row("doodle-chalk-dizzy", "Dizzy swirl", "#C7ACFF", "#F5E779", ["dizzy", "spiral", "confused", "stars"], 50, 22, true),
   ],
 };

@@ -56,12 +56,25 @@ interface Dot {
   readonly twinkle?: number;
 }
 
-type Mark = Stroke | Dot;
+/** A small filled shape (a heart's fill, a star) that pops about `at`. */
+interface Fill {
+  readonly kind: "fill";
+  readonly role: Role;
+  /** Outline, units. */
+  readonly pts: readonly PathPoint[];
+  /** Pop and twinkle centre, units: a heart's fill shares its outline's centre so the two scale as one. */
+  readonly at: PathPoint;
+  readonly twinkle?: number;
+}
+
+type Mark = Stroke | Dot | Fill;
 
 interface Design {
   /** In arrival order; each step's marks arrive together. */
   readonly steps: readonly (readonly Mark[])[];
-  readonly hold: "still" | "twinkle" | "bob";
+  readonly hold: "still" | "twinkle" | "bob" | "rock";
+  /** Rock only: every piece's shared pivot, units (the drawn strokes alone, no pops). */
+  readonly pivot?: PathPoint;
 }
 
 // ─── Authoring helpers (units) ───────────────────────────────────────────────
@@ -101,7 +114,72 @@ function glint(cx: number, cy: number, w: number, h: number, width: number, seed
   return { kind: "stroke", role, width, legs, seed, pop: true, twinkle };
 }
 
-// ─── The ten marks ──────────────────────────────────────────────────────────
+/** The centre of some legs' centreline bounds, units. */
+function legsCentre(legs: readonly Leg[]): PathPoint {
+  const points = legs.flatMap((leg) => leg.pts);
+  const xs = points.map((point) => point[0]);
+  const ys = points.map((point) => point[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+/** An ellipse (or part of one) about (cx, cy), from `a0` to `a1` degrees clockwise, tilted `tiltDeg`, radii wobbling by `wobble`. */
+function ellipse(cx: number, cy: number, rx: number, ry: number, a0: number, a1: number, tiltDeg = 0, wobble = 0, extra: Omit<Leg, "pts"> = {}): Leg {
+  const steps = Math.max(10, Math.round(Math.abs(a1 - a0) / 7));
+  const tilt = rad(tiltDeg);
+  const pts = Array.from({ length: steps + 1 }, (_, index): PathPoint => {
+    const a = rad(a0 + ((a1 - a0) * index) / steps);
+    const k = 1 + wobble * Math.sin(3 * a + cx * 0.05);
+    const x = rx * k * Math.cos(a);
+    const y = ry * k * Math.sin(a);
+    return [cx + x * Math.cos(tilt) - y * Math.sin(tilt), cy + x * Math.sin(tilt) + y * Math.cos(tilt)];
+  });
+  return { pts, ...extra };
+}
+
+/** A heart outline's points about (cx, cy), `size` wide, from its top dip clockwise; `lean` makes the right lobe the fuller. */
+function heartPoints(cx: number, cy: number, size: number, lean: number, scale = 1): PathPoint[] {
+  const k = (size / 34) * scale;
+  return Array.from({ length: 37 }, (_, index): PathPoint => {
+    const t = (index / 36) * Math.PI * 2;
+    const x = 16 * Math.sin(t) ** 3;
+    const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+    const fuller = 1 + lean * Math.sign(x) * (y < 0 ? 1 : 0.4);
+    return [cx + x * k * fuller, cy + (y + 2) * k];
+  });
+}
+
+/** A hollow chalk heart that pops (and twinkles) about its own centre, closing at its top dip. */
+function hollowHeart(cx: number, cy: number, size: number, lean: number, width: number, seed: number, twinkle: number): Stroke {
+  const pts = heartPoints(cx, cy, size, lean);
+  pts[pts.length - 1] = pts[0]!;
+  return { kind: "stroke", role: "ink", width, seed, pop: true, twinkle, legs: [{ pts }] };
+}
+
+/** A small filled five-point star about (cx, cy), tilted, with uneven points. */
+function filledStar(cx: number, cy: number, r: number, tiltDeg: number, twinkle: number): Fill {
+  const radii = [1, 0.46, 0.92, 0.44, 1.06, 0.48, 0.9, 0.45, 0.98, 0.47];
+  const pts = radii.map((k, index) => polar(cx, cy, r * k, -90 + tiltDeg + index * 36));
+  return { kind: "fill", role: "accent", pts, at: [cx, cy], twinkle };
+}
+
+/** A teardrop outline, tip up, closed at the tip. */
+function teardrop(cx: number, cy: number, w: number, h: number): Leg {
+  const tip: PathPoint = [cx + w * 0.06, cy - h / 2];
+  const bottom = cy + h / 2;
+  return curve(tip, [
+    [[cx + w * 0.22, cy - h * 0.2], [cx + w / 2, cy + h * 0.02], [cx + w / 2, cy + h * 0.2]],
+    [[cx + w / 2, bottom - h * 0.06], [cx + w * 0.24, bottom], [cx, bottom]],
+    [[cx - w * 0.26, bottom], [cx - w / 2, bottom - h * 0.08], [cx - w / 2, cy + h * 0.18]],
+    [[cx - w / 2, cy - h * 0.02], [cx - w * 0.14, cy - h * 0.22], tip],
+  ]);
+}
+
+/** One loop petal out of (cx, cy) at `deg`, `length` long. */
+function petal(cx: number, cy: number, deg: number, length: number, spread: number): Leg {
+  return curve(polar(cx, cy, 15, deg - 22), [[polar(cx, cy, length * 1.08, deg - spread), polar(cx, cy, length * 1.08, deg + spread), polar(cx, cy, 15, deg + 22)]]);
+}
+
+// ─── The marks ──────────────────────────────────────────────────────────────
 
 const STAR_RADII = [88, 38, 80, 36, 92, 40, 78, 37, 86, 39];
 const starVertex = (index: number): PathPoint => polar(-10, 6, STAR_RADII[index % 10]!, -90 - 12 + index * 36);
@@ -253,6 +331,146 @@ const DESIGNS: Readonly<Record<string, Design>> = {
       [ray(2, "ink"), ray(6, "ink")],
       [ray(3, "ink"), ray(7, "ink")],
       [ray(1, "accent"), ray(5, "accent")],
+    ],
+  },
+  // ─── Set 2 (catalogue-2 §2) ───
+  "doodle-chalk-smiley": {
+    hold: "still",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 12, seed: 70, legs: [arc(0, 0, (deg) => 86 + 5 * Math.sin(rad(2 * deg) + 0.6) - 3 * Math.sin(rad(3 * deg)), -58, 268, { chunks: 4, gaps: [0.62] })] }],
+      [
+        { kind: "dot", role: "ink", at: [-30, -22], r: 10, seed: 71 },
+        { kind: "dot", role: "ink", at: [28, -26], r: 8.5, seed: 72 },
+      ],
+      [{ kind: "stroke", role: "ink", width: 12, seed: 73, legs: [curve([-46, 18], [[[-34, 54], [24, 60], [50, 22]]], { chunks: 2, split: [0.55, 0.8] })] }],
+      [
+        { kind: "stroke", role: "accent", width: 10, seed: 74, legs: [seg([-70, 10], [-56, -4]), seg([-56, 14], [-42, 0])] },
+        { kind: "stroke", role: "accent", width: 10, seed: 75, legs: [seg([42, 2], [56, -12]), seg([56, 8], [70, -6])] },
+      ],
+    ],
+  },
+  "doodle-chalk-exclaim": {
+    hold: "still",
+    steps: [
+      [
+        { kind: "stroke", role: "ink", width: 15, seed: 76, legs: [seg([-18, -104], [-40, 34], { chunks: 2, split: [0.5, 0.75] })] },
+        { kind: "stroke", role: "ink", width: 24, seed: 77, legs: [seg([-18, -102], [-28, -36])] },
+      ],
+      [
+        { kind: "stroke", role: "ink", width: 13, seed: 78, legs: [seg([50, -82], [32, 30], { chunks: 2, gaps: [0.7] })] },
+        { kind: "stroke", role: "ink", width: 20, seed: 79, legs: [seg([50, -80], [42, -26])] },
+      ],
+      [
+        { kind: "dot", role: "accent", at: [-47, 86], r: 17, seed: 80 },
+        { kind: "dot", role: "accent", at: [27, 76], r: 14, seed: 81 },
+      ],
+    ],
+  },
+  "doodle-chalk-question": {
+    hold: "still",
+    steps: [
+      [
+        {
+          kind: "stroke",
+          role: "ink",
+          width: 14,
+          seed: 82,
+          legs: [curve([-52, -46], [[[-58, -94], [-6, -114], [30, -98]], [[64, -82], [58, -36], [26, -16]], [[2, -2], [-4, 14], [-2, 40]]], { chunks: 4, split: [0.3, 0.46] })],
+        },
+      ],
+      [{ kind: "stroke", role: "ink", width: 8, seed: 83, legs: [seg([60, -114], [72, -100])] }],
+      [{ kind: "dot", role: "accent", at: [-4, 88], r: 16, seed: 84 }],
+    ],
+  },
+  "doodle-chalk-halo": {
+    hold: "bob",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 13, seed: 85, legs: [ellipse(0, 12, 104, 26, 200, 520, -7, 0.025, { chunks: 4, gaps: [0.7] })] }],
+      [
+        { kind: "stroke", role: "accent", width: 10, seed: 86, legs: [seg([42, -22], [50, -46])] },
+        { kind: "stroke", role: "accent", width: 10, seed: 87, legs: [seg([70, -12], [92, -28])] },
+      ],
+    ],
+  },
+  "doodle-chalk-wide-eyes": {
+    hold: "still",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 11, seed: 88, legs: [ellipse(-56, 12, 46, 44, -100, 255, -6, 0.04, { chunks: 3 })] }],
+      [{ kind: "stroke", role: "ink", width: 11, seed: 89, legs: [ellipse(56, 10, 50, 46, -80, 268, 5, 0.035, { chunks: 3, gaps: [0.55] })] }],
+      [
+        { kind: "stroke", role: "ink", width: 8, seed: 90, legs: [seg(polar(-56, 12, 52, -150), polar(-56, 12, 70, -150)), seg(polar(-56, 12, 52, -118), polar(-56, 12, 70, -116))] },
+        { kind: "stroke", role: "ink", width: 8, seed: 91, legs: [seg(polar(56, 10, 54, -62), polar(56, 10, 72, -64)), seg(polar(56, 10, 54, -30), polar(56, 10, 72, -28))] },
+      ],
+      [
+        { kind: "dot", role: "accent", at: [-34, 20], r: 17, seed: 92 },
+        { kind: "dot", role: "accent", at: [80, 18], r: 18, seed: 93 },
+      ],
+    ],
+  },
+  "doodle-chalk-sweat-drops": {
+    hold: "still",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 11, seed: 94, legs: [teardrop(-28, -38, 70, 104)] }],
+      [{ kind: "stroke", role: "ink", width: 10, seed: 95, legs: [teardrop(42, 18, 48, 72)] }],
+      [{ kind: "stroke", role: "ink", width: 9, seed: 96, legs: [teardrop(-24, 72, 34, 50)] }],
+      [
+        { kind: "stroke", role: "accent", width: 11, seed: 97, legs: [curve([-48, -34], [[[-52, -18], [-50, -4], [-41, 6]]])] },
+        { kind: "stroke", role: "accent", width: 9, seed: 98, legs: [curve([28, 18], [[[25, 29], [27, 37], [33, 43]]])] },
+        { kind: "stroke", role: "accent", width: 8, seed: 99, legs: [curve([-34, 70], [[[-36, 77], [-35, 83], [-30, 88]]])] },
+      ],
+    ],
+  },
+  "doodle-chalk-anger-mark": {
+    hold: "still",
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 17, seed: 100, legs: [curve([10, -70], [[[10, -30], [26, -12], [70, -10]]], { chunks: 2 })] }],
+      [{ kind: "stroke", role: "ink", width: 17, seed: 101, legs: [curve([72, 12], [[[30, 12], [12, 28], [12, 70]]], { chunks: 2, split: [0.4, 0.66] })] }],
+      [{ kind: "stroke", role: "ink", width: 17, seed: 102, legs: [curve([-10, 72], [[[-12, 32], [-30, 12], [-72, 10]]], { chunks: 2 })] }],
+      [{ kind: "stroke", role: "ink", width: 17, seed: 103, legs: [curve([-70, -12], [[[-30, -12], [-12, -30], [-12, -72]]], { gaps: [0.55] })] }],
+      [{ kind: "dot", role: "accent", at: [0, 0], r: 10, seed: 104 }],
+    ],
+  },
+  "doodle-chalk-heart-trio": {
+    hold: "twinkle",
+    steps: [
+      [hollowHeart(-56, 74, 50, 0.06, 9, 105, 0)],
+      [hollowHeart(0, 8, 70, -0.05, 10, 106, 100)],
+      [hollowHeart(52, -72, 94, 0.07, 11, 107, 200)],
+      [{ kind: "fill", role: "accent", pts: heartPoints(-56, 74, 50, 0.06, 0.62), at: legsCentre([{ pts: heartPoints(-56, 74, 50, 0.06) }]), twinkle: 0 }],
+    ],
+  },
+  "doodle-chalk-flower": {
+    hold: "rock",
+    pivot: [-4, 116],
+    steps: [
+      [{ kind: "stroke", role: "ink", width: 12, seed: 108, legs: [petal(0, -50, -90, 80, 32), petal(0, -50, -18, 72, 34), petal(0, -50, 52, 76, 30), petal(0, -50, 126, 70, 34), petal(0, -50, 196, 75, 31)] }],
+      [{ kind: "stroke", role: "ink", width: 11, seed: 109, legs: [curve([1, -26], [[[8, 26], [-10, 76], [-4, 116]]], { chunks: 2 })] }],
+      [{ kind: "stroke", role: "ink", width: 10, seed: 110, legs: [curve([-1, 84], [[[16, 84], [38, 72], [52, 46]], [[36, 52], [16, 64], [-1, 84]]])] }],
+      [{ kind: "stroke", role: "accent", width: 14, seed: 111, legs: [arc(0, -50, (deg) => 4 + ((deg + 90) / 540) * 12, -90, 450, { chunks: 2 })] }],
+    ],
+  },
+  "doodle-chalk-dizzy": {
+    hold: "twinkle",
+    steps: [
+      [
+        {
+          kind: "stroke",
+          role: "ink",
+          width: 11,
+          seed: 112,
+          legs: [
+            {
+              pts: Array.from({ length: 81 }, (_, index): PathPoint => {
+                const theta = (index / 80) * Math.PI * 2 * 2.3;
+                const r = 6 + 9.5 * theta * (1 + 0.06 * Math.sin(2 * theta));
+                return [-6 + r * 1.45 * Math.cos(theta), r * 0.86 * Math.sin(theta)];
+              }),
+              chunks: 4,
+            },
+          ],
+        },
+      ],
+      [filledStar(-106, -44, 23, -8, 0), filledStar(96, -46, 26, 10, 100), filledStar(80, 52, 19, 4, 200)],
     ],
   },
 };
@@ -459,11 +677,8 @@ function dotPath(dot: Dot, u: number): PathCmd[] {
 
 /** The centre of a mark's centreline bounds, units. */
 function markCentre(mark: Mark): PathPoint {
-  if (mark.kind === "dot") return mark.at;
-  const points = mark.legs.flatMap((leg) => leg.pts);
-  const xs = points.map((point) => point[0]);
-  const ys = points.map((point) => point[1]);
-  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  if (mark.kind !== "stroke") return mark.at;
+  return legsCentre(mark.legs);
 }
 
 // ─── Program ────────────────────────────────────────────────────────────────
@@ -471,6 +686,8 @@ function markCentre(mark: Mark): PathPoint {
 const Z: Readonly<Record<Role, number>> = { ink: 0, accent: 1 };
 /** Longest one drawn chunk may take, as a share of the intro or outro (about 36 ms of a 400 ms intro). */
 const CHUNK_SHARE = 0.09;
+/** Rock amplitude, degrees either side (catalogue: ±1.5°). */
+const ROCK_DEGREES = 1.5;
 
 /** Step timing as intro/outro fractions: steps 40–70 ms apart, the outro done by 95% of its span. */
 function stepTiming(count: number) {
@@ -492,7 +709,8 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
     marks.forEach((mark, markIndex) => {
       const colour = input.colours[mark.role]!;
       const id = `s${stepIndex}m${markIndex}`;
-      if (mark.kind === "dot" || mark.pop) {
+      if (mark.kind !== "stroke" || mark.pop) {
+        if (design.pivot) throw new Error(`${input.variant}: a rocking design draws every mark on its one pivot; ${id} pops about its own centre`);
         const at = markCentre(mark);
         const rest = { x: centre.x + at[0] * u, y: centre.y + at[1] * u };
         const popEnd = arrive + Math.min(timing.draw, 0.45);
@@ -501,20 +719,24 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
           { move: popOpaque(0), beat: { startMs: introAt(ph, arrive), durMs: introAt(ph, popEnd) - introAt(ph, arrive) } },
           { move: shrinkOpaque(), beat: { startMs: outroAt(ph, leave), durMs: outroAt(ph, leave + timing.undraw) - outroAt(ph, leave) } },
         );
-        const path = mark.kind === "dot" ? dotPath(mark, u) : strokeChunks(mark, u, at).flat();
+        const path =
+          mark.kind === "dot" ? dotPath(mark, u) : mark.kind === "fill" ? polygonPath(mark.pts.map(([x, y]): PathPoint => [(x - at[0]) * u, (y - at[1]) * u])) : strokeChunks(mark, u, at).flat();
         const piece: ShapePiece = { kind: "shape", id, z: Z[mark.role], fromMs: introAt(ph, arrive), toMs: outroAt(ph, leave + timing.undraw), track, path, fill: { colour } };
         pieces.push(piece);
         if (mark.twinkle !== undefined) twinkles.push({ piece, delayMs: mark.twinkle });
         return;
       }
-      const chunks = strokeChunks(mark, u, [0, 0]);
+      // Drawn strokes sit on the design's pivot (the mark's centre unless it rocks), so a rock turns them as one drawing.
+      const origin = design.pivot ?? [0, 0];
+      const anchor = { x: centre.x + origin[0] * u, y: centre.y + origin[1] * u };
+      const chunks = strokeChunks(mark, u, origin);
       chunks.forEach((path, chunk) => {
         // Each chunk takes its share of the step's span, at most CHUNK_SHARE, so a short stroke lands promptly; the last step
         // (the tiny accent) spreads over its whole span, so it finishes arriving last.
         const share = stepIndex === design.steps.length - 1 ? timing.draw / chunks.length : Math.min(timing.draw / chunks.length, CHUNK_SHARE);
         const fromMs = introAt(ph, arrive + share * (chunk + 1));
         const toMs = outroAt(ph, leave + Math.min(timing.undraw / chunks.length, CHUNK_SHARE) * (chunks.length - chunk));
-        pieces.push({ kind: "shape", id: `${id}c${chunk}`, z: Z[mark.role], fromMs, toMs, track: { x: [[fromMs, centre.x]], y: [[fromMs, centre.y]] }, path, fill: { colour } });
+        pieces.push({ kind: "shape", id: `${id}c${chunk}`, z: Z[mark.role], fromMs, toMs, track: { x: [[fromMs, anchor.x]], y: [[fromMs, anchor.y]] }, path, fill: { colour } });
       });
     });
   });
@@ -525,6 +747,8 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
     out = pieces.map((piece) => moved.get(piece.id) ?? piece);
   } else if (design.hold === "bob") {
     out = withHoldMotion(pieces, { kind: "bob", restHeight: box.y2 - box.y1 }, ph);
+  } else if (design.hold === "rock") {
+    out = withHoldMotion(pieces, { kind: "rock", degrees: ROCK_DEGREES }, ph);
   }
   return { pieces: out, box };
 }
