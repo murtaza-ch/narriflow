@@ -462,15 +462,16 @@ const DESIGNS: Readonly<Record<string, Design>> = {
             {
               pts: Array.from({ length: 81 }, (_, index): PathPoint => {
                 const theta = (index / 80) * Math.PI * 2 * 2.3;
-                const r = 6 + 9.5 * theta * (1 + 0.06 * Math.sin(2 * theta));
-                return [-6 + r * 1.45 * Math.cos(theta), r * 0.86 * Math.sin(theta)];
+                // Catalogue-2 size: about 240 × 140u held, stroke included.
+                const r = 4.2 + 6.7 * theta * (1 + 0.06 * Math.sin(2 * theta));
+                return [-4 + r * 1.42 * Math.cos(theta), r * 0.72 * Math.sin(theta)];
               }),
               chunks: 4,
             },
           ],
         },
       ],
-      [filledStar(-106, -44, 23, -8, 0), filledStar(96, -46, 26, 10, 100), filledStar(80, 52, 19, 4, 200)],
+      [filledStar(-73, -26, 18, -8, 0), filledStar(66, -27, 20, 10, 100), filledStar(55, 31, 15, 4, 200)],
     ],
   },
 };

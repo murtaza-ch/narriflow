@@ -111,6 +111,17 @@ describe("doodle-chalk", () => {
     expect(pivotY!).toBeGreaterThan(box.y2 - 20);
   });
 
+  test("dizzy swirl holds at its authored size, about 240 × 140u", () => {
+    const template = TEMPLATES.find((row) => row.id === "doodle-chalk-dizzy")!;
+    const { box } = buildMotionGraphic(
+      { id: "g", templateId: template.id, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: 1, fields: {}, images: {}, fonts: {}, colours: { ink: INK, accent: ACCENT } },
+      { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs: 4000, zBase: 0 },
+    )!;
+    expect(box.x2 - box.x1).toBeLessThanOrEqual(260);
+    expect(box.y2 - box.y1).toBeLessThanOrEqual(155);
+    expect(box.x2 - box.x1).toBeGreaterThanOrEqual(200);
+  });
+
   test("every design names a catalogue row", () => {
     expect(Object.keys(DOODLE_CHALK_DESIGNS).sort()).toEqual(TEMPLATES.map((template) => template.id).sort());
   });
