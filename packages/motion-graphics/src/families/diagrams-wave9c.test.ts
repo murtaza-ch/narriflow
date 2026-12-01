@@ -1,0 +1,197 @@
+import { describe, expect, test } from "bun:test";
+import { type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
+import { motionGraphicTemplates } from "@narriflow/validators";
+import { buildMotionGraphic } from "../build";
+import { DRAWN_PATH_MAX_CHUNKS, phases } from "../kit";
+import { CAUSE_CHAIN_TIMING } from "./cause-chain";
+import { FUNNEL_STAGES_TIMING } from "./funnel-stages";
+import { MATCH_SCORE_TIMING } from "./match-score";
+import { QUADRANT_MATRIX_TIMING } from "./quadrant-matrix";
+
+/**
+ * quadrant-matrix, cause-chain, funnel-stages and match-score rules the conformance suite cannot state
+ * (families-2.md §62–64, §69): every track, clip and window holds still from the intro's end to the
+ * outro for sparse and long fields at one second and the default duration; the rest box stays within
+ * the family budget on every aspect (diagrams 860u × 760u, match-score 860u × 260u); every drawn
+ * connector is cut into at most 24 chunks; optional slots appear only when filled; the marker clamps
+ * to its plot and its label stays inside it; the leading score alone wears the accent.
+ */
+
+const measure: Measure = (text, _face, sizePx) => ({ advance: [...text].length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
+const ASPECTS = [
+  { width: 1080, height: 1920 },
+  { width: 1080, height: 1080 },
+  { width: 1920, height: 1080 },
+] as const;
+const LONG = "Extraordinary editing tips for every creator who posts daily";
+
+const FAMILIES = {
+  "quadrant-matrix": { timing: QUADRANT_MATRIX_TIMING, keys: ["title", "xAxis", "yAxis", "marker", "quadrant"], max: { title: 40, marker: 24 }, budget: { width: 860, height: 760 }, duration: 6000, centerY: 45 },
+  "cause-chain": { timing: CAUSE_CHAIN_TIMING, keys: ["title", "cause", "mechanism", "outcome"], max: { title: 40 }, budget: { width: 860, height: 760 }, duration: 6000, centerY: 45 },
+  "funnel-stages": { timing: FUNNEL_STAGES_TIMING, keys: ["title", "stage1", "value1", "stage2", "value2", "stage3", "value3"], max: { title: 40, value1: 12, value2: 12, value3: 12 }, budget: { width: 860, height: 760 }, duration: 6000, centerY: 45 },
+  "match-score": { timing: MATCH_SCORE_TIMING, keys: ["sideA", "scoreA", "sideB", "scoreB", "period", "status"], max: { scoreA: 4, scoreB: 4, status: 12 }, budget: { width: 860, height: 260 }, duration: 5000, centerY: 12 },
+} as const;
+
+type Family = keyof typeof FAMILIES;
+
+function build(templateId: string, fields: Record<string, string> = {}, toMs = 6000, canvas: { width: number; height: number } = ASPECTS[0], centerY = 45) {
+  const result = buildMotionGraphic({ id: "g", templateId, centerX: 50, centerY, scale: 1, fields, images: {}, fonts: {}, colours: {} }, { canvas, measure, fromMs: 0, toMs, zBase: 0 });
+  if (!result) throw new Error(`no build for ${templateId}`);
+  return result;
+}
+
+const local = (piece: Piece) => piece.id.slice("mg:g:".length);
+
+/** Sparse and long field sets: all blank, each single field, gaps, every field at its maximum, and RTL. */
+function fieldSets(keys: readonly string[], max: Readonly<Record<string, number>>): Record<string, string>[] {
+  const blank = Object.fromEntries(keys.map((key) => [key, ""]));
+  return [
+    {},
+    blank,
+    ...keys.map((key) => ({ ...blank, [key]: "Changed" })),
+    { ...blank, [keys[1]!]: "First", [keys[3]!]: "Third" },
+    Object.fromEntries(keys.map((key) => [key, LONG.slice(0, max[key] ?? 24)])),
+    Object.fromEntries(keys.map((key) => [key, "مرحبا بكم".slice(0, max[key] ?? 24)])),
+  ];
+}
+
+for (const [family, spec] of Object.entries(FAMILIES) as [Family, (typeof FAMILIES)[Family]][]) {
+  const templates = motionGraphicTemplates.filter((template) => template.family === family);
+
+  describe(`${family} programs`, () => {
+    test("has its three templates", () => {
+      expect(templates.length).toBe(3);
+    });
+
+    test("every track, clip and window holds still from the intro's end to the outro, sparse and long, at one second and the default", () => {
+      for (const toMs of [1000, spec.duration]) {
+        const ph = phases(0, toMs, spec.timing);
+        const inHold = (t: number) => t > ph.introEnd + 1e-6 && t < ph.outroStart - 1e-6;
+        for (const template of templates) {
+          for (const fields of fieldSets(spec.keys, spec.max)) {
+            for (const piece of build(template.id, fields, toMs).pieces) {
+              const channels = [...Object.entries(piece.track), ...Object.entries(piece.clip ?? {}).filter(([key]) => key !== "radius" && key !== "inverse")];
+              for (const [channel, frames] of channels) {
+                expect((frames as readonly (readonly [number, unknown])[]).filter(([t]) => inHold(t)).map(([t]) => `${template.id} ${toMs}ms ${piece.id} ${channel} @${t}`)).toEqual([]);
+              }
+              expect([template.id, piece.id, inHold(piece.fromMs) || inHold(piece.toMs)]).toEqual([template.id, piece.id, false]);
+            }
+          }
+        }
+      }
+    });
+
+    test(`the rest box stays within ${spec.budget.width}u × ${spec.budget.height}u on every aspect, long fields included`, () => {
+      for (const template of templates) {
+        for (const canvas of ASPECTS) {
+          const u = Math.min(canvas.width, canvas.height) / 1080;
+          for (const fields of fieldSets(spec.keys, spec.max)) {
+            const { box } = build(template.id, fields, spec.duration, canvas, spec.centerY);
+            const size = [Math.round((box.x2 - box.x1) / u), Math.round((box.y2 - box.y1) / u)];
+            expect([template.id, canvas.width, size[0]! <= spec.budget.width, size[1]! <= spec.budget.height]).toEqual([template.id, canvas.width, true, true]);
+          }
+        }
+      }
+    });
+
+    test("every drawn connector has at most 24 chunks", () => {
+      for (const template of templates) {
+        const counts = new Map<string, number>();
+        for (const piece of build(template.id).pieces) {
+          const match = /^(.+):\d+$/u.exec(local(piece));
+          if (match && piece.kind === "shape" && piece.stroke && !piece.fill) counts.set(match[1]!, (counts.get(match[1]!) ?? 0) + 1);
+        }
+        for (const [path, count] of counts) expect([template.id, path, count <= DRAWN_PATH_MAX_CHUNKS]).toEqual([template.id, path, true]);
+      }
+    });
+
+    if (family !== "match-score") {
+      test("the optional title appears only when filled", () => {
+        for (const template of templates) {
+          expect([template.id, build(template.id).pieces.some((piece) => local(piece) === "title")]).toEqual([template.id, false]);
+          expect([template.id, build(template.id, { title: "How it fits" }).pieces.some((piece) => local(piece).startsWith("title:text"))]).toEqual([template.id, true]);
+        }
+      });
+    }
+  });
+}
+
+const ids = (templateId: string, fields: Record<string, string>) => build(templateId, fields).pieces.map(local);
+const familyTemplates = (family: string) => motionGraphicTemplates.filter((template) => template.family === family);
+
+describe("quadrant-matrix marker", () => {
+  test("the marker clamps to the plot: past 100 builds as 100, below 0 as 0", () => {
+    for (const template of familyTemplates("quadrant-matrix")) {
+      const pieces = (fields: Record<string, string>) => build(template.id, fields).pieces;
+      expect([template.id, Bun.deepEquals(pieces({ markerX: "250", markerY: "-40" }), pieces({ markerX: "100", markerY: "0" }))]).toEqual([template.id, true]);
+    }
+  });
+
+  test("the marker's label stays inside the plot at every corner and edge", () => {
+    const positions = [
+      ["0", "0"],
+      ["0", "100"],
+      ["100", "0"],
+      ["100", "100"],
+      ["50", "100"],
+      ["100", "50"],
+      ["50", "50"],
+    ] as const;
+    for (const template of familyTemplates("quadrant-matrix")) {
+      for (const [x, y] of positions) {
+        const { pieces } = build(template.id, { markerX: x, markerY: y, marker: LONG.slice(0, 24) });
+        const at = (key: string) => pieceBounds(pieces.find((piece) => local(piece) === key)!, 3000, measure)!;
+        const pill = at("marker:pill");
+        const card = at("card");
+        // Inside the card that holds the plot.
+        expect([template.id, x, y, pill.x1 >= card.x1 && pill.x2 <= card.x2 && pill.y1 >= card.y1 && pill.y2 <= card.y2]).toEqual([template.id, x, y, true]);
+      }
+    }
+  });
+
+  test("a blank marker label or quadrant label draws none", () => {
+    for (const template of familyTemplates("quadrant-matrix")) {
+      expect([template.id, ids(template.id, { marker: "" }).includes("marker:pill"), ids(template.id, { quadrant: "" }).some((id) => id.startsWith("quadrant:text"))]).toEqual([template.id, false, false]);
+      expect([template.id, ids(template.id, {}).includes("marker:pill"), ids(template.id, {}).some((id) => id.startsWith("quadrant:text"))]).toEqual([template.id, true, true]);
+    }
+  });
+});
+
+describe("funnel-stages values", () => {
+  test("a blank value draws nothing for it; a value without its stage gets a neutral caption", () => {
+    for (const template of familyTemplates("funnel-stages")) {
+      const texts = (fields: Record<string, string>) => build(template.id, fields).pieces.flatMap((piece) => (piece.kind === "text" ? [piece.text] : []));
+      expect([template.id, texts({ value2: "" }).includes("800"), texts({}).includes("800")]).toEqual([template.id, false, true]);
+      expect([template.id, texts({ stage2: "" }).includes("#2"), texts({ stage2: "", value2: "" }).includes("#2")]).toEqual([template.id, true, false]);
+    }
+  });
+
+  test("bands and bars keep their fixed widths whatever the values", () => {
+    for (const template of familyTemplates("funnel-stages")) {
+      const shapes = (fields: Record<string, string>) => build(template.id, fields).pieces.filter((piece) => /^(band|bar)\d$/u.test(local(piece))).map((piece) => (piece.kind === "shape" ? piece.path : null));
+      expect([template.id, Bun.deepEquals(shapes({ value1: "1", value2: "999,999", value3: "5" }), shapes({}))]).toEqual([template.id, true]);
+    }
+  });
+});
+
+describe("match-score leader", () => {
+  const scoreFill = (templateId: string, fields: Record<string, string>, key: string) => build(templateId, fields, 5000, ASPECTS[0], 12).pieces.find((piece) => local(piece) === key && piece.kind === "text");
+
+  test("the result card colours only the leading score with the accent, and neither on a tie or a non-number", () => {
+    const id = "match-score-result-card";
+    const fill = (fields: Record<string, string>, key: string) => (scoreFill(id, { ...fields }, key) as { fill: string } | undefined)?.fill;
+    const leads = fill({ scoreA: "3", scoreB: "1" }, "score1:text:0");
+    const trails = fill({ scoreA: "3", scoreB: "1" }, "score2:text:0");
+    expect(leads).not.toBe(trails);
+    expect(fill({ scoreA: "1", scoreB: "3" }, "score2:text:0")).toBe(leads);
+    expect(fill({ scoreA: "2", scoreB: "2" }, "score1:text:0")).toBe(trails);
+    expect(fill({ scoreA: "W", scoreB: "L" }, "score1:text:0")).toBe(trails);
+  });
+
+  test("the status appears only when filled", () => {
+    for (const template of familyTemplates("match-score")) {
+      expect([template.id, ids(template.id, {}).some((id) => id.startsWith("status"))]).toEqual([template.id, false]);
+      expect([template.id, ids(template.id, { status: "Final" }).some((id) => id.startsWith("status:text"))]).toEqual([template.id, true]);
+    }
+  });
+});
