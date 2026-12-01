@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { evaluatePiece, type Measure, type Piece } from "@narriflow/caption-scene";
-import { type GraphicTemplateSpec, motionGraphicTemplates } from "@narriflow/validators";
+import { evaluatePiece, type Measure, mixColour, type Piece } from "@narriflow/caption-scene";
+import { findMotionGraphicFamily, type GraphicTemplateSpec, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { decorativePhases } from "../kit/hold-motion";
+import { contrastRatio } from "../kit/colour";
 import { pixelGridSize } from "../kit/pixel";
-import { DOODLE_PIXEL_DESIGNS } from "./doodle-pixel";
+import { DOODLE_PIXEL_DESIGNS, LIGHT_SHARE } from "./doodle-pixel";
 
 const measure: Measure = (text, _face, sizePx) => ({ advance: text.length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
 const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "doodle-pixel");
@@ -57,5 +58,32 @@ describe("doodle-pixel", () => {
     const twinkling = pieces.filter((piece) => scales(piece).some((sx) => sx < 0.999)).map((piece) => piece.id);
     expect(twinkling).toEqual(["mg:g:r2:accent", "mg:g:r3:accent"]);
     for (const piece of pieces) for (const sx of scales(piece)) expect(sx >= 0.92 - 1e-9 && sx <= 1 + 1e-9).toBe(true);
+  });
+
+  /**
+   * The main silhouette is the commonest colour of the cells inside the contour (every 4-neighbour filled). It must never be
+   * the ink: an ink body vanishes on dark footage and on the dark panel tile. It contrasts at least 3:1 with the dark tile
+   * (#2A2A2A); on a bright backdrop (#F2F1EC) the ink contour carries the light fills. The cat and the pointer, whose
+   * silhouettes are large and semantic, keep their fill at 3:1 on both.
+   */
+  const DARK = "#2A2A2A";
+  const BRIGHT = "#F2F1EC";
+  test.each(TEMPLATES.map((template) => [template.id, template] as const))("%s: the main silhouette reads on dark and bright backdrops", (_id, template) => {
+    const design = DOODLE_PIXEL_DESIGNS[template.id]!;
+    const family = findMotionGraphicFamily("doodle-pixel")!;
+    const slot = (key: string) => template.defaults.colours?.[key] ?? family.colours.find((colour) => colour.key === key)!.default;
+    const roles: Record<string, string> = { "1": slot("ink"), "2": slot("accent"), "3": mixColour(slot("accent"), "#FFFFFF", LIGHT_SHARE) };
+    const filled = (row: number, column: number) => (design.grid[row]?.[column] ?? ".") !== ".";
+    const counts = new Map<string, number>();
+    design.grid.forEach((line, row) => {
+      [...line].forEach((char, column) => {
+        if (char !== "." && filled(row - 1, column) && filled(row + 1, column) && filled(row, column - 1) && filled(row, column + 1)) counts.set(char, (counts.get(char) ?? 0) + 1);
+      });
+    });
+    const main = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]![0];
+    expect(main).not.toBe("1");
+    expect(contrastRatio(roles[main]!, DARK)).toBeGreaterThanOrEqual(3);
+    expect(Math.max(contrastRatio(roles[main]!, BRIGHT), contrastRatio(roles["1"]!, BRIGHT))).toBeGreaterThanOrEqual(3);
+    if (template.id === "doodle-pixel-cat" || template.id === "doodle-pixel-pointer") expect(contrastRatio(roles[main]!, BRIGHT)).toBeGreaterThanOrEqual(3);
   });
 });

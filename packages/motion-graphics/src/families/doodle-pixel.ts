@@ -13,17 +13,19 @@ import { translatePath } from "../kit/sticker";
  * Each icon is a character grid (`1` ink, `2` accent, `3` light, `.` empty) split into two or three regions. A region is one
  * compound path per colour (`kit/pixel.ts`), drawn back to front as an ink silhouette of the whole region, then its accent
  * cells, then its light cells, so a colour edge never shows the footage through an antialiased seam: accent and light
- * rectangles grow half a pixel over the ink beneath, and a region's ink overlaps an earlier region's ink beside it by a cell. A cell a later region covers can be underpainted
- * in an earlier one (a bubble's dots, an envelope's flap), so an icon never shows holes while it assembles.
+ * rectangles grow a pixel over the ink beneath (so a pixel the ink only partly covers is fully covered), and a region's ink
+ * overlaps an earlier region's ink beside it by a cell. A cell a later region covers can be underpainted in an earlier one
+ * (a bubble's dots, an envelope's flap), so an icon never shows holes while it assembles. The main silhouette is always a
+ * fill (accent or light) inside an ink contour, never ink: an ink body vanishes on dark footage.
  *
  * Motion (recipe X): the regions switch on one after another, about 90 ms apart, with no interpolation, and off in reverse.
  * The hold is still, except the pixel sparkle (declared decorative): its two glints twinkle about their own centres.
  */
 
 /** Light: the accent's lighter tint. */
-const LIGHT_SHARE = 0.55;
+export const LIGHT_SHARE = 0.55;
 /** Each accent and light rectangle grows by this many px per side, over the ink beneath (seams). */
-const GROW_PX = 0.5;
+const GROW_PX = 1;
 
 interface PixelDesign {
   readonly grid: readonly string[];
@@ -60,27 +62,27 @@ const DESIGNS: Readonly<Record<string, PixelDesign>> = {
   "doodle-pixel-cat": {
     cell: 12,
     grid: [
-      ".1.............",
-      ".11....1111....",
-      ".111..111.1....",
-      ".111111111.....",
-      ".111111111.....",
-      ".112111211.....",
-      ".111111111.....",
-      "..1111111......",
-      "..1111111......",
-      ".111222111.....",
-      ".112222211.....",
-      "1112222211...1.",
-      "11122222111..11",
-      "11122222111...1",
-      "1112222211....1",
-      "1111222111...11",
-      "11111111111111.",
-      ".111..111......",
+      "..1...............",
+      "..11.......1111...",
+      "..121.....122221..",
+      "..1221...1222111..",
+      "..122211112221....",
+      "..122222222221....",
+      "..122122221221....",
+      "..122122221221....",
+      "..122221122221....",
+      "...1222222221.....",
+      "..122233332221....",
+      ".12223333332221111",
+      ".12233333333221121",
+      ".12233333333221121",
+      ".12233333333221121",
+      ".12223333332221121",
+      ".12222222222222221",
+      ".11111111111111111",
     ],
-    // The body, then the face and the tail.
-    region: (row, column) => (row <= 6 || column >= 11 ? 2 : 1),
+    // The body, then the head and the tail. An accent body in an ink contour, a light belly, ink eyes and nose.
+    region: (row, column) => (row <= 9 || (column >= 15 && row <= 15) ? 2 : 1),
   },
   "doodle-pixel-mail": {
     cell: 12,
@@ -171,18 +173,18 @@ const DESIGNS: Readonly<Record<string, PixelDesign>> = {
     cell: 12,
     grid: [
       "...........11.......",
-      "...........111......",
-      "...........1111.....",
-      "1111111111111111....",
-      "12333333322111111...",
-      ".12222222221111111..",
-      "12222222222111111...",
-      "1111111111111111....",
-      "...........1111.....",
-      "...........111......",
+      "...........121......",
+      "...........1321.....",
+      "1111111111113221....",
+      "12333333322222221...",
+      ".12222222222222221..",
+      "12222222222222221...",
+      "1111111111112221....",
+      "...........1221.....",
+      "...........121......",
       "...........11.......",
     ],
-    // The shaft, then the head.
+    // The shaft, then the head: one accent arrow in an ink contour, light shine along its upper edge.
     region: (_row, column) => (column <= 10 ? 1 : 2),
   },
   "doodle-pixel-save-disc": {

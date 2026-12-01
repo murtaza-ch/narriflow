@@ -34,12 +34,12 @@ export const doodlePixel: MotionGraphicFamilyEntry = {
   },
   templates: [
     row("doodle-pixel-heart", "Pixel heart", "#FF927F", ["heart", "love", "like", "life"], 70, 28),
-    row("doodle-pixel-cat", "Pixel cat", "#FF9AC5", ["cat", "kitty", "pet", "cute"], 70, 28),
+    row("doodle-pixel-cat", "Pixel cat", "#D95C93", ["cat", "kitty", "pet", "cute"], 70, 28),
     row("doodle-pixel-mail", "Pixel mail", "#FFAE86", ["mail", "envelope", "message", "letter"], 70, 28),
     row("doodle-pixel-sparkle", "Pixel sparkle", "#F5E779", ["sparkle", "star", "shine", "magic"], 70, 28, true),
     row("doodle-pixel-coin", "Bonus coin", "#FFD84D", ["coin", "money", "bonus", "game"], 70, 28),
     row("doodle-pixel-bubble", "Pixel bubble", "#C7ACFF", ["speech", "bubble", "chat", "typing"], 70, 28),
-    row("doodle-pixel-pointer", "Pixel pointer", "#C7F549", ["arrow", "pointer", "right", "next"], 50, 45),
+    row("doodle-pixel-pointer", "Pixel pointer", "#1F9A54", ["arrow", "pointer", "right", "next"], 50, 45),
     row("doodle-pixel-save-disc", "Save disc", "#63E4EF", ["save", "floppy", "disk", "retro"], 70, 28),
   ],
 };
