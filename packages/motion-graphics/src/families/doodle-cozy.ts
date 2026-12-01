@@ -24,7 +24,9 @@ import { introAt, outroAt } from "../kit/phases";
  * paper rim. Each icon is authored once in design units about its pivot (1 u = 1 px on a 1080 canvas at scale 1, y down) as
  * parts drawn back to front. A shape part is a few smooth outlines through hand-placed points; its contour is a second, ink
  * copy of those outlines pushed out by a fixed uneven 4–9 u (`outsetOutline` with `wobble`) behind it, which reads as a
- * hand-drawn line. Strokes (veins, steam, faces) are round-capped ink lines.
+ * hand-drawn line. Strokes over a body (veins, faces) are round-capped ink lines. A stroke out in the open (steam, a stem or
+ * stalk) is a light or fill-coloured line inside a narrow ink edge, so it reads on dark footage by its colour and on bright
+ * footage by its edge: an ink-only detail would vanish on dark footage, and cozy has no paper rim to carry it.
  *
  * Motion (recipe C): every piece shares one track and pivot; the icon lands softly from 12 u above, scale 0.88 → 1.03 → 1,
  * while its secondary details snap on, settle or pop by the intro's end (`kit/doodle-object.ts`); the steam of the mug draws
@@ -33,7 +35,7 @@ import { introAt, outroAt } from "../kit/phases";
  * opaque and overlapping layers never fade.
  */
 
-type Role = "fill" | "accent" | "ink" | "light" | "shade" | "cream";
+type Role = "fill" | "accent" | "ink" | "light" | "shade" | "cream" | "stem";
 
 interface Part extends PartTiming {
   /** Smooth closed outlines (one compound shape), or `path`. */
@@ -41,7 +43,11 @@ interface Part extends PartTiming {
   readonly path?: readonly PathCmd[];
   readonly fill?: Role;
   readonly stroke?: readonly [number, Role];
-  /** An ink contour behind the shape: uneven around `outlines`, an even stroke around `path`. */
+  /**
+   * An ink contour behind the shape: uneven around `outlines`, an even stroke around a filled `path`, and around a stroke-only
+   * part an ink edge either side of its coloured line (so a stem or steam reads on dark footage by its colour and on bright
+   * footage by its edge).
+   */
   readonly contour?: boolean;
   /** Draws upwards between these units of y (bottom, top) behind a rising clip. */
   readonly wipe?: readonly [number, number];
@@ -58,6 +64,8 @@ interface Design {
 const CONTOUR = [4, 9] as const;
 /** An even contour around a path part (a ribbon), units outside its edge. */
 const PATH_CONTOUR = 6;
+/** The ink edge either side of an edged stroke, units. */
+const STROKE_EDGE = 3.5;
 const ROCK_DEGREES = 1.5;
 /** The drop's bob, units either side of rest (catalogue ±3 u). */
 const BOB_UNITS = 3;
@@ -86,7 +94,7 @@ function warmMug(): Design {
       { path: O([[-66, -22], [-66, 38]]), stroke: [8, "light"] },
       { path: join(O([[-44, -26], [-42, 62]]), O([[0, -26], [-2, 62]])), stroke: [LINE, "ink"] },
       { path: ellipsePath(-22, -44, 58, 13), fill: "accent", stroke: [6, "ink"] },
-      { path: join(O([[-40, -64], [-50, -84], [-34, -102], [-44, -124]]), O([[-6, -62], [-16, -82], [0, -100], [-10, -120]])), stroke: [7, "ink"], appear: 0.35, wipe: [-56, -132] },
+      { path: join(O([[-40, -64], [-50, -84], [-34, -102], [-44, -124]]), O([[-6, -62], [-16, -82], [0, -100], [-10, -120]])), stroke: [6, "light"], contour: true, appear: 0.35, wipe: [-56, -132] },
     ],
   };
 }
@@ -119,11 +127,11 @@ function sprout(): Design {
     hold: "rock",
     parts: [
       { outlines: [pot], fill: "accent", contour: true },
-      { path: O([[0, 16], [-4, -12], [6, -40], [2, -58]]), stroke: [9, "ink"], ...grow },
+      { path: O([[0, 16], [-4, -12], [6, -40], [2, -58]]), stroke: [9, "fill"], contour: true, ...grow },
       { outlines: [left, right], fill: "fill", contour: true, ...grow },
       { path: join(O([[0, -52], [-38, -66], [-70, -70]]), O([[6, -62], [40, -90], [68, -104]])), stroke: [LINE, "ink"], ...grow },
       { path: rim, fill: "accent", contour: true },
-      { path: O([[-50, 16], [-28, 11], [0, 15], [28, 10], [50, 16]]), stroke: [6, "ink"] },
+      { path: O([[-50, 22], [-28, 18], [0, 21], [28, 17], [50, 22]]), stroke: [6, "ink"] },
     ],
   };
 }
@@ -189,7 +197,7 @@ function leaf(): Design {
     hold: "rock",
     tilt: -10,
     parts: [
-      { path: O([[2, 80], [0, 98], [-10, 112]]), stroke: [9, "ink"] },
+      { path: O([[2, 80], [0, 98], [-10, 112]]), stroke: [8, "fill"], contour: true },
       { outlines: [outline], fill: "fill", contour: true },
       { outlines: [[[84, -26, true], [62, -42], [48, -28], [54, -8], [70, -6]]], fill: "accent", stroke: [LINE, "ink"] },
       { path: join(O([[2, 80], [4, 20], [0, -40], [2, -92]]), O([[3, 22], [36, -6], [62, -20]]), O([[3, 30], [-34, 4], [-64, -12]])), stroke: [LINE, "ink"] },
@@ -225,7 +233,7 @@ function acorn(): Design {
     parts: [
       { outlines: [nut], fill: "fill", contour: true },
       { path: O([[-50, 22], [-48, 50], [-32, 72]]), stroke: [9, "light"] },
-      { path: O(tilt([[0, -78], [4, -96], [16, -106]])), stroke: [11, "ink"], ...settle },
+      { path: O(tilt([[0, -78], [4, -96], [16, -106]])), stroke: [10, "shade"], contour: true, ...settle },
       { outlines: [cap], fill: "shade", contour: true, ...settle },
       { path: hatch, stroke: [4, "ink"], ...settle },
       { outlines: [stripe], fill: "accent", stroke: [LINE, "ink"], ...settle },
@@ -244,8 +252,8 @@ function pumpkin(): Design {
       { outlines: outer, fill: "shade", contour: true },
       { outlines: mid, fill: "fill", contour: true },
       { outlines: centre, fill: "fill", contour: true },
-      { path: ribbonPath(smoothPolyline([[-2, -66], [0, -86], [12, -100]], 6), 16), fill: "ink" },
-      { path: O([[8, -88], [-14, -98], [-24, -88], [-16, -78]]), stroke: [LINE, "ink"] },
+      { path: O([[8, -88], [-14, -98], [-24, -88], [-16, -78]]), stroke: [LINE, "stem"], contour: true },
+      { path: O([[-2, -64], [0, -86], [12, -100]]), stroke: [13, "stem"], contour: true },
       { outlines: [leafShape], fill: "accent", contour: true, appear: 0.5, settle: [8, -10] },
     ],
   };
@@ -328,7 +336,7 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
   const ph = decorativePhases(input.fromMs, input.toMs);
   const u = input.u;
   const { fill, accent, ink } = input.colours as Record<"fill" | "accent" | "ink", string>;
-  const colours: Readonly<Record<Role, string>> = { fill, accent, ink, light: mixColour(fill, "#FFFFFF", 0.5), shade: mixColour(fill, ink, 0.22), cream: mixColour(fill, "#FFFFFF", 0.78) };
+  const colours: Readonly<Record<Role, string>> = { fill, accent, ink, light: mixColour(fill, "#FFFFFF", 0.5), shade: mixColour(fill, ink, 0.22), cream: mixColour(fill, "#FFFFFF", 0.78), stem: mixColour(accent, ink, 0.3) };
   const px = input.centerPx.x;
   const py = input.centerPx.y;
   const local = (path: readonly PathCmd[]) => transformPath(path, { scale: u });
@@ -366,7 +374,14 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
       const contour = part.outlines
         ? join(...part.outlines.map((outline, k) => smoothClosedPath(outsetOutline(outline, wobble(CONTOUR[0], CONTOUR[1], index * 7 + k)))))
         : part.path!;
-      shape(`p${index}:ink`, contour, { fill: { colour: ink }, ...(part.outlines ? {} : { stroke: { widthPx: 2 * PATH_CONTOUR * u, colour: ink } }) });
+      const edged = !part.outlines && !part.fill && part.stroke;
+      shape(
+        `p${index}:ink`,
+        contour,
+        edged
+          ? { stroke: { widthPx: (edged[0] + 2 * STROKE_EDGE) * u, colour: ink } }
+          : { fill: { colour: ink }, ...(part.outlines ? {} : { stroke: { widthPx: 2 * PATH_CONTOUR * u, colour: ink } }) },
+      );
     }
     shape(`p${index}`, path, {
       ...(part.fill ? { fill: { colour: colours[part.fill] } } : {}),
