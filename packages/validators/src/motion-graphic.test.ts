@@ -331,7 +331,7 @@ describe("catalogue search", () => {
     expect(ids("Social")).not.toContain("big-number-classic");
     expect(ids("comment-card")).toEqual(expect.arrayContaining(of((template) => template.family === "comment-card")));
     expect(ids("metric card")).toEqual(of((template) => template.family === "metric-card"));
-    expect(ids("zzz")).toEqual([]);
+    expect(ids("qxqxq")).toEqual([]);
   });
 
   test("categories are the nine library chips, in chip order, with labels", () => {
