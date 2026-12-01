@@ -22,6 +22,8 @@ interface Stroke {
   readonly points: readonly Pt[];
   /** How its chunks leave in the outro (default from the tail). */
   readonly retract?: Retract;
+  /** Drawn as this many dashes (one chunk each, `DASH_GAP` of each left out) instead of a solid line. */
+  readonly dashes?: number;
 }
 
 interface Design {
@@ -42,6 +44,8 @@ const MIN_CHUNKS = 3;
 const MAX_CHUNKS = 24;
 /** No stroke gets less than this share of the intro or outro, so a short head still visibly draws. */
 const MIN_SHARE = 0.14;
+/** Share of each dash's chunk left as the gap after it. */
+const DASH_GAP = 0.42;
 
 // ─── Authoring helpers ────────────────────────────────────────────────────
 
@@ -78,7 +82,7 @@ function rounded(corners: readonly Pt[], radius: number): Pt[] {
   return out;
 }
 
-// ─── The twelve marks ──────────────────────────────────────────────────────
+// ─── The marks (set 1) ──────────────────────────────────────────────────────
 
 function loopPointer(): Design {
   // A tail rising from the left, one sideways teardrop loop, then a short neck up and to the right.
@@ -240,6 +244,159 @@ function halfMoon(): Design {
   return { width: 180, height: 220, line: 12, strokes: [{ points: arc }, { points: echo }], outro: [[1], [0]] };
 }
 
+// ─── Set 2 (catalogue-2 §1) ───────────────────────────────────────────────
+
+function heartLoop(): Design {
+  // From just right of the point up round the left lobe, into the dip, round the right lobe and back down across the start,
+  // so the ends cross instead of closing; the stroke runs on past the crossing as a short tail to the lower left.
+  const points = cubic([8, 82], [
+    [[-46, 46], [-104, 8], [-98, -38]],
+    [[-93, -82], [-30, -96], [-6, -46]],
+    [[16, -94], [98, -88], [96, -32]],
+    [[94, 14], [44, 50], [6, 88]],
+    [[-6, 100], [-18, 110], [-38, 124]],
+  ], 14);
+  return { width: 220, height: 220, line: 12, strokes: [{ points }] };
+}
+
+function bounceArrow(): Design {
+  // Three hops left to right, each lower and shorter than the last, then an open head on the landing.
+  const hops: { x: number; w: number; h: number }[] = [
+    { x: -170, w: 132, h: 118 },
+    { x: -38, w: 100, h: 78 },
+    { x: 62, w: 76, h: 46 },
+  ];
+  const ground = 56;
+  const sections: CubicSection[] = hops.map(({ x, w, h }, index) => {
+    const lift = h * 1.34;
+    const end: Pt = [x + w, ground + (index === hops.length - 1 ? 8 : index * 3)];
+    return [[x + w * 0.06, ground - lift], [x + w * 0.86, ground - lift * 1.02], end];
+  });
+  const shaft = cubic([hops[0]!.x, ground + 4], sections, 14);
+  return { width: 360, height: 160, line: 12, strokes: [{ points: shaft }, { points: chevron(shaft, 38, 38) }] };
+}
+
+function uTurn(): Design {
+  // Up the left arm, round a lopsided hairpin and back down a shorter right arm, the head on the way back.
+  const shaft = cubic([-80, 104], [
+    [[-74, 50], [-82, 0], [-74, -38]],
+    [[-64, -104], [56, -112], [68, -44]],
+    [[76, -6], [70, 30], [72, 64]],
+  ], 16);
+  return { width: 260, height: 220, line: 13, strokes: [{ points: shaft }, { points: chevron(shaft, 50, 36) }] };
+}
+
+function wavyUnder(): Design {
+  // About four and a half waves left to right, each a little longer than the last, dying down toward the right end.
+  const points = sample((t) => {
+    const phase = 2 * Math.PI * (4.4 * t + 0.35 * t * t);
+    const amplitude = 30 * (1 - 0.72 * t) * (1 + 0.12 * Math.sin(5.1 * t + 0.8));
+    return [-220 + 440 * t, -amplitude * Math.sin(phase) - 6 * t];
+  }, 140);
+  return { width: 440, height: 70, line: 12, strokes: [{ points }] };
+}
+
+function speedLines(): Design {
+  // Three dashes trailing left of something moving right: right ends close together, left ends staggered.
+  const dash = (x0: number, x1: number, y: number, sag: number): Pt[] => cubic([x0, y + sag * 0.6], [[[x0 + (x1 - x0) * 0.35, y + sag], [x0 + (x1 - x0) * 0.7, y - sag * 0.2], [x1, y - sag * 0.4]]], 12);
+  return {
+    width: 260,
+    height: 120,
+    line: 13,
+    strokes: [{ points: dash(-56, 116, -42, 4) }, { points: dash(-128, 124, 2, 5) }, { points: dash(-20, 102, 44, 3) }],
+  };
+}
+
+function doubleRing(): Design {
+  // Twice round clockwise from the left; the second pass drifts wider, lower and turned, so the passes cross and part.
+  const sweep = 4 * Math.PI + 0.3;
+  const start = Math.PI * 0.95;
+  const points = sample((t) => {
+    const theta = start + sweep * t;
+    const pass = t * (sweep / (2 * Math.PI));
+    const rx = 210 * (1 - 0.1 * pass) * (1 + 0.035 * Math.sin(3 * theta + 0.7));
+    const ry = 104 * (1 + 0.14 * pass) * (1 + 0.05 * Math.sin(2 * theta + 1.9));
+    const tilt = ((-5 + 6 * pass) * Math.PI) / 180;
+    const px = rx * Math.cos(theta) + 8 * pass;
+    const py = ry * Math.sin(theta) + 4 * pass;
+    return [px * Math.cos(tilt) - py * Math.sin(tilt), px * Math.sin(tilt) + py * Math.cos(tilt)];
+  }, 160);
+  return { width: 460, height: 260, line: 12, strokes: [{ points }] };
+}
+
+/** Uneven scallop sizes round the cloud frame, clockwise from its start. */
+const CLOUD_FRAME_BUMPS = [1.1, 0.8, 1.2, 0.9, 1.05, 0.75, 1.15, 0.95, 1.2, 0.85, 1.0];
+
+function cloudFrame(): Design {
+  // Scallops round an ellipse clockwise from the upper left, stopping short of the start so a gap is left.
+  const total = CLOUD_FRAME_BUMPS.reduce((sum, bump) => sum + bump, 0);
+  const start = -0.66 * Math.PI;
+  const sweep = 2 * Math.PI * 0.93;
+  const points: Pt[] = [];
+  let at = 0;
+  CLOUD_FRAME_BUMPS.forEach((bump, index) => {
+    const a0 = start + (sweep * at) / total;
+    at += bump;
+    const a1 = start + (sweep * at) / total;
+    const steps = 10;
+    for (let k = index === 0 ? 0 : 1; k <= steps; k++) {
+      const s = k / steps;
+      const theta = a0 + (a1 - a0) * s;
+      const puff = 1 + 0.24 * bump * Math.sin(Math.PI * s) ** 0.8;
+      points.push([176 * puff * Math.cos(theta), 100 * puff * Math.sin(theta)]);
+    }
+  });
+  return { width: 440, height: 280, line: 12, strokes: [{ points }] };
+}
+
+function arrowPair(): Design {
+  // Two short bowed arrows heading into the clear centre, one from the upper left, one from the lower right.
+  const upper = cubic([-196, -96], [[[-176, -138], [-118, -128], [-74, -52]]], 18);
+  const lower = cubic([194, 104], [[[168, 140], [108, 132], [70, 58]]], 18);
+  return {
+    width: 420,
+    height: 300,
+    line: 13,
+    strokes: [{ points: upper }, { points: chevron(upper, 42, 38) }, { points: lower }, { points: chevron(lower, 42, 36) }],
+  };
+}
+
+function soundWaves(): Design {
+  // Three arcs opening left, inner to outer, each taller and a little wobblier.
+  const wave = (r: number, spreadDeg: number, wobble: number, dx: number): Pt[] =>
+    sample((t) => {
+      const theta = ((-spreadDeg + 2 * spreadDeg * t) * Math.PI) / 180;
+      const rr = r * (1 + wobble * Math.sin(3.1 * t * Math.PI + r));
+      return [dx + rr * Math.cos(theta), rr * Math.sin(theta) * 1.06];
+    }, 18);
+  return {
+    width: 160,
+    height: 200,
+    line: 12,
+    strokes: [{ points: wave(34, 44, 0.03, 0) }, { points: wave(70, 47, 0.03, -2) }, { points: wave(108, 50, 0.025, -6) }],
+  };
+}
+
+function dashedRoute(): Design {
+  // A wandering dashed trail from the lower left, then a small X where it ends.
+  const trail = cubic([-188, 84], [
+    [[-150, 30], [-90, 92], [-40, 52]],
+    [[4, 18], [-26, -48], [34, -58]],
+    [[78, -66], [96, -26], [118, -40]],
+  ], 18);
+  const [cx, cy] = [158, -62];
+  return {
+    width: 400,
+    height: 220,
+    line: 12,
+    strokes: [
+      { points: trail, dashes: 11 },
+      { points: [[cx - 24, cy - 26], [cx + 2, cy - 2], [cx + 26, cy + 24]] },
+      { points: [[cx + 22, cy - 24], [cx - 1, cy + 1], [cx - 23, cy + 25]] },
+    ],
+  };
+}
+
 const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-line-loop-pointer": loopPointer,
   "doodle-line-focus-oval": focusOval,
@@ -253,6 +410,16 @@ const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-line-open-box": openBox,
   "doodle-line-scribble-bar": scribbleBar,
   "doodle-line-half-moon": halfMoon,
+  "doodle-line-heart-loop": heartLoop,
+  "doodle-line-bounce-arrow": bounceArrow,
+  "doodle-line-u-turn": uTurn,
+  "doodle-line-wavy-under": wavyUnder,
+  "doodle-line-speed-lines": speedLines,
+  "doodle-line-double-ring": doubleRing,
+  "doodle-line-cloud-frame": cloudFrame,
+  "doodle-line-arrow-pair": arrowPair,
+  "doodle-line-sound-waves": soundWaves,
+  "doodle-line-dashed-route": dashedRoute,
 };
 
 // ─── Build ────────────────────────────────────────────────────────────────
@@ -300,7 +467,7 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
     canvas: stroke.points.map(([x, y]): PathPoint => [centerPx.x + (x - mx) * scale * u, centerPx.y + (y - my) * scale * u]),
   }));
   const lengths = strokes.map((stroke) => polylineLength(stroke.canvas));
-  const counts = chunkCounts(lengths);
+  const counts = chunkCounts(lengths).map((count, index) => design.strokes[index]!.dashes ?? count);
 
   // Intro: one stroke after another over the whole intro, by length.
   const introShares = shares(lengths);
@@ -324,7 +491,7 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
   const pieces: Piece[] = strokes.flatMap((stroke, index) => {
     const count = counts[index]!;
     const conceal = conceals[index]!;
-    return drawnPath({ id: `s${index}`, z: 0, points: stroke.canvas, chunks: count, width: design.line * u, colour: ink, reveal: reveals[index]!, conceal }).map((piece, chunk) => ({
+    return drawnPath({ id: `s${index}`, z: 0, points: stroke.canvas, chunks: count, width: design.line * u, colour: ink, reveal: reveals[index]!, conceal, gapShare: stroke.dashes ? DASH_GAP : 0 }).map((piece, chunk) => ({
       ...piece,
       toMs: Math.max(piece.fromMs + 1, leaveAt(conceal, chunk, count, stroke.retract ?? "tail")),
     }));
