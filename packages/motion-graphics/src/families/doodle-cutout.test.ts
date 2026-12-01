@@ -24,8 +24,8 @@ const keys = (piece: Piece): [string, number][] =>
   );
 
 describe("doodle-cutout", () => {
-  test("twenty-eight stickers; the rows that rock declare decorative hold motion, and only they", () => {
-    expect(TEMPLATES).toHaveLength(28);
+  test("thirty-four stickers; the rows that rock declare decorative hold motion, and only they", () => {
+    expect(TEMPLATES).toHaveLength(34);
     for (const template of TEMPLATES) expect([template.id, template.holdMotion === "decorative"]).toEqual([template.id, cutoutDesign(template.variant).rock]);
   });
 

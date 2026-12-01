@@ -28,7 +28,7 @@ import { type OutlinePt, roundedPolygonPath, smoothClosedPath, transformPath } f
 import { decorativePhases } from "../kit/hold-motion";
 
 /**
- * doodle-word: one short editable word on a drawn badge (doodles catalogue §6, catalogue-2 §6). Twelve badge geometries, each with
+ * doodle-word: one short editable word on a drawn badge (doodles catalogue §6, catalogue-2 §6, catalogue-3 §6). Sixteen badge geometries, each with
  * its own reveal; the word (one measured line shrunk to fit, two only for a phrase that cannot fit one, never split into glyph paths) fades in only once
  * its backing is opaque and at full size, the accent marks finish by the intro's end, and the hold is still (a
  * word never takes decorative hold motion). In the outro the word leaves first, then the badge retracts. A blank
@@ -653,6 +653,157 @@ function seal(input: GraphicBuildInput): GraphicBuildResult {
   return finish(c, pieces);
 }
 
+// ─── Set 3 (doodles catalogue-3 §6) ────────────────────────────────────────
+
+/** A point `radius` u from (cx, cy) at `deg` (y down). */
+const polarPt = (radius: number, deg: number, cx = 0, cy = 0): Pt => [cx + radius * Math.cos((deg * Math.PI) / 180), cy + radius * Math.sin((deg * Math.PI) / 180)];
+
+/** A closed outline through `points` (x, y, corner radius u), each corner rounded by its own radius (clamped to half of each edge). */
+function roundedOutline(points: readonly (readonly [number, number, number])[]): PathCmd[] {
+  const K = 0.5522847498307936;
+  const n = points.length;
+  const cut = (from: readonly [number, number, number], to: readonly [number, number, number]): Pt => {
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+    const d = Math.min(from[2], length / 2);
+    return [from[0] + ((to[0] - from[0]) / length) * d, from[1] + ((to[1] - from[1]) / length) * d];
+  };
+  const out: PathCmd[] = [];
+  points.forEach((corner, index) => {
+    const before = cut(corner, points[(index - 1 + n) % n]!);
+    const after = cut(corner, points[(index + 1) % n]!);
+    out.push([index === 0 ? "M" : "L", before[0], before[1]]);
+    out.push(["C", before[0] + (corner[0] - before[0]) * K, before[1] + (corner[1] - before[1]) * K, after[0] + (corner[0] - after[0]) * K, after[1] + (corner[1] - after[1]) * K, after[0], after[1]]);
+  });
+  out.push(["Z"]);
+  return out;
+}
+
+// ─── doodle-word-speech ────────────────────────────────────────────────────
+
+function speech(input: GraphicBuildInput): GraphicBuildResult {
+  const c = context(input);
+  const { ph } = c;
+  const block = fitWord(c, 62, 268);
+  const w = clamp(widthU(c, block) + 80, 250, 350);
+  const h = 124;
+  const lift = 18;
+  const [l, r, t, b] = [-w / 2, w / 2 - 6, -h / 2 - lift, h / 2 - lift];
+  // The bubble pops out of its tail's tip, the pivot: a rounded rectangle, a little off true, with the tail at lower left.
+  const tip: Pt = [l + 30, b + 44];
+  const outline = roundedOutline([[l, t + 3, 30], [r, t - 2, 32], [r + 3, b, 28], [l + 108, b + 2, 6], [tip[0], tip[1], 4], [l + 58, b, 6], [l - 2, b - 1, 30]]);
+  const path = transformPath(outline, { dx: -tip[0], dy: -tip[1], scale: c.u });
+  const [tx, ty] = at(c, tip[0], tip[1]);
+  const pop = introSpan(ph, 0, 0.45);
+  const close = outroSpan(ph, 0.36, 0.9);
+  const base = moveTrack({ x: tx, y: ty }, { move: popOpaque(0), beat: pop }, { move: shrinkOpaque(), beat: close });
+  const rz: Frames = [[pop.startMs, -8], [end(pop), 0, "outBack"]];
+  // The accent shadow waits hidden under the bubble, slides out to its offset once the bubble lands, and back before it shrinks.
+  const slideIn = introSpan(ph, 0.42, 0.74);
+  const slideOut = outroSpan(ph, 0, 0.32);
+  const offset = 13 * c.u;
+  const slide = (rest: number): Frames => [[slideIn.startMs, rest], [end(slideIn), rest + offset, "outBack"], [slideOut.startMs, rest + offset], [end(slideOut), rest, "in"]];
+  const span = { fromMs: pop.startMs, toMs: end(close) };
+  const pieces: Piece[] = [
+    shape(c, { id: "shadow", z: 0, path, fill: c.accent, stroke: { width: 6, colour: c.ink }, track: { ...base, rz, x: slide(tx), y: slide(ty) }, ...span }),
+    shape(c, { id: "panel", z: 1, path, fill: c.panel, stroke: { width: 6, colour: c.ink }, track: { ...base, rz }, ...span }),
+  ];
+  pieces.push(...wordPieces(c, block, { x: (l + r) / 2, y: (t + b) / 2 - 1, z: 2, fill: c.ink, enter: introSpan(ph, 0.55, 0.78), exit: outroSpan(ph, 0, 0.3) }));
+  return finish(c, pieces);
+}
+
+// ─── doodle-word-hang-tag ──────────────────────────────────────────────────
+
+function hangTag(input: GraphicBuildInput): GraphicBuildResult {
+  const c = context(input);
+  const { ph } = c;
+  const block = fitWord(c, 60, 218);
+  const w = clamp(widthU(c, block) + 112, 236, 330);
+  const h = 128;
+  const [l, r, t, b] = [-w / 2 + 16, w / 2 + 16, -h / 2, h / 2];
+  const hole: Pt = [l + 28, 0];
+  // The tag: clipped corners at its left end, slightly uneven, hung from its punched hole (the pivot).
+  const outline = roundedPolygonPath([[l + 46, t + 1], [r, t - 2], [r + 2, b], [l + 46, b + 1], [l, b - 46], [l - 1, t + 46]], 12);
+  const local = (path: readonly PathCmd[]) => transformPath(path, { dx: -hole[0], dy: -hole[1], scale: c.u });
+  const [hx, hy] = at(c, hole[0], hole[1]);
+  const swing = introSpan(ph, 0, 0.48);
+  const close = outroSpan(ph, 0.4, 0.9);
+  const track: Track = { ...moveTrack({ x: hx, y: hy }, { move: popOpaque(0), beat: swing }, { move: shrinkOpaque(), beat: close }), rz: [[swing.startMs, -24], [introAt(ph, 0.3), 7, "out"], [end(swing), 0, "inOut"]] };
+  const span = { fromMs: swing.startMs, toMs: end(close) };
+  const pieces: Piece[] = [
+    shape(c, { id: "panel", z: 0, path: local(outline), fill: c.panel, stroke: { width: 6, colour: c.ink }, track, ...span }),
+    shape(c, { id: "eyelet", z: 1, path: local(ellipsePath(hole[0], hole[1], 16)), fill: mixColour(c.panel, c.ink, 0.18), stroke: { width: 4.5, colour: c.ink }, track, ...span }),
+    shape(c, { id: "hole", z: 2, path: local(ellipsePath(hole[0], hole[1], 7.5)), fill: c.ink, track, ...span }),
+  ];
+  pieces.push(...wordPieces(c, block, { x: (l + 52 + r - 14) / 2, y: -2, z: 3, fill: c.ink, enter: introSpan(ph, 0.58, 0.8), exit: outroSpan(ph, 0, 0.3) }));
+  // The string: a short accent loop threaded through the hole, an ink edge under it so it reads on any footage.
+  const loop = transformPath(smoothClosedPath([[0, 0, true], [-30, -14], [-58, -34], [-64, -62], [-44, -80], [-18, -64], [-6, -32]]), { scale: c.u });
+  const tie = introSpan(ph, 0.5, 0.82);
+  const untie = outroSpan(ph, 0.16, 0.46);
+  const stringTrack = moveTrack({ x: hx, y: hy }, { move: popOpaque(0), beat: tie }, { move: shrinkOpaque(), beat: untie });
+  const stringSpan = { fromMs: tie.startMs, toMs: end(untie) };
+  pieces.push(shape(c, { id: "stringEdge", z: 4, path: loop, stroke: { width: 14, colour: c.ink }, track: stringTrack, ...stringSpan }));
+  pieces.push(shape(c, { id: "string", z: 5, path: loop, stroke: { width: 7, colour: c.accent }, track: stringTrack, ...stringSpan }));
+  return finish(c, pieces);
+}
+
+// ─── doodle-word-star-badge ────────────────────────────────────────────────
+
+function starBadge(input: GraphicBuildInput): GraphicBuildResult {
+  const c = context(input);
+  const { ph } = c;
+  const block = fitWord(c, 56, 132, 0.4);
+  const dy = 14;
+  // A plump five-point star: deep valleys, every corner rounded; tilted a touch.
+  const star = (radius: number, round: number) => px(c, transformPath(roundedPolygonPath(Array.from({ length: 10 }, (_, i) => polarPt(i % 2 === 0 ? radius : radius * 0.66, -90 + 36 * i)), round), { deg: -4 }));
+  const spin = introSpan(ph, 0, 0.45);
+  const close = outroSpan(ph, 0.44, 0.9);
+  const [sx, sy] = at(c, 0, dy);
+  const rim: Track = { ...moveTrack({ x: sx, y: sy }, { move: popOpaque(0), beat: spin }, { move: shrinkOpaque(), beat: close }), rz: [[spin.startMs, -40], [end(spin), 0, "out"], [close.startMs, 0], [end(close), 24, "in"]] };
+  // The panel pops inside the rim once it has turned, and shrinks away before it.
+  const grow = introSpan(ph, 0.2, 0.56);
+  const shrink = outroSpan(ph, 0.3, 0.7);
+  const pieces: Piece[] = [
+    shape(c, { id: "rim", z: 0, path: star(142, 24), fill: c.accent, stroke: { width: 6, colour: c.ink }, track: rim, fromMs: spin.startMs, toMs: end(close) }),
+    shape(c, { id: "panel", z: 1, path: star(120, 18), fill: c.panel, stroke: { width: 4.5, colour: c.ink }, track: moveTrack({ x: sx, y: sy }, { move: popOpaque(0), beat: grow }, { move: shrinkOpaque(), beat: shrink }), fromMs: grow.startMs, toMs: end(shrink) }),
+  ];
+  pieces.push(...wordPieces(c, block, { x: 0, y: dy - 6, z: 2, fill: c.ink, enter: introSpan(ph, 0.6, 0.82), exit: outroSpan(ph, 0, 0.28) }));
+  return finish(c, pieces);
+}
+
+// ─── doodle-word-ticket ────────────────────────────────────────────────────
+
+function ticket(input: GraphicBuildInput): GraphicBuildResult {
+  const c = context(input);
+  const { ph } = c;
+  const stub = 84;
+  const block = fitWord(c, 62, 212);
+  const w = clamp(widthU(c, block) + 64 + stub, 262, 360);
+  const h = 132;
+  const notch = 17;
+  const [l, r, t, b] = [-w / 2, w / 2, -h / 2, h / 2];
+  const semi = (cx: number, cy: number, from: number, to: number): Pt[] => Array.from({ length: 9 }, (_, i) => polarPt(notch, from + ((to - from) * i) / 8, cx, cy));
+  // Half-circle notches bite into both short ends; the corners are softly rounded and a little off true.
+  const outline = roundedPolygonPath([[l, t + 1], [r, t - 2], ...semi(r + 1, -1, -90, -270), [r + 1, b], [l + 1, b + 1], ...semi(l, 1, 90, -90)], 10);
+  const slide = introSpan(ph, 0, 0.46);
+  const close = outroSpan(ph, 0.4, 0.9);
+  const track: Track = { ...moveTrack({ x: c.x, y: c.y }, { move: { pose: { dx: 70 * c.u, scale: 0, opacity: 1 }, ease: "outBack", fadeShare: 1 }, beat: slide }, { move: shrinkOpaque(), beat: close }), rz: [[slide.startMs, 7], [end(slide), 0, "outBack"]] };
+  const pieces: Piece[] = [shape(c, { id: "panel", z: 0, path: px(c, outline), fill: c.panel, stroke: { width: 6, colour: c.ink }, track, fromMs: slide.startMs, toMs: end(close) })];
+  pieces.push(...wordPieces(c, block, { x: (l + r - stub) / 2, y: -2, z: 1, fill: c.ink, enter: introSpan(ph, 0.55, 0.78), exit: outroSpan(ph, 0, 0.3) }));
+  // The perforation: six rounded accent dashes in thin ink edges, ticking on from the top and off from the bottom.
+  const x = r - stub;
+  const dash = px(c, roundedPolygonPath([[-4, -7], [4, -7], [4, 7], [-4, 7]], 4));
+  for (let index = 0; index < 6; index++) {
+    const [dx, dy] = at(c, x + (index % 2 === 0 ? 0 : 1), -50 + index * 20);
+    const from = introAt(ph, 0.5 + 0.07 * index);
+    const to = outroAt(ph, 0.34 - 0.05 * index);
+    pieces.push(shape(c, { id: `dash${index}`, z: 2, path: dash, fill: c.accent, stroke: { width: 2.5, colour: c.ink }, track: { x: [[from, dx]], y: [[from, dy]] }, fromMs: from, toMs: to }));
+  }
+  // A small accent star stamped on the stub.
+  const starPoints = Array.from({ length: 10 }, (_, i) => polarPt(i % 2 === 0 ? 15 : 6.5, -90 + 36 * i));
+  pieces.push(accentMark(c, { id: "stamp", z: 2, pivot: [r - stub / 2 - 4, 0], points: starPoints, enter: introSpan(ph, 0.78, 1), exit: outroSpan(ph, 0, 0.24) }));
+  return finish(c, pieces);
+}
+
 /** Variant (= template id) → badge geometry and reveal. */
 const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBuildResult>> = {
   "doodle-word-question-puff": questionPuff,
@@ -667,6 +818,10 @@ const VARIANTS: Readonly<Record<string, (input: GraphicBuildInput) => GraphicBui
   "doodle-word-think-cloud": thinkCloud,
   "doodle-word-sticky-note": stickyNote,
   "doodle-word-seal": seal,
+  "doodle-word-speech": speech,
+  "doodle-word-hang-tag": hangTag,
+  "doodle-word-star-badge": starBadge,
+  "doodle-word-ticket": ticket,
 };
 
 export const doodleWordProgram: GraphicProgram = {

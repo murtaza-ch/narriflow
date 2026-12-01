@@ -40,8 +40,8 @@ const atRest = (piece: Piece, t: number, rest: number) => {
 };
 
 describe("doodle-word", () => {
-  test("twelve templates, one per badge", () => {
-    expect(TEMPLATES.map((template) => template.id)).toHaveLength(12);
+  test("sixteen templates, one per badge", () => {
+    expect(TEMPLATES.map((template) => template.id)).toHaveLength(16);
   });
 
   for (const template of TEMPLATES) {

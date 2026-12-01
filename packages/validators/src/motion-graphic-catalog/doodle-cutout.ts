@@ -16,7 +16,7 @@ const row = (id: string, name: string, fill: Hex, accent: Hex, ink: Hex, keyword
 });
 
 /**
- * Die-cut objects (doodles catalogue §3): one original object per row, its flat colours and dark contour on an opaque paper
+ * Die-cut objects (doodles catalogue §3, catalogue-2 §3, catalogue-3 §3): one original object per row, its flat colours and dark contour on an opaque paper
  * border that follows the object's outside (`kit/sticker.ts`), slapped in about one shared pivot and shrunk away. No text.
  * Every row uses all four colours. The rows that rock gently during the hold declare decorative hold motion; the others hold
  * still. Default colours come from the bright accents and dark inks of `palettes.md`; paper stays white.
@@ -63,5 +63,11 @@ export const doodleCutout: MotionGraphicFamilyEntry = {
     row("doodle-cutout-thumbs-up", "Thumbs up", "#FFAE86", "#63E4EF", "#291719", ["thumbs up", "like", "yes", "approve", "hand", "good"]),
     row("doodle-cutout-sneaker", "Kick sneaker", "#C7F549", "#FF9AC5", "#17221B", ["sneaker", "shoe", "kicks", "street", "skate", "sports"]),
     row("doodle-cutout-basketball", "Hoop ball", "#FF927F", "#C7ACFF", "#291719", ["sports", "basketball", "ball", "hoops", "score"]),
+    row("doodle-cutout-cassette", "Mixtape", "#63E4EF", "#FF9AC5", "#122332", ["music", "cassette", "tape", "mixtape", "retro", "playlist"]),
+    row("doodle-cutout-burger", "Stack burger", "#FFAE86", "#FFD84D", "#291719", ["food", "burger", "hamburger", "snack", "hungry"], true),
+    row("doodle-cutout-ghost", "Cute ghost", "#C7ACFF", "#FF9AC5", "#201433", ["ghost", "boo", "spooky", "halloween", "cute"], true),
+    row("doodle-cutout-crown", "Party crown", "#FFD84D", "#63E4EF", "#39216E", ["crown", "king", "queen", "winner", "royal", "party"]),
+    row("doodle-cutout-planet", "Ringed planet", "#FF927F", "#C7F549", "#27131C", ["planet", "space", "saturn", "galaxy", "star"], true),
+    row("doodle-cutout-phone", "Phone ping", "#C7F549", "#FF9AC5", "#17221B", ["phone", "notification", "like", "social", "message", "tech"]),
   ],
 };

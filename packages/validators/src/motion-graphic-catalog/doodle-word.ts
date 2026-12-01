@@ -21,8 +21,8 @@ const row = (
 });
 
 /**
- * Word stickers (doodles catalogue §6 and catalogue-2 §6): one short editable word fitted onto a drawn badge with small accent
- * marks. Twelve badge geometries and reveals; the word appears once its backing is opaque and the hold is still
+ * Word stickers (doodles catalogue §6, catalogue-2 §6 and catalogue-3 §6): one short editable word fitted onto a drawn badge with small accent
+ * marks. Sixteen badge geometries and reveals; the word appears once its backing is opaque and the hold is still
  * (a word never takes decorative hold motion). A blank word leaves the badge and its accents. Default colours
  * come from `palettes.md` (panel and ink from a palette, a bright accent that reads on footage).
  */
@@ -51,5 +51,9 @@ export const doodleWord: MotionGraphicFamilyEntry = {
     row("doodle-word-think-cloud", "Think cloud", "Hmm...", { panel: "#E9FFF4", ink: "#102A24", accent: "#C7ACFF" }, ["thinking", "thought", "cloud", "hmm", "idea"], 70, 30),
     row("doodle-word-sticky-note", "Sticky note", "Remember", { panel: "#F5E779", ink: "#191511", accent: "#63E4EF" }, ["note", "sticky", "reminder", "memo", "tip"], 70, 30),
     row("doodle-word-seal", "Wavy seal", "OMG", { panel: "#17221B", ink: "#FFFFFF", accent: "#C7F549" }, ["seal", "badge", "stamp", "omg", "wow"], 70, 30),
+    row("doodle-word-speech", "Speech bubble", "Wait for it", { panel: "#FFFFFF", ink: "#122332", accent: "#63E4EF" }, ["speech", "bubble", "chat", "talk", "wait"], 50, 30),
+    row("doodle-word-hang-tag", "Hang tag", "Must see", { panel: "#FFD84D", ink: "#17140B", accent: "#C7ACFF" }, ["tag", "label", "price", "sale", "must see"], 70, 30),
+    row("doodle-word-star-badge", "Star badge", "Wow", { panel: "#2D1734", ink: "#FFFFFF", accent: "#F5E779" }, ["star", "badge", "wow", "best", "award"], 70, 30),
+    row("doodle-word-ticket", "Ticket stub", "Part 2", { panel: "#FF927F", ink: "#27131C", accent: "#63E4EF" }, ["ticket", "stub", "part", "episode", "event"], 50, 30),
   ],
 };

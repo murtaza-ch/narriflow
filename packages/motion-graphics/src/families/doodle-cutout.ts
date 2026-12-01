@@ -32,7 +32,7 @@ import { stickerPieces } from "../kit/sticker";
  * still. The outro shrinks the whole sticker to 0.7 and takes it off at once: overlapping layers never fade.
  */
 
-type Role = "fill" | "accent" | "ink" | "paper" | "light" | "shade" | "accentShade" | "accentLight" | "crust" | "lens";
+type Role = "fill" | "accent" | "ink" | "paper" | "light" | "shade" | "accentShade" | "accentLight" | "crust" | "lens" | "leaf" | "patty" | "gem";
 
 interface Part extends PartTiming {
   readonly path: readonly PathCmd[];
@@ -795,6 +795,193 @@ function basketball(): Design {
   };
 }
 
+// ─── Set 3 (doodles catalogue-3 §3) ───────────────────────────────────────
+
+/** A point moved like `transformPath` moves a path. */
+const movePoint = (point: Pt, options: Parameters<typeof transformPath>[1]): Pt => {
+  const [command] = transformPath([["M", point[0], point[1]]], options);
+  return [command![1] as number, command![2] as number];
+};
+
+function cassette(): Design {
+  const k = 0.92;
+  const shell = roundedPolygonPath([[-130, -84], [132, -87], [134, 82], [-128, 85]], 20);
+  // A toothed hub: six square teeth round a ring, one closed outline.
+  const hub = (cx: number, turn: number): PathCmd[] => {
+    const points: Pt[] = [];
+    for (let i = 0; i < 6; i++) {
+      const a = turn + i * 60;
+      points.push(polar(8, a - 22, cx, -2), polar(13, a - 12, cx, -2), polar(13, a + 12, cx, -2), polar(8, a + 22, cx, -2));
+    }
+    return windPolygon(points);
+  };
+  const notch = roundedPolygonPath([[-74, 86], [-56, 50], [58, 50], [76, 86]], 6);
+  return {
+    outline: scaled(shell, k),
+    body: "fill",
+    rock: false,
+    parts: [
+      { path: scaled(O([[-116, 58], [-118, 10], [-112, -34]]), k), stroke: [9, "paper"] },
+      { path: scaled(roundedPolygonPath([[-108, -72], [110, -74], [110, -34], [-108, -32]], 9), k), fill: "accent", stroke: [LINE, "ink"] },
+      { path: scaled(join(O([[-88, -56], [-62, -60], [-40, -53], [-12, -58], [8, -54]]), O([[30, -56], [52, -57]])), k), stroke: [5, "ink"] },
+      { path: scaled(RR(-92, -26, 184, 50, 25), k), fill: "light", stroke: [LINE, "ink"] },
+      { path: scaled(RR(-28, -12, 56, 20, 5), k), fill: "shade" },
+      { path: scaled(join(E(-50, -2, 21), E(50, -2, 21)), k), fill: "ink" },
+      { path: scaled(join(hub(-50, 8), hub(50, -14)), k), fill: "paper" },
+      { path: scaled(join(E(-50, -2, 3.5), E(50, -2, 3.5)), k), fill: "ink" },
+      { path: scaled(notch, k), fill: "shade", stroke: [LINE, "ink"] },
+      { path: scaled(join(E(-30, 70, 5), E(30, 70, 5), E(-116, 70, 4), E(118, 68, 4)), k), fill: "ink" },
+    ],
+  };
+}
+
+function burger(): Design {
+  const k = 0.95;
+  const top = S([[-112, -30, true], [-110, -58], [-88, -86], [-48, -104], [2, -110], [52, -103], [90, -84], [110, -56], [114, -30, true], [0, -26]]);
+  // The lettuce: a frill whose lower edge waves in five soft uneven ruffles.
+  const frill: OutlinePt[] = [[-120, -42, true], [120, -44, true], [122, -26]];
+  for (let i = 0; i <= 10; i++) {
+    const x = 116 - (232 * i) / 10 + (i % 3) * 2;
+    frill.push([x, i % 2 === 0 ? -16 + (i % 4 === 0 ? 2 : -1) : -1 + (i % 3) * 2]);
+  }
+  frill.push([-122, -26]);
+  const lettuce = S(frill);
+  const cheese = S([[-110, -30, true], [108, -30, true], [106, 0], [94, 18, true], [62, 10], [52, 16], [52, 32], [44, 42], [35, 35], [34, 14], [0, 10], [-68, 12], [-94, 24, true], [-108, 2]]);
+  const patty = RR(-114, 4, 228, 40, 20);
+  const bottom = S([[-108, 36, true], [110, 36, true], [106, 60], [82, 72], [0, 76], [-80, 72], [-104, 60]]);
+  const seeds = join(...([[-62, -76, -30], [-20, -90, 10], [24, -84, -20], [64, -70, 28], [-30, -60, 60], [36, -54, -60]] as const).map(([x, y, deg]) => transformPath(RR(-7, -3.5, 14, 7, 3.5), { deg, dx: x, dy: y })));
+  return {
+    outline: scaled(join(top, lettuce, cheese, patty, bottom), k),
+    body: null,
+    rock: true,
+    parts: [
+      { path: scaled(bottom, k), fill: "fill", stroke: [LINE, "ink"] },
+      { path: scaled(patty, k), fill: "patty", stroke: [LINE, "ink"] },
+      { path: scaled(join(O([[-88, 24], [-64, 22]]), O([[-24, 32], [4, 30]]), O([[64, 30], [86, 26]])), k), stroke: [5, "light"] },
+      { path: scaled(cheese, k), fill: "accent", stroke: [LINE, "ink"] },
+      { path: scaled(lettuce, k), fill: "leaf", stroke: [LINE, "ink"] },
+      { path: scaled(top, k), fill: "fill", stroke: [LINE, "ink"] },
+      { path: scaled(seeds, k), fill: "paper" },
+      { path: scaled(O([[-92, -48], [-80, -72], [-56, -88]]), k), stroke: [9, "paper"] },
+      { path: scaled(O([[-84, 52], [-60, 62]]), k), stroke: [7, "light"] },
+    ],
+  };
+}
+
+function ghost(): Design {
+  const k = 0.95;
+  const body = rotatePoints<OutlinePt>([
+    [0, -112], [48, -104], [80, -74], [92, -30], [94, 20], [98, 64],
+    [86, 96], [64, 108], [44, 100], [32, 84, true], [18, 100], [-2, 110], [-22, 100], [-34, 84, true], [-46, 100], [-66, 108], [-86, 96],
+    [-98, 64], [-94, 20], [-92, -30], [-80, -74], [-48, -104],
+  ], -5);
+  const shade = rotatePoints<OutlinePt>([[64, -86], [84, -48], [90, 6], [94, 60], [84, 90], [72, 56], [72, 0], [66, -50]], -5);
+  return {
+    outline: scaled(S(body), k),
+    body: "fill",
+    rock: true,
+    tilt: 8,
+    parts: [
+      { path: scaled(S(shade), k), fill: "shade" },
+      { path: scaled(O([[-76, -26], [-72, -60], [-50, -86]]), k), stroke: [10, "paper"] },
+      { path: scaled(join(E(-30, -36, 12, 17), E(28, -40, 12, 17)), k), fill: "ink" },
+      { path: scaled(join(E(-26, -43, 4.5), E(32, -47, 4.5)), k), fill: "paper" },
+      { path: scaled(join(E(-58, -6, 15, 9), E(56, -10, 15, 9)), k), fill: "accent" },
+      { path: scaled(S([[-2, -14], [8, -12], [10, 0], [2, 8], [-6, 2], [-8, -8]]), k), fill: "ink", stroke: [4, "ink"] },
+    ],
+  };
+}
+
+function crown(): Design {
+  const k = 0.95;
+  const turn = (path: readonly PathCmd[]) => transformPath(path, { deg: -8, scale: k });
+  const tips: Pt[] = [[-118, -60], [2, -92], [114, -64]];
+  const body = roundedPolygonPath([[-108, 62], tips[0]!, [-56, -12], tips[1]!, [60, -16], tips[2]!, [110, 60], [0, 66]], 9);
+  const balls = join(...tips.map(([x, y]) => E(x, y - 12, 16)));
+  const band = roundedPolygonPath([[-112, 14], [112, 12], [110, 58], [0, 64], [-108, 62]], 6);
+  return {
+    outline: turn(join(body, balls)),
+    body: null,
+    rock: false,
+    parts: [
+      { path: turn(balls), fill: "fill", stroke: [LINE, "ink"] },
+      { path: turn(body), fill: "fill", stroke: [LINE, "ink"] },
+      { path: turn(windPolygon([[60, -16], [114, -64], [111, 12], [76, 12]])), fill: "shade" },
+      { path: turn(band), fill: "accent", stroke: [LINE, "ink"] },
+      { path: turn(join(E(-62, 37, 12), E(0, 38, 16), E(62, 36, 12))), fill: "gem", stroke: [5, "ink"] },
+      { path: turn(join(E(-66, 33, 4), E(-5, 32, 5), E(58, 32, 4))), fill: "paper" },
+      { path: turn(join(...tips.map(([x, y]) => E(x - 5, y - 17, 4.5)))), fill: "paper" },
+      { path: turn(O([[-106, -34], [-103, -2]])), stroke: [9, "paper"] },
+    ],
+  };
+}
+
+function planet(): Design {
+  const k = 0.9;
+  const R = 70;
+  const ring = { deg: -18 };
+  const ellipse = (rx: number, ry: number, from: number, to: number, steps = 24): Pt[] => Array.from({ length: steps + 1 }, (_, i) => {
+    const a = ((from + ((to - from) * i) / steps) * Math.PI) / 180;
+    return movePoint([rx * Math.cos(a), ry * Math.sin(a)], ring);
+  });
+  const [outerX, outerY, innerX, innerY] = [134, 36, 104, 21];
+  const fullRing = windPolygon(ellipse(outerX, outerY, 0, 360, 48));
+  // The ring's front half (below the planet's middle), filled without a contour so it joins the back ring seamlessly,
+  // then its two edges stroked over the planet.
+  const front = windPolygon([...ellipse(outerX, outerY, -4, 184), ...ellipse(innerX, innerY, 184, -4)]);
+  const edges = join(O(ellipse(outerX, outerY, -2, 182, 18)), O(ellipse(innerX, innerY, 4, 176, 18)));
+  const star = sparklePath(18, 94, -98, 0.34);
+  return {
+    outline: scaled(join(E(0, 0, R), fullRing), k),
+    body: null,
+    rock: true,
+    tilt: -10,
+    parts: [
+      { path: scaled(transformPath(ellipsePath(0, 0, outerX, outerY), ring), k), fill: "accent", stroke: [LINE, "ink"] },
+      { path: scaled(transformPath(ellipsePath(0, 0, innerX, innerY), ring), k), fill: "paper", stroke: [LINE, "ink"] },
+      { path: scaled(E(0, 0, R), k), fill: "fill", stroke: [LINE, "ink"] },
+      { path: scaled(crescent(R - 4, 10, 120, -12, -14), k), fill: "shade" },
+      { path: scaled(join(E(-24, -32, 14, 11), E(30, -18, 9, 7)), k), fill: "shade", stroke: [5, "ink"] },
+      { path: scaled(O(arc(54, 196, 238, 0, 0, 4)), k), stroke: [9, "paper"] },
+      { path: scaled(front, k), fill: "accent" },
+      { path: scaled(edges, k), stroke: [LINE, "ink"] },
+      { path: scaled(star, k), fill: "paper", stroke: [2 * (PAPER + 1), "paper"], appear: 0.5 },
+      { path: scaled(star, k), fill: "accent", stroke: [LINE, "ink"], appear: 0.5 },
+    ],
+  };
+}
+
+function phone(): Design {
+  const k = 0.95;
+  const lean = { deg: -8, scale: k };
+  const turn = (path: readonly PathCmd[]) => transformPath(path, lean);
+  const shell = roundedPolygonPath([[-70, -116], [70, -120], [73, 118], [-68, 121]], 26);
+  // The notification bubble: an accent disc with a short tail towards the phone's corner and a paper heart.
+  const centre: Pt = [70, -110];
+  const rim: OutlinePt[] = [];
+  for (let deg = 150; deg < 460; deg += 30) rim.push(polar(34, deg, centre[0], centre[1]));
+  const bubble = S([[centre[0] - 40, centre[1] + 36, true], ...rim]);
+  const heart = S(([[0, -5, true], [5, -11], [12, -12], [17, -7], [17, 0], [10, 8], [0, 16, true], [-10, 8], [-17, 0], [-17, -7], [-12, -12], [-5, -11]] as OutlinePt[]).map((p): OutlinePt => (p.length === 3 ? [p[0] * 1.15 + centre[0], p[1] * 1.15 + centre[1] - 1, true] : [p[0] * 1.15 + centre[0], p[1] * 1.15 + centre[1] - 1])));
+  const pop = movePoint(centre, lean);
+  return {
+    outline: turn(shell),
+    body: "fill",
+    rock: false,
+    tilt: -14,
+    parts: [
+      { path: turn(RR(-56, -98, 112, 190, 14)), fill: "ink" },
+      { path: turn(join(RR(-44, -60, 62, 20, 10), RR(-12, -30, 56, 20, 10))), fill: "light" },
+      { path: turn(RR(-44, 0, 40, 20, 10)), fill: "accent" },
+      { path: turn(join(RR(-18, -112, 36, 8, 4), RR(-20, 104, 40, 7, 3.5))), fill: "ink" },
+      { path: turn(O([[-62, 60], [-63, 10]])), stroke: [5, "paper"] },
+      { path: turn(bubble), fill: "paper", stroke: [2 * (PAPER + 2), "paper"], appear: 0.45, pop },
+      { path: turn(bubble), fill: "accent", stroke: [LINE, "ink"], appear: 0.45, pop },
+      { path: turn(heart), fill: "paper", appear: 0.45, pop },
+      { path: turn(O([[44, -122], [50, -132], [62, -138]])), stroke: [5, "paper"], appear: 0.45, pop },
+    ],
+  };
+}
+
 const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-cutout-pocket-heart": pocketHeart,
   "doodle-cutout-spark-flame": sparkFlame,
@@ -824,6 +1011,12 @@ const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-cutout-thumbs-up": thumbsUp,
   "doodle-cutout-sneaker": sneaker,
   "doodle-cutout-basketball": basketball,
+  "doodle-cutout-cassette": cassette,
+  "doodle-cutout-burger": burger,
+  "doodle-cutout-ghost": ghost,
+  "doodle-cutout-crown": crown,
+  "doodle-cutout-planet": planet,
+  "doodle-cutout-phone": phone,
 };
 
 const designs = new Map<string, Design>();
@@ -848,7 +1041,7 @@ function build(input: GraphicBuildInput): GraphicBuildResult {
   const accent = input.colours.accent!;
   const ink = input.colours.ink!;
   // Derived tints: a lit `light`, and shaded `shade`/`accentShade` faces and a `lens` glass, all opaque.
-  const colours: Readonly<Record<Role, string>> = { fill, accent, ink, paper, light: mixColour(fill, paper, 0.55), shade: mixColour(fill, ink, 0.2), accentShade: mixColour(accent, ink, 0.16), accentLight: mixColour(accent, paper, 0.45), crust: mixColour(mixColour(fill, accent, 0.45), ink, 0.08), lens: mixColour(accent, ink, 0.55) };
+  const colours: Readonly<Record<Role, string>> = { fill, accent, ink, paper, light: mixColour(fill, paper, 0.55), shade: mixColour(fill, ink, 0.2), accentShade: mixColour(accent, ink, 0.16), accentLight: mixColour(accent, paper, 0.45), crust: mixColour(mixColour(fill, accent, 0.45), ink, 0.08), lens: mixColour(accent, ink, 0.55), leaf: mixColour(accent, ink, 0.24), patty: mixColour(fill, ink, 0.5), gem: mixColour(accent, ink, 0.38) };
   const [pivotX, pivotY] = design.pivot ?? [0, 0];
   const local = (path: readonly PathCmd[]) => transformPath(path, { dx: -pivotX, dy: -pivotY, scale: u });
 
