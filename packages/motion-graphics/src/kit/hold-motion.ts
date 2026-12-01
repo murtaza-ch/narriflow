@@ -89,7 +89,8 @@ function twinkleKeys(cycles: HoldCycles, rest: number, low: number, delayMs: num
   const keys: Key[] = [[cycles.startMs, rest]];
   for (let cycle = 0; cycle < cycles.count; cycle++) {
     const start = cycles.startMs + cycle * HOLD_MOTION_PERIOD_MS + delayMs;
-    if (delayMs > 0) keys.push([start, rest]);
+    // Pin rest at each cycle's start (the first cycle's is the opening key unless delayed), so a dip never begins before its cycle.
+    if (cycle > 0 || delayMs > 0) keys.push([start, rest]);
     keys.push([start + dipMs / 2, rest * low, "inOut"], [start + dipMs, rest, "inOut"]);
   }
   return keys;

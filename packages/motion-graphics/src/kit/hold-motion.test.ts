@@ -78,6 +78,15 @@ describe("withHoldMotion", () => {
     expect(() => withHoldMotion([piece("a")], { kind: "twinkle", low: 0.8 }, ph4)).toThrow(RangeError);
   });
 
+  test("twinkle without a delay still rests at every cycle boundary", () => {
+    const ph30 = decorativePhases(0, 30_000);
+    const { startMs, count, endMs } = holdCycles(ph30);
+    expect(count).toBe(3);
+    const moved = withHoldMotion([piece("a", { sx: [[0, 1]], sy: [[0, 1]] })], { kind: "twinkle", delayMs: 0 }, ph30)[0]!;
+    for (let k = 0; k <= count; k++) expect(evaluatePiece(moved, startMs + k * P).sx).toBeCloseTo(1, 9);
+    for (let t = endMs; t < ph30.outroStart; t += 100) expect(evaluatePiece(moved, t).sx).toBe(1);
+  });
+
   test("twinkle scales opaque accents only, at most six", () => {
     expect(() => withHoldMotion([piece("a", {}, { fill: { colour: "#FFFFFF", alpha: 0.5 } })], { kind: "twinkle" }, ph4)).toThrow(/opaque/);
     expect(() => withHoldMotion([piece("a", { o: [[0, 0.6]] })], { kind: "twinkle" }, ph4)).toThrow(/opaque/);
