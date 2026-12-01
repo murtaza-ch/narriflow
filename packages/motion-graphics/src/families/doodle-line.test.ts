@@ -8,8 +8,9 @@ const measure: Measure = (text, _face, sizePx) => ({ advance: text.length * 0.55
 const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "doodle-line");
 
 describe("doodle-line", () => {
-  test("twenty-two marks, no text, no fonts", () => {
-    expect(TEMPLATES).toHaveLength(22);
+  test("twenty-seven marks, no text, no fonts, none with hold motion", () => {
+    expect(TEMPLATES).toHaveLength(27);
+    expect(TEMPLATES.filter((template) => template.holdMotion !== undefined)).toEqual([]);
   });
 
   test("chunks: proportional, 3..24 per stroke", () => {

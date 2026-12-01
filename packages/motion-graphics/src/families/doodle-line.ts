@@ -397,6 +397,90 @@ function dashedRoute(): Design {
   };
 }
 
+// ─── Set 3 (catalogue-3 §1) ───────────────────────────────────────────────
+
+function cornerMarks(): Design {
+  // Four viewfinder corners drawn clockwise, each from the end of one arm round its corner and along the other arm.
+  // Arm lengths, corner radii and lean differ a little from corner to corner, as if marked by hand.
+  const topLeft = rounded([[-197, -64], [-201, -131], [-124, -135]], 16);
+  const topRight = rounded([[128, -133], [199, -128], [196, -52]], 9);
+  const bottomRight = rounded([[203, 66], [199, 134], [118, 131]], 20);
+  const bottomLeft = rounded([[-132, 129], [-198, 136], [-201, 72]], 12);
+  // All four leave together, from both ends into their corners.
+  return {
+    width: 420,
+    height: 280,
+    line: 13,
+    strokes: [topLeft, topRight, bottomRight, bottomLeft].map((points) => ({ points, retract: "ends" as const })),
+    outro: [[0, 1, 2, 3]],
+  };
+}
+
+function curlyArrow(): Design {
+  // Left to right, the shaft rises into one pigtail loop over its own path midway, then runs on to an open head.
+  const shaft = cubic([-172, 48], [
+    [[-124, 52], [-72, 40], [-30, 12]],
+    [[-2, -6], [22, -34], [10, -60]],
+    [[-2, -86], [-50, -80], [-48, -46]],
+    [[-46, -14], [-14, 22], [26, 24]],
+    [[78, 26], [126, 6], [172, -24]],
+  ], 14);
+  return { width: 360, height: 180, line: 13, strokes: [{ points: shaft }, { points: chevron(shaft, 46, 36) }] };
+}
+
+function asterisk(): Design {
+  // Three slightly bowed strokes of unequal length crossing a little off their middles: upright first, then the two slants.
+  const stroke = (deg: number, before: number, after: number, bow: number): Pt[] => {
+    const a = (deg * Math.PI) / 180;
+    const [dx, dy] = [Math.cos(a), Math.sin(a)];
+    const from: Pt = [2 - dx * before, 3 - dy * before];
+    const to: Pt = [2 + dx * after, 3 + dy * after];
+    const mid: Pt = [(from[0] + to[0]) / 2 - dy * bow, (from[1] + to[1]) / 2 + dx * bow];
+    return cubic(from, [[[from[0] + (mid[0] - from[0]) * 0.9, from[1] + (mid[1] - from[1]) * 0.9], [to[0] + (mid[0] - to[0]) * 0.9, to[1] + (mid[1] - to[1]) * 0.9], to]], 12);
+  };
+  return {
+    width: 170,
+    height: 170,
+    line: 12,
+    strokes: [{ points: stroke(-96, 66, 76, 4) }, { points: stroke(-27, 86, 70, -5) }, { points: stroke(33, 74, 84, 3) }],
+  };
+}
+
+function swash(): Design {
+  // A long, nearly level underline that lifts at its right end and turns over into one generous curl.
+  const points = cubic([-222, 22], [
+    [[-150, 26], [-60, 25], [20, 20]],
+    [[80, 16], [124, 12], [150, 2]],
+    [[178, -8], [206, -16], [204, -32]],
+    [[202, -50], [174, -55], [158, -47]],
+    [[142, -39], [138, -27], [150, -20]],
+    [[160, -15], [170, -18], [174, -25]],
+  ], 14);
+  return { width: 440, height: 90, line: 13, strokes: [{ points, retract: "head" }] };
+}
+
+function circleCallout(): Design {
+  // Counter-clockwise from just below the right side, nearly once round an uneven ring that drifts outward so its ends
+  // pass without closing, then the line leaves the ring at the lower right and sweeps out into an arrow.
+  const [cx, cy] = [-46, 2];
+  const start = (10 * Math.PI) / 180;
+  const sweep = (-338 * Math.PI) / 180;
+  const ring = sample((t) => {
+    const theta = start + sweep * t;
+    const drift = 1 + 0.07 * t;
+    const x = 122 * drift * (1 + 0.03 * Math.sin(3 * theta + 0.5));
+    const y = 98 * drift * (1 + 0.04 * Math.sin(2 * theta + 1.4));
+    return [cx + x * Math.cos(theta), cy + y * Math.sin(theta)];
+  }, 84);
+  const exit = ring[ring.length - 1]!;
+  const before = ring[ring.length - 2]!;
+  const length = Math.hypot(exit[0] - before[0], exit[1] - before[1]) || 1;
+  const along: Pt = [(exit[0] - before[0]) / length, (exit[1] - before[1]) / length];
+  const tail = cubic(exit, [[[exit[0] + along[0] * 50, exit[1] + along[1] * 50], [136, 6], [190, 22]]], 16);
+  const shaft = [...ring, ...tail.slice(1)];
+  return { width: 380, height: 260, line: 13, strokes: [{ points: shaft }, { points: chevron(shaft, 44, 36) }] };
+}
+
 const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-line-loop-pointer": loopPointer,
   "doodle-line-focus-oval": focusOval,
@@ -420,6 +504,11 @@ const DESIGNS: Readonly<Record<string, () => Design>> = {
   "doodle-line-arrow-pair": arrowPair,
   "doodle-line-sound-waves": soundWaves,
   "doodle-line-dashed-route": dashedRoute,
+  "doodle-line-corner-marks": cornerMarks,
+  "doodle-line-curly-arrow": curlyArrow,
+  "doodle-line-asterisk": asterisk,
+  "doodle-line-swash": swash,
+  "doodle-line-circle-callout": circleCallout,
 };
 
 // ─── Build ────────────────────────────────────────────────────────────────

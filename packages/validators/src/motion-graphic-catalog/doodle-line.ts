@@ -48,5 +48,10 @@ export const doodleLine: MotionGraphicFamilyEntry = {
     row("doodle-line-arrow-pair", "Twin arrows", "#FF927F", ["arrows", "pointer", "focus", "look"], 50, 50),
     row("doodle-line-sound-waves", "Sound waves", "#C7F549", ["sound", "audio", "loud", "waves"], 70, 28),
     row("doodle-line-dashed-route", "Dashed route", "#FFD84D", ["route", "path", "map", "dashed", "x"], 50, 50),
+    row("doodle-line-corner-marks", "Corner marks", "#63E4EF", ["corners", "frame", "viewfinder", "focus"], 50, 50),
+    row("doodle-line-curly-arrow", "Curly arrow", "#FF9AC5", ["arrow", "pointer", "loop", "curly"], 50, 45),
+    row("doodle-line-asterisk", "Asterisk", "#F5E779", ["asterisk", "star", "footnote", "note"], 70, 28),
+    row("doodle-line-swash", "Swash underline", "#C7F549", ["underline", "swash", "flourish", "emphasis"], 50, 56),
+    row("doodle-line-circle-callout", "Circle callout", "#FFAE86", ["circle", "callout", "arrow", "highlight"], 50, 45),
   ],
 };
