@@ -1,0 +1,74 @@
+import { describe, expect, test } from "bun:test";
+import { evaluatePiece, type Measure, type Piece } from "@narriflow/caption-scene";
+import { type GraphicTemplateSpec, motionGraphicTemplates } from "@narriflow/validators";
+import { buildMotionGraphic } from "../build";
+import { decorativePhases } from "../kit/hold-motion";
+import { DOODLE_CHALK_DESIGNS } from "./doodle-chalk";
+
+const measure: Measure = (text, _face, sizePx) => ({ advance: text.length * 0.55 * sizePx, inkTop: -0.72 * sizePx, inkBottom: 0.2 * sizePx, ascent: 1.1 * sizePx, descent: 0.3 * sizePx });
+const TEMPLATES = motionGraphicTemplates.filter((template) => template.family === "doodle-chalk");
+const INK = "#123456";
+const ACCENT = "#ABCDEF";
+
+const build = (template: GraphicTemplateSpec, toMs: number) =>
+  buildMotionGraphic(
+    { id: "g", templateId: template.id, centerX: template.defaults.centerX, centerY: template.defaults.centerY, scale: 1, fields: {}, images: {}, fonts: {}, colours: { ink: INK, accent: ACCENT } },
+    { canvas: { width: 1080, height: 1920 }, measure, fromMs: 0, toMs, zBase: 0 },
+  )!.pieces;
+
+const keyTimes = (piece: Piece) => Object.values(piece.track).flatMap((frames) => (frames ?? []).map((frame) => frame[0]));
+const colourOf = (piece: Piece) => (piece.kind === "shape" ? piece.fill?.colour : undefined);
+/** When a piece has fully arrived: its first instant, or the end of its pop. */
+const arrived = (piece: Piece, introEnd: number) => Math.max(piece.fromMs, ...keyTimes(piece).filter((t) => t < introEnd - 1e-6));
+
+describe("doodle-chalk", () => {
+  test("ten text-free marks; only the sparkle trio and the cloud declare hold motion", () => {
+    expect(TEMPLATES).toHaveLength(10);
+    expect(TEMPLATES.filter((template) => template.holdMotion === "decorative").map((template) => template.id)).toEqual(["doodle-chalk-sparkle-trio", "doodle-chalk-cloud"]);
+  });
+
+  test.each(TEMPLATES.map((template) => [template.id, template] as const))("%s: at most 24 chunks per stroke and 48 drawn chunks in all", (_id, template) => {
+    const pieces = build(template, 4000);
+    const strokes = new Map<string, number>();
+    for (const piece of pieces) {
+      const stroke = piece.id.match(/^mg:g:(s\d+m\d+)c\d+$/)?.[1];
+      if (stroke) strokes.set(stroke, (strokes.get(stroke) ?? 0) + 1);
+    }
+    expect(Math.max(0, ...strokes.values())).toBeLessThanOrEqual(24);
+    expect([...strokes.values()].reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(48);
+    expect(pieces.length).toBeLessThanOrEqual(64);
+  });
+
+  test.each(TEMPLATES.map((template) => [template.id, template] as const))("%s: every stroke has arrived and settled by the intro's end, and stays until the outro (1 s and 4 s)", (_id, template) => {
+    for (const toMs of [1000, 4000]) {
+      const ph = decorativePhases(0, toMs);
+      const pieces = build(template, toMs);
+      for (const piece of pieces) {
+        expect(arrived(piece, ph.introEnd)).toBeLessThanOrEqual(ph.introEnd + 1e-6);
+        expect(piece.toMs).toBeGreaterThanOrEqual(ph.outroStart - 1e-6);
+        // Undeclared marks key nothing inside the hold.
+        if (template.holdMotion !== "decorative") expect(keyTimes(piece).filter((t) => t > ph.introEnd + 1e-6 && t < ph.outroStart - 1e-6)).toEqual([]);
+      }
+      // Both colours drawn, and the tiny accent finishes arriving last.
+      expect(new Set(pieces.map(colourOf))).toEqual(new Set([INK, ACCENT]));
+      const last = Math.max(...pieces.map((piece) => arrived(piece, ph.introEnd)));
+      expect(pieces.filter((piece) => arrived(piece, ph.introEnd) === last).every((piece) => colourOf(piece) === ACCENT)).toBe(true);
+    }
+  });
+
+  test("the sparkle trio twinkles all five accents within 0.92..1; the cloud bobs every piece", () => {
+    const ph = decorativePhases(0, 4000);
+    const sparkle = build(TEMPLATES.find((template) => template.id === "doodle-chalk-sparkle-trio")!, 4000);
+    const scales = (piece: Piece) => Array.from({ length: 160 }, (_, k) => evaluatePiece(piece, ph.introEnd + k * 20).sx);
+    const twinkling = sparkle.filter((piece) => scales(piece).some((sx) => sx < 0.999));
+    expect(twinkling).toHaveLength(5);
+    for (const piece of twinkling) for (const sx of scales(piece)) expect(sx >= 0.92 - 1e-9 && sx <= 1 + 1e-9).toBe(true);
+    const cloud = build(TEMPLATES.find((template) => template.id === "doodle-chalk-cloud")!, 4000);
+    expect(cloud.every((piece) => evaluatePiece(piece, ph.introEnd + 400).y !== evaluatePiece(piece, ph.introEnd).y)).toBe(true);
+    expect(cloud.length).toBeLessThanOrEqual(12);
+  });
+
+  test("every design names a catalogue row", () => {
+    expect(Object.keys(DOODLE_CHALK_DESIGNS).sort()).toEqual(TEMPLATES.map((template) => template.id).sort());
+  });
+});
