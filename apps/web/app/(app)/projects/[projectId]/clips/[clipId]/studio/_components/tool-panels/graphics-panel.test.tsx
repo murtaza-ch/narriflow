@@ -405,7 +405,9 @@ describe("Graphics panel", () => {
       const html = render(<GraphicsPanel />);
       expect(html).toContain("Hide captions");
       expect(html).toContain("When motion graphics are on screen");
-      expect(html).toContain(`${escapeHtml(entry.name)} content`);
+      // A text-free family (most Doodles) has no content section to show.
+      if (family.fields.length > 0) expect(html).toContain(`${escapeHtml(entry.name)} content`);
+      else expect(html).not.toContain(`${escapeHtml(entry.name)} content`);
       for (const field of family.fields) {
         expect(html).toContain(`>${field.label}<`);
         if (field.kind === "multiline") expect(html).toContain(`id="graphic-field-g1-${field.key}"`);
