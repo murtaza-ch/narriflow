@@ -1,5 +1,12 @@
 {
   "cards": {
+    "alloy": {
+      "hash": "03f7b52c5705363ef5253358137c8607e2903becab3629d2190d67d6e8f8e741",
+      "assetHash": "6fe760f9d26075d4baeebf7116963d5373b8effd018002cf998c50b9b0b5c343",
+      "faces": [
+        "Orbitron Black"
+      ]
+    },
     "anime": {
       "hash": "2cf11fcc3644ded8d5c3134d21e14b2089cf08657dbd3f3c1e48b452fd9e4b13",
       "assetHash": "61ed651f296d559f03dbc5c31f1e5abd9082a04c797b7e59af3c72551fb86a76",
@@ -11,6 +18,13 @@
       "hash": "50fe1ede001c0908771e3c8587e55fc2acb7ade89b4c17f70a9691981e0cf219",
       "assetHash": "766905fbe22b471df28e5bb6cf981ada31d57b0b02e4943d83172098a98ef48a",
       "faces": []
+    },
+    "arcade": {
+      "hash": "7fc03956c295e219686e5afcdad27ce3e5e014245982718c263d8e1fe8ebcc78",
+      "assetHash": "1be581ff6119b4afce6d7e453163b75009343ce9b97198b90cc68ef731016518",
+      "faces": [
+        "Silkscreen Bold"
+      ]
     },
     "arthouse": {
       "hash": "2ee0318590e76dad0566aa98b4ea0128c146a03aa3a8715b0d62836d2d182456",
@@ -48,6 +62,13 @@
       "faces": [
         "Plus Jakarta Sans Bold",
         "Plus Jakarta Sans ExtraBold"
+      ]
+    },
+    "bitmap": {
+      "hash": "497c96119e2f88f8c086bb756a7dde64ae911675e229f8630b8d68215a087a17",
+      "assetHash": "68c24175bdba8765c676e6e620a7f936f95eca8a9723249e4b77c9e224556d17",
+      "faces": [
+        "Jersey 15"
       ]
     },
     "blinds": {
@@ -127,11 +148,27 @@
         "Newsreader SemiBold Italic"
       ]
     },
+    "clutch": {
+      "hash": "fd85f743a72d82cc554d565ad6e226e0719e00d2fc4ccd317cd2f26df76bd111",
+      "assetHash": "fc18e884462c696a55bdac85bf628fd04ee4152a210708a1b02802f4b008d824",
+      "faces": [
+        "Permanent Marker"
+      ]
+    },
     "combo": {
       "hash": "c9350bdaa33415d547121503ed999f57f84e9855c33597d6a8f6628395abbac4",
       "assetHash": "e2e48c18fdd3282a364d0797e649828813bee386e0a6bb6e5c03c52114384869",
       "faces": [
         "Archivo Black"
+      ]
+    },
+    "controller": {
+      "hash": "7a3717ecf52703c8c88ae09cf495c430124bc8bc9ebb04e5190b5c202936e690",
+      "assetHash": "fe84e4178d5a292e07ffdc2e19a296b64e0c544d6ae39037fe14d9006dd8b47f",
+      "faces": [
+        "Archivo Expanded ExtraBold",
+        "Archivo Expanded Regular",
+        "Silkscreen Bold"
       ]
     },
     "crosstape": {
@@ -197,6 +234,13 @@
       "assetHash": "a12793d56e0eb62bac7480ebf96afc125944cc9240bc3ad4f681722606856c9d",
       "faces": []
     },
+    "filament": {
+      "hash": "b83baa30de17fb18cbfcb9ad5b82255878a039fbc5ed2ac4a307ad7853016f2b",
+      "assetHash": "51bdc9b06619ac4542ebc929831bdd7d5ccad5bceabf10f43b2369538e7ce345",
+      "faces": [
+        "Audiowide"
+      ]
+    },
     "flap": {
       "hash": "e6c03cab94617777fab945479e5805821aec093e58407cb0d009d0210e480e90",
       "assetHash": "fda8e330e5669f95cc2621ffd21eeef468ac6905df5208b76c3053071d709274",
@@ -210,6 +254,14 @@
       "faces": [
         "Archivo Black",
         "Inter Tight SemiBold"
+      ]
+    },
+    "fracture": {
+      "hash": "8b6516baf63e2b19d17498fb02c3d386f6207539943f783356094011da60104a",
+      "assetHash": "a0fa6a748bee2cbc07622a41fb961d39e3e1e730ce68165b9191fae9e313225c",
+      "faces": [
+        "Barlow Condensed Bold",
+        "Rubik Glitch"
       ]
     },
     "funky": {
@@ -269,6 +321,13 @@
       "hash": "f5b00a1c8c9174f11ad28abd4ed992b3d2df8ef864981744880ffd45b329e992",
       "assetHash": "e1e72cbee31ebd8749445695e5c940245c4a430e41a9dfa3d98cb8d8cc0bdf72",
       "faces": []
+    },
+    "headshot": {
+      "hash": "a0ad38d0b96890e94e7d9c788e906252c9e204beb63427a8b43c476f39e3c249",
+      "assetHash": "b9196441349fd47fbdc237c09f7433160ad19e7636dfd7c0a6b20b19285b4052",
+      "faces": [
+        "Chakra Petch"
+      ]
     },
     "heft": {
       "hash": "1ea2783afc347384bd283e70f1bbf10b623634aa92e9cdab406dabe586492de9",
@@ -405,12 +464,26 @@
         "Archivo Expanded ExtraBold"
       ]
     },
+    "momentum": {
+      "hash": "03da2cb0ab26c730788860b33b0b8668a0d9e061cb7e98d4aa5ba701a1f5c7dc",
+      "assetHash": "a67d4653eb0249943b4d0a54c64627c6669f7585ea493ed936628427a771f412",
+      "faces": [
+        "Anton"
+      ]
+    },
     "orbit": {
       "hash": "133801e9e114fff28d3d3d0586b9376d72371d30af894d2e6990ae125897e9d0",
       "assetHash": "d6aa0b74d5f35c4ed36b84fe04e0d62250a81a0442d76cf2b89f0f9b2ff6a144",
       "faces": [
         "Inter Tight Medium",
         "Inter Tight Regular"
+      ]
+    },
+    "overdrive": {
+      "hash": "c962de4763bd434036f92e515918649df1876da726ebbbee2357526db70d9c24",
+      "assetHash": "365123c42dd832374d5a8b05687ed6479478c3477d58c3717bf5a9499e508b34",
+      "faces": [
+        "Fugaz One"
       ]
     },
     "pentool": {
@@ -443,6 +516,13 @@
         "Pixelify Sans Bold"
       ]
     },
+    "popout": {
+      "hash": "b197fa5d5da30ec71b59c976bb722f4792d5d19c1f79ef941ba01f31b7525a34",
+      "assetHash": "324e6c2b3e768fe06034be3e992487c37753e7cdf6a7e9f92c227465db2a84f2",
+      "faces": [
+        "Rubik Mono One"
+      ]
+    },
     "popup": {
       "hash": "b2a07987d535afb20e3b6251b585c4d33e33213eb3c364d02151ef98c9b420dc",
       "assetHash": "9b2f0b637ed2a209efba5f8b5076ceb6d0922d446e0f70f4474a91f8f9410b06",
@@ -464,6 +544,13 @@
       "assetHash": "d2626e5a153a17095f8071269c6222d829f13d73d2f734ab68e508368764da74",
       "faces": [
         "Archivo Black"
+      ]
+    },
+    "prism": {
+      "hash": "d09c15888a28d3e118c79d904065b6361e2909a5dc479e18a2690c49d7075cd4",
+      "assetHash": "e232ebefafd669a62af049aa45639fcd8454827ffc8960912a0b5c9f236d97cb",
+      "faces": [
+        "Goldman Bold"
       ]
     },
     "punchline": {
@@ -506,11 +593,32 @@
         "Inter Tight SemiBold"
       ]
     },
+    "rift": {
+      "hash": "5eea332ad1fcc40391ab2967fd2d33a42a9db3ec38be0370772549909a90aa85",
+      "assetHash": "f4d0509931b88c833ec051b2dc195214cc57854500a99bd3626f412dbf242be3",
+      "faces": [
+        "Russo One"
+      ]
+    },
     "ripple": {
       "hash": "13d80f55298fc6ae00798d344e97daea3d2bc26fa0e17516558caca5f521cb67",
       "assetHash": "efde0949071328d981053943950a6b7d9678b0b75afa793aeabefc5e3bdadcfe",
       "faces": [
         "Fredoka Bold"
+      ]
+    },
+    "ruckus": {
+      "hash": "d06745ce7409d53de427a4f7c297ce4489264ec764865682337818f65ef7cdc3",
+      "assetHash": "22e2ef2d27b0b630a0db7e6c171e0b6188422dcb03448b686831d3ef534e32c8",
+      "faces": [
+        "Teko Bold"
+      ]
+    },
+    "scoreboard": {
+      "hash": "23e5304a79d124dfc47b6f552789ea32b2658478f7d41ae3d39272f35dd02748",
+      "assetHash": "ca7683797d8900cadb367615ae7dbac420614f9d0a7b4aa295de8958d0bdea06",
+      "faces": [
+        "Silkscreen Bold"
       ]
     },
     "scribble": {
