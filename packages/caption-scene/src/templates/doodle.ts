@@ -1,6 +1,6 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
 import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds } from "../shapes";
@@ -174,6 +174,16 @@ export function arrowPoints(leadEnd: number, leadCy: number, hy: number, ry: num
 
 /** `[start, duration]` of the handwriting wipe of a word, ms. */
 export const doodleWriteWindow = (startMs: number, endMs: number): readonly [number, number] => [startMs - 20, clamp(0.85 * (endMs - startMs), 120, 550)];
+
+/**
+ * The poster still (`captionSceneStillMs`): the hero written, looped and ticked. The last tick pops at the end of
+ * the write window + 480 ms and lands 150 ms later, just before the cue starts to fade. The shared moment (75 % into
+ * the hero) catches the hero half written, because its wipe runs over 85 % of the word.
+ */
+export const doodleStillMs = (hero: SceneWord): number => {
+  const [start, duration] = doodleWriteWindow(hero.startMs, hero.endMs);
+  return start + duration + 480 + 150;
+};
 
 type MarkKind = "wipeR" | "wipeL" | "wipeD" | "pop";
 

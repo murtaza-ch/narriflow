@@ -5,13 +5,13 @@ import { cutAtInsertedScenes } from "./inserted-scenes";
 import { memoMeasure } from "./measure-memo";
 import { type SceneCapabilities, type SceneLookPaint, applySceneLook, sceneLookKey, faceMappedMeasure, remapPieceFaces, sceneFaceMap, sceneFacesKey, sceneLocked } from "./look";
 import type { CaptionScene, Measure, UploadedFace } from "./scene";
-import type { SceneCue, SceneInput, SceneProgram } from "./input";
+import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "./input";
 import { vendoredFaceNamed } from "./text-layer/fonts";
 import { BOOM_CAPABILITIES, BOOM_DEMO, boomProgram } from "./templates/boom";
 import { BULLETIN_CAPABILITIES, BULLETIN_DEMO, bulletinProgram } from "./templates/bulletin";
 import { CHROME_CAPABILITIES, CHROME_DEMO, chromeProgram } from "./templates/chrome";
 import { DIALOGUE_CAPABILITIES, DIALOGUE_DEMO, dialogueProgram } from "./templates/dialogue";
-import { DOODLE_CAPABILITIES, DOODLE_DEMO, doodleProgram } from "./templates/doodle";
+import { DOODLE_CAPABILITIES, DOODLE_DEMO, doodleProgram, doodleStillMs } from "./templates/doodle";
 import { DOSSIER_CAPABILITIES, DOSSIER_DEMO, dossierProgram } from "./templates/dossier";
 import { FLAP_CAPABILITIES, FLAP_DEMO, flapProgram } from "./templates/flap";
 import { HOLLOW_CAPABILITIES, HOLLOW_DEMO, hollowProgram } from "./templates/hollow";
@@ -123,6 +123,8 @@ export interface SceneDefinition {
   readonly demo: DemoScript;
   /** What the Customize panel offers (spec 3.3); absent = not yet tagged: no Scene Look applies and the panel shows today's controls. */
   readonly capabilities?: SceneCapabilities;
+  /** The poster still for the demo's first hero word, when the shared moment would catch that word unfinished. */
+  readonly still?: (hero: SceneWord) => number;
 }
 
 export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefinition>> = {
@@ -137,7 +139,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   flap: { program: flapProgram, demo: FLAP_DEMO, capabilities: FLAP_CAPABILITIES },
   index: { program: indexProgram, demo: INDEX_DEMO, capabilities: INDEX_CAPABILITIES },
   punchline: { program: punchlineProgram, demo: PUNCHLINE_DEMO, capabilities: PUNCHLINE_CAPABILITIES },
-  doodle: { program: doodleProgram, demo: DOODLE_DEMO, capabilities: DOODLE_CAPABILITIES },
+  doodle: { program: doodleProgram, demo: DOODLE_DEMO, capabilities: DOODLE_CAPABILITIES, still: doodleStillMs },
   velocity: { program: velocityProgram, demo: VELOCITY_DEMO, capabilities: VELOCITY_CAPABILITIES },
   wordform: { program: wordformProgram, demo: WORDFORM_DEMO, capabilities: WORDFORM_CAPABILITIES },
   chrome: { program: chromeProgram, demo: CHROME_DEMO, capabilities: CHROME_CAPABILITIES },
@@ -416,11 +418,13 @@ export function sceneBuildKey(name: CaptionSceneName, input: Omit<SceneInput, "m
   ]);
 }
 
-/** A time (ms into the sample) near the end of its first hero word, while that word is still being spoken. */
+/** A time (ms into the sample) near the end of its first hero word, while that word is still being spoken, unless the style picks its own. */
 export function captionSceneStillMs(name: CaptionSceneName): number {
   const { cues } = captionSceneDemo(name);
   const cue = cues.find((candidate) => candidate.words.some((word) => word.role === "hero")) ?? cues[0]!;
   const word = cue.words.find((candidate) => candidate.role === "hero") ?? cue.words[0]!;
+  const own = CAPTION_SCENE_PROGRAMS[name].still;
+  if (own) return Math.round(own(word));
   // The last quarter of the spoken word lets its entrance land without reaching the cue's exit. Waiting until
   // after the cue's last word can capture an already-empty scene (Premiere, Tape and Cursor clear early).
   return Math.round(word.startMs + (word.endMs - word.startMs) * 0.75);

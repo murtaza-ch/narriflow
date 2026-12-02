@@ -3,6 +3,7 @@ import { demoCues } from "./demo";
 import { EASES, clamp, prog } from "./ease";
 import { evaluatePiece, type ShapePiece, type TextPiece } from "./scene";
 import { DOODLE_DEMO, arrowPoints, doodleProgram, doodleWriteWindow, loopPoints, smoothPath, tickPoints } from "./templates/doodle";
+import { captionSceneStillMs } from "./registry";
 import { fakeMeasure, sceneInput } from "./test-support";
 import type { PathCmd } from "./scene";
 
@@ -240,5 +241,22 @@ describe("Doodle", () => {
     expect(built.pieces.filter((p) => p.kind === "text")).toHaveLength(1);
     expect(built.pieces.filter((p) => p.kind === "shape").map((p) => p.id.split(":")[2])).toEqual(["loopTop", "loopBottom", "tick0", "tick1", "tick2"]);
     expect(evaluatePiece(built.pieces[0]!, built.pieces[0]!.fromMs).y).toBeCloseTo(1290, 0);
+  });
+});
+
+describe("Doodle: the poster still", () => {
+  test("shows the hero written, looped and ticked, still opaque, where the shared 75 % moment caught it mid-wipe", () => {
+    const at = captionSceneStillMs("doodle");
+    const myth = textOf(1, "myth");
+    const [ws, wd] = doodleWriteWindow(2804, 3364);
+    expect(evaluatePiece(myth, 2804 + 0.75 * 560).clip!.x2).toBeLessThan(evaluatePiece(myth, ws + wd).clip!.x2 - 10);
+    for (const piece of [myth, ...["loopTop", "loopBottom", "tick0", "tick1", "tick2", "arrow"].map((name) => markOf(1, name))]) {
+      const now = evaluatePiece(piece, at);
+      const later = evaluatePiece(piece, at + 15);
+      expect(now.visible && now.o === 1 && later.o === 1, piece.id).toBe(true);
+      for (const edge of ["x1", "x2", "y1", "y2"] as const) expect(now.clip?.[edge] ?? 0, piece.id).toBeCloseTo(later.clip?.[edge] ?? 0, 1);
+      expect(now.sx, piece.id).toBeCloseTo(later.sx, 2);
+      expect(now.sy, piece.id).toBeCloseTo(later.sy, 2);
+    }
   });
 });
