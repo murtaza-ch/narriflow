@@ -432,28 +432,38 @@ describe("momentum frames", () => {
       expect(count(hero.pieces, 0) + 2 * faces(hero.pieces, 0).length).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
       expect(faces(hero.pieces, 0).slice(1).map((piece) => piece.text).join("")).toBe(token);
     }
-    // Several long tokens in one cue, key words and not, Latin and CJK, with every look on and without.
+    // Several long tokens in one cue, key words and not, Latin and CJK, under every look (an outline alone keeps both template
+    // shadows as shade pieces and adds the outline copy: the costliest), with the band shown and hidden.
     const cjk = "问".repeat(90);
     const latin = "pneumonoultramicroscopicsilicovolcanoconiosis";
     const cases = [
       Array.from({ length: 5 }, () => `${cjk}:h@500`).join(" "),
+      Array.from({ length: 5 }, () => `${cjk}:b@500`).join(" "),
+      Array.from({ length: 9 }, () => `${cjk}:b@500`).join(" "),
       Array.from({ length: 9 }, () => `${latin}:h@500`).join(" "),
       Array.from({ length: 9 }, () => `${latin}:b@500`).join(" "),
       Array.from({ length: 9 }, (_, i) => `${i % 2 ? cjk : latin}:${i % 3 ? "h" : "b"}@500`).join(" "),
       [`${"问".repeat(1080)}:h@900`, `${latin}:h@500`, `${cjk}:b@500`, "go:m", `${latin}:h@500`].join(" "),
     ];
-    const ALL_LOOK = { outline: { widthPx: 6, colour: "#112233" }, shadow: { kind: "soft" as const, colour: "#000000" } };
+    const LOOKS = {
+      none: undefined,
+      outline: { outline: { widthPx: 6, colour: "#112233" } },
+      shadow: { shadow: { kind: "hard" as const, colour: "#000000" } },
+      both: { outline: { widthPx: 6, colour: "#112233" }, shadow: { kind: "soft" as const, colour: "#000000" } },
+    };
     for (const line of cases) {
       const { cues } = demoCues({ lines: [line, "next:b"], language: line.includes("问") ? "zh" : undefined, options: { lead: 400, gap: 30, cueGap: 120, tail: 500 } });
-      for (const look of [undefined, ALL_LOOK]) {
-        const scene = buildCaptionScene("momentum", input(cues, { measure: fakeMeasure, ...(look ? { look } : {}) })).pieces;
-        const cost = count(scene, 0);
-        expect(cost, `${line.slice(0, 40)}… ${look ? "every look" : "no look"}`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
-        // Every grapheme of every word is kept, in its own word's faces.
-        cues[0]!.words.forEach((word, w) => {
-          const own = faces(scene, 0).filter((piece) => faceRe.exec(piece.id)![2] === String(w));
-          expect(own.map((piece) => piece.text).join("")).toBe(word.text.toUpperCase());
-        });
+      for (const [lookName, look] of Object.entries(LOOKS)) {
+        for (const hidden of [[], ["band"]]) {
+          const scene = buildCaptionScene("momentum", input(cues, { measure: fakeMeasure, hidden, ...(look ? { look } : {}) })).pieces;
+          const cost = count(scene, 0);
+          expect(cost, `${line.slice(0, 40)}… look ${lookName}${hidden.length ? ", band hidden" : ""}`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
+          // Every grapheme of every word is kept, in its own word's faces.
+          cues[0]!.words.forEach((word, w) => {
+            const own = faces(scene, 0).filter((piece) => faceRe.exec(piece.id)![2] === String(w));
+            expect(own.map((piece) => piece.text).join("")).toBe(word.text.toUpperCase());
+          });
+        }
       }
     }
     // A long hold: the band keeps jittering but within the budget.

@@ -130,9 +130,13 @@ const WHIP_LEAD = 140;
 const JITTER_MS = 1000 / 12;
 /** Band redraws one cue may hold before they lengthen (each draws two layers, with its offset copy). */
 const BAND_STEPS = 36;
-/** Layers a word part always costs with every look on (its text, the look's outline copy and shade; or its two shadows), a key
- * word part's band at least one step with its offset copy more, and the six chevron layers. */
-const PART_LAYERS = 3;
+/**
+ * Layers a word part costs under the worst look, and a key word part's band at least one step with its offset copy more, and the
+ * six chevron layers. A part with the two template shadows costs 4: with an outline alone the look keeps both shadows as shade
+ * pieces and adds the outline copy. A dark key word on its band has no shadows: its text, outline copy and shade, 3.
+ */
+const PART_LAYERS = 4;
+const HERO_PART_LAYERS = 3;
 const BAND_LAYERS = 2;
 const CHEVRON_LAYERS = 6;
 /** The largest scale a word may have on its first spoken frame (finding 16: within 0.85 to 1.15 of rest, a margin kept). */
@@ -381,7 +385,7 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
   };
   // The cue's layers a part always costs (its text and look, a key word's band) stay within the budget with the chevrons: the
   // per-token part cap comes down until they do, and long tokens shrink to keep every grapheme in fewer parts.
-  const mandatory = (caps: readonly Cap[]) => caps.reduce((sum, cap) => sum + PART_LAYERS + (cap.hero && !bandHidden ? BAND_LAYERS : 0), 0);
+  const mandatory = (caps: readonly Cap[]) => caps.reduce((sum, cap) => sum + (cap.hero && !bandHidden ? HERO_PART_LAYERS + BAND_LAYERS : PART_LAYERS), 0);
   let partCap = MAX_PARTS;
   let chosen = choose(partCap);
   while (partCap > 1 && mandatory(chosen.caps) + CHEVRON_LAYERS > SCENE_PIECE_BUDGET) chosen = choose(--partCap);
