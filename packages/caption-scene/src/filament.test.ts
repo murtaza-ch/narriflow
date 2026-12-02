@@ -5,6 +5,7 @@ import { demoCues, sceneEdgeDemo } from "./demo";
 import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { applySceneLook } from "./look";
+import { buildCaptionScene } from "./registry";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
 import { FILAMENT_DEMO, filamentProgram } from "./templates/filament";
@@ -359,14 +360,53 @@ describe("filament colours and look", () => {
     expect((byId(pieces, "filament:0:w1c4") as TextPiece).fill).toBe("#FF83BF");
   });
 
-  test("hiding the depth keeps every face with its ink edge; an outline look keeps the contour lines", () => {
+  test("hiding the depth keeps every face with its ink edge", () => {
     const flat = build(["one:b game:h@500"], undefined, { hidden: ["depth"] });
     expect(flat.pieces.every((piece) => faceRe.test(piece.id))).toBe(true);
     for (const face of faces(flat.pieces)) expect(face.stroke!.colour).toBe(INK);
-    const { pieces } = build(["one:b game:h@500"]);
-    const dressed = applySceneLook({ pieces } as never, { outline: { widthPx: 6, colour: "#000000" } } as never).pieces;
-    const line = byId(dressed, "filament:0:w1c2") as TextPiece;
-    expect(line.stroke).toEqual({ widthPx: 3.6, colour: "#68F4EC" });
+  });
+
+  test("hiding the depth lays the words out as plain faces: the sample's pitch and gaps, no room kept for contours, no lift", () => {
+    const lines = ["stop:b playing:b it:m safe:b", "every:b run:b gets:m cleaner:h@560", "lock:h@520 in:b"];
+    const shown = build(lines);
+    const flat = build(lines, undefined, { hidden: ["depth"] });
+    const rest = (pieces: readonly Piece[], id: string) => {
+      const piece = byId(pieces, id);
+      return evaluatePiece(piece, piece.toMs - 1);
+    };
+    const pitch = (pieces: readonly Piece[], a: string, b: string) => rest(pieces, b).y - rest(pieces, a).y;
+    // "stop playing" over "it safe" at 118 px: line height 1 plus 0.2 em between rows.
+    expect(pitch(flat.pieces, "filament:0:w0", "filament:0:w2")).toBeCloseTo(1.2 * 118, 3);
+    expect(pitch(shown.pieces, "filament:0:w0", "filament:0:w2")).toBeGreaterThan(1.2 * 118 + 1);
+    // Word gaps are the sample's 0.3 em (0.45 em of the row-mates' size on a key word row).
+    const gap = (pieces: readonly Piece[], a: string, b: string) => {
+      const pa = byId(pieces, a) as TextPiece;
+      const pb = byId(pieces, b) as TextPiece;
+      const wa = scriptMeasure(pa.text, pa.face, pa.sizePx, 0).advance;
+      const wb = scriptMeasure(pb.text, pb.face, pb.sizePx, 0).advance;
+      return rest(pieces, b).x - wb / 2 - (rest(pieces, a).x + wa / 2);
+    };
+    expect(gap(flat.pieces, "filament:0:w0", "filament:0:w1")).toBeCloseTo(0.3 * 118, 3);
+    expect(gap(flat.pieces, "filament:2:w0", "filament:2:w1")).toBeCloseTo(0.45 * 114, 3);
+    // The key words never lift: one still pose from their first frame.
+    for (const id of ["filament:1:w3", "filament:2:w0"]) {
+      const face = byId(flat.pieces, id);
+      expect(face.track.x!.length).toBe(1);
+      expect(face.track.y!.length).toBe(1);
+    }
+    for (const cue of flat.cues) checkFrames(flat.pieces, cue);
+  });
+
+  test("the outline is locked: a user outline adds nothing and keeps every face's ink edge and every contour line", () => {
+    const { cues } = demoCues(FILAMENT_DEMO);
+    const plain = buildCaptionScene("filament", input(cues)).pieces;
+    for (const widthPx of [6, 16]) {
+      const scene = buildCaptionScene("filament", { ...input(cues), look: { outline: { widthPx, colour: "#000000" } } });
+      expect(scene.pieces.some((piece) => piece.id.endsWith(":look-outline"))).toBe(false);
+      expect(scene.pieces).toEqual(plain);
+    }
+    for (const face of faces(plain)) expect(face.stroke?.colour).toBe(INK);
+    expect((byId(plain, "filament:1:w3c1") as TextPiece).stroke).toEqual({ widthPx: 3.6, colour: "#68F4EC" });
   });
 });
 

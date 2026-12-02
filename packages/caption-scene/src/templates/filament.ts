@@ -124,6 +124,9 @@ export const FILAMENT_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
   colours: { primary: "Words", highlight: "Contour lines", accent: "End contour" },
+  // The fine contour lines are the design and the face already carries its ink edge: a wide user outline paints over the nearest
+  // contours and merges the lines at phone size.
+  locks: ["outline"],
 };
 
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
@@ -160,9 +163,10 @@ const DEPTHS: readonly Depth[] = [
 const deepest = (kind: Kind) => (kind === "hero" ? PEAK : 2 * STEP * OPEN);
 const lineOf = (kind: Kind, end: boolean) => (kind === "hero" ? HERO_LINE : LINE) + (end ? END_LINE : 0);
 
-/** How far an item's drawing reaches past its advance and ink at its largest pose, sample px. */
-function reach(it: Item): { left: number; right: number; up: number; down: number } {
+/** How far an item's drawing reaches past its advance and ink at its largest pose, sample px (with no depth: its ink edge). */
+function reach(it: Item, flat = false): { left: number; right: number; up: number; down: number } {
   const size = it.size;
+  if (flat) return { left: EDGE * size, right: EDGE * size, up: EDGE * size, down: EDGE * size };
   const depth = deepest(it.kind) * size;
   const line = lineOf(it.kind, true);
   const fall = Math.max(depth * Math.SQRT1_2 + RIM * size, (depth - line / 2) * Math.SQRT1_2 + line);
@@ -185,6 +189,8 @@ export const filamentProgram = galleryScene("filament", 1290, (ctx) => {
   const lineInk = pick(c.highlight, own.highlight);
   const endInk = pick(c.accent, own.accent);
   const depthHidden = ELEMENTS.hidden(input, "depth");
+  // With the depth hidden the words are laid out as plain faces: no room kept for contours, no lift.
+  const reachOf = (it: Item) => reach(it, depthHidden);
 
   // Measurements per 100 sample px.
   const memo = new Map<string, { advance: number; inkTop: number; inkBottom: number }>();
@@ -203,7 +209,7 @@ export const filamentProgram = galleryScene("filament", 1290, (ctx) => {
   /** Row widths count advances and gaps, as the sample's flex rows; the depth hanging left and the edge stay inside the lane. */
   const advPer = (text: string) => metric(text).advance / 100;
   const roomFor = (width: number, kind: Kind, size: number) => {
-    const edges = reach({ word: 0, part: 0, parts: 1, text: "", kind, size, adv: 0, inkTop: 0, inkBottom: 0 });
+    const edges = reachOf({ word: 0, part: 0, parts: 1, text: "", kind, size, adv: 0, inkTop: 0, inkBottom: 0 });
     return Math.max(160, Math.min(width, laneWidth - 2 * Math.max(edges.left, edges.right) - 20));
   };
 
@@ -251,13 +257,13 @@ export const filamentProgram = galleryScene("filament", 1290, (ctx) => {
 
   // ---- Sizes and rows. ----
   /** The gap between two neighbours in a row: the sample's, or what keeps the depth falling left off the word before. */
-  const gapBetween = (a: Item, b: Item, base: number) => Math.max(base, reach(a).right + reach(b).left + SIDE_CLEAR);
+  const gapBetween = (a: Item, b: Item, base: number) => Math.max(base, reachOf(a).right + reachOf(b).left + SIDE_CLEAR);
   const rowWidth = (row: readonly Item[], base: number) => row.reduce((sum, it, i) => sum + it.adv + (i ? gapBetween(row[i - 1]!, it, base) : 0), 0);
   /** Balanced rows of single items at one size within `room` (a broken word takes rows of its own). */
   const wrap = (run: readonly Item[], room: number): Item[][] => {
     if (!run.length) return [];
     const size = run[0]!.size;
-    const gap = Math.max(WORD_GAP * size, reach(run[0]!).right + reach(run[0]!).left + SIDE_CLEAR);
+    const gap = Math.max(WORD_GAP * size, reachOf(run[0]!).right + reachOf(run[0]!).left + SIDE_CLEAR);
     return balancedRows(run.map((it) => it.adv), gap, room).map((row) => row.map((at) => run[at]!));
   };
   interface Plan {
@@ -381,8 +387,8 @@ export const filamentProgram = galleryScene("filament", 1290, (ctx) => {
   // ---- Placement, sample px relative to the first row's baseline: x across from the centre. ----
   const sizeOf = (row: readonly Item[]) => Math.max(...row.map((it) => it.size));
   const heroRow = (row: readonly Item[]) => row.some((it) => it.kind === "hero");
-  const above = (row: readonly Item[]) => Math.max(...row.map((it) => Math.max(0, -it.inkTop) + reach(it).up));
-  const below = (row: readonly Item[]) => Math.max(...row.map((it) => Math.max(0, it.inkBottom) + reach(it).down));
+  const above = (row: readonly Item[]) => Math.max(...row.map((it) => Math.max(0, -it.inkTop) + reachOf(it).up));
+  const below = (row: readonly Item[]) => Math.max(...row.map((it) => Math.max(0, it.inkBottom) + reachOf(it).down));
   const pos = new Map<Item, { x: number; y: number }>();
   let y = 0;
   rows.forEach((row, r) => {
@@ -427,7 +433,7 @@ export const filamentProgram = galleryScene("filament", 1290, (ctx) => {
 
     // Offsets along the depth over time, one track per contour (k = 1 nearest); `open` is how far the fan is open (0..1).
     const copies = hero ? depth.heroCopies : 2;
-    const fanned = hero && copies > 0 && !oneFrame && paintedFrameCount(from, Math.min(t0 + FAN_MS, to), fps) >= 2;
+    const fanned = hero && !depthHidden && copies > 0 && !oneFrame && paintedFrameCount(from, Math.min(t0 + FAN_MS, to), fps) >= 2;
     const closing = !hero && !oneFrame && paintedFrameCount(from, Math.min(t0 + CLOSE_MS, to), fps) >= 2;
     /** A contour's depth keyframes (px) for contour k of n. */
     const depthFrames = (k: number): Frames => {
