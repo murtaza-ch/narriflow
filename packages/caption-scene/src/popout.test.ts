@@ -5,9 +5,10 @@ import { demoCues, sceneEdgeDemo } from "./demo";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { applySceneLook } from "./look";
+import { buildCaptionScene } from "./registry";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
-import { POPOUT_DEMO, popoutProgram } from "./templates/popout";
+import { POPOUT_CAPABILITIES, POPOUT_DEMO, popoutProgram } from "./templates/popout";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 // The frame-by-frame sweeps build dozens of clips; the machine is shared.
@@ -348,6 +349,24 @@ describe("popout motion", () => {
     }
   });
 
+  test("a key word cut 120-180 ms after its onset pops on the painted frames it has and is back at rest by the cut", () => {
+    for (const keyMs of [120, 150, 180]) {
+      const run = demoCues({ lines: ["it's:b about:b time:h@" + keyMs, "to:m go:b home:b"], options: { lead: 400, gap: 0, cueGap: 0, tail: 400 } }).cues;
+      for (const fps of [24, 25, 30, 60]) {
+        const built = popoutProgram.build(input(run, { fps })).pieces;
+        const letters = faces(built, 0).filter((piece) => piece.id.startsWith("popout:0:w2l"));
+        expect(letters.length).toBe(4);
+        const s = Math.max(run[0]!.words[2]!.startMs, letters[0]!.fromMs);
+        const frames = exportFrameTimes(s, letters[0]!.toMs, fps);
+        const turned = frames.filter((t) => Math.abs(evaluatePiece(letters[1]!, t).rz) > 1);
+        expect(turned.length, `${keyMs} ms at ${fps} fps`).toBeGreaterThanOrEqual(2);
+        // Out on the first spoken frame (a turn within 4 degrees, so near rest), back at rest at the cut.
+        expect(Math.abs(evaluatePiece(letters[1]!, frames[0]!).rz)).toBeLessThanOrEqual(4 + 1e-9);
+        expect(Math.abs(evaluatePiece(letters[1]!, letters[1]!.toMs - 0.01).rz)).toBeLessThan(0.05);
+      }
+    }
+  });
+
   test("cues hand over with no blank frame and no overlap at 24/25/30/60 fps", () => {
     for (const fps of [24, 25, 30, 60]) {
       for (const run of [cues, fastRun(0), fastRun(60), realFixtureCues("en")]) {
@@ -421,6 +440,87 @@ describe("popout colours", () => {
     const programHidden = build(["one:b more:b TRY:h@520"], undefined, { hidden: ["sides"] }).pieces;
     expect(programHidden.some((piece) => piece.copy)).toBe(false);
     expect(faces(programHidden).length).toBe(5);
+  });
+});
+
+describe("popout locked look", () => {
+  const scene = (lines: readonly string[], overrides: Partial<SceneInput> = {}, language?: string) => {
+    const { cues } = demoCues({ lines, ...(language ? { language } : {}), options: { lead: 400, gap: 30, cueGap: 120, tail: 500 } });
+    return (look?: SceneInput["look"]) => buildCaptionScene("popout", { ...input(cues, overrides), ...(look ? { look } : {}) }).pieces;
+  };
+
+  test("outline and shadow are locked: no user outline, outline removal or shadow changes a piece, sides shown or hidden", () => {
+    expect(POPOUT_CAPABILITIES.locks).toEqual(["outline", "shadow"]);
+    const looks: NonNullable<SceneInput["look"]>[] = [
+      { outline: { widthPx: 8, colour: "#FFFFFF" } },
+      { outline: { widthPx: 6, colour: "#808080" } },
+      { outline: "none" },
+      { shadow: { kind: "hard", colour: "#FF0000" } },
+      { shadow: { kind: "glow", colour: "#FFFFFF" } },
+      { shadow: "none" },
+      { outline: { widthPx: 8, colour: "#FFFFFF" }, shadow: { kind: "soft", colour: "#000000" } },
+    ];
+    for (const hidden of [[], ["sides"]]) {
+      for (const colours of [
+        { primary: "#FFFFFF", highlight: "#FFFFFF", accent: "#FFFFFF", shadow: "#000000" },
+        { primary: "#6B6B6B", highlight: "#808080", accent: "#9A9A9A", shadow: "#000000" },
+      ]) {
+        const build = scene(["one:b more:b TRY:h@520", "that:m was:m INSANE:h@600"], { colours, hidden });
+        const plain = build();
+        for (const look of looks) {
+          const dressed = build(look);
+          expect(dressed.some((piece) => piece.id.includes(":look-"))).toBe(false);
+          expect(dressed).toEqual(plain);
+        }
+        // Every drawn face keeps its charcoal rim and reads on it, whatever colours were received.
+        for (const face of faces(plain)) {
+          expect(face.stroke).toEqual({ widthPx: 0.045 * face.sizePx, colour: SIDE });
+          expect(captionColourContrast(face.fill, SIDE)).toBeGreaterThanOrEqual(CAPTION_SCENE_BRAND_MIN_CONTRAST);
+        }
+        expect(plain.some((piece) => piece.copy)).toBe(hidden.length === 0);
+      }
+    }
+  });
+
+  test("hidden sides give their room back: no half-side nudge, a larger fit, rows closer, and the pop is spread and turn without lift", () => {
+    const lines = ["one:b AAAAAAAAAAAA:h@600", "one:b more:b TRY:h@520", "okay:b we:m go:b again:b right:b now:b"];
+    const shown = build(lines);
+    const hidden = build(lines, undefined, { hidden: ["sides"] });
+    const t = (cue: number) => settled(shown.cues[cue]!);
+    const span = (pieces: readonly Piece[], cue: number) => union(pieces.filter((piece) => cueOf(piece) === cue).flatMap((piece) => box(piece, t(cue)) ?? []));
+    // A key word too wide for its spread takes the side's room as size.
+    const keySize = (pieces: readonly Piece[]) => faces(pieces, 0).find((piece) => piece.id.startsWith("popout:0:w1"))!.sizePx;
+    expect(keySize(hidden.pieces)).toBeGreaterThan(keySize(shown.pieces));
+    for (const cue of [0, 1, 2]) {
+      // With sides the ink and its side centre on the anchor; without them the faces alone do.
+      expect(Math.abs(centre(span(shown.pieces, cue)).x - 540)).toBeLessThan(3);
+      expect(Math.abs(centre(span(hidden.pieces, cue)).x - 540)).toBeLessThan(1);
+      checkCue(hidden.pieces, hidden.cues[cue]!);
+    }
+    const one = byId(hidden.pieces, "popout:1:w0");
+    expect(Math.abs(centre(union([box(one, t(1))!, box(byId(hidden.pieces, "popout:1:w1"), t(1))!])).x - 540)).toBeLessThan(1);
+    // Rows sit closer: the bottom of each row no longer reserves the side.
+    const rowsY = (pieces: readonly Piece[]) => [0, 2, 4].map((w) => evaluatePiece(byId(pieces, `popout:2:w${w}`), t(2)).y);
+    const gaps = (ys: number[]) => ys.slice(1).map((y, i) => y - ys[i]!);
+    for (const [a, b] of gaps(rowsY(hidden.pieces)).map((g, i) => [g, gaps(rowsY(shown.pieces))[i]!])) expect(a!).toBeLessThanOrEqual(b!);
+    // The pop without sides: letters spread and turn, faces do not lift.
+    const s = shown.cues[1]!.words[2]!.startMs;
+    const letter = byId(hidden.pieces, "popout:1:w2l0");
+    expect(evaluatePiece(letter, s + 160).rz).toBeCloseTo(-4, 3);
+    expect(evaluatePiece(letter, s + 160).y).toBeCloseTo(evaluatePiece(letter, s + 600).y, 3);
+  });
+
+  test("hidden sides with tall joined-script ink: rows stay apart, centred, inside the band", () => {
+    for (const [lines, language] of [[["display:b glare:b बहुत:h@420", "और:m अगर:b इसे:m सीधा:h@400"], "hi"], [["یہ:m Studio:b 18:b بہت:h@600", "یہ:m بہت:b اچھا:b"], "ur"]] as const) {
+      for (const hidden of [[], ["sides"]]) {
+        const { cues, pieces } = build(lines, language, { hidden });
+        for (const cue of cues) {
+          checkCue(pieces, cue);
+          const span = union(pieces.filter((piece) => cueOf(piece) === cue.index).flatMap((piece) => box(piece, settled(cue)) ?? []));
+          expect(Math.abs(centre(span).x - 540)).toBeLessThan(hidden.length ? 1 : 4);
+        }
+      }
+    }
   });
 });
 
@@ -509,31 +609,27 @@ describe("popout frame by frame", () => {
 
 describe("popout real speech", () => {
   for (const language of ["en", "hi"] as const) {
-    test(`${language}: every word readable at 24/25/30/60 fps, and every key-word cue with room pops`, () => {
+    test(`${language}: every word readable at 24/25/30/60 fps, and every key word with two painted frames after its onset pops`, () => {
       const cues = realFixtureCues(language);
       for (const fps of [24, 25, 30, 60]) {
         expect(unreadableWords("popout", cues, { fps })).toEqual([]);
         const built = popoutProgram.build(input(cues, { fps, measure: fakeMeasure })).pieces;
         const keyCues = cues.filter((cue) => cue.words.some((word) => word.role === "hero")).map((cue) => cue.index);
-        const keyOfCue = (cue: number) => cues[cue]!.words.findIndex((word) => word.role === "hero");
-        /** The key word's face lifts off its rest on painted frames (the settle never moves a face's baseline). */
+        let short = 0;
         const popped = keyCues.filter((cue) => {
-          const w = keyOfCue(cue);
-          const face = faces(built, cue).find((piece) => Number(faceRe.exec(piece.id)![2]) === w)!;
-          const rest = evaluatePiece(face, face.toMs - 1);
-          return exportFrameTimes(face.fromMs, face.toMs, fps).filter((t) => Math.abs(evaluatePiece(face, t).y - rest.y) > 0.5).length >= 2;
-        });
-        // Room for the pop: 200 ms and five painted frames between the key word's onset and its cue's cut.
-        const roomy = keyCues.filter((cue) => {
-          const w = keyOfCue(cue);
+          const w = cues[cue]!.words.findIndex((word) => word.role === "hero");
           const face = faces(built, cue).find((piece) => Number(faceRe.exec(piece.id)![2]) === w)!;
           const s = Math.max(cues[cue]!.words[w]!.startMs, face.fromMs);
-          return face.toMs - s >= 200 && paintedFrameCount(s, Math.min(face.toMs, s + 510), fps) >= 5;
+          const frames = exportFrameTimes(s, face.toMs, fps);
+          if (face.toMs - s < 306) short++;
+          expect(frames.length, `cue ${cue} at ${fps} fps`).toBeGreaterThanOrEqual(2);
+          // A visibly changed pose (face lifted or letter turned) on at least two painted frames, back at rest by the cut.
+          const rest = evaluatePiece(face, face.toMs - 0.01);
+          expect(Math.abs(rest.rz)).toBeLessThan(0.05);
+          return frames.filter((t) => Math.abs(evaluatePiece(face, t).y - rest.y) > 0.5 || Math.abs(evaluatePiece(face, t).rz) > 0.5).length >= 2;
         });
-        console.log(`popout ${language} ${fps} fps: pop ${popped.length}/${keyCues.length} (${roomy.length} with room)`);
-        expect(popped).toEqual(roomy);
-        // The rest are short key words cut by the next cue within 200 ms of their onset (they hold still).
-        expect(popped.length).toBeGreaterThanOrEqual(Math.floor(0.8 * keyCues.length));
+        console.log(`popout ${language} ${fps} fps: pop ${popped.length}/${keyCues.length} (${short} planned frame by frame)`);
+        expect(popped).toEqual(keyCues);
       }
     });
   }

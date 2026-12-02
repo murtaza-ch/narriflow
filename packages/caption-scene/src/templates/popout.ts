@@ -35,8 +35,10 @@ import { galleryScene, rotatePoint } from "./gallery-layout";
  *   (the outgoing cue holds until then), so the swap never leaves a blank frame. A settle that would show on fewer than two
  *   painted frames is dropped (the word appears at full size).
  * - **The pop on painted frames.** The pop runs from the key word's onset in the sample's shape (out 130 ms, hold 60 ms, back
- *   320 ms), compressed into the time its cue has left so it always completes before the cut; a cue with fewer than five painted
- *   frames (or under 200 ms) after the onset keeps the key word still. Only Latin, Greek, Cyrillic and digit key words of at
+ *   320 ms), compressed into the time its cue has left so it always completes before the cut. A key word with under 60% of
+ *   that time left gets a pop planned frame by frame on the painted grid (out on its first spoken frame, held a third, easing
+ *   back by the cut); only one with fewer than two painted frames after its onset stays still. With the sides hidden the pop
+ *   is the spread and turn alone (no lift), and the layout keeps no room for the side. Only Latin, Greek, Cyrillic and digit key words of at
  *   most 18 letters (grapheme clusters, so accents stay on their letter) spread letter by letter; a joined script, a longer
  *   word or a key word broken into parts pops whole (its face lifts and its side deepens, no spread or turn).
  * - **Long words and other scripts.** Text is capitalised for the cue's language and composed (NFC). A word too wide shrinks to
@@ -50,6 +52,8 @@ import { galleryScene, rotatePoint } from "./gallery-layout";
  * - **One-frame words.** A word that paints on a single export frame (back-to-back 70 ms words) is drawn still with its side,
  *   the side copies named as parts of the word (`w<n>l1xx`), the one name the shared one-frame filter keeps: no bare cream
  *   word on the footage.
+ * - **Locked look.** The outline and shadow are locked: the charcoal rim is the edge every face colour is guarded against and it
+ *   closes the block sides, and the charcoal side is the style's own shadow (a user shadow would paint over it).
  * - **Colours as received.** The words take the primary, the key word the highlight on the 1st, 3rd... key-word cue and the
  *   accent on the 2nd, 4th..., each kept at 3:1 on the charcoal rim, else the style's own colour for that slot. The charcoal
  *   rim and side stay fixed: they carry every face on any footage.
@@ -121,8 +125,8 @@ const START_SCALE = 0.95;
 const POP_OUT = 130;
 const POP_HOLD = 190;
 const POP_END = 510;
-const POP_MIN_MS = 200;
-const POP_MIN_FRAMES = 5;
+/** Below this much of the full pop's time the pop is planned frame by frame on the painted grid. */
+const POP_SHORT = 0.6;
 
 const MAX_PARTS = 8;
 const MAX_ITEMS = 24;
@@ -137,6 +141,9 @@ export const POPOUT_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
   colours: { primary: "Words", highlight: "Key word", accent: "Alternate key word" },
+  // The charcoal rim is the edge every face colour is guarded against, and it closes the block sides; the charcoal side is the
+  // style's shadow, and a user shadow would paint over it.
+  locks: ["outline", "shadow"],
 };
 
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
@@ -208,7 +215,10 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
   const laneWidth = (bounds.x2 - bounds.x1) / u;
   const target = words.findIndex((word) => word.role === "hero");
   /** How far a resting word's drawing reaches past its advance (rim both sides, side to the right), sample px. */
-  const reachOf = (size: number) => (DEPTH + 2 * RIM) * size;
+  // Hidden sides give their room back: no extrusion depth, no lift into it, no half-side centring nudge.
+  const depthOf = (size: number) => (sidesHidden ? 0 : DEPTH * size);
+  const popDepth = (size: number) => (sidesHidden ? 0 : popDepthOf(size));
+  const reachOf = (size: number) => depthOf(size) + 2 * RIM * size;
 
   const chunks = (text: string, limit0: number, cap: number): string[] => {
     const clusters = captionTextClusters(text);
@@ -326,7 +336,7 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
     // The key word fits with its full spread and deepest side.
     const text = texts[target]!;
     const spread = letters && splittable(text) ? (captionTextClusters(text).length - 1) * SEP : 0;
-    const keyLimit = (size: number) => Math.min(MAX_W, laneWidth - 8 - 2 * RIM * size) - popDepthOf(size);
+    const keyLimit = (size: number) => Math.min(MAX_W, laneWidth - 8 - 2 * RIM * size) - popDepth(size);
     const advAt = (size: number) => (metric(text).advance * size) / 100;
     let fs = KEY_MAX;
     while (fs > KEY_FLOOR && advAt(fs) > keyLimit(fs) - spread) fs -= KEY_STEP;
@@ -376,10 +386,10 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
   const { items, rows } = plan;
 
   // ---- Placement, sample px from the block's top: x across (item centre), y the baseline. ----
-  const popUp = (it: Item) => (it.kind === "key" ? popDepthOf(it.size) - DEPTH * it.size + (keyClusters(it) ? TURN_REACH * it.size : 0) : 0);
+  const popUp = (it: Item) => (it.kind === "key" ? popDepth(it.size) - depthOf(it.size) + (keyClusters(it) ? TURN_REACH * it.size : 0) : 0);
   const above = (row: Item[]) => Math.max(...row.map((it) => Math.max(LINE_ABOVE * it.size, -it.inkTop + RIM * it.size + popUp(it))));
   const below = (row: Item[]) =>
-    Math.max(...row.map((it) => Math.max(LINE_BELOW * it.size, it.inkBottom + (RIM + DEPTH) * it.size + (keyClusters(it) ? TURN_REACH * it.size : 0))));
+    Math.max(...row.map((it) => Math.max(LINE_BELOW * it.size, it.inkBottom + RIM * it.size + depthOf(it.size) + (keyClusters(it) ? TURN_REACH * it.size : 0))));
   const sizeOf = (row: Item[]) => Math.max(...row.map((it) => it.size));
   const pos = new Map<Item, { x: number; y: number }>();
   let y = 0;
@@ -389,7 +399,7 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
     const gap = WORD_GAP_EM * row[0]!.size;
     const width = row.reduce((sum, it) => sum + it.adv, 0) + gap * (row.length - 1);
     // Rows centred, nudged left by half the side so the ink with its side centres (the sample's nudge).
-    let x = -width / 2 - (DEPTH * sizeOf(row)) / 2;
+    let x = -width / 2 - depthOf(sizeOf(row)) / 2;
     for (const i of order) {
       const it = row[i]!;
       pos.set(it, { x: x + it.adv / 2, y });
@@ -413,12 +423,30 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
   };
   const appear = words.map((_, w) => appearOf(w));
 
-  /** The key word's pop, 0 (rest) to 1 (out), compressed into the time its cue has left; null when it has too little. */
+  /**
+   * The key word's pop, 0 (rest) to 1 (out), back to rest by the cut. With 60% or more of its 510 ms it is the sample's curve
+   * compressed into the time left; with less it is planned on the painted frames from the onset: out on the first (rising on it
+   * from four frames up), held about a third, then easing back, so a key word with two or more painted frames always shows it.
+   * Null with fewer than two painted frames.
+   */
   const popOf = (w: number) => {
     const s = Math.max(words[w]!.startMs, appear[w]!);
     const k = Math.min(1, (to - s) / POP_END);
-    if (k * POP_END < POP_MIN_MS || paintedFrameCount(s, s + k * POP_END, fps) < POP_MIN_FRAMES) return null;
-    const frames: Frames = [[s, 0], [s + POP_OUT * k, 1, "out"], [s + POP_HOLD * k, 1], [s + POP_END * k, 0, "inOut"]];
+    let frames: Frames;
+    if (k >= POP_SHORT) {
+      frames = [[s, 0], [s + POP_OUT * k, 1, "out"], [s + POP_HOLD * k, 1], [s + POP_END * k, 0, "inOut"]];
+    } else {
+      const painted = exportFrameTimes(s, to, fps);
+      const count = painted.length;
+      if (count < 2) return null;
+      const rise = count >= 4 ? 1 : 0;
+      const hold = Math.max(1, Math.round((count - rise) * 0.35));
+      const back = count - rise - hold;
+      // Easing back to a fifth by the last painted frame, or to half when only one frame is left for it (two frames still read).
+      const value = (i: number) => (i < rise ? 0.75 : i < rise + hold ? 1 : back === 1 ? 0.5 : 1 - (0.8 * (i - rise - hold + 1)) / back);
+      const first = painted[0]!;
+      frames = [...(first > s ? [[s, 0] as const] : []), ...painted.map((t, i) => [t, value(i)] as const), [to, 0]];
+    }
     return { fn: (t: number) => kf(t, frames), edges: frames.map((frame) => frame[0]) };
   };
 
@@ -477,8 +505,8 @@ export const popoutProgram = galleryScene("popout", 1290, (ctx) => {
       : [{ text: it.text, dx: 0 }];
     const c = (cells.length - 1) / 2;
     const n = keyCopies(it);
-    const d0 = DEPTH * size;
-    const dPop = popDepthOf(it.size) * u;
+    const d0 = depthOf(it.size) * u;
+    const dPop = popDepth(it.size) * u;
     // One time grid for every track of the word, from its two drivers (the pop and the settle) scaled to the word's reach in px,
     // so every track is exact at the same few times and the shared bounds pass sees those times only. Between them every track
     // is linear in the drivers to well under the tolerance (the turn is 4 degrees).
