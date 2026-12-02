@@ -56,6 +56,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "scoreboard",
   "headshot",
   "bitmap",
+  "rift",
 ];
 
 const LINES = [
