@@ -133,6 +133,19 @@ describe("scoreboard letter masks", () => {
     expect(find(pieces, "scoreboard:0:w1core").kind === "shape" && (find(pieces, "scoreboard:0:w1core") as ShapePiece).path.filter((cmd) => cmd[0] === "M").length).toBe(scoreboardGrid("WIN")!.lit.length);
     expect(pieces.some((piece) => piece.id === "scoreboard:1:w0mask")).toBe(true);
     expect(pieces.some((piece) => piece.id === "scoreboard:1:w1mask")).toBe(false);
+    // A swept W word's mask sweeps with it: the same clip as its text, so no masked bulb shows ahead of the columns.
+    const sweep = build(["so:m now:h@560"]).pieces;
+    const now = find(sweep, "scoreboard:0:w1") as TextPiece;
+    expect(now.clip).toBeDefined();
+    expect(find(sweep, "scoreboard:0:w1mask").clip).toEqual(now.clip);
+    // With the glow hidden the masked bulbs take no glow spill: the plain unlit shade.
+    const plainShade = (hidden: string[]) => (find(build(["so:m now:h@560"], undefined, { hidden }).pieces, "scoreboard:0:w1mask") as ShapePiece).fill!.colour;
+    expect(plainShade(["glow"])).toBe(mixColour(mixColour(mixColour(MODULE, COLOURS.highlight, 0.07), COLOURS.primary, 0.11 * (0.3 / 0.4) ** 2), COLOURS.highlight, 0));
+    expect(plainShade([])).not.toBe(plainShade(["glow"]));
+    // With the modules hidden (no mask), the cores cover the font's whole W.
+    const solid = find(build(["so:m now:h@560"], undefined, { hidden: ["modules"] }).pieces, "scoreboard:0:w1core") as ShapePiece;
+    const nowGrid = scoreboardGrid("NOW")!;
+    expect(solid.path.filter((cmd) => cmd[0] === "M").length).toBe(nowGrid.lit.length + nowGrid.masked.length);
     // With the modules hidden, the font's own letters stay.
     expect(build(["we:b win:h@560"], undefined, { hidden: ["modules"] }).pieces.some((piece) => /mask$/.test(piece.id) && piece.element === undefined)).toBe(false);
   });

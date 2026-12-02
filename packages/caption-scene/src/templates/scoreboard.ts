@@ -136,7 +136,7 @@ const FLASH_TINT = 0.2;
  * light module as on a dark one. The core: the key colour this far toward white. */
 const UNLIT_ALPHA = 0.11;
 /** A masked bulb's share of its word's colour: the glow its lit neighbours spill on an unlit bulb. */
-const MASK_SPILL = 0.22;
+const MASK_SPILL = 0.15;
 const CORE_TINT = "#FFFFFF";
 const CORE_MIX = 0.78;
 /** Bulbs smaller than this pitch (canvas px) are not drawn: the word is its pixel text. */
@@ -346,6 +346,7 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
   const field = mixColour(housing, ink, UNLIT_ALPHA * (UNLIT_R / LIT_BODY) ** 2);
   const core = mixColour(heroInk, CORE_TINT, CORE_MIX);
   const modulesHidden = ELEMENTS.hidden(input, "modules");
+  const glowHidden = ELEMENTS.hidden(input, "glow");
 
   // Text per word: the template's capitals, NFC; a word is drawn in bulbs when the table has every one of its characters.
   const texts = words.map((word) => sceneCase(input, word.text.normalize("NFC"), (text) => toCaptionUpperCase(text, cue.language)).normalize("NFC"));
@@ -636,10 +637,12 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
       if (plateColour && !oneFrame) lattice.track.colour = plateColour;
       pieces.push(lattice);
       // Masked cells (`BULB_MASKS`): an unlit bulb drawn over the lit pixel showing in the hole, above the glow (which would
-      // light it again), in the shade an unlit bulb takes from its lit neighbours' glow.
+      // light it again), in the shade an unlit bulb takes from its lit neighbours' glow (none when the glow is hidden). It sweeps
+      // with the word, so it never shows ahead of the columns.
       if (grid.masked.length > 0) {
         const unlitBulbs = grid.masked.flatMap(([col, row]) => circlePath((col + 0.5) * pu, -(row + 0.5) * pu, lit + 0.03 * pu));
-        pieces.push(shape("mask", 4, 10, unlitBulbs, textLeft, base, mixColour(mixColour(plate, ink, UNLIT_ALPHA * (UNLIT_R / LIT_BODY) ** 2), fill, MASK_SPILL), { element: element("modules") }));
+        const shade = mixColour(mixColour(plate, ink, UNLIT_ALPHA * (UNLIT_R / LIT_BODY) ** 2), fill, glowHidden ? 0 : MASK_SPILL);
+        pieces.push(shape("mask", 4, 10, unlitBulbs, textLeft, base, shade, { element: element("modules"), ...(clip ? { clip } : {}) }));
       }
     }
 
@@ -654,7 +657,9 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
     pieces.push(glow);
     // The key word's white-hot cores, one per lit bulb.
     if (hero && grid && drawBulbs) {
-      const corePiece = shape("core", 3, 9, grid.lit.flatMap(([col, row]) => circlePath((col + 0.5) * pu, -(row + 0.5) * pu, CORE_R * LIT_HERO * pu)), textLeft, base, core, {
+      // The cores skip masked cells only while the mask is drawn (with the modules hidden the font's own letter shows whole).
+      const coreCells = modulesHidden ? [...grid.lit, ...grid.masked] : grid.lit;
+      const corePiece = shape("core", 3, 9, coreCells.flatMap(([col, row]) => circlePath((col + 0.5) * pu, -(row + 0.5) * pu, CORE_R * LIT_HERO * pu)), textLeft, base, core, {
         element: element("glow"), ...(clip ? { clip } : {}),
       });
       if (blink) corePiece.track.o = stepped(1, 0, 1);
