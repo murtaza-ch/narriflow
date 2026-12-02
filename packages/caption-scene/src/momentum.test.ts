@@ -5,6 +5,7 @@ import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { realFixtureCues } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece } from "./scene";
+import { buildCaptionScene } from "./registry";
 import { MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
 import { fakeMeasure, sceneInput } from "./test-support";
 
@@ -212,7 +213,44 @@ describe("momentum motion", () => {
     const word = cues[0]!.words[2]!;
     expect(win.fromMs).toBeCloseTo(word.startMs - 80, 5);
     expect(evaluatePiece(win, win.fromMs).sx).toBeGreaterThan(1.1);
-    expect(evaluatePiece(win, word.startMs + 300).sx).toBeCloseTo(1, 3);
+  });
+
+  test("on its first spoken frame every word is opaque, unblurred, in its slot and within 0.85-1.15 of its rest size", () => {
+    const zeroLead = demoCues({ lines: MOMENTUM_DEMO.lines, options: { lead: 0, gap: 0, cueGap: 0, tail: 300 } }).cues;
+    const runs: [string, SceneCue[]][] = [
+      ["demo", cues], ["zero lead", zeroLead], ["fast", fastRun(0)], ["fast gap", fastRun(60)], ["staccato", staccatoRun(0)],
+      ["real en", realFixtureCues("en")], ["real hi", realFixtureCues("hi")],
+    ];
+    let checked = 0;
+    for (const [name, run] of runs) {
+      for (const fps of [24, 25, 30, 60]) {
+        for (const offset of [0, 7.3, 23]) {
+          const shifted = run.map((cue) => ({ ...cue, startMs: cue.startMs + offset, endMs: cue.endMs + offset, words: cue.words.map((word) => ({ ...word, startMs: word.startMs + offset, endMs: word.endMs + offset })) }));
+          const built = momentumProgram.build(input(shifted, { fps, measure: name.startsWith("real") ? scriptMeasure : fakeMeasure })).pieces;
+          for (const piece of built) {
+            const m = faceRe.exec(piece.id);
+            if (!m || piece.kind !== "text") continue;
+            const cue = shifted[Number(m[1])]!;
+            const word = cue.words[Number(m[2])]!;
+            const onset = exportFrameAtOrAfter(word.startMs, fps);
+            if (onset >= Math.min(word.endMs, cue.endMs)) continue;
+            const pose = evaluatePiece(piece, onset);
+            const rest = evaluatePiece(piece, Math.min(piece.toMs, word.endMs) - 0.5);
+            const at = `${name} ${fps} fps +${offset}: ${piece.id} at ${onset}`;
+            expect(pose.visible && pose.o >= 0.99, at).toBe(true);
+            expect(pose.blur ?? 0, at).toBe(0);
+            expect(pose.sx, at).toBeGreaterThanOrEqual(0.85);
+            expect(pose.sx, at).toBeLessThanOrEqual(1.15);
+            expect(pose.sy, at).toBeLessThanOrEqual(1.15);
+            expect(Math.abs(pose.rz ?? 0), at).toBeLessThanOrEqual(8);
+            expect(Math.abs(pose.x - rest.x) + Math.abs(pose.y - rest.y), at).toBeLessThan(0.01);
+            expect(piece.clip, at).toBeUndefined();
+            checked++;
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(4000);
   });
 
   test("the band whips out ahead of its key word and keeps jittering at 12 fps while the word holds", () => {
@@ -393,6 +431,30 @@ describe("momentum frames", () => {
       const hero = build([`go:b ${token}:h@3000`, "next:b"], "zh");
       expect(count(hero.pieces, 0) + 2 * faces(hero.pieces, 0).length).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
       expect(faces(hero.pieces, 0).slice(1).map((piece) => piece.text).join("")).toBe(token);
+    }
+    // Several long tokens in one cue, key words and not, Latin and CJK, with every look on and without.
+    const cjk = "问".repeat(90);
+    const latin = "pneumonoultramicroscopicsilicovolcanoconiosis";
+    const cases = [
+      Array.from({ length: 5 }, () => `${cjk}:h@500`).join(" "),
+      Array.from({ length: 9 }, () => `${latin}:h@500`).join(" "),
+      Array.from({ length: 9 }, () => `${latin}:b@500`).join(" "),
+      Array.from({ length: 9 }, (_, i) => `${i % 2 ? cjk : latin}:${i % 3 ? "h" : "b"}@500`).join(" "),
+      [`${"问".repeat(1080)}:h@900`, `${latin}:h@500`, `${cjk}:b@500`, "go:m", `${latin}:h@500`].join(" "),
+    ];
+    const ALL_LOOK = { outline: { widthPx: 6, colour: "#112233" }, shadow: { kind: "soft" as const, colour: "#000000" } };
+    for (const line of cases) {
+      const { cues } = demoCues({ lines: [line, "next:b"], language: line.includes("问") ? "zh" : undefined, options: { lead: 400, gap: 30, cueGap: 120, tail: 500 } });
+      for (const look of [undefined, ALL_LOOK]) {
+        const scene = buildCaptionScene("momentum", input(cues, { measure: fakeMeasure, ...(look ? { look } : {}) })).pieces;
+        const cost = count(scene, 0);
+        expect(cost, `${line.slice(0, 40)}… ${look ? "every look" : "no look"}`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
+        // Every grapheme of every word is kept, in its own word's faces.
+        cues[0]!.words.forEach((word, w) => {
+          const own = faces(scene, 0).filter((piece) => faceRe.exec(piece.id)![2] === String(w));
+          expect(own.map((piece) => piece.text).join("")).toBe(word.text.toUpperCase());
+        });
+      }
     }
     // A long hold: the band keeps jittering but within the budget.
     const long = build(["ready:b to:m win:h@6000"]);

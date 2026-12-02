@@ -6,7 +6,7 @@ import { exportFrameAtOrAfter, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { balancedRows, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
-import { mixColour, type PathCmd, type Piece, type Shadow, type ShapePiece, type TextPiece, type Track } from "../scene";
+import { mixColour, type PathCmd, type Piece, SCENE_PIECE_BUDGET, type Shadow, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { galleryScene } from "./gallery-layout";
 
 /**
@@ -29,8 +29,9 @@ import { galleryScene } from "./gallery-layout";
  *   copy, so Devanagari matras and Nastaliq grow the block instead of colliding.
  * - **Long words and other scripts.** A word too wide for the column shrinks to a floor (70 px; a key word first shortens its band's
  *   overhang from 0.49 to 0.25 em, then shrinks to 80 px, so ordinary long words such as COMFORTABLE stay whole); below it
- *   a Latin, Greek, Cyrillic or CJK word breaks between grapheme clusters into the fewest even parts, one row each (at most 10:
- *   a pathological token shrinks to keep all its text). A joined script never breaks, it shrinks. Right-to-left rows run right
+ *   a Latin, Greek, Cyrillic or CJK word breaks between grapheme clusters into the fewest even parts, one row each (at most 10,
+ *   and fewer while the cue's parts, with the text, look and band layers each always costs, would pass the 150-layer budget: a
+ *   pathological token then shrinks to keep all its text). A joined script never breaks, it shrinks. Right-to-left rows run right
  *   to left (the frame and the band are symmetric). The capitals go through the language's upper case, or the user's case.
  * - **The band covers the key word on every frame it shows.** It whips out 140 ms before the word is spoken (from the cue's
  *   first frame when the word opens the cue, then settling from 90%), and from the word's first frame its scale never drops
@@ -39,12 +40,14 @@ import { galleryScene } from "./gallery-layout";
  *   ink, its overhang, padding and peaks scale with the word's size.
  * - **Jitter on painted frames.** Each 12 fps redraw is its own piece, its steps moved onto export frames and merged so every
  *   step paints at least two frames at 24, 25, 30 and 60 fps (a one-frame step would be dropped and leave dark ink on the
- *   footage). A key word whose band paints only once gets one still band named as a part of the word (`w<n>l90`). Steps
- *   lengthen when a cue's bands would pass the piece budget.
+ *   footage). A key word whose band paints only once gets one still band named as a part of the word (`w<n>l90`). The
+ *   layers left after every part's text, look and first band step share at most 36 further steps among a cue's bands, by how
+ *   long each shows; a band past its share takes longer steps.
  * - **Real speech handoff and exit.** The sample held a cue until the next one's first word; here the shared windows hand
  *   over on the frame after the outgoing cue's last, and after the last word has read for 150 ms (only with two painted
  *   frames left) the chevrons slide back out while the words and band fade and shrink 4%. Words are opaque from their first
- *   frame, 80 ms before they are spoken (the sample's 60 ms was under two frames at 24 fps).
+ *   frame, 80 ms before they are spoken (the sample's 60 ms was under two frames at 24 fps). The punch may run on into speech,
+ *   but on the first spoken frame a word is at most 1.14 of its rest size (a word with no lead starts from there).
  * - **Shadows and edges.** The dark edge is an outside stroke (the sample's 0.12 em `-webkit-text-stroke` behind the fill is
  *   0.06 em outside); the two text shadows are kept (a hard 0.045 em drop and a soft one). The filled chevrons' 5 px miter
  *   stroke is folded into their polygons; the hollow pair keeps a round-joined 5 px outline over a fading fill.
@@ -127,6 +130,13 @@ const WHIP_LEAD = 140;
 const JITTER_MS = 1000 / 12;
 /** Band redraws one cue may hold before they lengthen (each draws two layers, with its offset copy). */
 const BAND_STEPS = 36;
+/** Layers a word part always costs with every look on (its text, the look's outline copy and shade; or its two shadows), a key
+ * word part's band at least one step with its offset copy more, and the six chevron layers. */
+const PART_LAYERS = 3;
+const BAND_LAYERS = 2;
+const CHEVRON_LAYERS = 6;
+/** The largest scale a word may have on its first spoken frame (finding 16: within 0.85 to 1.15 of rest, a margin kept). */
+const ONSET_SCALE = 1.14;
 
 const HERO_FACE = "#0A0A0C";
 const EDGE = "#0B0B14";
@@ -267,8 +277,8 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     };
   };
 
-  /** A word broken between clusters into the fewest even parts that fit the column at `size`, never more than `MAX_PARTS`. */
-  const chunks = (text: string, size: number, hero: boolean): string[] => {
+  /** A word broken between clusters into the fewest even parts that fit the column at `size`, never more than `cap`. */
+  const chunks = (text: string, size: number, hero: boolean, cap: number): string[] => {
     const clusters = captionTextClusters(text);
     const split = (room: number) => {
       const out: string[] = [];
@@ -284,7 +294,7 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
       return out;
     };
     const room = (column / size - (hero ? 2 * (PAD_X + MIN_OVERHANG) : 2 * STROKE)) * 100;
-    const count = Math.min(MAX_PARTS, split(room).length);
+    const count = Math.min(cap, split(room).length);
     let lo = 0;
     let hi = Math.max(room, metric(text, hero).advance + 1);
     for (let i = 0; i < 16; i++) {
@@ -312,7 +322,7 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     return out;
   };
 
-  const plan = (scale: number) => {
+  const plan = (scale: number, cap: number) => {
     const caps: Cap[] = [];
     words.forEach((word, at) => {
       const hero = word.role === "hero";
@@ -336,8 +346,8 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
         caps.push(capOf(at, 0, 1, text, hero, fitted, short));
         return;
       }
-      const pieces = chunks(text, Math.min(floor, base), hero);
-      // At the floor when the parts fit `MAX_PARTS`; a pathological token keeps all its text in `MAX_PARTS` smaller parts.
+      const pieces = chunks(text, Math.min(floor, base), hero, cap);
+      // At the floor when the parts fit `cap`; a pathological token keeps all its text in `cap` smaller parts.
       const size = Math.min(base, floor, column / Math.max(...pieces.map((piece) => perPx(piece, hero, short))));
       for (const [part, piece] of pieces.entries()) caps.push(capOf(at, part, pieces.length, piece, hero, size, short));
     });
@@ -360,16 +370,21 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     flush();
     return { caps, rows, ordinaryRows, scale };
   };
-  let chosen = plan(SCALES[SCALES.length - 1]!);
-  pick: for (const limit of [2, 3]) {
-    for (const scale of SCALES) {
-      const candidate = plan(scale);
-      if (candidate.ordinaryRows <= limit) {
-        chosen = candidate;
-        break pick;
+  const choose = (cap: number) => {
+    for (const limit of [2, 3]) {
+      for (const scale of SCALES) {
+        const candidate = plan(scale, cap);
+        if (candidate.ordinaryRows <= limit) return candidate;
       }
     }
-  }
+    return plan(SCALES[SCALES.length - 1]!, cap);
+  };
+  // The cue's layers a part always costs (its text and look, a key word's band) stay within the budget with the chevrons: the
+  // per-token part cap comes down until they do, and long tokens shrink to keep every grapheme in fewer parts.
+  const mandatory = (caps: readonly Cap[]) => caps.reduce((sum, cap) => sum + PART_LAYERS + (cap.hero && !bandHidden ? BAND_LAYERS : 0), 0);
+  let partCap = MAX_PARTS;
+  let chosen = choose(partCap);
+  while (partCap > 1 && mandatory(chosen.caps) + CHEVRON_LAYERS > SCENE_PIECE_BUDGET) chosen = choose(--partCap);
   const { rows, scale } = chosen;
   const gap = WORD_GAP * scale;
 
@@ -486,7 +501,11 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     const darkInk = cap.hero && !bandHidden;
     const timing = ctx.enter(word, cap.hero ? HERO_PUNCH_MS : PUNCH_MS, APPEAR);
     const { from, settled, motion } = timing;
-    const scaleFrames: Frames = motion && p.punch > 1 ? [[from, p.punch], [settled, 1, "outExpo"]] : [[from, 1]];
+    // The punch may run on past the onset, but the word is near its rest size on its first spoken frame.
+    const onset = exportFrameAtOrAfter(word.startMs, fps);
+    const done = motion ? EASES.outExpo(prog(onset, from, settled - from)) : 1;
+    const punch = done < 1 ? Math.min(p.punch, (ONSET_SCALE - done) / (1 - done)) : p.punch;
+    const scaleFrames: Frames = motion && punch > 1 ? [[from, punch], [settled, 1, "outExpo"]] : [[from, 1]];
     const s = withExit(scaleFrames, settled);
     const { x, y, mid } = pivotOf(p);
     const shadows: Shadow[] | undefined = darkInk
@@ -510,19 +529,20 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     if (darkInk) bands.push({ p, from, heroFrom: from, scaleFrames: s });
   }
 
-  // The bands: each a run of jitter steps sharing one track; steps lengthen past the cue's budget.
-  // Words with their shadows, the look's outline copy and shade per word, and the six chevron layers.
-  const others = pieces.reduce((sum, piece) => sum + 3 + (piece.shadows?.length ?? 0), 0) + 6;
-  const budget = Math.max(4, Math.min(BAND_STEPS, Math.floor((150 - others) / 2)));
+  // The bands: each a run of jitter steps sharing one track. Every band's first step is in the reserved layers; the rest of the
+  // budget (at most BAND_STEPS steps a cue) is shared by the bands in proportion to how long they show.
+  const spare = Math.max(0, Math.floor((SCENE_PIECE_BUDGET - mandatory(chosen.caps) - CHEVRON_LAYERS) / BAND_LAYERS));
+  const extraSteps = Math.min(spare, Math.max(0, BAND_STEPS - bands.length));
   const plans = bands.map((band) => {
     const word = words[band.p.cap.word]!;
     const whipFrom = Math.max(windowFrom, word.startMs - WHIP_LEAD);
     const first = paintedFrameCount(whipFrom, band.heroFrom, fps) < 2;
     return { band, bf: first ? band.heroFrom : whipFrom, first };
   });
-  const totalSteps = plans.reduce((sum, plan) => sum + Math.max(1, (to - plan.bf) / JITTER_MS), 0);
-  const stride = Math.max(1, Math.ceil(totalSteps / budget));
+  const totalSpan = plans.reduce((sum, plan) => sum + Math.max(1, to - plan.bf), 0);
   for (const { band, bf, first } of plans) {
+    const allow = 1 + Math.floor((extraSteps * Math.max(1, to - bf)) / totalSpan);
+    const stride = Math.max(1, Math.ceil((to - bf) / JITTER_MS / allow));
     const { p, heroFrom } = band;
     const { cap } = p;
     const size = cap.size;
@@ -578,6 +598,12 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     if (segments.length > 1 && paintedFrameCount(tail[0], tail[1], fps) < 2) {
       segments.pop();
       segments.at(-1)![1] = tail[1];
+    }
+    // Never more steps than the band's share: the shortest neighbouring pair joins until it fits.
+    while (segments.length > allow) {
+      let best = 0;
+      for (let i = 1; i < segments.length - 1; i++) if (segments[i + 1]![1] - segments[i]![0] < segments[best + 1]![1] - segments[best]![0]) best = i;
+      segments.splice(best, 2, [segments[best]![0], segments[best + 1]![1]]);
     }
     segments.forEach(([a, b], n) => {
       pieces.push(bandPiece(`${ctx.id}:${wordId}${cap.parts > 1 ? cap.part : ""}band${n}`, a, b, Math.floor(a / JITTER_MS), track));
