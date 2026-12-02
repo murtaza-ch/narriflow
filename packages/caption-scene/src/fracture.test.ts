@@ -7,6 +7,7 @@ import type { SceneCue, SceneInput } from "./input";
 import { applySceneLook } from "./look";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
+import { buildCaptionScene } from "./registry";
 import { FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
 import { fakeMeasure, sceneInput } from "./test-support";
 
@@ -462,17 +463,39 @@ describe("fracture colours", () => {
     drawnPairs(pieces);
   });
 
-  test("hiding the offset or the cracks leaves every word whole with its rim; a user outline replaces the rim on every word", () => {
+  test("hiding the offset or the cracks leaves every word whole with its rim", () => {
     const { pieces } = build(["it:m went:b DEAD:h@560"]);
     const hidden = applySceneLook({ pieces }, { hidden: ["offset", "crack"] }).pieces;
     expect(hidden.some((piece) => /(?:red|crack\d)$/.test(piece.id))).toBe(false);
     expect(faces(hidden).length).toBe(3);
     expect((byId(hidden, "fracture:0:w0") as TextPiece).stroke!.colour).toBe(INK);
     expect((byId(hidden, "fracture:0:w2l90") as TextPiece).stroke!.colour).toBe(INK);
-    const outlined = applySceneLook({ pieces }, { outline: { widthPx: 6, colour: "#FF0000" } }).pieces;
-    expect((byId(outlined, "fracture:0:w0") as TextPiece).stroke).toBeUndefined();
-    expect((byId(outlined, "fracture:0:w2l90") as TextPiece).stroke).toBeUndefined();
-    for (const id of ["fracture:0:w0", "fracture:0:w2"]) expect(outlined.some((piece) => piece.id === `${id}:look-outline`)).toBe(true);
+  });
+
+  test("outline and shadow are locked: no outline, a light or mid-grey outline, and every shadow leave the scene as it is", () => {
+    const { cues } = demoCues({ lines: [...FRACTURE_DEMO.lines, "the:m contemporaneousnesscontemporaneousness:h@1200"], options: FRACTURE_DEMO.options });
+    for (const hidden of [[], ["offset", "crack"]]) {
+      const base = { ...input(cues), hidden };
+      const plain = buildCaptionScene("fracture", base).pieces;
+      // Every word keeps its dark rim: support words as their outline, every key-word part as its rim copy.
+      const broken = faces(plain).filter((face) => face.face === "Rubik Glitch" && faceRe.exec(face.id)![3] !== undefined);
+      expect(broken.length).toBeGreaterThan(1);
+      for (const face of faces(plain)) {
+        const m = faceRe.exec(face.id)!;
+        const rim = face.face === "Rubik Glitch" ? (byId(plain, `fracture:${m[1]}:w${m[2]}l${90 + Number(m[3] ?? 0)}`) as TextPiece) : face;
+        expect(rim.stroke).toEqual({ widthPx: 0.0425 * face.sizePx, colour: INK });
+      }
+      const looks = [
+        { outline: "none" },
+        { outline: { widthPx: 6, colour: "#F0EEE4" } },
+        { outline: { widthPx: 16, colour: "#8C8C8C" } },
+        { shadow: { kind: "hard", colour: "#000000" } },
+        { shadow: { kind: "soft", colour: "#000000" } },
+        { shadow: "none" },
+        { outline: { widthPx: 6, colour: "#000000" }, shadow: { kind: "hard", colour: "#000000" } },
+      ] as const;
+      for (const look of looks) expect(buildCaptionScene("fracture", { ...base, look }).pieces, JSON.stringify(look)).toEqual(plain);
+    }
   });
 });
 

@@ -35,7 +35,10 @@ import { galleryScene } from "./gallery-layout";
  *   word here is one face piece with the rim as its outline (the same picture, one piece fewer), while the key word keeps the
  *   rim as a separate copy so its crack bands can paint over the rim and under the face. That rim is named as a part of the
  *   word (`w<n>l90`, `l9<part>` for a broken word) so the shared one-frame filter keeps it: a key word that paints once still
- *   has its dark edge on footage. Its fill is the key word's colour, so a user outline strips its rim as it strips every word's.
+ *   has its dark edge on footage. Its fill is the key word's colour, so the rim is the only dark ink it adds.
+ * - **Outline and shadow locked.** The black rim is part of the lettering and the edge every colour is checked against, so a
+ *   user outline (or none) cannot replace it. The red under-copy is already the style's shadow, and a look shadow, painted in
+ *   the key word's face layer, would cover the protruding crack bands.
  * - **Entrances on the export grid.** A word appears one sample frame (33 ms, one frame at 24/25/30 fps, two at 60) before its
  *   first spoken frame, never before the previous word's onset or the cue's window, as the sample's `FRAME` lead does. A cue's
  *   first word paints from the cue's window, which opens 40 ms before it (the outgoing cue holds until then), so the swap never
@@ -128,6 +131,9 @@ export const FRACTURE_CAPABILITIES: SceneCapabilities = {
   ],
   elements: ELEMENTS.elements,
   colours: { primary: "Words", highlight: "Key word", accent: "Offset" },
+  // Outline: the black rim is part of the lettering and the edge every colour is checked against; a user outline, or none,
+  // would strip it. Shadow: the red under-copy is already the style's shadow, and a look shadow would cover the crack bands.
+  locks: ["outline", "shadow"],
 };
 
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
