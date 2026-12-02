@@ -5,7 +5,7 @@ import { demoCues, sceneEdgeDemo } from "./demo";
 import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { realFixtureCues, unreadableWords } from "./readability-support";
-import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
+import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, pieceLocalBox, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
 import { CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
 import { fakeMeasure, sceneInput } from "./test-support";
 
@@ -388,7 +388,7 @@ describe("clutch final review", () => {
           const h = rest(hero)!;
           // Words and marks above it (another key word's underline counts), not its own burst or offset copy.
           const above = built
-            .filter((piece) => cueOf(piece) === cue.index && !piece.id.startsWith(heroId))
+            .filter((piece) => cueOf(piece) === cue.index && !new RegExp(`^${heroId}(?:shade|bang0?|ray\\d+s?)?$`).test(piece.id))
             .flatMap((piece) => {
               const b = rest(piece);
               return b && b.y2 <= (h.y1 + h.y2) / 2 && b.x1 < h.x2 && b.x2 > h.x1 ? [b.y2] : [];
@@ -401,6 +401,92 @@ describe("clutch final review", () => {
     console.log(`clutch burst row gaps: ${gaps.map((gap) => gap.toFixed(0)).join(", ")}`);
     expect(gaps.length).toBeGreaterThan(5);
     for (const gap of gaps) expect(gap).toBeLessThanOrEqual(60);
+  });
+});
+
+describe("clutch burst", () => {
+  const sources = () => [demoCues(CLUTCH_DEMO).cues, realFixtureCues("en"), realFixtureCues("hi")];
+
+  test("a burst draws two or three rays, or none: never a single stray dash (24/25/30/60 fps)", () => {
+    let bursts = 0;
+    let fullFans = 0;
+    for (const fps of [24, 25, 30, 60]) {
+      for (const lines of sources()) {
+        const built = clutchProgram.build(input(lines, { fps, measure: fakeMeasure })).pieces;
+        for (const bang of built.filter((piece) => /bang$/.test(piece.id))) {
+          bursts++;
+          const rays = built.filter((piece) => piece.id.startsWith(bang.id.replace(/bang$/, "ray")) && /ray\d$/.test(piece.id)).length;
+          expect(rays, `${bang.id} at ${fps} fps`).not.toBe(1);
+          if (rays === 3) fullFans++;
+        }
+      }
+    }
+    expect(bursts).toBeGreaterThan(40);
+    expect(fullFans / bursts).toBeGreaterThan(0.7);
+    // The demo's last cue has room on the free side: the swung fan gives GG three rays again.
+    const demo = clutchProgram.build(input(demoCues(CLUTCH_DEMO).cues)).pieces;
+    expect(demo.filter((piece) => /^clutch:4:w3ray\d$/.test(piece.id)).length).toBe(3);
+  });
+
+  test("a key word that ends a sentence or clause takes the underline, never a burst (no \".!\")", () => {
+    let closing = 0;
+    for (const lines of sources()) {
+      const built = clutchProgram.build(input(lines, { measure: fakeMeasure })).pieces;
+      for (const cue of lines) {
+        for (const [w, word] of cue.words.entries()) {
+          if (word.role !== "hero" || !/[.,:;…।॥۔]["'”’»)\]]*$/u.test(word.text)) continue;
+          closing++;
+          expect(built.some((piece) => piece.id === `clutch:${cue.index}:w${w}bang`), `"${word.text}" in cue ${cue.index}`).toBe(false);
+        }
+      }
+    }
+    expect(closing).toBeGreaterThan(5);
+  });
+
+  test("the \"!\" stands clear of its key word's turned outline, so its dot always shows", () => {
+    /** The face's outline at rest as a turned rectangle (four corners), from its local box, pivot, origin and turn. */
+    const corners = (piece: Piece, measure: Measure) => {
+      const pose = evaluatePiece(piece, piece.toMs);
+      const box = pieceLocalBox(piece, measure);
+      const o = piece.origin ?? { dx: 0, dy: 0 };
+      const a = (pose.rz * Math.PI) / 180;
+      return ([[box.x1, box.y1], [box.x2, box.y1], [box.x2, box.y2], [box.x1, box.y2]] as const).map(([lx, ly]) => {
+        const x = (lx - o.dx) * pose.sx;
+        const y = (ly - o.dy) * pose.sy;
+        return [pose.x + x * Math.cos(a) - y * Math.sin(a), pose.y + x * Math.sin(a) + y * Math.cos(a)] as const;
+      });
+    };
+    /** Separating axes: two convex quadrilaterals overlap unless some edge normal separates them. */
+    const overlap = (p: readonly (readonly [number, number])[], q: readonly (readonly [number, number])[]) => {
+      for (const poly of [p, q]) {
+        for (let i = 0; i < 4; i++) {
+          const [x1, y1] = poly[i]!;
+          const [x2, y2] = poly[(i + 1) % 4]!;
+          const n = [y1 - y2, x2 - x1] as const;
+          const proj = (pts: typeof p) => pts.map(([x, y]) => x * n[0] + y * n[1]);
+          const a = proj(p);
+          const b = proj(q);
+          if (Math.max(...a) <= Math.min(...b) || Math.max(...b) <= Math.min(...a)) return false;
+        }
+      }
+      return true;
+    };
+    let checked = 0;
+    for (const lines of sources()) {
+      for (const measure of [fakeMeasure, scriptMeasure]) {
+        const built = clutchProgram.build(input(lines, { measure })).pieces;
+        for (const bang of built.filter((piece) => /bang$/.test(piece.id))) {
+          const hero = byId(built, bang.id.replace(/bang$/, ""));
+          checked++;
+          // The "!" ink (its box without its own outline) against the word's box with its outline.
+          const stroke = (bang as TextPiece).stroke?.widthPx ?? 0;
+          const ink = corners({ ...bang, stroke: undefined } as Piece, measure);
+          expect(stroke).toBeGreaterThan(0);
+          expect(overlap(ink, corners(hero, measure)), `${bang.id} over "${(hero as TextPiece).text}"`).toBe(false);
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(20);
   });
 });
 

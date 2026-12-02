@@ -50,8 +50,12 @@ import { galleryScene } from "./gallery-layout";
  * - **Marks with room.** The underline sits a little lower (clear of the offset copy, Sol's taste note) and is wiped in
  *   from the reading start (mirrored right to left); the burst sits at the key word's reading end. A burst that does not
  *   fit the column becomes an underline, and so does a number key word in a right-to-left cue (a burst at its reading
- *   end would read "!18"). The stack makes room for the "!" only, never for its rays: a ray is drawn only where it clears
- *   every word and mark and stays in the lane. Where the row above reaches over the sample's raised "!" and would push the
+ *   end would read "!18"), and so does a key word that ends a sentence or clause (. , : ; … । ۔), which would read
+ *   "FINE.!"; "?" and "!" keep the burst. The burst follows the key word's turn about its ink centre and the "!" is pushed
+ *   out until its ink clears the word's turned outline, so a word tilted down at its end never covers the "!"'s dot. The
+ *   stack makes room for the "!" only, never for its rays. The rays are the sample's fan when all three clear every word,
+ *   mark and the lane, else the first fan swung toward the free side that does, else the sample's rays that clear when at
+ *   least two do; one ray alone reads as a stray dash, so a burst draws two, three or none. Where the row above reaches over the sample's raised "!" and would push the
  *   key word down by more than 0.2 em, the "!" drops to stand just above the word's own ink ("JUST GG!" stays one tight
  *   stack); if even that opens the row, the key word takes the underline. Marks start just after the key word is spoken
  *   and are compressed into the time the cue has; with under four painted frames they appear whole, with under two they
@@ -125,6 +129,10 @@ const BAR = { h: 0.1, inset: 0.07, slab: 0.03, gap: 0.03, width: 0.96, tilt: 0.6
 /** Burst: "!" size (em of the key word), its baseline above the word's, its turn; rays as shares of the "!" size. */
 const BANG = { size: 0.85, baseline: -0.254, turn: 10, top: 0.896, over: 0.06 } as const;
 const RAY = { angles: [-86, -50, -14], r0: 0.62, len: 0.34, th: 0.07, shadow: 0.024, ox: 0.08, oy: 0.42 } as const;
+/** The fan swung toward the free side, tried in order when the sample's fan is blocked (mirrored right to left). */
+const SWUNG_FANS = [[-50, -14, 22], [-14, 22, 58]] as const;
+/** A key word ending a sentence or clause takes the underline (a burst would read "FINE.!"); "?" and "!" keep the burst. */
+const CLOSES = /[.,:;…।॥۔]["'”’»)\]]*$/u;
 /** The spring's largest value (`EASES.spring` peaks near 1.135). */
 const SPRING_MAX = 1.14;
 /** The most a burst's "!" may push its row down, a share of the key word's size; more takes the underline. */
@@ -184,6 +192,25 @@ function poseBox(rect: Box, pivot: Pt, at: Pt, s: number, deg: number, grow = 0)
     x1: Math.min(...world.map((p) => p[0])) - grow, x2: Math.max(...world.map((p) => p[0])) + grow,
     y1: Math.min(...world.map((p) => p[1])) - grow, y2: Math.max(...world.map((p) => p[1])) + grow,
   };
+}
+/** The four corners of a local rectangle turned by `deg` about `pivot` (local) placed at `at` (world). */
+function quad(rect: Box, pivot: Pt, at: Pt, deg: number): Pt[] {
+  const corners: Pt[] = [[rect.x1, rect.y1], [rect.x2, rect.y1], [rect.x2, rect.y2], [rect.x1, rect.y2]];
+  return corners.map((corner) => add(at, rotate(sub(corner, pivot), deg)));
+}
+/** Whether two convex quadrilaterals overlap (no edge normal separates them). */
+function quadsMeet(p: readonly Pt[], q: readonly Pt[]): boolean {
+  for (const poly of [p, q]) {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      const n: Pt = [a[1] - b[1], b[0] - a[0]];
+      const pp = p.map((v) => v[0] * n[0] + v[1] * n[1]);
+      const qq = q.map((v) => v[0] * n[0] + v[1] * n[1]);
+      if (Math.max(...pp) <= Math.min(...qq) || Math.max(...qq) <= Math.min(...pp)) return false;
+    }
+  }
+  return true;
 }
 const moveBox = (b: Box, dx: number, dy: number, k = 1): Box => ({ x1: dx + b.x1 * k, x2: dx + b.x2 * k, y1: dy + b.y1 * k, y2: dy + b.y2 * k });
 const meets = (a: Box, b: Box, gap = 0) => a.x1 < b.x2 + gap && b.x1 < a.x2 + gap && a.y1 < b.y2 + gap && b.y1 < a.y2 + gap;
@@ -356,17 +383,25 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     return { w, h, cy, angle, slab, inset: BAR.inset * s, box };
   };
   const bangMetric = metric("!");
-  const burstOf = (it: Item) => {
+  const burstOf = (it: Item, fan: readonly number[] = RAY.angles) => {
     const s = it.size;
+    // The burst follows the key word's turn about its ink centre (its own 10 degrees stay screen-relative), so a word tilted
+    // down at its reading end never draws its last letter's edge over the "!".
+    const C: Pt = [0, (it.inkTop + it.inkBottom) / 2];
+    const turned = (q: Pt): Pt => add(C, rotate(sub(q, C), it.rot));
     const bs = BANG.size * s;
     const adv = (bangMetric.advance * bs) / 100;
     const inkTop = (bangMetric.inkTop * bs) / 100;
     const inkBottom = (bangMetric.inkBottom * bs) / 100;
     const boxEdge = it.adv / 2 + PAD_EM * s;
-    const bx = boxEdge + 0.02 * s;
+    let bx = boxEdge + 0.02 * s;
     // Raised as in the sample, or lowered so the "!" stands BANG.over above the word's own ink top.
     const baseline = it.bangLow ? Math.max(BANG.baseline * s, it.inkTop - BANG.over * s - inkTop) : BANG.baseline * s;
-    const anchor: Pt = [side * (bx + PAD_EM * bs + adv / 2), baseline];
+    // Pushed out along the word until the "!" ink clears the word's turned outline: its dot always shows.
+    const wordQuad = quad(rectOf(it), C, C, it.rot);
+    const inkQuad = (x: number) => quad({ x1: -adv / 2, x2: adv / 2, y1: inkTop, y2: inkBottom }, [0, (inkTop + inkBottom) / 2], add(turned([side * (x + PAD_EM * bs + adv / 2), baseline]), [0, (inkTop + inkBottom) / 2]), side * BANG.turn);
+    for (let step = 0; step < 12 && quadsMeet(inkQuad(bx), wordQuad); step++) bx += 0.02 * s;
+    const anchor = turned([side * (bx + PAD_EM * bs + adv / 2), baseline]);
     const turn = side * BANG.turn;
     const e = EDGE_EM * bs;
     const hard = HARD_EM * bs;
@@ -375,8 +410,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const pivot: Pt = [-side * (adv / 2), inkBottom];
     const pivotAt = add(anchor, add(centre, rotate(sub(pivot, centre), turn)));
     const top = baseline - BANG.top * bs;
-    const origin: Pt = [side * (bx + RAY.ox * bs), top + RAY.oy * bs];
-    const rays = RAY.angles.map((a) => {
+    const origin = turned([side * (bx + RAY.ox * bs), top + RAY.oy * bs]);
+    const rays = fan.map((a) => {
       const angle = rtl ? 180 - a : a;
       const start = add(origin, rotate([RAY.r0 * bs, 0], angle));
       const th = RAY.th * bs;
@@ -417,7 +452,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     if (mark === "burst") {
       const b = unionOf([restBox(it), burstOf(it).bangBox]);
       // A number in a right-to-left cue would read "!18" with the burst at its reading end.
-      if (b.x2 - b.x1 > column || (rtl && !/\p{L}/u.test(it.text))) mark = "swipe";
+      if (b.x2 - b.x1 > column || (rtl && !/\p{L}/u.test(it.text)) || CLOSES.test(it.text)) mark = "swipe";
     }
     it.mark = mark;
   }
@@ -504,16 +539,22 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const previous = p.it.word > 0 ? words[p.it.word - 1]!.startMs : Number.NEGATIVE_INFINITY;
     return Math.max(ctx.window.from, Math.min(start, Math.max(start - (p.it.parts === 1 ? APPEAR : APPEAR_STILL), previous)));
   });
-  // The burst's rays that clear every word's rest footprint and every other mark and stay in the lane.
-  const raysKept = new Map<Item, boolean[]>();
+  // The burst's rays: the sample's fan when all three clear every word, mark and the lane, else the first fan swung toward
+  // the free side that does, else the sample's rays that clear when at least two do (one ray reads as a stray dash), else none.
+  type Ray = ReturnType<typeof burstOf>["rays"][number];
+  const raysKept = new Map<Item, Ray[]>();
   for (const p of placed) {
     if (p.it.mark !== "burst") continue;
     const others = placed.flatMap((q) => (q === p ? [] : boxesOf(q.it).map((b) => moveBox(b, q.x, q.y))));
     const own = moveBox(restBox(p.it), p.x, p.y);
-    raysKept.set(p.it, burstOf(p.it).rays.map((ray) => {
+    const clear = (ray: Ray) => {
       const b = moveBox(ray.box, p.x, p.y);
       return !meets(b, own, GAP) && !others.some((o) => meets(b, o, GAP)) && inside(moveBox(b, ox, oy, U));
-    }));
+    };
+    const fans = [RAY.angles, ...SWUNG_FANS].map((fan) => burstOf(p.it, fan).rays);
+    const whole = fans.find((rays) => rays.every(clear));
+    const some = fans[0]!.filter(clear);
+    raysKept.set(p.it, whole ?? (some.length >= 2 ? some : []));
   }
   const nextFrom = placed.map((p, i) => {
     const later = placed.findIndex((q, j) => j > i && q.it.word !== p.it.word);
@@ -560,7 +601,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const mb = markBox(it);
     if (mb) obstacles.push(moveBox(mb, p.x, p.y));
     if (it.mark === "burst") {
-      for (const [n, ray] of burstOf(it).rays.entries()) if (raysKept.get(it)![n]) obstacles.push(moveBox(ray.box, p.x, p.y));
+      for (const ray of raysKept.get(it)!) obstacles.push(moveBox(ray.box, p.x, p.y));
     }
     const pivotAt = add(add(anchorW, C), rotate(sub(pivot, C), it.rot));
     // The slam in the lead, at most ONSET_SCALE on the first spoken frame, then the last of it after the onset.
@@ -606,8 +647,9 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     // The impact shake starts 60% into the punch (the sample's beat), or as a word without a punch appears.
     const shakeStart = pose.motion ? from + 0.6 * (pose.end - from) : from;
     const pos = shaken(pivotW, shakeStart, it.amp, i * 2.3);
-    const x: Frames = [[from, pivotW[0]], ...pos.x.filter(([t]) => t > from)];
-    const y: Frames = [[from, pivotW[1]], ...pos.y.filter(([t]) => t > from)];
+    // The rest point at the entrance, unless the first jolt falls on it.
+    const x: Frames = pos.x[0]![0] <= from ? pos.x : [[from, pivotW[0]], ...pos.x];
+    const y: Frames = pos.y[0]![0] <= from ? pos.y : [[from, pivotW[1]], ...pos.y];
     const sc: Frames = pose.motion ? pose.sc : [[from, 1]];
     const rz: Frames = pose.motion && it.hero ? pose.rz : [[from, it.rot]];
     const track: Track = { x, y, sx: sc, sy: sc, rz };
@@ -673,10 +715,10 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
         { ...bang, id: `${ctx.id}:w${it.word}bang0`, z: 4, fill: edge, stroke: { widthPx: burst.e * U, colour: edge }, origin: { dx: origin.dx - hard, dy: origin.dy - hard } },
         { ...bang, id: `${ctx.id}:w${it.word}bang`, z: 5, fill: hi, stroke: { widthPx: burst.e * U, colour: edge }, origin },
       );
-      burst.rays.forEach((ray, n) => {
-        if (!raysKept.get(it)![n]) return;
+      // Rays with two painted frames before the cue leaves; never exactly one.
+      const timed = raysKept.get(it)!.filter((_, n) => paintedFrameCount(hs + (90 + 28 * n) * f, to, fps) >= 2);
+      (timed.length >= 2 ? timed : []).forEach((ray, n) => {
         const start = hs + (90 + 28 * n) * f;
-        if (paintedFrameCount(start, to, fps) < 2) return;
         const dur = 120 * f;
         const still = paintedFrameCount(start, start + dur, fps) < 3;
         const grow: Frames = still ? [[start, 1]] : [[start, 0.02], [start + dur, 1, "outExpo"]];
