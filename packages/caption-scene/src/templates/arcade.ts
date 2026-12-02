@@ -41,10 +41,17 @@ import { galleryScene } from "./gallery-layout";
  *   visible change, many keyframes). The hot core is the core colour tinted 10% toward the tube, flashing to the core colour.
  * - **Arrow** outline is drawn as a round-joined stroke (libass shapes have no mitred joins); the arrow mirrors for right to left
  *   text, as does the frame's draw direction.
- * - **One-frame words** (70 ms words at 24/25 fps) keep their tube as a still word part (`w<n>l8x`) so the core is never bare.
+ * - **A dark edge** (Sol's port review): an opaque band of the dark glass colour 0.04 em outside the tube, under it and over the
+ *   glows, on every word. The sample relied on dark footage; on a bright room the light core, saturated tube and coloured glow
+ *   had no dark contour. The edge is part of the word, never an element, so hiding the glow, frame or arrow keeps it; its reach
+ *   counts in the fit, the row gaps and the frame's clearance.
+ * - **One-frame words** (70 ms words at 24/25 fps) keep their edge and tube as still word parts (`w<n>l9x`, `w<n>l8x`) so the core
+ *   is never bare.
  *
  * Colours: core (primary) on every word and the arrow; the four neon tubes are accent, highlight and two extra colours, in turn
- * by cue. A tube or core that does not reach 3:1 against the dark glass falls back to the style's own colour for that slot.
+ * by cue. A tube or core that does not reach 3:1 against the dark glass falls back to the style's own colour for that slot; the
+ * resting core's 10% tube tint is dropped when the tinted colour would not reach 3:1, and the click's flash is drawn only when
+ * every step of it does.
  */
 
 export const ARCADE_DEMO: DemoScript = {
@@ -86,6 +93,10 @@ const ARROW_LIFT = 50;
 
 /** Tube outline reach, glow strokes and blurs, em. */
 const TUBE = 0.065;
+/** The dark edge: an opaque glass-coloured band this far outside the tube (em), so the neon reads on bright footage. */
+const EDGE = 0.04;
+/** The whole stroked footprint outside the glyph: what fits, clears and frames. */
+const OUTER = TUBE + EDGE;
 const NEAR_STROKE = 0.06;
 const FAR_STROKE = 0.11;
 const NEAR_BLUR = 0.065;
@@ -293,7 +304,9 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
   ] as const;
   const [chosen, fallback] = neons[cue.index % neons.length]!;
   const tube = reads(chosen, GLASS) ? chosen : fallback;
-  const hot = mixColour(core, tube, HOT_TINT);
+  // The resting core is tinted toward the tube, unless the tint would no longer read on the glass.
+  const tinted = mixColour(core, tube, HOT_TINT);
+  const hot = reads(tinted, GLASS) ? tinted : core;
   const dimCore = mixColour(tube, GLASS, DIM_CORE);
   // The click flashes the hot core to the core colour only when every colour on the way reads on the glass.
   let flashReads = true;
@@ -317,7 +330,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
   const decorated = heroes.at(-1) ?? -1;
   const noHero = heroes.length === 0;
   /** The stroked footprint per type px. */
-  const footPx = (text: string) => metric(text).advance / 100 + 2 * TUBE;
+  const footPx = (text: string) => metric(text).advance / 100 + 2 * OUTER;
   const cellOf = (word: number, part: number, parts: number, text: string, size: number): Cell => {
     const m = metric(text);
     return { word, part, parts, text, hero: words[word]!.role === "hero", size, adv: (m.advance * size) / 100, top: (m.inkTop * size) / 100, bottom: (m.inkBottom * size) / 100 };
@@ -339,7 +352,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
       if (row) out.push(row);
       return out;
     };
-    const room = (column / size - 2 * TUBE) * 100;
+    const room = (column / size - 2 * OUTER) * 100;
     const count = Math.min(cap, split(room).length);
     let lo = 0;
     let hi = Math.max(room, metric(text).advance + 1);
@@ -380,7 +393,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
     const flush = () => {
       if (!run.length) return;
       const size = Math.max(...run.map((cell) => cell.size));
-      const split = big ? [run.map((_, at) => at)] : balancedRows(run.map((cell) => cell.adv), WORD_GAP * size, column - 2 * TUBE * size);
+      const split = big ? [run.map((_, at) => at)] : balancedRows(run.map((cell) => cell.adv), WORD_GAP * size, column - 2 * OUTER * size);
       for (const row of split) rows.push(row.map((at) => run[at]!));
       ordinaryRows += split.length;
       run = [];
@@ -403,7 +416,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
   const big = noHero ? plan(1, partCap, true) : null;
   if (big && big.cells.every((cell) => cell.parts === 1)) {
     // One row at the large size, shrunk to fit the column but never under the several-row size.
-    const width = big.cells.reduce((sum, cell) => sum + cell.adv, 0) + WORD_GAP * BIG * (big.cells.length - 1) + 2 * TUBE * BIG;
+    const width = big.cells.reduce((sum, cell) => sum + cell.adv, 0) + WORD_GAP * BIG * (big.cells.length - 1) + 2 * OUTER * BIG;
     const k = Math.min(1, column / width);
     if (BIG * k >= SOLO) {
       chosenPlan = plan(k, partCap, true);
@@ -427,7 +440,9 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
     chosenPlan = plan(chosenScale, partCap, false);
   }
   const { cells, rows } = chosenPlan;
-  const glowLayers = cells.length * 6 + DECOR_PIECES <= BUDGET ? 2 : cells.length * 5 + DECOR_PIECES <= BUDGET ? 1 : 0;
+  // Each cell draws an edge, a tube and a core (and a look adds two): glow layers go first when the cue is crowded.
+  const perCell = 5;
+  const glowLayers = cells.length * (perCell + 2) + DECOR_PIECES <= BUDGET ? 2 : cells.length * (perCell + 1) + DECOR_PIECES <= BUDGET ? 1 : 0;
 
   // Decorations of the last key word: frame on every other key-word cue, the arrow on each.
   const framed = decorated >= 0 && heroCuesBefore(input.cues)[index]! % 2 === 0;
@@ -455,15 +470,15 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
       const intoHero = r === firstHeroRow;
       let gap = BOX_BELOW * prev.size + (intoHero ? HERO_GAP : ROW_GAP) * chosenScale + (BOX_ABOVE - 0.625) * info.size;
       if (intoHero) {
-        const growth = ((CLICK_SCALE - 1) / 2) * (heroInk(r) + 2 * TUBE * info.size);
+        const growth = ((CLICK_SCALE - 1) / 2) * (heroInk(r) + 2 * OUTER * info.size);
         const pad = framed ? FRAME_CLEAR + FRAME_T + FRAME_GLOW_PAD : 0;
-        gap = Math.max(gap, TUBE * prev.size + DECOR_CLEAR + pad + growth + TUBE * info.size);
+        gap = Math.max(gap, OUTER * prev.size + DECOR_CLEAR + pad + growth + OUTER * info.size);
       }
       if (r === lastHeroRow + 1) {
         const prevRow = r - 1;
-        const growth = ((CLICK_SCALE - 1) / 2) * (heroInk(prevRow) + 2 * TUBE * prev.size);
-        const under = (framed ? FRAME_CLEAR + FRAME_T : 0) + growth + TUBE * prev.size;
-        gap = Math.max(gap, under + ARROW_CLEAR + arrowH + ARROW_PRESS + DECOR_CLEAR + TUBE * info.size);
+        const growth = ((CLICK_SCALE - 1) / 2) * (heroInk(prevRow) + 2 * OUTER * prev.size);
+        const under = (framed ? FRAME_CLEAR + FRAME_T : 0) + growth + OUTER * prev.size;
+        gap = Math.max(gap, under + ARROW_CLEAR + arrowH + ARROW_PRESS + DECOR_CLEAR + OUTER * info.size);
       }
       baseline += prev.below + gap + info.above;
     }
@@ -478,9 +493,9 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
   });
   placed.sort((a, b) => a.word - b.word || a.part - b.part);
   const lastRow = rowInfo.length - 1;
-  const spanTop = Math.min(-BOX_ABOVE * rowInfo[0]!.size, -rowInfo[0]!.above - TUBE * rowInfo[0]!.size);
+  const spanTop = Math.min(-BOX_ABOVE * rowInfo[0]!.size, -rowInfo[0]!.above - OUTER * rowInfo[0]!.size);
   const lastBaseline = placed.reduce((most, cell) => Math.max(most, cell.baseline), 0);
-  const spanBottom = lastBaseline + Math.max(BOX_BELOW * rowInfo[lastRow]!.size, rowInfo[lastRow]!.below + TUBE * rowInfo[lastRow]!.size);
+  const spanBottom = lastBaseline + Math.max(BOX_BELOW * rowInfo[lastRow]!.size, rowInfo[lastRow]!.below + OUTER * rowInfo[lastRow]!.size);
   const arrowBelowLast = decorated >= 0 && lastHeroRow === lastRow;
   const cx = space.x(540);
   const top = space.y(1290) - ((spanTop + spanBottom) / 2 + (arrowBelowLast ? ARROW_LIFT * chosenScale : 0)) * u;
@@ -539,10 +554,10 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
   const heroCells = placed.filter((cell) => cell.word === decorated);
   const heroBox = heroCells.length
     ? {
-        x1: Math.min(...heroCells.map((cell) => cell.x - cell.adv / 2 - TUBE * cell.size)),
-        x2: Math.max(...heroCells.map((cell) => cell.x + cell.adv / 2 + TUBE * cell.size)),
-        y1: Math.min(...heroCells.map((cell) => cell.baseline + cell.top - TUBE * cell.size)),
-        y2: Math.max(...heroCells.map((cell) => cell.baseline + cell.bottom + TUBE * cell.size)),
+        x1: Math.min(...heroCells.map((cell) => cell.x - cell.adv / 2 - OUTER * cell.size)),
+        x2: Math.max(...heroCells.map((cell) => cell.x + cell.adv / 2 + OUTER * cell.size)),
+        y1: Math.min(...heroCells.map((cell) => cell.baseline + cell.top - OUTER * cell.size)),
+        y2: Math.max(...heroCells.map((cell) => cell.baseline + cell.bottom + OUTER * cell.size)),
       }
     : null;
   const heroCentre = heroBox ? { x: (heroBox.x1 + heroBox.x2) / 2, y: (heroBox.y1 + heroBox.y2) / 2 } : null;
@@ -566,6 +581,7 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
     });
     if (oneFrame) {
       // A word that paints once: tube and core lit and still, the tube named as a part of the word so it is never dropped.
+      pieces.push(text(`${ctx.id}:w${cell.word}l${90 + cell.part}`, 4, GLASS, {}, { copy: true, stroke: { widthPx: OUTER * size * u, colour: GLASS } }));
       pieces.push(text(`${ctx.id}:w${cell.word}l${80 + cell.part}`, 5, tube, {}, { copy: true, stroke: { widthPx: TUBE * size * u, colour: tube } }));
       pieces.push(text(faceId, 6, hot, {}, {}));
       continue;
@@ -587,6 +603,8 @@ export const arcadeProgram = galleryScene("arcade", 1290, (ctx) => {
       const o = stepped(segments, (segment, t) => Math.min(1, 0.95 * glowOf(segment, t)), glowEdges, GLOW_TOLERANCE);
       pieces.push(text(`${faceId}near`, 2, tube, { o }, { element: element("glow"), copy: true, stroke: { widthPx: NEAR_STROKE * size * u, colour: tube }, track: { ...base, o, blur: [[from, NEAR_BLUR * size * u]] } }));
     }
+    // The dark edge stays opaque through dark glass and exit: the backing that carries the neon on any footage.
+    pieces.push(text(`${faceId}edge`, 4, GLASS, {}, { copy: true, stroke: { widthPx: OUTER * size * u, colour: GLASS } }));
     const tubeO = stepped(segments, (segment) => (segment.lit ? 1 : DARK_TUBE_O), edges, 0.01);
     pieces.push(text(`${faceId}tube`, 5, tube, tubeO.length > 1 ? { o: tubeO } : {}, { copy: true, stroke: { widthPx: TUBE * size * u, colour: tube } }));
     // The core: hot while lit (flashing to the core colour on the click), dimmed toward the tube in dark glass.

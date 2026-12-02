@@ -36,8 +36,8 @@ const faces = (pieces: readonly Piece[], cue: number) =>
     const m = faceRe.exec(piece.id);
     return piece.kind === "text" && m !== null && Number(m[3] ?? 0) < 80 && cueOf(piece) === cue;
   });
-/** The stroked tube of a word (its widest readable ink), `w<n>[l<p>]tube` or a one-frame `w<n>l8x`. */
-const isTube = (piece: Piece) => /tube$/.test(piece.id) && !/bar\d/.test(piece.id) || (faceRe.test(piece.id) && Number(faceRe.exec(piece.id)![3] ?? 0) >= 80);
+/** The dark edge of a word (its widest ink), `w<n>[l<p>]edge` or a one-frame `w<n>l9x`. */
+const isTube = (piece: Piece) => /edge$/.test(piece.id) || (faceRe.test(piece.id) && Number(faceRe.exec(piece.id)![3] ?? 0) >= 90);
 const isDecoration = (piece: Piece) => /:w\d+(bar\d|arrow)/.test(piece.id);
 const box = (piece: Piece, t: number, measure: Measure = scriptMeasure) => (evaluatePiece(piece, t).visible ? pieceBounds(piece, t, measure) : null);
 const meets = (a: Box, b: Box) => a.x1 + 0.5 < b.x2 && b.x1 + 0.5 < a.x2 && a.y1 + 0.5 < b.y2 && b.y1 + 0.5 < a.y2;
@@ -265,6 +265,28 @@ describe("arcade colours", () => {
     expect(arrow.kind === "shape" && arrow.fill?.colour).toBe("#FFFFFF");
   });
 
+  test("a core whose tube tint would not read on the glass rests untinted, and every drawn core colour reads (#C60000 core)", () => {
+    const { cues } = demoCues(ARCADE_DEMO);
+    const pieces = arcadeProgram.build(input(cues, { colours: { ...COLOURS, primary: "#C60000" } })).pieces;
+    expect(captionColourContrast("#C60000", GLASS)).toBeGreaterThanOrEqual(3);
+    let drawn = 0;
+    for (const piece of pieces) {
+      const core = faceRe.test(piece.id) && piece.kind === "text" && Number(faceRe.exec(piece.id)![3] ?? 0) < 80;
+      const bar = /bar\dcore$/.test(piece.id) || /:w\d+arrow$/.test(piece.id);
+      if (!core && !bar) continue;
+      const cue = cues[cueOf(piece)]!;
+      const live = exportFrameTimes(Math.max(piece.fromMs, cue.words[0]!.startMs), Math.max(...cue.words.map((word) => word.endMs)) + 150, 30);
+      for (const t of live) {
+        if (t >= piece.toMs || t < piece.fromMs) continue;
+        const word = cue.words[Number(/:w(\d+)/.exec(piece.id)![1])]!;
+        if (core && t < exportFrameAtOrAfter(word.startMs, 30)) continue;
+        drawn++;
+        expect(captionColourContrast(evaluatePiece(piece, t).colour, GLASS), `${piece.id} at ${t}: ${evaluatePiece(piece, t).colour}`).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(drawn).toBeGreaterThan(100);
+  });
+
   test("a brand neon that reads on the glass is used as it is, and the core flash reads at every step", () => {
     const { cues, pieces } = build(["it:m starts:b now:h@400", "and:m then:b more:h@400"], undefined, { colours: { primary: "#F4F4F4", highlight: "#39FF14", accent: "#FFB000", shadow: "#000000" } });
     expect((pieces.find((piece) => piece.id === "arcade:0:w1tube") as TextPiece).fill).toBe("#FFB000");
@@ -279,6 +301,23 @@ describe("arcade colours", () => {
     }
   });
 
+  test("every word keeps an opaque dark edge outside its tube, also with every element hidden", () => {
+    const { cues } = demoCues(ARCADE_DEMO);
+    for (const hidden of [[], ["glow", "frame", "arrow"]]) {
+      const pieces = arcadeProgram.build(input(cues, { hidden })).pieces;
+      for (const core of pieces.filter((piece): piece is TextPiece => piece.kind === "text" && faceRe.test(piece.id) && Number(faceRe.exec(piece.id)![3] ?? 0) < 80)) {
+        const edge = pieces.find((piece) => piece.id === `${core.id}edge`) as TextPiece;
+        const tube = pieces.find((piece) => piece.id === `${core.id}tube`) as TextPiece;
+        expect(edge.fill).toBe(GLASS);
+        expect(edge.stroke!.colour).toBe(GLASS);
+        expect(edge.stroke!.widthPx).toBeGreaterThan(tube.stroke!.widthPx * 1.5);
+        expect(edge.z).toBeLessThan(tube.z);
+        expect(edge.element).toBeUndefined();
+        expect(edge.track.o).toBeUndefined();
+      }
+    }
+  });
+
   test("the two extra neon colours take the third and fourth cues", () => {
     const { pieces } = build(["a:b", "b:b", "c:b", "d:b"], undefined, { colours: { ...COLOURS, extra: { neon3: "#FFEE00", neon4: "#00FF88" } } });
     expect((pieces.find((piece) => piece.id === "arcade:2:w0tube") as TextPiece).fill).toBe("#FFEE00");
@@ -289,13 +328,13 @@ describe("arcade colours", () => {
 describe("arcade review checks", () => {
   /** The readable ink of a word part (core or tube), or null for decorations, glows and other parts. */
   const partOf = (piece: Piece) => {
-    const m = /^arcade:(\d+):w(\d+)(?:l(\d+))?(tube)?$/.exec(piece.id);
+    const m = /^arcade:(\d+):w(\d+)(?:l(\d+))?(edge)?$/.exec(piece.id);
     if (!m) return null;
     const part = Number(m[3] ?? 0);
-    return `${m[1]}:${m[2]}:${part >= 80 ? part - 80 : part}`;
+    return `${m[1]}:${m[2]}:${part >= 90 ? part - 90 : part}`;
   };
 
-  test("no word's tube touches another word's, nor any frame bar or arrow, on any frame: entrance, click and exit", () => {
+  test("no word's dark edge touches another word's, nor any frame bar or arrow, on any frame: entrance, click and exit", () => {
     const fixtures = [
       build(["it's:b time:b to:m say:h@420", "that's:b fine.:h@380", "it:m starts:b when:m you:m press:h@480", "consistency:h@500 beats:b talent:b", "so:h@400 much:b more:h@500"]),
       build(["inch:b matte:h@400 display:h@420 glare:b", "display:b glare:b बहुत:h@420"], "hi"),
@@ -305,7 +344,7 @@ describe("arcade review checks", () => {
     for (const { cues, pieces } of fixtures) {
       for (const cue of cues) {
         const own = pieces.filter((piece) => cueOf(piece) === cue.index);
-        const tubes = own.filter((piece) => /tube$/.test(piece.id) && !/bar\d/.test(piece.id));
+        const tubes = own.filter((piece) => /edge$/.test(piece.id));
         const decorations = own.filter(isDecoration).filter((piece) => !/glow$/.test(piece.id));
         const end = Math.max(...own.map((piece) => piece.toMs));
         for (const t of exportFrameTimes(cue.words[0]!.startMs - 100, end, 30)) {
@@ -345,12 +384,12 @@ describe("arcade review checks", () => {
             if (!box(core, t, fakeMeasure)) continue;
             painted++;
             const key = core.id.replace(/l\d+$/, "");
-            const tube = built.some((piece) => piece !== core && piece.kind === "text" && piece.stroke && piece.z < core.z && piece.id.startsWith(key) && box(piece, t, fakeMeasure) !== null);
-            if (!tube) bare++;
+            const under = (colour: string) => built.some((piece) => piece !== core && piece.kind === "text" && piece.stroke?.colour === colour && piece.z < core.z && piece.id.startsWith(key) && box(piece, t, fakeMeasure) !== null);
+            if (!under(GLASS) || !under(COLOURS.accent) && !under(COLOURS.highlight) && !under("#FF8A14") && !under("#A64BFF")) bare++;
           }
         }
         expect(painted).toBeGreaterThan(0);
-        expect(bare, `${fps} fps: cores painted without their tube`).toBe(0);
+        expect(bare, `${fps} fps: cores painted without their dark edge and tube`).toBe(0);
       }
     }
   });
