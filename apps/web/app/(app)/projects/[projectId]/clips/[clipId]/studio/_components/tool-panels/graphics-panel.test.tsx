@@ -42,6 +42,8 @@ mock.module("../motion-graphic-scene", () => ({
     return captionsMeasurable ? captionReachBand(input, { scene: () => null, block: () => null }) : null;
   },
   motionGraphicPrograms: { peek: () => null, load: async () => ({}) },
+  // Programs not loaded: a selection seeks to the graphic's first visible frame (the settled hold has its own suite).
+  motionGraphicHoldNow: () => null,
   motionGraphicRestBoxNow: (graphic: StudioMotionGraphic, canvas: { width: number; height: number }) =>
     restBoxes ? { x1: 0, x2: canvas.width, y1: ((graphic.centerY - 10) / 100) * canvas.height, y2: ((graphic.centerY + 10) / 100) * canvas.height } : null,
 }));

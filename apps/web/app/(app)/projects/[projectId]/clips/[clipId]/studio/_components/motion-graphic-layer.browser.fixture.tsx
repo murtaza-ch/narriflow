@@ -32,6 +32,7 @@ const studio = {
   removeMotionGraphic: mock((_id: string) => {}),
   seekTo: mock((_t: number) => {}),
   playhead: 1,
+  isPlaying: false,
   playbackClock: { getSnapshot: () => studio.playhead, subscribe: () => () => {} },
   ...identity,
   editedTimeMap: { editedDurationSec: 60 },
@@ -78,6 +79,7 @@ afterEach(async () => {
   studio.studioEdits = studioEditsSchema.parse({});
   studio.selectedMotionGraphicId = null;
   studio.playhead = 1;
+  studio.isPlaying = false;
   for (const fn of [studio.setStudioEdits, studio.endCoalesce, studio.selectMotionGraphic, studio.removeMotionGraphic, studio.seekTo]) fn.mockReset();
 });
 afterAll(() => browser.happyDOM.abort());
@@ -101,11 +103,13 @@ function planLayers(): CompositionMotionGraphicVisualLayer[] {
 }
 
 let insertedScenes: CompositionActiveRange[] = [];
+/** The preview area: the mount's container. */
+const bounds: { current: HTMLElement | null } = { current: null };
 
 function render() {
   root?.render(
     <ChakraProvider value={system}>
-      <StudioMotionGraphics layers={planLayers()} insertedScenes={insertedScenes} canvas={CANVAS} scale={SCALE} currentTime={studio.playhead} boundsRef={{ current: null }} />
+      <StudioMotionGraphics layers={planLayers()} insertedScenes={insertedScenes} canvas={CANVAS} scale={SCALE} currentTime={studio.playhead} boundsRef={bounds} />
     </ChakraProvider>,
   );
 }
@@ -113,6 +117,7 @@ function render() {
 async function mount() {
   const container = browser.document.createElement("div");
   browser.document.body.append(container);
+  bounds.current = container as unknown as HTMLElement;
   root = createRoot(container as unknown as HTMLElement);
   await act(async () => render());
   return container;
@@ -124,6 +129,8 @@ async function rerender() {
 
 const hit = (container: Element, id: string) => container.querySelector(`[data-motion-graphic-hit="${id}"]`) as unknown as HTMLElement | null;
 const frame = (container: Element) => container.querySelector("[data-motion-graphic-frame]") as unknown as HTMLElement | null;
+const outline = (container: Element, id: string) => container.querySelector(`[data-motion-graphic-outline="${id}"]`) as unknown as HTMLElement | null;
+const grips = (container: Element) => container.querySelectorAll("[data-motion-graphic-grip]");
 const toolbar = () => browser.document.querySelector('[role="toolbar"][aria-label="Motion graphic"]') as unknown as HTMLElement | null;
 
 function pointer(type: string, init: { clientX: number; clientY: number; pointerId?: number }) {
@@ -131,6 +138,14 @@ function pointer(type: string, init: { clientX: number; clientY: number; pointer
   const event = new browser.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: type === "pointerup" ? 0 : 1, ...rest });
   Object.defineProperty(event, "pointerId", { value: pointerId });
   return event;
+}
+
+/** A click on the graphic on the canvas (press and release without moving). */
+async function press(container: Element, id: string) {
+  await act(async () => {
+    hit(container, id)!.dispatchEvent(pointer("pointerdown", { clientX: 135, clientY: 192 }));
+    browser.dispatchEvent(pointer("pointerup", { clientX: 135, clientY: 192 }));
+  });
 }
 
 /** Replays every write in order, as the Studio store would. */
@@ -203,14 +218,84 @@ test("a press selects without writing; the selection shows a frame with four gri
   expect(toolbar()?.textContent).toContain("Duplicate");
   expect(toolbar()?.textContent).toContain("Delete");
 
-  // Selecting the other graphic moves the frame; clearing the selection removes it.
+  // Selecting the other graphic elsewhere (the timeline, the panel) only outlines it; clearing the selection removes the frame.
   studio.selectedMotionGraphicId = "b";
   await rerender();
-  expect(frame(container)?.dataset.motionGraphicFrame).toBe("b");
+  expect(frame(container)).toBeNull();
+  expect(toolbar()).toBeNull();
+  expect(outline(container, "b")).not.toBeNull();
   studio.selectedMotionGraphicId = null;
   await rerender();
   expect(frame(container)).toBeNull();
   expect(toolbar()).toBeNull();
+  expect(outline(container, "b")).toBeNull();
+});
+
+test("a graphic selected from the timeline or the panel is outlined; a click on the canvas shows the grips and the toolbar", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4 }]);
+  studio.selectedMotionGraphicId = "a";
+  const container = await mount();
+  expect(outline(container, "a")).not.toBeNull();
+  expect(frame(container)).toBeNull();
+  expect(grips(container)).toHaveLength(0);
+  expect(toolbar()).toBeNull();
+  expect(hit(container, "a")!.getAttribute("aria-pressed")).toBe("true");
+
+  await press(container, "a");
+  expect(frame(container)?.dataset.motionGraphicFrame).toBe("a");
+  expect(grips(container)).toHaveLength(4);
+  expect(toolbar()?.textContent).toContain("Duplicate");
+  // The frame replaces the outline.
+  expect(outline(container, "a")).toBeNull();
+  expect(studio.seekTo).not.toHaveBeenCalled();
+});
+
+test("hovering an unselected graphic outlines it, and nothing more", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4 }]);
+  const container = await mount();
+  expect(outline(container, "a")).toBeNull();
+  await act(async () => {
+    hit(container, "a")!.dispatchEvent(new browser.MouseEvent("pointerover", { bubbles: true }));
+    hit(container, "a")!.dispatchEvent(new browser.MouseEvent("pointerenter", { bubbles: false }));
+  });
+  expect(outline(container, "a")).not.toBeNull();
+  expect(frame(container)).toBeNull();
+  expect(toolbar()).toBeNull();
+  await act(async () => {
+    hit(container, "a")!.dispatchEvent(new browser.MouseEvent("pointerout", { bubbles: true }));
+    hit(container, "a")!.dispatchEvent(new browser.MouseEvent("pointerleave", { bubbles: false }));
+  });
+  expect(outline(container, "a")).toBeNull();
+});
+
+test("a press on empty preview space, or losing the selection, ends the canvas-active state", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4 }]);
+  studio.selectedMotionGraphicId = "a";
+  const container = await mount();
+  await press(container, "a");
+  expect(toolbar()).not.toBeNull();
+  // A press on a grip or the toolbar keeps it.
+  await act(async () => {
+    container.querySelector('[data-motion-graphic-grip="ne"]')!.dispatchEvent(pointer("pointerdown", { clientX: 200, clientY: 100 }));
+    browser.dispatchEvent(pointer("pointerup", { clientX: 200, clientY: 100 }));
+  });
+  expect(frame(container)).not.toBeNull();
+  // Empty preview space: the graphic stays selected (outlined), the grips and the toolbar go.
+  await act(async () => {
+    container.dispatchEvent(pointer("pointerdown", { clientX: 10, clientY: 470 }));
+  });
+  expect(frame(container)).toBeNull();
+  expect(toolbar()).toBeNull();
+  expect(outline(container, "a")).not.toBeNull();
+  // Pressed again, then deselected (Escape, a click on the background): selecting it again from the timeline only outlines it.
+  await press(container, "a");
+  expect(frame(container)).not.toBeNull();
+  studio.selectedMotionGraphicId = null;
+  await rerender();
+  studio.selectedMotionGraphicId = "a";
+  await rerender();
+  expect(frame(container)).toBeNull();
+  expect(outline(container, "a")).not.toBeNull();
 });
 
 test("Enter on a focused graphic selects it without reaching the Studio's shortcuts", async () => {
@@ -224,6 +309,10 @@ test("Enter on a focused graphic selects it without reaching the Studio's shortc
   browser.removeEventListener("keydown", onWindow);
   expect(studio.selectMotionGraphic).toHaveBeenCalledWith("a");
   expect(onWindow).not.toHaveBeenCalled();
+  // Like a click, the key makes it active on the canvas.
+  studio.selectedMotionGraphicId = "a";
+  await rerender();
+  expect(frame(container)?.dataset.motionGraphicFrame).toBe("a");
 });
 
 test("dragging moves the centre as one write and one undo step, drawn live from a draft", async () => {
@@ -266,6 +355,7 @@ test("a corner grip scales about the centre as one write", async () => {
   seed([{ id: "a", startSec: 0, endSec: 4 }]);
   studio.selectedMotionGraphicId = "a";
   const container = await mount();
+  await press(container, "a");
   const grip = container.querySelector('[data-motion-graphic-grip="se"]') as unknown as HTMLElement;
   // The centre is at (135, 192) on screen: twice as far from it doubles the scale.
   await act(async () => {
@@ -282,7 +372,8 @@ test("a corner grip scales about the centre as one write", async () => {
 test("the toolbar duplicates and deletes the selected graphic", async () => {
   seed([{ id: "a", startSec: 0, endSec: 4 }]);
   studio.selectedMotionGraphicId = "a";
-  await mount();
+  const container = await mount();
+  await press(container, "a");
   const button = (label: string) => [...toolbar()!.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes(label)) as unknown as HTMLElement;
   await act(async () => button("Duplicate").click());
   await until(() => edited().motionGraphics.length === 2);
@@ -290,8 +381,34 @@ test("the toolbar duplicates and deletes the selected graphic", async () => {
   expect(copies).toHaveLength(2);
   expect(copies[1]).toMatchObject({ templateId: "big-number-classic", startSec: 4, endSec: 8 });
   expect(studio.selectMotionGraphic).toHaveBeenCalledWith(copies[1]!.id);
+  // Paused, the copy (4–8 s, hidden at its first frame while its intro starts) is shown settled, not at 4 s.
+  expect(studio.seekTo).toHaveBeenCalledTimes(1);
+  const shown = studio.seekTo.mock.calls[0]![0];
+  expect(shown).toBeGreaterThan(4);
+  expect(shown).toBeLessThan(8);
   await act(async () => button("Delete").click());
   expect(studio.removeMotionGraphic).toHaveBeenCalledWith("a");
+});
+
+test("a duplicate leaves a paused playhead already inside its settled hold, and seeks to its first frame while playing", async () => {
+  seed([{ id: "a", startSec: 0, endSec: 4 }]);
+  studio.selectedMotionGraphicId = "a";
+  const container = await mount();
+  await press(container, "a");
+  const duplicate = () => [...toolbar()!.querySelectorAll("button")].find((candidate) => candidate.textContent?.includes("Duplicate")) as unknown as HTMLElement;
+  // The copy runs 4–8 s; at 6 s it is settled.
+  studio.playhead = 6;
+  await act(async () => duplicate().click());
+  await until(() => edited().motionGraphics.length === 2);
+  expect(studio.seekTo).not.toHaveBeenCalled();
+  // Playing: unchanged, the playhead goes to the copy's first frame.
+  studio.playhead = 1;
+  studio.isPlaying = true;
+  studio.setStudioEdits.mockReset();
+  await rerender();
+  await act(async () => duplicate().click());
+  await until(() => edited().motionGraphics.length === 2);
+  expect(studio.seekTo).toHaveBeenCalledWith(4);
 });
 
 // ─── Review fixes (review-05.md) ─────────────────────────────────────────────

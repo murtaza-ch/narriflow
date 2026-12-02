@@ -21,6 +21,7 @@ import type { BrandFontChoice } from "@/app/(app)/brand-kit/_components/brand-fo
 import { captionBlockLayoutNow } from "./caption-block-painter";
 import { type CanvasBand, captionReachBand, captionReachSceneInput } from "./caption-reach";
 import { canvasMeasure, type MeasuredScene, peekCaptionScene, withSceneUploads } from "./caption-scene-painter";
+import { type MotionGraphicHold, motionGraphicHold, type TimeRange } from "./motion-graphic-hold";
 
 type MotionGraphicsModule = typeof import("@narriflow/motion-graphics");
 
@@ -134,6 +135,28 @@ export function motionGraphicRestBoxNow(graphic: StudioMotionGraphic, canvas: Mo
   } catch (error) {
     // Placement is a convenience: a graphic that cannot be measured is added at its default place.
     console.warn(JSON.stringify({ level: "warn", message: "motion graphic rest box failed", templateId: graphic.templateId, error: error instanceof Error ? error.message : String(error) }));
+    return null;
+  }
+}
+
+/**
+ * The settled hold of `graphic` (`motionGraphicHold`), right now: built as the canvas builds it, over its plan window on
+ * the composition clock (`visible` runs from its first range to its last; the gaps between them are its inserted
+ * scenes, where nothing is drawn). Null when the family programs have not loaded yet, the template has no program, or
+ * nothing is ever drawn. Synchronous: it measures with the faces that have loaded, and never waits for one.
+ */
+export function motionGraphicHoldNow(graphic: StudioMotionGraphic, visible: readonly TimeRange[], canvas: MotionGraphicCanvasSize, programs: MotionGraphicsModule | null = motionGraphicPrograms.peek()): MotionGraphicHold | null {
+  const first = visible[0];
+  const last = visible.at(-1);
+  if (!programs || !first || !last) return null;
+  const fromMs = Math.round(first.startSec * 1000);
+  const toMs = Math.round(last.endSec * 1000);
+  try {
+    const built = programs.buildMotionGraphic(graphic, { canvas, measure: memoMeasure(canvasMeasure(null, null)), fromMs, toMs, zBase: 0, language: null });
+    return built ? motionGraphicHold(built.pieces, { startSec: fromMs / 1000, endSec: toMs / 1000 }, visible) : null;
+  } catch (error) {
+    // Showing the settled pose is a convenience: a graphic that cannot be built is shown from its first visible frame.
+    console.warn(JSON.stringify({ level: "warn", message: "motion graphic hold failed", templateId: graphic.templateId, error: error instanceof Error ? error.message : String(error) }));
     return null;
   }
 }

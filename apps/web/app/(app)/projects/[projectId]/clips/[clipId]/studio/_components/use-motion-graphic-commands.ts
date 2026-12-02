@@ -15,7 +15,8 @@ import { useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fon
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
-import { captionReachNow, motionGraphicRestBoxNow } from "./motion-graphic-scene";
+import { motionGraphicHoldSeek } from "./motion-graphic-hold";
+import { captionReachNow, motionGraphicHoldNow, motionGraphicRestBoxNow } from "./motion-graphic-scene";
 import {
   MAX_MOTION_GRAPHICS,
   type MotionGraphicPatch,
@@ -40,6 +41,12 @@ export type MotionGraphicInsertOutcome =
   | { kind: "full" }
   | { kind: "unavailable" };
 
+/** The previewed target's canvas (canvas px). */
+function canvasOf(aspectRatio: string): { width: number; height: number } {
+  const option = clipAspectRatioOptions.find((candidate) => candidate.value === aspectRatio) ?? clipAspectRatioOptions[0]!;
+  return { width: option.width, height: option.height };
+}
+
 const fullToast = () => toaster.create({ type: "info", title: `A clip holds up to ${MAX_MOTION_GRAPHICS} motion graphics`, description: "Delete one to add another." });
 
 export function useMotionGraphicCommands() {
@@ -60,9 +67,10 @@ export function useMotionGraphicCommands() {
     captionLayers,
     captionSceneCuts,
     aspectRatio,
+    isPlaying,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio", "isPlaying",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -87,13 +95,21 @@ export function useMotionGraphicCommands() {
     [setStudioEdits],
   );
 
-  /** Seeks to the graphic's first visible frame unless the playhead already shows it (inserted scenes hide it). */
+  /**
+   * Brings the graphic on screen. Paused, the playhead moves into its settled hold (`motionGraphicHoldNow`) unless it is
+   * already there, so a selection never frames an empty canvas: every graphic starts hidden, its intro beginning at its
+   * first frame. While playing, or before the programs have loaded, it seeks to the graphic's first visible frame unless
+   * the playhead already shows it (inserted scenes hide it).
+   */
   const show = useCallback(
-    (graphic: Pick<StudioMotionGraphic, "startSec" | "endSec">) => {
-      const target = textLayerSeekTarget(baseEditedRangeToComposite(graphic.startSec, graphic.endSec), playbackClock.getSnapshot());
+    (graphic: StudioMotionGraphic) => {
+      const visible = baseEditedRangeToComposite(graphic.startSec, graphic.endSec);
+      const playhead = playbackClock.getSnapshot();
+      const hold = isPlaying ? null : motionGraphicHoldNow(graphic, visible, canvasOf(aspectRatio));
+      const target = hold ? motionGraphicHoldSeek(hold, playhead) : textLayerSeekTarget(visible, playhead);
       if (target !== null) seekTo(target);
     },
-    [baseEditedRangeToComposite, playbackClock, seekTo],
+    [baseEditedRangeToComposite, playbackClock, seekTo, isPlaying, aspectRatio],
   );
 
   /** Selects a graphic and shows its settings; `seek` brings it on screen. */
@@ -116,8 +132,7 @@ export function useMotionGraphicCommands() {
    */
   const placeClearOfCaptions = useCallback(
     (graphic: StudioMotionGraphic): StudioMotionGraphic => {
-      const option = clipAspectRatioOptions.find((candidate) => candidate.value === aspectRatio) ?? clipAspectRatioOptions[0]!;
-      const canvas = { width: option.width, height: option.height };
+      const canvas = canvasOf(aspectRatio);
       const safe = platformSafeBand(aspectRatio);
       const band = { top: safe.top * 100, bottom: safe.bottom * 100 };
       const box = motionGraphicRestBoxNow(graphic, canvas);

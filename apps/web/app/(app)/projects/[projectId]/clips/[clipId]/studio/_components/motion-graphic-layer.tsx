@@ -2,9 +2,12 @@
 
 /**
  * Motion Graphics on the canvas (motion-graphics spec 2.9): the target's planned graphics painted by
- * the Scene painter from the playback clock (`motion-graphic-scene.ts`), a hit area per graphic on
- * screen from its build's rest `box`, and for the selected one a selection frame with four corner
- * grips (uniform scale about its centre) and a floating toolbar (Duplicate, Delete).
+ * the Scene painter from the playback clock (`motion-graphic-scene.ts`) and a hit area per graphic on
+ * screen from its build's rest `box`. Hovering a graphic outlines it; the selected graphic stays
+ * outlined. Pressing it on the canvas makes it active there: a selection frame with four corner grips
+ * (uniform scale about its centre) and a floating toolbar (Duplicate, Delete). A graphic selected from
+ * the timeline or the Graphics panel is only outlined until it is pressed on the canvas; a press on
+ * empty preview space, or losing the selection (Escape), ends the active state.
  *
  * While a gesture runs the graphic is drawn from a local draft (it moves on the frame it is dragged,
  * without a document change per pointer move); the gesture's end commits once. A graphic takes the
@@ -83,6 +86,9 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
   const [draft, setDraft] = useState<Draft | null>(null);
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  // The graphic pressed on the canvas: only it shows the grips and the toolbar. Local to the canvas, not the document.
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
 
   const drawn = useMemo(
     () => (draft ? entries.map((entry) => (entry.graphic.id === draft.id ? { ...entry, graphic: { ...entry.graphic, ...draft.patch } } : entry)) : entries),
@@ -91,6 +97,28 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
   const { status, built, retry } = useMotionGraphicScene(drawn, canvas, insertedWindows, loader);
   const hits = built ? interactiveMotionGraphics(drawn, built.boxes, timeSec * 1000, insertedWindows) : [];
   const selected = hits.find((hit) => hit.entry.graphic.id === selectedId) ?? null;
+  const active = selected && activeId === selectedId ? selected : null;
+
+  // Another selection (or none) ends the active state: a graphic selected elsewhere is only outlined.
+  const lastSelectedId = useRef(selectedId);
+  useEffect(() => {
+    if (lastSelectedId.current === selectedId) return;
+    lastSelectedId.current = selectedId;
+    setActiveId((current) => (current === selectedId ? current : null));
+  }, [selectedId]);
+  // A press on empty preview space ends it too (the toolbar is portalled outside the preview, so its buttons keep it).
+  useEffect(() => {
+    if (activeId === null) return;
+    const press = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      const bounds = toolbarBoundsRef?.current ?? null;
+      if (!target || !bounds?.contains(target)) return;
+      if (rootRef.current?.contains(target) || frameRef.current?.contains(target)) return;
+      setActiveId(null);
+    };
+    window.addEventListener("pointerdown", press, true);
+    return () => window.removeEventListener("pointerdown", press, true);
+  }, [activeId, toolbarBoundsRef]);
 
   // The gesture in progress: one at a time, owned by the pointer that started it. It ends exactly once:
   // a release commits it; a cancel, lost capture, window blur, unmount or another selection drops it.
@@ -177,6 +205,7 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
       window.addEventListener("pointercancel", drop);
       window.addEventListener("blur", blur);
       target.addEventListener("lostpointercapture", drop);
+      setActiveId(graphic.id);
       onSelect(graphic.id);
     },
     [canvas.width, canvas.height, scale, onSelect, onCommit],
@@ -200,6 +229,8 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
         {hits.map(({ entry, box }) => {
           const { graphic } = entry;
           const isSelected = graphic.id === selectedId;
+          const isActive = isSelected && active !== null;
+          const outlined = !isActive && (isSelected || hoveredId === graphic.id);
           const name = motionGraphicName(graphic);
           return (
             <Box
@@ -212,7 +243,7 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
               position="absolute"
               style={{ ...place(box), touchAction: "none" }}
               pointerEvents="auto"
-              cursor={isSelected ? "move" : "pointer"}
+              cursor={isActive ? "move" : "pointer"}
               outline="none"
               _focusVisible={{ boxShadow: "0 0 0 1.5px var(--chakra-colors-studio-border-focus)", borderRadius: "4px" }}
               onPointerDown={(event) => startGesture(event, entry, "move")}
@@ -222,21 +253,32 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
                   // The Studio's shortcuts listen on the window: Space here selects, it does not play.
                   event.preventDefault();
                   event.stopPropagation();
+                  setActiveId(graphic.id);
                   onSelect(graphic.id);
                 }
               }}
               onPointerEnter={() => setHoveredId(graphic.id)}
               onPointerLeave={() => setHoveredId((current) => (current === graphic.id ? null : current))}
             >
-              {!isSelected && hoveredId === graphic.id ? <Box position="absolute" inset="-2px" borderRadius="4px" boxShadow="0 0 0 1px var(--chakra-colors-studio-accent)" opacity={0.6} pointerEvents="none" /> : null}
+              {outlined ? (
+                <Box
+                  data-motion-graphic-outline={graphic.id}
+                  position="absolute"
+                  inset="-2px"
+                  borderRadius="4px"
+                  boxShadow="0 0 0 1px var(--chakra-colors-studio-accent)"
+                  opacity={isSelected ? 1 : 0.6}
+                  pointerEvents="none"
+                />
+              ) : null}
             </Box>
           );
         })}
       </div>
-      {selected ? (
-        <div style={{ ...layerStyle, zIndex: zIndex.frame }}>
+      {active ? (
+        <div ref={frameRef} style={{ ...layerStyle, zIndex: zIndex.frame }}>
           {/* Not a pointer target itself: only the grips are, so a press inside goes to the hit areas below. */}
-          <Box position="absolute" style={place(selected.box)} pointerEvents="none" data-motion-graphic-frame={selected.entry.graphic.id}>
+          <Box position="absolute" style={place(active.box)} pointerEvents="none" data-motion-graphic-frame={active.entry.graphic.id}>
             <Box position="absolute" inset="-2px" borderRadius="3px" boxShadow="0 0 0 1.5px var(--chakra-colors-studio-accent)" pointerEvents="none" aria-hidden />
             {CORNERS.map((corner) => (
               <Box
@@ -252,7 +294,7 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
                 cursor={corner.cursor}
                 pointerEvents="auto"
                 style={{ left: corner.left, top: corner.top, transform: "translate(-50%, -50%)", touchAction: "none" }}
-                onPointerDown={(event) => startGesture(event, selected.entry, "corner")}
+                onPointerDown={(event) => startGesture(event, active.entry, "corner")}
               >
                 <Box boxSize="10px" borderRadius="full" bg="studio.fg" boxShadow="0 0 0 1.5px var(--chakra-colors-studio-accent)" />
               </Box>
@@ -263,9 +305,9 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
               rootRef={rootRef}
               boundsRef={toolbarBoundsRef}
               label="Motion graphic"
-              frame={{ left: selected.box.x1 * scale, top: selected.box.y1 * scale, right: selected.box.x2 * scale, bottom: selected.box.y2 * scale }}
+              frame={{ left: active.box.x1 * scale, top: active.box.y1 * scale, right: active.box.x2 * scale, bottom: active.box.y2 * scale }}
             >
-              {() => toolbar(selected.entry.graphic)}
+              {() => toolbar(active.entry.graphic)}
             </FloatingToolbar>
           ) : null}
         </div>
