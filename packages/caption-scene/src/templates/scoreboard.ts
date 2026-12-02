@@ -33,6 +33,8 @@ import { SILKSCREEN_BULB_LOW_ROW, SILKSCREEN_BULBS } from "./scoreboard-bulbs";
  *   sample's 16 and 22) and read better at phone size. As in the sample, the grid covers the ink's columns and a capital's
  *   rows (accents and descenders add rows), inside a pitch of plain module. An unlit bulb is a hole of the lattice over a faint
  *   field, at the lit bulb's size with the same light as the sample's smaller dots (one rectangle instead of a path of dots).
+ *   Two letters are corrected with unlit bulbs over the font's pixels (`BULB_MASKS`): the W, a solid block once cut into
+ *   bulbs, gets two prongs and two feet; the M's inner stems break under its V, so it no longer reads as the N.
  * - **Words with no bulb glyphs** (Devanagari, Arabic, CJK, Latin letters the face lacks such as Ł) are drawn in the fallback
  *   face on the same dark module over the same unlit grid, with the same sweep, colours, glow and blink, and no lattice; the
  *   module grows to their measured ink.
@@ -58,7 +60,7 @@ import { SILKSCREEN_BULB_LOW_ROW, SILKSCREEN_BULBS } from "./scoreboard-bulbs";
  *   the word's last spoken frame and its 150 ms reading hold, and keep 3:1 on their module; there a dim phase drops only the
  *   halo and the cores, so the beat still shows.
  * - **The key word stays the largest.** When a long key word shrinks to fit, the ordinary words of its cue shrink with it (at
- *   the sample's 16:22 ratio, down to their floor).
+ *   the port's 18:24 ratio, down to their floor).
  * - **One-frame words** keep their module, grid and lattice as still word parts (`w<n>l8x`).
  * - **No exit.** As in the sample, a cue holds until the next cue swaps in, or until its own end after a pause (a hard cut, a
  *   board refresh).
@@ -66,9 +68,11 @@ import { SILKSCREEN_BULB_LOW_ROW, SILKSCREEN_BULBS } from "./scoreboard-bulbs";
  *   carries its own edge on footage.
  *
  * Colours: primary = bulbs, highlight = key-word bulbs, accent = key-word bulbs on every other key-word cue; the module is an
- * extra colour, and the unlit bulbs, flushed housing and cores are mixed from it and the bulb colour. Each bulb colour must
- * reach 3:1 against its module as drawn (normal, flushed, and dimmed in the blink), else the style's own colour is used; a
- * module on which a slot has neither (a light or grey one) resets to the style's near black, and the palette with it.
+ * extra colour, and the unlit bulbs (mixed toward the bulb colour, so they show on a light module too), the key word's tinted
+ * and flushed module and its cores are mixed from it and the bulb colours. A readable pick survives: the module is kept
+ * whenever the picked bulbs (else the style's) read on it, and only then the palette resets to the style's near black; a key
+ * colour is kept when it reads on the module, else the style's, then the other key colour, then the bulbs'. The key word's
+ * tint and flush, and its dim, get shallower until it keeps 3:1 at the value drawn.
  */
 
 export const SCOREBOARD_DEMO: DemoScript = {
@@ -128,9 +132,11 @@ const DIM = 0.65;
 /** The key word's module, and its flushed blink phase, mixed this far toward the key colour. */
 const HOUSING_TINT = 0.07;
 const FLASH_TINT = 0.2;
-/** Unlit bulbs: this warm white at this strength over the module (a fallback word's dots, of radius `UNLIT_R`). The core: the key colour this far toward white. */
-const UNLIT_TINT = "#FFECCD";
+/** Unlit bulbs: the module mixed this far toward the bulb colour (a fallback word's dots, of radius `UNLIT_R`), so they show on a
+ * light module as on a dark one. The core: the key colour this far toward white. */
 const UNLIT_ALPHA = 0.11;
+/** A masked bulb's share of its word's colour: the glow its lit neighbours spill on an unlit bulb. */
+const MASK_SPILL = 0.22;
 const CORE_TINT = "#FFFFFF";
 const CORE_MIX = 0.78;
 /** Bulbs smaller than this pitch (canvas px) are not drawn: the word is its pixel text. */
@@ -167,9 +173,23 @@ export interface ScoreboardGrid {
   readonly inkFrom: number;
   readonly inkTo: number;
   readonly lit: readonly (readonly [number, number])[];
+  /** Cells the font lights that are drawn unlit (`BULB_MASKS`). */
+  readonly masked: readonly (readonly [number, number])[];
   readonly minRow: number;
   readonly maxRow: number;
 }
+
+/**
+ * Cells (column, row above the baseline, in the glyph's own grid) drawn as unlit bulbs over the font's pixels. Cut into round
+ * bulbs, Silkscreen Bold's W is a block (only a notch on top) and its M and N run together at phone size: the W gets two prongs
+ * and two feet, and the M's inner stems break under its V, so it no longer shares the N's solid middle row (the N keeps it: a
+ * masked N broke the same row and looked more like the M). With the modules hidden the font's own letters stay.
+ */
+const BULB_MASKS: Readonly<Record<string, readonly (readonly [number, number])[]>> = {
+  W: [[3, 3], [4, 3], [3, 0], [4, 0]],
+  M: [[2, 2], [5, 2]],
+};
+const maskOf = (ch: string) => BULB_MASKS[ch.toUpperCase()] ?? [];
 
 const masks = new Map<string, readonly number[]>();
 function glyphMasks(ch: string): readonly number[] | null {
@@ -193,9 +213,11 @@ export function scoreboardGrid(text: string): ScoreboardGrid | null {
     let col = 0;
     let minRow = Number.POSITIVE_INFINITY;
     let maxRow = Number.NEGATIVE_INFINITY;
+    const masked = new Map<number, readonly [number, number]>();
     chars.forEach((ch, at) => {
       const columns = glyphMasks(ch)!;
       if (at > 0) col -= 1;
+      for (const [c, row] of maskOf(ch)) masked.set((col + c) * 16 + row - SILKSCREEN_BULB_LOW_ROW, [col + c, row]);
       columns.forEach((mask, c) => {
         for (let bit = 0; bit < 10; bit++) {
           if (!(mask & (1 << bit))) continue;
@@ -208,7 +230,8 @@ export function scoreboardGrid(text: string): ScoreboardGrid | null {
       col += columns.length;
     });
     const columns = [...lit.values()].map(([at]) => at);
-    grid = { cols: col, inkFrom: columns.length ? Math.min(...columns) : 0, inkTo: columns.length ? Math.max(...columns) + 1 : col, lit: [...lit.values()], minRow: Number.isFinite(minRow) ? minRow : 0, maxRow: Number.isFinite(maxRow) ? maxRow : 0 };
+    for (const key of masked.keys()) if (!lit.delete(key)) masked.delete(key);
+    grid = { cols: col, inkFrom: columns.length ? Math.min(...columns) : 0, inkTo: columns.length ? Math.max(...columns) + 1 : col, lit: [...lit.values()], masked: [...masked.values()], minRow: Number.isFinite(minRow) ? minRow : 0, maxRow: Number.isFinite(maxRow) ? maxRow : 0 };
   }
   grids.set(text, grid);
   return grid;
@@ -300,24 +323,27 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
   const defaults = captionSceneMeta("scoreboard").colours;
   const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
   const chosenModule = sceneColour(input, MODULE);
-  const readsOn = (module: string) => (colour: string) => reads(colour, mixColour(module, colour, HOUSING_TINT)) && reads(colour, mixColour(module, colour, FLASH_TINT));
-  // The kept module must carry the final palette as drawn: for each slot the user's colour or, failing that, the style's own
-  // (key colours flushed too). When a slot has neither, the module resets to the style's near black with the palette.
-  const carries = (module: string) =>
-    reads(c.primary, module) || reads(defaults.primary, module) ? [c.highlight, c.accent].every((colour, at) => readsOn(module)(colour) || readsOn(module)(at ? defaults.accent : defaults.highlight)) : false;
-  const housing = carries(chosenModule) ? chosenModule : MODULE.default;
+  // The picked module is kept whenever a bulb colour reads on it (the picked one, else the style's); only then the palette resets.
+  const housing = reads(c.primary, chosenModule) || reads(defaults.primary, chosenModule) ? chosenModule : MODULE.default;
   const ink = reads(c.primary, housing) ? c.primary : defaults.primary;
   const alternate = heroCuesBefore(input.cues)[index]! % 2 === 1;
-  const heroReads = readsOn(housing);
-  const heroSlot = alternate ? c.accent : c.highlight;
-  const heroInk = heroReads(heroSlot) ? heroSlot : alternate ? defaults.accent : defaults.highlight;
-  const heroHousing = mixColour(housing, heroInk, HOUSING_TINT);
-  const heroFlash = mixColour(housing, heroInk, FLASH_TINT);
+  // A key colour is kept when it reads on the module; a slot with none takes the other key colour, then the bulbs' own. The key
+  // word's tint and its flush then get shallower until they read, each checked at the value drawn (along a mix the luminance is
+  // not always monotonic, a blue module toward amber), as the dim does.
+  const heroInk =
+    (alternate ? [c.accent, defaults.accent, c.highlight, defaults.highlight] : [c.highlight, defaults.highlight, c.accent, defaults.accent]).find((colour) => reads(colour, housing)) ?? ink;
+  const tintThatReads = (most: number) => {
+    let tint = most;
+    while (tint > 0 && !reads(heroInk, mixColour(housing, heroInk, tint))) tint = Math.max(0, tint - 0.01);
+    return tint;
+  };
+  const heroHousing = mixColour(housing, heroInk, tintThatReads(HOUSING_TINT));
+  const heroFlash = mixColour(housing, heroInk, tintThatReads(FLASH_TINT));
   let dim = DIM;
   while (dim < 1 && !reads(mixColour(heroHousing, heroInk, dim), heroHousing)) dim = Math.min(1, dim + 0.05);
-  const unlit = mixColour(housing, UNLIT_TINT, UNLIT_ALPHA);
+  const unlit = mixColour(housing, ink, UNLIT_ALPHA);
   // The field behind the lattice's holes shows each unlit bulb at the lit size: the same light per bulb as the sample's smaller dots.
-  const field = mixColour(housing, UNLIT_TINT, UNLIT_ALPHA * (UNLIT_R / LIT_BODY) ** 2);
+  const field = mixColour(housing, ink, UNLIT_ALPHA * (UNLIT_R / LIT_BODY) ** 2);
   const core = mixColour(heroInk, CORE_TINT, CORE_MIX);
   const modulesHidden = ELEMENTS.hidden(input, "modules");
 
@@ -609,6 +635,12 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
       const lattice = shape("dots", 2, 7, path, textLeft, base, plate, { element: element("modules") });
       if (plateColour && !oneFrame) lattice.track.colour = plateColour;
       pieces.push(lattice);
+      // Masked cells (`BULB_MASKS`): an unlit bulb drawn over the lit pixel showing in the hole, above the glow (which would
+      // light it again), in the shade an unlit bulb takes from its lit neighbours' glow.
+      if (grid.masked.length > 0) {
+        const unlitBulbs = grid.masked.flatMap(([col, row]) => circlePath((col + 0.5) * pu, -(row + 0.5) * pu, lit + 0.03 * pu));
+        pieces.push(shape("mask", 4, 10, unlitBulbs, textLeft, base, mixColour(mixColour(plate, ink, UNLIT_ALPHA * (UNLIT_R / LIT_BODY) ** 2), fill, MASK_SPILL), { element: element("modules") }));
+      }
     }
 
     if (oneFrame) continue;

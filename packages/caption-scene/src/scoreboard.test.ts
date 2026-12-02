@@ -118,6 +118,26 @@ describe("scoreboard bulbs", () => {
   });
 });
 
+describe("scoreboard letter masks", () => {
+  test("W gets two prongs and two feet, M a V: those lit pixels are drawn as unlit bulbs, and the cores skip them", () => {
+    const w = scoreboardGrid("W")!;
+    expect(w.masked.map(([col, row]) => `${col}:${row}`).sort()).toEqual(["3:0", "3:3", "4:0", "4:3"]);
+    for (const [col, row] of w.masked) expect(w.lit.some(([c, r]) => c === col && r === row)).toBe(false);
+    expect(scoreboardGrid("M")!.masked.length).toBe(2);
+    expect(scoreboardGrid("N")!.masked.length).toBe(0);
+    expect(scoreboardGrid("win")!.masked.length).toBe(4);
+    const { pieces } = build(["we:b win:h@560", "mom:b nine:b"]);
+    const mask = find(pieces, "scoreboard:0:w1mask") as ShapePiece;
+    expect(mask.path.filter((cmd) => cmd[0] === "M").length).toBe(4);
+    expect(mask.z).toBeGreaterThan(find(pieces, "scoreboard:0:w1glow").z);
+    expect(find(pieces, "scoreboard:0:w1core").kind === "shape" && (find(pieces, "scoreboard:0:w1core") as ShapePiece).path.filter((cmd) => cmd[0] === "M").length).toBe(scoreboardGrid("WIN")!.lit.length);
+    expect(pieces.some((piece) => piece.id === "scoreboard:1:w0mask")).toBe(true);
+    expect(pieces.some((piece) => piece.id === "scoreboard:1:w1mask")).toBe(false);
+    // With the modules hidden, the font's own letters stay.
+    expect(build(["we:b win:h@560"], undefined, { hidden: ["modules"] }).pieces.some((piece) => /mask$/.test(piece.id) && piece.element === undefined)).toBe(false);
+  });
+});
+
 describe("scoreboard layout", () => {
   test("rows follow reading order and every key word has a row of its own; a row of modules shares one height", () => {
     const { cues, pieces } = build(["consistency:h@500 beats:b it:m", "right:m before:m the:m big:b win:h@600"]);
@@ -379,6 +399,72 @@ describe("scoreboard colours", () => {
     expect((find(navy, "scoreboard:0:w0dots") as ShapePiece).fill?.colour).toBe("#101A3A");
     const light = build(["go:b now:h@400"], undefined, { colours: { ...COLOURS, extra: { module: "#F0F0F0" } } }).pieces;
     expect((find(light, "scoreboard:0:w0plate") as ShapePiece).fill?.colour).toBe(MODULE);
+  });
+
+  test("readable picks survive: a module is kept with bulbs that read on it, and a key colour that reads on the module is drawn", () => {
+    const pick = (colours: Record<string, unknown>) => {
+      const { pieces } = build(["go:b now:h@560", "and:m more:h@560"], undefined, { colours: { ...COLOURS, ...colours } as SceneInput["colours"] });
+      return {
+        module: (find(pieces, "scoreboard:0:w0plate") as ShapePiece).fill!.colour,
+        bulbs: (find(pieces, "scoreboard:0:w0") as TextPiece).fill,
+        key: (find(pieces, "scoreboard:0:w1") as TextPiece).fill,
+        alternate: (find(pieces, "scoreboard:1:w1") as TextPiece).fill,
+        grid: (find(pieces, "scoreboard:0:w0grid") as ShapePiece).fill!.colour,
+      };
+    };
+    // Only the module (and bulbs that read on it) picked: the module is drawn.
+    for (const [module, bulbs] of [["#1E3A8A", "#FFFFFF"], ["#14532D", "#FFFFFF"], ["#7F1D1D", "#FFFFFF"], ["#333333", "#FFFFFF"], ["#FFFFFF", "#111111"], ["#FFF4D6", "#1A1A1A"]]) {
+      const drawn = pick({ primary: bulbs, extra: { module } });
+      expect(drawn.module, module).toBe(module);
+      expect(drawn.bulbs, module).toBe(bulbs);
+      // The unlit bulbs are mixed toward the bulbs, so they show on a light module as on a dark one.
+      expect(drawn.grid, module).not.toBe(module);
+      expect(drawn.grid).toBe(mixColour(module, bulbs, 0.11 * (0.3 / 0.4) ** 2));
+    }
+    // A violet brand key colour that reads on the module is drawn, not replaced by amber.
+    expect(pick({ highlight: "#7C3AED" }).key).toBe("#7C3AED");
+    expect(pick({ accent: "#3B5BDB" }).alternate).toBe("#3B5BDB");
+    // A key slot with no reading colour (neither the picked nor the style's red reads on a blue module) takes the other key colour.
+    expect(pick({ accent: "#2040A0", extra: { module: "#1D4ED8" }, primary: "#FFFFFF", highlight: "#FFFF00" }).alternate).toBe("#FFFF00");
+  });
+
+  test("random palettes: every module carrying the picked bulbs is kept, every key colour reading on it is drawn, every pair reads as drawn", () => {
+    let seed = 11;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const hex = () => `#${[0, 0, 0].map(() => Math.floor(random() * 256).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+    const { cues } = demoCues({ lines: ["go:b now:h@560", "and:m more:h@560"], options: { lead: 400, gap: 30, cueGap: 120, tail: 500 } });
+    let kept = 0;
+    let keys = 0;
+    for (let i = 0; i < 300; i++) {
+      const module = hex();
+      const primary = captionColourContrast("#FFFFFF", module) >= captionColourContrast("#000000", module) ? "#FFFFFF" : "#000000";
+      const highlight = hex();
+      const accent = hex();
+      const pieces = scoreboardProgram.build(input(cues, { measure: fakeMeasure, colours: { primary, highlight, accent, shadow: "#000000", extra: { module } } })).pieces;
+      const plate = (find(pieces, "scoreboard:0:w0plate") as ShapePiece).fill!.colour;
+      if (captionColourContrast(primary, module) >= 3) {
+        expect(plate, module).toBe(module);
+        kept++;
+      }
+      for (const [cue, slot] of [[0, highlight], [1, accent]] as const) {
+        if (plate === module && captionColourContrast(slot, module) >= 3) {
+          expect((find(pieces, `scoreboard:${cue}:w1`) as TextPiece).fill, `${slot} on ${module}`).toBe(slot);
+          keys++;
+        }
+      }
+      for (const text of pieces.filter((piece): piece is TextPiece => piece.kind === "text" && faceRe.test(piece.id))) {
+        const under = find(pieces, `${text.id}plate`);
+        for (const t of exportFrameTimes(text.fromMs, text.toMs, 30)) {
+          const colour = evaluatePiece(under, t).colour;
+          expect(captionColourContrast(mixColour(colour, text.fill, evaluatePiece(text, t).o), colour), `${text.id} on ${module} at ${t}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+    }
+    expect(kept).toBe(300);
+    expect(keys).toBeGreaterThan(100);
   });
 
   test("a light or middle-grey module that cannot carry every fallback resets with the palette; the final palette reads as drawn", () => {
