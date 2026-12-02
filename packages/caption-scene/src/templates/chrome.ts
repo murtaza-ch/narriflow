@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, sparklePath } from "../shapes";
@@ -137,7 +137,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const direction = cueDirection(cue);
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const cx = space.x(540);
-  const toMs = cue.endMs - 40;
+  // The cue leaves 40 ms before its end, but never before its last spoken word ends (a shorter tail cuts at speech end).
+  const toMs = exitAfterSpeech(cue, 40).fromMs;
   const colours = input.colours;
 
   const supportOf = (indices: readonly number[], nominal: number): SupportRows | null => {

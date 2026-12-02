@@ -794,8 +794,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
         hw.specs.forEach((spec, li) => {
           const d = hw.dims[li]!;
           const tileDur = tileOf(hw.word.index);
-          const t0 = finished ? firstFrame - tileDur : tileStart(hw.word, li);
-          const from = finished ? firstFrame : frameAt(t0);
+          // A key word whose lead was taken (a cue straight after the last) flies as if it had the whole lead, cut to the frames it
+          // has: its tiles are mid-flight, big and opaque enough to read, on its first frame instead of specks at its spoken start.
+          const missing = LEAD_HERO - leadOf(spoken, notBefore);
+          const t0 = finished ? firstFrame - tileDur : tileStart(hw.word, li) - missing;
+          const from = finished ? firstFrame : frameAt(tileStart(hw.word, li));
           const settle = Math.round(t0 + tileDur);
           const tilePose = (t: number) => {
             const p = prog(t, t0, tileDur);
@@ -817,7 +820,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
           const ty = jumpFrames((t) => tilePose(t).y, from, exitTo, cuts, edges, 0.3);
           const trz = jumpFrames((t) => tilePose(t).rz, from, exitTo, cuts, edges, 0.05);
           const ts = sampleFrames((t) => tilePose(t).s, edges, 0.004, { range: [from, Math.max(from + 1, settle)], wholeMs: true, simplify: true });
-          const track: Track = { x: tx, y: ty, rz: trz, sx: ts, sy: ts, o: finished ? [[from, 1]] : [[from, FIRST_O], [Math.max(from + 1, Math.round(t0 + 0.2 * tileDur)), 1]] };
+          const lit = Math.round(t0 + 0.2 * tileDur);
+          const o: Frames = finished || lit <= from ? [[from, 1]] : [[from, lerp(FIRST_O, 1, prog(from, t0, 0.2 * tileDur))], [Math.max(from + 1, lit), 1]];
+          const track: Track = { x: tx, y: ty, rz: trz, sx: ts, sy: ts, o };
           const clip = clipOf(from, null);
           const poly = anchored(spec.poly.map(([fx, fy]) => [fx * d.w, fy * d.h] as Pt));
           const id = `ransom:${cueNumber}:h${hw.word.index}l${li}`;

@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, kf, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -220,7 +220,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
   const fromMs = cue.startMs - ENTER_LEAD;
   const toMs = cue.endMs;
   const enterStart = cue.startMs - ENTER_LEAD;
-  const exitStart = cue.endMs - EXIT_MS;
+  const { exitStart, exitMs } = dossierExit(cue);
   // Distance from the block's leading edge (b) and canvas x are one mirror apart.
   const toX = (b: number) => edge + direction * b;
 
@@ -241,7 +241,7 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number): Piece[] {
     const lo = row.indent - margin;
     const hi = row.indent + row.width + margin;
     const rampIn = (b: number) => enterStart + (ENTER_MS * (b + margin)) / (reach + 2 * margin);
-    const rampOut = (b: number) => exitStart + (EXIT_MS * (b + margin)) / (reach + 2 * margin);
+    const rampOut = (b: number) => exitStart + (exitMs * (b + margin)) / (reach + 2 * margin);
     const stripLow = linear([[fromMs, lo], [rampOut(lo), lo], [rampOut(hi), hi]]);
     const stripHigh = linear([[fromMs, lo], [rampIn(lo), lo], [rampIn(hi), hi]]);
     const rowY1: Frames = [[fromMs, row.top - margin]];
@@ -399,10 +399,20 @@ export function dossierTear(t: number, wordStartMs: number): number {
   return prog(t, wordStartMs - TEAR_LEAD, TEAR_MS);
 }
 
+/**
+ * The strips' roll out: it plays in the cue's tail after its last spoken word, compressed when that tail is shorter than the roll
+ * and a cut at the cue's end when there is none, so no word is wiped away while it is spoken.
+ */
+function dossierExit(cue: Pick<SceneCue, "endMs" | "words">): { readonly exitStart: number; readonly exitMs: number } {
+  const { fromMs, durationMs } = exitAfterSpeech(cue, EXIT_MS);
+  return { exitStart: fromMs, exitMs: durationMs };
+}
+
 /** Used by the tests: the sample's strip edges (distance from the block's edge, `reach` = the widest strip's far end) at `t`. */
-export function dossierEdges(t: number, cueStartMs: number, cueEndMs: number, reach: number, margin = CLIP_MARGIN): { enter: number; exit: number } {
+export function dossierEdges(t: number, cue: Pick<SceneCue, "startMs" | "endMs" | "words">, reach: number, margin = CLIP_MARGIN): { enter: number; exit: number } {
+  const { exitStart, exitMs } = dossierExit(cue);
   return {
-    enter: lerp(-margin, reach + margin, prog(t, cueStartMs - ENTER_LEAD, ENTER_MS)),
-    exit: lerp(-margin, reach + margin, prog(t, cueEndMs - EXIT_MS, EXIT_MS)),
+    enter: lerp(-margin, reach + margin, prog(t, cue.startMs - ENTER_LEAD, ENTER_MS)),
+    exit: lerp(-margin, reach + margin, exitMs > 0 ? prog(t, exitStart, exitMs) : 0),
   };
 }

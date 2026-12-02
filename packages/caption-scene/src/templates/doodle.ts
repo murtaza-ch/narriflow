@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds } from "../shapes";
 import { type SceneCapabilities, sceneElements } from "../look";
@@ -263,11 +263,14 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   };
 
   const fromBlock = cue.startMs - 60;
-  const toMs = cue.endMs - 40;
-  const exitFrom = cue.endMs - 50 - EXIT;
-  const exitTo = cue.endMs - 50;
-  /** The cue block's opacity: 1, then a linear fade over the last 120 ms before it is hidden. */
-  const fade = (from: number): Frames => (exitFrom > from ? [[from, 1], [exitFrom, 1], [exitTo, 0]] : [[from, 1 - prog(from, exitFrom, EXIT)], [exitTo, 0]]);
+  // The exit (a 120 ms fade ending 50 ms before the cue's end, hidden 40 ms before it) plays after the last spoken word:
+  // compressed into a shorter tail, a cut when speech runs to the cue's end.
+  const { fromMs: exitFrom, scale: exitScale } = exitAfterSpeech(cue, 50 + EXIT);
+  const exitMs = Math.max(1, EXIT * exitScale);
+  const exitTo = exitFrom + exitMs;
+  const toMs = exitFrom + (EXIT + 10) * exitScale;
+  /** The cue block's opacity: 1, then a linear fade over the exit before it is hidden. */
+  const fade = (from: number): Frames => (exitFrom > from ? [[from, 1], [exitFrom, 1], [exitTo, 0]] : [[from, 1 - prog(from, exitFrom, exitMs)], [exitTo, 0]]);
 
   const pieces: Piece[] = [];
   const push = (piece: Piece) => {

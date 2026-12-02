@@ -1,6 +1,6 @@
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import type { DemoScript } from "../demo";
-import type { Frames } from "../ease";
+import { EASES, type Frames, clamp } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount } from "../frame-grid";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { type SceneSpace, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
@@ -269,10 +269,14 @@ function heatText(plan: CuePlan, input: SceneInput, fps: number, exit: number): 
         track: { x: [[on, x]], y: [[on, y]] },
       };
       const entering = land > on && paintedFrameCount(on, land + 1, fps) >= 2;
+      // The core heats in from 30 ms before its word. When the cue has no room for that lead (a back-to-back or pushed-back
+      // cue), it starts where that heating would be by then, so the sharp core, not the blurred halo, reads on the first frame.
+      const usualOn = word.startMs - 30 + atMs;
+      const headStart = land > usualOn ? EASES.out(clamp((on - usualOn) / (land - usualOn))) : 0;
       if (entering || exit < end) {
-        core.track.o = [...(entering ? [[on, 0.38], [land, 1, "out"]] as const : [[on, 1]] as const),
+        core.track.o = [...(entering ? [[on, 0.38 + 0.62 * headStart], [land, 1, "out"]] as const : [[on, 1]] as const),
           ...(exit < end ? [[exit, 1], [end, 0, "inOut"]] as const : [])];
-        core.track.blur = [...(entering ? [[on, coreBlur], [land, 0, "out"]] as const : [[on, 0]] as const),
+        core.track.blur = [...(entering ? [[on, coreBlur * (1 - headStart)], [land, 0, "out"]] as const : [[on, 0]] as const),
           ...(exit < end ? [[exit, 0], [end, coreBlur * 1.3, "in"]] as const : [])];
       }
 

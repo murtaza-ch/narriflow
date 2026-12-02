@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 
@@ -34,7 +34,7 @@ import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, 
  *    their life; the rock (+/-1.4 degrees, 2.6 s) and the rows' drift (+/-5 px, 1.9 s) run on every piece as in the sample.
  *  - The sample's `sort(() => r() - 0.5)` for the letters' order is a seeded Fisher-Yates.
  *  - Real speech: the exit (150 ms ending 60 ms before the cue's end) never starts before the last word has been visible for
- *    220 ms and never runs more than 60 ms into the next cue; letters' stagger shrinks for a long key word.
+ *    220 ms or before it has been spoken, and never runs more than 60 ms into the next cue; letters' stagger shrinks for a long key word.
  *  - Scripts that need shaping, CJK and right-to-left words are never split into letters (the key word slaps as one piece);
  *    capitals only for cased scripts; right-to-left rows run right to left and sparkle spots mirror. A word's pop never takes
  *    it out of the safe area: the 135 % start scale is reduced for words at the edge.
@@ -374,8 +374,11 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const wordFrom = (geo: ItemGeo, letterAt = 0, stagger = 0) => (geo.item.hero ? cue.words[geo.item.index]!.startMs - 70 + letterAt * stagger : cue.words[geo.item.index]!.startMs - 50);
   const allGeos = rows.flatMap((row) => row.items);
   const lastFrom = Math.max(...allGeos.map((geo) => wordFrom(geo, geo.letters ? geo.letters.length - 1 : 0, geo.letters ? Math.min(32, 200 / geo.letters.length) : 0)));
-  const exitStart = Math.min(Math.max(cue.endMs - EXIT_END_MS - EXIT_MS, lastFrom + HOLD_MS), cue.endMs + OVERLAP_MS - EXIT_MIN_MS);
-  const exitMs = clamp(cue.endMs - EXIT_END_MS - exitStart, EXIT_MIN_MS, EXIT_MS);
+  // Never while a word is still spoken (a word spoken past the cue's end leaves from the cue's end): a late exit shortens so it still
+  // ends within OVERLAP_MS of the next cue.
+  const lastSpoken = lastSpokenMs(cue);
+  const exitStart = Math.max(Math.min(Math.max(cue.endMs - EXIT_END_MS - EXIT_MS, lastFrom + HOLD_MS), cue.endMs + OVERLAP_MS - EXIT_MIN_MS), lastSpoken);
+  const exitMs = Math.min(clamp(cue.endMs - EXIT_END_MS - exitStart, EXIT_MIN_MS, EXIT_MS), cue.endMs + OVERLAP_MS - exitStart);
   const exitEnd = exitStart + exitMs;
   const out = (t: number) => EASES.in(prog(t, exitStart, exitMs));
   const opacity: Frames = [[exitStart, 1], [exitEnd, 0, "in"]];

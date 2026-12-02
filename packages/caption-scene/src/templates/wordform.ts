@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -165,6 +165,11 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const dur = ce - cs || 1;
   const pieces: Piece[] = [];
   const z = cueNumber * 4;
+  // The exit (strip folds from 200 ms before the cue's end, playhead and words from 200 and 190) plays after the last spoken
+  // word: compressed into a shorter tail, a cut when speech runs to the cue's end.
+  const { fromMs: exitStart, scale: exitScale } = exitAfterSpeech(cue, 200);
+  const exitAt = (offset: number) => exitStart + offset * exitScale;
+  const exitDur = (ms: number) => ms * exitScale;
 
   // ---- the strip -------------------------------------------------------------------------------------------------
   // Words own the short joins between them; only a real gap (>= 140 ms) reads as a breath.
@@ -180,8 +185,9 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const heightPx = role && span ? Math.max(DOT + 4, ROLE_H[role] * lerp(0.7, 1.15, wordformHash(`${span.word.text}:${cue.index}:${i}`))) : DOT;
     const growStart = cs - 120 + i * 4;
     const growEnd = growStart + 240;
-    const foldStart = ce - 200 + (BARS - 1 - i) * 1.6;
-    const foldEnd = foldStart + 110;
+    const foldStart = exitAt((BARS - 1 - i) * 1.6);
+    const foldMs = exitDur(110);
+    const foldEnd = foldStart + foldMs;
     // A bar is built at scale 0 and folds to 0: its window starts and ends where the scale is a few percent.
     const from = growStart + 4;
     const to = foldEnd - 1;
@@ -194,7 +200,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
             [ti + 190, 1, "in"],
           ])
         : 1;
-    const scale = (t: number) => EASES.out(prog(t, growStart, 240)) * (1 - EASES.in(prog(t, foldStart, 110))) * pulse(t);
+    const scale = (t: number) => EASES.out(prog(t, growStart, 240)) * (1 - EASES.in(prog(t, foldStart, foldMs))) * pulse(t);
     // Grow, pulse and fold are separate windows for almost every bar: eased segments, exact. Otherwise sample.
     const edges = role ? [growStart, growEnd, ti - 30, ti + 50, ti + 190, foldStart, foldEnd] : [growStart, growEnd, foldStart, foldEnd];
     const apart = edges.every((edge, at) => at === 0 || edge > edges[at - 1]!);
@@ -226,12 +232,13 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   // The playhead rides the cue's time axis; it appears with the strip and leaves with it.
   {
     const riseEnd = cs - 60 + 160;
-    const fallStart = ce - 200;
-    const fallEnd = fallStart + 120;
+    const fallStart = exitAt(0);
+    const fallMs = exitDur(120);
+    const fallEnd = fallStart + fallMs;
     const from = cs - 60 + 4;
     const to = fallEnd - 1;
     if (to > from) {
-      const show = (t: number) => EASES.out(prog(t, cs - 60, 160)) * (1 - EASES.in(prog(t, fallStart, 120)));
+      const show = (t: number) => EASES.out(prog(t, cs - 60, 160)) * (1 - EASES.in(prog(t, fallStart, fallMs)));
       const apart = riseEnd < fallStart;
       const showFrames = (peak: number): Frames =>
         apart ? [[cs - 60, 0], [riseEnd, peak, "out"], [fallStart, peak], [fallEnd, 0, "in"]] : sampled((t) => show(t) * peak, [cs - 60, riseEnd, fallStart, fallEnd], 0.004 * peak);
@@ -255,8 +262,9 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   }
 
   // ---- the words -------------------------------------------------------------------------------------------------
-  const exitFrom = ce - 190;
-  const exitEnd = exitFrom + 130;
+  const exitFrom = exitAt(10);
+  const exitMs = exitDur(130);
+  const exitEnd = exitFrom + exitMs;
   let cursor = blockTop;
   for (const row of rows) {
     const baseline = cursor + row.above;
@@ -278,7 +286,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       const o: Frames =
         fadeEnd < exitFrom
           ? [[from, 0], [fadeEnd, 1], [exitFrom, 1], [exitEnd, 0, "in"]]
-          : sampled((t) => prog(t, from, 100) * (1 - EASES.in(prog(t, exitFrom, 130))), [from, fadeEnd, exitFrom, exitEnd], 0.01);
+          : sampled((t) => prog(t, from, 100) * (1 - EASES.in(prog(t, exitFrom, exitMs))), [from, fadeEnd, exitFrom, exitEnd], 0.01);
       const track: TextPiece["track"] = { x: [[from, pivotX]], y: [[from, pivotY]], o, blur: [[from, 0.06 * item.size], [from + 150, 0, "out"]] };
       if (item.hero) {
         track.sx = [[from, 1.06], [from + 180, 1, "out"]];

@@ -110,6 +110,26 @@ describe("the tags imply the evaluator's values at every frame (spec 5.4)", () =
     for (const t of exportFrameTimes(0, 1000, FPS)) expect(events.filter((event) => event.startMs <= t && t < event.endMs)).toHaveLength(1);
   });
 
+  test("a piece joined partway (its window starts after its first keyframe, as the handoff cut leaves it) draws its motion from there", () => {
+    const [piece] = plain("ease-x-outExpo");
+    const fromMs = piece!.fromMs + 150;
+    const joined = eventsOf([{ ...piece!, fromMs }]);
+    const whole = eventsOf([piece!]);
+    const stateAt = (events: typeof whole, t: number) => {
+      const event = events.find((candidate) => candidate.startMs <= t && t < candidate.endMs);
+      return event ? assStateAt(event.text, t - event.startMs) : null;
+    };
+    for (const t of exportFrameTimes(piece!.fromMs, fromMs, FPS)) expect(stateAt(joined, t)).toBeNull();
+    const frames = exportFrameTimes(fromMs, 1000, FPS);
+    expect(stateAt(joined, frames[0]!)).not.toBeNull();
+    for (const t of frames) {
+      const got = stateAt(joined, t)!;
+      const want = stateAt(whole, t)!;
+      expect(Math.abs(got.x - want.x)).toBeLessThanOrEqual(SCENE_TOLERANCE.px);
+      expect(Math.abs(got.fscx - want.fscx)).toBeLessThanOrEqual(SCENE_TOLERANCE.scalePercent);
+    }
+  });
+
   test("a piece that draws nothing (opacity 0, scale 0, an empty clip) writes no event for those frames", () => {
     const [piece] = plain("anim-scale");
     const hidden: Piece = { ...piece!, track: { ...piece!.track, o: [[0, 0]] } };

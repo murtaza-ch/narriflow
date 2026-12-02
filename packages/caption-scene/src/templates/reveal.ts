@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, prog, EASES } from "../ease";
 import type { SceneInput, SceneProgram, SceneCue } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowsFromRoles, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowsFromRoles, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Piece, TextPiece } from "../scene";
 import { sampleFrames } from "../frames";
 import type { SceneCapabilities } from "../look";
@@ -139,7 +139,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
 
   const fromMs = cue.startMs - 80;
   const toMs = cue.endMs;
-  const exitFrom = cue.endMs - EXIT;
+  const { exitFrom, exitDur } = exitWindow(cue);
   const pieces: Piece[] = [];
 
   for (const row of ordered) {
@@ -155,9 +155,10 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       const enterDur = heroRow ? 620 : 480;
       const enterEnd = enterFrom + enterDur;
       // translateY in percent of the ink's own height: 150 % below the slit, then 150 % above it on the way out.
-      const rise = (t: number) => ((1 - EASES.outExpo(prog(t, enterFrom, enterDur))) * 150 - EASES.in(prog(t, exitFrom, EXIT)) * 150) / 100;
+      const rise = (t: number) => ((1 - EASES.outExpo(prog(t, enterFrom, enterDur))) * 150 - EASES.in(prog(t, exitFrom, exitDur)) * 150) / 100;
+      const exitFrames: Frames = exitDur > 0 ? [[exitFrom, centreY], [toMs, centreY - row.size * 1.5, "in"]] : [];
       const y: Frames = enterEnd <= exitFrom
-        ? [[fromMs, centreY + row.size * 1.5], [enterFrom, centreY + row.size * 1.5], [enterEnd, centreY, "outExpo"], [exitFrom, centreY], [toMs, centreY - row.size * 1.5, "in"]]
+        ? [[fromMs, centreY + row.size * 1.5], [enterFrom, centreY + row.size * 1.5], [enterEnd, centreY, "outExpo"], ...exitFrames]
         : sampleFrames((t) => centreY + rise(t) * row.size, [fromMs, enterFrom, enterEnd, exitFrom, toMs], 0.05);
       const track: TextPiece["track"] = { x: [[fromMs, centreX]], y };
       if (heroRow) {
@@ -201,9 +202,19 @@ export const revealProgram: SceneProgram = {
   },
 };
 
+/**
+ * The cue's exit: it plays in the tail after the last spoken word, compressed when that tail is shorter than the exit, and is a
+ * hard cut at the cue's end when there is none, so a word never leaves through the slit while it is spoken.
+ */
+function exitWindow(cue: Pick<SceneCue, "endMs" | "words">): { readonly exitFrom: number; readonly exitDur: number } {
+  const { fromMs, durationMs } = exitAfterSpeech(cue, EXIT);
+  return { exitFrom: fromMs, exitDur: durationMs };
+}
+
 /** Used by the tests: the sample's y offset (percent of ink height) of a word at `t`. */
-export function revealRisePercent(t: number, wordStartMs: number, hero: boolean, cueEndMs: number): number {
+export function revealRisePercent(t: number, wordStartMs: number, hero: boolean, cue: Pick<SceneCue, "endMs" | "words">): number {
   const enter = EASES.outExpo(prog(t, wordStartMs - 70, hero ? 620 : 480));
-  const out = EASES.in(prog(t, cueEndMs - EXIT, EXIT));
+  const { exitFrom, exitDur } = exitWindow(cue);
+  const out = EASES.in(prog(t, exitFrom, exitDur));
   return (1 - enter) * 150 - out * 150;
 }

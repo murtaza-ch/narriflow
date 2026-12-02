@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, lerp, prog } from "./ease";
+import { exitAfterSpeech } from "./layout";
 import { type Piece, type ShapePiece, type TextPiece, evaluatePiece, mixColour, sceneBoundsAt } from "./scene";
 import { BOOM_DEMO, BOOM_EXTRUDE_STEPS, BOOM_RIM_STEPS, boomBurstPoints, boomHalftone, boomProgram, boomRng, boomSupportBaseline } from "./templates/boom";
 import { fakeMeasure, sceneInput } from "./test-support";
@@ -142,18 +143,20 @@ describe("Boom support words and exit", () => {
     expect(evaluatePiece(burst, 2000).x).toBeCloseTo(evaluatePiece(last, 2000).x, 4);
   });
 
-  test("the block shrinks to 0.85 about its centre and fades out over the 120 ms before end - 50 ms", () => {
+  test("the block shrinks to 0.85 about its centre and fades out after the last spoken word (120 ms ending 50 ms before the cue's end, compressed into a shorter tail)", () => {
     const cue = cues[HERO_CUE]!;
     const face = need<TextPiece>(find(scene, `${HERO_CUE}:hero`));
-    const from = cue.endMs - 170;
-    const t = from + 60;
-    const e = lerp(1, 0.85, EASES.in(prog(t, from, 120)));
+    const { fromMs: from, scale } = exitAfterSpeech(cue, 170);
+    expect(from).toBe(Math.max(...cue.words.map((spoken) => spoken.endMs)));
+    const dur = 120 * scale;
+    const t = from + dur / 2;
+    const e = lerp(1, 0.85, EASES.in(prog(t, from, dur)));
     expect(evaluatePiece(face, t).sx).toBeCloseTo(e, 3);
     expect(evaluatePiece(face, t).o).toBeCloseTo(1 - EASES.in(0.5), 3);
-    expect(face.toMs).toBe(cue.endMs - 50);
+    expect(face.toMs).toBeCloseTo(from + dur, 6);
     // A word above the centre moves toward it.
     const so = need<TextPiece>(find(scene, `${HERO_CUE}:w0`));
-    expect(evaluatePiece(so, cue.endMs - 51).y).toBeGreaterThan(evaluatePiece(so, from).y);
+    expect(evaluatePiece(so, from + dur - 1).y).toBeGreaterThan(evaluatePiece(so, from).y);
   });
 
   test("rows too wide for the frame shrink so the pop's overshoot stays in the safe area", () => {

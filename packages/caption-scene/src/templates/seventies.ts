@@ -370,10 +370,13 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
 
   if (badge && label) {
     const at = startFor(label.at);
+    // The badge pops and its letters print on the timeline of a full lead. A cue that has none (it starts as the last one ends)
+    // shows the pop already under way on its first frame, so the key word reads from its spoken start.
+    const popFrom = cue.words[label.at]!.startMs - LEAD;
     const last = wordLast(label.at);
-    const popMs = fitWindow(at, Math.min(at + 270, last));
-    const pose = motion(badge, at, popMs, true);
-    const edges = [at + popMs];
+    const popMs = fitWindow(popFrom, Math.min(popFrom + 270, last));
+    const pose = motion(badge, popFrom, popMs, true);
+    const edges = [popFrom + popMs];
     const still = () => 0;
     const natural = () => 1;
     const canDraw = shapeLives(at);
@@ -401,7 +404,7 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
         const hole = pointTrack(badge, pose, () => x, still, natural, natural, at, edges);
         addShape("tag-hole", at, 5, ellipsePath(0, 0, 12 * u), hole, { fill: { colour: accent }, stroke: { colour: INK, widthPx: 2 * u }, element: element("badge") });
       }
-      if (!body.length) accents(badge, pose, at, at + popMs, Math.min(at + 90, Math.max(at, end - 65)), 5,
+      if (!body.length) accents(badge, pose, at, popFrom + popMs, Math.min(at + 90, Math.max(at, end - 65)), 5,
         () => w, () => h, still, still, edges, badgeInk, badgeInk);
     }
     const word = cue.words[label.at]!;
@@ -415,16 +418,17 @@ function buildCue(plan: Placement, layout: Layout, input: SceneInput): Piece[] {
       const x = previous ? input.measure(previous + text, HERO_FACE, label.size, 0).advance - advance : 0;
       return { text, x: label.x + x, advance };
     });
-    const stagger = Math.max(0, Math.min(30, 120 / parts.length, (last - at) / (parts.length * 2)));
+    const stagger = Math.max(0, Math.min(30, 120 / parts.length, (last - popFrom) / (parts.length * 2)));
     const layers = side === 1 ? parts : [...parts].reverse();
     layers.forEach((part, i) => {
-      const start = Math.round(at + i * stagger);
+      const start = Math.round(popFrom + i * stagger);
       const duration = fitWindow(start, Math.min(start + 240, last));
       const scale = (t: number) => duration ? lerp(0.5, 1, soft(prog(t, start, duration))) : 1;
       const dx = part.advance / 2;
       const dy = label.size * 0.14;
-      pieces.push({ id: `${id}w${label.at}${parts.length === 1 ? "" : `l${i}`}`, kind: "text", z: 6, fromMs: start, toMs: end,
-        track: pointTrack(badge, pose, () => part.x + dx, () => label.y + dy, scale, scale, start, [...edges, start + duration]),
+      const shown = Math.max(at, start);
+      pieces.push({ id: `${id}w${label.at}${parts.length === 1 ? "" : `l${i}`}`, kind: "text", z: 6, fromMs: shown, toMs: end,
+        track: pointTrack(badge, pose, () => part.x + dx, () => label.y + dy, scale, scale, shown, [...edges, start + duration]),
         origin: { dx, dy }, text: part.text, face: HERO_FACE, sizePx: label.size, letterSpacingEm: 0,
         fill: canDraw && badgeShown ? badgeInk : CREAM, anchor: "baseline-left", language: cue.language,
         ...(canDraw && badgeShown ? {} : { stroke: { colour: INK, widthPx: 2 * u } }),

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, prog } from "./ease";
 import type { SceneCue } from "./input";
+import { exitAfterSpeech } from "./layout";
 import { type Piece, type ShapePiece, type TextPiece, evaluatePiece } from "./scene";
 import { SPINE_DEMO, spineHeroOffset, spineProgram, spineRows } from "./templates/spine";
 import { fakeMeasure, sceneInput } from "./test-support";
@@ -88,17 +89,21 @@ describe("Spine geometry", () => {
 });
 
 describe("Spine motion", () => {
-  test("the hero rises out of the edge over 520 ms and keeps going out of the top as the cue ends", () => {
+  test("the hero rises out of the edge over 520 ms and keeps going out of the top after the last spoken word", () => {
     const cue = cues[0]!;
     const word = cue.words[4]!;
     const hero = need<TextPiece>(find(scene, "0:hero"));
     const length = Math.round(fakeMeasure("QUIET", "Archivo Black", hero.sizePx, -0.01).advance - 0.01 * hero.sizePx);
     const travel = length + 6 + 4;
-    for (const t of [word.startMs - 70, word.startMs, word.startMs + 150, word.startMs + 440, cue.endMs - 150, cue.endMs - 60, cue.endMs - 11]) {
-      expect(evaluatePiece(hero, t).y).toBeCloseTo(1560 + spineHeroOffset(t, word.startMs, cue.endMs, travel), 1);
+    // The leave (180 ms ending 10 ms before the cue's end) starts after the last spoken word, compressed into the cue's 160 ms tail.
+    const { fromMs, scale } = exitAfterSpeech(cue, 190);
+    const leave = { fromMs, ms: 180 * scale };
+    expect(fromMs).toBe(Math.max(...cue.words.map((spoken) => spoken.endMs)));
+    for (const t of [word.startMs - 70, word.startMs, word.startMs + 150, word.startMs + 440, fromMs, fromMs + 60, fromMs + leave.ms - 1]) {
+      expect(evaluatePiece(hero, t).y).toBeCloseTo(1560 + spineHeroOffset(t, word.startMs, cue.endMs, travel, leave), 1);
     }
     expect(hero.fromMs).toBeGreaterThanOrEqual(word.startMs - 80);
-    expect(hero.toMs).toBe(cue.endMs - 10);
+    expect(hero.toMs).toBeCloseTo(fromMs + leave.ms, 6);
   });
 
   test("each plate wipes in from the left on its word", () => {
@@ -114,14 +119,15 @@ describe("Spine motion", () => {
     expect(evaluatePiece(need<TextPiece>(find(scene, "0:t1")), word.startMs).clip).toEqual(evaluatePiece(plate, word.startMs).clip);
   });
 
-  test("the column wipes away left to right in the 120 ms before end - 70 ms", () => {
+  test("the column wipes away left to right after the last spoken word (120 ms ending 70 ms before the cue's end, compressed into a shorter tail)", () => {
     const cue = cues[0]!;
     const plate = need<ShapePiece>(find(scene, "0:p0"));
-    const from = cue.endMs - 190;
-    for (const t of [from, from + 60, from + 110]) {
-      expect(evaluatePiece(plate, t).clip!.x1).toBeCloseTo(330 - 12 + EASES.in(prog(t, from, 120)) * (996 - 330 + 24), 1);
+    const { fromMs: from, scale } = exitAfterSpeech(cue, 190);
+    const dur = 120 * scale;
+    for (const t of [from, from + dur / 2, from + 0.9 * dur]) {
+      expect(evaluatePiece(plate, t).clip!.x1).toBeCloseTo(330 - 12 + EASES.in(prog(t, from, dur)) * (996 - 330 + 24), 1);
     }
-    expect(plate.toMs).toBeLessThanOrEqual(cue.endMs - 70);
+    expect(plate.toMs).toBeLessThanOrEqual(from + dur);
     expect(plate.toMs).toBeGreaterThan(from);
   });
 

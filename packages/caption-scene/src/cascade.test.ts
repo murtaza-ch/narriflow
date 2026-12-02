@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { applyBrandColorsToScene } from "@narriflow/validators";
 import { demoCues, sceneEdgeDemo } from "./demo";
-import { exportFrameAtOrBefore, exportFrameTimes } from "./frame-grid";
+import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes } from "./frame-grid";
 import { EASES, prog } from "./ease";
 import type { SceneCue } from "./input";
 import { type Box, type Piece, type ShapePiece, type TextPiece, evaluatePiece, pieceBounds, sceneBoundsAt } from "./scene";
 import { CASCADE_DEMO, CASCADE_PATTERNS, cascadeBaseline, cascadeBeats, cascadeCase, cascadeHash, cascadeProgram, cascadeShears } from "./templates/cascade";
+import { realFixtureCues, unreadableWords } from "./readability-support";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 const { cues } = demoCues(CASCADE_DEMO);
@@ -420,8 +421,11 @@ describe("Cascade re-check fixes (handoff rule)", () => {
               const hero = spoken.role === "hero";
               const face = faceOf(list, number, index, hero);
               expect(face).toBeDefined();
-              // (1) painted on the last export frame at or before the spoken start, and never earlier than 100 ms before it.
-              expect(paintedAt(face!, exportFrameAtOrBefore(spoken.startMs, fps))).toBe(true);
+              // (1) painted on the last export frame at or before the spoken start, and never earlier than 100 ms before it. A cue's
+              // first word gives that frame up to an earlier cue still speaking on it, and paints on its first frame inside its speech.
+              const before = exportFrameAtOrBefore(spoken.startMs, fps);
+              const giveWay = index === 0 && cuesRun.slice(0, number).some((other) => other.words.some((word) => word.startMs <= before && word.endMs > before));
+              expect(paintedAt(face!, giveWay ? exportFrameAtOrAfter(spoken.startMs, fps) : before)).toBe(true);
               expect(face!.fromMs).toBeGreaterThanOrEqual(spoken.startMs - 100);
               // (2) readable from settling for as long as the next cue's first painted frame leaves.
               const fade = hero ? 0 : Math.max(67, Math.ceil(2000 / fps));
@@ -573,5 +577,22 @@ describe("Cascade re-check fixes (handoff rule)", () => {
         }
       }
     }
+  });
+
+  test("a hero that enters late (it gives way, or its lead fits in under a frame) is past the punch blur on its first spoken frame", () => {
+    // Real cues at 60 fps: English "want" gives way to "we" ending on its onset; Hindi "gorgeous" and "digest" enter 1-4 ms before
+    // a frame on their onset. Each joins its punch partway, on its own clock, instead of restarting it at full blur there.
+    for (const language of ["en", "hi"] as const) {
+      for (const fps of [24, 25, 30, 60]) expect(unreadableWords("cascade", realFixtureCues(language), { fps })).toEqual([]);
+    }
+    const real = realFixtureCues();
+    const want = wordOf(build(real, { fps: 60 }), 63, "h0");
+    const first = exportFrameAtOrAfter(real[63]!.words[0]!.startMs, 60);
+    const pose = evaluatePiece(want, first);
+    expect(pose.blur).toBeLessThanOrEqual(0.07 * want.sizePx + 1e-6);
+    expect(pose.sx).toBeGreaterThan(1);
+    // The blur keeps falling from there to sharp, out-eased, never jumping back up.
+    const blurAt = (t: number) => evaluatePiece(want, t).blur;
+    for (let t = want.fromMs; t < want.fromMs + 170; t += 5) expect(blurAt(t + 5)).toBeLessThanOrEqual(blurAt(t) + 1e-6);
   });
 });

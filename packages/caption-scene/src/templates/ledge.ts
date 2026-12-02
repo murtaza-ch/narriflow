@@ -4,7 +4,7 @@ import { EASES, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrAfter, exportFrameAtOrBefore, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, cueDirection, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
+import { balancedRows, cueDirection, lastSpokenMs, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Clip, type Frames, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds, sceneBoundsOver } from "../scene";
 import { pathBounds, polygonPath, rectPath, roundedRectPath } from "../shapes";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
@@ -707,7 +707,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
       return [cmd[0], ...out] as unknown as PathCmd;
     });
 
-  const toMs = Math.round(exitTo);
+  // A cue bounded by its own end that cuts there still paints every frame its last word is spoken on (a tail under a frame puts
+  // that word on the frame at or before the cue's end): it is held, at rest, to the first frame after the word.
+  const toMs = exitDur === 0 && ownEnd(plan.nextLead) ? Math.max(Math.round(exitTo), frameAtOrAfter(lastSpokenMs(cue))) : Math.round(exitTo);
   // The clip's open edges are unbounded: the cue's shift into the safe area moves a clip with its piece, and an edge at the canvas would
   // then cut away the row it was shifted past (a stacked cue's upper row). Only the reveal edge means anything.
   const OPEN = 100_000;

@@ -103,7 +103,9 @@ export const pillsProgram = galleryScene("pills", 1290, (ctx) => {
   const hasExit = paintedFrameCount(exitAt, endAt, ctx.fps) >= 2;
   const out = (t: number) => hasExit ? EASES.in(prog(t, exitAt, endAt - exitAt)) : 0;
   const blockScale = (t: number) => 1 - 0.07 * out(t);
-  const floodStarts = cue.words.map((word, at) => Math.max(word.startMs - 55, cue.words[at - 1]?.startMs ?? 0));
+  // A flood starts 55 ms ahead of its word, never before the previous word's onset. The first word has no floor (a word at
+  // t = 0 floods from before the clip starts), so its base is past half opacity on its first frame.
+  const floodStarts = cue.words.map((word, at) => Math.max(word.startMs - 55, cue.words[at - 1]?.startMs ?? -Infinity));
   const pieces: Piece[] = [];
   const glass = sceneColour(ctx.input, PILL_FILL);
   for (const cell of cells) {

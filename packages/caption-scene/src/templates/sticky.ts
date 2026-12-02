@@ -62,6 +62,8 @@ const ROW_SHIFT = [-36, 28, -18];
 const ICON_BOX = 124;
 const ICON_REACH = 68;
 const ICON_GAP = 12;
+/** A tag's pop is timed from this long before its word (the gallery's lead), even when the cue's window opens later. */
+const POP_LEAD = 80;
 const ROW_GAP = 4;
 const LABEL_GAP = 10;
 
@@ -205,7 +207,10 @@ export const stickyProgram = galleryScene("sticky", 1290, (ctx) => {
     const cy = inkCentre(cell);
     const { from, settled, motion } = ctx.enter(word, 245);
     const fill = hero ? (heroes % 3 === 1 ? palette.red : c.highlight) : small ? sceneColour(ctx.input, SMALL) : fills[g % fills.length]!;
-    const sx = motion ? [[from, 0.29], [settled, 1, "outBack"]] as const : [[from, 1]] as const;
+    // A word whose window opens late (a cue on the previous one's end) joins its pop part-way, as if it had started on time: big
+    // enough to read on its first painted frame.
+    const popFrom = Math.min(from, word.startMs - POP_LEAD);
+    const sx = motion ? [[popFrom, 0.29], [settled, 1, "outBack"]] as const : [[from, 1]] as const;
     const track = { x: [[from, cell.x]] as const, y: ctx.drift(from, cy, motion ? 14 * u : 0, settled, 20 * u), sx, sy: sx, rz: [[from, tilt]] as const };
     const edge = (g % 3 === 0 && !small) ? polygonPath([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2 - 13 * u, 0], [w / 2, h / 2], [-w / 2, h / 2]]) : roundedRectPath(-w / 2, -h / 2, w, h, 8 * u);
     pieces.push({ ...ctx.shape(`tag${cell.at}`, from, edge, track, fill), z: 5, element: element("tags"),

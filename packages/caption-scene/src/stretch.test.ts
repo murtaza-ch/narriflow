@@ -83,10 +83,12 @@ describe("Stretch motion", () => {
       expect(pose.sx).toBeCloseTo(sample.sx, 2);
     }
     expect(stretchSpring(-80)).toEqual({ sy: 0.1, sx: 1.12 });
-    const exitFrom = cue.endMs - 190;
-    for (const dt of [20, 80, 140, 180]) {
+    // The sample's squash fills the cue's last 190 ms; the demo's hero is spoken until 170 ms before the end, so it squashes after that.
+    const exitFrom = Math.max(cue.endMs - 190, ...cue.words.map((word) => word.endMs));
+    expect(exitFrom).toBe(cue.endMs - 170);
+    for (const dt of [20, 80, 140, 160]) {
       const pose = evaluatePiece(hero, exitFrom + dt);
-      const out = EASES.in(prog(exitFrom + dt, exitFrom, 190));
+      const out = EASES.in(prog(exitFrom + dt, exitFrom, cue.endMs - exitFrom));
       expect(pose.sy).toBeCloseTo(1 - out, 1);
       expect(pose.sx).toBeCloseTo(1 + 0.1 * out, 1);
     }

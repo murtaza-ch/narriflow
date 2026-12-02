@@ -7,6 +7,7 @@ import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath } from "../shapes";
 import { sampleFrames } from "../frames";
 import { type SceneCapabilities, sceneElements } from "../look";
+import { READABLE_OPACITY } from "../readable";
 
 /**
  * Lyrics (`samples/templates/20-lyrics.js`): the lyric view of a music app. The cue before and the cue
@@ -29,7 +30,8 @@ import { type SceneCapabilities, sceneElements } from "../look";
  *
  * Deviations from the sample (both only where it misbehaves): a cue change that starts before the previous
  * move finished continues from where the stack is (the sample jumps to the previous layout); a right-to-left
- * cue is flush right and scales from its right edge.
+ * cue is flush right and scales from its right edge. And a word reads while it is spoken (`SPOKEN_FLOOR`): its dim base
+ * brightens for its spoken time, and the next cue's lead does not dim it before its speech ends.
  */
 
 export const LYRICS_DEMO: DemoScript = {
@@ -54,6 +56,16 @@ const DIM_SCALE = 0.8;
 const DIM_O = 0.3;
 const DIM_BLUR = 3;
 const UNSPOKEN = 0.38;
+/**
+ * A word being spoken reads on every frame of it: its base (the whole word, under the wipe) is at least this opaque (a margin
+ * over the readable floor, `readable.ts`) once the root's and the stack's opacity are applied, and the word keeps the current
+ * line's full opacity until its speech ends even when the stack has begun moving it up to the dim previous line (real speech
+ * runs into the next cue's 120 ms lead).
+ */
+const SPOKEN_FLOOR = READABLE_OPACITY + 0.1;
+/** The spoken weight rises over this long before the word's start, and lets go over `SPOKEN_RELEASE` after its end. */
+const SPOKEN_RAMP = 60;
+const SPOKEN_RELEASE = 200;
 const MOVE = 450;
 const LEAD = 120;
 const FEATHER = 20;
@@ -354,6 +366,10 @@ function buildLyrics(input: SceneInput): Piece[] {
       readonly to: number;
       readonly fill: string;
       readonly opacity: (t: number) => number;
+      /** How much the word's own speech lifts it from the stack's opacity to the current line's (0 to 1). */
+      readonly spoken?: (t: number) => number;
+      /** The least opacity the piece has while its word is spoken, after every other factor (the root's fade included); a floored piece is also unblurred then. */
+      readonly spokenFloor?: number;
       readonly shadows?: TextPiece["shadows"];
       /** The wipe: the fill's edge in px from the left of the run, as a function of time. */
       readonly wipe?: (t: number) => number;
@@ -361,7 +377,21 @@ function buildLyrics(input: SceneInput): Piece[] {
       /** The feather and the glow are copies of the word; the glow is also hideable. */
       readonly role?: Pick<TextPiece, "copy" | "element">;
     }): TextPiece | null => {
-      const alpha = (t: number) => rootO(t) * pose(item, t).o * spec.opacity(t);
+      const stackO = spec.spoken ? (t: number) => lerp(pose(item, t).o, 1, spec.spoken!(t)) : (t: number) => pose(item, t).o;
+      const product = (t: number) => rootO(t) * stackO(t) * spec.opacity(t);
+      const alpha =
+        spec.spoken && spec.spokenFloor !== undefined
+          ? (t: number) => {
+              const a = product(t);
+              return lerp(a, Math.max(a, spec.spokenFloor!), spec.spoken!(t));
+            }
+          : product;
+      // The floored piece (the base) also sheds the stack's blur while its word is spoken: a line sliding to the dim previous
+      // slot must not smear the word still being said.
+      const blurAt =
+        spec.spoken && spec.spokenFloor !== undefined
+          ? (t: number) => pose(item, t).blur * sOf(t) * (1 - spec.spoken!(t))
+          : (t: number) => pose(item, t).blur * sOf(t);
       const span = visibleSpan(alpha, spec.from, spec.to);
       if (!span) return null;
       const [a, b] = span;
@@ -383,7 +413,7 @@ function buildLyrics(input: SceneInput): Piece[] {
           y: track(yAt, TOLERANCE.px),
           sx: track(sOf, TOLERANCE.scale),
           sy: track(sOf, TOLERANCE.scale),
-          blur: track((t) => pose(item, t).blur * sOf(t), TOLERANCE.blur),
+          blur: track(blurAt, TOLERANCE.blur),
           o: track(alpha, TOLERANCE.alpha),
         },
         text: spec.text,
@@ -427,9 +457,19 @@ function buildLyrics(input: SceneInput): Piece[] {
       const dur = Math.max(1, word.endMs - word.startMs);
       const lift = (t: number) => -LIFT * u * settledOut(prog(t, startMs, 260));
       const w = item.box[at]!;
-      const common = { restLeft: item.left[at]!, baseline: item.baseline[at]!, lift, text: word.text, edges: [startMs, startMs + 0.8 * 260, startMs + 260, word.endMs, word.endMs - 120, word.endMs - 120 + 0.8 * 420, word.endMs + 300] };
-      // Before it is spoken a word is its dim base (white, shadowed); once its fill is complete the base is gone.
-      push(make({ ...common, id: `lyrics:${cue.index}:w${at}:base`, layer: "base", from, to: Math.min(to, word.endMs), fill: input.colours.primary, opacity: baseAlpha, shadows: shadowed }));
+      // The word's spoken weight: 1 from its start to its end, eased in just before and let go after (`SPOKEN_FLOOR`).
+      const spoken = (t: number) => (t <= word.endMs ? prog(t, startMs - SPOKEN_RAMP, SPOKEN_RAMP) : 1 - EASES.out(prog(t, word.endMs, SPOKEN_RELEASE)));
+      const common = {
+        restLeft: item.left[at]!,
+        baseline: item.baseline[at]!,
+        lift,
+        text: word.text,
+        spoken,
+        edges: [startMs - SPOKEN_RAMP, startMs, startMs + 0.8 * 260, startMs + 260, word.endMs, word.endMs - 120, word.endMs - 120 + 0.8 * 420, word.endMs + 300, word.endMs + SPOKEN_RELEASE],
+      };
+      // Before it is spoken a word is its dim base (white, shadowed); while it is spoken the base brightens to read under the
+      // wipe, through the clip's own fade-in too (a word spoken from the clip's first frame); once its fill is complete the base is gone.
+      push(make({ ...common, id: `lyrics:${cue.index}:w${at}:base`, layer: "base", from, to: Math.min(to, word.endMs), fill: input.colours.primary, opacity: baseAlpha, spokenFloor: SPOKEN_FLOOR, shadows: shadowed }));
       // The fill's edge is `-FEATHER` px at the word's start and the word's width at its end; it is invisible until it is past 0.
       const edge = (t: number) => lerp(-FEATHER, w, clamp((t - startMs) / dur));
       push(make({ ...common, id: `lyrics:${cue.index}:w${at}:feather`, layer: "feather", from: Math.max(from, startMs), to: Math.min(to, word.endMs), fill: fillColour, opacity: () => 0.5, wipe: (t) => edge(t) + FEATHER, role: { copy: true } }));

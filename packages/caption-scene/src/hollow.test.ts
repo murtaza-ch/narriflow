@@ -4,7 +4,7 @@ import type { SceneCue } from "./input";
 import { EASES, prog } from "./ease";
 import { evaluatePiece, pieceBounds, type TextPiece } from "./scene";
 import { fakeMeasure, sceneInput } from "./test-support";
-import { HOLLOW_DEMO, hollowEchoLift, hollowProgram, hollowWordScale } from "./templates/hollow";
+import { HOLLOW_DEMO, hollowEchoLift, hollowExit, hollowProgram, hollowWordScale } from "./templates/hollow";
 
 const { cues } = demoCues(HOLLOW_DEMO);
 const input = sceneInput(cues, { colours: { primary: "#FFFFFF", highlight: "#D7FF3E", accent: "#D7FF3E", shadow: "#000000" }, anchor: { xPct: 50, yPct: (1268 / 1920) * 100 } });
@@ -98,9 +98,10 @@ describe("Hollow", () => {
     for (const piece of [of(1, 1, "fill"), of(1, 1, "outline"), of(1, 2, "echo1")]) {
       const cue = cueOf(piece);
       const word = cue.words[Number(piece.id.split(":w")[1]!.split(":")[0])]!;
-      for (const t of [piece.fromMs + 5, cue.startMs, cue.startMs + 60, word.startMs - 20, word.startMs + 30, word.startMs + 80, word.startMs + 180, word.startMs + 280, cue.endMs - 110, cue.endMs - 60]) {
+      const exit = hollowExit(cue);
+      for (const t of [piece.fromMs + 5, cue.startMs, cue.startMs + 60, word.startMs - 20, word.startMs + 30, word.startMs + 80, word.startMs + 180, word.startMs + 280, exit.fromMs + 90 * exit.scale, exit.fromMs + 140 * exit.scale]) {
         if (t < piece.fromMs || t >= piece.toMs) continue;
-        expect(Math.abs(evaluatePiece(piece, t).sx - hollowWordScale(t, word.startMs, cue.startMs, cue.endMs))).toBeLessThan(0.002);
+        expect(Math.abs(evaluatePiece(piece, t).sx - hollowWordScale(t, word.startMs, cue.startMs, exit))).toBeLessThan(0.002);
       }
     }
     expect(evaluatePiece(of(1, 2, "fill"), cues[1]!.words[2]!.startMs + 80).sx).toBeCloseTo(1.06, 2);
@@ -109,19 +110,22 @@ describe("Hollow", () => {
     expect(of(1, 1, "outline").toMs).toBe(cues[1]!.words[1]!.startMs + 70);
   });
 
-  test("the echoes eject 60 ms apart with outExpo over 260 ms to 0.4, 0.8 and 1.2 hero heights and collapse in the last 200 ms", () => {
+  test("the echoes eject 60 ms apart with outExpo over 260 ms to 0.4, 0.8 and 1.2 hero heights and collapse in the exit after the last word", () => {
     const cue = cues[1]!;
+    const exit = hollowExit(cue);
+    // The demo's cues leave 160 ms after the last word, less than the sample's 200 ms exit: it starts as the word ends, compressed.
+    expect(exit.fromMs).toBe(Math.max(...cue.words.map((word) => word.endMs)));
     const hero = cue.words[2]!;
     const fill = of(1, 2, "fill");
     const heroH = fill.sizePx * CAP;
     for (const echo of [0, 1, 2]) {
       const piece = of(1, 2, `echo${echo}`);
       expect(piece.fromMs).toBe(hero.startMs + echo * 60);
-      for (const t of [piece.fromMs + 20, piece.fromMs + 90, piece.fromMs + 160, piece.fromMs + 260, cue.endMs - 190, cue.endMs - 120, cue.endMs - 60]) {
+      for (const t of [piece.fromMs + 20, piece.fromMs + 90, piece.fromMs + 160, piece.fromMs + 260, ...[10, 80, 140].map((at) => exit.fromMs + at * exit.scale)]) {
         if (t >= piece.toMs) continue;
         const s = evaluatePiece(fill, t).sx;
         const lift = (evaluatePiece(fill, t).y - evaluatePiece(piece, t).y) / s;
-        expect(Math.abs(lift - hollowEchoLift(t, hero.startMs, echo, cue.endMs) * heroH)).toBeLessThan(0.6);
+        expect(Math.abs(lift - hollowEchoLift(t, hero.startMs, echo, exit) * heroH)).toBeLessThan(0.6);
       }
     }
     // At rest the three sit at 0.4, 0.8 and 1.2 of the hero's height.
@@ -136,7 +140,7 @@ describe("Hollow", () => {
     expect(echo0.y2).toBeCloseTo(boxTop - 7, 1);
     expect(echo1.y2).toBeCloseTo(boxTop - 0.4 * heroH - 7, 1);
     // Collapsed into the hero at the cue's end: nothing of an echo is left to show.
-    expect(evaluatePiece(of(1, 2, "echo2"), cue.endMs - 31).o).toBe(0);
+    expect(evaluatePiece(of(1, 2, "echo2"), exit.fromMs + 170 * exit.scale - 1).o).toBe(0);
   });
 
   test("the lead row rides up on top of the echo stack, and sits still when the cue has no hero", () => {
@@ -153,18 +157,23 @@ describe("Hollow", () => {
     expect(of(2, 1, "fill").track.y!.length).toBeGreaterThan(1);
   });
 
-  test("the whole cue arrives together (opacity over 60 ms from 80 ms early) and leaves in its last 110 ms", () => {
+  test("the whole cue arrives together (opacity over 60 ms from 80 ms early) and fades out after its last word (the sample's last 110 ms, compressed into a shorter tail)", () => {
     const cue = cues[2]!;
+    const exit = hollowExit(cue);
+    const fadeFrom = exit.fromMs + 90 * exit.scale;
+    const to = exit.fromMs + 170 * exit.scale;
     const shade = of(2, 0, "shade");
+    expect(exit.fromMs).toBe(Math.max(...cue.words.map((word) => word.endMs)));
     expect(shade.fromMs).toBe(cue.startMs - 80);
-    expect(shade.toMs).toBe(cue.endMs - 30);
+    expect(shade.toMs).toBeCloseTo(to, 6);
     expect(evaluatePiece(shade, cue.startMs - 80).o).toBe(0);
     expect(evaluatePiece(shade, cue.startMs - 20).o).toBeCloseTo(0.42, 3);
-    expect(evaluatePiece(shade, cue.endMs - 110).o).toBeCloseTo(0.42, 3);
-    expect(evaluatePiece(shade, cue.endMs - 31).o).toBeLessThan(0.02);
-    const gone = (t: number) => EASES.in(prog(t, cue.endMs - 110, 80));
-    expect(evaluatePiece(of(2, 0, "outline"), cue.endMs - 70).o).toBeCloseTo((1 - gone(cue.endMs - 70)) * 0, 2); // the outline is long gone
-    expect(evaluatePiece(of(2, 0, "fill"), cue.endMs - 70).o).toBeCloseTo(1 - gone(cue.endMs - 70), 2);
+    expect(evaluatePiece(shade, fadeFrom).o).toBeCloseTo(0.42, 3);
+    expect(evaluatePiece(shade, to - 1).o).toBeLessThan(0.02);
+    const gone = (t: number) => EASES.in(prog(t, fadeFrom, 80 * exit.scale));
+    const late = fadeFrom + 40 * exit.scale;
+    expect(evaluatePiece(of(2, 0, "outline"), late).o).toBeCloseTo((1 - gone(late)) * 0, 2); // the outline is long gone
+    expect(evaluatePiece(of(2, 0, "fill"), late).o).toBeCloseTo(1 - gone(late), 2);
   });
 
   test("the block is centred on the anchor line with the stack's reach below the zone's top", () => {

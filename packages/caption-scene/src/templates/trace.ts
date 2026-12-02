@@ -49,10 +49,13 @@ export const traceProgram = galleryScene("trace", 1290, (ctx) => {
     if (hero) {
       const parts = letterCells(cell, ctx.input, Math.min(17, budget));
       if (parts.length > 1) budget -= parts.length;
+      // The pops are timed from 50 ms before the word even when the window opens later (a cue on the previous one's end): such a
+      // word joins them part-way, its first letter big enough to read on its first painted frame.
+      const popFrom = Math.min(from, word.startMs - 50);
       for (const [j, part] of parts.entries()) {
-        const at = from + Math.min(34 * j, Math.max(0, settled - from - 28) * j / Math.max(1, parts.length - 1));
+        const at = popFrom + Math.min(34 * j, Math.max(0, settled - popFrom - 28) * j / Math.max(1, parts.length - 1));
         const scale = motion ? [[at, 0.22], [settled, 1, "outBack"]] as const : [[at, 1]] as const;
-        const letter = ctx.face(part, at, c.primary, { y: ctx.drift(at, y, motion ? 39 * u : 0, settled), sx: scale, sy: scale });
+        const letter = ctx.face(part, Math.max(from, at), c.primary, { y: ctx.drift(at, y, motion ? 39 * u : 0, settled), sx: scale, sy: scale });
         if (parts.length > 1) letter.id += `l${j}`;
         letter.origin = { dx: 0, dy: y - cell.baseline };
         pieces.push({ ...letter, id: `${letter.id}rim`, z: 3, stroke: { colour: c.primary, widthPx: 18 * u }, element: element("rim"), copy: true });

@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, kf, prog } from "../ease";
 import { speechRate } from "../detect";
 import type { SceneInput, SceneProgram, SceneCue } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { centredRect, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -194,9 +194,12 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     cursor += row.height;
   });
 
-  const end = cue.endMs;
-  const fadeFrom = end - EXIT - 20;
-  const fadeTo = end - 50;
+  // The exit (words fade over [end - 150, end - 50], the slab wipes off over [end - 130, end - 10] of the cue) plays after the last
+  // spoken word: compressed into a shorter tail, a cut when speech runs to the cue's end.
+  const { fromMs: exitFrom, scale: exitScale } = exitAfterSpeech(cue, EXIT + 20);
+  const exitAt = (offset: number) => exitFrom + offset * exitScale;
+  const fadeFrom = exitAt(0);
+  const fadeTo = exitAt(100);
   const fade = (t: number) => 1 - EASES.in(prog(t, fadeFrom, fadeTo - fadeFrom));
   const pieces: Piece[] = [];
   const zBase = cueNumber * 32;
@@ -253,7 +256,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const row = rows[heroRowAt]!;
     const cy = row.top + hero.slabH / 2;
     const slabFrom = ws - 80;
-    const slabTo = end - 10;
+    const slabTo = exitAt(EXIT + 10);
     anchor = { lead: m > 0 ? centreX - hero.slabW / 2 : centreX + hero.slabW / 2, top: row.top, height: hero.slabH, startMs: ws };
     if (slabTo > slabFrom) {
       const rockMargin = Math.sin((ROCK_PEAK * Math.PI) / 180) * (hero.slabW / 2 + hero.pad + hero.off);
@@ -262,10 +265,10 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       const clipWidth = clipRight - clipLeft;
       const wipeFrom = ws - 80;
       const wipeTo = ws + 40;
-      const goneFrom = end - EXIT;
-      const goneTo = end - 10;
+      const goneFrom = exitAt(20);
+      const goneTo = slabTo;
       const enter = (t: number) => clipWidth * (1 - prog(t, wipeFrom, 120));
-      const exit = (t: number) => clipWidth * EASES.in(prog(t, goneFrom, EXIT - 10));
+      const exit = (t: number) => clipWidth * EASES.in(prog(t, goneFrom, goneTo - goneFrom));
       const enterFrames = (base: number, sign: 1 | -1): Frames => [[slabFrom, base + sign * clipWidth], [wipeFrom, base + sign * clipWidth], [wipeTo, base]];
       const exitFrames = (base: number, sign: 1 | -1): Frames => [[slabFrom, base], [goneFrom, base], [goneTo, base + sign * clipWidth, "in"]];
       const edges = [wipeFrom, wipeTo, goneFrom, goneTo];

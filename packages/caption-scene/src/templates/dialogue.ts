@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece } from "../scene";
 import { ellipsePath, roundedRectPath } from "../shapes";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
@@ -219,15 +219,22 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
   const cornerX = space.x(left ? EDGE : 1080 - EDGE);
   const cornerY = space.y(ANCHOR_LINE);
   const newer = run.slots.slice(index + 1);
-  const clearAt = run.end - CLEAR;
-  const clear = (t: number) => EASES.in(prog(t, clearAt, CLEAR));
+  // The thread clears after its last cue's last spoken word: in that cue's tail, compressed when it is short, a cut when none.
+  const clearing = exitAfterSpeech(run.slots[run.slots.length - 1]!.cue, CLEAR);
+  const clearAt = clearing.fromMs;
+  const clear = (t: number) => EASES.in(prog(t, clearAt, clearing.durationMs));
 
-  const goneAt = newer.length >= 2 ? newer[1]!.arrival + MOVE : Number.POSITIVE_INFINITY;
+  // The second newer bubble pushes this one out; never before its last word has been spoken (tiny back-to-back cues): the fade
+  // then waits, played `goneDelay` later.
+  const goneFrom = newer.length >= 2 ? newer[1]!.arrival : Number.POSITIVE_INFINITY;
+  const goneDelay = Math.max(0, lastSpokenMs(cue) - goneFrom);
+  const goneAt = goneFrom + goneDelay + MOVE;
   const toMs = Math.min(run.end, goneAt);
   // A bubble that arrives after this one is gone pushes it by exactly nothing (its eased arrival is still 0), so the sum over
   // the whole thread's newer bubbles, evaluated at every sampled time, only needs the few that arrive before then.
   const pushers = newer.filter((other) => other.arrival < toMs);
 
+  const ageAt = (t: number) => pushers.reduce((sum, other) => sum + EASES.outExpo(prog(t, other.arrival, MOVE)), 0);
   /** How far newer bubbles have pushed this one up, and how old it is (sum of their arrivals). */
   const stack = (t: number) => {
     let lift = 0;
@@ -240,12 +247,12 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
         : (other.layout.height + GAP * u) * a;
     }
     const step = clamp(age);
-    const gone = clamp(age - 1);
+    const gone = clamp((goneDelay > 0 ? ageAt(t - goneDelay) : age) - 1);
     return { lift: lift + 70 * u * gone, step, gone };
   };
 
   const windowEdges = (from: number, to: number, extra: readonly number[] = []) => {
-    const edges = [from, to, at, at + POP * 0.22, at + POP, clearAt, run.end, ...extra];
+    const edges = [from, to, at, at + POP * 0.22, at + POP, clearAt, run.end, ...(goneDelay > 0 ? [goneFrom + goneDelay, goneAt] : []), ...extra];
     for (const other of newer) edges.push(other.arrival, other.arrival + MOVE, other.at, other.at + MOVE);
     return edges.filter((edge) => edge >= from && edge <= to);
   };
@@ -297,9 +304,15 @@ function buildBubble(slot: Slot, run: Run, index: number, input: SceneInput, spa
       const word = cue.words[item.index]!;
       const hero = word.role === "hero";
       const x = (left ? 0 : -layout.width) + item.left;
-      const wordFade: Fn = (t) => 0.3 + 0.7 * prog(t, word.startMs - 60, 120);
+      // A word lights up over 120 ms about its spoken start. One spoken while its bubble is still fading in (the cue's first word),
+      // or once a newer bubble has started to push it back (another speaker talking over it), lights up by its start instead: the
+      // bubble's fade or step back multiplies it, and half lit in a half-faded or dimmed bubble does not read.
+      const fading = !slot.typing && word.startMs < at + POP * 0.22;
+      const steppedBack = newer.length > 0 && newer[0]!.arrival < word.startMs;
+      const lightFrom = fading || steppedBack ? word.startMs - 120 : word.startMs - 60;
+      const wordFade: Fn = (t) => 0.3 + 0.7 * prog(t, lightFrom, 120);
       const wordOpacity: Fn = (t) => wordFade(t) * dim(t) * wrapOpacity(t);
-      const wordEdges = [word.startMs - 60, word.startMs + 60];
+      const wordEdges = [lightFrom, lightFrom + 120];
       if (hero) {
         // The marker block sits behind the word and wipes in left to right over the word's duration (at least 220 ms).
         const markX = x - MARK.side * u;

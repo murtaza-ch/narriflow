@@ -16,6 +16,7 @@ import {
   lineBaseline,
   punchHash,
   punchStarPoints,
+  punchlineExit,
   punchlineProgram,
   ringProgress,
   slamWordScale,
@@ -100,21 +101,22 @@ describe("Punchline: ordinary lines are stickers", () => {
   test("each word pops on its start, as the sample's formula, and the cue shrinks out in its last 120 ms", () => {
     const cue = cues[0]!;
     const end = cue.endMs;
+    const exit = punchlineExit(cue, end);
     for (const index of [0, 2, 5]) {
       const piece = word(0, index);
       const start = cue.words[index]!.startMs;
       for (const t of [start - 40, start - 20, start, start + 30, start + 60, start + 90, start + 130, start + 200, end - 150, end - 100, end - 60, end - 20]) {
-        near(at(piece, t).sx, stickerScale(t, start, end), 0.005);
-        near(at(piece, t).sy, stickerScale(t, start, end), 0.005);
-        near(at(piece, t).o, stickerOpacity(t, start, end), 0.01);
+        near(at(piece, t).sx, stickerScale(t, start, exit), 0.005);
+        near(at(piece, t).sy, stickerScale(t, start, exit), 0.005);
+        near(at(piece, t).o, stickerOpacity(t, start, exit), 0.01);
         near(at(piece, t).rz, stickerTilt(0, index), 1e-9);
       }
     }
     // The formula's landmarks: 0.6 at the start, 1.08 at 100 ms, settled at 170 ms, 0.75 at the end.
-    expect(stickerScale(cue.words[0]!.startMs - 40, cue.words[0]!.startMs, end)).toBeCloseTo(0.6, 10);
-    expect(stickerScale(cue.words[0]!.startMs + 60, cue.words[0]!.startMs, end)).toBeCloseTo(1.08, 10);
-    expect(stickerScale(cue.words[0]!.startMs + 130, cue.words[0]!.startMs, end)).toBeCloseTo(1, 10);
-    expect(stickerScale(end, cue.words[0]!.startMs, end)).toBeCloseTo(0.75, 10);
+    expect(stickerScale(cue.words[0]!.startMs - 40, cue.words[0]!.startMs, exit)).toBeCloseTo(0.6, 10);
+    expect(stickerScale(cue.words[0]!.startMs + 60, cue.words[0]!.startMs, exit)).toBeCloseTo(1.08, 10);
+    expect(stickerScale(cue.words[0]!.startMs + 130, cue.words[0]!.startMs, exit)).toBeCloseTo(1, 10);
+    expect(stickerScale(end, cue.words[0]!.startMs, exit)).toBeCloseTo(0.75, 10);
     // Not visible before its own start (the cue's later words wait for their time).
     expect(at(word(0, 5), cue.words[5]!.startMs - 60).visible).toBe(false);
   });
@@ -132,9 +134,10 @@ describe("Punchline: ordinary lines are stickers", () => {
     const piece = build(short)[0] as TextPiece;
     const start = short[0]!.words[0]!.startMs;
     const end = short[0]!.endMs;
+    const exit = punchlineExit(short[0]!, end);
     for (let t = start - 40; t < end; t += 10) {
-      near(at(piece, t).sx, stickerScale(t, start, end), 0.006);
-      near(at(piece, t).o, stickerOpacity(t, start, end), 0.012);
+      near(at(piece, t).sx, stickerScale(t, start, exit), 0.006);
+      near(at(piece, t).o, stickerOpacity(t, start, exit), 0.012);
     }
   });
 });

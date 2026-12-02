@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { detectPunchlines } from "../detect";
 import { type Frames, EASES, clamp, kf, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace, shiftPiece, type SceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, rowVisualOrder, sceneSpace, shiftPiece, type SceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { type Box, type PathCmd, type Piece, type ShapePiece, type TextPiece, sceneBoundsAt } from "../scene";
 import { arcPath, ellipsePath, polygonPath } from "../shapes";
@@ -103,14 +103,27 @@ export const stickerTilt = (cueNumber: number, wordIndex: number): number => (pu
 
 // ─── The sample's formulas (tests read them) ────────────────────────────────
 
-const exitOut = (t: number, end: number) => EASES.in(prog(t, end - EXIT, EXIT));
+/** The cue's exit window: `durMs` 0 is a cut at the cue's end. */
+export interface PunchlineExit {
+  readonly fromMs: number;
+  readonly durMs: number;
+}
+/**
+ * The exit of a cue shown until `end`: its last 120 ms, but never before its last spoken word ends; compressed into a shorter
+ * tail, a cut at `end` when there is none.
+ */
+export function punchlineExit(cue: Pick<SceneCue, "words">, end: number): PunchlineExit {
+  const { fromMs, durationMs } = exitAfterSpeech({ endMs: end, words: cue.words }, EXIT);
+  return { fromMs, durMs: durationMs };
+}
+const exitOut = (t: number, exit: PunchlineExit) => (exit.durMs > 0 ? EASES.in(prog(t, exit.fromMs, exit.durMs)) : 0);
 /** A sticker word's scale before the cue's exit factor. */
 export function stickerPop(t: number, wordStartMs: number): number {
   const ws = wordStartMs - 40;
   return t < ws + 100 ? lerp(0.6, 1.08, EASES.out(prog(t, ws, 100))) : lerp(1.08, 1, EASES.in(prog(t, ws + 100, 70)));
 }
-export const stickerScale = (t: number, wordStartMs: number, end: number): number => stickerPop(t, wordStartMs) * (1 - 0.25 * exitOut(t, end));
-export const stickerOpacity = (t: number, wordStartMs: number, end: number): number => clamp((t - (wordStartMs - 40)) / 30) * (1 - exitOut(t, end));
+export const stickerScale = (t: number, wordStartMs: number, exit: PunchlineExit): number => stickerPop(t, wordStartMs) * (1 - 0.25 * exitOut(t, exit));
+export const stickerOpacity = (t: number, wordStartMs: number, exit: PunchlineExit): number => clamp((t - (wordStartMs - 40)) / 30) * (1 - exitOut(t, exit));
 /** A punchline word's slam scale (before the group's exit). */
 export function slamWordScale(t: number, wordStartMs: number): number {
   const ws = wordStartMs - 40;
@@ -272,13 +285,14 @@ function stickerWord(item: Placed, cue: SceneCue, cueNumber: number, end: number
   const from = ws;
   if (end <= from) return null;
   const tilt = stickerTilt(cueNumber, item.index);
-  const separate = end - EXIT > ws + 170;
-  const sx: Frames = separate
-    ? [[from, 0.6], [ws + 100, 1.08, "out"], [ws + 170, 1, "in"], [end - EXIT, 1], [end, 0.75, "in"]]
-    : sampled((t) => stickerScale(t, item.word.startMs, end), from, end, [ws + 100, ws + 170, end - EXIT], TOL.scale);
-  const o: Frames = end - EXIT > ws + 30
-    ? [[from, 0], [ws + 30, 1], [end - EXIT, 1], [end, 0, "in"]]
-    : sampled((t) => stickerOpacity(t, item.word.startMs, end), from, end, [ws + 30, end - EXIT], TOL.alpha);
+  const exit = punchlineExit(cue, end);
+  const out = (rest: number, gone: number): Frames => (exit.durMs > 0 ? [[exit.fromMs, rest], [end, gone, "in"]] : []);
+  const sx: Frames = exit.fromMs > ws + 170
+    ? [[from, 0.6], [ws + 100, 1.08, "out"], [ws + 170, 1, "in"], ...out(1, 0.75)]
+    : sampled((t) => stickerScale(t, item.word.startMs, exit), from, end, [ws + 100, ws + 170, exit.fromMs], TOL.scale);
+  const o: Frames = exit.fromMs > ws + 30
+    ? [[from, 0], [ws + 30, 1], ...out(1, 0)]
+    : sampled((t) => stickerOpacity(t, item.word.startMs, exit), from, end, [ws + 30, exit.fromMs], TOL.alpha);
   const track: TextPiece["track"] = { x: [[from, item.pivot.x]], y: [[from, item.pivot.y]], sx, sy: sx, rz: [[from, tilt]], o };
   return textPiece(item, cue, `punchline:${cueNumber}:w${item.index}`, zOf(cueNumber, Z.words), from, end, track, false, input);
 }
@@ -288,8 +302,9 @@ function slamWord(item: Placed, cue: SceneCue, cueNumber: number, block: Block, 
   const cs = cue.startMs;
   const ws = item.word.startMs - 40;
   if (end <= ws) return null;
-  const edges = [ws + 30, ws + 90, ws + 150, cs + 110, cs + 150, cs + 190, cs + 230, end - EXIT];
-  const group = (t: number) => 1 - exitOut(t, end);
+  const exit = punchlineExit(cue, end);
+  const edges = [ws + 30, ws + 90, ws + 150, cs + 110, cs + 150, cs + 190, cs + 230, exit.fromMs];
+  const group = (t: number) => 1 - exitOut(t, exit);
   const dx = item.pivot.x - block.centre.x;
   const dy = item.pivot.y - block.centre.y;
   const carried = (t: number, axis: "x" | "y") => {
@@ -320,8 +335,9 @@ function burstPieces(cue: SceneCue, cueNumber: number, block: Block, end: number
   const points = punchStarPoints(rx, ry, cueNumber * 7 + 3);
   const path = polygonPath(points);
   const from = cs - 60;
-  const group = (t: number) => 1 - exitOut(t, end);
-  const edges = [cs + 20, cs + 90, cs + 110, cs + 150, cs + 180, cs + 190, cs + 230, cs + 280, end - EXIT];
+  const exit = punchlineExit(cue, end);
+  const group = (t: number) => 1 - exitOut(t, exit);
+  const edges = [cs + 20, cs + 90, cs + 110, cs + 150, cs + 180, cs + 190, cs + 230, cs + 280, exit.fromMs];
   const turn = (t: number) => burstTurn(t, cs, end) + kickAt(t, cs);
   const starScale = sampled((t) => Math.max(MIN_SCALE, burstScale(t, cs) * group(t)), from, end, edges, TOL.scale);
   const starTrack: TextPiece["track"] = {

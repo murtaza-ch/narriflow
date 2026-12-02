@@ -279,8 +279,10 @@ export const tunnelProgram = galleryScene("tunnel", 1290, (ctx) => {
   };
 
   // The cue's depth: arrives from far behind (0.3x, blurred) and, when there is room, leaves through the camera.
+  // Entrances are timed from each word's lead (70 ms before it) even when the window opens later (a cue on the previous one's end):
+  // such a word joins its pop, fade and the cue's arrival part-way, sharp and solid enough to read on its first painted frame.
   const first = enters[0]!;
-  const arriveAt = first.from - WORD_LEAD;
+  const arriveAt = Math.min(first.from, cue.words[0]!.startMs - WORD_LEAD) - WORD_LEAD;
   const arriveFor = clamp(2 * (first.settled - arriveAt), 134, 600);
   const arrive = (t: number) => EASES.outExpo(prog(t, arriveAt, arriveFor));
   const exitFor = Math.max(1, to - ctx.exitAt);
@@ -295,14 +297,15 @@ export const tunnelProgram = galleryScene("tunnel", 1290, (ctx) => {
     const m = metricAt.get(at)!;
     const hero = word.role === "hero";
     const { from, settled } = enters[unit.word]!;
-    const room = Math.max(1, settled - from);
+    const motionFrom = Math.min(from, word.startMs - WORD_LEAD);
+    const room = Math.max(1, settled - motionFrom);
     const ramp = Math.min(hero ? 105 : 65, room);
     const popFor = hero ? clamp(room / 0.15, 100, 420) : clamp(2 * room, 100, 260);
-    const pop = (t: number) => prog(t, from, popFor);
+    const pop = (t: number) => prog(t, motionFrom, popFor);
     const scaleOf = (t: number) => (hero ? lerp(0.45, 1, EASES.spring(pop(t))) : lerp(0.86, 1, EASES.outExpo(pop(t)))) * depth(t);
-    const opacity = (t: number) => lerp(0.3, 1, clamp(prog(t, from, ramp))) * fade(t);
+    const opacity = (t: number) => lerp(0.3, 1, clamp(prog(t, motionFrom, ramp))) * fade(t);
     const blur = (t: number) => Math.hypot((1 - EASES.outExpo(pop(t))) * (hero ? 10 : 5), (1 - arrive(t)) * 16, 6 * leave(t) ** 1.4) * u;
-    const edges = [from, from + ramp, from + popFor, from + popFor * 0.3, arriveAt, arriveAt + arriveFor, ctx.exitAt, to, ...steps, ...steps.map((s) => s + SLIDE)];
+    const edges = [from, motionFrom + ramp, motionFrom + popFor, motionFrom + popFor * 0.3, arriveAt, arriveAt + arriveFor, ctx.exitAt, to, ...steps, ...steps.map((s) => s + SLIDE)];
     const frames = (fn: (t: number) => number, tolerance: number) => sampleFrames(fn, edges, tolerance, { range: [from, Math.max(to, from + 1)], simplify: true });
     const x = (t: number) => cx + position(at, t).x * depth(t);
     const y = (t: number) => cy + position(at, t).y * depth(t);

@@ -116,8 +116,11 @@ describe("the Studio and the worker build one scene at every frame rate", () => 
 
   test("an emoji whose word leaves too little of its cue draws nothing in the Studio or the export, at every rate", async () => {
     const art = await loadCaptionEmojiArt(["flame"]);
-    const plan = planFor("trail", 0.12);
-    const layers = sceneLayers("trail", 0.12);
+    // Words 90 ms apart: "believe" closes its cue, which Trail keeps on screen through the word's spoken end (80 ms) and no
+    // later, so the word leaves under `CAPTION_EMOJI_LATE_MIN_MS` of its cue at every rate. (At 120 ms apart it leaves more
+    // than that at 25 fps, where the flame is rightly placed.)
+    const plan = planFor("trail", 0.09);
+    const layers = sceneLayers("trail", 0.09);
     for (const fps of RATES) {
       const { measure } = measurer();
       const input = studioInput(layers, fps, measure);

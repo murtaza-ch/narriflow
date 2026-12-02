@@ -68,9 +68,12 @@ export const diecutProgram = galleryScene("diecut", 1290, (ctx) => {
       const tintAt = Math.min(word.endMs - 1, from + 300);
       const centre = inkCentre(cell);
       const sz = entry.motion ? [[from, hero ? 0.58 : 0.64], [entry.settled, 1, "outBack"]] as const : [[from, 1]] as const;
+      // The key word's squash (0.44 high) needs a lead to grow out of: one entering on its spoken start (a cue straight after the
+      // last) starts round, so it reads on its first frame.
+      const squash = hero && entry.motion && word.startMs - entry.from >= 20;
       const base = ctx.face(part, from, c.primary, {
         y: ctx.drift(from, centre, entry.motion ? 18 * u : 0, entry.settled, -22 * u),
-        sx: sz, sy: hero && entry.motion ? [[from, 0.44], [entry.settled, 1, "outBack"]] : sz,
+        sx: sz, sy: squash ? [[from, 0.44], [entry.settled, 1, "outBack"]] : sz,
         rz: [[from, ((hero ? [-4, 3, -2, 4, -3][i % 5]! : -1.6) + (cell.at % 2)) * ctx.side]],
         ...(hero ? { colour: [[from, c.primary], [tintAt, c.primary], [Math.min(ctx.window.to, tintAt + 200), turned, "out"]] } : {}),
       });

@@ -654,7 +654,8 @@ function bubblePieces(n: number, cue: SceneCue, geo: Geo, bubble: BubbleGeo, pla
       let done = typeFrom.get(line.word) ?? 0;
       line.letters.forEach((letter, i) => {
         const at = t0 + (done + i) * step;
-        if (paintedFrameCount(at, goneAt, fps) < 2) return;
+        // A letter carries the word: it is never left out while it paints a frame (a one-frame word shows for that frame).
+        if (paintedFrameCount(at, goneAt, fps) < 1) return;
         out.push({
           id: `bubble:${n}:w${line.word}l${line.part * 100 + i}`, kind: "text", z: z + 6, fromMs: at, toMs: goneAt, track: withO(),
           text: letter.ch, face: HERO_FACE, sizePx: size, letterSpacingEm: LABEL_TRACKING, fill: input.colours.primary, anchor: "baseline-left",
@@ -666,7 +667,7 @@ function bubblePieces(n: number, cue: SceneCue, geo: Geo, bubble: BubbleGeo, pla
     } else {
       // Popped whole: the label springs from 60 % to full size about its own centre, 30 ms before the word.
       const at = Math.max(from, word.startMs - 30);
-      if (paintedFrameCount(at, goneAt, fps) < 2) continue;
+      if (paintedFrameCount(at, goneAt, fps) < 1) continue;
       const c = Math.cos((tilt * Math.PI) / 180);
       const sn = Math.sin((tilt * Math.PI) / 180);
       const lx = line.cx;

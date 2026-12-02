@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, clamp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import { sampleFrames } from "../frames";
 import type { PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds } from "../shapes";
@@ -31,7 +31,8 @@ import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, 
  *   cased scripts only. Right-to-left cues run right to left and their stickers swap sides.
  * - Real speech: the sample's exit (130 ms, ending 80 ms before the next cue) never starts before the last word has
  *   been fully visible for 150 ms, and is shortened (down to 70 ms) rather than cutting an entrance when the next cue is
- *   close. Rows enter on their own words (a piece only exists from its word's rise), where the sample lights the whole
+ *   close. It never starts before the last spoken word ends either: then it and its 80 ms gap play in what is left of the
+ *   cue, compressed, a cut when speech runs to the cue's end. Rows enter on their own words (a piece only exists from its word's rise), where the sample lights the whole
  *   block 140 ms before the cue.
  * - Stickers keep the sample's slow spin for the whole hold (4.5 to 6 degrees a second), a cheap idle motion.
  */
@@ -405,8 +406,14 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   };
   const lastLand = Math.max(...cue.words.map((_, at) => landOf(at)));
   // ... but never so late that it runs more than 60 ms into the next cue: with a word only 100 ms long the hold gives way.
-  const exitStart = Math.min(Math.max(cue.endMs - EXIT_END_MS - EXIT_MS, lastLand + HOLD_MS), cue.endMs + OVERLAP_MS - EXIT_MIN_MS);
-  const exitMs = clamp(cue.endMs - EXIT_END_MS - exitStart, EXIT_MIN_MS, EXIT_MS);
+  const heldStart = Math.min(Math.max(cue.endMs - EXIT_END_MS - EXIT_MS, lastLand + HOLD_MS), cue.endMs + OVERLAP_MS - EXIT_MIN_MS);
+  const heldEnd = heldStart + clamp(cue.endMs - EXIT_END_MS - heldStart, EXIT_MIN_MS, EXIT_MS);
+  // ... and never before the last spoken word ends: then the exit and its 80 ms gap play in the tail left, compressed (a cut
+  // when speech runs to the cue's end).
+  const afterSpeech = exitAfterSpeech(cue, EXIT_END_MS + EXIT_MS);
+  const late = afterSpeech.fromMs > heldStart;
+  const exitStart = late ? afterSpeech.fromMs : heldStart;
+  const exitMs = late ? Math.round(EXIT_MS * afterSpeech.scale) : heldEnd - heldStart;
   const exitEnd = exitStart + exitMs;
   const out = (t: number) => EASES.in(prog(t, exitStart, exitMs));
 

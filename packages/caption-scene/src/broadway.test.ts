@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_SCENES } from "@narriflow/validators";
 import { describeSpeechConformance } from "./conformance-support";
-import { demoCues } from "./demo";
+import { demoCues, sceneEdgeDemo } from "./demo";
 import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue } from "./input";
 import { SCENE_PIECE_BUDGET, evaluatePiece, pieceBounds } from "./scene";
@@ -101,6 +101,32 @@ describe("broadway", () => {
       expect(own.some((piece) => piece.id.includes(":glint")), `cue ${cue.index} glint`).toBe(true);
       const layers = own.reduce((sum, piece) => sum + 1 + (piece.shadows?.length ?? 0), 0);
       expect(layers, `cue ${cue.index} layers`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
+    }
+  });
+
+  test("a nine-word cue stays inside the piece budget at every text scale, shadow layers counted", () => {
+    const { cues } = sceneEdgeDemo("nine-words");
+    for (const scale of [0.35, 0.5, 0.75, 1, 1.5, 2, 2.5]) {
+      const own = broadwayProgram.build(sceneInput(cues, { fps: 30, scale })).pieces.filter((piece) => piece.id.startsWith("broadway:0:"));
+      const layers = own.reduce((sum, piece) => sum + 1 + (piece.shadows?.length ?? 0), 0);
+      expect(layers, `scale ${scale} layers`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
+      // The cap spends ring sizes, never words or beats.
+      expect(own.filter((piece) => word.test(piece.id)).length, `scale ${scale} words`).toBe(9);
+      for (const beat of [":sweep", ":glint", ":core", ":dark"]) expect(own.some((piece) => piece.id.includes(beat)), `scale ${scale} ${beat}`).toBe(true);
+    }
+  });
+
+  test("the ring cap honours the budget when the other pieces cost more than two ring sizes allow: one ring, then none", () => {
+    // 110 words leave room for one ring size (16 pieces), 125 for none; every word stays.
+    for (const [count, sizes] of [[110, 1], [125, 0]] as const) {
+      const line = Array.from({ length: count }, (_, at) => (at === 3 ? "huge:h" : `w${at}ord:b`)).join(" ");
+      const { cues } = demoCues({ lines: [line], options: { rate: 200 } });
+      const own = broadwayProgram.build(sceneInput(cues, { fps: 30 })).pieces.filter((piece) => piece.id.startsWith("broadway:0:"));
+      const layers = own.reduce((sum, piece) => sum + 1 + (piece.shadows?.length ?? 0), 0);
+      expect(layers, `${count} words`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
+      expect(own.filter((piece) => word.test(piece.id)).length).toBe(count);
+      const ringSizes = new Set(own.flatMap((piece) => /^broadway:0:(?:dark|core)(\d+)-/.exec(piece.id)?.[1] ?? []));
+      expect(ringSizes.size, `${count} words`).toBe(sizes);
     }
   });
 

@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { PathCmd, Piece, ShapePiece, Shadow } from "../scene";
 import { pathBounds, polylinePath } from "../shapes";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
@@ -35,6 +35,7 @@ import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
  *  - Real speech: the typing speed is capped so a word is complete when it has been said (34 ms a letter at most), the key word's
  *    cut comes at half the word's length (160 ms at most), and the cue's exit never starts before the last word has landed and
  *    been readable for 170 ms; a late word lengthens the cue instead of being faded half typed (the exit shortens to 70 ms).
+ *    Nor does it start before the last word's speech ends: a word spoken to the cue's end gets a shorter exit, or a cut.
  *  - Scripts that join or have no letter boundaries (Arabic, Urdu, Devanagari, Thai, CJK ...) are not typed letter by letter:
  *    the word is wiped in over the same time, from its reading edge (right to left for RTL). Capitals apply only to cased scripts
  *    (`toCaptionUpperCase`). Right-to-left cues mirror the asterisk's corner and read their rows right to left.
@@ -304,8 +305,11 @@ function buildCue(cue: SceneCue, cueNumber: number, seq: number, input: SceneInp
     }
     if (hero) cutAt = Math.max(heroStart - GHOST_PRE + 30, Math.min(cutAt, limit - 40));
   }
-  const exitDur = clamp(Math.min(EXIT, cue.endMs - exitFrom), EXIT_MIN, EXIT);
-  exitFrom = Math.min(exitFrom, cue.endMs - exitDur);
+  // Never inside the last spoken word (one spoken past the cue's end counts as ending there): the exit starts after it, shortened
+  // below 70 ms, to a cut at worst, to be over by the cue's end.
+  const lastSpoken = lastSpokenMs(cue);
+  const exitDur = Math.max(0, Math.min(clamp(cue.endMs - exitFrom, EXIT_MIN, EXIT), cue.endMs - lastSpoken));
+  exitFrom = Math.max(lastSpoken, Math.min(exitFrom, cue.endMs - exitDur));
   const exitTo = exitFrom + exitDur;
   const outAt = (t: number) => EASES.in(prog(t, exitFrom, exitDur));
   const rise = EXIT_RISE * u;

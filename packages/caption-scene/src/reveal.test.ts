@@ -31,10 +31,10 @@ describe("Reveal", () => {
       const size = piece.sizePx;
       const hero = piece.sizePx > 200;
       // The rest position is whatever remains once the sample's rise is taken out at any one time.
-      const rest = evaluatePiece(piece, word.startMs).y - (revealRisePercent(word.startMs, word.startMs, hero, cue.endMs) / 100) * size;
+      const rest = evaluatePiece(piece, word.startMs).y - (revealRisePercent(word.startMs, word.startMs, hero, cue) / 100) * size;
       for (const t of [word.startMs - 70, word.startMs, word.startMs + 150, word.startMs + 300, cue.endMs - 190, cue.endMs - 100, cue.endMs - 10]) {
         const y = evaluatePiece(piece, t).y;
-        const expected = rest + (revealRisePercent(t, word.startMs, hero, cue.endMs) / 100) * size;
+        const expected = rest + (revealRisePercent(t, word.startMs, hero, cue) / 100) * size;
         // Overlapping enter and exit windows add; the rest position is read where neither moves.
         expect(Math.abs(y - expected)).toBeLessThan(0.51);
       }
@@ -61,8 +61,11 @@ describe("Reveal", () => {
   test("the hero row sits straight under the lead row, where the sample's rule (10 px gap + 3 px) was", () => {
     const talent = texts.find((piece) => piece.text === "talent")!;
     const lead = texts.find((piece) => piece.text === "about" && piece.id.startsWith("reveal:1"))!;
-    // With the rule the baselines were 165.72 px apart (fake measure); the 13 px it took are gone, the block still centred.
-    expect(evaluatePiece(talent, 3000).y - evaluatePiece(lead, 3000).y).toBeCloseTo(165.72 - 13, 1);
+    // Read at rest, the rise taken out (the hero lands as the cue's exit begins): with the rule gone the row centres sit 174 px
+    // apart (fake measure), the 13 px it took gone with it, the block still centred.
+    const cue = cues[1]!;
+    const rest = (piece: TextPiece, wordStartMs: number, hero: boolean) => evaluatePiece(piece, 3000).y - (revealRisePercent(3000, wordStartMs, hero, cue) / 100) * piece.sizePx;
+    expect(rest(talent, 2446, true) - rest(lead, 2104, false)).toBeCloseTo(174, 1);
   });
 
   test("a longer cue wraps its lead evenly and a very long hero shrinks to fit, never leaving the canvas", () => {

@@ -3,6 +3,7 @@ import { demoCues } from "./demo";
 import { EASES, lerp, prog } from "./ease";
 import { LYRICS_DEMO, lyricsDotPop, lyricsProgram } from "./templates/lyrics";
 import { evaluatePiece, type Piece, type ShapePiece, type TextPiece } from "./scene";
+import { unreadableWords } from "./readability-support";
 import { sceneInput } from "./test-support";
 
 const { cues, duration } = demoCues(LYRICS_DEMO);
@@ -70,8 +71,10 @@ describe("Lyrics", () => {
       // Cue 1 grows from the next slot (0.8) to current (1); cue 0 shrinks from current to previous.
       expect(evaluatePiece(layer(1, 0, "base"), t).sx).toBeCloseTo(lerp(0.8, 1, p), 2);
       expect(shown(0, 0, t, ["fill"]).sx).toBeCloseTo(lerp(1, 0.8, p), 2);
-      // The base is the cue's opacity times its own (1 waiting, 0.38 when current).
-      expect(evaluatePiece(layer(1, 0, "base"), t).o).toBeCloseTo(lerp(0.3, 1, p) * lerp(1, 0.38, p), 1);
+      // An unspoken word's base is the cue's opacity times its own (1 waiting, 0.38 when current).
+      expect(evaluatePiece(layer(1, 3, "base"), t).o).toBeCloseTo(lerp(0.3, 1, p) * lerp(1, 0.38, p), 1);
+      // The word being spoken ("with", from the cue's start) reads under its wipe however far the stack has moved.
+      if (t >= cues[1]!.words[0]!.startMs && t < cues[1]!.words[0]!.endMs) expect(evaluatePiece(layer(1, 0, "base"), t).o).toBeGreaterThanOrEqual(0.6 - 0.011);
     }
   });
 
@@ -233,5 +236,19 @@ describe("Lyrics", () => {
     const late = evaluatePiece(fill, word.startMs + (word.endMs - word.startMs) * 0.7).clip!;
     expect(late.x1).toBeLessThan(early.x1);
     expect(early.x2).toBe(late.x2);
+  });
+
+  test("a word spoken from the clip's first frame reads through the clip's fade-in; the rest of the scene still fades in", () => {
+    const start = [{ index: 0, startMs: 0, endMs: 1000, speaker: 0, language: "en", words: [{ text: "Hello", startMs: 0, endMs: 300, role: "body" as const, key: null }] }];
+    for (const fps of [24, 25, 30, 60]) expect(unreadableWords("lyrics", start, { fps })).toEqual([]);
+    const built = lyricsProgram.build(sceneInput(start)).pieces.filter(isText);
+    const base = built.find((piece) => piece.id === "lyrics:0:w0:base")!;
+    expect(evaluatePiece(base, 0).o).toBeGreaterThanOrEqual(0.6);
+    // Only the base is floored: the feather and the fill keep the root's 280 ms fade-in.
+    for (const name of ["feather", "fill"]) {
+      const piece = built.find((candidate) => candidate.id === `lyrics:0:w0:${name}`)!;
+      expect(piece.fromMs).toBeGreaterThan(0);
+      expect(evaluatePiece(piece, 50).o).toBeLessThan(50 / 280 + 1e-6);
+    }
   });
 });

@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { detectList, type ListDetection, type ListEvent } from "../detect";
 import { EASES, type Frames, clamp, kf, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { cueDirection, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
+import { cueDirection, exitAfterSpeech, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { arcPath, centredRect, ellipsePath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -234,6 +234,16 @@ interface Run {
   readonly blocks: readonly Block[];
   readonly startMs: number;
   readonly endMs: number;
+  /** The card's close: 190 ms ending at the run's end, after its last spoken word (compressed into a shorter tail). */
+  readonly closeFrom: number;
+  readonly closeMs: number;
+}
+
+/** A run of `blocks` from `startMs`; the card closes after the last cue's last spoken word. */
+function makeRun(blocks: readonly Block[], startMs: number): Run {
+  const last = blocks[blocks.length - 1]!.cue;
+  const { fromMs, scale } = exitAfterSpeech(last, 190);
+  return { blocks, startMs, endMs: last.endMs, closeFrom: fromMs, closeMs: 190 * scale };
 }
 
 interface CardState {
@@ -264,13 +274,13 @@ function cardState(run: Run, t: number): CardState {
     rect = rectLerp(blocks[at - 1]!.rect, rect, morph);
   }
   const open = EASES.outExpo(prog(t, run.startMs - 300, 380));
-  const close = EASES.in(prog(t, run.endMs - 190, 190));
+  const close = EASES.in(prog(t, run.closeFrom, run.closeMs));
   return { ...rect, reveal: open * (1 - close) };
 }
 
 /** Where the sample's windows start and end: the places the card's function is not smooth. */
 function runEdges(run: Run): number[] {
-  const edges = [run.startMs - 300, run.startMs + 80, run.endMs - 190, run.endMs];
+  const edges = [run.startMs - 300, run.startMs + 80, run.closeFrom, run.endMs];
   run.blocks.forEach((block, at) => {
     if (at > 0) edges.push(block.cue.startMs - 110, block.cue.startMs + 210, block.cue.startMs - 1, block.cue.startMs);
     edges.push(block.cue.endMs - 1, block.cue.endMs);
@@ -377,8 +387,8 @@ function build(input: SceneInput) {
     const last = runs[runs.length - 1];
     const before = last ? last.blocks[last.blocks.length - 1]!.cue : null;
     if (last && before && block.cue.startMs - before.words[before.words.length - 1]!.endMs < RUN_PAUSE_MS) {
-      runs[runs.length - 1] = { blocks: [...last.blocks, block], startMs: last.startMs, endMs: block.cue.endMs };
-    } else runs.push({ blocks: [block], startMs: block.cue.startMs, endMs: block.cue.endMs });
+      runs[runs.length - 1] = makeRun([...last.blocks, block], last.startMs);
+    } else runs.push(makeRun([block], block.cue.startMs));
   }
 
   const pieces: Piece[] = [];
@@ -594,8 +604,10 @@ function build(input: SceneInput) {
     const fromMs = cue.startMs - 90;
     const toMs = cue.endMs;
     const final = lastOfRun.has(block.number);
-    const exitAt = cue.endMs - (final ? 200 : 190);
-    const exitDur = final ? 110 : 120;
+    // The words leave (rising 10 px and fading) after the cue's last spoken word: compressed into a shorter tail, a cut when
+    // speech runs to the cue's end.
+    const { fromMs: exitAt, scale: exitScale } = exitAfterSpeech(cue, final ? 200 : 190);
+    const exitDur = (final ? 110 : 120) * exitScale;
     for (const item of block.items) {
       const word = cue.words[item.index]!;
       const enterAt = word.startMs - 80;

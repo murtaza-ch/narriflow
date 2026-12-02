@@ -83,13 +83,18 @@ describe("Popup motion", () => {
     expect(win.fromMs).toBeGreaterThanOrEqual(hero.startMs - 80);
     expect(evaluatePiece(win, hero.startMs - 80 + 4).sx).toBeCloseTo(0.6, 1);
     expect(evaluatePiece(win, hero.startMs + 400).sx).toBeCloseTo(1, 3);
-    const copy1 = need<ShapePiece>(find(scene, `${HERO_CUE}:copy1-frame`));
-    const copy2 = need<ShapePiece>(find(scene, `${HERO_CUE}:copy2-frame`));
-    const at = hero.startMs + 600;
-    expect(evaluatePiece(copy1, at).x - evaluatePiece(win, at).x).toBeCloseTo(16, 0);
-    expect(evaluatePiece(copy2, at).y - evaluatePiece(win, at).y).toBeCloseTo(32, 0);
+    // The cascade settles 640 ms after the hero starts: a held hero, so the exit (after the last word) does not run into it.
+    const heldCues = demoCues({ lines: ["wait:h@3000"], options: { tail: 3000 } }).cues;
+    const held = build(heldCues);
+    const heldHero = heldCues[0]!.words[0]!;
+    const heldWin = need<ShapePiece>(find(held, "0:win-frame"));
+    const copy1 = need<ShapePiece>(find(held, "0:copy1-frame"));
+    const copy2 = need<ShapePiece>(find(held, "0:copy2-frame"));
+    const at = heldHero.startMs + 700;
+    expect(evaluatePiece(copy1, at).x - evaluatePiece(heldWin, at).x).toBeCloseTo(16, 0);
+    expect(evaluatePiece(copy2, at).y - evaluatePiece(heldWin, at).y).toBeCloseTo(32, 0);
     expect(copy1.z).toBeGreaterThan(copy2.z);
-    expect(win.z).toBeGreaterThan(copy1.z);
+    expect(heldWin.z).toBeGreaterThan(copy1.z);
   });
 
   test("letters pop 9 ms apart, tilt to a third of their random turn, and bob 4 px while the hero holds", () => {
@@ -107,14 +112,19 @@ describe("Popup motion", () => {
     expect(Math.abs(evaluatePiece(l0, start + 1500).rz)).toBeLessThanOrEqual(Math.abs(tilt(0)) + 1.5);
   });
 
-  test("the block shrinks to 0.75 about its centre and fades over the 170 ms before end - 40", () => {
+  test("the block shrinks to 0.75 about its centre and fades over 170 ms, never before the last word has been spoken", () => {
     const cue = cues[HERO_CUE]!;
     const word = need<TextPiece>(find(scene, `${HERO_CUE}:w0`));
-    const from = cue.endMs - 210;
+    // The sample's window (the 170 ms before end - 40) would start inside the demo's last word, which ends 140 ms before the cue.
+    const lastSpoken = Math.max(...cue.words.map((spoken) => spoken.endMs));
+    expect(lastSpoken).toBeGreaterThan(cue.endMs - 210);
+    const from = lastSpoken;
     const t = from + 85;
+    expect(evaluatePiece(word, from).o).toBe(1);
     expect(evaluatePiece(word, t).sx).toBeCloseTo(1 - 0.25 * EASES.in(0.5), 2);
     expect(evaluatePiece(word, t).o).toBeCloseTo(1 - EASES.in(0.5), 3);
-    expect(word.toMs).toBe(cue.endMs - 40);
+    expect(word.toMs).toBe(from + 170);
+    expect(word.toMs).toBeLessThanOrEqual(cue.endMs + 40);
   });
 });
 

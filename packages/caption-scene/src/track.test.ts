@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo } from "./demo";
+import { exitAfterSpeech } from "./layout";
 import { type Piece, type ShapePiece, type TextPiece, evaluatePiece } from "./scene";
 import { pathBounds } from "./shapes";
 import { sceneInput } from "./test-support";
@@ -79,12 +80,14 @@ describe("Track", () => {
     expect(evaluatePiece(just, start + 50).sx).toBe(1);
   });
 
-  test("a cue fades out inside its last 200 ms", () => {
+  test("a cue fades out after its last spoken word: 120 ms from 200 ms before its end, compressed into a shorter tail", () => {
     const cue = cues[1]!;
     const last = wordPiece(1, cue.words.length - 1);
-    expect(evaluatePiece(last, cue.endMs - 200).o).toBeCloseTo(1, 6);
-    expect(evaluatePiece(last, cue.endMs - 140).o).toBeCloseTo(0.5, 2);
-    expect(evaluatePiece(last, cue.endMs - 81).o).toBeLessThan(0.02);
+    const { fromMs, scale } = exitAfterSpeech(cue, 200);
+    expect(fromMs).toBe(cue.words.at(-1)!.endMs);
+    expect(evaluatePiece(last, fromMs).o).toBeCloseTo(1, 6);
+    expect(evaluatePiece(last, fromMs + 60 * scale).o).toBeCloseTo(0.5, 2);
+    expect(evaluatePiece(last, fromMs + 120 * scale - 1).o).toBeLessThan(0.02);
   });
 
   test("a wide cue splits into two rows that are as even as they can be, a short one stays in one", () => {
@@ -160,14 +163,18 @@ describe("Track", () => {
     expect(corner(2, "tl", start + 300).x).toBeCloseTo(to.l, 1);
   });
 
-  test("the cue's box collapses onto its last word and fades in the last 140 ms", () => {
+  test("the cue's box collapses onto its last word and fades in the last 140 ms, after the last spoken word", () => {
     const cue = cues[3]!;
     const last = restBox(3, cue.words.length - 1);
     const cx = (last.l + last.r) / 2;
     const cy = (last.t + last.b) / 2;
     const almost = cue.endMs - 0.01;
-    expect(corner(3, "tl", cue.endMs - 140).o).toBeCloseTo(1, 6);
-    expect(corner(3, "tl", cue.endMs - 70).o).toBeCloseTo(0.5, 2);
+    // The collapse is the last 140 of the exit's 200 ms, which starts at the last spoken word (compressed into the demo's 160 ms tail).
+    const { fromMs, scale } = exitAfterSpeech(cue, 200);
+    const collapseFrom = fromMs + 60 * scale;
+    expect(collapseFrom).toBeGreaterThan(cue.words.at(-1)!.endMs);
+    expect(corner(3, "tl", collapseFrom).o).toBeCloseTo(1, 6);
+    expect(corner(3, "tl", collapseFrom + 70 * scale).o).toBeCloseTo(0.5, 2);
     expect(corner(3, "tl", almost).x).toBeCloseTo(cx - ARM, 0);
     expect(corner(3, "tr", almost).x).toBeCloseTo(cx, 0);
     expect(corner(3, "tl", almost).y).toBeCloseTo(cy - ARM, 0);

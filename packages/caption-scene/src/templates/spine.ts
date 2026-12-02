@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, sceneSpace } from "../layout";
 import type { Clip, Piece, TextPiece } from "../scene";
 import { rectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -100,10 +100,13 @@ export function spineRows(widths: readonly number[], limit: number, gap = PLATE_
   return pack(max);
 }
 
-/** The hero's offset below its rest position, px: it rises out of the edge, then keeps going to leave out of the top. */
-export function spineHeroOffset(t: number, wordStartMs: number, cueEndMs: number, travel: number): number {
+/**
+ * The hero's offset below its rest position, px: it rises out of the edge, then keeps going to leave out of the top (by default over
+ * the 180 ms ending 10 ms before the cue's end; `buildCue` passes that window moved after the last spoken word).
+ */
+export function spineHeroOffset(t: number, wordStartMs: number, cueEndMs: number, travel: number, leaveWindow = { fromMs: cueEndMs - 10 - HERO_EXIT, ms: HERO_EXIT }): number {
   const rise = EASES.outExpo(prog(t, wordStartMs - 80, RISE_MS));
-  const leave = EASES.in(prog(t, cueEndMs - 10 - HERO_EXIT, HERO_EXIT));
+  const leave = EASES.in(prog(t, leaveWindow.fromMs, leaveWindow.ms));
   return (1 - rise) * travel - leave * travel;
 }
 
@@ -117,17 +120,21 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
   const colX = hero ? COL_X : SOLO_X;
   const band = cueNumber * 10;
   const fromMs = cue.startMs - 60;
-  const colEnd = cue.endMs - 70;
-  const exitFrom = colEnd - COL_EXIT;
+  // The exit (the column wipes off over the 120 ms ending 70 ms before the cue's end, the hero leaves over the 180 ms ending 10 ms
+  // before it) plays after the last spoken word: compressed into a shorter tail, a cut when speech runs to the cue's end.
+  const { fromMs: exitFrom, scale: exitScale } = exitAfterSpeech(cue, 10 + HERO_EXIT);
+  const colExitMs = COL_EXIT * exitScale;
+  const colEnd = exitFrom + colExitMs;
+  const heroLeave = { fromMs: exitFrom, ms: HERO_EXIT * exitScale };
   const pieces: Piece[] = [];
 
   // --- the column: it wipes away left to right as one piece (`inset(0 0 0 x)` from x - 12 to RIGHT + 12) ---
-  const exitEdge = (t: number) => space.x(colX - 12 + EASES.in(prog(t, exitFrom, COL_EXIT)) * (RIGHT - colX + 24));
+  const exitEdge = (t: number) => space.x(colX - 12 + EASES.in(prog(t, exitFrom, colExitMs)) * (RIGHT - colX + 24));
   const exitFrames = (from: number): Frames => [[from, space.x(colX - 12)], [exitFrom, space.x(colX - 12)], [colEnd, space.x(RIGHT + 12), "in"]];
   /** When the exit edge reaches canvas x `right`: a piece there is gone, so it ends then (a clip must never invert). */
   const exitPasses = (right: number) => {
     const share = (right - space.x(colX - 12)) / space.px(RIGHT - colX + 24);
-    return share <= 0 ? exitFrom : Math.min(colEnd, exitFrom + Math.cbrt(Math.min(1, share)) * COL_EXIT);
+    return share <= 0 ? exitFrom : Math.min(colEnd, exitFrom + Math.cbrt(Math.min(1, share)) * colExitMs);
   };
   /** A clip whose leading edge wipes in over `[start, start + dur]` (outExpo) and whose left edge carries the column's exit. */
   const wipeClip = (from: number, start: number, dur: number, left: number, right: number, top: number, bottom: number, fromRight = false): Clip => {
@@ -236,12 +243,12 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
     const travel = length + off + space.px(4);
     const wordFrom = hero.startMs - 80;
     const heroFrom = Math.max(fromMs, wordFrom + 4);
-    const heroTo = cue.endMs - 10;
+    const heroTo = heroLeave.fromMs + heroLeave.ms;
     const riseEnd = wordFrom + RISE_MS;
-    const leaveFrom = heroTo - HERO_EXIT;
+    const leaveFrom = heroLeave.fromMs;
     const y: Frames = riseEnd <= leaveFrom
       ? [[wordFrom, base + travel], [riseEnd, base, "outExpo"], [leaveFrom, base], [heroTo, base - travel, "in"]]
-      : sampleFrames((t) => base + spineHeroOffset(t, hero.startMs, cue.endMs, travel), [heroFrom, riseEnd, leaveFrom, heroTo].filter((t) => t >= heroFrom).sort((a, b) => a - b), 0.25);
+      : sampleFrames((t) => base + spineHeroOffset(t, hero.startMs, cue.endMs, travel, heroLeave), [heroFrom, riseEnd, leaveFrom, heroTo].filter((t) => t >= heroFrom).sort((a, b) => a - b), 0.25);
     const clip: Clip = {
       x1: [[heroFrom, maskLeft]],
       x2: [[heroFrom, maskLeft + size + off + space.px(4)]],

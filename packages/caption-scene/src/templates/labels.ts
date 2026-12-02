@@ -1,8 +1,8 @@
 import type { DemoScript } from "../demo";
-import { type Frames, EASES, clamp, prog } from "../ease";
+import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { SCENE_DEFAULT_FPS, exportFrameAtOrBefore, paintedFrameCount, sceneSampleRate } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "../input";
 import { type SceneSpace, balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, type Track, evaluatePiece, pieceBounds } from "../scene";
 import { polygonPath, polylinePath, rectPath } from "../shapes";
@@ -334,7 +334,7 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
       x: [[tm.from, l.cx + fx], [tm.from + tm.fly, l.cx, "outExpo"]],
       y: [[tm.from, l.bottom - fy], [tm.from + tm.fly, l.bottom, "outExpo"]],
       rz: [[tm.from, startR], [settleEnd, l.tilt, "spring"]],
-      o: opacityOf(tm, words[l.at]!.endMs),
+      o: opacityOf(tm, words[l.at]!),
     };
     if (l.key) t.sx = [[tm.from, pop], [settleEnd, 1, "spring"]];
     if (e !== null) {
@@ -348,9 +348,13 @@ function cuePieces(layout: CueLayout, heroNumberOf: ReadonlyMap<number, number>,
     } else if (l.key) t.sy = t.sx;
     return t;
   };
-  const opacityOf = (tm: Timing, wordEnd: number): Frames => {
-    const opaqueAt = Math.min(tm.from + FADE_MS, exportFrameAtOrBefore(wordEnd - 1, fps));
-    return opaqueAt > tm.from ? [[tm.from, FADE_FROM], [opaqueAt, 1]] : [[tm.from, 1]];
+  // The fade runs on a full lead's timeline (opaque well before the word is said); a label with less lead (a cue straight after
+  // the last) starts as far into it as that timeline is, so it reads on its spoken start's frame.
+  const opacityOf = (tm: Timing, word: SceneWord): Frames => {
+    const fadeFrom = Math.min(tm.from, word.startMs - LEAD);
+    const opaqueAt = Math.min(fadeFrom + FADE_MS, exportFrameAtOrBefore(word.endMs - 1, fps));
+    if (opaqueAt <= tm.from) return [[tm.from, 1]];
+    return [[tm.from, lerp(FADE_FROM, 1, (tm.from - fadeFrom) / (opaqueAt - fadeFrom))], [opaqueAt, 1]];
   };
 
   const plateOf = (l: Label, tm: Timing, to: number, withExit: boolean): ShapePiece => {

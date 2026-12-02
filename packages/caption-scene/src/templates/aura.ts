@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import type { CaptionFontName } from "@narriflow/validators";
 import { type ColourFrames, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { ellipsePath } from "../shapes";
@@ -31,7 +31,9 @@ import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, 
  *   frame or a user's larger text size never ends with ink on the dark edge.
  * - **A cue without a hero** also gathers the orbs a little (0.16 of the hero's pull) behind its last word.
  * - **Real speech timing.** A word needs 160 ms on screen after it lands: its focus is shortened (never below 150 ms) when the cue
- *   ends soon after it, and the cue's exit waits for the last word, but never past the cue's end (a cue that ends sooner than that shortens its hold). The sample's 300 ms `cueGap` is not assumed.
+ *   ends soon after it, and the cue's exit waits for the last word, but never past the cue's end (a cue that ends sooner than that shortens its hold). The exit
+ *   never starts before the last spoken word ends: it fades in what is left of the cue, a cut when speech runs to the cue's end. A word shrunk under
+ *   the body size (a long word fitted to the frame) focuses from a proportionally smaller blur. The sample's 300 ms `cueGap` is not assumed.
  * - **Letter spacing** (0.08 em to rest) is animated in four steps (a piece per step); only for scripts where spacing
  *   separates letters harmlessly. Arabic, Urdu, the Indic scripts, Thai, Khmer and CJK just focus (blur and opacity).
  * - **Case**: lower case only for Latin, Greek and Cyrillic words (with the cue's language: Turkish keeps its dotless i).
@@ -330,13 +332,20 @@ export function auraTiming(cue: SceneCue, order: readonly number[]): Timing {
   const lands = Math.max(...from.map((a, k) => a + focus[k]!));
   // The exit waits for the last word to be readable, but it is over by the cue's end (the next cue's text takes its place).
   exitFrom = Math.min(Math.max(exitFrom, lands + READ), cue.endMs - EXIT_LATEST);
-  const fadeEnd = Math.min(Math.max(cue.endMs - EXIT_BEFORE + EXIT, exitFrom + EXIT_MIN), cue.endMs - 20);
+  let fadeEnd = Math.min(Math.max(cue.endMs - EXIT_BEFORE + EXIT, exitFrom + EXIT_MIN), cue.endMs - 20);
+  // It never starts before the last spoken word ends: then it fades in what is left of the cue (a cut when speech runs to the end).
+  const speechEnd = lastSpokenMs(cue);
+  if (speechEnd > exitFrom) {
+    exitFrom = speechEnd;
+    fadeEnd = clamp(exitFrom + EXIT_MIN, exitFrom, Math.max(exitFrom, cue.endMs - HIDE_AFTER_FADE));
+  }
   return { from, focus, exitFrom, fadeEnd, hide: Math.min(fadeEnd + HIDE_AFTER_FADE, cue.endMs) };
 }
 
 function textPieces(g: CueGeometry, input: SceneInput): TextPiece[] {
   const { cue, number } = g;
   const timing = auraTiming(cue, g.words.map((word) => word.index));
+  const { u } = sceneSpace(input, CENTER_Y);
   const pieces: TextPiece[] = [];
   const z = 10 + number * 2;
   // The dark text reads on the orbs' light: without them it is drawn in the pink orb's colour, so it does not vanish into the video.
@@ -345,7 +354,10 @@ function textPieces(g: CueGeometry, input: SceneInput): TextPiece[] {
     const a = timing.from[k]!;
     const F = timing.focus[k]!;
     const land = a + F;
-    const blurAt = (t: number) => 14 * (1 - EASES.out(prog(t, a, F)));
+    // 14 px out of focus; a word shrunk under the body size (a long word fitted to the frame) blurs in proportion, so it is under the
+    // readable blur (`READABLE_BLUR_EM`, `readable.ts`) by its spoken start, as a body-size word is.
+    const blurFrom = Math.min(14, (14 * word.size) / (BODY * u));
+    const blurAt = (t: number) => blurFrom * (1 - EASES.out(prog(t, a, F)));
     const opacityAt = (t: number) => EASES.out(prog(t, a, F));
     const steps = word.spaced ? STEPS : ([0] as const);
     steps.forEach((share, step) => {

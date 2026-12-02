@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, prog } from "./ease";
 import type { SceneCue } from "./input";
-import { type Piece, type ShapePiece, type TextPiece, evaluatePiece, mixColour } from "./scene";
+import { type Piece, type ShapePiece, type TextPiece, evaluatePiece, mixColour, pieceBounds } from "./scene";
+import { exportFrameAtOrBefore, exportFrameTimes } from "./frame-grid";
+import { realFixtureCues, unreadableWords } from "./readability-support";
 import { FLAP_DEMO, flapProgram } from "./templates/flap";
 import { fakeMeasure, sceneInput } from "./test-support";
 
@@ -200,14 +202,18 @@ describe("Flap motion", () => {
     expect(evaluatePiece(card, from).x - 540).toBeCloseTo(0.96 * (rest - 540), 6);
   });
 
-  test("the cards flip back to blank one after another, 25 ms apart, inside the board's last 180 ms", () => {
+  test("the cards flip back to blank one after another, at most 25 ms apart, in the board's last 180 ms after the last word", () => {
     // Cue 0 has five cards; the next board enters at its own boardIn.
     const next = find(scene, 1, 0, "card")!.fromMs;
     const tops = cues[0]!.words.map((_, at) => need<TextPiece>(find(scene, 0, at, "top")));
     const ends = tops.map((piece) => piece.toMs);
-    // 80 / (n - 1) for five cards is 20 ms (the 25 ms cap applies to short cues).
-    for (let at = 1; at < ends.length; at++) expect(ends[at]! - ends[at - 1]!).toBeCloseTo(20, 6);
-    expect(ends[0]).toBe(next - 180);
+    // "to" is spoken until 20 ms into the board's last 180 ms: the flips start as it ends and the stagger shrinks to fit the
+    // 160 ms left (80 / (n - 1) for five cards over a whole window would be 20 ms; the 25 ms cap applies to short cues).
+    const lastSpoken = cues[0]!.words.at(-1)!.endMs;
+    expect(lastSpoken).toBeGreaterThan(next - 180);
+    const stagger = (next - lastSpoken - 80 - 20) / 4;
+    for (let at = 1; at < ends.length; at++) expect(ends[at]! - ends[at - 1]!).toBeCloseTo(stagger, 6);
+    expect(ends[0]).toBe(lastSpoken);
     // The bottom half stays until a blank flap has fallen over it, 80 ms.
     const bottoms = cues[0]!.words.map((_, at) => need<TextPiece>(find(scene, 0, at, "bottom")));
     for (const [at, piece] of bottoms.entries()) expect(piece.toMs).toBe(ends[at]! + 80);
@@ -220,16 +226,17 @@ describe("Flap motion", () => {
     expect(second.toMs - first.toMs).toBe(25);
   });
 
-  test("fast speech: every word lands and is read before its board leaves; the next board waits", () => {
-    // Real speech leaves no gap between cues: the next board would enter 180 ms before its first word, inside the last word's flap.
+  test("fast speech: a board stays until its last word is spoken; the next appears as it leaves, its first flap under way", () => {
+    // Real speech leaves no gap between cues: the next board would enter 180 ms before its first word, inside the last word.
     const tight = demoCues({ lines: ["a:b b:b@200", "c:b d:b"], options: { cueGap: 0, lead: 400 } }).cues;
     const list = build(tight);
     const last = tight[0]!.words[1]!;
     const landed = last.startMs - 70 + 220;
     const boardEnd = find(list, 0, 1, "card")!.toMs;
-    expect(tight[1]!.words[0]!.startMs - 70 - 110).toBeLessThan(landed);
-    // The board stays until the last word has landed and been read for 150 ms; the next board enters as it leaves.
-    expect(boardEnd).toBe(landed + 150);
+    expect(tight[1]!.words[0]!.startMs - 70 - 110).toBeLessThan(last.endMs);
+    // The board stays until the last word has been spoken (no extra hold that would make the next board late); the next board
+    // enters as it leaves.
+    expect(boardEnd).toBe(last.endMs);
     expect(find(list, 1, 0, "card")!.fromMs).toBe(boardEnd);
     // The word's flap runs whole and its halves hold until the board cuts: there is no room to flip back.
     expect(need<ShapePiece>(find(list, 0, 1, "flap-word")).toMs).toBe(landed);
@@ -239,8 +246,14 @@ describe("Flap motion", () => {
     // No card flips back when the last one cannot: the first card holds its word too.
     expect(find(list, 0, 0, "flap-exit")).toBeUndefined();
     expect(need<TextPiece>(find(list, 0, 0, "top")).toMs).toBe(boardEnd);
-    // The next board's first word, already due, flaps as its board appears.
-    expect(need<ShapePiece>(find(list, 1, 0, "flap-word")).fromMs).toBe(boardEnd);
+    // The next board's first word flaps on its own clock, cut where the board appears: already falling and on the card, and the
+    // board already settled in, so the word reads on its spoken start.
+    const next = tight[1]!.words[0]!;
+    expect(next.startMs).toBe(boardEnd);
+    expect(need<ShapePiece>(find(list, 1, 0, "flap-word"))).toMatchObject({ fromMs: boardEnd, toMs: next.startMs - 70 + 220 });
+    const top = need<TextPiece>(find(list, 1, 0, "top"));
+    expect(top.fromMs).toBe(boardEnd);
+    expect(evaluatePiece(top, boardEnd).o).toBeGreaterThan(0.5);
   });
 
   test("fast speech: a late hero first on its board drops its blank clatter rather than its word's timing", () => {
@@ -252,18 +265,21 @@ describe("Flap motion", () => {
     expect(need<ShapePiece>(find(list, 1, 0, "flap-word")).fromMs).toBe(Math.max(tight[1]!.words[0]!.startMs - 70, boardIn));
   });
 
-  test("a card flips back only once its word has been read for 150 ms", () => {
-    // Room for the flip but not for the sample's slot: the last card flips back as late as the board allows.
+  test("a card flips back only once the cue's last word has been spoken", () => {
+    // "b" is spoken until 700, inside the board's last 180 ms (from 640): the flips wait for it and share the 120 ms left.
     const list = build([
-      { index: 0, startMs: 0, endMs: 900, speaker: 0, language: "en", words: [{ text: "a", startMs: 300, endMs: 400, role: "body", key: null }, { text: "b", startMs: 400, endMs: 600, role: "body", key: null }] },
+      { index: 0, startMs: 0, endMs: 900, speaker: 0, language: "en", words: [{ text: "a", startMs: 300, endMs: 400, role: "body", key: null }, { text: "b", startMs: 400, endMs: 700, role: "body", key: null }] },
       { index: 1, startMs: 900, endMs: 2000, speaker: 0, language: "en", words: [{ text: "c", startMs: 1000, endMs: 1300, role: "body", key: null }] },
     ]);
     const boardEnd = find(list, 0, 1, "card")!.toMs;
     expect(boardEnd).toBe(1000 - 70 - 110);
-    const exit = need<ShapePiece>(find(list, 0, 1, "flap-exit"));
-    expect(exit.fromMs).toBe(Math.min(Math.max(boardEnd - 180 + 25, 400 - 70 + 220 + 150), boardEnd - 80));
-    expect(exit.fromMs).toBeGreaterThanOrEqual(400 - 70 + 220 + 150);
-    expect(exit.toMs).toBe(exit.fromMs + 80);
+    const first = need<ShapePiece>(find(list, 0, 0, "flap-exit"));
+    const second = need<ShapePiece>(find(list, 0, 1, "flap-exit"));
+    expect(first.fromMs).toBe(700);
+    // The stagger shrinks to the tail: 120 ms less the flap and 20 ms of slack.
+    expect(second.fromMs).toBe(700 + (boardEnd - 700 - 80 - 20));
+    expect(second.toMs).toBe(second.fromMs + 80);
+    expect(second.toMs).toBeLessThanOrEqual(boardEnd);
   });
 });
 
@@ -344,5 +360,95 @@ describe("Flap edge cases", () => {
     const firstOfDemo = contiguous.filter((piece) => piece.id.startsWith("flap:0:"));
     const secondIn = Math.min(...contiguous.filter((piece) => piece.id.startsWith("flap:1:")).map((piece) => piece.fromMs));
     expect(Math.max(...firstOfDemo.map((piece) => piece.toMs))).toBeLessThanOrEqual(secondIn);
+  });
+
+  const oneWord = (index: number, startMs: number, endMs: number, text: string, speechEnd = endMs, speaker = 0): SceneCue => ({
+    index,
+    startMs,
+    endMs,
+    speaker,
+    language: "en",
+    words: [{ text, startMs, endMs: speechEnd, role: "body", key: null }],
+  });
+  const ofCue = (list: readonly Piece[], cue: number) => list.filter((piece) => piece.id.startsWith(`flap:${cue}:`));
+
+  test("a short last word's flap lands on its board's last frame; nothing of the outgoing board, copies and shapes included, is left over the next", () => {
+    // "FIRST" is spoken for 100 ms, less than its 220 ms flap; "SECOND" starts as it ends.
+    const list = build([oneWord(0, 1000, 1100, "FIRST"), oneWord(1, 1100, 1600, "SECOND")]);
+    const nextIn = Math.min(...ofCue(list, 1).map((piece) => piece.fromMs));
+    expect(nextIn).toBe(1100);
+    for (const piece of ofCue(list, 0)) expect(piece.toMs).toBeLessThanOrEqual(nextIn);
+    // The flap is quickened (930 to 1067, not 930 to 1150): the lower half is at rest on the word's last frame, 1067.
+    const lastFrame = exportFrameAtOrBefore(1099);
+    expect(need<ShapePiece>(find(list, 0, 0, "flap-word"))).toMatchObject({ fromMs: 930, toMs: lastFrame });
+    expect(alive(need<TextPiece>(find(list, 0, 0, "bottom")), lastFrame)).toBe(true);
+    // No piece has an empty or inverted window.
+    for (const piece of list) expect(piece.toMs).toBeGreaterThan(piece.fromMs);
+    expect(unreadableWords("flap", [oneWord(0, 1000, 1100, "FIRST"), oneWord(1, 1100, 1600, "SECOND")])).toEqual([]);
+  });
+
+  test("a word spoken past its cue's end ends at the cue's end; the next board appears there", () => {
+    const list = build([oneWord(0, 1000, 2000, "FIRST", 2200), oneWord(1, 2000, 2900, "SECOND")]);
+    for (const piece of ofCue(list, 0)) expect(piece.toMs).toBeLessThanOrEqual(2000);
+    const top = need<TextPiece>(find(list, 1, 0, "top"));
+    expect(top.fromMs).toBe(2000);
+    expect(evaluatePiece(top, 2000).o).toBeGreaterThan(0.5);
+    const misses = unreadableWords("flap", [oneWord(0, 1000, 2000, "FIRST", 2200), oneWord(1, 2000, 2900, "SECOND")]);
+    expect(misses.filter((miss) => miss.cue === 1)).toEqual([]);
+    // "FIRST" reads until the cut.
+    for (const miss of misses) expect(Math.min(...miss.missingMs)).toBeGreaterThanOrEqual(2000);
+  });
+
+  test("every word lands before its board leaves: its lower half is at rest on at least one frame, the flap quickened when the board leaves early", () => {
+    for (const [label, list] of [["en", realFixtureCues("en")], ["hi", realFixtureCues("hi")], ["tight", demoCues({ ...FLAP_DEMO, options: { ...FLAP_DEMO.options, cueGap: 0 } }).cues]] as const) {
+      for (const fps of [24, 30, 60]) {
+        const pieces = build(list, { fps });
+        list.forEach((cue, n) => {
+          const board = Math.max(...ofCue(pieces, n).map((piece) => piece.toMs));
+          cue.words.forEach((word, k) => {
+            const where = `${label} ${fps} fps cue ${n} "${word.text}"`;
+            const bottom = find(pieces, n, k, "bottom");
+            expect(bottom, where).toBeDefined();
+            const flap = find(pieces, n, k, "flap-word");
+            if (flap) expect(flap.toMs, where).toBeLessThanOrEqual(bottom!.fromMs);
+            expect(exportFrameTimes(bottom!.fromMs, Math.min(bottom!.toMs, board), fps).length, where).toBeGreaterThan(0);
+          });
+        });
+      }
+    }
+  });
+
+  test("a cue spoken wholly inside another cue of the same or an unknown speaker gets its own board, stacked, instead of being dropped", () => {
+    const words = (list: readonly [string, number, number][]) => list.map(([text, startMs, endMs]) => ({ text, startMs, endMs, role: "body" as const, key: null }));
+    for (const speaker of [0, null]) {
+      const inside: SceneCue[] = [
+        { index: 0, startMs: 0, endMs: 3000, speaker, language: "en", words: words([["I", 0, 200], ["was", 200, 500], ["saying", 500, 1100], ["something", 1100, 2000], ["long", 2000, 3000]]) },
+        { index: 1, startMs: 1000, endMs: 2000, speaker, language: "en", words: words([["wait", 1000, 1400], ["what", 1400, 2000]]) },
+        { index: 2, startMs: 3000, endMs: 3800, speaker, language: "en", words: words([["fine", 3100, 3600]]) },
+      ];
+      expect(unreadableWords("flap", inside), `speaker ${speaker}`).toEqual([]);
+      const list = build(inside);
+      const outer = need<ShapePiece>(find(list, 0, 0, "card"));
+      const inner = need<ShapePiece>(find(list, 1, 0, "card"));
+      expect(inner.fromMs).toBeLessThan(1000);
+      expect(inner.toMs).toBe(2000);
+      const box = (piece: ShapePiece, t: number) => pieceBounds(piece, t, fakeMeasure)!;
+      for (const t of [1000, 1500, 1967]) expect(box(inner, t).y2, `speaker ${speaker} at ${t}`).toBeLessThan(box(outer, t).y1);
+      // The cue after both waits for the outer board, as before.
+      expect(need<ShapePiece>(find(list, 2, 0, "card")).fromMs).toBe(3000);
+    }
+  });
+
+  test("another speaker talking over a board gets its own board, stacked above it, instead of waiting for it", () => {
+    const talk = [oneWord(0, 1000, 2000, "FIRST"), oneWord(1, 1500, 2500, "SECOND", 2500, 1)];
+    expect(unreadableWords("flap", talk)).toEqual([]);
+    const list = build(talk);
+    const first = need<ShapePiece>(find(list, 0, 0, "card"));
+    const second = need<ShapePiece>(find(list, 1, 0, "card"));
+    // Both boards are up while both speak, and they do not overlap: the later one sits above.
+    expect(first.toMs).toBe(2000);
+    expect(second.fromMs).toBeLessThan(1500);
+    const box = (piece: ShapePiece, t: number) => pieceBounds(piece, t, fakeMeasure)!;
+    for (const t of [1500, 1750, 1967]) expect(box(second, t).y2).toBeLessThan(box(first, t).y1);
   });
 });

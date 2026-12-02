@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type DemoScript, demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, prog } from "./ease";
+import { exportFrameAtOrAfter } from "./frame-grid";
 import { SCENE_PIECE_BUDGET, type Piece, type ShapePiece, type TextPiece, evaluatePiece, sceneBoundsAt } from "./scene";
 import { TRAIL_DEMO, TRAIL_KEYLINE, trailDisplay, trailHash, trailLetters, trailProgram, trailRise, trailRng, trailScale } from "./templates/trail";
 import { fakeMeasure, sceneInput } from "./test-support";
@@ -433,10 +434,11 @@ describe("Trail handoff rule: long runs of fast speech", () => {
     expect(run.length).toBeGreaterThanOrEqual(10);
     const pieces = trailProgram.build(sceneInput(run, { anchor: ANCHOR, colours: COLOURS })).pieces;
     run.forEach((cue, at) => {
-      // (1) every word's first visible frame is at most 100 ms before it is spoken and never after it.
+      // (1) every word's first visible frame is at most 100 ms before it is spoken and never after its first spoken frame (when the
+      // previous cue's last word is spoken up to this word's onset, that frame is the previous word's and this one waits for the next).
       cue.words.forEach((word, wi) => {
         const first = Math.min(...wordPiecesOf(pieces, at, wi).map((p) => p.fromMs));
-        expect(first).toBeLessThanOrEqual(word.startMs);
+        expect(first).toBeLessThanOrEqual(exportFrameAtOrAfter(word.startMs));
         expect(first).toBeGreaterThanOrEqual(word.startMs - 100);
       });
       const own = ofCue(pieces, at);

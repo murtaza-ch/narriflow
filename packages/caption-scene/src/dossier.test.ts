@@ -109,7 +109,7 @@ describe("Dossier", () => {
     const clamp = (value: number) => Math.min(Math.max(value, -70), width + 70);
     for (const t of [cue.startMs - 140, cue.startMs - 100, cue.startMs - 40, cue.startMs + 20, cue.startMs + 60, 1000, cue.endMs - 160, cue.endMs - 120, cue.endMs - 60, cue.endMs - 1]) {
       const clip = evaluatePiece(piece, t).clip!;
-      const { enter, exit } = dossierEdges(t, cue.startMs, cue.endMs, reach, 70);
+      const { enter, exit } = dossierEdges(t, cue, reach, 70);
       expect(Math.abs(clip.x2 - (blockLeft + Math.max(clamp(enter), clamp(exit)))) < 1.2).toBe(true);
       expect(Math.abs(clip.x1 - (blockLeft + Math.min(clamp(exit), clamp(enter)))) < 1.2).toBe(true);
     }

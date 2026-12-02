@@ -1,5 +1,6 @@
 import { type CaptionPreset, type CaptionSceneName, applyCaptionTextTransform, captionSceneDefaultPositionY, captionSceneMeta } from "@narriflow/validators";
 import { type DemoScript, demoCues } from "./demo";
+import { separateCueHandoffs } from "./handoff";
 import { cutAtInsertedScenes } from "./inserted-scenes";
 import { memoMeasure } from "./measure-memo";
 import { type SceneCapabilities, type SceneLookPaint, applySceneLook, sceneLookKey, faceMappedMeasure, remapPieceFaces, sceneFaceMap, sceneFacesKey, sceneLocked } from "./look";
@@ -234,13 +235,18 @@ export function buildSceneProgram(name: CaptionSceneName, input: SceneInput): Ca
   const map = capabilities ? sceneFaceMap(capabilities, input.faces) : null;
   const caseKept = capabilities !== undefined && !sceneLocked(capabilities, "case") && input.keepCase === true;
   const { look: _look, faces: _faces, keepCase: _keepCase, hidden, ...rest } = input;
-  const scene = definition.program.build({
+  const cues = drawableCues(input.cues);
+  const measure = memoMeasure(map ? faceMappedMeasure(input.measure, map) : input.measure);
+  const built = definition.program.build({
     ...rest,
-    cues: drawableCues(input.cues),
-    measure: memoMeasure(map ? faceMappedMeasure(input.measure, map) : input.measure),
+    cues,
+    measure,
     ...(caseKept ? { keepCase: true } : {}),
     ...(capabilities && hidden && hidden.length > 0 ? { hidden } : {}),
   });
+  // One rule for every program: two cues spoken one after the other hand over at one time instead of painting over each other's words.
+  const separated = separateCueHandoffs(built.pieces, cues, measure, input.fps);
+  const scene = separated === built.pieces ? built : { ...built, pieces: separated };
   return map ? { ...scene, pieces: remapPieceFaces(scene.pieces, map) } : scene;
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { demoCues, parseDemoScript, sceneEdgeDemo } from "./demo";
 import { EASES, prog } from "./ease";
+import { exportFrameAtOrAfter } from "./frame-grid";
 import type { SceneCue } from "./input";
 import { type Piece, type ShapePiece, type TextPiece, evaluatePiece } from "./scene";
 import { PREMIERE_DEMO, premiereCapsSize, premiereHash, premiereProgram } from "./templates/premiere";
@@ -76,12 +77,12 @@ describe("Premiere geometry", () => {
 });
 
 describe("Premiere motion", () => {
-  test("each caps word wipes in left to right over clamp(46 ms per letter, 170, 360) from 60 ms before its start", () => {
+  test("each caps word wipes in left to right over clamp(46 ms per letter, 170, 360), ending on its first painted frame", () => {
     const cue = cues[1]!;
     const word = cue.words[1]!;
     const piece = need<TextPiece>(find(scene, "1:w1"));
     const dur = Math.min(360, Math.max(170, 5 * 46));
-    const at = word.startMs - 60;
+    const at = exportFrameAtOrAfter(word.startMs, 30) - dur;
     const startClip = evaluatePiece(piece, at + 5).clip!;
     const endClip = evaluatePiece(piece, at + dur + 20).clip!;
     const width = endClip.x2 - endClip.x1;
@@ -90,8 +91,8 @@ describe("Premiere motion", () => {
       expect((clip.x2 - clip.x1) / width).toBeCloseTo(f, 1);
     }
     expect(startClip.x2 - startClip.x1).toBeLessThan(0.1 * width);
-    // The blur settles from 6 px over 240 ms (ease out).
-    expect(evaluatePiece(piece, at + 5).blur).toBeCloseTo(6 * (1 - EASES.out(5 / 240)), 0);
+    // The blur settles from 6 px over 240 ms, or with a shorter wipe (ease out).
+    expect(evaluatePiece(piece, at + 5).blur).toBeCloseTo(6 * (1 - EASES.out(5 / dur)), 0);
     expect(evaluatePiece(piece, at + 300).blur).toBeCloseTo(0, 1);
   });
 
@@ -99,37 +100,46 @@ describe("Premiere motion", () => {
     const cue = cues[1]!;
     const word = cue.words[1]!;
     const glow = need<TextPiece>(find(scene, "1:g1"));
-    const at = word.startMs - 60;
     const dur = 230;
+    const at = exportFrameAtOrAfter(word.startMs, 30) - dur;
     expect(evaluatePiece(glow, at + 100).o).toBeCloseTo(0.95, 2);
     expect(evaluatePiece(glow, at + dur / 2 + 260).o).toBeCloseTo(0.95 * (1 - EASES.out(0.5)), 1);
     expect(glow.toMs).toBeLessThanOrEqual(at + dur / 2 + 520);
     expect(evaluatePiece(glow, at + 100).blur).toBeGreaterThan(5);
   });
 
-  test("the script writes on over clamp(80 ms per letter, 320, 540) and rises 14 px, then the sparkle pops", () => {
-    const cue = cues[1]!;
-    const word = cue.words[0]!;
-    const hero = need<TextPiece>(find(scene, "1:hero"));
-    const at = word.startMs - 60;
+  test("the script writes on over clamp(80 ms per letter, 320, 540), ending on its first painted frame, and rises 14 px, then the sparkle pops", () => {
+    const cue = cues[3]!;
+    const word = cue.words[2]!;
+    const hero = need<TextPiece>(find(scene, "3:hero"));
     const dur = 400;
+    const at = exportFrameAtOrAfter(word.startMs, 30) - dur;
     const clipAt = (t: number) => evaluatePiece(hero, t).clip!;
     const full = clipAt(at + dur + 10);
     const half = clipAt(at + dur / 2);
     expect(half.x2 - half.x1).toBeCloseTo(0.5 * (full.x2 - full.x1), -1);
     const rise = (t: number) => evaluatePiece(hero, t).y - evaluatePiece(hero, at + dur + 200).y;
     expect(rise(at + 5)).toBeGreaterThan(12);
-    const star = need<ShapePiece>(find(scene, "1:star"));
+    const star = need<ShapePiece>(find(scene, "3:star"));
     expect(evaluatePiece(star, at + 0.85 * dur + 200).sx).toBeGreaterThan(0.5);
     expect(evaluatePiece(star, at + 0.85 * dur + 5).sx).toBeLessThan(0.1);
+    // With less room (cue 1 leads in only after cue 0 has left) the write-on is shorter and still done on the word's first frame.
+    const quiet = need<TextPiece>(find(scene, "1:hero"));
+    const shown = exportFrameAtOrAfter(cues[1]!.words[0]!.startMs, 30);
+    const written = evaluatePiece(quiet, shown).clip!;
+    const later = evaluatePiece(quiet, shown + 300).clip!;
+    // Whole but for the push-in's growth between the two frames.
+    expect((written.x2 - written.x1) / (later.x2 - later.x1)).toBeGreaterThan(0.99);
+    expect(quiet.fromMs).toBeGreaterThanOrEqual(cues[0]!.endMs - 80);
   });
 
-  test("the poster pushes in 3 % over the cue and lifts 18 px while it leaves", () => {
+  test("the poster pushes in 3 % over the cue and lifts 18 px while it leaves, after the last word is spoken", () => {
     const cue = cues[1]!;
     const piece = need<TextPiece>(find(scene, "1:w1"));
     expect(evaluatePiece(piece, cue.startMs + 1300).sx).toBeCloseTo(1 + 0.03 * prog(cue.startMs + 1300, cue.startMs - 80, cue.endMs - cue.startMs), 3);
     const last = need<TextPiece>(find(scene, "1:w3"));
-    const end = cue.endMs - 80;
+    // The sample's 120 ms exit ends 80 ms before the cue's end; it never starts before the last word's speech ends.
+    const end = Math.min(cue.endMs, Math.max(cue.words.at(-1)!.endMs + 120, cue.endMs - 80));
     expect(last.toMs).toBe(end);
     const before = evaluatePiece(last, end - 130);
     const after = evaluatePiece(last, end - 5);
@@ -174,16 +184,15 @@ describe("Premiere across a whole clip", () => {
     expect(premiereHash(3, "a")).not.toBe(premiereHash(3, "b"));
   });
 
-  test("fast speech (60 ms between cues): every word is fully visible and uncropped for 150 ms after it lands", () => {
+  test("fast speech (60 ms between cues): every word is fully visible and uncropped from its first painted frame for 150 ms", () => {
     const fast = long(9, 60);
     const list = build(fast);
     for (const cue of fast) {
       cue.words.forEach((word, at) => {
         const caps = find(list, `${cue.index}:${word.role === "hero" ? "hero" : `w${at}`}`) as TextPiece | undefined;
         expect(caps).toBeDefined();
-        const dur = word.role === "hero" ? Math.min(540, Math.max(320, 80 * word.text.length)) : Math.min(360, Math.max(170, 46 * word.text.length));
-        const land = word.startMs - 60 + dur;
-        for (let t = land + 2; t <= land + 150; t += 8) {
+        const land = exportFrameAtOrAfter(word.startMs, 30);
+        for (let t = land; t <= land + 150; t += 8) {
           const pose = evaluatePiece(caps!, t);
           expect(pose.visible).toBe(true);
           expect(pose.o).toBeGreaterThan(0.9);
@@ -196,16 +205,16 @@ describe("Premiere across a whole clip", () => {
     }
   });
 
-  test("the exit never begins before a late word has landed, and leaves no later than 60 ms into the next cue", () => {
+  test("the exit never begins before the last word's speech ends, and leaves by the cue's end", () => {
     const tight: SceneCue[] = [
       { index: 0, startMs: 0, endMs: 600, speaker: 0, language: "en", words: [{ text: "go", startMs: 0, endMs: 200, role: "body", key: null }, { text: "LATE", startMs: 300, endMs: 580, role: "body", key: null }] },
     ];
     const list = build(tight);
     const late = need<TextPiece>(find(list, "0:w1"));
-    // LATE lands at 300 - 60 + 184 = 424 ms: the poster stays up until 574, and still leaves within 60 ms of the cue's end.
-    expect(evaluatePiece(late, 424 + 100).o).toBeGreaterThan(0.99);
-    expect(late.toMs).toBeGreaterThan(574);
-    expect(late.toMs).toBeLessThanOrEqual(600 + 60);
+    // LATE is spoken to 580 ms: the poster stays whole until then and leaves in the 20 ms left before the cue's end.
+    expect(evaluatePiece(late, 579).o).toBeGreaterThan(0.99);
+    expect(late.toMs).toBeGreaterThan(580);
+    expect(late.toMs).toBeLessThanOrEqual(600);
   });
 });
 

@@ -32,10 +32,14 @@ import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
  * - Real speech: the sample's 160 ms wipe covered the last 180 ms of speech. The exit never starts before the last word has been
  *   fully visible for 150 ms, shortens (down to 90 ms) when the next cue is close and runs at most 60 ms into it. The slow drift is
  *   the sample's 0.018 px/ms, stopped after 1.7 s so it never leaves the safe area on a long hold.
- *   Handoffs use the shared export grid at the render's actual frame rate. Overlapping speakers get lanes clear of live echoes;
+ *   Handoffs use the shared export grid at the render's actual frame rate. An earlier cue's speech wins over a later cue's lead:
+ *   the later cue's first word gives up its lead frame when an earlier word is still spoken on it, and first paints on its own
+ *   first frame inside its speech (split copies make it readable there). Overlapping speakers get lanes clear of live echoes;
  *   trimming a decoration leaves the word's lead intact, and the hero includes the preceding frame even at 24 fps.
  * - Arrow and underline decorations are omitted from both hero and lockup cues at the owner's request.
  * - The hero punch blur (14 px for 170 ms) is kept (two frames of it at 30 fps are visible); the words' shadow is one soft layer.
+ *   A hero that first paints late (it gives way, or its lead is under a frame) joins the punch partway on its own clock, so it is
+ *   past the readable blur on its first spoken frame instead of restarting the punch at full blur there.
  * - The tilted wipe edge is the sample's local vertical, a canvas clip per word at that word's row (it leans 6 degrees in the sample).
  * - Words in scripts that need shaping and CJK are never split into letters (this template never splits letters); capitals only for
  *   Latin, Greek and Cyrillic. Splits use the brand colours' highlight and accent slots (red and cyan by default).
@@ -88,6 +92,10 @@ const FADE_MS = 67;
 const OPEN_EDGE = 20000;
 const HERO_LEAD = 40;
 const HERO_PUNCH = 170;
+/** The hero punch's starting blur, px at scale 1. */
+const PUNCH_BLUR = 14;
+/** The blur (share of the type size) the punch is past by the hero's first spoken frame: under the shared readable blur (`READABLE_BLUR_EM`, 0.08) with a margin. */
+const PUNCH_CLEAR_BLUR_EM = 0.07;
 const STROKE = 3.2;
 const ECHO_PITCH = 0.78;
 const DRIFT_PX = 30;
@@ -184,10 +192,14 @@ interface Control {
 
 const FREE: Control = { shift: 0, limit: Number.POSITIVE_INFINITY, dy: 0 };
 
-/** How far a cue's words may give up their lead: their first painted frame stays at or before the last frame at their spoken start. */
-export function cascadeWordCap(cue: Pick<SceneCue, "words">, fps: number = SCENE_DEFAULT_FPS): number {
+/**
+ * How far a cue's words may give up their lead: their first painted frame stays at or before the last frame at their spoken start,
+ * or, with `giveWay` (an earlier cue's word is still spoken on that frame), at their first painted frame inside their speech.
+ */
+export function cascadeWordCap(cue: Pick<SceneCue, "words">, fps: number = SCENE_DEFAULT_FPS, giveWay = false): number {
   const hero = rowsFromRoles(cue.words.map((word) => word.role)).hero;
-  const caps = cue.words.map((word, index) => exportFrameAtOrBefore(word.startMs, fps) - 1 - (word.startMs - (hero.includes(index) ? HERO_LEAD : WORD_LEAD)));
+  const frame = (t: number) => (giveWay ? exportFrameAtOrAfter(t, fps) : exportFrameAtOrBefore(t, fps));
+  const caps = cue.words.map((word, index) => frame(word.startMs) - 1 - (word.startMs - (hero.includes(index) ? HERO_LEAD : WORD_LEAD)));
   return Math.max(0, ...(caps.length > 0 ? [Math.min(...caps)] : [0]));
 }
 
@@ -222,12 +234,27 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
   const fadeMs = Math.max(FADE_MS, minAnim);
 
   // --- timing: entrances are locked to speech; the exit gives way to a later cue's colliding ink ---
-  const wordShift = Math.min(ctl.shift, cascadeWordCap(cue, fps));
+  const wordShift = Math.min(ctl.shift, cascadeWordCap(cue, fps, true));
+  const holdShift = Math.min(wordShift, cascadeWordCap(cue, fps));
   // At 24 fps the preceding frame can be more than the hero's 40 ms lead away. Include it even when
-  // the onset falls just before the next frame, rather than first painting after the word starts.
-  const enter = (index: number, lead: number) => Math.min(startOf(index) - lead + wordShift, exportFrameAtOrBefore(startOf(index), fps) - 1);
+  // the onset falls just before the next frame, rather than first painting after the word starts. Giving way to an earlier cue
+  // still speaking on that frame (a shift past the hold's), the first word first paints on its own first frame inside its speech;
+  // the later words keep their lead frame, but none enters before the first word (a lead frame that would still be on the earlier
+  // cue's speech).
+  const giving = wordShift > holdShift;
+  const enter = (index: number, lead: number): number => {
+    if (index === 0) return Math.min(startOf(0) - lead + wordShift, (giving ? exportFrameAtOrAfter(startOf(0), fps) : exportFrameAtOrBefore(startOf(0), fps)) - 1);
+    const own = Math.min(startOf(index) - lead + holdShift, exportFrameAtOrBefore(startOf(index), fps) - 1);
+    return giving ? Math.max(own, enter(0, roles.hero.includes(0) ? HERO_LEAD : WORD_LEAD)) : own;
+  };
   const lockupEnter = (index: number) => enter(index, WORD_LEAD);
   const heroEnter = (index: number) => enter(index, HERO_LEAD);
+  /**
+   * The hero's punch clock: where it would enter without giving way. A hero that enters later (it gives way) joins its punch
+   * partway, on this clock; the piece then pulls the clock earlier still when the punch would otherwise be blurred past reading on
+   * the hero's first spoken frame.
+   */
+  const heroClock = (index: number) => Math.min(startOf(index) - HERO_LEAD + holdShift, exportFrameAtOrBefore(startOf(index), fps) - 1);
   // The cue leaves at its end at the latest, and never before its last word has been spoken (the shared cue end of overlapping
   // speakers can come first); a later cue's first painted ink over its words ends it sooner.
   const lastEnd = Math.max(...cue.words.map((word) => word.endMs));
@@ -244,9 +271,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
     const room = holdRoom(enter);
     return room >= full ? full : room >= minAnim ? Math.floor(room) : 0;
   };
-  const punchOf = (index: number) => effectOf(heroEnter(index), HERO_PUNCH);
+  const punchOf = (index: number) => effectOf(heroClock(index), HERO_PUNCH);
   const lastSettle = Math.max(
-    ...cue.words.map((_, index) => (roles.hero.includes(index) ? heroEnter(index) + Math.round(0.7 * punchOf(index)) : lockupEnter(index) + fadeOf(index))),
+    ...cue.words.map((_, index) => (roles.hero.includes(index) ? heroClock(index) + Math.round(0.7 * punchOf(index)) : lockupEnter(index) + fadeOf(index))),
   );
   const exitTo = Math.round(ceiling);
   // The wipe starts after the last word has been spoken and held; with no room for two painted frames it is dropped (a cut).
@@ -600,6 +627,16 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
     const s = Math.round(heroEnter(hp.index));
     const p0 = pieceAt(hp.lx, hp.w);
     const punch = punchOf(hp.index);
+    // The outExpo blur falls as 2^(-10 p): clear of PUNCH_CLEAR_BLUR_EM after log2(start / readable) / 10 of the punch.
+    const readable = PUNCH_CLEAR_BLUR_EM * heroSizeC;
+    const clearMs = punch > 0 && PUNCH_BLUR * u > readable ? Math.ceil((punch * Math.log2((PUNCH_BLUR * u) / readable)) / 10) : 0;
+    const c = Math.min(Math.round(heroClock(hp.index)), exportFrameAtOrAfter(startOf(hp.index), fps) - clearMs);
+    // The punch on its clock from the piece's first frame: native keyframes when it starts there, sampled when it joins partway.
+    const punched = (value: number, at: number, tolerance: number): Frames => {
+      if (s <= c) return [[s, value], [s + punch, at, "outExpo"]];
+      if (s >= c + punch) return [[s, at]];
+      return sampleFrames((t) => value + (at - value) * EASES.outExpo(prog(t, c, punch)), [s, c + punch], tolerance);
+    };
     const fullClip = wipeClip(frHero, 0, dr0, s, exitTo);
     pieces.push({
       id: `cascade:${cueNumber}:h${hp.index}`,
@@ -612,9 +649,9 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, variant: 
         y: frame(s, p0.y),
         ...(punch > 0
           ? {
-              sx: [[s, 1.14], [s + punch, 1, "outExpo"]] as Frames,
-              sy: [[s, 1.14], [s + punch, 1, "outExpo"]] as Frames,
-              blur: [[s, 14 * u], [s + punch, 0, "outExpo"]] as Frames,
+              sx: punched(1.14, 1, 0.002),
+              sy: punched(1.14, 1, 0.002),
+              blur: punched(PUNCH_BLUR * u, 0, 0.05 * u),
             }
           : {}),
       },
@@ -830,7 +867,9 @@ function orchestrate(input: SceneInput, probes: readonly Piece[][], variants: re
     return cache.get(piece)!;
   };
   const n = cues.length;
-  const caps = cues.map((cue) => cascadeWordCap(cue, fps));
+  /** How far a cue may give up lead: for an earlier cue's reading hold (`holdCaps`), and for its speech (`caps`, one frame more). */
+  const holdCaps = cues.map((cue) => cascadeWordCap(cue, fps));
+  const caps = cues.map((cue) => cascadeWordCap(cue, fps, true));
   const faces = probes.map((list) => list.filter(isFace));
   const endOf = cues.map((cue) => Math.max(cue.endMs, ...cue.words.map((word) => word.endMs)));
   const dy = cues.map(() => 0);
@@ -841,18 +880,26 @@ function orchestrate(input: SceneInput, probes: readonly Piece[][], variants: re
       return box ? [{ piece, dy: dy[at]!, box }] : [];
     });
   const wordsOf = (i: number) => entries(faces[i]!, i);
-  /** Echo beats stay fixed; other pieces follow the words when their lead shrinks. */
-  const kindOf = (piece: Piece) => /^cascade:\d+:e\d/.test(piece.id) ? 0 : 1;
-  const moveBy = (kind: number, j: number, shift: number) => kind === 0 ? 0 : Math.min(shift, caps[j]!);
+  /**
+   * How far a piece of cue j moves when its words give up `shift` ms of lead. Echo beats keep their time but never start before
+   * their hero (`from >= s` in `buildCue`), so an echo that starts with its hero moves with it; other pieces follow the words.
+   */
+  const moveBy = (piece: Piece, at: number, j: number, shift: number) => {
+    const echo = /^cascade:\d+:e(\d+)s/.exec(piece.id);
+    if (!echo) return Math.min(shift, caps[j]!);
+    const index = Number(echo[1]);
+    const hero = probes[j]!.find((other) => other.id === `cascade:${j}:h${index}`);
+    return hero ? Math.max(0, hero.fromMs + Math.min(shift, index === 0 ? caps[j]! : holdCaps[j]!) - at) : 0;
+  };
   /** The pieces of cue j that meet cue i's words, with the first frame each does (before any shift). */
   const meets = (i: number, j: number) => {
     const words = wordsOf(i);
-    const out: { piece: Piece; at: number; kind: number }[] = [];
+    const out: { piece: Piece; at: number }[] = [];
     for (const piece of probes[j]!) {
       const box = boxOf(piece);
       if (!box) continue;
       const at = coverFrame(piece, dy[j]!, words, measure, box, fps);
-      if (at !== null) out.push({ piece, at, kind: kindOf(piece) });
+      if (at !== null) out.push({ piece, at });
     }
     return out;
   };
@@ -870,7 +917,7 @@ function orchestrate(input: SceneInput, probes: readonly Piece[][], variants: re
       const hit = meets(i, j);
       const earliest = Math.min(...probes[j]!.map((piece) => piece.fromMs));
       const talkingOver = cues[j]!.words[0]!.startMs < Math.max(...cues[i]!.words.map((word) => word.endMs));
-      const best = hit.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...hit.map((entry) => entry.at + moveBy(entry.kind, j, caps[j]!)));
+      const best = hit.length === 0 ? Number.POSITIVE_INFINITY : Math.min(...hit.map((entry) => entry.at + moveBy(entry.piece, entry.at, j, holdCaps[j]!)));
       const dropped = faces[i]!.some((face) => enterOf(i, face) >= best);
       if (!dropped && !talkingOver) continue;
       // The lane clears the earlier cue's words and the decoration still alive when the later cue appears (hero echoes reach far).
@@ -898,20 +945,22 @@ function orchestrate(input: SceneInput, probes: readonly Piece[][], variants: re
         if (placed) break;
       }
     }
-    // 2. Give up word lead only as far as the earlier cues' settled word and reading hold need.
+    // 2. Give up word lead only as far as the earlier cues' settled word and reading hold need, and their speech: nothing covers
+    // a word on a painted frame while it is spoken.
     for (let i = 0; i < j; i++) {
       if (!near(i, j)) continue;
       const hit = meets(i, j);
       if (hit.length === 0) continue;
       const last = faces[i]!.reduce((a, b) => (a.fromMs >= b.fromMs ? a : b));
+      const spoken = exportFrameAtOrAfter(Math.max(...cues[i]!.words.map((word) => word.endMs)), fps);
       const target = enterOf(i, last) + (/:h\d+$/.test(last.id) ? Math.round(0.7 * HERO_PUNCH) : Math.max(FADE_MS, minAnimOf(fps))) + HOLD;
-      const reach = (dw: number) => Math.min(...hit.map((entry) => entry.at + moveBy(entry.kind, j, dw)));
-      const goal = Math.min(target, reach(caps[j]!));
+      const reach = (dw: number) => Math.min(...hit.map((entry) => entry.at + moveBy(entry.piece, entry.at, j, dw)));
+      const goal = Math.max(Math.min(target, reach(holdCaps[j]!)), Math.min(spoken, reach(caps[j]!)));
       // Decoration must not cut the earlier words before the later cue's own word ink paints (that would blink): it waits for it.
       const wordFrom = Math.min(...probes[j]!.filter(inkId).map((piece) => piece.fromMs));
       const inkFrame = (dw: number) => exportFrameAtOrAfter(wordFrom + Math.min(dw, caps[j]!), fps);
       const loose = hit.filter((entry) => !inkId(entry.piece));
-      const looseReach = (dw: number) => Math.min(Number.POSITIVE_INFINITY, ...loose.map((entry) => entry.at + moveBy(entry.kind, j, dw)));
+      const looseReach = (dw: number) => Math.min(Number.POSITIVE_INFINITY, ...loose.map((entry) => entry.at + moveBy(entry.piece, entry.at, j, dw)));
       let dw = 0;
       while (dw < caps[j]! && (reach(dw) < goal || looseReach(dw) < inkFrame(dw))) dw++;
       shift[j] = Math.max(shift[j]!, dw);

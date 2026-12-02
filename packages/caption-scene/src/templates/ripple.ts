@@ -6,6 +6,7 @@ import { sampleFrames } from "../frames";
 import type { SceneWord } from "../input";
 import { rowsFromRoles } from "../layout";
 import { type SceneCapabilities, sceneElements } from "../look";
+import { READABLE_OPACITY } from "../readable";
 import { mixColour, type Piece, type TextPiece, type Track } from "../scene";
 import { ellipsePath } from "../shapes";
 import { galleryScene, letterCells } from "./gallery-layout";
@@ -260,7 +261,8 @@ export const rippleProgram = galleryScene("ripple", 1290, (ctx) => {
     // The fade and the stagger fit inside the word's own time: its last letter is opaque by its last painted frame.
     const ramp = clamp(avail * 0.4, 1, 65);
     const stagger = n > 1 ? clamp((avail - ramp) / (n - 1), 0, STAGGER) : 0;
-    const onset = start >= word.startMs - 2 ? 0.5 : 0;
+    // A word with no lead (its window opens on its onset) starts readable, a margin over the readable floor, and fades up the rest.
+    const onset = start >= word.startMs - 2 ? READABLE_OPACITY + 0.1 : 0;
     const bump = kind === "hero" ? 0.1 : kind === "mini" ? 0.06 : 0;
     const flash = c.accent;
     const settle = kind === "hero" ? c.highlight : c.primary;

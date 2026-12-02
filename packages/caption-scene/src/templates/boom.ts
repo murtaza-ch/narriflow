@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, sceneSpace } from "../layout";
 import { type PathCmd, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { ellipsePath, pathBounds, polygonPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -159,17 +159,20 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
   const rtl = cueDirection(cue) === "rtl";
   const band = cueNumber * 10;
   const fromMs = cue.startMs - 60;
-  const toMs = cue.endMs - 50;
-  const exitFrom = cue.endMs - 50 - EXIT;
-  const exitTo = cue.endMs - 50;
+  // The exit (120 ms ending 50 ms before the cue's end) plays after the last spoken word: compressed into a shorter tail, a
+  // cut when speech runs to the cue's end.
+  const { fromMs: exitFrom, scale: tailScale } = exitAfterSpeech(cue, 50 + EXIT);
+  const exitMs = Math.max(1, EXIT * tailScale);
+  const exitTo = exitFrom + exitMs;
+  const toMs = exitFrom + EXIT * tailScale;
   const burstFace = mixColour(input.colours.accent, "#FFFFFF", BURST_LIGHTEN);
   const ink = sceneColour(input, INK);
   const upper = (text: string) => sceneCase(input, text);
   const heroAt = cue.words.findIndex((word) => word.role === "hero");
   const pieces: Piece[] = [];
 
-  // The block shrinks to 0.85 about (540, originY) and fades over the last 120 ms before `end - 50`.
-  const exitScale = (t: number) => lerp(1, 0.85, EASES.in(prog(t, exitFrom, EXIT)));
+  // The block shrinks to 0.85 about (540, originY) and fades over the exit.
+  const exitScale = (t: number) => lerp(1, 0.85, EASES.in(prog(t, exitFrom, exitMs)));
   const exitOpacity: Frames = [[exitFrom, 1], [exitTo, 0, "in"]];
   /**
    * A track that is the piece's own animation (settled at `settle`) composed with the block's exit: exact eased segments
@@ -348,7 +351,7 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput): Piece[] 
             sx: sampleFrames((t) => exitScale(t) * lerp(1, 0.35, EASES.in(prog(t, since0, LINE_MS))), [from, exitFrom, to], 0.004),
             sy: sampleFrames((t) => exitScale(t) * lerp(1, 0.6, prog(t, since0, LINE_MS)), [from, exitFrom, to], 0.004),
             rz: [[from, (ang * 180) / Math.PI]],
-            o: sampleFrames((t) => lineO(t) * (1 - EASES.in(prog(t, exitFrom, EXIT))), [from, since0 + 0.55 * LINE_MS, exitFrom, to].filter((at) => at >= from).sort((p, q) => p - q), 0.01),
+            o: sampleFrames((t) => lineO(t) * (1 - EASES.in(prog(t, exitFrom, exitMs))), [from, since0 + 0.55 * LINE_MS, exitFrom, to].filter((at) => at >= from).sort((p, q) => p - q), 0.01),
           };
       pieces.push({
         id: `boom:${cueNumber}:line${i}`,

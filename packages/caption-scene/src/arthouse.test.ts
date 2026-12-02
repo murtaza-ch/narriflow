@@ -101,7 +101,7 @@ describe("Arthouse motion", () => {
     expect(exits.length).toBeGreaterThan(0);
   });
 
-  test("the card drifts 12 px right and 6 px up over the cue, and swings out 140 ms before the cue ends", () => {
+  test("the card drifts 12 px right and 6 px up over the cue, and swings out after its last word, by 80 ms before the cue ends", () => {
     const cue = cues[0]!;
     const word = need<TextPiece>(find(scene, "0:w2"));
     const a = evaluatePiece(word, cue.startMs + 600);
@@ -109,8 +109,11 @@ describe("Arthouse motion", () => {
     expect(b.x).toBeGreaterThan(a.x);
     expect(b.y).toBeLessThan(a.y);
     expect(word.toMs).toBe(cue.endMs - 80);
-    const before = evaluatePiece(word, word.toMs - 150);
-    const after = evaluatePiece(word, word.toMs - 5);
+    // The sample's 140 ms swing would start inside the demo's last word (spoken until 160 ms before the cue's end): it waits, shorter.
+    const lastSpoken = Math.max(...cue.words.map((spoken) => spoken.endMs));
+    expect(lastSpoken).toBeGreaterThan(word.toMs - 140);
+    const before = evaluatePiece(word, lastSpoken);
+    const after = evaluatePiece(word, word.toMs - 2);
     expect(before.o).toBeGreaterThan(0.99);
     expect(after.o).toBeLessThan(0.15);
     expect(after.x - before.x).toBeGreaterThan(20);

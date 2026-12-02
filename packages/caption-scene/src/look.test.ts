@@ -3,7 +3,8 @@ import { CAPTION_SCENE_NAMES, type CaptionSceneName, getCaptionPresetById } from
 import { demoCues, SCENE_EDGE_DEMOS, sceneEdgeDemo } from "./demo";
 import type { SceneCue } from "./input";
 import { type SceneLookPaint, applySceneLook, faceMappedMeasure, isDressedPiece, remapPieceFaces, sceneCase, sceneFaceMap, sceneLocked, sceneLookKey } from "./look";
-import { isWordPiece, looseText, realFixtureCues, unreadableWords, wordReadableAt } from "./readability-support";
+import { exportFrameTimes } from "./frame-grid";
+import { adversarialInputs, isWordPiece, looseText, occludedWords, realFixtureCues, unreadableWords, wordReadableAt, wordSamples } from "./readability-support";
 import { buildCaptionScene, buildSceneProgram, captionSceneCapabilities, captionSceneDemo, drawableCues, finishCaptionScene, sceneBuildKey, sceneInputFromPreset, sceneLookBuildKey } from "./registry";
 import { type CaptionScene, type Measure, type Piece, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
 import { fakeMeasure, sceneInput } from "./test-support";
@@ -509,19 +510,99 @@ for (const name of CAPABLE) {
   });
 }
 
+/** The readability inputs of `name`: its demo, every edge demo, the real English and Hindi fixtures (not the stress probes). */
+function readabilityInputs(name: CaptionSceneName, hindi: readonly SceneCue[]): [string, readonly SceneCue[]][] {
+  return Object.entries({ ...inputsOf(name), hindi }).filter(([input]) => input !== "stress");
+}
+
+/** The English real fixture again at film, PAL and the highest sampled frame rate (programs plan by painted frames). */
+const READABILITY_FPS = [24, 25, 60] as const;
+
 /**
- * Absolute readability of the pilots on the real-cue fixture: every word on screen (opacity > 0.5, unsquashed, not clipped away)
- * on every painted frame of its spoken interval. Signal and Bulletin started their exit a fixed time before the cue's end, inside
- * real speech; both now compress it into the cue's tail. Hollow and Trail have a pre-existing exit that starts at most two frames
- * before a cue's last spoken end (`scripts/unreadable-words.ts` reports it); they are held to nothing earlier than that.
+ * Timing the fixtures lack (`adversarialInputs`): back-to-back cues with tails of 0, 7 and 33 ms from a first word at t = 0, a
+ * cue starting on a key word, a one-word 90 ms cue, words under a frame long; each at the default rate and at 60 fps.
  */
-describe("the pilots keep every word readable through its spoken time on real cues", () => {
-  const GRACE_MS: Partial<Record<CaptionSceneName, number>> = { hollow: 67, trail: 67 };
-  for (const name of ["signal", "hollow", "bulletin", "trail"] as const) {
+const ADVERSARIAL: readonly (readonly [string, readonly SceneCue[], number | undefined])[] = Object.entries(adversarialInputs()).flatMap(([input, cues]) => [
+  [input, cues, undefined] as const,
+  [`${input}@60`, cues, 60] as const,
+]);
+const fpsOf = (fps: number | undefined) => (fps === undefined ? {} : { fps });
+
+/**
+ * Absolute readability: on every template's default scene, every spoken word is on screen (some piece carrying it has opacity
+ * > 0.5, is unsquashed and not clipped away) on every painted frame of its spoken interval (cut at its cue's end), on the real
+ * English and Hindi fixtures, the template's demo and every edge demo, the English fixture at 24, 25 and 60 fps, and the
+ * adversarial inputs (`ADVERSARIAL`). No grace frames: an exit waits for the last spoken word (`exitAfterSpeech`), and a word's
+ * entrance is readable on its first painted frame.
+ */
+describe("every word stays readable through its spoken time", () => {
+  const hindi = realFixtureCues("hi");
+  for (const name of CAPTION_SCENE_NAMES) {
     test(name, () => {
-      const grace = GRACE_MS[name] ?? 0;
-      const misses = unreadableWords(name, realCues).filter((miss) => miss.missingMs.some((t) => t < miss.endMs - grace));
-      expect(misses.map((miss) => `cue ${miss.cue} "${miss.text}" ${miss.startMs}-${miss.endMs}: ${miss.missingMs.join(",")}`)).toEqual([]);
-    }, 30_000);
+      const misses = [
+        ...readabilityInputs(name, hindi).flatMap(([input, cues]) => unreadableWords(name, cues).map((miss) => ({ input, miss }))),
+        ...READABILITY_FPS.flatMap((fps) => unreadableWords(name, realCues, { fps }).map((miss) => ({ input: `real@${fps}`, miss }))),
+        ...ADVERSARIAL.flatMap(([input, cues, fps]) => unreadableWords(name, cues, fpsOf(fps)).map((miss) => ({ input, miss }))),
+      ].map(({ input, miss }) => `${input} cue ${miss.cue} "${miss.text}" ${miss.startMs}-${miss.endMs}: ${miss.missingMs.join(",")}`);
+      expect(misses).toEqual([]);
+    }, 60_000);
   }
+});
+
+/**
+ * Spoken-word occlusion: on the same inputs, no piece of another cue spoken before or after it (any speaker; overlapping speech
+ * is the template's to keep apart) with opacity > 0.3 covers a word's readable carrier on a painted frame of its spoken interval:
+ * text over or under it, or a shape painted above it (`occludedWords`). The handoff rule (`separateCueHandoffs`) owes this for
+ * every program.
+ */
+describe("no other cue covers a spoken word", () => {
+  const hindi = realFixtureCues("hi");
+  for (const name of CAPTION_SCENE_NAMES) {
+    test(name, () => {
+      const hits = [
+        ...readabilityInputs(name, hindi).flatMap(([input, cues]) => occludedWords(name, cues).map((hit) => ({ input, hit }))),
+        ...READABILITY_FPS.flatMap((fps) => occludedWords(name, realCues, { fps }).map((hit) => ({ input: `real@${fps}`, hit }))),
+        ...ADVERSARIAL.flatMap(([input, cues, fps]) => occludedWords(name, cues, fpsOf(fps)).map((hit) => ({ input, hit }))),
+      ].map(({ input, hit }) => `${input} cue ${hit.cue} "${hit.text}" at ${hit.atMs} under ${hit.by}`);
+      expect(hits).toEqual([]);
+    }, 60_000);
+  }
+});
+
+describe("the readability detector", () => {
+  const phrase = (clip?: TextPiece["clip"]): TextPiece => ({
+    id: "t:0:hero",
+    kind: "text",
+    z: 1,
+    fromMs: 0,
+    toMs: 1000,
+    track: { x: [[0, 100]], y: [[0, 500]] },
+    text: "APPLE PENCIL",
+    face: "Inter Tight Bold",
+    sizePx: 100,
+    letterSpacingEm: 0,
+    fill: "#FFFFFF",
+    anchor: "baseline-left",
+    ...(clip ? { clip } : {}),
+  });
+
+  test("a joined phrase credits its tokens only while its clip leaves the whole phrase", () => {
+    // fakeMeasure: 55 px a character, so APPLE covers x 100-375 and PENCIL starts after the space at 430.
+    const cutToApple = phrase({ x1: [[0, 0]], y1: [[0, 0]], x2: [[0, 375]], y2: [[0, 1920]] });
+    expect(wordReadableAt([cutToApple], 0, "PENCIL", 500)).toBe(false);
+    expect(wordReadableAt([phrase()], 0, "PENCIL", 500)).toBe(true);
+    // Ticker's ribbon: a clip wider than the phrase leaves it whole.
+    const ribbon = phrase({ x1: [[0, 0]], y1: [[0, 0]], x2: [[0, 1080]], y2: [[0, 1920]] });
+    expect(wordReadableAt([ribbon], 0, "PENCIL", 500)).toBe(true);
+    const inverse = phrase({ x1: [[0, 0]], y1: [[0, 0]], x2: [[0, 10]], y2: [[0, 10]], inverse: true });
+    expect(wordReadableAt([inverse], 0, "PENCIL", 500)).toBe(false);
+  });
+
+  test("a word spoken past its cue's end is owed only until the cue's end, and every frame before it", () => {
+    const cue: SceneCue = { index: 0, startMs: 1000, endMs: 2000, speaker: 0, language: "en", words: [{ text: "FIRST", startMs: 1000, endMs: 2200, role: "body", key: null }] };
+    expect(wordSamples(cue.words[0]!, cue)).toEqual(exportFrameTimes(1000, 2000));
+    const next: SceneCue = { index: 1, startMs: 2000, endMs: 2900, speaker: 0, language: "en", words: [{ text: "SECOND", startMs: 2000, endMs: 2800, role: "body", key: null }] };
+    // Track cuts the overrun word at the cue's end (Sol's false failure: 2000-2167 used to be reported missing).
+    expect(unreadableWords("track", [cue, next])).toEqual([]);
+  });
 });

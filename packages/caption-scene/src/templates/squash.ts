@@ -34,7 +34,8 @@ import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
  *   line up at once (the new strip shoves it), but its tall-to-wide squash starts at the later of the next line's first word and
  *   150 ms after its own last word. A cue's first paint is at most 80 ms before its first word and never before the last word of
  *   the cue it replaces has ended (the cue before is cut on that frame, no empty frame in continuous speech); each word's stretch is
- *   compressed to fit its own spoken time. A cue that gets only one frame shows a settled word and plate. The plate's exit squash
+ *   compressed to fit its own spoken time, and a word with too little lead to stand at least 0.6 tall on its first spoken frame
+ *   starts its rise that much taller. A cue that gets only one frame shows a settled word and plate. The plate's exit squash
  *   starts after the full reading hold and cuts if there is no room for two painted frames. It widens only within the safe area.
  * - Overlapping speakers: a cue that starts while an earlier one is still being spoken stacks above it (below when there is no room
  *   above), scaled to fit; neither covers the other.
@@ -89,6 +90,11 @@ const MORPH = 260;
 const HOLD = 150;
 const EXIT = 120;
 const MIN_RISE = 84;
+/** A word's stretch: from a flat strip to an overshoot (then 0.98, then 1). */
+const STRETCH_FROM = 0.1;
+const STRETCH_PEAK = 1.07;
+/** How tall a word stands, at least, on its first spoken frame. */
+const READABLE_STRETCH = 0.6;
 /** Smallest scale a squashed piece is drawn at (libass dislikes 0). */
 const FLOOR_SCALE = 0.02;
 const MIN_RATIO = 0.7;
@@ -254,13 +260,17 @@ function buildCue(input: SceneInput, space: SceneSpace, cue: SceneCue, number: n
     const lastFrame = exportFrameAtOrBefore(Math.ceil(word.endMs) - 1, fps);
     const rise = Math.min(clamp(word.endMs - 34 - start, MIN_RISE, RISE), Math.max(0, lastFrame - start));
     const s = rise / RISE;
+    // The strip starts flat (0.1) when there is lead, nearly whole (0.9) when its first frame is spoken; with too little lead to
+    // stand readable by its first spoken frame it starts just tall enough to be READABLE_STRETCH there, on the same rise.
+    const spokenAt = EASES.out(prog(exportFrameAtOrAfter(word.startMs, fps), start, rise));
+    const needed = (READABLE_STRETCH - STRETCH_PEAK * spokenAt) / Math.max(1e-6, 1 - spokenAt);
     return {
       from: start,
       rise,
       spread: Math.min(word.startMs - start, 260 * s),
       stretch: staticCue || lastFrame <= firstFrame
         ? [[start, 1]]
-        : [[start, firstFrame >= word.startMs ? 0.9 : 0.1], [start + rise, 1.07, "out"], [start + 350 * s, 0.98, "inOut"], [start + 440 * s, 1, "inOut"]],
+        : [[start, firstFrame >= word.startMs ? 0.9 : clamp(needed, STRETCH_FROM, 0.9)], [start + rise, STRETCH_PEAK, "out"], [start + 350 * s, 0.98, "inOut"], [start + 440 * s, 1, "inOut"]],
     };
   });
   const stretchOf = (at: number, t: number) => kf(t, times[at]!.stretch);

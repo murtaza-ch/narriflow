@@ -168,6 +168,27 @@ export function shiftPiece<P extends Piece>(piece: P, dx: number, dy: number): P
   return { ...piece, track, ...(clip ? { clip } : {}) };
 }
 
+/**
+ * When a cue's last spoken word ends, in ms: its words' latest end, cut at the cue's end (a word spoken past the cue's end
+ * counts as ending there). A cue with no words (programs never see one, `drawableCues`) counts as spoken to its end.
+ */
+export function lastSpokenMs(cue: Pick<SceneCue, "endMs" | "words">): number {
+  if (cue.words.length === 0) return cue.endMs;
+  return Math.min(cue.endMs, Math.max(...cue.words.map((word) => word.endMs)));
+}
+
+/**
+ * When a cue's exit of `exitMs` plays so that no spoken word leaves while it is spoken: in the cue's tail after its last spoken
+ * word (`lastSpokenMs`), compressed by `scale` (0 to 1) when that tail is shorter than the exit. `durationMs` is the exit's
+ * length from `fromMs` to the cue's end; `scale` 0 (no tail, or no exit) means the cue cuts at its end.
+ */
+export function exitAfterSpeech(cue: Pick<SceneCue, "endMs" | "words">, exitMs: number): { readonly fromMs: number; readonly durationMs: number; readonly scale: number } {
+  const lastSpoken = lastSpokenMs(cue);
+  const scale = exitMs > 0 ? Math.min(1, Math.max(0, cue.endMs - lastSpoken) / exitMs) : 0;
+  const fromMs = Math.max(cue.endMs - Math.round(exitMs * scale), lastSpoken);
+  return { fromMs, durationMs: Math.max(0, cue.endMs - fromMs), scale };
+}
+
 /** A cue's pieces ending by `endMs`: a piece alive past it is cut there, one that would only start after it is dropped. */
 export function endAtCue<P extends Piece>(pieces: readonly P[], endMs: number): P[] {
   return pieces.flatMap((piece) => (piece.toMs <= endMs ? [piece] : piece.fromMs < endMs ? [{ ...piece, toMs: endMs }] : []));

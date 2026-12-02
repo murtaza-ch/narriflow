@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, kf, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, rowVisualOrder, sceneSpace } from "../layout";
 import type { Piece } from "../scene";
 import { sampleFrames } from "../frames";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
@@ -44,6 +44,8 @@ export const HOLLOW_DEMO: DemoScript = {
 };
 
 const FACE = "Anton" as const;
+/** The sample's exit: the cue's last 200 ms, when its tail after the last spoken word holds it. */
+const EXIT_MS = 200;
 
 const ELEMENTS = sceneElements([{ id: "echoes", label: "Echoes" }]);
 
@@ -207,13 +209,18 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   top = Math.max(top, TOP_LIMIT + reach);
   top = Math.min(top, BOTTOM_LIMIT - height);
 
+  // The sample's exit fills the cue's last 200 ms: the echoes collapse over 140 ms, the block fades 90 ms in over 80 ms and is gone
+  // 30 ms before the end. It plays only after the last spoken word, compressed into a shorter tail (a hard cut when there is none),
+  // so a word never fades while it is spoken; a word spoken past the cue's end leaves at it.
+  const { fromMs: exitFrom, scale: exitScale } = hollowExit(cue);
+  const fadeFrom = exitFrom + 90 * exitScale;
   const from = cue.startMs - 80;
-  const to = Math.max(cue.endMs - 30, from + 1);
-  const gone = (t: number) => EASES.in(prog(t, cue.endMs - 110, 80));
+  const to = Math.max(exitFrom + 170 * exitScale, from + 1);
+  const gone = (t: number) => EASES.in(prog(t, fadeFrom, 80 * exitScale));
   const blockOpacity = (t: number) => Math.min(1, prog(t, cue.startMs - 80, 60)) * (1 - gone(t));
   const appear = (t: number) => EASES.outExpo(prog(t, cue.startMs - 80, 180));
-  const collapse = (t: number) => EASES.in(prog(t, cue.endMs - 200, 140));
-  const blockEdges = [from, cue.startMs - 20, cue.endMs - 110, to];
+  const collapse = (t: number) => EASES.in(prog(t, exitFrom, 140 * exitScale));
+  const blockEdges = [from, cue.startMs - 20, fadeFrom, to];
   const blockOpacityFrames = (extra?: (t: number) => number, edges: readonly number[] = [], start = from): Frames =>
     sampled((t) => blockOpacity(t) * (extra ? extra(t) : 1), within([...blockEdges, ...edges], start, to), 0.01);
 
@@ -222,7 +229,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const echoStart = (at: number) => (heroWord ? heroWord.startMs + at * 60 : 0);
   const lift = (at: number, t: number) => EASES.outExpo(prog(t, echoStart(at), 260)) * (1 - collapse(t)) * ECHO_STEP * (at + 1) * heroH;
   const stackTop = (t: number) => Math.max(0, lift(0, t), lift(1, t), lift(2, t));
-  const echoEdges = heroWord ? [0, 1, 2].flatMap((at) => [echoStart(at), echoStart(at) + 260]).concat([cue.endMs - 200, cue.endMs - 60]) : [];
+  const echoEdges = heroWord ? [0, 1, 2].flatMap((at) => [echoStart(at), echoStart(at) + 260]).concat([exitFrom, exitFrom + 140 * exitScale]) : [];
   const band = (at: number, t: number) => lift(at, t) - (at === 0 ? 0 : lift(at - 1, t)) - SLICE_GAP;
   const leadRide = heroWord && hasLead ? sampled(stackTop, within(echoEdges, from, to), 0.25 / u) : null;
 
@@ -257,7 +264,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           [word.startMs + 280, 1, "inOut"],
         ]);
       const scale = (t: number) => (0.93 + 0.07 * appear(t)) * pulse(t) * (1 + gone(t) * 0.04);
-      const scaleFrames = sampled(scale, within([cue.startMs + 100, word.startMs - 20, word.startMs + 80, word.startMs + 280, cue.endMs - 110], from, to), 0.0015);
+      const scaleFrames = sampled(scale, within([cue.startMs + 100, word.startMs - 20, word.startMs + 80, word.startMs + 280, fadeFrom], from, to), 0.0015);
       const common = {
         kind: "text" as const,
         text: texts[at]!,
@@ -368,18 +375,23 @@ export const hollowProgram: SceneProgram = {
   },
 };
 
+/** A cue's exit: the sample's last 200 ms of the cue, after its last spoken word (`exitAfterSpeech`). */
+export function hollowExit(cue: Pick<SceneCue, "endMs" | "words">): { readonly fromMs: number; readonly scale: number } {
+  return exitAfterSpeech(cue, EXIT_MS);
+}
+
 /** Used by the tests: the sample's echo lift above the hero (sample px, fraction of the hero's height times 1) at `t`. */
-export function hollowEchoLift(t: number, heroStartMs: number, echo: number, cueEndMs: number): number {
-  const out = EASES.in(prog(t, cueEndMs - 200, 140));
+export function hollowEchoLift(t: number, heroStartMs: number, echo: number, exit: { fromMs: number; scale: number }): number {
+  const out = EASES.in(prog(t, exit.fromMs, 140 * exit.scale));
   return EASES.outExpo(prog(t, heroStartMs + echo * 60, 260)) * (1 - out) * ECHO_STEP * (echo + 1);
 }
 
 /** Used by the tests: the sample's scale of a word's box at `t`. */
-export function hollowWordScale(t: number, wordStartMs: number, cueStartMs: number, cueEndMs: number): number {
+export function hollowWordScale(t: number, wordStartMs: number, cueStartMs: number, exit: { fromMs: number; scale: number }): number {
   const pulse = kf(t, [
     [wordStartMs - 20, 1],
     [wordStartMs + 80, PULSE_PEAK, "out"],
     [wordStartMs + 280, 1, "inOut"],
   ]);
-  return (0.93 + 0.07 * EASES.outExpo(prog(t, cueStartMs - 80, 180))) * pulse * (1 + EASES.in(prog(t, cueEndMs - 110, 80)) * 0.04);
+  return (0.93 + 0.07 * EASES.outExpo(prog(t, cueStartMs - 80, 180))) * pulse * (1 + EASES.in(prog(t, exit.fromMs + 90 * exit.scale, 80 * exit.scale)) * 0.04);
 }

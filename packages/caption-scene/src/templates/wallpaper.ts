@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { SAFE_INSET, balancedRows, clampToSafeArea, cueDirection, fitScale, sceneSpace } from "../layout";
+import { SAFE_INSET, balancedRows, clampToSafeArea, cueDirection, fitScale, lastSpokenMs, sceneSpace } from "../layout";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, rectPath } from "../shapes";
@@ -70,6 +70,8 @@ const BAND_ROWS = 2;
 const DRIFT = 70;
 const EXIT = 200;
 const EXIT_MIN = 60;
+/** Where in the exit the fade starts (share of its length); the group shrinks from the exit's start. */
+const FADE_AT = 0.4;
 /** The hero is on screen this long before the cue may start to leave. */
 const READ_MS = 160;
 const PANEL_RADIUS = 34;
@@ -264,8 +266,15 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
   const lands = items.map((item) => (item.letters ? item.startMs - 60 + (item.letters.length - 1) * letterStep(item) : item.startMs));
   // ... but it is gone 40 ms after the cue's end whatever happens: the next cue is entering over it (a successor that starts
   // within 160 ms of the last word shortens the read, never the hand-over).
-  const exitFrom = Math.min(Math.max(cue.endMs - EXIT, Math.max(...lands) + READ_MS), cue.endMs - 20);
-  const exitDur = clamp(cue.endMs + 40 - exitFrom, EXIT_MIN, EXIT);
+  let exitFrom = Math.min(Math.max(cue.endMs - EXIT, Math.max(...lands) + READ_MS), cue.endMs - 20);
+  let exitDur = clamp(cue.endMs + 40 - exitFrom, EXIT_MIN, EXIT);
+  // The fade (the exit's last 60 %) never starts while the last word is spoken; only the slight shrink before it may. A short tail
+  // moves the exit later and shortens it, still gone by 40 ms after the cue's end (or 200 ms after the fade's start).
+  const spoken = lastSpokenMs(cue);
+  if (exitFrom + FADE_AT * exitDur < spoken) {
+    exitFrom = Math.max((spoken - FADE_AT * (cue.endMs + 40)) / (1 - FADE_AT), spoken - FADE_AT * EXIT);
+    exitDur = clamp(cue.endMs + 40 - exitFrom, EXIT_MIN, EXIT);
+  }
   const exitEnd = exitFrom + exitDur;
   const fromMs = cue.startMs - 80;
 
@@ -275,7 +284,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
     const cached = memo.get(t);
     if (cached) return cached;
     const s = lerp(1, 0.94, EASES.in(prog(t, exitFrom, exitDur)));
-    const m = 1 - EASES.in(prog(t, exitFrom + exitDur * 0.4, exitDur * 0.6));
+    const m = 1 - EASES.in(prog(t, exitFrom + exitDur * FADE_AT, exitDur * (1 - FADE_AT)));
     let rowsShown = 0;
     for (const row of rows) rowsShown += EASES.outExpo(prog(t, row.start - 80, 260));
     const rowW = rows.map((row) => {
@@ -308,7 +317,7 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, plainNum
   };
 
   // --- sampling ---
-  const edgeSet = new Set<number>([fromMs, fromMs + 300, exitFrom, exitEnd, exitFrom + exitDur * 0.4, exitFrom + exitDur * 0.7, exitFrom + exitDur * 0.8]);
+  const edgeSet = new Set<number>([fromMs, fromMs + 300, exitFrom, exitEnd, exitFrom + exitDur * FADE_AT, exitFrom + exitDur * 0.7, exitFrom + exitDur * 0.8]);
   for (const row of rows) {
     edgeSet.add(row.start - 80);
     edgeSet.add(row.start - 80 + 260);

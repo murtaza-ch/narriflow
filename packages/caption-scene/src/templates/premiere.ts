@@ -1,8 +1,9 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, prog } from "../ease";
+import { exportFrameAtOrAfter } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import { type Clip, type PathCmd, type Piece, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 
@@ -27,8 +28,14 @@ import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
  * - Recurring variants (the sample's cues are one fixed look): the script's tilt, the sparkle's corner and size cycle by a
  *   per-hero-cue counter; a cue without a script gets a sparkle too, on its last word's top corner, its first word's or its
  *   last word's bottom, cycling by its own counter. The sparkle twinkles while a cue holds. All jitter is a hash of the cue's index and text.
- * - Exit: the sample's 120 ms fade ends 80 ms before the cue's end; it now never starts before the last word has landed
- *   and been readable for 150 ms (it shortens, down to 60 ms, and may run 60 ms into the next cue in fast speech).
+ * - Reveals finish by the word's first painted frame (readability, 2026-12-02): the sample starts every wipe 60 ms before its
+ *   word, so a long word or the script showed only its padding when first spoken. Each caps wipe and the script's write-on now
+ *   ends on the word's first painted frame and starts as early as its length asks, but never before the previous cue has gone
+ *   nor before the word ahead of it starts its own reveal (the poster still builds in reading order); with less room it plays
+ *   faster, and a word with none starts whole.
+ * - Exit: the sample's 120 ms fade ends 80 ms before the cue's end, inside the last spoken word on real speech. It now starts
+ *   after the last spoken word and keeps the sample's end when the tail holds it; otherwise it runs later, up to the cue's end,
+ *   shortened to fit, and is a cut at the cue's end when there is no tail.
  * - Glow: the sample's text-shadow of 18 to 44 px is a blurred copy of the word under it (sigma 0.1 em falling to 0.06 em),
  *   lit and fading as the sample's; the 22 px caps shadow is one small blurred layer; the script's 20 px shadow likewise.
  * - Cased scripts only (Latin, Cyrillic, Greek) are upper-cased; other scripts keep their letters and take no letter spacing.
@@ -67,11 +74,10 @@ const SCRIPT_KNOCKOUT_EM = 0.075;
 const TILTS = [-6, -4, -7, -5] as const;
 const PUSH = 0.03;
 const EXIT_MS = 120;
-const EXIT_MIN_MS = 60;
-const OVERLAP_MS = 60;
+/** The sample's exit ends this long before the cue's end, so the next cue leads in after it. */
+const HANDOFF_MS = 80;
 const EXIT_LIFT = 18;
 const EXIT_BLUR = 8;
-const READABLE_MS = 150;
 const SPARKLE_SIZES = [23, 20, 26] as const;
 const HERO_SPOTS = ["trail-top", "lead-bottom", "lead-top", "trail-bottom"] as const;
 const PLAIN_SPOTS = ["last-top", "first-top", "last-bottom"] as const;
@@ -127,6 +133,17 @@ const length = (text: string) => [...text].length;
 const capsDuration = (text: string) => clamp(length(text) * 46, 170, 360);
 const scriptDuration = (text: string) => clamp(length(text) * 80, 320, 540);
 
+/**
+ * A cue's exit: it plays after the last spoken word and ends 80 ms before the cue's end, as the sample's, when the tail holds all
+ * of it; later (up to the cue's end) and shortened when it does not; a cut at the cue's end when there is no tail.
+ */
+function exitWindow(cue: SceneCue): { readonly from: number; readonly to: number } {
+  const lastSpoken = lastSpokenMs(cue);
+  const endMs = Math.min(cue.endMs, Math.max(lastSpoken + EXIT_MS, cue.endMs - HANDOFF_MS));
+  const { fromMs, scale } = exitAfterSpeech({ endMs, words: cue.words }, EXIT_MS);
+  return { from: fromMs, to: scale > 0 ? fromMs + Math.max(1, Math.round(EXIT_MS * scale)) : endMs };
+}
+
 interface CapsWord {
   readonly index: number;
   readonly text: string;
@@ -145,7 +162,7 @@ interface CapsRow {
   height: number;
 }
 
-function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; plain: number }, input: SceneInput): Piece[] {
+function buildCue(cue: SceneCue, previous: SceneCue | undefined, cueNumber: number, counters: { hero: number; plain: number }, input: SceneInput): Piece[] {
   const space = sceneSpace(input, CENTER_Y);
   const { u, safe } = space;
   const rtl = cueDirection(cue) === "rtl";
@@ -280,23 +297,23 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const rows = laid.rows;
   const heroBox = laid.hero;
 
-  // --- timeline: the push-in, the exit, and how long every word needs to land ---
+  // --- timeline: the push-in, every word's reveal, the exit ---
   const pushFrom = cue.startMs - 80;
   const pushDur = Math.max(1, cue.endMs - cue.startMs);
-  const capsAt = (at: number) => cue.words[at]!.startMs - 60;
-  const lands = [
-    ...capsIndices.map((at) => capsAt(at) + capsDuration(cue.words[at]!.text)),
-    ...(hero ? [hero.startMs - 60 + scriptDuration(hero.text)] : []),
-  ];
-  const holdUntil = Math.max(...lands) + READABLE_MS;
-  let exitTo = cue.endMs - 80;
-  let exitFrom = exitTo - EXIT_MS;
-  if (exitFrom < holdUntil) {
-    // A late word keeps the poster up until it has been readable; the cue still leaves within 60 ms of the next one starting.
-    const limit = cue.endMs + OVERLAP_MS;
-    exitFrom = Math.min(holdUntil, limit - EXIT_MIN_MS);
-    exitTo = Math.min(Math.max(exitTo, exitFrom + EXIT_MIN_MS), limit);
+  // A word's reveal (caps wipe, script write-on) ends on its first painted frame. It starts as early as its length asks, but never
+  // before the previous cue has gone nor before the word ahead of it starts its reveal; with less room it is faster, with none the
+  // word starts whole.
+  const earliest = Math.min(cue.startMs, Math.max(0, previous ? exitWindow(previous).to : 0));
+  const reveals: { readonly from: number; readonly dur: number }[] = [];
+  for (const [at, word] of cue.words.entries()) {
+    const shown = exportFrameAtOrAfter(word.startMs, input.fps);
+    const full = at === heroAt ? scriptDuration(word.text) : capsDuration(word.text);
+    const from = Math.min(shown, Math.max(earliest, shown - full, reveals.at(-1)?.from ?? earliest));
+    reveals.push({ from, dur: shown - from });
   }
+  /** A piece of a revealing word first paints just after its reveal starts (a clip that is not empty), or at once with no reveal. */
+  const firstPaint = (at: number) => reveals[at]!.from + Math.min(4, reveals[at]!.dur);
+  const { from: exitFrom, to: exitTo } = exitWindow(cue);
   const exitDur = exitTo - exitFrom;
   const band = cueNumber * 10;
   const s = (t: number) => 1 + PUSH * prog(t, pushFrom, pushDur);
@@ -322,7 +339,6 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const pieces: Piece[] = [];
   const glow = mixColour(input.colours.primary, "#FFFFFF", GLOW_MIX);
   const capsShadow = [{ dx: 0, dy: 4 * u, blur: 5 * u, colour: SHADOW, alpha: 0.6 }] as const;
-  const fromAll = cue.startMs - 60;
 
   // --- the caps: a left-to-right wipe with a blur settling and a glow that lights as the word lands ---
   for (const row of rows) {
@@ -330,9 +346,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     const boxTop = row.top - PAD * size;
     const boxBottom = row.top + row.height + PAD * size;
     for (const word of row.words) {
-      const startAt = capsAt(word.index);
-      const dur = capsDuration(cue.words[word.index]!.text);
-      const from = Math.max(fromAll, startAt + 4);
+      const { from: startAt, dur } = reveals[word.index]!;
+      const from = firstPaint(word.index);
       const to = exitTo;
       if (to <= from) continue;
       const left = word.left - PAD * size;
@@ -343,7 +358,9 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       const clip = rtl
         ? rect((t) => right - wipe(t) * width, () => right, boxTop, boxBottom, from, to, [startAt, startAt + dur])
         : rect(() => left, (t) => left + wipe(t) * width, boxTop, boxBottom, from, to, [startAt, startAt + dur]);
-      const entranceBlur = (t: number) => 6 * u * (1 - EASES.out(prog(t, startAt, 240)));
+      // The blur settles over 240 ms, or with the reveal when that is shorter (a word that starts whole starts sharp).
+      const settle = Math.min(240, dur);
+      const entranceBlur = (t: number) => 6 * u * (1 - EASES.out(prog(t, startAt, settle)));
       const common = {
         kind: "text" as const,
         text: word.text,
@@ -396,7 +413,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
           y: framesY(() => baseline, from, to),
           sx: scaleFrames(() => 1, from, to),
           sy: scaleFrames(() => 1, from, to),
-          blur: exitBlur(entranceBlur, from, to, [startAt, startAt + 240]),
+          blur: exitBlur(entranceBlur, from, to, [startAt, startAt + settle]),
           ...(to > exitFrom ? { o: exitOpacity(() => 1, from, to) } : {}),
         },
         clip,
@@ -411,7 +428,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     const reach = radius * SPRING_PEAK * 1.3;
     const px = clamp(x, safe.x1 + reach, safe.x2 - reach);
     const py = clamp(y, safe.y1 + reach, safe.y2 - reach);
-    const from = Math.max(fromAll, popAt + 4);
+    const from = Math.max(earliest, popAt + 4);
     if (exitTo <= from) return;
     const popEnd = popAt + 420;
     const twinkle = (t: number) => (t < popEnd ? 1 : 1 + 0.14 * (0.5 - 0.5 * Math.cos((2 * Math.PI * (t - popEnd)) / TWINKLE_MS)));
@@ -449,9 +466,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   // --- the script word: writes on across the stack, rises 14 px, tipped about the centre of its box ---
   if (heroBox && hero) {
     const { fs, W, H, top, dx } = heroBox;
-    const startAt = hero.startMs - 60;
-    const dur = scriptDuration(hero.text);
-    const from = Math.max(fromAll, startAt + 4);
+    const { from: startAt, dur } = reveals[heroAt]!;
+    const from = firstPaint(heroAt);
     const bx = cx + dx;
     const by = top + (H / 2);
     const baseline = top + (SCRIPT_PAD.top + SCRIPT_BASELINE) * fs;
@@ -510,8 +526,8 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
       const sx = word.left + word.box / 2 + trail * dir * (word.box / 2 - 0.04 * size);
       const baseline = pick.row.top + pick.row.up;
       const sy = top ? baseline - CAPS_CAP_HEIGHT * size - 0.05 * size : baseline + 0.05 * size;
-      const startAt = capsAt(word.index);
-      sparkle("star", sx, sy, radius, startAt + capsDuration(cue.words[word.index]!.text) * 0.85, band + 5);
+      const reveal = reveals[word.index]!;
+      sparkle("star", sx, sy, radius, reveal.from + reveal.dur * 0.85, band + 5);
     }
   }
 
@@ -521,6 +537,14 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 export const premiereProgram: SceneProgram = {
   build(input) {
     const counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, counters, input))) };
+    let previous: SceneCue | undefined;
+    return {
+      pieces: input.cues.flatMap((cue, number) => {
+        if (cue.words.length === 0) return [];
+        const pieces = buildCue(cue, previous, number, counters, input);
+        previous = cue;
+        return pieces;
+      }),
+    };
   },
 };

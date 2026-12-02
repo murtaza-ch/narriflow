@@ -1,9 +1,10 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
+import { exportFrameAtOrAfter } from "../frame-grid";
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { SAFE_INSET, balancedRows } from "../layout";
-import type { PathCmd, Piece, TextPiece, Track } from "../scene";
+import { type PathCmd, type Piece, SCENE_PIECE_BUDGET, type TextPiece, type Track } from "../scene";
 import { ellipsePath, roundedRectPath, sparklePath } from "../shapes";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import { galleryScene, rowsOf } from "./gallery-layout";
@@ -25,7 +26,9 @@ import { galleryScene, rowsOf } from "./gallery-layout";
  *   bulbs) and drawn as a few strips per side (dark brass dots, and cream cores with their halo as a border, one set per third of
  *   the chase; 1 of every 3 is dark, as in the sample). While the sign grows, the old ring stretches with it and the new one
  *   fades in once the frame has nearly arrived, so bulbs never sit on a word. A ring drawn as sign-sized pieces, or as a piece
- *   per bulb, cost over 1.5x Headline; this one is the cheap shape.
+ *   per bulb, cost over 1.5x Headline; this one is the cheap shape. A cue gets as many ring sizes as the piece budget leaves
+ *   room for after its other pieces (a nine-word cue has eight sizes and room for seven): the first and final sizes stay, and
+ *   the old ring stretches over a dropped intermediate size until the next kept one takes over.
  * - **The sign leads the words (review).** It starts growing 160 ms before the word that needs the room is first painted (the
  *   slide is shortened to arrive by then), words open and shut with the sign, a word that arrives is pinned to the row it joins,
  *   and a word's largest pop stays 0.6 padding inside the plate: the plate holds every word's whole ink on every painted frame.
@@ -72,6 +75,8 @@ const MIN_PANEL_W = 330;
 const BULB_PITCH = 60;
 const BULB_R = 9;
 const MAX_BULBS = 24;
+/** The most pieces one ring size draws: per side, the dark dots and the three thirds of the chase. */
+const RING_COST = 16;
 const STEP_MS = 90;
 /** The longest a slide (the sign growing, the words re-centring) takes; it is shortened to reach 99 % by the time the word that needs the room is first painted. */
 const SLIDE = 320;
@@ -107,7 +112,8 @@ export const BROADWAY_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Text", highlight: "Key word and rays", accent: "Bulbs and sparkles" },
   extraColours: [PLATE, FRAME, RULE],
-  // The growing sign's bulb rings spend the piece budget (149 of 150 on a nine-word cue): no room for a copy per word.
+  // The growing sign's bulb rings spend what the piece budget leaves (a nine-word cue draws 133 to 142 of 150 across text
+  // scales 0.35 to 2.5, its rings capped at seven sizes): no room for a copy per word.
   locks: ["outline", "shadow"],
 };
 function hash(text: string): number {
@@ -468,40 +474,47 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
     return out;
   };
   const key = hash(`${index}:${cue.words.map((word) => word.text).join(" ")}`);
-    const discs = (points: readonly { x: number; y: number }[], radius: number): PathCmd[] => points.flatMap(({ x, y }) => ellipsePath(x, y, radius));
-  layouts.forEach((layout, at) => {
-    const next = layouts[at + 1];
-    const from = layout.at;
-    const until = next ? Math.min(to, Math.round(next.at + 51)) : to;
-    if (until <= from) return;
-    const fadeIn = (t: number) => clamp((t - from) / (at === 0 ? 60 : 70));
-    const fadeOut = (t: number) => (next ? 1 - clamp((t - (next.at - 30)) / 80) : 1);
-    const window = (t: number) => fadeIn(t) * fadeOut(t) * (1 - leave(t));
-    const around = [from, from + 70, ...(next ? [next.at - 30, next.at + 50] : []), panelFrom + openFor, ctx.exitAt, ...grow, ...grow.map((g, k) => g + slide[k]!)];
-    const ring = ringAt(layout.pw, layout.ph);
-    const track = (o: Frames): Track => ({
-      x: [[from, cx]], y: [[from, cy]],
-      // The ring follows the sign while it grows (its dots stretch a little for a moment), so it stays on the rim and off the words.
-      sx: sampleFrames((t) => (popScale(t) * size(t).pw) / layout.pw, around, 0.003, { range: [from, until], simplify: true }),
-      sy: sampleFrames((t) => (popScale(t) * size(t).ph) / layout.ph, around, 0.003, { range: [from, until], simplify: true }),
-      o,
-    });
-    const piece = (id: string, path: PathCmd[], fill: string, alpha: number, z: number, o: Frames, halo = false) => {
-      const shape = ctx.shape(id, from, path, track(o), fill);
-      // A lit bulb's halo is the border of its cream disc (one piece, not two): a soft amber ring about as wide as the bulb.
-      pieces.push({ ...shape, element: element("bulbs"), z, toMs: until, bleed: true, fill: { colour: fill, alpha }, ...(halo ? { stroke: { widthPx: BULB_R * u * 1.1, colour: GLOW, alpha: 0.34 } } : {}) });
-    };
-    for (let side = 0; side < 4; side++) {
-      const onSide = ring.map((point, i) => ({ ...point, i })).filter((point) => point.side === side);
-      if (onSide.length === 0) continue;
-      piece(`dark${at}-${side}`, discs(onSide, BULB_R * u), BULB_OFF, 1, 4, sampleFrames(window, around, 0.004, { range: [from, until], simplify: true }));
-      for (let third = 0; third < 3; third++) {
-        const mine = onSide.filter((point) => point.i % 3 === third);
-        if (mine.length === 0) continue;
-        piece(`core${at}-${side}${third}`, discs(mine, BULB_R * u), c.accent, 1, 5, stepped((t) => (level(t, third) > 0 ? 1 : 0) * window(t), from, until, around), true);
+  const discs = (points: readonly { x: number; y: number }[], radius: number): PathCmd[] => points.flatMap(({ x, y }) => ellipsePath(x, y, radius));
+  // The rings are drawn last, once the budget they may spend is known (below), and placed here in the piece order.
+  const ringSlot = pieces.length;
+  /** A ring for each kept size, each cross-fading into the next kept one. */
+  const drawRings = (kept: readonly (typeof layouts)[number][]): Piece[] => {
+    const out: Piece[] = [];
+    kept.forEach((layout, at) => {
+      const next = kept[at + 1];
+      const from = layout.at;
+      const until = next ? Math.min(to, Math.round(next.at + 51)) : to;
+      if (until <= from) return;
+      const fadeIn = (t: number) => clamp((t - from) / (at === 0 ? 60 : 70));
+      const fadeOut = (t: number) => (next ? 1 - clamp((t - (next.at - 30)) / 80) : 1);
+      const window = (t: number) => fadeIn(t) * fadeOut(t) * (1 - leave(t));
+      const around = [from, from + 70, ...(next ? [next.at - 30, next.at + 50] : []), panelFrom + openFor, ctx.exitAt, ...grow, ...grow.map((g, k) => g + slide[k]!)];
+      const ring = ringAt(layout.pw, layout.ph);
+      const track = (o: Frames): Track => ({
+        x: [[from, cx]], y: [[from, cy]],
+        // The ring follows the sign while it grows (its dots stretch a little for a moment), so it stays on the rim and off the words.
+        sx: sampleFrames((t) => (popScale(t) * size(t).pw) / layout.pw, around, 0.003, { range: [from, until], simplify: true }),
+        sy: sampleFrames((t) => (popScale(t) * size(t).ph) / layout.ph, around, 0.003, { range: [from, until], simplify: true }),
+        o,
+      });
+      const piece = (id: string, path: PathCmd[], fill: string, alpha: number, z: number, o: Frames, halo = false) => {
+        const shape = ctx.shape(id, from, path, track(o), fill);
+        // A lit bulb's halo is the border of its cream disc (one piece, not two): a soft amber ring about as wide as the bulb.
+        out.push({ ...shape, element: element("bulbs"), z, toMs: until, bleed: true, fill: { colour: fill, alpha }, ...(halo ? { stroke: { widthPx: BULB_R * u * 1.1, colour: GLOW, alpha: 0.34 } } : {}) });
+      };
+      for (let side = 0; side < 4; side++) {
+        const onSide = ring.map((point, i) => ({ ...point, i })).filter((point) => point.side === side);
+        if (onSide.length === 0) continue;
+        piece(`dark${at}-${side}`, discs(onSide, BULB_R * u), BULB_OFF, 1, 4, sampleFrames(window, around, 0.004, { range: [from, until], simplify: true }));
+        for (let third = 0; third < 3; third++) {
+          const mine = onSide.filter((point) => point.i % 3 === third);
+          if (mine.length === 0) continue;
+          piece(`core${at}-${side}${third}`, discs(mine, BULB_R * u), c.accent, 1, 5, stepped((t) => (level(t, third) > 0 ? 1 : 0) * window(t), from, until, around), true);
+        }
       }
-    }
-  });
+    });
+    return out;
+  };
 
   // Words (a broken word is one piece per part, `w<word>l<part>`).
   for (const [at, unit] of units.entries()) {
@@ -510,7 +523,9 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
     const hero = word.role === "hero";
     const { from, settled } = enters[unit.word]!;
     const room = Math.max(1, settled - from);
-    const ramp = Math.min(60, room);
+    // The fade-in finishes by the word's first painted frame: a word with less lead than the fade (a cue that starts on the
+    // previous one's end) starts solid and keeps its pop.
+    const ramp = Math.min(60, room, Math.max(0, exportFrameAtOrAfter(word.startMs, ctx.fps) - from));
     const popFor = hero ? clamp(room / 0.15, 100, 420) : clamp(2 * room, 100, 260);
     // The start size is as large as the plate and the safe area allow.
     const here = target[unit.word]!.pos.get(at)!;
@@ -632,5 +647,22 @@ export const broadwayProgram = galleryScene("broadway", 1290, (ctx) => {
       pieces.push({ ...shape, element: element("rays"), z: 7, toMs: Math.min(to, at + dur + 1), origin: { dx: 0, dy: thick / 2 }, fill: { colour: c.highlight, alpha: 0.9 } });
     }
   }
+
+  // The rings spend what the piece budget leaves after everything else this cue draws (shadow layers included), RING_COST per
+  // size. A cue with more sizes than that keeps the first and final sizes and drops the intermediate ones whose loss stretches a
+  // ring least: the ring before a dropped size keeps following the sign until the next kept one takes over.
+  const spent = pieces.reduce((sum, piece) => sum + 1 + (piece.shadows?.length ?? 0), 0);
+  const kept = [...layouts];
+  const cap = Math.max(0, Math.floor((SCENE_PIECE_BUDGET - spent) / RING_COST));
+  const stretchOver = (a: (typeof layouts)[number], b: (typeof layouts)[number]) => Math.max(b.pw / a.pw, a.pw / b.pw, b.ph / a.ph, a.ph / b.ph);
+  while (kept.length > Math.max(2, cap)) {
+    let drop = 1;
+    for (let at = 2; at < kept.length - 1; at++) if (stretchOver(kept[at - 1]!, kept[at + 1]!) < stretchOver(kept[drop - 1]!, kept[drop + 1]!)) drop = at;
+    kept.splice(drop, 1);
+  }
+  // Room for one size only (other pieces cost more than 118): the final size's ring, lit from the first size's time and following
+  // the sign like any ring, so it is exact where the sign rests. No room at all: no ring.
+  const rings = cap >= kept.length ? kept : cap === 1 ? [{ ...kept[kept.length - 1]!, at: kept[0]!.at }] : [];
+  pieces.splice(ringSlot, 0, ...drawRings(rings));
   return pieces;
 });

@@ -71,19 +71,22 @@ export const inkupProgram: SceneProgram = {
         // Fallback families can resolve all three requested weights to the same face.
         const fallbackStroke = WEIGHTED_SCRIPT.test(cell.text) ? 0 : 0.014 * cell.size;
         const name = `inkup:${index}:w${cell.at}`;
-        const change = Math.max(from, word.startMs - 60);
+        // The cross-fade keeps its timing from 60 ms before the word even when the window opens later (a cue on the previous one's
+        // end): such a word joins it part-way, its heavy weight already readable on its first painted frame.
+        const change = word.startMs - 60;
         const settled = Math.max(change, Math.min(change + 150, exportFrameAtOrBefore(word.endMs - 1, fps)));
         const boldAt = Math.min(word.startMs, change + 36);
+        const boldFrom = Math.max(from, boldAt);
         const rise = (t: number) => settled > boldAt ? 0.17 + 0.83 * EASES.out(prog(t, boldAt, settled - boldAt)) : 1;
         const shared = (a: number, b: number) => ({
           x: [[a, cell.x]] as Frames,
           y: samples((t) => cell.baseline + dy(t), a, b, [], 0.16),
         });
         const face: TextPiece = {
-          id: name, kind: "text", z: 4, fromMs: boldAt, toMs: to,
+          id: name, kind: "text", z: 4, fromMs: boldFrom, toMs: to,
           track: {
-            ...shared(boldAt, to),
-            o: samples((t) => rise(t) * (1 - leave(t)), boldAt, to, [settled], 0.006),
+            ...shared(boldFrom, to),
+            o: samples((t) => rise(t) * (1 - leave(t)), boldFrom, to, [settled], 0.006),
             ...(hero ? { sx: [[boldAt, 1.05], [Math.min(to, boldAt + 600), 1, "out"]] } : {}),
           },
           text: cell.text, face: cell.face, sizePx: cell.size, letterSpacingEm: 0, fill: colour,
@@ -106,7 +109,7 @@ export const inkupProgram: SceneProgram = {
         const light = hero ? "Inter Tight Light Italic" : "Inter Tight Light";
         const medium = hero ? "Inter Tight Medium Italic" : "Inter Tight Medium";
         addWeight(light, "light", from, mixAt, (t) => (hero ? 0.78 : 0.7) * (1 - EASES.out(prog(t, change, mixAt - change))));
-        addWeight(medium, "mid", change, settled, (t) => (0.2 + 0.8 * EASES.out(prog(t, change, mixAt - change))) * (t >= boldAt ? 1 - rise(t) : 1));
+        addWeight(medium, "mid", Math.max(from, change), settled, (t) => (0.2 + 0.8 * EASES.out(prog(t, change, mixAt - change))) * (t >= boldAt ? 1 - rise(t) : 1));
       }
     }
     return { pieces };

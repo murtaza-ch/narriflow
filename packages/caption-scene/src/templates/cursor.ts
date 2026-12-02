@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, sceneSpace } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { arcPath, ellipsePath, pathBounds, polylinePath, rectPath, roundedRectPath } from "../shapes";
@@ -30,8 +30,8 @@ import { arcPath, ellipsePath, pathBounds, polylinePath, rectPath, roundedRectPa
  *   no hero) and the rest tilt and offset of each sticker come from a hash of the cue; a cue with no hero gets a sticker too
  *   (on its middle word), so the card's signature motion recurs on every cue. Only the first hero word of a cue gets the chip.
  * - The sticker hangs off the card's growing end and is kept 95 px inside the safe area (the sample's reaches x 1038).
- * - The exit (155 ms before the cue's end, 100 ms long) waits until the last word has landed and been readable for 150 ms,
- *   so real speech (about 60 ms between cues) never hides a word that has just arrived; it never starts after the cue's end
+ * - The exit (155 ms before the cue's end, 100 ms long) waits until the last word has landed and been readable for 150 ms
+ *   and has been spoken, so real speech (about 60 ms between cues) never hides a word that has just arrived; it never starts after the cue's end
  *   (overlapping speakers leave at the next start) and is cut short to 40 ms there, so it overlaps the next card's entrance at most a little.
  * - The card's 50 px box-shadow is one blurred rectangle (sigma 14 px, 22 px lower), cheaper than a shadow on each of the card's six parts.
  * - A right-to-left cue mirrors: the card grows from the right, rows run from the right, the dots sit top right, the chip is
@@ -277,7 +277,9 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   );
   // The exit waits for the last word to be readable, but never starts after the cue's end (overlapping speakers leave at the next
   // cue's start): then it is cut short so it is over 40 ms after that.
-  const exitFrom = Math.min(Math.max(cue.endMs - EXIT_AT, Math.ceil(lastLand + READ_MS)), cue.endMs);
+  // Nor does it start while a word is still spoken (a word spoken past the cue's end leaves from the cue's end).
+  const lastSpoken = lastSpokenMs(cue);
+  const exitFrom = Math.max(Math.min(Math.max(cue.endMs - EXIT_AT, Math.ceil(lastLand + READ_MS)), cue.endMs), lastSpoken);
   const exitDur = Math.min(EXIT, Math.max(40, cue.endMs + 40 - exitFrom));
   const exitTo = exitFrom + exitDur;
   const squash: Fn = (t) => EASES.out(prog(t, exitFrom, exitDur));

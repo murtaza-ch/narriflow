@@ -432,13 +432,19 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
     const growTo = at(-40);
     const pillFrom = at(-110);
     const pillTo = S + 30;
-    const typeFrom = at(-30);
-    // Letters type inside the word's own spoken time: all there on the last frame before it ends.
+    // Letters type inside the word's own spoken time: all there on the last frame before it ends. A word that cannot be typed
+    // letter by letter (a complex script) wipes on instead, as the pill opens with a full lead: mostly there by its spoken start,
+    // and already mostly there on its first frame when the cue has no lead to wipe in (a cue straight after the last).
+    // `at` with the cue's whole LEAD: the sample's timeline uncompressed, so the wipe keeps its pace when the cue's lead is short.
+    const fullLeadAt = (tau: number) => S + (tau * LEAD) / 215;
+    // The wipe starts where the pill opens at full lead (sample time -110 ms), before `from` when the lead is short.
+    const wipeFrom = fullLeadAt(-110);
+    const typeFrom = cell.simple ? at(-30) : Math.max(from, wipeFrom);
     const letters = cell.simple ? [...cell.text] : [cell.text];
     const count = letters.length;
     const pitch = cell.simple ? clamp((E - 1.5 * frameMs - typeFrom) / count, 0, 30) : 0;
-    const wipe = cell.simple ? 0 : clamp(E - 1.5 * frameMs - typeFrom, 40, 150);
-    const done = cell.simple ? typeFrom + count * pitch : typeFrom + wipe;
+    const wipe = cell.simple ? 0 : clamp(E - 1.5 * frameMs - wipeFrom, 40, 150);
+    const done = cell.simple ? typeFrom + count * pitch : wipeFrom + wipe;
     const bounds = letters.map((_, i) => {
       if (!cell.simple) return W;
       const prefix = letters.slice(0, i + 1).join("");
@@ -502,8 +508,8 @@ function buildCue(n: number, cue: SceneCue, geo: Geo, plan: Plan, stickers: read
     const stepFrames = (): { x1: Frames; x2: Frames } => {
       if (!cell.simple) {
         const a = typeStart;
-        const b = Math.min(to - 1, Math.ceil(typeFrom + wipe));
-        const sweep = (t: number) => (b - a < 2 ? W : lerp(0, W, EASES.outExpo(prog(t, a, b - a))));
+        const b = Math.min(to - 1, Math.ceil(wipeFrom + wipe));
+        const sweep = (t: number) => (b - a < 2 ? W : lerp(0, W, EASES.outExpo(prog(t, wipeFrom, b - wipeFrom))));
         return rtl
           ? { x1: framesOf((t) => right - Math.max(sweep(t), 1), a, to, [a, b], 0.3), x2: [[a, label.x2]] }
           : { x1: [[a, label.x1]], x2: framesOf((t) => left + Math.max(sweep(t), 1), a, to, [a, b], 0.3) };

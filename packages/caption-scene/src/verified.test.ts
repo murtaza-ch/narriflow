@@ -102,7 +102,10 @@ describe("Verified geometry", () => {
     const exit = verifiedExit(cue, cue.words[5]!.startMs + 100);
     expect(exit.from).toBeGreaterThanOrEqual(cue.words[5]!.startMs + 100 + 158);
     expect(exit.to).toBeGreaterThanOrEqual(exit.from + 12);
-    expect(verifiedExit(cue, 0).to).toBe(cue.endMs - 70);
+    // Never inside the last spoken word: the sample's end (70 ms before the cue's) where the tail holds the 160 ms wipe, else later, by the cue's end.
+    const spokenEnd = cue.words.at(-1)!.endMs;
+    expect(verifiedExit(cue, 0).from).toBeGreaterThanOrEqual(spokenEnd);
+    expect(verifiedExit(cue, 0).to).toBe(Math.min(cue.endMs, Math.max(cue.endMs - 70, spokenEnd + 160)));
   });
 });
 

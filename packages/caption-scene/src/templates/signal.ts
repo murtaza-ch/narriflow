@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Ease, type Frames, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, endAtCue, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, endAtCue, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, Piece, ShapePiece, TextPiece } from "../scene";
 import { centredRect, polygonPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -168,10 +168,8 @@ function buildCue(cue: SceneCue, input: SceneInput, number: number, total: numbe
 
   // The exit plays in the cue's tail after its last spoken word, compressed when that tail is shorter than the exit (real speech
   // often runs to the cue's end), so a word never collapses while it is spoken; a word spoken past the cue's end exits at it.
-  const lastSpoken = Math.min(cue.endMs, Math.max(...cue.words.map((word) => word.endMs)));
-  const exitScale = Math.min(1, Math.max(0, cue.endMs - lastSpoken) / EXIT_MS);
+  const { fromMs: exitFrom, scale: exitScale } = exitAfterSpeech(cue, EXIT_MS);
   const collapseMs = Math.max(1, Math.round(COLLAPSE_MS * exitScale));
-  const exitFrom = Math.max(cue.endMs - Math.round(EXIT_MS * exitScale), lastSpoken);
   const exitTo = exitFrom + collapseMs;
   const pieces: Piece[] = [];
   /** 1 - the collapse's ease, the typed words' scale and opacity, and the brackets' opacity. */

@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Ease, type Frames, EASES, clamp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, rowVisualOrder, rowsFromRoles, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, lastSpokenMs, rowVisualOrder, rowsFromRoles, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { pathBounds, roundedRectPath, starPath } from "../shapes";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
@@ -26,8 +26,9 @@ import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
  *   entry / high exit, then its mirror), and every second pair of cues steps the diagonal the other way; no-hero cues
  *   cycle three starbursts (12, 9 and 14 points, other sizes, spin directions and spots) with a hashed start angle.
  * - Exits no longer end 80 ms before the cue: with real speech (about 60 ms between cues) they start only once the last
- *   word has landed and been read for 150 ms, then run as fast as the cue's end leaves room (every stagger and window
- *   scales together), ending 20 ms before the cue ends.
+ *   word has landed and been read for 150 ms and has been spoken, then run as fast as the cue's end leaves room (every
+ *   stagger and window scales together), ending 20 ms before the cue ends (at its end when speech runs that late, a hard
+ *   cut when it runs to the end).
  * - The plate's snake compresses when a fast hero word could not land its last cell in time.
  * - A word in a script that needs shaping, or in RTL text, is never split into letters (its ink flip is per word) and has
  *   no letter spacing; a long hero (over 9 letters) flips per word too. Right-to-left cues mirror everything: lines step
@@ -343,12 +344,15 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, heroCount
   // The snake lays one cell every 19 ms, faster only when a short hero word would otherwise end before its last cell.
   const stagger = heroLast && spots.length > 0 ? Math.min(CELL_STAGGER, Math.max(6, (heroLast.endMs + 100 - beginAt - CELL_MS) / spots.length)) : CELL_STAGGER;
   const lastCellLands = spots.length > 0 ? beginAt + (spots.length - 1) * stagger + CELL_MS : 0;
-  const exitEnd = cue.endMs - 20;
+  // Nor does it start while a word is still spoken (a word spoken past the cue's end leaves from the cue's end): speech that runs into
+  // the last 60 ms lets the exit use the cue's last 20 ms too, and speech to the cue's end is a hard cut there.
+  const lastSpoken = lastSpokenMs(cue);
+  const exitEnd = Math.max(cue.endMs - 20, Math.min(cue.endMs, lastSpoken + MIN_EXIT));
   const earliest = Math.max(lastStart + LAND_MS + HOLD_MS, spots.length > 0 ? lastCellLands + 100 : 0);
-  const exitBase = Math.min(Math.max(cue.endMs - 280, earliest), exitEnd - MIN_EXIT);
+  const exitBase = Math.max(Math.min(Math.max(cue.endMs - 280, earliest), exitEnd - MIN_EXIT), lastSpoken);
   const rowStagger = lineCount > 1 ? Math.min(STAGGER, 100 / (lineCount - 1)) : 0;
   const nominal = Math.max(EXIT_MS, spots.length > 0 ? CELL_OUT + (spots.length - 1) * CELL_OUT_STAGGER : 0);
-  const g = clamp((exitEnd - exitBase) / nominal, 0.05, 1);
+  const g = clamp((exitEnd - exitBase) / nominal, 0, 1);
   const closeOf = (line: number) => ({ start: exitBase + (lineCount - 1 - line) * rowStagger * g, ms: (EXIT_MS - rowStagger * (lineCount - 1)) * g });
   const pieces: Piece[] = [];
 

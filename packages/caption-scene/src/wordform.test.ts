@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, kf, lerp, prog } from "./ease";
+import { exitAfterSpeech } from "./layout";
 import { type ShapePiece, type TextPiece, evaluatePiece, sceneBoundsAt } from "./scene";
 import { pathBounds } from "./shapes";
 import { fakeMeasure, sceneInput } from "./test-support";
@@ -35,11 +36,20 @@ const sampleRole = (cueNumber: number, i: number) => {
   const span = spans.find((s) => ti >= s.from && ti < s.to);
   return { ti, span };
 };
+/**
+ * The sample's exit (fold from 200 ms before the cue's end, playhead from 200, words from 190) moved after the last spoken word:
+ * `at(offset)` is the time `offset` ms into it, `ms(dur)` a duration of it, both compressed into a tail shorter than 200 ms.
+ */
+const exitOf = (cue: (typeof cues)[number]) => {
+  const { fromMs, scale } = exitAfterSpeech(cue, 200);
+  return { at: (offset: number) => fromMs + offset * scale, ms: (dur: number) => dur * scale };
+};
 const sampleScale = (cueNumber: number, i: number, t: number) => {
   const cue = cues[cueNumber]!;
   const { ti, span } = sampleRole(cueNumber, i);
+  const exit = exitOf(cue);
   const grow = EASES.out(prog(t, cue.startMs - 120 + i * 4, 240));
-  const fold = EASES.in(prog(t, cue.endMs - 200 + (N - 1 - i) * 1.6, 110));
+  const fold = EASES.in(prog(t, exit.at((N - 1 - i) * 1.6), exit.ms(110)));
   const pulse = span
     ? kf(t, [
         [ti - 30, 1],
@@ -150,8 +160,9 @@ describe("Wordform", () => {
     const box = pathBounds(head.path);
     expect(box.x2 - box.x1).toBeCloseTo(3, 6);
     expect(box.y2 - box.y1).toBeCloseTo(1.7 * S, 6);
-    // It appears with the strip and leaves with it.
-    const show = (t: number) => EASES.out(prog(t, cue.startMs - 60, 160)) * (1 - EASES.in(prog(t, cue.endMs - 200, 120)));
+    // It appears with the strip and leaves with it, after the last spoken word.
+    const exit = exitOf(cue);
+    const show = (t: number) => EASES.out(prog(t, cue.startMs - 60, 160)) * (1 - EASES.in(prog(t, exit.at(0), exit.ms(120))));
     for (const t of [cue.startMs - 40, cue.startMs + 20, cue.startMs + 100, cue.endMs - 150, cue.endMs - 100]) {
       expect(evaluatePiece(head, t).sy).toBeCloseTo(show(t), 2);
       expect(evaluatePiece(head, t).o).toBeCloseTo(0.9 * show(t), 2);
@@ -187,7 +198,7 @@ describe("Wordform", () => {
       for (const t of [word.startMs - 70, word.startMs - 20, word.startMs + 30, word.startMs + 80, word.startMs + 200, cue.endMs - 190, cue.endMs - 120, cue.endMs - 70]) {
         if (t < piece.fromMs || t > piece.toMs) continue;
         const pose = evaluatePiece(piece, t);
-        const exit = EASES.in(prog(t, cue.endMs - 190, 130));
+        const exit = EASES.in(prog(t, exitOf(cue).at(10), exitOf(cue).ms(130)));
         expect(pose.o).toBeCloseTo(prog(t, word.startMs - 70, 100) * (1 - exit), 3);
         expect(pose.blur).toBeCloseTo((1 - EASES.out(prog(t, word.startMs - 70, 150))) * 0.06 * piece.sizePx, 3);
         expect(pose.sx).toBeCloseTo(hero ? lerp(1.06, 1, EASES.out(prog(t, word.startMs - 70, 180))) : 1, 4);

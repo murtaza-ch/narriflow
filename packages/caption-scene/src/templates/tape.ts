@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
+import { clampToSafeArea, cueDirection, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import { type Box, type Piece, type ShapePiece, type TextPiece, type Track, pieceBounds } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
@@ -35,8 +35,8 @@ import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, 
  *    to the safe width (the pop's 1.22x counted) and shrink for a word wider than a row. A label with a long word prints it
  *    once; the label and tick are clamped inside the safe area.
  *  - Real speech: the sample's exit started 240 ms before the cue's end, which hides a last word that landed late. The exit
- *    waits until every word has landed and been readable for 150 ms, then shortens (60 to 170 ms) and never runs more than
- *    50 ms into the next cue, so the next cue's entrance is never drawn over; letters' pop stagger shrinks for a short hero word, and the label and tick land at least 180 / 220 ms
+ *    waits until every word has landed and been readable for 150 ms and the last word has been spoken, then shortens (50 to
+ *    170 ms) and never runs more than 50 ms into the next cue, so the next cue's entrance is never drawn over; letters' pop stagger shrinks for a short hero word, and the label and tick land at least 180 / 220 ms
  *    before the exit.
  *  - Scripts that need shaping (Arabic, Urdu, Devanagari, Thai ...), CJK, emoji and right-to-left words are never split into
  *    letters: the hero pops as one piece. Capitals only for Latin, Cyrillic and Greek words.
@@ -326,8 +326,10 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   }
   const lastLand = Math.max(...[...timing.values()].map((entry) => entry.land));
   // The exit never runs past 50 ms into the next cue (the engine ends a cue where the next starts): a word spoken that late gets less than HOLD.
-  const exitFrom = Math.min(Math.max(cue.endMs - CLEAR - EXIT, lastLand + HOLD), cue.endMs + 50 - 60);
-  const exitDur = clamp(cue.endMs + 50 - exitFrom, 60, EXIT);
+  // Nor does it start while a word is still spoken (a word spoken past the cue's end leaves from the cue's end): then it shortens to 50 ms.
+  const lastSpoken = lastSpokenMs(cue);
+  const exitFrom = Math.max(Math.min(Math.max(cue.endMs - CLEAR - EXIT, lastLand + HOLD), cue.endMs + 50 - 60), lastSpoken);
+  const exitDur = Math.min(cue.endMs + 50 - exitFrom, EXIT);
   const exitTo = exitFrom + exitDur;
   const out = (t: number) => EASES.in(prog(t, exitFrom, exitDur));
   const sb = (t: number) => tapeBlockScale(t, cue.startMs, cue.endMs, exitFrom, exitDur);

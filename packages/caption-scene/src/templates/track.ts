@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, rowVisualOrder, rowWidth, sceneSpace, shiftPiece } from "../layout";
+import { clampToSafeArea, cueDirection, exitAfterSpeech, rowVisualOrder, rowWidth, sceneSpace, shiftPiece } from "../layout";
 import { type ColourFrames, type Measure, type Piece, type ShapePiece, type TextPiece, mixColour, sceneBoundsAt } from "../scene";
 import { rectPath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -255,6 +255,12 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
     const last = words[count - 1]!;
     const fromMs = cue.startMs - T.cueLead;
     const toMs = cue.endMs;
+    // The exit (the words fade over the 120 ms from 200 ms before the cue's end; the tracker collapses onto the last word and fades over
+    // its last 140 ms) plays after the last spoken word: compressed into a shorter tail, a cut when speech runs to the cue's end.
+    const { fromMs: outFrom, scale: outScale } = exitAfterSpeech(cue, T.outLead);
+    const outDur = T.outDur * outScale;
+    const collapseFrom = outFrom + (T.outLead - T.exitDur) * outScale;
+    const collapseDur = T.exitDur * outScale;
     const arm = ARM * u;
     const heroGrow = BODY * u * 0.08;
 
@@ -276,7 +282,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         const over = t < current.startMs + T.heroDownLag ? mv(prog(t, current.startMs - T.heroUpLead, T.heroUpDur)) : 1 - mv(prog(t, current.startMs + T.heroDownLag, T.heroDownDur));
         box = grow(box, heroGrow * over);
       }
-      const exit = prog(t, cue.endMs - T.exitDur, T.exitDur);
+      const exit = prog(t, collapseFrom, collapseDur);
       if (exit > 0) {
         const cx = (last.box.l + last.box.r) / 2;
         const cy = (last.box.t + last.box.b) / 2;
@@ -301,7 +307,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         edges.push(lock - 1, lock, lock + T.flashDur);
         if (word.hero) edges.push(...mvEdges(word.startMs - T.heroUpLead, T.heroUpDur), ...mvEdges(word.startMs + T.heroDownLag, T.heroDownDur));
       }
-      edges.push(...mvEdges(cue.endMs - T.exitDur, T.exitDur));
+      edges.push(...mvEdges(collapseFrom, collapseDur));
       return edges.filter((edge) => edge >= fromMs && edge <= toMs);
     })();
     const within = (edges: readonly number[], from: number, to: number) => [from, to, ...edges.filter((edge) => edge > from && edge < to)];
@@ -314,8 +320,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       for (const word of words) {
         const wordFrom = cue.startMs - T.wordLead;
         const opacity = (t: number) =>
-          EASES.out(prog(t, cue.startMs - T.wordLead, T.cueFade)) * lerp(GHOST, 1, prog(t, word.startMs - T.litLead, T.litDur)) * (1 - prog(t, cue.endMs - T.outLead, T.outDur));
-        const edges = [wordFrom, toMs, cue.startMs - T.wordLead + T.cueFade, word.startMs - T.litLead, word.startMs - T.litLead + T.litDur, cue.endMs - T.outLead, cue.endMs - T.outLead + T.outDur];
+          EASES.out(prog(t, cue.startMs - T.wordLead, T.cueFade)) * lerp(GHOST, 1, prog(t, word.startMs - T.litLead, T.litDur)) * (1 - prog(t, outFrom, outDur));
+        const edges = [wordFrom, toMs, cue.startMs - T.wordLead + T.cueFade, word.startMs - T.litLead, word.startMs - T.litLead + T.litDur, outFrom, outFrom + outDur];
         const track: TextPiece["track"] = {
           x: [[wordFrom, word.hero ? word.left + word.boxWidth / 2 : word.left]],
           y: [[wordFrom, word.hero ? word.baseline - (CAP / 2) * word.size : word.baseline]],

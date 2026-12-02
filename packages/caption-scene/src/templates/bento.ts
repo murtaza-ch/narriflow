@@ -1,11 +1,12 @@
 import type { DemoScript } from "../demo";
 import { EASES, clamp, lerp, prog } from "../ease";
-import { paintedFrameCount } from "../frame-grid";
+import { exportFrameAtOrAfter, paintedFrameCount } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import type { SceneCue } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
+import { READABLE_OPACITY, READABLE_SCALE } from "../readable";
 import type { Frames, PathCmd, Piece, Track } from "../scene";
 import { ellipsePath, polylinePath } from "../shapes";
 import { galleryScene } from "./gallery-layout";
@@ -42,7 +43,8 @@ import type { SpeechCell } from "./speech-layout";
  *   Brand colours: the ivory card takes the primary, the key word's card the highlight; sage, sky, sand and the ink card keep
  *   their own calm paper tones.
  * - Real speech: a card first paints at most 60 ms before its first word and its pop is compressed into the word's own time when
- *   the word is short; the exit starts no earlier than 150 ms after the last spoken end and is dropped for a cut when fewer than
+ *   the word is short; a word with too little lead for that (a cue on the previous one's end) starts readable (its card at no
+ *   less than 0.6 scale and 0.75 opacity, the word at the opacity that reads on it) and plays the rest of the pop; the exit starts no earlier than 150 ms after the last spoken end and is dropped for a cut when fewer than
  *   two painted frames remain. A cue whose window paints on a single frame keeps its tile (named as a part of its first word, so the
  *   shared one-frame filter leaves it), so no word is ever bare. Right-to-left cues mirror the row order, the growth edge and the
  *   corners the decorations use.
@@ -84,6 +86,15 @@ const POP_LEAD = 60;
 const WORD_LEAD = 30;
 const GROW_LEAD = 110;
 const CAMERA_MS = 300;
+/**
+ * The readable start (with a margin over the readable floors, `readable.ts`): where a word's lead is too short for the pop to bring it in by its
+ * first painted frame, whichever part is short starts from a readable pose (the card at 0.6 scale or 0.75 opacity, the word at
+ * the opacity that reads on that card) and plays the rest of the motion.
+ */
+const READ_OPACITY = READABLE_OPACITY + 0.1;
+const READ_SCALE = READABLE_SCALE + 0.01;
+const START_CARD_SCALE = READABLE_SCALE + 0.1;
+const START_CARD_OPACITY = 0.75;
 const DARK = "#17181C";
 const WHITE = "#FFFFFF";
 const SAGE = { bg: { id: "sage", label: "Sage card", default: "#CBDCCB" } as SceneExtraColour, fg: "#14241A" };
@@ -348,6 +359,14 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
     return { word, ...ctx.enter(word, hero ? 420 : 200, WORD_LEAD), hero };
   });
   const grows = cue.words.map((word) => ctx.enter(word, 200, GROW_LEAD));
+  /** A word's own entrance (fade and, for the key word, a spring from 0.86), on top of its card's pop. */
+  const wordMotion = (at: number) => {
+    const entry = entries[at]!;
+    const dur = entry.motion ? entry.settled - entry.from : 0;
+    const wp = (t: number) => (dur > 0 ? prog(t, entry.from, dur) : 1);
+    return { wp, alpha: (t: number) => lerp(0.3, 1, clamp(wp(t) * 3)), scale: (t: number) => (entry.hero ? lerp(0.86, 1, EASES.spring(wp(t))) : 1) };
+  };
+  const firstPaint = (at: number) => exportFrameAtOrAfter(cue.words[at]!.startMs, ctx.fps);
 
   // The camera: the grid re-centres on the cards shown so far.
   const rect = (card: Card) => ({ x1: card.cx - card.width / 2, x2: card.cx + card.width / 2, y1: card.cy - card.height / 2, y2: card.cy + card.height / 2 });
@@ -407,8 +426,15 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
     const spring = (t: number) => (card.hero ? EASES.spring(pe(t)) : EASES.outBack(pe(t)));
     // The spring's overshoot is held to what the 12 px gap can take (a big card would otherwise grow into its neighbours).
     const overshoot = 1 + (2 * (GAP - 4) * u) / Math.max(card.width, card.height);
-    const scale = (t: number) => Math.max(0.0001, Math.min(overshoot, lerp(0.55, 1, spring(t)))) * (1 - 0.1 * out(t));
-    const alpha = (t: number) => lerp(0.35, 1, clamp(pe(t) * 4)) * (1 - out(t));
+    const popScale = (t: number) => lerp(0.55, 1, spring(t));
+    const popAlpha = (t: number) => lerp(0.35, 1, clamp(pe(t) * 4));
+    // The card's pose multiplies its first word's: when the pop would still be small or faint on the word's first painted frame
+    // (little lead, a cue on the previous one's end), the card starts from a readable pose and continues the rest of its pop.
+    const shownAt = firstPaint(card.ids[0]!);
+    const scaleFloor = popScale(shownAt) * wordMotion(card.ids[0]!).scale(shownAt) < READ_SCALE ? START_CARD_SCALE : 0;
+    const alphaFloor = popAlpha(shownAt) < START_CARD_OPACITY ? START_CARD_OPACITY : 0;
+    const scale = (t: number) => Math.max(0.0001, Math.min(overshoot, Math.max(scaleFloor, popScale(t)))) * (1 - 0.1 * out(t));
+    const alpha = (t: number) => Math.max(alphaFloor, popAlpha(t)) * (1 - out(t));
     const offX = (t: number) => (1 - EASES.outExpo(pe(t))) * (card.cx - (whole.x1 + whole.x2) / 2) * -0.06;
     const offY = (t: number) => (1 - EASES.outExpo(pe(t))) * 26 * u + out(t) * 10 * u;
     const X = (t: number) => card.cx + camera(t)[0] + offX(t);
@@ -462,13 +488,18 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
     // The words.
     for (const seg of card.segs) {
       const entry = entries[seg.at]!;
-      const dur = entry.motion ? entry.settled - entry.from : 0;
-      const wp = (t: number) => (dur > 0 ? prog(t, entry.from, dur) : 1);
+      const motion = wordMotion(seg.at);
+      const wp = motion.wp;
+      // Readable on its first painted frame: a word whose fade would still be faint there on its card starts at the opacity that
+      // reads and fades up the rest.
+      const shownAt = firstPaint(seg.at);
+      const onCard = alpha(shownAt);
+      const wordFloor = onCard * motion.alpha(shownAt) > READ_OPACITY ? 0 : Math.min(1, READ_OPACITY / Math.max(0.01, onCard));
       // The word rises into place, but never further than the tile has room below its ink, so it is backed on every frame.
       const room = Math.max(0, card.height / 2 - (seg.baseline + seg.inkBottom) - 1.5 * u);
       const rise = Math.min(22 * u, room);
       const lift = (t: number) => (1 - EASES.outExpo(wp(t))) * rise;
-      const wordScale = (t: number) => (entry.hero ? lerp(0.86, 1, EASES.spring(wp(t))) : 1);
+      const wordScale = motion.scale;
       const ink = (seg.inkTop + seg.inkBottom) / 2;
       const start = Math.max(from, entry.from);
       const wedges = [entry.from, entry.settled];
@@ -478,7 +509,7 @@ export const bentoProgram = galleryScene("bento", ANCHOR, (ctx) => {
         y: bake((t) => Y(t) + (seg.baseline + ink) * scale(t) + lift(t) * scale(t), 0.25, start, wedges),
         sx: wordGrow,
         sy: wordGrow,
-        o: bake((t) => lerp(0.3, 1, clamp(wp(t) * 3)) * alpha(t), 0.01, start, wedges),
+        o: bake((t) => Math.max(wordFloor, motion.alpha(t)) * alpha(t), 0.01, start, wedges),
       };
       const cell: SpeechCell = { at: seg.at, text: seg.text, face: card.hero ? FACE_HERO : FACE_BODY, size: card.size, spacing: SPACING, x: card.cx + seg.cx, baseline: card.cy + seg.baseline, width: seg.width, inkTop: seg.inkTop, inkBottom: seg.inkBottom };
       const face = ctx.face(cell, start, cardsHidden ? c.primary : tone.fg, track);

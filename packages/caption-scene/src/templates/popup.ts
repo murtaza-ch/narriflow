@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, fitScale, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track, sceneBoundsAt } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, roundedRectPath } from "../shapes";
 import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElements } from "../look";
@@ -31,7 +31,8 @@ import { type SceneCapabilities, type SceneExtraColour, sceneColour, sceneElemen
  *   corners (hero) or to a word's box (no hero).
  * - Real speech: the sample's exit (170 ms before `end - 40`) would hide the last word almost as it lands when cues run
  *   back to back. The exit now waits until the last spoken word (the hero's last letter) has been fully visible for 160 ms,
- *   shortening to 100 ms (never under 70) and running at most 40 ms into the next cue's entrance.
+ *   shortening to 100 ms (never under 70) and running at most 40 ms into the next cue's entrance. It never starts before
+ *   the last word has been spoken: then it keeps its length, shortened (to 40 ms at least) to end by the same bound.
  * - The sample's invented timing constants are kept, but jitter comes from the sample's own hash of the word's index and
  *   start time (words) and of the hero counter (starburst, letters), never `Math.random`.
  *
@@ -261,7 +262,11 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   const held = Math.round(readUntil - CLEAR_SHARE * SHORT_EXIT) - 4;
   // Never later than 40 ms into the next cue (cue ends already leave a last word 100 ms), and at least 70 ms long.
   const to = Math.min(held + SHORT_EXIT, cue.endMs + 40);
-  const window = base.from + CLEAR_SHARE * EXIT >= readUntil ? base : { from: Math.min(held, to - 70), to };
+  const read = base.from + CLEAR_SHARE * EXIT >= readUntil ? base : { from: Math.min(held, to - 70), to };
+  // Nor does it start while a word is still spoken (a word spoken past the cue's end leaves from the cue's end): then it keeps its
+  // length where it can and shortens to stay within 40 ms of the next cue.
+  const lastSpoken = lastSpokenMs(cue);
+  const window = read.from >= lastSpoken ? read : { from: lastSpoken, to: Math.min(lastSpoken + read.to - read.from, cue.endMs + 40) };
   const ctx: Ctx = {
     ox: space.x(CX),
     oy: space.y(CENTER_Y),

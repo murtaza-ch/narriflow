@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, kf, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
 import type { Piece, TextPiece } from "../scene";
 import { type SceneCapabilities, sceneCase } from "../look";
 
@@ -22,8 +22,9 @@ import { type SceneCapabilities, sceneCase } from "../look";
  *    spoken and leaving with the block.
  *  - Real speech has about 60 ms between cues, not the demo's 170: the exit never starts before the last word has
  *    landed and been readable for 150 ms (the line's pop lands 120 ms after its word's start, the hero's spring 160 ms
- *    after its own), and it shortens (40 ms at least, 190 ms at most) rather than cutting a word. It always ends when
- *    the next cue starts, so two cues never share the screen.
+ *    after its own), and it shortens (40 ms at least, 190 ms at most) rather than cutting a word. It never starts while a
+ *    word is still spoken (shorter still, a hard cut when the speech runs to the cue's end). It always ends when the next
+ *    cue starts, so two cues never share the screen.
  *  - Rows and the hero fit: a word wider than the zone shrinks the line to fit; the hero keeps 1.6 x the line's size
  *    over the line it sits on (the sample's hero fit had no floor, so a 15 letter word came out as small as the line).
  *  - Uppercase and the 0.01 em letter spacing apply to cased scripts only; Arabic, Urdu, Devanagari, CJK and the like are
@@ -220,11 +221,12 @@ function buildCue(cue: SceneCue, cueNumber: number, heroNumber: number, input: S
   const blockTop = space.y(CENTER_Y) - total / 2;
   const floor = hero ? blockTop + leadH + (leadH ? gap : 0) + heroH : blockTop + leadH;
 
-  // --- the exit: after the last word has been readable HOLD_MS, over what is left of the cue (40 to 190 ms), done when the next cue starts ---
+  // --- the exit: after the last word has been readable HOLD_MS, over what is left of the cue (40 to 190 ms), done when the next cue starts.
+  // It never starts while a word is still spoken: a tail shorter than 40 ms squashes faster, no tail is a hard cut at the cue's end. ---
   const lastLand = Math.max(
     ...cue.words.map((word, at) => (at === heroAt ? word.startMs + HERO_LANDS_MS : word.startMs + LINE_LANDS_MS)),
   );
-  const exitFrom = clamp(lastLand + HOLD_MS, cue.endMs - EXIT_MS, cue.endMs - EXIT_MIN_MS);
+  const exitFrom = Math.max(clamp(lastLand + HOLD_MS, cue.endMs - EXIT_MS, cue.endMs - EXIT_MIN_MS), exitAfterSpeech(cue, EXIT_MS).fromMs);
   const exitDur = cue.endMs - exitFrom;
   const exitEnd = cue.endMs;
   const out = (t: number) => EASES.in(prog(t, exitFrom, exitDur));

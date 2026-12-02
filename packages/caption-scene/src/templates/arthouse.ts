@@ -3,7 +3,7 @@ import { type Frames, EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, sceneSpace } from "../layout";
+import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
 import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX } from "../scene";
 
 /**
@@ -33,8 +33,8 @@ import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX } f
  *   hero's rest tilt cycles -3 / -5 / -2 / -4, and the fringe's two colours swap sides by hash. A cue with no hero keeps the
  *   caps, the fringe and the drift.
  * - The underline is removed at the owner's request. The block keeps its bottom padding so the words retain their placement.
- * - Exit: the 140 ms swing-out never starts before the last word has landed and been readable for 150 ms (it shortens, down to
- *   60 ms, and may run 60 ms into the next cue in fast speech).
+ * - Exit: the 140 ms swing-out never starts before the last word has landed and been readable for 150 ms, nor before it has been
+ *   spoken (it shortens, down to 60 ms, and may run 60 ms into the next cue in fast speech).
  * - Cased scripts only (Latin, Cyrillic, Greek) are upper-cased and spaced; other scripts keep their letters, start 25 % smaller
  *   and rows grow to their ink. Rows of a right-to-left cue run right to left.
  */
@@ -229,7 +229,9 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
 
   // --- the timeline: the swing in, the drift, the exit (held until the last word has been readable) ---
   const ats = words.map((word) => word.startMs - 60);
-  const holdUntil = Math.max(...ats) + FADE_IN_MS + READABLE_MS;
+  // Nor while a word is still spoken (a word spoken past the cue's end leaves from the cue's end).
+  const lastSpoken = lastSpokenMs(cue);
+  const holdUntil = Math.max(Math.max(...ats) + FADE_IN_MS + READABLE_MS, lastSpoken);
   let exitTo = cue.endMs - 80;
   let exitFrom = exitTo - EXIT_MS;
   if (exitFrom < holdUntil) {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type DemoScript, demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, clamp, prog } from "./ease";
+import { exitAfterSpeech } from "./layout";
 import { type Piece, type ShapePiece, type TextPiece, evaluatePiece, sceneBoundsAt } from "./scene";
 import { WONKY_DEMO, WONKY_STICKERS, wonkyBaseline, wonkyDisplay, wonkyHash, wonkyLetters, wonkyOutBack, wonkyProgram, wonkyRng } from "./templates/wonky";
 import { fakeMeasure, sceneInput } from "./test-support";
@@ -122,12 +123,14 @@ describe("Wonky rows and words", () => {
     expect(Math.abs(evaluatePiece(lone, lone.toMs - 140).rz)).toBeLessThan(10);
   });
 
-  test("the cue leaves 130 ms before 80 ms ahead of its end: rows drop 46 px, tip further, shrink to 0.86 and fade", () => {
+  test("the cue leaves after its last spoken word (130 ms, then 80 ms, compressed into a shorter tail): rows drop 46 px, tip further, shrink to 0.86 and fade", () => {
     const cue = cues[0]!;
     const word = scene.find((p) => p.id === "wonky:0:w0")! as TextPiece;
-    const end = cue.endMs - 80;
+    const { fromMs, scale } = exitAfterSpeech(cue, 80 + 130);
+    expect(fromMs).toBe(cue.words.at(-1)!.endMs);
+    const end = fromMs + Math.round(130 * scale);
     expect(word.toMs).toBe(end);
-    const before = evaluatePiece(word, end - 131);
+    const before = evaluatePiece(word, fromMs);
     const near = evaluatePiece(word, end - 1);
     expect(before.o).toBe(1);
     expect(near.o).toBeLessThan(0.05);
@@ -218,9 +221,11 @@ describe("Wonky with real speech timing", () => {
     }
   });
 
-  test("the normal pacing keeps the sample's exit", () => {
-    const base = scene.find((p) => p.id === "wonky:0:w0")!;
-    expect(base.toMs).toBe(cues[0]!.endMs - 80);
+  test("a cue with room after its last word keeps the sample's exit, 80 ms ahead of its end", () => {
+    const cue = cues[3]!;
+    expect(cue.endMs - cue.words.at(-1)!.endMs).toBeGreaterThanOrEqual(210);
+    const base = scene.find((p) => p.id === "wonky:3:w0")!;
+    expect(base.toMs).toBe(cue.endMs - 80);
   });
 });
 

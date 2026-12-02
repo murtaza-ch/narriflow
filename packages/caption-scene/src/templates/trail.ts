@@ -299,7 +299,9 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
 
   // --- timing: the cue handoff rule (gallery3-brief.md), in painted frames ---
   // Entrances are locked to speech: a word's first painted frame is the export frame at or after 60 ms before it is spoken (never
-  // after the last frame at or before its onset), shifted later only as the previous cue's reading needs. Then, in this order, the
+  // after the last frame at or before its onset), shifted later only as the previous cue's reading needs. Only while the previous
+  // cue's last word is still spoken may it wait past that, to the first frame at or after its own onset (its entrance starts in a
+  // visible pose, so it reads on its first spoken frame). Then, in this order, the
   // exit is shortened or dropped, a later cue may overlap where the fitted ink does not meet (the `limit` of the probe pass), its lead
   // shrinks, and only then is a word's entrance compressed, per word and no more than needed. The sample's pace is the last to go.
   const makeItems = (whole: ReadonlySet<number>): Item[] =>
@@ -310,7 +312,8 @@ function buildCue(cue: SceneCue, cueNumber: number, variant: { hero: number; pla
     });
   const startOf = (item: Item) => cue.words[item.index]!.startMs;
   const beginFree = (item: Item) => Math.min(grid.atOrAfter(startOf(item) - ENTER_LEAD), grid.atOrBefore(startOf(item)));
-  const beginOf = (item: Item) => Math.min(grid.atOrAfter(startOf(item) - ENTER_LEAD + ctl.shift), grid.atOrBefore(startOf(item)));
+  // A shift up to `shiftRoom` never reaches the second bound; past it (see `handoffs`) a word starts on its onset's frame.
+  const beginOf = (item: Item) => Math.min(grid.atOrAfter(startOf(item) - ENTER_LEAD + ctl.shift), grid.atOrAfter(startOf(item)));
   const stagger0 = (letters: number) => Math.min(LETTER_STAGGER, LETTER_STAGGER_TOTAL / Math.max(1, letters));
   const skipOf = (item: Item) => (item.hero ? SKIP_HERO : SKIP_BODY);
   const landOf = (item: Item) => Math.max(0, (item.hero ? LAND_HERO : LAND_BODY) - skipOf(item));
@@ -1035,12 +1038,15 @@ function handoffs(cues: readonly SceneCue[], probes: readonly { pieces: Piece[];
       const wanted = Math.max(own.meta.landed + shift[i]! + HOLD_READ_MS, own.meta.spoken);
       let at = from;
       if (hit < wanted) {
-        // Delay the later cue to the first export frame that gives the earlier one what it needs (or the last before its onset).
-        const latest = from + later.meta.shiftRoom;
-        for (const t of grid.times(from, latest + 1)) {
+        // Delay the later cue to the first export frame that gives the earlier one what it needs (or the last before its onset). Until
+        // the earlier cue's last word has been spoken it always waits, even when that holds its first words to their onset frames
+        // (`beginOf`), so a word is never cut while it is spoken.
+        for (const t of grid.times(from, from + later.meta.shiftRoom + 1)) {
           at = t;
           if (grid.atOrAfter(hit + (at - from)) >= wanted) break;
         }
+        // Frame by frame, not by a bound in ms: frame times are rounded, so `from` plus a frame's worth of ms can miss the next frame.
+        while (grid.atOrAfter(hit + (at - from)) < own.meta.spoken) at = grid.atOrAfter(at + 1);
         shift[j] = Math.max(shift[j]!, at - (cues[j]!.words[0]!.startMs - ENTER_LEAD));
       }
       limit[i] = Math.min(limit[i]!, grid.atOrAfter(hit + (at - from)));
@@ -1130,17 +1136,20 @@ export const trailProgram: SceneProgram = {
     const probes = input.cues.map((_, number) => make(number, FREE, true));
     let built = probes;
     const space = sceneSpace(input, CY);
-    let control = handoffs(input.cues, built, input.measure, space.safe, space.y(CY), grid);
+    const control = handoffs(input.cues, built, input.measure, space.safe, space.y(CY), grid);
     const boxOf = boxCache(input.measure);
     built = probes.map((_, number) => make(number, control[number]!));
     // Changing a cue's pace changes its ink: look again, with what was actually built, and move each cue's limit to where a later cue
-    // really reaches it (earlier or later than assumed), until nothing changes or three rounds have passed.
+    // really reaches it (earlier or later than assumed), until nothing changes or three rounds have passed. A later cue that would
+    // now reach the ink before its last word is spoken waits instead, as far as its own onsets allow (`beginOf`).
     for (let round = 0; round < 3; round++) {
-      const changed: number[] = [];
-      control = control.map((ctl, i) => {
+      const changed = new Set<number>();
+      for (let i = 0; i < built.length; i++) {
         const own = built[i]!;
-        if (own.pieces.length === 0) return ctl;
+        const ctl = control[i]!;
+        if (own.pieces.length === 0) continue;
         const ink = own.pieces.filter(isWordPiece);
+        const spokenFrame = grid.atOrAfter(own.meta.spoken);
         let limit = Number.POSITIVE_INFINITY;
         for (let j = i + 1; j < built.length; j++) {
           const later = built[j]!;
@@ -1148,14 +1157,20 @@ export const trailProgram: SceneProgram = {
           const from = Math.min(...later.pieces.map((piece) => piece.fromMs));
           if (from > own.meta.end + 700) break;
           const hit = firstCollision(ink, own.meta.exitStart, later.pieces, boxOf, from, from + 1200, grid);
-          if (hit !== null) limit = Math.min(limit, hit);
+          if (hit === null) continue;
+          const wait = hit < spokenFrame && control[j]!.dy === 0 ? spokenFrame - hit : 0;
+          if (wait > 0) {
+            control[j] = { ...control[j]!, shift: control[j]!.shift + wait };
+            changed.add(j);
+          }
+          limit = Math.min(limit, grid.atOrAfter(hit + wait));
         }
         // Where the cue's ink is not met at all, it keeps the limit it was built with only if that is still the natural end.
-        if (limit === ctl.limit || (!Number.isFinite(limit) && ctl.limit >= own.meta.end)) return ctl;
-        changed.push(i);
-        return { ...ctl, limit };
-      });
-      if (changed.length === 0) break;
+        if (limit === ctl.limit || (!Number.isFinite(limit) && ctl.limit >= own.meta.end)) continue;
+        changed.add(i);
+        control[i] = { ...control[i]!, limit };
+      }
+      if (changed.size === 0) break;
       for (const i of changed) built[i] = make(i, control[i]!);
     }
     return { pieces: resolveCollisions(built.flatMap((cue) => cue.pieces), input.measure, grid) };

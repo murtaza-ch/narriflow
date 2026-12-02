@@ -7,6 +7,7 @@ import { evaluatePiece, pieceBounds, SCENE_PIECE_BUDGET, type Piece } from "./sc
 import { buildCaptionScene, captionSceneDemo } from "./registry";
 import { SQUASH_DEMO, squashHash, squashLines, squashPlans } from "./templates/squash";
 import { ease, kf } from "./ease";
+import { realFixtureCues, unreadableWords } from "./readability-support";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 describeSpeechConformance("squash", (await import("./templates/squash")).squashProgram, { anchorLineY: 1470 });
@@ -267,5 +268,22 @@ describe("Squash", () => {
         expect(frames.length, `${p.id} @${fps}`).not.toBe(1);
       }
     }
+  });
+
+  test("a word with too little lead to stand readable by its first spoken frame starts its rise taller, on the same keyframes", () => {
+    // Real cues at 60 fps: "these" (41160) follows "keeping" ending at 41140, so it has 20 ms of lead; from a flat strip it would
+    // still be under half height on its first spoken frame, 41167.
+    for (const language of ["en", "hi"] as const) {
+      for (const fps of [24, 25, 30, 60]) expect(unreadableWords("squash", realFixtureCues(language), { fps })).toEqual([]);
+    }
+    const real = realFixtureCues();
+    const these = piece(build(real, { fps: 60 }), "squash:57:w0")!;
+    expect(these.fromMs).toBe(41140);
+    const first = exportFrameAtOrAfter(41160, 60);
+    expect(evaluatePiece(these, first).sy).toBeGreaterThanOrEqual(0.59);
+    expect(evaluatePiece(these, these.fromMs).sy).toBeLessThan(0.6);
+    // A word with its full lead still rises from the flat strip.
+    const lead = piece(build(real, { fps: 60 }), "squash:57:w1")!;
+    expect(evaluatePiece(lead, lead.fromMs).sy).toBeCloseTo(0.1, 2);
   });
 });

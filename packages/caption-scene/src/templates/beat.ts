@@ -2,7 +2,7 @@ import type { DemoScript } from "../demo";
 import { EASES, clamp, lerp, prog } from "../ease";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, greedyRows, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece, Track } from "../scene";
 import { ellipsePath, pathBounds, rectPath } from "../shapes";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
@@ -35,7 +35,7 @@ import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
  *   word appears as one piece); capitals only for Latin, Greek and Cyrillic.
  * - The 30 px blurred shadow (`0 12px 30px`, a 15 px sigma) is a smaller soft shadow: the hard 6 px drop is kept exactly.
  * - Real speech: the sample's exit (110 ms ending 70 ms before the cue ends) never starts before the last word has been fully
- *   visible for 150 ms, and is shortened (down to 70 ms) when the next cue is close rather than cutting its entrance; a key
+ *   visible for 150 ms or before it has been spoken, and is shortened (down to 70 ms, 60 ms after a word said to the cue's end) when the next cue is close rather than cutting its entrance; a key
  *   word's marks are compressed to finish before the exit. The letters' 36 ms scatter step shrinks for a long word or a short
  *   hero so the whole word is there while it is still being said. The kick is capped at 0.045 so words said back to back do
  *   not stack up.
@@ -320,8 +320,11 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
   }
   const landOf = (word: WordInfo) => (word.hero ? Math.max(...starts.get(word.index)!) : starts.get(word.index)![0]! + POP_MS);
   const lastLand = Math.max(...words.map(landOf));
-  const exitFrom = Math.min(Math.max(cue.endMs - CLEAR - EXIT, lastLand + HOLD), cue.endMs + OVERLAP - EXIT_MIN);
-  const exitDur = clamp(cue.endMs - CLEAR - exitFrom, EXIT_MIN, EXIT);
+  // Never while a word is still spoken (a word spoken past the cue's end leaves from the cue's end): a late exit shortens so it still
+  // ends within OVERLAP of the next cue.
+  const lastSpoken = lastSpokenMs(cue);
+  const exitFrom = Math.max(Math.min(Math.max(cue.endMs - CLEAR - EXIT, lastLand + HOLD), cue.endMs + OVERLAP - EXIT_MIN), lastSpoken);
+  const exitDur = Math.min(clamp(cue.endMs - CLEAR - exitFrom, EXIT_MIN, EXIT), cue.endMs + OVERLAP - exitFrom);
   const exitTo = exitFrom + exitDur;
   const wordStarts = cue.words.map((word) => word.startMs);
   const S = (t: number) => beatBlockScale(t, { startMs: cue.startMs, endMs: cue.endMs, hero: hasHero, wordStarts }, { from: exitFrom, dur: exitDur });

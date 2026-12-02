@@ -1,9 +1,10 @@
 import { captionColourContrast } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { type Ease, type Frames, EASES, prog } from "../ease";
+import { exportFrameAtOrAfter } from "../frame-grid";
 import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, fitScale, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { ellipsePath, pathBounds, polygonPath, polylinePath, rectPath, roundedRectPath } from "../shapes";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
@@ -21,9 +22,9 @@ import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, 
  *   text onto two lines when the line would not fit.
  * - Nothing leaves the 5 % safe area: the left sparkle and the badge are clamped inside it (the sample's sparkle sits
  *   at x 21 on a wide hero and the badge past x 1040), the cursor is cut at the safe edge, the pill is capped at 880 px.
- * - The exit never hides a word early. The sample wipes the block away for the last 160 ms before `end - 80`; real
- *   cues are 60 ms apart, so the wipe waits until the last word has landed and been readable for 150 ms, and is
- *   shortened (to a cut at worst) when the next cue is that close. It runs between the content's own edges, not the
+ * - The exit never hides a word early. The sample wipes the block away for the last 160 ms before `end - 80`, inside the
+ *   last spoken word on real speech; the wipe never starts before the last word's speech ends, waits where it can until
+ *   every word has landed and been readable for 150 ms, and is shortened (to a cut at worst) to be gone by the cue's end. It runs between the content's own edges, not the
  *   sample's fixed 920 px block, so it does not idle before touching a narrow cue.
  * - Recurrence. The pill's colour cycles over four palettes by hero counter (the sample's), and so do three things
  *   the sample drew once: the pill's tilt and the side it shoots in from (-7 or +5 degrees, a hash of the cue adds up
@@ -102,6 +103,8 @@ export const VERIFIED_CAPABILITIES: SceneCapabilities = {
 const READ_MS = 158;
 const EXIT_MS = 160;
 const MIN_EXIT_MS = 12;
+/** The pill's 300 ms shoot-in (outBack 1.4) is at its rest place by half way: it lands this long before the first trailing word. */
+const PILL_LAND_MS = 150;
 /** Progress at which an eased window has reached 99 %: outExpo (1 - 2^-10p) and `out` ((1 - p)^3 = 0.01). */
 const P99_EXPO = Math.log2(100) / 10;
 const P99_OUT = 1 - 0.01 ** (1 / 3);
@@ -146,13 +149,16 @@ export function verifiedPalette(colours: { highlight: string; accent: string }, 
 
 const inkOn = (colour: string) => (captionColourContrast(colour, DARK) >= captionColourContrast(colour, "#FFFFFF") ? DARK : "#FFFFFF");
 
-/** The wipe-away: when it starts and ends. It waits for every word to have landed and been readable for `READ_MS`. */
+/**
+ * The wipe-away: when it starts and ends. It is the sample's 160 ms ending 70 ms before the cue's end, but it never starts before
+ * the last spoken word has ended (a word spoken past the cue's end counts as ending there), waits where it can for every word to
+ * have landed and been readable for `READ_MS`, and is over by the cue's end: later and shorter, a cut at worst.
+ */
 export function verifiedExit(cue: SceneCue, readyAt: number): { from: number; to: number } {
-  const end = cue.endMs - 70;
-  const wanted = Math.max(end - EXIT_MS, readyAt + READ_MS);
-  // The next cue may start before the last word has been readable (overlapping cues): the cue is gone 40 ms after it starts, as a cut at worst.
-  const to = Math.min(Math.max(end, wanted + MIN_EXIT_MS), cue.endMs + 40);
-  return { from: Math.min(wanted, to - MIN_EXIT_MS), to };
+  const lastSpoken = lastSpokenMs(cue);
+  const wanted = Math.min(cue.endMs, Math.max(cue.endMs - 70 - EXIT_MS, readyAt + READ_MS, lastSpoken));
+  const to = Math.min(cue.endMs, Math.max(cue.endMs - 70, wanted + EXIT_MS));
+  return { from: Math.max(lastSpoken, Math.min(wanted, to - MIN_EXIT_MS)), to };
 }
 
 /** A path drawn from its own top-left with its pivot in `origin`: libass places a drawing by its box. */
@@ -561,7 +567,10 @@ function buildCue(cue: SceneCue, cueNumber: number, input: SceneInput, counters:
     // --- the pill: tilted, shooting in along its tilt, typing the trailing words ---
     const firstTrail = trailList.length > 0 ? cue.words[trailList[0]!]!.startMs : hs + 440;
     const lastTrail = trailList.length > 0 ? cue.words[trailList[trailList.length - 1]!]!.startMs : hs + 140;
-    const inAt = Math.max(hs + 160, firstTrail - 280);
+    // The pill comes in 160 ms after the key word, but has landed by the first trailing word's first painted frame (fast speech
+    // brings it in sooner, with the key word at the earliest), so that word types on into a pill already in place.
+    const landBy = trailList.length > 0 ? exportFrameAtOrAfter(firstTrail, input.fps) - PILL_LAND_MS : Number.POSITIVE_INFINITY;
+    const inAt = Math.max(hs, Math.min(Math.max(hs + 160, firstTrail - 280), landBy));
     const shoot = (variant === 0 ? 1 : -1) * m;
     const angDeg = -shoot * (variant === 0 ? 7 : 5) + jitterDeg;
     const ang = (angDeg * Math.PI) / 180;

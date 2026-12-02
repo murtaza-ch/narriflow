@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { type DemoScript, demoCues, sceneEdgeDemo } from "./demo";
 import { detectList } from "./detect";
 import { EASES, kf, lerp, prog } from "./ease";
+import { exitAfterSpeech } from "./layout";
 import { type Piece, type ShapePiece, type TextPiece, evaluatePiece } from "./scene";
 import { sceneInput } from "./test-support";
 import { INDEX_DEMO, indexProgram } from "./templates/index";
@@ -226,7 +227,7 @@ describe("Index: pieces and geometry", () => {
     expect(wordPiece(4, 0)).toMatchObject({ fill: "#FFFFFF", fillAlpha: 0.66 });
   });
 
-  test("a word fades in over 110 ms and slides 16 px in over 260 ms from 80 ms before it is spoken; the cue leaves 190 ms early", () => {
+  test("a word fades in over 110 ms and slides 16 px in over 260 ms from 80 ms before it is spoken; the cue leaves after its last spoken word", () => {
     const piece = wordPiece(1, 1);
     const w = word(1, 1);
     const rest = evaluatePiece(piece, w.startMs + 600);
@@ -236,10 +237,13 @@ describe("Index: pieces and geometry", () => {
     const slide = (t: number) => evaluatePiece(piece, t).x - rest.x;
     expect(slide(w.startMs - 80)).toBeCloseTo(16, 3);
     expect(slide(w.startMs - 80 + 260)).toBeCloseTo(0, 3);
-    const outAt = cues[1]!.endMs - 190;
+    // 190 ms early over 120 ms, but never before the last spoken word ends: in the demo's 140 ms tail it is compressed.
+    const { fromMs: outAt, scale } = exitAfterSpeech(cues[1]!, 190);
+    expect(outAt).toBe(Math.max(...cues[1]!.words.map((spoken) => spoken.endMs)));
+    const half = outAt + 60 * scale;
     expect(evaluatePiece(piece, outAt).o).toBe(1);
-    expect(evaluatePiece(piece, outAt + 60).o).toBeCloseTo(1 - EASES.in(0.5), 3);
-    expect(evaluatePiece(piece, outAt + 60).y - rest.y).toBeCloseTo(-10 * EASES.in(0.5), 2);
+    expect(evaluatePiece(piece, half).o).toBeCloseTo(1 - EASES.in(0.5), 3);
+    expect(evaluatePiece(piece, half).y - rest.y).toBeCloseTo(-10 * EASES.in(0.5), 2);
     expect(piece.toMs).toBe(cues[1]!.endMs);
     // The last cue leaves a little earlier and faster (200 ms, over 110).
     const last = wordPiece(4, 2);

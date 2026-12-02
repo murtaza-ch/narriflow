@@ -1,8 +1,9 @@
 import type { DemoScript } from "../demo";
 import { type Frames, EASES, clamp, prog } from "../ease";
+import { exportFrameAtOrBefore } from "../frame-grid";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { clampToSafeArea, cueDirection, fitScale, greedyRows, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
-import { type Piece, SCENE_PERSPECTIVE_PX, type ShapePiece, type TextPiece, mixColour } from "../scene";
+import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, rowWidth, sceneSpace } from "../layout";
+import { type ColourFrames, type Piece, SCENE_PERSPECTIVE_PX, type ShapePiece, type TextPiece, mixColour } from "../scene";
 import { polygonPath, roundedRectPath } from "../shapes";
 import { sampleFrames } from "../frames";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
@@ -18,10 +19,16 @@ import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, 
  * centred rows with a 10 px gap, the block centred on y 1290. The bottom flap is a copy of the
  * bottom half and of the word clipped to it, turning about the split line (`flapPose`).
  *
- * Real speech leaves no gap between cues (the sample has 330 ms), so a board never leaves before its last
- * word has landed and been readable for `READ` ms: the next board waits, a card with no room to flip back
- * holds its word until the board cuts, and a word whose board is late starts its flap as the board appears
- * (a hero's blank clatter only when it still fits).
+ * Real speech leaves no gap between cues (the sample has 330 ms). Each board keeps its own clock: it settles in and its
+ * words flap on the sample's timing, and a board that cannot appear that early (the board before is still showing a word
+ * being spoken) is cut into that clock where it appears, so its cards are already settling and flapping, readable on its
+ * first frame. A board leaves at the next board's entrance or its cue's end, never before its last word has been spoken (a
+ * word spoken past its cue's end ends there); its cards flip back to blank only in the tail after that word (a card with no
+ * room holds its word until the board cuts), a hero's blank clatter plays only in the lead before its word. A word's flap that
+ * would still be falling when its board leaves (a short last word) is quickened to land on the board's last painted frame, so
+ * every word's lower half is at rest before its board goes. A cue spoken while a board's speech is still going (another speaker
+ * talking over it, or a cue spoken wholly inside another) gets a board of its own, stacked above it (below when there is no room
+ * above), instead of waiting for it.
  */
 
 export const FLAP_DEMO: DemoScript = {
@@ -51,10 +58,10 @@ const BLANK_FLAP = 130;
 const EARLY = 70;
 const EXIT_FLAP = 80;
 const EXIT_WINDOW = 180;
-/** A card shows its landed word at least this long before it flips back to blank. */
-const READ = 150;
 const BOARD_IN = 110;
 const BOARD_FROM = 0.96;
+/** Space between two speakers' boards on screen at once. */
+const STACK_GAP = 40;
 const SHADOW = { alpha: 0.6, sigma: 5 } as const;
 const SPLIT: SceneExtraColour = { id: "split-line", label: "Split line", default: "#000000" };
 /** `perspective()` of the sample's flap. */
@@ -118,7 +125,11 @@ interface Card {
 
 const luminance = (hex: string) => (0.299 * Number.parseInt(hex.slice(1, 3), 16) + 0.587 * Number.parseInt(hex.slice(3, 5), 16) + 0.114 * Number.parseInt(hex.slice(5, 7), 16)) / 255;
 
-function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: number, input: SceneInput): Piece[] {
+/**
+ * One board: `enterAt` is when it starts to settle in on its own clock, `boardIn` the first frame it is drawn (later when the
+ * board before is still up: the settle and the flaps are then already under way), `visEnd` when it is gone.
+ */
+function buildCue(cue: SceneCue, cueNumber: number, enterAt: number, boardIn: number, visEnd: number, input: SceneInput, shiftY = 0): { pieces: Piece[]; top: number; bottom: number } {
   const space = sceneSpace(input, ANCHOR_LINE);
   const { u } = space;
   const direction = cueDirection(cue);
@@ -161,7 +172,8 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
   }
   const gap = GAP * u;
   const total = rows.reduce((sum, row) => sum + row.height, 0) + gap * (rows.length - 1);
-  let cursor = space.y(ANCHOR_LINE) - total / 2;
+  const blockTop = space.y(ANCHOR_LINE) - total / 2 + shiftY;
+  let cursor = blockTop;
   for (const row of rows) {
     row.top = cursor;
     cursor += row.height + gap;
@@ -174,14 +186,14 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
   }
 
   // --- the board: it settles in over BOARD_IN, scaling 0.96 -> 1 about its centre while it fades in ---
-  const centre = { x: space.x(540), y: space.y(ANCHOR_LINE) };
-  const settleEnd = boardIn + BOARD_IN;
-  const boardScale = (t: number) => BOARD_FROM + (1 - BOARD_FROM) * EASES.outExpo(prog(t, boardIn, BOARD_IN));
-  const boardOpacity = (t: number) => clamp(EASES.outExpo(prog(t, boardIn, BOARD_IN)) * 1.6);
+  const centre = { x: space.x(540), y: space.y(ANCHOR_LINE) + shiftY };
+  const settleEnd = enterAt + BOARD_IN;
+  const boardScale = (t: number) => BOARD_FROM + (1 - BOARD_FROM) * EASES.outExpo(prog(t, enterAt, BOARD_IN));
+  const boardOpacity = (t: number) => clamp(EASES.outExpo(prog(t, enterAt, BOARD_IN)) * 1.6);
   /** A canvas coordinate that scales about the board's centre: eased natively when the piece starts with the board. */
   const settle = (rest: number, about: number, from: number): Frames => {
     if (from >= settleEnd) return [[from, rest]];
-    if (from <= boardIn) return [[from, rest + (BOARD_FROM - 1) * (rest - about)], [settleEnd, rest, "outExpo"]];
+    if (from <= enterAt) return [[from, rest + (BOARD_FROM - 1) * (rest - about)], [settleEnd, rest, "outExpo"]];
     return sampleFrames((t) => rest + (boardScale(t) - 1) * (rest - about), [from, settleEnd], 0.05);
   };
   const board = (from: number, x: number, y: number): Pick<TextPiece["track"], "x" | "y" | "sx" | "sy" | "o"> => {
@@ -203,10 +215,18 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
   });
 
   const pieces: Piece[] = [];
-  const stagger = Math.min(25, (EXIT_WINDOW - EXIT_FLAP - 20) / Math.max(1, cue.words.length - 1));
-  // The board stays up until its last word has landed and been read (`build`). Its cards flip back to blank after that,
-  // or, when the next board leaves no room for the last card's flip, all hold their words until the board cuts.
-  const flipsBack = Math.max(...cue.words.map((word) => flapClock(word, boardIn))) + FLAP + READ <= visEnd - EXIT_FLAP;
+  // A word's flap lands on the sample's clock, or on the board's last painted frame when the board leaves before that: quicker,
+  // so the lower half is at rest on the word's last frame on screen.
+  const lastFrame = exportFrameAtOrBefore(Math.ceil(visEnd) - 1, input.fps);
+  const flapMs = (word: SceneCue["words"][number]) => clamp(lastFrame - flapClock(word), 0, FLAP);
+  // The cards flip back to blank one after another in the board's last 180 ms, or in the shorter tail after the cue's last
+  // spoken word (the stagger shrinks to fit), each once its own word has landed. When the tail leaves no room for the last
+  // card's flip, all hold their words until the board cuts.
+  const lastSpoken = lastSpokenMs(cue);
+  const landedAt = (word: SceneCue["words"][number]) => Math.max(flapClock(word) + flapMs(word), boardIn);
+  const flipsBack = Math.max(lastSpoken, ...cue.words.map(landedAt)) + EXIT_FLAP <= visEnd;
+  const exitFrom = Math.max(visEnd - EXIT_WINDOW, lastSpoken);
+  const stagger = Math.min(25, Math.max(0, visEnd - exitFrom - EXIT_FLAP - 20) / Math.max(1, cue.words.length - 1));
 
   for (const row of rows) {
     for (const card of row.cards) {
@@ -221,16 +241,19 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
       const radius = RADIUS * u;
       const id = (part: string) => `flap:${cueNumber}:c${card.index}:${part}`;
 
-      // The sample's clock for this card, or the board's entry when the board is late (`flapClock`).
-      const s = flapClock(word, boardIn);
-      // The sample's exit slot, once the word has been read.
-      const exitAt = flipsBack ? Math.min(Math.max(visEnd - EXIT_WINDOW + card.index * stagger, s + FLAP + READ), visEnd - EXIT_FLAP) : visEnd;
+      // The sample's clock for this card (`flapClock`); a board drawn later than that shows the word from its first frame, the
+      // flap already falling or landed.
+      const s = flapClock(word);
+      const flap = flapMs(word);
+      // The sample's exit slot, after the last spoken word and once this card's word has landed.
+      const exitAt = flipsBack ? Math.min(Math.max(exitFrom + card.index * stagger, landedAt(word)), visEnd - EXIT_FLAP) : visEnd;
       const swings: Swing[] = [];
-      if (card.hero && s - BLANK_FLAP - 20 >= boardIn) swings.push({ from: s - BLANK_FLAP - 20, dur: BLANK_FLAP, until: s - 20, kind: "blank" });
-      swings.push({ from: s, dur: FLAP, until: s + FLAP, kind: "word" });
+      // Every swing ends with its board: a flap still falling when the board cuts is cut with it, never left over the next board.
+      if (card.hero && s - BLANK_FLAP - 20 >= boardIn) swings.push({ from: s - BLANK_FLAP - 20, dur: BLANK_FLAP, until: Math.min(s - 20, visEnd), kind: "blank" });
+      swings.push({ from: s, dur: flap, until: Math.min(s + flap, visEnd), kind: "word" });
       if (flipsBack) swings.push({ from: exitAt, dur: EXIT_FLAP, until: exitAt + EXIT_FLAP, kind: "exit" });
-      const topWindow = { from: s, to: exitAt };
-      const bottomWindow = { from: s + FLAP, to: flipsBack ? exitAt + EXIT_FLAP : visEnd };
+      const topWindow = { from: Math.max(s, boardIn), to: exitAt };
+      const bottomWindow = { from: Math.max(s + flap, boardIn), to: flipsBack ? exitAt + EXIT_FLAP : visEnd };
 
       const textLeft = card.left + (card.width - card.boxWidth) / 2;
       const baselineY = splitY + card.cap / 2;
@@ -270,13 +293,17 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
       pieces.push({ ...strip, track: { ...strip.track, blur: [[boardIn, SHADOW.sigma * u]] }, shade: true, element: element("cards") });
       pieces.push({ ...shape("card", 1, roundedRectPath(-card.width / 2, -half, card.width, card.height, radius), { colour: topFace }, boardIn, visEnd), element: element("cards") });
 
-      // The bottom half darkens while a flap falls over it (`0.35 * sin(pi * min(1, 1.1 p))`).
-      const shade: [number, string][] = [[boardIn, cardFace]];
+      // The bottom half darkens while a flap falls over it (`0.35 * sin(pi * min(1, 1.1 p))`), from the board's first frame.
+      const shadeOf = (t: number, swing: Swing) => mixColour(cardFace, "#000000", SHADE * Math.sin(Math.PI * clamp((1.1 * (t - swing.from)) / swing.dur)));
+      const falling = swings.find((swing) => swing.from < boardIn && boardIn < swing.until);
+      const shade: [number, string][] = [[boardIn, falling ? shadeOf(boardIn, falling) : cardFace]];
       for (const swing of swings) {
+        if (swing.until <= swing.from) continue;
         const full = swing.dur / 1.1;
         for (let step = 0; step <= SHADE_STEPS; step++) {
           const at = swing.from + (full * step) / SHADE_STEPS;
           if (at > swing.until) break;
+          if (at <= boardIn) continue;
           shade.push([at, mixColour(cardFace, "#000000", SHADE * Math.sin((Math.PI * step) / SHADE_STEPS))]);
         }
         if (swing.until < swing.from + full) {
@@ -307,26 +334,32 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
         element: element("cards"),
       });
 
-      pieces.push(textPiece("top", topWindow, clipTop), textPiece("bottom", bottomWindow, clipBottom));
+      // A half whose window is empty (the board cuts before the word's flap lands) is not drawn.
+      if (topWindow.from < topWindow.to) pieces.push(textPiece("top", topWindow, clipTop));
+      if (bottomWindow.from < bottomWindow.to) pieces.push(textPiece("bottom", bottomWindow, clipBottom));
 
-      // The flaps: the bottom half (and the word's lower half on it) swinging down about the split line.
+      // The flaps: the bottom half (and the word's lower half on it) swinging down about the split line, from the board's first
+      // frame when the board appears mid-swing.
       for (const swing of swings) {
-        if (swing.until <= swing.from) continue;
-        const edges = [swing.from, swing.until, ...(swing.from < settleEnd && settleEnd < swing.until ? [settleEnd] : [])];
-        const sy = sampleFrames((t) => flapPose(t, swing.from, swing.dur).sy * (swing.from < settleEnd ? boardScale(t) : 1), edges, 0.004);
+        const from = Math.max(swing.from, boardIn);
+        if (swing.until <= from) continue;
+        const edges = [from, swing.until, ...(from < settleEnd && settleEnd < swing.until ? [settleEnd] : [])];
+        const sy = sampleFrames((t) => flapPose(t, swing.from, swing.dur).sy * (from < settleEnd ? boardScale(t) : 1), edges, 0.004);
         const rx = sampleFrames((t) => flapPose(t, swing.from, swing.dur).rx, edges, 0.25);
-        const flapShape = shape(`flap-${swing.kind}`, 4, roundedRectPath(-card.width / 2, 0, card.width, half, [0, 0, radius, radius]), { colour: flash }, swing.from, swing.until);
+        const flapShape = shape(`flap-${swing.kind}`, 4, roundedRectPath(-card.width / 2, 0, card.width, half, [0, 0, radius, radius]), { colour: flash }, from, swing.until);
+        const fade = swing.from + 0.8 * swing.dur;
+        const flapColour: ColourFrames = from < fade ? [[from, mixColour(flash, cardFace, EASES.out(prog(from, swing.from, fade - swing.from)))], [fade, cardFace, "out"]] : [[from, cardFace]];
         pieces.push({
           ...flapShape,
-          track: { ...flapShape.track, sy, rx, colour: [[swing.from, flash], [swing.from + 0.8 * swing.dur, cardFace, "out"]] },
+          track: { ...flapShape.track, sy, rx, colour: flapColour },
           element: element("cards"),
         });
         if (swing.kind === "word") {
-          const flapText = textPiece("flap-text", { from: swing.from, to: swing.until }, clipBottom);
+          const flapText = textPiece("flap-text", { from, to: swing.until }, clipBottom);
           pieces.push({
             ...flapText,
             z: 5,
-            track: { ...flapText.track, ...board(swing.from, cx, splitY), sy, rx },
+            track: { ...flapText.track, ...board(from, cx, splitY), sy, rx },
             origin: { dx: cx - textLeft, dy: splitY - baselineY },
             // The word's lower half on the falling flap: a moving copy of the word.
             copy: true,
@@ -350,30 +383,50 @@ function buildCue(cue: SceneCue, cueNumber: number, boardIn: number, visEnd: num
       });
     }
   }
-  return clampToSafeArea(pieces, space.safe, input.measure);
+  return { pieces: clampToSafeArea(pieces, space.safe, input.measure), top: blockTop, bottom: cursor - gap };
 }
 
-/** When a word's flap starts: `EARLY` before it is spoken, or as its board appears if the board is later than that. */
-const flapClock = (word: SceneCue["words"][number], boardIn: number) => Math.max(word.startMs - EARLY, boardIn);
+/** When a word's flap starts on the sample's clock: `EARLY` before it is spoken. */
+const flapClock = (word: SceneCue["words"][number]) => word.startMs - EARLY;
 
 export const flapProgram: SceneProgram = {
   build(input) {
     // Each board enters just before its first flap and leaves as the next one enters, or at its cue's end (the last word
     // plus the scene cue tail) when the next cue is a long pause away: a board is not held through silence. It never
-    // leaves before its last word has landed and been read; the next board enters after it.
+    // leaves before its last word has been spoken; the next board appears after it, cut into its own clock.
     const planned = input.cues.map((cue) => {
       const first = cue.words[0];
       return first ? first.startMs - EARLY - (first.role === "hero" ? BLANK_FLAP + 20 : 0) - BOARD_IN : Number.POSITIVE_INFINITY;
     });
+    // The earliest any board from cue n on may enter: a board gone by then is never live again.
+    const plannedAhead = [...planned];
+    for (let at = plannedAhead.length - 2; at >= 0; at--) plannedAhead[at] = Math.min(plannedAhead[at]!, plannedAhead[at + 1]!);
+    const space = sceneSpace(input, ANCHOR_LINE);
     const pieces: Piece[] = [];
-    let previousEnd = Number.NEGATIVE_INFINITY;
+    let boards: { spokenEnd: number; visEnd: number; top: number; bottom: number }[] = [];
     input.cues.forEach((cue, number) => {
       if (cue.words.length === 0) return;
-      const boardIn = Math.max(planned[number]!, previousEnd);
-      const landed = Math.max(...cue.words.map((word) => flapClock(word, boardIn))) + FLAP;
-      const visEnd = Math.max(Math.min(planned[number + 1] ?? Number.POSITIVE_INFINITY, cue.endMs), landed + READ);
-      pieces.push(...buildCue(cue, number, boardIn, visEnd, input));
-      previousEnd = visEnd;
+      boards = boards.filter((board) => board.visEnd > plannedAhead[number]!);
+      const first = cue.words[0]!.startMs;
+      // A board whose speech is still going when this cue starts (another speaker talking over it, or a cue spoken inside it)
+      // stays; this board stacks beside it. Every other board still up (its speech has ended) is waited for.
+      const beside = (board: (typeof boards)[number]) => first < board.spokenEnd;
+      const live = boards.filter((board) => board.visEnd > planned[number]!);
+      const boardIn = Math.max(planned[number]!, ...live.filter((board) => !beside(board)).map((board) => board.visEnd));
+      const lastSpoken = lastSpokenMs(cue);
+      const visEnd = Math.max(Math.min(planned[number + 1] ?? Number.POSITIVE_INFINITY, cue.endMs), lastSpoken);
+      if (visEnd <= boardIn) return;
+      let built = buildCue(cue, number, planned[number]!, boardIn, visEnd, input);
+      const blockers = live.filter((board) => beside(board) && board.visEnd > boardIn);
+      if (blockers.length > 0) {
+        // Above the boards it shares the screen with, or below them when there is no room above.
+        const gap = STACK_GAP * space.u;
+        const above = Math.min(...blockers.map((board) => board.top)) - gap - built.bottom;
+        const shift = built.top + above >= space.safe.y1 ? above : Math.max(...blockers.map((board) => board.bottom)) + gap - built.top;
+        built = buildCue(cue, number, planned[number]!, boardIn, visEnd, input, shift);
+      }
+      pieces.push(...built.pieces);
+      boards.push({ spokenEnd: lastSpoken, visEnd, top: built.top, bottom: built.bottom });
     });
     return { pieces };
   },

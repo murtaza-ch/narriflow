@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { EASES, type Ease, type Frames, clamp, prog } from "../ease";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
-import { balancedRows, clampToSafeArea, cueDirection, fitScale, rowVisualOrder, rowWidth, rowsFromRoles, sceneSpace } from "../layout";
+import { balancedRows, clampToSafeArea, cueDirection, exitAfterSpeech, fitScale, rowVisualOrder, rowWidth, rowsFromRoles, sceneSpace } from "../layout";
 import type { Clip, PathCmd, Piece, ShapePiece, TextPiece } from "../scene";
 import { rectPath } from "../shapes";
 import { sampleFrames } from "../frames";
@@ -180,12 +180,16 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   const heroStart = plain ? cue.startMs : cue.words[hero[0]!]!.startMs;
   const bandStart = heroStart - LEAD;
   const inEnd = bandStart + WIPE_IN;
-  const outStart = cue.endMs - WIPE_OUT;
+  // The tape wipes off (and the words fade) after the last spoken word: compressed into a shorter tail, a cut when speech runs
+  // to the cue's end.
+  const { fromMs: outStart, scale: outScale } = exitAfterSpeech(cue, WIPE_OUT);
+  const wipeOutMs = Math.max(1, Math.round(WIPE_OUT * outScale));
+  const outFadeMs = Math.max(1, OUT_FADE * outScale);
   const wipeIn = (t: number) => EASES.outExpo(prog(t, bandStart, WIPE_IN));
-  const wipeOut = (t: number) => EASES.inOut(prog(t, outStart, WIPE_OUT));
+  const wipeOut = (t: number) => EASES.inOut(prog(t, outStart, wipeOutMs));
   const wipeWins: Win[] = [
     { start: bandStart, dur: WIPE_IN, ease: "outExpo" },
-    { start: outStart, dur: WIPE_OUT, ease: "inOut" },
+    { start: outStart, dur: wipeOutMs, ease: "inOut" },
   ];
   const z = cueNumber * 8;
   const pieces: Piece[] = [];
@@ -274,9 +278,9 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
   // follows: once the spring has settled the rest never changes until the exit, and a piece that never changes is rasterised
   // once by libass (a tail of 0.06 % scale would make every frame of the rest a fresh rasterisation of an outlined word).
   const drift = { dx: OUT_DRIFT * u * cos, dy: OUT_DRIFT * u * sin };
-  const leave = (t: number) => EASES.in(prog(t, outStart, OUT_FADE));
-  const exitWin: Win = { start: outStart, dur: OUT_FADE, ease: "linear" };
-  const driftWin: Win = { start: outStart, dur: OUT_FADE, ease: "in" };
+  const leave = (t: number) => EASES.in(prog(t, outStart, outFadeMs));
+  const exitWin: Win = { start: outStart, dur: outFadeMs, ease: "linear" };
+  const driftWin: Win = { start: outStart, dur: outFadeMs, ease: "in" };
   const wordPieces = (placed: PlacedWord, hard: boolean, clip: boolean): TextPiece[] => {
     const word = cue.words[placed.index]!;
     const pivot = at(placed.left + placed.box / 2, placed.pivotY);
@@ -315,7 +319,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
           sx: scale,
           sy: scale,
           rz: [[wf, tilt]],
-          o: windowed(wf, [{ start: wf, dur: IN_FADE, ease: "linear" }, exitWin], (t) => clamp((t - wf) / IN_FADE) * (1 - prog(t, outStart, OUT_FADE))),
+          o: windowed(wf, [{ start: wf, dur: IN_FADE, ease: "linear" }, exitWin], (t) => clamp((t - wf) / IN_FADE) * (1 - prog(t, outStart, outFadeMs))),
         }),
       ];
     }
@@ -332,7 +336,7 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
         x: windowed(popEnd, [driftWin], (t) => pivot.x + drift.dx * leave(t)),
         y: windowed(popEnd, [driftWin], (t) => pivot.y + drift.dy * leave(t)),
         rz: [[popEnd, tilt]],
-        o: windowed(popEnd, [exitWin], (t) => 1 - prog(t, outStart, OUT_FADE)),
+        o: windowed(popEnd, [exitWin], (t) => 1 - prog(t, outStart, outFadeMs)),
       }),
     ];
   };
