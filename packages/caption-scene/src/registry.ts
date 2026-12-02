@@ -102,7 +102,7 @@ import { PENTOOL_CAPABILITIES, PENTOOL_DEMO, pentoolProgram } from "./templates/
 import { TOON_CAPABILITIES, TOON_DEMO, toonProgram } from "./templates/toon";
 import { DRIP_CAPABILITIES, DRIP_DEMO, dripProgram } from "./templates/drip";
 import { CONTROLLER_CAPABILITIES, CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
-import { ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
+import { ARCADE_CAPABILITIES, ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
 import { CLUTCH_CAPABILITIES, CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
 import { MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
 import { SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
@@ -221,7 +221,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   toon: { program: toonProgram, demo: TOON_DEMO, capabilities: TOON_CAPABILITIES },
   drip: { program: dripProgram, demo: DRIP_DEMO, capabilities: DRIP_CAPABILITIES },
   controller: { program: controllerProgram, demo: CONTROLLER_DEMO, capabilities: CONTROLLER_CAPABILITIES },
-  arcade: { program: arcadeProgram, demo: ARCADE_DEMO },
+  arcade: { program: arcadeProgram, demo: ARCADE_DEMO, capabilities: ARCADE_CAPABILITIES },
   clutch: { program: clutchProgram, demo: CLUTCH_DEMO, capabilities: CLUTCH_CAPABILITIES },
   momentum: { program: momentumProgram, demo: MOMENTUM_DEMO },
   scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO },

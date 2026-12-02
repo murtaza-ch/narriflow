@@ -50,6 +50,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "toon",
   "drip",
   "clutch",
+  "arcade",
   "controller",
 ];
 
