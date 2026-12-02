@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import { describeSpeechConformance, fastRun, staccatoRun } from "./conformance-support";
 import { demoCues, sceneEdgeDemo } from "./demo";
-import { exportFrameTimes } from "./frame-grid";
+import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
@@ -130,7 +130,11 @@ describe("clutch layout", () => {
     // Demo timings follow the text's length, so compare the rest poses after every shake.
     for (const face of faces(pieces, 1)) {
       const other = byId(nfd.pieces, face.id);
-      expect(box(other, other.toMs - 1)).toEqual(box(face, face.toMs - 1));
+      const rest = (piece: Piece) => {
+        const { x, y, rz, sx } = evaluatePiece(piece, piece.toMs);
+        return { x, y, rz, sx, size: (piece as TextPiece).sizePx };
+      };
+      expect(rest(other)).toEqual(rest(face));
     }
     for (const edge of ["long-word", "nine-words", "urdu", "one-word", "no-hero", "two-speakers"] as const) {
       const demo = sceneEdgeDemo(edge);
@@ -158,22 +162,38 @@ describe("clutch motion", () => {
   const { pieces } = clutchProgram.build(input(cues));
   const pose = (id: string, t: number) => evaluatePiece(byId(pieces, id), t);
 
-  test("every word slams in from a larger pose, opaque on its first frame, and is settled soon after it is spoken", () => {
-    for (const cue of cues) {
-      for (const face of faces(pieces, cue.index)) {
-        const word = cue.words[Number(faceRe.exec(face.id)![2])]!;
-        const first = evaluatePiece(face, face.fromMs);
-        expect(first.o).toBe(1);
-        expect(first.sx).toBeGreaterThanOrEqual(1);
-        expect(face.fromMs).toBeGreaterThanOrEqual(word.startMs - 70 - 0.01);
-        expect(evaluatePiece(face, word.startMs + 60).sx).toBeCloseTo(1, 5);
+  test("every word slams in from a larger pose, opaque on its first frame, and is settled in scale and tilt on its first spoken frame", () => {
+    let slams = 0;
+    for (const fps of [24, 25, 30, 60]) {
+      for (const offset of [0, 7, 23]) {
+        const shifted = cues.map((cue) => ({ ...cue, startMs: cue.startMs + offset, endMs: cue.endMs + offset, words: cue.words.map((word) => ({ ...word, startMs: word.startMs + offset, endMs: word.endMs + offset })) }));
+        for (const lines of [shifted, fastRun(0), staccatoRun(0)]) {
+          const built = clutchProgram.build(input(lines, { fps })).pieces;
+          for (const cue of lines) {
+            for (const face of faces(built, cue.index)) {
+              const word = cue.words[Number(faceRe.exec(face.id)![2])]!;
+              const first = evaluatePiece(face, face.fromMs);
+              expect(first.o).toBe(1);
+              expect(first.sx).toBeGreaterThanOrEqual(1);
+              if (first.sx > 1.001) slams++;
+              expect(face.fromMs).toBeGreaterThanOrEqual(word.startMs - (first.sx > 1 ? 100 : 70) - 0.01);
+              const onset = exportFrameAtOrAfter(word.startMs, fps);
+              const rest = evaluatePiece(face, face.toMs - 1);
+              const at = evaluatePiece(face, onset);
+              expect(at.sx, `${face.id} "${face.text}" at ${onset} (${fps} fps, offset ${offset})`).toBe(1);
+              expect(at.sy).toBe(1);
+              expect(at.rz, `${face.id} tilt at ${onset} (${fps} fps, offset ${offset})`).toBeCloseTo(rest.rz, 9);
+            }
+          }
+        }
       }
     }
+    expect(slams).toBeGreaterThan(200);
     // Key words punch hardest, as far as the lane allows (a wide key word at 2.1 would leave it).
     expect(pose("clutch:4:w3", byId(pieces, "clutch:4:w3").fromMs).sx).toBeCloseTo(2.1, 5);
     for (const id of ["clutch:0:w1", "clutch:1:w3", "clutch:3:w2"]) expect(pose(id, byId(pieces, id).fromMs).sx).toBeGreaterThan(1.25);
     expect(pose("clutch:0:w0", byId(pieces, "clutch:0:w0").fromMs).sx).toBeGreaterThan(1.2);
-  });
+  }, 120_000);
 
   test("key words tilt -6, +5, -7, +6 and take burst, underline, underline, burst", () => {
     const tilts = [["clutch:0:w1", -6], ["clutch:1:w3", 5], ["clutch:3:w2", -7], ["clutch:4:w3", 6]] as const;
@@ -323,11 +343,12 @@ describe("clutch real speech", () => {
         const built = clutchProgram.build(input(cues, { fps, measure: fakeMeasure })).pieces;
         const heroCues = cues.filter((cue) => cue.words.some((word) => word.role === "hero")).map((cue) => cue.index);
         const marked = new Set(built.filter((piece) => piece.element).map(cueOf));
-        const punched = new Set(built.filter((piece) => faceRe.test(piece.id) && evaluatePiece(piece, piece.fromMs).sx > 1.05).map(cueOf));
+        const heroFaces = built.filter((piece) => faceRe.test(piece.id) && (piece as TextPiece).fill === "#FFE600");
+        const punched = heroFaces.filter((piece) => evaluatePiece(piece, piece.fromMs).sx > 1.05).length;
         const missing = heroCues.filter((cue) => !marked.has(cue));
-        console.log(`clutch ${language} ${fps} fps: marks ${heroCues.length - missing.length}/${heroCues.length}, punched cues ${punched.size}/${cues.length}`);
+        console.log(`clutch ${language} ${fps} fps: marks ${heroCues.length - missing.length}/${heroCues.length}, key words punched ${punched}/${heroFaces.length}`);
         expect(missing).toEqual([]);
       }
-    });
+    }, 300_000);
   }
 });

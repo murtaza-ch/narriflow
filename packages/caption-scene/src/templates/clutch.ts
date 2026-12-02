@@ -2,7 +2,7 @@ import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { clamp, EASES, type Frames, prog } from "../ease";
-import { exportFrameTimes, paintedFrameCount } from "../frame-grid";
+import { exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import type { SceneCue } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, sceneElements } from "../look";
@@ -29,18 +29,24 @@ import { galleryScene } from "./gallery-layout";
  *   The whole stack shrinks (to 70% at most) only when it is taller than 640 px.
  * - **The punch.** As in the sample, each word takes the largest entrance scale (key word 2.1, small words 1.7, others 1.5)
  *   and the pivot (centre, an edge or a corner) whose turned, shaking footprint clears every word already on screen and
- *   stays inside the lane on every frame. The punch is cut short so it is over before the next word appears (one word in
- *   motion at a time), and a word with less than two painted frames of lead simply appears settled. A word is readable
- *   70 ms before it is spoken, opaque from its first frame, and never smaller than its rest size.
- * - **Shake on painted frames.** The sample's shake oscillates faster than a frame (a jitter); it is sampled on the
- *   export frames of the render's own rate, so both renderers paint the same jitter at 24, 25, 30 and 60 fps.
+ *   stays inside the lane on every frame. The sample's 120 ms punch ran 50 ms into speech; here it is squeezed into the
+ *   word's lead: it starts 100 ms before the onset (the sample's 70; the brief's limit, so 30 and 60 fps always get two
+ *   painted frames of slam, 24 and 25 fps about half the time) and lands on the export frame at or before the onset, so every word is settled in scale and tilt on its first spoken frame. It
+ *   also ends before the next word appears (one word in motion at a time), and a word with less than two painted frames
+ *   of lead simply appears settled, 70 ms early as in the sample. The impact shake starts 60% into the punch and rides into speech (position only).
+ *   A word is opaque from its first frame and never smaller than its rest size.
+ * - **Shake on painted frames.** The sample's shake oscillates faster than a frame, so sampling it on a frame grid aliased
+ *   (at 30 fps some words barely moved). The shake is planned per painted frame instead: the sample's amplitudes (9 px key
+ *   word, 3 px others, 4 px burst) and 70 ms decay, its direction turning by a golden angle each frame, on the export
+ *   frames of the render's own rate, so both renderers paint the same jolt at 24, 25, 30 and 60 fps.
  * - **Outline and shadow as Scene Look roles.** The dark outline is the word's own stroke (the Look's outline replaces it);
  *   the offset copy is a `shade` piece (the Look's shadow replaces it). The sample's same-colour emboldening stroke on
  *   the face is dropped (the outline sits where it was; about 2 px at body size), and so is the blurred soft drop under the
  *   offset copy (a blur on every shaking word costs export time; the hard copy already separates the word from footage).
  * - **Marks with room.** The underline sits a little lower (clear of the offset copy, Sol's taste note) and is wiped in
  *   from the reading start (mirrored right to left); the burst sits at the key word's reading end. A burst that does not
- *   fit the column becomes an underline. Marks start just after the key word is spoken and are compressed into the time
+ *   fit the column becomes an underline, and so does a number key word in a right-to-left cue (a burst at its reading
+ *   end would read "!18"). Marks start just after the key word is spoken and are compressed into the time
  *   the cue has; with under four painted frames they appear whole, with under two they are dropped.
  * - **Long words and other scripts.** Text is drawn as spoken (Permanent Marker's lower case is its small caps; no case
  *   transform), composed (NFC). A word wider than the column shrinks to a floor; below it a Latin, Greek, Cyrillic or CJK
@@ -89,7 +95,10 @@ const HARD_EM = 0.045;
 /** The sample's word padding, a share of the size (it only spaces the marks). */
 const PAD_EM = 0.04;
 
-const APPEAR = 70;
+/** A word that punches appears this long before its onset (the brief's limit, so 30 and 60 fps always get two frames of
+ * slam before the onset frame); one without room for the punch appears as early as the sample's words. */
+const APPEAR = 100;
+const APPEAR_STILL = 70;
 const SLAM = 120;
 const SHAKE_MS = 300;
 const SHAKE_AMP = { body: 3, hero: 9, bang: 4 } as const;
@@ -170,11 +179,13 @@ const unionOf = (boxes: readonly Box[]): Box => ({
   y1: Math.min(...boxes.map((b) => b.y1)), y2: Math.max(...boxes.map((b) => b.y2)),
 });
 
-/** The damped shake of the sample, sample px: `dt` ms after it starts. */
-function shake(dt: number, amp: number, phase: number): Pt {
+/** The damped shake, sample px, on the `k`-th painted frame `dt` ms after it starts: the sample's 70 ms decay, its direction
+ * turning by a golden angle each frame, so every frame jolts the full decayed amplitude at any frame rate. */
+function shake(k: number, dt: number, amp: number, phase: number): Pt {
   if (dt < 0) return [0, 0];
   const a = amp * Math.exp(-dt / 70);
-  return [a * Math.sin(dt * 0.85 + phase), a * Math.cos(dt * 1.1 + phase * 1.7)];
+  const angle = phase + k * 2.39996;
+  return [a * Math.cos(angle), a * Math.sin(angle)];
 }
 
 interface Item {
@@ -388,7 +399,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     let mark = heroTilt.get(it.word)!.mark;
     if (mark === "burst") {
       const b = unionOf([restBox(it), burstOf(it).box]);
-      if (b.x2 - b.x1 > column) mark = "swipe";
+      // A number in a right-to-left cue would read "!18" with the burst at its reading end.
+      if (b.x2 - b.x1 > column || (rtl && !/\p{L}/u.test(it.text))) mark = "swipe";
     }
     it.mark = mark;
   }
@@ -447,8 +459,13 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
   const lane: Box = { x1: bounds.x1 + 4, x2: bounds.x2 - 4, y1: bounds.y1 + 4, y2: bounds.y2 - 4 };
   const inside = (b: Box) => b.x1 >= lane.x1 && b.x2 <= lane.x2 && b.y1 >= lane.y1 && b.y2 <= lane.y2;
 
-  // ---- Timing: each word's entrance, its punch cut short at the next word's entrance. ----
-  const fromOf = placed.map((p) => Math.max(ctx.window.from, words[p.it.word]!.startMs - APPEAR));
+  // ---- Timing: each word's entrance; its punch lands by the export frame at or before its onset, and before the next word's entrance. ----
+  const fromOf = placed.map((p) => {
+    const start = words[p.it.word]!.startMs;
+    const from = Math.max(ctx.window.from, start - APPEAR);
+    const room = p.it.parts === 1 && paintedFrameCount(from, exportFrameAtOrBefore(start, fps), fps) >= 2;
+    return room ? from : Math.max(ctx.window.from, start - APPEAR_STILL);
+  });
   const nextFrom = placed.map((p, i) => {
     const later = placed.findIndex((q, j) => j > i && q.it.word !== p.it.word);
     return later < 0 ? to : Math.min(to, fromOf[later]!);
@@ -464,7 +481,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const anchorW: Pt = [p.x, p.y];
     const restBoxW = moveBox(restBox(it), p.x, p.y);
     const from = fromOf[i]!;
-    const end = Math.min(from + SLAM, nextFrom[i]!);
+    const end = Math.max(from, Math.min(from + SLAM, nextFrom[i]!, exportFrameAtOrBefore(words[it.word]!.startMs, fps)));
     const motion = it.parts === 1 && paintedFrameCount(from, end, fps) >= 2;
     const want = it.hero ? PUNCH.hero : it.small ? PUNCH.small : PUNCH.body;
     const enterRot = it.rot + (it.hero ? -3 : 0);
@@ -503,8 +520,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     if (frames.length < 2) return { x: [[start, rest[0]]], y: [[start, rest[1]]] };
     const x: [number, number][] = [];
     const y: [number, number][] = [];
-    for (const t of frames) {
-      const [dx, dy] = shake(t - start, amp, phase);
+    for (const [k, t] of frames.entries()) {
+      const [dx, dy] = shake(k, t - start, amp, phase);
       x.push([t, rest[0] + dx * U]);
       y.push([t, rest[1] + dy * U]);
     }
@@ -519,7 +536,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const { from } = pose;
     const id = it.parts > 1 ? `${ctx.id}:w${it.word}l${it.part}` : `${ctx.id}:w${it.word}`;
     const pivotW = world(pose.pivotAt);
-    const shakeStart = from + 0.6 * SLAM;
+    // The impact shake starts 60% into the punch (the sample's beat), or as a word without a punch appears.
+    const shakeStart = pose.motion ? from + 0.6 * (pose.end - from) : from;
     const pos = shaken(pivotW, shakeStart, it.amp, i * 2.3);
     const x: Frames = [[from, pivotW[0]], ...pos.x.filter(([t]) => t > from)];
     const y: Frames = [[from, pivotW[1]], ...pos.y.filter(([t]) => t > from)];
