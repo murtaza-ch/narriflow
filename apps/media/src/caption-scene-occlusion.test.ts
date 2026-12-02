@@ -60,6 +60,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "alloy",
   "overdrive",
   "filament",
+  "fracture",
 ];
 
 const LINES = [
