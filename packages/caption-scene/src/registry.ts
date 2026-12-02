@@ -101,7 +101,7 @@ import { CAPSULE_CAPABILITIES, CAPSULE_DEMO, capsuleProgram } from "./templates/
 import { PENTOOL_CAPABILITIES, PENTOOL_DEMO, pentoolProgram } from "./templates/pentool";
 import { TOON_CAPABILITIES, TOON_DEMO, toonProgram } from "./templates/toon";
 import { DRIP_CAPABILITIES, DRIP_DEMO, dripProgram } from "./templates/drip";
-import { CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
+import { CONTROLLER_CAPABILITIES, CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
 import { ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
 import { CLUTCH_CAPABILITIES, CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
 import { MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
@@ -220,7 +220,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   pentool: { program: pentoolProgram, demo: PENTOOL_DEMO, capabilities: PENTOOL_CAPABILITIES },
   toon: { program: toonProgram, demo: TOON_DEMO, capabilities: TOON_CAPABILITIES },
   drip: { program: dripProgram, demo: DRIP_DEMO, capabilities: DRIP_CAPABILITIES },
-  controller: { program: controllerProgram, demo: CONTROLLER_DEMO },
+  controller: { program: controllerProgram, demo: CONTROLLER_DEMO, capabilities: CONTROLLER_CAPABILITIES },
   arcade: { program: arcadeProgram, demo: ARCADE_DEMO },
   clutch: { program: clutchProgram, demo: CLUTCH_DEMO, capabilities: CLUTCH_CAPABILITIES },
   momentum: { program: momentumProgram, demo: MOMENTUM_DEMO },
