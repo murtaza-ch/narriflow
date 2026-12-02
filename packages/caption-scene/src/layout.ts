@@ -196,15 +196,15 @@ export function endAtCue<P extends Piece>(pieces: readonly P[], endMs: number): 
 
 /**
  * Shifts a cue's pieces together, by one fixed amount, until everything they ever draw (the union
- * of their boxes over the cue's whole window) is inside `safe`. Never scales: a group wider than the
- * safe area is centred and the template is expected to have fitted its rows first.
+ * of their boxes over the cue's whole window, sampled every `stepMs`) is inside `safe`. Never scales: a
+ * group wider than the safe area is centred and the template is expected to have fitted its rows first.
  */
-export function clampToSafeArea<P extends Piece>(pieces: readonly P[], safe: Box, measure: Measure): P[] {
+export function clampToSafeArea<P extends Piece>(pieces: readonly P[], safe: Box, measure: Measure, stepMs = 16): P[] {
   if (pieces.length === 0) return [];
   const from = Math.min(...pieces.map((piece) => piece.fromMs));
   const to = Math.max(...pieces.map((piece) => piece.toMs));
   const times: number[] = [];
-  for (let ms = from; ms < to; ms += 16) times.push(ms);
+  for (let ms = from; ms < to; ms += stepMs) times.push(ms);
   const union = sceneBoundsOver(pieces, times, measure);
   if (!union) return [...pieces];
   const axis = (low: number, high: number, safeLow: number, safeHigh: number) => {

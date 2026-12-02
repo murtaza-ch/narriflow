@@ -221,8 +221,9 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
   // Sizes. The key words share one size, as large as the column allows; a long body word shrinks before it is cut.
   const at100 = (text: string) => input.measure(text, FACE, 100 * space.u, SPACING).advance / space.u;
   const heroCapNatural = HERO_MAX * (hero.length === 1 ? LONE_HERO : 1);
-  // Adjacent words keep room for both keylines, the depth and the swing's overshoot: key words are 0.3 em apart at least.
-  const heroGapEm = 0.4;
+  // Adjacent words keep room for both keylines, the depth and the swing: at the swing's widest the two words' near sides
+  // (perspective included) take up to 0.28 em of the gap, and 0.15 em stays clear between them.
+  const heroGapEm = 0.43;
   const heroWidth = hero.reduce((sum, at) => sum + at100(texts[at]!), 0) + 100 * heroGapEm * Math.max(0, hero.length - 1);
   const heroRoom = fitColumn * 0.97;
   const heroCap = laned ? Math.min(heroCapNatural, (0.3 * (bounds.y2 - bounds.y1)) / space.u) : heroCapNatural;

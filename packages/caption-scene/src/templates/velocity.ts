@@ -384,7 +384,8 @@ function buildCue(cue: SceneCue, input: SceneInput, cueNumber: number): Piece[] 
       } satisfies ShapePiece);
     });
   }
-  return clampToSafeArea(pieces, space.safe, input.measure);
+  // The skid and the lean peak between 16 ms samples: the clamp samples every 4 ms.
+  return clampToSafeArea(pieces, space.safe, input.measure, 4);
 }
 
 export const velocityProgram: SceneProgram = {

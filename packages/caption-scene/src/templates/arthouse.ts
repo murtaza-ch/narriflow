@@ -4,7 +4,7 @@ import { sampleFrames } from "../frames";
 import type { SceneCue, SceneInput, SceneProgram } from "../input";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
 import { clampToSafeArea, cueDirection, fitScale, greedyRows, lastSpokenMs, rowVisualOrder, sceneSpace } from "../layout";
-import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX } from "../scene";
+import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX, sceneBoundsOver } from "../scene";
 
 /**
  * Arthouse (`samples/templates/m13-cinema.js`): indie-film title cards as captions. Tight condensed caps (Big Shoulders
@@ -128,7 +128,7 @@ interface Row {
   below: number;
 }
 
-function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; plain: number }, input: SceneInput): Piece[] {
+function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; plain: number }, input: SceneInput, fit = 1): Piece[] {
   const space = sceneSpace(input, CENTER_Y);
   const { u, safe } = space;
   const rtl = cueDirection(cue) === "rtl";
@@ -223,6 +223,10 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     const k = Math.min(safeW / e.w, safeH / e.h);
     if (k >= 1) break;
     size *= k * 0.99;
+    laid = layout(size);
+  }
+  if (fit < 1) {
+    size *= fit;
     laid = layout(size);
   }
   const { rows } = laid;
@@ -431,9 +435,36 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
   return clampToSafeArea(pieces, { x1: safe.x1 + margin, y1: safe.y1 + margin, x2: safe.x2 - margin, y2: safe.y2 - margin }, input.measure);
 }
 
+/**
+ * A cue fitted to the safe area by what it draws: the estimate in `buildCue` counts the card's tilt but not each word's own
+ * turn and shear, so a cue whose drawing is still wider or taller than the safe area (less the clamp's margin) is built again
+ * smaller.
+ */
+function fittedCue(cue: SceneCue, cueNumber: number, counters: { hero: number; plain: number }, input: SceneInput): Piece[] {
+  const start = { ...counters };
+  const { u, safe } = sceneSpace(input, CENTER_Y);
+  const room = { w: safe.x2 - safe.x1 - 12 * u, h: safe.y2 - safe.y1 - 12 * u };
+  let fit = 1;
+  let pieces = buildCue(cue, cueNumber, counters, input);
+  for (let tries = 0; tries < 3; tries++) {
+    const from = Math.min(...pieces.map((piece) => piece.fromMs));
+    const to = Math.max(...pieces.map((piece) => piece.toMs));
+    const times: number[] = [];
+    for (let ms = from; ms < to; ms += 4) times.push(ms);
+    const drawn = sceneBoundsOver(pieces, times, input.measure);
+    if (!drawn) break;
+    const k = Math.min(room.w / (drawn.x2 - drawn.x1), room.h / (drawn.y2 - drawn.y1));
+    if (k >= 1) break;
+    fit *= k * 0.99;
+    Object.assign(counters, start);
+    pieces = buildCue(cue, cueNumber, counters, input, fit);
+  }
+  return pieces;
+}
+
 export const arthouseProgram: SceneProgram = {
   build(input) {
     const counters = { hero: 0, plain: 0 };
-    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : buildCue(cue, number, counters, input))) };
+    return { pieces: input.cues.flatMap((cue, number) => (cue.words.length === 0 ? [] : fittedCue(cue, number, counters, input))) };
   },
 };

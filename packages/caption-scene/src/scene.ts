@@ -364,17 +364,18 @@ function restBox(piece: Piece, measure: Measure): Box {
 }
 
 /**
- * Where the piece's drawing sits on the canvas at `ms`: its rest box moved to the pivot, scaled
- * and turned about it (perspective ignored), cut to its clip. Null when it is not visible or the
- * clip leaves nothing. A bound for the selection box and the safe-area shift, not a render.
+ * Where the piece's drawing sits on the canvas at `ms`: its rest box moved to the pivot and posed
+ * about it as the renderers pose it (scale, shear X, rotate Z, rotate Y, rotate X with the shared
+ * perspective), cut to its clip. Null when it is not visible or the clip leaves nothing. A bound
+ * for the selection box and the safe-area shift, not a render.
  */
 export function pieceBounds(piece: Piece, ms: number, measure: Measure): Box | null {
   return boundsWith(piece, ms, measure, kf);
 }
 
 /** The geometry tracks `pieceBounds` reads, by slot (a sampler keeps one keyframe cursor per slot). */
-const SLOT = { o: 0, clipX1: 1, clipY1: 2, clipX2: 3, clipY2: 4, x: 5, y: 6, sx: 7, sy: 8, rz: 9 } as const;
-const SLOTS = 10;
+const SLOT = { o: 0, clipX1: 1, clipY1: 2, clipX2: 3, clipY2: 4, x: 5, y: 6, sx: 7, sy: 8, rz: 9, rx: 10, ry: 11, skx: 12 } as const;
+const SLOTS = 13;
 type Read = (t: number, frames: Frames, slot: number) => number;
 
 /** `pieceBounds` of one piece sampled in time order (`pieceBoundsSampler`). */
@@ -426,7 +427,7 @@ export function pieceBoundsSampler(piece: Piece, measure: Measure): PieceBoundsS
 
 function boundsWith(piece: Piece, ms: number, measure: Measure, read: Read): Box | null {
   // The geometry part of `evaluatePiece`, the same numbers: fits and safe-area shifts sample bounds
-  // thousands of times per build, and colour, blur and the 3D turns do not move the box.
+  // thousands of times per build, and colour and blur do not move the box.
   if (ms < piece.fromMs || ms >= piece.toMs) return null;
   const { track } = piece;
   if (track.o && read(ms, track.o, SLOT.o) <= 0) return null;
@@ -444,23 +445,12 @@ function boundsWith(piece: Piece, ms: number, measure: Measure, read: Read): Box
   };
   const local = pieceLocalBox(piece, measure);
   const origin = piece.origin ?? { dx: 0, dy: 0 };
-  const angle = (pose.rz * Math.PI) / 180;
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  // The four corners relative to the pivot, scaled, then turned (written out: this runs per sample).
-  const left = (local.x1 - origin.dx) * pose.sx;
-  const right = (local.x2 - origin.dx) * pose.sx;
-  const top = (local.y1 - origin.dy) * pose.sy;
-  const bottom = (local.y2 - origin.dy) * pose.sy;
-  const ax = pose.x + left * cos - top * sin;
-  const ay = pose.y + left * sin + top * cos;
-  const bx = pose.x + right * cos - top * sin;
-  const by = pose.y + right * sin + top * cos;
-  const cx = pose.x + right * cos - bottom * sin;
-  const cy = pose.y + right * sin + bottom * cos;
-  const dx = pose.x + left * cos - bottom * sin;
-  const dy = pose.y + left * sin + bottom * cos;
-  let box: Box = { x1: Math.min(ax, bx, cx, dx), y1: Math.min(ay, by, cy, dy), x2: Math.max(ax, bx, cx, dx), y2: Math.max(ay, by, cy, dy) };
+  // An image is only moved, scaled and faded (`IMAGE_TRACK_KEYS`).
+  const turns = piece.kind !== "image";
+  const rx = turns && track.rx ? read(ms, track.rx, SLOT.rx) : 0;
+  const ry = turns && track.ry ? read(ms, track.ry, SLOT.ry) : 0;
+  const skx = turns && track.skx ? read(ms, track.skx, SLOT.skx) : 0;
+  let box = posedBox(pose.x, pose.y, (local.x1 - origin.dx) * pose.sx, (local.y1 - origin.dy) * pose.sy, (local.x2 - origin.dx) * pose.sx, (local.y2 - origin.dy) * pose.sy, pose.rz, rx, ry, skx);
   if (pose.clip && !pose.clip.inverse) {
     const path = pose.clip.radius === undefined ? undefined : roundedClipPath(pose);
     if (path?.length === 0) return null;
@@ -474,6 +464,66 @@ function boundsWith(piece: Piece, ms: number, measure: Measure, read: Read): Box
     if (box.x2 <= box.x1 || box.y2 <= box.y1) return null;
   }
   return box;
+}
+
+const RADIANS = Math.PI / 180;
+
+/**
+ * The canvas box of a scaled rest box (`left`..`right`, `top`..`bottom` from the pivot at `x, y`) under shear X, rotate Z,
+ * rotate Y and rotate X with the shared perspective, the model's order. Each map takes a rectangle to a quadrilateral whose
+ * corners are the four corners' images (the projection keeps lines straight while every corner is in front of the camera),
+ * so the box of the four is the box of the drawing. Written out: this runs per sample.
+ */
+function posedBox(x: number, y: number, left: number, top: number, right: number, bottom: number, rz: number, rx: number, ry: number, skx: number): Box {
+  const angle = (rz * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // CSS `skewX`, after the scale: a point's x leans by its scaled y.
+  const lean = skx === 0 ? 0 : Math.tan(skx * RADIANS);
+  const ax = lean === 0 ? left : left + lean * top;
+  const bx = lean === 0 ? right : right + lean * top;
+  const cx = lean === 0 ? right : right + lean * bottom;
+  const dx = lean === 0 ? left : left + lean * bottom;
+  if (rx === 0 && ry === 0) {
+    const pax = x + ax * cos - top * sin;
+    const pay = y + ax * sin + top * cos;
+    const pbx = x + bx * cos - top * sin;
+    const pby = y + bx * sin + top * cos;
+    const pcx = x + cx * cos - bottom * sin;
+    const pcy = y + cx * sin + bottom * cos;
+    const pdx = x + dx * cos - bottom * sin;
+    const pdy = y + dx * sin + bottom * cos;
+    return { x1: Math.min(pax, pbx, pcx, pdx), y1: Math.min(pay, pby, pcy, pdy), x2: Math.max(pax, pbx, pcx, pdx), y2: Math.max(pay, pby, pcy, pdy) };
+  }
+  const cosY = Math.cos(ry * RADIANS);
+  const sinY = Math.sin(ry * RADIANS);
+  const cosX = Math.cos(rx * RADIANS);
+  const sinX = Math.sin(rx * RADIANS);
+  let x1 = Number.POSITIVE_INFINITY;
+  let y1 = Number.POSITIVE_INFINITY;
+  let x2 = Number.NEGATIVE_INFINITY;
+  let y2 = Number.NEGATIVE_INFINITY;
+  const corner = (px: number, py: number) => {
+    const tx = px * cos - py * sin;
+    const ty = px * sin + py * cos;
+    // CSS rotateY then rotateX (z toward the viewer), then perspective about the pivot. A corner at or behind the camera
+    // has no image; it is held just in front of it (no template turns a piece that far).
+    const z = -tx * sinY;
+    const turnedY = ty * cosX - z * sinX;
+    const depth = ty * sinX + z * cosX;
+    const scale = SCENE_PERSPECTIVE_PX / Math.max(SCENE_PERSPECTIVE_PX - depth, 1);
+    const sx = tx * cosY * scale;
+    const sy = turnedY * scale;
+    if (sx < x1) x1 = sx;
+    if (sx > x2) x2 = sx;
+    if (sy < y1) y1 = sy;
+    if (sy > y2) y2 = sy;
+  };
+  corner(ax, top);
+  corner(bx, top);
+  corner(cx, bottom);
+  corner(dx, bottom);
+  return { x1: x + x1, y1: y + y1, x2: x + x2, y2: y + y2 };
 }
 
 /** Union of the boxes of `pieces` visible at `ms` (only the pieces live then are looked at). */

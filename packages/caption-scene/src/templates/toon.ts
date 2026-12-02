@@ -113,6 +113,8 @@ const DROP_X = 0.045;
 const DROP_Y = 0.06;
 /** Space each side of a word, em of that word; clear gap between rows' painted edges, em of the larger row. */
 const GAP_EM = 0.13;
+/** More space each side for the slant: a slanted word's box, as the shared bounds measure it, leans past its upright box, em. */
+const LEAN_GAP = 0.03;
 const ROW_GAP = 0.12;
 /** The pop's spring overshoots the rest height by up to this share about the seam; rows keep room for it. */
 const POP_ROOM = 0.1;
@@ -376,7 +378,7 @@ export const toonProgram = galleryScene(
       return m.advance >= JOINED_SMALL.advance && m.inkBottom - m.inkTop >= JOINED_SMALL.ink;
     };
     /** Clear space each side of a word; joined scripts overhang their advance, so they keep a little more. */
-    const sideGap = (item: { readonly text: string; readonly size: number }) => (GAP_EM + (JOINED.test(item.text) ? JOINED_GAP : 0)) * item.size;
+    const sideGap = (item: { readonly text: string; readonly size: number }) => (GAP_EM + LEAN_GAP + (JOINED.test(item.text) ? JOINED_GAP : 0)) * item.size;
 
     // Columns, sample px: the sample's, or what the lane leaves (the key word keeps room for the ribbon each side). A word
     // that has to break uses the whole lane.
