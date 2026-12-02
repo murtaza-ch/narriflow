@@ -167,6 +167,36 @@ describe("headshot layout", () => {
     expect(x(1, 1)).toBeLessThan(x(1, 2));
   });
 
+  test("small words in Arabic script are drawn solid (Nastaliq cannot carry a rim); Latin and Devanagari small words stay hollow", () => {
+    const urdu = build(["تو:m یہ:m ہے:m", "یہ:m Studio:m بہت:h@600"], "ur");
+    for (const face of faces(urdu.pieces)) {
+      if (/\p{Script=Arabic}/u.test(face.text)) expect(face.fillAlpha, `${face.id} ${face.text}`).toBeUndefined();
+    }
+    expect((byId(urdu.pieces, "headshot:1:w1") as TextPiece).fillAlpha).toBe(0);
+    for (const cue of urdu.cues) checkCue(urdu.pieces, cue);
+    const hindi = build(["और:m अगर:b इसे:m सीधा:h@400"], "hi");
+    expect((byId(hindi.pieces, "headshot:0:w0") as TextPiece).fillAlpha).toBe(0);
+  });
+
+  test("with the crosshair hidden the key-word cue drops the reticle's column, centres in the lane and flashes no hit marker", () => {
+    const { cues } = demoCues(HEADSHOT_DEMO);
+    for (const fps of [24, 30, 60]) {
+      const built = headshotProgram.build(input(cues, { fps, hidden: ["reticle"] })).pieces;
+      expect(built.filter((piece) => piece.element !== undefined)).toEqual([]);
+      for (const cue of cues) {
+        const t = settled(cue);
+        const boxes = faces(built, cue.index).map((face) => box(face, t)!);
+        const span = { x1: Math.min(...boxes.map((b) => b.x1)), x2: Math.max(...boxes.map((b) => b.x2)) };
+        expect(Math.abs((span.x1 + span.x2) / 2 - 540), `cue ${cue.index} centred at ${fps} fps`).toBeLessThan(4);
+        checkCue(built, cue);
+      }
+      // The key word still shakes after its onset.
+      const head = byId(built, "headshot:0:w3");
+      const xs = exportFrameTimes(head.fromMs, head.toMs, fps).map((t) => evaluatePiece(head, t).x);
+      expect(new Set(xs.map((x) => x.toFixed(2))).size).toBeGreaterThan(3);
+    }
+  });
+
   test("mixed Latin and digits, accented Latin (NFC and NFD alike) and the edge demos stay apart inside the band", () => {
     const { cues, pieces } = build(["we:m shipped:b 384:b episodes:h@420", "café:b crème:b brûlée:h@400 déjà:b"]);
     for (const cue of cues) checkCue(pieces, cue);
@@ -451,6 +481,16 @@ describe("headshot real speech", () => {
           const end = markers(built, cue, "ret")[0]!.toMs;
           return exportFrameTimes(exportFrameAtOrAfter(word.startMs, fps), end, fps).length >= Math.ceil((166 * Math.min(fps, 60)) / 1000);
         });
+        // Every drawn hit pops from 1.35 on its first painted frame and is still settling on its second.
+        const hits = built.filter((piece) => /:w\d+hit$/.test(piece.id));
+        const popped = hits.filter((hitPiece) => {
+          const [f0, f1] = exportFrameTimes(hitPiece.fromMs, hitPiece.toMs, fps);
+          const s0 = evaluatePiece(hitPiece, f0!).sx;
+          const s1 = evaluatePiece(hitPiece, f1!).sx;
+          return Math.abs(s0 - 1.35) < 1e-6 && s1 < s0 && s1 > 1;
+        });
+        console.log(`headshot ${language} ${fps} fps: pops ${popped.length}/${hits.length}`);
+        expect(popped.length).toBe(hits.length);
         console.log(`headshot ${language} ${fps} fps: reticle ${locked.length}/${heroCues.length}, hit ${hit.length}/${heroCues.length} (${roomy.length} with 167 ms after the key word)`);
         expect(locked).toEqual(heroCues);
         expect(hit).toEqual(roomy);

@@ -52,12 +52,18 @@ import { galleryScene } from "./gallery-layout";
  * - **Shake and hit on painted frames.** The key word's ±7 px shake steps on export frames at the render's rate. The reticle
  *   and the hit marker are filled shapes (ring, butt-ended ticks, centre dot, four diagonal strokes) with a dark rim drawn as
  *   a wider copy underneath, as in the sample; the centre dot gets the same rim.
- * - **Hollow words** are a white rim piece (outside the glyph, 0.04 em) over a copy with the smoked interior and the dark
- *   edge, so a Scene Look outline never leaves a dark word on footage. A word that paints once keeps that copy as a word part.
+ * - **Hollow words** are a white rim piece over a copy with the smoked interior and the dark edge, so a Scene Look outline
+ *   never leaves a dark word on footage. libass draws a rim only outside the glyph, so it is 0.06 em wide (the sample's
+ *   stroke is 0.06 em centred on the outline) over a 0.08 em edge, which keeps the sample's 0.02 em of dark outside it and
+ *   lands within 5% of the sample's white. A word that paints once keeps that copy as a word part.
+ * - **Hidden crosshair.** With the Scene Look's crosshair off, the cue drops the reticle's column and centres like a cue
+ *   without a key word, and the hit marker goes with it (it would flash alone); the key word keeps its size and shake.
  * - **Long words and other scripts.** Text is capitalised for the cue's language, composed (NFC). A word too wide shrinks to a
  *   floor (64 / 56 / 96 px); below it a Latin, Greek, Cyrillic or CJK word breaks at grapheme clusters into the fewest even
- *   parts, one row each (at most 8); a joined script never breaks, it shrinks. Right to left, rows run right to left, the
- *   column aligns right, the reticle sits at the key word's left and slides and spins mirrored.
+ *   parts, one row each (at most 8); a joined script never breaks, it shrinks. Small words in Arabic script are drawn solid:
+ *   Nastaliq's thin strokes cannot carry a rim at 80 px and read as grey marks at phone size (Devanagari's can). Right to
+ *   left, rows run right to left, the column aligns right, the reticle sits at the key word's left and slides and spins
+ *   mirrored.
  * - **Colours as received.** Words and the reticle take the primary, the hit marker the highlight, each kept at 3:1 on the
  *   accent (the dark edge and every rim), else the style's own colour; if an ink still fails on the user's edge, the edge
  *   resets to the style's own and both inks are chosen again. The hollow interior is cut back until the rim reads on it at 3:1.
@@ -97,8 +103,8 @@ const CAP = 0.7;
 
 /** The dark edge outside the glyph (the sample's 0.1 em centred stroke), the hollow rim and the edge under it, em. */
 const EDGE_EM = 0.05;
-const RIM_EM = 0.04;
-const HOLLOW_EDGE_EM = 0.06;
+const RIM_EM = 0.06;
+const HOLLOW_EDGE_EM = 0.08;
 /** The hollow interior: the edge seen through the sample's 32% white fill. */
 const HOLLOW_TINT = 0.32;
 /** The soft drop under every word (the sample's `0 0.04em 0.1em rgba(0,0,0,.6)`), em; blur as a Gaussian sigma. */
@@ -132,6 +138,8 @@ export const HEADSHOT_CAPABILITIES: SceneCapabilities = {
   colours: { primary: "Words and crosshair", highlight: "Hit marker", accent: "Dark edge" },
 };
 
+/** Nastaliq strokes are too thin to carry a rim at body size: small words in Arabic script are drawn solid. */
+const ARABIC = /\p{Script=Arabic}/u;
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
 
 type Kind = "solo" | "support" | "hero";
@@ -305,7 +313,7 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
   const make = (w: number, part: number, parts: number, text: string, kind: Kind, size: number): Item => {
     const m = metric(text);
     return {
-      word: w, part, parts, text, kind, hollow: kind !== "hero" && words[w]!.role === "minor", size,
+      word: w, part, parts, text, kind, hollow: kind !== "hero" && words[w]!.role === "minor" && !ARABIC.test(texts[w]!), size,
       adv: (m.advance * size) / 100, inkTop: (m.inkTop * size) / 100, inkBottom: (m.inkBottom * size) / 100,
     };
   };
@@ -335,9 +343,12 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
   };
 
   // ---- Sizes and rows. ----
+  // With the crosshair hidden its column is not reserved: the cue centres like one without a key word, and no hit marker flashes.
+  const reticleOn = !ELEMENTS.hidden(input, "reticle");
   /** Room for key word text beside the reticle: the resting block within the column, and with the key word's jolt and the
    * reticle's slide (its box turned and scaled) within the lane. */
   const heroRoom = (size: number, spin: boolean) => {
+    if (!reticleOn) return Math.min(column, laneWidth - 8 - 2 * jolt(size));
     const R0 = radiusOf(size);
     const g = gapOf(size);
     return Math.min(column, laneWidth - 8 - jolt(size) - slideRoom(R0, g, spin).right) - g - 2 * RET.half * R0;
@@ -430,15 +441,15 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
   const { items, rows, colW } = plan;
   const targetItems = items.filter((it) => it.word === target);
   const targetLast = targetItems.at(-1);
-  const R = targetLast ? radiusOf(targetLast.size) : 0;
-  const gap = targetLast ? gapOf(targetLast.size) : 0;
+  const R = targetLast && reticleOn ? radiusOf(targetLast.size) : 0;
+  const gap = targetLast && reticleOn ? gapOf(targetLast.size) : 0;
 
   // ---- Placement, sample px relative to the block's centre: x across, y the baseline. ----
   // The resting block (text column, gap, reticle) is centred, then moved away from the reticle as far as its slide needs.
   const blockW = target < 0 ? 0 : colW + gap + 2 * RET.half * R;
-  const slideRight = targetLast ? slideRoom(R, gap, plan.spin).right : 0;
+  const slideRight = targetLast && reticleOn ? slideRoom(R, gap, plan.spin).right : 0;
   const lane = laneWidth - 8;
-  const shift = targetLast ? Math.max(0, Math.min(blockW / 2 + slideRight - lane / 2, lane / 2 - blockW / 2 - jolt(targetLast.size))) : 0;
+  const shift = targetLast && reticleOn ? Math.max(0, Math.min(blockW / 2 + slideRight - lane / 2, lane / 2 - blockW / 2 - jolt(targetLast.size))) : 0;
   const reticleX = side * (blockW / 2 - RET.half * R - shift);
   const colLeft = (rtl ? -blockW / 2 + 2 * RET.half * R + gap : -blockW / 2) - side * shift;
   const colRight = colLeft + colW;
@@ -459,7 +470,7 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
     const widths = order.map((i) => row[i]!.adv + 2 * HOLLOW_EDGE_EM * row[i]!.size);
     const width = widths.reduce((sum, w) => sum + w, 0) + wordGap * (order.length - 1);
     // A cue without a key word centres its rows; with one, every row aligns on the reticle's side, so text and reticle lock as one block.
-    let x = target < 0 ? -width / 2 : rtl ? colLeft : colRight - width;
+    let x = target < 0 || !reticleOn ? -width / 2 : rtl ? colLeft : colRight - width;
     order.forEach((i, k) => {
       pos.set(row[i]!, { x: x + widths[k]! / 2, y });
       x += widths[k]! + wordGap;
@@ -556,7 +567,7 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
   });
 
   // ---- The reticle and the hit marker. ----
-  if (lock && targetLast) {
+  if (lock && targetLast && reticleOn) {
     const at = pos.get(targetLast)!;
     const centreY = at.y + (Math.min(targetLast.inkTop, -CAP * targetLast.size) + targetLast.inkBottom) / 2;
     const [cx, cy] = world({ x: reticleX, y: centreY });
@@ -619,8 +630,10 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
     );
     if (lock.hitOn) {
       const { hitAt, hitEnd } = lock;
-      const pop: Frames = paintedFrameCount(hitAt, hitAt + HIT.popMs, fps) >= 2 ? [[hitAt, HIT.pop], [hitAt + HIT.popMs, 1, "out"]] : [[hitAt, 1]];
-      const popFrames = pop.length > 1 ? sampleFrames((t) => kf(t, pop), [hitAt, hitAt + HIT.popMs], 0.01, { range: [hitAt, hitEnd], simplify: true }) : pop;
+      // The pop starts on the hit's first painted frame, so two frames fall inside its 60 ms at every rate.
+      const popAt = exportFrameAtOrAfter(hitAt, fps);
+      const pop: Frames = [[popAt, HIT.pop], [popAt + HIT.popMs, 1, "out"]];
+      const popFrames = sampleFrames((t) => kf(t, pop), [popAt, popAt + HIT.popMs], 0.01, { range: [hitAt, hitEnd], simplify: true });
       const hitTrack: Track = { x: [[hitAt, cx]], y: [[hitAt, cy]], sx: popFrames, sy: popFrames };
       pieces.push(
         shape("hit0", 7, hitPath(Rpx, HIT.rim * Rpx), edge, hitAt, hitEnd, hitTrack, "hit"),
