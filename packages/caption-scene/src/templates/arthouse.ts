@@ -430,9 +430,9 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     }
   }
 
-  // The clamp samples every 16 ms and the key word's spring peaks between samples: keep a few px inside the safe area.
+  // The fringe's short spring can peak between 16 ms samples. Match the fit pass's 4 ms sampling and keep a small inset.
   const margin = 6 * u;
-  return clampToSafeArea(pieces, { x1: safe.x1 + margin, y1: safe.y1 + margin, x2: safe.x2 - margin, y2: safe.y2 - margin }, input.measure);
+  return clampToSafeArea(pieces, { x1: safe.x1 + margin, y1: safe.y1 + margin, x2: safe.x2 - margin, y2: safe.y2 - margin }, input.measure, 4);
 }
 
 /**

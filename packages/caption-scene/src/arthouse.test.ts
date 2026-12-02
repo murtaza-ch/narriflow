@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { demoCues, parseDemoScript, sceneEdgeDemo } from "./demo";
+import { exportFrameTimes } from "./frame-grid";
 import type { SceneCue } from "./input";
 import { type Piece, type TextPiece, evaluatePiece, sceneBoundsAt } from "./scene";
 import { ARTHOUSE_DEMO, arthouseHash, arthouseProgram, arthouseSize } from "./templates/arthouse";
@@ -214,6 +215,21 @@ describe("Arthouse in other languages and frames", () => {
           expect(box.y1).toBeGreaterThanOrEqual(0.05 * canvas.height - 1);
           expect(box.y2).toBeLessThanOrEqual(0.95 * canvas.height + 1);
         }
+      }
+    }
+  });
+
+  test("a no-hero fringe stays safe on export frames between the clamp's former 16 ms samples", () => {
+    const cues = sceneEdgeDemo("no-hero").cues;
+    for (const fps of [24, 25, 30, 60]) {
+      const pieces = arthouseProgram.build(sceneInput(cues, { fps })).pieces;
+      for (const t of exportFrameTimes(0, Math.max(...pieces.map((piece) => piece.toMs)), fps)) {
+        const box = sceneBoundsAt(pieces, t, fakeMeasure);
+        if (!box) continue;
+        expect(box.x1, `${fps} fps at ${t} ms`).toBeGreaterThanOrEqual(53);
+        expect(box.x2, `${fps} fps at ${t} ms`).toBeLessThanOrEqual(1027);
+        expect(box.y1).toBeGreaterThanOrEqual(95);
+        expect(box.y2).toBeLessThanOrEqual(1825);
       }
     }
   });
