@@ -5,6 +5,7 @@ import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { realFixtureCues } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type ShapePiece, type TextPiece } from "./scene";
+import { captionColourContrast } from "@narriflow/validators";
 import { CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
 import { fakeMeasure, sceneInput } from "./test-support";
 
@@ -282,6 +283,18 @@ describe("controller colours", () => {
     expect((face(pieces, "controller:0:bar2") as ShapePiece).fill!.colour).toBe("#C2185B");
     expect((face(pieces, "controller:0:w2fill") as TextPiece).fill).toBe("#C2185B");
     expect((face(pieces, "controller:0:glyph") as ShapePiece).fill!.colour).toBe("#C2185B");
+  });
+
+  test("bar words read as drawn with the bar shown and hidden, when the blue and the edge are validated apart (#555555 words, #FFFFFF edge)", () => {
+    const colours = { primary: "#555555", highlight: "#555555", accent: "#FFFFFF", shadow: "#000000" };
+    for (const hidden of [[], ["bar"]]) {
+      const { pieces } = build(["one:b more:b round:h@400 now:b"], undefined, { colours, hidden });
+      const now = face(pieces, "controller:0:w3") as TextPiece;
+      const plate = pieces.find((piece) => piece.id === "controller:0:bar2") as ShapePiece;
+      const ground = hidden.length ? now.stroke!.colour : plate.fill!.colour;
+      expect(captionColourContrast(now.fill, ground), `${now.fill} on ${ground} (bar ${hidden.length ? "hidden" : "shown"})`).toBeGreaterThanOrEqual(3);
+      if (hidden.length) expect(now.fill).toBe("#555555");
+    }
   });
 
   test("without the bar, its words take the grotesk edge and shadow", () => {

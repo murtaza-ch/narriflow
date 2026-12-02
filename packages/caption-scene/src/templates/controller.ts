@@ -634,7 +634,8 @@ export const controllerProgram = galleryScene("controller", ANCHOR, (ctx) => {
       const plateBottom = Y(row.top + row.above + row.below);
       pieces.push({
         id, kind: "text", z: 6, fromMs: from, toMs: to, text: cell.text, face: cell.style.face, sizePx: size, letterSpacingEm: cell.style.spacing,
-        fill: bar ? light : ink, anchor: "baseline-center", language: cue.language,
+        // `light` is checked against the blue only: without the bar a word takes the ordinary pair checked against its edge.
+        fill: bar && !barHidden ? light : ink, anchor: "baseline-center", language: cue.language,
         ...(edged ? { stroke: { widthPx: EDGE * size, colour: edge }, shadows: [{ dx: 0, dy: SHADOW_DY * size, blur: SHADOW_BLUR * size, colour: SHADOW, alpha: SHADOW_ALPHA }] } : {}),
         // A bar word rises from inside its plate: cut at the plate's bottom while it travels.
         ...(bar && !barHidden && motion ? { clip: { x1: [[from, far.x1]], x2: [[from, far.x2]], y1: [[from, far.y1]], y2: [[from, plateBottom]] } } : {}),
