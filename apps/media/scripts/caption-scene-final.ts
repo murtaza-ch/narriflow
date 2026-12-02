@@ -111,6 +111,7 @@ export const MOMENTS: Record<string, number[]> = {
   rift: [300, 833, 900, 1600, 1867, 5900, 7400],
   alloy: [167, 1033, 1700, 1733, 3600, 5833, 7400],
   overdrive: [267, 1067, 1267, 1833, 2900, 5667, 6900],
+  filament: [267, 1533, 2333, 2733, 3133, 5100, 7500],
 };
 
 const out = new URL("../../../.scratch/motion-captions/out/final", import.meta.url).pathname;
