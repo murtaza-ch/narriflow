@@ -115,6 +115,7 @@ export const MOMENTS: Record<string, number[]> = {
   filament: [267, 1533, 2333, 2733, 3133, 5100, 7500],
   ruckus: [100, 1197, 1432, 1867, 3428, 5681, 7600],
   fracture: [267, 800, 1100, 1833, 4067, 6200, 7400],
+  prism: [233, 2167, 2300, 2600, 2967, 5467, 6700],
 };
 
 const out = new URL("../../../.scratch/motion-captions/out/final", import.meta.url).pathname;

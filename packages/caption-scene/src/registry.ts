@@ -115,7 +115,7 @@ import { POPOUT_CAPABILITIES, POPOUT_DEMO, popoutProgram } from "./templates/pop
 import { FILAMENT_CAPABILITIES, FILAMENT_DEMO, filamentProgram } from "./templates/filament";
 import { FRACTURE_CAPABILITIES, FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
 import { RUCKUS_CAPABILITIES, RUCKUS_DEMO, ruckusProgram } from "./templates/ruckus";
-import { PRISM_DEMO, prismProgram } from "./templates/prism";
+import { PRISM_CAPABILITIES, PRISM_DEMO, prismProgram } from "./templates/prism";
 
 /** One Scene Style: the program that draws it, the sample script its thumbnail and fixtures play, and its Scene Look capabilities. */
 export interface SceneDefinition {
@@ -234,7 +234,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   filament: { program: filamentProgram, demo: FILAMENT_DEMO, capabilities: FILAMENT_CAPABILITIES },
   fracture: { program: fractureProgram, demo: FRACTURE_DEMO, capabilities: FRACTURE_CAPABILITIES },
   ruckus: { program: ruckusProgram, demo: RUCKUS_DEMO, capabilities: RUCKUS_CAPABILITIES },
-  prism: { program: prismProgram, demo: PRISM_DEMO },
+  prism: { program: prismProgram, demo: PRISM_DEMO, capabilities: PRISM_CAPABILITIES },
 };
 
 /** The cues a program may see: no word without text, no cue without words (the planner never makes them; a template would write NaN for one). */
