@@ -323,12 +323,15 @@ export function FloatingToolbar({ rootRef, boundsRef, frame, label = "Text", chi
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const [compact, setCompact] = useState(false);
   const [tick, setTick] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the toolbar mounts with its canvas and preview, so their elements are read once.
   useEffect(() => {
     const bump = () => setTick((value) => value + 1);
     window.addEventListener("resize", bump);
     window.addEventListener("scroll", bump, true);
+    // The preview reflows without a window resize (a side panel opening or closing re-centres the
+    // canvas), so watch the canvas and the preview bounds too, not just the toolbar itself.
     const observer = new ResizeObserver(bump);
-    if (toolbarRef.current) observer.observe(toolbarRef.current);
+    for (const element of [toolbarRef.current, rootRef.current, boundsRef?.current]) if (element) observer.observe(element);
     return () => {
       window.removeEventListener("resize", bump);
       window.removeEventListener("scroll", bump, true);
