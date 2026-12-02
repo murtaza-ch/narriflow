@@ -41,8 +41,9 @@ mock.module("../motion-graphic-scene", () => ({
     reachCalls.push({ cuts: input.cuts, fps: input.fps });
     return captionsMeasurable ? captionReachBand(input, { scene: () => null, block: () => null }) : null;
   },
-  motionGraphicPrograms: { peek: () => null, load: async () => ({}) },
-  // Programs not loaded: a selection seeks to the graphic's first visible frame (the settled hold has its own suite).
+  // Programs loaded but no hold computed: a paused selection seeks to the graphic's first visible frame at once (the
+  // settled hold, and the wait for the programs, have their own suite in `motion-graphic-hold.test.ts`).
+  motionGraphicPrograms: { peek: () => ({}), load: async () => ({}) },
   motionGraphicHoldNow: () => null,
   motionGraphicRestBoxNow: (graphic: StudioMotionGraphic, canvas: { width: number; height: number }) =>
     restBoxes ? { x1: 0, x2: canvas.width, y1: ((graphic.centerY - 10) / 100) * canvas.height, y2: ((graphic.centerY + 10) / 100) * canvas.height } : null,

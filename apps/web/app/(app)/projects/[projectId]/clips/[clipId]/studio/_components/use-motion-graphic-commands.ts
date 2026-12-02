@@ -7,7 +7,7 @@
  * and its caller ends the burst with `endCoalesce()` (a field's blur, a picker's release, a pointer up).
  */
 
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamily, type VisualAssetReference, clipAspectRatioOptions, findMotionGraphicFamily, findMotionGraphicTemplate } from "@narriflow/validators";
 import { platformSafeBand } from "@/lib/platform-safe-zones";
@@ -15,8 +15,8 @@ import { useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fon
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
-import { motionGraphicHoldSeek } from "./motion-graphic-hold";
-import { captionReachNow, motionGraphicHoldNow, motionGraphicRestBoxNow } from "./motion-graphic-scene";
+import { createMotionGraphicSettle, motionGraphicHoldSeek } from "./motion-graphic-hold";
+import { captionReachNow, motionGraphicHoldNow, motionGraphicPrograms, motionGraphicRestBoxNow } from "./motion-graphic-scene";
 import {
   MAX_MOTION_GRAPHICS,
   type MotionGraphicPatch,
@@ -95,21 +95,42 @@ export function useMotionGraphicCommands() {
     [setStudioEdits],
   );
 
+  // A paused selection's settled seek waits for the family programs the first time (`createMotionGraphicSettle`); it is
+  // dropped once its graphic is no longer selected, playback starts or the graphic is deleted.
+  const [settle] = useState(createMotionGraphicSettle);
+  useLayoutEffect(() => settle.keep(selectedMotionGraphicId, isPlaying, graphics), [settle, selectedMotionGraphicId, isPlaying, graphics]);
+  useLayoutEffect(() => settle.cancel, [settle]);
+
   /**
    * Brings the graphic on screen. Paused, the playhead moves into its settled hold (`motionGraphicHoldNow`) unless it is
    * already there, so a selection never frames an empty canvas: every graphic starts hidden, its intro beginning at its
-   * first frame. While playing, or before the programs have loaded, it seeks to the graphic's first visible frame unless
-   * the playhead already shows it (inserted scenes hide it).
+   * first frame. Before the programs have loaded, that seek waits for them (and is dropped if the user seeks, plays or
+   * selects something else meanwhile). While playing, or when no hold can be computed, it seeks to the graphic's first
+   * visible frame unless the playhead already shows it (inserted scenes hide it).
    */
   const show = useCallback(
     (graphic: StudioMotionGraphic) => {
       const visible = baseEditedRangeToComposite(graphic.startSec, graphic.endSec);
       const playhead = playbackClock.getSnapshot();
-      const hold = isPlaying ? null : motionGraphicHoldNow(graphic, visible, canvasOf(aspectRatio));
-      const target = hold ? motionGraphicHoldSeek(hold, playhead) : textLayerSeekTarget(visible, playhead);
-      if (target !== null) seekTo(target);
+      if (isPlaying) {
+        settle.cancel();
+        const target = textLayerSeekTarget(visible, playhead);
+        if (target !== null) seekTo(target);
+        return;
+      }
+      const canvas = canvasOf(aspectRatio);
+      settle.request({
+        id: graphic.id,
+        programs: motionGraphicPrograms,
+        clock: playbackClock,
+        seekTo,
+        target: (programs) => {
+          const hold = programs ? motionGraphicHoldNow(graphic, visible, canvas, programs) : null;
+          return hold ? motionGraphicHoldSeek(hold, playhead) : textLayerSeekTarget(visible, playhead);
+        },
+      });
     },
-    [baseEditedRangeToComposite, playbackClock, seekTo, isPlaying, aspectRatio],
+    [baseEditedRangeToComposite, playbackClock, seekTo, isPlaying, aspectRatio, settle],
   );
 
   /** Selects a graphic and shows its settings; `seek` brings it on screen. */

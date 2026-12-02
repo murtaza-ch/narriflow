@@ -156,7 +156,15 @@ test("a click selects and seeks into the graphic when the playhead is outside", 
     block(container, "a").dispatchEvent(pointer("pointerup", { clientX: 121, buttons: 0 }));
   });
   expect(studio.selectMotionGraphic).toHaveBeenCalledWith("a");
-  expect(studio.seekTo).toHaveBeenCalledWith(10);
+  // Paused, the seek waits for the family programs the first time, then lands inside the graphic.
+  await act(async () => {
+    await (await import("./motion-graphic-scene")).motionGraphicPrograms.load();
+  });
+  expect(studio.seekTo).toHaveBeenCalledTimes(1);
+  const shown = studio.seekTo.mock.calls[0]![0];
+  // Past the block's first frame (nothing drawn yet): its settled hold.
+  expect(shown).toBeGreaterThan(10);
+  expect(shown).toBeLessThan(15);
   expect(studio.setStudioEdits).not.toHaveBeenCalled();
   expect(studio.endCoalesce).not.toHaveBeenCalled();
 });

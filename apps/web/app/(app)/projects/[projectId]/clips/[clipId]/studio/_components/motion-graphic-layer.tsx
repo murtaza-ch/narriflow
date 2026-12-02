@@ -6,8 +6,9 @@
  * screen from its build's rest `box`. Hovering a graphic outlines it; the selected graphic stays
  * outlined. Pressing it on the canvas makes it active there: a selection frame with four corner grips
  * (uniform scale about its centre) and a floating toolbar (Duplicate, Delete). A graphic selected from
- * the timeline or the Graphics panel is only outlined until it is pressed on the canvas; a press on
- * empty preview space, or losing the selection (Escape), ends the active state.
+ * the timeline or the Graphics panel is only outlined until it is pressed on the canvas. A press
+ * elsewhere on the video ends the active state and leaves the graphic outlined; a press on the background
+ * around the video deselects it (`video-preview.tsx`), as losing the selection (Escape) does.
  *
  * While a gesture runs the graphic is drawn from a local draft (it moves on the frame it is dragged,
  * without a document change per pointer move); the gesture's end commits once. A graphic takes the
@@ -106,7 +107,7 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
     lastSelectedId.current = selectedId;
     setActiveId((current) => (current === selectedId ? current : null));
   }, [selectedId]);
-  // A press on empty preview space ends it too (the toolbar is portalled outside the preview, so its buttons keep it).
+  // A press elsewhere on the video ends it too (the toolbar is portalled outside the preview, so its buttons keep it).
   useEffect(() => {
     if (activeId === null) return;
     const press = (event: PointerEvent) => {

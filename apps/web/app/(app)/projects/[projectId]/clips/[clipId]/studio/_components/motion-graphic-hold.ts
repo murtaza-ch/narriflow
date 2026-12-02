@@ -85,3 +85,69 @@ export function motionGraphicHold(pieces: readonly Piece[], span: TimeRange, vis
 export function motionGraphicHoldSeek(hold: MotionGraphicHold, playheadSec: number): number | null {
   return inside(hold.held, playheadSec) ? null : hold.posterSec;
 }
+
+/** What a deferred settle loads first: the family programs (`MotionGraphicProgramsLoader`). */
+export interface MotionGraphicHoldPrograms<P> {
+  peek(): P | null;
+  load(): Promise<P>;
+}
+
+export interface MotionGraphicSettleRequest<P> {
+  /** The selected graphic. */
+  readonly id: string;
+  readonly programs: MotionGraphicHoldPrograms<P>;
+  /** The Studio's playback clock (composition seconds) and its seek. */
+  readonly clock: { getSnapshot(): number };
+  readonly seekTo: (sec: number) => void;
+  /** Where to move the playhead with the programs in hand (null when they failed to load); null leaves it. */
+  readonly target: (programs: P | null) => number | null;
+}
+
+/** How far the playhead may drift (a media round trip) and still count as unmoved. */
+const UNMOVED_SEC = 0.001;
+
+/**
+ * The paused seek of a selection, made once the hold can be computed. With the programs loaded it seeks at once. Before
+ * that (the first graphic of a session) it waits for the one load in flight and seeks then, rather than first jumping
+ * to the block's first frame (the canvas paints nothing until the programs load either way). A newer request, `cancel`,
+ * or `keep` finding the graphic no longer selected, playback started or the graphic gone drops the pending seek, and so
+ * does a playhead moved since the request.
+ */
+export function createMotionGraphicSettle() {
+  let pending: object | null = null;
+  let pendingId: string | null = null;
+  const cancel = () => {
+    pending = null;
+    pendingId = null;
+  };
+  return {
+    request<P>(request: MotionGraphicSettleRequest<P>): void {
+      cancel();
+      const ready = request.programs.peek();
+      if (ready) {
+        const target = request.target(ready);
+        if (target !== null) request.seekTo(target);
+        return;
+      }
+      const token = {};
+      const playheadSec = request.clock.getSnapshot();
+      pending = token;
+      pendingId = request.id;
+      const finish = (programs: P | null) => {
+        if (pending !== token) return;
+        cancel();
+        if (Math.abs(request.clock.getSnapshot() - playheadSec) > UNMOVED_SEC) return;
+        const target = request.target(programs);
+        if (target !== null) request.seekTo(target);
+      };
+      request.programs.load().then(finish, () => finish(null));
+    },
+    /** Drops the pending seek unless its graphic is still `selectedId`, playback is paused and `graphics` holds it. */
+    keep(selectedId: string | null, playing: boolean, graphics: readonly { readonly id: string }[]): void {
+      if (pendingId !== null && (playing || selectedId !== pendingId || !graphics.some((graphic) => graphic.id === pendingId))) cancel();
+    },
+    cancel,
+  };
+}
+
+export type MotionGraphicSettle = ReturnType<typeof createMotionGraphicSettle>;

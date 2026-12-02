@@ -268,7 +268,7 @@ test("hovering an unselected graphic outlines it, and nothing more", async () =>
   expect(outline(container, "a")).toBeNull();
 });
 
-test("a press on empty preview space, or losing the selection, ends the canvas-active state", async () => {
+test("a press elsewhere on the video, or losing the selection, ends the canvas-active state", async () => {
   seed([{ id: "a", startSec: 0, endSec: 4 }]);
   studio.selectedMotionGraphicId = "a";
   const container = await mount();
@@ -280,7 +280,8 @@ test("a press on empty preview space, or losing the selection, ends the canvas-a
     browser.dispatchEvent(pointer("pointerup", { clientX: 200, clientY: 100 }));
   });
   expect(frame(container)).not.toBeNull();
-  // Empty preview space: the graphic stays selected (outlined), the grips and the toolbar go.
+  // Elsewhere on the video: the graphic stays selected (outlined), the grips and the toolbar go. (The background around
+  // the video deselects it outright: `video-preview.tsx`.)
   await act(async () => {
     container.dispatchEvent(pointer("pointerdown", { clientX: 10, clientY: 470 }));
   });
