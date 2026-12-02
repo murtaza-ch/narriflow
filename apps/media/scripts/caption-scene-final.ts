@@ -102,8 +102,9 @@ export const MOMENTS: Record<string, number[]> = {
   toon: [300, 1230, 1930, 2330, 4770, 5230, 6090, 7800],
   drip: [167, 667, 1167, 2067, 2967, 3700, 6400, 7300],
   clutch: [260, 520, 900, 1350, 2190, 2600, 7200],
-  arcade: [30, 480, 751, 1081, 2457, 4781, 6900],
   controller: [220, 743, 1750, 3852, 4050, 6300, 7250],
+  momentum: [467, 1000, 1667, 1850, 3100, 3767, 5850],
+  arcade: [30, 480, 751, 1081, 2457, 4781, 6900],
 };
 
 const out = new URL("../../../.scratch/motion-captions/out/final", import.meta.url).pathname;

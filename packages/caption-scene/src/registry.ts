@@ -104,7 +104,7 @@ import { DRIP_CAPABILITIES, DRIP_DEMO, dripProgram } from "./templates/drip";
 import { CONTROLLER_CAPABILITIES, CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
 import { ARCADE_CAPABILITIES, ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
 import { CLUTCH_CAPABILITIES, CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
-import { MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
+import { MOMENTUM_CAPABILITIES, MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
 import { SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
 import { HEADSHOT_DEMO, headshotProgram } from "./templates/headshot";
 import { BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
@@ -223,7 +223,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   controller: { program: controllerProgram, demo: CONTROLLER_DEMO, capabilities: CONTROLLER_CAPABILITIES },
   arcade: { program: arcadeProgram, demo: ARCADE_DEMO, capabilities: ARCADE_CAPABILITIES },
   clutch: { program: clutchProgram, demo: CLUTCH_DEMO, capabilities: CLUTCH_CAPABILITIES },
-  momentum: { program: momentumProgram, demo: MOMENTUM_DEMO },
+  momentum: { program: momentumProgram, demo: MOMENTUM_DEMO, capabilities: MOMENTUM_CAPABILITIES },
   scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO },
   headshot: { program: headshotProgram, demo: HEADSHOT_DEMO },
   bitmap: { program: bitmapProgram, demo: BITMAP_DEMO },
