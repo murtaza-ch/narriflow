@@ -48,7 +48,9 @@ import { galleryScene } from "./gallery-layout";
  *   Cyrillic or CJK word breaks at grapheme clusters into the fewest even parts, one row each (at most 8); a joined script never
  *   breaks, it shrinks. Right to left, rows run right to left; each word turns and trails by its own script (an Arabic-script word mirrors, an
  *   English word or a number in an Urdu cue does not), so its reading start is always the near side. Only
- *   Latin, Greek, Cyrillic and digits lean: fallback faces place their marks differently under shear in libass and the Studio.
+ *   Latin, Greek, Cyrillic and digits lean: libass shears outlines without shaped glyph vertical offsets, so Nastaliq drifts
+ *   even without a font change. The turn works for every script. See apps/media/src/caption-scene-transforms.md for evidence
+ *   and the conditions for widening this tested shear allowlist.
  * - **Outline locked.** The navy hairline is the face's outline and the edge every colour is checked against; a user outline
  *   would replace it on the face only and set the mint face straight onto the ivory rim. The shadow stays open.
  * - **Colours as received.** The face takes the primary, the inner rim and the key word's flash the highlight, the outer rim
@@ -129,7 +131,7 @@ export const PRISM_CAPABILITIES: SceneCapabilities = {
   locks: ["outline"],
 };
 
-/** Text that leans: scripts the template's face and its usual fallbacks shear alike in libass and the Studio. */
+/** Validated shear scripts. Positioned glyphs need a whole-run affine transform, which ASS text cannot express. See apps/media/src/caption-scene-transforms.md. */
 const LEANS = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{M}\p{N}\p{P}\p{S}\s]+$/u;
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
 

@@ -48,9 +48,10 @@ import { galleryScene } from "./gallery-layout";
  *   parts, one row each (at most 8, and at most 24 parts a cue); a joined script never breaks, it shrinks. Right to left, rows
  *   run right to left and the motion mirrors: the settle, the drop and the smear trail to the right, except that a key word
  *   that leans (an English word or a number in an Urdu cue) trails behind its lean, to the left. Only Latin, Greek and
- *   Cyrillic words lean (always forward, as the face's italic); Devanagari, Arabic and CJK stay upright, since libass and the
- *   Studio place a fallback face's marks differently under shear (Nastaliq dots moved several px, triptych mae 26 against
- *   3.6 upright). Their key word keeps the smear without the lean kick.
+ *   Cyrillic words lean (always forward, as the face's italic); other scripts stay upright. libass shears glyph outlines
+ *   without their shaped vertical offsets, so Nastaliq's letters and dots drift even in a single primary-font run.
+ *   This is a tested script allowlist, not a general fallback-font defect; see apps/media/src/caption-scene-transforms.md.
+ *   Their key word keeps the smear without the lean kick.
  * - **Colours as received.** Words take the primary, the smear the highlight, the edge and drop the accent; words and smear keep
  *   3:1 on the edge. The received edge stays whenever the picked or the style's word colour reads on it; the smear then takes
  *   the picked highlight, the style's vermilion, or the word colour, the first that reads. Only an edge no word colour reads
@@ -132,7 +133,7 @@ export const OVERDRIVE_CAPABILITIES: SceneCapabilities = {
 
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
-/** Text the lean applies to: Latin, Greek and Cyrillic letters, digits and signs, with no joining or stacked marks. */
+/** Validated shear scripts. Positioned glyphs need a whole-run affine transform, which ASS text cannot express. See apps/media/src/caption-scene-transforms.md. */
 const LEANING = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}\p{P}\p{S}\s]+$/u;
 const leans = (text: string) => LEANING.test(text);
 
@@ -404,7 +405,7 @@ export const overdriveProgram = galleryScene("overdrive", 1290, (ctx) => {
 
   const pieces: Piece[] = [];
   items.forEach((it) => {
-    // Only the face's own scripts lean (forward, as an italic): libass and the Studio place a fallback face's marks differently under shear.
+    // Keep the validated shear allowlist: libass excludes shaped glyph y offsets from shear, even without a font change.
     const skxOf = (deg: number) => (leans(it.text) ? -deg : 0);
     const [rx, ry] = world(pos.get(it)!);
     const { from, t0, onset, lead, oneFrame } = entranceOf(it.word);

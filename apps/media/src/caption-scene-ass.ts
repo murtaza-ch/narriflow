@@ -558,6 +558,20 @@ function spanFits(from: number, to: number, times: readonly number[], poses: rea
   return travel * ((turn * Math.PI) / 180) <= SCENE_TOLERANCE.px * 0.8;
 }
 
+/** CSS rotates Z, Y, X; libass rotates Z, X, Y. Re-express the same rotation in libass's order. */
+function assRotation(pose: PiecePose): { rx: number; ry: number; rz: number } {
+  if (pose.rx === 0 || pose.ry === 0) return { rx: pose.rx, ry: pose.ry, rz: -pose.rz };
+  const rad = Math.PI / 180;
+  const x = pose.rx * rad;
+  const y = pose.ry * rad;
+  // RY(b) RX(a) RZ(c) = RX(x) RY(y) RZ(z). The last angle is negated for ASS's Z convention.
+  return {
+    rx: Math.asin(Math.sin(x) * Math.cos(y)) / rad,
+    ry: Math.atan2(Math.sin(y), Math.cos(x) * Math.cos(y)) / rad,
+    rz: -pose.rz - Math.atan2(Math.sin(x) * Math.sin(y), Math.cos(x)) / rad,
+  };
+}
+
 function layerEvent(
   piece: AssPiece,
   metrics: SceneTextMetrics | null,
@@ -593,14 +607,16 @@ function layerEvent(
   const sys = at((pose) => pose.sy * 100);
   if (!uniform(sxs) || sxs[0] !== 100) tags.push(chain("fscx", rel, sxs, SCENE_TOLERANCE.scalePercent, num));
   if (!uniform(sys) || sys[0] !== 100) tags.push(chain("fscy", rel, sys, SCENE_TOLERANCE.scalePercent, num));
-  const rzs = at((pose) => -pose.rz);
+  const rotations = at(assRotation);
+  const rzs = rotations.map((rotation) => rotation.rz);
   if (!uniform(rzs) || rzs[0] !== 0) tags.push(chain("frz", rel, rzs, SCENE_TOLERANCE.degrees, num));
-  const rxs = at((pose) => SCENE_ASS.rxSign * pose.rx);
+  const rxs = rotations.map((rotation) => SCENE_ASS.rxSign * rotation.rx);
   if (!uniform(rxs) || rxs[0] !== 0) tags.push(chain("frx", rel, rxs, SCENE_TOLERANCE.degrees, num));
-  const rys = at((pose) => SCENE_ASS.rySign * pose.ry);
+  const rys = rotations.map((rotation) => SCENE_ASS.rySign * rotation.ry);
   if (!uniform(rys) || rys[0] !== 0) tags.push(chain("fry", rel, rys, SCENE_TOLERANCE.degrees, num));
   // libass shears before it scales (a lean of fax * sx / sy per scaled px); the model scales first, then shears.
   // Pre-dividing by sx / sy gives the model's lean on a piece whose two scales differ.
+  // This cannot fix glyph-specific shaped y offsets that libass leaves outside its shear. See caption-scene-transforms.md.
   const faxs = at((pose) => (pose.sx === 0 ? 0 : SCENE_ASS.faxSign * Math.tan((pose.skx * Math.PI) / 180) * (pose.sy / pose.sx)));
   if (!uniform(faxs) || faxs[0] !== 0) tags.push(chain("fax", rel, faxs, 0.0005, (value) => String(Math.round(value * 10000) / 10000)));
 
