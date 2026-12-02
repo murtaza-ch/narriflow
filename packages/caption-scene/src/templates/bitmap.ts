@@ -28,8 +28,10 @@ import { galleryScene } from "./gallery-layout";
  *   Look for the same reason: another face would resolve from Jersey's pixels into a silhouette that does not match.
  * - **The resolve on painted frames.** The sample's 35 ms drawings were under a frame at 24-30 fps. Here the word's lead (100 ms
  *   at most, never before the previous word's onset or the cue's window) is counted in export frames and every drawing holds
- *   two of them: three drawings at 60 fps, two at 30 fps (the coarse one held a frame longer under the fine one), one at 24 and
- *   25 fps, none when the lead has under two frames (the word then appears settled). The real type takes over on the spoken
+ *   two of them: three drawings over six frames (60 fps), two over three to five (30 fps; over three, the coarse one held a frame
+ *   longer under the fine one), one over two (24 and 25 fps, or 30 fps by frame phase), none under two frames (the word then
+ *   appears settled). A lone drawing is the 4-pixel one: the 2-pixel drawing is almost the letters, so alone it showed no
+ *   resolve at 24 and 25 fps. The real type takes over on the spoken
  *   frame, never later. A cue's first word right after another cue opens on the finest drawing (the letters' own pixels), as
  *   the sample's last round did, so no frame between cues shows only coarse fragments.
  * - **Rows from the words.** Body words wrap into balanced rows by measured width in the sample's column (x 104 to 972, narrowed
@@ -53,9 +55,10 @@ import { galleryScene } from "./gallery-layout";
  *
  * Colours: primary on every face and drawing; highlight and accent are the near and far pink depth; the dark shadow and rim and
  * the cream icon are extra colours. Faces keep 3:1 on the dark shadow, each depth pink 3:1 on it and 1.5:1 apart from the
- * face, the icon 3:1 on its shadow. A slot that fails takes the style's own colour (the far depth, failing that, the near pink);
- * when nothing reads on the picked edge, the face, the edge and every slot start again from the style's own (picked slots that
- * still read are kept).
+ * face, the icon 3:1 on its shadow; hidden depth is not checked. A picked colour that reads is kept: a depth pink that fails
+ * takes its own style pink, then the other pink (picked, then the style's), then the style's white (a one-tone or white depth
+ * beside a mid-tone face such as orange); the icon takes the style's cream, then the face colour. Only when the face cannot
+ * read on the edge, or no depth candidate fits a custom edge, do the face, the edge and every slot restart from the style's.
  */
 
 export const BITMAP_DEMO: DemoScript = {
@@ -114,7 +117,8 @@ const STAGES = {
   1: { min: 0.5, keep: 1, noise: 0 },
 } as const;
 type Grid = keyof typeof STAGES;
-const SEQUENCE: Record<number, readonly Grid[]> = { 1: [2], 2: [4, 2], 3: [8, 4, 2] };
+/** A lone drawing is the 4-pixel one: the 2-pixel drawing is almost the letters themselves, so alone it read as no resolve. */
+const SEQUENCE: Record<number, readonly Grid[]> = { 1: [4], 2: [4, 2], 3: [8, 4, 2] };
 
 const MAX_PARTS = 8;
 const MAX_TOTAL_PARTS = 20;
@@ -262,17 +266,21 @@ export const bitmapProgram = galleryScene(
     // Colours as drawn.
     const defaults = captionSceneMeta("bitmap").colours;
     const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
-    // The whole palette is checked as drawn, fallbacks included: on the picked face and edge each slot takes its picked colour or the
-    // style's own (the far depth, failing both, the near pink: a one-tone depth); when nothing reads on that edge, the face, the edge
-    // and every slot start again from the style's.
+    // The whole palette is checked as drawn, fallbacks included, and a readable pick is kept: each depth pink takes the first of
+    // the picked and the style's two pinks (its own first) and the style's face colour that reads on the edge and stands apart from
+    // the face (a one-tone or white depth for a mid-tone face); hidden depth is not checked; the icon falls back to the style's
+    // cream, then the face colour. Only when the face itself cannot read on the edge (or no depth candidate fits a custom edge) do
+    // the face, the edge and every slot start again from the style's.
     const darkPicked = sceneColour(input, INK);
     const creamPicked = sceneColour(input, CREAM);
+    const depthHidden = ELEMENTS.hidden(input, "depth");
     const paletteOn = (ink: string, dark: string) => {
-      const depthOk = (colour: string) => reads(colour, dark) && captionColourContrast(colour, ink) >= 1.5;
-      const slot = (ok: (colour: string) => boolean, ...candidates: (string | null)[]) => candidates.find((colour): colour is string => colour !== null && ok(colour)) ?? null;
-      const near = slot(depthOk, input.colours.highlight, defaults.highlight);
-      const far = slot(depthOk, input.colours.accent, defaults.accent, near);
-      const cream = slot((colour) => reads(colour, dark), creamPicked, CREAM.default);
+      const depthOk = (colour: string) => depthHidden || (reads(colour, dark) && captionColourContrast(colour, ink) >= 1.5);
+      const slot = (ok: (colour: string) => boolean, ...candidates: string[]) => candidates.find(ok) ?? null;
+      const { highlight, accent } = input.colours;
+      const near = slot(depthOk, highlight, defaults.highlight, accent, defaults.accent, defaults.primary);
+      const far = slot(depthOk, accent, defaults.accent, highlight, defaults.highlight, defaults.primary);
+      const cream = slot((colour) => reads(colour, dark), creamPicked, CREAM.default, ink);
       return reads(ink, dark) && near && far && cream ? { ink, dark, near, far, cream } : null;
     };
     const { ink, dark, near, far, cream } = paletteOn(input.colours.primary, darkPicked) ?? paletteOn(defaults.primary, INK.default)!;

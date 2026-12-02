@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { captionColourContrast } from "@narriflow/validators";
 import { describeSpeechConformance, fastRun, staccatoRun } from "./conformance-support";
 import { demoCues, SCENE_EDGE_DEMOS, sceneEdgeDemo } from "./demo";
 import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "./frame-grid";
@@ -8,7 +9,7 @@ import { realFixtureCues } from "./readability-support";
 import { type Box, type Measure, type Piece, type ShapePiece, type TextPiece, evaluatePiece, pieceBounds, SCENE_PIECE_BUDGET } from "./scene";
 import { buildCaptionScene } from "./registry";
 import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram, resolvePlan } from "./templates/bitmap";
-import { JERSEY15_PIXELS } from "./templates/bitmap-glyphs";
+import { JERSEY15_PIXELS, JERSEY15_PIXELS_PER_EM } from "./templates/bitmap-glyphs";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 describeSpeechConformance("bitmap", bitmapProgram, { anchorLineY: 1290 });
@@ -189,7 +190,7 @@ describe("bitmap motion", () => {
   test("a resolve holds every drawing two painted frames: three drawings at 60 fps, two at 30, one at 24; the type takes over on the spoken frame", () => {
     expect(resolvePlan(6, false, 3).map((s) => [s.grid, s.from, s.to])).toEqual([[8, 0, 2], [4, 2, 4], [2, 4, 6]]);
     expect(resolvePlan(3, false, 3).map((s) => [s.grid, s.from, s.to])).toEqual([[4, 0, 2], [2, 1, 3]]);
-    expect(resolvePlan(2, false, 3).map((s) => s.grid)).toEqual([2]);
+    expect(resolvePlan(2, false, 3).map((s) => s.grid)).toEqual([4]);
     expect(resolvePlan(1, false, 3)).toEqual([]);
     expect(resolvePlan(3, true, 3).map((s) => s.grid)).toEqual([1]);
     for (const [fps, count] of [[60, 3], [30, 2], [24, 1]] as const) {
@@ -489,6 +490,94 @@ describe("bitmap review fixes (round 1)", () => {
           const text = faces(pieces, cue.index).sort((x, y) => x.id.localeCompare(y.id, undefined, { numeric: true })).map((piece) => piece.text).join("");
           expect(text).toBe(cue.words.map((word) => word.text.toUpperCase()).join(""));
         }
+      }
+    }
+  });
+});
+
+describe("bitmap final-review fixes", () => {
+  test("a picked word colour that reads on the edge is kept, depth shown or hidden, and every drawn pair still reads", () => {
+    const named = ["#FFA500", "#FF7F50", "#87CEEB", "#40E0D0", "#C0C0C0", "#FF6B35", "#FFE45C", "#E2A0B6", "#B8647F", "#9BE15D"];
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return `#${(seed % 16777216).toString(16).padStart(6, "0").toUpperCase()}`;
+    };
+    const picks = [...named, ...Array.from({ length: 400 }, random)].filter((colour) => captionColourContrast(colour, "#0B0910") >= 3);
+    expect(picks.length).toBeGreaterThan(300);
+    const { cues } = demoCues({ lines: ["it:m starts:b now:h@400"] });
+    let kept = 0;
+    for (const hidden of [[], ["depth"]]) {
+      for (const primary of picks) {
+        const pieces = bitmapProgram.build(input(cues, { colours: { ...COLOURS, primary }, hidden })).pieces;
+        const word = faces(pieces, 0)[0]!;
+        const dark = word.shadows![0]!.colour;
+        expect(word.fill, `${primary}, hidden ${hidden}`).toBe(primary);
+        kept++;
+        for (const depth of pieces.filter((piece): piece is TextPiece => /d[AB]$/.test(piece.id))) {
+          expect(captionColourContrast(depth.fill, dark), `${primary} ${depth.id}`).toBeGreaterThanOrEqual(3);
+          expect(captionColourContrast(depth.fill, primary), `${primary} ${depth.id}`).toBeGreaterThanOrEqual(1.5);
+        }
+        if (hidden.length) expect(pieces.some((piece) => /d[AB]$/.test(piece.id))).toBe(false);
+        const icon = pieces.find((piece): piece is ShapePiece => piece.id === "bitmap:0:w2icon")!;
+        expect(captionColourContrast(icon.fill!.colour, icon.shadows![0]!.colour)).toBeGreaterThanOrEqual(3);
+      }
+    }
+    console.log(`bitmap kept ${kept}/${picks.length * 2} readable picks (depth shown and hidden)`);
+    // Orange takes a one-tone deeper pink; brand orange, between both pinks, a white depth.
+    const orange = bitmapProgram.build(input(cues, { colours: { ...COLOURS, primary: "#FFA500" } })).pieces;
+    expect(orange.filter((piece): piece is TextPiece => /d[AB]$/.test(piece.id)).map((piece) => piece.fill)).toEqual(["#B8647F", "#B8647F"]);
+    const brand = bitmapProgram.build(input(cues, { colours: { ...COLOURS, primary: "#FF6B35" } })).pieces;
+    expect(brand.filter((piece): piece is TextPiece => /d[AB]$/.test(piece.id)).map((piece) => piece.fill)).toEqual(["#FFFFFF", "#FFFFFF"]);
+  });
+
+  /** A drawing's lit font pixels against the settled word's, as a share of the word's: what the viewer sees change. */
+  const difference = (stage: ShapePiece, word: TextPiece, measure: Measure) => {
+    const p = word.sizePx / JERSEY15_PIXELS_PER_EM;
+    const glyphs = [...word.text].map((ch) => JERSEY15_PIXELS[ch]!.split(","));
+    const above = Math.max(21, ...glyphs.map((g) => Number(g[1])));
+    const lit = new Set<string>();
+    let prefix = "";
+    [...word.text].forEach((ch, k) => {
+      const pen = prefix ? Math.round(measure(prefix, word.face, word.sizePx, 0).advance / p) : 0;
+      prefix += ch;
+      const [left, top, rows] = glyphs[k]!;
+      rows!.split(".").forEach((row, ry) => {
+        const bits = Number.parseInt(row, 36);
+        for (let bx = 0; bits >> bx; bx++) if (bits & (1 << bx)) lit.add(`${pen + Number(left) + bx},${above - Number(top) + ry}`);
+      });
+    });
+    const drawn = new Set<string>();
+    for (let i = 0; i + 4 < stage.path.length; i += 5) {
+      const [m, , l2] = [stage.path[i]!, stage.path[i + 1]!, stage.path[i + 2]!];
+      if (m[0] !== "M" || l2[0] !== "L") continue;
+      for (let x = Math.round(m[1] / p); x < Math.round(l2[1] / p); x++) for (let y = Math.round(m[2] / p); y < Math.round(l2[2] / p); y++) drawn.add(`${x},${y}`);
+    }
+    let changed = 0;
+    for (const cell of drawn) if (!lit.has(cell)) changed++;
+    for (const cell of lit) if (!drawn.has(cell)) changed++;
+    return changed / lit.size;
+  };
+
+  test("at 24 and 25 fps a word that is not a cue's first word visibly resolves: its drawing differs from the settled word", () => {
+    const sets = [{ name: "demo", cues: demoCues(BITMAP_DEMO).cues }, { name: "real en", cues: realFixtureCues("en") }];
+    for (const fps of [24, 25, 30, 60]) {
+      for (const { name, cues } of sets) {
+        const pieces = bitmapProgram.build(input(cues, { fps, measure: fakeMeasure })).pieces;
+        let resolving = 0;
+        let visible = 0;
+        let least = Number.POSITIVE_INFINITY;
+        for (const word of pieces.filter((piece): piece is TextPiece => piece.kind === "text" && faceRe.test(piece.id) && !/:w0(l\d+)?$/.test(piece.id))) {
+          const stages = stagesOf(pieces, word.id);
+          if (!stages.length) continue;
+          resolving++;
+          const most = Math.max(...stages.map((stage) => difference(stage, word, fakeMeasure)));
+          least = Math.min(least, most);
+          if (most >= 0.5) visible++;
+        }
+        console.log(`bitmap ${name} ${fps} fps: ${visible}/${resolving} later words resolve visibly (least change ${least.toFixed(2)})`);
+        expect(resolving).toBeGreaterThan(0);
+        expect(visible).toBe(resolving);
       }
     }
   });
