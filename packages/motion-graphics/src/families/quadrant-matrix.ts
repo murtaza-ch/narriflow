@@ -1,4 +1,4 @@
-import { arcPath, ellipsePath, type Measure, type PathCmd, type Piece, type ShapePiece } from "@narriflow/caption-scene";
+import { arcPath, ellipsePath, type Measure, type PathCmd, type Piece, pieceBoundsSampler, type ShapePiece } from "@narriflow/caption-scene";
 import type { GraphicBuildInput, GraphicBuildResult, GraphicProgram } from "../contract";
 import { type Beat, contrastText, type GraphicFace, graphicFace, introSpan, mixColour, moveTrack, mutedText, neutralTrack, outroSpan, type Phases, phases, popOpaque, readableOn, shrinkOpaque, type TextAlign, type TextBlock, textBlock } from "../kit";
 import { blockLines, centreOnRestBox, connector, type DiagramRect, type DiagramWindow, diagramTitle, growRect, nodeCard, rectAround, rectExit } from "../kit/diagram";
@@ -128,7 +128,11 @@ function clearOf(c: Ctx, block: TextBlock, candidates: readonly DiagramRect[], z
   return candidates.find((rect) => !overlaps(paintedRect(c, block, rect), zone)) ?? candidates.at(-1)!;
 }
 
-/** The clearance a stepped-aside axis label keeps past the dot zone, u (no exact-edge placements). */
+/**
+ * The clearance copy keeps past a mark's painted extent, u: a stepped-aside axis label past the dot zone
+ * or an arrowhead, a quadrant label past what the marks sweep (no exact-edge placements, where the
+ * antialiased edges would still touch).
+ */
 const ZONE_CLEAR = 2;
 
 /**
@@ -176,6 +180,29 @@ function popClearPlacement(candidates: readonly DiagramRect[], obstacles: readon
   return clear >= 0 ? clear : clearestPlacement(candidates, obstacles, bounds);
 }
 
+/**
+ * Where each of the `movers` paints from `fromMs` to the intro's end, one rect apiece: the union of
+ * its painted bounds over that stretch, so a pop's overshoot, a drop's path and an outline all count
+ * (after the intro a mover only holds or shrinks). Copy that shows from `fromMs` keeps clear of these,
+ * not of the movers' rest boxes. A mover is named by its id, its drawn chunks (`leader:0`, …) included.
+ * Sampled every millisecond (skipping stretches that hold still), both ends included.
+ */
+function moverRects(c: Ctx, pieces: readonly Piece[], movers: readonly string[], fromMs: number): DiagramRect[] {
+  const end = c.ph.introEnd;
+  return pieces
+    .filter((piece) => movers.some((id) => piece.id === id || new RegExp(`^${id}:\\d+$`, "u").test(piece.id)))
+    .flatMap((piece) => {
+      const sampler = pieceBoundsSampler(piece, c.measure);
+      let swept: DiagramRect | null = null;
+      for (let t = fromMs; ; t = Math.min(end, Math.max(t + 1, sampler.steadyUntil))) {
+        const at = sampler.at(t);
+        if (at) swept = swept ? { x1: Math.min(swept.x1, at.x1), y1: Math.min(swept.y1, at.y1), x2: Math.max(swept.x2, at.x2), y2: Math.max(swept.y2, at.y2) } : at;
+        if (t >= end) break;
+      }
+      return swept ? [swept] : [];
+    });
+}
+
 const titleChip = (c: Ctx, above: number, z: number): Piece[] =>
   diagramTitle({ text: c.texts.title, font: c.title, u: c.u, measure: c.measure, window: c.win, z, cx: 0, above, panel: c.panel, ink: c.ink, enter: introSpan(c.ph, 0, 0.3), textIn: introSpan(c.ph, 0.26, 0.46), textOut: c.textExit, exit: outroSpan(c.ph, 0.4, 0.9), language: c.input.language });
 
@@ -194,12 +221,23 @@ interface Placed {
 }
 
 /**
- * The quadrant label in `region`: centred at the region's outer edge, its inner edge, its middle, or
- * a corner, the first that clears `obstacles`. When no place clears them at full size, the label fits
- * the space left: smaller, then narrower over more whole-word lines, and only then cut to one line
- * with an ellipsis; with no room at all it is left out rather than painted over the copy.
+ * What a quadrant label keeps clear of: `rest`, the boxes the copy and marks hold still in (its roomy
+ * margin is kept from these, as the hold shows them), and `swept`, all the marks paint while the label
+ * shows (`moverRects`): its ink never meets either, in any frame, and keeps `ZONE_CLEAR` from the sweep.
  */
-function quadrantLabel(c: Ctx, region: DiagramRect, obstacles: readonly DiagramRect[], fill: string, z: number, fadeIn: Beat, size = 26): Placed {
+interface Obstacles {
+  readonly rest: readonly DiagramRect[];
+  readonly swept: readonly DiagramRect[];
+}
+
+/**
+ * The quadrant label in `region`: centred at the region's outer edge, its inner edge, its middle, or
+ * a corner, the roomiest from the rest obstacles if its ink meets no obstacle, else the first that
+ * clears them all. When no place clears them at full size, the label fits the space left: smaller,
+ * then narrower over more whole-word lines, and only then cut to one line with an ellipsis; with no
+ * room at all it is left out rather than painted over the copy.
+ */
+function quadrantLabel(c: Ctx, region: DiagramRect, { rest, swept }: Obstacles, fill: string, z: number, fadeIn: Beat, size = 26): Placed {
   const { u } = c;
   if (c.texts.quadrant.trim() === "") return { pieces: [], rect: null };
   const regionWidth = region.x2 - region.x1;
@@ -228,11 +266,12 @@ function quadrantLabel(c: Ctx, region: DiagramRect, obstacles: readonly DiagramR
     const scan = () => [...candidates, ...heights.flatMap((y) => [cx - w / 2, outerX, innerX].map((x) => blockRect(b, x, y)))].filter((place) => rectInside(place, region));
     return { candidates, scan };
   };
+  const obstacles = [...rest, ...swept.map((o) => growRect(o, ZONE_CLEAR * u))];
   const clashes = (b: TextBlock, rect: DiagramRect, margin: number) => obstacles.some((o) => overlaps(paintedRect(c, b, rect), growRect(o, margin)));
   /** The first place whose ink keeps `margin` from every obstacle; null when none does. */
   const clearPlace = (b: TextBlock, margin: number): DiagramRect | null => placesFor(b).scan().find((place) => !clashes(b, place, margin)) ?? null;
   const { candidates } = placesFor(block);
-  const roomy = clearestPlacement(candidates, obstacles.map((o) => growRect(o, 18 * u)), region);
+  const roomy = clearestPlacement(candidates, rest.map((o) => growRect(o, 18 * u)), region);
   // In a crowded quadrant no place keeps the roomy margin: then the first whose ink keeps a narrow one
   // (else merely clears), trying the places above, then every height from the outer edge inward.
   let rect = candidates[roomy]!;
@@ -391,24 +430,33 @@ function crossAxes(input: GraphicBuildInput): GraphicBuildResult {
   const zone = dotZone(c, r, P.ring * u, P.labelGap * u);
   const xBlock = axisBlock(c, c.texts.xAxis, half - 48 * u);
   const yBlock = axisBlock(c, c.texts.yAxis, half - 48 * u);
+  // Each label's ink also clears all its arrowhead paints while the label shows (the heads still pop
+  // then): the horizontal label above or below the right head, the vertical one either side of the top head.
+  const axisIn = introSpan(ph, 0.46, 0.6);
+  const rightHead = moverRects(c, pieces, ["axis:right:head"], axisIn.startMs)[0]!;
+  const upHead = moverRects(c, pieces, ["axis:up:head"], axisIn.startMs)[0]!;
+  const aboveArm = Math.min(-16 * u - xBlock.height, pastZone(c, xBlock, rightHead, "above"));
+  const belowArm = Math.max(16 * u, pastZone(c, xBlock, rightHead, "below"));
+  const rightOfHead = Math.max(26 * u, pastZone(c, yBlock, upHead, "right"));
+  const leftOfHead = Math.min(-26 * u - yBlock.width, pastZone(c, yBlock, upHead, "left"));
   // The last of each list clears the zone by construction, so neither label falls back onto the dot.
   const xRect = clearOf(c, xBlock, [
-    blockRect(xBlock, half - xBlock.width, -16 * u - xBlock.height),
-    blockRect(xBlock, half - xBlock.width, 16 * u),
-    blockRect(xBlock, half - xBlock.width, Math.min(-16 * u - xBlock.height, pastZone(c, xBlock, zone, "above"))),
-    blockRect(xBlock, half - xBlock.width, Math.max(16 * u, pastZone(c, xBlock, zone, "below"))),
+    blockRect(xBlock, half - xBlock.width, aboveArm),
+    blockRect(xBlock, half - xBlock.width, belowArm),
+    blockRect(xBlock, half - xBlock.width, Math.min(aboveArm, pastZone(c, xBlock, zone, "above"))),
+    blockRect(xBlock, half - xBlock.width, Math.max(belowArm, pastZone(c, xBlock, zone, "below"))),
   ], zone);
-  const yRight = pastZone(c, yBlock, zone, "right");
-  const yLeft = pastZone(c, yBlock, zone, "left");
+  const yRight = Math.max(rightOfHead, pastZone(c, yBlock, zone, "right"));
+  const yLeft = Math.min(leftOfHead, pastZone(c, yBlock, zone, "left"));
   const yRect = clearOf(c, yBlock, [
-    blockRect(yBlock, 26 * u, -half + 2 * u),
-    blockRect(yBlock, -26 * u - yBlock.width, -half + 2 * u),
+    blockRect(yBlock, rightOfHead, -half + 2 * u),
+    blockRect(yBlock, leftOfHead, -half + 2 * u),
     ...(yRight + yBlock.width <= half ? [blockRect(yBlock, yRight, -half + 2 * u)] : []),
     ...(yLeft >= -half ? [blockRect(yBlock, yLeft, -half + 2 * u)] : []),
-    blockRect(yBlock, 26 * u, Math.max(-half + 2 * u, pastZone(c, yBlock, zone, "below"))),
+    blockRect(yBlock, rightOfHead, Math.max(-half + 2 * u, pastZone(c, yBlock, zone, "below"))),
   ], zone);
-  pieces.push(...textIn(c, "xAxis:text", CROSS_Z.label, xBlock, xRect, "end", c.ink, introSpan(ph, 0.46, 0.6)));
-  pieces.push(...textIn(c, "yAxis:text", CROSS_Z.label, yBlock, yRect, "start", c.ink, introSpan(ph, 0.46, 0.6)));
+  pieces.push(...textIn(c, "xAxis:text", CROSS_Z.label, xBlock, xRect, "end", c.ink, axisIn));
+  pieces.push(...textIn(c, "yAxis:text", CROSS_Z.label, yBlock, yRect, "start", c.ink, axisIn));
   const heads = [rectAround(half - (HEAD / 2) * u, 0, (HEAD + 4) * u, (HEAD + 4) * u), rectAround(0, -half + (HEAD / 2) * u, (HEAD + 4) * u, (HEAD + 4) * u)];
   const labels = [...(xBlock.lines.length ? [paintedRect(c, xBlock, xRect)] : []), ...(yBlock.lines.length ? [paintedRect(c, yBlock, yRect)] : [])];
   const axisCopy = [...labels, ...heads];
@@ -424,8 +472,11 @@ function crossAxes(input: GraphicBuildInput): GraphicBuildResult {
     pillRect = candidates[popClearPlacement(candidates, axisCopy, labels, growRect(plot, 16 * u))]!;
     pieces.push(...markerPill(c, size, pillRect, { fill: c.accent, ink: contrastText(c.accent) }, CROSS_Z.pill, introSpan(ph, 0.6, 0.8), introSpan(ph, 0.8, 1)));
   }
+  // The quadrant label shows while the dot and pill still pop: it keeps clear of all they paint from then.
+  const quadrantIn = introSpan(ph, 0.62, 0.8);
   const quiet = mutedText(c.ink, c.panel);
-  pieces.push(...quadrantLabel(c, markedQuadrant(c, 20 * u), [...axisCopy, dotRect, ...(pillRect ? [pillRect] : [])], quiet, CROSS_Z.label, introSpan(ph, 0.62, 0.8)).pieces);
+  const swept = moverRects(c, pieces, ["marker:dot", "marker:pill"], quadrantIn.startMs);
+  pieces.push(...quadrantLabel(c, markedQuadrant(c, 20 * u), { rest: [...axisCopy, dotRect, ...(pillRect ? [pillRect] : [])], swept }, quiet, CROSS_Z.label, quadrantIn).pieces);
   pieces.push(...titleChip(c, card.y1, CROSS_Z.title));
   return centreOnRestBox(pieces, c.measure, ph, c.input.centerPx, c.rtl);
 }
@@ -521,7 +572,10 @@ function tileGrid(input: GraphicBuildInput): GraphicBuildResult {
     pillRect = candidates[clearestPlacement(candidates, [], bounds)]!;
     pieces.push(...markerPill(c, size, pillRect, { fill: c.ink, ink: contrastText(c.ink) }, TILES_Z.pill, introSpan(ph, 0.64, 0.82), introSpan(ph, 0.82, 1)));
   }
-  pieces.push(...quadrantLabel(c, growRect(marked, -22 * u), [pinRect, ...(pillRect ? [pillRect] : [])], readableOn(c.ink, tint, 7), TILES_Z.label, introSpan(ph, 0.62, 0.8), 28).pieces);
+  // The quadrant label shows while the pin still drops and the pill pops: it keeps clear of all they paint from then.
+  const quadrantIn = introSpan(ph, 0.62, 0.8);
+  const swept = moverRects(c, pieces, ["pin", "pin:dot", "marker:pill"], quadrantIn.startMs);
+  pieces.push(...quadrantLabel(c, growRect(marked, -22 * u), { rest: [pinRect, ...(pillRect ? [pillRect] : [])], swept }, readableOn(c.ink, tint, 7), TILES_Z.label, quadrantIn, 28).pieces);
   pieces.push(...titleChip(c, card.y1, TILES_Z.title));
   return centreOnRestBox(pieces, c.measure, ph, c.input.centerPx, c.rtl);
 }
@@ -546,10 +600,20 @@ function cornerAxes(input: GraphicBuildInput): GraphicBuildResult {
   const xBlock = axisBlock(c, c.texts.xAxis, PLOT * u - 60 * u);
   const topY = plot.y1 - reach - (HEAD / 2) * u;
   const bottomY = plot.y2 + (P.row / 2) * u;
-  const yAt = blockRect(yBlock, plot.x1 + 26 * u, topY - yBlock.height / 2);
+  // The L from the bottom-left corner: up and right, each with an arrowhead past the plot. Each label's
+  // ink also clears all its arrowhead paints while the label shows (the heads still pop then).
+  const head = { length: HEAD * u, width: HEAD * u, enter: introSpan(ph, 0.4, 0.54), exit: outroSpan(ph, 0.05, 0.3) };
+  const axes = [
+    ...connector({ id: "axis:up", z: CORNER_Z.axis, window: c.win, points: [[plot.x1, plot.y2], [plot.x1, plot.y1 - reach]], colour: c.secondary, width: P.line * u, chunks: 8, reveal: introSpan(ph, 0.18, 0.44), conceal: outroSpan(ph, 0.1, 0.45), head }),
+    ...connector({ id: "axis:right", z: CORNER_Z.axis, window: c.win, points: [[plot.x1, plot.y2], [plot.x2 + reach, plot.y2]], colour: c.secondary, width: P.line * u, chunks: 8, reveal: introSpan(ph, 0.18, 0.44), conceal: outroSpan(ph, 0.1, 0.45), head }),
+  ];
+  const axisIn = introSpan(ph, 0.46, 0.6);
+  const upHead = moverRects(c, axes, ["axis:up:head"], axisIn.startMs)[0]!;
+  const rightHead = moverRects(c, axes, ["axis:right:head"], axisIn.startMs)[0]!;
+  const yAt = blockRect(yBlock, Math.max(plot.x1 + 26 * u, pastZone(c, yBlock, upHead, "right")), topY - yBlock.height / 2);
   const yPainted = paintedRect(c, yBlock, yAt);
   const yRect = yBlock.lines.length > 0 && overlaps(yPainted, zone) ? blockRect(yBlock, yAt.x1, yAt.y1 - (yPainted.y2 - zone.y1)) : yAt;
-  const xAt = blockRect(xBlock, plot.x2 + reach - xBlock.width, bottomY - xBlock.height / 2 + 4 * u);
+  const xAt = blockRect(xBlock, plot.x2 + reach - xBlock.width, Math.max(bottomY - xBlock.height / 2 + 4 * u, pastZone(c, xBlock, rightHead, "below")));
   const xPainted = paintedRect(c, xBlock, xAt);
   const xRect = xBlock.lines.length > 0 && overlaps(xPainted, zone) ? blockRect(xBlock, xAt.x1, xAt.y1 + (zone.y2 - xPainted.y1)) : xAt;
   const margin = P.cardPad * u;
@@ -564,12 +628,9 @@ function cornerAxes(input: GraphicBuildInput): GraphicBuildResult {
   const gridColour = neutralTrack(c.panel, c.ink, 0.16);
   pieces.push(...connector({ id: "grid:v", z: CORNER_Z.grid, window: c.win, points: [[0, plot.y2], [0, plot.y1]], colour: gridColour, width: P.grid * u, chunks: 6, reveal: introSpan(ph, 0.34, 0.54), conceal: outroSpan(ph, 0.1, 0.4) }));
   pieces.push(...connector({ id: "grid:h", z: CORNER_Z.grid, window: c.win, points: [[plot.x1, 0], [plot.x2, 0]], colour: gridColour, width: P.grid * u, chunks: 6, reveal: introSpan(ph, 0.34, 0.54), conceal: outroSpan(ph, 0.1, 0.4) }));
-  // The L from the bottom-left corner: up and right, each with an arrowhead past the plot.
-  const head = { length: HEAD * u, width: HEAD * u, enter: introSpan(ph, 0.4, 0.54), exit: outroSpan(ph, 0.05, 0.3) };
-  pieces.push(...connector({ id: "axis:up", z: CORNER_Z.axis, window: c.win, points: [[plot.x1, plot.y2], [plot.x1, plot.y1 - reach]], colour: c.secondary, width: P.line * u, chunks: 8, reveal: introSpan(ph, 0.18, 0.44), conceal: outroSpan(ph, 0.1, 0.45), head }));
-  pieces.push(...connector({ id: "axis:right", z: CORNER_Z.axis, window: c.win, points: [[plot.x1, plot.y2], [plot.x2 + reach, plot.y2]], colour: c.secondary, width: P.line * u, chunks: 8, reveal: introSpan(ph, 0.18, 0.44), conceal: outroSpan(ph, 0.1, 0.45), head }));
-  pieces.push(...textIn(c, "yAxis:text", CORNER_Z.label, yBlock, yRect, "start", c.ink, introSpan(ph, 0.46, 0.6)));
-  pieces.push(...textIn(c, "xAxis:text", CORNER_Z.label, xBlock, xRect, "end", c.ink, introSpan(ph, 0.46, 0.6)));
+  pieces.push(...axes);
+  pieces.push(...textIn(c, "yAxis:text", CORNER_Z.label, yBlock, yRect, "start", c.ink, axisIn));
+  pieces.push(...textIn(c, "xAxis:text", CORNER_Z.label, xBlock, xRect, "end", c.ink, axisIn));
   // The marker disc, a leader to its outlined pill.
   pieces.push(markerDot(c, r, c.accent, c.panel, CORNER_Z.dot, introSpan(ph, 0.5, 0.66)));
   const dotRect = rectAround(c.marker.x, c.marker.y, 2 * r, 2 * r);
@@ -596,7 +657,12 @@ function cornerAxes(input: GraphicBuildInput): GraphicBuildResult {
     pieces.push(...connector({ id: "leader", z: CORNER_Z.leader, window: c.win, points: [from, to], colour: c.accent, width: P.leader * u, chunks: 4, reveal: introSpan(ph, 0.6, 0.72), conceal: outroSpan(ph, 0.2, 0.45) }));
     pieces.push(...markerPill(c, size, pillRect, { fill: c.panel, ink: c.ink, stroke: c.accent }, CORNER_Z.pill, introSpan(ph, 0.66, 0.84), introSpan(ph, 0.84, 1)));
   }
-  pieces.push(...quadrantLabel(c, markedQuadrant(c, 18 * u), [dotRect, ...(pillRect ? [pillRect, { x1: Math.min(pillRect.x1, dotRect.x1), y1: Math.min(pillRect.y1, dotRect.y1), x2: Math.max(pillRect.x2, dotRect.x2), y2: Math.max(pillRect.y2, dotRect.y2) }] : [])], mutedText(c.ink, c.panel), CORNER_Z.label, introSpan(ph, 0.62, 0.8)).pieces);
+  // The quadrant label shows while the dot, leader and pill still enter: it keeps clear of all they paint
+  // from then; its roomy margin is kept from the dot, the pill and the space between them.
+  const quadrantIn = introSpan(ph, 0.62, 0.8);
+  const rest = [dotRect, ...(pillRect ? [pillRect, { x1: Math.min(pillRect.x1, dotRect.x1), y1: Math.min(pillRect.y1, dotRect.y1), x2: Math.max(pillRect.x2, dotRect.x2), y2: Math.max(pillRect.y2, dotRect.y2) }] : [])];
+  const swept = moverRects(c, pieces, ["marker:dot", "leader", "marker:pill"], quadrantIn.startMs);
+  pieces.push(...quadrantLabel(c, markedQuadrant(c, 18 * u), { rest, swept }, mutedText(c.ink, c.panel), CORNER_Z.label, quadrantIn).pieces);
   pieces.push(...titleChip(c, card.y1, CORNER_Z.title));
   return centreOnRestBox(pieces, c.measure, ph, c.input.centerPx, c.rtl);
 }

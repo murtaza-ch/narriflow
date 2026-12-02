@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CAPTION_FALLBACK_FONTS, captionFallbackFontPath, captionFontFilePath, shapeCaptionRun } from "@narriflow/caption-fonts";
-import { type Box, type Measure, type Piece, pieceBounds } from "@narriflow/caption-scene";
+import { type Box, type Measure, type Piece, pieceBounds, pieceBoundsSampler } from "@narriflow/caption-scene";
 import { captionFontFace, cutGraphemes, motionGraphicTemplates } from "@narriflow/validators";
 import { buildMotionGraphic } from "../build";
 import { DRAWN_PATH_MAX_CHUNKS, phases } from "../kit";
@@ -231,6 +231,55 @@ describe("quadrant-matrix marker", () => {
       }
       expect([template.id, [...new Set(failures.map((failure) => failure.replace(/ @\d+$/u, "")))]]).toEqual([template.id, []]);
     }
+  });
+
+  test("no text block's glyphs meet any animated piece's painted bounds, or another block's, at any 60 fps entrance frame or in the hold, across the grid (R4)", () => {
+    const canvas = { width: 1080, height: 1080 };
+    const ph = phases(0, 6000, QUADRANT_MATRIX_TIMING);
+    const times = [...Array.from({ length: Math.ceil((ph.introEnd + 1) / (1000 / 60)) + 1 }, (_, i) => (i * 1000) / 60), 3000];
+    const blockOf = (id: string) => /^(.+):text:\d+$/u.exec(id)?.[1] ?? null;
+    const inside = (inner: Box, outer: Box) => inner.x1 >= outer.x1 && inner.y1 >= outer.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
+    const copies = { default: COPY.default, long: COPY.long, arabicMax: COPY.arabicMax, cjkMax: COPY.cjkMax };
+    const failures = new Set<string>();
+    for (const template of familyTemplates("quadrant-matrix")) {
+      const seen = new Set<string>();
+      for (const [name, copy] of Object.entries(copies)) {
+        for (const x of GRID) {
+          for (const y of GRID) {
+            const built = buildMotionGraphic({ id: "g", templateId: template.id, centerX: 50, centerY: 45, scale: 1, fields: { ...copy, markerX: x, markerY: y }, images: {}, fonts: {}, colours: {} }, { canvas, measure: shaped, fromMs: 0, toMs: 6000, zBase: 0 })!;
+            const sampled = (piece: Piece) => ({ id: local(piece), block: blockOf(local(piece)), z: piece.z, at: pieceBoundsSampler(piece, shaped), rest: pieceBounds(piece, 3000, shaped) });
+            const texts = built.pieces.filter((piece) => blockOf(local(piece))).map(sampled);
+            // Every other piece moves at some point of the entrance: card, tiles, tint, title plate, axes, grid, dot, pin, pill, leader.
+            const movers = built.pieces.filter((piece) => !blockOf(local(piece))).map(sampled);
+            for (const mover of movers) seen.add(mover.id.replace(/:\d+$/u, ""));
+            // A text's backdrops: the pieces beneath it that hold it in the hold (card, tile, tint, its pill
+            // or title plate). They, and whatever they cover beneath the text, are no collision.
+            const backdrops = new Map(texts.map((text) => [text.id, movers.filter((mover) => mover.z < text.z && text.rest && mover.rest && inside(text.rest, mover.rest))]));
+            for (const t of times) {
+              const shown = texts.flatMap((text) => {
+                const box = text.at.at(t);
+                return box ? [{ ...text, box }] : [];
+              });
+              const boxes = new Map(movers.map((mover) => [mover, mover.at.at(t)]));
+              for (const text of shown) {
+                const under = backdrops.get(text.id)!;
+                for (const mover of movers) {
+                  const box = boxes.get(mover);
+                  if (!box || box.x2 - box.x1 < 0.5 || box.y2 - box.y1 < 0.5 || under.includes(mover)) continue;
+                  if (under.some((plate) => plate.z > mover.z && inside(text.box, boxes.get(plate) ?? text.box) && boxes.get(plate))) continue;
+                  if (hits(box, text.box)) failures.add(`${template.id} ${name} ${x},${y} ${mover.id} × ${text.id}`);
+                }
+                for (const other of shown) if (other.block !== text.block && other.id < text.id && hits(other.box, text.box)) failures.add(`${template.id} ${name} ${x},${y} ${other.id} × ${text.id}`);
+              }
+            }
+          }
+        }
+      }
+      // The animated pieces are all looked at (a renamed piece would silently drop out).
+      const expected = { "quadrant-matrix-cross-axes": ["card", "axis:right:head", "axis:up:head", "marker:dot", "marker:pill", "title"], "quadrant-matrix-tile-grid": ["card", "tile1", "tint", "axis:up:head", "pin", "pin:dot", "marker:pill", "title"], "quadrant-matrix-corner-axes": ["card", "grid:v", "axis:right:head", "marker:dot", "leader", "marker:pill", "title"] }[template.id]!;
+      expect([template.id, expected.filter((id) => !seen.has(id))]).toEqual([template.id, []]);
+    }
+    expect([...failures]).toEqual([]);
   });
 
   test("a quadrant label crowded out at full size fits the room left, its text whole, clear of the axis copy (R3: maximum Arabic at 84/84 and 85/84)", () => {
