@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as fontkit from "fontkit";
 
-const ROOT = join(import.meta.dir, "../../..");
+const ROOT = new URL("../../../", import.meta.url).pathname;
 const font = fontkit.openSync(join(ROOT, "packages/caption-fonts/fonts/Silkscreen-Bold.ttf")) as fontkit.Font;
 const CELL = 125;
 const LOW_ROW = -2;
