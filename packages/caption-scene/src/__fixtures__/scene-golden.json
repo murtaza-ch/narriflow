@@ -468,5 +468,80 @@
     "demo": "05145bf3ca486f613a07901fa9ec6fef",
     "one-word": "fbd7c123f3173b1de65dcff0371f3ac3",
     "long-word": "bfda927d8e26ddc5cfc1899db3044411"
+  },
+  "controller": {
+    "demo": "77934c107e88ca5a6bbcbea3f704410d",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "arcade": {
+    "demo": "f7167f25b2620ea8359e9a1fb2a5569a",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "clutch": {
+    "demo": "b4921282a7542127a707159d3e7c6f39",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "momentum": {
+    "demo": "48af865d2dd90d346a6b1a504516a70b",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "scoreboard": {
+    "demo": "54c59dcb62c3f8bb51ab2e27d4efb77a",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "headshot": {
+    "demo": "1d902cf2e6fdbbbe078810bf1ea379d7",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "bitmap": {
+    "demo": "647624c8c2fd798212f6bf5868ddfd08",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "rift": {
+    "demo": "23a8f15669b064ae0f32595bc3d74c86",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "overdrive": {
+    "demo": "f51d87a0244f3c555b59878f8debefd2",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "alloy": {
+    "demo": "4031b570da9f7925587d70c162936f1e",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "popout": {
+    "demo": "df2ea9db8eed3bd1d4626aa08b1bb6ba",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "filament": {
+    "demo": "21dd74cff0165de670421512d18651e1",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "fracture": {
+    "demo": "e6f8398b0dd38ab307af3cc8c986892c",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "ruckus": {
+    "demo": "972d2230bd211f971f8e3adeb81cbdeb",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
+  },
+  "prism": {
+    "demo": "99daf2b3e18ab52a3917529021abf150",
+    "one-word": "509b57b3c2686d3e2ebf3efc87bad13e",
+    "long-word": "540fd624c7801e3a3b8281b3c5ee08b6"
   }
 }

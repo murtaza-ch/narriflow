@@ -1227,6 +1227,141 @@ const captionSoraExtraBold = localFont({
   ],
 });
 
+const captionArchivoExpandedRegular = localFont({
+  src: "../../../packages/caption-fonts/fonts/Archivo-ExpandedRegular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-archivo-expanded-regular",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "110%" },
+    { prop: "descent-override", value: "41%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionJersey15 = localFont({
+  src: "../../../packages/caption-fonts/fonts/Jersey15-Regular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-jersey-15",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "78.0741%" },
+    { prop: "descent-override", value: "22.2222%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionRussoOne = localFont({
+  src: "../../../packages/caption-fonts/fonts/RussoOne-Regular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-russo-one",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "92.6%" },
+    { prop: "descent-override", value: "27.9%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionFugazOne = localFont({
+  src: "../../../packages/caption-fonts/fonts/FugazOne-Regular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-fugaz-one",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "104.6%" },
+    { prop: "descent-override", value: "42.2%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionRubikMonoOne = localFont({
+  src: "../../../packages/caption-fonts/fonts/RubikMonoOne-Regular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-rubik-mono-one",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "93.2%" },
+    { prop: "descent-override", value: "30.6%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionAudiowide = localFont({
+  src: "../../../packages/caption-fonts/fonts/Audiowide-Regular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-audiowide",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "98.9746%" },
+    { prop: "descent-override", value: "28.5156%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionRubikGlitch = localFont({
+  src: "../../../packages/caption-fonts/fonts/RubikGlitch-Regular.ttf",
+  weight: "400",
+  style: "normal",
+  variable: "--font-caption-rubik-glitch",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "104%" },
+    { prop: "descent-override", value: "37.4%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionTekoBold = localFont({
+  src: "../../../packages/caption-fonts/fonts/Teko-Bold.ttf",
+  weight: "700",
+  style: "normal",
+  variable: "--font-caption-teko-bold",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "95.8%" },
+    { prop: "descent-override", value: "47.5%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
+const captionGoldmanBold = localFont({
+  src: "../../../packages/caption-fonts/fonts/Goldman-Bold.ttf",
+  weight: "700",
+  style: "normal",
+  variable: "--font-caption-goldman-bold",
+  display: "swap",
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [
+    { prop: "ascent-override", value: "110%" },
+    { prop: "descent-override", value: "70%" },
+    { prop: "line-gap-override", value: "0%" },
+  ],
+});
+
 const captionSpaceMonoRegular = localFont({
   src: "../../../packages/caption-fonts/fonts/SpaceMono-Regular.ttf",
   weight: "400",
@@ -1470,4 +1605,13 @@ export const captionFontVariables = [
   captionKnewave.variable,
   captionGabaritoExtraBold.variable,
   captionSoraExtraBold.variable,
+  captionArchivoExpandedRegular.variable,
+  captionJersey15.variable,
+  captionRussoOne.variable,
+  captionFugazOne.variable,
+  captionRubikMonoOne.variable,
+  captionAudiowide.variable,
+  captionRubikGlitch.variable,
+  captionTekoBold.variable,
+  captionGoldmanBold.variable,
 ].join(" ");

@@ -118,7 +118,7 @@ describe("emoji placement on every Scene Style", () => {
   test("phrase badges (every other emoji) place without covering text, demo and fast, on every canvas", () => {
     // Measured (fake measure, first 84 styles): 35 of 4,245 for want of room over demo and fast (24 when any frame of the
     // pop counted); the 10 styles added since drop none.
-    expect(badges.cues).toBe(1389 + 3384);
+    expect(badges.cues).toBe(1623 + 3924);
     expect(badges.dropped / badges.cues).toBeLessThan(0.01);
   });
 

@@ -24,7 +24,7 @@ import { burnSceneFrame } from "./caption-scene-frames";
 import { renderAssRaw, type RawFrame } from "./caption-scene-probe";
 
 const ROOT = new URL("../../../", import.meta.url).pathname;
-const SAMPLES = join(ROOT, ".scratch/caption-templates-v2/samples");
+const SAMPLES = join(ROOT, ".scratch/caption-game-samples/samples");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const FLAT = 0x70;
 
@@ -82,6 +82,21 @@ export const SAMPLE_FILES: Readonly<Record<CaptionSceneName, string>> = {
   pentool: "m84-pentool",
   toon: "m85-toon",
   drip: "m86-drip",
+  controller: "m88-controller",
+  arcade: "m89-arcade",
+  clutch: "m90-clutch",
+  momentum: "m91-momentum",
+  scoreboard: "m93-scoreboard",
+  headshot: "m94-headshot",
+  bitmap: "m96-bitmap",
+  rift: "m102-rift",
+  overdrive: "m103-overdrive",
+  alloy: "m104-alloy",
+  popout: "m105-popout",
+  filament: "m106-filament",
+  fracture: "m109-fracture",
+  ruckus: "m110-ruckus",
+  prism: "m111-prism",
 };
 
 export function studioShot(input: { readonly url: string; readonly output: string; readonly width?: number; readonly height?: number }): void {

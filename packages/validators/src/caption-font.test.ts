@@ -72,6 +72,15 @@ const TEMPLATE_FACES = [
   "Knewave",
   "Gabarito ExtraBold",
   "Sora ExtraBold",
+  "Archivo Expanded Regular",
+  "Jersey 15",
+  "Russo One",
+  "Fugaz One",
+  "Rubik Mono One",
+  "Audiowide",
+  "Rubik Glitch",
+  "Teko Bold",
+  "Goldman Bold",
 ];
 
 describe("template-only caption faces", () => {

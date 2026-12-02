@@ -101,6 +101,21 @@ import { CAPSULE_CAPABILITIES, CAPSULE_DEMO, capsuleProgram } from "./templates/
 import { PENTOOL_CAPABILITIES, PENTOOL_DEMO, pentoolProgram } from "./templates/pentool";
 import { TOON_CAPABILITIES, TOON_DEMO, toonProgram } from "./templates/toon";
 import { DRIP_CAPABILITIES, DRIP_DEMO, dripProgram } from "./templates/drip";
+import { CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
+import { ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
+import { CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
+import { MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
+import { SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
+import { HEADSHOT_DEMO, headshotProgram } from "./templates/headshot";
+import { BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
+import { RIFT_DEMO, riftProgram } from "./templates/rift";
+import { OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
+import { ALLOY_DEMO, alloyProgram } from "./templates/alloy";
+import { POPOUT_DEMO, popoutProgram } from "./templates/popout";
+import { FILAMENT_DEMO, filamentProgram } from "./templates/filament";
+import { FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
+import { RUCKUS_DEMO, ruckusProgram } from "./templates/ruckus";
+import { PRISM_DEMO, prismProgram } from "./templates/prism";
 
 /** One Scene Style: the program that draws it, the sample script its thumbnail and fixtures play, and its Scene Look capabilities. */
 export interface SceneDefinition {
@@ -205,6 +220,21 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   pentool: { program: pentoolProgram, demo: PENTOOL_DEMO, capabilities: PENTOOL_CAPABILITIES },
   toon: { program: toonProgram, demo: TOON_DEMO, capabilities: TOON_CAPABILITIES },
   drip: { program: dripProgram, demo: DRIP_DEMO, capabilities: DRIP_CAPABILITIES },
+  controller: { program: controllerProgram, demo: CONTROLLER_DEMO },
+  arcade: { program: arcadeProgram, demo: ARCADE_DEMO },
+  clutch: { program: clutchProgram, demo: CLUTCH_DEMO },
+  momentum: { program: momentumProgram, demo: MOMENTUM_DEMO },
+  scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO },
+  headshot: { program: headshotProgram, demo: HEADSHOT_DEMO },
+  bitmap: { program: bitmapProgram, demo: BITMAP_DEMO },
+  rift: { program: riftProgram, demo: RIFT_DEMO },
+  overdrive: { program: overdriveProgram, demo: OVERDRIVE_DEMO },
+  alloy: { program: alloyProgram, demo: ALLOY_DEMO },
+  popout: { program: popoutProgram, demo: POPOUT_DEMO },
+  filament: { program: filamentProgram, demo: FILAMENT_DEMO },
+  fracture: { program: fractureProgram, demo: FRACTURE_DEMO },
+  ruckus: { program: ruckusProgram, demo: RUCKUS_DEMO },
+  prism: { program: prismProgram, demo: PRISM_DEMO },
 };
 
 /** The cues a program may see: no word without text, no cue without words (the planner never makes them; a template would write NaN for one). */

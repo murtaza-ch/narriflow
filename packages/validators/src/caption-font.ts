@@ -124,6 +124,15 @@ export const CAPTION_FONT_FACES = [
   { name: "Knewave", file: "Knewave-Regular.ttf", assName: "Knewave", weight: 400, style: "normal", ascent: 1.169, descent: 0.385, capHeight: 0.786, templateOnly: true },
   { name: "Gabarito ExtraBold", file: "Gabarito-ExtraBold.ttf", assName: "Gabarito ExtraBold", weight: 800, style: "normal", ascent: 0.998, descent: 0.295, capHeight: 0.681, templateOnly: true },
   { name: "Sora ExtraBold", file: "Sora-ExtraBold.ttf", assName: "Sora ExtraBold", weight: 800, style: "normal", ascent: 1.22, descent: 0.32, capHeight: 0.73, templateOnly: true },
+  { name: "Archivo Expanded Regular", file: "Archivo-ExpandedRegular.ttf", assName: "Archivo Expanded Regular", weight: 400, style: "normal", ascent: 1.1, descent: 0.41, capHeight: 0.687, templateOnly: true },
+  { name: "Jersey 15", file: "Jersey15-Regular.ttf", assName: "Jersey 15 Regular", weight: 400, style: "normal", ascent: 0.780741, descent: 0.222222, capHeight: 0.555556, templateOnly: true },
+  { name: "Russo One", file: "RussoOne-Regular.ttf", assName: "Russo One", weight: 400, style: "normal", ascent: 0.926, descent: 0.279, capHeight: 0.7, templateOnly: true },
+  { name: "Fugaz One", file: "FugazOne-Regular.ttf", assName: "Fugaz One", weight: 400, style: "normal", ascent: 1.046, descent: 0.422, capHeight: 0.72, templateOnly: true },
+  { name: "Rubik Mono One", file: "RubikMonoOne-Regular.ttf", assName: "Rubik Mono One Regular", weight: 400, style: "normal", ascent: 0.932, descent: 0.306, capHeight: 0.7, templateOnly: true },
+  { name: "Audiowide", file: "Audiowide-Regular.ttf", assName: "Audiowide Regular", weight: 400, style: "normal", ascent: 0.989746, descent: 0.285156, capHeight: 0.700195, templateOnly: true },
+  { name: "Rubik Glitch", file: "RubikGlitch-Regular.ttf", assName: "Rubik Glitch Regular", weight: 400, style: "normal", ascent: 1.04, descent: 0.374, capHeight: 0.7, templateOnly: true },
+  { name: "Teko Bold", file: "Teko-Bold.ttf", assName: "Teko Bold", weight: 700, style: "normal", ascent: 0.958, descent: 0.475, capHeight: 0.642, templateOnly: true },
+  { name: "Goldman Bold", file: "Goldman-Bold.ttf", assName: "Goldman Bold", weight: 700, style: "normal", ascent: 1.1, descent: 0.7, capHeight: 0.588, templateOnly: true },
 ] as const satisfies readonly CaptionFontFace[];
 
 export type CaptionFontName = (typeof CAPTION_FONT_FACES)[number]["name"];
