@@ -20,7 +20,7 @@ import { galleryScene } from "./gallery-layout";
  *
  * Changes from the sample, and why:
  * - **Swing under the renderers' camera.** The sample turns `rotateY` under `perspective(1100px)` (900 for the key word); the
- *   renderers' camera is 326 px away, so each turn is an `ry` and an `sx` that put every point where the sample's does (Alloy's
+ *   renderers' camera is 312.5 px away, so each turn is an `ry` and an `sx` that put every point where the sample's does (Alloy's
  *   and Flap's mapping, on Y): the key word's 32 degrees there is 12.8 degrees and 0.87 here, a word's 22 is 6.8 and 0.93, so
  *   the near letters grow and the far ones shrink exactly as much as in the sample. The shear is applied after that `sx`, so
  *   its angle follows it and the lean stays the sample's 8 degrees on screen.
@@ -175,7 +175,7 @@ function trail(hero: boolean, dt: number, lag: number, share: number): number {
 
 /**
  * The sample's `rotateY(a)` under `perspective(p)` (p in canvas px) as this camera's `ry` and an X factor `c`
- * (`c cos ry = cos a`, `c sin ry / 326 = sin a / p`): every point lands where the sample's does.
+ * (`c cos ry = cos a`, `c sin ry / 312.5 = sin a / p`): every point lands where the sample's does.
  */
 function turnPose(a: number, p: number): { ry: number; c: number } {
   const depth = (SCENE_PERSPECTIVE_PX / p) * Math.sin(rad(a));

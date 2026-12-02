@@ -59,22 +59,22 @@ describe("a sheared or turned piece's bounds", () => {
   });
 
   test("a Y turn brings one side toward the camera and sends the other away", () => {
-    expectBox(boxOf(shape({ x: 540, y: 960, ry: 35 })), [287.22, 882.85, 661.19, 1037.15]);
-    expectBox(boxOf(shape({ x: 540, y: 960, ry: -35 })), [418.81, 882.85, 792.78, 1037.15]);
+    expectBox(boxOf(shape({ x: 540, y: 960, ry: 35 })), [281.15, 881, 659.84, 1039]);
+    expectBox(boxOf(shape({ x: 540, y: 960, ry: -35 })), [420.16, 881, 798.85, 1039]);
     // At the left safe edge: the near side reaches the canvas edge (libass inks from x 0; the old box began at 54).
-    expectBox(boxOf(shape({ x: 254, y: 1290, ry: 35 })), [1.22, 1212.85, 375.19, 1367.15]);
+    expectBox(boxOf(shape({ x: 254, y: 1290, ry: 35 })), [-4.85, 1211, 373.84, 1369]);
   });
 
   test("an X turn foreshortens the height and widens the near edge", () => {
     // libass: 320, 922, 760, 1005 and 308, 931, 772, 982.
-    expectBox(boxOf(shape({ x: 540, y: 960, rx: 35 })), [320.71, 922.35, 759.29, 1004.91]);
-    expectBox(boxOf(shape({ x: 540, y: 960, rx: -60 })), [309.37, 931.17, 770.63, 982.07]);
+    expectBox(boxOf(shape({ x: 540, y: 960, rx: 35 })), [319.79, 922.49, 760.21, 1005.1]);
+    expectBox(boxOf(shape({ x: 540, y: 960, rx: -60 })), [307.83, 930.98, 772.17, 981.96]);
   });
 
   test("turns combine with scale, Z turn, shear, an origin and a stroke", () => {
-    expectBox(boxOf(shape({ x: 540, y: 960, ry: 35, sx: 1.3, sy: 0.8, rz: 15 })), [143.27, 776.21, 686.71, 1034.41]);
-    expectBox(boxOf(shape({ x: 540, y: 960, skx: -30, ry: 25 }, { origin: { dx: -150, dy: 30 } })), [479.38, 879.6, 777.23, 981.73]);
-    expectBox(boxOf(shape({ x: 540, y: 960, ry: -35 }, { stroke: { widthPx: 12, colour: "#FFFFFF" } })), [416.15, 872.16, 804.68, 1047.84]);
+    expectBox(boxOf(shape({ x: 540, y: 960, ry: 35, sx: 1.3, sy: 0.8, rz: 15 })), [128.11, 770.18, 684.74, 1033.46]);
+    expectBox(boxOf(shape({ x: 540, y: 960, skx: -30, ry: 25 }, { origin: { dx: -150, dy: 30 } })), [479.16, 879.59, 773.8, 981.82]);
+    expectBox(boxOf(shape({ x: 540, y: 960, ry: -35 }, { stroke: { widthPx: 12, colour: "#FFFFFF" } })), [417.55, 869.95, 811.34, 1050.05]);
   });
 
   test("the sampler reads the turn and shear tracks as pieceBounds does", () => {

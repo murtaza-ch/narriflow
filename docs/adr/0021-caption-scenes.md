@@ -10,7 +10,7 @@ One shared program per template computes a **Caption Scene** for all cues of a c
 
 - `evaluatePiece(piece, ms)` is the one evaluator. The Studio paints from it every tick (`caption-scene-painter.tsx`: a transformed container at each piece's pivot, one element per paint layer, no React state per frame).
 - The worker samples the same evaluator at the integer milliseconds libass is rendered at and writes ASS events whose tags imply those values at every frame (`apps/media/src/caption-scene-ass.ts`): linear `\move` and `\t` spans cut where the curve leaves a tolerance, `\org` at the pivot, shapes as `\p1` drawings, strokes of open paths as zero-area retraces with a border.
-- libass is the reference: where it does something CSS does not (a fixed 326 px camera, drawings aligned by box size, a hollow outline outside the glyph only, shear about the top of the aligned box) the Studio is made to agree, and the numbers live in the spec (section 7) and in tests against real libass.
+- libass is the reference: where it does something CSS does not (a fixed 312.5 px camera, drawings aligned by box size, a hollow outline outside the glyph only, shear about the top of the aligned box) the Studio is made to agree, and the numbers live in the spec (section 7) and in tests against real libass.
 - Static facts a preset, the plan and the panel need (names, body size, anchor line, cue length, hero policy, colours, which slots take a brand template's colours) are data in `packages/validators/src/caption-scene.ts`; the programs sit in `@narriflow/caption-scene`. The plan carries `roles`, Word Keys and the utterance's speaker on the caption layer; a scene is built where it is painted, because geometry needs measurement (ADR 0020).
 
 ## Consequences

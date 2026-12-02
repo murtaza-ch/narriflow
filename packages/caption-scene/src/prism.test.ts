@@ -48,7 +48,7 @@ const keyOf = (piece: Piece) => {
 };
 
 type Pt = { x: number; y: number };
-/** The piece's drawing box as the renderers place it at `t`: scale, shear X, then the turn on Y under the shared 326 px camera. */
+/** The piece's drawing box as the renderers place it at `t`: scale, shear X, then the turn on Y under the shared 312.5 px camera. */
 function quadAt(piece: Piece, t: number, measure: Measure = scriptMeasure): Pt[] | null {
   if (t < piece.fromMs || t >= piece.toMs) return null;
   const pose = evaluatePiece(piece, t);
@@ -305,11 +305,11 @@ describe("prism motion", () => {
     expect(checked).toBeGreaterThan(2000);
   }, 60_000);
 
-  test("a word enters turned 22 degrees (6.8 under the renderers' camera) at 105% and swings flat in 220 ms; its rims trail and close", () => {
+  test("a word enters turned 22 degrees (6.55 under the renderers' camera) at 105% and swings flat in 220 ms; its rims trail and close", () => {
     const never = byId(pieces, "prism:1:w1");
     const t0 = exportFrameAtOrAfter(never.fromMs, 30);
     const first = evaluatePiece(never, t0);
-    expect(first.ry).toBeCloseTo(6.8, 1);
+    expect(first.ry).toBeCloseTo(6.55, 1);
     expect(first.sy).toBeCloseTo(1.05, 5);
     expect(evaluatePiece(never, t0 + 220).ry).toBe(0);
     expect(evaluatePiece(never, t0 + 220).sy).toBe(1);
@@ -323,9 +323,9 @@ describe("prism motion", () => {
     const coming = byId(pieces, "prism:1:w4") as TextPiece;
     const t0 = exportFrameAtOrAfter(coming.fromMs, 30);
     const ry = (dt: number) => evaluatePiece(coming, t0 + dt).ry;
-    expect(ry(0)).toBeCloseTo(12.8, 1);
+    expect(ry(0)).toBeCloseTo(12.24, 1);
     expect(evaluatePiece(coming, t0).sy).toBeCloseTo(1.1, 5);
-    expect(Math.min(...Array.from({ length: 34 }, (_, i) => ry(i * 10)))).toBeLessThan(-5);
+    expect(Math.min(...Array.from({ length: 34 }, (_, i) => ry(i * 10)))).toBeCloseTo(-4.95, 1);
     expect(ry(330)).toBe(0);
     const colours = exportFrameTimes(coming.fromMs, coming.toMs, 30).map((t) => evaluatePiece(coming, t).colour);
     const flashed = colours.filter((c) => c === IVORY).length;

@@ -20,8 +20,8 @@ import { type ColourFrames, type Piece, type TextPiece, SCENE_PERSPECTIVE_PX, sc
  * What changed from the sample, and why (Gallery 2 brief and spec section 7):
  * - Perspective. A piece has no parent, so each word's pivot goes through the block's projection (perspective 1100 px, in
  *   sample px) and its own linear map (the projection's local Jacobian times the word's own scale and tilt) is written as
- *   `rz`, `skx`, `sx`, `sy`; the trapezoid across one word is a small `ry` through the shared 326 px camera
- *   (`sin ry = sin a * 326 * k / 1100u`, k the projection's local scale), so a word leans as the whole card does.
+ *   `rz`, `skx`, `sx`, `sy`; the trapezoid across one word is a small `ry` through the shared 312.5 px camera
+ *   (`sin ry = sin a * 312.5 * k / 1100u`, k the projection's local scale), so a word leans as the whole card does.
  * - Size came from the character count only: the widest word (hero at 1.08x) now fits the row (no floor: a word cannot
  *   wrap), the hero's entry scale (1.5x) and a body word's (1.18x) are capped to the safe width, and the block fits the
  *   safe area with its tilt (up to 1.3x the sample's), 1.06x exit scale, 52 px of drift and the fringe's 12 px offset counted.
@@ -295,7 +295,7 @@ function buildCue(cue: SceneCue, cueNumber: number, counters: { hero: number; pl
     const l10 = j10 * w00 + j11 * w10;
     const l01 = j00 * w01 + j01 * w11;
     const l11 = j10 * w01 + j11 * w11;
-    // The piece's own small `ry` (shared 326 px camera) takes the card's trapezoid across one word; its flat part is divided out.
+    // The piece's own small `ry` (shared 312.5 px camera) takes the card's trapezoid across one word; its flat part is divided out.
     const sinP = clamp(Math.sin(rad(ryDeg)) * SCENE_PERSPECTIVE_PX * centre.k / persp, -0.95, 0.95);
     const cosP = Math.sqrt(1 - sinP * sinP);
     const c1x = l00 / cosP;

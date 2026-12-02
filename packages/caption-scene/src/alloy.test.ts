@@ -254,7 +254,7 @@ describe("alloy motion", () => {
     const t0 = exportFrameAtOrAfter(saw.fromMs, 30);
     const first = evaluatePiece(saw, t0);
     expect(first.y - rest(saw).y).toBeCloseTo(10, 5);
-    expect(first.rx).toBeCloseTo(2.48, 1);
+    expect(first.rx).toBeCloseTo(2.36, 1);
     expect(first.sy).toBeLessThan(1);
     expect(evaluatePiece(saw, t0 + 200).y).toBeCloseTo(rest(saw).y, 5);
     expect(evaluatePiece(saw, t0 + 200).rx).toBe(0);
@@ -262,7 +262,7 @@ describe("alloy motion", () => {
     const insane = byId(pieces, "alloy:0:w3");
     const h0 = exportFrameAtOrAfter(insane.fromMs, 30);
     expect(evaluatePiece(insane, h0).y - rest(insane).y).toBeCloseTo(18, 5);
-    expect(evaluatePiece(insane, h0).rx).toBeCloseTo(3.3, 1);
+    expect(evaluatePiece(insane, h0).rx).toBeCloseTo(3.17, 1);
     const slab = byId(pieces, "alloy:0:w3d");
     const depth = (t: number) => evaluatePiece(slab, t).y - evaluatePiece(insane, t).y;
     expect(depth(h0)).toBeCloseTo(4, 0);

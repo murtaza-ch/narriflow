@@ -31,7 +31,7 @@ describe("tilt", () => {
       expect(first.sx).toBeLessThan(0.9 * evaluatePiece(face, word.startMs + 400).sx);
       const rest = evaluatePiece(face, word.startMs + 140);
       expect(rest.ry).toBeCloseTo(0, 1);
-      expect(rest.skx).toBe(-9);
+      expect(rest.skx).toBeCloseTo(-9, 4);
     }
   });
 

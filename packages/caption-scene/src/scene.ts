@@ -198,10 +198,10 @@ export interface CaptionScene {
 
 /**
  * The camera distance, canvas px, of `rx` and `ry`: the Studio's CSS `perspective()` of a turned
- * piece. libass has no setting for it, so this is libass's own, measured in the primitives sheet
- * (the motion captions spec's calibration), and the Studio follows it.
+ * piece. libass has no setting for it, so this is libass's own, 20000 / 64 px in libass's transform matrix, independently measured
+ * with turned planks on multiple canvas sizes. The Studio and bounds follow it.
  */
-export const SCENE_PERSPECTIVE_PX = 326;
+export const SCENE_PERSPECTIVE_PX = 312.5;
 
 /** Pieces one cue may draw (shadow copies count once per shadow layer). */
 export const SCENE_PIECE_BUDGET = 150;

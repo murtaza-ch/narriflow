@@ -28,7 +28,7 @@ import { galleryScene } from "./gallery-layout";
  *   reaches far up and the last one's far down. While the word rises and straightens, every band edge rides the projected
  *   height of its line (the tilt's perspective included), so the bands stay on the glyphs on every frame.
  * - **Tilt under the renderers' camera.** The sample turns `rotateX` under `perspective(1200px)`; the renderers' camera is
- *   326 px away, so the turn is an `rx` and a `sy` that put every point where the sample's does (Flap's mapping): 12 degrees
+ *   312.5 px away, so the turn is an `rx` and a `sy` that put every point where the sample's does (Flap's mapping): 12 degrees
  *   there is about 3.3 degrees and 0.98 here.
  * - **Entrance in the lead.** The sample shows a word one 30 fps frame before its start. Here a word paints from up to 100 ms
  *   before its onset (never before the previous word's onset or its cue's window), on the export grid at the render's rate,

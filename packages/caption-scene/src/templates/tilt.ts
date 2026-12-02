@@ -1,10 +1,10 @@
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
-import { clamp, type Frames } from "../ease";
+import { clamp, kf, type Frames } from "../ease";
 import { sampleFrames } from "../frames";
 import { rowsFromRoles } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
-import { type Box, mixColour, type PathCmd, type Piece, type TextPiece, type Track } from "../scene";
+import { type Box, mixColour, type PathCmd, type Piece, type TextPiece, type Track, SCENE_PERSPECTIVE_PX } from "../scene";
 import { roundedRectPath } from "../shapes";
 import { caps, galleryScene, letterCells, rectClip, rowsOf } from "./gallery-layout";
 import type { SpeechCell } from "./speech-layout";
@@ -108,7 +108,8 @@ const CAMERA = 1800;
 const SWING_MS = 140;
 const SWING_FROM = 32;
 const SWING_CAP = 0.11;
-const PERSPECTIVE = 326;
+// Camera used to author the approved swing, retained as a design parameter rather than a renderer setting.
+const SWING_DESIGN_CAMERA = 326;
 const SWAY_DEG = 1.2;
 const SWAY_MS = 4000;
 const MAX_LETTERS = 12;
@@ -445,7 +446,7 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
   const parts = items.map((item) => (lettered(item.word) ? letterCells(item.cell, input, MAX_LETTERS) : [item.cell]));
   const swingOf = new Map<number, number>();
   for (const item of items) {
-    const angle = Math.min(SWING_FROM, (Math.asin(Math.min(1, (SWING_CAP * PERSPECTIVE) / Math.max(1, item.cell.width / 2))) * 180) / Math.PI);
+    const angle = Math.min(SWING_FROM, (Math.asin(Math.min(1, (SWING_CAP * SWING_DESIGN_CAMERA) / Math.max(1, item.cell.width / 2))) * 180) / Math.PI);
     swingOf.set(item.word, Math.min(swingOf.get(item.word) ?? SWING_FROM, angle));
   }
   const faceCount = new Map<number, number>();
@@ -492,6 +493,29 @@ export const tiltProgram = galleryScene("tilt", 1290, (ctx) => {
       ],
       skx: [[t0, SKEW]],
     };
+
+    // Remap the authored swing to libass's camera without changing its projected geometry. Scaling the pre-turn X row
+    // also changes Z rotation and shear; decompose that matrix again so tilted, sheared lettering keeps the same corners.
+    const authored = { ...base };
+    const mapped = (t: number) => {
+      const a = kf(t, authored.ry!) * Math.PI / 180;
+      const ry = Math.atan2(SCENE_PERSPECTIVE_PX / SWING_DESIGN_CAMERA * Math.sin(a), Math.cos(a));
+      const c = Math.cos(a) / Math.cos(ry);
+      const z = kf(t, authored.rz!) * Math.PI / 180;
+      const [co, si] = [Math.cos(z), Math.sin(z)];
+      const h = Math.hypot(c * co, si);
+      return {
+        ry: ry * 180 / Math.PI,
+        rz: Math.atan2(si, c * co) * 180 / Math.PI,
+        sx: kf(t, authored.sx!) * h,
+        sy: kf(t, authored.sy!) * c / h,
+        skx: Math.atan(((c * c - 1) * si * co + h * h * Math.tan(SKEW * Math.PI / 180)) / c) * 180 / Math.PI,
+      };
+    };
+    const keys = Object.values(authored).flatMap((frames) => frames?.map(([t]) => t) ?? []);
+    for (const key of ["ry", "rz", "sx", "sy", "skx"] as const) {
+      Object.assign(base, { [key]: sampleFrames((t) => mapped(t)[key], keys, key === "sx" || key === "sy" ? 0.0002 : 0.015, { range: [t0, to], wholeMs: true, simplify: true }) });
+    }
 
     // The three depth layers are drawn once per shaped word or wrapped row, behind every face; letters only draw coloured faces.
     const slateMid = sceneColour(input, SLATE);

@@ -90,9 +90,9 @@ const SHADE_STEPS = 10;
 
 /**
  * The flap's pose at `t`: the sample turns it `rotateX(90 * (1 - out(p)))` under `perspective(1100px)`;
- * the renderers' camera is 326 px away, so the turn is a scale `sy` and an angle `rx` (degrees) chosen
+ * the renderers' camera is 312.5 px away, so the turn is a scale `sy` and an angle `rx` (degrees) chosen
  * so that every point lands where the sample's does: `sy cos(rx) = cos(a)` keeps the projected height
- * and `sy sin(rx) = (326 / 1100) sin(a)` the same foreshortening of its far edge (a trapezoid wider
+ * and `sy sin(rx) = (312.5 / 1100) sin(a)` the same foreshortening of its far edge (a trapezoid wider
  * at the bottom, as in the sample), for the sample's angle `a`.
  */
 function flapPose(t: number, from: number, dur: number): { sy: number; rx: number } {

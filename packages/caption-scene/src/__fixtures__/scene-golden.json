@@ -40,9 +40,9 @@
     "long-word": "c76fec99944fc60762c8e71c03a5385d"
   },
   "flap": {
-    "demo": "95d8a8d812451181784ceb426280cf7a",
-    "one-word": "089ea158f9dc287b9ed6dc3100cb9eae",
-    "long-word": "dbc989b4f50510fc0834f921181d9046"
+    "demo": "32eb50f673dcf771c88b38086507c82c",
+    "one-word": "4494dd05aa858c3d899b930d37aad36e",
+    "long-word": "50360e49eb1a6c0933c43af4b09084ea"
   },
   "index": {
     "demo": "336c1b61b04082a1de924965d454613b",
@@ -145,9 +145,9 @@
     "long-word": "1d0bfc3596dbbdd7edec76cf5a3813ff"
   },
   "arthouse": {
-    "demo": "9d3b423fffcaefe4cca9123982575261",
-    "one-word": "5a57b227f8bcb3eb9db87fad6d4a0546",
-    "long-word": "89824cbfe2b9d19a4771cb68c95552ea"
+    "demo": "2ff43b0456c46aaedde3a19c91ed6aad",
+    "one-word": "bb4e78457bc3c01126a8b6af62d7e905",
+    "long-word": "88a4467755c53fcc622b5c2f8f699b43"
   },
   "heft": {
     "demo": "a2e946d0c999d529358f6fb9c8573d3f",
@@ -185,9 +185,9 @@
     "long-word": "9d24b9e14a36eab5311ef55d6d854c5e"
   },
   "shuffle": {
-    "demo": "3a0ab3aef7f324ddc662cc263288cde2",
-    "one-word": "8a7c20e18e337d02a0a8a46f973957d4",
-    "long-word": "9c28b429ca554016e6930858dc3d3ea9"
+    "demo": "01e7f4e0e532f3170ba04702f353d5c4",
+    "one-word": "ea3d8e98c22782aed07ea6546baa0d8d",
+    "long-word": "4812e06253bb51e57177dd57847bcffc"
   },
   "squash": {
     "demo": "da9a26c28beae630800007077379a0cb",
@@ -265,9 +265,9 @@
     "long-word": "1f6247ef8282ddf5979a9d202037cf19"
   },
   "barrel": {
-    "demo": "c639e60161bc29d34b141ea18024d0f0",
-    "one-word": "bd27ba661af33c2dd3cdf1e47ec953c3",
-    "long-word": "1705847fc8c1df557495b08ede48043b"
+    "demo": "baf84bd1ab7d029f4554e1ae170750f8",
+    "one-word": "b6b34cb45ec662a66895a873a84c1596",
+    "long-word": "2af3c8a5a6c16befcd1f8091f32b783f"
   },
   "pills": {
     "demo": "4a9779044b6d1b86e7952f500988a216",
@@ -380,9 +380,9 @@
     "long-word": "72a4a890d402f0416ce66c69db2c2e09"
   },
   "tilt": {
-    "demo": "7adfeb53b7c26ddd73fa107090cbacba",
-    "one-word": "30e16fc7a582ecf13546beb667772d94",
-    "long-word": "732eb1acbcdbfd85e4d86333c051344b"
+    "demo": "9a85c13933185ece14477e84573467b2",
+    "one-word": "2ef4fba2287ec4a7700b54276fab8aec",
+    "long-word": "4f51572ef895ea7809ed0efa29fab966"
   },
   "vibes": {
     "demo": "1e511219f0560033db67851b7866bef2",
@@ -515,9 +515,9 @@
     "long-word": "99ac377c490370e44127236a843e8f35"
   },
   "alloy": {
-    "demo": "acb2d7b5da11ab8047d3c42f37a4a61b",
-    "one-word": "17962ab573cbe8be6dcb1a30fe1d25f5",
-    "long-word": "0e8807a069446236a6c691f0d3c764f4"
+    "demo": "4415066afca249cea8dd085613bfbc47",
+    "one-word": "ba8d261edc3744a12e7de72f87e8a2c9",
+    "long-word": "b62a36da069000d2ae7b8ae684601d86"
   },
   "popout": {
     "demo": "8a2a3f0aac8d608b588f55e436d673bb",
@@ -540,8 +540,8 @@
     "long-word": "78a2780084418cf14e1469a8ea15c8f6"
   },
   "prism": {
-    "demo": "a2fbd90e503b5f628e8f1aeabac1a0e7",
-    "one-word": "086b791f3206f9465c9fbb466e15113e",
-    "long-word": "43921f6762560193fbf76b434c32fb97"
+    "demo": "106e92cfe8bff1376bfb3dd5ab77da6b",
+    "one-word": "6db2ca549005d42dd7f83419a621dc9d",
+    "long-word": "5d6867d2835fdfc9639c7842f7bb2431"
   }
 }

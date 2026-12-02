@@ -9,7 +9,7 @@ This is Overdrive's `overdrive:0:w2`, Urdu `اچھا`, size 190 px, Fugaz One wi
 The piece's transform is replaced with:
 
 ```js
-`translate(540px,1290px) perspective(326px) rotateX(${rx}deg) rotateY(${ry}deg) rotate(${rz}deg) scale(${sx},${sy})`
+`translate(540px,1290px) perspective(312.5px) rotateX(${rx}deg) rotateY(${ry}deg) rotate(${rz}deg) scale(${sx},${sy})`
 ```
 
 The poses are declared in `caption-scene-transform-parity.test.ts`. `shear0` is the upright control; the name matches the investigation's shear triplet. All these fixtures have zero shear. The 1080×1920 CSS viewport was captured at device scale 2, downsampled with Sharp to 1080×1920, then cropped at `{ left: 180, top: 870, width: 720, height: 600 }`. The resulting pivot is `(360,420)`. The PNGs retain their flat `#707070` background.

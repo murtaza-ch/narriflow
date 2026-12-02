@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { demoCues, sceneEdgeDemo } from "./demo";
 import { EASES, prog } from "./ease";
 import type { SceneCue } from "./input";
-import { type Piece, type ShapePiece, type TextPiece, evaluatePiece, mixColour, pieceBounds } from "./scene";
+import { SCENE_PERSPECTIVE_PX, type Piece, type ShapePiece, type TextPiece, evaluatePiece, mixColour, pieceBounds } from "./scene";
 import { exportFrameAtOrBefore, exportFrameTimes } from "./frame-grid";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { FLAP_DEMO, flapProgram } from "./templates/flap";
@@ -120,12 +120,12 @@ describe("Flap motion", () => {
     expect(flap.fromMs).toBe(s);
     expect(flap.toMs).toBe(s + 220);
     // Under perspective(1100px) the sample's flap (half height d, angle a) draws its far edge at
-    // d cos(a) / (1 - d sin(a) / 1100) of height and 1 / (1 - d sin(a) / 1100) of width; ours is the same through a 326 px camera.
+    // d cos(a) / (1 - d sin(a) / 1100) of height and 1 / (1 - d sin(a) / 1100) of width; ours is the same through a 312.5 px camera.
     const half = cardHeight(BODY) / 2;
     const project = (sy: number, rxDeg: number) => {
       const rx = (rxDeg * Math.PI) / 180;
       const depth = half * sy * Math.sin(rx);
-      const factor = 326 / (326 - depth);
+      const factor = SCENE_PERSPECTIVE_PX / (SCENE_PERSPECTIVE_PX - depth);
       return { height: half * sy * Math.cos(rx) * factor, width: factor };
     };
     for (const t of [s, s + 20, s + 55, s + 110, s + 165, s + 215]) {

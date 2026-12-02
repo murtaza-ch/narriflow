@@ -198,7 +198,7 @@ describe.skipIf(!hasLibass)("against real libass (the primitives sheet's calibra
     expect(inkBounds(frame, 40)).toEqual({ x1: 490, y1: 540, x2: 790, y2: 560 });
   });
 
-  test("the camera of \\frx and \\fry: perspective of 326 px, rotating the way CSS rotateX and rotateY do", () => {
+  test("the camera of \\frx and \\fry: perspective of 312.5 px, rotating the way CSS rotateX and rotateY do", () => {
     const rect = "m 0 0 l 240 0 l 240 80 l 0 80";
     const row = (frame: ReturnType<typeof draw>, y: number) => {
       let x1 = frame.width;
@@ -210,7 +210,7 @@ describe.skipIf(!hasLibass)("against real libass (the primitives sheet's calibra
     const bounds = inkBounds(tilted, 40)!;
     const topWidth = row(tilted, bounds.y1 + 1);
     const bottomWidth = row(tilted, bounds.y2 - 2);
-    // CSS rotateX(50deg): the top edge recedes (narrower), as with perspective(326).
+    // CSS rotateX(50deg): the top edge recedes (narrower), as with perspective(312.5).
     const z = 40 * Math.sin((50 * Math.PI) / 180);
     expect(topWidth).toBeLessThan(bottomWidth);
     expect(Math.abs(topWidth - (240 * SCENE_PERSPECTIVE_PX) / (SCENE_PERSPECTIVE_PX + z))).toBeLessThan(3);

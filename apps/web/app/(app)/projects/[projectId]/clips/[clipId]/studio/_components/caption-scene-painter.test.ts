@@ -38,7 +38,7 @@ describe("scene transform (the sample player's pose() order about the pivot)", (
   });
 
   test("the camera is the one measured against libass", () => {
-    expect(SCENE_PERSPECTIVE_PX).toBe(326);
+    expect(SCENE_PERSPECTIVE_PX).toBe(312.5);
   });
 });
 
