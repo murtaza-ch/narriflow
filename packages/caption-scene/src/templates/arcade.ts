@@ -175,6 +175,8 @@ export const ARCADE_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Hot core", accent: "Neon 1", highlight: "Neon 2" },
   extraColours: [NEON3, NEON4],
+  // The neon tube is the word's own outline: a user outline would paint over the tube and its hot core.
+  locks: ["outline"],
 };
 
 /** Scripts a word may be broken in (grapheme by grapheme) when it is wider than the column at the floor. */
