@@ -58,6 +58,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "bitmap",
   "rift",
   "alloy",
+  "overdrive",
 ];
 
 const LINES = [

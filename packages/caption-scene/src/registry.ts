@@ -109,7 +109,7 @@ import { SCOREBOARD_CAPABILITIES, SCOREBOARD_DEMO, scoreboardProgram } from "./t
 import { HEADSHOT_CAPABILITIES, HEADSHOT_DEMO, headshotProgram } from "./templates/headshot";
 import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
 import { RIFT_CAPABILITIES, RIFT_DEMO, riftProgram } from "./templates/rift";
-import { OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
+import { OVERDRIVE_CAPABILITIES, OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
 import { ALLOY_CAPABILITIES, ALLOY_DEMO, alloyProgram } from "./templates/alloy";
 import { POPOUT_DEMO, popoutProgram } from "./templates/popout";
 import { FILAMENT_DEMO, filamentProgram } from "./templates/filament";
@@ -228,7 +228,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   headshot: { program: headshotProgram, demo: HEADSHOT_DEMO, capabilities: HEADSHOT_CAPABILITIES },
   bitmap: { program: bitmapProgram, demo: BITMAP_DEMO, capabilities: BITMAP_CAPABILITIES },
   rift: { program: riftProgram, demo: RIFT_DEMO, capabilities: RIFT_CAPABILITIES },
-  overdrive: { program: overdriveProgram, demo: OVERDRIVE_DEMO },
+  overdrive: { program: overdriveProgram, demo: OVERDRIVE_DEMO, capabilities: OVERDRIVE_CAPABILITIES },
   alloy: { program: alloyProgram, demo: ALLOY_DEMO, capabilities: ALLOY_CAPABILITIES },
   popout: { program: popoutProgram, demo: POPOUT_DEMO },
   filament: { program: filamentProgram, demo: FILAMENT_DEMO },

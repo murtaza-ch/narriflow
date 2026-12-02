@@ -110,6 +110,7 @@ export const MOMENTS: Record<string, number[]> = {
   bitmap: [167, 867, 1133, 1700, 2767, 3000, 6600],
   rift: [300, 833, 900, 1600, 1867, 5900, 7400],
   alloy: [167, 1033, 1700, 1733, 3600, 5833, 7400],
+  overdrive: [267, 1067, 1267, 1833, 2900, 5667, 6900],
 };
 
 const out = new URL("../../../.scratch/motion-captions/out/final", import.meta.url).pathname;
