@@ -353,7 +353,8 @@ function restBox(piece: Piece, measure: Measure): Box {
   if (piece.kind === "image") return { x1: -piece.width / 2, y1: -piece.height / 2, x2: piece.width / 2, y2: piece.height / 2 };
   if (piece.kind === "shape") {
     const bounds = pathBounds(piece.path);
-    const reach = piece.stroke ? piece.stroke.widthPx : 0;
+    // A shape's stroke is centred on its path (SVG `stroke-width`, libass's retrace with `\bord` of half the width): half reaches out.
+    const reach = piece.stroke ? piece.stroke.widthPx / 2 : 0;
     return { x1: bounds.x1 - reach, y1: bounds.y1 - reach, x2: bounds.x2 + reach, y2: bounds.y2 + reach };
   }
   const m = piece.upload ? measure(piece.text, piece.face, piece.sizePx, piece.letterSpacingEm, piece.upload) : measure(piece.text, piece.face, piece.sizePx, piece.letterSpacingEm);

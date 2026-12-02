@@ -490,7 +490,13 @@ export const dripProgram = galleryScene("drip", ANCHOR, (ctx) => {
       let clip: Clip | undefined;
       if (moving) {
         const times = exportFrameTimes(from, from + dur, fps);
-        const edge: Key[] = [...times.map((t) => [t, near + (far - near) * EASES.out(clamp((t - from) / dur))] as Key), [from + dur, far + side * thick]];
+        // The first frame already shows the loaded head: an edge still at `near` clips away all the ink (its tip starts past it).
+        const head = start + side * thick * 0.5;
+        const edgeAt = (t: number) => {
+          const x = near + (far - near) * EASES.out(clamp((t - from) / dur));
+          return side > 0 ? Math.max(x, head) : Math.min(x, head);
+        };
+        const edge: Key[] = [...times.map((t) => [t, edgeAt(t)] as Key), [from + dur, far + side * thick]];
         clip = rtl
           ? { x1: edge, x2: [[from, near + thick]], y1: [[from, box.y1]], y2: [[from, box.y2]] }
           : { x1: [[from, near - thick]], x2: edge, y1: [[from, box.y1]], y2: [[from, box.y2]] };
