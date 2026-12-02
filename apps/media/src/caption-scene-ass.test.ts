@@ -172,15 +172,14 @@ describe("a Scene Style target through renderCaptionTrack's writer", () => {
     }
   });
 
-  test("every template's demo writes valid ASS: no NaN, ordered layers, events inside the scene's life", () => {
-    for (const name of CAPTION_SCENE_NAMES) {
-      const demo = sceneDemo(name);
-      expect(demo.ass).not.toMatch(/NaN|Infinity|undefined/);
-      expect(demo.events.length).toBeGreaterThan(0);
-      const layers = demo.events.map((event) => event.layer);
-      expect(layers).toEqual([...layers].sort((a, b) => a - b));
-      for (const event of demo.events) expect(event.endSec).toBeGreaterThan(event.startSec);
-    }
+  // One test per template, so the suite's time limit applies to each demo rather than to all of them together.
+  test.each([...CAPTION_SCENE_NAMES])("%s's demo writes valid ASS: no NaN, ordered layers, events inside the scene's life", (name) => {
+    const demo = sceneDemo(name);
+    expect(demo.ass).not.toMatch(/NaN|Infinity|undefined/);
+    expect(demo.events.length).toBeGreaterThan(0);
+    const layers = demo.events.map((event) => event.layer);
+    expect(layers).toEqual([...layers].sort((a, b) => a - b));
+    for (const event of demo.events) expect(event.endSec).toBeGreaterThan(event.startSec);
   });
 
   test("Reveal's demo stays inside its event budget (a minute loops to a few thousand events at most)", () => {
