@@ -15,8 +15,8 @@ import { galleryScene } from "./gallery-layout";
  * spoken word appears whole and readable, close to its final pose, then rises 10 px and straightens from a small X tilt in
  * 200 ms. The key word is bigger and carries the one chrome face: six fixed hard bands (silver, sky blue, a midnight horizon
  * line, plum, pink, pale pink) placed on its measured ink, over a plum extrusion. It starts at a 12 degree X tilt, rises 18 px
- * while its depth grows from 4 to 14 px, and settles by 300 ms. The change comes from the angle and the depth, never a moving
- * reflection. Cues hard-cut, as in the sample.
+ * while its depth grows from 4 to 14 px at any size (so a fitted long key word keeps the full slab), and settles by 300 ms.
+ * The change comes from the angle and the depth, never a moving reflection. Cues hard-cut, as in the sample.
  *
  * Changes from the sample, and why:
  * - **Depth as two pieces.** The sample stacks three (seven for the key word) offset copies of the slab under the rim. The
@@ -44,7 +44,12 @@ import { galleryScene } from "./gallery-layout";
  *   full depth below) at the sample's 30 px gaps, 38 px around a key word row.
  * - **Long words and other scripts.** Text is capitalised for the cue's language, composed (NFC). A word too wide shrinks to a
  *   floor (64 / 52 / 96 px); below it a Latin, Greek, Cyrillic or CJK word breaks at grapheme clusters into the fewest even
- *   parts, one row each (at most 8); a joined script never breaks, it shrinks. Right to left, rows run right to left.
+ *   parts, one row each (at most 8); a joined script never breaks, it shrinks. Right to left, rows run right to left. A key
+ *   word outside the template's face (Latin, digits, punctuation) is drawn in a thin-stroked fallback face, where a stroke
+ *   running level inside the dark midnight and plum horizon would vanish into the rim: it keeps the four light bands, sky
+ *   down to the middle and pink from there.
+ * - **Outline locked.** The dark rim is part of the lettering and the edge every colour is checked against; the shared look
+ *   would strip it from the plain words only and leave silver on the user's outline colour. The shadow stays open.
  * - **Budget.** A cue that would pass the piece budget with every look on draws its key words in plain silver instead of chrome.
  * - **Colours as received.** Words take the primary, and the chrome's silver, sky and pink bands the primary, accent and
  *   highlight, each kept at 3:1 on the dark rim, else the style's own colours. The midnight, plum and pale pink bands, the rim and
@@ -93,9 +98,9 @@ const HERO_ROW_GAP = 38;
 const RIM = 0.055;
 const OUTER = 0.024;
 const REACH = RIM + OUTER;
-/** Depth of an ordinary word, and of the key word as it grows (the sample's 4 and 14 px at 168 px), em. */
+/** Depth of an ordinary word (em), and of the key word as it grows (sample px at any size, as the sample's `setDepth`). */
 const SLAB = 0.075;
-const HERO_DEPTH = [4 / 168, 14 / 168] as const;
+const HERO_DEPTH = [4, 14] as const;
 
 /** Entrances: rise (sample px), X tilt (degrees under the sample's 1200 px perspective), length. */
 const WORD_MOVE = { rise: 10, tilt: 9, ms: 200 } as const;
@@ -119,7 +124,13 @@ export const ALLOY_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Words and chrome top", highlight: "Chrome pink band", accent: "Chrome sky band" },
   extraColours: [DEPTH, KEY_DEPTH],
+  // The dark rim is part of the lettering and the edge every colour is checked against: a user outline would strip it from the
+  // plain words only (their stroke differs from their fill) and leave silver on the user's colour.
+  locks: ["outline"],
 };
+
+/** Text drawn in the template's own face (Orbitron: Latin, digits, punctuation): its heavy strokes carry the dark horizon bands. */
+const OWN_FACE = /^[\p{Script=Latin}\p{M}\p{N}\p{P}\p{S}\s]+$/u;
 
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
 
@@ -172,6 +183,9 @@ export const alloyProgram = galleryScene("alloy", 1290, (ctx) => {
     [0.61, 0.85, pick(c.highlight, defaults.highlight)],
     [0.85, 1, BLUSH],
   ];
+  // Another script falls back to a thin-stroked face, where a stroke running level inside the dark horizon would vanish into
+  // the rim: it keeps the four light bands, sky down to the middle and pink from there.
+  const lightBands: readonly (readonly [number, number, string])[] = [bands[0]!, [0.17, 0.54, bands[1]![2]], [0.54, 0.85, bands[4]![2]], bands[5]!];
   const depthHidden = ELEMENTS.hidden(input, "depth");
   const chromeHidden = ELEMENTS.hidden(input, "chrome");
   const slabTone = sceneColour(input, DEPTH);
@@ -289,7 +303,7 @@ export const alloyProgram = galleryScene("alloy", 1290, (ctx) => {
   const chrome = !chromeHidden && items.reduce((sum, it) => sum + (it.kind === "hero" ? COST.chrome : COST.plain), 0) <= SCENE_PIECE_BUDGET;
 
   // ---- Placement, sample px relative to the block's top: x across from the centre, y the baseline. ----
-  const depthOf = (it: Item) => (it.kind === "hero" ? HERO_DEPTH[1] : SLAB) * it.size;
+  const depthOf = (it: Item) => (it.kind === "hero" ? HERO_DEPTH[1] : SLAB * it.size);
   const above = (row: Item[]) => Math.max(...row.map((it) => Math.max(-it.inkTop, cap * it.size) + RIM * it.size));
   const below = (row: Item[]) => Math.max(...row.map((it) => Math.max(0, it.inkBottom) + depthOf(it) + REACH * it.size));
   const pos = new Map<Item, { x: number; y: number }>();
@@ -347,7 +361,7 @@ export const alloyProgram = galleryScene("alloy", 1290, (ctx) => {
       let origin: { dx: number; dy: number } | undefined;
       if (hero && motion) {
         const end = Math.min(t1, to);
-        const fn = (t: number) => kf(t, track.y!) + size * (HERO_DEPTH[0] + (HERO_DEPTH[1] - HERO_DEPTH[0]) * EASES.out(prog(t, t0, move.ms)));
+        const fn = (t: number) => kf(t, track.y!) + u * (HERO_DEPTH[0] + (HERO_DEPTH[1] - HERO_DEPTH[0]) * EASES.out(prog(t, t0, move.ms)));
         depthTrack = { ...track, y: sampleFrames(fn, [t0, end], 0.3, { range: [t0, end], simplify: true }) };
       } else {
         depthTrack = track;
@@ -374,12 +388,13 @@ export const alloyProgram = galleryScene("alloy", 1290, (ctx) => {
       return sampleFrames(fn, [t0, end], 0.25, { range: [t0, end], simplify: true });
     };
     const far = 3 * size;
-    bands.forEach(([a, b, colour], band) => {
+    const drawn = OWN_FACE.test(it.text) ? bands : lightBands;
+    drawn.forEach(([a, b, colour], band) => {
       const clip: Clip = {
         x1: [[from, rx0 - half]],
         x2: [[from, rx0 + half]],
         y1: band === 0 ? [[from, ry0 - far]] : edgeAt(a),
-        y2: band === bands.length - 1 ? [[from, ry0 + far]] : edgeAt(b),
+        y2: band === drawn.length - 1 ? [[from, ry0 + far]] : edgeAt(b),
       };
       pieces.push({ ...base, id: `${id}b${band}`, z: 7, copy: true, element: element("chrome"), fill: colour, track, clip } satisfies TextPiece);
     });

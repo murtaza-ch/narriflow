@@ -5,6 +5,7 @@ import { demoCues, sceneEdgeDemo } from "./demo";
 import { exportFrameAtOrAfter, exportFrameTimes } from "./frame-grid";
 import type { SceneCue, SceneInput } from "./input";
 import { applySceneLook } from "./look";
+import { buildCaptionScene } from "./registry";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
 import { ALLOY_DEMO, alloyProgram } from "./templates/alloy";
@@ -114,6 +115,26 @@ describe("alloy layout", () => {
     for (let i = 1; i < bands.length; i++) expect(bands[i]!.y1).toBe(bands[i - 1]!.y2);
     expect(bands[0]!.y1).toBeLessThan(pose.y + m.inkTop - 20);
     expect(bands.at(-1)!.y2).toBeGreaterThan(pose.y + m.inkBottom + 20);
+  });
+
+  test("a key word outside the template's face keeps the four light bands; Latin keeps all six", () => {
+    const dark = ["#142051", "#57285C"];
+    for (const [lines, language] of [[["یہ:m سب:h@500 ہے:b"], "ur"], [["और:m मन:h@500"], "hi"], [["这是:b 三十:h@500"], "zh"]] as const) {
+      const { cues, pieces } = build(lines, language);
+      const bands = bandsOf(pieces, 0) as TextPiece[];
+      expect(bands.length, language).toBe(4);
+      expect(bands.map((piece) => piece.fill)).toEqual(["#F5F7FF", "#5FB6FF", "#FF83BF", "#FFD9EC"]);
+      for (const piece of bands) expect(dark).not.toContain(piece.fill);
+      // The light bands still tile the ink with no gap, sky to the middle and pink from there.
+      const t = settled(cues[0]!);
+      const clips = bands.map((piece) => evaluatePiece(piece, t).clip!);
+      for (let i = 1; i < clips.length; i++) expect(clips[i]!.y1).toBe(clips[i - 1]!.y2);
+      checkCue(pieces, cues[0]!);
+    }
+    for (const word of ["insane", "café", "384"]) {
+      const { pieces } = build([`was:m ${word}:h@500`]);
+      expect(bandsOf(pieces, 0).length, word).toBe(6);
+    }
   });
 
   test("a word too wide breaks into even parts that keep the floor; a joined script shrinks instead", () => {
@@ -247,6 +268,15 @@ describe("alloy motion", () => {
     expect(depth(h0)).toBeCloseTo(4, 0);
     expect(depth(h0 + 150)).toBeGreaterThan(9);
     expect(depth(h0 + 300)).toBeCloseTo(14, 1);
+    // A fitted key word keeps the sample's 4 to 14 px depth.
+    const fitted = build(["that:m was:m extraordinary:h@720"]).pieces;
+    const legendary = byId(fitted, "alloy:0:w2") as TextPiece;
+    expect(legendary.sizePx).toBeLessThan(120);
+    const l0 = exportFrameAtOrAfter(legendary.fromMs, 30);
+    const legendarySlab = byId(fitted, "alloy:0:w2d");
+    const deep = (t: number) => evaluatePiece(legendarySlab, t).y - evaluatePiece(legendary, t).y;
+    expect(deep(l0)).toBeCloseTo(4, 0);
+    expect(deep(l0 + 300)).toBeCloseTo(14, 1);
     // The bands ride the rise: the sky band's top edge moves up with the word.
     const band = byId(pieces, "alloy:0:w3b1");
     const edge = (t: number) => evaluatePiece(band, t).clip!.y1 - evaluatePiece(insane, t).y;
@@ -321,6 +351,17 @@ describe("alloy colours and look", () => {
     expect(flat.pieces.some((piece) => /[od]$/.test(piece.id))).toBe(false);
     for (const face of faces(flat.pieces)) expect(face.stroke!.colour).toBe(EDGE);
   });
+});
+
+test("the outline is locked: a user outline leaves every face's dark rim", () => {
+  const { cues } = demoCues(ALLOY_DEMO);
+  for (const colour of ["#FFFFFF", "#C8C8D0", "#FF4F9A"]) {
+    const scene = buildCaptionScene("alloy", { ...input(cues), look: { outline: { widthPx: 6, colour } } });
+    const words = scene.pieces.filter((piece): piece is TextPiece => piece.kind === "text" && faceRe.test(piece.id) && Number(faceRe.exec(piece.id)![3] ?? 0) < 80);
+    expect(words.length).toBeGreaterThan(10);
+    for (const face of words) expect(face.stroke?.colour, `${face.id} with a ${colour} outline`).toBe(EDGE);
+    expect(scene.pieces.some((piece) => piece.id.endsWith(":look-outline"))).toBe(false);
+  }
 });
 
 describe("alloy frame by frame", () => {
@@ -413,7 +454,7 @@ describe("alloy real speech", () => {
           const face = built.find((piece) => new RegExp(`^alloy:${cue.index}:w${w}(l0)?$`).test(piece.id))!;
           const frames = exportFrameTimes(face.fromMs, face.toMs, fps);
           const ys = frames.map((t) => evaluatePiece(face, t).y);
-          return bandsOf(built, cue.index).length >= 6 && new Set(ys.map((v) => v.toFixed(2))).size >= 2 && ys[0]! > ys.at(-1)! + 5;
+          return bandsOf(built, cue.index).length >= 4 && new Set(ys.map((v) => v.toFixed(2))).size >= 2 && ys[0]! > ys.at(-1)! + 5;
         });
         console.log(`alloy ${language} ${fps} fps: chrome rise ${moved.length}/${heroCues.length}`);
         expect(moved.length).toBe(heroCues.length);
