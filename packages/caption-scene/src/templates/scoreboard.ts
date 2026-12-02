@@ -1,7 +1,7 @@
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
-import { exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
+import { exportFrameAfter, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import type { SceneCue } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, type SceneExtraColour, sceneCase, sceneColour, sceneElements } from "../look";
@@ -48,12 +48,17 @@ import { SILKSCREEN_BULB_LOW_ROW, SILKSCREEN_BULBS } from "./scoreboard-bulbs";
  *   (at most 10), one row each; a joined script only shrinks. Pitches under 2.5 canvas px draw the pixel text without
  *   lattice or grid (a 1080-character token stays inside the band and the piece budget). A cue over 150 pieces drops glows,
  *   then cores, then a fallback word's dot grid; text, modules and lattices stay.
- * - **Sweep on painted frames.** The columns step on the export frames of the word's lead (up to 80 ms, never before the
- *   previous word's onset), and the word is whole on its first spoken frame. With fewer than two lead frames the word is
- *   simply lit. The glow and cores sweep with it; the module and unlit grid are up from the sweep's first frame.
- * - **Blink on painted frames.** The sample's whole-30-fps-frame phases become phases of at least 67 ms and two painted frames
- *   at 24/25/30/60 fps, from 133 ms after the onset. A dim phase never covers the word's last frame before its spoken end; a
- *   key word too short for two blinks gets one, else none. The dimmed bulbs keep 3:1 on their module.
+ * - **Sweep on painted frames.** The columns step on the last export frames before the word's spoken frame (as many as
+ *   80 ms holds, at least two), chosen by frame, not by a millisecond lead: never more than 100 ms early, before the cue's
+ *   window or before the previous word's onset frame. The word is whole on its first spoken frame; with fewer than two such
+ *   frames it is simply lit. The glow and cores sweep with it; the module and unlit grid are up from the sweep's first frame.
+ * - **Blink over the time on screen.** The sample's whole-30-fps-frame phases become phases of at least 67 ms and two painted
+ *   frames at 24/25/30/60 fps, from 133 ms after the onset, planned against the word's whole time on screen (it often stays
+ *   after it is spoken): two blinks, else one, else one from the frame after the spoken frame. The bulbs dim only away from
+ *   the word's last spoken frame and its 150 ms reading hold, and keep 3:1 on their module; there a dim phase drops only the
+ *   halo and the cores, so the beat still shows.
+ * - **The key word stays the largest.** When a long key word shrinks to fit, the ordinary words of its cue shrink with it (at
+ *   the sample's 16:22 ratio, down to their floor).
  * - **One-frame words** keep their module, grid and lattice as still word parts (`w<n>l8x`).
  * - **No exit.** As in the sample, a cue holds until the next cue swaps in, or until its own end after a pause (a hard cut, a
  *   board refresh).
@@ -62,7 +67,8 @@ import { SILKSCREEN_BULB_LOW_ROW, SILKSCREEN_BULBS } from "./scoreboard-bulbs";
  *
  * Colours: primary = bulbs, highlight = key-word bulbs, accent = key-word bulbs on every other key-word cue; the module is an
  * extra colour, and the unlit bulbs, flushed housing and cores are mixed from it and the bulb colour. Each bulb colour must
- * reach 3:1 against its module as drawn (normal, flushed, and dimmed in the blink), else the style's own colour is used.
+ * reach 3:1 against its module as drawn (normal, flushed, and dimmed in the blink), else the style's own colour is used; a
+ * module on which a slot has neither (a light or grey one) resets to the style's near black, and the palette with it.
  */
 
 export const SCOREBOARD_DEMO: DemoScript = {
@@ -106,6 +112,8 @@ const CORNER = 0.7;
 /** Ms: a word's columns light in this lead before its onset; a cue's first word is lit whole this early (the swap). */
 const SWEEP = 80;
 const FIRST_LEAD = 30;
+/** A word is never readable more than this long before it is spoken. */
+const LEAD_LIMIT = 100;
 /** The blink: from this long after the onset, phases of at least this long (and two painted frames). */
 const BLINK_AT = 133;
 const BLINK_PHASE = 67;
@@ -292,10 +300,15 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
   const defaults = captionSceneMeta("scoreboard").colours;
   const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
   const chosenModule = sceneColour(input, MODULE);
-  const housing = reads(defaults.primary, chosenModule) && reads(defaults.highlight, chosenModule) ? chosenModule : MODULE.default;
+  const readsOn = (module: string) => (colour: string) => reads(colour, mixColour(module, colour, HOUSING_TINT)) && reads(colour, mixColour(module, colour, FLASH_TINT));
+  // The kept module must carry the final palette as drawn: for each slot the user's colour or, failing that, the style's own
+  // (key colours flushed too). When a slot has neither, the module resets to the style's near black with the palette.
+  const carries = (module: string) =>
+    reads(c.primary, module) || reads(defaults.primary, module) ? [c.highlight, c.accent].every((colour, at) => readsOn(module)(colour) || readsOn(module)(at ? defaults.accent : defaults.highlight)) : false;
+  const housing = carries(chosenModule) ? chosenModule : MODULE.default;
   const ink = reads(c.primary, housing) ? c.primary : defaults.primary;
   const alternate = heroCuesBefore(input.cues)[index]! % 2 === 1;
-  const heroReads = (colour: string) => reads(colour, mixColour(housing, colour, HOUSING_TINT)) && reads(colour, mixColour(housing, colour, FLASH_TINT));
+  const heroReads = readsOn(housing);
   const heroSlot = alternate ? c.accent : c.highlight;
   const heroInk = heroReads(heroSlot) ? heroSlot : alternate ? defaults.accent : defaults.highlight;
   const heroHousing = mixColour(housing, heroInk, HOUSING_TINT);
@@ -401,7 +414,12 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
   };
   let partCap = MAX_PARTS;
   while (partCap > 1 && plan(partCap).length > MAX_MODULES) partCap--;
-  const modules = plan(partCap);
+  // The key word stays the largest: when a long key word shrinks, ordinary words shrink with it (at the sample's ratio, never
+  // under their floor), so CONSISTENCY as a key word is never smaller than the words around it.
+  const planned = plan(partCap);
+  const heroPitch = Math.min(...planned.filter((module) => module.hero).map((module) => module.p));
+  const bodyCap = Math.max(FLOOR_BODY, heroPitch * (P_BODY / P_HERO));
+  const modules = planned.map((module) => (!module.hero && module.p > bodyCap ? moduleOf(module.word, module.part, module.parts, module.text, false, bodyCap, module.grid !== null) : module));
 
   // Rows: every key word and every broken word's piece alone; the ordinary words between them in balanced rows.
   const rows: Module[][] = [];
@@ -451,26 +469,39 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
   const far = 4 * Math.max(space.canvas.width, space.canvas.height);
 
   // Timing per word: its module's first frame, and the lead frames its columns step on.
+  // A later word's sweep takes the last export frames before its spoken frame (as many as 80 ms holds, at least two), none
+  // earlier than 100 ms before it is spoken, than the cue's window or than the previous word's onset frame.
+  // With fewer than two such frames the word is lit whole, from the latest of those limits.
+  const sweepFrames = Math.max(2, Math.round((SWEEP * Math.min(fps, 60)) / 1000));
   const timing = words.map((word, at) => {
-    const from = at === 0 ? ctx.window.from : Math.max(ctx.window.from, word.startMs - SWEEP, words[at - 1]!.startMs);
     const onset = exportFrameAtOrAfter(word.startMs, fps);
-    const lead = exportFrameTimes(from, onset, fps);
-    const oneFrame = paintedFrameCount(from, to, fps) < 2;
-    return { from, onset, lead: at > 0 && !oneFrame && lead.length >= 2 ? lead : [], oneFrame };
+    if (at === 0) return { from: ctx.window.from, onset, lead: [] as number[], oneFrame: paintedFrameCount(ctx.window.from, to, fps) < 2 };
+    const earliest = Math.max(ctx.window.from, word.startMs - LEAD_LIMIT, exportFrameAtOrAfter(words[at - 1]!.startMs, fps));
+    const lead = exportFrameTimes(earliest, onset, fps).slice(-sweepFrames);
+    const swept = lead.length >= 2 && paintedFrameCount(lead[0]!, to, fps) >= 2;
+    const from = swept ? lead[0]! : Math.max(earliest, word.startMs - SWEEP);
+    return { from, onset, lead: swept ? lead : [], oneFrame: paintedFrameCount(from, to, fps) < 2 };
   });
 
-  /** The blink's phase boundaries (dim, hot, dim, hot), or null when not even one blink fits before the spoken end. */
-  const blinkOf = (at: number): number[] | null => {
+  /**
+   * The blink over the word's painted lifetime: phase boundaries (dim, hot, dim, hot; or one dim and hot) of `step` painted frames
+   * each from 133 ms after the onset (or from the frame after the spoken frame, for a word on screen too briefly for that), the
+   * last ending by the window's end, and per dim phase whether the bulbs may dim. They dim
+   * only away from the word's last frame before its spoken end and its 150 ms reading hold; elsewhere a dim phase keeps the bulbs
+   * full and only drops the halo and the cores (still a visible beat). Null when not even one blink fits on screen.
+   */
+  const blinkOf = (at: number): { edges: number[]; dims: boolean[] } | null => {
     const word = words[at]!;
-    const frames = exportFrameTimes(word.startMs + BLINK_AT, to, fps);
     const step = Math.max(2, Math.round((BLINK_PHASE * Math.min(fps, 60)) / 1000));
     const lastRead = exportFrameAtOrBefore(Math.min(word.endMs, cue.endMs) - 1, fps);
-    for (const blinks of [2, 1]) {
-      const edges = Array.from({ length: 2 * blinks + 1 }, (_, i) => frames[i * step]);
-      if (edges.some((edge) => edge === undefined)) continue;
-      // A dim phase ends before the word's last frame before its spoken end (full bulbs there and through the reading hold).
-      if (edges[2 * blinks - 1]! > lastRead) continue;
-      return edges as number[];
+    const holdEnd = word.endMs + 150;
+    // Two blinks from 133 ms, else one; a word that leaves too soon for that blinks once from the frame after its spoken frame.
+    for (const [blinks, startAt] of [[2, word.startMs + BLINK_AT], [1, word.startMs + BLINK_AT], [1, exportFrameAfter(exportFrameAtOrAfter(word.startMs, fps), fps)]] as const) {
+      const frames = exportFrameTimes(startAt, to, fps);
+      if (frames.length < 2 * blinks * step) continue;
+      const edges = Array.from({ length: 2 * blinks + 1 }, (_, i) => frames[i * step] ?? to);
+      const dims = Array.from({ length: blinks }, (_, k) => edges[2 * k + 1]! <= lastRead || edges[2 * k]! >= holdEnd);
+      return { edges, dims };
     }
     return null;
   };
@@ -509,11 +540,13 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
     }
 
     // The key word's blink: dim (bulbs dim, halo dips, cores off), then hot (halo overdrives, module flushes), on painted frames.
-    const blink = hero && !oneFrame ? blinkOf(module.word) : null;
-    const phases = blink ? blink.slice(0, -1).map((t, i) => ({ t, kind: i % 2 === 0 ? ("low" as const) : ("high" as const) })) : [];
+    const beat = hero && !oneFrame ? blinkOf(module.word) : null;
+    const blink = beat?.edges ?? null;
+    const phases = blink ? blink.slice(0, -1).map((t, i) => ({ t, kind: i % 2 === 0 ? ("low" as const) : ("high" as const), dims: beat!.dims[i >> 1]! })) : [];
     const end = blink ? blink.at(-1)! : 0;
-    const stepped = (rest: number, low: number, high: number): Frames =>
-      blink ? stairs([[from, rest], ...phases.map(({ t, kind }) => [t, kind === "low" ? low : high] as const), [end, rest]]) : at(rest);
+    /** A track through the blink; `bulbs` marks the text's own opacity, which a dim phase lowers only where it may. */
+    const stepped = (rest: number, low: number, high: number, bulbs = false): Frames =>
+      blink ? stairs([[from, rest], ...phases.map(({ t, kind, dims }) => [t, kind === "low" ? (bulbs && !dims ? rest : low) : high] as const), [end, rest]]) : at(rest);
     const plateColour: ColourFrames | undefined = blink
       ? colourStairs([[from, plate], ...phases.map(({ t, kind }) => [t, kind === "high" ? heroFlash : plate] as const), [end, plate]])
       : undefined;
@@ -562,7 +595,7 @@ export const scoreboardProgram = galleryScene("scoreboard", ANCHOR, (ctx) => {
     const textPiece: TextPiece = {
       id, kind: "text", z: 6, fromMs: from, toMs: to, text: module.text, face: FACE, sizePx: size, letterSpacingEm: grid ? SPACING : 0,
       fill, anchor: "baseline-left", language: cue.language,
-      track: { x: at(textLeft), y: at(base), ...(blink ? { o: stepped(1, dim, 1) } : {}) },
+      track: { x: at(textLeft), y: at(base), ...(beat?.dims.some(Boolean) ? { o: stepped(1, dim, 1, true) } : {}) },
       ...(clip ? { clip } : {}),
       ...(modulesHidden ? { stroke: { widthPx: (CELL / 2) * size, colour: housing } } : {}),
     };

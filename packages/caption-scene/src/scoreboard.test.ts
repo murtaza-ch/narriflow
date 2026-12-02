@@ -381,6 +381,21 @@ describe("scoreboard colours", () => {
     expect((find(light, "scoreboard:0:w0plate") as ShapePiece).fill?.colour).toBe(MODULE);
   });
 
+  test("a light or middle-grey module that cannot carry every fallback resets with the palette; the final palette reads as drawn", () => {
+    for (const module of ["#5A5A5A", "#8C8C8C", "#C8C8C8", "#1C2A1C"]) {
+      const { cues, pieces } = build(["go:b now:h@560", "and:m more:h@560"], undefined, { colours: { ...COLOURS, primary: "#9A9A9A", highlight: "#7A7A7A", extra: { module } } });
+      for (const cue of cues) {
+        for (const text of faces(pieces, cue.index)) {
+          const plate = find(pieces, `${text.id}plate`);
+          for (const t of exportFrameTimes(text.fromMs, text.toMs, 30)) {
+            const under = evaluatePiece(plate, t).colour;
+            expect(captionColourContrast(mixColour(under, text.fill, evaluatePiece(text, t).o), under), `${module}: ${text.id} at ${t}`).toBeGreaterThanOrEqual(3);
+          }
+        }
+      }
+    }
+  });
+
   test("with the modules hidden, the pixel text carries a dark outline of its own", () => {
     const hidden = build(["go:b now:h@400"], undefined, { hidden: ["modules"] }).pieces;
     expect((find(hidden, "scoreboard:0:w0") as TextPiece).stroke?.colour).toBe(MODULE);
@@ -479,34 +494,84 @@ describe("scoreboard review checks", () => {
     expect(faces(many.pieces, 0).length).toBe(26);
   });
 
-  test("real speech at 24, 25, 30 and 60 fps: every word reads, every later word sweeps on, and key words blink", () => {
+  test("real speech at 24, 25, 30 and 60 fps: every word reads, every word that can sweep does, every key word that can blink does", () => {
     for (const language of ["en", "hi"] as const) {
       const cues = realFixtureCues(language);
       for (const fps of [24, 25, 30, 60]) {
         expect(unreadableWords("scoreboard", cues, { fps })).toEqual([]);
         const built = scoreboardProgram.build(input(cues, { fps })).pieces;
-        const later = cues.flatMap((cue) => cue.words.slice(1).map((word, at) => ({ cue, word, at: at + 1 })));
-        const swept = later.filter(({ cue, at }) => (find(built, `scoreboard:${cue.index}:w${at}`) ?? find(built, `scoreboard:${cue.index}:w${at}l0`))?.clip !== undefined);
-        const heroCues = cues.filter((cue) => cue.words.some((word) => word.role === "hero"));
-        const blinked = heroCues.filter((cue) => cue.words.some((word, at) => word.role === "hero" && built.some((piece) => faceRe.test(piece.id) && piece.id.startsWith(`scoreboard:${cue.index}:w${at}`) && piece.kind === "text" && (piece.track.o?.length ?? 0) > 1)));
-        // A key word can blink once when it is spoken for long enough: from 133 ms after the onset, a dim phase (two frames, at
-        // least 67 ms) that ends by its last spoken frame, with a frame of slack for the grid.
-        const canBlink = heroCues.filter((cue) => cue.words.some((word) => word.role === "hero" && Math.min(word.endMs, cue.endMs) - word.startMs >= 133 + Math.max(67, 2000 / fps) + 2000 / fps));
-        console.log(`scoreboard ${language} ${fps} fps: swept ${swept.length}/${later.length} later words, blinked ${blinked.length}/${heroCues.length} key-word cues (${canBlink.length} long enough)`);
-        expect(blinked.length).toBeGreaterThanOrEqual(canBlink.length);
-        // Never dim on a key word's last spoken frame.
-        for (const cue of heroCues) {
-          for (const [at, word] of cue.words.entries()) {
-            const text = built.find((piece) => piece.id === `scoreboard:${cue.index}:w${at}`);
-            const last = exportFrameAtOrBefore(Math.min(word.endMs, cue.endMs) - 1, fps);
-            if (text && last >= text.fromMs && last < text.toMs) expect(evaluatePiece(text, last).o, `${text.id} at ${last}`).toBe(1);
-          }
-        }
+        const textOf = (cue: SceneCue, at: number) => built.find((piece) => piece.id === `scoreboard:${cue.index}:w${at}` || piece.id === `scoreboard:${cue.index}:w${at}l0`);
+        let sweepable = 0;
+        let swept = 0;
+        let blinkable = 0;
+        let blinked = 0;
         for (const cue of cues) {
+          const first = Math.min(...built.filter((piece) => cueOf(piece) === cue.index).map((piece) => piece.fromMs));
+          for (const [at, word] of cue.words.entries()) {
+            const text = textOf(cue, at);
+            if (!text || exportFrameTimes(text.fromMs, text.toMs, fps).length < 2) continue;
+            // A later word can sweep when two export frames lie before its spoken frame, after the board's first frame and the
+            // previous word's onset frame, and no more than 100 ms early.
+            if (at > 0) {
+              const onset = exportFrameAtOrAfter(word.startMs, fps);
+              const room = exportFrameTimes(Math.max(first, word.startMs - 100, exportFrameAtOrAfter(cue.words[at - 1]!.startMs, fps)), onset, fps);
+              if (room.length >= 2) {
+                sweepable++;
+                expect(text.clip, `${text.id} "${word.text}" at ${fps} fps sweeps`).toBeDefined();
+              }
+              if (text.clip) swept++;
+            }
+            // A key word can blink when a dim and a hot phase (two painted frames, at least 67 ms each) fit from the frame after its
+            // spoken frame to the end of its time on screen.
+            if (word.role === "hero") {
+              const step = Math.max(2, Math.round((67 * fps) / 1000));
+              const beat = built.some((piece) => piece.id.startsWith(text.id) && ((piece.track.o?.length ?? 0) > 1 || (piece.track.colour?.length ?? 0) > 1));
+              if (exportFrameTimes(exportFrameAtOrAfter(word.startMs, fps) + 1, text.toMs, fps).length >= 2 * step) {
+                blinkable++;
+                expect(beat, `${text.id} "${word.text}" at ${fps} fps blinks`).toBe(true);
+              }
+              if (beat) blinked++;
+              // Never dimmed on its last spoken frame.
+              const last = exportFrameAtOrBefore(Math.min(word.endMs, cue.endMs) - 1, fps);
+              if (last >= text.fromMs && last < text.toMs) expect(evaluatePiece(text, last).o, `${text.id} at ${last}`).toBe(1);
+            }
+          }
           const end = exportFrameAtOrBefore(Math.max(...cue.words.map((word) => word.endMs)) - 1, fps);
           checkCue(built, cue, undefined, end);
         }
+        const keyWords = cues.flatMap((cue) => cue.words.filter((word) => word.role === "hero")).length;
+        console.log(`scoreboard ${language} ${fps} fps: swept ${swept}/${sweepable} words with room (${cues.reduce((sum, cue) => sum + cue.words.length - 1, 0)} later words); blinked ${blinked}/${blinkable} key words with room (${keyWords} key words)`);
       }
     }
-  }, 60_000);
+  }, 120_000);
+
+  test("Sol's fixtures: short key words with time on screen blink, and a lead on the 24 fps grid sweeps", () => {
+    const en = realFixtureCues("en");
+    const hi = realFixtureCues("hi");
+    for (const fps of [24, 25, 30, 60]) {
+      const builtEn = scoreboardProgram.build(input(en, { fps })).pieces;
+      const builtHi = scoreboardProgram.build(input(hi, { fps })).pieces;
+      for (const [built, cues, index, text] of [[builtEn, en, 35, "Wouldn't"], [builtEn, en, 63, "want"], [builtHi, hi, 36, "नहीं"]] as const) {
+        const at = cues[index]!.words.findIndex((word) => word.text.startsWith(text) && word.role === "hero");
+        expect(at, `${text} is a key word of cue ${index}`).toBeGreaterThanOrEqual(0);
+        const glow = find(built, `scoreboard:${index}:w${at}glow`);
+        expect(glow.track.o!.length, `${text} at ${fps} fps`).toBeGreaterThan(1);
+      }
+    }
+    const word = en[14]!.words.find((candidate) => candidate.startMs === 8750)!;
+    const at = en[14]!.words.indexOf(word);
+    const text = find(scoreboardProgram.build(input(en, { fps: 24 })).pieces, `scoreboard:14:w${at}`);
+    expect(text.clip).toBeDefined();
+    expect(text.fromMs).toBe(8667);
+  });
+
+  test("a long key word keeps the hierarchy: the words around it shrink with it", () => {
+    const { pieces } = build(["beats:b consistency:h@600", "it's:m CONTEMPORANEOUSNESS:h@600"]);
+    for (const cue of [0, 1]) {
+      const own = faces(pieces, cue);
+      const hero = Math.min(...own.filter((piece) => piece.fill === COLOURS.highlight || piece.fill === COLOURS.accent).map((piece) => piece.sizePx));
+      const body = Math.max(...own.filter((piece) => piece.fill === COLOURS.primary).map((piece) => piece.sizePx));
+      expect(hero, `cue ${cue}`).toBeGreaterThan(body);
+    }
+  });
 });
