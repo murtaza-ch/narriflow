@@ -1,0 +1,985 @@
+/*
+ * Who it's for: four selectable workflows above one shared wide frame. Each example (`.ucs`) lays out
+ * "what goes in" on the left and "what comes out" on the right, in units of the frame (`cqw`/`cqh`).
+ */
+
+.ucx {
+  display: grid;
+  gap: clamp(12px, 1.56vw, 16px);
+}
+
+/* ---------- The four choices ---------- */
+
+.ucx__list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(8px, 1.17vw, 12px);
+}
+
+.ucx__tab {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: clamp(16px, 1.95vw, 20px) clamp(16px, 1.95vw, 20px) clamp(20px, 2.34vw, 24px);
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--lp-panel);
+  text-align: left;
+  transition:
+    background-color 400ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ucx__tab:hover {
+  background: #151517;
+}
+
+.ucx__tab:active {
+  transform: scale(0.99);
+}
+
+.ucx__tab:focus-visible {
+  outline: 2px solid var(--lp-accent);
+  outline-offset: 2px;
+}
+
+.ucx__tab[data-on] {
+  background: #1b1c22;
+}
+
+.ucx__num {
+  padding-top: 4px;
+  color: var(--lp-text-3);
+  font-family: var(--lp-mono);
+  font-size: 14px;
+  transition: color 400ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ucx__tab[data-on] .ucx__num {
+  color: var(--lp-accent);
+}
+
+.ucx__tab-text {
+  display: grid;
+  gap: 6px;
+}
+
+.ucx__tab-title {
+  color: var(--lp-text-2);
+  font-size: clamp(16px, 1.76vw, 18px);
+  font-weight: 550;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  transition: color 400ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ucx__tab:hover .ucx__tab-title,
+.ucx__tab[data-on] .ucx__tab-title {
+  color: var(--lp-text);
+}
+
+.ucx__tab-line {
+  color: var(--lp-text-3);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
+  transition: color 400ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ucx__tab[data-on] .ucx__tab-line {
+  color: var(--lp-text-2);
+}
+
+/* The wait before the next one, as a line along the bottom of the chosen tab. */
+.ucx__progress {
+  position: absolute;
+  right: 20px;
+  bottom: 10px;
+  left: 20px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.06);
+  opacity: 0;
+  transition: opacity 300ms ease;
+}
+
+.ucx__progress::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--lp-accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  content: "";
+}
+
+.ucx__tab[data-on] .ucx__progress {
+  opacity: 1;
+}
+
+.lp[data-motion="on"] .ucx__tab[data-auto] .ucx__progress::after {
+  animation: xk-fill var(--step, 7000ms) linear both;
+}
+
+.ucx__tab[data-on]:not([data-auto]) .ucx__progress::after {
+  transform: scaleX(1);
+}
+
+.ucx__now {
+  display: none;
+}
+
+/* ---------- The shared frame ---------- */
+
+.ucx .lk-frame.ucx__frame {
+  aspect-ratio: 21 / 10;
+}
+
+.ucx .lk-frame.ucx__frame > .lk-frame__inner {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+
+.ucs {
+  --pad: 2.6cqw;
+  --label: 40px;
+  --rowh: calc(100cqh - 2 * var(--pad) - var(--label));
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 29cqw 4.4cqw minmax(0, 1fr);
+  column-gap: 1.4cqw;
+  padding: var(--pad);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 600ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 600ms;
+}
+
+.ucs[data-on] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 700ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s;
+}
+
+.ucs__label {
+  height: var(--label);
+  color: var(--lp-text-2);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.ucs__in,
+.ucs__out {
+  min-width: 0;
+  min-height: 0;
+}
+
+.ucs__in {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ucs__in .ucs__label {
+  height: auto;
+  margin-bottom: calc(var(--label) - 14px - 1.2em);
+}
+
+/* ---------- Input ---------- */
+
+.ucs__wide {
+  position: relative;
+  flex: none;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: clamp(10px, 1.1cqw, 16px);
+  background: #111;
+}
+
+.ucs__time,
+.ucs__rec,
+.ucs__ratio {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  font-family: var(--lp-mono);
+  font-size: 13px;
+}
+
+.ucs__time {
+  right: 10px;
+  bottom: 10px;
+}
+
+.ucs__rec {
+  top: 10px;
+  left: 10px;
+  font-family: var(--lp-font);
+  font-size: 14px;
+}
+
+.ucs__rec span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5a5a;
+}
+
+.ucs__title {
+  color: var(--lp-text);
+  font-size: clamp(16px, 1.3cqw, 20px);
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+
+.ucs__meta {
+  margin-top: -6px;
+  color: var(--lp-text-2);
+  font-size: clamp(15px, 1.1cqw, 17px);
+  line-height: 1.45;
+}
+
+.ucs__moments,
+.ucs__transcript,
+.ucs__clients {
+  display: grid;
+  gap: 6px;
+}
+
+.ucs__moments li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.ucs__at {
+  color: var(--lp-accent);
+  font-family: var(--lp-mono);
+  font-size: 13px;
+}
+
+.ucs__moment {
+  overflow: hidden;
+  color: var(--lp-text);
+  font-size: 15px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ucs__score {
+  color: var(--lp-text);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ucs__transcript li {
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--lp-text-2);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.ucs__transcript .ucs__q {
+  background: rgb(142 174 236 / 0.16);
+  color: var(--lp-text);
+  font-weight: 500;
+}
+
+.ucs__clients li {
+  display: grid;
+  grid-template-columns: 42% minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.ucs__clients .ucs__note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: transparent;
+  color: var(--lp-text-2);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.ucs__note svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--lp-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ucs__moments--plain li {
+  grid-template-columns: 44px minmax(0, 1fr);
+}
+
+/* Platform lists wrap rather than lose a name when the column is narrow. */
+.ucs__moments--plain .ucs__moment {
+  white-space: normal;
+  text-wrap: pretty;
+}
+
+.ucs__thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 9px;
+}
+
+.ucs__client {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--lp-text-2);
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.ucs__client b {
+  color: var(--lp-text);
+  font-size: 16px;
+  font-weight: 550;
+}
+
+.ucs__swatches {
+  display: inline-flex;
+}
+
+.ucs__swatches span {
+  width: 14px;
+  height: 14px;
+  margin-left: -4px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #101114;
+}
+
+.ucs__swatches span:first-child {
+  margin-left: 0;
+}
+
+/* ---------- The flow between them ---------- */
+
+.ucs__flow {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.ucs__flow-line {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: linear-gradient(to right, transparent, rgb(255 255 255 / 0.22), transparent);
+}
+
+.ucs__flow-dot {
+  position: absolute;
+  top: calc(50% - 2px);
+  left: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--lp-accent);
+  animation: ucs-flow 1800ms cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+@keyframes ucs-flow {
+  from {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(4cqw);
+  }
+}
+
+.ucs__flow svg {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  padding: 8px;
+  border-radius: 50%;
+  background: #1c1d22;
+  fill: none;
+  stroke: var(--lp-text);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Output ---------- */
+
+.ucs__out {
+  display: flex;
+  flex-direction: column;
+}
+
+.ucs__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: var(--rowh);
+}
+
+.ucs__clip {
+  position: relative;
+  flex: none;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: clamp(12px, 1.2cqw, 18px);
+  background: #111;
+  isolation: isolate;
+}
+
+.ucs__row--three .ucs__clip {
+  width: min(calc((100% - 32px) / 3), calc(var(--rowh) * 0.5625));
+}
+
+.ucs__clip--big {
+  width: calc(var(--rowh) * 0.5625);
+}
+
+.ucs__clip--tall {
+  width: calc((var(--rowh) - 48px) * 0.5625);
+}
+
+.ucs__clip--square {
+  aspect-ratio: 1;
+  width: calc((var(--rowh) - 48px) * 0.66);
+}
+
+.ucs__twoup {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 2px;
+}
+
+.ucs__twoup .ucs__half {
+  position: relative;
+  inset: auto;
+}
+
+.ucs__chip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  height: 28px;
+  padding: 4px 10px 0;
+  border-radius: 8px;
+  background: rgb(10 10 12 / 0.66);
+  backdrop-filter: blur(8px);
+  color: var(--lp-text-2);
+  font-size: 14px;
+}
+
+.ucs__chip b {
+  color: var(--lp-accent);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.ucs__titletext {
+  position: absolute;
+  top: 12%;
+  right: 9%;
+  left: 9%;
+  z-index: 3;
+  padding: 0.5em 0.7em;
+  border-radius: 0.5em;
+  background: #fff;
+  color: #0b0b0d;
+  font-size: clamp(14px, 1.45cqw, 22px);
+  font-weight: 750;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.ucs__row--one {
+  gap: 3cqw;
+}
+
+.ucs__notes {
+  display: grid;
+  gap: 10px;
+  width: min(36%, 260px);
+}
+
+.ucs__notes li {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--lp-text-2);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.ucs__notes b {
+  color: var(--lp-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ucs__format,
+.ucs__agency {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+
+.ucs__row--formats {
+  align-items: end;
+  gap: 3cqw;
+}
+
+.ucs__ratio {
+  right: 10px;
+  bottom: 10px;
+}
+
+.ucs__marks {
+  display: inline-flex;
+  gap: 8px;
+}
+
+/* The platforms' own logos, each on a faint plate. */
+.ucs__marks img {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.08);
+  object-fit: contain;
+}
+
+.ucs__brand {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 20px);
+  height: 30px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(10 10 12 / 0.66);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ucs__row--two {
+  gap: 3cqw;
+}
+
+.ucs__review {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px 0 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  color: var(--lp-text-2);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: background-color 500ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ucs__review[data-ok] {
+  background: rgb(74 204 140 / 0.14);
+}
+
+.ucs__review-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.1);
+  transition: background-color 500ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ucs__review[data-ok] .ucs__review-icon {
+  background: #4acc8c;
+}
+
+.ucs__review-icon span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f0c048;
+}
+
+.lp[data-motion="on"] .ucs__review:not([data-ok]) .ucs__review-icon span {
+  animation: ucs-wait 1200ms ease-in-out infinite;
+}
+
+@keyframes ucs-wait {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.ucs__review-icon svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: #062314;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ucs__review-text {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.ucs__review-text b {
+  color: var(--lp-text);
+  font-weight: 550;
+}
+
+.ucs__plan {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(142 174 236 / 0.14);
+  color: var(--lp-accent);
+  font-size: 14px;
+}
+
+/* ---------- Narrower screens ---------- */
+
+@media (max-width: 1199px) {
+  .ucx__tab-line {
+    display: none;
+  }
+
+  .ucx__now {
+    display: block;
+    min-height: 3em;
+    color: var(--lp-text-2);
+    font-size: 16px;
+    line-height: 1.45;
+  }
+
+  .ucx .lk-frame.ucx__frame {
+    aspect-ratio: 16 / 9.4;
+  }
+}
+
+@media (max-width: 799px) {
+  .ucx__list {
+    display: flex;
+    gap: 8px;
+    margin-inline: -16px;
+    padding-inline: 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ucx__list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ucx__tab {
+    flex: none;
+    gap: 8px;
+    padding: 12px 16px 16px;
+    border-radius: 14px;
+  }
+
+  .ucx__num {
+    padding-top: 2px;
+  }
+
+  .ucx__tab-title {
+    font-size: 16px;
+    white-space: nowrap;
+  }
+
+  .ucx__progress {
+    right: 14px;
+    bottom: 7px;
+    left: 14px;
+  }
+
+  .ucx .lk-frame.ucx__frame {
+    aspect-ratio: 9 / 15;
+  }
+
+  .ucs {
+    --pad: 16px;
+    --label: 30px;
+    --inh: 31cqw;
+    --rowh: calc(100cqh - 2 * var(--pad) - var(--inh) - 16px - var(--label));
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--inh) auto;
+    row-gap: 16px;
+  }
+
+  .ucs__flow {
+    display: none;
+  }
+
+  .ucs__in {
+    display: grid;
+    grid-template-columns: 50% minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    align-content: start;
+    gap: 6px 12px;
+  }
+
+  .ucs__in .ucs__label {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .ucs__in .ucs__wide {
+    grid-row: 2 / span 2;
+  }
+
+  .ucs__in :is(.ucs__moments, .ucs__transcript, .ucs__meta) {
+    display: none;
+  }
+
+  .ucs .ucs__clients .ucs__note {
+    display: none;
+  }
+
+  .ucs__title {
+    font-size: 15px;
+  }
+
+  .ucs__label {
+    font-size: 14px;
+  }
+
+  .ucs__clients {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .ucs__clients li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .ucs__thumb {
+    display: none;
+  }
+
+  .ucs__client {
+    font-size: 14px;
+  }
+
+  .ucs__row {
+    gap: 8px;
+  }
+
+  /* Three clips fan out, overlapping, so each stays large enough to read. */
+  .ucs__row--three {
+    gap: 0;
+  }
+
+  /* Overlap sized so the turned outer clips stay inside the frame. */
+  .ucs__row--three .ucs__clip {
+    width: min(44%, calc(var(--rowh) * 0.5625));
+    margin-inline: -7%;
+  }
+
+  .ucs__row--three .ucs__clip:nth-child(1) {
+    z-index: 1;
+    rotate: -5deg;
+    scale: 0.9;
+  }
+
+  .ucs__row--three .ucs__clip:nth-child(2) {
+    z-index: 2;
+    box-shadow: 0 18px 40px rgb(0 0 0 / 0.5);
+  }
+
+  .ucs__row--three .ucs__clip:nth-child(3) {
+    z-index: 1;
+    rotate: 5deg;
+    scale: 0.9;
+  }
+
+  .ucs__chip {
+    top: 6px;
+    right: 6px;
+    height: 24px;
+    padding: 3px 7px 0;
+    font-size: 0;
+  }
+
+  .ucs__chip b {
+    font-size: 14px;
+  }
+
+  .ucs__notes {
+    display: none;
+  }
+
+  .ucs__row--formats,
+  .ucs__row--two {
+    gap: 12px;
+  }
+
+  .ucs__row--two .ucs__agency {
+    width: calc((100% - 12px) / 2);
+  }
+
+  .ucs__row--two .ucs__clip--tall {
+    width: min(100%, calc((var(--rowh) - 44px) * 0.5625));
+  }
+
+  .ucs__row--formats .ucs__format:first-child {
+    width: 54%;
+  }
+
+  .ucs__row--formats .ucs__format:last-child {
+    width: calc(46% - 12px);
+  }
+
+  .ucs__row--formats .ucs__clip--tall {
+    width: min(100%, calc((var(--rowh) - 44px) * 0.5625));
+  }
+
+  .ucs__row--formats .ucs__clip--square {
+    width: 100%;
+  }
+
+  .ucs__marks svg {
+    width: 28px;
+    height: 28px;
+    padding: 7px;
+  }
+
+  .ucs__review {
+    height: 32px;
+    padding-right: 10px;
+  }
+
+  .ucs__review-text {
+    font-size: 0;
+  }
+
+  .ucs__review-text b {
+    font-size: 14px;
+  }
+
+  .ucs__plan {
+    display: none;
+  }
+
+  .ucs__brand {
+    max-width: calc(100% - 12px);
+    top: 6px;
+    left: 6px;
+    height: 26px;
+    font-size: 0;
+    gap: 0;
+  }
+
+  .ucs__titletext {
+    font-size: 14px;
+  }
+}
+
+/* Pieces of the chosen example arrive in order: the input settles, then the outputs come out of it. */
+.lp[data-motion="on"] .ucs .ucs__in > *,
+.lp[data-motion="on"] .ucs .ucs__out > .ucs__row > *,
+.lp[data-motion="on"] .ucs :is(.ucs__moments, .ucs__transcript, .ucs__clients, .ucs__notes) > li {
+  opacity: 0;
+  transition:
+    opacity 600ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 800ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lp[data-motion="on"] .ucs .ucs__in > * {
+  transform: translateX(-16px);
+}
+
+.lp[data-motion="on"] .ucs .ucs__out > .ucs__row > * {
+  transform: translateX(-6cqw) scale(0.94);
+}
+
+.lp[data-motion="on"] .ucs :is(.ucs__moments, .ucs__transcript, .ucs__clients, .ucs__notes) > li {
+  transform: translateY(8px);
+}
+
+.lp[data-motion="on"] .ucs[data-on] .ucs__in > *,
+.lp[data-motion="on"] .ucs[data-on] .ucs__out > .ucs__row > *,
+.lp[data-motion="on"] .ucs[data-on] :is(.ucs__moments, .ucs__transcript, .ucs__clients, .ucs__notes) > li {
+  opacity: 1;
+  transform: none;
+}
+
+.lp[data-motion="on"] .ucs[data-on] .ucs__in > * {
+  transition-delay: 60ms;
+}
+
+.lp[data-motion="on"] .ucs[data-on] .ucs__out > .ucs__row > * {
+  transition-delay: calc(260ms + var(--i, 0) * 110ms);
+}
+
+.lp[data-motion="on"] .ucs[data-on] :is(.ucs__moments, .ucs__transcript, .ucs__clients, .ucs__notes) > li {
+  transition-delay: calc(200ms + var(--i, 0) * 90ms);
+}
+
+.lp[data-motion="on"] .ucs[data-on] .ucs__notes > li {
+  transition-delay: calc(560ms + var(--i, 0) * 90ms);
+}

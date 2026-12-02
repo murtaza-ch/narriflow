@@ -1,0 +1,137 @@
+/* Questions (lp-faq): header left, one-open accordion right, rows on soft tone. */
+
+.lp-faq__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: clamp(40px, 6.25vw, 64px);
+  align-items: start;
+}
+
+.lp-faq__grid > .lk-head {
+  position: sticky;
+  top: calc(var(--lp-nav-h) + 40px);
+  margin-bottom: 0;
+}
+
+.lp-faq__list {
+  display: grid;
+  gap: 10px;
+}
+
+.lp-faq__row {
+  border-radius: 16px;
+  background: #0f1014;
+  transition: background-color 200ms linear;
+}
+
+.lp-faq__row:hover,
+.lp-faq__row[data-open] {
+  background: #17181e;
+}
+
+.lp-faq__q {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.lp-faq__button {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 64px;
+  padding: 16px clamp(20px, 2.35vw, 24px);
+  border-radius: inherit;
+  color: var(--lp-text);
+  font-size: clamp(16px, 1.76vw, 18px);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  text-align: left;
+}
+
+.lp-faq__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  transition: background-color 200ms linear;
+}
+
+.lp-faq__row[data-open] .lp-faq__icon {
+  background: var(--lp-text);
+}
+
+.lp-faq__icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--lp-text);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.lp-faq__row[data-open] .lp-faq__icon svg {
+  stroke: #000000;
+}
+
+.lp-faq__plus {
+  transform-origin: 8px 8px;
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lp-faq__row[data-open] .lp-faq__plus {
+  transform: rotate(90deg) scaleX(0);
+}
+
+/* Height transition via grid rows: 0fr -> 1fr. */
+.lp-faq__panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 360ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 360ms;
+}
+
+.lp-faq__row[data-open] .lp-faq__panel {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows 360ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0s;
+}
+
+.lp-faq__clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lp-faq__a {
+  max-width: 62ch;
+  padding: 0 clamp(20px, 2.35vw, 24px) 22px;
+  color: var(--lp-text-2);
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.lp[data-motion="reduced"] .lp-faq__panel,
+.lp[data-motion="reduced"] .lp-faq__plus {
+  transition: none;
+}
+
+@media (max-width: 999px) {
+  .lp-faq__grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .lp-faq__grid > .lk-head {
+    position: static;
+    margin-bottom: clamp(32px, 4.7vw, 48px);
+  }
+}

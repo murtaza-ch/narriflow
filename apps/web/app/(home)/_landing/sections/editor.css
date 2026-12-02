@@ -1,0 +1,103 @@
+/* Editor section (`#editor`): header, the Studio in one wide frame, four cards under it. */
+
+.ed__frame {
+  overflow: visible;
+}
+
+.ed__pad {
+  /* Read by the Studio window's height, which keeps the whole demo inside the viewport. */
+  --ed-pad: clamp(14px, 1.6cqw, 28px);
+  padding: var(--ed-pad);
+}
+
+/*
+ * The four cards under the frame: the feature cards' family (`more-art/`): surface, radius and quiet tone wash
+ * from `.lk-frame.lk-frame--quiet[data-tone]`, the art stage and text from `more-art.css`, the hover light from
+ * `pointer-light.*`. Art in `editor-art/`.
+ */
+.ed-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(12px, 1.56vw, 16px);
+  margin-top: clamp(12px, 1.56vw, 16px);
+}
+
+.ed-card {
+  --xa-loop: 7s;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Cards are about 280 by 200 in the sketch's art area, and the art stays clear of the card's bottom edge. */
+.ed-card .xa__stage {
+  aspect-ratio: 280 / 200;
+}
+
+.ed-card .xa-scene {
+  mask-image: none;
+}
+
+/* The export card is one link; the ring sits on the card, outside its clipped corners. */
+.ed-card__link {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  outline: none;
+}
+
+.ed-card:has(> .ed-card__link:focus-visible) {
+  outline: 2px solid var(--lp-accent);
+  outline-offset: 3px;
+}
+
+/* Secondary item titles and body (COMPACT.md scale): fixed from 1024 px up, whatever `more-art.css` does on wide screens. */
+.ed-card .xa__title {
+  font-size: clamp(16px, 1.76vw, 18px);
+}
+
+.ed-card .xa__line {
+  font-size: 16px;
+}
+
+.ed-card__title .sx-plan {
+  margin-left: 10px;
+  vertical-align: 2px;
+}
+
+.ed-card__arrow {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin-left: 6px;
+  vertical-align: -1px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ed-card__link:hover .ed-card__arrow,
+.ed-card__link:focus-visible .ed-card__arrow {
+  transform: translateX(4px);
+}
+
+@media (max-width: 1099px) {
+  .ed-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 699px) {
+  .ed__pad {
+    --ed-pad: 10px;
+  }
+}
+
+@media (max-width: 639px) {
+  .ed-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

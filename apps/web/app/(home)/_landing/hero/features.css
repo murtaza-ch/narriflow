@@ -1,0 +1,485 @@
+/*
+ * The Features section (features-section.tsx, stage.tsx; PAGE-V4 section 3). Prefixes: hs the section and its sticky
+ * centre (.hs__pin), hs-cols / hs-col the desktop columns, hs-step the left step blocks, hs-stage the frame, typed bar
+ * (hs-bar), hs-aside / hs-info the right column, hs-head the section header, hs-copy and hs-chip the copy,
+ * hs-sec / hs-block the blocks layout under 900 px.
+ *
+ * GSAP owns .hs__wall (its place and scale over the frame, set from the layout).
+ */
+
+.hs {
+  --hs-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --hs-rule: rgba(255, 255, 255, 0.1);
+  /* The demo's text: primary, secondary, tertiary. */
+  --fx-1: #ededed;
+  --fx-2: #a1a1a6;
+  --fx-3: #7c7c82;
+  /* One step: the left blocks' pitch and the sticky columns' height. */
+  --hs-screen: max(100vh, 640px);
+  position: relative;
+  background: #000000;
+}
+
+/* Before hydration, keep about the height desktop will have, so a restored scroll position holds. */
+@media (min-width: 900px) {
+  .hs:not([data-mode]) {
+    min-height: calc(5.85 * var(--hs-screen) + 320px);
+  }
+}
+
+/* ---------- Header ---------- */
+
+.hs-top {
+  padding: clamp(64px, 9.375vw, 96px) 16px clamp(32px, 4.6875vw, 48px);
+}
+
+.hs-head {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.hs-head__eyebrow {
+  color: var(--lp-accent);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.hs-head__title {
+  color: var(--lp-text);
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: clamp(30px, 4.3vw, 44px);
+  font-weight: 400;
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+/* ---------- Desktop: three columns divided by hairlines ---------- */
+
+.hs-cols {
+  display: grid;
+  grid-template-columns: 23fr 54fr 23fr;
+  box-shadow:
+    inset 0 1px 0 var(--hs-rule),
+    inset 0 -1px 0 var(--hs-rule);
+}
+
+@media (max-width: 1199px) {
+  .hs-cols {
+    grid-template-columns: 22fr 56fr 22fr;
+  }
+}
+
+.hs-col {
+  position: relative;
+  min-width: 0;
+}
+
+.hs-col + .hs-col {
+  box-shadow: inset 1px 0 0 var(--hs-rule);
+}
+
+/* ---------- Left: the step blocks ---------- */
+
+/* The run ends with most of a screen of scroll after the last step, so the last scene stays pinned as long as the
+   others (without it the stage starts to leave the moment Publish becomes current). */
+.hs-steps {
+  margin: 0;
+  padding: 0 0 calc(var(--hs-screen) * 0.85);
+  list-style: none;
+}
+
+/* One screen per step; the tag and heading sit centred in the space under the nav. */
+.hs-step {
+  display: flex;
+  align-items: center;
+  height: var(--hs-screen);
+  padding: var(--lp-nav-h) 20px 0 24px;
+}
+
+.hs-step__heading {
+  margin: 0;
+  font: inherit;
+}
+
+.hs-step__go {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  width: 100%;
+  color: var(--lp-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.lp .hs-step__go:focus-visible {
+  outline-offset: 8px;
+  border-radius: 8px;
+}
+
+.hs-tag {
+  display: inline-block;
+  padding: 5px 9px 4px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  color: #c7c7cc;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.hs-step__title {
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: 36px;
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+/* ---------- Centre: frame and typed bar, sticky ---------- */
+
+.hs__pin {
+  position: sticky;
+  top: 0;
+  height: var(--hs-screen);
+  overflow: hidden;
+}
+
+.hs-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--lp-nav-h) + 20px) 24px 20px;
+}
+
+/* The frame keeps one proportion (5:4); the column narrows on short screens so the bar always fits. */
+.hs-stage__col {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: min(100%, (var(--hs-screen) - var(--lp-nav-h) - 160px) * 1.25);
+}
+
+.hs-frame {
+  width: 100%;
+  aspect-ratio: 5 / 4;
+}
+
+/* The section's frames: the shared indigo at half its wash, edged by a hairline (section-kit's .lk-frame is
+   untouched for the page's other sections). */
+.hs-frame.lk-frame,
+.hs-block__frame.lk-frame {
+  background-color: #0b0c10;
+  background-image:
+    radial-gradient(120% 90% at 85% 0%, rgb(var(--lk-wash) / 0.11), transparent 60%),
+    radial-gradient(90% 80% at 0% 100%, rgb(var(--lk-wash) / 0.05), transparent 65%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.055);
+}
+
+/* The wall lies over the frame: laid out at its own size, then moved and scaled onto the Find the clips row. */
+.hs__wall {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: max-content;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+}
+
+/* The typed bar: the page's link field (a raised grey pill, no outline, white round button). */
+.hs-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 48px;
+  padding: 0 7px 0 20px;
+  border-radius: 999px;
+  background: var(--lp-raised);
+  color: var(--lp-text);
+}
+
+.hs-bar__icon {
+  flex: none;
+  color: var(--lp-text-2);
+}
+
+.hs-bar__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.3;
+  color: #dcdce0;
+  white-space: nowrap;
+  text-overflow: clip;
+}
+
+.hs-bar__caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1.15em;
+  margin-left: 2px;
+  background: var(--lp-text);
+  vertical-align: -0.2em;
+  animation: hs-caret 1s steps(1) infinite;
+}
+
+@keyframes hs-caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+.hs-bar__go {
+  display: grid;
+  flex: none;
+  place-items: center;
+  height: calc(100% - 14px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #3a3a3a;
+  color: #000000;
+  transition: background-color 240ms linear;
+}
+
+.hs-bar[data-complete] .hs-bar__go {
+  background: var(--lp-text);
+}
+
+/* ---------- Right: the step's copy, sticky ---------- */
+
+.hs-aside {
+  position: sticky;
+  top: 0;
+  height: var(--hs-screen);
+}
+
+/* Every step's copy at one anchor, centred in the space under the nav: taller copy starts higher. */
+.hs-infos {
+  position: absolute;
+  top: calc(var(--lp-nav-h) + (100% - var(--lp-nav-h)) / 2);
+  right: 24px;
+  left: 24px;
+}
+
+/* The change of copy follows the scroll: features-section.tsx fades each copy and drops it 12 px by its distance from
+   the scene position; it is gone by 0.4 of a change, so two paragraphs are never readable at once. */
+.hs-info {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.hs-info:first-child {
+  opacity: 1;
+}
+
+/* Reduced motion: steps change without movement, in the copy and in the frame (the scenes' GSAP tweens are made
+   instant in features-section.tsx). */
+@media (prefers-reduced-motion: reduce) {
+  .hs__pin *,
+  .hs__pin *::before,
+  .hs__pin *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: overrides the scenes' own, more specific transitions */
+    transition: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: overrides the scenes' own, more specific animations */
+    animation-duration: 0s !important;
+  }
+}
+
+/* ---------- Copy and chips (both modes) ---------- */
+
+.hs-copy__body {
+  max-width: 36ch;
+  color: var(--lp-text-2);
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.hs-copy__label {
+  margin-top: 22px;
+  color: #7a7a7a;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.hs-copy__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hs-chip {
+  padding: 5px 10px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #c7c7cc;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* ---------- The wall in the frame: the Find the clips row ---------- */
+
+/* The glow behind the clips comes up as the scroll leaves Find (features-section.tsx). */
+.hs__pin .hs__wall .hw__glow {
+  opacity: 0;
+}
+
+/* Text inside the scaled wall is counter-scaled (`--hs-inv` is 1 / the wall's scale), so it reads at its real size,
+   and sized on the frame's width (`--hs-fw`: 12.5 px of score and 13 px of title on a 763 px frame), never under
+   12 px on screen (11.5 px for the score on a 610 px frame). */
+.hs__pin .hw__score {
+  top: calc(var(--hs-fw, 763px) * 0.0092 * var(--hs-inv, 1));
+  right: calc(var(--hs-fw, 763px) * 0.0092 * var(--hs-inv, 1));
+  padding: calc(var(--hs-fw, 763px) * 0.0039 * var(--hs-inv, 1)) calc(var(--hs-fw, 763px) * 0.0092 * var(--hs-inv, 1));
+  border-radius: calc(var(--hs-fw, 763px) * 0.0092 * var(--hs-inv, 1));
+  background: rgba(10, 10, 12, 0.5);
+}
+
+.hs__pin .hw__score-num {
+  font-size: calc(max(11.5px, var(--hs-fw, 763px) * 0.0164) * var(--hs-inv, 1));
+  line-height: calc(max(15px, var(--hs-fw, 763px) * 0.021) * var(--hs-inv, 1));
+  font-weight: 500;
+  letter-spacing: 0;
+  color: #c9d8f8;
+}
+
+/* The source video's length badge reads at its real size too (it shows before the cut). */
+.hs__pin .hw__badge {
+  right: calc(14px * var(--hs-inv, 1));
+  bottom: calc(14px * var(--hs-inv, 1));
+  padding: calc(4px * var(--hs-inv, 1)) calc(8px * var(--hs-inv, 1));
+  border-radius: calc(6px * var(--hs-inv, 1));
+  font-size: calc(13px * var(--hs-inv, 1));
+  line-height: calc(16px * var(--hs-inv, 1));
+}
+
+.hw__card {
+  position: absolute;
+  top: calc(100% + max(10px, var(--hs-fw, 800px) * 0.017) * var(--hs-inv, 1));
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: calc(2px * var(--hs-inv, 1));
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* Once the wall has formed (the cut has landed) the cards show. */
+.hs__pin[data-formed] .hw__card {
+  opacity: 1;
+}
+
+/* The entrance plays once, as the wall forms, and only while the stage is Find's (see clips.css). */
+.hs__pin[data-forming]:not([data-away]) .hw__card {
+  animation: hs-card-in 500ms linear 120ms backwards;
+}
+
+@keyframes hs-card-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The clips' scores and card text belong to Find's row: features-section.tsx fades them with the scroll early in the
+   change to Caption, before the clips have moved far, and they stop painting once gone (`data-away`: the score's
+   blurred badge can otherwise leave its number drawn on a moving clip). */
+.hs__pin[data-formed] .hw__score {
+  transition: none;
+}
+
+.hs__pin[data-away] .hw__score,
+.hs__pin[data-away] .hw__card {
+  visibility: hidden;
+}
+
+.hw__card-label {
+  overflow: hidden;
+  font-size: calc(max(12px, var(--hs-fw, 763px) * 0.0157) * var(--hs-inv, 1));
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--fx-3);
+}
+
+/* The whole title, however many lines the card's width gives it (two from a 763 px frame, three at 610 px). */
+.hw__card-title {
+  font-size: calc(max(12.5px, var(--hs-fw, 763px) * 0.017) * var(--hs-inv, 1));
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: #dedee2;
+}
+
+/* ---------- Blocks layout: under 900 px ---------- */
+
+.hs-sec {
+  width: min(1280px, 100vw - 32px);
+  margin-inline: auto;
+  padding-block: clamp(64px, 8vw, 96px);
+}
+
+.hs-blocks {
+  display: grid;
+  gap: clamp(64px, 12vw, 112px);
+  margin-top: clamp(32px, 5vw, 48px);
+}
+
+.hs-block {
+  display: grid;
+  gap: 24px;
+  scroll-margin-top: calc(var(--lp-nav-h) + 16px);
+}
+
+.hs-block__text {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+}
+
+.hs-block__title {
+  margin-top: 16px;
+  margin-bottom: 14px;
+  color: var(--lp-text);
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: clamp(26px, 6.7vw, 36px);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.hs-block__demo {
+  display: grid;
+  gap: 14px;
+}
+
+.hs-block__inner {
+  position: relative;
+  padding: clamp(14px, 3.4vw, 32px);
+  container-type: inline-size;
+}

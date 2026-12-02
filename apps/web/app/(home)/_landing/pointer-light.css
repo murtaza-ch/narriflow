@@ -1,0 +1,63 @@
+/*
+ * The cards' hover light (`pointer-light.tsx`): under a fine pointer, the hero's dot pattern (`orbit.css`) shows only
+ * within about 180 px of the cursor, with a faint white light at the same spot. Plain surface at rest, on touch and
+ * with reduced motion. A card needs `position: relative` and `overflow: hidden`; its children sit above the layers.
+ */
+
+@property --pl-mx {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: -400px;
+}
+
+@property --pl-my {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: -400px;
+}
+
+[data-pointer-card] {
+  isolation: isolate;
+}
+
+[data-pointer-card] > * {
+  position: relative;
+  z-index: 1;
+}
+
+[data-pointer-card]::before,
+[data-pointer-card]::after {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 250ms ease,
+    --pl-mx 160ms ease-out,
+    --pl-my 160ms ease-out;
+  content: "";
+}
+
+[data-pointer-card]::before {
+  background-image: radial-gradient(circle, rgb(255 255 255 / 0.13) 1px, transparent 1.2px);
+  background-position: 7px 7px;
+  background-size: 15px 15px;
+  mask-image: radial-gradient(180px circle at var(--pl-mx) var(--pl-my), #000 0%, rgb(0 0 0 / 0.55) 50%, transparent 100%);
+}
+
+[data-pointer-card]::after {
+  background: radial-gradient(240px circle at var(--pl-mx) var(--pl-my), rgb(255 255 255 / 0.045), transparent 70%);
+}
+
+[data-pointer-card][data-pl-snap]::before,
+[data-pointer-card][data-pl-snap]::after {
+  transition: opacity 250ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .lp:not([data-motion="reduced"]) [data-pointer-card]:hover::before,
+  .lp:not([data-motion="reduced"]) [data-pointer-card]:hover::after {
+    opacity: 1;
+  }
+}

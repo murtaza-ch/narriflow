@@ -1,0 +1,439 @@
+/* Caption styles (sections/styles.tsx, styles-demo.tsx). */
+
+/* ---------- Demo ---------- */
+
+.lx-sd {
+  --lx-pad: clamp(16px, 2cqw, 24px);
+  padding: var(--lx-pad);
+}
+
+.lx-sd__clips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(10px, 2cqw, 24px);
+}
+
+.lx-sd__item {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lx-sd__clip {
+  display: block;
+  width: 100%;
+  border-radius: clamp(12px, 1.5cqw, 22px);
+  transition: transform 400ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lx-sd__media {
+  position: relative;
+  display: block;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: inherit;
+  background: #15120c;
+  /* Rounded clip that also clips the canvases and the caption painter in Safari. */
+  isolation: isolate;
+  container-type: inline-size;
+}
+
+.lx-sd__poster,
+.lx-sd__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lx-sd__video {
+  opacity: 0;
+  transition: opacity 400ms linear;
+}
+
+.lx-sd__video[data-shown] {
+  opacity: 1;
+}
+
+.lx-sd__shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 55%, rgb(0 0 0 / 0.18) 100%);
+  pointer-events: none;
+}
+
+/* The clip the next pick will change: it lifts a little and its label brightens. */
+.lx-sd__clip[data-target] {
+  transform: translateY(-6px);
+}
+
+.lx-sd__clip:focus-visible {
+  outline-offset: 4px;
+}
+
+/* ---------- Caption layers and the swap ---------- */
+
+.lx-sd__caps {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.lx-sd__cap {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 66%;
+}
+
+.lx-sd__cap[data-phase="enter"] {
+  visibility: hidden;
+}
+
+.lp[data-motion="on"] .lx-sd__cap[data-phase="live"] {
+  animation: lx-cap-in 760ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* The first layer of each clip was never swapped in: no entrance. */
+.lp[data-motion="on"] .lx-sd__cap[data-phase="live"]:only-child {
+  animation: none;
+}
+
+/* The phrase at rest on the caption line while the painter loads (`FALLBACK`). */
+.lx-sd__fallback {
+  position: absolute;
+  top: 66%;
+  right: 8%;
+  left: 8%;
+  color: #ffffff;
+  font-size: 8.6cqw;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 0.55);
+  text-wrap: balance;
+  transform: translateY(-50%);
+}
+
+/* While the next preset's first drawing is being prepared, the current one softens. */
+.lx-sd__cap[data-pending] {
+  opacity: 0.55;
+  filter: blur(3px);
+  transition:
+    opacity 300ms linear,
+    filter 300ms linear;
+}
+
+.lp[data-motion="on"] .lx-sd__cap[data-phase="leave"] {
+  animation: lx-cap-out 420ms cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+
+.lp:not([data-motion="on"]) .lx-sd__cap[data-phase="leave"] {
+  display: none;
+}
+
+@keyframes lx-cap-in {
+  from {
+    opacity: 0;
+    filter: blur(14px);
+    transform: translateY(7%) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+@keyframes lx-cap-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(-6%) scale(0.95);
+  }
+}
+
+/* A soft band of light crosses the clip, top to bottom, as its style changes. */
+.lx-sd__sweep {
+  position: absolute;
+  inset: -40% 0;
+  background: linear-gradient(180deg, transparent 0%, rgb(255 255 255 / 0) 38%, rgb(255 255 255 / 0.2) 50%, rgb(255 255 255 / 0) 62%, transparent 100%);
+  mix-blend-mode: soft-light;
+  transform: translateY(-60%);
+  animation: lx-sweep 900ms cubic-bezier(0.16, 1, 0.3, 1) var(--d, 0ms) both;
+}
+
+@keyframes lx-sweep {
+  from {
+    transform: translateY(-60%);
+  }
+  to {
+    transform: translateY(60%);
+  }
+}
+
+/* Picking a style that is already on screen: that clip answers with a soft glow. */
+.lx-sd__pulse {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--lp-accent);
+  animation: lx-pulse 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  pointer-events: none;
+}
+
+@keyframes lx-pulse {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---------- Label under each clip ---------- */
+
+.lx-sd__label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-inline: 2px;
+}
+
+.lx-sd__name-mask {
+  display: block;
+  overflow: clip;
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
+}
+
+.lx-sd__name {
+  display: block;
+  color: var(--lp-text);
+  font-size: clamp(17px, 1.75cqw, 26px);
+  font-weight: 550;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lp[data-motion="on"] .lx-sd__name[data-swapped] {
+  animation: lx-name-in 700ms cubic-bezier(0.16, 1, 0.3, 1) var(--d, 0ms) both;
+}
+
+@keyframes lx-name-in {
+  from {
+    transform: translateY(105%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.lx-sd__group {
+  color: var(--lp-text-2);
+  font-size: clamp(14px, 1.1cqw, 16px);
+  line-height: 1.2;
+}
+
+/* The countdown to the next automatic change, under the clip it will change. */
+.lx-sd__track {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 2px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.lx-sd__track:has(.lx-sd__fill) {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.lx-sd__fill {
+  position: absolute;
+  inset: 0;
+  background: var(--lp-accent);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  animation: lx-fill var(--auto, 4600ms) linear both;
+  animation-play-state: paused;
+}
+
+.lx-sd__fill[data-running] {
+  animation-play-state: running;
+}
+
+@keyframes lx-fill {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* ---------- Picker ---------- */
+
+.lx-sd__bar {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 2cqw, 32px);
+  margin-top: clamp(16px, 2cqw, 24px);
+  padding: 10px;
+  border-radius: clamp(16px, 1.6cqw, 24px);
+  background: rgb(255 255 255 / 0.04);
+}
+
+.lx-sd__picker {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lx-sd__chip {
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--lp-text-2);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 240ms linear,
+    color 240ms linear,
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lx-sd__chip:hover {
+  background: rgb(255 255 255 / 0.1);
+  color: var(--lp-text);
+}
+
+.lx-sd__chip:active {
+  transform: scale(0.97);
+}
+
+.lx-sd__chip[aria-pressed="true"] {
+  background: rgb(142 174 236 / 0.2);
+  color: var(--lp-text);
+}
+
+.lx-sd__shuffle {
+  flex: none;
+  height: 40px;
+  padding-inline: 20px;
+  font-size: 14px;
+}
+
+/* ---------- Under the frame ---------- */
+
+.lx-styles__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 32px;
+  margin-top: clamp(20px, 2.35vw, 24px);
+  padding-inline: 4px;
+}
+
+.lx-styles__note {
+  color: var(--lp-text-2);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.lx-styles__upload {
+  color: var(--lp-text);
+  text-decoration: underline;
+  text-decoration-color: rgb(255 255 255 / 0.3);
+  text-underline-offset: 4px;
+  transition: text-decoration-color 240ms linear;
+}
+
+.lx-styles__upload:hover {
+  text-decoration-color: var(--lp-text);
+}
+
+@media (max-width: 1100px) {
+  .lx-sd__bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .lx-sd__shuffle {
+    align-self: center;
+  }
+}
+
+/* Phones: the four clips in one row that snaps (about 1.6 in view), the chips and Shuffle right under it. */
+@media (max-width: 700px) {
+  .lx-sd__clips {
+    grid-template-columns: none;
+    grid-auto-columns: 57%;
+    grid-auto-flow: column;
+    gap: 12px;
+    margin-inline: calc(var(--lx-pad) * -1);
+    padding-inline: var(--lx-pad);
+    padding-top: 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: var(--lx-pad);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .lx-sd__clips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lx-sd__item {
+    scroll-snap-align: start;
+  }
+
+  .lx-sd__clip[data-target] {
+    transform: none;
+  }
+
+  .lx-sd__bar {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+    padding: 0;
+    background: none;
+  }
+
+  .lx-sd__picker {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-left: calc(var(--lx-pad) * -1);
+    padding-left: var(--lx-pad);
+    scrollbar-width: none;
+  }
+
+  .lx-sd__picker::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lx-sd__shuffle {
+    align-self: auto;
+    height: 44px;
+    padding-inline: 16px;
+  }
+}

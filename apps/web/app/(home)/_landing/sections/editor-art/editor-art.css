@@ -1,0 +1,289 @@
+/*
+ * Art for the four cards under the Studio (`editor-art.tsx`), after the approved sketch
+ * (`.scratch/landing-v6/mocks/studio-options.html`, Cards A). The owner judged the sketch with cards about 280 px
+ * wide; `--u` is one sketch pixel at the real card width (the stage is the container, `../more-art/more-art.css`),
+ * so each fragment keeps its proportions as the card grows or shrinks. Labels never go under 14 px; the file
+ * extensions are code and may go to 13 px.
+ *
+ * Base styles are the finished state (reduced motion, paused, out of view); each card's one move runs only under
+ * `.lp[data-motion="on"] .xa__stage[data-live]`, as the feature cards' loops do.
+ */
+
+.eda {
+  --u: calc(100cqw / 280);
+  --eda-ink: #0a1630;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fafafa;
+  font-family: var(--lp-font);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+/* ---------- Edit captions as text ---------- */
+
+.eda-words {
+  display: flex;
+  justify-content: center;
+  gap: calc(var(--u) * 6);
+  font-size: max(14px, calc(var(--u) * 17));
+}
+
+.eda-words__chip {
+  display: inline-flex;
+  align-items: center;
+  padding: calc(var(--u) * 8.5) calc(var(--u) * 11);
+  border-radius: calc(var(--u) * 11);
+  background: rgb(255 255 255 / 0.07);
+}
+
+.eda-words__chip--edit {
+  background: rgb(142 174 236 / 0.2);
+  box-shadow: inset 0 0 0 1.5px var(--lp-accent);
+}
+
+.eda-words__word {
+  display: inline-block;
+}
+
+.eda-words__caret {
+  display: inline-block;
+  width: max(1.5px, calc(var(--u) * 1.5));
+  height: 1.15em;
+  margin-left: calc(var(--u) * 2);
+  background: #ffffff;
+}
+
+/* ---------- Music and sound effects ---------- */
+
+.eda-lanes {
+  display: grid;
+  gap: calc(var(--u) * 8.5);
+  width: 78%;
+  place-items: stretch;
+}
+
+.eda-lane {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 9);
+  padding: calc(var(--u) * 9.5) calc(var(--u) * 12);
+  border-radius: calc(var(--u) * 11);
+  font-size: max(14px, calc(var(--u) * 16));
+  font-weight: 600;
+}
+
+.eda-lane--music {
+  background: var(--lp-accent);
+  color: var(--eda-ink);
+}
+
+.eda-lane--sfx {
+  width: 74%;
+  margin-left: 26%;
+  background: rgb(255 255 255 / 0.08);
+  color: #d0d0d0;
+}
+
+.eda-lane__icon {
+  flex: none;
+}
+
+.eda-lane__wave {
+  flex: none;
+  width: auto;
+  height: calc(var(--u) * 18);
+  margin-left: auto;
+  fill: currentColor;
+}
+
+.eda-lane--sfx .eda-lane__wave {
+  fill: #9a9a9a;
+}
+
+/* ---------- B-roll and motion ---------- */
+
+.eda-cut__box {
+  position: relative;
+  width: calc(var(--u) * 194);
+  height: calc(var(--u) * 163);
+}
+
+.eda-cut__clip {
+  position: absolute;
+  overflow: hidden;
+  background: #1a1a1c;
+}
+
+.eda-cut__main {
+  top: 0;
+  left: calc(var(--u) * 12);
+  width: calc(var(--u) * 90);
+  height: calc(var(--u) * 146);
+  border-radius: calc(var(--u) * 12);
+}
+
+.eda-cut__shot {
+  top: calc(var(--u) * 19.5);
+  right: 0;
+  width: calc(var(--u) * 105);
+  height: calc(var(--u) * 61);
+  border-radius: calc(var(--u) * 10);
+  box-shadow: 0 calc(var(--u) * 14) calc(var(--u) * 24) rgb(0 0 0 / 0.6);
+}
+
+.eda-cut__third {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  padding: calc(var(--u) * 6) calc(var(--u) * 11);
+  border-radius: calc(var(--u) * 7);
+  background: #fafafa;
+  color: #000000;
+  font-size: max(14px, calc(var(--u) * 14.5));
+  font-weight: 600;
+}
+
+/* ---------- Export to Premiere and DaVinci ---------- */
+
+.eda-files {
+  display: grid;
+  gap: calc(var(--u) * 6);
+  width: 84%;
+  place-items: stretch;
+}
+
+.eda-files__row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 10);
+  padding: calc(var(--u) * 7) calc(var(--u) * 10);
+  border-radius: calc(var(--u) * 11);
+  background: rgb(255 255 255 / 0.07);
+  color: #cfcfcf;
+  font-size: max(14px, calc(var(--u) * 15.5));
+}
+
+.eda-files__row b {
+  padding: calc(var(--u) * 2.5) calc(var(--u) * 7);
+  border-radius: calc(var(--u) * 6);
+  background: rgb(142 174 236 / 0.2);
+  color: #a9c0f0;
+  font-family: var(--lp-mono);
+  font-size: max(13px, calc(var(--u) * 14));
+  font-weight: 500;
+}
+
+/* ---------- Motion: one calm move per card, only while live ---------- */
+
+.lp[data-motion="on"] .xa__stage[data-live] :where(.eda-words__word, .eda-lane--sfx, .eda-cut__shot, .eda-files__row) {
+  animation-duration: var(--xa-loop, 7s);
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+  animation-delay: calc(var(--i, 0) * 400ms + var(--n, 0) * 380ms);
+}
+
+/* Captions: the caret blinks while the typed word rises into place. */
+.lp[data-motion="on"] .xa__stage[data-live] .eda-words__word {
+  animation-name: eda-settle;
+}
+
+@keyframes eda-settle {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 6));
+  }
+  30%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .eda-words__caret {
+  animation: eda-blink 1.1s steps(1) infinite;
+}
+
+@keyframes eda-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Music: the sound effect drops onto its lane. */
+.lp[data-motion="on"] .xa__stage[data-live] .eda-lane--sfx {
+  animation-name: eda-drop;
+}
+
+@keyframes eda-drop {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * -16));
+  }
+  32%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  97%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* B-roll: the cutaway slides in over the clip and settles. */
+.lp[data-motion="on"] .xa__stage[data-live] .eda-cut__shot {
+  animation-name: eda-cutaway;
+}
+
+@keyframes eda-cutaway {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translate(calc(var(--u) * 22), calc(var(--u) * 8)) scale(0.92);
+  }
+  32%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  97%,
+  100% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 4)) scale(0.98);
+  }
+}
+
+/* Export: the file rows tick in one after another (`--n` staggers them). */
+.lp[data-motion="on"] .xa__stage[data-live] .eda-files__row {
+  animation-name: eda-tick;
+}
+
+@keyframes eda-tick {
+  0%,
+  8% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 6));
+  }
+  20%,
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  95%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}

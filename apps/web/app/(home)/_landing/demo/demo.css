@@ -1,0 +1,371 @@
+/* Landing v6 demo kit. Only transform and opacity animate. */
+
+:where([data-lp-demo]) {
+  position: relative;
+}
+
+/* ---------- Cursor ---------- */
+
+.lp-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  width: 22px;
+  height: 22px;
+  margin: -3px 0 0 -5px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--lp-ease);
+  will-change: transform;
+}
+
+.lp-cursor[data-on] {
+  opacity: 1;
+}
+
+.lp-cursor[data-hidden] {
+  display: none;
+}
+
+.lp-cursor__arrow {
+  width: 100%;
+  height: 100%;
+  fill: #ffffff;
+  stroke: #000000;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  transform-origin: 25% 15%;
+  transition: transform 80ms ease-out;
+}
+
+.lp-cursor[data-pressed] .lp-cursor__arrow {
+  transform: scale(0.84);
+}
+
+/* ---------- Media well ---------- */
+
+.lp-well {
+  position: relative;
+  overflow: hidden;
+  container-type: inline-size;
+  border-radius: var(--lp-radius-card);
+  background: var(--lp-raised);
+  isolation: isolate;
+}
+
+.lp-well__media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lp-well[data-drift] .lp-well__still {
+  animation: lp-well-drift 12s ease-in-out infinite alternate;
+}
+
+/* The video covers the still only once it has a frame; until then (or if
+   play() is refused) the still is the footage. */
+.lp-well__video {
+  opacity: 0;
+  transition: opacity 200ms linear;
+}
+
+.lp-well__video[data-shown] {
+  opacity: 1;
+}
+
+@keyframes lp-well-drift {
+  from {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  to {
+    transform: scale(1.09) translate3d(-1.5%, -1%, 0);
+  }
+}
+
+/* ---------- Live caption ---------- */
+
+.lp-cap-line {
+  position: absolute;
+  z-index: 3;
+  left: 6%;
+  right: 6%;
+  top: var(--lp-caption-y, 72%);
+  display: flex;
+  justify-content: center;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.lp-cap {
+  width: 100%;
+  font-family: var(--cap-font);
+  /* Canvas px on a 1080-wide frame against the well's inline size. */
+  font-size: calc(var(--canvas-font-px) / 10.8 * 1cqi);
+  line-height: 1.16;
+  letter-spacing: var(--cap-tracking);
+  text-transform: var(--cap-transform);
+  text-align: center;
+  color: var(--cap-color);
+}
+
+.lp-cap__cue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.26em;
+  row-gap: 0.04em;
+  animation: lp-cue-in 240ms var(--lp-ease) both;
+}
+
+.lp-cap[data-plate] .lp-cap__cue {
+  padding: 0.16em 0.42em 0.2em;
+  border-radius: 0.28em;
+  background: var(--cap-plate);
+}
+
+.lp-cap__w {
+  display: inline-block;
+  -webkit-text-stroke: calc(var(--canvas-stroke-px) * 2 / 10.8 * 1cqi) var(--cap-outline);
+  paint-order: stroke fill;
+  text-shadow: var(--cap-shadow);
+}
+
+.lp-cap__w.is-on {
+  color: var(--cap-hl);
+}
+
+.lp-cap[data-box] .lp-cap__w.is-on {
+  margin: 0 -0.14em;
+  padding: 0 0.14em;
+  border-radius: 0.2em;
+  background: var(--cap-box);
+}
+
+.lp-cap[data-glow] .lp-cap__w.is-on {
+  text-shadow:
+    0 0 0.3em var(--cap-hl-glow),
+    0 0 0.7em var(--cap-hl-glow);
+}
+
+.lp-cap[data-anim="pop"] .is-on,
+.lp-cap[data-anim="karaoke"] .is-on {
+  animation: lp-cap-pop 260ms var(--lp-ease) both;
+}
+
+.lp-cap[data-anim="bounce"] .is-on {
+  animation: lp-cap-bounce 340ms var(--lp-ease) both;
+}
+
+.lp-cap[data-anim="jelly"] .is-on {
+  animation: lp-cap-jelly 420ms ease both;
+}
+
+.lp-cap[data-anim="punch"] .is-on {
+  animation: lp-cap-punch 220ms var(--lp-ease) both;
+}
+
+.lp-cap[data-anim="neon"] .is-on {
+  animation: lp-cap-flicker 420ms steps(2) both;
+}
+
+.lp-cap:is([data-anim="fade"], [data-anim="blur"], [data-anim="rise"]) .is-on {
+  animation: lp-cap-rise 320ms var(--lp-ease) both;
+}
+
+.lp-cap[data-anim="focus"] .lp-cap__w:not(.is-on) {
+  opacity: 0.45;
+}
+
+.lp-cap[data-anim="typewriter"] .lp-cap__w:not(.is-on, .is-past) {
+  opacity: 0;
+}
+
+@keyframes lp-cue-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.12em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lp-cap-pop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.14);
+  }
+}
+
+@keyframes lp-cap-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  45% {
+    transform: translateY(-14%);
+  }
+}
+
+@keyframes lp-cap-jelly {
+  0% {
+    transform: scale(1, 1);
+  }
+  30% {
+    transform: scale(1.18, 0.86);
+  }
+  55% {
+    transform: scale(0.92, 1.1);
+  }
+  80% {
+    transform: scale(1.04, 0.98);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes lp-cap-punch {
+  from {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes lp-cap-flicker {
+  0% {
+    opacity: 0.35;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes lp-cap-rise {
+  from {
+    opacity: 0.2;
+    transform: translateY(0.1em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- Waveform ---------- */
+
+.lp-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 48px;
+  color: var(--lp-text);
+}
+
+.lp-wave__bar {
+  flex: 1 1 0;
+  min-width: 1px;
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+  transform: scaleY(var(--h));
+  transition:
+    transform var(--lp-dur-edit) var(--lp-ease),
+    opacity var(--lp-dur-feedback) linear;
+}
+
+.lp-wave__bar[data-dim] {
+  opacity: 0.32;
+}
+
+/* ---------- Ruler ---------- */
+
+.lp-ruler {
+  position: relative;
+  height: 26px;
+}
+
+.lp-ruler__tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: var(--lp-text-4);
+}
+
+.lp-ruler__label {
+  position: absolute;
+  top: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--lp-text-2);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.lp-ruler__label:first-of-type {
+  transform: none;
+}
+
+/* ---------- Marks ---------- */
+
+.lp-score {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--lp-sample-yellow);
+  color: #000000;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.lp-timecode {
+  font-size: 12px;
+  color: var(--lp-text-2);
+}
+
+.lp-plan-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--lp-overlay);
+  color: var(--lp-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  vertical-align: middle;
+  transition: opacity var(--lp-dur-feedback) linear;
+}
+
+.lp-plan-tag:hover {
+  opacity: 0.8;
+}
+
+/* ---------- Reduced motion ----------
+   Demo clocks never start under reduced motion; this also drops the one-off
+   caption entrance animations. Shell sets data-motion from the same query. */
+
+.lp[data-motion="reduced"] .lp-cap .lp-cap__cue,
+.lp[data-motion="reduced"] .lp-cap[data-anim] .lp-cap__w.is-on {
+  animation: none;
+}

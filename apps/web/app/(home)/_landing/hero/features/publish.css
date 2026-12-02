@@ -1,0 +1,688 @@
+/*
+ * Publish (publish.tsx). Prefix hp. The calendar copies the product's week view (calendar-screen.tsx) in its dark
+ * tokens: day bg.subtle, post bg.panel, today accent.subtle with an accent.solid date chip, status stripe accent; text in
+ * the demo's --fx-1/2/3 (features.css). Sizes are in `cqw` of the scene's content box (a 763 px frame less the 4u
+ * padding is 702 px, so 1 px there is 0.1425cqw) with px floors on text. Every clip shows at 9:16.
+ * GSAP owns: .hp-card (left, top, width, height, rotation, opacity, radius), its two faces (opacity), .hp-pill,
+ * .hp-post (transform while dragged or sliding), and --hp-stack / --hp-gap on .hp.
+ * Laid on the frame's box (a size container): the stack and the review panel share the top, the week runs the full
+ * width underneath; once the queue is empty the review panel takes the stack's room.
+ */
+
+.hp {
+  --hp-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --hp-accent: #8eaeec;
+  display: grid;
+  grid-template-columns: var(--hp-stack, calc(var(--u, 8px) * 31)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: var(--hp-gap, calc(var(--u, 8px) * 3.4));
+  row-gap: calc(var(--u, 8px) * 2.6);
+  padding: calc(var(--u, 8px) * 4);
+  color: #f2f2f2;
+}
+
+.hp__stack {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.hp__cards {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* ---------- Cards ---------- */
+
+.hp-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 22px;
+  text-align: left;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
+.hp-card[data-dragging] {
+  cursor: grabbing;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+.lp .hp-card:focus-visible,
+.lp .hp-post:focus-visible {
+  outline: 2px solid var(--hp-accent);
+  outline-offset: 3px;
+}
+
+.hp-card__front {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0.92cqw;
+  border-radius: inherit;
+}
+
+/* The clip at 9:16, centred in the card's media area (the card keeps its own shape). */
+.hp-card__thumb {
+  flex: 1;
+  align-self: center;
+  min-height: 0;
+  max-width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 1.44cqw;
+  background-color: rgba(0, 0, 0, 0.25);
+  background-position: center;
+  background-size: cover;
+  position: relative;
+  overflow: hidden;
+}
+
+/* The best clip's card: the frame the clip was held on as it gave way to the card (publish.tsx `holdClip`), over the
+   poster, so the clip and its card are one picture through the hand-over. */
+.hp-card__live {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Who it posts as, on one line at the top of the strip, clear of the Queue pill below it (the time is on the review
+   card). */
+.hp-card__meta {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 0.92cqw;
+  height: 6.03cqw;
+  padding: 1.05cqw 0.4cqw 0;
+  min-width: 0;
+}
+
+/* The platform's own logo on a white plate, so every logo reads on every card colour (YouTube's red on YouTube's red
+   card included). */
+.hp-card__mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: max(16px, 2.4cqw);
+  height: max(16px, 2.4cqw);
+  padding: max(2px, 0.3cqw);
+  border-radius: max(4px, 0.6cqw);
+  background: #ffffff;
+}
+
+.hp-card__mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* It takes the rest of the line, so a handle wider than a small card fades at the card's edge (never "…") while one
+   that fits stays clear of the fade. */
+.hp-card__handle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: max(12px, 1.709cqw);
+  line-height: max(14px, 2.1cqw);
+  font-weight: 500;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 10px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 10px), transparent);
+}
+
+.hp-card__meta {
+  transition: opacity 300ms linear;
+}
+
+.hp-card[data-depth]:not([data-depth="0"]) .hp-card__meta,
+.hp-card[data-dragging] .hp-card__meta {
+  opacity: 0;
+}
+
+.hp-card__post {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  border-radius: inherit;
+  background: #1f1f1f;
+}
+
+/* ---------- The Queue pill (persists through every change, then docks in the calendar header) ---------- */
+
+.hp-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #0a0a0a;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hp-pill svg {
+  width: 14px;
+  height: 14px;
+}
+
+.hp-pill[data-gone] {
+  visibility: hidden;
+}
+
+/* ---------- Review: the front of the queue as it will go out ---------- */
+
+.hp-review {
+  grid-area: 1 / 2;
+  display: flex;
+  gap: 2.2cqw;
+  min-width: 0;
+  min-height: 0;
+  padding: 2cqw;
+  border-radius: 1.8cqw;
+  background: #101010;
+}
+
+/* The selected post's clip shows once the queue is empty and the panel has the stack's room: as tall as the card,
+   its width from 9:16 (it opens by its max-width, since an auto width cannot be animated). */
+.hp-review__thumb {
+  flex: none;
+  align-self: stretch;
+  width: auto;
+  max-width: 0;
+  aspect-ratio: 9 / 16;
+  border-radius: 1.31cqw;
+  background-color: #1a1a1a;
+  background-position: center;
+  background-size: cover;
+  opacity: 0;
+  transition:
+    max-width 800ms var(--hp-ease),
+    opacity 400ms linear;
+}
+
+.hp[data-wide] .hp-review__thumb {
+  max-width: 22cqw;
+  opacity: 1;
+  transition-delay: 0ms, 300ms;
+}
+
+.hp-review__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  animation: hp-review-in 500ms var(--hp-ease) both;
+}
+
+@keyframes hp-review-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.hp-review__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: max(12px, 1.709cqw);
+  font-weight: 400;
+  color: var(--fx-3);
+}
+
+.hp-review__count {
+  font-variant-numeric: tabular-nums;
+  color: var(--fx-3);
+}
+
+.hp-review__account {
+  display: flex;
+  align-items: center;
+  gap: max(6px, 1.05cqw);
+  margin-top: 1.709cqw;
+  min-width: 0;
+}
+
+/* Without the queue's heading (the queue is empty) the account line starts the panel. */
+.hp-review__account:first-child {
+  margin-top: 0;
+}
+
+.hp-review__platform {
+  font-size: max(12px, 1.852cqw);
+  font-weight: 500;
+  color: var(--fx-1);
+  white-space: nowrap;
+}
+
+.hp-review__handle {
+  overflow: hidden;
+  font-size: max(12px, 1.852cqw);
+  color: var(--fx-3);
+  white-space: nowrap;
+}
+
+.hp-review__title {
+  margin-top: 1.709cqw;
+  font-size: max(14px, 2.279cqw);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--fx-1);
+}
+
+/* The composer's Description field, reduced to its words: no box, label or count. It takes the panel's free height and
+   shows as many whole lines as fit there (none on a short frame), never a line cut by the panel. */
+.hp-review__field {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 1.05cqw;
+  /* Set here, where cqw still means the scene's box: inside this size container it would mean the field's. */
+  font-size: max(12px, 1.852cqw);
+  container-type: size;
+}
+
+.hp-review__label,
+.hp-review__chars {
+  display: none;
+}
+
+.hp-review__caption {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: round(down, 100cqh, 1lh);
+  overflow: hidden;
+  line-height: 1.5;
+  color: var(--fx-2);
+}
+
+.hp-review__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 1.2cqw;
+}
+
+.hp-review__when {
+  display: inline-flex;
+  align-items: center;
+  gap: max(5px, 0.997cqw);
+  font-size: max(12px, 1.781cqw);
+  color: var(--fx-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hp-review__when svg {
+  width: max(12px, 1.994cqw);
+  height: max(12px, 1.994cqw);
+}
+
+.hp-review__approve {
+  height: max(28px, 4.558cqw);
+  padding: 0 max(11px, 1.994cqw);
+  border-radius: max(7px, 1.18cqw);
+  background: #f2f2f2;
+  font-size: max(12px, 1.781cqw);
+  font-weight: 500;
+  color: #0a0a0a;
+  white-space: nowrap;
+  transition:
+    background-color 160ms linear,
+    transform 120ms ease-out;
+}
+
+.hp-review__approve:hover {
+  background: #ffffff;
+}
+
+.hp-review__approve[data-pressed] {
+  transform: scale(0.96);
+}
+
+.lp .hp-review__approve:focus-visible {
+  outline: 2px solid var(--hp-accent);
+  outline-offset: 3px;
+}
+
+
+/* ---------- Calendar (week view): full width, each day only as tall as its posts ---------- */
+
+.hp-cal {
+  grid-area: 2 / 1 / 3 / 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hp-cal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 1.31cqw;
+}
+
+.hp-cal__nav {
+  display: flex;
+  align-items: center;
+  gap: 1.6cqw;
+}
+
+.hp-cal__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #1a1a1a;
+}
+
+.hp-cal__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: max(24px, 3.989cqw);
+  min-width: max(24px, 3.989cqw);
+  border-radius: 8px;
+  color: var(--fx-2);
+}
+
+.hp-cal__btn--text {
+  padding: 0 max(8px, 1.424cqw);
+  font-size: max(12px, 1.781cqw);
+  font-weight: 400;
+  color: #d4d4d8;
+}
+
+.hp-cal__label {
+  font-size: max(12.5px, 1.994cqw);
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--fx-1);
+  white-space: nowrap;
+}
+
+.hp-cal__queue {
+  display: inline-flex;
+  align-items: center;
+  gap: max(6px, 1.05cqw);
+  height: max(26px, 4.274cqw);
+  padding: 0 max(9px, 1.709cqw);
+  border-radius: max(8px, 1.31cqw);
+  background: #1b1b1e;
+  font-size: max(12px, 1.781cqw);
+  font-weight: 400;
+  color: #d4d4d8;
+  visibility: hidden;
+}
+
+.hp-cal__queue[data-shown] {
+  visibility: visible;
+}
+
+.hp-cal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+  column-gap: 0.7cqw;
+  row-gap: 0.6cqw;
+}
+
+.hp-cal__weekday {
+  padding: 0 0.8cqw;
+  font-size: max(12px, 1.709cqw);
+  font-weight: 400;
+  color: var(--fx-3);
+}
+
+/* Each day is as tall as one post card (its head, a 9:16 thumbnail and two lines of title), whether or not it has one,
+   so the week is one even band that never changes height as posts land, and all seven days match. The thumbnail of a
+   day in the 92cqw week is 10.14cqw wide, so 18.03cqw tall. */
+.hp-day {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6cqw;
+  min-width: 0;
+  min-height: calc(21.33cqw + max(22px, 3.134cqw) + max(6px, 0.855cqw) + 2 * max(16px, 2.279cqw));
+  padding: 0.7cqw;
+  border-radius: 1.2cqw;
+  background: #121214;
+}
+
+.hp-day[data-today] {
+  background: #161b25;
+}
+
+.hp-day__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.hp-day__num {
+  display: grid;
+  place-items: center;
+  min-width: max(22px, 3.134cqw);
+  height: max(22px, 3.134cqw);
+  padding: 0 0.79cqw;
+  border-radius: 999px;
+  font-size: max(12px, 1.709cqw);
+  font-weight: 400;
+  color: var(--fx-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-day[data-today] .hp-day__num {
+  background: var(--hp-accent);
+  font-weight: 500;
+  color: #0c1422;
+}
+
+.hp-day__today {
+  padding-right: 2px;
+  font-size: max(12px, 1.709cqw);
+  font-weight: 400;
+  color: #b9cdf6;
+}
+
+.hp-post {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0.9cqw;
+  background: #1a1a1d;
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+  transition:
+    background-color 120ms linear,
+    box-shadow 200ms var(--hp-ease);
+}
+
+.hp-post:hover {
+  background: #202023;
+}
+
+/* The post the review panel is showing. */
+.hp-post[data-selected] {
+  background: #19202c;
+}
+
+.hp-post[data-placeholder] {
+  visibility: hidden;
+}
+
+.hp-post[data-dragging] {
+  z-index: 5;
+  background: #2a2a2a;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55);
+  cursor: grabbing;
+}
+
+/* The post card: its 9:16 clip with the platform mark, and a title of two whole lines. Fluid, so it reads the same
+   mid-flight. */
+.hp-face {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0.5cqw 0.5cqw 0.8cqw;
+}
+
+.hp-face__thumb {
+  position: relative;
+  flex: none;
+  aspect-ratio: 9 / 16;
+  border-radius: 0.6cqw;
+  background-color: #2a2a2a;
+  background-position: 50% 30%;
+  background-size: cover;
+}
+
+/* The platform's own logo, in the shape it has (YouTube's red button, Instagram's square, Facebook's circle,
+   LinkedIn's square); TikTok and X, which are only a mark, on a black plate as their app icons are. */
+.hp-face__tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.hp-face__tile[data-plate] {
+  background: #000000;
+}
+
+.hp-face__thumb .hp-face__tile {
+  position: absolute;
+  top: 0.5cqw;
+  left: 0.5cqw;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+}
+
+.hp-face__tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.hp-face__tile[data-plate] img {
+  width: 11px;
+  height: 11px;
+}
+
+.hp-face__title {
+  display: block;
+  min-height: calc(2 * max(16px, 2.279cqw));
+  margin: max(6px, 0.855cqw) 0 0;
+  font-size: max(12px, 1.709cqw);
+  line-height: max(16px, 2.279cqw);
+  font-weight: 400;
+  color: #d4d4d8;
+}
+
+/* Posts already in the week: not part of the queue, so they stay where they are. */
+.hp-post--fixed,
+.hp-post--fixed:hover {
+  background: #1a1a1d;
+  cursor: default;
+}
+
+/* Posted: dimmed. */
+.hp-post[data-posted] .hp-face__thumb {
+  opacity: 0.62;
+}
+
+.hp-post[data-posted] .hp-face__title {
+  color: var(--fx-3);
+}
+
+/* ---------- Blocks mode: the same scene in a 5:4 box; on a phone, stack over a sideways week ---------- */
+
+.hp--tabs {
+  --u: 1cqw;
+  position: relative;
+  aspect-ratio: 5 / 4;
+  padding: 0;
+  text-align: left;
+  container-type: size;
+}
+
+@container (max-width: 600px) {
+  .hp--tabs {
+    aspect-ratio: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 340px auto;
+    container-type: inline-size;
+  }
+
+  .hp--tabs .hp-review {
+    display: none;
+  }
+
+  /* Once the queue is empty the stack's row has nothing left to show. */
+  .hp--tabs[data-wide] {
+    grid-template-rows: 0 auto;
+    row-gap: 0;
+  }
+
+  .hp--tabs .hp-cal {
+    grid-area: 2 / 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .hp--tabs .hp-cal__head,
+  .hp--tabs .hp-cal__grid {
+    min-width: 760px;
+  }
+}
+
+/* Scroll mode: the panels follow the scroll (publish.tsx sets their opacity). The review panel stands clear of the cards
+   and comes first; the calendar's header lies under their way to the stack, so it fades in once they have fanned past
+   it. */
+.hk-scene.hp .hp-review,
+.hk-scene.hp .hp-cal {
+  opacity: 0;
+}
+
+/* While the scroll stages the scene (`data-staged`), the review panel's own clip opens with the widening (`--hp-w`, 0 to
+   1) instead of on a timer. */
+.hk-scene.hp[data-staged] .hp-review__thumb {
+  max-width: calc(22cqw * var(--hp-w, 0));
+  opacity: var(--hp-w, 0);
+  transition: none;
+}

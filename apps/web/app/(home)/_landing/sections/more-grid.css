@@ -1,0 +1,240 @@
+/*
+ * Also in the box: three large demo cards (dubbing and written posts side by side, brand templates
+ * across the full width), then the six extra cards (`more-art/more-art.css`). The demos' own styles
+ * are in `more-demos.css`.
+ */
+
+/* ---------- Cards ---------- */
+
+.mg__cards {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: clamp(12px, 1.56vw, 16px);
+}
+
+.mg__card {
+  --mg-tile: rgb(255 255 255 / 0.07);
+  display: grid;
+  min-width: 0;
+}
+
+.mg__card--dub,
+.mg__card--posts {
+  grid-column: span 6;
+}
+
+.mg__card--brand {
+  grid-column: 1 / -1;
+}
+
+.mg__frame {
+  height: 100%;
+  transition: transform 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mg__frame .lk-frame__inner {
+  height: 100%;
+}
+
+.mg__card-in {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(20px, 2.34vw, 24px);
+  height: 100%;
+  padding: clamp(20px, 3.125vw, 32px);
+}
+
+.mg__card--brand .mg__card-in {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.3fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, 3.9vw, 40px);
+}
+
+.mg__card-text {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.mg__card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.mg__card-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: var(--mg-tile);
+}
+
+.mg__card-title {
+  color: var(--lp-text);
+  font-size: clamp(20px, 2.34vw, 24px);
+  font-weight: 550;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+.mg__card-line {
+  max-width: 38ch;
+  color: var(--lp-text-2);
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.mg__demo {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.mg__docs .lk-arrow {
+  min-height: 32px;
+  color: var(--lp-text-2);
+  font-size: 15px;
+  transition: color 240ms ease;
+}
+
+.mg__docs .lk-arrow:hover,
+.mg__docs .lk-arrow:focus-visible {
+  color: var(--lp-text);
+}
+
+.mg__docs .lk-arrow:active {
+  opacity: 0.7;
+}
+
+/* ---------- Icons ---------- */
+
+.mg-ico {
+  width: 42px;
+  height: 42px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--lp-text);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mg__card-icon .mg-ico {
+  width: 30px;
+  height: 30px;
+}
+
+.mg-ico__fill {
+  fill: var(--mg-tile);
+  transition: fill 400ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mg-ico :where(g, path, rect, circle) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Brand templates: three cards fan out from the stack. */
+.mg-ico--brand .mg-ico__card {
+  transform-origin: 50% 100%;
+  transition: transform 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mg-ico--brand .mg-ico__card--a {
+  stroke: var(--lp-text-4);
+  transform: rotate(-16deg) translateX(-1px);
+}
+
+.mg-ico--brand .mg-ico__card--b {
+  stroke: var(--lp-text-2);
+  transform: rotate(-8deg);
+}
+
+.mg-ico--brand .mg-ico__card--c {
+  stroke: var(--lp-accent);
+}
+
+.mg__card:is(:hover, :focus-within) .mg-ico--brand .mg-ico__card--a {
+  transform: rotate(-24deg) translateX(-2px);
+}
+
+.mg__card:is(:hover, :focus-within) .mg-ico--brand .mg-ico__card--b {
+  transform: rotate(-12deg);
+}
+
+.mg__card:is(:hover, :focus-within) .mg-ico--brand .mg-ico__card--c {
+  transform: rotate(10deg) translateX(2px);
+}
+
+/* Dubbing: the new voice's bars rise in turn. */
+.mg-ico--dub .mg-ico__bars path {
+  stroke: var(--lp-accent);
+  transform-origin: 50% 50%;
+}
+
+.mg__card:is(:hover, :focus-within) .mg-ico--dub .mg-ico__bars path {
+  animation: mg-bar 900ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--d) * 70ms) 1 both;
+}
+
+@keyframes mg-bar {
+  0% {
+    transform: scaleY(1);
+  }
+  40% {
+    transform: scaleY(1.9);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+/* Written posts: the lines write themselves. */
+.mg-ico--posts .mg-ico__line {
+  stroke: var(--lp-accent);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.mg__card:is(:hover, :focus-within) .mg-ico--posts .mg-ico__line {
+  animation: mg-write 700ms cubic-bezier(0.16, 1, 0.3, 1) calc(var(--d) * 110ms) 1 both;
+}
+
+@keyframes mg-write {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mg .mg-ico * {
+    transition: none;
+    animation: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .mg__card--dub,
+  .mg__card--posts {
+    grid-column: 1 / -1;
+  }
+
+  .mg__card--brand .mg__card-in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .mg__card-in {
+    padding: 20px;
+  }
+}

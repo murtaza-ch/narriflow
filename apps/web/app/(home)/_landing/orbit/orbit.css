@@ -1,0 +1,312 @@
+/*
+ * The orbit hero (melius.com's hero on a black page). Numbers are from
+ * `.scratch/landing-v6/research/melius-hero-spec.md`. Type grows 1.2× from
+ * 1600 px to 1920 px wide, as Melius's does.
+ *
+ * The orbit origin and the text centre: desktop halfway between the safe top
+ * (nav bottom + 20 px) and 24 px above the bottom; phone 47% of the way down
+ * from the safe top to 16 px above the bottom. The script sets the measured
+ * values (--o-ox, --o-oy); these defaults match them for the usual 72 px nav.
+ */
+
+.o-hero {
+  --o-ox: 50%;
+  --o-oy: calc(50% + 34px);
+  position: relative;
+  height: 100svh;
+  min-height: 560px;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--lp-bg);
+}
+
+@media (max-width: 699px) {
+  .o-hero {
+    --o-oy: calc(47% + 41.24px);
+    min-height: 840px;
+  }
+}
+
+/* ---------- Background: dot grid, pointer glow, fading out over the last 120 px ---------- */
+
+.o-dots {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 120px), transparent);
+}
+
+.o-dots::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15'%3E%3Crect x='6.5' y='6.5' width='2' height='2' rx='1' fill='%23fff' fill-opacity='0.09'/%3E%3C/svg%3E");
+  background-size: 15px 15px;
+  background-position: 0 -14px;
+}
+
+.o-dots__glow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- The ring ---------- */
+
+.o-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.o-ring[data-dragging] {
+  cursor: grabbing;
+}
+
+.o-card {
+  position: absolute;
+  left: var(--o-ox);
+  top: var(--o-oy);
+  display: block;
+  opacity: 0;
+  will-change: transform, opacity;
+  touch-action: pan-y;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-drag: none;
+  outline: none;
+}
+
+@media (max-width: 699px) {
+  .o-card:not([data-phone]) {
+    display: none;
+  }
+}
+
+/* Sizes below are before the depth scale: the card is laid out at its front-centre size (--o-s) and scaled down. */
+.o-card__media {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: calc(8px * var(--o-k) * var(--o-s));
+  background: #141414;
+  box-shadow: 0 calc(14px * var(--o-s)) calc(34px * var(--o-s)) rgba(0, 0, 0, 0.55);
+}
+
+.o-card__media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  pointer-events: none;
+}
+
+.o-card__poster,
+.o-card__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% var(--o-focus, 30%);
+  -webkit-user-drag: none;
+}
+
+.o-card__video {
+  opacity: 0;
+  transition: opacity 240ms linear;
+}
+
+.o-card__video[data-playing] {
+  opacity: 1;
+}
+
+.o-card__cap {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.o-card__label {
+  position: absolute;
+  left: calc(1px * var(--o-s));
+  top: calc(-20px * var(--o-k) * var(--o-s));
+  display: flex;
+  align-items: center;
+  gap: calc(4px * var(--o-k) * var(--o-s));
+  font-size: calc(12px * var(--o-k) * var(--o-s));
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  color: var(--lp-text-2);
+  opacity: 0;
+  transform-origin: 0 100%;
+  pointer-events: none;
+}
+
+.o-card__label svg {
+  flex: none;
+  width: calc(12px * var(--o-k) * var(--o-s));
+  height: calc(12px * var(--o-k) * var(--o-s));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+
+/* The hover chip: kept at its own screen size by the script (scale = front scale / current scale). */
+.o-card__chip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(8px * var(--o-k) * var(--o-s));
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px 0 14px;
+  border-radius: 999px;
+  background: #fafafa;
+  color: #0a0a0a;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+.o-card__chip svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.o-card:focus-visible .o-card__media {
+  outline: calc(2px * var(--o-s)) solid var(--lp-accent);
+  outline-offset: calc(3px * var(--o-s));
+}
+
+/* ---------- The text block ---------- */
+
+.o-text {
+  --o-ts: 1;
+  --o-shift: 0px;
+  position: absolute;
+  left: var(--o-ox);
+  top: var(--o-oy);
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(960px, 92vw);
+  text-align: center;
+  transform: translate(-50%, -50%) translateY(var(--o-shift)) scale(var(--o-ts));
+  pointer-events: none;
+}
+
+.o-text :where(a, form, input, button) {
+  pointer-events: auto;
+}
+
+.o-head {
+  position: relative;
+  width: 100%;
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: clamp(56px, 3.5vw, 67.2px);
+  font-weight: 400;
+  font-optical-sizing: auto;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--lp-text);
+  text-wrap: nowrap;
+}
+
+.o-head__layout {
+  display: block;
+  visibility: hidden;
+  white-space: pre;
+}
+
+.o-head__plain {
+  position: absolute;
+  inset: 0;
+  white-space: pre;
+}
+
+.o-head[data-ready] .o-head__plain {
+  visibility: hidden;
+}
+
+.o-head__canvas {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.o-head[data-ready] .o-head__canvas {
+  opacity: 1;
+}
+
+.o-sub {
+  margin-top: clamp(28px, 1.75vw, 33.6px);
+  font-size: clamp(16px, 1vw, 19.2px);
+  line-height: 1.5;
+  color: var(--lp-text-2);
+}
+
+.o-field {
+  width: clamp(520px, 32.5vw, 624px);
+  max-width: 100%;
+  margin-top: clamp(24px, 1.5vw, 28.8px);
+}
+
+.o-field .lp-field__form {
+  height: clamp(52px, 3vw, 57.6px);
+}
+
+@media (min-width: 700px) and (max-width: 999px) {
+  .o-head {
+    font-size: clamp(40px, 5.6vw, 56px);
+  }
+}
+
+/* Phone: the block is laid out 92vw wide and drawn at 0.8 (sizes here are before that scale). */
+@media (max-width: 699px) {
+  .o-text {
+    --o-ts: 0.8;
+    --o-shift: -18px;
+    width: 92vw;
+  }
+
+  .o-head__word {
+    display: block;
+  }
+
+  .o-sub {
+    font-size: 17.5px;
+    line-height: 1.45;
+  }
+
+  .o-field {
+    width: 100%;
+  }
+}

@@ -1,0 +1,553 @@
+/*
+ * Reframe feature (reframe.tsx). The Layout panel copies tool-panels/layout-panel.tsx and framing-preset-thumbnails.tsx
+ * at hero scale (Studio surfaces, the demo's text colours, sizes in `--px` with 12 px floors on text). In scroll mode the layer is portalled into the pinned
+ * scene beneath the wall: the best clip arrives over the result and gives way to it.
+ */
+
+.hrf {
+  --hrf-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ---------- Scroll mode ---------- */
+
+/* Laid on the frame's box (a size container): the wide source over the Layout panel on the left, the vertical
+   result at full height on the right. */
+.hrf[data-mode="scroll"] {
+  position: absolute;
+  z-index: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: calc(var(--u) * 3) calc(var(--u) * 3.2);
+  padding: calc(var(--u) * 4.4);
+  pointer-events: none;
+  container-type: size;
+  /* The layer stays mounted (reframe.tsx) and shows while the scroll is between Caption and Clean up. */
+  visibility: hidden;
+}
+
+.hrf[data-mode="scroll"][data-live] {
+  visibility: visible;
+}
+
+.hrf[data-mode="scroll"] .hrf__wide {
+  grid-area: 1 / 1;
+  width: 100%;
+}
+
+.hrf[data-mode="scroll"] .hrf__result {
+  grid-area: 1 / 2 / 3 / 3;
+  height: 100%;
+}
+
+.hrf[data-mode="scroll"] .hrf__panel {
+  grid-area: 2 / 1;
+  min-height: 0;
+}
+
+/* The scene follows the scroll (reframe.tsx sets these opacities). The clip crosses the stage to the result's place, so
+   the wide source and the panel fade in only once it is past them, and are gone early in the change to Clean up, before
+   it sets off again. The result is the arriving clip's own shot at the same second: it comes up under the clip once the
+   clip stands on it, then the clip fades off it (`GIVE_WAY`, slot-pose.ts); leaving, the clip comes back over it first
+   (`COME_BACK`) and then the result goes. So there is never a second picture beside the moving one, and no dip in the
+   hand-over. */
+.hrf[data-mode="scroll"] .hrf__wide,
+.hrf[data-mode="scroll"] .hrf__panel,
+.hrf[data-mode="scroll"] .hrf__result {
+  opacity: 0;
+}
+
+/* ---------- Wide source with its frame ---------- */
+
+.hrf__wide {
+  position: relative;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 16px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: pan-y;
+  opacity: 0;
+}
+
+/* Blocks mode shows it from the start; scroll mode fades it with the panel (the rules above). */
+.hrf[data-mode="tabs"][data-wide] .hrf__wide {
+  opacity: 1;
+}
+
+.hrf__wide:active {
+  cursor: grabbing;
+}
+
+.hrf__wide[data-two] {
+  cursor: default;
+}
+
+.hrf__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hrf__marks {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 100ms linear;
+}
+
+.hrf[data-state="in"][data-wide] .hrf__marks {
+  opacity: 1;
+  transition: opacity 240ms linear 120ms;
+}
+
+/* Scroll mode: the marks show with the wide source, which fades as a whole. */
+.hrf[data-mode="scroll"] .hrf__marks {
+  opacity: 1;
+  transition: none;
+}
+
+.hrf__dim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.hrf__frame {
+  position: absolute;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgba(214, 226, 255, 0.9);
+}
+
+.hrf__frame[data-control] {
+  cursor: grab;
+}
+
+.lp .hrf__frame:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+}
+
+/* ---------- Vertical result ---------- */
+
+.hrf__result {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #000000;
+}
+
+.hrf__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.hrf__crop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.hrf__crop .hrf__video {
+  object-position: 50% 30%;
+}
+
+/* ---------- Layout panel ---------- */
+
+.hrf__panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 20px;
+  background: #101010;
+  pointer-events: auto;
+}
+
+.hrf__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(46 * var(--px));
+  padding: calc(2 * var(--px)) calc(16 * var(--px)) 0;
+}
+
+.hrf__title {
+  font-size: max(13px, calc(15 * var(--px)));
+  line-height: calc(20 * var(--px));
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--fx-1);
+}
+
+.hrf__close {
+  width: calc(15 * var(--px));
+  height: calc(15 * var(--px));
+  fill: none;
+  stroke: #77777d;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.hrf__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: calc(8 * var(--px)) calc(16 * var(--px)) calc(16 * var(--px));
+  scrollbar-width: none;
+}
+
+.hrf__scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Scroll mode: the panel is cut by the frame, so whatever row meets its foot fades out instead of being sliced; the
+   scripted scroll stops on a group label or a whole row (scrollStop in reframe.tsx, which knows this band's height). */
+.hrf[data-mode="scroll"] .hrf__scroll {
+  --hrf-fade: 40px;
+  padding-bottom: var(--hrf-fade);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--hrf-fade)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--hrf-fade)), transparent);
+}
+
+.hrf__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(12 * var(--px));
+  margin-bottom: calc(14 * var(--px));
+}
+
+.hrf__heading {
+  font-size: max(12px, calc(13 * var(--px)));
+  line-height: calc(18 * var(--px));
+  font-weight: 500;
+  color: var(--fx-1);
+}
+
+.hrf__apply {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(8 * var(--px));
+  font-size: max(12px, calc(12 * var(--px)));
+  line-height: calc(16 * var(--px));
+  color: var(--fx-2);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hrf__apply input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.hrf__box {
+  display: grid;
+  place-items: center;
+  width: calc(14 * var(--px));
+  height: calc(14 * var(--px));
+  border-radius: 4px;
+  background: #2a2a2a;
+}
+
+.hrf__box svg {
+  width: calc(10 * var(--px));
+  height: calc(10 * var(--px));
+  fill: none;
+  stroke: #101010;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+}
+
+.hrf__apply input:checked + .hrf__box {
+  background: var(--lp-accent, #8eaeec);
+}
+
+.hrf__apply input:checked + .hrf__box svg {
+  opacity: 1;
+}
+
+.hrf__apply input:focus-visible + .hrf__box {
+  outline: 2px solid var(--lp-accent, #8eaeec);
+  outline-offset: 2px;
+}
+
+.hrf__groups {
+  display: grid;
+  gap: calc(16 * var(--px));
+}
+
+.hrf__label {
+  margin-bottom: calc(8 * var(--px));
+  font-size: max(12px, calc(12 * var(--px)));
+  line-height: calc(16 * var(--px));
+  font-weight: 400;
+  color: var(--fx-3);
+}
+
+.hrf__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(8 * var(--px));
+}
+
+.hrf__card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--px));
+  width: 100%;
+  min-width: 0;
+  min-height: calc(72 * var(--px));
+  padding: calc(7 * var(--px));
+  border-radius: calc(11 * var(--px));
+  background: #151517;
+  color: var(--fx-2);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 120ms ease-out;
+}
+
+.hrf__card:hover {
+  background: #19191b;
+  color: var(--fx-1);
+}
+
+.hrf__card[aria-pressed="true"] {
+  background: #19202c;
+  color: #b9cdf6;
+}
+
+.hrf__card[data-pressed] {
+  transform: scale(0.97);
+}
+
+.lp .hrf__card:focus-visible {
+  outline: 2px solid var(--lp-accent, #8eaeec);
+  outline-offset: 2px;
+}
+
+.hrf__name {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding-right: calc(4 * var(--px));
+  font-size: max(12px, calc(12.5 * var(--px)));
+  line-height: 1.35;
+  font-weight: 400;
+  color: #d4d4d8;
+}
+
+.hrf__card[aria-pressed="true"] .hrf__name {
+  color: #b9cdf6;
+}
+
+.hrf__check {
+  position: absolute;
+  top: calc(7 * var(--px));
+  right: calc(7 * var(--px));
+  display: grid;
+  place-items: center;
+  width: calc(16 * var(--px));
+  height: calc(16 * var(--px));
+  border-radius: 50%;
+  background: var(--lp-accent, #8eaeec);
+}
+
+.hrf__check svg {
+  width: calc(10 * var(--px));
+  height: calc(10 * var(--px));
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The glyph art: a 9:16 thumbnail of the template's layers. */
+.hrf__art {
+  position: relative;
+  flex: none;
+  height: calc(58 * var(--px));
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  border-radius: calc(5 * var(--px));
+  background: #000000;
+}
+
+.hrf__glyph-layer {
+  position: absolute;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px #383838;
+}
+
+.hrf__glyph-layer[data-kind="speaker"] {
+  background: #2a2a2a;
+}
+
+.hrf__glyph-layer[data-kind="source"] {
+  background: #191919;
+}
+
+.hrf__dash {
+  position: absolute;
+  inset: 14%;
+  border: 1px dashed #383838;
+}
+
+.hrf__dash[data-auto] {
+  border-color: var(--lp-accent, #8eaeec);
+}
+
+.hrf__speaker {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.hrf__head-dot {
+  width: 23%;
+  max-width: 12px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.hrf__body {
+  width: 48%;
+  max-width: 24px;
+  height: 20%;
+  min-height: 3px;
+  margin-top: 2px;
+  border-radius: 50% 50% 18% 18%;
+  background: currentColor;
+}
+
+.hrf__source {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hrf__screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 4px;
+  box-shadow: inset 0 0 0 1px currentColor;
+  opacity: 0.72;
+}
+
+.hrf__screen[data-fit="contain"] {
+  width: 82%;
+  height: 48%;
+}
+
+.hrf__line {
+  position: absolute;
+  top: 28%;
+  left: 12%;
+  width: 56%;
+  height: 1px;
+  background: currentColor;
+}
+
+.hrf__line--short {
+  top: 50%;
+  width: 38%;
+}
+
+/* ---------- Blocks mode: wide and result side by side, the layouts as a row of cards ---------- */
+
+.hrf[data-mode="tabs"] {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.hrf[data-mode="tabs"] .hrf__result {
+  height: clamp(260px, 26vw, 380px);
+}
+
+.hrf[data-mode="tabs"] .hrf__panel {
+  grid-column: 1 / -1;
+}
+
+/* One column as wide as the cards, so the sticky heading and labels have room to follow the scroll. */
+.hrf[data-mode="tabs"] .hrf__scroll {
+  display: grid;
+  grid-template-columns: max-content;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 16px;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.hrf[data-mode="tabs"] .hrf__scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.hrf[data-mode="tabs"] .hrf__groups {
+  display: flex;
+  gap: 24px;
+  width: max-content;
+}
+
+.hrf[data-mode="tabs"] .hrf__label {
+  position: sticky;
+  left: 0;
+  width: max-content;
+}
+
+/* The panel's heading stays in view while the cards scroll sideways under it. */
+.hrf[data-mode="tabs"] .hrf__top {
+  position: sticky;
+  left: 0;
+  width: max-content;
+}
+
+.hrf[data-mode="tabs"] .hrf__grid {
+  display: flex;
+  gap: 8px;
+}
+
+.hrf[data-mode="tabs"] .hrf__card {
+  width: 184px;
+}
+
+@container (max-width: 600px) {
+  .hrf[data-mode="tabs"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hrf[data-mode="tabs"] .hrf__result {
+    justify-self: center;
+    height: 360px;
+  }
+}

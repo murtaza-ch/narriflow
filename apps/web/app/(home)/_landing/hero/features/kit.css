@@ -1,0 +1,56 @@
+/* Shared by the composed features (scene-kit.tsx). Prefix hk. */
+
+/* One design pixel. The scenes' sizes are written for the 763 px frame of a 1512×861 screen and scale with the frame
+   (`--u` is 1 % of its width, set on each scene layer); blocks mode has no `--u` and takes them at 1:1. Text keeps a
+   px floor (`max(12px, …)`) so nothing reads under 12 px on screen. */
+.hk-scene,
+.hcap,
+.hrf,
+.hcu,
+.hp {
+  --px: calc(var(--u, 7.63px) / 7.63);
+}
+
+.hk-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Beneath the wall (.hs__wall is z-index 1): clips moving into the scene pass over it. */
+.hk-layer--under {
+  z-index: 0;
+}
+
+/* Above the wall. */
+.hk-layer--over {
+  z-index: 2;
+}
+
+.hk-scene {
+  position: absolute;
+  pointer-events: auto;
+  container-type: size;
+}
+
+.hk-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  width: 26px;
+  height: 26px;
+  margin: -3px 0 0 -5px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.hk-cursor svg {
+  width: 100%;
+  height: 100%;
+  fill: #ffffff;
+  stroke: #000000;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+}

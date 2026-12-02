@@ -1,0 +1,191 @@
+/* Facts (sections/facts.tsx): a wide source card and three figure cards, on the toned frames of How it works. */
+
+.lk-section.lx-facts {
+  padding-block: clamp(64px, 9.4vw, 96px) clamp(24px, 4.7vw, 48px);
+}
+
+.lx-facts__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.56vw, 16px);
+}
+
+/* Surface, radius and the tone's gradient wash come from `.lk-frame[data-tone]` (section-kit.css). */
+.lx-facts__card {
+  margin: 0;
+}
+
+/* ---------- Where the video comes from ---------- */
+
+.lx-facts__card--wide {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(28px, 4.7vw, 48px);
+  padding: clamp(20px, 3.1vw, 32px);
+}
+
+.lx-facts__title {
+  max-width: 16ch;
+  color: var(--lp-text);
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: clamp(30px, 4.3vw, 44px);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.lx-facts__line {
+  max-width: 40ch;
+  margin-top: 16px;
+  color: var(--lp-text-2);
+  font-size: clamp(16px, 1.76vw, 18px);
+  line-height: 1.5;
+}
+
+/* One shrinkable column, so the link field fits a phone-width card instead of setting the column to its min-content width. */
+.lx-facts__start {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* The field's own grid has an implicit auto column sized to the input's intrinsic width; make it shrink with the card too. */
+.lx-facts__start .lp-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lx-facts__start .lp-field__input {
+  width: 0;
+}
+
+.lx-facts__sources {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lx-facts__tile {
+  display: grid;
+  place-items: center;
+  height: clamp(52px, 5.47vw, 56px);
+  border-radius: 14px;
+  background: var(--lp-panel-2);
+}
+
+.lx-facts__tile img {
+  width: auto;
+  height: clamp(20px, 2.15vw, 22px);
+}
+
+.lx-facts__tile svg {
+  width: clamp(22px, 2.35vw, 24px);
+  height: clamp(22px, 2.35vw, 24px);
+  fill: none;
+  stroke: var(--lp-text);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lx-facts__tile svg .lx-facts__dot {
+  fill: var(--lp-text);
+  stroke: none;
+}
+
+/* ---------- The three figures ---------- */
+
+/* The label is the term (read first), drawn under its figure; the strip sits at the bottom. */
+.lx-facts__figure {
+  display: grid;
+  grid-template-areas:
+    "value"
+    "label"
+    "strip";
+  grid-template-rows: auto auto 1fr;
+  min-height: 240px;
+  padding: clamp(20px, 3.1vw, 32px);
+}
+
+.lx-facts__value {
+  grid-area: value;
+  display: flex;
+  align-items: baseline;
+  margin: 0;
+  color: var(--lp-text);
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: clamp(40px, 5.47vw, 56px);
+  font-weight: 400;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.lx-count {
+  display: inline-block;
+}
+
+.lx-facts__suffix {
+  color: var(--lp-accent);
+}
+
+.lx-facts__label {
+  grid-area: label;
+  margin-top: 12px;
+  color: var(--lp-text);
+  font-size: clamp(16px, 1.76vw, 18px);
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.lx-facts__strip {
+  grid-area: strip;
+  align-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 24px 0 0;
+}
+
+.lx-facts__look {
+  width: clamp(44px, 4.7vw, 48px);
+  height: auto;
+  aspect-ratio: 4 / 5;
+  border-radius: 9px;
+  object-fit: cover;
+}
+
+.lx-facts__lang {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--lp-panel-2);
+  color: var(--lp-text-2);
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.lx-facts__tile--small {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+}
+
+.lx-facts__tile--small img {
+  height: 18px;
+}
+
+@media (max-width: 899px) {
+  .lx-facts__card--wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lx-facts__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lx-facts__figure {
+    min-height: 0;
+  }
+}

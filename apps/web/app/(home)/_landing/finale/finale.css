@@ -1,0 +1,258 @@
+/*
+ * The hidden ending (lp-fin) and its card ribbon (lp-rib); measurements in
+ * `.scratch/landing-v6/research/melius-footer-spec.md`, parts C and D. Sizes
+ * in `--u` come from the footer (footer.css).
+ */
+
+.lp-fin {
+  position: relative;
+  height: 0;
+  /* Clip, not hidden: a clipped box is not a scroll container, so focusing the hidden link cannot scroll it. */
+  overflow: clip;
+  /* The app theme forces a 0.01 ms transition on every property under reduced motion; the height must open at once. */
+  transition-property: none;
+}
+
+.lp-fin[data-revealed] {
+  height: 100svh;
+}
+
+.lp-fin__body {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 100svh;
+}
+
+.lp-fin__frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ---------- Shape and coin ---------- */
+
+.lp-fin__group {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+.lp-fin__shape {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 70%;
+  aspect-ratio: 965 / 206;
+  overflow: hidden;
+  isolation: isolate;
+  transform: translate(-50%, -50%);
+  transform-origin: 50% 50%;
+  -webkit-mask: var(--lp-wave-mask) center / 100% 100% no-repeat;
+  mask: var(--lp-wave-mask) center / 100% 100% no-repeat;
+}
+
+.lp-fin__track {
+  position: absolute;
+  top: calc(50% - 3.25vw);
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 70%;
+  overflow: hidden;
+}
+
+.lp-fin__coin {
+  display: block;
+  flex: none;
+  width: 25vw;
+  height: auto;
+  aspect-ratio: 1024 / 731;
+  transform-origin: 50% 50%;
+  user-select: none;
+}
+
+@media (max-width: 767px) {
+  .lp-fin__shape {
+    width: 90%;
+  }
+
+  .lp-fin__track {
+    top: calc(50% - 4.25vw);
+    height: 55%;
+  }
+
+  .lp-fin__coin {
+    width: 55vw;
+  }
+}
+
+/* ---------- Call to action and ribbon layer ---------- */
+
+.lp-fin__layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: translate3d(0, 10vh, 0) scale(0.5);
+  pointer-events: none;
+}
+
+.lp-fin__cta {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-12.5%);
+  pointer-events: none;
+}
+
+.lp-fin__link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(1.5 * var(--u));
+  pointer-events: auto;
+  border-radius: 12px;
+  transition: transform 300ms cubic-bezier(0.37, 0, 0.63, 1);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lp .lp-fin__link:focus-visible {
+  outline: none;
+}
+
+.lp-fin__heading {
+  font-family: var(--lp-font);
+  font-size: calc(3.125 * var(--u));
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  color: #ffffff;
+}
+
+.lp-fin__word,
+.lp-fin__char {
+  display: inline-block;
+}
+
+.lp-fin__arrow {
+  display: grid;
+  place-items: center;
+  width: calc(2.5 * var(--u));
+  height: calc(2.5 * var(--u));
+  border-radius: 50%;
+  background: #fafafa;
+  color: #0e0e0e;
+  transition:
+    background-color 300ms cubic-bezier(0.37, 0, 0.63, 1),
+    color 300ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+.lp-fin__arrow svg {
+  width: calc(0.875 * var(--u));
+  height: calc(0.875 * var(--u));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (hover: hover) {
+  .lp-fin__link:hover {
+    transform: scale(1.03);
+  }
+
+  .lp-fin__link:hover .lp-fin__arrow {
+    background: #e5527e;
+    color: #ffffff;
+  }
+}
+
+.lp-fin__link:active {
+  transform: scale(1);
+}
+
+@media (max-width: 639px) {
+  .lp-fin__cta {
+    transform: translateY(-20%);
+  }
+
+  .lp-fin__link {
+    gap: 16px;
+  }
+
+  .lp-fin__heading {
+    font-size: 40px;
+  }
+
+  .lp-fin__arrow {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* Focus: the button turns pink with a 2 px pink ring on a 2 px dark gap. */
+.lp .lp-fin__link:focus-visible .lp-fin__arrow {
+  background: #e5527e;
+  color: #ffffff;
+  box-shadow:
+    0 0 0 2px #000000,
+    0 0 0 4px #e5527e;
+}
+
+/* ---------- Ribbon ---------- */
+
+.lp-rib {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.lp-rib__card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+
+.lp-rib__reveal {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: max(8px, calc(0.5 * var(--u)));
+  background: #141414;
+  transform: scale(0);
+}
+
+.lp-rib[data-shown] .lp-rib__reveal {
+  transform: none;
+}
+
+.lp-rib__reveal img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.6;
+  filter: blur(6px);
+  transition:
+    opacity 500ms cubic-bezier(0.23, 1, 0.32, 1),
+    filter 500ms cubic-bezier(0.23, 1, 0.32, 1);
+  user-select: none;
+}
+
+.lp-rib__reveal img[data-loaded] {
+  opacity: 1;
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-rib__reveal img {
+    transition: none;
+  }
+}

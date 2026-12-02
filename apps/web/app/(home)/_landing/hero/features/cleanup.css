@@ -1,0 +1,657 @@
+/*
+ * Clean up (cleanup.tsx, cleanup-timeline.tsx). Prefixes: hcu scene and AI tools panel, hct timeline.
+ * Colours are the Studio's (packages/ui theme `studio.*`): canvas #101010, subtle #161616, surface #191919,
+ * raised #2A2A2A, borderStrong #383838; text in the demo's --fx-1/2/3 (features.css). The AI tools panel sizes in
+ * `--px` (kit.css) with 12 px floors on text; the timeline's lanes are fixed px (cleanup-timeline.tsx), so its text is too.
+ * In scroll mode the panel, the timeline and the caption follow the scroll (cleanup.tsx sets their opacity).
+ */
+
+.hcu {
+  --hcu-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --hcu-accent: var(--lp-accent);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 16px;
+  color: #f2f2f2;
+}
+
+.hcu--over {
+  pointer-events: none;
+}
+
+/* Scroll mode: laid on the frame's box (a size container). */
+.hk-scene.hcu {
+  padding: calc(var(--u) * 4);
+  gap: calc(var(--u) * 2.4);
+}
+
+.hk-scene.hcu .hcu-tools {
+  flex: 0 1 max(420px, 46cqw);
+  width: auto;
+  min-width: 0;
+}
+
+.hk-scene.hcu .hcu__upper {
+  gap: 3cqw;
+}
+
+.hcu__upper {
+  display: flex;
+  justify-content: center;
+  gap: 28px;
+  min-height: 0;
+}
+
+.hcu__clip {
+  position: relative;
+  flex: none;
+  height: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 16px;
+}
+
+.hcu__clip--own {
+  overflow: hidden;
+  background: #111111;
+}
+
+.hcu__caption {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  opacity: 0;
+}
+
+/* In by a keyframe, so no transition trails the 70 ms fade GSAP runs when the scene leaves. */
+.hcu__caption[data-in] {
+  opacity: 1;
+  animation: hcu-caption-in 300ms linear;
+}
+
+@keyframes hcu-caption-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Beside the face, over the shoulder and just above the caption (the big clip's caption sits low, `anchorYPct`), so
+   it never covers her face. */
+.hcu__emoji {
+  position: absolute;
+  top: 62%;
+  left: 80%;
+  width: 26%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -100%);
+  animation: hcu-emoji 320ms var(--hcu-ease) both;
+}
+
+.hcu__emoji svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@keyframes hcu-emoji {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -88%) scale(0.6);
+  }
+}
+
+/* ---------- AI tools panel ---------- */
+
+.hcu-tools {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 420px;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #101010;
+}
+
+.hcu-tools--space {
+  visibility: hidden;
+}
+
+.hcu-tools__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(14 * var(--px)) calc(16 * var(--px)) calc(4 * var(--px));
+}
+
+.hcu-tools__title {
+  font-size: max(13px, calc(15 * var(--px)));
+  line-height: calc(20 * var(--px));
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--fx-1);
+}
+
+.hcu-tools__close {
+  display: inline-flex;
+  color: #77777d;
+}
+
+.hcu-tools__close svg {
+  width: calc(15 * var(--px));
+  height: calc(15 * var(--px));
+}
+
+.hcu-tools__list {
+  display: grid;
+  gap: calc(2 * var(--px));
+  margin: 0;
+  padding: 0 calc(10 * var(--px)) calc(10 * var(--px));
+  list-style: none;
+}
+
+.hcu-tool {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--px));
+  padding: calc(7 * var(--px)) calc(6 * var(--px));
+}
+
+.hcu-tool__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.hcu-tool__icon {
+  display: inline-flex;
+  margin-bottom: 6px;
+  color: #aaaaaa;
+}
+
+.hcu-tool__title {
+  font-size: max(12px, calc(13 * var(--px)));
+  line-height: calc(18 * var(--px));
+  font-weight: 500;
+  color: var(--fx-1);
+}
+
+.hcu-tool__desc {
+  font-size: max(12px, calc(12 * var(--px)));
+  line-height: calc(16 * var(--px));
+  color: var(--fx-3);
+  font-variant-numeric: tabular-nums;
+  animation: hcu-desc 300ms var(--hcu-ease) both;
+}
+
+@keyframes hcu-desc {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.hcu-tool__action {
+  flex: none;
+  min-width: calc(70 * var(--px));
+  height: calc(30 * var(--px));
+  padding: 0 calc(12 * var(--px));
+  border-radius: calc(8 * var(--px));
+  background: #2a2a2a;
+  font-size: max(12px, calc(12.5 * var(--px)));
+  font-weight: 400;
+  color: var(--fx-1);
+  cursor: pointer;
+  transition:
+    background-color 120ms linear,
+    transform 80ms ease-out;
+}
+
+.hcu-tool__action:hover,
+.hcu-tool__action[data-pressed] {
+  background: #383838;
+}
+
+.hcu-tool__action[data-pressed] {
+  transform: scale(0.95);
+}
+
+.hcu-tool__action[data-on] {
+  background: #1d1d1d;
+  color: #d4d4d8;
+}
+
+.hcu-tool__action[data-on]:hover {
+  background: #2a2a2a;
+}
+
+.lp .hcu-tool__action:focus-visible,
+.lp .hct button:focus-visible {
+  outline: 2px solid var(--hcu-accent);
+  outline-offset: 2px;
+}
+
+.hcu-tool__open {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--px));
+  font-size: max(12px, calc(12.5 * var(--px)));
+  font-weight: 400;
+  color: var(--fx-2);
+}
+
+/* Scroll mode: text-only rows, so all five fit beside the clip without a fade. */
+.hk-scene.hcu .hcu-tool__icon {
+  display: none;
+}
+
+/* The timeline keeps its px height while the frame shrinks: under a 680 px frame (1280×720 is 610) the rows tighten
+   so the five still fit above it. */
+@container (max-width: 680px) {
+  .hk-scene.hcu .hcu-tools__head {
+    padding: calc(12 * var(--px)) calc(16 * var(--px)) calc(2 * var(--px));
+  }
+
+  .hk-scene.hcu .hcu-tools__list {
+    gap: calc(1 * var(--px));
+  }
+
+  .hk-scene.hcu .hcu-tool {
+    padding: calc(4.5 * var(--px)) calc(6 * var(--px));
+  }
+}
+
+/* ---------- Timeline ---------- */
+
+.hct {
+  overflow: hidden;
+  border-radius: 14px;
+  background: #101010;
+  user-select: none;
+}
+
+.hct__bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 48px;
+  padding: 0 12px;
+}
+
+/* A narrow frame: only the transport. */
+@container (max-width: 600px) {
+  .hct .hct__bar {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .hct .hct__side {
+    display: none;
+  }
+}
+
+.hct__side {
+  display: flex;
+}
+
+.hct__side--end {
+  justify-content: flex-end;
+}
+
+.hct__group {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #161616;
+}
+
+.hct__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--fx-2);
+  white-space: nowrap;
+}
+
+button.hct__btn {
+  cursor: pointer;
+  transition: background-color 120ms linear;
+}
+
+button.hct__btn:hover {
+  background: #2a2a2a;
+  color: var(--fx-1);
+}
+
+.hct__btn--label {
+  color: #d4d4d8;
+}
+
+.hct__btn[data-on] {
+  background: rgba(142, 174, 236, 0.14);
+  color: var(--hcu-accent);
+}
+
+.hct__transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hct__play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  color: #f2f2f2;
+  cursor: pointer;
+  transition: background-color 120ms linear;
+}
+
+.hct__play:hover {
+  background: #2a2a2a;
+}
+
+.hct__time {
+  margin-left: 10px;
+  font-family: var(--lp-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.hct__slash {
+  color: #777777;
+}
+
+.hct__body {
+  position: relative;
+}
+
+.hct__rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 12;
+  width: 32px;
+  background: #101010;
+  pointer-events: none;
+}
+
+.hct__rail span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #999999;
+}
+
+.hct__tracks {
+  position: relative;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.hct__ruler {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.hct__tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 4px;
+  background: #383838;
+}
+
+.hct__tick[data-major] {
+  height: 8px;
+  background: rgba(153, 153, 153, 0.6);
+}
+
+.hct__lane {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.hct__block {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #191919;
+  opacity: 0;
+  /* The landing cross-fade: STRIP_FADE in cleanup.tsx. */
+  transition: opacity 120ms linear;
+}
+
+.hct__block[data-shown] {
+  opacity: 1;
+}
+
+.hct__strip {
+  position: absolute;
+  inset: 2px;
+  border-radius: 6px;
+  background-color: #222222;
+  background-repeat: repeat-x;
+  background-position: 0 50%;
+  background-size: auto 100%;
+  opacity: 0.88;
+}
+
+.hct__pause {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.hct__chip {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--hct-chip);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fx-1);
+  white-space: nowrap;
+  container-type: inline-size;
+  --hct-chip: #2a2a2a;
+  transition:
+    background-color 100ms linear,
+    color 100ms linear;
+}
+
+.hct__chip[data-active] {
+  --hct-chip: var(--hcu-accent);
+  color: #101010;
+}
+
+/* Words that do not fit fade out at the chip's right edge (over its padding), never "…"; words that fit sit centred,
+   clear of the fade. */
+.hct__chip::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  background: linear-gradient(90deg, transparent, var(--hct-chip) 70%);
+  pointer-events: none;
+}
+
+.hct__chip-text {
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+/* Under 24 px of room for words (the chip's content box): none. */
+@container (max-width: 23.9px) {
+  .hct__chip-text {
+    visibility: hidden;
+  }
+}
+
+.hct__chip[data-filler] {
+  padding: 0 3px;
+}
+
+.hct__strike {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  right: 3px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: #f87171;
+  transform-origin: 0 50%;
+}
+
+.hct__wave {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  color: rgba(142, 174, 236, 0.62);
+  pointer-events: none;
+}
+
+.hct__head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  z-index: 10;
+  width: 2px;
+  padding: 0;
+  background: var(--hcu-accent);
+  cursor: ew-resize;
+  will-change: transform;
+}
+
+.hct__head::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -9px;
+  right: -9px;
+}
+
+.hct__grip {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 13px;
+  height: 14px;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--hcu-accent);
+  transform: translateX(-50%);
+}
+
+.hct__grip::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--hcu-accent);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+/* ---------- Tabs mode: stacked, no pin ---------- */
+
+.hcu--tabs {
+  text-align: left;
+  position: relative;
+}
+
+.hcu--tabs .hcu__upper {
+  align-items: stretch;
+}
+
+.hcu--tabs .hcu__clip {
+  height: 440px;
+}
+
+.hcu--tabs .hcu-tools {
+  flex: 1 1 auto;
+  width: auto;
+  height: 440px;
+}
+
+@container (max-width: 600px) {
+  .hcu--tabs {
+    gap: 12px;
+  }
+
+  .hcu--tabs .hcu__upper {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .hcu--tabs .hcu__clip {
+    width: min(64vw, 280px);
+    height: auto;
+  }
+
+  .hcu--tabs .hcu-tools {
+    width: 100%;
+    height: auto;
+  }
+
+  .hcu-tools__head {
+    padding: 16px 16px 6px;
+  }
+
+  .hcu-tool {
+    padding: 8px 4px;
+  }
+}
+
+/* Scroll mode: the clip comes across the tools panel to settle beside it, so the panel and the timeline fade in only
+   once it has cleared them, and are gone early in the change to Publish, before the queue fans out. */
+.hk-scene.hcu:not(.hcu--over) .hcu-tools,
+.hk-scene.hcu:not(.hcu--over) .hcu__timeline {
+  opacity: 0;
+}
+
+/* The scene's own caption comes up once the clip stands in its box, and goes before the clip gives way to the queue
+   (cleanup.tsx). */
+.hk-scene.hcu .hcu__caption[data-in] {
+  opacity: 0;
+  animation: none;
+}

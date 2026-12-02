@@ -1,0 +1,158 @@
+/*
+ * Find the clips (clips.tsx): the project page (product-ui/02-project.png) at frame scale. Studio colours: surface
+ * #191919, raised #232323; text in the demo's --fx-1/2/3 (features.css). Sizes are in `cqw` of the frame (the board is a
+ * size container) with px floors, so nothing drops under 12 px. In scroll mode the board sits over the docked wall; the wall's row lies
+ * at `--row-y` and the board leaves that band empty.
+ */
+
+.hcb {
+  --hcb-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  color: #f2f2f2;
+}
+
+/* It fades in once the wall has formed (the cut has landed), and follows the scroll out early in the change to Caption
+   (features-section.tsx), before the clips move. */
+.hcb.hk-scene {
+  pointer-events: none;
+  opacity: 0;
+}
+
+.hs__pin[data-formed] .hcb.hk-scene {
+  opacity: 1;
+}
+
+/* Its entrance plays once, as the wall forms (`data-forming`, features-section.tsx), and only while the stage is Find's:
+   a wall that forms with the scroll already on its way to Caption (`data-away`) shows no title at all, and coming back
+   to Find the title follows the scroll with no entrance. */
+.hs__pin[data-forming]:not([data-away]) .hcb.hk-scene {
+  animation: hcb-in 240ms linear 200ms backwards;
+}
+
+.hs__pin[data-away] .hcb.hk-scene {
+  visibility: hidden;
+}
+
+@keyframes hcb-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The page's top, from the frame's top edge to just above the row. */
+.hcb__top {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 calc(var(--row-x) * 100cqw);
+  height: calc(var(--row-y) * 100cqw - 2.2cqw);
+}
+
+.hcb.hk-scene .hcb__top {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.hcb__crumb {
+  display: none;
+}
+
+.hcb__title {
+  margin: 0;
+  font-size: max(14px, 2.1cqw);
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--fx-1);
+}
+
+.hcb__meta {
+  display: flex;
+  gap: 8px;
+  margin-top: 0.52cqw;
+  font-size: max(12px, 1.64cqw);
+  line-height: 1.4;
+  color: var(--fx-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.hcb--own {
+  position: relative;
+}
+
+.hcb--own .hcb__top {
+  height: auto;
+  padding: 0;
+}
+
+.hcb__cards {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hcb-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hcb-card__media {
+  position: relative;
+  display: block;
+  aspect-ratio: 9 / 16;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #111111;
+}
+
+.hcb-card__score {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  justify-items: end;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(10, 10, 12, 0.5);
+}
+
+.hcb-card__num {
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #c9d8f8;
+}
+
+.hcb-card__label {
+  font-size: 12px;
+  color: var(--fx-3);
+}
+
+.hcb-card__title {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: #dedee2;
+}
+
+/* Narrow: three cards to a row, then two, scrolling sideways. */
+@container (max-width: 640px) {
+  .hcb__cards {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 46%;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+
+  .hcb-card {
+    scroll-snap-align: start;
+  }
+}

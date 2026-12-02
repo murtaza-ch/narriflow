@@ -1,0 +1,922 @@
+/*
+ * Also in the box, the six extra cards (`extra-cards.tsx`), after the approved sketch
+ * (`.scratch/landing-v6/mocks/extras-concept3.html`): a dark card, no border, one large fragment of the interface
+ * in neutral greys and the page's one accent (`--lp-accent`), cropped by the card or faded out at the bottom of
+ * the art area, then the title and one line, on a quiet tone wash. No pattern at rest.
+ *
+ * The owner judged the sketch with 228 px wide cards and a 214 px art area. `--u` is one sketch pixel at the real
+ * card width, so every scene keeps the sketch's composition and crop. Review rows keep their text at a readable
+ * size instead, so the clip titles fit on one line.
+ *
+ * Under a fine pointer, the hero's dots and a faint white light appear around the cursor (`../../pointer-light.*`);
+ * touch and reduced motion get the plain surface.
+ *
+ * Base styles are the finished state (reduced motion, paused, out of view); the loops run only under
+ * `.lp[data-motion="on"] .xa__stage[data-live]`.
+ */
+
+.xa {
+  --xa-a: var(--lp-accent, #8eaeec);
+  --xa-ink: #0a1630;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.56vw, 16px);
+  margin-top: clamp(12px, 1.56vw, 16px);
+}
+
+/* Surface, radius and tone wash come from `.lk-frame.lk-frame--quiet[data-tone]` (section-kit.css). */
+.xa__card {
+  --xa-loop: 7s;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---------- Stage ---------- */
+
+.xa__stage {
+  position: relative;
+  z-index: 1;
+  aspect-ratio: 228 / 214;
+  container-type: inline-size;
+}
+
+.xa-scene {
+  --u: calc(100cqw / 228);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  font-family: var(--lp-font);
+  color: #fafafa;
+  mask-image: linear-gradient(to bottom, #000 74%, transparent 100%);
+}
+
+.xa-scene p {
+  margin: 0;
+}
+
+/* ---------- Text ---------- */
+
+.xa__text {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 6px;
+  padding: 4px clamp(20px, 2.34vw, 24px) clamp(20px, 2.34vw, 24px);
+}
+
+.xa__title {
+  color: var(--lp-text);
+  font-size: clamp(17px, 1.76vw, 18px);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.xa__line {
+  color: #8a8a8a;
+  font-size: 16px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+/* ---------- Shared scene pieces ---------- */
+
+.xa-clip {
+  position: absolute;
+  overflow: hidden;
+  background: #1a1a1c;
+}
+
+.xa-poster {
+  object-fit: cover;
+}
+
+/* ---------- 1. AI B-roll ---------- */
+
+.xa-broll {
+  position: absolute;
+  inset: 0;
+}
+
+.xa-broll__main {
+  top: calc(var(--u) * 22);
+  left: 50%;
+  width: calc(var(--u) * 124);
+  height: calc(var(--u) * 220);
+  margin-left: calc(var(--u) * -84);
+  border-radius: calc(var(--u) * 14);
+}
+
+/* The cutaway and its label, tilted as one piece. The label is the set's one warm colour (the owner's pick). The tilt
+   is the `rotate` property, so the slide-in's `transform` never cancels it. */
+.xa-broll__cut {
+  --xa-warm: #ff7a59;
+  position: absolute;
+  top: calc(var(--u) * 52);
+  left: 50%;
+  width: calc(var(--u) * 108);
+  height: calc(var(--u) * 64);
+  margin-left: calc(var(--u) * -14);
+  rotate: 4deg;
+}
+
+.xa-broll__shot {
+  inset: 0;
+  border-radius: calc(var(--u) * 10);
+  box-shadow: 0 calc(var(--u) * 18) calc(var(--u) * 30) rgb(0 0 0 / 0.6);
+}
+
+.xa-broll__chip {
+  position: absolute;
+  top: calc(var(--u) * -9);
+  right: calc(var(--u) * 8);
+  padding: calc(var(--u) * 3.5) calc(var(--u) * 8);
+  border-radius: 999px;
+  background: var(--xa-warm);
+  color: #1a0d08;
+  font-size: max(13px, calc(var(--u) * 9.5));
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* ---------- 2. Emojis ---------- */
+
+.xa-emo {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.xa-scene .xa-emo__line {
+  position: relative;
+  margin-top: calc(var(--u) * 14);
+  font-size: calc(var(--u) * 29);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.xa-emo__line > span,
+.xa-emo__line > b {
+  display: inline-block;
+}
+
+.xa-emo__line > b {
+  color: var(--xa-a);
+  font-weight: inherit;
+}
+
+.xa-emo__flame {
+  position: absolute;
+  top: calc(var(--u) * -52);
+  right: calc(var(--u) * -10);
+  width: calc(var(--u) * 56);
+  transform: rotate(10deg);
+  filter: drop-shadow(0 calc(var(--u) * 10) calc(var(--u) * 14) rgb(0 0 0 / 0.5));
+}
+
+/* ---------- 3. Auto-censor ---------- */
+
+.xa-cen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: calc(var(--u) * 14);
+}
+
+.xa-cen__pill {
+  padding: calc(var(--u) * 4) calc(var(--u) * 9);
+  border-radius: 999px;
+  background: var(--xa-a);
+  color: var(--xa-ink);
+  font-size: calc(var(--u) * 10);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+}
+
+/* 250 sketch units wide in a 228 wide card: it runs off both edges. */
+.xa-cen__wave {
+  justify-self: start;
+  width: calc(var(--u) * 250);
+  height: calc(var(--u) * 46);
+  margin-left: calc(var(--u) * -11);
+  overflow: visible;
+}
+
+.xa-cen__bar,
+.xa-cen__cut,
+.xa-cen__line {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.xa-cen__cut {
+  opacity: 0;
+}
+
+.xa-cen__block {
+  fill: color-mix(in srgb, var(--xa-a) 16%, transparent);
+}
+
+.xa-cen__line {
+  fill: var(--xa-a);
+}
+
+.xa-cen__sweep {
+  fill: rgb(255 255 255 / 0.85);
+  opacity: 0;
+}
+
+/* ---------- 4. Music and sound effects ---------- */
+
+.xa-mus {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  gap: calc(var(--u) * 8);
+}
+
+.xa-mus__lane {
+  position: relative;
+  height: calc(var(--u) * 40);
+  background: rgb(255 255 255 / 0.045);
+}
+
+.xa-mus__frames {
+  position: absolute;
+  inset: calc(var(--u) * 5) calc(var(--u) * -10) calc(var(--u) * 5) calc(var(--u) * 26);
+  display: flex;
+  overflow: hidden;
+  border-radius: calc(var(--u) * 8) 0 0 calc(var(--u) * 8);
+}
+
+.xa-mus__frames > span {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.xa-mus__block {
+  position: absolute;
+  inset: calc(var(--u) * 5) 0 calc(var(--u) * 5) calc(var(--u) * 58);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 8);
+  padding: 0 calc(var(--u) * 10);
+  overflow: hidden;
+  border-radius: calc(var(--u) * 8) 0 0 calc(var(--u) * 8);
+  background: var(--xa-a);
+  color: var(--xa-ink);
+  font-size: calc(var(--u) * 11);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.xa-mus__block > span {
+  flex: none;
+}
+
+/* The waveform gives way to the name: it is cut at the block's padding, never the name. */
+.xa-mus__block svg {
+  flex: 0 1 auto;
+  min-width: 0;
+  width: calc(var(--u) * 132);
+  height: calc(var(--u) * 20);
+  fill: var(--xa-ink);
+}
+
+.xa-mus__head {
+  position: absolute;
+  top: calc(var(--u) * 36);
+  bottom: calc(var(--u) * 36);
+  left: calc(var(--u) * 132);
+  width: calc(var(--u) * 2);
+  border-radius: calc(var(--u) * 2);
+  background: #fff;
+}
+
+/* ---------- 5. Titles and text ---------- */
+
+/* The fade starts lower here so the whole title block stays solid. */
+.xa-scene:has(.xa-tit) {
+  mask-image: linear-gradient(to bottom, #000 88%, transparent 100%);
+}
+
+.xa-tit {
+  position: absolute;
+  inset: 0;
+}
+
+.xa-tit__clip {
+  top: calc(var(--u) * 14);
+  left: 50%;
+  width: calc(var(--u) * 150);
+  height: calc(var(--u) * 266);
+  margin-left: calc(var(--u) * -75);
+  border-radius: calc(var(--u) * 14);
+}
+
+/* The poster raised a little inside the clip (the wall above her is cropped) so the title clears her face. */
+.xa-tit__frame {
+  position: absolute;
+  top: calc(var(--u) * -28);
+  right: 0;
+  left: 0;
+  height: calc(var(--u) * 266);
+}
+
+.xa-tit__block {
+  position: absolute;
+  top: calc(var(--u) * 138);
+  left: 50%;
+  width: calc(var(--u) * 122);
+  margin-left: calc(var(--u) * -61);
+  padding: calc(var(--u) * 8) calc(var(--u) * 6);
+  background: #fff;
+  color: #0b0b0c;
+  font-size: calc(var(--u) * 15);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.xa-tit__sel {
+  position: absolute;
+  inset: 0;
+  outline: calc(var(--u) * 1.5) solid var(--xa-a);
+  outline-offset: calc(var(--u) * 4);
+}
+
+.xa-tit__sel i {
+  position: absolute;
+  width: calc(var(--u) * 8);
+  height: calc(var(--u) * 8);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 calc(var(--u) * 2) var(--xa-a);
+}
+
+.xa-tit__sel i[data-at^="t"] {
+  top: calc(var(--u) * -9);
+}
+
+.xa-tit__sel i[data-at^="b"] {
+  bottom: calc(var(--u) * -9);
+}
+
+.xa-tit__sel i[data-at$="l"] {
+  left: calc(var(--u) * -9);
+}
+
+.xa-tit__sel i[data-at$="r"] {
+  right: calc(var(--u) * -9);
+}
+
+/* ---------- 6. Review links ---------- */
+
+.xa-rev {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: calc(var(--u) * 7);
+  padding: 0 calc(var(--u) * 10);
+}
+
+.xa-rev__row {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 8);
+  padding: calc(var(--u) * 7);
+  border-radius: calc(var(--u) * 12);
+  background: rgb(255 255 255 / 0.05);
+}
+
+.xa-clip.xa-rev__thumb {
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * 26);
+  height: calc(var(--u) * 36);
+  border-radius: calc(var(--u) * 6);
+}
+
+.xa-rev__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: clamp(14px, 3.7cqw, 18px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Both states share one cell, so the row keeps its width as a pill changes. */
+.xa-rev__status {
+  display: grid;
+  flex: none;
+  justify-items: end;
+}
+
+.xa-rev__pill {
+  grid-area: 1 / 1;
+  padding: 0.3em 0.58em;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.1);
+  color: #d0d0d0;
+  font-size: clamp(14px, 3.5cqw, 17px);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.xa-rev__pill--ok {
+  background: var(--xa-a);
+  color: var(--xa-ink);
+}
+
+.xa-rev__pill--from {
+  opacity: 0;
+}
+
+/* ---------- Motion: one calm loop per scene, only while live ---------- */
+
+.lp[data-motion="on"] .xa__stage[data-live] :where(
+    .xa-broll__cut,
+    .xa-emo__line > span,
+    .xa-emo__line > b,
+    .xa-emo__flame,
+    .xa-cen__bar,
+    .xa-cen__cut,
+    .xa-cen__flat,
+    .xa-cen__line,
+    .xa-cen__sweep,
+    .xa-cen__pill,
+    .xa-mus__block,
+    .xa-mus__head,
+    .xa-tit__block,
+    .xa-tit__sel,
+    .xa-rev__pill
+  ) {
+  animation-duration: var(--xa-loop);
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+  animation-delay: calc(var(--i, 0) * 400ms + var(--xa-at, 0ms));
+}
+
+/* B-roll: the cutaway slides in over the clip and settles. */
+.lp[data-motion="on"] .xa__stage[data-live] .xa-broll__cut {
+  animation-name: xa-cutaway;
+}
+
+@keyframes xa-cutaway {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translate(calc(var(--u) * 26), calc(var(--u) * 10)) scale(0.92);
+  }
+  32%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  97%,
+  100% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 4)) scale(0.98);
+  }
+}
+
+/* Emojis: the words land one after another, FIRE turns to the accent, the flame pops in above it. */
+.lp[data-motion="on"] .xa__stage[data-live] :is(.xa-emo__line > span, .xa-emo__line > b) {
+  animation-name: xa-land;
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-emo__line > :nth-child(2) {
+  --xa-at: 200ms;
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-emo__line > b {
+  --xa-at: 400ms;
+  animation-name: xa-land, xa-hot;
+}
+
+@keyframes xa-land {
+  0%,
+  6% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 14));
+  }
+  16%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes xa-hot {
+  0%,
+  24% {
+    color: #fafafa;
+  }
+  32%,
+  100% {
+    color: var(--xa-a);
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-emo__flame {
+  animation-name: xa-flame;
+  animation-timing-function: ease-out;
+}
+
+@keyframes xa-flame {
+  0%,
+  32% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 10)) rotate(-6deg) scale(0.3);
+  }
+  41% {
+    opacity: 1;
+    transform: rotate(14deg) scale(1.08);
+  }
+  47%,
+  92% {
+    opacity: 1;
+    transform: rotate(10deg);
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: rotate(10deg) scale(0.7);
+  }
+}
+
+/* Auto-censor: the bars breathe as if playing, the sweep reaches the word, its stretch goes flat, BLEEP pops in. */
+.lp[data-motion="on"] .xa__stage[data-live] :is(.xa-cen__bar, .xa-cen__cut) {
+  --xa-at: calc(var(--d, 0) * 70ms);
+  animation-name: xa-breathe;
+  animation-timing-function: ease-in-out;
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-cen__cut {
+  animation-name: xa-said;
+}
+
+@keyframes xa-breathe {
+  0%,
+  42%,
+  100% {
+    transform: none;
+  }
+  7%,
+  35% {
+    transform: scaleY(0.6);
+  }
+  14%,
+  28% {
+    transform: none;
+  }
+  21% {
+    transform: scaleY(0.72);
+  }
+}
+
+@keyframes xa-said {
+  0%,
+  14%,
+  28%,
+  40% {
+    opacity: 1;
+    transform: none;
+  }
+  7%,
+  35% {
+    opacity: 1;
+    transform: scaleY(0.6);
+  }
+  21% {
+    opacity: 1;
+    transform: scaleY(0.72);
+  }
+  48%,
+  92% {
+    opacity: 0;
+    transform: scaleY(0.08);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-cen__sweep {
+  animation-name: xa-sweep;
+  animation-timing-function: linear;
+}
+
+@keyframes xa-sweep {
+  0% {
+    opacity: 0;
+    transform: none;
+  }
+  4% {
+    opacity: 1;
+    transform: translateX(4px);
+  }
+  42% {
+    opacity: 1;
+    transform: translateX(99px);
+  }
+  50%,
+  100% {
+    opacity: 0;
+    transform: translateX(99px);
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-cen__flat {
+  animation-name: xa-flat;
+}
+
+@keyframes xa-flat {
+  0%,
+  42% {
+    opacity: 0;
+  }
+  50%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-cen__line {
+  animation-name: xa-flat-line;
+}
+
+@keyframes xa-flat-line {
+  0%,
+  44% {
+    transform: scaleX(0.1);
+  }
+  56%,
+  100% {
+    transform: none;
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-cen__pill {
+  animation-name: xa-pop;
+  animation-timing-function: ease-out;
+}
+
+@keyframes xa-pop {
+  0%,
+  48% {
+    opacity: 0;
+    transform: translateY(calc(var(--u) * 6)) scale(0.6);
+  }
+  56% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  61%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+/* Music: the block slides in from the right onto its lane, then the playhead moves on a little. */
+.lp[data-motion="on"] .xa__stage[data-live] .xa-mus__block {
+  animation-name: xa-slide;
+}
+
+@keyframes xa-slide {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translateX(calc(var(--u) * 120));
+  }
+  32%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-mus__head {
+  animation-name: xa-head;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes xa-head {
+  0% {
+    opacity: 0;
+    transform: translateX(calc(var(--u) * -22));
+  }
+  6%,
+  32% {
+    opacity: 1;
+    transform: translateX(calc(var(--u) * -22));
+  }
+  62%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* Titles: the block is dragged a short way into place, then its selection appears. */
+.lp[data-motion="on"] .xa__stage[data-live] .xa-tit__block {
+  animation-name: xa-drag;
+}
+
+@keyframes xa-drag {
+  0%,
+  6% {
+    opacity: 0;
+    transform: translate(calc(var(--u) * -12), calc(var(--u) * 16));
+  }
+  12% {
+    opacity: 1;
+    transform: translate(calc(var(--u) * -12), calc(var(--u) * 16));
+  }
+  36%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  98%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-tit__sel {
+  animation-name: xa-select;
+}
+
+@keyframes xa-select {
+  0%,
+  38% {
+    opacity: 0;
+  }
+  46%,
+  92% {
+    opacity: 1;
+  }
+  98%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Review: the first clip goes from Waiting to Approved, then the second gets a change request. */
+.lp[data-motion="on"] .xa__stage[data-live] .xa-rev__row:nth-child(1) .xa-rev__pill--from {
+  animation-name: xa-out-1;
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-rev__row:nth-child(1) .xa-rev__pill--to {
+  animation-name: xa-in-1;
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-rev__row:nth-child(2) .xa-rev__pill--from {
+  animation-name: xa-out-2;
+}
+
+.lp[data-motion="on"] .xa__stage[data-live] .xa-rev__row:nth-child(2) .xa-rev__pill--to {
+  animation-name: xa-in-2;
+}
+
+@keyframes xa-out-1 {
+  0%,
+  20% {
+    opacity: 1;
+    transform: none;
+  }
+  26%,
+  94% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes xa-in-1 {
+  0%,
+  20% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  26% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  31%,
+  94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes xa-out-2 {
+  0%,
+  42% {
+    opacity: 1;
+    transform: none;
+  }
+  48%,
+  94% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes xa-in-2 {
+  0%,
+  42% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  48% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  53%,
+  94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+/* ---------- Layout ---------- */
+
+@media (max-width: 1099px) {
+  .xa {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .xa {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .xa__text {
+    padding: 2px 20px 20px;
+  }
+}

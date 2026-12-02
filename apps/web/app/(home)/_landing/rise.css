@@ -1,0 +1,43 @@
+/* Masked heading rise and soft frame lift (see rise.tsx). */
+
+.lr-mask {
+  display: block;
+  overflow: clip;
+  /* Room for descenders inside the clip. */
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
+}
+
+.lr-mask__text {
+  display: block;
+}
+
+.lp[data-motion="on"] .lr-mask[data-reveal] {
+  transition: none;
+}
+
+.lp[data-motion="on"] .lr-mask[data-reveal]:not(.is-in) {
+  opacity: 1;
+  transform: none;
+}
+
+.lp[data-motion="on"] .lr-mask .lr-mask__text {
+  transition: transform 860ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i, 0) * 70ms);
+}
+
+.lp[data-motion="on"] .lr-mask:not(.is-in) .lr-mask__text {
+  transform: translateY(108%);
+}
+
+.lp[data-motion="on"] .lr-lift[data-reveal] {
+  transition:
+    opacity 900ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 900ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i, 0) * 90ms);
+}
+
+.lp[data-motion="on"] .lr-lift[data-reveal]:not(.is-in) {
+  opacity: 0;
+  transform: translateY(48px);
+}

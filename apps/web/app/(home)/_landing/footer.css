@@ -1,0 +1,459 @@
+/*
+ * Footer (lp-foot), after melius.com's end of page
+ * (`.scratch/landing-v6/research/melius-footer-spec.md`, parts A and B).
+ * `--u` stands in for the reference's fluid root size (16 px, and
+ * clamp(16px, 1vw, 20px) from 1024 px), since this page's root size is fixed;
+ * every card size below is written in it.
+ */
+
+.lp-foot {
+  --u: 16px;
+  --lp-foot-card: #161616;
+  --lp-foot-dim: #808080;
+  position: relative;
+  background: var(--lp-bg);
+}
+
+@media (min-width: 1024px) {
+  .lp-foot {
+    --u: clamp(16px, 1vw, 20px);
+  }
+}
+
+/* ---------- Dot grid (shared with finale/) ---------- */
+
+.lp-dots {
+  position: relative;
+  isolation: isolate;
+}
+
+.lp-dots::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15'%3E%3Crect x='6.5' y='6.5' width='2' height='2' rx='1' fill='%23fff' fill-opacity='0.08'/%3E%3C/svg%3E");
+  background-size: 15px 15px;
+  /* Matches DotGlow's grid offset, so lit dots land on the static ones. */
+  background-position: 0 -14px;
+  pointer-events: none;
+}
+
+.lp-dots__glow {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.lp-dots__glow canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- Layout: wordmark row, then the card ---------- */
+
+.lp-foot__wrap {
+  /* Room for the visible 83% of the lockup (72vw wide, 150/1068.37 tall) plus breathing space. */
+  padding: calc(8.39vw + clamp(48px, 6.8vw, 130px)) 5vw max(5vw, 64px);
+}
+
+.lp-foot__mark {
+  position: relative;
+  height: 0;
+}
+
+.lp-foot__rise {
+  position: absolute;
+  top: 0;
+  left: 10%;
+  width: 80%;
+  aspect-ratio: 1068.37 / 150;
+  transform-origin: 50% 100%;
+}
+
+.lp-foot__rise[data-armed]:not([data-risen]) {
+  transform: translateY(100%) scale(0.95);
+}
+
+.lp-foot__rise[data-risen] {
+  /* easeOutCubic. */
+  transition: transform 600ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+.lp-foot__box {
+  position: absolute;
+  inset: 0;
+  transform: translateY(-83%);
+}
+
+.lp-foot__lockup {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: #2a2a2a;
+}
+
+.lp-foot__glow {
+  position: absolute;
+  inset: 0;
+  -webkit-mask: var(--lp-lockup-mask) center / 100% 100% no-repeat;
+  mask: var(--lp-lockup-mask) center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+.lp-foot__spot {
+  --x: 0px;
+  --y: 0px;
+  --r: 0px;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  -webkit-mask-image: radial-gradient(
+    circle var(--r) at var(--x) var(--y),
+    #000 0%,
+    #000 34%,
+    rgb(0 0 0 / 0.65) 58%,
+    rgb(0 0 0 / 0.2) 76%,
+    transparent 88%
+  );
+  mask-image: radial-gradient(
+    circle var(--r) at var(--x) var(--y),
+    #000 0%,
+    #000 34%,
+    rgb(0 0 0 / 0.65) 58%,
+    rgb(0 0 0 / 0.2) 76%,
+    transparent 88%
+  );
+}
+
+/* ---------- The card ---------- */
+
+.lp-foot__card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, calc(80 * var(--u)));
+  margin-inline: auto;
+  padding: calc(2 * var(--u)) calc(2.25 * var(--u));
+  border-radius: calc(0.5 * var(--u));
+  background: var(--lp-foot-card);
+  font-size: max(14px, calc(0.85 * var(--u)));
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  color: var(--lp-foot-dim);
+}
+
+.lp-foot__top {
+  display: flex;
+  align-items: flex-start;
+}
+
+.lp-foot__start {
+  flex: none;
+  width: calc(22.5 * var(--u));
+}
+
+.lp-foot__heading {
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: calc(1.7 * var(--u));
+  line-height: 1;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: #fafafa;
+}
+
+.lp-foot__desc {
+  margin-top: calc(0.5 * var(--u));
+}
+
+/* The page's link field, as the reference's white field with a black arrow. Scoped here only. */
+.lp-foot .lp-foot__field {
+  justify-items: stretch;
+  margin-top: calc(1.25 * var(--u));
+}
+
+.lp-foot .lp-foot__field .lp-field__form {
+  position: relative;
+  gap: 0;
+  height: auto;
+  padding: 0;
+  border: 1px solid #d9d9d9;
+  border-radius: calc(0.5 * var(--u));
+  background: #fafafa;
+  box-shadow: none;
+}
+
+.lp-foot .lp-foot__field .lp-field__icon {
+  display: none;
+}
+
+.lp-foot .lp-foot__field .lp-field__input {
+  height: auto;
+  padding: calc(0.75 * var(--u)) calc(3.5 * var(--u)) calc(0.75 * var(--u)) var(--u);
+  font-size: max(16px, calc(0.85 * var(--u)));
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  color: #0e0e0e;
+}
+
+.lp-foot .lp-foot__field .lp-field__input::placeholder {
+  color: #99a1af;
+}
+
+.lp-foot .lp-foot__field .lp-field__go {
+  position: absolute;
+  top: 50%;
+  right: var(--u);
+  width: calc(1.5 * var(--u));
+  height: calc(1.5 * var(--u));
+  padding: 0;
+  border-radius: 4px;
+  background: none;
+  box-shadow: none;
+  font-size: 0;
+  color: #0e0e0e;
+  transform: translateY(-50%);
+  transition: opacity 200ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+.lp-foot .lp-foot__field .lp-field__go svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  stroke-width: 2;
+  transform: none;
+}
+
+.lp-foot .lp-foot__field .lp-field__go:hover {
+  background: none;
+  box-shadow: none;
+  opacity: 0.8;
+}
+
+.lp-foot .lp-foot__field .lp-field__go:active {
+  transform: translateY(-50%) scale(0.92);
+}
+
+/* ---------- Link columns ---------- */
+
+.lp-foot__links {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  gap: calc(4.75 * var(--u));
+  margin: calc(1.25 * var(--u)) var(--u) 0 calc(3.75 * var(--u));
+}
+
+.lp-foot__title,
+.lp-foot__toggle {
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 400;
+  letter-spacing: inherit;
+  text-transform: uppercase;
+  color: #e3e3e3;
+}
+
+.lp-foot__toggle {
+  display: none;
+}
+
+.lp-foot__panel {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.lp-foot__clip {
+  min-height: 0;
+}
+
+.lp-foot__list {
+  display: grid;
+  gap: var(--u);
+  padding-top: calc(1.5 * var(--u));
+}
+
+.lp-foot__list li:empty {
+  display: none;
+}
+
+.lp-foot__link {
+  position: relative;
+  display: inline-block;
+  color: var(--lp-foot-dim);
+  transition:
+    color 200ms cubic-bezier(0.37, 0, 0.63, 1),
+    opacity 200ms cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+/* Hit areas at least 32 px tall (24 px in the bottom row). */
+.lp-foot__link::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 32px;
+  transform: translateY(-50%);
+}
+
+.lp-foot__legal .lp-foot__link::after {
+  height: 24px;
+}
+
+@media (hover: hover) {
+  .lp-foot__link:hover {
+    color: #fafafa;
+    opacity: 0.8;
+  }
+}
+
+/* ---------- Bottom row ---------- */
+
+.lp-foot__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(1.5 * var(--u));
+  margin-top: calc(2.25 * var(--u));
+  padding-top: calc(1.25 * var(--u));
+  border-top: 1px solid #2a2a2a;
+}
+
+.lp-foot__legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(0.5 * var(--u)) calc(1.5 * var(--u));
+}
+
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .lp-foot__links {
+    gap: calc(2.5 * var(--u));
+  }
+}
+
+/* ---------- Under 1024 px: stacked, link columns become accordion rows ---------- */
+
+@media (max-width: 1023px) {
+  .lp-foot__card {
+    padding: 28px 20px;
+  }
+
+  .lp-foot__top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .lp-foot__start {
+    width: auto;
+  }
+
+  .lp-foot__links {
+    display: grid;
+    justify-content: stretch;
+    gap: 36px;
+    margin: 48px 0 0;
+  }
+
+  .lp-foot__title {
+    display: none;
+  }
+
+  .lp-foot__toggle {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  /* 44 px tap target without moving the row. */
+  .lp-foot__toggle::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+
+  .lp-foot__plus {
+    position: relative;
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+
+  .lp-foot__plus::before,
+  .lp-foot__plus::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 8px;
+    height: 1.25px;
+    margin: -0.625px 0 0 -4px;
+    background: #e3e3e3;
+    transition: transform 300ms cubic-bezier(0.76, 0, 0.24, 1);
+  }
+
+  .lp-foot__plus::after {
+    transform: rotate(90deg);
+  }
+
+  .lp-foot__group[data-open] .lp-foot__plus::after {
+    transform: rotate(0deg);
+  }
+
+  .lp-foot__panel {
+    grid-template-rows: 0fr;
+    visibility: hidden;
+    transition:
+      grid-template-rows 300ms cubic-bezier(0.76, 0, 0.24, 1),
+      visibility 0s linear 300ms;
+  }
+
+  .lp-foot__group[data-open] .lp-foot__panel {
+    grid-template-rows: 1fr;
+    visibility: visible;
+    transition:
+      grid-template-rows 300ms cubic-bezier(0.76, 0, 0.24, 1),
+      visibility 0s linear 0s;
+  }
+
+  /* Clipped while it folds; the 4 px margin keeps focus rings inside the clip. */
+  .lp-foot__clip {
+    overflow: hidden;
+    margin: 0 -4px;
+    padding: 0 4px;
+  }
+
+  .lp-foot__list {
+    padding: 24px 0 4px;
+  }
+
+  .lp-foot__bottom {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    margin-top: 32px;
+    padding-top: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-foot__panel,
+  .lp-foot__group[data-open] .lp-foot__panel,
+  .lp-foot__plus::after {
+    transition: none;
+  }
+}

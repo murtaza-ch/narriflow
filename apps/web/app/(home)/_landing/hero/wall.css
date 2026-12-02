@@ -1,0 +1,241 @@
+/*
+ * The wall (wall.tsx): the five clips of the Features section and the long source video the cut makes them from.
+ * Prefixes: hw wall, hf footage (footage.tsx), hc-cursor the drawn cursor (features/cursor-script.tsx).
+ *
+ * GSAP owns .hw__frame, .hw__reel, .hw__mark, .hw__scan (the cut); .hw__slot (reorder); .hw__row (reveal pan). None
+ * of those has a CSS transition on transform.
+ */
+
+.hw {
+  --wall-w: min(100vw - 64px, max(720px, min(1240px, (100svh - 516px) * 2.9524)));
+  --gap: calc(var(--wall-w) * 0.0121);
+  --clip-w: calc((var(--wall-w) - 4 * var(--gap)) / 5);
+  position: relative;
+  isolation: isolate;
+  width: var(--wall-w);
+  height: calc(var(--clip-w) * 16 / 9);
+  margin-inline: auto;
+}
+
+/* Light spilling from the footage: a tiny live copy of it, blurred, kept saturated and bright so it reads as the
+   footage's own colour, and faded out towards its edges so it never becomes a haze over the page. */
+.hw__glow {
+  position: absolute;
+  top: -14%;
+  left: -6%;
+  z-index: -1;
+  width: 112%;
+  height: 132%;
+  pointer-events: none;
+  opacity: 0.5;
+  filter: blur(72px) saturate(1.9) brightness(1.35);
+  -webkit-mask-image: radial-gradient(closest-side, #000 55%, transparent);
+  mask-image: radial-gradient(closest-side, #000 55%, transparent);
+}
+
+.hw__row {
+  position: relative;
+  display: flex;
+  gap: var(--gap);
+  height: 100%;
+}
+
+.hw__slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.hw__lift {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+}
+
+.hw__frame {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #111111;
+}
+
+.hw[data-phase="source"] .hw__frame {
+  visibility: hidden;
+}
+
+.hw__cutsrc {
+  position: absolute;
+  top: 0;
+  z-index: 0;
+  display: none;
+  height: 100%;
+}
+
+.hw[data-phase="cut"] .hw__cutsrc {
+  display: block;
+}
+
+.hw__reel {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+}
+
+.hf {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.hf__media {
+  object-fit: cover;
+}
+
+.hf__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 300ms linear;
+}
+
+.hf__video[data-shown] {
+  opacity: 1;
+}
+
+.hw__caption {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: block;
+}
+
+.hw__caption:not([data-in]) {
+  opacity: 0;
+}
+
+/* The badge keeps its proportion to the clip (a 137 px clip at 1280×720, 236 px at full size). */
+.hw__score {
+  position: absolute;
+  top: clamp(8px, calc(var(--clip-w) * 0.05), 12px);
+  right: clamp(8px, calc(var(--clip-w) * 0.05), 12px);
+  z-index: 4;
+  display: grid;
+  justify-items: end;
+  padding: clamp(5px, calc(var(--clip-w) * 0.034), 8px) clamp(9px, calc(var(--clip-w) * 0.05), 12px) clamp(5px, calc(var(--clip-w) * 0.03), 7px);
+  border-radius: clamp(9px, calc(var(--clip-w) * 0.05), 12px);
+  background: rgba(8, 8, 8, 0.5);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  transition: opacity 300ms linear;
+}
+
+.hw__score[data-in] {
+  opacity: 1;
+}
+
+.hw__score-num {
+  font-size: clamp(22px, calc(var(--clip-w) * 0.127), 30px);
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--lp-accent);
+}
+
+/* The source and the cut. */
+.hw__source {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 2;
+  height: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 20px;
+  transform: translateX(-50%);
+}
+
+.hw:not([data-phase="source"]) .hw__source {
+  visibility: hidden;
+}
+
+.hw__mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k) * 20%);
+  z-index: 2;
+  width: 3px;
+  margin-left: -1.5px;
+  background: #000000;
+  transform: scaleY(0);
+  transform-origin: 50% 0;
+}
+
+.hw__badge {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 3;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  font-family: var(--lp-mono);
+  font-size: 13px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+
+.hw__scan {
+  position: absolute;
+  top: -10px;
+  bottom: -10px;
+  left: 0;
+  z-index: 3;
+  width: 2px;
+  margin-left: -1px;
+  pointer-events: none;
+  background: var(--lp-accent);
+  box-shadow: 0 0 18px 2px rgba(142, 174, 236, 0.75);
+  opacity: 0;
+}
+
+.hw__scan::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  right: 100%;
+  width: 160px;
+  background: linear-gradient(90deg, rgba(142, 174, 236, 0), rgba(142, 174, 236, 0.22));
+}
+
+.hc-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 6;
+  width: 24px;
+  height: 24px;
+  margin: -3px 0 0 -5px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.hc-cursor svg {
+  width: 100%;
+  height: 100%;
+  fill: #ffffff;
+  stroke: #000000;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}

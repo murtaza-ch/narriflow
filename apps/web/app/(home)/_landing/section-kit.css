@@ -1,0 +1,227 @@
+/*
+ * Shared section styles for the landing page below the hero. One system for
+ * headers, framed demo cards, feature text and links.
+ *
+ * Scale (measured on 15 product sites, `.scratch/landing-v6/COMPACT.md`):
+ * a 1200 px container, and every size is at its desktop value from 1024 px
+ * wide up; it does not keep growing on large monitors. Below 1024 a clamp
+ * eases to the phone value at 390. Check at 1512×861 (MacBook), 1280×720,
+ * 1920×1080 and 390×844.
+ */
+
+.lk-section {
+  --lk-w: min(1200px, 100vw - 48px);
+  position: relative;
+  width: var(--lk-w);
+  margin-inline: auto;
+  padding-block: clamp(64px, 9.4vw, 96px);
+}
+
+/* ---------- Header ---------- */
+
+.lk-head {
+  display: grid;
+  gap: 16px;
+  margin-bottom: clamp(32px, 4.7vw, 48px);
+}
+
+.lk-head[data-align="center"] {
+  justify-items: center;
+  text-align: center;
+}
+
+.lk-eyebrow {
+  color: var(--lp-accent);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.lk-title {
+  max-width: 20ch;
+  color: var(--lp-text);
+  /* The display serif of the hero headline (`serif.ts`), so every section title belongs to the first screen. */
+  font-family: var(--lp-serif), Georgia, serif;
+  font-size: clamp(30px, 4.3vw, 44px);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.lk-head[data-align="left"] .lk-title {
+  max-width: 16ch;
+}
+
+.lk-sub {
+  max-width: 58ch;
+  color: var(--lp-text-2);
+  font-size: clamp(16px, 1.76vw, 18px);
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  text-wrap: pretty;
+}
+
+.lk-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.lk-head[data-align="center"] .lk-head__actions {
+  justify-content: center;
+}
+
+/* ---------- Frame ---------- */
+
+.lk-frame {
+  --lk-wash: 104 124 255;
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(16px, 2.35vw, 24px);
+  background-color: #0c0d12;
+  background-image:
+    radial-gradient(120% 90% at 85% 0%, rgb(var(--lk-wash) / 0.22), transparent 60%),
+    radial-gradient(90% 80% at 0% 100%, rgb(var(--lk-wash) / 0.1), transparent 65%);
+}
+
+.lk-frame[data-tone="teal"] {
+  --lk-wash: 62 196 190;
+  background-color: #0a1012;
+}
+
+.lk-frame[data-tone="plum"] {
+  --lk-wash: 226 96 176;
+  background-color: #120b10;
+}
+
+.lk-frame[data-tone="amber"] {
+  --lk-wash: 240 164 72;
+  background-color: #120f0a;
+}
+
+.lk-frame[data-tone="slate"] {
+  --lk-wash: 148 163 184;
+  background-color: #0d0e10;
+}
+
+/* A quieter wash for cards that hold text, figures or a small fragment rather than a demo (facts, extra cards). */
+.lk-frame.lk-frame--quiet {
+  background-image:
+    radial-gradient(120% 90% at 85% 0%, rgb(var(--lk-wash) / 0.055), transparent 60%),
+    radial-gradient(90% 80% at 0% 100%, rgb(var(--lk-wash) / 0.025), transparent 65%);
+  background-color: #0b0b0c;
+}
+
+.lk-frame__inner {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+
+/* A frame without a ratio grows with its content. */
+.lk-frame:not([style*="aspect-ratio"]) .lk-frame__inner {
+  position: relative;
+  container-type: inline-size;
+}
+
+/* ---------- Feature text ---------- */
+
+.lk-text {
+  display: grid;
+  gap: 16px;
+  max-width: 44ch;
+}
+
+.lk-kicker {
+  color: var(--lp-accent);
+  font-family: var(--lp-mono);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+}
+
+.lk-text__title {
+  color: var(--lp-text);
+  font-size: clamp(20px, 2.35vw, 24px);
+  font-weight: 550;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.lk-text__body {
+  color: var(--lp-text-2);
+  font-size: 16px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.lk-points {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.lk-points li {
+  position: relative;
+  padding-left: 26px;
+  color: var(--lp-text);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.lk-points li::before {
+  position: absolute;
+  top: 0.5em;
+  left: 2px;
+  width: 12px;
+  height: 7px;
+  border-bottom: 2px solid var(--lp-accent);
+  border-left: 2px solid var(--lp-accent);
+  transform: translateY(-60%) rotate(-45deg);
+  content: "";
+}
+
+.lk-text__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+/* ---------- Arrow link ---------- */
+
+.lk-arrow {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  color: var(--lp-text);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.lk-arrow svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.lk-arrow:hover svg,
+.lk-arrow:focus-visible svg {
+  transform: translateX(4px);
+}
+
+@media (max-width: 700px) {
+  .lk-section {
+    --lk-w: calc(100vw - 40px);
+  }
+}

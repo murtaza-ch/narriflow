@@ -1,0 +1,43 @@
+/**
+ * The ribbon's 36 cards: the product's caption-style stills (`public/caption-cards/<id>.webp`, 4:5, a speaker
+ * with one caption style drawn on), picked for different backdrops, speakers and caption colours.
+ * The ribbon shuffles them once per visit.
+ */
+export const RIBBON_CARDS = [
+  "arc",
+  "boom",
+  "groove",
+  "brute",
+  "headline",
+  "blinds",
+  "cutout",
+  "drip",
+  "editorial",
+  "funky",
+  "bulletin",
+  "gumdrop",
+  "diecut",
+  "helium",
+  "halftone",
+  "hollow",
+  "hype",
+  "horizon",
+  "keycap",
+  "manifesto",
+  "popup",
+  "marquee",
+  "primer",
+  "pixelpop",
+  "ransom",
+  "rainbow",
+  "scribble",
+  "snipsnap",
+  "seventies",
+  "splat",
+  "squash",
+  "tape",
+  "handheld",
+  "tilt",
+  "toon",
+  "wonky",
+].map((id) => `/caption-cards/${id}.webp`);
