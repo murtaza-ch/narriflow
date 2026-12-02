@@ -112,9 +112,12 @@ async function record(browser: Browser, named: NamedCaptionPreset): Promise<Capt
     for (let frame = 0; frame < count; frame++) await shoot(frame / CARD_FPS, join(frames, `${String(frame).padStart(5, "0")}.png`));
     // The shared still time serves both reduced-motion previews and recorded posters. Fail if it is empty so a
     // timing regression is fixed at the shared rule instead of silently choosing a different frame for posters.
+    // A scene piece without a clip or blur is a 0×0 posed container, so its painted layers are what take up room.
     const drawnNow = () =>
       evaluate<boolean>(
-        `[...document.querySelectorAll("[data-scene-piece], [data-caption-block-word]")].some((el) => getComputedStyle(el).visibility !== "hidden" && el.getBoundingClientRect().width > 0 && Number(getComputedStyle(el).opacity) > 0)`,
+        `(() => { const shown = (el) => { const cs = getComputedStyle(el); return cs.visibility !== "hidden" && Number(cs.opacity) > 0; };
+          return [...document.querySelectorAll("[data-scene-piece], [data-caption-block-word]")].some((el) => shown(el) &&
+            [el, ...el.querySelectorAll("*")].some((node) => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0 && shown(node); })); })()`,
       );
     await shoot(stillSec, join(frames, "still.png"));
     if (!(await drawnNow())) throw new Error(`${named.id}: nothing is drawn at the shared still (${stillSec}s)`);
