@@ -7,7 +7,7 @@ import { sampleFrames } from "../frames";
 import { rowVisualOrder } from "../layout";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { type Box, type Clip, type Frames, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
-import { ellipsePath, pathBounds, polygonPath, rectPath } from "../shapes";
+import { pathBounds, polygonPath, polylinePath, rectPath } from "../shapes";
 import { galleryScene } from "./gallery-layout";
 
 /**
@@ -15,12 +15,15 @@ import { galleryScene } from "./gallery-layout";
  * Spoken words are wide grotesk caps (Archivo Expanded), heavy for the main words and light for the small ones, with a dark
  * edge; each rises a few pixels into place at full opacity. The key word is a pixel face (Silkscreen Bold): a hollow word with
  * a thick light rim that builds in by hard row steps from the top just before it is spoken, then fills with electric blue row
- * by row from the bottom. A flat console button glyph (triangle, ring, cross, square, cycling by cue) pops in beside it like
- * punctuation, and the words after the key word sit on a solid blue bar in small light caps, the bar growing one word at a
- * time. A cue without a key word stacks its words in two rows, with the glyph after the first row. Rows are flush to the
- * reading side inside a centred block. A cue leaves with a two-frame sideways jolt at full opacity, then a hard cut.
+ * by row from the bottom. A flat console-style glyph of Narriflow's own (diamond, four-point star, chevron, lightning bolt,
+ * cycling by cue) pops in beside it like punctuation, and the words after the key word sit on a solid blue bar in small light
+ * caps, the bar growing one word at a time. A cue without a key word stacks its words in two rows, with the glyph after the
+ * first row. Rows are flush to the reading side inside a centred block. A cue leaves with a two-frame sideways jolt at full opacity, then a hard cut.
  *
  * Changes from the sample, and why:
+ * - **Original glyphs.** The sample drew a real console's face-button symbols. Here the glyphs are Narriflow's own shapes,
+ *   so the style imitates no console's controls; each keeps the sample's weights (a filled shape with a light rim, or a thick
+ *   light stroke under a thinner blue one).
  * - **Rows from the words.** The sample put every word before the key word in one row and scaled the whole block to 860 px.
  *   Here ordinary words wrap into balanced rows by measured width inside that column at the sample's sizes (92 / 64 px, a cue
  *   without a key word 108 / 72 px); a cue without a key word still takes at least two rows, as the sample's halves did. The
@@ -31,7 +34,7 @@ import { galleryScene } from "./gallery-layout";
  *   64 px); below it a Latin, Greek, Cyrillic or CJK word breaks at grapheme boundaries into the fewest even parts, one row
  *   each. A joined script (Devanagari, Arabic) never breaks: it shrinks. Rows, the key word's box and the bar plates grow to
  *   the measured ink, so a fallback face sits inside them. Right-to-left cues run flush right, the glyph goes on the mirrored
- *   side, the triangle points left and the bar grows from the right.
+ *   side, the chevron and the bolt mirror and the bar grows from the right.
  * - **The key word's rim is the word.** The sample drew a filled dark word with a light text stroke. Here the word piece is
  *   the hollow rim (outline only, kept by a Scene Look outline) and the dark interior is a copy under it, so hiding the
  *   template outline never leaves a dark word on the footage. The interior is the edge colour with 7% of the blue (the
@@ -108,7 +111,7 @@ const GLYPH_HERO = 0.64;
 const GLYPH_SOLO = SOLO * 0.88;
 const GLYPH_GAP_HERO = 18;
 const GLYPH_GAP_ROW = 26;
-const GLYPHS = ["triangle", "ring", "cross", "square"] as const;
+const GLYPHS = ["diamond", "star", "chevron", "bolt"] as const;
 type GlyphKind = (typeof GLYPHS)[number];
 
 const ENTER_MS = 220;
@@ -192,20 +195,22 @@ interface Row {
   glyphY: number;
 }
 
-/** The glyph's outline as drawn at unit size (a 100 box, centred), rim (fill and stroke) and blue (fill or stroke); strokes are full widths (the sample's SVG `stroke-width`). */
+/**
+ * The glyph's outline as drawn at unit size (a 100 box, centred), rim (fill and stroke) and blue (fill or stroke); strokes are
+ * full widths (the sample's SVG `stroke-width`), joined and capped round. Every rim stays inside 48 of the centre, so the
+ * rest glyph sits in its square; the pop's reach is measured from each rim (`glyphReach`).
+ */
 function glyphPaths(kind: GlyphKind, mirror: boolean): { rim: { path: PathCmd[]; fill: boolean; stroke: number }; blue: { path: PathCmd[]; fill: boolean; stroke: number } } {
   const mx = (x: number) => (mirror ? -x : x);
-  if (kind === "triangle") {
-    const tri = polygonPath([[mx(-26), -38], [mx(40), 0], [mx(-26), 38]]);
-    return { rim: { path: tri, fill: true, stroke: 16 }, blue: { path: tri, fill: true, stroke: 0 } };
+  const solid = (path: PathCmd[]) => ({ rim: { path, fill: true, stroke: 16 }, blue: { path, fill: true, stroke: 0 } });
+  if (kind === "diamond") return solid(polygonPath([[0, -40], [34, 0], [0, 40], [-34, 0]]));
+  if (kind === "star") return solid(polygonPath([[0, -40], [12, -12], [40, 0], [12, 12], [0, 40], [-12, 12], [-40, 0], [-12, -12]]));
+  if (kind === "chevron") {
+    // Points along the reading direction.
+    const chevron = polylinePath([[mx(-15), -30], [mx(15), 0], [mx(-15), 30]]);
+    return { rim: { path: chevron, fill: false, stroke: 28 }, blue: { path: chevron, fill: false, stroke: 15 } };
   }
-  if (kind === "ring") return { rim: { path: ellipsePath(0, 0, 34), fill: false, stroke: 26 }, blue: { path: ellipsePath(0, 0, 34), fill: false, stroke: 13 } };
-  if (kind === "cross") {
-    // The sample's butt-capped 18..82 strokes; round caps reach past the ends, so the lines are shorter.
-    const cross: PathCmd[] = [["M", -27, -27], ["L", 27, 27], ["M", 27, -27], ["L", -27, 27]];
-    return { rim: { path: cross, fill: false, stroke: 28 }, blue: { path: cross, fill: false, stroke: 15 } };
-  }
-  return { rim: { path: rectPath(-30, -30, 60, 60), fill: false, stroke: 26 }, blue: { path: rectPath(-30, -30, 60, 60), fill: false, stroke: 13 } };
+  return solid(polygonPath([[mx(-5), -40], [mx(21), -40], [mx(8), -8], [mx(23), -8], [mx(-13), 40], [mx(-5), 6], [mx(-23), 6]]));
 }
 
 const glyphScale = (p: number) => Math.max(0.001, EASES.spring(p));
