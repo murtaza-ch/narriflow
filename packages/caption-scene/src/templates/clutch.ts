@@ -132,7 +132,7 @@ const RAY = { angles: [-86, -50, -14], r0: 0.62, len: 0.34, th: 0.07, shadow: 0.
 /** The fan swung toward the free side, tried in order when the sample's fan is blocked (mirrored right to left). */
 const SWUNG_FANS = [[-50, -14, 22], [-14, 22, 58]] as const;
 /** A key word ending a sentence or clause takes the underline (a burst would read "FINE.!"); "?" and "!" keep the burst. */
-const CLOSES = /[.,:;…।॥۔]["'”’»)\]]*$/u;
+const CLOSES = /[.,:;…।॥۔،؛。．、，；：]["'”’»)\]」』]*$/u;
 /** The spring's largest value (`EASES.spring` peaks near 1.135). */
 const SPRING_MAX = 1.14;
 /** The most a burst's "!" may push its row down, a share of the key word's size; more takes the underline. */

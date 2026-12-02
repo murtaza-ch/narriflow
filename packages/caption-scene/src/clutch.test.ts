@@ -434,13 +434,19 @@ describe("clutch burst", () => {
       const built = clutchProgram.build(input(lines, { measure: fakeMeasure })).pieces;
       for (const cue of lines) {
         for (const [w, word] of cue.words.entries()) {
-          if (word.role !== "hero" || !/[.,:;…।॥۔]["'”’»)\]]*$/u.test(word.text)) continue;
+          if (word.role !== "hero" || !/[.,:;…।॥۔،؛。．、，；：]["'”’»)\]」』]*$/u.test(word.text)) continue;
           closing++;
           expect(built.some((piece) => piece.id === `clutch:${cue.index}:w${w}bang`), `"${word.text}" in cue ${cue.index}`).toBe(false);
         }
       }
     }
     expect(closing).toBeGreaterThan(5);
+    // Urdu and CJK clause marks close a clause too: "ہوتی،" takes the underline, not "ہوتی، !".
+    for (const [line, language] of [["یہ:m ہوتی،:h@600", "ur"], ["我们:m 走吧。:h@600", "zh"]] as const) {
+      const { cues, pieces } = build([line], language);
+      const hero = cues[0]?.words.findIndex((word) => word.role === "hero") ?? -1;
+      expect(pieces.some((piece) => piece.id === `clutch:0:w${hero}bang`), line).toBe(false);
+    }
   });
 
   test("the \"!\" stands clear of its key word's turned outline, so its dot always shows", () => {
