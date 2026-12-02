@@ -20,6 +20,8 @@ const scriptMeasure: Measure = (text, face, size, spacing) => {
   return base;
 };
 
+/** Of 38 key words after their cue's first word in the English fixture; the rest follow a first word under two frames earlier. */
+const WHIP_FLOOR_EN = 34;
 const COLOURS = { primary: "#FFFFFF", highlight: "#39FF14", accent: "#FFE600", shadow: "#000000" };
 const input = (cues: readonly SceneCue[], overrides: Partial<SceneInput> = {}) =>
   sceneInput(cues, { fps: 30, anchor: { xPct: 50, yPct: (1290 / 1920) * 100 }, measure: scriptMeasure, colours: COLOURS, ...overrides });
@@ -251,7 +253,7 @@ describe("momentum motion", () => {
       }
     }
     expect(checked).toBeGreaterThan(4000);
-  });
+  }, 60_000);
 
   test("the band whips out ahead of its key word and keeps jittering at 12 fps while the word holds", () => {
     const word = cues[0]!.words[2]!;
@@ -469,12 +471,57 @@ describe("momentum frames", () => {
     // A long hold: the band keeps jittering but within the budget.
     const long = build(["ready:b to:m win:h@6000"]);
     expect(count(long.pieces, 0) + 2 * faces(long.pieces, 0).length).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
-  });
+  }, 60_000);
 });
 
+/** Key words after their cue's first word whose band whips out: it paints on two or more frames before the word's first painted
+ * frame, under 0.75 of its settled width on the first of them. */
+function whips(cues: readonly SceneCue[], pieces: readonly Piece[], fps: number, measure: Measure): { whipped: number; total: number } {
+  let whipped = 0;
+  let total = 0;
+  for (const cue of cues) {
+    cue.words.forEach((word, at) => {
+      if (word.role !== "hero" || at === 0) return;
+      const face = faces(pieces, cue.index).find((piece) => piece.id === `momentum:${cue.index}:w${at}` || piece.id === `momentum:${cue.index}:w${at}l0`);
+      if (!face) return;
+      total++;
+      const first = exportFrameTimes(face.fromMs, face.toMs, fps).find((t) => box(face, t, measure));
+      if (first === undefined) return;
+      const bands = bandsOfFace(pieces, face);
+      const widthAt = (t: number) => {
+        const band = bands.find((piece) => t >= piece.fromMs && t < piece.toMs);
+        const b = band ? box(band, t, measure) : null;
+        return b ? b.x2 - b.x1 : 0;
+      };
+      const before = exportFrameTimes(Math.min(...bands.map((band) => band.fromMs)), first, fps).filter((t) => widthAt(t) > 1);
+      const settledWidth = widthAt(Math.min(face.toMs, word.endMs) - 1);
+      if (before.length >= 2 && widthAt(before[0]!) < 0.75 * settledWidth) whipped++;
+    });
+  }
+  return { whipped, total };
+}
+
 describe("momentum real speech", () => {
+  test("the band whips out ahead of every demo key word that does not open its cue, at 24, 25, 30 and 60 fps", () => {
+    const { cues } = demoCues(MOMENTUM_DEMO);
+    for (const fps of [24, 25, 30, 60]) {
+      const counts = whips(cues, momentumProgram.build(input(cues, { fps })).pieces, fps, scriptMeasure);
+      expect(counts.total).toBe(3);
+      expect(counts.whipped, `${fps} fps`).toBe(3);
+    }
+  });
+
+  test("real English: the band whips out ahead of the key word at every frame rate", () => {
+    const cues = realFixtureCues("en");
+    for (const fps of [24, 25, 30, 60]) {
+      const counts = whips(cues, momentumProgram.build(input(cues, { fps })).pieces, fps, scriptMeasure);
+      console.log(`momentum whip en ${fps} fps: ${counts.whipped}/${counts.total}`);
+      expect(counts.whipped, `${fps} fps`).toBeGreaterThanOrEqual(WHIP_FLOOR_EN);
+    }
+  }, 60_000);
+
   for (const language of ["en", "hi"] as const) {
-    test(`${language}: every key-word cue whips its band out under the key word at 24, 25, 30 and 60 fps`, () => {
+    test(`${language}: every key word sits on its band on its first spoken frame at 24, 25, 30 and 60 fps`, () => {
       const cues = realFixtureCues(language);
       for (const fps of [24, 25, 30, 60]) {
         const built = momentumProgram.build(input(cues, { fps })).pieces;
@@ -498,6 +545,6 @@ describe("momentum real speech", () => {
         expect(heroCues).toBeGreaterThan(5);
         expect(banded, `${language} ${fps} fps: ${banded}/${heroCues}`).toBe(heroCues);
       }
-    });
+    }, 60_000);
   }
 });

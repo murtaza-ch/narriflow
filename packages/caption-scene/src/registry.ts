@@ -107,7 +107,7 @@ import { CLUTCH_CAPABILITIES, CLUTCH_DEMO, clutchProgram } from "./templates/clu
 import { MOMENTUM_CAPABILITIES, MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
 import { SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
 import { HEADSHOT_DEMO, headshotProgram } from "./templates/headshot";
-import { BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
+import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
 import { RIFT_DEMO, riftProgram } from "./templates/rift";
 import { OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
 import { ALLOY_DEMO, alloyProgram } from "./templates/alloy";
@@ -226,7 +226,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   momentum: { program: momentumProgram, demo: MOMENTUM_DEMO, capabilities: MOMENTUM_CAPABILITIES },
   scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO },
   headshot: { program: headshotProgram, demo: HEADSHOT_DEMO },
-  bitmap: { program: bitmapProgram, demo: BITMAP_DEMO },
+  bitmap: { program: bitmapProgram, demo: BITMAP_DEMO, capabilities: BITMAP_CAPABILITIES },
   rift: { program: riftProgram, demo: RIFT_DEMO },
   overdrive: { program: overdriveProgram, demo: OVERDRIVE_DEMO },
   alloy: { program: alloyProgram, demo: ALLOY_DEMO },

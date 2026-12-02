@@ -33,10 +33,12 @@ import { galleryScene } from "./gallery-layout";
  *   and fewer while the cue's parts, with the text, look and band layers each always costs, would pass the 150-layer budget: a
  *   pathological token then shrinks to keep all its text). A joined script never breaks, it shrinks. Right-to-left rows run right
  *   to left (the frame and the band are symmetric). The capitals go through the language's upper case, or the user's case.
- * - **The band covers the key word on every frame it shows.** It whips out 140 ms before the word is spoken (from the cue's
- *   first frame when the word opens the cue, then settling from 90%), and from the word's first frame its scale never drops
- *   below what keeps the word's whole punched ink on its solid core. The punch is as large as the chevrons allow (up to the
- *   sample's 1.2), so the band at its widest still clears the inner chevrons. The band's height follows the word's measured
+ * - **The band covers the key word on every frame it shows.** It whips out at least 140 ms before the word is spoken and on at
+ *   least two painted frames before the word's first, at 24, 25, 30 and 60 fps (the sample's 140 ms lead held two frames only at
+ *   30 fps); a key word that opens its cue has no room and gets its band with it. From the word's first frame the band's scale
+ *   never drops below what keeps the word's whole punched ink on its solid core. The key word punches from the sample's 1.2
+ *   (as far as the chevrons allow, and at most 1.14 on its first spoken frame); while it is enlarged the band's steps shorten
+ *   their overhang, so the band is never wider than at rest and still clears the inner chevrons. The band's height follows the word's measured
  *   ink, its overhang, padding and peaks scale with the word's size.
  * - **Jitter on painted frames.** Each 12 fps redraw is its own piece, its steps moved onto export frames and merged so every
  *   step paints at least two frames at 24, 25, 30 and 60 fps (a one-frame step would be dropped and leave dark ink on the
@@ -141,6 +143,9 @@ const BAND_LAYERS = 2;
 const CHEVRON_LAYERS = 6;
 /** The largest scale a word may have on its first spoken frame (finding 16: within 0.85 to 1.15 of rest, a margin kept). */
 const ONSET_SCALE = 1.14;
+/** While the key word punches, the band's steps shorten their overhang (never under this share of its size) so the band at the
+ * punch is no wider than at rest: the key word punches as hard as the sample's 1.2 and the band still clears the chevrons. */
+const PUNCH_OVERHANG = 0.1;
 
 const HERO_FACE = "#0A0A0C";
 const EDGE = "#0B0B14";
@@ -422,7 +427,9 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
         i < inRow.length - 1 ? gap / 2 - 2 : reach + (p.x - p.halfW),
         reach - (Math.abs(p.x) + p.halfW),
       );
-      p.punch = Math.max(1, Math.min(p.cap.hero ? HERO_PUNCH : PUNCH, 1 + Math.max(0, room) / p.halfW));
+      const reachHalf = p.halfW + Math.max(0, room);
+      const heroHalf = p.halfW - (p.cap.overhang - PUNCH_OVERHANG) * p.cap.size;
+      p.punch = Math.max(1, p.cap.hero && !bandHidden ? Math.min(HERO_PUNCH, reachHalf / heroHalf) : Math.min(p.cap.hero ? HERO_PUNCH : PUNCH, reachHalf / p.halfW));
     });
     placed.push(...inRow);
   });
@@ -537,14 +544,21 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
   // budget (at most BAND_STEPS steps a cue) is shared by the bands in proportion to how long they show.
   const spare = Math.max(0, Math.floor((SCENE_PIECE_BUDGET - mandatory(chosen.caps) - CHEVRON_LAYERS) / BAND_LAYERS));
   const extraSteps = Math.min(spare, Math.max(0, BAND_STEPS - bands.length));
+  // The whip is planned on the export grid: it starts no later than 140 ms before the onset and half a frame before the second
+  // painted frame ahead of the word's first, so it shows on at least two frames at any rate (about 0.6 then 0.95 wide), clamped
+  // to the cue's window. With fewer than two frames of room the band appears with its word.
+  const frameMs = 1000 / fps;
   const plans = bands.map((band) => {
     const word = words[band.p.cap.word]!;
-    const whipFrom = Math.max(windowFrom, word.startMs - WHIP_LEAD);
-    const first = paintedFrameCount(whipFrom, band.heroFrom, fps) < 2;
-    return { band, bf: first ? band.heroFrom : whipFrom, first };
+    const wordFrame = exportFrameAtOrAfter(band.heroFrom, fps);
+    const f1 = exportFrameAtOrAfter(wordFrame - 2 * frameMs - 1, fps);
+    const whipStart = Math.min(word.startMs - WHIP_LEAD, f1 - frameMs / 2);
+    const bf = Math.max(windowFrom, whipStart);
+    const first = paintedFrameCount(bf, band.heroFrom, fps) < 2;
+    return { band, bf: first ? band.heroFrom : bf, first, whipStart, whipMs: wordFrame - whipStart + frameMs };
   });
   const totalSpan = plans.reduce((sum, plan) => sum + Math.max(1, to - plan.bf), 0);
-  for (const { band, bf, first } of plans) {
+  for (const { band, bf, first, whipStart, whipMs } of plans) {
     const allow = 1 + Math.floor((extraSteps * Math.max(1, to - bf)) / totalSpan);
     const stride = Math.max(1, Math.ceil((to - bf) / JITTER_MS / allow));
     const { p, heroFrom } = band;
@@ -559,11 +573,11 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     const coverX = halfInkX / hw;
     const coverY = halfInkY / core;
     const hs = (t: number) => kf(t, band.scaleFrames);
-    const whipX = (t: number) => (first ? lerp(0.9, 1, EASES.outExpo(prog(t, bf, 150))) : EASES.outExpo(prog(t, bf, 210)));
-    const whipY = (t: number) => (first ? lerp(0.9, 1, EASES.outExpo(prog(t, bf, 110))) : lerp(0.15, 1, EASES.outExpo(prog(t, bf, 150))));
+    const whipX = (t: number) => (first ? 1 : EASES.outExpo(prog(t, whipStart, whipMs)));
+    const whipY = (t: number) => (first ? 1 : lerp(0.15, 1, EASES.outExpo(prog(t, whipStart, whipMs - frameMs))));
     const sx = (t: number) => (t < heroFrom ? Math.max(0.001, whipX(t)) : hs(t) * Math.max(whipX(t), coverX));
     const sy = (t: number) => (t < heroFrom ? Math.max(0.05, whipY(t)) : hs(t) * Math.max(whipY(t), coverY));
-    const edges = [bf, heroFrom, bf + 110, bf + 150, bf + 210, ...band.scaleFrames.map((frame) => frame[0]), exitAt, to];
+    const edges = [bf, heroFrom, whipStart + whipMs - frameMs, whipStart + whipMs, ...band.scaleFrames.map((frame) => frame[0]), exitAt, to];
     const sampled = (fn: (t: number) => number) => {
       const after = sampleFrames(fn, edges, 0.004, { range: [heroFrom, to], simplify: true });
       if (heroFrom <= bf) return after;
@@ -572,9 +586,15 @@ export const momentumProgram = galleryScene("momentum", 1290, (ctx) => {
     };
     const track: Track = { x: [[bf, x]], y: [[bf, y]], sx: sampled(sx), sy: sampled(sy), o: fadeFrames(bf) };
     const shadow: Shadow = { dx: BAND_DROP.dx * size * ku, dy: BAND_DROP.dy * size * ku, blur: 0, colour: waveShadow, alpha: 1 };
-    const pathAt = (f: number) => scalePath(bandPath(hw, core, overhang, size, f), ku);
+    /** A step's overhang: shortened while the word is punched so the band is never wider than at rest. */
+    const overhangFor = (a: number, b: number) => {
+      if (b <= heroFrom) return overhang;
+      const largest = hs(Math.max(a, heroFrom));
+      return Math.max(PUNCH_OVERHANG * size, Math.min(overhang, (hw + overhang) / largest - hw));
+    };
+    const pathAt = (f: number, reach = overhang) => scalePath(bandPath(hw, core, reach, size, f), ku);
     const bandPiece = (id: string, fromMs: number, toMs: number, f: number, own: Track): ShapePiece => ({
-      id, kind: "shape", element: element("band"), z: 2, fromMs, toMs, path: pathAt(f), fill: { colour: wave }, shadows: [shadow], track: own,
+      id, kind: "shape", element: element("band"), z: 2, fromMs, toMs, path: pathAt(f, overhangFor(fromMs, toMs)), fill: { colour: wave }, shadows: [shadow], track: own,
     });
     const wordId = cap.parts > 1 ? `w${cap.word}l` : `w${cap.word}`;
     if (paintedFrameCount(bf, to, fps) < 2) {

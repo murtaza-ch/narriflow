@@ -105,6 +105,7 @@ export const MOMENTS: Record<string, number[]> = {
   controller: [220, 743, 1750, 3852, 4050, 6300, 7250],
   momentum: [467, 1000, 1667, 1850, 3100, 3767, 5850],
   arcade: [30, 480, 751, 1081, 2457, 4781, 6900],
+  bitmap: [167, 867, 1133, 1700, 2767, 3000, 6600],
 };
 
 const out = new URL("../../../.scratch/motion-captions/out/final", import.meta.url).pathname;
