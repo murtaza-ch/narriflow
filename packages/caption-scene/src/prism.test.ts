@@ -186,6 +186,43 @@ describe("prism layout", () => {
     expect(evaluatePiece(hero, hero.fromMs).ry).toBeLessThan(-10);
   });
 
+  test("in mixed cues each word turns and trails by its own script: English and numbers in Urdu keep the left to right swing", () => {
+    const urdu = build(["یہ:m Studio:h@600 18:b بہت:b", "میں:m iPhone:b 18:b Pro:b دیکھا:h@600"], "ur");
+    const english = build(["this:m is:b بہت:h@600 good:b"], "en");
+    /** The first painted turn and the rim trail's widest kick, with its sign. */
+    const swing = (pieces: readonly Piece[], cue: number, w: number) => {
+      const face = byId(pieces, `prism:${cue}:w${w}`);
+      const navy = byId(pieces, `prism:${cue}:w${w}n`);
+      const frames = exportFrameTimes(face.fromMs, face.toMs, 30);
+      const kicks = frames.map((t) => evaluatePiece(navy, t).x - evaluatePiece(face, t).x);
+      const widest = kicks.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0);
+      return { ry: evaluatePiece(face, frames[0]!).ry, kick: widest };
+    };
+    const ltr = [[urdu, 0, 1], [urdu, 0, 2], [urdu, 1, 1], [urdu, 1, 2], [urdu, 1, 3], [english, 0, 0], [english, 0, 3]] as const;
+    const rtl = [[urdu, 0, 0], [urdu, 0, 3], [urdu, 1, 0], [urdu, 1, 4], [english, 0, 2]] as const;
+    for (const [built, cue, w] of ltr) {
+      const { ry, kick } = swing(built.pieces, cue, w);
+      expect(ry, `prism:${cue}:w${w} turns its left side near`).toBeGreaterThan(0);
+      expect(kick, `prism:${cue}:w${w} trails right`).toBeGreaterThan(0);
+    }
+    for (const [built, cue, w] of rtl) {
+      const { ry, kick } = swing(built.pieces, cue, w);
+      expect(ry, `prism:${cue}:w${w} turns its right side near`).toBeLessThan(0);
+      expect(kick, `prism:${cue}:w${w} trails left`).toBeLessThan(0);
+    }
+    expect(swing(urdu.pieces, 0, 1).ry).toBeGreaterThan(10);
+    // The footprints the planner reserves follow the same sides: nothing touches on any frame, at 24/30/60 fps.
+    for (const fps of [24, 30, 60]) {
+      for (const [lines, language] of [[["یہ:m Studio:h@600 18:b بہت:b", "میں:m iPhone:b 18:b Pro:b دیکھا:h@600"], "ur"], [["this:m is:b بہت:h@600 good:b"], "en"]] as const) {
+        const { cues, pieces } = build(lines, language, { fps });
+        for (const cue of cues) {
+          const own = pieces.filter((piece) => cueOf(piece) === cue.index);
+          for (const t of exportFrameTimes(Math.min(...own.map((p) => p.fromMs)), Math.max(...own.map((p) => p.toMs)), fps)) checkAt(pieces, cue.index, t);
+        }
+      }
+    }
+  });
+
   test("mixed Latin and digits, accented Latin (NFC and NFD alike) and the edge demos stay apart inside the band", () => {
     const { cues, pieces } = build(["we:m shipped:b 384:b episodes:h@420", "café:b crème:b brûlée:h@400 déjà:b"]);
     for (const cue of cues) checkCue(pieces, cue);

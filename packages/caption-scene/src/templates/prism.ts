@@ -1,5 +1,5 @@
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
-import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, toCaptionUpperCase } from "@narriflow/validators";
+import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta, textDirection, toCaptionUpperCase } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, prog } from "../ease";
 import { exportFrameAfter, exportFrameAtOrAfter, paintedFrameCount, sceneSampleRate } from "../frame-grid";
@@ -46,7 +46,8 @@ import { galleryScene } from "./gallery-layout";
  *   floor (72 / 60 px; a key word stays whole down to 72 px, so real long key words such as ACCIDENTALLY or ORIENTATIONS
  *   never break, and a word that still must breaks into parts at up to 120 px); below it a Latin, Greek,
  *   Cyrillic or CJK word breaks at grapheme clusters into the fewest even parts, one row each (at most 8); a joined script never
- *   breaks, it shrinks. Right to left, rows run right to left and the swing mirrors (the reading start is the near side). Only
+ *   breaks, it shrinks. Right to left, rows run right to left; each word turns and trails by its own script (an Arabic-script word mirrors, an
+ *   English word or a number in an Urdu cue does not), so its reading start is always the near side. Only
  *   Latin, Greek, Cyrillic and digits lean: fallback faces place their marks differently under shear in libass and the Studio.
  * - **Outline locked.** The navy hairline is the face's outline and the edge every colour is checked against; a user outline
  *   would replace it on the face only and set the mint face straight onto the ivory rim. The shadow stays open.
@@ -206,7 +207,8 @@ export const prismProgram = galleryScene("prism", 1290, (ctx) => {
   const { space, fps, input } = ctx;
   const words = cue.words;
   const rtl = cueDirection(cue) === "rtl";
-  const dir = rtl ? -1 : 1;
+  /** The side a word turns and trails to: its own script's (a number reads left to right), not the cue's. */
+  const dirOf = (text: string) => (textDirection(text, "ltr") === "rtl" ? -1 : 1);
 
   // Colours as received, each at 3:1 on the navy edge, else the style's own.
   const defaults = captionSceneMeta("prism").colours;
@@ -251,6 +253,7 @@ export const prismProgram = galleryScene("prism", 1290, (ctx) => {
    * throughout: the sample's camera scales with the canvas, so it is `persp` sample px at any size. */
   const poseQuad = (it: Pick<Item, "text" | "kind" | "size" | "adv" | "inkTop" | "inkBottom">, dt: number): readonly Pt[] => {
     const hero = it.kind === "hero";
+    const dir = dirOf(it.text);
     const quad = prismQuad(restLocal(it), punch(hero, dt), leans(it.text) ? SHEAR : 0, dir * prismAngle(hero, dt), (hero ? HERO_TURN : WORD_TURN).persp);
     const shift = dir * trail(hero, dt, RIM_LAG[2][0], RIM_LAG[2][1]);
     const h = lift(it);
@@ -508,6 +511,7 @@ export const prismProgram = galleryScene("prism", 1290, (ctx) => {
     const py = oy + (at.y - lift(it)) * pu;
     const lean = leans(it.text) ? SHEAR : 0;
     const persp = turn.persp * pu;
+    const dir = dirOf(it.text);
     const { from, t0 } = timingAt(pu)[it.word]!;
     const oneFrame = paintedFrameCount(from, to, fps) < 2;
     const end = Math.min(t0 + turn.ms, to);
