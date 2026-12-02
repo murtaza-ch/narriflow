@@ -105,7 +105,7 @@ import { CONTROLLER_CAPABILITIES, CONTROLLER_DEMO, controllerProgram } from "./t
 import { ARCADE_CAPABILITIES, ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
 import { CLUTCH_CAPABILITIES, CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
 import { MOMENTUM_CAPABILITIES, MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
-import { SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
+import { SCOREBOARD_CAPABILITIES, SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
 import { HEADSHOT_CAPABILITIES, HEADSHOT_DEMO, headshotProgram } from "./templates/headshot";
 import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
 import { RIFT_DEMO, riftProgram } from "./templates/rift";
@@ -224,7 +224,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   arcade: { program: arcadeProgram, demo: ARCADE_DEMO, capabilities: ARCADE_CAPABILITIES },
   clutch: { program: clutchProgram, demo: CLUTCH_DEMO, capabilities: CLUTCH_CAPABILITIES },
   momentum: { program: momentumProgram, demo: MOMENTUM_DEMO, capabilities: MOMENTUM_CAPABILITIES },
-  scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO },
+  scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO, capabilities: SCOREBOARD_CAPABILITIES },
   headshot: { program: headshotProgram, demo: HEADSHOT_DEMO, capabilities: HEADSHOT_CAPABILITIES },
   bitmap: { program: bitmapProgram, demo: BITMAP_DEMO, capabilities: BITMAP_CAPABILITIES },
   rift: { program: riftProgram, demo: RIFT_DEMO },

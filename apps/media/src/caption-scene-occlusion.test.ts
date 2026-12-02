@@ -53,6 +53,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "controller",
   "momentum",
   "arcade",
+  "scoreboard",
   "headshot",
   "bitmap",
 ];
