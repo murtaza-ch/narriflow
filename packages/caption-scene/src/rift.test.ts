@@ -69,6 +69,23 @@ function checkAt(pieces: readonly Piece[], cue: number, t: number, safe: Box = {
 const checkCue = (pieces: readonly Piece[], cue: SceneCue, safe?: Box, measure?: Measure) => checkAt(pieces, cue.index, settled(cue), safe, measure);
 
 describe("rift layout", () => {
+  test("an everyday long key word stays whole: it shrinks to 96 px before it breaks", () => {
+    for (const line of ["it:m got:b UNPLUGGED.:h@560", "it:m was:b ACCIDENTALLY:h@560", "my:m GRADUATION.:h@560"]) {
+      const { cues, pieces } = build([line]);
+      const hero = cues[0]!.words.findIndex((word) => word.role === "hero");
+      const parts = pieces.filter((piece): piece is TextPiece => piece.kind === "text" && new RegExp(`^rift:0:w${hero}(l\\d+)?$`).test(piece.id));
+      expect(parts.map((piece) => piece.id), line).toEqual([`rift:0:w${hero}`]);
+      expect(parts[0]!.sizePx, line).toBeGreaterThanOrEqual(96);
+    }
+    // Real speech: no key word is drawn in parts.
+    const cues = realFixtureCues("en");
+    const built = riftProgram.build(input(cues)).pieces;
+    const brokenHeroes = cues.flatMap((cue) =>
+      cue.words.flatMap((word, w) => (word.role === "hero" && built.some((piece) => piece.id === `rift:${cue.index}:w${w}l1`) ? [word.text] : [])),
+    );
+    expect(brokenHeroes).toEqual([]);
+  });
+
   test("a key word has its own row at up to 210 px; the words before stack above and after below at 94 px", () => {
     const { cues, pieces } = build(["I:m almost:b RAGE:h@560 quit:b", "one:m more:b RUN:h@560"]);
     const at = (cue: number, w: number) => box(byId(pieces, `rift:${cue}:w${w}`), settled(cues[cue]!))!;

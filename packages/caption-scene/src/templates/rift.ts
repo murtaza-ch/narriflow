@@ -21,7 +21,7 @@ import { galleryScene } from "./gallery-layout";
  * - **Rows from the words.** The sample's break search (fewest rows of at most 820 px, then the most even) is the shared
  *   balanced wrap over measured advances. A cue without a key word sets its words at 122 px, stepping down to 0.86 and 0.74
  *   of it only when it would need more than three rows. In a cue with a key word, the first key word has a row of its own at
- *   up to 210 px (the largest that fits 800 px, floor 120); the words before it stack above and the words after it below at
+ *   up to 210 px (the largest that fits 800 px; it stays whole down to 96 px); the words before it stack above and the words after it below at
  *   94 px. Other key words sit in those rows at 94 px, as in the sample. Rows stack as the sample's line-height-1 boxes do
  *   (Russo One's caps sit 0.12 em under the box top and 0.18 em above its bottom) with the sample's gaps, and a box grows to
  *   any taller measured ink (Devanagari, Nastaliq, a descending Q) plus the rim and drop, so rows never meet.
@@ -38,7 +38,7 @@ import { galleryScene } from "./gallery-layout";
  *   readable word is never painted over; only the part that kicks past the letters shows. The colour copies split 12, 10 and
  *   8 px with the steps, then settle to the 5 px edge by 220 ms (at once when the steps run past that, at 24/25 fps).
  * - **Long words and other scripts.** Text is capitalised for the cue's language and composed (NFC). A word too wide shrinks to
- *   a floor (72 / 60 / 120 px); below it a Latin, Greek, Cyrillic or CJK word breaks at grapheme clusters into the fewest even
+ *   a floor (72 / 60 / 96 px; a key word that still has to break sets its parts at up to 120 px); below it a Latin, Greek, Cyrillic or CJK word breaks at grapheme clusters into the fewest even
  *   parts, one row each (at most 8); a joined script never breaks, it shrinks. A broken key word tears on every part. Right to
  *   left, rows run right to left (the shared bidi order); the registration edge keeps cyan on the left, red on the right, as a
  *   misprint has no reading direction.
@@ -72,6 +72,8 @@ const SUPPORT = 94;
 const SUPPORT_FLOOR = 60;
 const HERO_MAX = 210;
 const HERO_FLOOR = 120;
+/** A key word stays whole down to this size; a word that still has to break sets its parts at up to HERO_FLOOR. */
+const HERO_WHOLE = 96;
 const SCALES = [1, 0.86, 0.74] as const;
 /** Widest text row and widest key word (advance), sample px. */
 const MAX_ROW = 820;
@@ -208,7 +210,7 @@ export const riftProgram = galleryScene("rift", 1290, (ctx) => {
     return { word: w, part, parts, text, kind, size, adv: (m.advance * size) / 100, inkTop: (m.inkTop * size) / 100, inkBottom: (m.inkBottom * size) / 100 };
   };
   /** A word at `base` whose advance must fit `room` (its reach both sides inside `lane`): shrunk to its floor, then broken. */
-  const itemsOf = (w: number, kind: Kind, base: number, floor: number, room: number, cap: number): Item[] => {
+  const itemsOf = (w: number, kind: Kind, base: number, floor: number, room: number, cap: number, partTop = floor): Item[] => {
     const text = texts[w]!;
     const limitAt = (size: number) => Math.min(room, laneWidth - 8 - 2 * reachOf(kind, size));
     const fits = (pieces: readonly string[], size: number) => Math.max(...pieces.map((p) => metric(p).advance)) * size / 100 <= limitAt(size);
@@ -226,8 +228,8 @@ export const riftProgram = galleryScene("rift", 1290, (ctx) => {
     if (fits([text], base)) return [make(w, 0, 1, text, kind, base)];
     const shrunk = largest([text], base);
     if (shrunk >= floor || !BREAKABLE.test(text) || captionTextClusters(text).length < 2) return [make(w, 0, 1, text, kind, shrunk)];
-    const pieces = chunks(text, (limitAt(floor) * 100) / floor, cap);
-    const size = largest(pieces, Math.min(base, floor));
+    const pieces = chunks(text, (limitAt(partTop) * 100) / partTop, cap);
+    const size = largest(pieces, Math.max(Math.min(base, floor), partTop));
     return pieces.map((piece, part) => make(w, part, pieces.length, piece, kind, size));
   };
 
@@ -262,8 +264,8 @@ export const riftProgram = galleryScene("rift", 1290, (ctx) => {
     run(words.slice(0, target).map((_, w) => w), "support", SUPPORT, SUPPORT_FLOOR);
     let heroFs = HERO_MAX;
     const heroLimit = (size: number) => Math.min(MAX_HERO, laneWidth - 8 - 2 * reachOf("hero", size));
-    while (heroFs > HERO_FLOOR && (metric(texts[target]!).advance * heroFs) / 100 > heroLimit(heroFs)) heroFs -= 6;
-    const hero = itemsOf(target, "hero", Math.max(HERO_FLOOR, heroFs), HERO_FLOOR, MAX_HERO, cap);
+    while (heroFs > HERO_WHOLE && (metric(texts[target]!).advance * heroFs) / 100 > heroLimit(heroFs)) heroFs -= 6;
+    const hero = itemsOf(target, "hero", Math.max(HERO_WHOLE, heroFs), HERO_WHOLE, MAX_HERO, cap, HERO_FLOOR);
     items.push(...hero);
     for (const it of hero) rows.push([it]);
     run(words.slice(target + 1).map((_, k) => target + 1 + k), "support", SUPPORT, SUPPORT_FLOOR);
