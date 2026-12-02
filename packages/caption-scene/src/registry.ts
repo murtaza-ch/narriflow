@@ -111,9 +111,9 @@ import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram } from "./templates/bit
 import { RIFT_CAPABILITIES, RIFT_DEMO, riftProgram } from "./templates/rift";
 import { OVERDRIVE_CAPABILITIES, OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
 import { ALLOY_CAPABILITIES, ALLOY_DEMO, alloyProgram } from "./templates/alloy";
-import { POPOUT_DEMO, popoutProgram } from "./templates/popout";
+import { POPOUT_CAPABILITIES, POPOUT_DEMO, popoutProgram } from "./templates/popout";
 import { FILAMENT_CAPABILITIES, FILAMENT_DEMO, filamentProgram } from "./templates/filament";
-import { FRACTURE_CAPABILITIES, FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
+import { FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
 import { RUCKUS_DEMO, ruckusProgram } from "./templates/ruckus";
 import { PRISM_DEMO, prismProgram } from "./templates/prism";
 
@@ -230,9 +230,9 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   rift: { program: riftProgram, demo: RIFT_DEMO, capabilities: RIFT_CAPABILITIES },
   overdrive: { program: overdriveProgram, demo: OVERDRIVE_DEMO, capabilities: OVERDRIVE_CAPABILITIES },
   alloy: { program: alloyProgram, demo: ALLOY_DEMO, capabilities: ALLOY_CAPABILITIES },
-  popout: { program: popoutProgram, demo: POPOUT_DEMO },
+  popout: { program: popoutProgram, demo: POPOUT_DEMO, capabilities: POPOUT_CAPABILITIES },
   filament: { program: filamentProgram, demo: FILAMENT_DEMO, capabilities: FILAMENT_CAPABILITIES },
-  fracture: { program: fractureProgram, demo: FRACTURE_DEMO, capabilities: FRACTURE_CAPABILITIES },
+  fracture: { program: fractureProgram, demo: FRACTURE_DEMO },
   ruckus: { program: ruckusProgram, demo: RUCKUS_DEMO },
   prism: { program: prismProgram, demo: PRISM_DEMO },
 };
