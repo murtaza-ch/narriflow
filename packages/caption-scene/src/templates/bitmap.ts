@@ -23,8 +23,9 @@ import { galleryScene } from "./gallery-layout";
  *   (`bitmap-glyphs.ts`, generated from the vendored font) and builds the block drawings from them with the sample's rules
  *   (coverage thresholds, keep and noise odds, horizontal runs, a dark copy 4 px down and right). The block sizes are 8, 4 and
  *   2 font pixels (31, 15 and 8 px at the body size, the sample's 32, 16 and 8), so they scale with the type. A word with a
- *   letter the table lacks (a joined script, CJK, a rare symbol) or in a face the user swapped in has no pixels to converge on
- *   (noise over its ink box filled solid at the fine sizes, a white slab on the real Urdu clip), so it appears settled instead.
+ *   letter the table lacks (a joined script, CJK, a rare symbol) has no pixels to converge on (noise over its ink box filled
+ *   solid at the fine sizes, a white slab on the real Urdu clip), so it appears settled instead. The face is locked in the Scene
+ *   Look for the same reason: another face would resolve from Jersey's pixels into a silhouette that does not match.
  * - **The resolve on painted frames.** The sample's 35 ms drawings were under a frame at 24-30 fps. Here the word's lead (100 ms
  *   at most, never before the previous word's onset or the cue's window) is counted in export frames and every drawing holds
  *   two of them: three drawings at 60 fps, two at 30 fps (the coarse one held a frame longer under the fine one), one at 24 and
@@ -46,12 +47,15 @@ import { galleryScene } from "./gallery-layout";
  *   frames and 50 ms each from 140 ms after the onset; with under six frames left it appears whole, and a cue that would show it
  *   for under 167 ms (200 ms in a joined script) drops it. The gap to the icon grows (26 to 35 px) so the 1.3 step clears
  *   the key word's depth and shadow.
- * - **Piece budget.** A cue keeps its words and drops resolve drawings (coarse first) when it would pass 150 pieces with every
- *   Scene Look layer on. Words shrunk under their floor (pathological tokens) appear without a resolve.
+ * - **Piece budget.** A cue keeps every text cluster and stays within 150 layers under its worst Scene Look (outline without a
+ *   user shadow): it drops the coarse resolve drawings first, then the depth repeated on a broken key word's earlier parts, then
+ *   the icons, then all depth. Words shrunk under their floor (pathological tokens) appear without a resolve.
  *
  * Colours: primary on every face and drawing; highlight and accent are the near and far pink depth; the dark shadow and rim and
  * the cream icon are extra colours. Faces keep 3:1 on the dark shadow, each depth pink 3:1 on it and 1.5:1 apart from the
- * face, the icon 3:1 on its shadow; a pair that fails falls back to the style's own colours.
+ * face, the icon 3:1 on its shadow. A slot that fails takes the style's own colour (the far depth, failing that, the near pink);
+ * when nothing reads on the picked edge, the face, the edge and every slot start again from the style's own (picked slots that
+ * still read are kept).
  */
 
 export const BITMAP_DEMO: DemoScript = {
@@ -131,6 +135,8 @@ export const BITMAP_CAPABILITIES: SceneCapabilities = {
   elements: ELEMENTS.elements,
   colours: { primary: "Words", highlight: "Key word depth, near", accent: "Key word depth, far" },
   extraColours: [INK, CREAM],
+  // The resolve blocks are Jersey 15's own pixels: the pixel font is the design, and another face would resolve into a mismatched silhouette.
+  locks: ["faces"],
 };
 
 const ICONS = {
@@ -256,16 +262,20 @@ export const bitmapProgram = galleryScene(
     // Colours as drawn.
     const defaults = captionSceneMeta("bitmap").colours;
     const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
+    // The whole palette is checked as drawn, fallbacks included: on the picked face and edge each slot takes its picked colour or the
+    // style's own (the far depth, failing both, the near pink: a one-tone depth); when nothing reads on that edge, the face, the edge
+    // and every slot start again from the style's.
     const darkPicked = sceneColour(input, INK);
-    const facePairOk = reads(input.colours.primary, darkPicked);
-    const ink = facePairOk ? input.colours.primary : defaults.primary;
-    const dark = facePairOk ? darkPicked : INK.default;
-    const depthColour = (picked: string, own: string) => (reads(picked, dark) && captionColourContrast(picked, ink) >= 1.5 ? picked : own);
-    const near = depthColour(input.colours.highlight, defaults.highlight);
-    const far = depthColour(input.colours.accent, defaults.accent);
     const creamPicked = sceneColour(input, CREAM);
-    const cream = reads(creamPicked, dark) ? creamPicked : CREAM.default;
-    const ownFace = !input.faces?.text?.upload && (input.faces?.text?.face ?? FACE) === FACE;
+    const paletteOn = (ink: string, dark: string) => {
+      const depthOk = (colour: string) => reads(colour, dark) && captionColourContrast(colour, ink) >= 1.5;
+      const slot = (ok: (colour: string) => boolean, ...candidates: (string | null)[]) => candidates.find((colour): colour is string => colour !== null && ok(colour)) ?? null;
+      const near = slot(depthOk, input.colours.highlight, defaults.highlight);
+      const far = slot(depthOk, input.colours.accent, defaults.accent, near);
+      const cream = slot((colour) => reads(colour, dark), creamPicked, CREAM.default);
+      return reads(ink, dark) && near && far && cream ? { ink, dark, near, far, cream } : null;
+    };
+    const { ink, dark, near, far, cream } = paletteOn(input.colours.primary, darkPicked) ?? paletteOn(defaults.primary, INK.default)!;
     const hidden = (id: "blocks" | "depth" | "icon") => ELEMENTS.hidden(input, id);
 
     // Measurements per 100 sample px.
@@ -356,6 +366,25 @@ export const bitmapProgram = galleryScene(
     let parts = plan(partCap);
     while (partCap > 1 && parts.length > MAX_TOTAL_PARTS) parts = plan(--partCap);
 
+    // Budget against the worst Scene Look (outline without a user shadow: the face's own shadow becomes a shade piece beside the
+    // outline copy), counting each `shadows` entry: a body face 3 layers, a key word face with its rim 4, its depth 3, an icon 2,
+    // a resolve drawing 2. Over 150, drop in turn the coarse resolve drawings, the depth repeated on a broken key word's earlier
+    // parts, the icons, then all depth (20 parts at 4 layers stay inside). Every text cluster is kept.
+    const lastPart = (part: Part) => part.part === part.parts - 1;
+    const drawable = (part: Part) => !part.squeezed && captionTextClusters(part.text).every((text) => glyphOf(text) !== null);
+    const resolving = parts.filter(drawable).length;
+    const cost = (stages: number, depth: "all" | "last" | "none", icons: boolean) =>
+      parts.reduce((sum, part) => {
+        if (!part.hero) return sum + 3;
+        const deep = depth === "all" || (depth === "last" && lastPart(part));
+        return sum + 4 + (deep ? 3 : 0) + (icons && lastPart(part) ? 2 : 0);
+      }, 0) + resolving * 2 * stages;
+    let maxStages = 3;
+    while (maxStages > 0 && cost(maxStages, "all", true) > BUDGET) maxStages--;
+    const depthPlan: "all" | "last" | "none" = cost(0, "all", true) <= BUDGET ? "all" : cost(0, "last", true) <= BUDGET ? "last" : cost(0, "last", false) <= BUDGET ? "last" : "none";
+    const iconsOn = !hidden("icon") && cost(0, depthPlan, true) <= BUDGET;
+    if (hidden("blocks")) maxStages = 0;
+
     // Rows: every key word piece and every broken-word piece alone; body words in balanced rows between them.
     const rows: Part[][] = [];
     let run: Part[] = [];
@@ -391,8 +420,8 @@ export const bitmapProgram = galleryScene(
     rows.forEach((row, r) => {
       const { size, above, below } = metrics[r]!;
       const gap = WORD_GAP * size;
-      const last = row.length === 1 && row[0]!.hero && row[0]!.part === row[0]!.parts - 1;
-      const icon = last && !hidden("icon") ? iconRoom(row[0]!.size) : 0;
+      const last = row.length === 1 && row[0]!.hero && lastPart(row[0]!) && iconsOn;
+      const icon = last ? iconRoom(row[0]!.size) : 0;
       const width = row.reduce((sum, part) => sum + part.advance, 0) + gap * (row.length - 1) + icon;
       // One row is centred; more zigzag, the top row flush to the reading start.
       const startSide = rows.length === 1 ? null : (r % 2 === 0) !== rtl ? "left" : "right";
@@ -406,14 +435,6 @@ export const bitmapProgram = galleryScene(
       y += above + below + ROW_GAP;
     });
     cells.sort((a, b) => a.word - b.word || a.part - b.part);
-
-    // Budget: faces (and their shadow or rim), resolve drawings (two pieces each), key word depth and icon, and the look's
-    // outline copy and shade for every face. Resolve drawings go first, coarse ones first.
-    const fixed = cells.reduce((sum, cell) => sum + 2 + 2 + (cell.hero ? 3 + (cell.icon ? 2 : 0) : 0), 0);
-    let maxStages = 3;
-    const drawable = (cell: Part) => ownFace && !cell.squeezed && captionTextClusters(cell.text).every((text) => glyphOf(text) !== null);
-    while (maxStages > 0 && fixed + cells.filter(drawable).length * 2 * maxStages > BUDGET) maxStages--;
-    if (hidden("blocks")) maxStages = 0;
 
     // A cue's first word right after another cue opens on its finest drawing.
     const previous = input.cues[ctx.window.index - 1];
@@ -468,7 +489,7 @@ export const bitmapProgram = galleryScene(
 
       // The key word's dark rim, then its stepped pink depth.
       pieces.push(text("rim", 2, faceFrom, dark, 0, { shade: true, stroke: { widthPx: FATTEN * sizePx + RIM * u, colour: dark }, shadows: shadow(SHADOW) }));
-      if (!hidden("depth")) {
+      if (!hidden("depth") && (depthPlan === "all" || (depthPlan === "last" && lastPart(cell)))) {
         const onset = exportFrameAtOrAfter(Math.max(faceFrom, start), fps);
         const arrive = (delay: number) => exportFrameAtOrAfter(start + delay, fps);
         let a = arrive(DEPTH_AT[0]);
@@ -480,7 +501,7 @@ export const bitmapProgram = galleryScene(
           pieces.push(text("dB", 5, b, far, DEPTH[1], { copy: true, element: element("depth"), shadows: shadow(SHADOW) }));
         }
       }
-      if (cell.icon && !hidden("icon")) {
+      if (cell.icon) {
         const icon = iconTiming(Math.max(faceFrom, start), to, fps, showFor);
         if (icon) {
           const s = iconSize(size);

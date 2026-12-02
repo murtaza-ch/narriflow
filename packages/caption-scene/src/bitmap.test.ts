@@ -6,7 +6,8 @@ import type { SceneCue, SceneInput } from "./input";
 import { applySceneLook } from "./look";
 import { realFixtureCues } from "./readability-support";
 import { type Box, type Measure, type Piece, type ShapePiece, type TextPiece, evaluatePiece, pieceBounds, SCENE_PIECE_BUDGET } from "./scene";
-import { BITMAP_DEMO, bitmapProgram, resolvePlan } from "./templates/bitmap";
+import { buildCaptionScene } from "./registry";
+import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram, resolvePlan } from "./templates/bitmap";
 import { JERSEY15_PIXELS } from "./templates/bitmap-glyphs";
 import { fakeMeasure, sceneInput } from "./test-support";
 
@@ -400,6 +401,93 @@ describe("bitmap review checks", () => {
         for (const piece of pieces.filter((piece) => /b\d$/.test(piece.id))) {
           const word = cues[cueOf(piece)]!.words[Number(/:w(\d+)/.exec(piece.id)![1])]!;
           expect(word.text, piece.id).not.toMatch(/\p{Script=Devanagari}/u);
+        }
+      }
+    }
+  });
+});
+
+describe("bitmap review fixes (round 1)", () => {
+  test("the face is locked: a swapped or uploaded face never reaches the program, so the resolve stays Jersey 15's own pixels", () => {
+    expect(BITMAP_CAPABILITIES.locks).toContain("faces");
+    const { cues } = demoCues(BITMAP_DEMO);
+    const own = buildCaptionScene("bitmap", input(cues)).pieces;
+    for (const faces of [{ text: { face: "Anton" as const } }, { text: { upload: { id: "brand", fingerprint: "f1", family: "Brand" } } }]) {
+      const swapped = buildCaptionScene("bitmap", input(cues, { faces } as Partial<SceneInput>)).pieces;
+      expect(swapped.map((piece) => piece.id)).toEqual(own.map((piece) => piece.id));
+      for (const piece of swapped) if (piece.kind === "text") {
+        expect(piece.face).toBe("Jersey 15");
+        expect(piece.upload).toBeUndefined();
+      }
+    }
+  });
+
+  test("every drawn pair of the final palette reads, fallbacks included, on a light custom edge too", () => {
+    const contrast = (a: string, b: string) => {
+      const lum = (hex: string) => {
+        const [r, g, b2] = [1, 3, 5].map((i) => {
+          const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+          return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b2!;
+      };
+      const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+      return (x! + 0.05) / (y! + 0.05);
+    };
+    const palettes = [
+      { primary: "#000000", highlight: "#FFFFFF", accent: "#FFFFFF", shadow: "#000000", extra: { ink: "#FFFFFF", icon: "#FFFFFF" } },
+      { primary: "#101010", highlight: "#2E7D32", accent: "#1565C0", shadow: "#000000", extra: { ink: "#F4F4F4", icon: "#B00020" } },
+      { primary: "#000000", highlight: "#E2A0B6", accent: "#B8647F", shadow: "#000000", extra: { ink: "#FFFFFF", icon: "#FFF1D2" } },
+      { primary: "#FFFFFF", highlight: "#FFFFFF", accent: "#0B0910", shadow: "#000000", extra: { ink: "#0B0910", icon: "#0B0910" } },
+    ];
+    for (const colours of palettes) {
+      const { pieces } = build(["it:m starts:b now:h@400"], undefined, { colours });
+      const faceInk = faces(pieces, 0)[0]!;
+      const dark = faceInk.shadows![0]!.colour;
+      const rim = pieces.find((piece): piece is TextPiece => piece.id === "bitmap:0:w2rim")!;
+      const near = pieces.find((piece): piece is TextPiece => piece.id === "bitmap:0:w2dA")!;
+      const far = pieces.find((piece): piece is TextPiece => piece.id === "bitmap:0:w2dB")!;
+      const icon = pieces.find((piece): piece is ShapePiece => piece.id === "bitmap:0:w2icon")!;
+      const tag = JSON.stringify(colours);
+      expect(rim.fill, tag).toBe(dark);
+      expect(contrast(faceInk.fill, dark), tag).toBeGreaterThanOrEqual(3);
+      for (const depth of [near, far]) {
+        expect(contrast(depth.fill, dark), `${tag} ${depth.id}`).toBeGreaterThanOrEqual(3);
+        expect(contrast(depth.fill, faceInk.fill), `${tag} ${depth.id}`).toBeGreaterThanOrEqual(1.5);
+      }
+      expect(far.shadows![0]!.colour).toBe(dark);
+      expect(contrast(icon.fill!.colour, icon.shadows![0]!.colour), tag).toBeGreaterThanOrEqual(3);
+    }
+    // A blue edge the far pink cannot read on keeps the edge and draws a one-tone depth in the near pink.
+    const blue = build(["it:m starts:b now:h@400"], undefined, { colours: { ...COLOURS, extra: { ink: "#13579B" } } }).pieces;
+    expect(faces(blue, 0)[0]!.shadows![0]!.colour).toBe("#13579B");
+    expect((blue.find((piece) => piece.id === "bitmap:0:w2dB") as TextPiece).fill).toBe("#E2A0B6");
+    // A light edge the face reads on keeps the user's face and edge when the whole palette can read on it.
+    const light = build(["it:m starts:b now:h@400"], undefined, { colours: palettes[1]! }).pieces;
+    expect(faces(light, 0)[0]!.fill).toBe("#101010");
+    expect(faces(light, 0)[0]!.shadows![0]!.colour).toBe("#F4F4F4");
+  });
+
+  test("under all four looks (default, outline only, shadow only, both) every cue stays within 150 layers and keeps all its text", () => {
+    const looks = [undefined, { outline: { widthPx: 6, colour: "#112233" } }, { shadow: { kind: "soft" as const, colour: "#000000" } }, { outline: { widthPx: 6, colour: "#112233" }, shadow: { kind: "hard" as const, colour: "#000000" } }];
+    const a90 = "a".repeat(90);
+    const fixtures = [
+      demoCues({ lines: [`${a90}:h@400 ${a90}:h@400 go:h@400 go:h@400 go:h@400 go:h@400 go:h@400 go:h@400 go:h@400`], options: { lead: 400, tail: 500 } }).cues,
+      demoCues({ lines: ["so:m the:m real:b reason:b most:b people:h@520 never:b get:b there:m"], options: { lead: 400, tail: 500 } }).cues,
+      demoCues({ lines: [`${"问".repeat(360)}:h@2000 next:h`], language: "zh", options: { lead: 400, tail: 500 } }).cues,
+      fastRun(60),
+    ];
+    for (const cues of fixtures) {
+      for (const fps of [30, 60]) {
+        const pieces = bitmapProgram.build(input(cues, { fps, measure: fakeMeasure })).pieces;
+        for (const look of looks) {
+          const layers = new Map<number, number>();
+          for (const piece of applySceneLook({ pieces }, look).pieces) layers.set(cueOf(piece), (layers.get(cueOf(piece)) ?? 0) + 1 + (piece.kind !== "image" && piece.shadows ? piece.shadows.length : 0));
+          expect(Math.max(...layers.values()), `${JSON.stringify(look)} at ${fps} fps`).toBeLessThanOrEqual(SCENE_PIECE_BUDGET);
+        }
+        for (const cue of cues) {
+          const text = faces(pieces, cue.index).sort((x, y) => x.id.localeCompare(y.id, undefined, { numeric: true })).map((piece) => piece.text).join("");
+          expect(text).toBe(cue.words.map((word) => word.text.toUpperCase()).join(""));
         }
       }
     }
