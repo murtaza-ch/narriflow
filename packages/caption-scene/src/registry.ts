@@ -110,7 +110,7 @@ import { HEADSHOT_CAPABILITIES, HEADSHOT_DEMO, headshotProgram } from "./templat
 import { BITMAP_CAPABILITIES, BITMAP_DEMO, bitmapProgram } from "./templates/bitmap";
 import { RIFT_CAPABILITIES, RIFT_DEMO, riftProgram } from "./templates/rift";
 import { OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
-import { ALLOY_DEMO, alloyProgram } from "./templates/alloy";
+import { ALLOY_CAPABILITIES, ALLOY_DEMO, alloyProgram } from "./templates/alloy";
 import { POPOUT_DEMO, popoutProgram } from "./templates/popout";
 import { FILAMENT_DEMO, filamentProgram } from "./templates/filament";
 import { FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
@@ -229,7 +229,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   bitmap: { program: bitmapProgram, demo: BITMAP_DEMO, capabilities: BITMAP_CAPABILITIES },
   rift: { program: riftProgram, demo: RIFT_DEMO, capabilities: RIFT_CAPABILITIES },
   overdrive: { program: overdriveProgram, demo: OVERDRIVE_DEMO },
-  alloy: { program: alloyProgram, demo: ALLOY_DEMO },
+  alloy: { program: alloyProgram, demo: ALLOY_DEMO, capabilities: ALLOY_CAPABILITIES },
   popout: { program: popoutProgram, demo: POPOUT_DEMO },
   filament: { program: filamentProgram, demo: FILAMENT_DEMO },
   fracture: { program: fractureProgram, demo: FRACTURE_DEMO },
