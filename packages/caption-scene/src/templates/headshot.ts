@@ -59,7 +59,8 @@ import { galleryScene } from "./gallery-layout";
  *   parts, one row each (at most 8); a joined script never breaks, it shrinks. Right to left, rows run right to left, the
  *   column aligns right, the reticle sits at the key word's left and slides and spins mirrored.
  * - **Colours as received.** Words and the reticle take the primary, the hit marker the highlight, each kept at 3:1 on the
- *   accent (the dark edge), else the style's own colours. The hollow interior is cut back until the rim reads on it at 3:1.
+ *   accent (the dark edge and every rim), else the style's own colour; if an ink still fails on the user's edge, the edge
+ *   resets to the style's own and both inks are chosen again. The hollow interior is cut back until the rim reads on it at 3:1.
  */
 
 export const HEADSHOT_DEMO: DemoScript = {
@@ -240,16 +241,18 @@ export const headshotProgram = galleryScene("headshot", 1290, (ctx) => {
   const rtl = cueDirection(cue) === "rtl";
   const side = rtl ? -1 : 1;
 
-  // Colours as drawn: words and the reticle at 3:1 on the edge, the hit marker at 3:1 on its rim.
+  // Colours as drawn: words, reticle and hit marker all sit on the edge colour (word edge, reticle rim, hit rim). Each ink is
+  // the user's when it reads at 3:1 on the edge, else the style's own; when either ink still fails on the user's edge, the
+  // edge resets to the style's own and both inks are chosen again against it.
   const defaults = captionSceneMeta("headshot").colours;
   const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
+  const inksOn = (rim: string) => ({ ink: reads(c.primary, rim) ? c.primary : defaults.primary, hitInk: reads(c.highlight, rim) ? c.highlight : defaults.highlight });
   let edge = c.accent;
-  let ink = reads(c.primary, edge) ? c.primary : defaults.primary;
-  if (!reads(ink, edge)) {
+  let { ink, hitInk } = inksOn(edge);
+  if (!reads(ink, edge) || !reads(hitInk, edge)) {
     edge = defaults.accent;
-    ink = reads(c.primary, edge) ? c.primary : defaults.primary;
+    ({ ink, hitInk } = inksOn(edge));
   }
-  const hitInk = reads(c.highlight, edge) ? c.highlight : defaults.highlight;
   let tint = HOLLOW_TINT;
   while (tint > 0 && !reads(ink, mixColour(edge, ink, tint))) tint = Math.max(0, tint - 0.02);
   const smoke = mixColour(edge, ink, tint);

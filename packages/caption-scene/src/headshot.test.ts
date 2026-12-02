@@ -332,6 +332,32 @@ describe("headshot colours", () => {
     expect((byId(light.pieces, "headshot:0:w0") as TextPiece).stroke!.colour).toBe("#0B0D10");
   });
 
+  test("a middle-grey edge that the default red cannot read on resets the edge, so every drawn pair keeps 3:1", () => {
+    for (const colours of [
+      { primary: "#FFFFFF", highlight: "#777777", accent: "#777777", shadow: "#000000" },
+      { primary: "#FFFFFF", highlight: "#FF2B2B", accent: "#777777", shadow: "#000000" },
+      { primary: "#FFFFFF", highlight: "#E8E8E8", accent: "#8A8A8A", shadow: "#000000" },
+    ]) {
+      const { pieces } = build(["aim:b for:m head:h@500"], undefined, { colours });
+      const shape = (id: string) => byId(pieces, id) as Extract<Piece, { kind: "shape" }>;
+      const pairs: [string, string][] = [
+        [shape("headshot:0:w2hit").fill!.colour, shape("headshot:0:w2hit0").fill!.colour],
+        [shape("headshot:0:w2ret").fill!.colour, shape("headshot:0:w2ret0").fill!.colour],
+      ];
+      for (const face of faces(pieces)) {
+        if (face.fillAlpha === 0) {
+          const smoke = byId(pieces, `${face.id}in`) as TextPiece;
+          pairs.push([face.stroke!.colour, smoke.fill], [face.stroke!.colour, smoke.stroke!.colour]);
+        } else pairs.push([face.fill, face.stroke!.colour]);
+      }
+      for (const [ink, rim] of pairs) expect(captionColourContrast(ink, rim), `${ink} on ${rim} (${JSON.stringify(colours)})`).toBeGreaterThanOrEqual(CAPTION_SCENE_BRAND_MIN_CONTRAST);
+    }
+    // White on the grey edge passes, red does not: the edge resets to the style's own and the grey highlight reads on it.
+    const { pieces } = build(["aim:b for:m head:h@500"], undefined, { colours: { primary: "#FFFFFF", highlight: "#777777", accent: "#777777", shadow: "#000000" } });
+    expect((byId(pieces, "headshot:0:w2hit0") as Extract<Piece, { kind: "shape" }>).fill!.colour).toBe("#0B0D10");
+    expect((byId(pieces, "headshot:0:w2hit") as Extract<Piece, { kind: "shape" }>).fill!.colour).toBe("#777777");
+  });
+
   test("a brand colour that reads on the edge is used as it is, and the hollow interior is cut back until the rim reads on it", () => {
     const { pieces } = build(["aim:b for:m head:h@500"], undefined, { colours: { primary: "#9BE7FF", highlight: "#FFD60A", accent: "#0B0D10", shadow: "#000000" } });
     expect((byId(pieces, "headshot:0:w0") as TextPiece).fill).toBe("#9BE7FF");
