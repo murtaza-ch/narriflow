@@ -331,7 +331,7 @@ describe("overdrive colours", () => {
     expect((byId(light.pieces, "overdrive:0:w0") as TextPiece).shadows![0]!.colour).toBe("#090A10");
   });
 
-  test("a light or middle-grey edge that leaves the smear or the words unreadable resets the edge with them, and the final palette reads", () => {
+  test("light and middle-grey edges: the edge stays when a word colour reads on it, else it resets, and the final palette reads", () => {
     for (const accent of ["#F0F0F0", "#808080", "#B0B0B0", "#5A5A5A"]) {
       for (const primary of ["#FFFFFF", "#111111", "#8A8A8A"]) {
         const { pieces } = build(["go:b send:h@500"], undefined, { colours: { primary, highlight: "#FF442F", accent, shadow: "#000000" } });
@@ -343,10 +343,53 @@ describe("overdrive colours", () => {
         expect(go.shadows![0]!.colour).toBe(go.stroke!.colour);
       }
     }
-    // A grey edge that the red smear cannot read on is replaced by the style's dark edge; white words stay.
+    // A grey edge white words read on is kept, and the smear (vermilion cannot read there) turns white; a light edge no word colour reads on is not.
     const grey = build(["go:b send:h@500"], undefined, { colours: { primary: "#FFFFFF", highlight: "#FF442F", accent: "#808080", shadow: "#000000" } });
-    expect((byId(grey.pieces, "overdrive:0:w0") as TextPiece).stroke!.colour).toBe("#090A10");
-    expect((byId(grey.pieces, "overdrive:0:w0") as TextPiece).fill).toBe("#FFFFFF");
+    expect((byId(grey.pieces, "overdrive:0:w0") as TextPiece).stroke!.colour).toBe("#808080");
+    expect((byId(grey.pieces, "overdrive:0:w1near") as TextPiece).fill).toBe("#FFFFFF");
+    const pale = build(["go:b send:h@500"], undefined, { colours: { primary: "#FFFFFF", highlight: "#FF442F", accent: "#B0B0B0", shadow: "#000000" } });
+    expect((byId(pale.pieces, "overdrive:0:w0") as TextPiece).stroke!.colour).toBe("#090A10");
+  });
+
+  test("a received edge that the words read on is kept: the smear falls back to vermilion, then to the word colour", () => {
+    const draw = (primary: string, highlight: string, accent: string) => {
+      const { pieces } = build(["go:b send:h@500"], undefined, { colours: { primary, highlight, accent, shadow: "#000000" } });
+      const go = byId(pieces, "overdrive:0:w0") as TextPiece;
+      return { ink: go.fill, edge: go.stroke!.colour, smear: (byId(pieces, "overdrive:0:w1near") as TextPiece).fill };
+    };
+    // Brand blue and purple edges: vermilion cannot read on them, white words can, so the smear turns white and the edge stays.
+    for (const accent of ["#1E40AF", "#5B2DD8"]) expect(draw("#FFFFFF", "#FF442F", accent)).toEqual({ ink: "#FFFFFF", edge: accent, smear: "#FFFFFF" });
+    // Black words on a yellow edge keep both; the smear takes the word colour.
+    expect(draw("#111111", "#FF442F", "#FFD60A")).toEqual({ ink: "#111111", edge: "#FFD60A", smear: "#111111" });
+    // A smear pick that reads on the kept edge is used.
+    expect(draw("#FFFFFF", "#FFD60A", "#1E40AF").smear).toBe("#FFD60A");
+    // The other way: an edge no word colour reads on goes back to the style's edge.
+    expect(draw("#777777", "#FF442F", "#B0B0B0")).toEqual({ ink: "#777777", edge: "#090A10", smear: "#FF442F" });
+  });
+
+  test("sweep: every edge some word colour reads on is the edge drawn, and every drawn pair reads", () => {
+    let seed = 7;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const hex = () => `#${Array.from({ length: 3 }, () => Math.floor(next() * 256).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+    const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
+    let kept = 0;
+    for (let i = 0; i < 300; i++) {
+      const colours = { primary: next() < 0.5 ? "#FFFFFF" : hex(), highlight: next() < 0.5 ? "#FF442F" : hex(), accent: hex(), shadow: "#000000" };
+      const { pieces } = build(["go:b send:h@500"], undefined, { colours });
+      const go = byId(pieces, "overdrive:0:w0") as TextPiece;
+      const near = byId(pieces, "overdrive:0:w1near") as TextPiece;
+      expect(reads(go.fill, go.stroke!.colour)).toBe(true);
+      expect(reads(near.fill, go.stroke!.colour)).toBe(true);
+      if (reads(colours.primary, colours.accent) || reads("#FFFFFF", colours.accent)) {
+        expect(go.stroke!.colour, JSON.stringify(colours)).toBe(colours.accent);
+        kept++;
+      }
+      if (reads(colours.primary, go.stroke!.colour)) expect(go.fill).toBe(colours.primary);
+    }
+    expect(kept).toBeGreaterThan(100);
   });
 
   test("brand colours that read on the edge are used as they are", () => {
@@ -357,6 +400,46 @@ describe("overdrive colours", () => {
     expect((byId(pieces, "overdrive:0:w1near") as TextPiece).fill).toBe("#FFD60A");
     expect((byId(pieces, "overdrive:0:w1far") as TextPiece).fill).toBe("#FFD60A");
     for (const face of faces(pieces)) expect(captionColourContrast(face.fill, face.stroke!.colour)).toBeGreaterThanOrEqual(CAPTION_SCENE_BRAND_MIN_CONTRAST);
+  });
+});
+
+describe("overdrive smear hidden and direction", () => {
+  const hidden = { hidden: ["smear"] };
+  test("hiding the smear gives its room back: a long key word grows, an Urdu key word centres, and the key word takes the ordinary drop", () => {
+    const shown = build(["you:b have:b championships:h@700"]);
+    const off = build(["you:b have:b championships:h@700"], undefined, hidden);
+    const size = (pieces: readonly Piece[]) => (byId(pieces, "overdrive:0:w2") as TextPiece).sizePx;
+    expect(size(off.pieces)).toBeGreaterThan(size(shown.pieces));
+    expect(off.pieces.some((piece) => /(near|far|l9\d)$/.test(piece.id))).toBe(false);
+    const hero = byId(off.pieces, "overdrive:0:w2") as TextPiece;
+    expect(hero.shadows).toEqual([{ dx: 0.035 * hero.sizePx, dy: 0.035 * hero.sizePx, blur: 0, colour: "#090A10", alpha: 1 }]);
+    for (const cue of off.cues) checkCue(off.pieces, cue);
+    // An upright Urdu key word sits within its settle of the lane's centre.
+    const urdu = build(["یہ:m بہت:b اچھا:h@600"], "ur", hidden);
+    const b = box(byId(urdu.pieces, "overdrive:0:w2"), settled(urdu.cues[0]!))!;
+    expect(Math.abs(centre(b).x - 540)).toBeLessThanOrEqual(12);
+    const urduShown = build(["یہ:m بہت:b اچھا:h@600"], "ur");
+    expect(Math.abs(centre(box(byId(urduShown.pieces, "overdrive:0:w2"), settled(urduShown.cues[0]!))!).x - 540)).toBeGreaterThan(12);
+  });
+
+  test("an English key word in an Urdu cue smears behind its lean, as it does in an English cue", () => {
+    const urdu = build(["یہ:m Studio:h@600 ہے:m"], "ur");
+    const english = build(["is:m Studio:h@600 here:m"]);
+    const face = byId(urdu.pieces, "overdrive:0:w1");
+    const near = byId(urdu.pieces, "overdrive:0:w1near");
+    const peak = near.fromMs + 60;
+    expect(evaluatePiece(near, peak).x).toBeLessThan(evaluatePiece(face, peak).x - 10);
+    expect(evaluatePiece(face, face.fromMs).x).toBeLessThan(evaluatePiece(face, face.toMs - 1).x);
+    // At rest its hard offset sits right and down of it, as in an English cue.
+    expect(evaluatePiece(near, near.toMs - 1).x).toBeGreaterThan(evaluatePiece(face, face.toMs - 1).x);
+    const at = (pieces: readonly Piece[], cue: SceneCue) => centre(box(byId(pieces, "overdrive:0:w1"), settled(cue))!).x;
+    expect(at(urdu.pieces, urdu.cues[0]!)).toBeCloseTo(at(english.pieces, english.cues[0]!), 3);
+    checkCue(urdu.pieces, urdu.cues[0]!);
+    // A Nastaliq key word in the same kind of cue still trails to the right.
+    const nastaliq = build(["یہ:m بہت:b اچھا:h@600"], "ur");
+    const nf = byId(nastaliq.pieces, "overdrive:0:w2");
+    const nn = byId(nastaliq.pieces, "overdrive:0:w2near");
+    expect(evaluatePiece(nn, nn.fromMs + 60).x).toBeGreaterThan(evaluatePiece(nf, nn.fromMs + 60).x + 10);
   });
 });
 

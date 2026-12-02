@@ -46,12 +46,17 @@ import { galleryScene } from "./gallery-layout";
  * - **Long words and other scripts.** Text is capitalised for the cue's language, composed (NFC). A word too wide shrinks to a
  *   floor (64 / 56 / 96 px); below it a Latin, Greek, Cyrillic or CJK word breaks at grapheme clusters into the fewest even
  *   parts, one row each (at most 8, and at most 24 parts a cue); a joined script never breaks, it shrinks. Right to left, rows
- *   run right to left and the motion mirrors: the settle, the drop and the smear trail to the right. Only Latin, Greek and
+ *   run right to left and the motion mirrors: the settle, the drop and the smear trail to the right, except that a key word
+ *   that leans (an English word or a number in an Urdu cue) trails behind its lean, to the left. Only Latin, Greek and
  *   Cyrillic words lean (always forward, as the face's italic); Devanagari, Arabic and CJK stay upright, since libass and the
  *   Studio place a fallback face's marks differently under shear (Nastaliq dots moved several px, triptych mae 26 against
  *   3.6 upright). Their key word keeps the smear without the lean kick.
  * - **Colours as received.** Words take the primary, the smear the highlight, the edge and drop the accent; words and smear keep
- *   3:1 on the edge, else the style's own colours (and the style's edge when the received edge leaves no pair readable).
+ *   3:1 on the edge. The received edge stays whenever the picked or the style's word colour reads on it; the smear then takes
+ *   the picked highlight, the style's vermilion, or the word colour, the first that reads. Only an edge no word colour reads
+ *   on goes back to the style's edge.
+ * - **Smear hidden.** The key word gives up the smear's room (it keeps its 12 px settle and lean), so it sizes and centres on
+ *   its own span, and it takes the ordinary hard drop as its own shadow.
  */
 
 export const OVERDRIVE_DEMO: DemoScript = {
@@ -160,13 +165,21 @@ export const overdriveProgram = galleryScene("overdrive", 1290, (ctx) => {
   const rtl = cueDirection(cue) === "rtl";
   const side = rtl ? -1 : 1;
 
-  // Colours as drawn: words and the smear at 3:1 on the edge; the style's edge when the received one leaves a pair unreadable.
+  // Colours as drawn: words and the smear at 3:1 on the edge. The received edge stays whenever some word colour reads on it; the
+  // smear then falls back to the style's vermilion, else the word colour (which reads there). Otherwise the style's edge.
   const defaults = captionSceneMeta("overdrive").colours;
   const reads = (a: string, b: string) => captionColourContrast(a, b) >= CAPTION_SCENE_BRAND_MIN_CONTRAST;
-  const pick = (edge: string) => ({ edge, ink: reads(c.primary, edge) ? c.primary : defaults.primary, smear: reads(c.highlight, edge) ? c.highlight : defaults.highlight });
-  let colours = pick(c.accent);
-  if (!reads(colours.ink, colours.edge) || !reads(colours.smear, colours.edge)) colours = pick(defaults.accent);
-  const { edge, ink, smear } = colours;
+  const first = (candidates: readonly string[], on: string) => candidates.find((colour) => reads(colour, on));
+  const pick = (on: string) => {
+    const word = first([c.primary, defaults.primary], on);
+    return word ? { edge: on, ink: word, smear: first([c.highlight, defaults.highlight, word], on)! } : null;
+  };
+  const { edge, ink, smear } = pick(c.accent) ?? pick(defaults.accent)!;
+  // With the smear hidden the key word keeps only its settle behind it, and takes the ordinary drop.
+  const smearHidden = ELEMENTS.hidden(input, "smear");
+  const trail = (it: Item) => (smearHidden ? SETTLE.heroPx : trailOf(it));
+  /** The side a key word's settle and smear trail from: behind its lean when it leans (an italic leans right), else against the cue's reading. */
+  const heroSide = (text: string) => (leans(text) ? 1 : side);
 
   // Measurements per 100 sample px.
   const memo = new Map<string, { advance: number; inkTop: number; inkBottom: number }>();
@@ -190,14 +203,14 @@ export const overdriveProgram = galleryScene("overdrive", 1290, (ctx) => {
   /** The width a word needs on its row at `size`: its rest box, and for a key word the smear behind it and the lean in front. */
   const footprint = (text: string, kind: Kind, size: number) => {
     const it = make(0, 0, 1, text, kind, size);
-    return boxW(it) + (kind === "hero" ? trailOf(it) + leanOf(it, HERO_LEAN) : 0);
+    return boxW(it) + (kind === "hero" ? trail(it) + leanOf(it, HERO_LEAN) : 0);
   };
   /** The advance (per 100 px of size) that fills `room` at `size`, from the footprint's parts that scale with the advance. */
   const advanceLimit = (kind: Kind, size: number, room: number) => {
     const hero = kind === "hero";
-    const fixed = hero ? SETTLE.heroPx + SMEAR.far + 2 * SMEAR.blur : 0;
+    const fixed = hero ? SETTLE.heroPx + (smearHidden ? 0 : SMEAR.far + 2 * SMEAR.blur) : 0;
     const perSize = 2 * EDGE_EM * SX + (hero ? tan(HERO_LEAN) * (0.727 + EDGE_EM) : 0);
-    const perAdvance = SX + (hero ? ((SMEAR.stretch + SMEAR.farStretch) * SX) / 2 : 0);
+    const perAdvance = SX + (hero && !smearHidden ? ((SMEAR.stretch + SMEAR.farStretch) * SX) / 2 : 0);
     return (Math.max(1, room - fixed - perSize * size) / perAdvance / size) * 100;
   };
   const chunks = (text: string, kind: Kind, size: number, room: number, cap: number): string[] => {
@@ -328,10 +341,11 @@ export const overdriveProgram = galleryScene("overdrive", 1290, (ctx) => {
   const half = laneWidth / 2 - 4;
   // Every key word row is centred on its span (trail behind, lean in front); the rows around a key word share the first one's centre.
   const heroCentre = (it: Item) => {
-    const trail = trailOf(it);
-    // The smear trails against the reading direction; the lean always pushes the top of the ink to the right.
-    const left = rtl ? 0 : trail;
-    const right = (rtl ? trail : 0) + (leans(it.text) ? leanOf(it, HERO_LEAN) : 0);
+    const back = trail(it);
+    // The smear trails from the word's own side; the lean always pushes the top of the ink to the right.
+    const own = heroSide(it.text);
+    const left = own > 0 ? back : 0;
+    const right = (own < 0 ? back : 0) + (leans(it.text) ? leanOf(it, HERO_LEAN) : 0);
     const w = boxW(it);
     const lo = -half + left + w / 2;
     const hi = half - right - w / 2;
@@ -421,17 +435,21 @@ export const overdriveProgram = galleryScene("overdrive", 1290, (ctx) => {
         ? [[t0, HERO_LEAN], [hold, HERO_LEAN], [end, LEAN, "outQuint"]]
         : [[t0, Math.min(HERO_LEAN, ONSET_LEAN)], [end, LEAN, "outQuint"]];
     const settle = smearOn && lead;
-    const faceX = (t: number) => (settle ? rx - side * SETTLE.heroPx * u * (1 - EASES.outExpo(prog(t, t0, dur))) : rx);
+    const own = heroSide(it.text);
+    const faceX = (t: number) => (settle ? rx - own * SETTLE.heroPx * u * (1 - EASES.outExpo(prog(t, t0, dur))) : rx);
     const reachFrames: Frames = [[t0, SMEAR.reach0], [t0 + SMEAR.peakMs * k, 1, "out"], [end, 0, "outQuint"]];
     const reach = (t: number) => (smearOn ? kf(t, reachFrames) : 0);
     const leanAt = (t: number) => kf(t, lean);
     const edges = [t0, hold, t0 + SMEAR.peakMs * k, end];
     const sample = (fn: (t: number) => number, tolerance: number) => (smearOn ? sampleFrames(fn, edges, tolerance, { range: [t0, end], simplify: true }) : ([[t0, fn(t0)]] as Frames));
     const skx = sample((t) => skxOf(leanAt(t)), 0.05);
+    const drop = DROP_EM * size;
     pieces.push({
       ...base, id, z: 6, fill: ink, stroke: edgeStroke,
+      ...(smearHidden ? { shadows: [{ dx: own * drop, dy: drop, blur: 0, colour: edge, alpha: 1 }] } : {}),
       track: { x: sample(faceX, 0.25), y: [[from, ry]], sx: [[from, SX]], skx },
     } satisfies TextPiece);
+    if (smearHidden) return;
 
     /** A smear copy behind the word at `back` px at full reach, stretched by `stretch` from the word's front edge (screen px about its pivot). */
     const copyTrack = (back: number, stretch: number): Track => {
@@ -439,7 +457,7 @@ export const overdriveProgram = galleryScene("overdrive", 1290, (ctx) => {
       const local = (t: number) => {
         const r = reach(t);
         const oy = d * (1 - r);
-        return side * lerp(d, -back, r) + tan(skxOf(leanAt(t))) * oy + side * (it.adv / 2) * (1 - s(t)) * SX;
+        return own * lerp(d, -back, r) + tan(skxOf(leanAt(t))) * oy + own * (it.adv / 2) * (1 - s(t)) * SX;
       };
       return {
         x: sample((t) => faceX(t) + local(t) * u, 0.25),
