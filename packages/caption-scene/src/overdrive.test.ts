@@ -8,6 +8,7 @@ import { applySceneLook, type SceneLookPaint } from "./look";
 import { realFixtureCues, unreadableWords } from "./readability-support";
 import { type Box, evaluatePiece, type Measure, type Piece, pieceBounds, SCENE_PIECE_BUDGET, type TextPiece } from "./scene";
 import { OVERDRIVE_DEMO, overdriveProgram } from "./templates/overdrive";
+import { buildCaptionScene } from "./registry";
 import { fakeMeasure, sceneInput } from "./test-support";
 
 describeSpeechConformance("overdrive", overdriveProgram, { anchorLineY: 1290 });
@@ -541,5 +542,15 @@ describe("overdrive real speech", () => {
         expect(smeared.length).toBeGreaterThanOrEqual(heroCues.length - 1);
       }
     });
+  }
+});
+
+test("the outline is locked: no outline, or a user outline, leaves every word's dark edge and the scene unchanged", () => {
+  const cues = demoCues(OVERDRIVE_DEMO).cues;
+  const colours = { primary: "#FFFFFF", highlight: "#FF442F", accent: "#1E40AF" };
+  const plain = buildCaptionScene("overdrive", { ...input(cues), colours }).pieces;
+  for (const outline of ["none", { widthPx: 6, colour: "#000000" }, { widthPx: 16, colour: "#FFFFFF" }] as const) {
+    const scene = buildCaptionScene("overdrive", { ...input(cues), colours, look: { outline } });
+    expect(scene.pieces, JSON.stringify(outline)).toEqual(plain);
   }
 });

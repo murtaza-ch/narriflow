@@ -125,6 +125,9 @@ export const OVERDRIVE_CAPABILITIES: SceneCapabilities = {
   faces: [{ id: "text", label: "Font", faces: [FACE] }],
   elements: ELEMENTS.elements,
   colours: { primary: "Words", highlight: "Key word smear", accent: "Dark edge and drop" },
+  // The dark edge is what separates a word from its smear (and from a smear in the word colour on a kept edge); a user outline,
+  // or none, would strip it.
+  locks: ["outline"],
 };
 
 const BREAKABLE = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{N}\p{P}\p{S}\p{M}ー]+$/u;
