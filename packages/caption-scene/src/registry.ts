@@ -103,7 +103,7 @@ import { TOON_CAPABILITIES, TOON_DEMO, toonProgram } from "./templates/toon";
 import { DRIP_CAPABILITIES, DRIP_DEMO, dripProgram } from "./templates/drip";
 import { CONTROLLER_DEMO, controllerProgram } from "./templates/controller";
 import { ARCADE_DEMO, arcadeProgram } from "./templates/arcade";
-import { CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
+import { CLUTCH_CAPABILITIES, CLUTCH_DEMO, clutchProgram } from "./templates/clutch";
 import { MOMENTUM_DEMO, momentumProgram } from "./templates/momentum";
 import { SCOREBOARD_DEMO, scoreboardProgram } from "./templates/scoreboard";
 import { HEADSHOT_DEMO, headshotProgram } from "./templates/headshot";
@@ -222,7 +222,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   drip: { program: dripProgram, demo: DRIP_DEMO, capabilities: DRIP_CAPABILITIES },
   controller: { program: controllerProgram, demo: CONTROLLER_DEMO },
   arcade: { program: arcadeProgram, demo: ARCADE_DEMO },
-  clutch: { program: clutchProgram, demo: CLUTCH_DEMO },
+  clutch: { program: clutchProgram, demo: CLUTCH_DEMO, capabilities: CLUTCH_CAPABILITIES },
   momentum: { program: momentumProgram, demo: MOMENTUM_DEMO },
   scoreboard: { program: scoreboardProgram, demo: SCOREBOARD_DEMO },
   headshot: { program: headshotProgram, demo: HEADSHOT_DEMO },

@@ -49,6 +49,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "handheld",
   "toon",
   "drip",
+  "clutch",
 ];
 
 const LINES = [
