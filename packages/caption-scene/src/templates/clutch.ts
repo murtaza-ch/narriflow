@@ -1,8 +1,8 @@
 import { captionTextClusters } from "@narriflow/caption-fonts/caption-block";
 import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMeta } from "@narriflow/validators";
 import type { DemoScript } from "../demo";
-import { clamp, EASES, type Frames, prog } from "../ease";
-import { exportFrameAtOrBefore, exportFrameTimes, paintedFrameCount } from "../frame-grid";
+import { clamp, EASES, type Frames, kf, prog } from "../ease";
+import { exportFrameAtOrAfter, exportFrameTimes, paintedFrameCount } from "../frame-grid";
 import type { SceneCue } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder } from "../layout";
 import { type SceneCapabilities, sceneElements } from "../look";
@@ -29,12 +29,15 @@ import { galleryScene } from "./gallery-layout";
  *   The whole stack shrinks (to 70% at most) only when it is taller than 640 px.
  * - **The punch.** As in the sample, each word takes the largest entrance scale (key word 2.1, small words 1.7, others 1.5)
  *   and the pivot (centre, an edge or a corner) whose turned, shaking footprint clears every word already on screen and
- *   stays inside the lane on every frame. The sample's 120 ms punch ran 50 ms into speech; here it is squeezed into the
- *   word's lead: it starts 100 ms before the onset (the sample's 70; the brief's limit, so 30 and 60 fps always get two
- *   painted frames of slam, 24 and 25 fps about half the time) and lands on the export frame at or before the onset, so every word is settled in scale and tilt on its first spoken frame. It
- *   also ends before the next word appears (one word in motion at a time), and a word with less than two painted frames
- *   of lead simply appears settled, 70 ms early as in the sample. The impact shake starts 60% into the punch and rides into speech (position only).
- *   A word is opaque from its first frame and never smaller than its rest size.
+ *   stays inside the lane on every frame. The sample's 120 ms punch ran 50 ms into speech at any size; here the slam is
+ *   done in the word's lead, which starts 100 ms before the onset (the sample's 70; the brief's limit, so every rate gets at
+ *   least two painted frames of it): the word is at most 1.12x of its rest size (the product rule allows 1.15) and within
+ *   3 degrees of its rest tilt on its first spoken frame (the key word's tilt rides the scale's progress, keyframe for
+ *   keyframe, so every pose stays between its first and its rest footprint), opaque and in its slot, and the last of the punch eases out over
+ *   the next 50 ms (two frames at 24 and 25 fps). A word whose first painted frame is its first spoken frame (a zero-lead handoff) starts at 1.12x. The
+ *   punch also ends before the next word appears (one word in motion at a time) and always spans two painted frames or is
+ *   dropped. The impact shake starts 60% into the punch and rides into speech (position only). A broken word does not
+ *   punch and appears 70 ms early, as in the sample. A word is opaque from its first frame and never smaller than its rest size.
  * - **Shake on painted frames.** The sample's shake oscillates faster than a frame, so sampling it on a frame grid aliased
  *   (at 30 fps some words barely moved). The shake is planned per painted frame instead: the sample's amplitudes (9 px key
  *   word, 3 px others, 4 px burst) and 70 ms decay, its direction turning by a golden angle each frame, on the export
@@ -95,11 +98,14 @@ const HARD_EM = 0.045;
 /** The sample's word padding, a share of the size (it only spaces the marks). */
 const PAD_EM = 0.04;
 
-/** A word that punches appears this long before its onset (the brief's limit, so 30 and 60 fps always get two frames of
- * slam before the onset frame); one without room for the punch appears as early as the sample's words. */
+/** A word that punches appears this long before its onset (the brief's limit, so every rate gets at least two painted frames
+ * of slam before its first spoken frame); a broken word, which does not punch, appears as early as the sample's words. */
 const APPEAR = 100;
 const APPEAR_STILL = 70;
-const SLAM = 120;
+/** The punch settles this long after the first spoken frame (the sample's landed 50 ms into speech). */
+const SETTLE = 50;
+/** The most a word may still be scaled on its first spoken frame (the product rule allows 1.15). */
+const ONSET_SCALE = 1.12;
 const SHAKE_MS = 300;
 const SHAKE_AMP = { body: 3, hero: 9, bang: 4 } as const;
 const PUNCH = { hero: 2.1, small: 1.7, body: 1.5 } as const;
@@ -459,12 +465,11 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
   const lane: Box = { x1: bounds.x1 + 4, x2: bounds.x2 - 4, y1: bounds.y1 + 4, y2: bounds.y2 - 4 };
   const inside = (b: Box) => b.x1 >= lane.x1 && b.x2 <= lane.x2 && b.y1 >= lane.y1 && b.y2 <= lane.y2;
 
-  // ---- Timing: each word's entrance; its punch lands by the export frame at or before its onset, and before the next word's entrance. ----
+  // ---- Timing: each word's entrance; its punch is at most ONSET_SCALE on the first spoken frame, settles SETTLE ms later, and
+  // before the next word's entrance. ----
   const fromOf = placed.map((p) => {
     const start = words[p.it.word]!.startMs;
-    const from = Math.max(ctx.window.from, start - APPEAR);
-    const room = p.it.parts === 1 && paintedFrameCount(from, exportFrameAtOrBefore(start, fps), fps) >= 2;
-    return room ? from : Math.max(ctx.window.from, start - APPEAR_STILL);
+    return Math.max(ctx.window.from, start - (p.it.parts === 1 ? APPEAR : APPEAR_STILL));
   });
   const nextFrom = placed.map((p, i) => {
     const later = placed.findIndex((q, j) => j > i && q.it.word !== p.it.word);
@@ -481,7 +486,9 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const anchorW: Pt = [p.x, p.y];
     const restBoxW = moveBox(restBox(it), p.x, p.y);
     const from = fromOf[i]!;
-    const end = Math.max(from, Math.min(from + SLAM, nextFrom[i]!, exportFrameAtOrBefore(words[it.word]!.startMs, fps)));
+    const onset = exportFrameAtOrAfter(words[it.word]!.startMs, fps);
+    // At least two frames of settle, so a word with no lead (a zero-lead handoff) still shows its last punch on two frames.
+    const end = Math.max(from, Math.min(onset + Math.max(SETTLE, 2000 / fps), nextFrom[i]!, to));
     const motion = it.parts === 1 && paintedFrameCount(from, end, fps) >= 2;
     const want = it.hero ? PUNCH.hero : it.small ? PUNCH.small : PUNCH.body;
     const enterRot = it.rot + (it.hero ? -3 : 0);
@@ -493,7 +500,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
           // Pivots on the footprint's own edges, so a punch about an edge grows nothing past it.
           const P: Pt = [rect.x1 + fx * (rect.x2 - rect.x1), rect.y1 + fy * (rect.y2 - rect.y1)];
           const at = add(add(anchorW, C), rotate(sub(P, C), it.rot));
-          // Every pose of the punch lies between its first and its rest footprint.
+          // Scale and tilt ease together (one progress on the same keyframes), so every pose lies between its first and its rest footprint.
           const first = poseBox(rect, P, at, sc, enterRot, it.amp);
           if (obstacles.some((o) => meets(first, o, PUNCH_GAP))) continue;
           const w1 = moveBox(first, ox, oy, U);
@@ -509,7 +516,19 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const mb = markBox(it);
     if (mb) obstacles.push(moveBox(mb, p.x, p.y));
     const pivotAt = add(add(anchorW, C), rotate(sub(pivot, C), it.rot));
-    return { from, end, motion: motion && s0 > 1, s0, pivot, pivotAt, enterRot };
+    // The slam in the lead, at most ONSET_SCALE on the first spoken frame, then the last of it after the onset.
+    const onScale = Math.min(s0, ONSET_SCALE);
+    const sc: Frames = onset <= from
+      ? [[from, onScale], [end, 1, "out"]]
+      : end > onset
+        ? [[from, s0], [onset, onScale, "out"], [end, 1, "out"]]
+        : [[from, s0], [end, 1, "out"]];
+    // A punch shows on at least two painted frames (an eased tail at 1.001x is not a frame of punch), or the word appears settled.
+    const visible = exportFrameTimes(from, end, fps).filter((t) => kf(t, sc) > 1.01).length >= 2;
+    // The key word's tilt rides the same progress as the scale, keyframe for keyframe.
+    const tiltAt = (scale: number) => it.rot + (enterRot - it.rot) * (s0 > 1 ? (scale - 1) / (s0 - 1) : 0);
+    const rz: Frames = sc.map(([t, scale, ease]) => (ease ? [t, tiltAt(scale), ease] : [t, tiltAt(scale)]));
+    return { from, end, motion: motion && s0 > 1 && visible, sc, rz, pivot, pivotAt, enterRot };
   });
 
   const pieces: Piece[] = [];
@@ -541,8 +560,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const pos = shaken(pivotW, shakeStart, it.amp, i * 2.3);
     const x: Frames = [[from, pivotW[0]], ...pos.x.filter(([t]) => t > from)];
     const y: Frames = [[from, pivotW[1]], ...pos.y.filter(([t]) => t > from)];
-    const sc: Frames = pose.motion ? [[from, pose.s0], [pose.end, 1, "out"]] : [[from, 1]];
-    const rz: Frames = pose.motion && it.hero ? [[from, pose.enterRot], [pose.end, it.rot, "out"]] : [[from, it.rot]];
+    const sc: Frames = pose.motion ? pose.sc : [[from, 1]];
+    const rz: Frames = pose.motion && it.hero ? pose.rz : [[from, it.rot]];
     const track: Track = { x, y, sx: sc, sy: sc, rz };
     const size = it.size * U;
     const e = EDGE_EM * size;
