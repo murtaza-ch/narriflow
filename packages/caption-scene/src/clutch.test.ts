@@ -355,6 +355,55 @@ describe("clutch frame by frame", () => {
   });
 });
 
+describe("clutch final review", () => {
+  test("no word paints before the previous word is spoken (24/25/30/60 fps)", () => {
+    let checked = 0;
+    for (const fps of [24, 25, 30, 60]) {
+      for (const lines of [realFixtureCues("en"), staccatoRun(0), fastRun(0)]) {
+        const built = clutchProgram.build(input(lines, { fps, measure: fakeMeasure })).pieces;
+        for (const cue of lines) {
+          for (const face of faces(built, cue.index)) {
+            const w = Number(faceRe.exec(face.id)![2]);
+            if (w === 0) continue;
+            checked++;
+            const firstPainted = exportFrameTimes(face.fromMs, face.toMs, fps)[0]!;
+            expect(firstPainted, `${face.id} "${face.text}" at ${fps} fps`).toBeGreaterThanOrEqual(cue.words[w - 1]!.startMs);
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(400);
+  }, 120_000);
+
+  test("a burst keeps the stack tight: the key word sits at most 60 px under what is painted above it", () => {
+    const gaps: number[] = [];
+    const sources = [demoCues(CLUTCH_DEMO).cues, realFixtureCues("en"), realFixtureCues("hi")];
+    for (const lines of sources) {
+      const built = clutchProgram.build(input(lines, { measure: fakeMeasure })).pieces;
+      for (const cue of lines) {
+        for (const bang of built.filter((piece) => cueOf(piece) === cue.index && /bang$/.test(piece.id))) {
+          const heroId = bang.id.replace(/bang$/, "");
+          const hero = byId(built, heroId);
+          const rest = (piece: Piece) => pieceBounds(piece, piece.toMs - 0.001, fakeMeasure);
+          const h = rest(hero)!;
+          // Words and marks above it (another key word's underline counts), not its own burst or offset copy.
+          const above = built
+            .filter((piece) => cueOf(piece) === cue.index && !piece.id.startsWith(heroId))
+            .flatMap((piece) => {
+              const b = rest(piece);
+              return b && b.y2 <= (h.y1 + h.y2) / 2 && b.x1 < h.x2 && b.x2 > h.x1 ? [b.y2] : [];
+            });
+          if (!above.length) continue;
+          gaps.push(h.y1 - Math.max(...above));
+        }
+      }
+    }
+    console.log(`clutch burst row gaps: ${gaps.map((gap) => gap.toFixed(0)).join(", ")}`);
+    expect(gaps.length).toBeGreaterThan(5);
+    for (const gap of gaps) expect(gap).toBeLessThanOrEqual(60);
+  });
+});
+
 describe("clutch real speech", () => {
   for (const language of ["en", "hi"] as const) {
     test(`${language}: every word readable at 24/25/30/60 fps, and every key-word cue gets its punch and its mark`, () => {

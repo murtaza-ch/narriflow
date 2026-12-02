@@ -37,7 +37,8 @@ import { galleryScene } from "./gallery-layout";
  *   the next 50 ms (two frames at 24 and 25 fps). A word whose first painted frame is its first spoken frame (a zero-lead handoff) starts at 1.12x. The
  *   punch also ends before the next word appears (one word in motion at a time) and always spans two painted frames or is
  *   dropped. The impact shake starts 60% into the punch and rides into speech (position only). A broken word does not
- *   punch and appears 70 ms early, as in the sample. A word is opaque from its first frame and never smaller than its rest size.
+ *   punch and appears 70 ms early, as in the sample. No word appears before the previous word's onset (a word after one
+ *   shorter than 100 ms waits for it). A word is opaque from its first frame and never smaller than its rest size.
  * - **Shake on painted frames.** The sample's shake oscillates faster than a frame, so sampling it on a frame grid aliased
  *   (at 30 fps some words barely moved). The shake is planned per painted frame instead: the sample's amplitudes (9 px key
  *   word, 3 px others, 4 px burst) and 70 ms decay, its direction turning by a golden angle each frame, on the export
@@ -49,8 +50,12 @@ import { galleryScene } from "./gallery-layout";
  * - **Marks with room.** The underline sits a little lower (clear of the offset copy, Sol's taste note) and is wiped in
  *   from the reading start (mirrored right to left); the burst sits at the key word's reading end. A burst that does not
  *   fit the column becomes an underline, and so does a number key word in a right-to-left cue (a burst at its reading
- *   end would read "!18"). Marks start just after the key word is spoken and are compressed into the time
- *   the cue has; with under four painted frames they appear whole, with under two they are dropped.
+ *   end would read "!18"). The stack makes room for the "!" only, never for its rays: a ray is drawn only where it clears
+ *   every word and mark and stays in the lane. Where the row above reaches over the sample's raised "!" and would push the
+ *   key word down by more than 0.2 em, the "!" drops to stand just above the word's own ink ("JUST GG!" stays one tight
+ *   stack); if even that opens the row, the key word takes the underline. Marks start just after the key word is spoken
+ *   and are compressed into the time the cue has; with under four painted frames they appear whole, with under two they
+ *   are dropped.
  * - **Long words and other scripts.** Text is drawn as spoken (Permanent Marker's lower case is its small caps; no case
  *   transform), composed (NFC). A word wider than the column shrinks to a floor; below it a Latin, Greek, Cyrillic or CJK
  *   word breaks at grapheme clusters into the fewest even parts, one row each (at most 8); a joined script never breaks,
@@ -118,10 +123,12 @@ type Mark = (typeof MARKS)[number];
 /** Underline: thickness, slanted end inset, dark slab offset, gap under the offset copy, all em of the key word. */
 const BAR = { h: 0.1, inset: 0.07, slab: 0.03, gap: 0.03, width: 0.96, tilt: 0.6 } as const;
 /** Burst: "!" size (em of the key word), its baseline above the word's, its turn; rays as shares of the "!" size. */
-const BANG = { size: 0.85, baseline: -0.254, turn: 10, top: 0.896 } as const;
+const BANG = { size: 0.85, baseline: -0.254, turn: 10, top: 0.896, over: 0.06 } as const;
 const RAY = { angles: [-86, -50, -14], r0: 0.62, len: 0.34, th: 0.07, shadow: 0.024, ox: 0.08, oy: 0.42 } as const;
 /** The spring's largest value (`EASES.spring` peaks near 1.135). */
 const SPRING_MAX = 1.14;
+/** The most a burst's "!" may push its row down, a share of the key word's size; more takes the underline. */
+const BURST_OPEN = 0.2;
 
 const ELEMENTS = sceneElements([
   { id: "underline", label: "Key word underline" },
@@ -210,6 +217,8 @@ interface Item {
   readonly rot: number;
   readonly amp: number;
   mark: Mark | null;
+  /** The burst's "!" lowered to the key word's cap height (the row above crowds the sample's raised one). */
+  bangLow: boolean;
 }
 
 export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
@@ -301,7 +310,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
         const m = metric(piece);
         return {
           word: w, part, parts, text: piece, hero, small, size, adv: (m.advance * size) / 100, inkTop: (m.inkTop * size) / 100, inkBottom: (m.inkBottom * size) / 100,
-          rot: parts > 1 ? 0 : rot, amp: hero ? SHAKE_AMP.hero : SHAKE_AMP.body, mark: null,
+          rot: parts > 1 ? 0 : rot, amp: hero ? SHAKE_AMP.hero : SHAKE_AMP.body, mark: null, bangLow: false,
         };
       };
       const natural = footPer(text) * base;
@@ -355,7 +364,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const inkBottom = (bangMetric.inkBottom * bs) / 100;
     const boxEdge = it.adv / 2 + PAD_EM * s;
     const bx = boxEdge + 0.02 * s;
-    const baseline = BANG.baseline * s;
+    // Raised as in the sample, or lowered so the "!" stands BANG.over above the word's own ink top.
+    const baseline = it.bangLow ? Math.max(BANG.baseline * s, it.inkTop - BANG.over * s - inkTop) : BANG.baseline * s;
     const anchor: Pt = [side * (bx + PAD_EM * bs + adv / 2), baseline];
     const turn = side * BANG.turn;
     const e = EDGE_EM * bs;
@@ -376,9 +386,10 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
       return { angle, start, th, len, sh, box: { ...box, x2: box.x2 + sh, y2: box.y2 + sh } };
     });
     const bangBox = poseBox(rect, pivot, pivotAt, SPRING_MAX, turn, SHAKE_AMP.bang);
-    return { bs, adv, inkTop, inkBottom, e, hard, anchor, turn, pivot, pivotAt, rays, box: unionOf([bangBox, ...rays.map((ray) => ray.box)]) };
+    return { bs, adv, inkTop, inkBottom, e, hard, anchor, turn, pivot, pivotAt, rays, bangBox };
   };
-  const markBox = (it: Item): Box | null => (it.mark === "swipe" ? barOf(it).box : it.mark === "burst" ? burstOf(it).box : null);
+  /** The mark's footprint the stack makes room for: the underline, or the burst's "!" (its rays are drawn only where they are clear). */
+  const markBox = (it: Item): Box | null => (it.mark === "swipe" ? barOf(it).box : it.mark === "burst" ? burstOf(it).bangBox : null);
 
   // ---- Rows: every key word piece and every broken-word piece alone; ordinary words in balanced runs between them. ----
   const rowsOf: Item[][] = [];
@@ -404,7 +415,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     if (!it.hero || it.part !== it.parts - 1) continue;
     let mark = heroTilt.get(it.word)!.mark;
     if (mark === "burst") {
-      const b = unionOf([restBox(it), burstOf(it).box]);
+      const b = unionOf([restBox(it), burstOf(it).bangBox]);
       // A number in a right-to-left cue would read "!18" with the burst at its reading end.
       if (b.x2 - b.x1 > column || (rtl && !/\p{L}/u.test(it.text))) mark = "swipe";
     }
@@ -418,44 +429,64 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     x: number;
     y: number;
   }
-  const placed: Placed[] = [];
   const boxesOf = (it: Item) => [restBox(it), ...(markBox(it) ? [markBox(it)!] : [])];
   const startSign = hash(index, 1, texts.join(" ")) < 0.5 ? -1 : 1;
-  const rowY: number[] = [];
-  rowsOf.forEach((row, r) => {
-    const order = rowVisualOrder(row.map((it) => it.text), rtl ? "rtl" : "ltr");
-    let cursor = 0;
-    const here: Placed[] = [];
-    for (const i of order) {
-      const it = row[i]!;
-      const ext = unionOf(boxesOf(it));
-      const p: Placed = { it, row: r, x: cursor - ext.x1, y: 0 };
-      cursor = p.x + ext.x2 + GAP;
-      here.push(p);
-    }
-    const span = unionOf(here.flatMap((p) => boxesOf(p.it).map((b) => moveBox(b, p.x, 0))));
-    const stagger = rowsOf.length > 1 ? startSign * (r % 2 ? -1 : 1) * (STAGGER_MIN + (STAGGER_MAX - STAGGER_MIN) * hash(index, r + 2, texts.join(" "))) : 0;
-    let dx = stagger - (span.x1 + span.x2) / 2;
-    dx = Math.min(Math.max(dx, -column / 2 - span.x1), column / 2 - span.x2);
-    for (const p of here) p.x += dx;
-    // Baseline: as high as the footprints of every row above allow.
-    const rowSize = Math.max(...row.map((it) => it.size));
-    let y = r === 0 ? 0 : rowY[r - 1]! + 0.35 * rowSize;
-    for (const p of here) {
-      for (const b of boxesOf(p.it)) {
-        for (const q of placed) {
-          for (const a of boxesOf(q.it)) {
-            const ax = moveBox(a, q.x, q.y);
-            if (ax.x1 < b.x2 + p.x + GAP && b.x1 + p.x < ax.x2 + GAP) y = Math.max(y, ax.y2 + ROW_GAP - b.y1);
+  const placeRows = (): Placed[] => {
+    const placed: Placed[] = [];
+    const rowY: number[] = [];
+    rowsOf.forEach((row, r) => {
+      const order = rowVisualOrder(row.map((it) => it.text), rtl ? "rtl" : "ltr");
+      let cursor = 0;
+      const here: Placed[] = [];
+      for (const i of order) {
+        const it = row[i]!;
+        const ext = unionOf(boxesOf(it));
+        const p: Placed = { it, row: r, x: cursor - ext.x1, y: 0 };
+        cursor = p.x + ext.x2 + GAP;
+        here.push(p);
+      }
+      const span = unionOf(here.flatMap((p) => boxesOf(p.it).map((b) => moveBox(b, p.x, 0))));
+      const stagger = rowsOf.length > 1 ? startSign * (r % 2 ? -1 : 1) * (STAGGER_MIN + (STAGGER_MAX - STAGGER_MIN) * hash(index, r + 2, texts.join(" "))) : 0;
+      let dx = stagger - (span.x1 + span.x2) / 2;
+      dx = Math.min(Math.max(dx, -column / 2 - span.x1), column / 2 - span.x2);
+      for (const p of here) p.x += dx;
+      // Baseline: as high as the footprints of every row above allow.
+      const rowSize = Math.max(...row.map((it) => it.size));
+      let y = r === 0 ? 0 : rowY[r - 1]! + 0.35 * rowSize;
+      for (const p of here) {
+        for (const b of boxesOf(p.it)) {
+          for (const q of placed) {
+            for (const a of boxesOf(q.it)) {
+              const ax = moveBox(a, q.x, q.y);
+              if (ax.x1 < b.x2 + p.x + GAP && b.x1 + p.x < ax.x2 + GAP) y = Math.max(y, ax.y2 + ROW_GAP - b.y1);
+            }
           }
         }
       }
+      for (const p of here) p.y = y;
+      rowY.push(y);
+      placed.push(...here);
+    });
+    return placed.sort((a, b) => a.it.word - b.it.word || a.it.part - b.it.part);
+  };
+  // A burst whose "!" opens its row (the row above reaching over it) by more than BURST_OPEN of the key word's size lowers the
+  // "!" to the word's cap height, and if that still opens it, takes the underline: the stack stays tight.
+  let placed = placeRows();
+  for (const it of items) {
+    if (it.mark !== "burst") continue;
+    const yOf = () => placeRows().find((p) => p.it === it)!.y;
+    it.mark = null;
+    const without = yOf();
+    it.mark = "burst";
+    if (yOf() - without > BURST_OPEN * it.size) {
+      it.bangLow = true;
+      if (yOf() - without > BURST_OPEN * it.size) {
+        it.bangLow = false;
+        it.mark = "swipe";
+      }
     }
-    for (const p of here) p.y = y;
-    rowY.push(y);
-    placed.push(...here);
-  });
-  placed.sort((a, b) => a.it.word - b.it.word || a.it.part - b.it.part);
+    placed = placeRows();
+  }
   const all = unionOf(placed.flatMap((p) => boxesOf(p.it).map((b) => moveBox(b, p.x, p.y))));
   const fit = Math.min(1, Math.max(MIN_FIT, LOCK_H / (all.y2 - all.y1)));
   const U = u * fit;
@@ -467,10 +498,23 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
 
   // ---- Timing: each word's entrance; its punch is at most ONSET_SCALE on the first spoken frame, settles SETTLE ms later, and
   // before the next word's entrance. ----
+  // Never before the previous word's onset (a word under 100 ms is not followed early).
   const fromOf = placed.map((p) => {
     const start = words[p.it.word]!.startMs;
-    return Math.max(ctx.window.from, start - (p.it.parts === 1 ? APPEAR : APPEAR_STILL));
+    const previous = p.it.word > 0 ? words[p.it.word - 1]!.startMs : Number.NEGATIVE_INFINITY;
+    return Math.max(ctx.window.from, Math.min(start, Math.max(start - (p.it.parts === 1 ? APPEAR : APPEAR_STILL), previous)));
   });
+  // The burst's rays that clear every word's rest footprint and every other mark and stay in the lane.
+  const raysKept = new Map<Item, boolean[]>();
+  for (const p of placed) {
+    if (p.it.mark !== "burst") continue;
+    const others = placed.flatMap((q) => (q === p ? [] : boxesOf(q.it).map((b) => moveBox(b, q.x, q.y))));
+    const own = moveBox(restBox(p.it), p.x, p.y);
+    raysKept.set(p.it, burstOf(p.it).rays.map((ray) => {
+      const b = moveBox(ray.box, p.x, p.y);
+      return !meets(b, own, GAP) && !others.some((o) => meets(b, o, GAP)) && inside(moveBox(b, ox, oy, U));
+    }));
+  }
   const nextFrom = placed.map((p, i) => {
     const later = placed.findIndex((q, j) => j > i && q.it.word !== p.it.word);
     return later < 0 ? to : Math.min(to, fromOf[later]!);
@@ -515,6 +559,9 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     obstacles.push(restBoxW);
     const mb = markBox(it);
     if (mb) obstacles.push(moveBox(mb, p.x, p.y));
+    if (it.mark === "burst") {
+      for (const [n, ray] of burstOf(it).rays.entries()) if (raysKept.get(it)![n]) obstacles.push(moveBox(ray.box, p.x, p.y));
+    }
     const pivotAt = add(add(anchorW, C), rotate(sub(pivot, C), it.rot));
     // The slam in the lead, at most ONSET_SCALE on the first spoken frame, then the last of it after the onset.
     const onScale = Math.min(s0, ONSET_SCALE);
@@ -540,7 +587,8 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
     const x: [number, number][] = [];
     const y: [number, number][] = [];
     for (const [k, t] of frames.entries()) {
-      const [dx, dy] = shake(k, t - start, amp, phase);
+      // The decay counts from the first painted jolt, so every rate shows the full amplitude once.
+      const [dx, dy] = shake(k, t - frames[0]!, amp, phase);
       x.push([t, rest[0] + dx * U]);
       y.push([t, rest[1] + dy * U]);
     }
@@ -626,6 +674,7 @@ export const clutchProgram = galleryScene("clutch", 1290, (ctx) => {
         { ...bang, id: `${ctx.id}:w${it.word}bang`, z: 5, fill: hi, stroke: { widthPx: burst.e * U, colour: edge }, origin },
       );
       burst.rays.forEach((ray, n) => {
+        if (!raysKept.get(it)![n]) return;
         const start = hs + (90 + 28 * n) * f;
         if (paintedFrameCount(start, to, fps) < 2) return;
         const dur = 120 * f;
