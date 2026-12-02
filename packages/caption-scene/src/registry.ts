@@ -114,7 +114,7 @@ import { ALLOY_CAPABILITIES, ALLOY_DEMO, alloyProgram } from "./templates/alloy"
 import { POPOUT_CAPABILITIES, POPOUT_DEMO, popoutProgram } from "./templates/popout";
 import { FILAMENT_CAPABILITIES, FILAMENT_DEMO, filamentProgram } from "./templates/filament";
 import { FRACTURE_CAPABILITIES, FRACTURE_DEMO, fractureProgram } from "./templates/fracture";
-import { RUCKUS_DEMO, ruckusProgram } from "./templates/ruckus";
+import { RUCKUS_CAPABILITIES, RUCKUS_DEMO, ruckusProgram } from "./templates/ruckus";
 import { PRISM_DEMO, prismProgram } from "./templates/prism";
 
 /** One Scene Style: the program that draws it, the sample script its thumbnail and fixtures play, and its Scene Look capabilities. */
@@ -233,7 +233,7 @@ export const CAPTION_SCENE_PROGRAMS: Readonly<Record<CaptionSceneName, SceneDefi
   popout: { program: popoutProgram, demo: POPOUT_DEMO, capabilities: POPOUT_CAPABILITIES },
   filament: { program: filamentProgram, demo: FILAMENT_DEMO, capabilities: FILAMENT_CAPABILITIES },
   fracture: { program: fractureProgram, demo: FRACTURE_DEMO, capabilities: FRACTURE_CAPABILITIES },
-  ruckus: { program: ruckusProgram, demo: RUCKUS_DEMO },
+  ruckus: { program: ruckusProgram, demo: RUCKUS_DEMO, capabilities: RUCKUS_CAPABILITIES },
   prism: { program: prismProgram, demo: PRISM_DEMO },
 };
 

@@ -61,6 +61,7 @@ const STYLES: readonly CaptionSceneName[] = [
   "overdrive",
   "popout",
   "filament",
+  "ruckus",
   "fracture",
 ];
 
