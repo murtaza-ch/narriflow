@@ -49,6 +49,22 @@ describe("layout detector process boundary", () => {
     expect(await d.detectSceneCuts(detection)).toEqual([]);
   });
 
+  test("camera cuts seek by the requested start and read exact microsecond boundaries between frames", async () => {
+    const seen: string[][] = [];
+    const d = detectors(async (request) => {
+      seen.push(request.args);
+      // Midpoints of 312/313 and 388/389 at 60000/1001 fps, seek 0.047, as ffmpeg prints them.
+      return { exitCode: 0, stdout: Buffer.from("frame:0    pts:5166541 pts_time:5.16654\nlavfi.scene_score=0.25\n\nframe:1    pts:6439432 pts_time:6.43943\nlavfi.scene_score=0.25\n") };
+    });
+    expect(await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 0.047, durationSec: 7.3 })).toEqual([5.166541, 6.439432]);
+    const args = seen[0]!;
+    // The seek stays an input option (every frame shifts by exactly it) and timestamps are never rebased to the first frame.
+    expect(args.slice(args.indexOf("-ss"), args.indexOf("-ss") + 2)).toEqual(["-ss", "0.047"]);
+    const filter = args[args.indexOf("-vf") + 1]!;
+    expect(filter).not.toContain("STARTPTS");
+    expect(filter).toContain("(PTS+PREV_INPTS)/2");
+  });
+
   test("cancellation after an adapter ignores abort cannot publish detector output", async () => {
     const controller = new AbortController(); const reason = new Error("claim lost");
     const d = detectors(async () => { controller.abort(reason); return { exitCode: 0, stdout: Buffer.from('{"samples":[]}') }; }, controller.signal);

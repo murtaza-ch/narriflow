@@ -24,18 +24,75 @@ import {
 	type WorkerProcessModule,
 } from "./worker-process";
 
-test.each([
-	"uncut",
-	"inserted",
-	"deleted",
-	"deleted-start",
-	"repeated-deletions",
-	"combined",
-	"sliver",
-] as const)("native camera cuts and layout switches share every frame with %s footage and a retimed proxy", async (variant) => {
-	await worker.withScratchDirectory(
-		"narriflow-camera-clock-",
-		async (directory) => {
+/**
+ * One frame clock for camera boundaries. The source switches camera on frames
+ * 313 and 389 of a 60000/1001 fps video. Evidence stores each boundary halfway
+ * between the old shot's last frame and the new shot's first, in true source
+ * time, so a render that seeks from any origin puts every frame on its own
+ * side: the clip's start, a padded analysis start, a trim made after analysis
+ * or a kept segment that starts beside the switch.
+ */
+const frameSec = 1001 / 60000;
+const cameraFrames = [313, 389] as const;
+const boundaries = cameraFrames.map((frame) => (frame - 0.5) * frameSec);
+
+type Scenario = {
+	/** Where the clip starts and how long it plays, in source seconds. */
+	startSec: number;
+	durationSec: number;
+	/** Analysis starts at the clip (unpadded) or at the real padded preview start. */
+	padded: boolean;
+	deletedRanges?: (clipStartSec: number) => { startSec: number; endSec: number }[];
+	insertedFrames?: number;
+	/** Frames lost to a leading sliver the plan absorbs. */
+	sliver?: boolean;
+	/** Moves the clip window after analysis, as a Studio trim does. */
+	trim?: { startSec: number; endSec: number };
+};
+
+const around = (clipStartSec: number, from: number, to: number) => ({
+	startSec: clipStartSec + from,
+	endSec: clipStartSec + to,
+});
+const scenarios: Record<string, Scenario> = {
+	uncut: { startSec: 4.047, durationSec: 3.2, padded: false },
+	inserted: { startSec: 4.047, durationSec: 3.2, padded: false, insertedFrames: 60 },
+	deleted: { startSec: 4.047, durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0.3, 0.6)] },
+	"deleted-start": { startSec: 4.047, durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0, 0.3)] },
+	"repeated-deletions": {
+		startSec: 4.047, durationSec: 3.2, padded: false,
+		deletedRanges: (c) => [around(c, 0.3, 0.6), around(c, 1.8, 2.1)],
+	},
+	combined: {
+		startSec: 4.047, durationSec: 3.2, padded: false, insertedFrames: 60,
+		deletedRanges: (c) => [around(c, 0.3, 0.6)],
+	},
+	sliver: { startSec: 4.047, durationSec: 3.2, padded: false, sliver: true, deletedRanges: (c) => [around(c, 0.05, 0.3)] },
+	// Sol review 04: the analysis starts at the real four-second head padding.
+	padded: { startSec: 4.047, durationSec: 3.2, padded: true },
+	// The clip is trimmed after analysis, at a start that falls between frames.
+	"padded-trimmed": { startSec: 4.047, durationSec: 3.2, padded: true, trim: { startSec: 4.3, endSec: 7.0 } },
+	// Kept segments start just after each switch: the render's seek origin is a segment, never the clip.
+	"padded-cut": {
+		startSec: 4.047, durationSec: 3.2, padded: true,
+		deletedRanges: () => [
+			{ startSec: 310.5 * frameSec, endSec: 316.5 * frameSec },
+			{ startSec: 386.5 * frameSec, endSec: 391.5 * frameSec },
+		],
+	},
+	"padded-cut-inserted": {
+		startSec: 4.047, durationSec: 3.2, padded: true, insertedFrames: 60,
+		deletedRanges: () => [{ startSec: 310.5 * frameSec, endSec: 316.5 * frameSec }],
+	},
+};
+
+test.each(Object.keys(scenarios))(
+	"native camera cuts and layout switches share every frame (%s)",
+	async (name) => {
+		const scenario = scenarios[name]!;
+		await worker.withScratchDirectory(
+			"narriflow-camera-clock-",
+			async (directory) => {
 			const signal = new AbortController().signal;
 			const execute = (args: string[]) =>
 				worker.execute({
@@ -48,27 +105,14 @@ test.each([
 			const sourcePath = join(directory, "source.mp4");
 			const proxyPath = join(directory, "proxy.mp4");
 			const outputPath = join(directory, "output.mp4");
-			const frameSec = 1001 / 60000;
-			const startSec = 0.047; // Seeks between native frames, leaving a nonzero first PTS.
-			const durationSec = 3.2;
+			const analysisStartSec = scenario.padded ? 0.047 : scenario.startSec;
+			// What the plan renders: the trim if there is one, else the analysed clip.
+			const startSec = scenario.trim?.startSec ?? scenario.startSec;
+			const endSec = scenario.trim?.endSec ?? scenario.startSec + scenario.durationSec;
 			const firstFrame = Math.ceil(startSec / frameSec);
-			const cameraFrames = [73, 149];
-			const cuts = cameraFrames.map((frame) => (frame - firstFrame) * frameSec);
-			const deletedRanges =
-				variant === "sliver"
-					? [{ startSec: startSec + 0.05, endSec: startSec + 0.3 }]
-					: variant === "deleted-start"
-						? [{ startSec, endSec: startSec + 0.3 }]
-						: ["deleted", "repeated-deletions", "combined"].includes(variant)
-							? [
-									{ startSec: startSec + 0.3, endSec: startSec + 0.6 },
-									...(variant === "repeated-deletions"
-										? [{ startSec: startSec + 1.8, endSec: startSec + 2.1 }]
-										: []),
-								]
-							: [];
-			const insertedFrames =
-				variant === "inserted" || variant === "combined" ? 60 : 0;
+			const endFrame = Math.ceil(endSec / frameSec);
+			const deletedRanges = scenario.deletedRanges?.(startSec) ?? [];
+			const insertedFrames = scenario.insertedFrames ?? 0;
 			const insertionFrame = 60;
 			const sceneBlocks = insertedFrames
 				? [
@@ -91,14 +135,14 @@ test.each([
 				"-f",
 				"lavfi",
 				"-i",
-				"sine=frequency=440:sample_rate=48000:duration=4",
+				"sine=frequency=440:sample_rate=48000:duration=8",
 				"-vf",
-				"drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,73)'," +
-					"drawbox=x=0:y=0:w=107:h=180:c=red:t=fill:enable='between(n,73,148)'," +
-					"drawbox=x=213:y=0:w=107:h=180:c=green:t=fill:enable='between(n,73,148)'," +
-					"drawbox=x=107:y=0:w=106:h=180:c=blue:t=fill:enable='gte(n,149)'",
+				"drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,313)'," +
+					"drawbox=x=0:y=0:w=107:h=180:c=red:t=fill:enable='between(n,313,388)'," +
+					"drawbox=x=213:y=0:w=107:h=180:c=green:t=fill:enable='between(n,313,388)'," +
+					"drawbox=x=107:y=0:w=106:h=180:c=blue:t=fill:enable='gte(n,389)'",
 				"-frames:v",
-				"210",
+				"450",
 				"-c:v",
 				"libx264",
 				"-pix_fmt",
@@ -108,14 +152,17 @@ test.each([
 				"-shortest",
 				sourcePath,
 			]);
+			const original = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
+			const analysisEndSec = scenario.padded ? original.durationSec! : scenario.startSec + scenario.durationSec;
+			const rangeDurationSec = analysisEndSec - analysisStartSec;
 			// Reproduce the real bug: a 30fps proxy cannot be the camera-cut clock.
 			await execute([
 				"-ss",
-				String(startSec),
+				String(analysisStartSec),
 				"-i",
 				sourcePath,
 				"-t",
-				String(durationSec),
+				String(rangeDurationSec),
 				"-r",
 				"30",
 				"-c:v",
@@ -130,16 +177,20 @@ test.each([
 				h,
 				score: 0.99,
 			});
-			const samples = Array.from({ length: 13 }, (_, index) => {
-				const t = index / 4;
-				return {
-					t,
-					faces:
-						t >= cuts[0]! && t < cuts[1]!
-							? [face(0.16, 0.15), face(0.84, 0.15)]
-							: [face(0.5, 0.3)],
-				};
-			});
+			const [firstCut, secondCut] = boundaries.map((boundary) => boundary - analysisStartSec) as [number, number];
+			const samples = Array.from(
+				{ length: Math.floor(rangeDurationSec * 4) },
+				(_, index) => {
+					const t = index / 4;
+					return {
+						t,
+						faces:
+							t >= firstCut && t < secondCut
+								? [face(0.16, 0.15), face(0.84, 0.15)]
+								: [face(0.5, 0.3)],
+					};
+				},
+			);
 			const analysisWorker: WorkerProcessModule = {
 				inspectMedia: (request) => worker.inspectMedia(request),
 				withScratchDirectory: (prefix, work) =>
@@ -158,15 +209,14 @@ test.each([
 							})
 						: worker.execute(request),
 			};
-			const original = await analysisWorker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
 			const display = resolveDisplayGeometry(original);
 			const evidence = await analyzeLayoutEvidence(
 				{
 					source: { identity: compositionAssetRef("source", "camera-clock"), width: display.width, height: display.height },
 					clip: { id: "camera-clock", utterances: [] },
-					// The analysed range is the proxy's window; the clip's cuts are not an input.
-					range: { startSec, endSec: startSec + durationSec },
-					segment: { path: proxyPath, durationSec },
+					// The analysed range is the proxy's window; the clip's trim and cuts are not an input.
+					range: { startSec: analysisStartSec, endSec: analysisStartSec + rangeDurationSec },
+					segment: { path: proxyPath, durationSec: rangeDurationSec },
 					sceneSource: { path: sourcePath },
 					pipMotionThreshold: 0.12,
 					signal,
@@ -176,16 +226,17 @@ test.each([
 				createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal }),
 			);
 			if ("state" in evidence) throw new Error(`camera evidence ${evidence.reason}`);
-			// Absolute source seconds, whatever the clip later cuts.
+			// True source seconds, halfway between the old shot's last frame and the
+			// new shot's first: no first-decoded-frame origin, no millisecond rounding.
 			expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([1, 2, 1]);
-			expect(evidence.scenes[1]!.startSec).toBeCloseTo(startSec + cuts[0]!, 6);
-			expect(evidence.scenes[2]!.startSec).toBeCloseTo(startSec + cuts[1]!, 6);
+			expect(evidence.scenes[1]!.startSec).toBeCloseTo(boundaries[0]!, 5);
+			expect(evidence.scenes[2]!.startSec).toBeCloseTo(boundaries[1]!, 5);
 			const sourceIdentity = evidence.sourceIdentity;
 			const result = planClipComposition({
 				document: editorDocumentSchema.parse({
 					version: 1,
 					clipStartSec: startSec,
-					clipEndSec: startSec + durationSec,
+					clipEndSec: endSec,
 					captionPreset: captionPresetSchema.parse({ visible: false }),
 					transcriptSlice: [],
 					studioEdits: studioEditsSchema.parse({}),
@@ -206,10 +257,7 @@ test.each([
 				],
 			});
 			if (result.status === "invalid") throw new Error(result.error.code);
-			const cutPlan = buildClipCutPlan(deletedRanges, {
-				startSec,
-				endSec: startSec + durationSec,
-			});
+			const cutPlan = buildClipCutPlan(deletedRanges, { startSec, endSec });
 			expect(result.plan.editedDurationSec).toBeCloseTo(
 				cutPlan.editedDurationSec + insertedFrames * frameSec,
 				6,
@@ -224,7 +272,7 @@ test.each([
 					sourcePath,
 					outputPath,
 					startSec,
-					endSec: startSec + durationSec,
+					endSec,
 					source,
 					plan: result.plan,
 					targetId: "vertical",
@@ -252,16 +300,17 @@ test.each([
 			]);
 			const bytesPerFrame = 24;
 			const frameCount = decoded.stdout.length / bytesPerFrame;
+			// Source frames the render keeps, as offsets from the first frame at or after the clip start.
 			const sourceFrames = Array.from(
-				{ length: 192 },
+				{ length: endFrame - firstFrame },
 				(_, index) => index,
 			).filter(
 				(index) =>
-					!(variant === "sliver" && index < 3) &&
+					!(scenario.sliver && index < 3) &&
 					!deletedRanges.some(
 						(range) =>
-							index * frameSec >= range.startSec - startSec &&
-							index * frameSec < range.endSec - startSec,
+							(index + firstFrame) * frameSec >= range.startSec &&
+							(index + firstFrame) * frameSec < range.endSec,
 					),
 			);
 			expect(frameCount).toBe(sourceFrames.length + insertedFrames);
@@ -317,5 +366,7 @@ test.each([
 			}
 			expect([...new Set(incorrectFrames)]).toEqual([]);
 		},
-	);
-}, 30_000);
+		);
+	},
+	30_000,
+);

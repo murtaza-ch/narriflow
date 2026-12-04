@@ -73,14 +73,23 @@ export function createLayoutEvidenceDetectors(input: {
     });
     return { movingPxFrac: parsed.movingPxFrac as number | null | undefined ?? null, insufficientSamples: Boolean(parsed.insufficientSamples), candidates };
   };
+  /**
+   * Camera boundaries in seconds from the requested start, on the source's
+   * true frame clock. FFmpeg shifts every frame by exactly the seek, so
+   * `startSec` plus a returned time is source time whatever the first decoded
+   * frame's own timestamp is. Each boundary is the midpoint between the last
+   * frame of the old shot and the first frame of the new one (`setpts` sees
+   * the previous frame as `PREV_INPTS`), the tolerant point for any later seek.
+   * Times come from the integer microsecond pts, not the six-digit pts_time.
+   */
   const detectSceneCuts = async (params: LayoutDetectionInput): Promise<number[]> => {
     const out = await execute("ffmpeg", [
       "-hide_banner", "-nostats", ...(params.startSec > 0 ? ["-ss", String(params.startSec)] : []),
       "-t", String(params.durationSec), "-i", params.sourcePath, "-vf",
-      `setpts=PTS-STARTPTS,settb=AVTB,scale=320:-2,select='gt(scene,${config.reframeSceneThreshold})',metadata=print:file=-`,
+      `settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gt(scene,${config.reframeSceneThreshold})',metadata=print:file=-`,
       "-an", "-f", "null", "-",
     ]);
-    return [...out.matchAll(/pts_time:([0-9]+(?:\.[0-9]+)?)/g)].map((match) => Number(match[1]));
+    return [...out.matchAll(/\bpts:(-?\d+)\s+pts_time:/g)].map((match) => Number(match[1]) / 1_000_000);
   };
   return { detectMultiFacePath, detectPipPath, detectSceneCuts };
 }
