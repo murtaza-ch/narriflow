@@ -146,7 +146,7 @@ export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus, scene?: 
   if (evidenceStatus === "pending") return "Finding the best layout for each scene. You can pick one once this finishes.";
   if (evidenceStatus === "failed") return "Layout analysis isn't available for this clip, so it uses Fill.";
   if (evidenceStatus === "unrendered") return "Layouts are chosen when this clip is rendered.";
-  if (scene?.layout?.uncovered) return "This part was added after layouts were chosen. It has no layout options until you export.";
+  if (scene?.layout?.uncovered) return "This part was added after layouts were chosen. It uses Fill until you export.";
   return "Move the playhead onto your video to change its layout.";
 }
 
