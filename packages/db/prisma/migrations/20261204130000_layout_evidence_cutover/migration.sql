@@ -28,7 +28,7 @@ UPDATE "Clip"
 SET "editorOriginal" = jsonb_set(
   "editorOriginal",
   '{studioEdits}',
-  ("editorOriginal"->'studioEdits' - 'framing' - 'sceneLayouts' - 'speakerLayoutOverrides')
+  (("editorOriginal"->'studioEdits') - 'framing' - 'sceneLayouts' - 'speakerLayoutOverrides')
     - CASE WHEN "editorOriginal"->'studioEdits'->'background' ? 'mode' THEN 'background' ELSE '' END
 )
 WHERE jsonb_typeof("editorOriginal"->'studioEdits') = 'object'
@@ -41,7 +41,7 @@ UPDATE "ClipRender"
 SET "clipSnapshot" = jsonb_set(
   "clipSnapshot" - 'layoutAnalysis' - 'autoLayoutAnalysis' - 'splitLayoutAnalysis',
   '{studioEdits}',
-  ("clipSnapshot"->'studioEdits' - 'framing' - 'sceneLayouts' - 'speakerLayoutOverrides')
+  (("clipSnapshot"->'studioEdits') - 'framing' - 'sceneLayouts' - 'speakerLayoutOverrides')
     - CASE WHEN "clipSnapshot"->'studioEdits'->'background' ? 'mode' THEN 'background' ELSE '' END
 ) || '{"layoutEvidence": null}'::jsonb
 WHERE jsonb_typeof("clipSnapshot") = 'object'
@@ -49,8 +49,11 @@ WHERE jsonb_typeof("clipSnapshot") = 'object'
 
 -- A completed preparation's result held the three old analyses under
 -- `layout`; the new result holds one envelope or null. The policy bump makes
--- these preparations stale, so they read as "not analysed".
+-- these preparations stale, so they read as "not analysed". Terminal
+-- preparations are immutable by trigger; this one schema rewrite lifts it.
+ALTER TABLE "ClipPreparation" DISABLE TRIGGER "ClipPreparation_immutable_input";
 UPDATE "ClipPreparation"
 SET "result" = jsonb_set("result", '{layout}', 'null'::jsonb)
 WHERE jsonb_typeof("result"->'layout') = 'object'
   AND "result"->'layout' ? 'automatic';
+ALTER TABLE "ClipPreparation" ENABLE TRIGGER "ClipPreparation_immutable_input";
