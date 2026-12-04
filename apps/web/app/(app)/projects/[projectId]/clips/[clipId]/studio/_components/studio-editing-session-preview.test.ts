@@ -26,32 +26,23 @@ function makeDocument(startSec = 10, endSec = 40): EditorDocument {
   });
 }
 
-function makeLayoutEvidence(
-  deletedRanges: Array<{ startSec: number; endSec: number }> = [],
-): ClipLayoutEvidence {
-  const editedDurationSec =
-    30 -
-    deletedRanges.reduce(
-      (total, range) => total + (range.endSec - range.startSec),
-      0,
-    );
+/** Evidence in source seconds over the proxy's padded range (6..44 s), whatever the clip later trims or cuts. */
+function makeLayoutEvidence(): ClipLayoutEvidence {
   return {
-    version: 1,
-    engine: "scene-evidence-v1",
+    version: 2,
+    engine: "scene-evidence-v2",
     sourceIdentity: compositionAssetRef("source", "project"),
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
-    clipStartSec: 10,
-    clipEndSec: 40,
-    deletedRanges,
-    editedDurationSec,
+    rangeStartSec: 6,
+    rangeEndSec: 44,
     sourceWidth: 1920,
     sourceHeight: 1080,
     facecam: null,
     contentMotion: null,
     scenes: [
       {
-        startSec: 0,
-        endSec: editedDurationSec,
+        startSec: 6,
+        endSec: 44,
         content: "camera",
         group: false,
         facecam: false,
@@ -207,29 +198,52 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(undone.activeAsset.kind).toBe("proxy");
   });
 
-  test("invalidates layout evidence as soon as its deleted-range inputs change", () => {
-    const session = createStudioEditingSession({
-      document: makeDocument(),
-      segments: [],
-      preview: {
-        sourceUrl: "https://cdn.example.com/source.mp4",
-        sourcePurged: false,
-        proxy: null,
-        layoutEvidence: makeLayoutEvidence(),
+  test("keeps layout evidence available across a deleted range and a trim, and polls for nothing", async () => {
+    const cloud = makeDocument();
+    const runtime = new ManualRuntime();
+    let polls = 0;
+    const session = createStudioEditingSession(
+      {
+        userId: "user",
+        projectId: "project",
+        clipId: "clip",
+        cloudRevision: 3,
+        document: cloud,
+        segments: [],
+        preview: {
+          sourceUrl: "https://cdn.example.com/source.mp4",
+          sourcePurged: false,
+          proxy: null,
+          layoutEvidence: makeLayoutEvidence(),
+        },
       },
-    });
-
-    expect(session.getSnapshot().preview.layoutEvidence).not.toBeNull();
+      makeDeterministicDependencies(cloud, {
+        runtime,
+        preview: {
+          fetchProxyStatus: async () => ({ previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null }),
+          fetchLayoutEvidence: async () => {
+            polls += 1;
+            return null;
+          },
+        },
+      }),
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
 
     session.dispatch({
       type: "document.edit",
-      action: {
-        type: "deleteRange",
-        range: { startSec: 20, endSec: 22 },
-      },
+      action: { type: "deleteRange", range: { startSec: 20, endSec: 22 } },
     });
+    expect(session.getSnapshot().preview.layoutEvidence).not.toBeNull();
+    expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
 
-    expect(session.getSnapshot().preview.layoutEvidence).toBeNull();
+    await session.perform({ type: "trim", startSec: 12, endSec: 38, transcriptSlice: [], segments: [] });
+    await session.perform({ type: "checkpoint-cloud" });
+    runtime.advance(60_000);
+    expect(session.getSnapshot().preview.layoutEvidence).not.toBeNull();
+    expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+    expect(polls).toBe(0);
   });
 
   test("retires an invalidated proxy and waveform when the boundary save is acknowledged", async () => {
@@ -275,7 +289,8 @@ describe("StudioEditingSession preview eligibility seam", () => {
     const afterUndo = session.getSnapshot().preview;
     expect(afterUndo.proxy).toBeNull();
     expect(afterUndo.waveformPeaksUrl).toBeNull();
-    expect(afterUndo.layoutEvidence).toBeNull();
+    expect(afterUndo.layoutEvidence).not.toBeNull();
+    expect(afterUndo.layoutEvidenceStatus).toBe("available");
     expect(afterUndo.activeAsset.kind).toBe("source");
   });
 
@@ -376,7 +391,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(session.getSnapshot().preview.activeAsset.kind).toBe("proxy");
   });
 
-  test("ignores stale analysis and adopts only a result matching the current inputs", async () => {
+  test("polls while evidence is missing and adopts the first result whatever was edited meanwhile", async () => {
     const cloud = makeDocument();
     const runtime = new ManualRuntime();
     const polls: Array<ReturnType<typeof deferred<ClipLayoutEvidence | null>>> = [];
@@ -421,6 +436,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
 
     runtime.advance(2_000);
     expect(polls).toHaveLength(1);
+    // An edit never invalidates a poll: evidence is source-time.
     session.dispatch({
       type: "document.edit",
       action: {
@@ -429,23 +445,16 @@ describe("StudioEditingSession preview eligibility seam", () => {
       },
     });
     polls[0]!.resolve(makeLayoutEvidence());
-    await Promise.resolve();
-    expect(session.getSnapshot().preview.layoutEvidence).toBeNull();
-
-    await session.perform({ type: "checkpoint-cloud" });
-    runtime.advance(2_000);
-    expect(polls).toHaveLength(2);
-    polls[1]!.resolve(
-      makeLayoutEvidence([{ startSec: 20, endSec: 22 }]),
-    );
     await waitForSnapshot(
       session,
       (snapshot) => snapshot.preview.layoutEvidence !== null,
     );
 
-    expect(session.getSnapshot().preview.layoutEvidence?.deletedRanges).toEqual([
-      { startSec: 20, endSec: 22 },
-    ]);
+    expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+    expect(session.getSnapshot().preview.layoutEvidence?.rangeStartSec).toBe(6);
+    // Settled: nothing polls again.
+    runtime.advance(60_000);
+    expect(polls).toHaveLength(1);
   });
 
   test("marks layout evidence failed after the bounded polling deadline", async () => {
@@ -663,6 +672,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
 
     expect(session.getSnapshot().preview.proxy).toBeNull();
     expect(session.getSnapshot().preview.waveformPeaksUrl).toBeNull();
-    expect(session.getSnapshot().preview.layoutEvidence).toBeNull();
+    // The proxy window moved, but evidence is source-time and stays.
+    expect(session.getSnapshot().preview.layoutEvidence).not.toBeNull();
   });
 });

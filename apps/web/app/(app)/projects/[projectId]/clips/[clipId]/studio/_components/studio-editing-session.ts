@@ -1,10 +1,9 @@
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import {
-  deletedRangesEqual,
   editedToSource,
   editorDocumentsEqual,
   isClipLayoutEvidenceFailure,
-  layoutEvidenceMatchesClipWindow,
+  layoutEvidenceCoverage,
   sourceToEdited,
   type ClipLayoutEvidenceOutcome,
   type EditedTimeMap,
@@ -37,6 +36,7 @@ type Listener = () => void;
 const PREVIEW_POLL_INTERVAL_MS = 8_000;
 const PREVIEW_POLL_MAX_ATTEMPTS = 45;
 const LAYOUT_EVIDENCE_POLL_INITIAL_MS = 2_000;
+const LAYOUT_EVIDENCE_POLL_TARGET = "layout-evidence";
 const LAYOUT_EVIDENCE_POLL_MAX_MS = 30_000;
 const LAYOUT_EVIDENCE_POLL_DEADLINE_MS = 6 * 60_000;
 /** How long leaving the Studio waits for the last edits to reach the cloud before the Device Draft carries them. */
@@ -623,21 +623,6 @@ function documentWindowFingerprint(
   document: Pick<EditorDocument, "clipStartSec" | "clipEndSec">,
 ): StudioDocumentWindowFingerprint {
   return `${document.clipStartSec.toFixed(3)}:${document.clipEndSec.toFixed(3)}`;
-}
-
-function layoutEvidenceInputFingerprint(
-  document: Pick<
-    EditorDocument,
-    "clipStartSec" | "clipEndSec" | "deletedRanges" | "sceneBlocks"
-  >,
-): string {
-  return JSON.stringify({
-    window: documentWindowFingerprint(document),
-    deletedRanges: document.deletedRanges.map((range) => [
-      range.startSec.toFixed(3),
-      range.endSec.toFixed(3),
-    ]),
-  });
 }
 
 function playbackInputFingerprint(
@@ -1981,7 +1966,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const evidenceIsCurrent = Boolean(
       retained && this.layoutEvidenceMatchesDocument(retained, document),
     );
-    // A failure names no window: it stands until a new analysis replaces it.
+    // A failure names no range: it stands until a new analysis replaces it.
     const layoutEvidence =
       retained &&
       (evidenceIsCurrent ||
@@ -2505,16 +2490,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.retainedProxy = null;
       this.replacementSourceFallback = true;
     }
-    if (
-      previous.clipStartSec !== current.clipStartSec ||
-      previous.clipEndSec !== current.clipEndSec ||
-      !deletedRangesEqual(previous.deletedRanges, current.deletedRanges, {
-        startSec: current.clipStartSec,
-        endSec: current.clipEndSec,
-      })
-    ) {
-      this.retainedLayoutEvidence = null;
-    }
   }
 
   private reconcileProxyPolling(): void {
@@ -2608,11 +2583,9 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private reconcileLayoutEvidencePolling(): void {
     const dependencies = this.dependencies;
     const document = this.unified.doc.present;
-    const target = layoutEvidenceInputFingerprint(document);
-    const cloudTarget = layoutEvidenceInputFingerprint(this.cloudDocument);
-    const proxyIsEligible =
-      this.retainedProxy?.windowFingerprint ===
-      documentWindowFingerprint(document);
+    // Evidence is source-time and survives every edit, so one poll serves the whole session: it runs only while
+    // the clip has none (the first render has not published it yet).
+    const target = LAYOUT_EVIDENCE_POLL_TARGET;
     const layoutEvidenceIsSettled = Boolean(
       this.retainedLayoutEvidence &&
         this.layoutEvidenceMatchesDocument(
@@ -2623,9 +2596,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const shouldPoll =
       Boolean(dependencies?.preview?.fetchLayoutEvidence) &&
       this.projection.status === "ready" &&
-      proxyIsEligible &&
-      !layoutEvidenceIsSettled &&
-      target === cloudTarget;
+      !layoutEvidenceIsSettled;
     if (!shouldPoll) {
       if (this.layoutEvidencePollTarget !== null) {
         this.clearLayoutEvidencePolling();
@@ -2714,19 +2685,15 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       }
       return;
     }
-    const sameTarget =
-      layoutEvidenceInputFingerprint(document) === target &&
-      layoutEvidenceInputFingerprint(this.cloudDocument) === target;
-    if (outcome && sameTarget && this.layoutEvidenceMatchesDocument(outcome, document)) {
+    if (outcome && this.layoutEvidenceMatchesDocument(outcome, document)) {
       this.retainedLayoutEvidence = deepFreeze(structuredClone(outcome));
       this.publish();
       return;
     }
     // A failure is shown while polling continues: a later preparation may
-    // still produce evidence for this window before the deadline.
+    // still produce evidence for this clip before the deadline.
     if (
       outcome &&
-      sameTarget &&
       isClipLayoutEvidenceFailure(outcome) &&
       outcome.sourceIdentity === this.layoutEvidenceSourceIdentity &&
       this.retainedLayoutEvidence?.analyzedAtISO !== outcome.analyzedAtISO
@@ -2754,7 +2721,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.layoutEvidencePollGeneration += 1;
   }
 
-  /** Evidence measured for this source, window and cut list (never a failure). */
+  /** Evidence measured for this source whose analysed range reaches the clip's window (never a failure). */
   private layoutEvidenceMatchesDocument(
     outcome: ClipLayoutEvidenceOutcome,
     document: EditorDocument,
@@ -2763,7 +2730,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       !isClipLayoutEvidenceFailure(outcome) &&
       (this.layoutEvidenceSourceIdentity === null ||
         outcome.sourceIdentity === this.layoutEvidenceSourceIdentity) &&
-      layoutEvidenceMatchesClipWindow(outcome, document)
+      layoutEvidenceCoverage(outcome, {
+        startSec: document.clipStartSec,
+        endSec: document.clipEndSec,
+      }) !== "none"
     );
   }
 
