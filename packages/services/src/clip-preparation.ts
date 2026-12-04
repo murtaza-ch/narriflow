@@ -130,6 +130,16 @@ function liveSourceOf(
   return { source: { storageKey: project.sourceStorageKey, etag: source.etag, byteLength: Number(source.byteLength), sha256: source.checksumSha256 }, sourceProbe: probe.data };
 }
 
+/** Whether the project still has a usable source video: the one `liveSourceOf` rule, read for a project outside a preparation. */
+export async function projectHasLiveSource(db: Pick<Tx, "project" | "executionArtifact">, projectId: string): Promise<boolean> {
+  const project = await db.project.findUnique({ where: { id: projectId },
+    select: { id: true, sourceStorageKey: true, sourceSizeBytes: true, sourceRevision: true, sourceProbe: true } });
+  if (!project?.sourceStorageKey) return false;
+  const source = await db.executionArtifact.findUnique({ where: { storageKey: project.sourceStorageKey },
+    select: { role: true, committedAt: true, byteLength: true, etag: true, checksumSha256: true, sourceVideoBinding: true } });
+  return liveSourceOf(project, source) !== null;
+}
+
 /** The project transcript's utterances, or null when the stored transcript is malformed. */
 async function readUtterances(tx: Tx, projectId: string) {
   const transcript = await tx.transcript.findUnique({ where: { projectId }, select: { utterancesJson: true } });

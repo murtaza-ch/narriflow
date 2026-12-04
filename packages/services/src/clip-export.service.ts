@@ -41,6 +41,7 @@ import { headObject, presignDownloadUrl } from "./r2-storage";
 import { clipExportSubtitleFiles, effectiveCaptionLanguage } from "./clip-export-subtitles";
 import { workspaceService } from "./workspace.service";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef } from "./workflow-run-lifecycle";
+import { projectHasLiveSource } from "./clip-preparation";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -74,6 +75,7 @@ const clipExportFailureCatalog = {
   export_snapshot_missing: "unprocessable",
   scene_asset_unavailable: "unprocessable",
   scene_font_unavailable: "unprocessable",
+  source_unavailable: "unprocessable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 type ClipExportFailureCode = keyof typeof clipExportFailureCatalog;
@@ -679,6 +681,28 @@ function exportSubtitles(row: Awaited<ReturnType<typeof loadDeliverableExport>>)
     effectiveCaptionLanguage(row.project));
 }
 
+/** Queues the failed variants of an export a create request landed on again,
+ * through the manual retry's implementation. False when it has nothing failed
+ * to queue (completed, in flight, still queued or rendering) or the retry found
+ * nothing eligible. An in-flight covering export carries no variants here. */
+async function requeueFailedExport(
+  tx: Prisma.TransactionClient,
+  projectId: string,
+  row: { id: string; retryCount?: number; variants?: Array<{ id: string; status: string }> },
+): Promise<boolean> {
+  const variants = row.variants ?? [];
+  const failed = variants.filter((variant) => variant.status === "failed");
+  if (row.retryCount === undefined || failed.length === 0 || variants.some((variant) => variant.status === "pending" || variant.status === "rendering")) return false;
+  return new WorkflowRunLifecycle().retryFailedClipExportWithinTransaction(tx, {
+    projectId, exportId: row.id, expectedRetryCount: row.retryCount, variantIds: failed.map((variant) => variant.id),
+  });
+}
+
+/** An export of a project whose source video is gone could only wait out its render deadline. */
+async function assertExportSourceAvailable(db: Parameters<typeof projectHasLiveSource>[0], projectId: string): Promise<void> {
+  if (!(await projectHasLiveSource(db, projectId))) throw new ClipExportError("source_unavailable", "Import this video again to export it.");
+}
+
 export class ClipExportService {
   async create(
     scope: ActorScope,
@@ -731,6 +755,7 @@ export class ClipExportService {
       if (clip.editorRevision !== input.expectedRevision) {
         throw new ClipExportRevisionConflictError(clip.editorRevision);
       }
+      await assertExportSourceAvailable(prisma, projectId);
       const document = decodeClipEditorDocumentFromStorage(clip, {
         durationSec: clipSourceEdgeSec(clip.project),
         wholeSource: clip.wholeSource,
@@ -828,7 +853,12 @@ export class ClipExportService {
           watermark,
           aspectRatios,
         });
-        await new WorkflowRunLifecycle().handoffClipExportWithinTransaction(tx, row.id, scope.workspaceId);
+        // An identical export whose variants all failed is asked for again: queue
+        // its failed variants as the manual retry does. That path admits and
+        // dispatches the run itself, so the handoff below runs only when it
+        // queued nothing. The admission and Clip locks above are re-entrant for it.
+        const retried = reused && await requeueFailedExport(tx, projectId, row);
+        if (!retried) await new WorkflowRunLifecycle().handoffClipExportWithinTransaction(tx, row.id, scope.workspaceId);
         const currentExport = await tx.clipExport.findUniqueOrThrow({ where: { id: row.id }, include: exportInclude });
         return {
           resourceType: "clip_export",
@@ -1099,6 +1129,7 @@ export class ClipExportService {
       });
       return;
     }
+    await assertExportSourceAvailable(prisma, projectId);
     const frozenSnapshot = failed.find((variant) => variant.render)?.render?.clipSnapshot;
     if (!frozenSnapshot || failed.some((variant) => !variant.render?.clipSnapshot)) {
       throw new ClipExportError("export_snapshot_missing", "Export snapshot is missing");

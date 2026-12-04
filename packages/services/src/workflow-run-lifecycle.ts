@@ -214,6 +214,14 @@ export interface WorkflowLifecycleDependencies {
   leaseOwner?: string;
 }
 
+export interface RetryFailedClipExportInput {
+  projectId: string;
+  exportId: string;
+  expectedRetryCount: number;
+  variantIds: string[];
+  beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>;
+}
+
 export interface AdmitWorkflowRunInput {
   projectId: string;
   idempotencyKey: string;
@@ -875,66 +883,68 @@ export class WorkflowRunLifecycle {
   /** Manual retries share admission serialization with rescue and settlement.
    * Only settled failed children may leave their old lineage. Unassigned work
    * joins an unfrozen run or its normal drain follow-up. */
-  async retryFailedClipExport(input: {
-    projectId: string;
-    exportId: string;
-    expectedRetryCount: number;
-    variantIds: string[];
-    beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>;
-  }): Promise<boolean> {
-    return this.transaction(async (tx) => {
-      const admission = await readExecutionAdmission(tx);
-      await input.beforeMutation?.(tx);
-      await this.lockAdmissionProject(tx, input.projectId);
-      const failed = await tx.clipExportVariant.findMany({
-        where: {
-          id: { in: input.variantIds }, exportId: input.exportId, status: "failed",
-          export: { projectId: input.projectId, retryCount: input.expectedRetryCount, project: accessibleProjectWhere() },
-          render: {
-            status: "failed",
-            OR: [{ workflowRunId: null }, { workflowRun: { status: { in: ["completed", "partial", "failed", "cancelled"] } } }],
-          },
+  async retryFailedClipExport(input: RetryFailedClipExportInput): Promise<boolean> {
+    return this.transaction((tx) => this.retryFailedClipExportWithinTransaction(tx, input));
+  }
+
+  /** The one reset, admit and dispatch implementation behind a manual retry and
+   * a create-export that lands on its own failed export. A caller already
+   * inside `lockRenderAdmissionWithinTransaction` may call it: the epoch read
+   * is a shared lock and the project advisory lock is held by this same
+   * session, so both are re-entrant and no lock is taken in a new order. It
+   * dispatches the run itself, so the caller must not hand the export off again. */
+  async retryFailedClipExportWithinTransaction(tx: TransactionClient, input: RetryFailedClipExportInput): Promise<boolean> {
+    const admission = await readExecutionAdmission(tx);
+    await input.beforeMutation?.(tx);
+    await this.lockAdmissionProject(tx, input.projectId);
+    const failed = await tx.clipExportVariant.findMany({
+      where: {
+        id: { in: input.variantIds }, exportId: input.exportId, status: "failed",
+        export: { projectId: input.projectId, retryCount: input.expectedRetryCount, project: accessibleProjectWhere() },
+        render: {
+          status: "failed",
+          OR: [{ workflowRunId: null }, { workflowRun: { status: { in: ["completed", "partial", "failed", "cancelled"] } } }],
         },
-        select: { id: true },
-      });
-      if (failed.length === 0) {
-        const exported = await tx.clipExport.findFirst({ where: { id: input.exportId, projectId: input.projectId }, select: { workflowRunId: true, variants: { select: { status: true } } } });
-        if (exported) {
-          const run = await this.liveRenderParentOrDrain(tx, input.projectId, exported.workflowRunId, admission.epoch);
-          if (run) await this.dispatchRunWithinTransaction(tx, run.id);
-          else if (exported.variants.some(variant => variant.status === "pending" || variant.status === "rendering")) throw new Error("render_retry_handoff_missing");
-        }
-        return false;
-      }
-      assertExecutionAdmissionOpen(admission);
-      const ids = failed.map((variant) => variant.id);
-      const reset = { status: "pending" as const, errorCode: null, startedAt: null,
-        completedAt: null, storageKey: null, sizeBytes: null, durationSec: null };
-      await tx.clipRender.updateMany({
-        where: { exportVariantId: { in: ids }, status: "failed" },
-        data: { ...reset, workflowRunId: null, workflowAttemptId: null, failureDisposition: null, watermark: false },
-      });
-      await tx.clipExportVariant.updateMany({
-        where: { id: { in: ids }, status: "failed" }, data: reset,
-      });
-      const exported = await tx.clipExport.update({
-        where: { id: input.exportId },
-        data: { retryCount: { increment: 1 } },
-        select: { retryCount: true },
-      });
-      const active = await tx.workflowRun.findFirst({
-        where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
-        select: { id: true },
-      });
-      const admitted = active ?? await this.admitWithinTransaction(tx, {
-        projectId: input.projectId, stage: "clip_rendering",
-        idempotencyKey: `export-retry:${input.exportId}:${exported.retryCount}`,
-      });
-      await tx.clipExport.update({ where: { id: input.exportId }, data: { workflowRunId: admitted.id } });
-      await syncClipExportAggregates(tx, ids);
-      await this.dispatchRunWithinTransaction(tx, admitted.id);
-      return true;
+      },
+      select: { id: true },
     });
+    if (failed.length === 0) {
+      const exported = await tx.clipExport.findFirst({ where: { id: input.exportId, projectId: input.projectId }, select: { workflowRunId: true, variants: { select: { status: true } } } });
+      if (exported) {
+        const run = await this.liveRenderParentOrDrain(tx, input.projectId, exported.workflowRunId, admission.epoch);
+        if (run) await this.dispatchRunWithinTransaction(tx, run.id);
+        else if (exported.variants.some(variant => variant.status === "pending" || variant.status === "rendering")) throw new Error("render_retry_handoff_missing");
+      }
+      return false;
+    }
+    assertExecutionAdmissionOpen(admission);
+    const ids = failed.map((variant) => variant.id);
+    const reset = { status: "pending" as const, errorCode: null, startedAt: null,
+      completedAt: null, storageKey: null, sizeBytes: null, durationSec: null };
+    await tx.clipRender.updateMany({
+      where: { exportVariantId: { in: ids }, status: "failed" },
+      data: { ...reset, workflowRunId: null, workflowAttemptId: null, failureDisposition: null, watermark: false },
+    });
+    await tx.clipExportVariant.updateMany({
+      where: { id: { in: ids }, status: "failed" }, data: reset,
+    });
+    const exported = await tx.clipExport.update({
+      where: { id: input.exportId },
+      data: { retryCount: { increment: 1 } },
+      select: { retryCount: true },
+    });
+    const active = await tx.workflowRun.findFirst({
+      where: { projectId: input.projectId, stage: "clip_rendering", status: { in: ["queued", "running", "waiting"] } },
+      select: { id: true },
+    });
+    const admitted = active ?? await this.admitWithinTransaction(tx, {
+      projectId: input.projectId, stage: "clip_rendering",
+      idempotencyKey: `export-retry:${input.exportId}:${exported.retryCount}`,
+    });
+    await tx.clipExport.update({ where: { id: input.exportId }, data: { workflowRunId: admitted.id } });
+    await syncClipExportAggregates(tx, ids);
+    await this.dispatchRunWithinTransaction(tx, admitted.id);
+    return true;
   }
 
   /** After an upgrade gains `export.noWatermark`: resets the Project's marked

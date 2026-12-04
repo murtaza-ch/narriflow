@@ -147,6 +147,7 @@ const STUDIO_EXPORT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   "plan_feature_required",
   "scene_asset_unavailable",
   "scene_font_unavailable",
+  "source_unavailable",
 ]);
 
 type GeneratedImageCapability = StudioBootstrap["generatedImagesCapability"];
