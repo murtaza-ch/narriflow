@@ -20,6 +20,7 @@ import { compositionOutputExpectation, validateRenderOutput } from "./render-out
 import { parseRenderConfig } from "./render-config";
 import { analyzeLayoutEvidence } from "./layout-evidence";
 import { createLayoutEvidenceDetectors } from "./layout-evidence-runtime";
+import { resolveSourceFrameGridSeek } from "./source-frame-grid";
 import {
 	productionWorkerProcessModule as worker,
 	resolveDisplayGeometry,
@@ -55,9 +56,20 @@ import {
  * falls inside a gap must still show, in every slot from the seek on, the
  * frame BEFORE the gap, exactly as an unseeked normalization does, so the grid
  * reads its video from an input that decodes from the keyframe before the seek
- * and keeps the predecessor (`sourceFrameGridInputArgs`). The clips start at
+ * and keeps the predecessor (`sourceFrameGridInputArgs`, `resolveSourceFrameGridSeek`). The clips start at
  * the gap's first frame, inside the gap and just before its end.
+ *
+ * HEVC with two B-frames (ticket 31): the same fixtures encoded as the iPhone
+ * does. A keyframe after a gap can have its decoding time before the seek and
+ * its presentation time after it, so the seek of the grid's video input is
+ * resolved by decoding (`resolveSourceFrameGridSeek`). Every other slot of every
+ * seek on every codec, container and gap pattern is gated by
+ * `source-frame-grid.native.test.ts`.
  */
+/** Where the production code starts the grid's video input for a window opening at `seekSec`. */
+const gridSeekOf = (sourcePath: string, seekSec: number, rate: { numerator: number; denominator: number }, signal: AbortSignal) =>
+	resolveSourceFrameGridSeek({ workerProcess: worker, sourcePath, seekSec, rate, signal, deadlineMs: 60_000 });
+
 const slotSec = 1001 / 24000;
 const gridRate = 24000 / 1001;
 const frameSec = 1001 / 60000;
@@ -141,18 +153,23 @@ type Clock = { fps: number; rate: number; present: (index: number) => boolean; s
 /** A 30 fps clock, index mod 5 = 3 missing, on the 24000/1001 grid. */
 const everyFifth: Clock = { fps: 30, rate: gridRate, present: (index) => index % 5 !== 3, select: "not(eq(mod(n,5),3))" };
 /** A 2 fps clock, index mod 5 = 3 missing: one-second gaps, on a 15 fps grid. A frame sits on every second slot's
- *  midpoint (0.5 s is 7.5 slots), the rounding tie the grid's bias resolves. */
+ *  midpoint (0.5 s is 7.5 slots), a rounding tie the grid rounds up whatever the seek. */
 const sparseClock: Clock = { fps: 2, rate: 15, present: (index) => index % 5 !== 3, select: "not(eq(mod(n,5),3))" };
 /** A 30 fps clock keeping four frames in twelve: 0.27 s gaps, on a 15 fps grid. */
 const burstClock: Clock = { fps: 30, rate: 15, present: (index) => index % 12 < 4, select: "lt(mod(n,12),4)" };
 
-/** The native frame grid slot `slot` shows: fps rounds each frame onto a slot
- *  (an eighth of a slot late: the grid's tie bias, `gridTieBiasMicroseconds`),
- *  keeps the later of two landing in one, and holds the last into an empty one. */
+/** The burst clock with frames 180 to 209 dropped as well: a 1.5 s gap (5.73 to 7.2 s), after which a B-frame stream's keyframe sits. */
+const burstLongGapClock: Clock = {
+	fps: 30, rate: 15, present: (index) => index % 12 < 4 && !(index >= 180 && index <= 209), select: "lt(mod(n,12),4)*not(between(n,180,209))",
+};
+
+/** The native frame grid slot `slot` shows: each frame is rounded onto a slot
+ *  (half up, at its own time: the grid reads true timestamps, so no seek moves a tie),
+ *  the later of two landing in one is kept, and the last is held into an empty one. */
 function gridSlotNativeFrame(clock: Clock, slot: number): number {
 	let shown = -1;
 	for (let index = 0; index < 400; index += 1) {
-		if (clock.present(index) && Math.round((index / clock.fps) * clock.rate + 0.125) <= slot) shown = index;
+		if (clock.present(index) && Math.round((index / clock.fps) * clock.rate) <= slot) shown = index;
 	}
 	return shown;
 }
@@ -167,7 +184,7 @@ function gridSlotOfSwitch(clock: Clock, switchFrame: number): number {
 /** The variable-rate fixture's encode arguments: blue until `firstSwitch`, then
  *  red/green side panels on black (two people) until `secondSwitch`, then a
  *  blue centre panel on black. Frames the clock does not keep are dropped. */
-function variableRateSourceArgs(clock: Clock, firstSwitch: number, secondSwitch: number, frames: number, encode: string[] = []) {
+function variableRateSourceArgs(clock: Clock, firstSwitch: number, secondSwitch: number, frames: number, encode: string[] = [], videoCodec = "libx264") {
 	return (sourcePath: string): string[] => [
 		"-f", "lavfi", "-i", `color=blue:s=320x180:r=${clock.fps}`,
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
@@ -179,7 +196,7 @@ function variableRateSourceArgs(clock: Clock, firstSwitch: number, secondSwitch:
 			`select='${clock.select}'`,
 		"-frames:v", String(frames),
 		"-fps_mode", "vfr",
-		"-c:v", "libx264", ...encode, "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+		"-c:v", videoCodec, ...encode, "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
 		sourcePath,
 	];
 }
@@ -231,7 +248,7 @@ const variableRateSpecs: Spec[] = (
  * at 30 fps on a 15 fps grid; the first switch's own frame (150) is inside a
  * gap, so the new camera first appears at 156, 0.27 s after the old one's last.
  */
-const slowSpec = (label: string, clock: Clock, switches: readonly [number, number], frames: number, startSecs: number[], scenarioNames?: readonly string[]): Spec => ({
+const slowSpec = (label: string, clock: Clock, switches: readonly [number, number], frames: number, startSecs: number[], scenarioNames?: readonly string[], encoding?: { codec: string; args: string[] }): Spec => ({
 	label,
 	frameSec: 1 / clock.rate,
 	cameraFrames: [gridSlotOfSwitch(clock, switches[0]), gridSlotOfSwitch(clock, switches[1])],
@@ -243,7 +260,7 @@ const slowSpec = (label: string, clock: Clock, switches: readonly [number, numbe
 	insertScale: 0.5,
 	...(scenarioNames ? { scenarioNames } : {}),
 	// B-frames off and a keyframe every eight frames: the input seek decodes from the keyframe before the clip.
-	sourceArgs: variableRateSourceArgs(clock, switches[0], switches[1], frames, ["-bf", "0", "-g", "8"]),
+	sourceArgs: variableRateSourceArgs(clock, switches[0], switches[1], frames, encoding?.args ?? ["-bf", "0", "-g", "8"], encoding?.codec),
 	extraScenarios(spec) {
 		const across = () => [{ startSec: (spec.cameraFrames[0] - 1.6) * spec.frameSec, endSec: (spec.cameraFrames[0] + 2.7) * spec.frameSec }];
 		const wholeSlots = (clipStartSec: number) => [{ startSec: clipStartSec + 0.3, endSec: clipStartSec + 0.3 + Math.round(0.3 * spec.frameSec ** -1) * spec.frameSec }];
@@ -269,6 +286,18 @@ variableRateSpecs.push(
 	// Clips starting inside the gap and at its end: the first deletion of the cut scenarios would precede them, and
 	// an unpadded analysis would see an old camera shorter than its own sampling interval.
 	slowSpec("burst gaps, clips starting inside the gap", burstClock, [150, 190], 300, [4.971, 5.003, 5.107, 5.191], lateScenarios),
+	// The whole variant matrix (trims, cuts, inserts, padded) on an HEVC stream with two B-frames.
+	slowSpec("burst gaps, HEVC with B-frames", burstClock, [150, 190], 300, [4.903, 4.921], undefined, {
+		codec: "libx265",
+		args: ["-x265-params", "bframes=2:b-adapt=0:keyint=30:min-keyint=1:scenecut=0:open-gop=0:pools=1:frame-threads=1:log-level=error", "-tag:v", "hvc1"],
+	}),
+	// Sol's review 12 fixture: HEVC with two B-frames, a closed GOP every 30 encoded pictures, and the second camera on the keyframe after
+	// the gap: it sits at 7.2 s with its decoding time at 5.667 s, so a render starting in the gap (5.75 to 7.2 s) with an input seek after
+	// 5.667 s decodes from it, never sees the picture before the gap and shows the new camera under the old crop. Ticket 31 seeks earlier.
+	slowSpec("burst gaps, HEVC with B-frames after a 1.5 s gap", burstLongGapClock, [150, 216], 300, [5.5, 5.9, 6.1, 6.4], lateScenarios, {
+		codec: "libx265",
+		args: ["-x265-params", "bframes=2:b-adapt=0:keyint=30:min-keyint=1:scenecut=0:open-gop=0:pools=1:frame-threads=1:log-level=error", "-tag:v", "hvc1"],
+	}),
 );
 
 test("the model of the sparse fixture puts the switches where the detector and the plan do", () => {
@@ -462,6 +491,7 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 						outputPath,
 						startSec,
 						endSec,
+						...(source.videoClock?.constantRate ? { gridSeekSec: await gridSeekOf(sourcePath, startSec, source.videoClock.constantRate, signal) } : {}),
 						source,
 						plan: result.plan,
 						targetId: "vertical",
@@ -545,6 +575,7 @@ test("the preview proxy shows the render's grid slot on every variable-rate came
 				hasAudio: false,
 				frameRate,
 				variableClock: true,
+				gridSeekSec: await gridSeekOf(sourcePath, windowStartSec, frameRate, signal),
 				maxHeight: 180,
 				x264Preset: "ultrafast",
 				x264Crf: "18",
@@ -583,6 +614,8 @@ test("the preview proxy shows the render's grid slot on every variable-rate came
 for (const [spec, windowStarts] of [
 	[variableRateSpecs.find((candidate) => candidate.label === "sparse 2 fps gaps")!, [3.503, 3.6, 4.2, 4.45, 4.5]],
 	[variableRateSpecs.find((candidate) => candidate.label === "burst gaps")!, [4.9, 4.971, 5.1, 5.19]],
+	// HEVC with B-frames: windows inside the 1.5 s gap, whose keyframe has its decoding time before the window and its presentation time after it.
+	[variableRateSpecs.find((candidate) => candidate.label === "burst gaps, HEVC with B-frames after a 1.5 s gap")!, [5.8, 6.1, 6.9, 7.1]],
 ] as const) {
 	test(`the preview proxy of ${spec.label} shows the frame before the gap from every window start inside it`, async () => {
 		await worker.withScratchDirectory("narriflow-camera-vfr-gap-proxy-", async (directory) => {
@@ -597,7 +630,7 @@ for (const [spec, windowStarts] of [
 				const outputPath = join(directory, `proxy-${windowStartSec}.mp4`);
 				await run(localProxyArgs(buildClipPreviewArgs({
 					sourcePath, outputPath, windowStartSec, windowDurationSec: 3.93, hasAudio: true, frameRate, variableClock: true,
-					maxHeight: 180, x264Preset: "ultrafast", x264Crf: "18", x264Threads: "1",
+					gridSeekSec: await gridSeekOf(sourcePath, windowStartSec, frameRate, signal), maxHeight: 180, x264Preset: "ultrafast", x264Crf: "18", x264Threads: "1",
 				})));
 				const decoded = await run(["-i", outputPath, "-vf", "crop=2:2:2:90,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
 				const frames = decoded.stdout.length / 12;
@@ -704,6 +737,7 @@ test("the preview proxy of a slow variable-rate tail ends its picture at the sou
 		const proxyArgs = buildClipPreviewArgs({
 			sourcePath, outputPath, windowStartSec: 7, windowDurationSec: 4, hasAudio: true,
 			frameRate: source.videoClock!.constantRate!, variableClock: true, maxHeight: 90,
+			gridSeekSec: await gridSeekOf(sourcePath, 7, source.videoClock!.constantRate!, signal),
 			x264Preset: "ultrafast", x264Crf: "18", x264Threads: "1",
 		});
 		await execute(signal, localProxyArgs(proxyArgs));
@@ -724,6 +758,7 @@ test("the preview proxy of a slow variable-rate tail ends its picture at the sou
 for (const [label, clipSpec, rangeStarts] of [
 	["sparse", variableRateSpecs.find((candidate) => candidate.label === "sparse 2 fps gaps")!, [0.047, 3.503, 3.6, 4.2, 4.45, 4.5, 5.9, 6.2]],
 	["burst", variableRateSpecs.find((candidate) => candidate.label === "burst gaps")!, [0.047, 4.903, 4.971, 5.1, 5.19, 6.0]],
+	["HEVC B-frame burst", variableRateSpecs.find((candidate) => candidate.label === "burst gaps, HEVC with B-frames after a 1.5 s gap")!, [0.047, 5.8, 6.1, 6.9, 7.1]],
 ] as const) {
 	test(`the camera detector puts ${label} boundaries where a from-0 run does from every range start inside a gap`, async () => {
 		await worker.withScratchDirectory("narriflow-camera-vfr-gap-detector-", async (directory) => {

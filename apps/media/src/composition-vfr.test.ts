@@ -190,7 +190,7 @@ describe("inspection of a variable-rate stream", () => {
   });
 });
 
-function command(options: { source: WorkerMediaInspection; startSec?: number; endSec?: number; deletedRanges?: Array<{ startSec: number; endSec: number }>; insertScene?: boolean; sourcePath?: string; outputPath?: string; preset?: string }) {
+function command(options: { source: WorkerMediaInspection; startSec?: number; endSec?: number; deletedRanges?: Array<{ startSec: number; endSec: number }>; insertScene?: boolean; sourcePath?: string; outputPath?: string; preset?: string; gridSeekSec?: number }) {
   const startSec = options.startSec ?? 0;
   const endSec = options.endSec ?? 4;
   const result = planClipComposition({
@@ -216,7 +216,7 @@ function command(options: { source: WorkerMediaInspection; startSec?: number; en
   const cutPlan = options.deletedRanges?.length ? buildClipCutPlan(options.deletedRanges, { startSec, endSec }) : null;
   return compileClipCompositionCommand({
     sourcePath: options.sourcePath ?? "/source.mp4", outputPath: options.outputPath ?? "/out.mp4",
-    startSec, endSec, source: options.source, plan: result.plan, targetId: "vertical", cutPlan,
+    startSec, endSec, ...(options.gridSeekSec === undefined ? {} : { gridSeekSec: options.gridSeekSec }), source: options.source, plan: result.plan, targetId: "vertical", cutPlan,
     audio: bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(result.plan), {}),
     encoder: { preset: options.preset ?? "ultrafast", crf: "24" },
     assets: { subtitlePath: null },
@@ -238,7 +238,7 @@ describe("render graph clock", () => {
   test("a variable-rate source is made constant before any branch and generated scenes use its exact rate", () => {
     const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
     const graph = graphOf(command({ source, insertScene: true }));
-    expect(graph).toContain(`[1:v]settb=AVTB,setpts=PTS+8333,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
+    expect(graph).toContain(`[1:v]settb=1/15,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
     expect(graph).toContain("[composition_constant_rate_source]settb=AVTB[composition_source_clock]");
     expect(graph).toContain(":r=15:d=1.000");
     expect(graph).not.toContain("90000");
@@ -248,24 +248,26 @@ describe("render graph clock", () => {
   test("an exact NTSC average keeps its fraction in the source and generated scenes", () => {
     const source = fakeInspection({ fps: 30000 / 1001, videoClock: clockOf(90000, { numerator: 30000, denominator: 1001 }) });
     const graph = graphOf(command({ source, insertScene: true }));
-    expect(graph).toContain(`fps=30000/1001:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
+    expect(graph).toContain(`[1:v]settb=1001/30000,fps=30000/1001:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
     expect(graph).toContain(":r=30000/1001:d=1.000");
   });
 
   test("a cut keeps whole grid frames: the grid runs on the source clock before the cut", () => {
     const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
     const graph = graphOf(command({ source, deletedRanges: [{ startSec: 1.5, endSec: 2 }] }));
-    expect(graph).toContain(`[1:v]settb=AVTB,setpts=PTS+8333,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
+    expect(graph).toContain(`[1:v]settb=1/15,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
     expect(graph).toContain("[composition_constant_rate_source]settb=AVTB,select=");
     expect(graph).not.toContain("tpad=stop_mode=clone:stop=1");
     expect(graph).not.toContain("PREV_INPTS");
   });
 
-  test("the grid is anchored at source time 0: the seek is restored, rounded onto slots and taken off again", () => {
+  test("the grid is anchored at source time 0: the frames' own times are rounded onto slots and the seek is taken off at the end", () => {
     const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
-    // 4.020 s is 60.3 slots in: the first slot at or after the seek is 61, at 4.066667 s.
-    const graph = graphOf(command({ source, startSec: 4.02, endSec: 8 }));
-    expect(graph).toContain("[1:v]settb=AVTB,setpts=PTS+4028333,fps=15:start_time=4.066667:eof_action=pass,settb=AVTB,setpts=PTS-4020000[composition_constant_rate_source]");
+    // 4.020 s is 60.3 slots in: the first slot at or after the seek is 61, at 4.066667 s. The filter never adds the seek back:
+    // the input keeps true timestamps (`-itsoffset`), so the slot a frame lands on does not depend on the seek.
+    const graph = graphOf(command({ source, startSec: 4.02, endSec: 8, gridSeekSec: 3.02 }));
+    expect(graph).toContain("[1:v]settb=1/15,fps=15:start_time=4.066667:eof_action=pass,settb=AVTB,setpts=PTS-4020000[composition_constant_rate_source]");
+    expect(graph).not.toContain("setpts=PTS+");
   });
 
   /** The inputs of a command: the options before each `-i` and the path it names. */
@@ -280,17 +282,18 @@ describe("render graph clock", () => {
 
   test("a variable-rate source reads its video from a last input that decodes from the keyframe, its audio from the exact one", () => {
     const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
-    const args = command({ source, startSec: 4.02, endSec: 8, insertScene: true });
+    const args = command({ source, startSec: 4.02, endSec: 8, insertScene: true, gridSeekSec: 3.02 });
     const inputs = inputsOf(args);
     // Input 0 is the audio's exact seek, bounded as ever; the grid input is the last and has no length (an input `-t` would count from the keyframe).
     expect(inputs[0]!.options.slice(0, 3)).toEqual(["-y", "-ss", "4.02"]);
     expect(inputs[0]!.options[3]).toBe("-t");
     expect(Number(inputs[0]!.options[4])).toBeCloseTo(3.98, 9);
     expect(inputs[0]!.path).toBe("/source.mp4");
-    expect(inputs.at(-1)).toEqual({ options: ["-noaccurate_seek", "-ss", "4.02"], path: "/source.mp4" });
+    // The grid input starts at the resolved seek (here a second before the window) and cancels it in the timestamps.
+    expect(inputs.at(-1)).toEqual({ options: ["-noaccurate_seek", "-ss", "3.020000", "-itsoffset", "3.020000"], path: "/source.mp4" });
     expect(inputs.filter((input) => input.options.includes("-noaccurate_seek"))).toHaveLength(1);
     const graph = graphOf(args);
-    expect(graph).toContain(`[${inputs.length - 1}:v]settb=AVTB,setpts=PTS+4028333,fps=15`);
+    expect(graph).toContain(`[${inputs.length - 1}:v]settb=1/15,fps=15`);
     expect(graph).toContain("[0:a:0]");
     expect(graph).not.toContain("[0:v]");
     // The output bounds the video the grid input no longer does.
@@ -313,12 +316,12 @@ describe("render graph clock", () => {
     const args = compileClipCompositionCommand({
       sourcePath: "/source.mp4", outputPath: "/out.mp4", startSec: 4.02, endSec: 8, source, plan: result.plan, targetId: "vertical", cutPlan: null,
       audio: bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(result.plan), {}),
-      encoder: { preset: "ultrafast", crf: "24" }, assets: { subtitlePath: null, broll: { "broll:cutaway": "/cutaway.mp4" } },
+      encoder: { preset: "ultrafast", crf: "24" }, assets: { subtitlePath: null, broll: { "broll:cutaway": "/cutaway.mp4" } }, gridSeekSec: 3.02,
     });
     const inputs = inputsOf(args);
     expect(inputs.map((input) => input.path)).toEqual(["/source.mp4", "/cutaway.mp4", "/source.mp4"]);
-    expect(inputs[2]!.options).toEqual(["-noaccurate_seek", "-ss", "4.02"]);
-    expect(graphOf(args)).toContain("[2:v]settb=AVTB,setpts=PTS+4028333,fps=15");
+    expect(inputs[2]!.options).toEqual(["-noaccurate_seek", "-ss", "3.020000", "-itsoffset", "3.020000"]);
+    expect(graphOf(args)).toContain("[2:v]settb=1/15,fps=15");
     expect(graphOf(args)).toContain("[0:a:0]");
   });
 

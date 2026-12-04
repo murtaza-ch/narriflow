@@ -79,12 +79,14 @@ import {
 	bindCompositionPlanAudioInputs,
 	compileCompositionPlanAudioSchedule,
 	hdrColorOf,
+	httpSourceInputArgs,
 	renderOutputFrameRate,
 	compositionFrameRate,
 	type BoundCompositionAudioRenderRequest,
 	type HdrColor,
 	type MotionGraphicStage,
 } from "../composition-ffmpeg-adapter";
+import { resolveSourceFrameGridSeek } from "../source-frame-grid";
 import type { CaptionGeometryUnavailable, CaptionTrack } from "../caption-ass";
 import { type CaptionEmojiArtMap, loadPlanCaptionEmojiArt } from "../caption-emoji-ass";
 import {
@@ -2678,6 +2680,16 @@ async function renderClipGroup(input: {
 		deadlineMs: currentRenderConfig().probeCommandTimeoutMs,
 		diagnose: diagnoseRenderProcessOperation,
 	}));
+	// A variable-rate source's grid video input decodes from a keyframe whose first
+	// picture is at or before the clip's first slot (`resolveSourceFrameGridSeek`).
+	const gridRate = probe.hasVideo ? probe.videoClock?.constantRate : null;
+	const gridSeekSec = gridRate
+		? await requireExecutionContext().telemetry.measure("probe", "grid_seek", () => resolveSourceFrameGridSeek({
+			workerProcess: currentRenderAdapters().workerProcess, sourcePath, seekSec: clipStartSec, rate: gridRate,
+			signal: currentRenderSignal() ?? new AbortController().signal, deadlineMs: currentRenderConfig().probeCommandTimeoutMs,
+			openArgs: httpSourceInputArgs(sourcePath),
+		}))
+		: 0;
 
 	const deletedRanges = editorDocument.deletedRanges;
 	const cutPlan = buildClipCutPlan(deletedRanges, {
@@ -3906,6 +3918,7 @@ async function renderClipGroup(input: {
 						outputPath: output.outputPath,
 						startSec: clipStartSec,
 						endSec: clipEndSec,
+						gridSeekSec,
 						source: probe,
 						plan: compositionForOutput.plan,
 						targetId: compositionForOutput.targetId,

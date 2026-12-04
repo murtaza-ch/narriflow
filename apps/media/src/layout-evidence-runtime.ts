@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import type { LayoutDetectionInput, LayoutEvidenceDetectors, PipDetectionResult } from "./layout-evidence";
 import type { RenderConfig } from "./render-config";
-import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "./source-frame-grid";
+import { resolveSourceFrameGridSeek, sourceFrameGridFilter, sourceFrameGridInputArgs } from "./source-frame-grid";
 import { WorkerProcessFailure, type WorkerProcessModule } from "./worker-process";
 import type { MultiFaceSample } from "./tasks/two-up";
 
@@ -87,12 +87,16 @@ export function createLayoutEvidenceDetectors(input: {
    * adjacent grid slots and a boundary splits every consumer's frames alike.
    */
   const detectSceneCuts = async (params: LayoutDetectionInput): Promise<number[]> => {
-    // A variable-rate source decodes from the keyframe at or before the seek, so
-    // the frame before a range that opens inside a gap survives (the input `-t`
-    // would count from that keyframe, so `trim` ends the range instead; it also
-    // stops the read).
+    // A variable-rate source decodes from a keyframe whose first picture is at or
+    // before the range's first slot (`resolveSourceFrameGridSeek`), so the frame
+    // before a range that opens inside a gap survives, and its frames keep their
+    // true timestamps (`sourceFrameGridInputArgs`). The input `-t` would count
+    // from that keyframe, so `trim` ends the range instead; it also stops the read.
+    const gridSeek = params.frameRate && params.startSec > 0
+      ? await resolveSourceFrameGridSeek({ workerProcess, sourcePath: params.sourcePath, seekSec: params.startSec, rate: params.frameRate, signal, deadlineMs: config.probeCommandTimeoutMs })
+      : 0;
     const grid = params.frameRate
-      ? { input: params.startSec > 0 ? sourceFrameGridInputArgs(params.startSec) : [], bound: [] as string[],
+      ? { input: sourceFrameGridInputArgs(gridSeek), bound: [] as string[],
           filter: `${sourceFrameGridFilter(params.frameRate, params.startSec)},trim=end=${params.durationSec},` }
       : { input: params.startSec > 0 ? ["-ss", String(params.startSec)] : [], bound: ["-t", String(params.durationSec)], filter: "" };
     const out = await execute("ffmpeg", [

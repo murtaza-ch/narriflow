@@ -1549,20 +1549,21 @@ function constantRateSourceStage(
 }
 
 /** A source on the frame grid reads its video from its own last input, opened
- *  with `-noaccurate_seek` (`sourceFrameGridInputArgs`) so the frame before a
- *  window that opens inside a gap survives the seek. Source audio stays on
+ *  with `-noaccurate_seek` and `-itsoffset` (`sourceFrameGridInputArgs`) so the
+ *  frame before a window that opens inside a gap survives the seek and every
+ *  frame keeps its true timestamp. Source audio stays on
  *  input 0, which keeps its exact seek, so A/V sync is the one the other
  *  sources have. An ordinary source reads both from input 0. */
 function sourceFrameGridInput(
 	probe: WorkerMediaInspection,
 	index: number,
-): { label: string; args: (params: { sourcePath: string; startSec: number }) => string[] } | null {
+): { label: string; args: (params: { sourcePath: string; gridSeekSec: number }) => string[] } | null {
 	if (!probe.hasVideo || !probe.videoClock?.constantRate) return null;
 	return {
 		label: `[${index}:v]`,
-		args: ({ sourcePath, startSec }) => [
+		args: ({ sourcePath, gridSeekSec }) => [
 			...httpSourceInputArgs(sourcePath),
-			...sourceFrameGridInputArgs(startSec),
+			...sourceFrameGridInputArgs(gridSeekSec),
 			"-i",
 			sourcePath,
 		],
@@ -2194,6 +2195,11 @@ export interface ClipCompositionCommandInput {
 	outputPath: string;
 	startSec: number;
 	endSec: number;
+	/** Where a variable-rate source's grid video input starts decoding
+	 *  (`resolveSourceFrameGridSeek`; never after `startSec`). Absent reads the
+	 *  source from its start, which is always correct and slower. Ordinary
+	 *  sources ignore it. */
+	gridSeekSec?: number;
 	source: WorkerMediaInspection;
 	plan: ClipCompositionPlan;
 	targetId: string;
@@ -2242,6 +2248,7 @@ export function compileClipCompositionCommand(
 		outputPath: input.outputPath,
 		startSec: input.startSec,
 		endSec: input.endSec,
+		gridSeekSec: input.gridSeekSec ?? 0,
 		aspectRatio: target.aspectRatio,
 		probe: input.source,
 		composition: { plan: input.plan, targetId: input.targetId },
@@ -2292,7 +2299,7 @@ function isHttpSource(input: string): boolean {
 	return /^https?:\/\//i.test(input);
 }
 
-function httpSourceInputArgs(input: string): string[] {
+export function httpSourceInputArgs(input: string): string[] {
 	if (!isHttpSource(input)) return [];
 	return [
 		"-reconnect",
@@ -3027,6 +3034,7 @@ function buildSingleVideoArgs(params: {
 	outputPath: string;
 	startSec: number;
 	endSec: number;
+	gridSeekSec: number;
 	aspectRatio: ClipAspectRatio;
 	probe: SourceProbe;
 	subtitlePath: string | null;
@@ -3332,6 +3340,7 @@ function buildBrollVideoArgs(params: {
 	outputPath: string;
 	startSec: number;
 	endSec: number;
+	gridSeekSec: number;
 	aspectRatio: ClipAspectRatio;
 	probe: SourceProbe;
 	subtitlePath: string | null;

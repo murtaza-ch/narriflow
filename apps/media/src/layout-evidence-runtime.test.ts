@@ -70,24 +70,41 @@ describe("layout detector process boundary", () => {
     expect(args).not.toContain("-start_at_zero");
     expect(args).not.toContain("-seek_timestamp");
     expect(args).not.toContain("-output_ts_offset");
+    // An ordinary source's analysis clock is seek + pts: no grid input option is present.
+    expect(args).not.toContain("-itsoffset");
+    expect(args).not.toContain("-noaccurate_seek");
   });
 
   test("a variable-rate source is read on the same frame grid the render and the proxy use", async () => {
     const seen: string[][] = [];
-    const d = detectors(async (request) => { seen.push(request.args); return { exitCode: 0, stdout: Buffer.from("") }; });
+    // The seek resolution decodes one picture (framemd5); the detector reads the rest.
+    const d = detectors(async (request) => {
+      seen.push(request.args);
+      return { exitCode: 0, stdout: Buffer.from(request.args.includes("framemd5") ? "#tb 0: 1/1000\n0, 3000, 3000, 1, 86400, abc\n" : "") };
+    });
     await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 4.02, durationSec: 3, frameRate: { numerator: 24000, denominator: 1001 } });
-    const args = seen[0]!;
+    const probe = seen[0]!;
+    // The candidate seek, one second before the range, opened the way the grid will open it, decoding one picture.
+    expect(probe.slice(probe.indexOf("-noaccurate_seek"), probe.indexOf("-noaccurate_seek") + 5)).toEqual(["-noaccurate_seek", "-ss", "3.020000", "-itsoffset", "3.020000"]);
+    const args = seen[1]!;
     const filter = args[args.indexOf("-vf") + 1]!;
-    // Source time restored, rounded onto slots anchored at 0, seek-relative again, the range ended, then the boundary between adjacent grid frames.
-    expect(filter.startsWith("settb=AVTB,setpts=PTS+4025213,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000,trim=end=3,settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)'")).toBe(true);
-    // The frame before a range that opens inside a gap survives the seek; the input `-t` would count from the keyframe, so it is absent.
-    expect(args.slice(args.indexOf("-noaccurate_seek"), args.indexOf("-noaccurate_seek") + 3)).toEqual(["-noaccurate_seek", "-ss", "4.02"]);
+    // Slots at the source's own timestamps, filled from the first slot, seek-relative again, the range ended, then the boundary between adjacent grid frames.
+    expect(filter.startsWith("settb=1001/24000,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000,trim=end=3,settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)'")).toBe(true);
+    // The frame before a range that opens inside a gap survives the seek and every frame keeps its true timestamp; the input `-t` would count from the keyframe, so it is absent.
+    expect(args.slice(args.indexOf("-noaccurate_seek"), args.indexOf("-noaccurate_seek") + 5)).toEqual(["-noaccurate_seek", "-ss", "3.020000", "-itsoffset", "3.020000"]);
     expect(args).not.toContain("-t");
-    // A constant-rate source's arguments carry no grid.
+    // The grid's input is the one place the analysis clock differs from seek + pts, and it restores the same clock by cancelling the seek
+    // (`-itsoffset` = `-ss`), never by keeping container timestamps.
+    for (const banned of ["-copyts", "-start_at_zero", "-seek_timestamp", "-output_ts_offset"]) {
+      expect(args).not.toContain(banned);
+      expect(probe).not.toContain(banned);
+    }
+    // A constant-rate source's arguments carry no grid and no resolution call.
     await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 4.02, durationSec: 3 });
-    expect(seen[1]![seen[1]!.indexOf("-vf") + 1]!.startsWith("settb=AVTB,setpts='if(isnan(PREV_INPTS)")).toBe(true);
-    expect(seen[1]).not.toContain("-noaccurate_seek");
-    expect(seen[1]!.slice(seen[1]!.indexOf("-ss"), seen[1]!.indexOf("-ss") + 4)).toEqual(["-ss", "4.02", "-t", "3"]);
+    expect(seen).toHaveLength(3);
+    expect(seen[2]![seen[2]!.indexOf("-vf") + 1]!.startsWith("settb=AVTB,setpts='if(isnan(PREV_INPTS)")).toBe(true);
+    expect(seen[2]).not.toContain("-noaccurate_seek");
+    expect(seen[2]!.slice(seen[2]!.indexOf("-ss"), seen[2]!.indexOf("-ss") + 4)).toEqual(["-ss", "4.02", "-t", "3"]);
   });
 
   test("cancellation after an adapter ignores abort cannot publish detector output", async () => {

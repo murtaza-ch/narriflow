@@ -220,6 +220,10 @@ export function buildClipPreviewArgs(params: {
    *  use, so a proxy frame is the frame they see at the same source time. A
    *  constant-rate source keeps plain `fps`. */
   variableClock?: boolean;
+  /** Where a variable-clock proxy's video input starts decoding
+   *  (`resolveSourceFrameGridSeek`, never after the window start). Absent reads
+   *  the source from its start: always correct, slower. */
+  gridSeekSec?: number;
   maxHeight?: number;
   /** Displayed width / height of an anamorphic source. Its proxy is scaled to
    *  square pixels so the proxy's frame size is its displayed size. */
@@ -235,8 +239,9 @@ export function buildClipPreviewArgs(params: {
     : `scale=-2:${maxHeight}`;
 
   // A variable-rate proxy reads its video from its own input, opened with
-  // `-noaccurate_seek`, so the frame before a window that opens inside a gap
-  // survives the seek (`sourceFrameGridInputArgs`). Audio keeps the exact seek.
+  // `-noaccurate_seek` and `-itsoffset`, so the frame before a window that opens
+  // inside a gap survives the seek and every frame keeps its true timestamp
+  // (`sourceFrameGridInputArgs`). Audio keeps the exact seek.
   const gridVideo = Boolean(params.frameRate && params.variableClock);
   const windowArgs = ["-ss", String(params.windowStartSec), "-t", String(params.windowDurationSec), "-i", params.sourcePath];
   const args = [
@@ -245,7 +250,7 @@ export function buildClipPreviewArgs(params: {
       ? [
           ...(params.hasAudio ? [...HTTP_SOURCE_ARGS, ...windowArgs] : []),
           ...HTTP_SOURCE_ARGS,
-          ...sourceFrameGridInputArgs(params.windowStartSec),
+          ...sourceFrameGridInputArgs(params.gridSeekSec ?? 0),
           "-i",
           params.sourcePath,
         ]
