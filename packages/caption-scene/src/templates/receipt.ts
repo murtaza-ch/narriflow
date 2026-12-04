@@ -3,7 +3,7 @@ import type { DemoScript } from "../demo";
 import { EASES, type Frames, kf, prog } from "../ease";
 import { exportFrameAtOrBefore, paintedFrameCount, SCENE_DEFAULT_FPS } from "../frame-grid";
 import { sampleFrames } from "../frames";
-import type { SceneInput, SceneProgram } from "../input";
+import { type SceneInput, type SceneProgram, sameCueAnchor } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, rowWidth, type SceneSpace, sceneSpace } from "../layout";
 import { type SceneCapabilities, sceneCase, sceneElements } from "../look";
 import { type Box, evaluatePiece, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece } from "../scene";
@@ -504,7 +504,7 @@ export const receiptProgram: SceneProgram = {
       const current = open.get(win.lane);
       const previous = current?.wins.at(-1);
       let join = false;
-      if (current && previous && win.start >= previous.spokenEnd && win.start - previous.spokenEnd < BREAK_GAP
+      if (current && previous && sameCueAnchor(previous.cue, win.cue) && win.start >= previous.spokenEnd && win.start - previous.spokenEnd < BREAK_GAP
         && previous.bounds.y1 === win.bounds.y1 && previous.bounds.y2 === win.bounds.y2) {
         const grown = fitStrip(env, lane, [...current.wins, win], false);
         const now = fitStrip(env, lane, current.wins, true);

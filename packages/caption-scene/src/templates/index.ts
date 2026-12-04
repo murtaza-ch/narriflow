@@ -1,7 +1,7 @@
 import type { DemoScript } from "../demo";
 import { detectList, type ListDetection, type ListEvent } from "../detect";
 import { EASES, type Frames, clamp, kf, lerp, prog } from "../ease";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCue, type SceneInput, type SceneProgram, sameCueAnchor } from "../input";
 import { cueDirection, exitAfterSpeech, greedyRows, rowVisualOrder, sceneSpace, shiftPiece } from "../layout";
 import type { Piece, ShapePiece, TextPiece } from "../scene";
 import { arcPath, centredRect, ellipsePath, roundedRectPath } from "../shapes";
@@ -381,12 +381,12 @@ function build(input: SceneInput) {
   }
   const blocks = cues.map((cue, at) => layoutBlock(cue, at, input, u, detection.listOpen[at] === true, ordinals.get(at) ?? new Set()));
 
-  // Runs: cues the card stays on (the sample's loop is one run).
+  // Runs: cues the card stays on (the sample's loop is one run), never across a change of anchor.
   const runs: Run[] = [];
   for (const block of blocks) {
     const last = runs[runs.length - 1];
     const before = last ? last.blocks[last.blocks.length - 1]!.cue : null;
-    if (last && before && block.cue.startMs - before.words[before.words.length - 1]!.endMs < RUN_PAUSE_MS) {
+    if (last && before && sameCueAnchor(before, block.cue) && block.cue.startMs - before.words[before.words.length - 1]!.endMs < RUN_PAUSE_MS) {
       runs[runs.length - 1] = makeRun([...last.blocks, block], last.startMs);
     } else runs.push(makeRun([block], block.cue.startMs));
   }

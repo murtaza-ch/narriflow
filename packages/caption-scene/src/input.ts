@@ -18,6 +18,15 @@ export interface SceneCue {
   readonly anchor?: { readonly xPct: number; readonly yPct: number };
 }
 
+/**
+ * Whether two cues carry the same planned anchor (both absent counts). A card, glass or paper that holds a run of cues must end
+ * where this turns false: `buildSceneProgram` keeps each cue's pieces from the build at that cue's anchor, by the cue number in
+ * the piece's id, so a piece spanning cues of two anchors would stay at the first one's while the later words moved.
+ */
+export function sameCueAnchor(a: SceneCue, b: SceneCue): boolean {
+  return a.anchor?.xPct === b.anchor?.xPct && a.anchor?.yPct === b.anchor?.yPct;
+}
+
 export interface SceneWord {
   /** Display text, case and punctuation as the plan formatted it. */
   readonly text: string;

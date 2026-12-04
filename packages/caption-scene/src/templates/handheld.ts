@@ -3,7 +3,7 @@ import { CAPTION_SCENE_BRAND_MIN_CONTRAST, captionColourContrast, captionSceneMe
 import type { DemoScript } from "../demo";
 import { clamp, type Frames } from "../ease";
 import { exportFrameAfter, exportFrameAtOrAfter, exportFrameAtOrBefore, exportFrameTimes, SCENE_DEFAULT_FPS } from "../frame-grid";
-import type { SceneCue, SceneInput, SceneProgram } from "../input";
+import { type SceneCue, type SceneInput, type SceneProgram, sameCueAnchor } from "../input";
 import { balancedRows, cueDirection, rowVisualOrder, sceneSpace } from "../layout";
 import { type Box, type Clip, mixColour, type PathCmd, type Piece, type ShapePiece, type TextPiece, type Track } from "../scene";
 import { rectPath, roundedRectPath } from "../shapes";
@@ -458,7 +458,7 @@ function prepare(input: SceneInput, fps: number): Shared {
     const previous = run?.at(-1);
     // A power cycle must leave a rest the viewer can read: at least eight dark frames between the last clear and the next opening.
     const rest = previous ? exportFrameTimes(previous.to, firstInkOf(w, fps), fps).length : 0;
-    if (run && previous && previous.bounds.y1 === w.bounds.y1 && previous.bounds.y2 === w.bounds.y2 && w.from >= previous.to && (w.start - previous.spokenEnd <= BRIDGE_MS || rest < MIN_DARK_FRAMES)) run.push(w);
+    if (run && previous && sameCueAnchor(previous.cue, w.cue) && previous.bounds.y1 === w.bounds.y1 && previous.bounds.y2 === w.bounds.y2 && w.from >= previous.to && (w.start - previous.spokenEnd <= BRIDGE_MS || rest < MIN_DARK_FRAMES)) run.push(w);
     else {
       const fresh = [w];
       runs.push(fresh);
