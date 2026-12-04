@@ -71,6 +71,8 @@ function stored(overrides: Partial<ClipEditorDocumentStoredState> = {}) {
     hookText: "Hook words here",
     sourceDurationSec: 300,
     wholeSource: false,
+    llmModel: "caption-only",
+    sourceAudioOnly: false,
     sourceStorageKey: "projects/project-1/source.mp4",
     sourceTranscript: [utterance("one two three four five six", 10)],
     viralityScore: 70,
@@ -264,11 +266,11 @@ describe("Clip Editor Document Persistence", () => {
     ).rejects.toBeInstanceOf(ClipEditorRevisionConflictError);
   });
 
-  test("boundary mutation retires the preview but keeps layout evidence", async () => {
+  test("a boundary mutation outside the stored proxy retires it but keeps layout evidence", async () => {
     const { persistence, scope, store } = setup();
     const result = await persistence.mutateDocument({
       ...scope,
-      intent: { kind: "set_boundaries", startSec: 12, endSec: 32 },
+      intent: { kind: "set_boundaries", startSec: 12, endSec: 40 },
     });
 
     expect(result.revision).toBe(4);

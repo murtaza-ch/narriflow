@@ -16,6 +16,7 @@ import {
   mergeCorrectedWordsIntoWindow,
   normalizeTranscriptSliceForClip,
   replaceCaptionEmojis,
+  sourceProbeSchema,
   splitUtterancesIntoSentences,
   updateClipBoundariesSchema,
   updateClipTranscriptSliceSchema,
@@ -27,6 +28,7 @@ import {
 } from "@narriflow/validators";
 import { UnsafeUrlError } from "./url-policy";
 import { tryDerivePeaksStorageKey } from "./clip-preview-storage";
+import { preparationContains, preparationNeed, storedProxyWindow } from "./clip-preparation-window";
 import { computeDurationOptimality, computePlatformScore } from "./clip-scoring";
 import {
   admitMediaCleanupObligations,
@@ -52,6 +54,10 @@ export interface ClipEditorDocumentStoredState {
   sourceDurationSec: number | null;
   /** The clip is its whole source; `clipDurationBounds(wholeSource)` bounds its window. */
   wholeSource: boolean;
+  /** The model that decides the clip's effective window (sentence expansion), with the document. */
+  llmModel: string;
+  /** The committed source has no video, so its preview proxy is an audiogram that bakes in the caption highlight colour. */
+  sourceAudioOnly: boolean;
   sourceStorageKey: string | null;
   sourceTranscript: TranscriptUtterance[];
   viralityScore: number;
@@ -142,6 +148,9 @@ interface ClipEditorDocumentCommit {
   nextDocument: EditorDocument;
   captureOriginal: EditorDocument | null;
   retirePreview: boolean;
+  /** The preview tuple the retain-or-retire decision was made on. The commit holds only while the clip still stores exactly
+   *  it; set whenever the commit `affects` the proxy (a window change, or an audio-only colour change). */
+  expectedPreview: ClipEditorDocumentStoredState["preview"] | null;
   scores: ClipEditorDocumentStoredState["scores"];
   cleanupIntents: MediaCleanupObligationInput[];
 }
@@ -242,6 +251,32 @@ function withStoredEmphasisWords(
 ): EditorDocument {
   const { emphasisWords: _client, ...rest } = document;
   return stored.emphasisWords ? { ...rest, emphasisWords: stored.emphasisWords } : rest;
+}
+
+/**
+ * What a document change does to the clip's stored preview proxy, decided from the state it was read in.
+ * The proxy is cut over a padded source window and, for an audio-only source, bakes in the caption highlight colour.
+ * - A window change keeps the proxy while its playable interval strictly contains the new document's effective window,
+ *   and retires it otherwise.
+ * - A colour change on an audio-only source always retires it (including when the same save also trims); a caption colour
+ *   edit on a video source never affects the proxy.
+ * Whenever the proxy is affected the commit carries the observed tuple as part of its optimistic guard, so a preparation
+ * that published a different proxy in between makes the commit retry instead of keeping or retiring the wrong one.
+ */
+export function previewEffect(
+  state: Pick<ClipEditorDocumentStoredState, "document" | "preview" | "llmModel" | "sourceAudioOnly">,
+  next: EditorDocument,
+): { affected: boolean; retire: boolean; expectedPreview: ClipEditorDocumentStoredState["preview"] | null } {
+  const need = preparationNeed(next, state.llmModel);
+  const rawWindowChanged = state.document.clipStartSec !== next.clipStartSec || state.document.clipEndSec !== next.clipEndSec;
+  // The effective window can also move without the raw trim (a transcript edit that changes sentence boundaries).
+  const before = preparationNeed(state.document, state.llmModel);
+  const windowChanged = rawWindowChanged || before.startMs !== need.startMs || before.endMs !== need.endMs;
+  const colourChanged = state.sourceAudioOnly && state.document.captionPreset.highlightColor !== next.captionPreset.highlightColor;
+  const affected = windowChanged || colourChanged;
+  const { storageKey, startSec, durationSec } = state.preview;
+  const contained = storageKey !== null && startSec !== null && durationSec !== null && preparationContains(storedProxyWindow({ startSec, durationSec }), need);
+  return { affected, retire: storageKey !== null && (colourChanged || (windowChanged && !contained)), expectedPreview: affected ? state.preview : null };
 }
 
 function planNextDocument(
@@ -508,7 +543,9 @@ export function createClipEditorDocumentPersistence(input: {
       request.intent.kind === "replace" || request.intent.kind === "reset"
         ? request.intent.baseRevision
         : null;
-    const attempts = baseRevision === null ? fieldRetryLimit : 1;
+    // Every intent retries: a commit that only lost its proxy guard to a publication re-reads and re-plans, and an explicit
+    // base revision is still checked on every iteration, so a real revision change conflicts as before.
+    const attempts = fieldRetryLimit;
     let lastRevision = -1;
     const record = (
       event: Omit<
@@ -643,7 +680,8 @@ export function createClipEditorDocumentPersistence(input: {
           "clip boundaries cannot change after source media removal",
         );
       }
-      const cleanup = cleanupIntents(state, windowChanged);
+      const effect = previewEffect(state, next);
+      const cleanup = cleanupIntents(state, effect.retire);
       let committed: ClipEditorDocumentStoredState | null;
       try {
         committed = await input.store.commit({
@@ -651,7 +689,8 @@ export function createClipEditorDocumentPersistence(input: {
           expectedRevision: state.revision,
           nextDocument: next,
           captureOriginal: state.original ? null : state.document,
-          retirePreview: windowChanged,
+          retirePreview: effect.retire,
+          expectedPreview: effect.expectedPreview,
           scores: windowChanged ? durationScores(state, next) : state.scores,
           cleanupIntents: cleanup,
         });
@@ -666,24 +705,13 @@ export function createClipEditorDocumentPersistence(input: {
         });
         throw error;
       }
-      if (!committed) {
-        if (baseRevision !== null) {
-          const latest = await readState(request);
-          record({
-            attempt: attempt + 1,
-            resultingRevision: latest.revision,
-            noop: false,
-            invalidationClasses: [],
-            cleanupCount: 0,
-            outcome: "conflict",
-          });
-          throw new ClipEditorRevisionConflictError(latest.revision);
-        }
-        continue;
-      }
+      // A miss is a lost revision or a moved preview tuple. The next iteration re-reads and tells them apart: a landed
+      // document is acknowledged, a changed revision under an explicit base conflicts, anything else re-plans.
+      if (!committed) continue;
 
       const invalidationClasses = ["mutable_renders"];
-      if (windowChanged) invalidationClasses.push("preview", "duration_scores");
+      if (windowChanged) invalidationClasses.push("duration_scores");
+      if (effect.retire) invalidationClasses.push("preview");
       record({
         attempt: attempt + 1,
         resultingRevision: committed.revision,
@@ -769,6 +797,8 @@ export function createClipEditorDocumentPersistence(input: {
           if (planned.title !== null && planned.title !== "unchanged") titleCounts[planned.title] += 1;
           if (!changed) return [];
           assertEditorDocumentFeatureDelta(pricingTier, state.document, nextDocument);
+          // A project-wide caption colour retires an audio-only clip's proxy, which bakes it in, under the same guard.
+          const effect = previewEffect(state, nextDocument);
           return [
             {
               scope: {
@@ -780,9 +810,10 @@ export function createClipEditorDocumentPersistence(input: {
               expectedRevision: state.revision,
               nextDocument,
               captureOriginal: state.original ? null : state.document,
-              retirePreview: false,
+              retirePreview: effect.retire,
+              expectedPreview: effect.expectedPreview,
               scores: state.scores,
-              cleanupIntents: cleanupIntents(state, false),
+              cleanupIntents: cleanupIntents(state, effect.retire),
             },
           ];
         });
@@ -882,6 +913,10 @@ export function createInMemoryClipEditorDocumentStore(
     writeCount: number;
   } | null;
   forceContention(count: number): void;
+  /** Runs once, inside the next commit, before its guard is evaluated: a writer that lands between the planner's read and its commit. */
+  interleaveBeforeNextCommit(effect: () => void): void;
+  /** A writer that is not the planner: a preparation publishing a proxy (no revision change), or another editor's save. */
+  mutateStored(clipId: string, mutate: (state: ClipEditorDocumentStoredState) => void): void;
 } {
   const records = new Map(
     seeds.map((seed) => [
@@ -902,6 +937,12 @@ export function createInMemoryClipEditorDocumentStore(
     ]),
   );
   let forcedContention = 0;
+  let interleaved: (() => void) | null = null;
+  const runInterleaved = () => { const effect = interleaved; interleaved = null; effect?.(); };
+  const previewHolds = (clipId: string, expected: ClipEditorDocumentStoredState["preview"] | null) => {
+    const current = records.get(clipId)?.state.preview;
+    return !expected || (current?.storageKey === expected.storageKey && current.startSec === expected.startSec && current.durationSec === expected.durationSec);
+  };
 
   const projectMatchesScope = (scope: ClipEditorProjectSelectionScope) => {
     const projectScope = projectScopes.get(scope.projectId);
@@ -968,10 +1009,11 @@ export function createInMemoryClipEditorDocumentStore(
       );
     },
     async commit(input) {
+      runInterleaved();
       const record = records.get(input.scope.clipId);
       if (!record || record.state.projectId !== input.scope.projectId ||
         record.state.workspaceId !== input.scope.workspaceId ||
-        record.state.revision !== input.expectedRevision) return null;
+        record.state.revision !== input.expectedRevision || !previewHolds(input.scope.clipId, input.expectedPreview)) return null;
       if (forcedContention > 0) {
         forcedContention -= 1;
         return null;
@@ -984,6 +1026,7 @@ export function createInMemoryClipEditorDocumentStore(
       return selectedRecords(scope).map((record) => clone(record.state));
     },
     async commitProjectSelection(input) {
+      runInterleaved();
       if (!projectMatchesScope(input.scope)) return false;
       const selected = selectedRecords(input.scope);
       const expected = [...input.expectedRevisions].sort((left, right) =>
@@ -999,7 +1042,7 @@ export function createInMemoryClipEditorDocumentStore(
         input.documents.some(
           (documentCommit) =>
             records.get(documentCommit.scope.clipId)?.state.revision !==
-            documentCommit.expectedRevision,
+            documentCommit.expectedRevision || !previewHolds(documentCommit.scope.clipId, documentCommit.expectedPreview),
         )
       ) {
         return false;
@@ -1017,6 +1060,12 @@ export function createInMemoryClipEditorDocumentStore(
     },
     forceContention(count) {
       forcedContention = count;
+    },
+    interleaveBeforeNextCommit(effect) {
+      interleaved = effect;
+    },
+    mutateStored(clipId, mutate) {
+      mutate(records.get(clipId)!.state);
     },
   };
 }
@@ -1139,6 +1188,8 @@ function decodePrismaState(
     hookText: row.hookText,
     sourceDurationSec,
     wholeSource: row.wholeSource,
+    llmModel: row.llmModel,
+    sourceAudioOnly: sourceProbeSchema.safeParse(row.project.sourceProbe).data?.video === null,
     sourceStorageKey: row.project.sourceStorageKey,
     sourceTranscript: sourceTranscript?.data.transcriptSlice ?? [],
     viralityScore: row.viralityScore,
@@ -1253,6 +1304,12 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
           id: input.scope.clipId,
           projectId: input.scope.projectId,
           editorRevision: input.expectedRevision,
+          // Prisma `null` is `IS NULL`. One statement, so the guard is atomic with the row lock a publication also takes.
+          ...(input.expectedPreview ? {
+            previewStorageKey: input.expectedPreview.storageKey,
+            previewStartSec: input.expectedPreview.startSec,
+            previewDurationSec: input.expectedPreview.durationSec,
+          } : {}),
           project: prismaProjectAccessWhere(input.scope),
         },
         data: prismaDocumentUpdateData(input),
@@ -1329,9 +1386,9 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
             ? Prisma.sql`AND "id" <> ${input.scope.excludeClipId}::uuid`
             : Prisma.empty;
           const locked = await tx.$queryRaw<
-            Array<{ id: string; editorRevision: number }>
+            Array<{ id: string; editorRevision: number; previewStorageKey: string | null; previewStartSec: number | null; previewDurationSec: number | null }>
           >(Prisma.sql`
-            SELECT "id", "editorRevision"
+            SELECT "id", "editorRevision", "previewStorageKey", "previewStartSec", "previewDurationSec"
             FROM "Clip"
             WHERE "projectId" = ${input.scope.projectId}::uuid
             ${excludeClause}
@@ -1355,6 +1412,19 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
           const documents = [...input.documents].sort((left, right) =>
             left.scope.clipId.localeCompare(right.scope.clipId),
           );
+          // A proxy retained or retired on a tuple that has since moved retries the batch (its field retry loop re-plans).
+          for (const document of documents) {
+            const row = locked.find((candidate) => candidate.id === document.scope.clipId);
+            const expected = document.expectedPreview;
+            if (
+              expected &&
+              (row?.previewStorageKey !== expected.storageKey ||
+                row.previewStartSec !== expected.startSec ||
+                row.previewDurationSec !== expected.durationSec)
+            ) {
+              throw new ProjectSelectionRevisionChanged();
+            }
+          }
           if (documents.length === 0) return;
           const clipIds = documents.map((document) => document.scope.clipId);
           await tx.clipRender.deleteMany({
