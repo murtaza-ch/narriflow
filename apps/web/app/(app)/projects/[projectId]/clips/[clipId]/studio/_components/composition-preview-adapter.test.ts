@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   MOTION_ADAPTER_FIXTURES,
   SCENE_TEXT_ADAPTER_FIXTURES,
+  compositionBackgroundBlurSigmaPx,
   planClipComposition,
   planMediaMotion,
 } from "@narriflow/composition-plan";
@@ -21,6 +22,7 @@ import {
   orderedCompositionSourceLayers,
   plannedCompositionSourceDimensions,
   plannedCompositionAudioState,
+  plannedCompositionBackgroundBlurStyle,
   plannedCompositionUsesStackedStage,
   plannedCompositionFrameStyle,
   plannedCompositionMaskStyle,
@@ -813,6 +815,37 @@ describe("composition preview adapter", () => {
         { width: 270, height: 480 },
       ),
     ).toEqual({ borderRadius: "50%" });
+  });
+
+  test("scales the planned background blur to the rendered canvas", () => {
+    const canvas = { width: 1080, height: 1920 };
+    const background = {
+      id: "layer:background",
+      kind: "background" as const,
+      color: "#123456",
+      imageRef: null,
+      destination: { x: 0, y: 0, ...canvas },
+      fit: "cover" as const,
+      rotationDeg: 0 as const,
+      opacity: 1 as const,
+      zIndex: 0,
+    };
+    const sigmaPx = compositionBackgroundBlurSigmaPx(30, canvas);
+    expect(sigmaPx).toBe(49);
+
+    // A 270 px preview is a quarter of the canvas: a quarter of the sigma,
+    // and a box reaching three sigmas past each edge.
+    expect(
+      plannedCompositionBackgroundBlurStyle({ ...background, blur: { sigmaPx } }, canvas, 270),
+    ).toEqual({ position: "absolute", inset: "-36.75px", filter: "blur(12.25px)" });
+    expect(
+      plannedCompositionBackgroundBlurStyle({ ...background, blur: { sigmaPx: 0 } }, canvas, 270),
+    ).toEqual({ position: "absolute", inset: "0px", filter: "none" });
+    // Colour and image backgrounds, or an unmeasured preview, draw no blur.
+    expect(plannedCompositionBackgroundBlurStyle(background, canvas, 270)).toBeNull();
+    expect(
+      plannedCompositionBackgroundBlurStyle({ ...background, blur: { sigmaPx } }, canvas, 0),
+    ).toBeNull();
   });
 
   test("translates Screen contain and crop layers without re-deciding fit policy", () => {

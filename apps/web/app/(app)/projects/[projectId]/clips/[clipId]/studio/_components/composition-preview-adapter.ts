@@ -444,6 +444,28 @@ export function plannedCompositionMaskStyle(
   return { borderRadius: `${layer.mask.radiusPx * scale}px` };
 }
 
+/** The preview of a blur background, drawn as a cover-fit copy of the source
+ * inside a box with this style. The plan's sigma is scaled to the rendered
+ * canvas. The box reaches three sigmas past every edge, and the caller clips
+ * it to the stage: CSS blur fades to transparent at an element's edge, while
+ * FFmpeg's gblur keeps the edge pixels. Null when the layer is not a blur or
+ * the preview has no measured width yet; the layer's colour shows instead. */
+export function plannedCompositionBackgroundBlurStyle(
+  layer: Extract<CompositionLayer, { kind: "background" }>,
+  canvas: { width: number; height: number },
+  previewWidth: number,
+) {
+  if (!layer.blur || !Number.isFinite(previewWidth) || previewWidth <= 0) {
+    return null;
+  }
+  const sigmaPx = (layer.blur.sigmaPx * previewWidth) / canvas.width;
+  return {
+    position: "absolute" as const,
+    inset: `${-3 * sigmaPx}px`,
+    filter: sigmaPx > 0 ? `blur(${sigmaPx}px)` : "none",
+  };
+}
+
 export function plannedCompositionVideoStyle(
   layer: Extract<CompositionLayer, { kind: "source-video" }>,
   source: { width: number; height: number },

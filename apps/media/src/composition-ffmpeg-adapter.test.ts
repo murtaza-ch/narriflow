@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	automaticLayoutInputFingerprint,
+	compositionBackgroundBlurSigmaPx,
 	interpolateCompositionCropTrack,
 	compositionAssetRef,
 	MOTION_ADAPTER_FIXTURES,
@@ -2083,6 +2084,99 @@ describe("composition FFmpeg adapter", () => {
 			expect(await process.exited, `${renderCase.label}: ${stderr}`).toBe(0);
 			expect(output.byteLength, renderCase.label).toBe(180 * 320 * 3 * 24);
 		}
+	}, 30_000);
+
+	test("renders a blurred source backdrop behind Fit through real FFmpeg", async () => {
+		const planned = planSceneLayout("fit", "image");
+		const target = planned.targets[0]!;
+		const sigmaPx = compositionBackgroundBlurSigmaPx(30, target.canvas);
+		const plan = {
+			...planned,
+			targets: [
+				{
+					...target,
+					scenes: target.scenes.map((scene) => ({
+						...scene,
+						layers: scene.layers.map((layer) =>
+							layer.kind === "background" ? { ...layer, blur: { sigmaPx } } : layer,
+						),
+					})),
+				},
+			],
+		};
+		const fitScene = plan.targets[0]!.scenes.find((scene) =>
+			scene.layers.some((layer) => layer.kind === "background"),
+		)!;
+		const contained = fitScene.layers.find(
+			(layer) => layer.kind === "source-video",
+		)!;
+		expect(contained.destination.y).toBeGreaterThan(40);
+
+		const compiled = compileCompositionPlanVideo({
+			plan,
+			targetId: "scene-layout",
+			videoInputLabel: "[0:v]",
+			outputLabel: "[outv]",
+			fps: 24,
+		});
+		// Blur replaces the image and colour fill, so no image input is needed.
+		expect(compiled.backgroundImageInputRequired).toBe(false);
+		const graph = compiled.filterParts.join(";");
+		expect(graph).toContain(
+			"scale=46:80:force_original_aspect_ratio=increase,crop=46:80," +
+				`gblur=sigma=${(sigmaPx / 4).toFixed(3)},scale=180:320,setsar=1`,
+		);
+		expect(graph).not.toContain("drawbox");
+
+		const process = Bun.spawn(
+			[
+				"ffmpeg",
+				"-v",
+				"error",
+				"-f",
+				"lavfi",
+				"-i",
+				"testsrc2=size=320x180:rate=24:duration=1",
+				"-filter_complex",
+				graph,
+				"-map",
+				"[outv]",
+				"-frames:v",
+				"24",
+				"-pix_fmt",
+				"rgb24",
+				"-f",
+				"rawvideo",
+				"pipe:1",
+			],
+			{ stdout: "pipe", stderr: "pipe" },
+		);
+		const [stderr, buffer] = await Promise.all([
+			new Response(process.stderr).text(),
+			new Response(process.stdout).arrayBuffer(),
+		]);
+		expect(await process.exited, stderr).toBe(0);
+		expect(buffer.byteLength).toBe(180 * 320 * 3 * 24);
+
+		// Frame 12 (0.5 s) is inside the Fit scene. Above the contained source
+		// the backdrop is the footage, smoothed, not the planned colour.
+		const bytes = new Uint8Array(buffer);
+		const pixel = (x: number, y: number) => {
+			const offset = 12 * 180 * 320 * 3 + (y * 180 + x) * 3;
+			return [bytes[offset]!, bytes[offset + 1]!, bytes[offset + 2]!];
+		};
+		const distance = (left: number[], right: number[]) =>
+			Math.max(...left.map((value, index) => Math.abs(value - right[index]!)));
+		const plannedColor = [0x12, 0x34, 0x56];
+		expect(distance(pixel(20, 20), plannedColor)).toBeGreaterThan(60);
+		expect(distance(pixel(160, 20), plannedColor)).toBeGreaterThan(60);
+		// testsrc2's yellow/blue bar edge crosses this row. Sharp, it jumps by
+		// ~250 between neighbours; blurred, it ramps over many pixels.
+		const steps = Array.from({ length: 179 }, (_, x) =>
+			distance(pixel(x, 20), pixel(x + 1, 20)),
+		);
+		expect(distance(pixel(0, 20), pixel(179, 20))).toBeGreaterThan(150);
+		expect(Math.max(...steps)).toBeLessThan(40);
 	}, 30_000);
 
 	test("renders masked circles, rounded corners, and three/four-layer templates", async () => {

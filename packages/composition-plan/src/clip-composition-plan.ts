@@ -63,6 +63,7 @@ import {
   type StudioTextLayer,
   type TranscriptWord,
 } from "@narriflow/validators";
+import type { CompositionBackgroundBlur } from "./background-blur";
 import {
   attachCaptionEmojis,
   captionEmojisByWord,
@@ -363,6 +364,9 @@ export interface CompositionBackgroundLayer {
   readonly kind: "background";
   readonly color: string;
   readonly imageRef: string | null;
+  /** A blurred copy of the scene's source. When present it is the fill, and
+   * `color` and `imageRef` are not drawn. */
+  readonly blur?: CompositionBackgroundBlur;
   readonly destination: CompositionRect;
   readonly fit: "cover";
   readonly rotationDeg: 0;

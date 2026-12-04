@@ -1792,7 +1792,10 @@ export function compileCompositionPlanVideo(input: {
 		target.effectiveMode === "split" ||
 		target.effectiveMode === "screen" ||
 		target.scenes.length > 1 ||
-		target.scenes.some((scene) => scene.layoutSelection != null);
+		target.scenes.some((scene) => scene.layoutSelection != null) ||
+		target.scenes.some((scene) =>
+			scene.layers.some((layer) => layer.kind === "background" && layer.blur),
+		);
 	if (needsSceneCompiler) {
 		if (target.scenes.length === 0) {
 			throw new Error("invalid_clip_composition_scenes");
@@ -1813,7 +1816,8 @@ export function compileCompositionPlanVideo(input: {
 		}
 		const imageBackgroundSceneIndexes = target.scenes.flatMap((scene, index) =>
 			scene.layers.some(
-				(layer) => layer.kind === "background" && layer.imageRef !== null,
+				(layer) =>
+					layer.kind === "background" && layer.imageRef !== null && !layer.blur,
 			)
 				? [index]
 				: [],
@@ -1908,6 +1912,15 @@ export function compileCompositionPlanVideo(input: {
 					backgroundLayer.destination.height !== target.canvas.height
 				) {
 					throw new Error("unsupported_clip_composition_destination");
+				}
+				if (
+					backgroundLayer.blur &&
+					(!Number.isFinite(backgroundLayer.blur.sigmaPx) ||
+						backgroundLayer.blur.sigmaPx < 0 ||
+						backgroundLayer.blur.sigmaPx >
+							Math.max(target.canvas.width, target.canvas.height))
+				) {
+					throw new Error("invalid_clip_composition_background_blur");
 				}
 			}
 			for (const layer of layers) {
@@ -2019,7 +2032,12 @@ export function compileCompositionPlanVideo(input: {
 					`[composition_scene_${sceneIndex}_layer_${layerIndex}_src]`,
 			);
 			let composite = `[composition_scene_${sceneIndex}_base]`;
-			if (backgroundLayer?.imageRef) {
+			if (backgroundLayer?.blur) {
+				parts.push(
+					`${trimLabel}split=${layers.length + 1}${baseSource}${layerSources.join("")}`,
+					`${baseSource}${blurredCoverBase(target.canvas, backgroundLayer.blur.sigmaPx)}${composite}`,
+				);
+			} else if (backgroundLayer?.imageRef) {
 				const backgroundInput = imageBackgroundInputs.get(sceneIndex);
 				if (!backgroundInput) {
 					throw new Error("clip_composition_background_input_missing");
@@ -2215,6 +2233,24 @@ export function compileCompositionPlanVideo(input: {
 		],
 		backgroundImageInputRequired: false,
 	});
+}
+
+/** The scene's own source as a blurred, cover-fit backdrop. Blurring at a
+ * quarter of the canvas keeps a large sigma cheap; scaling back up adds no
+ * visible detail because the blur already removed it. */
+function blurredCoverBase(
+	canvas: { width: number; height: number },
+	sigmaPx: number,
+): string {
+	const cover = (width: number, height: number) =>
+		`scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`;
+	if (sigmaPx === 0) return `${cover(canvas.width, canvas.height)},setsar=1`;
+	const quarter = (size: number) => Math.max(2, Math.round(size / 8) * 2);
+	return (
+		`${cover(quarter(canvas.width), quarter(canvas.height))},` +
+		`gblur=sigma=${(sigmaPx / 4).toFixed(3)},` +
+		`scale=${canvas.width}:${canvas.height},setsar=1`
+	);
 }
 
 interface BackgroundPlan {
