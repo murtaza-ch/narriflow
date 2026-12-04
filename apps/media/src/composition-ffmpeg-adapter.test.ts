@@ -76,7 +76,7 @@ interface EvidenceSubjectInput {
 	track?: { timeSec: number; cx: number; cy: number }[];
 }
 
-/** A `scene-evidence-v1` envelope for an uncut clip that starts at 0. */
+/** A `scene-evidence-v2` envelope whose analysed range is an uncut clip that starts at 0. */
 function layoutEvidence(input: {
 	sourceIdentity: string;
 	clipEndSec: number;
@@ -92,14 +92,12 @@ function layoutEvidence(input: {
 	contentMotion?: "static" | "moving" | null;
 }) {
 	return clipLayoutEvidenceSchema.parse({
-		version: 1,
-		engine: "scene-evidence-v1",
+		version: 2,
+		engine: "scene-evidence-v2",
 		sourceIdentity: input.sourceIdentity,
 		analyzedAtISO: "2026-12-04T00:00:00.000Z",
-		clipStartSec: 0,
-		clipEndSec: input.clipEndSec,
-		deletedRanges: [],
-		editedDurationSec: input.clipEndSec,
+		rangeStartSec: 0,
+		rangeEndSec: input.clipEndSec,
 		sourceWidth: input.source.width,
 		sourceHeight: input.source.height,
 		facecam: input.facecam ?? null,

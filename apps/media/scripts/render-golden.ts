@@ -440,22 +440,22 @@ function aspectOption(aspectRatio: string) {
 
 /**
  * A case's layout evidence: the fixture's scenes and facecam inside an
- * envelope bound to this case's source and clip window, as `prepare_clip`
- * would write it. No evidence name means the clip was never analysed.
+ * envelope bound to this case's source, with the clip window as the analysed
+ * range, as `prepare_clip` would write it. The frozen fixtures are uncut clips
+ * that start at 0, so their scene times are source seconds. No evidence name
+ * means the clip was never analysed.
  */
-function buildEvidence(definition: Dict, name: string | undefined, input: { sourceIdentity: string; clipStartSec: number; clipEndSec: number; deletedRanges: any[]; editedDurationSec: number; width: number; height: number }): ClipLayoutEvidence | null {
+function buildEvidence(definition: Dict, name: string | undefined, input: { sourceIdentity: string; clipStartSec: number; clipEndSec: number; width: number; height: number }): ClipLayoutEvidence | null {
   if (!name) return null;
   const entry = definition[name];
   if (!entry) throw new Error(`unknown evidence ${name}`);
   return clipLayoutEvidenceSchema.parse({
-    version: 1,
-    engine: "scene-evidence-v1",
+    version: 2,
+    engine: "scene-evidence-v2",
     sourceIdentity: input.sourceIdentity,
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
-    clipStartSec: input.clipStartSec,
-    clipEndSec: input.clipEndSec,
-    deletedRanges: input.deletedRanges,
-    editedDurationSec: input.editedDurationSec,
+    rangeStartSec: input.clipStartSec,
+    rangeEndSec: input.clipEndSec,
     sourceWidth: input.width,
     sourceHeight: input.height,
     facecam: entry.facecam,
@@ -500,8 +500,7 @@ async function planCase(context: CaseContext, id: string, definition: CaseDefini
   const plannerSource = compositionSourceFor(inspection, sourceIdentity);
   const layoutEvidence = hasVideo
     ? buildEvidence(context.inputs.evidence, definition.evidence, {
-        sourceIdentity, clipStartSec: document.clipStartSec, clipEndSec: document.clipEndSec, deletedRanges: document.deletedRanges,
-        editedDurationSec: cutPlan.isUncut ? document.clipEndSec - document.clipStartSec : cutPlan.editedDurationSec, width: plannerSource.width, height: plannerSource.height,
+        sourceIdentity, clipStartSec: document.clipStartSec, clipEndSec: document.clipEndSec, width: plannerSource.width, height: plannerSource.height,
       })
     : null;
 

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import type { TranscriptUtterance } from "@narriflow/validators";
-import { buildClipCutPlan } from "./cut-plan";
 import {
   analyzeShot,
   assignSeatsToSpeakers,
@@ -13,7 +12,6 @@ import {
 } from "./layout-engine";
 import type { MultiFaceSample } from "./two-up";
 
-const UNCUT = buildClipCutPlan([], { startSec: 100, endSec: 160 });
 
 function utterance(
   speaker: string,
@@ -69,7 +67,6 @@ describe("speechWordsFromUtterances", () => {
   it("converts source-absolute word times to clip-relative on an uncut clip", () => {
     const words = speechWordsFromUtterances(
       [utterance("A", 110, 112)],
-      UNCUT,
       100,
       160,
     );
@@ -82,7 +79,6 @@ describe("speechWordsFromUtterances", () => {
   it("drops words outside the clip window and clamps stragglers", () => {
     const words = speechWordsFromUtterances(
       [utterance("A", 90, 95), utterance("B", 158, 165, 2)],
-      UNCUT,
       100,
       160,
     );
@@ -91,26 +87,20 @@ describe("speechWordsFromUtterances", () => {
     expect(words.some((w) => w.speaker === "B")).toBe(true);
   });
 
-  it("remaps through a cut plan (words inside a deleted range vanish)", () => {
-    const cutPlan = buildClipCutPlan(
-      [{ startSec: 120, endSec: 130 }],
-      { startSec: 100, endSec: 160 },
-    );
+  it("keeps words where they were said, whatever the clip cuts", () => {
     const words = speechWordsFromUtterances(
       [utterance("A", 118, 122, 4), utterance("B", 135, 137, 2)],
-      cutPlan,
       100,
       160,
     );
-    // A's tail past 120 was cut; B's words shift left by the 10s cut.
-    expect(Math.max(...words.filter((w) => w.speaker === "A").map((w) => w.endSec))).toBeLessThanOrEqual(20.001);
-    const b = words.filter((w) => w.speaker === "B");
-    expect(b[0]!.startSec).toBeCloseTo(25, 3);
+    // Evidence is about the footage: nothing is retimed or dropped for a cut.
+    expect(Math.max(...words.filter((w) => w.speaker === "A").map((w) => w.endSec))).toBeCloseTo(22, 3);
+    expect(words.filter((w) => w.speaker === "B")[0]!.startSec).toBeCloseTo(35, 3);
   });
 
   it("uses the utterance span when word timings are missing", () => {
     const u = { ...utterance("A", 105, 108), words: [] };
-    const words = speechWordsFromUtterances([u], UNCUT, 100, 160);
+    const words = speechWordsFromUtterances([u], 100, 160);
     expect(words.length).toBe(1);
     expect(words[0]!.startSec).toBeCloseTo(5, 5);
     expect(words[0]!.endSec).toBeCloseTo(8, 5);

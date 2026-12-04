@@ -41,9 +41,8 @@ test("tracked Split uses the final scene clock across an inserted block in actua
     track: [{ timeSec: 0, cx: from, cy: 0.5 }, { timeSec: 2, cx: to, cy: 0.5 }, { timeSec: 5, cx: to, cy: 0.5 }],
   });
   const evidence = clipLayoutEvidenceSchema.parse({
-    version: 1, engine: "scene-evidence-v1", sourceIdentity,
-    analyzedAtISO: "2026-10-04T00:00:00.000Z", clipStartSec: 0, clipEndSec: 5,
-    deletedRanges: [], editedDurationSec: 5, sourceWidth: 320, sourceHeight: 180,
+    version: 2, engine: "scene-evidence-v2", sourceIdentity,
+    analyzedAtISO: "2026-10-04T00:00:00.000Z", rangeStartSec: 0, rangeEndSec: 5, sourceWidth: 320, sourceHeight: 180,
     facecam: null, contentMotion: "moving",
     scenes: [{ startSec: 0, endSec: 5, content: "camera", group: false, facecam: false, subjects: [subject("left", 0.25, 0.75), subject("right", 0.75, 0.25)] }],
   });

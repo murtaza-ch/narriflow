@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { chooseSceneLayout } from "@narriflow/composition-plan";
+import { chooseSceneLayout, projectLayoutEvidence } from "@narriflow/composition-plan";
 import {
   type ClipAspectRatio,
   clipLayoutEvidenceSchema,
@@ -57,12 +57,23 @@ function evidenceFor(fixture: Fixture, pip: ScenePipDetection | null = null): Sc
   return evidence;
 }
 
-/** Each scene's AI layout with the default checked layouts on one ratio. */
+/**
+ * Each scene's AI layout with the default checked layouts on one ratio, as the
+ * plan chooses it: the uncut clip covers the whole range, and the plan joins a
+ * sliver at either clip edge to its neighbour.
+ */
 function chosen(evidence: SceneEvidence, aspect: ClipAspectRatio, allowed = SPLIT_DEFAULTS) {
-  return evidence.scenes.map((scene) => ({
+  const durationSec = evidence.scenes.at(-1)!.endSec;
+  const projection = projectLayoutEvidence({
+    evidence: { rangeStartSec: 0, rangeEndSec: durationSec, scenes: evidence.scenes },
+    segments: [{ sourceStartSec: 0, sourceEndSec: durationSec, editedStartSec: 0 }],
+    editedDurationSec: durationSec,
+    window: { startSec: 0, endSec: durationSec },
+  });
+  return projection.scenes.map((scene) => ({
     startSec: scene.startSec,
     endSec: scene.endSec,
-    layout: chooseSceneLayout(scene, withSource(evidence), allowed, aspect),
+    layout: chooseSceneLayout(scene.scene, withSource(evidence), allowed, aspect),
   }));
 }
 
@@ -85,10 +96,8 @@ function envelope(evidence: SceneEvidence, durationSec: number) {
     engine: LAYOUT_EVIDENCE_ENGINE,
     sourceIdentity: "source",
     analyzedAtISO: new Date(0).toISOString(),
-    clipStartSec: 0,
-    clipEndSec: durationSec,
-    deletedRanges: [],
-    editedDurationSec: durationSec,
+    rangeStartSec: 0,
+    rangeEndSec: durationSec,
     sourceWidth: 1920,
     sourceHeight: 1080,
     ...evidence,
@@ -383,6 +392,29 @@ describe("buildSceneEvidence intentional differences from the old engine", () =>
 // ---------------------------------------------------------------------------
 // Evidence content
 // ---------------------------------------------------------------------------
+
+describe("buildSceneEvidence source time", () => {
+  it("shifts scene bounds and track keys by the range's start, and nothing else", () => {
+    const fixture: Fixture = {
+      samples: samplesOver(12, (t) => (t < 6 ? [face(0.3 + t * 0.01, 0.4, 0.28)] : [face(0.7, 0.4, 0.28)])),
+      sceneCuts: [6],
+      words: [],
+      durationSec: 12,
+    };
+    const relative = evidenceFor(fixture);
+    const shifted = buildSceneEvidence({ ...fixture, pip: null, originSec: 100 })!;
+    expect(shifted.scenes.map((scene) => [scene.startSec, scene.endSec])).toEqual([[100, 106], [106, 112]]);
+    expect(relative.scenes.some((scene) => scene.subjects.some((subject) => subject.track.length > 0))).toBe(true);
+    for (const [index, scene] of shifted.scenes.entries()) {
+      expect(scene.subjects.map((subject) => subject.track.map((key) => key.timeSec - 100))).toEqual(
+        relative.scenes[index]!.subjects.map((subject) => subject.track.map((key) => key.timeSec)),
+      );
+      expect(scene.subjects.map(({ track: _track, id: _id, ...rest }) => rest)).toEqual(
+        relative.scenes[index]!.subjects.map(({ track: _track, id: _id, ...rest }) => rest),
+      );
+    }
+  });
+});
 
 describe("buildSceneEvidence subjects", () => {
   const params = (samples: MultiFaceSample[], extra: Partial<BuildSceneEvidenceParams> = {}) => ({

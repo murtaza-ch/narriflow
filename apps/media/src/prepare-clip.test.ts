@@ -43,7 +43,7 @@ test("native preparation produces a validated preview, peaks and layout evidence
     const result = clipPreparationResultSchema.parse(JSON.parse(await readFile(output.layoutPath, "utf8")));
     expect(result).toMatchObject({ preparationId: input.preparationId, bindingHash: input.bindingHash, peaks: { state: "ready" } });
     // No faces were detected, so detection cannot speak for the clip.
-    expect(result.layout).toMatchObject({ engine: "scene-evidence-v1", state: "failed", reason: "detection_unavailable" });
+    expect(result.layout).toMatchObject({ engine: "scene-evidence-v2", state: "failed", reason: "detection_unavailable" });
     expect((await worker.inspectMedia({ sourcePath: output.previewPath, signal, deadlineMs: 10000 })).height).toBe(540);
     expect(JSON.parse(await readFile(output.peaksPath!, "utf8")).peaksPerSec).toBe(20);
     const foreign = { ...input, engineHash: "f".repeat(64) };
@@ -69,31 +69,48 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       utterance.startSec += 10; utterance.endSec += 10;
       for (const word of utterance.words ?? []) { word.startSec += 10; word.endSec += 10; }
     }
-    const raw = clipPreparationInputSchema.omit({ bindingHash: true }).parse({ version: 1, kind: "prepare_clip",
-      preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
-      sourceRevision: 1, editorRevision: 0, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
-      source: { storageKey: "execution/1/original", etag: '"source"', byteLength: (await stat(sourcePath)).size,
-        sha256: createHash("sha256").update(await readFile(sourcePath)).digest("hex") }, sourceProbe: probe.sourceProbe,
-      document, wholeSource: false, llmModel: "caption-only" });
-    const input = clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) });
+    const byteLength = (await stat(sourcePath)).size, sha256 = createHash("sha256").update(await readFile(sourcePath)).digest("hex");
+    const inputFor = async (candidate: typeof document) => {
+      const raw = clipPreparationInputSchema.omit({ bindingHash: true }).parse({ version: 1, kind: "prepare_clip",
+        preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
+        sourceRevision: 1, editorRevision: 0, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
+        source: { storageKey: "execution/1/original", etag: '"source"', byteLength, sha256 }, sourceProbe: probe.sourceProbe,
+        document: candidate, wholeSource: false, llmModel: "caption-only" });
+      return clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) });
+    };
+    const input = await inputFor(document), raw = { source: { byteLength } };
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("Range") ?? "");
       const start = range ? Number(range[1]) : 0, end = range?.[2] ? Number(range[2]) : raw.source.byteLength-1;
       return new Response(Bun.file(sourcePath).slice(start,end+1), { status: range ? 206 : 200,
         headers: { "Content-Length": String(end-start+1), "Accept-Ranges": "bytes", ETag: '"source"', ...(range ? { "Content-Range": `bytes ${start}-${end}/${raw.source.byteLength}` } : {}) } });
     } });
+    // One person on screen for the whole padded window (6..24 s of the source), cut at 15 s.
+    const seenFaces = { detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => ({ t: index * 0.25, faces: [{ cx: 0.5, cy: 0.4, w: 0.1, h: 0.2, score: 0.95 }] })) }),
+      detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [9] };
     try {
       const output = await prepareClip({ input, sourcePath: `http://127.0.0.1:${server.port}/original`, work,
         previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99",
         workerProcess: worker, config: parseRenderConfig({}), signal,
-        detectors: { detectMultiFacePath: async () => ({ samples: [] }),
-          detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });
+        detectors: seenFaces });
       const preview = await worker.inspectMedia({ sourcePath: output.previewPath, signal, analyzeVideoClock: false, deadlineMs: 10000 });
       expect(output.result.preview).toMatchObject({ startSec: 6, durationSec: 18 });
       expect(preview.facts?.videos[0]).toMatchObject({ frameCount: 540, startTimeSec: 0, durationSec: 18,
         avgFrameRate: { numerator: 30, denominator: 1 }, rFrameRate: { numerator: 30, denominator: 1 } });
       expect(preview.facts?.audios[0]).toMatchObject({ startTimeSec: 0, durationSec: 18, sampleRate: 48000, channels: 1 });
       expect(JSON.parse(await readFile(output.peaksPath!, "utf8"))).toMatchObject({ startSec: 6, durationSec: 18, peaksPerSec: 20 });
+      // Layout evidence is source-time over the whole padded window: cuts inside the clip never change it.
+      expect(output.result.layout).toMatchObject({ engine: "scene-evidence-v2", rangeStartSec: 6, rangeEndSec: 24 });
+      const cut = structuredClone(document);
+      cut.deletedRanges = [{ startSec: 12, endSec: 13 }];
+      const cutInput = await inputFor(cut);
+      await mkdir(join(work, "cut"));
+      const second = await prepareClip({ input: cutInput, sourcePath: `http://127.0.0.1:${server.port}/original`, work: join(work, "cut"),
+        previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99",
+        workerProcess: worker, config: parseRenderConfig({}), signal, detectors: seenFaces });
+      expect(cutInput.bindingHash).not.toBe(input.bindingHash);
+      const sameEnvelope = (value: unknown) => ({ ...(value as object), analyzedAtISO: "" });
+      expect(sameEnvelope(second.result.layout)).toEqual(sameEnvelope(output.result.layout));
       // Policy v2 did not normalize previews. Its sealed evidence must not alias.
       expect(input.engineHash).not.toBe("05ad624c5ba46244452cae48a7aaf95b7ca53883c74a5ef4a9fa9779017c3bda");
     } finally { server.stop(true); }

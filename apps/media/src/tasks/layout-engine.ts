@@ -2,32 +2,30 @@
  * Shot, seat, speaker and track helpers behind scene layout evidence
  * (`scene-evidence.ts`). Pure: no FFmpeg, no detectors, no storage.
  *
- * Inputs are on the EDITED clip-relative timeline: multi-face detector
- * samples (remapped by `remapMultiFaceSamplesForCutPlan`), scene cuts, and
+ * Inputs are on the analysed range's timeline (seconds from the range start,
+ * never the clip's cuts): multi-face detector samples, scene cuts, and
  * diarized words (`speechWordsFromUtterances` owns the source-absolute to
- * edited conversion). Shots, not global face clusters: a multicam source
+ * range-relative conversion). Shots, not global face clusters: a multicam source
  * cuts between a wide frame and close-ups, so a face's cx in one shot says
  * nothing about the next. Each shot is analysed on its own; the layout
  * decision lives in composition-plan's `chooseSceneLayout`.
  */
 import { FACE_FRAME_HEADROOM_FRACTION, type FrameFaceOptions } from "@narriflow/composition-plan";
 import type { TranscriptUtterance } from "@narriflow/validators";
-import { sourceToEdited } from "@narriflow/validators";
-import type { ClipCutPlan } from "./cut-plan";
 import type { DetectedFace, FrameContent, MultiFaceSample } from "./two-up";
 
 // ---------------------------------------------------------------------------
 // Speech timebase conversion + turns
 // ---------------------------------------------------------------------------
 
-/** One diarized word on the EDITED clip-relative timeline. */
+/** One diarized word, in seconds from the analysed range's start. */
 export interface SpeechWord {
   startSec: number;
   endSec: number;
   speaker: string;
 }
 
-/** One merged speaking turn on the edited clip-relative timeline. */
+/** One merged speaking turn, in seconds from the analysed range's start. */
 export interface SpeakerTurn {
   speaker: string;
   startSec: number;
@@ -35,58 +33,31 @@ export interface SpeakerTurn {
 }
 
 /**
- * Flattens utterances' words into edited-clip-relative `SpeechWord`s.
- * Utterance/word times are SOURCE-ABSOLUTE seconds (the same coordinates
- * `generateAssFromSlice` subtracts `clipStartSec` from); detector samples
- * and layout segments run on the edited (post-cut-concat) clip-relative
- * timeline. This is the single conversion point — the timebase mismatch
- * that made `assignSpeakersToClusters` unusable can't recur as long as
- * every speech consumer in this module goes through here.
- *
- * Words falling inside a deleted range (or outside the clip window) are
- * dropped, mirroring `remapMultiFaceSamplesForCutPlan`'s policy for faces.
+ * Flattens utterances' words into `SpeechWord`s relative to the analysed
+ * range. Utterance/word times are SOURCE-ABSOLUTE seconds; detector samples
+ * and shots run from the range start. This is the single conversion point.
+ * Words are never retimed through the clip's cuts: evidence describes the
+ * footage, not the edit. Words outside the range are dropped or clamped;
+ * the transcript slice only covers the clip, so the padding has no speech.
  * Utterances with no word timings contribute the utterance span itself as
  * one pseudo-word so diarization-only transcripts still produce turns.
  */
 export function speechWordsFromUtterances(
   utterances: TranscriptUtterance[],
-  cutPlan: ClipCutPlan,
-  clipStartSec: number,
-  clipEndSec: number,
+  rangeStartSec: number,
+  rangeEndSec: number,
 ): SpeechWord[] {
   const out: SpeechWord[] = [];
-
   const push = (startSec: number, endSec: number, speaker: string) => {
-    const s = Math.max(startSec, clipStartSec);
-    const e = Math.min(endSec, clipEndSec);
+    const s = Math.max(startSec, rangeStartSec);
+    const e = Math.min(endSec, rangeEndSec);
     if (e <= s) return;
-    if (cutPlan.isUncut) {
-      out.push({
-        startSec: s - clipStartSec,
-        endSec: e - clipStartSec,
-        speaker,
-      });
-      return;
-    }
-    // Cut plan active: keep only the portion inside kept segments, remapped.
-    for (const segment of cutPlan.segments) {
-      const ss = Math.max(s, segment.sourceStartSec);
-      const se = Math.min(e, segment.sourceEndSec);
-      if (se <= ss) continue;
-      out.push({
-        startSec: sourceToEdited(cutPlan.map, ss),
-        endSec: sourceToEdited(cutPlan.map, se),
-        speaker,
-      });
-    }
+    out.push({ startSec: s - rangeStartSec, endSec: e - rangeStartSec, speaker });
   };
-
   for (const utterance of utterances) {
     const speaker = utterance.speakerLabel;
     if (utterance.words.length > 0) {
-      for (const word of utterance.words) {
-        push(word.startSec, word.endSec, speaker);
-      }
+      for (const word of utterance.words) push(word.startSec, word.endSec, speaker);
     } else {
       push(utterance.startSec, utterance.endSec, speaker);
     }
@@ -767,7 +738,3 @@ export function shotShowsGraphics(
   const graphics = inShot.filter((sample) => isGraphicsFrame(sample.content!, settings)).length;
   return graphics * 2 >= inShot.length;
 }
-
-/** A source cut a few frames inside the clip boundary would flash a second
- * layout on the first or last frames; those frames take the neighbor's. */
-export const EDGE_SLIVER_SEC = 0.25;

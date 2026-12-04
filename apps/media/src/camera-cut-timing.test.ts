@@ -163,9 +163,11 @@ test.each([
 			const evidence = await analyzeLayoutEvidence(
 				{
 					source: { identity: compositionAssetRef("source", "camera-clock"), width: display.width, height: display.height },
-					clip: { id: "camera-clock", startSec, endSec: startSec + durationSec, deletedRanges, utterances: [] },
-					segment: { path: proxyPath, startSec: 0, durationSec },
-					sceneSource: { path: sourcePath, startSec },
+					clip: { id: "camera-clock", utterances: [] },
+					// The analysed range is the proxy's window; the clip's cuts are not an input.
+					range: { startSec, endSec: startSec + durationSec },
+					segment: { path: proxyPath, durationSec },
+					sceneSource: { path: sourcePath },
 					pipMotionThreshold: 0.12,
 					signal,
 					now: Date.now,
@@ -174,11 +176,10 @@ test.each([
 				createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal }),
 			);
 			if ("state" in evidence) throw new Error(`camera evidence ${evidence.reason}`);
-			if (!deletedRanges.length) {
-				expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([1, 2, 1]);
-				expect(evidence.scenes[1]!.startSec).toBeCloseTo(cuts[0]!, 6);
-				expect(evidence.scenes[2]!.startSec).toBeCloseTo(cuts[1]!, 6);
-			}
+			// Absolute source seconds, whatever the clip later cuts.
+			expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([1, 2, 1]);
+			expect(evidence.scenes[1]!.startSec).toBeCloseTo(startSec + cuts[0]!, 6);
+			expect(evidence.scenes[2]!.startSec).toBeCloseTo(startSec + cuts[1]!, 6);
 			const sourceIdentity = evidence.sourceIdentity;
 			const result = planClipComposition({
 				document: editorDocumentSchema.parse({

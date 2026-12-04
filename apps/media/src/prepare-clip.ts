@@ -67,12 +67,12 @@ export async function prepareClip(options: {
   }
   const sourceIdentity = compositionAssetRef("source", input.projectId);
   const detectors = options.detectors ?? createLayoutEvidenceDetectors({ workerProcess, config, signal });
-  const segmentStartSec = Math.max(0, timing.startSec - window.startSec);
   const layout = !probe.hasVideo ? null : await analyzeLayoutEvidence({
     source: { identity: sourceIdentity, width: geometry.width || 1, height: geometry.height || 1 },
-    clip: { id: input.clipId, startSec: timing.startSec, endSec: timing.endSec, deletedRanges: input.document.deletedRanges, utterances: timing.transcriptSlice },
-    segment: { path: previewPath, startSec: segmentStartSec, durationSec: Math.max(0, window.durationSec - segmentStartSec) },
-    sceneSource: { path: options.sourcePath, startSec: timing.startSec },
+    clip: { id: input.clipId, utterances: timing.transcriptSlice },
+    range: { startSec: window.startSec, endSec: window.endSec },
+    segment: { path: previewPath, durationSec: window.durationSec },
+    sceneSource: { path: options.sourcePath },
     pipMotionThreshold: config.pipMotionThreshold, signal, now: Date.now,
   }, {
     detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),

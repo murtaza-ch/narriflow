@@ -11,14 +11,16 @@ import {
 import { WorkerProcessFailure } from "./worker-process";
 
 const face = (cx: number) => ({ cx, cy: 0.35, w: 0.1, h: 0.2, score: 0.95 });
-const twoShot = Array.from({ length: 40 }, (_, i) => ({ t: i * 0.25, faces: [face(0.3), face(0.7)] }));
+const twoShot = Array.from({ length: 72 }, (_, i) => ({ t: i * 0.25, faces: [face(0.3), face(0.7)] }));
 
 function input(overrides: Partial<AnalyzeLayoutEvidenceInput> = {}): AnalyzeLayoutEvidenceInput {
   return {
     source: { identity: "source:project-1", width: 1920, height: 1080 },
-    clip: { id: "clip-1", startSec: 10, endSec: 20, deletedRanges: [], utterances: [] },
-    segment: { path: "proxy.mp4", startSec: 4, durationSec: 10 },
-    sceneSource: { path: "original.mp4", startSec: 10 },
+    clip: { id: "clip-1", utterances: [] },
+    // The clip plays source 10..20; the preview proxy pads it by 4 s each side.
+    range: { startSec: 6, endSec: 24 },
+    segment: { path: "proxy.mp4", durationSec: 18 },
+    sceneSource: { path: "original.mp4" },
     pipMotionThreshold: 0.12,
     signal: new AbortController().signal,
     now: () => 1_700_000_000_000,
@@ -32,7 +34,7 @@ function detectors(overrides: Partial<LayoutEvidenceDetectors> = {}) {
   const value: LayoutEvidenceDetectors = {
     detectMultiFacePath: async (request) => { requests.faces!.push(request); return { samples: twoShot }; },
     detectPipPath: async (request) => { requests.pip!.push(request); return { movingPxFrac: 0.8, insufficientSamples: false, candidates: [] }; },
-    detectSceneCuts: async (request) => { requests.cuts!.push(request); return [5]; },
+    detectSceneCuts: async (request) => { requests.cuts!.push(request); return [9]; },
     ...overrides,
   };
   return { value, requests };
@@ -48,15 +50,16 @@ describe("analyzeLayoutEvidence", () => {
     const d = detectors();
     const result = evidence(await analyzeLayoutEvidence(input(), d.value));
     expect(result).toMatchObject({
-      version: 1, engine: "scene-evidence-v1", sourceIdentity: "source:project-1",
-      analyzedAtISO: "2023-11-14T22:13:20.000Z", clipStartSec: 10, clipEndSec: 20,
-      editedDurationSec: 10, sourceWidth: 1920, sourceHeight: 1080, contentMotion: "moving", facecam: null,
+      version: 2, engine: "scene-evidence-v2", sourceIdentity: "source:project-1",
+      analyzedAtISO: "2023-11-14T22:13:20.000Z", rangeStartSec: 6, rangeEndSec: 24,
+      sourceWidth: 1920, sourceHeight: 1080, contentMotion: "moving", facecam: null,
     });
-    expect(result.scenes.map((scene) => [scene.startSec, scene.endSec, scene.subjects.length])).toEqual([[0, 5, 2], [5, 10, 2]]);
-    // Faces and PiP read the proxy segment; cuts read the original's clock.
-    expect(d.requests.faces).toEqual([{ sourcePath: "proxy.mp4", startSec: 4, durationSec: 10, logContext: { clipId: "clip-1" } }]);
+    // Scenes are absolute source seconds over the whole padded range.
+    expect(result.scenes.map((scene) => [scene.startSec, scene.endSec, scene.subjects.length])).toEqual([[6, 15, 2], [15, 24, 2]]);
+    // Faces and PiP read the whole proxy; cuts read the original's clock from the range start.
+    expect(d.requests.faces).toEqual([{ sourcePath: "proxy.mp4", startSec: 0, durationSec: 18, logContext: { clipId: "clip-1" } }]);
     expect(d.requests.pip).toEqual(d.requests.faces);
-    expect(d.requests.cuts).toEqual([{ sourcePath: "original.mp4", startSec: 10, durationSec: 10, logContext: { clipId: "clip-1" } }]);
+    expect(d.requests.cuts).toEqual([{ sourcePath: "original.mp4", startSec: 6, durationSec: 18, logContext: { clipId: "clip-1" } }]);
   });
 
   test("records the original source dimensions whatever frame the detector analysed", async () => {
@@ -66,21 +69,30 @@ describe("analyzeLayoutEvidence", () => {
     }
   });
 
-  test("remaps faces and cuts onto the edited timeline", async () => {
+  test("the clip's cuts and trim never change the envelope", async () => {
+    // Only the range is an input: a clip with deleted ranges or another trim inside it analyses identically.
+    const whole = await analyzeLayoutEvidence(input(), detectors().value);
+    const again = await analyzeLayoutEvidence(input({ clip: { id: "clip-1", utterances: [] } }), detectors().value);
+    expect(again).toEqual(whole);
+    expect(Object.keys(input().clip).sort()).toEqual(["id", "utterances"]);
+  });
+
+  test("speech maps onto the range, not the clip's cuts", async () => {
+    const utterance = {
+      speakerLabel: "A", startSec: 12, endSec: 14, text: "hi",
+      words: [{ text: "hi", startSec: 12, endSec: 14, confidence: 1 }],
+    };
     const result = evidence(await analyzeLayoutEvidence(
-      input({ clip: { id: "clip-1", startSec: 10, endSec: 20, deletedRanges: [{ startSec: 12, endSec: 14 }], utterances: [] } }),
+      input({ clip: { id: "clip-1", utterances: [utterance as never] } }),
       detectors().value,
     ));
-    expect(result.editedDurationSec).toBe(8);
-    expect(result.deletedRanges).toEqual([{ startSec: 12, endSec: 14 }]);
-    // The join at edited 2 and the source cut at 15 (edited 3) both start scenes.
-    expect(result.scenes.map((scene) => scene.startSec)).toEqual([0, 2, 3]);
+    expect(result.scenes[0]!.subjects.map((subject) => subject.speechShare)).toEqual([null, null]);
   });
 
   test("detection that cannot speak for the clip is detection_unavailable", async () => {
     const result = await analyzeLayoutEvidence(input(), detectors({ detectMultiFacePath: async () => ({ samples: [] }) }).value);
     expect(result).toEqual({
-      version: 1, engine: "scene-evidence-v1", sourceIdentity: "source:project-1",
+      version: 2, engine: "scene-evidence-v2", sourceIdentity: "source:project-1",
       analyzedAtISO: "2023-11-14T22:13:20.000Z", state: "failed", reason: "detection_unavailable",
     });
     const nothing = await analyzeLayoutEvidence(input(), detectors({ detectMultiFacePath: async () => null }).value);
@@ -124,8 +136,8 @@ describe("analyzeLayoutEvidence", () => {
     }
   });
 
-  test("a segment that does not cover the clip window is retryable input loss", async () => {
-    await expect(analyzeLayoutEvidence(input({ segment: { path: "proxy.mp4", startSec: 4, durationSec: 8 } }), detectors().value))
+  test("a segment that does not cover the analysed range is retryable input loss", async () => {
+    await expect(analyzeLayoutEvidence(input({ segment: { path: "proxy.mp4", durationSec: 14 } }), detectors().value))
       .rejects.toMatchObject({ code: "analysis_input_unavailable", disposition: "retryable" });
   });
 

@@ -5,16 +5,14 @@ import {
   LAYOUT_EVIDENCE_VERSION,
   type ClipLayoutEvidenceFailure,
   type ClipLayoutEvidenceOutcome,
-  type SourceRange,
   type TranscriptUtterance,
 } from "@narriflow/validators";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import { setTimeout as delay } from "node:timers/promises";
 import { WorkerProcessFailure } from "./worker-process";
-import { buildClipCutPlan, type ClipCutPlan } from "./tasks/cut-plan";
 import { speechWordsFromUtterances } from "./tasks/layout-engine";
 import { buildSceneEvidence, type ScenePipDetection } from "./tasks/scene-evidence";
-import { remapMultiFaceSamplesForCutPlan, type MultiFaceSample } from "./tasks/two-up";
+import type { MultiFaceSample } from "./tasks/two-up";
 
 export interface LayoutDetectionInput {
   sourcePath: string;
@@ -36,17 +34,13 @@ export interface LayoutEvidenceDetectors {
  * envelope records the original source's dimensions. */
 export interface AnalyzeLayoutEvidenceInput {
   source: { identity: string; width: number; height: number };
-  clip: {
-    id: string;
-    startSec: number;
-    endSec: number;
-    deletedRanges: SourceRange[];
-    utterances: TranscriptUtterance[];
-  };
-  /** Local media covering the whole uncut clip window: faces and PiP are read from it. */
-  segment: { path: string; startSec: number; durationSec: number };
+  clip: { id: string; utterances: TranscriptUtterance[] };
+  /** The analysed source range: the preview proxy's padded window. Never the clip's trim or cuts. */
+  range: { startSec: number; endSec: number };
+  /** Local media covering the whole range from its first frame: faces and PiP are read from it. */
+  segment: { path: string; durationSec: number };
   /** Camera cuts use the original video clock, never a retimed proxy. */
-  sceneSource: { path: string; startSec: number };
+  sceneSource: { path: string };
   pipMotionThreshold: number;
   signal: AbortSignal;
   now(): number;
@@ -58,9 +52,11 @@ export interface AnalyzeLayoutEvidenceInput {
 export const LAYOUT_EVIDENCE_ATTEMPTS = 3;
 
 /**
- * Runs the multi-face, PiP and scene-cut detectors over one clip window and
- * returns the `Clip.layoutEvidence` envelope, or a typed failure the plan
- * degrades from (one Fill scene with a `layout_<reason>` notice).
+ * Runs the multi-face, PiP and scene-cut detectors over one source range and
+ * returns the `Clip.layoutEvidence` envelope in source seconds, or a typed
+ * failure the plan degrades from (one Fill scene with a `layout_<reason>`
+ * notice). The result depends on the source, the range and the engine only,
+ * so two clips differing only in trim or cuts get the same envelope.
  *
  * Detection that cannot speak for the clip gives `detection_unavailable`.
  * Transient detector failures retry with a short backoff, then give
@@ -76,12 +72,10 @@ export async function analyzeLayoutEvidence(
   if (!Number.isInteger(source.width) || source.width <= 0 || !Number.isInteger(source.height) || source.height <= 0) {
     throw new Error("layout evidence requires original source dimensions");
   }
-  const cutPlan = buildClipCutPlan(clip.deletedRanges, { startSec: clip.startSec, endSec: clip.endSec });
-  const rawDurationSec = clip.endSec - clip.startSec;
-  const editedDurationSec = cutPlan.isUncut ? rawDurationSec : cutPlan.editedDurationSec;
-  if (cutPlan.isEmpty || editedDurationSec <= 0) throw new Error("clip has no renderable duration");
-  if (input.segment.durationSec + 0.05 < rawDurationSec) {
-    throw new WorkflowFailure("analysis_input_unavailable", "retryable", "Layout analysis segment does not cover the clip window");
+  const rangeDurationSec = input.range.endSec - input.range.startSec;
+  if (!(rangeDurationSec > 0)) throw new Error("layout evidence range is empty");
+  if (input.segment.durationSec + 0.05 < rangeDurationSec) {
+    throw new WorkflowFailure("analysis_input_unavailable", "retryable", "Layout analysis segment does not cover the analysed range");
   }
   const identity = {
     version: LAYOUT_EVIDENCE_VERSION,
@@ -96,13 +90,14 @@ export async function analyzeLayoutEvidence(
       reason,
     });
 
-  const detected = await detectWithRetries(input, detectors, rawDurationSec);
+  const detected = await detectWithRetries(input, detectors, rangeDurationSec);
   if (!detected) return failure("analysis_unavailable");
   const evidence = buildSceneEvidence({
-    samples: remapMultiFaceSamplesForCutPlan(detected.faces?.samples ?? [], cutPlan, clip.startSec),
-    sceneCuts: remapSceneCutsForCutPlan(detected.sceneCuts, cutPlan, clip.startSec),
-    words: speechWordsFromUtterances(clip.utterances, cutPlan, clip.startSec, clip.endSec),
-    durationSec: editedDurationSec,
+    samples: detected.faces?.samples ?? [],
+    sceneCuts: [...new Set(detected.sceneCuts)].sort((a, b) => a - b),
+    words: speechWordsFromUtterances(clip.utterances, input.range.startSec, input.range.endSec),
+    durationSec: rangeDurationSec,
+    originSec: input.range.startSec,
     pip: detected.pip,
     pipMotionThreshold: input.pipMotionThreshold,
   });
@@ -110,10 +105,8 @@ export async function analyzeLayoutEvidence(
   return clipLayoutEvidenceSchema.parse({
     ...identity,
     analyzedAtISO: new Date(input.now()).toISOString(),
-    clipStartSec: clip.startSec,
-    clipEndSec: clip.endSec,
-    deletedRanges: clip.deletedRanges,
-    editedDurationSec,
+    rangeStartSec: input.range.startSec,
+    rangeEndSec: input.range.endSec,
     sourceWidth: source.width,
     sourceHeight: source.height,
     ...evidence,
@@ -130,17 +123,17 @@ type Detected = {
 async function detectWithRetries(
   input: AnalyzeLayoutEvidenceInput,
   detectors: LayoutEvidenceDetectors,
-  rawDurationSec: number,
+  rangeDurationSec: number,
 ): Promise<Detected | null> {
   const { signal } = input;
-  const window = { startSec: input.segment.startSec, durationSec: rawDurationSec, logContext: { clipId: input.clip.id } };
+  const window = { startSec: 0, durationSec: rangeDurationSec, logContext: { clipId: input.clip.id } };
   for (let attempt = 1; attempt <= LAYOUT_EVIDENCE_ATTEMPTS; attempt++) {
     signal.throwIfAborted();
     // Drain every detector before retrying, including ones ignoring abort.
     const [faces, pip, sceneCuts] = await Promise.allSettled([
       detectors.detectMultiFacePath({ sourcePath: input.segment.path, ...window }),
       detectors.detectPipPath({ sourcePath: input.segment.path, ...window }),
-      detectors.detectSceneCuts({ sourcePath: input.sceneSource.path, ...window, startSec: input.sceneSource.startSec }),
+      detectors.detectSceneCuts({ sourcePath: input.sceneSource.path, ...window, startSec: input.range.startSec }),
     ]);
     signal.throwIfAborted();
     if (faces.status === "fulfilled" && pip.status === "fulfilled" && sceneCuts.status === "fulfilled") {
@@ -163,29 +156,5 @@ function settlesPreparation(error: unknown): boolean {
   return (
     (error instanceof WorkerProcessFailure && Boolean(error.failureScope)) ||
     (error instanceof WorkflowFailure && error.disposition === "permanent")
-  );
-}
-
-/** Source scene cuts (seconds from the clip start) on the edited timeline, plus every cut join. */
-function remapSceneCutsForCutPlan(cuts: number[], cutPlan: ClipCutPlan, clipStartSec: number): number[] {
-  if (cutPlan.isUncut) {
-    return [...new Set(cuts)].sort((a, b) => a - b);
-  }
-  const out: number[] = [];
-  for (const cut of cuts) {
-    const sourceSec = clipStartSec + cut;
-    const segment = cutPlan.segments.find(
-      (s) => sourceSec >= s.sourceStartSec && sourceSec <= s.sourceEndSec,
-    );
-    if (!segment) continue;
-    // Word/editor timing rounds to milliseconds. Camera boundaries must keep
-    // their original frame precision within each retained source interval.
-    out.push(segment.editedStartSec + sourceSec - segment.sourceStartSec);
-  }
-  for (const segment of cutPlan.segments.slice(1)) {
-    out.push(segment.editedStartSec);
-  }
-  return [...new Set(out.map((t) => Math.round(t * 1_000_000) / 1_000_000))].sort(
-    (a, b) => a - b,
   );
 }

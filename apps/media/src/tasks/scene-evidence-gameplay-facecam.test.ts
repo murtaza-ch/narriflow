@@ -115,14 +115,12 @@ describe("buildSceneEvidence gameplay facecam", () => {
   };
   const envelope = (evidence: SceneEvidence) =>
     clipLayoutEvidenceSchema.parse({
-      version: 1,
-      engine: "scene-evidence-v1",
+      version: 2,
+      engine: "scene-evidence-v2",
       sourceIdentity: "source:test",
       analyzedAtISO: "2026-12-04T00:00:00.000Z",
-      clipStartSec: 0,
-      clipEndSec: 20,
-      deletedRanges: [],
-      editedDurationSec: 20,
+      rangeStartSec: 0,
+      rangeEndSec: 20,
       sourceWidth: 1280,
       sourceHeight: 720,
       ...evidence,

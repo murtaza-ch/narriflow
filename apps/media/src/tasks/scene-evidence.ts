@@ -2,11 +2,13 @@
  * Scene layout evidence (fable-advice.md §2.1, §3): facts about the footage
  * that the composition plan chooses and frames every layout from. Pure: no
  * FFmpeg, no detectors, no storage. The caller runs the multi-face, PiP and
- * scene-cut detectors, remaps their times onto the edited timeline, and
- * wraps this result in the `Clip.layoutEvidence` envelope.
+ * scene-cut detectors over the analysed range and wraps this result in the
+ * `Clip.layoutEvidence` envelope.
  *
- * The evidence depends on the source window and cuts only, never on layout
- * preferences or scene edits. It reuses the old engine's shot, admission,
+ * Inputs are in seconds from the range start; scenes and track keys come out
+ * in absolute source seconds (`originSec`). The evidence depends on the
+ * source range only, never on the clip's cuts, layout preferences or scene
+ * edits: the composition plan projects it through the cut plan. It reuses the old engine's shot, admission,
  * seat, speaker and track helpers, so a scene sees exactly what the old
  * engine saw; only the decision moved to `chooseSceneLayout`.
  */
@@ -26,7 +28,6 @@ import {
   buildSpeakerTurns,
   cropTrackForSeat,
   deriveFaceDiscontinuityCuts,
-  EDGE_SLIVER_SEC,
   filterAutomaticFaceSamples,
   type Shot,
   type ShotSeat,
@@ -53,14 +54,16 @@ export interface ScenePipDetection {
 }
 
 export interface BuildSceneEvidenceParams {
-  /** Multi-face detector samples on the edited timeline. */
+  /** Multi-face detector samples, seconds from the range start. */
   samples: MultiFaceSample[];
-  /** Source scene cuts on the edited timeline. */
+  /** Source scene cuts, seconds from the range start. */
   sceneCuts: number[];
-  /** Diarized words on the edited timeline (`speechWordsFromUtterances`). */
+  /** Diarized words, seconds from the range start (`speechWordsFromUtterances`). */
   words: SpeechWord[];
-  /** Edited clip duration. */
+  /** The analysed range's length. */
   durationSec: number;
+  /** The range's start in source seconds (default 0): added to every scene bound and track key. */
+  originSec: number;
   /** PiP detection, or null when it did not run. */
   pip: ScenePipDetection | null;
   /** `RenderConfig.pipMotionThreshold`; the calibrated default otherwise. */
@@ -109,14 +112,15 @@ const FACE_CUT_MERGE_SEC = 0.6;
  * samples stop more than 3 s before the end); the caller records
  * `detection_unavailable`.
  *
- * Scenes are the clip's shots: source cuts plus the detector's own face
- * discontinuities, with sub-0.25 s slivers at either clip edge merged into
- * their neighbour. Each scene carries up to four co-observed subjects, left
+ * Scenes are the range's shots: source cuts plus the detector's own face
+ * discontinuities (slivers a trim leaves are absorbed later, by the plan).
+ * Each scene carries up to four co-observed subjects, left
  * to right. A scene is a `group` when its source shot shows more than four
  * faces in a quarter of its samples, a further face position was not co-observed with the subjects, or
  * a subject is too brief or too small to earn its own tile.
  */
 export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvidence | null {
+  const originSec = params.originSec ?? 0;
   const lastSample = params.samples.at(-1);
   if (params.durationSec <= 0 || !lastSample) return null;
   if (params.durationSec - lastSample.t > SCENE_EVIDENCE_MAX_TAIL_GAP_SEC) return null;
@@ -130,7 +134,7 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
       !params.sceneCuts.some((sceneCut) => Math.abs(sceneCut - faceCut) < FACE_CUT_MERGE_SEC),
   );
   const shots = capShotCount(
-    absorbEdgeShots(segmentShots([...params.sceneCuts, ...faceCuts], params.durationSec)),
+    segmentShots([...params.sceneCuts, ...faceCuts], params.durationSec),
     LAYOUT_EVIDENCE_MAX_SCENES,
   );
   // Crowds are judged per source shot, so an auxiliary face cut cannot hide
@@ -164,8 +168,8 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
       );
     const shares = subjectSpeechShares(seats, shot, samples, turns);
     return {
-      startSec: shot.startSec,
-      endSec: shot.endSec,
+      startSec: shot.startSec + originSec,
+      endSec: shot.endSec + originSec,
       content: shotShowsGraphics(shot, params.samples) ? "graphics" : "camera",
       group: crowded || notCoObserved || untrusted,
       facecam: clip.pinned ? true : sceneShowsFacecam(shot, samples, clip.facecam),
@@ -177,7 +181,7 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
           h: Math.min(1, seat.h),
           presence: unit(seat.presence),
           speechShare: shares[index] ?? null,
-          track: subjectTrack(shot, samples, seat),
+          track: subjectTrack(shot, samples, seat, originSec),
         }),
       ),
     };
@@ -188,24 +192,6 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
 // ---------------------------------------------------------------------------
 // Shots
 // ---------------------------------------------------------------------------
-
-/**
- * A cut a few frames inside either clip edge would flash a second layout on
- * the first or last frames; those frames join the neighbouring shot. Done on
- * shots before analysis, so tracks already span the final scene bounds.
- */
-function absorbEdgeShots(shots: readonly Shot[]): Shot[] {
-  const out = [...shots];
-  const duration = (shot: Shot) => shot.endSec - shot.startSec;
-  while (out.length > 1 && duration(out[0]!) < EDGE_SLIVER_SEC) {
-    out.splice(0, 2, { startSec: out[0]!.startSec, endSec: out[1]!.endSec });
-  }
-  while (out.length > 1 && duration(out[out.length - 1]!) < EDGE_SLIVER_SEC) {
-    const last = out.length - 1;
-    out.splice(last - 1, 2, { startSec: out[last - 1]!.startSec, endSec: out[last]!.endSec });
-  }
-  return out;
-}
 
 /** Merges the shortest shot into its shorter neighbour until at most `max` remain. */
 function capShotCount(shots: readonly Shot[], max: number): Shot[] {
@@ -260,8 +246,8 @@ function subjectSpeechShares(
 }
 
 /**
- * The seat's smoothed face centre over the scene, at most 24 keys, first
- * and last on the scene bounds. Zoom 1 with the face at the crop's middle
+ * The seat's smoothed face centre over the scene in source seconds, at most
+ * 24 keys, first and last on the scene bounds. Zoom 1 with the face at the crop's middle
  * (headroom 0.5) makes the old crop track the raw face path; the plan frames
  * it per tile.
  */
@@ -269,11 +255,12 @@ function subjectTrack(
   shot: Shot,
   samples: readonly MultiFaceSample[],
   seat: ShotSeat,
+  originSec: number,
 ): LayoutEvidenceTrackKey[] {
   if (shot.endSec - shot.startSec < SCENE_TRACK_MIN_SEC) return [];
   const path = cropTrackForSeat(shot, samples, seat, 1, 1, { headroomFrac: 0.5 });
   return evenlyKept(path, LAYOUT_EVIDENCE_MAX_TRACK_KEYS).map((key) => ({
-    timeSec: key.timeSec,
+    timeSec: key.timeSec + originSec,
     cx: unit(key.cxNorm),
     cy: unit(key.cyNorm),
   }));
