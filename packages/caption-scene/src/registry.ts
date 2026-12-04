@@ -1,10 +1,10 @@
 import { type CaptionPreset, type CaptionSceneName, applyCaptionTextTransform, captionSceneDefaultPositionY, captionSceneMeta } from "@narriflow/validators";
 import { type DemoScript, demoCues } from "./demo";
-import { separateCueHandoffs } from "./handoff";
+import { pieceCueNumber, separateCueHandoffs } from "./handoff";
 import { cutAtInsertedScenes } from "./inserted-scenes";
 import { memoMeasure } from "./measure-memo";
 import { type SceneCapabilities, type SceneLookPaint, applySceneLook, sceneLookKey, faceMappedMeasure, remapPieceFaces, sceneFaceMap, sceneFacesKey, sceneLocked } from "./look";
-import type { CaptionScene, Measure, UploadedFace } from "./scene";
+import type { CaptionScene, Measure, Piece, UploadedFace } from "./scene";
 import type { SceneCue, SceneInput, SceneProgram, SceneWord } from "./input";
 import { vendoredFaceNamed } from "./text-layer/fonts";
 import { BOOM_CAPABILITIES, BOOM_DEMO, boomProgram } from "./templates/boom";
@@ -262,6 +262,62 @@ export function captionSceneCapabilities(name: CaptionSceneName): SceneCapabilit
  * pieces). No look and no inserted-scene cut yet (`finishCaptionScene`); a renderer caches this by `sceneBuildKey`.
  */
 export function buildSceneProgram(name: CaptionSceneName, input: SceneInput): CaptionScene {
+  const runs = anchorRuns(drawableCues(input.cues), input.anchor);
+  if (runs.length <= 1) return buildProgramAt(name, runs[0] ? { ...input, anchor: runs[0].anchor } : input);
+  // A scene layout moved some cues off the target's anchor (a Split seam). Every program lays all its cues out around one
+  // anchor, so build the whole scene once per anchor (cross-cue animation stays whole inside each build) and take from each
+  // build the pieces of the cues that sit at its anchor (`pieceCueNumber`). A piece that names no cue (a shared backdrop)
+  // is kept only within its run: from the run's first cue start to the next run's first cue start.
+  const cueCount = runs.reduce((sum, one) => sum + one.count, 0);
+  const runOfCue = runs.flatMap((one, at) => Array.from({ length: one.count }, () => at));
+  const builds = new Map<string, CaptionScene>();
+  const pieces: Piece[] = [];
+  const ids = new Set<string>();
+  const slots: Piece[][] = [];
+  runs.forEach((one, at) => {
+    const key = `${one.anchor.xPct},${one.anchor.yPct}`;
+    const built = builds.get(key) ?? buildProgramAt(name, { ...input, anchor: one.anchor });
+    builds.set(key, built);
+    const outside = [
+      ...(at > 0 ? [{ fromMs: Number.NEGATIVE_INFINITY, toMs: one.startMs }] : []),
+      ...(runs[at + 1] ? [{ fromMs: runs[at + 1]!.startMs, toMs: Number.POSITIVE_INFINITY }] : []),
+    ];
+    const own: Piece[] = [];
+    const shared: Piece[] = [];
+    for (const piece of built.pieces) {
+      const cue = pieceCueNumber(piece);
+      if (cue !== null && cue < cueCount) {
+        if (runOfCue[cue] === at) own.push(piece);
+      } else shared.push(piece);
+    }
+    slots[at] = [...own, ...cutAtInsertedScenes(shared, outside)];
+  });
+  for (const piece of slots.flat()) {
+    let id = piece.id;
+    for (let n = 1; ids.has(id); n++) id = `${piece.id}@${n}`;
+    ids.add(id);
+    pieces.push(id === piece.id ? piece : { ...piece, id });
+  }
+  return { ...builds.values().next().value!, pieces };
+}
+
+function runsMoved(input: Omit<SceneInput, "measure">): boolean {
+  return input.cues.some((cue) => cue.anchor && (cue.anchor.xPct !== input.anchor.xPct || cue.anchor.yPct !== input.anchor.yPct));
+}
+
+/** Consecutive cues at one anchor, with the start of the run's first cue. */
+function anchorRuns(cues: readonly SceneCue[], fallback: SceneInput["anchor"]): { anchor: SceneInput["anchor"]; startMs: number; count: number }[] {
+  const runs: { anchor: SceneInput["anchor"]; startMs: number; count: number }[] = [];
+  for (const cue of cues) {
+    const anchor = cue.anchor ?? fallback;
+    const last = runs[runs.length - 1];
+    if (!last || last.anchor.xPct !== anchor.xPct || last.anchor.yPct !== anchor.yPct) runs.push({ anchor, startMs: cue.startMs, count: 0 });
+    runs[runs.length - 1]!.count++;
+  }
+  return runs;
+}
+
+function buildProgramAt(name: CaptionSceneName, input: SceneInput): CaptionScene {
   const definition = CAPTION_SCENE_PROGRAMS[name];
   const capabilities = definition.capabilities;
   const map = capabilities ? sceneFaceMap(capabilities, input.faces) : null;
@@ -410,6 +466,8 @@ export function sceneBuildKey(name: CaptionSceneName, input: Omit<SceneInput, "m
     scale,
     input.cues.map((cue) => [cue.index, cue.startMs, cue.endMs, cue.speaker, cue.language, cue.words.map((word) => [word.text, word.startMs, word.endMs, word.role, word.key])]),
     input.fps ?? null,
+    // The cues a scene layout moved off the target's anchor, only when there are any (the key of a plain build is unchanged).
+    ...(runsMoved(input) ? [input.cues.map((cue) => (cue.anchor ? [cue.anchor.xPct, cue.anchor.yPct] : null))] : []),
     ...(input.insertedScenes ? [input.insertedScenes.map((window) => [window.fromMs, window.toMs])] : []),
     // The Scene Look's program stage, only when set (the key of a plain build is unchanged).
     ...(input.faces || input.keepCase || input.colours.extra || input.hidden?.length

@@ -106,6 +106,26 @@ describe("the scene is rebuilt when what it is built from changes, not when the 
     expect(stableByKey(stableByKey(null, key, base), next, edited)!.value).toBe(edited);
   });
 
+  test("a cue a scene layout moved off the target's anchor changes the key and where the scene paints it", () => {
+    const base = input();
+    const key = captionSceneInputKey(base);
+    const seam = { xPct: 50, yPct: 50 };
+    // The plan anchors every cue; cues at the target's anchor leave the key alone, a moved one changes it.
+    const same = { ...base, cues: base.cues.map((cue) => ({ ...cue, anchor: base.anchor })) };
+    expect(captionSceneInputKey(same)).toBe(key);
+    const moved = { ...base, cues: base.cues.map((cue, at) => ({ ...cue, anchor: at === 2 || at === 3 ? seam : base.anchor })) };
+    expect(captionSceneInputKey(moved)).not.toBe(key);
+    const at = (built: ReturnType<typeof buildSceneProgram>, cue: number) =>
+      built.pieces.find((piece) => piece.kind === "text" && piece.id.split(":")[1] === String(cue));
+    const build = (value: typeof base) => buildSceneProgram("lyrics", sceneInputFromPreset(value.preset, { cues: value.cues, canvas: value.canvas, measure: fakeMeasure, anchor: value.anchor }));
+    const plain = build(base);
+    const split = build(moved);
+    // Cues 0, 1 and 4 keep their place; cue 2 is where a build at the seam puts it.
+    expect(at(split, 0)!.track.y).toEqual(at(plain, 0)!.track.y);
+    expect(at(split, 4)!.track.y).toEqual(at(plain, 4)!.track.y);
+    expect(at(split, 2)!.track.y).not.toEqual(at(plain, 2)!.track.y);
+  });
+
   test("inserted scenes: none (or an empty list) leave the key alone; the target's ranges enter it as the worker's input has them", () => {
     const base = input();
     const key = captionSceneInputKey(base);

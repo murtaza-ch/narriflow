@@ -11,6 +11,11 @@ export interface SceneCue {
   readonly speaker: number | null;
   readonly language: string | null;
   readonly words: readonly SceneWord[];
+  /**
+   * Where this cue is anchored, percent of the frame, when its scene layout moved it off the target's anchor (a Split
+   * seam, say). Absent, the cue sits at `SceneInput.anchor`. `buildSceneProgram` lays each run of cues out at its own anchor.
+   */
+  readonly anchor?: { readonly xPct: number; readonly yPct: number };
 }
 
 export interface SceneWord {

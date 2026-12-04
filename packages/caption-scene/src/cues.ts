@@ -11,6 +11,8 @@ export interface SceneLayerLike {
   readonly activeRange: { readonly startSec: number; readonly endSec: number };
   readonly cueIndex: number;
   readonly language: string | null;
+  /** The plan's anchor for this cue (a scene layout may have moved it). */
+  readonly anchor?: { readonly xPct: number; readonly yPct: number };
   readonly words: readonly { readonly text: string; readonly startSec: number; readonly endSec: number }[];
   /** Present only for a Scene Style preset's layers. */
   readonly scene?: {
@@ -44,6 +46,7 @@ export function sceneCuesFromLayers(layers: readonly SceneLayerLike[]): SceneCue
       endMs: Math.max(earliestEndMs, Math.min(tailEndMs, nextStartMs)),
       speaker: layer.scene?.speaker ?? null,
       language: layer.language,
+      ...(layer.anchor ? { anchor: { xPct: layer.anchor.xPct, yPct: layer.anchor.yPct } } : {}),
       words: layer.words.map((word, index) => ({
         text: word.text,
         startMs: word.startSec * 1000,
