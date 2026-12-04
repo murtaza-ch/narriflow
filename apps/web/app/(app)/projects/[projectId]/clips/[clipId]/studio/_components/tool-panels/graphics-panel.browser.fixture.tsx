@@ -155,7 +155,7 @@ async function press(target: HTMLButtonElement, key: " " | "Enter") {
   });
 }
 
-test("Space and Enter on an entitled tile add the template; Space never plays the video", async () => {
+test("Space and Enter on an entitled tile add the template; Space never plays the graphic", async () => {
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
   const tile = button(`Add ${template.name}`);
@@ -171,8 +171,8 @@ test("Space and Enter on an entitled tile add the template; Space never plays th
   expect(openUpgrade).not.toHaveBeenCalled();
 });
 
-test("tiles show lazy posters, and only the tile pointed at or focused mounts its clip", async () => {
-  const { motionGraphicPreviewUrls } = await import("@/app/(app)/_shared/motion-graphic-previews");
+test("tiles show lazy posters, and only the tile pointed at or focused paints its graphic live", async () => {
+  const { motionGraphicPosterUrl } = await import("@/app/(app)/_shared/motion-graphic-previews");
   const { graphicsLibrarySections } = await import("./graphics-panel-model");
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
@@ -182,24 +182,25 @@ test("tiles show lazy posters, and only the tile pointed at or focused mounts it
   for (const poster of posters) expect(poster.getAttribute("loading")).toBe("lazy");
   // Under All the library groups templates by category (`graphicsLibrarySections`), in the catalogue's order within each.
   const shown = graphicsLibrarySections("", "all").flatMap((section) => section.templates);
-  expect(posters.map((poster) => poster.getAttribute("src"))).toEqual(shown.map((entry) => motionGraphicPreviewUrls(entry.id)!.poster));
-  const videos = () => [...browser.document.querySelectorAll("video")].map((video) => video.getAttribute("src"));
-  expect(videos()).toEqual([]);
+  expect(posters.map((poster) => poster.getAttribute("src"))).toEqual(shown.map((entry) => motionGraphicPosterUrl(entry.id)));
+  expect(browser.document.querySelectorAll("video").length).toBe(0);
+  const live = () => [...browser.document.querySelectorAll("[data-tile-live]")].map((layer) => layer.closest("button")?.getAttribute("aria-label"));
+  expect(live()).toEqual([]);
   const a = button(`Add ${first!.name}`);
   const b = button(`Add ${second!.name}`);
   await act(async () => void a.dispatchEvent(new browser.PointerEvent("pointerover", { bubbles: true }) as unknown as Event));
-  expect(videos()).toEqual([motionGraphicPreviewUrls(first!.id)!.video]);
+  expect(live()).toEqual([`Add ${first!.name}`]);
   await act(async () => b.focus());
-  expect(videos()).toEqual([motionGraphicPreviewUrls(second!.id)!.video]);
+  expect(live()).toEqual([`Add ${second!.name}`]);
   await act(async () => b.blur());
-  expect(videos()).toEqual([]);
+  expect(live()).toEqual([]);
   await act(async () => void a.dispatchEvent(new browser.PointerEvent("pointerover", { bubbles: true }) as unknown as Event));
   await act(async () => void a.dispatchEvent(new browser.PointerEvent("pointerout", { bubbles: true, relatedTarget: browser.document.body as unknown as EventTarget }) as unknown as Event));
-  expect(videos()).toEqual([]);
+  expect(live()).toEqual([]);
 });
 
 const pointAt = (tile: HTMLButtonElement) => act(async () => void tile.dispatchEvent(new browser.PointerEvent("pointerover", { bubbles: true }) as unknown as Event));
-const videoCount = () => browser.document.querySelectorAll("video").length;
+const liveCount = () => browser.document.querySelectorAll("[data-tile-live]").length;
 
 test("with reduced motion on, pointing at or focusing a tile shows only its poster", async () => {
   reducedMotion.matches = true;
@@ -208,27 +209,27 @@ test("with reduced motion on, pointing at or focusing a tile shows only its post
   const tile = button(`Add ${template.name}`);
   await pointAt(tile);
   await act(async () => tile.focus());
-  expect(videoCount()).toBe(0);
+  expect(liveCount()).toBe(0);
   expect(browser.document.querySelectorAll("[data-tile-preview] img").length).toBe(motionGraphicTemplates.length);
 });
 
-test("turning reduced motion on stops the playing clip at once, and it stays stopped", async () => {
+test("turning reduced motion on stops the playing graphic at once, and it stays stopped", async () => {
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
   const [first, second] = motionGraphicTemplates;
   const a = button(`Add ${first!.name}`);
   await pointAt(a);
-  expect(videoCount()).toBe(1);
+  expect(liveCount()).toBe(1);
   await act(async () => reducedMotion.set(true));
-  expect(videoCount()).toBe(0);
+  expect(liveCount()).toBe(0);
   await pointAt(button(`Add ${second!.name}`));
   await act(async () => a.focus());
-  expect(videoCount()).toBe(0);
+  expect(liveCount()).toBe(0);
   // Turned off again: nothing resumes by itself, and the next tile pointed at plays.
   await act(async () => reducedMotion.set(false));
-  expect(videoCount()).toBe(0);
+  expect(liveCount()).toBe(0);
   await pointAt(button(`Add ${second!.name}`));
-  expect(videoCount()).toBe(1);
+  expect(liveCount()).toBe(1);
 });
 
 test("Space and Enter on a locked tile open the upgrade dialog and add nothing", async () => {

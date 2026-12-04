@@ -1,1776 +1,1776 @@
 {
   "previews": {
     "action-button-arrow-link-pill": {
-      "hash": "13aa13dd9162b48b72c1959ed07335d0b903cb9fd01f385170a3d306069ed75b",
-      "assetHash": "9527400da497f1d27f2817805d5bf0e8deef8fee79e710a643ac55baa0fcaf01"
+      "hash": "234b7db478f027c1dfdde67bb22f53b77ce753da9c809136433e8158bd81f991",
+      "assetHash": "c865d00afb036fac692e484e1cee41e86a55cb115d18275d2bada6d2781e1e3d"
     },
     "action-button-book-a-slot-window": {
-      "hash": "88c011ab0189316791c3a73fb601d56ca83a66a56a6d7b02a82f94702db5918c",
-      "assetHash": "4204e734e86be96eb4cc7ee1cf849948b2186e2bce75966c49a4e4cc08c9789f"
+      "hash": "7a760b4a61565258c45c553b6e7486230fe9834940c94498a5973605f0b57bc7",
+      "assetHash": "d447f9b7a8d67fa5ffdbee0c6ea5d4589358aea1b4ec288b547d9104c56f1588"
     },
     "action-button-bookmark-reminder": {
-      "hash": "a2dd6eb870a61150678fb8172fe18920734c60330ac5e447647833027d5f7602",
-      "assetHash": "d8989b756422cc697a3a57212178740f2957a4e0d049a725be4a33a5c1dc90ba"
+      "hash": "b282508c1bc1283d3af72eec178448f22f55f112d3968d3d0c826bc4ee97815b",
+      "assetHash": "84fdfd8e9b2ddc244bfc8ef24bba1c325d4b2210162fb522695a65c3846c4c80"
     },
     "action-button-download-dock": {
-      "hash": "18ea54b370b0c4867c0f8f03366218d9d8bd992e6ca56bdc31f18dcb0c8e254e",
-      "assetHash": "b27575344e9dc7bc623bf1a79fa888491c3dd6250cd180b9d4643fc3ee0d8f96"
+      "hash": "82b28154b74ac09453ce5be44e903b676172a5b9ca64ed6fa0f7c5961dfb998e",
+      "assetHash": "35c2979e9c2201c71a04b5848965f6d9c05a8eae44a344b80d1356da3e83df94"
     },
     "action-button-learn-more-drawer": {
-      "hash": "1f7e7d9596c9de69f2cb9acf079ce852f99e44bb440924ff7c70b0f72514bc4f",
-      "assetHash": "157873d656ef341681d29f889f4d9cf379599105201116f4c233baff0c5f89ad"
+      "hash": "ac101c9c13529bbe9d198ee9547e5642c881819ec4073ef4ae1dd22929e11850",
+      "assetHash": "55174f0d0d0c4356c8b09dcbedbac710be0b04b7b96725abdb4cb06f59580b7a"
     },
     "action-button-press-play-lesson": {
-      "hash": "912ec328ab59310b3c1ec975c9d68a456f197f4c6e42feb8ad16eb1d6bf2279b",
-      "assetHash": "780dd1fa484a9a8f803efefb0e40c23efc46f3df0d740cb2d1267d270246e9fc"
+      "hash": "226b9c0d97310ece3595d9bb0d50207f067953d6a87bf0ff731ddeb7b0a14319",
+      "assetHash": "8d2b0195c1e95f8125e731d60c24c777f89f1d5cb7a41597ff924f154aff3f1b"
     },
     "action-button-reply-prompt": {
-      "hash": "caf929aa646411d1d96c808c4420425eab0690482fd2455270ce4e011a873178",
-      "assetHash": "59ac96da76fb14671ac1f008a6a329153b314f4bd9de9f5d89d1650924af836a"
+      "hash": "f0303e5f3e35068021c9ffd664a06859eb71724b165bf8e9a474d969e29a3486",
+      "assetHash": "e2bfc9d917c4cee4319d5e7ceb241a635726e2eff197e9d219e2c9ec18393b8f"
     },
     "action-button-search-the-guide": {
-      "hash": "d50a2e9fbdf7c592df3332a51a8a98db339d32df7b66112e9746c1b5e117450e",
-      "assetHash": "f60441cfe58d51dc5e9507a59fcdcaf5da2a87bea6d5706c7d20875b80d4b067"
+      "hash": "a8cf12fe6f6f9a11d2ac3ab935a8234e2b7511a5facdb267d0fbef4b71b7bfab",
+      "assetHash": "b6fd4c630f75695297adc05b6784864e9840de8b0ccef82ca091eadf8edf754b"
     },
     "action-button-shop-tag-hook": {
-      "hash": "350624a9406601783ffdbc2b831ab574aa47b4a46b12e52c1e0b2b7a60fa09fd",
-      "assetHash": "d140446358b189712bef9a7f154c438e1e9d3081d7d176d1506bce984534616a"
+      "hash": "da71f84c53b7c8c10e2e7eb561a7f550310c36cff4cf24489d2213341847938b",
+      "assetHash": "caba46d51c3528b66e8b516269ff56995618566cf3cc49b224c090bb4ddb4c1f"
     },
     "action-button-tap-to-join": {
-      "hash": "386dc8fc6ab24ebaeaaa2e7d6738f423286bac656603c60b2b7a8389a98f4017",
-      "assetHash": "e2376e3192183942c8fe01c8d15cf8ed99d1361125cd8d5527b6b3bddd333784"
+      "hash": "e0c3dd390c0cf4764b97284f093efdaeae538fa457dc3eb66b07731517ef77c2",
+      "assetHash": "c3866e587e57c0b7a4ee2ab904173fd25ceeb787814c10ac4b0776f6d7fcbc28"
     },
     "area-trend-area-under-the-story": {
-      "hash": "014c8b4a222bc9f2c139f88b4af3625c6c2184d022d4fc6086fb926b50cb3f7d",
-      "assetHash": "5be0e775b5a6bb9b2c9cd3dc129ebcb836480a5deeab4c6125bfe683774a6bdf"
+      "hash": "0f5d24b8423c05f9b50ff69ed6a38af03c4728158a67817737404cdfec2d5a0e",
+      "assetHash": "5aced11520b6227f81b9a66cb5d451f8fdd56e2d440c19127f77af5105ee1b07"
     },
     "area-trend-crossing-trends": {
-      "hash": "1526fa15752c23d2394c5c95d3fd385bcd56091e845011242eb2356e20e2e311",
-      "assetHash": "703d345ca505232dddb6dfd4ac2a2a520a2e7b6abbc51aab01b2f4bcc072e5c8"
+      "hash": "277423d70cedb39612ec148fe904b19998fd50646acde97409b69b6344637fe3",
+      "assetHash": "aeccdd5cc7f0902fb97f692a6dbaa4da45ee00c7af5d71788c3a0dd28475dd85"
     },
     "area-trend-sparkline-result": {
-      "hash": "d099f61ed441d02bbe1116a4c1257b1d46554b33cf714a8d30bd827c6b75a330",
-      "assetHash": "3216fdcc1fab7bb1cf8bbdec645e2bf455028e4b7c6e19c4162d5add4f5fe6ee"
+      "hash": "73ea8110944be92931e54a906a76aadd096044e51bf3307c5e3dbbaa89c166e3",
+      "assetHash": "2ec150a535359329745ae42a39935a6c41d8b0dd0c270dac4b1c9535287bee8e"
     },
     "arrow-note-curved-benefit-arrow": {
-      "hash": "bcab0c4e0a935bda8a9661c3c79a772bcfe7586830d0d96fd8b8f368b72f548a",
-      "assetHash": "7478f88e04b84716cd0522af08922baaf0ed2edea8b5f8cc5d004e4187b1b82a"
+      "hash": "eb329e432992d4654db451ac7c910d9fd8a30dd74ba2043ffd8fa5e8d1af68ad",
+      "assetHash": "ce2e86e171e9ea81ad97035522faa2b29af7c008b0218470f50d429f6fecdb78"
     },
     "arrow-note-dashed-journey": {
-      "hash": "0993d6d0f3bb0f3f5e3f7f8268e48371b9c975451470e8d7d5e76910da6eff53",
-      "assetHash": "ef836e9d331144e556d931949499e30dfab45c0fab3028881f477f5fd5b78c94"
+      "hash": "6064dec9d68369886dc148416c378cd2cfd34b9a0034328a24c20e465ff86561",
+      "assetHash": "b340430e4d660002da24283182eb2248925234be38ea3dbc2becd81a1566e2a8"
     },
     "arrow-note-loopback-pointer": {
-      "hash": "26fc5bd391c9fa13db3bd9789db700a203cbb8a5c62184068f4dc314c7a3878e",
-      "assetHash": "374d0d07522cc84da32fb34ae5f1605f1d2bb7a435b0c7923838960d5814e586"
+      "hash": "7f12c6cc08d5d22f3353315fcf6670a7ff9e67e2628223de4c77450838075801",
+      "assetHash": "a24e9124df283504af8db5f7a8bf3a85431c3eb3dfc806c1a609378f26062b7f"
     },
     "arrow-note-loose-hook-note": {
-      "hash": "719489202736cbdaa28b382ba366d349c6505864bedb903d30d104a5728f10b5",
-      "assetHash": "30a3989b9d5e0764847a8d1229ac6a73bb84452ac8d0e28751c537e6418f3b83"
+      "hash": "f38a683554cab8dcfbca6135ef9a6c70a739161e83853642d41b8d8c285bb8ee",
+      "assetHash": "2e7309f03834178c2e2cd5ac80ae0c4fdae760a066cfb9e9b834977e7c1c29f4"
     },
     "arrow-note-subscribe-arrow-note": {
-      "hash": "d67f630475dd936c66ecd7a1664ba1aa04dc841c8e71450b8ec9c555d61b7194",
-      "assetHash": "72d10c4c363010e85fdae2f03ffabd015635ebc06c16f8304acb3e0c0e62771f"
+      "hash": "bcd197f06b96e6d9bbd974709e0b0f43c81ecf1551db0ba88f57439dea424ae8",
+      "assetHash": "0f60a531111bb612fbf68d4954695b75868d99379bafd85a38d2e3e0e5b87b8a"
     },
     "award-badge-award-burst": {
-      "hash": "565ae68fef936cca710f118a9d3db530ae044477e4eced5260033ede6e12b3d5",
-      "assetHash": "e4a2e31c63677613a67ae7ff017542d2eb626b84ef1d989c209e2f95c8f9777d"
+      "hash": "34dc8dbc570aa4b9e624ebbcd811c1c8c4351aa118ed820b1f8ca0d31a292ef3",
+      "assetHash": "8100340b957cb6c920030fb87a691d7ca062f4a0953dfeb77a3e22e0df7c3b2d"
     },
     "award-badge-limited-seats-ticket": {
-      "hash": "547b09d2223165363391097b69ef7afbea027c4a9e8dbb702a0f98227c4055e6",
-      "assetHash": "28e169f28f7f7a9f75166c2932178f6cc5722d2142876c5b704697406e3e9f3f"
+      "hash": "c69722c23910dba23a1db7e0dbddf7163504e3b1347c50d8df19c55d90605c9d",
+      "assetHash": "83d9d7cb5a9a1588e0ad78d32070cb38fc215415f44bbd13708e5820b9a0fb6b"
     },
     "award-badge-open-for-bookings-sign": {
-      "hash": "8b5fd6851e01982c29a3b9e0324964fda0232df81f7776c82476c3a9da92725b",
-      "assetHash": "263f37d4254408dd7ff76fbbe37311e2084dcdc7136137048d94a38de4de53cd"
+      "hash": "0af2b0fc5454dfd34822710e6523e7929c43bce50bfadfbc6a115ee2deb55663",
+      "assetHash": "cbf805cb60899dc78a4abde3808525a65f843f22ce8f24ea327cdd1a5c67e433"
     },
     "bar-chart-classic": {
-      "hash": "5a7529a5397f8ea40c70ecbf71aa213338b5b3802ef7429feabb367571d1d70a",
-      "assetHash": "c6a1aadd49deb4b538b7fc2d0b0f259e4c0554ddd7fb23ca185a1119838efeeb"
+      "hash": "0b28d13838c27d82c17e0f29cb7c112cd7f5ed4573378d9c00ffeecafaf81a6a",
+      "assetHash": "acf94a3508fd7d8529bbe6767922ce01ef5f5ed3cfc47583791cb7d6e6e063fb"
     },
     "before-after-exhibit-side-by-side": {
-      "hash": "5f6c8a25108b69b09151ab2b8f37d798c870b74b76d737fe47128039d20d68e7",
-      "assetHash": "9260fd380626a62e69a06db0908e10c72f02bd4cc79e05c3153d1ed037b7154b"
+      "hash": "a4bdfaa964da62d80a13904543a1428d18ff456e59a0cb18a0761cd11767dc48",
+      "assetHash": "14dd5fce431bda6a12e3be9a4ed1a1c196ea6fdcd3ab01774c1de564a9604e05"
     },
     "before-after-exhibit-stacked": {
-      "hash": "b5b7bbce1ed1bc424ea623f3d2922f08ff66bf9a22014ee01b2f9cd5c3827410",
-      "assetHash": "105550c9e7d6db7bbaa77b4fe2a4e3c2bd6d5996f670df833b467484f55713b3"
+      "hash": "adc128c7e1c4e720d0c8136eed489f807d0beceae3f0bb1de72f50ce9a2561e2",
+      "assetHash": "9782cb34dedc5917fd0fdfe07fe11f8366a6e8acc5950a98843db17e7653a106"
     },
     "before-after-exhibit-versus-split": {
-      "hash": "07cfb3a590b87c711e83713fd218974246c713471f177a0e151530d7bd945a83",
-      "assetHash": "ced388f1692c28d1cf2165a4f84e5f168f03642b4ac8568b27812613cf63a466"
+      "hash": "f8ac5130ef2c3bd1b4dd54154f5825f877f209759c1a654970e338cb50e7b506",
+      "assetHash": "34b7af51e139daf93a21e29279896f95cd375984879f90e263796a88ccbd3154"
     },
     "big-number-classic": {
-      "hash": "4f6507e0ce4560201c7dea274f86f8ecad93b8905a8e197079e3b844254fcc24",
-      "assetHash": "8eb79cb88281685bf61311bb07160e971e4748b87faf187d57bada88e94918bf"
+      "hash": "9a67fab09af63fe964ac5bc47fed4b20dd4b14d3b5a0e22938887dcf9c14cd40",
+      "assetHash": "dfd5730327fa3f259d9f88a57b28004a63cbfc9a7c10b7eae47c25f00c34722a"
     },
     "callout-leader-corner-annotation": {
-      "hash": "3ecaecef43f433124ba2a0353a8969e857b9871488be0f7aa330eb366c0a9b1f",
-      "assetHash": "fa828947828acacd0b112212a1181dcf6b7222f1c3f18fe3e49dce5b075d1732"
+      "hash": "3f2173507300a8b7d7778cfe3640dac7a809eda5d7835551e2afeec2ae4777a6",
+      "assetHash": "0d7d7444c3be87a5adf78eda4d4c34fe1f2c0f038ea97ca6e30ddaf34dbbc2d2"
     },
     "callout-leader-dual-branch-comparison": {
-      "hash": "35f8e1af382acd52227e350b8362a69d36a1810b392f7d27a5ec3d03a4c52fa7",
-      "assetHash": "a704d0e36c59e06cd64284f6a9b88796374fcb6538addcba10fd43939b56f3d0"
+      "hash": "6aac967e78aabb6c98d84908709331599f0b76e82ee8ab8fa93b79515db6ff1b",
+      "assetHash": "95c33f58632dc9d5da02bce4d4a549989220f0c3f9c22cb6a5e6ecf075259b5a"
     },
     "callout-leader-elbow-feature-pointer": {
-      "hash": "3e04c5666a5b480d124983b5a43786b2948baee061162c2cdd95695e6ff843dd",
-      "assetHash": "2e1f2a67a5bc286a9a064ef0656838c2ec44ea666ec576715c5922abfa45edb5"
+      "hash": "809a18bd151114f513291bd639eaef3af5918f4c74dbdaeef51f4e1a8ebd0996",
+      "assetHash": "554756be5498a382507a20decaee5baa08b918bbcf7b9d782a5e3be2279b8857"
     },
     "callout-leader-scribble-bracket-note": {
-      "hash": "7c325b64a0a767f8dfb0a2481e78423468f0ab71fff112c0f5567837e19204a6",
-      "assetHash": "f615a35c812668a6708fb8ba2dcd09643bfe1325c98bab2ac12bbfc8cc1a46a4"
+      "hash": "6ab2613bc6b0f4f5394c643e6221e503bb8d75b18b4cc2a885542552e613e51c",
+      "assetHash": "fcb90e9c204909730919b05f14c2bc632285295c574d8558de4bbc3331402b46"
     },
     "callout-leader-square-feature-tile": {
-      "hash": "90585ff0a8bb38dd8c2fd9ccaeb78719e252d207725dd23fea2c07af78f513f2",
-      "assetHash": "b78b246227c3e1979803ddb7feba38a4cc2c76d8831e405b7acf082d23366fd0"
+      "hash": "374389bcb63890a09ce0998d5de1092fcf9e58d5fc09b131244fb1bde14f751c",
+      "assetHash": "0568adca71a77eb97871cf4a45a520071c22ae6cf0777ed47da84558c1f68e55"
     },
     "callout-leader-zigzag-caveat": {
-      "hash": "8ed785ce02d956ec3a40f6b464d4d617c3920e7445f26ef2337b9d77a2e09dc7",
-      "assetHash": "79722cd112a7c4cb28e77058bb324cb323d41ecff63a5402c1a77fd29546633a"
+      "hash": "d07a0d0afe7a4862af0e0df90665fbf006b460dea7db0714987dd380261c8991",
+      "assetHash": "d1e0b21df0a6e2d4e2d23820dcd1a8cea7e6dd7e3319190761b95a4538f41043"
     },
     "card-swap-classic": {
-      "hash": "0e545b5aa617bbae6c34993fc86761f91000909c4703313022dd7a206609dcc1",
-      "assetHash": "109261ab1377f636e211b71889fdebcbe8ad8d0a234649aebbecdb93a1881cfd"
+      "hash": "bb669c7966ccaf290ebc481f2484db74df21749e794644d753f186ce70780a6c",
+      "assetHash": "1270a8be08d9bffcac7b9d38f6809d83498cc4d4e689faca358bd4a8d28caab5"
     },
     "cause-chain-arrow-row": {
-      "hash": "62140362370102cd4910d8fb7b5c5ecc3bddf3ccc063200de152282c389d697a",
-      "assetHash": "cd06b3af5f0710adf82befa4a1dbdb12573386105999d80a26d0c98d26541afc"
+      "hash": "5e2bb1dc45a19d15706900e5cf44140eba1b5c7e403a72c8dc6d89d93fdd4b28",
+      "assetHash": "cfedf716b5d9cfa34c3d5c115d5c31862a9f5aafef8ce6f13e2fef1a339ef3ba"
     },
     "cause-chain-chevrons": {
-      "hash": "e7185491a0b8cf181cef9fe0c6d479347be6e05614c738bd0c58cdb3317bebc8",
-      "assetHash": "e8fdedb1c8d93f25a3daf5b95fcb7853511c53b062e4c60762001b07b9056ac5"
+      "hash": "0e589442a4a4a23f96624a0d5c4ea3735121f493bd1b7e1e63ed1b555c751ca2",
+      "assetHash": "f06671f2c74e3f08b9b69193b755767cd5ca05c2abad3ed3c9fad9669e692860"
     },
     "cause-chain-vertical-steps": {
-      "hash": "32ce61b74409dd25c28f248f1779c92e05c610b8309a272d14750128273399c9",
-      "assetHash": "6d90595caefdb2e958325707dd24592fe48fee332593fc3ad61c19ba40d61a55"
+      "hash": "f9aee488542912e44f48d401a848d8384962ec76eff3bf36696f70f251c0a0ce",
+      "assetHash": "e6aacde05eec27fffb732fc48745ea23d57c6d2edbe3c095c9c09a3e71a9bd90"
     },
     "chapter-title-chapter-tabs": {
-      "hash": "d492445ea4482f72020d082df0512082536de41f7da5dd0d5ce398acd87cb812",
-      "assetHash": "9f57b316b6fb4bc8af624135134b70209f5652ec5d63fe96a099660f97f4b328"
+      "hash": "6434a0cc93ff7124b20e3ab6926b734d9e83a5175d5608819b0002867c109be0",
+      "assetHash": "fee34175ef568adfcf843a4742fe4f494c950d7153209e7bc88dff9860a85289"
     },
     "chapter-title-episode-pass": {
-      "hash": "620c2875f0f90ecbd258c7203a0f848001c994c66be4b0f70658aa7f5b0e7d42",
-      "assetHash": "fd5c2a0ff5480c8f68da74e7e38e8466df7e365bb9d80f947e80196adc544f09"
+      "hash": "ca0c9a753408b8008938e590a93fac0cd639fc56cf2169d39afd1fd69a208cb4",
+      "assetHash": "1be1e0e632b5bfe6225a64cf56a1e95b0f7f3456ef3ffd32c4a325125d79920e"
     },
     "chapter-title-folder-chapter": {
-      "hash": "a86b936e17a493bfc37e2fa55a190a55df571f1bdaf3a53c3a151f9c174cd69e",
-      "assetHash": "cd2e5609a962a2ff70058deb4a08ccf5243ec6bf4ab017e2e47039f8fad24675"
+      "hash": "b60972ce288c1f33c14cf9563bcdaa760984bbf8167a23c26898595f23fc815d",
+      "assetHash": "ff471efd3083b5bf58fc68013712ec628bdd4de52996fd3a5fe3b95be16e010c"
     },
     "chapter-title-lesson-border-title": {
-      "hash": "f744562c834f810880461913fd1d0522c422e236a528e558d4b2b948d6159a35",
-      "assetHash": "126f4440eb2e79b3e6178fbc97bf7f6aee1c8c98f7f8484d4c136803aa76d285"
+      "hash": "ca8c3e7589e0f448cc700eef81511ee7019c5bd846031256ca900fec7392b06d",
+      "assetHash": "43c0386ec2f30eee78518e013cc2ac9c81c377fbd939a88a3d5ea1e407e3e2a2"
     },
     "chapter-title-ribbon-headline": {
-      "hash": "15d4eb0d5f69cd1a1a978f1366bdd89aba99b5c5cb01f0eccb1f4bd465fa8a2a",
-      "assetHash": "a149a08ca616adb4f30602f4b6d2cd769deb7f53801012ed6cf9a1258c6f3a97"
+      "hash": "6be8d9fc76a46ff39e6cd7e4e992cff3ba0d8c4c4d8eef480aa866cc9daff151",
+      "assetHash": "582841119c31384aa4e3df79d434253d16976f704216d31db442817a71a95bca"
     },
     "chapter-title-step-slash-divider": {
-      "hash": "f58da9c0b58fe7188c7b0f2a46f4d1b110170df224e04f7dc823e744475cd8d0",
-      "assetHash": "b44835d51f19195c1fdf5765e519a7eac2a1588546c84b5a3832375bf16556c6"
+      "hash": "1d0687f26c812bda30ecf5ec7d5c67a3619ffd5463e174f0ee129abab38f6739",
+      "assetHash": "71112a2a7a3fcfa1227423d53b0c8ba6d4db2652c6a069ed0b42125d51ec76aa"
     },
     "chapter-title-underline-thesis": {
-      "hash": "9c28b1fec528e1a9652f4f122f3ea78ddd913a3f7c822c3a5c5470aa98755f48",
-      "assetHash": "4e8767c93722cd37a459891db3181d9f385e8a31c8188d1df27e4ec4606cbecc"
+      "hash": "45e90f8989893c14f8a2c7758626e1bd8de88b69d8fcf683c6fe543fd86ea224",
+      "assetHash": "5b6068eaf5c098456fcd52ffb65d2e9ec08c42e53f1686841af4e1ec09843414"
     },
     "chat-classic": {
-      "hash": "498faa54722dfad7c48102ed38e097ea0a72e77162d34f8f3a3131f0b36fd0b8",
-      "assetHash": "5a6728b3f68c2c6737c6ebe540b6cd4a9da3aa367c7c0b377d17dfebda1832f7"
+      "hash": "7e9c51928efc9c07b323f688703dc159cf05f51adbaeb021b3a8b4a8f2077ed4",
+      "assetHash": "2496a310cbd09bfe10cf37191911b8158b1f5a2c62bc9a50deaf4cbae721b903"
     },
     "checklist-checklist-answer-card": {
-      "hash": "fd64bc0527039accf487fe18305ed776a5cfd40ceb08e7b0b2ebfc08bd807feb",
-      "assetHash": "05586103e742b2008778701cc8688cc5e939175764490088142338beb1125a18"
+      "hash": "007333942d7a33d9457a708704bfdd50041a8062bcc53e96d0635a3823d0b77c",
+      "assetHash": "5e67aef318e5fe80f57769d21b987dec32531fa1b080041ed05b88156378d82d"
     },
     "checklist-notes-that-stack": {
-      "hash": "7d955ef504416cec48aaaa1b79381324f0b4fdd0242b9315ef9a33021fa9b41f",
-      "assetHash": "23105c8ba8853da1ea2c349cb0dc6a4a9e2ce82e96da1963541bfdc838a8e289"
+      "hash": "5ec74bcdbb0ab8510d59fe0393d2583d4c28f7cd3db18439c85c8ad9dc949364",
+      "assetHash": "af3bf2fe80f2b6371255e203289ebad23ecfd2ab5dfad6d025034332189a1f1a"
     },
     "checklist-open-the-steps": {
-      "hash": "f29f9b23696a1fce7e46ca4dce3353cb168e5b8e86a6beb37abc2544d89ce0ee",
-      "assetHash": "76ec402ba1cf1dee4225df4e7c8b4fe38c13adc596d56d3cbaf60c5897a8ff9b"
+      "hash": "98ccb4b13381f36c2d074298c02bcfe50ff79262a6082b8d6bfaff93f0d72e81",
+      "assetHash": "7021b455a31107fb12dfe379d5912900ae72d898cf300914f867670ef2aa0fe8"
     },
     "checklist-three-numbered-moves": {
-      "hash": "690a439660d0630b227ceaf90521656cd308d211e8f1d8eb9f37e28381ca24a1",
-      "assetHash": "86b53ed6a7afc8ed62ccee93bcb950908b0603e9f384ab6adb9069ef632d21c8"
+      "hash": "949c0330fe8c500882503db814af3f2bb33984dc6f615fd733f05dd855fcfd6c",
+      "assetHash": "c37f1d5560e8790b326e43a7b7c070e3651624d8bc5fd71c8c61fa70331a7faa"
     },
     "checklist-tick-the-essentials": {
-      "hash": "0782c7c911f24109f1ca4ac53af7488ab0ee8f06bfb0af0232d9f64d2e0b341d",
-      "assetHash": "c8d07cbab421576e36eaf14c9b544a48e644bf02362ffdd1b6ef67faf69b4899"
+      "hash": "d72072be3ff3bfb40293da7660e0b8d3bd060f893ad3e42122d85d30eefa2106",
+      "assetHash": "67fcad7a91b1f260abb0b934c124c8ac71292846c9cf0430fcf02a1878dc1073"
     },
     "checklist-write-the-list": {
-      "hash": "98e7b3cf9a2b869804377fa67f165a662265e93c174cd6c0e680930b28f5bcb5",
-      "assetHash": "637d6ab1345597b515ef26584e79fb111f246259f390861595ce5c9722bf1045"
+      "hash": "77ef03d2098dbd401e00d68849aca0f738b0d02c50fba157bdc5c8dd9eb6f5b7",
+      "assetHash": "9f4794abf192f78f6d9bdebe76f29a0d5d32d9203d6b34aba086eac8e7fa8e97"
     },
     "column-chart-capsule-score-rows": {
-      "hash": "40be088c3baf9230acf0f18e21ccff9644a28873cb272cb3cdfb7c986182471f",
-      "assetHash": "2f2c5e35e2dbae8e957451e579467916996b8e23bc8bf314cc704f07069bf0c0"
+      "hash": "61963326d4f1af817b7d4d1881b5206c7ae469fa3283cdc2e549938d582665b9",
+      "assetHash": "743488c41434df30bdf8f260a040623abe52251486df7cb490fa488648f2e9d4"
     },
     "column-chart-contribution-staircase": {
-      "hash": "cda703efd6fe99050bb417e126547f8f812af72bd4eab5f68793728bdf28828b",
-      "assetHash": "7361eaa0ba88b2a89d60fe9e9a1453b45f6a7446b203e1770ebbbf7fb1899d7d"
+      "hash": "fa5f38e956792c3af002de23362980a36ec557e14bc8c41e7868fa50ef6f5e1e",
+      "assetHash": "ac4b7521fa1552c3e51273e2792aaed0e4a95bb6a59d2ba975245929946226b3"
     },
     "column-chart-funnel-steps": {
-      "hash": "cc9fd8e1f4990d7496ef1d7d285648cb2c47944ea89cb40638e12f5f8bac6bee",
-      "assetHash": "e15204fbfb0679c0b1ae698fd23b47ea27f96656e9eb0e2276a9618bb7051019"
+      "hash": "96fd14a9d0b9418437ff529f575f87bc9f50c95a65c337384eba7ce817fa962d",
+      "assetHash": "7a29f7bd7b883aaa5d8e5ad271548700e65552a59c4ddd566321db72ca3e7809"
     },
     "column-chart-growth-sweep": {
-      "hash": "733d30b9aecf1243d8348efbad61c452021d126b146a8635ffacd49457c75cde",
-      "assetHash": "693f4fc7dfa0ac9ada8f3b39350e0d9c0501f5cd3640e3edd392e0388f759f80"
+      "hash": "7b2079414aeaa3a5fa191b6326189acd74ffd1740c8412c9e48d6698bba4b2ab",
+      "assetHash": "876835e02a86765181a441f0d0206844e2cdccc15fec68dfd26fee5388901b51"
     },
     "column-chart-left-versus-right": {
-      "hash": "c47e15c1f9a19d4d42124a0da4adecc71c64679b850586aa69adff49d5ac4f10",
-      "assetHash": "cac91b8ae36437face8a99b52326481c1b9b53f5fb3c1818c5c29ff5940bc11b"
+      "hash": "139d3a0bfd09646fa159028913af9449c67c3baf06093521d09e5493cd170546",
+      "assetHash": "1de8aa2fbbe5e4e9451e6bac6647986377d02739221db498276b7803ef7eb1ec"
     },
     "column-chart-soft-column-chart": {
-      "hash": "76598a5b5bfd1f7b2e0c26ac74a751a6e3c36d7668d61f6c1b12435fe69a8fd9",
-      "assetHash": "422f52cd5d0084852a68ea528e235236da2e0f8c22aac7eeca64b3416512f30d"
+      "hash": "d5e37e59e478025990f1fc5f05cc9f92b7fc8bb0caf299d4010c341e081651cf",
+      "assetHash": "f56388b8050840a984fe60f54ee157b7de3c51e34e7a1f6499cff086d4ea6aaf"
     },
     "column-chart-stacked-totals": {
-      "hash": "d206891f210e8d8ea43ad4ff4514aab313b7aa878244652a92eeaa925507a178",
-      "assetHash": "5fe5769b6c706fa3fdb2175edd50d6d6e378ca7acc67869ed80d94c5d4392274"
+      "hash": "de216f0c2ae09b71c3b9fa79c773174bc789842bb199d4d9b8d9db4212693787",
+      "assetHash": "bc8d660101f0bbb03d4cfce6945689fe113ccef993728c73410287f0c0a9e878"
     },
     "comment-card-anchored-reply": {
-      "hash": "0c0777f250ed11ffbf4f75d26017b09da2e7faf84024de363056645cd0d6c2da",
-      "assetHash": "d5ad17bc3085150b8b223e70ad12d5e86a45139ecea7aec0e148871ba5e3df0a"
+      "hash": "c92cc1eb5422cf85d6b7d9127374209cf7104b437ebd59b52bf8e3a0876f0a98",
+      "assetHash": "2c95e5303b869acf728c6534da348017e75e7f9647b29266720b1a2efda112a3"
     },
     "compare-choice-cheap-or-expensive": {
-      "hash": "7ce2ee16cd36853f66768b81e1bd0e3173be52e6513af62bad3d1efd8dd7ccbd",
-      "assetHash": "9353937bf64bf2fa2520ca8ca41b2ecbd54b8edde2ab9f223004e4afc5868cba"
+      "hash": "9b06a3b61106abcc78c4ef2191dc89daeaf21d82d4c8000200d9080be09af66f",
+      "assetHash": "04984c6f58486a866467c7238b4bdb63d14109099ede51fd641f8c3c00ec83a1"
     },
     "compare-choice-pick-one": {
-      "hash": "6c05727314b951afbf5239f7aade5c026237147eaa6eb05c75fbcd683073e63f",
-      "assetHash": "9c730928a6547e07676863f3f67b280acd993c5f1e2271f259a35a47cf76e3ab"
+      "hash": "fa003f7f050ea26a1fc0ad1a8037bdf4302565d53c4efef0277159c49d0d0f9e",
+      "assetHash": "e3cb6c9ac951859f4d80756293e1c7aea3172b39f6c789cced7e703722d90a93"
     },
     "compare-choice-price-and-payoff": {
-      "hash": "a118535d816e8099eb75db7d4a1ca181843ba71a47931f050a5873621a92bf98",
-      "assetHash": "3d1189fc8f4531ef947eebaff57f02fa184e4683cc60bbac1bf32e5d1843db0a"
+      "hash": "081422d69bada4a11e9ef9eafebf4e1953d281b30719fc9f404e2e58af12f5e2",
+      "assetHash": "4c8384c7c4b52e6e3e1ac8a9a903a3f90bde6547d5c96a27ccbaec99dda53528"
     },
     "compare-choice-pros-and-cons": {
-      "hash": "3034dc1bd8e7a75044e84d8c5b35a9bb4ff8b45dd9528efa93d8fc67edea1238",
-      "assetHash": "fb627e78dee886de1ed45eae2de4df14796694ca08e7a6d63ee426e16b2470e0"
+      "hash": "ccc4bbf3c2f6ddd96822e8c1b5c66e27045ba09baed50d935ff170fd25ac93b7",
+      "assetHash": "7dcf276209564a7716b7286973fe534e901d58ffef211dcc684afaa02ca09b92"
     },
     "compare-choice-replace-this-habit": {
-      "hash": "335cfff179db530a5cbd3a0a7e33d47e36855ba8134ba38040408ff707b1ac22",
-      "assetHash": "7c74cb6d89036c375d4d98cb7e02a78c598bbc0532ca18891bf8cd8adc184139"
+      "hash": "7f78dcf7838327e543167f78980d7d193db18e108ff0dd686c9467da5196c4dd",
+      "assetHash": "9892ed7cda68e284204baeb68e6a4bb16e90bcb711f197b891d5a77b23838750"
     },
     "compare-choice-reveal-the-difference": {
-      "hash": "e89b9c271b63fb08a8c68c9ae2b1cd19ea313fd7069ac6d9057be8e154ee8cd7",
-      "assetHash": "05f770a77db13cb85c32e73e935745092a6e7f483cde8656ab1a96496c333a73"
+      "hash": "65e2aec789954e2dbf08edd5f5964ad9cffb2a28d788377e21663c946bbda7f2",
+      "assetHash": "97cfdcb01fe3934a04695ca7f36c7f3856115eed623bd243377cc559e65a56fd"
     },
     "compare-choice-switch-the-approach": {
-      "hash": "bcaeab297723643ecbcbb40ec83641fcfbd227b8bd90d9cd28a6a9ba19a0f772",
-      "assetHash": "ffdd7a84b72107a0ab593e34b2fb92e4273c5c20ff4f4507a789eb1f5dbabba0"
+      "hash": "6e32eb1230ae71da3d7b93172c2ec2390de4c3cdfad49df3c60262fe467577c0",
+      "assetHash": "b692d1eef6658eeadbc5117840095aeae570f6d134f508012508336c8ea91415"
     },
     "compare-choice-time-or-money": {
-      "hash": "a55178e2120373235cf6e3740de3abd9315b61e28cf89ab667727b04ee8522f2",
-      "assetHash": "eeb9510ad8e16a419042d2da45d984391221f7ffad4aff7d10a93e680ed01f0d"
+      "hash": "90b11f8b2e3bc241b89c5dd64f728a24af7766f90b335e1683c5aad885242ecc",
+      "assetHash": "f7ea24ea1e19c390eab89939d5b8e224c4519cc408c8f2d8fa191698842d06db"
     },
     "compare-choice-two-options": {
-      "hash": "b95d4233e7e8a3b9d16355f18cae4137ee2ad613f451d69de93917083f4be39c",
-      "assetHash": "e534f1b5e5384b0244dc131b45c61b19c9684482e8a7e3bd2b1a0d8fb27f5c8e"
+      "hash": "ce9b69c70b68a13dc3fdb1d2c0b250d3a271f606fadf0936e0aa8d7397062b0a",
+      "assetHash": "f95a97dbb3a5806edb0a7f5ad80d6c50394e739361245712844bf393aeb4cec4"
     },
     "comparison-mark-cross-out-replacement": {
-      "hash": "0f351c3375e52f719c6efeaf07dd838a11d9ae06ebfd5404f182c21c503b87f0",
-      "assetHash": "a6d81854d5640c816593ff43b81e9be2baffe111a6e7f4a216c7344b87e7b88c"
+      "hash": "53c67621fb37c80b8379c17e3dac4f033d6c3a0a234533c590c66a85f82da761",
+      "assetHash": "53f1dfb5451885ec566e68ce46ea71edf3667196b023039cef51a28c1140b144"
     },
     "comparison-mark-four-corner-focus": {
-      "hash": "b9c3dce9399552bf11e0b8fdec83c1073d6ca866acf465a021115e48594e2b60",
-      "assetHash": "cb2788f45624905563ea26a7921516dde33a43f04e0cd58ab4dd50b7384146b4"
+      "hash": "01e7ec54a2b567c56cbd4e258e45ba4f5fd8c6faf55a126c57929153ca56302e",
+      "assetHash": "af895998c75fee5f1306e853c3c163439bcbfe66f0a2000203d6896afe668aa7"
     },
     "comparison-mark-yes-no-marker-verdict": {
-      "hash": "f7c049e8f2fc0ca8675ca204251b36e229e8aa6b0c68e04a5fbdb9c74081cec3",
-      "assetHash": "31b677c1af0719d24e5f64753fc915daf6c59b2d81de12e1fb0be8d3d221f060"
+      "hash": "6b60616ffb9ddacf14ef9851c9cb66781b9bffe697706dd46de21b267f822345",
+      "assetHash": "a4d495563461d9545d854fe7ca08fb5eb5a1d0fbd151a12189fe7823bbe26f01"
     },
     "context-ribbon-dot-pill": {
-      "hash": "23e8bfc01e5a52ce502742f795b1aa210ceb0a6b03fae5190f16004df483a2ec",
-      "assetHash": "0acb24d07292ffb9bbec0866e8db5d8312ea714245e44d134d69499dd548cf54"
+      "hash": "5f499f0d0b12b3ee9dc21e5f19a3d5db6fd88bc055ef20e0ec9c0d9d6813468b",
+      "assetHash": "11ff134f555af31b906ca7b59eec39b74e574b5dcaafe0242b6bce8649a7d01a"
     },
     "context-ribbon-folded-tab": {
-      "hash": "ef91c9c276fce832010e169a2e00d852a13b3eb3e682b5e08bb7862459b154be",
-      "assetHash": "78a1493daf5ce696c86272170b160b11d1b675285e18cbc6016c001c55eb2d96"
+      "hash": "6de6630d1a9271908b80ae7423ae07b91ed583b309bd01916a7d47690ab09b93",
+      "assetHash": "0fcda48708390f22c53ea28bc2f8013ae173d285b9fb8dcce74c0591d10a0ed7"
     },
     "context-ribbon-label-split": {
-      "hash": "ec6bd3bc39a26b37c55f2372eb099a91aa1586a1c677c896af355aaa0b3f32b7",
-      "assetHash": "bb894537ed2040287837b3b1b596c5a2d1cbb24e78702321bd65a5cf5ef95fd3"
+      "hash": "f041608adf91f2d5474ae2109b5529c37f9c782d718c44f9988a9f948030932b",
+      "assetHash": "d95e71c4bd60a8e147c0be9ba357cd17bccaefe731a1007ed11e3c97fb4136eb"
     },
     "countdown-fill-down-countdown": {
-      "hash": "4cf379163ea613e1f77d2fbaa6915ee144629e1adf751ad70dac722a734a4485",
-      "assetHash": "87eb2223f8afd67514486bc07e0d1a39da2156cee215e074032c742a5bb8858d"
+      "hash": "8df4c3dd4f0ed106812a928a2994b47f0862beea063a483259f5886b09cbd862",
+      "assetHash": "7fcfea9545f23fb08942cf5ee7339b55111aa47f2c30e03d6ad097a24daa21c4"
     },
     "countdown-minutes-and-seconds": {
-      "hash": "337a2185605b30e3da50530eac0e2428c735500ff0ef931194b144eeed4c04c0",
-      "assetHash": "dba167e514306e923a60ffbc436ac7308a7a8cea29ade1f918316a8fa37157ed"
+      "hash": "e7f5aa8a5da3b90354b7c8bb57587aff9d57266054ecc601b33dc013c65d93a7",
+      "assetHash": "4a147b97dae34a0db08f9942470647f7b6af7ae95c691a59a5f053a882a82879"
     },
     "countdown-quiet-ring-timer": {
-      "hash": "8c5a3a9f5bc28152cf2e3ddb3ce71d5d24b93acd17f3ec59da13058fc576ab30",
-      "assetHash": "23c9438933f439ef74f4a5cca9a61c779de554f7ad18934d127c88e70a7baa73"
+      "hash": "99dfd994a6d00f5f84e3defbfea7595914dd1593c47a7d9576ddfae6b4005576",
+      "assetHash": "643f9e474f7bc0ba0dacf4cf5d28f214def98e00e0095534f9f60d0d5932d9a0"
     },
     "cursor-action-click-ripple-pointer": {
-      "hash": "38b7e78de61c2eda8a128fe01936dee0cdfa500f74c05e7b50d50dc4992c496f",
-      "assetHash": "cf3efd5e05fc7fabbfe0cd323536085f3b4cf141d32e8092b2a0eb9017916254"
+      "hash": "11de5030149bb8e65109b6e10dfbe754b1def9a5cea0d0a6ab1b03100f47a029",
+      "assetHash": "9ea6baffe3cbc9aba977e07cb5d115179f282e8260c53715b9f7a956c757e22a"
     },
     "cursor-action-double-click-label": {
-      "hash": "f6b245f6856989500cefbe5025aafb67dd622e464349371b00c9415f865c6d74",
-      "assetHash": "adf2b439291f0903c85754a329bd2fc1da1f18edfe8fd5afe9e9552c8d309029"
+      "hash": "b37f3a897c54008e686321cf6e83640e90f061260a26e47d24bb24f3ce9fef92",
+      "assetHash": "d53739f1a8c9ceb97f7f85dbbfd18dca2ad33b33996a99d01d5745dd44e1a5bd"
     },
     "cursor-action-drag-to-reveal-handle": {
-      "hash": "1c6b55324228b07fcd0446fd1df396d32b964881afb4dc8360e463e79b708693",
-      "assetHash": "a7c1cd15489f8e611ad1ba9643649f130e51819c131574e83fe82561ac6452f5"
+      "hash": "c3666d4c9d2d4ef620f481ba8f037e3104a153fbf97678f7a461fdb9ebcc3cb2",
+      "assetHash": "cc191184d0eeb52800fdef119ea1331d7fbe7a66c6c7cf282eb82f4c60c07559"
     },
     "cursor-action-hand-tap-target": {
-      "hash": "fc27aee0a63065b442b2618894c6acfe607bb98eb2ecb22fdf470e959d6d55fe",
-      "assetHash": "d70394d8eea029c1f231f2b39ff23eb734a3b9d61a02a58e73cd2b0442a8ac1c"
+      "hash": "0d30d8c12a33030079b759676cc3176483733bdf98374008e3c4c91a3215f7f4",
+      "assetHash": "fe85cb11359ac278ea8d9d186fc4587472b7c618be6bdbc02e94f7a3409e8e17"
     },
     "cursor-action-hover-reveal-action": {
-      "hash": "53c5bedf20cea505d365e7f982456551d05e9319e97e305517c3404549132efe",
-      "assetHash": "17b8e544397c5430c91d6ed46b08e62693c893cb7262b941b664d06bfbd2d1f5"
+      "hash": "0be436dc747c0862e92e45783924489b7acd7d28980ba713a9c5fb62faf78d63",
+      "assetHash": "6be6c9410a48af309635480f1c22a1ec47448e9cba2ce1c97a7118df77cd982e"
     },
     "cursor-action-next-step-icon": {
-      "hash": "84d9d8b837c18f3954c6fed0234016b977875cec73c856aff0202816fb2604ab",
-      "assetHash": "ca0eb9662e626c2fdb7cf798d276c3844d0313d4b017d3b01fd92847338ff3bf"
+      "hash": "eabc405cc58a9e4b6e87737f993728f2847458acc0f24db337b2b65168534d0d",
+      "assetHash": "f071a082d91ca7d00ec16f336d94532f502a4e1a122cf82982520b2ae9c7dbd6"
     },
     "decision-fork-diamond-node": {
-      "hash": "b45549cca527e3b9b142214bcbce53332af6f9192309dc320e55fcfbe928f0fb",
-      "assetHash": "fe320b08b2a02cc9904321e058c2824d5b0cac56f340fcff79a844779224c28d"
+      "hash": "89d73fc8c9b7c5bf24b6ddc15416c09d3e81ce1229cd8c6d827983c3274ca74a",
+      "assetHash": "328908b52114cda0228cb3bb9f1f66b316f5b04b562b9ac9853b95bcb0330961"
     },
     "decision-fork-path-taken": {
-      "hash": "86c4b539f6d8869fe10ccb962042098e0b6ff35cae37036f2767629b12d7b1e8",
-      "assetHash": "37f0fbf3443cb5b2dacfb010187f4e5a8605421fed16880ddc4f97ea00d03553"
+      "hash": "c0c2d1963bf03de777d912b246f3b181e4b627fb3e6a8c24c742c0ca2901c303",
+      "assetHash": "2e6e723fddf32c31649ec5e24f5e502ed18b15a7b7cad9430147d4497ac66404"
     },
     "decision-fork-split-down": {
-      "hash": "1b7a8670a309ee067ee271766403e4c56153a5814b4bb6a51d0334ad062ce88f",
-      "assetHash": "c5bdda9249661a505aebbfc424a3cbe901974f0becbc75982ecbd243f5b1875a"
+      "hash": "5916dd05834e4b9b15a0f2562945bd08e7327ee95522be819d8d7025e33ec0c4",
+      "assetHash": "e65a7ea0a30d6e65c7805d81eb059c1d5321ca1b1d4b54fe9677a75a00382d14"
     },
     "device-frame-tiny-browser-demo": {
-      "hash": "8b7c62708b3a26ea6e74850cf90ad0ca02e5df1e6d5c79d69d9240191bd38ad9",
-      "assetHash": "b354302d008496dbe8a940e9054ef95a40f0ee4acdf17f087fb39073eb7a5cd1"
+      "hash": "8bbe1c0a5a6ec34557d3ab6756268ee80e84b2ae92e6504eb9f2db5108a2d733",
+      "assetHash": "602e3552f41631c634850a50d800ea19e3c8007a7ca9d5dda094849e95b70a3c"
     },
     "document-excerpt-bracket-passage": {
-      "hash": "f81b392935221d40053c14a845e312a3e67f983d39a92d735b79425f89f04009",
-      "assetHash": "4b469db92895c389de43138f2ac26756b119fbb32b5497a01c7377c4bfaea78b"
+      "hash": "8ae9762fa8475c31a195211b0c1bd090d5ecd1125198ca3df6c92254966def36",
+      "assetHash": "351db349b226f9741015977ed6440b3506bf484a40412d12c96e6f3fac7aca38"
     },
     "document-excerpt-marked-page": {
-      "hash": "c10e7fefdef4626c985028c7dc6fac593bf7869b87f678639a2b6a3ae3530f80",
-      "assetHash": "9ae5b5c09be1559e481bf7207766096c87032682dcb566dd719450fc278fb77c"
+      "hash": "3ce84c1dc0cd1f28c614ca72d0dcfd1444ed4ab950220ac17295580e7b551065",
+      "assetHash": "fb7845e170fd4fcca696cb44f9b0896c74209e5a9dead17beab1880c337c87d4"
     },
     "document-excerpt-torn-note": {
-      "hash": "5de6eab65a49e92d381acd9fd63e08aaafb3a8ce415c64d167deda97064c3141",
-      "assetHash": "ab378a7440545aa4fd704159d4ea50744f6a207af175175e29194df4e8d87ca9"
+      "hash": "e68557d2b46ad753b3fd33bb20585946224affc797e6d004c13bc436f29b55be",
+      "assetHash": "9ab39f455934b19a6c06b23969c33db2976f045adf297d8fde366c87c7cbf5f7"
     },
     "doodle-chalk-anger-mark": {
-      "hash": "a161dff20e530d1a8b764c15d7c134ea215ea7a5a104ac55cca77322b07d0930",
-      "assetHash": "2b1dd99f204343185ff3893ec1747686da56c951feff598e8a0b229a80cbed81"
+      "hash": "62a969063d64405e3645e0a50843a608742507754e134765f5f06e539f267c0d",
+      "assetHash": "63a5f9530416dcee09677ffa330b1f221ef7b7cb6624ae38746544083382613f"
     },
     "doodle-chalk-bolt": {
-      "hash": "fe49ef57328b92f30c0346d9f1d7d4c060eb1a3231d6778c2aeb19dbb81a0c83",
-      "assetHash": "e247b9e474111d8bd579c64a850a76ea108ccc864dc316bd104c46e927187998"
+      "hash": "8068884be350f1db85d01d105f3ed9a31c233e0e1f8c5d4e1cede91b44105bfb",
+      "assetHash": "591263b833974ed444d2bd6bd3c78d9504b87116fee8f5442762d4e6e27fa4db"
     },
     "doodle-chalk-bullseye": {
-      "hash": "aa16b11b6f8d30afd58b50a28f4d01aed1f6c1c3c7673b92ea2493d4492d38a9",
-      "assetHash": "10d4f3370f6478eacaf134253ed1e36a8ba26960e913db3742dec3bf3845c48c"
+      "hash": "2c9ccbac8521990632a1e084e63768c47a0acd944e51beca0bfa64299d9eea3b",
+      "assetHash": "e1f14053d50eb423e3b59cc435cd954736647ddb467f4fef4c0c6209d4cf9069"
     },
     "doodle-chalk-burst-ring": {
-      "hash": "b61be41ca3ac78bf4bf5112dc1ac5beffacd1b4ac96f5151dc1fd4d82d8f3009",
-      "assetHash": "7f084fdc7e50e98043f6e38cad60896239ed70001641d56b1a09e924f41d0685"
+      "hash": "8d182bed077c170a9efd8cedaa385f5a5b8af5e3c8f12189fe2cd339bda4da86",
+      "assetHash": "22da4ce92e226487146a1ba027a29628b8da618d135662069bafac640eccc72a"
     },
     "doodle-chalk-check": {
-      "hash": "b15bf35185c9ca03dcc5f1adbc9737af010f782fe17918e3afbdea2861866a54",
-      "assetHash": "a4c4cb513331fe2827e4f47431289afed4720cb5275aff2bac750cd89ce2ec8e"
+      "hash": "0194a11ed79969f38a3809eb8cc87bf00a33d555ec4f447a12e9879b413e63e6",
+      "assetHash": "159ac2c565c1fd860e593e7f0de7eef7854db22a501fa0f417a43165ac78e7ed"
     },
     "doodle-chalk-cloud": {
-      "hash": "065b23e8b2bdfb36e1bc5865be8885e192b7c7e5b66221f69c7fdfbf3aaca268",
-      "assetHash": "35cdd3aaf724373fdf3acdb2d7c4b5d55835b4c91748b5aa0e06afdc5d7bdcd3"
+      "hash": "d316e7ec28c2e2c0225fcb138c6ae4490cfad69b7222f11007c25a1415cd9f17",
+      "assetHash": "8fe4985294ff971a79b179ccfb4ef61c05f6a44ed095d93f0e8fcadddd4f7cb8"
     },
     "doodle-chalk-cross": {
-      "hash": "bd25c68ebc3c68798ffc7af53d561641ed8f028a05767942a72104c2a31e2c44",
-      "assetHash": "a7c19e50943d1aee26cd6cfbaf8ef60a7253c8aaade2114ee357a9a319b34018"
+      "hash": "e3d9bca3d4b95a05b7c403387c82e7ef1e3b8f1bf053d77f298685e6d2c1005d",
+      "assetHash": "8f6b9f6d3360551867eca64a88797d0cdd672a60b48b39d922d01edcd4877a35"
     },
     "doodle-chalk-dizzy": {
-      "hash": "69827f2dc9903d291e26818e2a94a0cbbcf3fbdcc0f245a72e3c7fb115da84e8",
-      "assetHash": "e3532a970e24d5a8488e6cbe36fc29865d4440c8c75cd6ad2b3187eec020ce68"
+      "hash": "db524804aad7dbd7c70f6c3757150bf73d15706c6370e07ba2645b49b0d631b7",
+      "assetHash": "ef22cf5220db11b7f08b96cf7ad1114336ab92bbdca6b5fedc797a27578d1df7"
     },
     "doodle-chalk-exclaim": {
-      "hash": "009e7183c16378a170f6d0103f644d74c10e4b8242f5868d8308eb71dbaaaa3b",
-      "assetHash": "b02a29931c0758b79c464330257da4c94d95fe8e993bc7bc0cd7bd827706bcf5"
+      "hash": "709fb2f016016e6be2cb5b22872fbc7f256c26c03a82147b07e2842de61b499d",
+      "assetHash": "8a4f790b22145025ccf474054b0c8ce574ceaaa52a28774e5c61e2cb5c2450e1"
     },
     "doodle-chalk-flame": {
-      "hash": "c6d67a5e6a22d879af0ea4b27a3cd0e1239a6a8d8b12b9e3da6137af136bd8d0",
-      "assetHash": "ed09926a9a8c4281b53a80831a1dd1f4c723a3cd7226e3e86a919ae267fe020b"
+      "hash": "7903f22b1d407a96f1580e4034508d43a964789015a35d7b0e0a56160fcf7781",
+      "assetHash": "4d2ea735fdd298b2b1eba54b4d4d16734e19a76fec82eca0492ae4bde655cdf8"
     },
     "doodle-chalk-flower": {
-      "hash": "edb5e92f91bea9c041ebd10f1c672a6a2be6844441e177bccc3d554ab006eec6",
-      "assetHash": "f7300bd1ae008821417bd52d10d7612f98ada6e0968883d96aa7f1db3dc389ca"
+      "hash": "3bc9d75fb01ead0be9096ae2898e6ef7e38f2fb59bcb0f5daa624dd26a4fcb10",
+      "assetHash": "744d3248ca317545a68836cccbb385dbf38b34efe5de428dfb42ae52f366796c"
     },
     "doodle-chalk-halo": {
-      "hash": "170f24e09fcde68508084190dc2a9b84e27b286fcba6c50ba5e5b7c7d55e4a87",
-      "assetHash": "0d7ae5411e223facc3b0a8429ec085a0e2e7543092f0d09b7e38bfa1ab5b87e7"
+      "hash": "1da0cb76923d4775ce1494532476e1d3e8ea56151d69c6295572e99385f15460",
+      "assetHash": "3adc372df88cfffd7bbed1de8d448a952dc3da0a68a3d7284d4ee62b6dcb0736"
     },
     "doodle-chalk-heart": {
-      "hash": "870f40d4817d9ef55b496e122877528b4bd8ab9aa20f21fac83085904e48f5c5",
-      "assetHash": "51ed36f4f12f7d5cbba6cbaf053fd5aa9a601136987339d0bc45fbba0cae31ac"
+      "hash": "3cf3b83b9ec96901b22cf87a08b35ab511eeca2b1353906f238086615df12c2b",
+      "assetHash": "0b819b004aa1cfdc80a6a7f74c4737a2b654a1d3c77731f7c846f6d69ca2062e"
     },
     "doodle-chalk-heart-trio": {
-      "hash": "6f3ae1dbcbb0c8d15196d61d96cf232f8e40caa08f7bb50f5c734b2aa1bb05c5",
-      "assetHash": "412f347d6526b241072c61da374215def9b9505bc91d424bc23156bea6de04c5"
+      "hash": "8a3e6d8b3e1532ab961536e68e076fb9b545d1a1cfda08bbd10a0acd06df19ef",
+      "assetHash": "6d2203955e1ab72f6bf20170722426d62691bc0e232baec1e246b8c3d51e08e1"
     },
     "doodle-chalk-impact-rays": {
-      "hash": "4e2d51b22085231fd4a1901dfbd9e50a0e21cc95f27cf40b24d7504a08ed9b67",
-      "assetHash": "29c5ac74e4db6fe72f4654635d1064da07bc33f90c1c69b1a0ca8820ba86a8de"
+      "hash": "883de254f4a2e8e77ee33a84671c48387a96c05f85186222387f3e50545787c0",
+      "assetHash": "5295b00193f800de04c0dbd037ca0e8ec916b6261bfa4501a2ce48acb1ab2e8d"
     },
     "doodle-chalk-music-notes": {
-      "hash": "6fa4baaf851d9bf9ec6053f8dcac0bebebad3863663690bcbdb8f7c5157af610",
-      "assetHash": "147096eb0f59b2ebd7d1607ea69e81169cef8d4ddfaa1a614f82fb0871baa6a0"
+      "hash": "c6c75a0b14e71fc21dde2d78b7fc4b396853b8bd8c94abc6a51ba8e4304d70a1",
+      "assetHash": "782623b9bca3bd2995ec9162aeef7412d949dc7ed3eef0334753a7faec3984d6"
     },
     "doodle-chalk-question": {
-      "hash": "da7fafcebe865124c8393102ff2d028d6ba6016d1846431644ebb77ef15f38fb",
-      "assetHash": "e05c19278d7759b2ef8c35364d90a79d898f56f87500d90af61a9198c0507756"
+      "hash": "90ded1a6c2943d87bb06f121d42b167414cf1562e227753e794e80636aab5cae",
+      "assetHash": "9f19676b08180b0c7879d9bbbfe501bd899e9d1df49ab1db6556e7d372022890"
     },
     "doodle-chalk-smiley": {
-      "hash": "5988eb450d864b9affec0c74f1eddfa8e179e3ba96ffd4f26d6113ef7af441df",
-      "assetHash": "bc7febed1de6aa67e12b69694a0e64e115c7dd478fe5d09dfa42437667ab94ac"
+      "hash": "7ae883946fab21cf33e343e536b20e303da873f5b8ea19583e0ad2bf4b4b7866",
+      "assetHash": "483e5b993f6ec4a1cc44a3fbd5985e093ceb9f605e5ae77e0ec3ef9930857d93"
     },
     "doodle-chalk-sparkle-trio": {
-      "hash": "ee3dd8774c7f571e37d5e141a1bce8b0cb54d6c9b003c34797fe4079cd188ae6",
-      "assetHash": "2d4a7fa4dfb8e0450f93c4376bc9e2a842846a122227968f138dd88cb9ea8896"
+      "hash": "52ae1483062ec5e96269106f69e19e9a7cded37b3f6f981b0b7d81ead28e03c1",
+      "assetHash": "10a9d0405434ce250d4f04972f6336743dfce98c24e44bebf83d097fa6e2e6a6"
     },
     "doodle-chalk-speech-dots": {
-      "hash": "b6487c934ab956227e76cc9aca40a8d3685ebf901b37fce28b8eb4e63c337382",
-      "assetHash": "99349dd2922fc27a4c3db786452e0b5a01180ccd28ab12dd5d62cbdd15254094"
+      "hash": "d136591e9ad776b9f226cf0c4ed2f71e34d5fb981e5be627ced2e31f4fe890bc",
+      "assetHash": "73b2ba95697d22b582805378308724746a67ad6fe289bd2a3b68d2dc36a0ade4"
     },
     "doodle-chalk-star": {
-      "hash": "7db5b0da65a6849bfbbeaf7c27fbf700f0aff9fd224ed42a5230a45400ba9b32",
-      "assetHash": "6a119c346747e06342dfc9a14b8df3ab06b49b562ef4aa46d833a1c22d92b465"
+      "hash": "a8696ae3ce6dd46a512e93634d6c9c2b6fea6198d3261cad3cbdd04e25d1f34f",
+      "assetHash": "cf0286041e602a2bd9fd213fd53bebe49340cdaaabd98464e61c9b4057d1da6c"
     },
     "doodle-chalk-sweat-drops": {
-      "hash": "a41988d2726c875f48f7fc7991b0ab354c05297e1a8194c73efb86fa89a38045",
-      "assetHash": "a3b6420809ba75890c367c567ea380c2764b9d022a86f456f051c81e13a95b47"
+      "hash": "4e423ce840296f11a9359fd6f4b22a4d3b4bbcd2cc3f552f9070e6533dd7bfdd",
+      "assetHash": "6458f65fd195694ad8987695963214ae43f3b116fbc10149e93d6a12be99eefd"
     },
     "doodle-chalk-tiny-crown": {
-      "hash": "b784d82d448a5278da60951412578ebea6e92a7c335067155a8a0a86adaca32e",
-      "assetHash": "0578cc067585eee65a37a3285894fcc73f23aba68b63bb4c3c6a83ccaa3e53ef"
+      "hash": "7ea76b03d6a76273fe1011f6243cc7b4b439613f500ee65c20cf8fe8f8827203",
+      "assetHash": "97b9bdeac47eb13f336bdb8e5678373b64b61d5c40403e58e285b9988e5ba9a4"
     },
     "doodle-chalk-wide-eyes": {
-      "hash": "4d907c2c67261a00d11f8188861c547b7afd61a766e7ce55df6138541cf7ed1a",
-      "assetHash": "7f23de813d0e5c16c618b809c5c5b97e52d7a70d4af6994d351b7ecdfecbcbbb"
+      "hash": "15216caf6a30d4d1a500814905a8f7b4b09ec7d852e228540c5df2df6e3b8e42",
+      "assetHash": "b378b55c10d3337058c6fd486324631cf65f0be09f26bc4471db2fe21901e40b"
     },
     "doodle-chalk-zzz": {
-      "hash": "d8d0718d043183fb8a9dfc7260d97ae47206a736c2f6c589ff4e768d7e7b36cf",
-      "assetHash": "b3050f99babefc0523a79c7798d5f159428017eb467accc668952972e4b5c449"
+      "hash": "85418204d1d85489253ac3545ba38bf8383118cb5cade5c46e3d78e1a0bff0a4",
+      "assetHash": "d74333e135f49eff219b6eebd2128b4c5305076471ad2119fb744ddcd43cd462"
     },
     "doodle-cozy-acorn": {
-      "hash": "d242d9400add2cd7e956220cded9ec1698ff6b863ec854e0e91dfad924644952",
-      "assetHash": "7fef811e9c96d9ddd087624de6307113b23927ed5b65cc5ac7e3fbbc36ba874d"
+      "hash": "4288f344982f2003943e639edc221d858ffab32a2f46fa55ce14f0adf7d67775",
+      "assetHash": "c81a96c051975cb4a31a32b97dd428ec1fe9129cb62829946765b9e621f586b4"
     },
     "doodle-cozy-balloon": {
-      "hash": "9e472279b08d35bc83fa3c8c876b3b57b7423ed58c809537d3d9ebd966fce1b8",
-      "assetHash": "3d140279d3b8dd10737cbef11532a0cbac9990791ef85ea109680f79ca3ad5b2"
+      "hash": "f191918d234b7b76afe1597bd4a06c0712f63de07565339b190f81158100da36",
+      "assetHash": "495185df1e934ccdf4e8fe111b1341d8485d13d9091454fb8e53e1f2d43423d9"
     },
     "doodle-cozy-book": {
-      "hash": "a8c315ec516ef142d6818a22df23ecbcd4f2d3c24bc6c652c1ddc0426139a366",
-      "assetHash": "4cd1329973bee69dc52f52beb3c07aa47d16cb2b45842e564e539ebba5685d34"
+      "hash": "4f90e8da19932dec7d143e0e312c65ad2f0fe2f44d22042ca6f843c1caf59bc9",
+      "assetHash": "fb5d6f911e53ed5d60862b4e1c30518186675e375d7dd167d008452304984c69"
     },
     "doodle-cozy-cactus": {
-      "hash": "56a126005de3cfc4507dbbcc7d8e1ad9714390a571d9779fa5a61f9f542d8e00",
-      "assetHash": "42e06b89375a9d0647bc6606a36cedd7480077f0aa8e07d51e02e6c6d5cfaeb1"
+      "hash": "fd123e41aaa47571997d7ef29f195182e9776bda59df4a78195fbaf1af237e17",
+      "assetHash": "d60f70f75c7ac1647cbb411ecf7f6bf3901627dc81132d282bd50b6b5e852eda"
     },
     "doodle-cozy-candle": {
-      "hash": "c64f2edac7d0ccd3d3611c2867f02a75c597805f494a673e5b143bba939b5fd7",
-      "assetHash": "67bd6bf40a4f280e3dcd62a16305ba53ec19e9975118b163d87eeafdb7b45da5"
+      "hash": "e6f3e35a3eeb0c1378685cb8c90572c7276db39bb1a11ac262094400e341512e",
+      "assetHash": "9d93a7a96a3631ecf00a3a74ba189f32e1cb55db20facaf2ac98f759b5f2e040"
     },
     "doodle-cozy-cherries": {
-      "hash": "6d3818bb9b7085b625a201c8df10dab29cc26f3acd464abe8000b25fa1a636d7",
-      "assetHash": "174211d2a759d14eaf2ac377bc354a009c2d15b2305e88a7274a508071be3d85"
+      "hash": "4f1594f291f91d606400bee0666e777e6a6b2415d1782ea312109a7dc84c8a15",
+      "assetHash": "fad9615de2a5d829dd4488ec05770174926bc95afe3a8416b38311323679310e"
     },
     "doodle-cozy-cloud": {
-      "hash": "71a14451bcd60fb45163b66e49067c7d8b5d3b38c13e17f5c94b07786adf03cc",
-      "assetHash": "a5fb0d500163570720d3abd5495ea9b2f162a60b050e0f90b6cd67737ee4385b"
+      "hash": "493dd8e887e3b18ab9027a0e856a9262270084b8846570baa4c042b2e23642a4",
+      "assetHash": "1de2a1d67b82143f92c0696c54dbd1f40308b083a36155444a568ed6c1ba7540"
     },
     "doodle-cozy-cookie": {
-      "hash": "90bf003c7523f18fd8cbb538292281d08cfc4f5516b24c0456c5715050904348",
-      "assetHash": "cc4ac1017adbfffea6c9c60677dd1a30236a5dd5d839d10176a264f8bca6eec0"
+      "hash": "a7f7fd14d869fe9898e57d3af96a68bb7a2cfa2ddce635931d3fc79e5dc6c7c8",
+      "assetHash": "6c3dde63f38e9d52857e20277e478a813e92a744e0c07d560a7b8c09bb33c2df"
     },
     "doodle-cozy-cupcake": {
-      "hash": "cd36eedf90c98eaaf5c9832454b348d0a0f720434875f2c3607b42393dfa1d6f",
-      "assetHash": "0a25a1689917635c34589b4ee84873ccf2cafcd54cbda7832ff407dd57848718"
+      "hash": "243200fb40071a961150efda7fc0cd41a74ad9823acc474c05f88f5836f22940",
+      "assetHash": "31a4a9bc0c07f5d308d3c36d47f0b83a4ab9680deb5bc00f99b8eee3d66eabc9"
     },
     "doodle-cozy-donut": {
-      "hash": "dd68ee415c49692176a7cdd49bd16e6e011d36e5e9dd99040e3988ec652ca534",
-      "assetHash": "02dc256c820f74479ce4218a25a65492786d2eda641f7605a33a825254f0bb20"
+      "hash": "5b77c8fc2a35d21e982d52b1e8c832fd9b528d482606368ce7869b3ed4618857",
+      "assetHash": "4ae762a62bdf2580064d34df95986c2b3b365609bb41ef0aeca7b3ef59245ffc"
     },
     "doodle-cozy-envelope": {
-      "hash": "fffee0ac4a882f4776f0a52e38af05757f9ce5c63ca319591166208664133206",
-      "assetHash": "356f0f6c092bfb4e406eab7d5f7b718c76552216a4698f28993169d73fcbe273"
+      "hash": "ad1396d085e9fcf0db80d88bfc1badc0b7df64352c7ae89bb6e590c513d6dd08",
+      "assetHash": "01f34829b3011e5c6c4276229c1e10050e4e16c6e93035b20bb02131cd352249"
     },
     "doodle-cozy-ice-cream": {
-      "hash": "dc7ab58f2c967be23dde0d8fb7a591384621530cf0e75614c2a23bfa4b0032be",
-      "assetHash": "742a06694e2428fcfea40ec9f94949a457094c16a0850d46fad1b1bd50149c18"
+      "hash": "a7599e0f6ddb02fbb7191d1a88936be18c3222d304f67be326f3afc14cecd716",
+      "assetHash": "51a87856463edbec1677b2e6e419a4b8c1ea9ceb24da816ad09ed337a572263e"
     },
     "doodle-cozy-leaf": {
-      "hash": "d39903be39931348484812b61428cf241a76dafa661218b373ea8adf0bf7dc4d",
-      "assetHash": "59316165a952c2175eef3d862e203763b8283fe80a69deb3544adc578b407f8c"
+      "hash": "e1eff276daf66b018cb474659e42ea4a433575f4d43972601f64b7f552c69492",
+      "assetHash": "6825d2ff1aefb0f2e6e7c26982db53fd010a82f73740ad5ea27fe3fc97c5db02"
     },
     "doodle-cozy-moon": {
-      "hash": "421d0843b7c61879c7e7e2fe84bdde1f1b73088762b8899cfeca8829571844ff",
-      "assetHash": "3275370f590f539a6180567d6efa2e13183930d2d8b98865ad02d63bd282106c"
+      "hash": "4ebf4e05a7488f6c3dff377f818d5e493e1569bfea347f3d92022e75fca433fe",
+      "assetHash": "4865085b37982512dbe29329421807ffd48f1337debcd38ce5a9a3902cb75dec"
     },
     "doodle-cozy-mushroom": {
-      "hash": "d5eaf662be8f4585fbb112318fb3aa5cae53f6673915d9165e4d40caae5d9d79",
-      "assetHash": "3c576a874607f13661f27e68f0993853113ba6984eb8258781c1ce9540a9ade9"
+      "hash": "35555cfabca83401536bbdd860d6c409f6bf192864d39baab92e45b1f9edf5a7",
+      "assetHash": "5314ee56560fdadf30da9f8e7c271aac5c99caf6fd715859836f45f5a4021c74"
     },
     "doodle-cozy-pie": {
-      "hash": "977662aff8366bc22bc341f733344d282bacfbc19e1635a6f9963a0ccd58b38d",
-      "assetHash": "a11937194f5d84852ab932ce184c127ae277852e30c0b9e292ea5094d31d4a80"
+      "hash": "079628993cb514f8ec4d09b945ee732347234edf9a57c7d34aa084367f730370",
+      "assetHash": "d5f72d1a1dd8051db1bed87dd5db95c3d0c50fcf052b5d41a2188e446e848106"
     },
     "doodle-cozy-pumpkin": {
-      "hash": "35cbec352ed148d3c4106ef5336d7bc65493d6b0e11e3a1d0955e776ce6781b6",
-      "assetHash": "862a5ed82c1ae2f0629dfb4cf8a81c84efb8b0ba3d141ee8aa5ff3cb915338e7"
+      "hash": "cbc6c83ec71b99500566b2a22deee5170b44ca2fb78c95cff67e31b63ede6a49",
+      "assetHash": "157875ad2643ddf2c537257f66b56bfb851d1aa44d95cc787411cf612a4a42a1"
     },
     "doodle-cozy-rainbow": {
-      "hash": "a9798cd2c8e22901ec19f8959af9d4a753740645dfa645a42077703ea53b93f4",
-      "assetHash": "92fa9125d6242f913d95c25ee64f14db42195ba2de66ec9058204eb7a0af6ece"
+      "hash": "a90530ef04d608b1b3e79c8d98ffe2c0156c81dc3b14c1fee3f94457588b7f5b",
+      "assetHash": "2a6711b2a820aba77a0167b601bc9c1d0c3d8883b6bf22faf6f17acd541925bb"
     },
     "doodle-cozy-raindrop": {
-      "hash": "6ef46f298ec317fe02d9f4df109e763c0e5bd582031c8dfc74bdfb4bd704b20b",
-      "assetHash": "cdb137fe19e6bee69d737fb37a9255392305cf15b253830459d47108d555e729"
+      "hash": "fffce0ae195f112df42f836ee4b4aeab80646c493a53650ae554568c6587e267",
+      "assetHash": "0dcc18cfb7e18688a75a602b4105324527997024cad90686bec6e64ee1d4fab2"
     },
     "doodle-cozy-scarf": {
-      "hash": "413b2e9496b66ae812c70ae59cdd02a28ead36052f5f4b9075cb05fdcff0ae81",
-      "assetHash": "8732729e31843f586b6e1647a3fdc794fd8767f587d1579b709fa4e491ea211e"
+      "hash": "13887655a9ba84cada688f477aba8e99adc969f2316f95175d1f098fa1832496",
+      "assetHash": "1223a6743260192f2e27574f7f631944a29caa07e8424830f6f8481b9b441916"
     },
     "doodle-cozy-sprout": {
-      "hash": "cef3c47674df1718158c4001920f5a68374892855c38b1f393bc33be1691828d",
-      "assetHash": "79330e067bbfbc3057d624714e69953ddb978a160f3ceda747eceb953055a9ea"
+      "hash": "72e1b79866c0b45a3c538a467c134da513ba4ac377e7b29cfd84d50ab6785b6c",
+      "assetHash": "89aaf6d34510a5dc2055b63f54ee53a51bc7cdf676c7d326b7578fb8af42e92e"
     },
     "doodle-cozy-strawberry": {
-      "hash": "631731355873133e5c6cfc909147dfcd427c5a4456e5418f298952272ad5fe46",
-      "assetHash": "a16b2ff9680d11d16ce306840069cffdbc62e32aeaac2617fd4dc2332556d171"
+      "hash": "89cd98be751bf7abd50fd555cdb04a396d8b29939b59264c86d0c57bac21aee6",
+      "assetHash": "506b3521f68112995cbea7680de6d7ad9e475d49beff9bb44bce0a01f55aba37"
     },
     "doodle-cozy-sun": {
-      "hash": "4d3bb7a0dcfc12f480ab3a355dedb4736a63ee58309cda0b2251b9afe49b3c54",
-      "assetHash": "9a6d8eb70baef020e0cc1b1f7fde92edfeef9be30cd5a597bfbca31020f8bfe5"
+      "hash": "c5abb7fdbd9218005de9c12dbbf456d1c3ae10cebf5df11acd9411fc0ea35f3d",
+      "assetHash": "8b579f7be35bacac2451ef2ee136860b3a44c1c7b0381e1a8901326f1c34da98"
     },
     "doodle-cozy-teapot": {
-      "hash": "c2882cb6b002ba0234f245930d74b1721b7404c096cfa58b4dcce8319804de6f",
-      "assetHash": "8cd085bc531c1cc9a10b03136184016543f5e00aebc63c07d4654987d2ff629e"
+      "hash": "a305b10bd886a5477070e3c28a30c269e8f761a4ac9569935053ecc3feb9e3a8",
+      "assetHash": "9f0c92ce1d5e46aebb06a1c1b31e029b864d4455e636d76f18368b185189eae0"
     },
     "doodle-cozy-warm-mug": {
-      "hash": "9c2ae2c5c16accb7b20ef1e029e99801bfc19d9a5a3a734c177a790a1fdea3a5",
-      "assetHash": "3289d0dc205998d6d1b7d4ee6ccf74955b7b5cca12241c0a7e09d2a3b55d4bde"
+      "hash": "b48065910f63a5286eed7c2ef3dd594cd886012a6ccc91e1560e8240e71f9c1b",
+      "assetHash": "54ecfef6cc651ac34dad54f37dfdad60019e0701eabb6bf6af8154653824fc0b"
     },
     "doodle-cutout-basketball": {
-      "hash": "478a65f964dfeff8c2685868a131ebdf0569ae2eccade1351864d876000cd66e",
-      "assetHash": "9e51a14b5a9d3299696161f5ead9271ad805b6be69e57758050a3cba1f768e9d"
+      "hash": "3644238643215003eddcd9c6958407505232444ce623ee66afd988c5ee56a2f4",
+      "assetHash": "9ce4babe1ea737420bd9d7764e564b07c636651a67b659a7ba09228b915dd427"
     },
     "doodle-cutout-broken-heart": {
-      "hash": "6de494c675f9e83222086197f8cbe195129296792845f748c80614c1564a07ca",
-      "assetHash": "f465f4291ad098ddf5d4d8e8928c3d03a730a595349312351750817bc1572f75"
+      "hash": "7bee0fe2cdcf60a3f6c52e408e626e9c90bd84fff68c2f2788b1e544279b322b",
+      "assetHash": "3fed9b02e540e79a58a083198cd837348a0d380a4cc3f2f50d665cf5961545c7"
     },
     "doodle-cutout-burger": {
-      "hash": "c9fc67a358d13adc66be5f24b7360512a90505a17c5edfc1499ca0cda24baff7",
-      "assetHash": "07d4ddf9c65cb34538f1033f1c7a798e2ef942089b29d53c5175d6e8b0551d7b"
+      "hash": "28d655d4d70c25b40d9c7a3baf5af7b238fd034b912f5c2d371c9ef4f9b0316a",
+      "assetHash": "12cacae492e7b0a8ac27a2aa85df1f9d9f3e5ec8ee343bb8e068590f70be9d5a"
     },
     "doodle-cutout-camera": {
-      "hash": "0909453afd8ad54f58f752f6aa221497f348e43107d5727fe7ccab4d2afc0668",
-      "assetHash": "a4fdcf55506d4a7e52f1084f9d8c855ecf993cc0dd6a87bd361ca2d719c99024"
+      "hash": "9381feee5d3ca99de0a13cc2b934fa6f3daf8cedfb017fe88205fbd2926b8b3a",
+      "assetHash": "ca7aaccff5f0fbe322322372eb862c5579659b2e9137b77abfa4d0ac7c8270ff"
     },
     "doodle-cutout-cassette": {
-      "hash": "6a518a785b6188db30ba6ed2270c53216adbb4956a2a868f35610f73030f8a16",
-      "assetHash": "53b57df6fe5dcddfaa3e35576875fade04734ee2adecf5939e20af9f9ad7c066"
+      "hash": "c3d84c56aa8de951256617b47cdb4b419c8d80767a2ed5cd030bbcc54d068f8a",
+      "assetHash": "520d40bd1a49c0a75179756d503521d8f1b60ebfc8dc178cf8119cc09813e587"
     },
     "doodle-cutout-controller": {
-      "hash": "e4af3bd49b630a81b806f58fc6d8f5fdc41a7f52ada4dc03214334891c21e76e",
-      "assetHash": "1104b73044e73e1696fa204bdc3ca3d500eaaeb7df8af17026e6f6c44d0a5b21"
+      "hash": "feed778926e1f496d89dbad6fd4da562e4fef67d93d6c2625d72a9f266a603d2",
+      "assetHash": "8aa494cfe0f394f3a0a216b39215dfcd408cc7a785882eb634a19705314c3c25"
     },
     "doodle-cutout-crown": {
-      "hash": "55874d0bbb05344fe849da62becd5c98ec55a3074bb2c93ae2100acb17e8e413",
-      "assetHash": "50199d9a42c0485a9c63e269e7914271bfbd9a9b06bf2045acf430bd33845916"
+      "hash": "0a8e2ee89d98571c47611ef2b9e96bf6fa6fc7a4112e86ffaad4c659232b5828",
+      "assetHash": "82ab81d4e6654824e09f72573f5adeca9bb78f9e9d208338f1d435f4026d541e"
     },
     "doodle-cutout-eyeball": {
-      "hash": "d7f0ec091199259dd6e32b4568f0d78acddef6791f3b7fe3ea8b67b4b901e3eb",
-      "assetHash": "0cbbfc2c1812095ef9294dcc3e9ff0658350079dbdc74548a130c15b975a573c"
+      "hash": "a207563206d642d6ac93b945022591c4ff85d1e124889da96fc5bba5728c3046",
+      "assetHash": "f65bfae4038c5db08f37f82603c763d7e3551ecddca6b7f40027e603a963ebe1"
     },
     "doodle-cutout-finish-flag": {
-      "hash": "d286d42fbb59fe4711a52831c9f0cbad92f7e0618e9912c9539b602a1fcddd49",
-      "assetHash": "35935ab3dc13a5d812fea8d929af4f809c7ac9dde8de165836ced7048eeee32d"
+      "hash": "7e17b7e9430deae72f15ac0b16ceda23770aef7e73689417199a662ba91cf0dd",
+      "assetHash": "8b2d8f0218f34c320b8067fb8fca640d5870b243d372a98b7f1fd5d3fc015142"
     },
     "doodle-cutout-football": {
-      "hash": "795a157722d2fd345bc38df9d42a537bbc0d167cf12ae5a0e98c143d4607a465",
-      "assetHash": "8e38d9fe1baf87e73b5f874241d44635ae78b269058d14fa980233cc7e6e462d"
+      "hash": "578234c67c200d182392e126455ed1bc05497953511e44279b570af2f24f20b5",
+      "assetHash": "ed4df7a72079d4abf0a849f723c21acdaddf8783a87498b138d73a163def9dd6"
     },
     "doodle-cutout-ghost": {
-      "hash": "6b440aa1d1861860eee9a2a7601673666a2731862eb486834b22988275cf83dd",
-      "assetHash": "7eb41297890457adbb4b81c35cfb1177604f48ecbf16a3e29dec9f0981b45c97"
+      "hash": "eb29c0ba304642364255616b1c09697d0633c4c316fc2a045b14adb842aa55ce",
+      "assetHash": "e532b1c79f8dff73ec690052f82417f92cfd1f9019d75df7ec5d24c8ccd7f646"
     },
     "doodle-cutout-handheld": {
-      "hash": "0fb25e111d69a62f5af07af25a21ec7efb500390a6f413ee7aff0bba0d61aa88",
-      "assetHash": "dfbd6dc3029a2d0d16d04e7e0a18572c93a68bcfde0602b845d337a7f52541c1"
+      "hash": "e43d009f20d1cf429b0d6c2b4de7fd343c68e38136f89730b3f45cf133c14d45",
+      "assetHash": "22f77e01518134d723a618e500d4e91c52fa83c370e3f19d2dead0cc82e4814b"
     },
     "doodle-cutout-headphones": {
-      "hash": "1409001cd17fb5a8bd867e37f08899d8ba80ea3944b3ba897f5b4099ac45d38c",
-      "assetHash": "419d6bc14d996726416dc9f17452cff1254dd720750c089723856f005e9727ab"
+      "hash": "2a058aaea0f311ffe288e2f71dca7d314f65741915395e912c7193f783057a80",
+      "assetHash": "f564ab6d2dbe526fecb5908187f0196db9409219b63e701f428f460082ef6144"
     },
     "doodle-cutout-idea-bulb": {
-      "hash": "bbd91d8eead0d8b86ab154b857bdb8ba39ff75371b41cd9a91e4c0ef7574b184",
-      "assetHash": "6032875ffbd1211405ed11417cd5b62b327583e60ede1267e44edb4458037a56"
+      "hash": "296b77022c5d82da6eafc7eea93ee7d3f02efb825f1d05d6f7598f9279821bbd",
+      "assetHash": "ae96b82fb9dad51f30f0043c8f927014ef379f1ecaaaf07015504752a9aa3438"
     },
     "doodle-cutout-jersey": {
-      "hash": "4fa8ea35badf456822f81d72c0af79ccddcf95b06bdcc5a185ae1c103e754bae",
-      "assetHash": "c03833c9e4d799e68963a2b785334479f5f46f1d05184367367a1d3798d0261c"
+      "hash": "f1f0543137034134e470ce5b2f26fe2bb023e398c820c00d3535bf7a855b50d5",
+      "assetHash": "ad70a486d998cc2c012fe2d5141636c8ce02e9db6454222a42badeb33ed52346"
     },
     "doodle-cutout-joystick": {
-      "hash": "27605c242776fe19dc5a18e2357b5ee981a9ec36e10a8a7b1087959eb1e0be48",
-      "assetHash": "20b2695f70c2c2ec16988225bba843635fd7f859936779c176804ddcb6cce192"
+      "hash": "ff88675f44599ecce75f0fc297a8a8160a4a953908777eb2cd8acceb02a95918",
+      "assetHash": "4138db4c0bdde88f0df81b31797bc81cf29fc88d9dc0135c26fb08917b387670"
     },
     "doodle-cutout-keycap": {
-      "hash": "98271531d13bc8bb28f29dcd1c5f7469f7211c285d2ad5caac6e089a7f99096a",
-      "assetHash": "bf87363455c47f9ded2eab540d74cce4f5377c91a5d16fe97de822c873bd0aae"
+      "hash": "acb94d9e80aca34b4d6bb59eec38b518903964c3f05ede5850771b97dbd4fba8",
+      "assetHash": "fb282eba529965847cd9e5d74901233a014400cf9d506a07f3e947039c58c84b"
     },
     "doodle-cutout-microphone": {
-      "hash": "0ec7050f7d2a05f981f2dc3aa304031c22ff5443269ee5153121ed54ebc6ceda",
-      "assetHash": "40e8925c1e84dba2011eee534e41660cd3b4305b5b58be8f7ae80f58a1d064d2"
+      "hash": "1ba9973517d127bcfbc9769715f6dcbc00742e8ac66fe3272d4aede613c6072c",
+      "assetHash": "4532d9829c27d5f88b339166cd27f167372d617fba168cdd88041e80f91a76fc"
     },
     "doodle-cutout-monitor": {
-      "hash": "bb7eaefd01fb4c7b18d6a7d12e97c6e87204eaa185d2ee8d001c7bd54d177e43",
-      "assetHash": "6b8e3944bb985e778e47bdd4da39e5b7c86f74599ec37a1655bf9733c41a54ba"
+      "hash": "23e4e45d6452b8b41a57860748c28b39a52030ff1a2ce3c30e92bf8dc1ad7e84",
+      "assetHash": "510989fa4667a94b28477fdccd0575aa21bd1ea300c1dc87ba4647e981c155b2"
     },
     "doodle-cutout-peace": {
-      "hash": "eafd88027fdf34b06ce728bdc7be5e22083d0fa96302a1585f39756b4794bcff",
-      "assetHash": "c31542d5d7d27bca8146ff4ce6ee25ce8e7733820919a315aa10e70469e6817b"
+      "hash": "88c6c185a8701cc39b1baf1a3e28139269243a1e0bd6636c7b13e01d2cab15c0",
+      "assetHash": "a482999b1e8b9c0cb88ece078ad3d1b16b68643c9109062e0ae3244195b3ebb5"
     },
     "doodle-cutout-phone": {
-      "hash": "30df75efa2f6ee8a271174b98c6e6713314662a3da38a3dc72000b4c28386bae",
-      "assetHash": "036d494cdf05429c141380e4a5e1dc32905a8a9f2770937dbe5b054d79dfda1a"
+      "hash": "29f67116c76d17428f9a5056489284200cd561daab983cdaef209462f0c37d37",
+      "assetHash": "86074151d0f9732f31328ad52ec34cd03639e46ccbff9dad8e3a3f12658df830"
     },
     "doodle-cutout-pizza": {
-      "hash": "aefa1a2dc71a3298ffdbb5e477f9188410edfed779720017d7418fd812a328e3",
-      "assetHash": "ccb44872c5ae5239edef84ec88ed953dd0f64b242ac3a3ddc3d5c5a94a9080bb"
+      "hash": "94e5cb3ba5d33189099eff26af5b8d90ace6e765cd39f7f892d7da30843b9ec6",
+      "assetHash": "5ee7540d341601aec13f9eef3a6aedac4719c5bc0f1591cfa754416749d1d353"
     },
     "doodle-cutout-planet": {
-      "hash": "2d5ec03dd16f57d366e036af7a9193bb5a552f79268c8b4baaa1ee38c42efdc4",
-      "assetHash": "1a37a7faeabefc744490755dc804dcead2f34ae6d71f785f314e6e61554930d3"
+      "hash": "ffc788ff1328d9af7fcf6fe740615b4534aff3b5e6779002a4a04932738f3a58",
+      "assetHash": "96ebc9412958d87320cd27eef94e5dcd99f434347e86f00da648b442ae7666c5"
     },
     "doodle-cutout-pocket-heart": {
-      "hash": "23c6fd196942b6a3479e84d5f69005903e404f95b5c6a8f817de50b8422cdfc9",
-      "assetHash": "b8e9ce225b7d0408fa1c50e26c4250390d9306e5b458c5b6d09feadfa4a20f47"
+      "hash": "7f45b4025c7bec6299b8982d5e4b29886c491562a6513fbd21a1f3377d4de164",
+      "assetHash": "a32066506db453717a9e01a1aedd8e99ad007c35ed9179558c1594ec0cb97093"
     },
     "doodle-cutout-robot": {
-      "hash": "b141777aef528eaa0378be95eb19a2d612ebe5084cb5e557ec1a0d0258eb8882",
-      "assetHash": "5b6a7a56ed1eb92b7853c5b813132ac4572205a2dec14d50f7a22506ec69cf1b"
+      "hash": "9158c992b1314759ace3a369feff01abc8e9af2a1da890f9265dfeca2e0d30a6",
+      "assetHash": "2c2fa92970738d702c4821a21179b356f83b5c448bf249863cb0f6a4d1e07920"
     },
     "doodle-cutout-rocket": {
-      "hash": "974cee8c3f829df7053daca0f9a8fe37fb56fdf7c59fe700e6324b1cad1e762a",
-      "assetHash": "194eded8cde2773a4af54bb24446c42e94ba36ac687cdcfc03f1f1e5f712611a"
+      "hash": "72779c8212b8b4b9b30f325c84bc3079a497c23b82edc8da77cf1f087e5a2cdf",
+      "assetHash": "20a9677398cbe89865bde49c82520be265666e84518edd46b1c8d948d8770ae8"
     },
     "doodle-cutout-skateboard": {
-      "hash": "fd8826183bb40f70e310e3302a6dc878ae2b78d7b71f81bf23abcd0963294614",
-      "assetHash": "b53dcfd8e9e330a1fbcfabb406b84ec2073d0f10ce081c8e3f76e8fa10ab6547"
+      "hash": "b1a3e95dbab6179343758e20648c09525e7f598818ee84f7c105defd07242c6a",
+      "assetHash": "ebb1e5bd92eef8c85f0b80a22ea61743bac2f241b71d76c83eb7443f07b8f0ef"
     },
     "doodle-cutout-smiley": {
-      "hash": "9ea358313601a1d84b0ec558003f380a601fe6277332d42e3407ba92dcb02cfd",
-      "assetHash": "9479166783d9dbc171f1d4fbc1d2ca19cdba02fb7dec84d5cc61d7f6784ec082"
+      "hash": "66541dff5bc7b4c4a81bfdf71c51a2c61bd4a21cc78f49804e391c440451f3c9",
+      "assetHash": "35d9d4001bbd8fedf705867776a0bda7cae20f397a164c0c03f5a522d17933e5"
     },
     "doodle-cutout-sneaker": {
-      "hash": "6f14cd5ac30bfc0eb38283e86a18ce6e5a35f43642811421a03c339eebad7920",
-      "assetHash": "1bbe956dd1bf1ed4f4e0055e0ea1155278a97073d2d88b1a9fb1dc7c39b83ca7"
+      "hash": "860ccfe93a4fec0b0097ee1d47c1a253ccd57c4f391c033bb5494a423cde3e21",
+      "assetHash": "73a4a7f45c545ba2403bea18dae4a58056ef7a23791bbc84be182d786c4e20a2"
     },
     "doodle-cutout-spark-flame": {
-      "hash": "278ab428c8d1f6db1de7ca02963a85e11aa698bad35762c93af0844b9a5c830c",
-      "assetHash": "28b4f970dc25d9578c2fd43caf370d1fb2cdd1a5e5394193ae5c3a4c5f449048"
+      "hash": "55d5f2dcdda09eb5c15a5f8ac6cb28c1374afcde1cb6196c9da91ed46fbd7479",
+      "assetHash": "0d6df0da0c4204ba981551e40e155843efc93a1d2b5371eb826efc8c8ab875a0"
     },
     "doodle-cutout-thinking": {
-      "hash": "0661e08f1c0d8f5e1410da8e45bd5e247150ed1d797c49337e502e9aa96e6262",
-      "assetHash": "f301eb8c0070ca1f961f5ce679ddd713c0ec125230ef2d8c188a917d1ac8f1d3"
+      "hash": "0ca71d705f54483219d9773d7eb3b7c25b2875ebbae9e8e718791da5bf1cab63",
+      "assetHash": "695b52885435a10ea438db984869679d913851d03b742fe81958a08801fc3f26"
     },
     "doodle-cutout-thumbs-up": {
-      "hash": "7fdb2deb5e668ea6c03b9343bd754026626edd8f0215db93047c9cd38d6c6a90",
-      "assetHash": "62c686c6e9aa81567fa79678ea933fb995516685f6e7a3cd4cfefdeb293bf299"
+      "hash": "e237a94378466e1318a7baa450ae20bb6391b621bb7d6d953dd60adeb9c14ae8",
+      "assetHash": "d1bf4a7758edda45bb9e9ba39e9a595eec24ccdf169ac9e4f997ef7fb1223467"
     },
     "doodle-cutout-trophy": {
-      "hash": "bc922370ddfd619fc592408f62e22593a527a8c4831dbea65f12e696ef2969b2",
-      "assetHash": "42c1189a28164d830ec34ca2c005018cde0a3b537d7813b571f73ddd99d91db2"
+      "hash": "053e2ded37fcdc449354ec61063aac29afa768b6cd8fb297c307cecbbb2b446a",
+      "assetHash": "9b236f43dd3c928ee2530ddcb47448488aa476c3a311acd8981dbb3e76db295e"
     },
     "doodle-cutout-whistle": {
-      "hash": "594d2c1e40ac6036e56a5980a40bf58f7fb84348b227424b095c339d58ca1bcc",
-      "assetHash": "a3e291509eea6aa34c380c45de8f397c65f212299c1f7cc868a8594c63e726d9"
+      "hash": "e3577576d6ffb4c1edb2c820b1a1ea6f5261dee9aa9b259347ade77063f94080",
+      "assetHash": "241360b16e9f57b387e816eabef91418cb2ed8f694c9628ddc7e49846ae8efbb"
     },
     "doodle-line-arrow-pair": {
-      "hash": "134c011c6b1dba6c7fcfc270fdbbf0b4225f80455641e6714bee4dd9c2a7b47c",
-      "assetHash": "e72cbd304353924a12781b36942de0b5ca66773b9948b84c3ab4d5a83bd2190f"
+      "hash": "5a8041c7bacb0e0300a6daa694ec5885f85442bc17181f76626a826d6c635843",
+      "assetHash": "727f01610a67f904540699fd53ed0b9e02b99c2140aef1d4f02b3bdc75f08ae9"
     },
     "doodle-line-asterisk": {
-      "hash": "5d83e825f7d35f55b9d8b8d56cf0c0694d81ce3811b64384ba552add11de8377",
-      "assetHash": "1c15678b544300d065935ff147ba851cf75724df0efed62a523f0109c2622821"
+      "hash": "c8c2fa689fbb31508718fa685524a4a3a0b13d01a2ab1457d9a63941deed5a5c",
+      "assetHash": "2403571ee7ff871353c4dc32cdaae800f8c7e3d0c6443eaf40f6795454e9bf0c"
     },
     "doodle-line-bounce-arrow": {
-      "hash": "e7859a1adfd1e7fc27fe52d403a9cd512219dbe3712d93ebab7d07107f83b0a0",
-      "assetHash": "c40e554d43c6fa93bdd1c942d4c7f815b602582ad93faed955e32adc8d7d7a87"
+      "hash": "20e5ee6e490296928d3bfb2172d39221c8bc6a0a2b0791f9d1127ffa37532ab1",
+      "assetHash": "9d46b910de2a233e45655ba14637eff6e07bf4b1b8e11ec1fbd6876452b52fd9"
     },
     "doodle-line-bracket-pair": {
-      "hash": "7ee8d7cb5e468e7a9702551941c9e8fab541fd273cf3ab113a03ffd862066d26",
-      "assetHash": "340e654cedbcb588e8d011290eaf77356fae13619062ba961b643dde687d4ab2"
+      "hash": "8e4ebc0b6277b2a8dfce55366f79549d1d028c36094b51678cdf180aad7a7cb2",
+      "assetHash": "b1af83d8104b7cb22e20d73ddd3fc08f81ed18548ce61cfd5b8840edf9ab5477"
     },
     "doodle-line-circle-callout": {
-      "hash": "9c27f0ab4dc212c14997655b0d50f925fdded7998bcca1d9700494ed76e23faf",
-      "assetHash": "f6e0838daa1f3459ef7c3335d47bb839841646cc1f2e06c9698bb3bd0c7f0241"
+      "hash": "6d5f66e2d9e4ee7b5f8ee3c311918ce6ec52926ca731a8cec3f3b268ce9ef9a3",
+      "assetHash": "f32e2e0962b2740a4d1bbe0c201773c29ca29ce5dc0aeef4867a5f2ec42bc88c"
     },
     "doodle-line-cloud-frame": {
-      "hash": "1e2ae61933e7504da878852a9ad7bd81693a9c2e4788609bed128ed255e9f49d",
-      "assetHash": "63daebdaba4566ece059f19e3d6252720b8d4c437be7dcdd1a6551b79d48be47"
+      "hash": "bc8a1120d55a76c16cb4325b3fea3726653269991b578edb64580dce2963a493",
+      "assetHash": "08e2f24a00b76d53e94ba122113784a2ee2b8ee3eb8e7b46d51a22c9ff01a313"
     },
     "doodle-line-corner-marks": {
-      "hash": "ad539c753defbc83191f84c8a4c5504cb569afdb0409e2b1130b2000d793d5af",
-      "assetHash": "a412165d3b8c6b65e62eb12b036392870c7124eaa95d980dc6dc218266e202ba"
+      "hash": "71a653ec99896974bc088081e093e6acac87c17f3a16f41fa3a95d97f985375d",
+      "assetHash": "a26055ef2475b33645bd4a0d5f93118c7257c7e010d8bf05f940e2289ac94612"
     },
     "doodle-line-curly-arrow": {
-      "hash": "5a569c0c10151994190f23c8f2cb506d6ec0708e4fe72de4aa5c9138deda26e9",
-      "assetHash": "80056aa5bcd8a1f5d6c439a64e81ce99b78373c4900e7b5c37457ce6d1e1910c"
+      "hash": "b426d7d0d86d982a21e316eeede4ed0d86d2bc3fa41b04ed219566e9de3563e9",
+      "assetHash": "82d51c6c8fd16ce0035e9736afffae0ae96a8ae2bb19c1d838256a15f9cc79b0"
     },
     "doodle-line-dashed-route": {
-      "hash": "d9ac9f128a0980a71131338e3ce85d1d72e9ed0af10683a740eb3723d6c7d330",
-      "assetHash": "3e04b75f7f7f3a01225aabecb83a96b07da92caf4a4101a3f874d9291b2039e3"
+      "hash": "c207068a57b7952f999248f57eeefed681ffc0696c61833ca4b4e9a8b2dfe657",
+      "assetHash": "83033e7b2f7940d91113577330de1e213e5e46079cf76be20ff46ee3a9be0830"
     },
     "doodle-line-double-ring": {
-      "hash": "260d9e82f06d8f872bfcbb82bb7c9b1716c93bccf3c1bda33b57871c016384c8",
-      "assetHash": "9422a94b2ad1402b4463b4c59edd81d208e85e987272f12c4a6be70652c54328"
+      "hash": "acf0f977d3773148ac43519e2493290635d569804a22583ccf02b62ccc13ea74",
+      "assetHash": "89cb687c1a3f2c6e2639400356efca6517007a3962f2828f05ba56bb9b785ec8"
     },
     "doodle-line-double-under": {
-      "hash": "2bc5a93532a49114e2821009aabcdeb1c2006cdfcb7eeda0561418281f2f5f29",
-      "assetHash": "db7be99f15b5ce349b5f786137b96179a10318996f5d5cfe953dc8ed378a6f14"
+      "hash": "1e947b0ab789af9b16e9c0282ae271262a50b9565736f5c8e4a07276e9c7f424",
+      "assetHash": "eddd80dc83b99414a1cf66e06cb9b3afa1cc418154803342a0177e2120a11f0d"
     },
     "doodle-line-focus-oval": {
-      "hash": "5fac51062d05d252b6e51636b5359302ca624104a187eef4c79d42a307cde794",
-      "assetHash": "9fe1a878346f986827e6de9b416e23071db83eb7ecff380aa6f7402dd9e53781"
+      "hash": "c2b9997b0d839f2197abfc678fad11b9ffb45e2cdc5e29f1af325c22c67f2e8f",
+      "assetHash": "e9184dc248c30f4c4f9431406234ed90d59279720b41043f427879f300560701"
     },
     "doodle-line-half-moon": {
-      "hash": "04be4c22386986a100834f7c3460e96aa68d58b8372b0d19a41e48234fcdc81a",
-      "assetHash": "d38d9b85b40921673112fbd50ae25ac6840bfc9e702368c73d4345c2389cedf8"
+      "hash": "972a7f7897b6d8cb4bb07800465b93302ac6b7f9157729acc6458ad5e186f2b4",
+      "assetHash": "060f262cf5be10e7c2776011836d59c150dd904591e70203e1a82c8c1b959fa6"
     },
     "doodle-line-heart-loop": {
-      "hash": "0f5d16f6962b74283547fecdb4f0312e9346abbd89343567b157f59f285793b7",
-      "assetHash": "a8e6883f38aadc425723110cb275a93d0fb995766c68d40be71028a202d11736"
+      "hash": "0573cabf0cbbfbba218753c2655cfae469f991c1930d3c1c59bc249460af55a3",
+      "assetHash": "705874eeb6ebfaef524497d3359b3197c3dbc9407022bd771c51eea6ce4ff89d"
     },
     "doodle-line-loop-knot": {
-      "hash": "f3ab0890473486199e8e6f2c418bcaf0f9c83dce6c83d5d417d00505100bc37f",
-      "assetHash": "9d9029ef8e721e12b18809644e4c5330b16d274499774a079ef6cb2ef698d304"
+      "hash": "eea68ef0fd8246ffab22dcf952e94bbbdfbc9e390f3ae4302e46dbd44206828a",
+      "assetHash": "a3d92dfc87069bb9f308c20686c99ef210e7d12a81fece8a612525a17810af45"
     },
     "doodle-line-loop-pointer": {
-      "hash": "3df934e101138651b0f6d10fcc18fb665f21fafc49042927f15d980a7d964466",
-      "assetHash": "6fe4baa011ca2f6967e593a71bebf75cda0dcb8d309c66ec8bb8fd60157945ef"
+      "hash": "84e865bd3480a6b55dce4a6ec50974fd91f30065e7626370600bed1679142d37",
+      "assetHash": "b89f2473efcd067a5c9b2fc0303af3fccab5c2bd4b65ee97f224bb1c074948a2"
     },
     "doodle-line-open-box": {
-      "hash": "36380710cc5273fc2de7b796069961f0b3f02bd46a3e773a68468ed121d43f8f",
-      "assetHash": "7056cd3f15515b7b5dbc1b22df5f24394d0aa9bf1e0ee5260176a7df1b99c807"
+      "hash": "87b45b22a86ba4d60d07f99d50f60400684311c55c5b9a6e738e12b40efe211f",
+      "assetHash": "aab53ca908b384f7186fed806f0fddd1f599d597b1c8d352e875a9b56ae6824e"
     },
     "doodle-line-scribble-bar": {
-      "hash": "6b5d5649755bebc8789674752e92fb8c60cfe43c74158f713de6b89abb2a0687",
-      "assetHash": "22f542e5d7a574e0dd6ef82c6da699ba2ad866eb483f65325b7ff556753336a7"
+      "hash": "fd5ea8f216c44b7d80fb7c996142758448f30d23582230d3daaf76340db59e14",
+      "assetHash": "c61553da1c39de7254c6d5c3ba85855df6df0ea61ace7e186455c4f650b66a76"
     },
     "doodle-line-sound-waves": {
-      "hash": "e43a1c3a739e9f8cae045eb017dd5ee79f82e110b58098834d2c935840341bcf",
-      "assetHash": "7b94f92676f6388dfe787b6a6a8126e22061f800f6e4c640462ed9f81a016e32"
+      "hash": "61c425fc3f86e860bf965604af0951e087012741d8a958a96183d57a20ea0aea",
+      "assetHash": "549bdbbf6ff9285056de53da56c2830efafd5b007b40a0a30a484cad5790fe8e"
     },
     "doodle-line-speed-lines": {
-      "hash": "2ddf9c0ae2044ea3007b71e98221079b2a82c5c70b9601d3dbc31ede917a7cc7",
-      "assetHash": "b0de490f3b02ef639567d8d7ba4c6b180b66def19840771c018341294e66df89"
+      "hash": "8ec43302aff1e4daff61d2df4759a73755598d81ebd4161d44742a1832f38fe6",
+      "assetHash": "fa1293e4d4c121ed8018f09867ba30cf13277e859043bb93548c4031fbeb0879"
     },
     "doodle-line-spiral": {
-      "hash": "4ce544d8b3b1f2aeb176cff533a759f23edea3cd361570abf9a9d24fb3cfe3d0",
-      "assetHash": "1fbcb2206a6a933609fa630a4cd5e818434fbe3a65ac2edea779588f98b745e0"
+      "hash": "1748a5e61732611eccb0db98f004dca4e1dbe4545b8d60e210d553ab2fda3dcb",
+      "assetHash": "16d228bca33ddbe0671b577af2b68a91fa75cd5c6913bb98bd223e6a7e7bcfc0"
     },
     "doodle-line-squiggle": {
-      "hash": "cf5b0a42aadafbfafd08f294ad7677faa0cb3d6aeb9304a080d2aa2113e0c786",
-      "assetHash": "4b17f8f27c6b3a87de6aa790dd7eb719f925c1f76f92b6f5ec60a038b7722171"
+      "hash": "22e752b92dce4a5e600ce142efc144983ac0397782e00a145c450a7e4bda41be",
+      "assetHash": "b6be627e557596d4e8975dc785f21974d4d32694500e69082f9ebe6df899dbac"
     },
     "doodle-line-swash": {
-      "hash": "99b850263cbd8036a9fb357735049d009b7f14c7b2854259febd066feed02269",
-      "assetHash": "84193a0e5ca4cd5b0574d6f7195497fc1819af1aaf2c416f037350f6469d330f"
+      "hash": "c7059de47400b797198093b890ce72d0dc3ba7c753c0be17626d87e5436b3b72",
+      "assetHash": "9f4ee45e64d9544c91e14d727e4f88633a1b188838b535eb7163e4cbc013933d"
     },
     "doodle-line-swoop-arrow": {
-      "hash": "b93acba53d3948fe9427edb16370c8e9f0342b6daf62652a420a8d59d86785da",
-      "assetHash": "71d9fe98cd06ff1042fc72546d402e14bf2f5a3fa5296f57544df488d7aac39e"
+      "hash": "cd5e927f54e727b6c86d4f87f6e24a267cceb7fed2a176984150e0644fbf6f7b",
+      "assetHash": "5467de8d85cdba1432f779cd0a463bc8e02ee91d6a6f891dc9ed4d4ec91cf676"
     },
     "doodle-line-u-turn": {
-      "hash": "8d3f89ba3a2886880b926e7003ae62dcff48af5d53212239ce7c88af51f4c0f6",
-      "assetHash": "c2f8ea590c636e7c46f3f4f6f088012763210d1c2ce115f4b26935d2985ac817"
+      "hash": "50353078089e93f4f2d81fc189cbab2f6434294a2cff38e774561930789384f8",
+      "assetHash": "7a6b6ee7e8c9bf69e9f05d7e10ecba1b6b6c4770b676195fd13df0845119be97"
     },
     "doodle-line-wavy-under": {
-      "hash": "b03598f4fb3fb8838d4b35472882285b31e20e24232e95fe2add86699981d62a",
-      "assetHash": "e6bf549bc9b0b2d1b6a708bd6c21083728dc131935dc0db69304356628442ed7"
+      "hash": "3f7e561fd6fd58b1af972a602f08e6ee67299c5afc6a3861a6e173916fe42331",
+      "assetHash": "21dcacbf60e61db5afc8631342b07d502695a316f5e817c25ba850f034d855a9"
     },
     "doodle-line-zigzag": {
-      "hash": "75f2a7567df8f126436d84d143eae5140bf38d5585efda5782906fbc7b58c799",
-      "assetHash": "e75db18674085c3444c51af8bc36c26ee1efa2f289daa22949015acd17fae8cb"
+      "hash": "bb7ed3f613f57b805c1d4f274a48cddc2261d1831a1b7ab477a866d149b5c2b8",
+      "assetHash": "dbffad8dd60780eeb8d133a2cfa9cc2260c316c8dbb9c35c70d1a10acabd6c2a"
     },
     "doodle-pixel-battery": {
-      "hash": "cb5980286d58c98599957c41449ddca4591ab13248e06a06aa47d6ac32458c7f",
-      "assetHash": "c16fb9577d229defe3244e230909fef46f2e1e30d9662c83a183bff42bc5c508"
+      "hash": "2eae8c03067659cdc060eff9bedc1cfc1ca4d6aaa25619f48dffc5a5fd64148f",
+      "assetHash": "03a7097089eb86616cffbaa77851ebdca6a37f45c913e0816641d78a6781fd60"
     },
     "doodle-pixel-bell": {
-      "hash": "c57546e0f5327a94fad9cf2ac83aee0917c939bf4f78cd6f393c630974d4368e",
-      "assetHash": "947e4c135fd60804e09b16e4c753f22b157ce3a26a4ade85aa3648588f8cb671"
+      "hash": "a5f115499c93f72e195924020cf96348c6feb2b131b1b362d220720431544d01",
+      "assetHash": "e1f7a5688e578ddd45e000ad073aba2616fad970d59c5a5cabc5170b69004b40"
     },
     "doodle-pixel-bolt": {
-      "hash": "af216c7454d382ab43aafe09bd5e7ec2625cc6e997a774c60691035248b88b8c",
-      "assetHash": "b4184765920f0a17b3d84f5ac4e5953b1a21b43a8d32f8c99e11d9cf5c754249"
+      "hash": "52f89d3ea352a1a57384dc46b0e78a8f078543656d7b085480513b70aae2a157",
+      "assetHash": "0a39e33782497458986a598980addd0f357830c08747c34d0efe3b39caefdefc"
     },
     "doodle-pixel-bubble": {
-      "hash": "e58674e6e7f8f5b91ace9e0f11df00b4c11f8a5a0c4161ceec3394faea47abd9",
-      "assetHash": "f69d86b3d7909a1812edd7a16ab400e01a2ae599fa82386d119de34127fc218b"
+      "hash": "39fb06d0534e83336723e75c9e541152542cd969fe8ec6111f505f0138cc7848",
+      "assetHash": "7de7addfe6d7c68846baccdd28469aced5eba94021adfc34c3242059523dae6b"
     },
     "doodle-pixel-bulb": {
-      "hash": "0a35a249873bf35be9c7bf29ffe4ace050a9fd504454132e11413ce5f2ca3aee",
-      "assetHash": "ba4398d51007d4fa35e0a19075ac6f0a02c969465e2357dce35b553ae4e9bcab"
+      "hash": "e9299b3850ed74d2f2756b7a9996417aa7905d44a3c9a365646b1f3435c80555",
+      "assetHash": "760ff757827658ee626054d985afcf4e109cd63eeb88e57697d41a740ac0b413"
     },
     "doodle-pixel-cat": {
-      "hash": "eb9ccf75be8be83027a48e8d283194ba14f7d1fc6334e558ebe711e7a0e1ad60",
-      "assetHash": "6c379f22e3bb44a7588af46e82fb12ba9ce0ac8a75bd8d4a97a2c10b2ee3e37d"
+      "hash": "201ecf27d441a3f4bafd68f666a0b041c166ba0fed27f2b2f7eba993acb8e820",
+      "assetHash": "9d54abb9bb7a5fa666f5220735ba5ac258c3f807ce226bc5950ee46f8a2e8736"
     },
     "doodle-pixel-clock": {
-      "hash": "e97d3771672a83f2fdbad9d0bcdbcc7feb526e95100ee57ea062f201a6682323",
-      "assetHash": "1ee7ebed8993f67e3fce029bbefee4d44b86819c3591ba4a527b23108930d281"
+      "hash": "d3906921ef7efc7c773b32dd260d99defeb6ab9b44e3686a255626fd5ae2bb08",
+      "assetHash": "8aa5d4e5269547469404cd1a396504288ac7eb0786ce7b0d24f03ce53961daad"
     },
     "doodle-pixel-coin": {
-      "hash": "56816117e79d2941a8a1aeb9e55011c3afc0357265121e52868c12561d1d59ef",
-      "assetHash": "e264016d364e1d30be9a173da948891ba660805f95d323c4704ed9b3b7043ec2"
+      "hash": "a26b173b52c5425e1a270957d8ca2bf09fca5c3fcaf71c94a8485c1713df3938",
+      "assetHash": "1e3447e7e606ac40ba6de00a2203624bbd924ea72795050366c1f692d6a343ae"
     },
     "doodle-pixel-crown": {
-      "hash": "c9f141cd32f7ee151083ab2bb92e897f7aa3c9d79cf5aee35ad5104258f9b2a0",
-      "assetHash": "24caeab4bb001a4be0123bd732ed48d09a65c88b9d7132107abb2f8508e0373a"
+      "hash": "ccf23e67793dcc16ac7f3f55e7c144a6a2bee4b28e6e2cece0ea707cfcd14b73",
+      "assetHash": "498143151e7dbcec0aca7183fa4868f76255caea54a2ffb377ecfad4e50d6a83"
     },
     "doodle-pixel-flame": {
-      "hash": "35ef3d6391e8aa42a62188179c146da42172e08ac8745a4688b009d0a846c9a2",
-      "assetHash": "78793ba06d203f3bb2bfc36ea72b7eeee965c8bb8250a200bd0c58a02f3589e1"
+      "hash": "6e516feb856b71286e4de0b290003019f8f57fd42bc0c61e4d1a369098b0e904",
+      "assetHash": "32f1f306bbf853a4186f39033311791bc34b8151bd4279f2e6a18671fc6487cb"
     },
     "doodle-pixel-gem": {
-      "hash": "7c85904c2b57eaf9a000f71e128dc5c99373da78c94ac301eb792e0ff20dfa65",
-      "assetHash": "c63c3a6e22409443d5d7b673352cf6d195898d3e8c26c092e99b3cf4c8bc03ba"
+      "hash": "4e9fb2359e5c02672d2c95f2e78687db30e352ed9c40d58bdfca89bddbb089a3",
+      "assetHash": "f973234423776e3ec4fd892942f767e27f55cab5b0b842b13cfcbb843eddc402"
     },
     "doodle-pixel-heart": {
-      "hash": "525c5ad3d669dc61c81972343834a8caad4eb7120b98cdfabf9454538e29ff0d",
-      "assetHash": "5f5f48e7d27c680956a4c46fe0162261fb6dbae84f3a2cdef05cdb7a1ad5a0d5"
+      "hash": "f0179f494b48faefa8c8df9227d87c054ba20a0f1cc823311e01494ceff0f08c",
+      "assetHash": "ace88f5288a0449591746a1a13b8d4b1f596f6353ed510411725de9b6892bf5e"
     },
     "doodle-pixel-hourglass": {
-      "hash": "c4e4fb0b03c71974281f2f0d4a3f7aaca20143614084f6749034f4a6813dcd2a",
-      "assetHash": "8134e6bcaa281558a408288d25f665a9678c3b7831851e30e984b40688f1c3e3"
+      "hash": "2c41ee311263f1589be0ddb5ebffc6ca4cc790d25c52b1139857253d885108e2",
+      "assetHash": "36e283f75dcc1e4a702ab84558cc8251c6e5a0830869bfcc6d28c6590fb02aec"
     },
     "doodle-pixel-key": {
-      "hash": "0f42c8af9c6cf52cff572f6c5ae4ce3f396cab9963400f732134333c2eb0fb5f",
-      "assetHash": "6794ad516dbf734a46fbe26c0a4a5f6848a2ca5aca6d4c2c3c2c8b2acbce7406"
+      "hash": "f268dba1ad14e7f9e085abfe5c901ba3702d66d6f3fa87a878a0c731f422d5b2",
+      "assetHash": "5e9ad5b9af45c15316f74e5bfab50151ff212c499a51af4b095cb2169e09df12"
     },
     "doodle-pixel-mail": {
-      "hash": "c511cc1bfe391c6d534d9f24686bc07905ca2eb59dfc2d292ce8038320bd4729",
-      "assetHash": "f9d7c137b308869764b573ba5df67246a31ba429376b43935f8af2be409eb5ff"
+      "hash": "9770f9f2e1e113338858de426dfdd66c4e395006a2a8b18c981308f11c2805cc",
+      "assetHash": "a4f31a1961345d9ea1067b6d2563733523dce455626b7b1a488888eb2a31a039"
     },
     "doodle-pixel-note": {
-      "hash": "7789cd1f332241567f9957903bb230dd44bc47d0318f160e6ac046996e4f2153",
-      "assetHash": "bce21735faa52279682f289ab8402790192ad18efabdd62af93c6a102552fee9"
+      "hash": "5177355d9424842fc400efafd8e3b5694986558716da7c8b95264cc15afc8e9b",
+      "assetHash": "8570b57fad3ad72f58f4e416b6fd4496253b286445b5381f8dcd2dd8ef95c5cd"
     },
     "doodle-pixel-pointer": {
-      "hash": "9c96411f797ba5fa8bc0ca4649abe0eddc6453b7a3d72ded9f6916d0ae121fc4",
-      "assetHash": "ac1976652b8bca4221cc3a389637e3caf6c4ee8420b84fec23180f398720894d"
+      "hash": "b446223ba88059cdc4d823b653a1db2e9d7b23ce32e3e59eb77d27fb5fc195e1",
+      "assetHash": "4ca6c60cd074eeafbc703363a20490e5a9551bb30257caf307cf5dbec87b71d2"
     },
     "doodle-pixel-potion": {
-      "hash": "78bc1259c683493fb71356d89fab2d2f56eab75f258e040049d58f88ec5b33f6",
-      "assetHash": "59b37bb673d75e9da362a869f3b79ab23018f788af93327939d77e38f7d9c371"
+      "hash": "a74e3a6dc63e558a037c702936a4fca63a3ddf047a524613ce28b0cd7470282f",
+      "assetHash": "4c2878ff6a99dff4de57ea1d90f82c551cc697abbc4394b19e89dfcb68b66882"
     },
     "doodle-pixel-save-disc": {
-      "hash": "14dd4c237b0b7715ed5c08afa120e8448603f7ef4b7d9096ccec74af1331500f",
-      "assetHash": "0b74d9186d66a5833c9f3da9a127e1b85e44e4ac6fab69138972e0fa2bf1e20d"
+      "hash": "3a6ad6786f47a0b34cf7db902f61aeaf402283aaa1ae41fc27e7d0e135c18465",
+      "assetHash": "f53e55335fe29ef2bab6f092e72975cf0b195ab7f0a0a475e1822518c81c22fc"
     },
     "doodle-pixel-sparkle": {
-      "hash": "9aea0f4a9979ed346e418cd71048bc332fdea33073a96230f0cd32971321e007",
-      "assetHash": "efa375beb6561a9f43db198c86a2c100cdecf8449ff40d327ac5b739dbebf0b8"
+      "hash": "e56dcb946d215f76bacdedec98ab5c42bc654f2ced38a3db03dc917b90fdf738",
+      "assetHash": "24566a889a149abdac31916afd0a6804dd9228c746900b2fc0e3c5c97acc11e4"
     },
     "doodle-pixel-star": {
-      "hash": "f8a252cc25c6ed905b7cdee329cab65658fc9246360b4727e54cc4a5d5034521",
-      "assetHash": "14c6a90ce8c0588669e6cf8df74173fc3098bd434b11a204b4dc517c3c30e3d8"
+      "hash": "4b9be8fdbf86ed66e52249493c99140c7e6fac7ca6500dd40649f4da2703e890",
+      "assetHash": "70e23cee0c0e183bb26ec57cd27bf57bfc4d39c7eb932fe267945687572e796d"
     },
     "doodle-pixel-sword": {
-      "hash": "5492970c93a97122114f3db16e95616c614ec6daae03bbf94f8deb2ea3d0c122",
-      "assetHash": "99a84506b06c0dce14a57418a0d831bd1128fbd1b72f8d5fb3f403b00d070e0b"
+      "hash": "45dac80b0b920ad69c72b6b1d7607569c5565abb744f6b2d1e09d786a87132db",
+      "assetHash": "51ec1ca2408476b9bdf73b942925fa454a33fa12cae55bb31c80e6acc01a33f6"
     },
     "doodle-pixel-trophy": {
-      "hash": "3c9318acdee4a138f288fb615cde0dc0b74de6396a1bf3dad0983e5dc45d20a2",
-      "assetHash": "dcbed63828701f82d49a3931eb0ef236aab2ff68c014f11fc7af5d522dd566c4"
+      "hash": "386d114c3873143964c613292e208f4c60c4842e376e83a5f0093c907b1f961b",
+      "assetHash": "779f38794d6bf5ce9a4e35f1e748aecfd0096fa93baa83353602e5f110d5310b"
     },
     "doodle-word-arrow-sign": {
-      "hash": "cfbcbf910820c2bbe1839260cf27ea8b88e5a6f03d2f2ba152b1cd032d348331",
-      "assetHash": "8b2d99afb7032a41eb7000e06183ba6338e019caa21bd5cc678fc92b4438cd67"
+      "hash": "9ecf1f9476a6cf5bedbe96bc366b027fbaefbb5d959ee66e4b135f1e65485447",
+      "assetHash": "96609a7325465712e47f02765d7fce9acf9f529cdee5b6d2a879aa25775efa8d"
     },
     "doodle-word-burst": {
-      "hash": "6539d6ebccd3b3675ef6ae2c27d86a5498a45e4451baf2f336fdcc9f74a1eecb",
-      "assetHash": "ec6d32672da708a5ca6aa072e6495819a666d907289619c21da70f9acb83d011"
+      "hash": "4a023d4e0e625bc22b5f9df3c7e7fb1d8be7b6b288bbf7ff2f838283ee5f9436",
+      "assetHash": "66c888b80f5be8792262395090b77d779079369fd93ed0e550f339bbf807057f"
     },
     "doodle-word-hang-tag": {
-      "hash": "57b8c19e34d8f69f34f6bb27009b3da7e9e35f73d87cea685f854c5b19818275",
-      "assetHash": "a5fc3d56576fb8e09c7428dc9f0c7284e86063faa4e36f84522b7cd4ef0b55ce"
+      "hash": "df403e465bb04ce02606e975faf574ab9337d66b8b0516a39564f84a957e52aa",
+      "assetHash": "d1f2f6aaae1b214b334c9204cee4d1e82ce0f2a597913fff1c1c1aae4bbe3da3"
     },
     "doodle-word-heart-badge": {
-      "hash": "e8f159e333483657709cebb975690164ee35ec96d41e7a15ad1f9cb09252fac8",
-      "assetHash": "7f73f05925452609f696491e73339d1b1673e8c83cc26f2e4b488076392b265c"
+      "hash": "bb7afd0aa1ff96bcacee363931edc0517eed76360ffd823b756450a05206e3c2",
+      "assetHash": "73c5768c517562aa47c1083296e5a07de41990ca92cefbb9400225bff2924bf1"
     },
     "doodle-word-level-tag": {
-      "hash": "e3388b7eac5a10fb3dd8da6f6891f36ec0f4d791d6e1a92216225115ab5b8a8c",
-      "assetHash": "74e1f0081d5cd491c3f6ddacf3b062b5d0c1f98f728319d349ae23c7722dfb4a"
+      "hash": "0b63d6fc971980fbb37cb738801cfba928500ec54fa3c85d2556da3e5283716c",
+      "assetHash": "41fde66aa3a81b2bb0a96a40abad63dca3a9c86972629cf99275a47a9024496c"
     },
     "doodle-word-oval-stamp": {
-      "hash": "fbb30c7f1f6ca9c9a757c9ffe19a79eb24fb9b847dd5fe9197d21c31d4ffdfb0",
-      "assetHash": "ff2edca11ed312b7bd98cf204cf721ad67a88925dd36fdb9a4079f4e2cede133"
+      "hash": "191e0cf74d9e0f3dfcdd06c2e2ac96737583b9957ad988772d62e1768ea8d0cb",
+      "assetHash": "726e370e14bbd9541c02e8724b84652a1866cf345205604b281803a2ec53af95"
     },
     "doodle-word-question-puff": {
-      "hash": "3a5cd48335772dbf04d632d4799889b8122c83434d5bd042c39b431e955403cd",
-      "assetHash": "5e79f0751900ad574023588ec20d5cd7fe396d0d17fabd21b598502c518115b9"
+      "hash": "14d161476b2378319ce2cfb1cd6c80692133ad768802f962009772d5ec6df206",
+      "assetHash": "8a6947c4b3e2667241ac94b284e8f9ec335b2f187114a6be84784c754b948417"
     },
     "doodle-word-ribbon": {
-      "hash": "3cbf12322a89df3f64a8ba7d948256244824be55c38ed833744f0e0a3a367a3f",
-      "assetHash": "54c03ff26a733e18ccfafc51ad8e8a81eb32461af6311fce16ae5855a2f44af9"
+      "hash": "fda05f3719253f8af13b3f00f0cda44f31f83c46835acf6458c32eff77b041d6",
+      "assetHash": "846861b98c66380c17a2a9d8e8418e895b7b1d0bc10630894b5a51ef9cd46315"
     },
     "doodle-word-seal": {
-      "hash": "a6abbd113fcc9293442dc9740eb1aea5a507d5d94037a0a4ce172bdd8fa01394",
-      "assetHash": "8ea2c5370f5e7565e5e566e15632b87828655a0f65510e8b46f092d9e9555bc9"
+      "hash": "bfb4bc5481dd03898b578916cb419a486f56d94c5da4fa1d4e090fce897830de",
+      "assetHash": "3055a106117e649cdb5a177c475445bdab8b312ebbc53894c24f7ddcdaeb1a7b"
     },
     "doodle-word-speech": {
-      "hash": "cbbf93b01d97074d611bbd18a584a74e53a18544fb4f3b3ad3d2236e7314509d",
-      "assetHash": "e78858b4975fd8965e2819d925050b563d31d22c22193e369a1cf473eeb22f5b"
+      "hash": "782ff81a42e747235824b320a0779f491338c8f37c2775fde6edb7e8e14af17b",
+      "assetHash": "977b01fe229c249f9cd86449e0e70f92fc950f0c9840d51651036bbcbd4a9ccb"
     },
     "doodle-word-star-badge": {
-      "hash": "4899def4f18434717b383277b4fec74cb38d01d2495535bcafa16a11d02313c2",
-      "assetHash": "0e0c66fbe07fffda4e35ba7e73e9995e99bff4e1597354e969c98129a2e909e8"
+      "hash": "c24aa6ffe495e78d7dd37ba56afe05ffe1401765a7b1b757261dcf2c08286595",
+      "assetHash": "62d15bd3257074d5bb30f9264c603bf3e5ceff4d10b0af1af48cc44637d23647"
     },
     "doodle-word-sticky-note": {
-      "hash": "79156d955938801cac73600213a180320037de338feb57965593c28ae09a47f2",
-      "assetHash": "be6d491620b9abace2a02f1ad7fcfa1e85d87b5f816e597c569ba2f2348e33c7"
+      "hash": "642e4048af1ebadd3517e5beaafc6d8ac0915bae1a1bf9c675aec1359857b6ed",
+      "assetHash": "61d6ae8fa330589a2b4f8221a19709cfcde4f479fa85ef2d7c1f6d161643f79e"
     },
     "doodle-word-tape": {
-      "hash": "e9eb3ca641d53b49a07af3d31948f24908cbd557673cdb6ff7643c1fac550053",
-      "assetHash": "6f5caff41a975262f2ffb263d25904a7e810a90671e97034f9ec5b95c140aa07"
+      "hash": "57ebb8947b7fab06de929197d976a991b93c472502b44ee476cc1750bd4c1aa0",
+      "assetHash": "9d7e9218ab6a724b3a80fd54dfe25efccc2eafc40c7c1a2e9ddb9a9f5954a1a4"
     },
     "doodle-word-think-cloud": {
-      "hash": "2f1a2a19cab6919c484088b475c0f55bf98dbe0dd17c989234120e4965ca8e40",
-      "assetHash": "85f6fc30996b929fd26a5c5b6a0aa1124b79619f488d811d8d111499efee0216"
+      "hash": "009044fe97b12585fef8091058426691e454b7af6142cd3c31151405bfc3971d",
+      "assetHash": "0e7599c0cee6f225415ec5efb1fcb34661e957773ac60172941b9f048f7f223c"
     },
     "doodle-word-ticket": {
-      "hash": "6beec923bcaf9c44796049aa0c347c786f18b4a29eebc80f53dd5f96331242fb",
-      "assetHash": "076e2fc56aee252e112c364b090a7f1f8572d202c51992b2d667f9ceb1c1e9f7"
+      "hash": "d32f2b35605d41556556f4656a675fb23594eb842e7a574cf7ca6fc642d9d58a",
+      "assetHash": "e951aac4dd0f55c0134c2f21a02609a80ad082f055a03936962848e4973abf52"
     },
     "doodle-word-win-pennant": {
-      "hash": "5f63ad8cc380ccaa0c0b93e8cf9b045836ce7dc0fe3b229fa409ac535863ad5e",
-      "assetHash": "4010e20c3ae9dcf03240e59c2df1b42ead3f669f948ee1beb140aa73b88ee0e1"
+      "hash": "f39c5d75deef82dc4d82060ae4601af53daa20dd7a26bfa23704bbd623d07898",
+      "assetHash": "8c15c60199a29b6d60d338965827ce24653ed2d8d1686dacbdc647d093192ebd"
     },
     "duo-bar-chart-classic": {
-      "hash": "39110755604d37a5af7587ed26e6956ac4f1555995e7ae830ff532551c279103",
-      "assetHash": "4f83f97767da53b25e12a9ffd1146a685b37402198c84a47c10700a072c04680"
+      "hash": "bb5cd9e58ae07ee3213b5fbe585542e60911a61a975554bebf78cad9107c3d61",
+      "assetHash": "856db369d8d05f440b76984b0ec35516d6c0806e40a70a7fcb7c8d1177b59c4a"
     },
     "exercise-set-coach-board": {
-      "hash": "b866b514eb01cb040fa78951e5bcc20abc36bf7d743e50d7e7ded421f40cffcd",
-      "assetHash": "6c2c5fa5ca1a08ad6c097ec71c4fd16b66865e39403246b632ea1c6499deed59"
+      "hash": "13cd90a0133ed897d6ee255de13e56913be3c9d2b891f496d607d030f970ebc4",
+      "assetHash": "0a30317e95f1844a9588a1f5d57877873eba71d3b12ac2c6ebb0d63cdcb3adc3"
     },
     "exercise-set-cue-strip": {
-      "hash": "662bde82dcd53f8b1008800c5f03dfb3956de28d77c572d46fb80d183f2f8551",
-      "assetHash": "7eb72c643daad781a2dec8862fefa1f79ffcf06d206e49668d1c3292fe4a22ac"
+      "hash": "d9ec8e1bf41a28d4694e4fdc47ba7f23bedc136f5d68c541e06e532bb68b4190",
+      "assetHash": "e74ac4f11bca1180803d74dde3ef8d5baa23c02505d4bcaa2159b90f8a128b11"
     },
     "exercise-set-sets-badge": {
-      "hash": "9812728730855739385daea2fbf6f378ae8228c116d9b3aad1b974a598b04c99",
-      "assetHash": "6021f5527178b175d7385209420cfbd92bd8c747213b99077bc0e44554bac2ae"
+      "hash": "63856e1c373c7d14e033ed5e4e262f3b6031bc2f11144b088fc4c5d60f30f1fa",
+      "assetHash": "9f6128cf3bada5e54d1337032c33fcf0d75b0b789e0e531ad5158062b55d6256"
     },
     "fact-tip-caution-triangle": {
-      "hash": "bef75a4ec31424ed82a57942c50c06e07af52a957b381e2ab34bb3a309b2f25a",
-      "assetHash": "3fb7538bb07832430a7afbf37d0127835a3a4dd73517d2aaaad1baa82b3be771"
+      "hash": "61ff9199be5c58e8d0b9beb97942907fcbd113825df785c7ccb22537dd5d0821",
+      "assetHash": "2a6dd3ea67c5d4d9112b462331ea6ff85aeb5f6884473bb3ca54d34211f46d4d"
     },
     "fact-tip-did-you-know-note": {
-      "hash": "d2bf00a8d5f5c58aa98c819f10986a390d4e3aa863d2382649e1d197f141f870",
-      "assetHash": "5be10d625391d4d5e42156d76f3a6dce15d689e6c668547f56ce6ab87c850c85"
+      "hash": "d2dd266285271877863ab26e71e0b45f60350f8c6156a6a579d619a1e0a39163",
+      "assetHash": "68b37823a1d14053d77fdaa98d4c9c8a082b074a7322b9487043f9b204821ff6"
     },
     "fact-tip-one-useful-fact": {
-      "hash": "ea032d6e3797e0aa21667983d8c676abf1db10eef750dcd35c6dd643083c277c",
-      "assetHash": "ed55fc98bcf2d242f02c62e10ae441829177634e2b0f5266697e3adfcf7e2191"
+      "hash": "a7961e0f87f3252bf3104b2ec56c05ea0f812835a27a754a8b745395d8039c83",
+      "assetHash": "cf05b41489f77d45eca4c1eb4daae195a1fe4462f7e0487ec02fee28e31144d2"
     },
     "fact-tip-pen-check-tip": {
-      "hash": "6dac76529b847b7cc8e60cd15fff10d42f57e5936d2bdb333d1e1e28b2e13cb3",
-      "assetHash": "a87c47c8e66bd30a4f8b8905a5e410f8a671d135fa596f0f337d9f33367152e6"
+      "hash": "b078817a4afd31925a54651e7cd78b6df721b3bf3aec016e68b4f190355fb63f",
+      "assetHash": "c240810a44f92407ab242a5a7dbf14729a6ba4ad7ff107d6cf6e0d6d794c4684"
     },
     "fast-cut-classic": {
-      "hash": "63e5d40fd7fd33338eacd3d59cac17d0af7e47cc61b63b18482e583b5d41fd3c",
-      "assetHash": "058e821c63fe8b761566d4b136aac2a773fb425dd6f8a56e49c72ec4361dbd35"
+      "hash": "b4dca99712fcfba9f80758ea98765748ad883d5540f97702a8db16654934b409",
+      "assetHash": "5b5439392ad709ed9334be9a11ceccf54926fc81d61a8302823cd58d51414342"
     },
     "feedback-loop-circle-arrows": {
-      "hash": "3d00bf98fd52f2b5199c0320c8600c6c3484e70b1608ac1adb81c21449be90d6",
-      "assetHash": "4bf03e45ee6cdf2207fb7f027560ec7cf9131e72b158e5f4586da21b78b14d8a"
+      "hash": "c821b15dccbb8633954f1c446862efe660a69bae7deb45f2709495b20d13b592",
+      "assetHash": "a71842c485b6c555963fd35e0d0948a17f543ae541b414457074d3e3702a9200"
     },
     "feedback-loop-flywheel": {
-      "hash": "513f2b89af52685362867d99f8a63695a74c6e6c7daf2067d4e17fa8a6024108",
-      "assetHash": "266f66c382edf365fd46056578f16a1188c157c4502751d0a0a1e3c3456d5bb5"
+      "hash": "a7a72848c0c04e3874b7d719e1f4e68a82268c71cf45cd75e9b7c57593dda7ea",
+      "assetHash": "0ccf3e9d248e388ef6e09e9e8cb4a910b077ea076eb1cbd03568e0a55394be93"
     },
     "feedback-loop-triangle-cycle": {
-      "hash": "2b523491a611d79ab950b09532633d407f19c0a589a7f31ea3f8e4fad9a91c77",
-      "assetHash": "a96c4ec2aeda953f67550c7be3e37ca25b3170171d97fd8a633f7c5a9c20729d"
+      "hash": "0acd290bea82a16e47c2a375c3d7938cf9927d3ac90cd8fad3ba89c0c8eaad48",
+      "assetHash": "bb49133b51770f357a70981a8236af51faf68313d7342437970f6de295e8f17a"
     },
     "follow-card-classic": {
-      "hash": "df7e937e5b44c7510be7984c25bc699f8d671d1b89bd9173c2d830a4edb8251b",
-      "assetHash": "5f169958b10113e8e73996b4654c3d0f0c35c848b29931e2cd12557ce63f448f"
+      "hash": "6154aea960197d744c2d733844d2477882ac6179a40aa960e74e58ecabc311ca",
+      "assetHash": "1620f1b16e31c39f5d618ad0c2b445d9e45e7ff1c7affbd6b502d84aae5300f0"
     },
     "funnel-stages-side-values": {
-      "hash": "07ce4e4658b7fb10824f7f7fed3f4bf0f225af49305ef116dc279550aff7599f",
-      "assetHash": "b52741a3e61563d291b5639658c5e5000c7cde8f046c9a6c2d2db5ec0f98949a"
+      "hash": "38565e95e7ad5d15d457232d2ba3c680558a3083d9152b9fb2431dc14c837e7a",
+      "assetHash": "6ad9718783a5f2f86198e1eb7005f0bd4089a7fded9f87a82ce4f398a1b8019a"
     },
     "funnel-stages-stacked-bands": {
-      "hash": "9f213f3f16122c635a46f6753537a8433ac6d5b82f1b10e1a5d2d9429ff3f640",
-      "assetHash": "3673ed51eb804718c7a964e222016d406fb16a5f57d88af467a5022251a9f17f"
+      "hash": "af1394452250aef658d4823cef780068d7d404006998bc93cdd960e7aa666061",
+      "assetHash": "8c88f774d2ff70e0a02fe03fa729e493d0d279f8b525640853b525ff52971263"
     },
     "funnel-stages-step-bars": {
-      "hash": "2b55a64bf0a8256271e358924b16d0e4600c9701ecc2d24e9f53a49f1996538f",
-      "assetHash": "a1a1bf74999341b8e54af2375d959c009d7a1043e397e368611cf97d647eb72b"
+      "hash": "a8aa18eb1e75c41408865ec0b756bd7c66533e26d39ad6af4691df483f95bd23",
+      "assetHash": "27469cf81f99ab06a7ea3abb6de9e13358b42f716659d2480500753c527707bd"
     },
     "gauge-needle": {
-      "hash": "734870a89a102a2cac8ebef7f4021dc5bf8f0a9ae4f86e91347c26cc59eb628c",
-      "assetHash": "5ad2e1ee45016ef17a778135b8bf157e2fc9391fec009aff87f71207b0900aba"
+      "hash": "a395371fef2efb88a6dc8e5522a45295e4fc29a7b56d89e788aa1ee6a47ffa64",
+      "assetHash": "c6e8a8a0abca89fee488082325587a1734c4a5ecc46e99dd671f4f0da3269bf8"
     },
     "glass-testimonial-classic": {
-      "hash": "1dde55443247bf2079c7ba1e02da4d8ba961374f7bfc0b9f4db0a6f867531455",
-      "assetHash": "267ec4985e3433ab25ef25e4adff84033b64bf8ee9c97a13b6d5b5b5c4f20a86"
+      "hash": "ff3a20c8c188926279c5e25b5887e33e13b2237bf31b7975664bb2cf027b5e3b",
+      "assetHash": "4b76c17a8bfb94b13ce0f831f68351a044ef00c9d4c2975b7ea6f13580536484"
     },
     "google-review-classic": {
-      "hash": "517e457107001a9fca517af28fe41feefe8011c410e1d86eb3c759e0a5e57bb4",
-      "assetHash": "e957754a683e1082522f8e7f09f214d56fc25a79ea97104b67e59bc79411d16f"
+      "hash": "dd2fc6024cb6ab0aea6b7167f3d854e383c7b2066a250bdc0d9c827483ae9600",
+      "assetHash": "80f2c1e7d2aa59ebcf823ef11b7fa812dc824b1f8b09abe5465434f88fb9b6b2"
     },
     "handle-tag-account-directory": {
-      "hash": "3490104aa11de27890ad228f50f430495da3d9dd1d8e68591af45ce1c3410972",
-      "assetHash": "9ad70c82cbb4afa7ab21a3d88d897c827d4d1eabcc2baef06592a38f703be636"
+      "hash": "0116b7ba1705cc91d330df78f18c37212a5dbeee3e0b0ddf06e8948266bbc946",
+      "assetHash": "3ffc07a7f17e5bb929dc15074010fcc8fc1b87bfcd8ff97c5af4057b227de090"
     },
     "handle-tag-clear-follow-chip": {
-      "hash": "88414aa3966f1c490f01cb953a78c9fc03b2c0acfa62dd8c3e7e5047cf9ab9c8",
-      "assetHash": "fa0e964a47ce7023cf357cca849bfa9357f2450faa9c0a92710e278b494d5b52"
+      "hash": "6de7a847396a4ee56215c19eb2c64454f27f7c246a838c6c0baa522c4da4e825",
+      "assetHash": "5b03f1fcef47d44d1fdc138fe949096e4282ca2a9c534d69a18543abe7ea177a"
     },
     "handle-tag-find-my-handle": {
-      "hash": "6f0e222501edc7c7a3f0f0f4a9bc8acc6907ad5f329d7c692132699a4ec09e33",
-      "assetHash": "d43af5908cf7b88da5ecd991f53f9935f1015f6b29fea74dc8229fcbcffda392"
+      "hash": "4f7a6349a4fb613e922d9908ea496d51972a2f73917b485d17bedaa4f5bdf22e",
+      "assetHash": "6f37d8345d2f2d8e76573d7b9a7283383da3469f90757a60095069576fdbe2a4"
     },
     "handle-tag-handle-ribbon": {
-      "hash": "93d8bbae1606db6ecb1a16a97cf16eefb8931a53bfb6141373f94ab4f32e30e5",
-      "assetHash": "c094527ce1c6b6554e440229086abcdf8194ed98939b018393affab55e28454b"
+      "hash": "d2e0dad62d4ebf6a01ff16281023f7d6987a46cc33abda35b9e36cee96037379",
+      "assetHash": "fff78cca451dcbcd72897f7aff312f69074678779ae340c3c80baa63ee84d2f7"
     },
     "handle-tag-handle-tab-snap": {
-      "hash": "1882c23bfccb52f142e0d903d155cbe4163660cba7810c8199bfbedf40e01ce6",
-      "assetHash": "a50970fd9f88aa03a95734df7603b43025612b35ee13011e972560e7b9a7bea1"
+      "hash": "e0e38bd7334469443c9838906e1656c2d41154e0d730cf597a14e6c23007e599",
+      "assetHash": "1a465812184c41669ecaea8d401432cb17e03cf9edca3dae26db203a795ae5e4"
     },
     "handle-tag-link-in-bio-capsule": {
-      "hash": "8727aa9dbff4c2ed0274f7ee44f7868589accb6ec92b10a852207f6aee3c6f2f",
-      "assetHash": "de8e135f7a204f986e4dc5cc3d637a438ee56e4b9fab997391ef7c2b957b1ea0"
+      "hash": "83507fb2e0eca9fe36d6d36dbbc7dbb72a8665346733ce6d08d63e901acb8fb8",
+      "assetHash": "46df4992090b377bde64f537d9863558131ad53552624321b092f855dafd396a"
     },
     "handle-tag-split-colour-handle": {
-      "hash": "88904acea884f130716f77a7a3a10f8d24ea1150ed8f60c02aa5999c240a5033",
-      "assetHash": "dca04b88e04d813bd6237c03975d86e9ee6c3c66b0bee286d4b97b9fb1dc4463"
+      "hash": "029be3ccf62f2cdbb8f58dfffa29cdd5fdf57a3501a16a4c3ea58aae04954c33",
+      "assetHash": "d655e1741ec1ef4f547591664987494f3984a10add3da86328ebf6407f0d0b0a"
     },
     "hierarchy-tree-indented-list": {
-      "hash": "a13a3c242db97b3a3c08d658b1b7034ad8f7ac721ee5d89927acd99983b637bc",
-      "assetHash": "d40986193dc55839bc36c1eb203ea06b869acfb65b72648a1f78401289299dd9"
+      "hash": "a53d2045b04f9ad0c571478140c1fc56018bc7228dc13a2c2ccc2205b13c7a6a",
+      "assetHash": "df99d6784cfa6f1861278af3beabddc0ca8762d2f50e8f4cacc7769c5a9d30e4"
     },
     "hierarchy-tree-nested-boxes": {
-      "hash": "dad86ba56edd5fd05f192999076af348bb1ab0832133d2bfc94411bac7a5edb9",
-      "assetHash": "28af5aa49ddfade5dc2b30626bbe7f0fcda9456f8c7096c22dc294209cea8c43"
+      "hash": "36f4c2c2a447fdbaeb5fb6ebc3b1f534227d0597b07387564cb53fe29dc44733",
+      "assetHash": "1d9d063c9f8893b8a63cc9a509ce2db57efbc4bef6bdfb647f255f414629f643"
     },
     "hierarchy-tree-top-down": {
-      "hash": "38f80682705a661c808810519dedcb8b0e4826ee0b7a6ddaaf7dbb3b73ca725e",
-      "assetHash": "f868f90042c73fa48f02be0f47d7a6997ba13e78475b2047916cc7c88c6cc1ef"
+      "hash": "95f535f69c76a287c6acd15a8c3c6e43761f000c74f54db8ac38b4c5399d20e1",
+      "assetHash": "41f3d16c5e20a4a3b4d575523dfda227fd8fb54aebc824e73d510edd02a64865"
     },
     "identity-label-chevron-speaker": {
-      "hash": "f0df0d0afde99734e2ae3f7430ac5c160b1f005ff5a5ae2ad6ac8bdc7cf49244",
-      "assetHash": "25bf77c83ddde1d456a1b5644e7908f0343ab3922e4b076bd139ffa612434470"
+      "hash": "87379ccc8a79fdec03e2a00bf7f88f0b2ab2198a327dc6b322fe3a71b44398a5",
+      "assetHash": "7f6c2810d41d55ae1c20bed57ac4824c48e99bd2c17cba5be734adb871e12767"
     },
     "identity-label-episode-guest-capsule": {
-      "hash": "3374128c7e79a99f271c3e0d5e80cce03bd6b4f557e2a8d79b64bd7a00fa2255",
-      "assetHash": "1121ca242cc2ea1dcb95c8145fc09b286d6f591cf1024c8753e92a7faa612323"
+      "hash": "f33514aaaadfe4349d502369172e9c75672b2bf057172b6931394bb1ae08ce35",
+      "assetHash": "6d89530ee12468076b1838628db0c68db51838aa201b84b78277f77617bde201"
     },
     "identity-label-guest-browser-badge": {
-      "hash": "0bd17adaf88798dc4112557f784b62dbd40c453c414e7d021589aa796f8f9632",
-      "assetHash": "79f1d7dafeab7340a1478ea21aab02ee7f89b189ff13112ba9e142926c39acc1"
+      "hash": "a728fa900ab4148b2f7ea9a093feb9a7ae49129b555affc1b482ffe258458800",
+      "assetHash": "eac342bf5c9bdd935c23f455aefb1fc01139944c5bb9163bbd3f1f3dc9d576ee"
     },
     "identity-label-icon-rail-identity": {
-      "hash": "5cb35c03b92326bd292e5fbfd2ff9e9029cb12257256a4507868edcd387e1ae9",
-      "assetHash": "015a9a74ad42d9306a033334e29146ef2c249a09eb336e1527021e9f4fb316a5"
+      "hash": "a348449ae25880167af119aafc0e4aff73c8d86bd0a66ee0563ab3d6255de305",
+      "assetHash": "4ef6f2d53a8106d01b2dbf8085aa365e99a016b875f62973d4274c5f56bbbda9"
     },
     "identity-label-marker-name-patch": {
-      "hash": "bcea4348414ce7b0f1628fdb399f52aab37333b1883746af99863fa8218dde7c",
-      "assetHash": "4f3d13c6176e2a72d349e26bac9bf70b5d52dfee1a811283787a4e3cc3672562"
+      "hash": "8c502b5e8a14a97c0c15ffab00a7161c9500a7114e36e3a1429af8823ab2f4f5",
+      "assetHash": "7eecbd7c8cda2f780823c8ff21a0ad1c7c8214f8b4f01688d59f7421a3477244"
     },
     "identity-label-profile-tab-name": {
-      "hash": "16dcc98f27eede97b46a4eea68eb2f19fe725c8bd58aeb89af2b90561ab7eeac",
-      "assetHash": "e10a27068cb6fee6b1b626db8024b9d05b0a4675532c5a93d7ac266f04c42ce7"
+      "hash": "90b20caecbc591fddd1c59d038d3aff8e4c1311d8c63671333aceb9172404da9",
+      "assetHash": "6f1d6cf9859567fbc967b564d524cf3bf3482539f46f7ac72002c63920f853cf"
     },
     "identity-label-selected-speaker": {
-      "hash": "9d02dab5674753dd170470ab5da12197d97952338614c1a0aaf157d84a19f070",
-      "assetHash": "73c7a1833e1fbf2985ca6c323e5d1d4fc8c66d5cff2c37c7bc5780accdd47f29"
+      "hash": "88ac6a4acde54f0a9f14c6cc3b5dac6eb219815a840d5221d3ac28fb20353b1b",
+      "assetHash": "159890355e3c76cc9a6cac9f7afa9177189ba87b9bd600a4b412535e5cf196a6"
     },
     "identity-label-split-label-identity": {
-      "hash": "251ac0f9df757d0325fc70a8cc23530802026f2831ba34508c01e510b400cdfa",
-      "assetHash": "08a732141611993de8ae398767019bfc14c66539b7f40d2bb64841d0626bac55"
+      "hash": "678b6fc3d65ac4f663d1e4e941807fda93b45b221e0f3cdd77cf1c2f9e08e64f",
+      "assetHash": "f5d7475f473864cb93cc180b688939ba472029dc3e27e16369261bbb3f2c0e8f"
     },
     "identity-label-sticky-note-identity": {
-      "hash": "41c8671e704c46421330009bc4c36ab5d0c3767decc9157c97d25be92823c4cd",
-      "assetHash": "fbf8024e1ac720a44e4648c54df92c5b61cadf99598da534239235aa6af86c33"
+      "hash": "cc4eb4c529151f1dbfd3626cfa76c1361e36d0c9cd95c9ffc1ee49272f89ad6d",
+      "assetHash": "8a36d30c730b9edba0d437cd489e07118b19438ba9ce4c1e651912288100c396"
     },
     "image-carousel-classic": {
-      "hash": "eab633cb64eded7703c891e858a26d9f564c29db7c53414b71299ce743fea3e2",
-      "assetHash": "2211877ce1d2a58f294e9f9031c37ab8eec432319fcfecc22b8f11a3c9e9b0d4"
+      "hash": "4e49fadd67d70e8e1b7cab67cddc66d3f4b3717a1a90f651199076c634b2462e",
+      "assetHash": "308b144afbe8974f1bfda34b3b862983ee69d2c2114fd1d0c87306e33ce006f5"
     },
     "image-story-classic": {
-      "hash": "66bc081e8f16d650b742fed6042f7052d4b99980cb5c27cb783da4d37f3919da",
-      "assetHash": "f89e655d689c5991804fc5c7d413b1dbb3587be8cbbc060163591ca4955ed831"
+      "hash": "901c488aeaa2fa5970563fabc06532c9d534c18821ece846ef40dec5e027a28c",
+      "assetHash": "9a4fa2e7e8b5935cf06e55bb6de7aa355cba1a7c48e5f391674bb5a189364dcd"
     },
     "ingredient-measure-amount-pills": {
-      "hash": "7ff81c3ae6438ada55e98303e8696fd0bdc14d7ceca5c98e5127c9d699532bec",
-      "assetHash": "bcf316bbbb3e186a5c2a966772ce3138334b68a585dbd7cba35b88eb9741d41a"
+      "hash": "0852d1e6209abc78ce48cfe5da718c539da94fabbe6818753a0ebd3157535df0",
+      "assetHash": "7e8f6972340de265f55b6a7a387f9e79a2109cd7f77f6151bd7217267a14c2fd"
     },
     "ingredient-measure-checklist": {
-      "hash": "8f177ffc345b01469730cf5eb4e4ce02552f1fd5c21c8c463532b7e14c900720",
-      "assetHash": "47b2859c3ec48f12178963b2b1a6c843536ce7b835eae964a34bd3f8b51bb291"
+      "hash": "485ee3cd1e5153605a2a4d5ccd801dbd757f2e3391516e9e4016fbe0905765e5",
+      "assetHash": "9d9eb68cac7e9d13bf1619bf8118b4f0514fb5fa5c1fa920190375a6671c37f8"
     },
     "ingredient-measure-recipe-card": {
-      "hash": "5ff2ef38bbb8db78ac0154f6224c2f81547aff96007d9f4cc18f06aca3fe10c5",
-      "assetHash": "811171263f0664edd7e90b232dea9d7540aefb4a4e5b5f25e4c32f4905880a78"
+      "hash": "0e13ebd60fe29a6ab03b3eb16d7c8c268ebf2a22ef32fe2dbae87e0d7acaabed",
+      "assetHash": "9e8a8cc4c28cfd2f4c5b38a3ddb36eb84178ef1955421f33ebaa50a2415970ab"
     },
     "instagram-comment-classic": {
-      "hash": "178c6f42a011015f37403f98b218893a9acfb81d51fb996016b5beff7656f0ba",
-      "assetHash": "e77c3276555c9e601fc42530eca1656a1245148cbac7439900e6b93ebd804268"
+      "hash": "2caefe72c3404851147a0488af5d941b3e56a336a51db4341ac697acae844cc5",
+      "assetHash": "e52d6258f12c791772973d01b87a8db016317677d7c79d1a3e5d7e5b96deac2e"
     },
     "key-combo-flat-chips": {
-      "hash": "e3bdb53ab43f7f44511c338d5ceb5c83046359bb505b988cd61490ab315113d6",
-      "assetHash": "2b03788a4380771af0f50ffa1e07a97810b83990c1c12a87906a9a90c17b4469"
+      "hash": "fded49a275466f2c8b3ad2c0713db3abdfbed80f56301af7b779214c6bc6c16a",
+      "assetHash": "cbef9a6b01eeb6ada17eee4dc12edc6d099624c97617a1193a5c093d9559ae0f"
     },
     "key-combo-keycap-row": {
-      "hash": "013efa82b70d747a3513e4475d777dc8b513575003cf0d38cb08c657ae0ab7b0",
-      "assetHash": "411446663c8844d40134f89bec92272164a43730bdf45966de14f5347e03848b"
+      "hash": "9315bd8e6acc97de9328a75649b12c3568d3da7a620c4b67cff40162797ae861",
+      "assetHash": "39ad7f553b78ac9e0d687778de7058aa59362c2a62213ea90d2fbe3e75294ad7"
     },
     "key-combo-press-sequence": {
-      "hash": "99c50aacb31581ee8487dea388ac2c9efb7912bc6f8a2c826cd2259ecb6e0011",
-      "assetHash": "f05733dd310fac694246ec2f20e60a3dd8e48076ed1e8ffa940d0db295de7975"
+      "hash": "54a722741c342a6f88dfaa428551eb9299c86b0d4438d32d9419fc921b79d937",
+      "assetHash": "9f4cbd5597e423402a0a72362c236d4d3b40ca1ac70dc851c70814c195e5f19a"
     },
     "keyword-pop-crowned-takeaway": {
-      "hash": "808b4691c20214e8db1fb39e4b7642dd1a457cfaeaef5af60890bfc6fb1af0f4",
-      "assetHash": "79a0ffaa43edde75f3485f5a559fafe1cdf86b1469cc7c53681c93e19745a6f3"
+      "hash": "7e78f908bbb5a4c9731d65c4ffb38611f4b8ec501cfa539587974f2af1b61692",
+      "assetHash": "f30d7f6ec1d2d7cfb1ade80b819ed7678a4761a01453bed0b962f87d0bd9982e"
     },
     "keyword-pop-double-underline-punch": {
-      "hash": "bed93b4aba63f234db770012af00dd0891bb5947271a8eb7421fd87cad493a0f",
-      "assetHash": "15437b3f3dd95fa476d339c1046e1dd1c263c36831cba11ac47eaf53fc148d48"
+      "hash": "bf4a029fdd56054b073ec25096b0e8e451ae222798c61cb96ce116f191b3e774",
+      "assetHash": "8f305f2c0f674f8443bab085e08ccf3318af7de6c0b12db72ff2ce885cd01562"
     },
     "keyword-pop-handwritten-command": {
-      "hash": "ee84ad529a6ce59c96d52fa6b9b4f5bec87cd15f47d04ec8cfb9c10395fa56ff",
-      "assetHash": "9060449bde58594e8bea7a99a515e2c2bcefe6c93fde808b405c07e5538a1372"
+      "hash": "208a2480b6dba6fa267ef7528dfd4e01d999b77cb4c068baaa9a6cf126d1b4fb",
+      "assetHash": "d6d1f45ecd920dddc7f541b8181f6eaf302a0f1c2e0e38f5227bd998a9374f4d"
     },
     "keyword-pop-keyword-lightning": {
-      "hash": "d5c6413c38645f8f15aa5fd4e0b8c6cd74576ac45dc73aba6712cad4f5822fa2",
-      "assetHash": "a111583af8a7f3894a687be364a1628f64277ac2f47fe20f82b1962e80e01fb4"
+      "hash": "b2986865a33b330c6e096388e23a91453ad5687c106e7a5d3200fba2176562b5",
+      "assetHash": "d9396f32f095aa0fa1cbbb43453bf1c69f8ff31bfad7ad0294bed1a1dcb5ab39"
     },
     "keyword-pop-marker-spotlight": {
-      "hash": "6116805c761e4f90767433e2b0bcb3916b02ab304d98e04cd7eccd475f4b54c7",
-      "assetHash": "eb76063669739f50196ad347b1ffd2130c918bbd101ccd571a3033953da4e6ba"
+      "hash": "33514fa12d36542b9d46190cf837ceaa451bf78b91e71559619ca9ebe9e09d09",
+      "assetHash": "4ccf96d35d31d9b51e9cf968f4bf780aa44f1d32ca86c9279fb31335af80c976"
     },
     "keyword-pop-oops-correction": {
-      "hash": "45fce7ca840929f67a38c29020a9aefacca7f99dc5c8640327a11f1ee772417e",
-      "assetHash": "4aad31837ae7bf7c21dc69805345bbf919f7acf882bb12815c02a2221ad30705"
+      "hash": "fd3cce2069f0f47f7350af0133a1ab1ccd99c0067680cba729a67025e955a80f",
+      "assetHash": "5ef4678e1a8e6212bd89eb2818a3426a0a52a7914382b9dd829d791529589523"
     },
     "keyword-pop-radiant-keyword": {
-      "hash": "03f6bcb37dc60442bd7f64b2335c2967308930dc2f95aee86ac54840234e7e68",
-      "assetHash": "13c9a15ad1673e744853817b041da075c7d529ea8065221616264eb56da7ea3f"
+      "hash": "d68ad27a6ebf235bc081c87ee3436d8dd6e36dadbc0d5bd71bde4938f4fa984e",
+      "assetHash": "5f55f678cbc08891d049324b59343d87064edbc71ad16e33a441d1c37a8488a7"
     },
     "keyword-pop-sharp-rebuttal": {
-      "hash": "2823a1308b58be30ae468feebd74ffce7674511df367848ce6b02e721648bcf7",
-      "assetHash": "f4306c294572762450d272d13fc4cbc455bb1115a68bd6a210fe6f7faeedc87b"
+      "hash": "4a1ea97c773ed259af1c0e3f4828a6feff2f3710b3f7cee0df4048555bf5bc5b",
+      "assetHash": "3ac141b99aae93c3764b487d87f8e4757961a4b9f4c5a6852016a0209916693f"
     },
     "like-subscribe-classic": {
-      "hash": "a722114cf6e1029f912dad60f427f1cd9db084160fc2046c44f4a7558497cdf7",
-      "assetHash": "553cc9e8ecf5b002d74aa455ccced4dd80e463d4da15695e22d9706c2cc17914"
+      "hash": "b4a9c019d2c00d17748325405be7ff1c72322ed455095db8a80973e9868fc78c",
+      "assetHash": "eb681f7d87615085a2fa9fd997e3b7b7ff2b1d6c3d7b365c6e9fd5679c3e287e"
     },
     "match-score-result-card": {
-      "hash": "2b397e84630118bb4beb6b66691b93f1ec157309b3e28e93a882b7eaa24ddadc",
-      "assetHash": "fad6384f8604f26746a106775c67574a993daf3725dda2e52898ca19fc70dc8e"
+      "hash": "7a5b6351ecd1e002d0074bedf64744aa3e8dbf451ae4fde870e168415b651e22",
+      "assetHash": "01c225d9d2b683a9ac28afab5b15d031dc7b837733ea52732283c4103ce0a5c5"
     },
     "match-score-score-bug": {
-      "hash": "b966fcd7fd1101ea695f69e9dd39ffed2ea3017584175adab12cd989b062d622",
-      "assetHash": "88594f96195e3a879f025a89591e92ff405f870b83e8a518c7f77707fb3f4de0"
+      "hash": "6280efbe47903deb9e2a052ecc868e44cf808afe15c18af94db9a74818879302",
+      "assetHash": "d6a7320be02665583dcede1be09aa620013ce3bfb3b02fbf44b55a209b5eefdc"
     },
     "match-score-versus-panel": {
-      "hash": "181027e82bbbab6c35a9a6d974d2b30333b1d53b6ca2d20332356f1a5ba31d82",
-      "assetHash": "75951e327123316d8babe722ee54676087568837021fba14f901907114b6e751"
+      "hash": "e261d2a07ae6e194c82f765b2698f43b8760b7cec4ad2aedde04c018326ff50f",
+      "assetHash": "9f8d07af929dbd91edc6e73616d2101df46c6e83a9e51a628d29656a4cc5d16b"
     },
     "menu-path-breadcrumb": {
-      "hash": "e0d20520b2a2ab5520190eaef7de34a0231c7c878d83936bea9e38ef9fd494da",
-      "assetHash": "ee235be8de232e03e94a097f76dac955a60a75142f41108b7da564a048bfc8b0"
+      "hash": "6faa39cef1d57da20113ab1ff70b054f3a876937cf83f1b58342f78eeba8fe09",
+      "assetHash": "4182374798996227de4950047e2bce35b0041dd7cc28c37a8fbbc08308a4b4b5"
     },
     "menu-path-cascade": {
-      "hash": "e73ae1b7f6eb7db53495c91c25f14c41809a8b4c4b04b8dcab80b1c429ed852c",
-      "assetHash": "ad502dde2af97569c27afaa879abdb020a3027474c6d76755c825f8aa56a4015"
+      "hash": "67eb3311200bcb0bea7c675146325087fe987a07b841956b0571710fa99f5463",
+      "assetHash": "9c6f19192f2d84a3ea7e82425ad2a36337c40f446c0407e9dd825f0923f487f5"
     },
     "menu-path-numbered": {
-      "hash": "5e0c1f330b92342693d0c7ca8a4750b96c3cc5849c8ef949a21ce3c93f47b1d2",
-      "assetHash": "75da80b13fca1fda494b2ea4df0a0fdc0c46f1aaf0736882a9c1cf949a5034d9"
+      "hash": "4c4ee40bec3b5864096f0ac30a28ce00aa4d96c914f07c275ebbb10ccee26531",
+      "assetHash": "aa5dc43446c5f229fc9c63dede38d014c5359f05765585363b7761ccc6180137"
     },
     "message-sequence-document-message": {
-      "hash": "1e2c15d40c3bbc3b7e5e248823c5afae0dbebae5e4a7759f0d1e9ec60b68de3c",
-      "assetHash": "2b04d5d40ce63d3dfa9a6e5c1e6690e3cd58978700660c291fa68db2814f22ea"
+      "hash": "ffea5c31a2b0c4d7b90a1744c9706f315634748c6c54628e718403c9cb4190e3",
+      "assetHash": "28b7e59b341c9ac848766bd18b0801c05261f41147433bdd2740967b62f6a641"
     },
     "message-sequence-forwarded-excerpt": {
-      "hash": "95c60de254e4b12e7128c541177be9efef31d4baca36a965416a736869cadd38",
-      "assetHash": "fcc19d837adf4ac12dd2c7579500a522b723cbc0919f86b5b193ed7415a09406"
+      "hash": "72a13bcad98c37b9b6a7423d2d3bd0fe529e30494752306165838b8a78cc2ea8",
+      "assetHash": "e8236fbed104c25e23c809160666f4d9800eb8751a6a08f3932857a80179bfd1"
     },
     "message-sequence-message-ladder": {
-      "hash": "332d54013ede666293d2213048de783ec7f635fe60d5203bdf895b91b97e6e47",
-      "assetHash": "fc7eb48a36c7c7325e23ac5ef7351f485a030586e2f25f00eeec3b99eabdba60"
+      "hash": "f2752a34558bc95bcad29b3848556d4a96d8727229a5f76f95b85491cbd93f12",
+      "assetHash": "7b17c60fc589d18167d03b430406b13b0fa35fecb3f434561d808f5d7411d96a"
     },
     "message-sequence-prompt-and-answer-pair": {
-      "hash": "bf403bcb8b561cdf9e6e0265e4f4f6c86847539571de92c1f2788b6fdc4b1bb0",
-      "assetHash": "f26a7e39df88d4b8b91216e7b81fdd557c5bb343b243819d5cb6501db7895460"
+      "hash": "40d14767f6c7c096f632de3faba663921e34675251157b985437bbb8965b7727",
+      "assetHash": "6b64b99c0679276e7b2c013aca64bc8d98e9a5edff7379d797c25f083debcb6c"
     },
     "message-sequence-question-then-answer": {
-      "hash": "4c8a2f86a7e81e7c185c4042988ccd784021de0412178c62e0b2009638660ff7",
-      "assetHash": "c59b04c3bf1f233e6d2c64375c30e22e39dee617b921b9f38da39c88eff6b733"
+      "hash": "d89eaed436354bdd8bb740868dc3463779047c5e9ba7a718fbf47598deaf6afa",
+      "assetHash": "f39eb35faca400fe29fb5c736ca7706bb49b75fe662ee8c712bcc0e9a9f94f53"
     },
     "message-sequence-typing-to-answer": {
-      "hash": "7ed5cd3fca9d5ddf821d5311d1202abfab8e856846cfe49b13a62ac4356fb68c",
-      "assetHash": "301b9b04c44706f6ad2542344cb25203fb403e2f3d6aaa2fd28fa320f5e55c3c"
+      "hash": "3c94211a172765c176436bab5b82e63fd7e72dea2965785da74dbe4211890297",
+      "assetHash": "7b17c60fc589d18167d03b430406b13b0fa35fecb3f434561d808f5d7411d96a"
     },
     "message-sequence-voice-reply-capsule": {
-      "hash": "1dde9379cb1012ffd15df3921fa5199ea434a93086c53c9276f0bc67f82c3278",
-      "assetHash": "4ab002b203783ae086dfdace1c28ef33dc072155d2c516618694ddf2b2b7f899"
+      "hash": "06cdd3b34d9dc185eb99e7ac04cdd15118f2e63ababf9c635d76aa9e9811328d",
+      "assetHash": "b5860fda9c7b7b8a8409229c253386e928dfe0613c845267a5bb340207427596"
     },
     "metric-card-rolling-digit-ticket": {
-      "hash": "fba7bb8a90eae17cf3dc3f7f3485220b1161b2ae037813c7acf342fde990f7fb",
-      "assetHash": "bcfb7194064e96245f854c2c4feccd8b764969340462ae7d4373e88a8332449c"
+      "hash": "1826257e10af3bdd1b9dbce2238a47784f9a480a996133699d7a43d29456a594",
+      "assetHash": "d8775d3d9727f7eaea1a5430f91e010bd6f60cd1d7a1c0399ae2d4c2272c2aef"
     },
     "milestone-path-diamond-checkpoints": {
-      "hash": "aaf06bc7eb7c383118fa198c791a0641d1a279ce7bdb02d1b47a347e5c072e6b",
-      "assetHash": "ba990de3ed5002066b4fda79c1c79208cf9cf2da9ba3cce4b46c0d58fcee6242"
+      "hash": "55df9cb5fd34ef188dd2f11901f1cd4c772f852245fd06bcb34d2aa9b8ddbb63",
+      "assetHash": "08f527b9aa5b8df2fb235f4ab774603155a97e7db147cd522b68c51d30a0ce95"
     },
     "milestone-path-four-milestones": {
-      "hash": "9683d5a33dd0bbe690e1dcf29c5ce1b768cf9d986c07fcc6ebc17c8f33423de8",
-      "assetHash": "c6b0d5076da1b18e3f640fdf6223b55fa72d4ff6e2a1dc6e0016b817fadcc8ae"
+      "hash": "95a482d9b46e19f5f1fec7bb4e1eb52058c858d8780d7a47d5b013fb71ba46b8",
+      "assetHash": "f5692a5c0d1c9a899d35e7cbd2699a0849ae98ca9b114f847094f77e9419c587"
     },
     "milestone-path-joined-steps": {
-      "hash": "cab358cef16d6b56db50b9aa32c7cc8456244b552501c10c5abd56a17715a4ab",
-      "assetHash": "5e578d701a7561f1c38dcd9bd886152be9768a9d93b0ff403eaa86700ed7457f"
+      "hash": "51862e2aa08dd18d2b600f3197914bd5070240a7a25e693e4c7e96946fe8a08d",
+      "assetHash": "11484a6e77ae7d166af3930e48d1fd7049f11c3eea319cb7a6a38d0c4f14f6c3"
     },
     "notification-stack-comment-speech-hook": {
-      "hash": "82108cf3fdb2e5ae485e277c6fc22b0600d3f0c6eb3395ce74c983d408a6b4de",
-      "assetHash": "fc49db8f81976d1666a1dc7a584bfc7f1fe27849c4091ba8189b71c66a904c14"
+      "hash": "d39ddf919d63d427b3b1b91c09aa6d8e05b852632d0257796bc78a21cbaad564",
+      "assetHash": "666f12d2b22c9e4fe4ff3f205150f2b5d197c935bb903016237e562c567f738e"
     },
     "notification-stack-discussion-card": {
-      "hash": "873ae69adb0b6ed8b06f9ab1bcda5e79ab4d68e58530badfb504caf5775358f6",
-      "assetHash": "83097198ae0f0d47e770f28e2f716e07b5cc2e021d7e8d799df690b6d17b8882"
+      "hash": "85c5b0b1333489ddc5cf173b312bd6540bd5ac345f1c4f6c3fbe9654734af20a",
+      "assetHash": "5c54a133e49d8c8377a366544d97935fcf26bce3a5f7b1d60491ab9644c44d46"
     },
     "notification-stack-live-comment-stack": {
-      "hash": "9969f774928f147689c11d35aa21664880ada308ce80f13f16a5f442d5e60b29",
-      "assetHash": "426415edfc63368c5fc8e6396135549757502785950d8ac7cfb2fe42b5821f99"
+      "hash": "551f6d9d90662d52e1bf9548d81c7fe1897bd45c52a834c9c5cb68babe7ae60d",
+      "assetHash": "3790f1ec6ec6903ceed478b1168ec0ea8772b73bd86193c5ca7f53d820ed330c"
     },
     "number-pill-outline": {
-      "hash": "3bd06dac3324b306b61c11ca8d8d1d079d3ed144b17b0f784ca7c5d7fc7ff208",
-      "assetHash": "c152b02f0a5a303bd2e7e0fc775a239096b2d346acd9a14ba687df7bd52f1eb3"
+      "hash": "b94795abe54d4c518068292c70bda0c2595e4bf06a100df1ba2ab66c2f0bf020",
+      "assetHash": "55a84ffd94fd03516901543f8ca19964b11d681341d33b2195ac41e15ff78a3d"
     },
     "offer-tag-coupon-stack": {
-      "hash": "56bc935e0a53f4dcaa9412204f412aeaf59b4a26a99dc19bb42ac4afffa77756",
-      "assetHash": "d7fb39add8ef36bbc615f54ed77031c3d668090c72992ef7dd50c39bd2319302"
+      "hash": "1e41ebdd3105a41c8c92beaadab3052afc4f4eee5b3edddca7afd518fa96b439",
+      "assetHash": "52b2a9aec5e6c16e8b180926e8ff901654a2d2c87617c6f4727c08caca8e897e"
     },
     "offer-tag-deadline-square": {
-      "hash": "f01e8026db576ce4819a4a31c6f388219d9c601b4e7cb2e68ad4da7dea24c4b4",
-      "assetHash": "2733603eeb8cd3c83186811a4cf72971f54e293990cd06e756d812d15766cae2"
+      "hash": "607fd03e0dfbb7810f20d365fe77ff316bfa254b981761e7853a60bf6f77996c",
+      "assetHash": "4238f07dc57d8b6f34a883cb0a64cf47b8a290edfa657b37ae06091d3ac94e17"
     },
     "offer-tag-fresh-arrival-hanger": {
-      "hash": "ffa6dabb115adbc09af6d93e0eafd8d215fa7f60abb56db3dcb77405368c1531",
-      "assetHash": "4838e2ddde3a29007ff00a4d6998fde6ce3be150e5bd6131cb313c4c0ba49e75"
+      "hash": "6ec19bfb0eda282526c1cf661f0c2a5b235a9b43e7d4f511beabb0d907a18c79",
+      "assetHash": "662ae6297117e5b97ed6a782ea636674638f8e2a2c09562962a716352d01c703"
     },
     "offer-tag-launch-switch": {
-      "hash": "175b8f11875b129d4720b72920042add5010c8f7193d561bd39ff375b0e35458",
-      "assetHash": "bc288c28d4888c1ab3499dfd240c5f04f79023e812863fa3d9be50099fd413d0"
+      "hash": "ffda3657048ae8bc2bb6d764e1ddb9d25b68ec8c799287e90fee84a9dc17c5f8",
+      "assetHash": "dc7d8db0c3ad00250bab9bb983c430f9ecf704e39fec7afaf7a4a80725224ed3"
     },
     "offer-tag-new-stamp": {
-      "hash": "29bbb3ab499acbdf122dac33b781b9e998a64e9df7f078ce8f8860fa8ecbb664",
-      "assetHash": "5757b787358ba95e00c1c0f24ca67ef3b25a09bb57be9d5e342e104efbc05502"
+      "hash": "0e73ff6b48d4d82533a21bce78639766e0c8ec8ce6459b43a39861c65571b54e",
+      "assetHash": "2a57042f9367aca36ec62c4a9868de6befcae78319aec83f5ddca87c2793a868"
     },
     "offer-tag-offer-receipt": {
-      "hash": "b6f13ef735e075f22148a4f30688d031ab8c085256627f4f8474ad617ea6fbb5",
-      "assetHash": "36ebb54aa40dc67b680d32f4fe7e044325e406da03915f9bd63916c87cc35d58"
+      "hash": "0878a294ec0c9988eca27b3412359066238df766a409e7806ae63fbfeede6113",
+      "assetHash": "a3d4fb315a6d745df2a2c317e4263e2342c2e2e0271f2a4a7442ca33468b3aa7"
     },
     "offer-tag-pocket-percent": {
-      "hash": "84d9df7d2482e5ffacd7d6d30ffb33a346727e23b7072583a3934d0ed995d035",
-      "assetHash": "e12d3ab5b5f9ca321843ba54d46a6e788f8c18b097f689df2414039746f3105a"
+      "hash": "cd61870630857c053ef63b577f1a88a37c4182a4740c764c6f025ff1b69d2b2b",
+      "assetHash": "9ede265b799abd5296e6cdc630531bda23fd9298a285c8ba63d2573f52b4018e"
     },
     "offer-tag-price-drop-pennant": {
-      "hash": "60de8a962335c1c64d0704f7359c556e0206bb2695b29ed6f34de100b53d9fac",
-      "assetHash": "b8a8aa96ca55d416bcfc43dcef3887b5a34a66394477ce8aadd0a24c3098c68f"
+      "hash": "7a65fd34a34cb5c4acdde57bc0cfa74bd836ac6dbdaef7721a86b45f03461e5e",
+      "assetHash": "0cea604c396950c128db824ca45cc85922f5275804b4be4dd08b00b6af6ab022"
     },
     "offer-tag-show-the-receipt": {
-      "hash": "814c59fb18432c1ff5e4d60b366fe0d57e29dccf536038f31f93ba7ce65e2bb2",
-      "assetHash": "c45f82cf9005e66353019cbca72b2b2c8156858105bd029382107934699a7f51"
+      "hash": "fa7e2b047535d85392064fc853875f633e1bb8c8da8d54b8de0d5b7dcb72e09f",
+      "assetHash": "5d0827d788ac53c5b8f5d07b2cc6e4ea4c79957a17d469b48f1da8a09e5f9df1"
     },
     "overlap-venn-callout-lens": {
-      "hash": "40889c87b7373e9565fc27660903554293fb1631620f0e5cefb4de957896815f",
-      "assetHash": "bad00d5c6ec2dc6ab015ed10d7e6c4c851ffe969150a529112ac8f2e44083df6"
+      "hash": "c3f16b421b1e89dce47995459eabfd037bba07c593f8e2cbced7a16466248b86",
+      "assetHash": "6ea40714519201addd633b5902e3205e0655877abf6629ecada61b8c7986881f"
     },
     "overlap-venn-lens-highlight": {
-      "hash": "adae92726cb5a3d831d4dd0e8a7cb60a6e84429e565c75e22c30d1241ba8baf6",
-      "assetHash": "433388c39844451c473f298f5f1217d29ab9f2fb3e33836ae08d82575eb2d830"
+      "hash": "ab818a97d31ba089d40dd9aed7aa0b9d840b75591b6844a0b5391c4a2b5b9919",
+      "assetHash": "f81007e83786c6a34ea4eecc4878014dec136afe797c7ceacdc65763e9653ee9"
     },
     "overlap-venn-outline-rings": {
-      "hash": "3a061e38676de44d6e24b728dfed941c8762854d9419caf638d228f49525b3fe",
-      "assetHash": "1604e2321865e3f3bae8254983a970efa453cc37da62e0143e7fbc862d1dc396"
+      "hash": "a6b3c004a9c23a438e0640e7d90b6bb828a827fadc7b8c301df209bf39367986",
+      "assetHash": "249757b43ae01b98130c624293397b033e5614490e8a3ad0185b8d2a9f1fb071"
     },
     "percent-bar-vertical": {
-      "hash": "6ecf82eb3ba55a4a9efadb088cb4e1c764b0cdeb80dfbc61be4deb4bcf2b6cac",
-      "assetHash": "8f15c68c1bb19066af67bcdf4d910ac3b863aa7c70d59d59d852a241677b05b3"
+      "hash": "08db19fa50cf240b5287d3927f7dc4269e4639f0ba5337cd9fe18a80c30e07c0",
+      "assetHash": "4173fa9821289e66effbc16d4b1f3938ec9aeaf3a203ecd82f41d58984afcef4"
     },
     "place-date-date-location-rail": {
-      "hash": "d4be08fcc6105ee7e469db1847a6b9bf507a6eb6323bb9356de1b2f4a840433d",
-      "assetHash": "779a9109f3e536f778b7d18c8fb758346a1f4900981dc24f5bf071aabd4bf260"
+      "hash": "00c44cf17620772ac870549220ed2600cd6f42ec47352b0365d3ad3a767bae25",
+      "assetHash": "78e460b4de82c1329669612489d2dbb94b120c2171a7186e0014b48e70e23bd3"
     },
     "place-date-here-in-one-line": {
-      "hash": "5c263ced56780ba4f8414767b450f246057a9b236ad50a81542fcfb214e4adea",
-      "assetHash": "039062c2ae53b7e0778a63d92f175d0a1d9a1533c3a4bdf21fc6529661fc22d4"
+      "hash": "9319421b0bb932cba94e7e846ae72d72bce8bd2e957d198c467db3dd46324c00",
+      "assetHash": "391f58d61c131ac1296d2e5a3d1f58376fc41ca5dfd411ec42c280f8234cae33"
     },
     "place-date-meet-us-here": {
-      "hash": "adeef95cc07565827c7032ce96790cfa44d78f50f797ca056c71ee02db8d42d5",
-      "assetHash": "95bd911f3daa21bcd17f78752700adc16ad0468ae7a1a6333ddbeee3e7492fc5"
+      "hash": "49385b97e69a2116ad9c43cf656c13aea7f89abd4ad61c18917164f429ae35e6",
+      "assetHash": "f6955843509336c07e5971559807f977e3435611e37f4e0022e6c202a13446c1"
     },
     "place-date-pin-with-a-note": {
-      "hash": "5386a47604242249ced1d89b6c3be3b2cdc96db6f02026334571a184a31d555d",
-      "assetHash": "6a91d3890213accc441ba6983359cbd0cd2add0ed1d796c8aec0d928a9e0024f"
+      "hash": "a76250b9dbfbeb515630dc303f98f0667f4ffe579c05cc989f1b6c42b3da7eeb",
+      "assetHash": "e26577b7339efd67c73023aa203dceb8547dca213d5b65a2b2710300c5c856ea"
     },
     "place-date-save-this-date": {
-      "hash": "02340227e89885950c0ef485b1a237b317ff54e64408fae1e5d9aa767820bedf",
-      "assetHash": "ee95ac5f101f5e6756926caf3479fe590371873c236af46be8392a890a1bcc47"
+      "hash": "c7d0ee9b15f8d2b02ddd53b65ffaedc79d2c5b1327c4cf4dbc9504cd3a42c46c",
+      "assetHash": "346527bc77aa103160bbdef138b845eb6d4445acd1f018b15613869749c371ea"
     },
     "place-date-weekday-marker": {
-      "hash": "3296b6e63b114b7d27de8bf513c5dd821247883790edaa881b06212eacfae5a7",
-      "assetHash": "8d858ecf38f10f3b6f6537f7f55a543d14f994b516f5084f04247571a60fadd1"
+      "hash": "2b1eecc5797c6ddb952fb414387caee7c592aa374b39aa36405cb86206693f94",
+      "assetHash": "6776412c48153df71bd55c74e8dbf09c20e5cb30a092b489d57aaacedd9e45d6"
     },
     "progress-track-chevron-momentum": {
-      "hash": "03787b3ddb7b01599c99e6e1ffce8cb5cf17a02037e96493c55a5e615eb8ffa2",
-      "assetHash": "c8822b9600a89f62a1b05a2d2810cef6fb7e9b1ff528aa90b1d7b04e53e13d2b"
+      "hash": "174f99a54450025275465613e59dc2bda08e968655439c73e3c9b45700379e08",
+      "assetHash": "469518faa13d672f8c9baece134c4b5b2c953fe307e8dd4e9a747abdfb6b40d6"
     },
     "progress-track-dot-ladder": {
-      "hash": "3f1988385aec348f72c28bc0f730b510e37f1aa4630b09b49d6457ed2320b9be",
-      "assetHash": "83ce92060e071ace9efab6d22e3174fd250a84c9dd91abf14c30c040c6661671"
+      "hash": "c3e7546ebfd90d93e40093fa57ec6c7cf770cf73741b08fc183f80c1ad4efbb9",
+      "assetHash": "9939839a2afaaa2cfc79892e34e7cefe17486d534b45b1f07e8197542803f601"
     },
     "progress-track-hatched-loading-ticket": {
-      "hash": "98a25c85b94725eb2ab2b31183b30af191d55405212c425d1c658b0c0e09c19d",
-      "assetHash": "07edf3429e62324c6ab46fe457990cfeecdc3300e26b7f7c6453979b235bce3f"
+      "hash": "4e9de0a23a6bddb05de3bd1cd0c5bce2d46ef6aeddc8e5a02767733e4b4aa16a",
+      "assetHash": "f05c95a554bcb31340eda5a2c439944ffd4cfe2ea9ddeb2765b70acfe11671c2"
     },
     "progress-track-label-inside-the-fill": {
-      "hash": "4f5cf19ebfe35a9f87886037612353b0712d833b58e83034aa71b068f1cd6b1f",
-      "assetHash": "931b240b798ac6c81b22a7dc3dc64ee359d21a05952c1b8b1dec93e36e534ff6"
+      "hash": "2940c239cc52158445c5ef99c71fcc4017407e6c33fcb876ffc6f87d51524d8c",
+      "assetHash": "2d520c6d26221b2f3bd89377f13ef07e71c569d45b3b5c2ece087890b04ec697"
     },
     "progress-track-percent-above-the-rail": {
-      "hash": "e85ff1636b3b8083aa8dfbf2722878018eaa96f4c88fe205bb02582053fedff3",
-      "assetHash": "961ed70e720cba2af897164372f1edebd48b4b0750420b93e6fcad44c0969d1f"
+      "hash": "7105f2871793438465b81fb4ca08d965731b66c3cc2da5c5215c155e8571460f",
+      "assetHash": "5b6d12e3972bb38caf30a45a24a897f7c9d907f6e7f56432be8eeb0244969808"
     },
     "progress-track-ten-slot-goal": {
-      "hash": "0dc3e5192dfc7e35dc5e72b68a86b1f4698468d460d69429e124df5feb621afc",
-      "assetHash": "54c496c9a8e3328e8b00b69890b1c73cc024ecfe8639c15d97b137fedcebe3e7"
+      "hash": "1fc3f1d97d828dac01bbc75fb3a9cd82120150af7771b312e3f9f979c91ed789",
+      "assetHash": "bac391b2fb27fc725ae4286bdad5c073d3400b2ccaf425682d98809166689855"
     },
     "quadrant-matrix-corner-axes": {
-      "hash": "92e55d6cbc4feb10956dc39d2580885c247f7305b99ff749a9c318b21e976ed1",
-      "assetHash": "1473d74182211872e2b001db47115265fb75bc5852be8d2c31e95464934285e5"
+      "hash": "8a281e5961f21852d388109ecb8813891fac78d6bfa19e88a80c461d95995c5c",
+      "assetHash": "2a2fc9ff05cfb13a0abbf25875f50916189087fb55f15a0f1c5be272ef112e38"
     },
     "quadrant-matrix-cross-axes": {
-      "hash": "9fb7fd9a4244577a3e2ce4e442b1e3ddb69e3bb3ea6e2c1b18eda355682d52be",
-      "assetHash": "fe4dbd6043d4207fc2c4783ba3bd284b4e28f4e07b69d87572c6a860623b5bab"
+      "hash": "1f1fbbc75471fc2a3dd981848a98ab768fcc4f8a80a7e761a1a044247eaa2b75",
+      "assetHash": "e3cefd390420425bb329be5b1e53079ad676b38490dd668c8641e18aaee89f88"
     },
     "quadrant-matrix-tile-grid": {
-      "hash": "8f9a24c2fc200f78fb3251e237a4155d3a8d6ec2c0fa1299da60f479db4b4286",
-      "assetHash": "7ff3d9ccc263e5d56d9794981b43fde6fd4ee03c0891ac96901eedd4dd9230d6"
+      "hash": "d874e3690c112c00fd7ecd9fdb0813347ec05ad887c6c4a1af5f3f25c726f108",
+      "assetHash": "11bb7c19c3f22eeddd0bd5288cd1f464aa4ac48fc1365e115100aeac2b8c9164"
     },
     "question-opener-asked-card": {
-      "hash": "c835cd8850ccd2d9f23aba3619ceb382530c3775ae2ed718bf97fc42bde641ae",
-      "assetHash": "422efd3833b62caefbdbdbfae29d16c1db43ad71b103a865dcafa8e8ab85d3c9"
+      "hash": "b49e4b47b1aa797b3cf6b3706972c2c1de58dadc75726ff0991f309d2766fd51",
+      "assetHash": "2b3b031e0f05e224f10449cfc8b8e3c73abf4a1ff9a468537120c9886b5d673c"
     },
     "question-opener-host-bubble": {
-      "hash": "1e5af89afb61d98af75368f78cb61984fa4f54265f56d2b4e3d2fd727e5dde59",
-      "assetHash": "cb06aff1ad736b73afa03a29d0e872fea2c7356e55349ef32e5c277ed3122adc"
+      "hash": "f31027115d4f761a292018d53b62255019e5f1616e837d8f416fc531211ff3fb",
+      "assetHash": "dfd7f98b2b71de2fbeaf5363a1342911477af75ff2ed76a1decd6dde1f2113f4"
     },
     "question-opener-q-tab": {
-      "hash": "9646086c14d3feb4e909b2b2bcae4113c3f4174f3c2d5d9a9efd91d78799f53a",
-      "assetHash": "3a2b921e480bea436c189c243d47b7fc46bcd3543e82b506986c7c7fed1553bc"
+      "hash": "0d6634d233212b6f529573a007a92218d1eb956741a3b670442e933887c418a2",
+      "assetHash": "2023cd70ef18a676a4d8ceb311ecdb92d3c765868d02c15f694f225f5a04ab12"
     },
     "question-opener-quote-rail": {
-      "hash": "4bd08738764832cddf77070ab05726f799a27eaccdd14feb2ea0bedd1791f863",
-      "assetHash": "196e0fe3cc24b5f4932101b224898e35393f185c46f721957f5002a2cde8f33f"
+      "hash": "c53730de08fd9802fe74f5e528c5342dbfa3c6f64cf4ba7867a409b380e64a4a",
+      "assetHash": "ba2b5d819081a1bbf5b888ff8ad79a7d5578ac1b83e52a2858a464121fd36fcc"
     },
     "quiz-poll-audience-mood-meter": {
-      "hash": "300013464393e7760b51a15739d9a232bc0fddf3b63630aa1c16416f2cee64f9",
-      "assetHash": "89ddf86cdef51ff3fb431a0f4bae3e7733010503ccbaba3ea54ecb8b9363d646"
+      "hash": "3ba277d7a52b6fb11526c51c5fb6c5ac116a24e9c55bd869aee1472496c7ee78",
+      "assetHash": "438cc244b329f23028d9d021e91a1697c0e9a56c2f40a3e9989dc60cafeedebc"
     },
     "quiz-poll-audience-poll-results": {
-      "hash": "f0e0cf47709e1d0306c6613be830f2d2b24763bfea2580c60b7ba1b46e9d3b32",
-      "assetHash": "870fc7d6917744444a345cc44855370defeb23945e515677ebce5648cc4afa68"
+      "hash": "ba888113366acf79ca23ad38b98ff52c4af5efd9a66dafaef19b2d5dcac46c82",
+      "assetHash": "bef1b3cc1aafc0547a578f0338e8b734c0d37bfa7fe497364c2549e31bf9f915"
     },
     "quiz-poll-audience-vote": {
-      "hash": "ba57e8db2ecb83e56f7e0de4fc5c10b5a418f905dfd174f04f7549ccea5e6135",
-      "assetHash": "ae955147ea969f1fec6bd2f79fd84e6bf7738cb44fbbafe5896ad7b799c681e6"
+      "hash": "a0e845d0f63ed7f8269e6ed50cbe20b7375136f55a99f61d890e9506ba30f88c",
+      "assetHash": "774d3c140fe76010e3d9f44ec19b3e29fbbbe1388297256fa874dc276e0a4e9c"
     },
     "quiz-poll-four-choice-quiz": {
-      "hash": "f13561eaae14df5eb9b96bced1791f247b8648e3ebdedc4ca7e2e2b854046223",
-      "assetHash": "473587cc7c63f5ef537554c2fdfac56b2a2af388951286e62b0393bfa16687de"
+      "hash": "3f807111a474198603c139bf5624a90669f7627dc5f14cf79362459563199407",
+      "assetHash": "7f3b52c992e9df030a98943fa0e7c98bf40ad74bdae445ae92452e60251933a0"
     },
     "quiz-poll-mood-scale-sticker": {
-      "hash": "1f61c4d6df0380cbca5643f1d613c93fe51c08278a5092fcf42e87874e52d470",
-      "assetHash": "9f622e930bcbd0452a8d76963ba9943a3336dbd2a0e82ab83b7f6a4b06b00283"
+      "hash": "10745f37f5d4390ceed08a21df2bc8d032ed16a0c161194fab4c0ee8dd70d7b5",
+      "assetHash": "6badd9f1664e3499564f5d57a8783b53da15e508a17efb2b9839d39a1999359d"
     },
     "quiz-poll-question-and-answer": {
-      "hash": "cef4502528f011a979f52f489a2c9fa1413da703e5f5e992a2419354fbafecb3",
-      "assetHash": "b8d28bd566e43ebd9599088f92f0a789022e6f561e90366e8edf1becbaceaa9f"
+      "hash": "8a49db6143f4a6371c671ec2602aced7f7ae7a0adcbf67038513ec364f4add78",
+      "assetHash": "c1e5475972854bfcdff064b34883026e9d30103e5694b495e52e5f4173b11ba1"
     },
     "quiz-poll-recommend-survey": {
-      "hash": "9671c2b1ded712292f7203b2681a78df6dbe69cd6f791e4706fd9b83b5e355cf",
-      "assetHash": "e87eb44f698403e39c1aece622baeb328169f59ce3f896b6ab1b4145bcf80495"
+      "hash": "b40c95c0fd088eb8489b99f51f2b6935a55fb5fd3291db601c85542925ceaf4b",
+      "assetHash": "90f86eb7a88e3f087ab10e93855d0126c0b077e1be54481c1bf58366b535df40"
     },
     "quiz-poll-send-a-question-bar": {
-      "hash": "226b70e006d99b5c4835e59fe14f8191317ef5f3dd14496bf0e57720c6327321",
-      "assetHash": "bebb363b17dae4cd12a203f083ffe43e778f81b72a265b0a41f6a084f029e48e"
+      "hash": "8e28e1ff090db5af2ba12100909ba398b8de8b663345b1ff76ef0f4a675a8f33",
+      "assetHash": "adc1e513849e4abd565bab89bc670fd1cd9b5044dfc1abae959b30bb54ad4d5c"
     },
     "quiz-poll-yes-or-no-poll": {
-      "hash": "cad5f99ab2059321629dfee5b4f58efc957ff64c616b3dd794d801bffbf3b1c7",
-      "assetHash": "0659abfe3ace4c3ab2b9fa0e142946b8eac706919a334242d3fb3c19e5f2cde7"
+      "hash": "9d377f8f65415c9547b4aca108e5768d52e19fcfb555992f5150b556fd743cb7",
+      "assetHash": "0eacb0826f4a4a1d78838fc3b2266480609d30c0a2821950329a490bbdbdf6cf"
     },
     "quote-frame-big-quote-burst": {
-      "hash": "06e25aa52c40dea7509ef94a5709318692aaa8d17d2e1bc3fec03ba615b3d9f7",
-      "assetHash": "e8425b4463aab25eb4400e8f1080c180310fd56813e5dc5ac5298c9074caa068"
+      "hash": "7bbae62295e77bc65fc228f3ccd2ce2def55e6295bdabfd7fce16cdb2bbe5662",
+      "assetHash": "92a736be8a8b58540890136676aadaebd5414ae6a42389ccb108c6a71bf3e42f"
     },
     "quote-frame-cloud-quote": {
-      "hash": "68a6c1b34a7310d350695024aacf4f127462915381fd6c547ffee8740cb844ba",
-      "assetHash": "e694857e7f54dc4a93ecd412dd70c0c8a78813b6d14ca7fb82bea6d9c035f6a1"
+      "hash": "67c9bd0841cc7a106a94230633f123f1126ab08cfaf90d77523e13144e98b152",
+      "assetHash": "1313cc9946e0dd0103d2c5abebe03fe995e8734b462f40ec5f7ea95ad40ee36b"
     },
     "quote-frame-double-quote-frame": {
-      "hash": "641870561915f28d62600d7e90446264e4703ac6f6adb7dd01d29fc25f216def",
-      "assetHash": "27f18ac8e6c072f850ebef3e259797fd3260d351002d0717bfdc32253c428577"
+      "hash": "12a4b6873db6f6125ccaaf34c6b165eec44e4c700724fbd4ec2f4142e692ddff",
+      "assetHash": "6cb558f3ac553518d945195e94e0c440e0a1e8eac85b8f1d0a511be7b5d1d727"
     },
     "quote-frame-margin-thought": {
-      "hash": "8430d58c1b33cd4b2c9789568e1c0208b0bac3422091d5995f5fc922f8b9afb1",
-      "assetHash": "5fc9bbec4f68f4853d170b1e68362603db3b0728adf17811a69bbfc3d59ce4c5"
+      "hash": "e422f2cd58f496da9a5e0f4f8c8e085cf5702aee61890bd37142bc1cff78d48a",
+      "assetHash": "f0fc0cf874aa7150a13c315e74a11b3dfca9023b9d9968a1bc1c4c2df212fd2b"
     },
     "quote-frame-offset-reply-paper": {
-      "hash": "b9608e3096d8fa5d332e03cde75a349b3643ef70217ad7bb45ec4fc4d5338cd6",
-      "assetHash": "05bd1d0d947a46f78d758c6e274563c76c6863d3baa840e77ee7a6bce8def320"
+      "hash": "6bdb2efca3d22e73f738f2bf152ef4539c155b5dfe3472b2dc44bd54cc6cb474",
+      "assetHash": "343b6f1683d62ff9680f48e68169796a69490c56b74d907dc1185e64135de7ca"
     },
     "quote-frame-quote-capsule": {
-      "hash": "aa856d2493a8827a8d99180e2496bce5d82af5823134ddb2e2724ef3a4d457c4",
-      "assetHash": "fff3d1b6184b0e0d1cc2997ebbdd759428b1426efdafa995283937f528e94afe"
+      "hash": "0160d99eb06efeeaa66623d55267b8fbd746fe817426636696ca544216e14a95",
+      "assetHash": "cece33d294036a403dac9710907ab74e93c30d22fedc6223ebc8654de216bcf4"
     },
     "quote-frame-quote-punctuation": {
-      "hash": "424fa7fd91928110acc75fa5d0f34993fd75bc84ead024941e65448d632c31b2",
-      "assetHash": "86721c7ff2023f1019464e1315f3e996cec34acb041cc20fb9d1eb1a0f1e51bb"
+      "hash": "bc43f1aa12cf0482a2e8ab7fd78ef144bfadb97a65f946a495686da95fe94f3a",
+      "assetHash": "f12be17eb975636e9edd96d83efc7215cbe4a65638f2f493eebaeb3d95d76694"
     },
     "quote-frame-wavy-margin-quote": {
-      "hash": "22699db07a798a368999a22c995370963e85fcd35d942409c0ce4b241dcb255a",
-      "assetHash": "001c3c0323b616d8aacfa8ed1898c1fecb9efa4f64f304f368024bc7186c4239"
+      "hash": "61ac874f70c0f02dfe7caa247200582e406345ab445b3e462f3b36559c366fbb",
+      "assetHash": "bcba7d781acebd0682316073d0c4c29bf1c70c675fa7154293e1b8852632b074"
     },
     "quote-type-big-word-pull-quote": {
-      "hash": "c24807cef582920135dfc3ed9fe27f21e78fa6a30cd53fea337ccc8bb4b46ad3",
-      "assetHash": "665acff67d21cf839de9685805226f548256397e01028ccc940bcf48375ca1b3"
+      "hash": "0bd84a01b7696a4d9b955452594ee7966503b102577d6afc5936a6a8a3bf2424",
+      "assetHash": "105781c7d211c99a7ce05c6310d26fb4d5a008cc08617d0cb84c7e5ccd26d590"
     },
     "quote-type-coral-marker-quote": {
-      "hash": "d18338bfbf15d47bdb12b5865411ace3c54f028ea5bcc4b56f4bf3725c8ce8b1",
-      "assetHash": "d37446f34d3cf2ad452927bcf24365fbd1c00284f7c29f8b8f5484f1e573f522"
+      "hash": "405478f73cf2a2c3149f7086e77d7c4ee562d7d5cac224adb84384ba2318e197",
+      "assetHash": "a6c35ddcbd561806fca9b5bb4438d993f6e55823aa1eea8bec51b54ff254e251"
     },
     "quote-type-oversized-quote-mark": {
-      "hash": "eb11033f980cf76f01d5a6933743e5e9ba8d7762bd76c9542d13df2bb93c3b1f",
-      "assetHash": "96ed1e193c2f88a6758737e7a6e4fc8afa2d4292eb7e96ee26d3fa07a18a2a19"
+      "hash": "8d1f12a4f2b3417b8051235b84bf511364c7c4d274775f33229fcca4f06d562b",
+      "assetHash": "64e99c224fdda5e537c33b3787dc187ca81ef1b3b274388c96bf8b2f72f0bb50"
     },
     "quote-type-quote-rail": {
-      "hash": "084327af286960c7f4c1cdf014f31d6db18d5393fc78c063b1634ab4af9880b6",
-      "assetHash": "d773dfb02b23755c4c6a6132c91c14970a2cad77920091be47bf034dffd10545"
+      "hash": "45e7674f919eb17b3d36145647331103cff05bb2d831cb025987b0a6ed8e0171",
+      "assetHash": "7deb7f08b6cd83ffdcbad338c4ac28fd1b53d6156c98d1144488efd27575798a"
     },
     "quote-type-quote-stack": {
-      "hash": "988421457c185577f2e5c48fb30cf34bda78a84d3873c40229f48856308ff8d1",
-      "assetHash": "6eb7f62bc7abe26a0639331a596e40f17ddac6c6d7186c8310d458a885d01248"
+      "hash": "a8124cc4f4e0f6375fada5c0e4ecf5a12d251b0ecc23f370fa8fbfcfa4740e6c",
+      "assetHash": "4e0a4d357a1c426dcfca2dc478c5a2b1606921ed7795757df4fcebb1bfd48ef2"
     },
     "quote-type-review-ticket": {
-      "hash": "59a0c286363aa8224275f2afed2cbad4fa75242e9d30a4c39af9feb50bf3968d",
-      "assetHash": "6caa908a7239b87f71767296302fe58288ed39e477385dbc146fdcfde2dbdbda"
+      "hash": "fd76bc03cd937c753b25fc4f377b3bc242f3d3cd05000a9de16cbf0828407bd7",
+      "assetHash": "317f3294ce8c491bc188e778c454333aa7af1a28bd6badd1836cdf1e109254d8"
     },
     "quote-type-serif-episode-quote": {
-      "hash": "f6cd6c9cd3e82f57ff700d231ce1f2243e0a137cfc416a99053b5cad282ba4da",
-      "assetHash": "74f1fd86dbfc518978f314ffc99a0acf40842d4e1c70beab6d976d850d623244"
+      "hash": "63e01f618ee826368200d9f21e90c4b371746b8ecca6acbf72bd1134394a793b",
+      "assetHash": "9dcb336a210c266b1f199f86d119d35b7f92e399d483884e9701d7a73674f2fc"
     },
     "quote-type-shadow-endorsement": {
-      "hash": "d9830095704e49fa46b49812355facbed4f14c9b63ebf5403062ac48d4686ffb",
-      "assetHash": "25ec08f6b0a365b82eb12dfe6370636553989241742afc4d3cd684a7ea4ecc06"
+      "hash": "a89dc8513797e2411d06b5c6c21da5e27c7947994f08d491b935d77ce8ffe549",
+      "assetHash": "a616feb63ed3951a3c83530194fa551e2f2fd3cba80b26ae7319f25237053e50"
     },
     "quote-type-underline-the-takeaway": {
-      "hash": "742d70b814b10872b2e5b2a2d79961d890e3fca7ef2778d57fe74f716ed63471",
-      "assetHash": "7b47573ef4f05541dc58dd05337eaf052bee6251e4351d28a07210f2a65a1037"
+      "hash": "068934ddbf3813d3760978cf0e586f30fc98b44030342f4860fcef73fb85cc85",
+      "assetHash": "b08311cb0c522bdce965e8026f2bc9584d6dcb6252828b2e174c7f0e8724358b"
     },
     "radial-score-goal-checkpoint": {
-      "hash": "f5bb89655b84761c8fe53dd43eb3878971282462c8e0c9313d1e5c0a6d333864",
-      "assetHash": "89843e5de42d8df9e2241f8bb9cd6777be978a2fc6af4b48ac3c94b78300fc7e"
+      "hash": "9c7b692c79ebb15b2edd2b5d7da4784c8a054f96ffdf0b6a7e191c6b228651d1",
+      "assetHash": "bb358aada9247dc01ace365a73e2ad01fa24eef0b7db33da4611eaf4188d50b2"
     },
     "radial-score-halo-percentage": {
-      "hash": "ccf858d35468cf07aa396ac78b9684a7e4edce40db0dfc278c7ecef078e303a3",
-      "assetHash": "2a141cd452b393adcb254634d3738df6b62297c490d80480c57a2d36d884ce4d"
+      "hash": "3c8f84c329e6dc9654f22698481a0d727079fab7d8cda5c665627a13153ec1c4",
+      "assetHash": "8deac6b888fc1289b686d34ef829a0a1749f8e7c41574c68aa1d6bffa2bd396c"
     },
     "radial-score-nested-targets": {
-      "hash": "5892d9201f036bcbd5cc3e9090606689817302756626c06a6b4b74cccadf4a8d",
-      "assetHash": "46eb3a57f172dbe1dab4805882325e1da1bac1b02338336d6a77cf675a6499da"
+      "hash": "1cb5bb552a63ced1ecd8c811d191c7e519beaafbcf11374e3520e547a1cc8391",
+      "assetHash": "04fd05c526e136152b764d2a94cee74ebe736564b70ba64716a3a23e23ecc0cd"
     },
     "radial-score-twin-arc-comparison": {
-      "hash": "73abf2008813a88f4648e312fb921e0d93735117edc718678fbd60b36c1cf9f8",
-      "assetHash": "573c616c564050511efe752f187e870cb98c95c9e5cf5ce249303557ad8180f6"
+      "hash": "a9564e576501b9f11161bbd756047770055974c8e8bbcba00a32e2d0892a5305",
+      "assetHash": "61f800fc01fa676fcd41dac271d2cbe7febbee325c7cf9dc557e3ab1da5ecfb3"
     },
     "rank-result-moving-leaderboard": {
-      "hash": "11196ead1b0fafb00ad75c9ed28787e74969fecb427d20636e4d8abfc560ff3d",
-      "assetHash": "63419a734072098a73178753f666398876b2b192761b3bdb66d5a52c9311e089"
+      "hash": "f3e0ed825e2f5225b899ef8e587c76465937ba1b2f8faceb661a2538c2371578",
+      "assetHash": "b864279e41abdd67f4eec4e802a74df704f6b043a309b1cac415da11c267dcd5"
     },
     "rank-result-split-rank-number": {
-      "hash": "e244c1e68226a43c26390195ff20f0e8d3e602fb7e810fdbb32a01e34d69c9f7",
-      "assetHash": "cd58f80a18d8f15e301ab403b6f098a21d30cb671de5a2240acab48265ef640f"
+      "hash": "44dac7072ac1ef0e6fcda24b054a7932868298f473e2a98e20400c47eb7a8704",
+      "assetHash": "4c4055cdc10847a3c3ad45fdc17a3d601eb90dcc6bbecb7764d8eeb81642079c"
     },
     "rank-result-top-three-podium": {
-      "hash": "1751bb1807d24fc3854836a19fb907adaf8f06810e7e26618ec50429547ef449",
-      "assetHash": "f16adf74dbe8643f3cc537fac67ed59f878a24fa229af02b68712e0e602e9da0"
+      "hash": "a2337a3d72a301c84c65b4226ffe9d061a1a13e9fc26eabb555c01c75f8ea619",
+      "assetHash": "1cabcae4cd05c5c7f505fbc7704c9eea97be2ad23aa13133b2618b44c17d6e25"
     },
     "rank-result-winner-stamp": {
-      "hash": "3f8c47bde445c921ecb783477c25a3156cc93ed13f97df33c9d694c3e989be0c",
-      "assetHash": "b7eea608a8394b8a9306fa507fac129aa39eb21d2775d1b2cf011727c921a9ca"
+      "hash": "0b9be277794000ff27373aac954c366a41a1ceae1f4ac4ce18e5eb8907943fdb",
+      "assetHash": "ae450d2d71dccb9b829c8994b9e9c92d75c6f2b4d54a3a0e67186c49181f7761"
     },
     "rating-summary-five-star-emphasis": {
-      "hash": "7beccd26211f681e18ba1ef355d583f5aab67fed9abdbf5977217e50005bc48f",
-      "assetHash": "88c233ae43f284eae7b5530327a1cec01182f3db4263cf76f5ea64e5e68ab80f"
+      "hash": "719ffe2c92797fd7cbfc47637bbe0a03d992079f560c8026b64995aeed99f8de",
+      "assetHash": "6e097bd7805c265e464b5125516bd84b37031317965ac0c5f8ce4d745f4455bb"
     },
     "rating-summary-five-star-score": {
-      "hash": "0369e51f7a241c1945b82e050d610c410a3b8b794f74c97084c144f092b5bc1a",
-      "assetHash": "94180df8413639707ca1c3e0d3577bdb17f7e19496396f64618918ed47dd45cc"
+      "hash": "817f64da7621432dcb01ae036a346f2c215255ba50020e2f1d58a8d1494801bc",
+      "assetHash": "0ab5e8dbead6d7c2908fc231505cd32ed98dab3f806bf64dbd31fe2dfd76acb6"
     },
     "rating-summary-score-stamp": {
-      "hash": "2100c8e6eaf36f52d18fcb517853271f5369f51d19013d6afc572cd73774aabb",
-      "assetHash": "a8712a3079273dcad267fc4a2f94fd26e6a0c71e1127c3505c46b1c1d685566b"
+      "hash": "029be719de691a0f746d3f934672aaf49525eb47370814a51593837d50848d3f",
+      "assetHash": "898d4bf8df99041739ca8fbae2ece3b234a2d7fcb5a3b340d9087fb7968bcf42"
     },
     "reaction-sticker-drawn-applause-heart": {
-      "hash": "bf828d1c7983d4169d1d1b2ef5b3158aa966624937710369808b676c191b9354",
-      "assetHash": "19ed325ee12fae95a2c8b2772111f59650b08c1c91d8d57f193793c0673fa076"
+      "hash": "7ac9e616dd223a22408dbe209d0020bd0c2be288f0c4d1a126335caae07f7f1b",
+      "assetHash": "ce51e5e1ddb421ef91abb398926fd1e7140d1a9d45290a56d51ac53e7c72029b"
     },
     "reaction-sticker-drawn-reaction-wink": {
-      "hash": "b0946825022af57bb4588ee4f042063b7855b2a022af124858f31e5b18705468",
-      "assetHash": "59a305aea041a0d74cf771c843e665d9d4a730d5f29e9b4c0a96badbcb865368"
+      "hash": "84b76e1f3f22d9fa56f29fd48451030cb86efa48c756d02598cd6bd556e3781e",
+      "assetHash": "aa8b552e5fd416dad05f1425e40d42f48f8d6ecf53c1942f109f7428028772af"
     },
     "reaction-sticker-lightbulb-moment-bolt": {
-      "hash": "c51d6b14c1f28e0c735715076880dbf403eb07d1f42162141c2627082a63eae5",
-      "assetHash": "3153bb388ce82b810c28eeca3fea145880290faca59fdfb5769d522d30797e2e"
+      "hash": "1e296bbade3ead81c789d8d681c9cf1f09eb67ed8a8528d23a9081f17850fc87",
+      "assetHash": "dd4cded0500e7003895c15d22f3c87651f957a79b0ff116f26e21c404a81e1f4"
     },
     "reaction-sticker-nudge-sticker": {
-      "hash": "311a8f396f739b4cd69751b70419eab22164108c765d3b1984cb8960fb3760c1",
-      "assetHash": "4beb7af88a00028384e5e3348d4e8a950143a8aead2d37906e81bc0595f7d605"
+      "hash": "d8037f42d4c78d4f0d54dd90ca207dd5707777007052a6debab94209e9dcd74a",
+      "assetHash": "fd6f4344332ad97fe0c2dc25875f53f44a2d120d4adc27b1af448afa50c2e265"
     },
     "reaction-sticker-one-word-reaction": {
-      "hash": "e83aec7a47b7e6805d5a09fd0e178451b9b1dc7a74bb3da7488dae8e26f96d2f",
-      "assetHash": "ac26789d399c3bdba8158eedfaa69ab1eb6a33f26c7fdae1dd3e9b73621394ad"
+      "hash": "9c104445f7de8f26a827959f701e1a9f1ab2236503abb2977264a5c6926443fe",
+      "assetHash": "c3804b05d6311bd3b40103fd8a6c03ecbefe09b474b35f407914c8692c5ed4d7"
     },
     "reaction-sticker-orbiting-idea-star": {
-      "hash": "671682ccdd66c1d471ccdbac9f4827e59b4977badfea15393b025c96e85c1e1c",
-      "assetHash": "f4c6087e69d49169458034921108cde8b6eafe22affc8639e745a1138275ee93"
+      "hash": "a07048154c0e8f54ad19b42b676ee6b32516a0355598cf5e1bcd107e8ec63c87",
+      "assetHash": "301115779deb1bccd5393398ae812b9fe8dfb1cee276c7931790adf797525c9b"
     },
     "reaction-sticker-raised-eyebrow-eyes": {
-      "hash": "96578a0d899d8452510edd36cd14ba628da381b7b0cb82b2009219347af33182",
-      "assetHash": "454d71430a7c5b43f48e30837cb588605f9fef0d37db4df260c4ae5fdbb44fce"
+      "hash": "3fef873b9dcf9614844fb99b0483b017f43e0309447c7cb758f287835145ee61",
+      "assetHash": "a576993b633924e5b78dc599f784cf613936020877a2667efd21847dc017b78f"
     },
     "reaction-sticker-surprise-face": {
-      "hash": "b24fc732f9d2bafcc77d0523f3e709a4218709eda490765dd6f5dfa80941529a",
-      "assetHash": "3582671a033408bfcfeb9668c6ff4b6c0d16cb4bae7cf764df8a2aa572f93275"
+      "hash": "86ebf4cd037ac1568766fa8288aea738b6c60f61845afd4a4a947a2ca4b6b01a",
+      "assetHash": "5256906bf8ddfa965af166e9d20a52a18f3fec330b35c9a60c9fc21a04818208"
     },
     "reaction-sticker-thumb-tap-pop": {
-      "hash": "e9d27922ca97cb5fe726737ed790e3fb0b66cdbe3642e6b1ee253269c27a23bd",
-      "assetHash": "fd9fe4abe3208aa37419cd1d1a99423ec7789e36cd946d6c53600f19432056c2"
+      "hash": "cfc1f9a97540f7b19b83acf69d64d835676a90457d71b56ddfb3ec9f9ec888a8",
+      "assetHash": "9a75159d9aa472f8fd7baed7233f7e58919cd44ffbd374b639d21481515cd19a"
     },
     "red-subscribe-button-classic": {
-      "hash": "d72cb3067b635439d83a6872e68ce80cd16c0ccc768a5b6669643e5160c1185f",
-      "assetHash": "bf1d0423af226829dfea8a7122f3dc8ade96261db3ef331ab49e242ce67d47c3"
+      "hash": "abed77d396235579412621702df6caf0fdbedde8a227e2d98e17a0eebafbc240",
+      "assetHash": "f25edafca3770f15735cdb50f0ac9036bd9682bdcc02db144a272da5801a1654"
     },
     "reply-to-comment-classic": {
-      "hash": "cb85c28a9726634df114d7f2ebeaed9517bce94190b869c0f9353ffe58c81f39",
-      "assetHash": "1760277febff8ec41a03c79a3f2b7d5767a763a80b059094d82d9e7b917d78a4"
+      "hash": "f730a1666729859074bfcf403baa136ec0484c28beaeb78261d6a5e4048a3f7b",
+      "assetHash": "cb8e18524b549db7495532c4ee381778f08faaf931d0f991a5645b7e9cb2bb54"
     },
     "review-card-circle-speech-review": {
-      "hash": "8a500299632ed11d840cce641ba7a410f8252ce32780a5e8a79b1f066ef7f6eb",
-      "assetHash": "1ac012664dbbee12bbdd9a1c4e717f202d60f27c4109bce4dd717be46c0393ad"
+      "hash": "e411d60a7f5d0b55484d1260b41e4aafda5f855124841d733fdf7420f97a2a12",
+      "assetHash": "fe7bf438f0752c8e8c516462ccbcdaa2fedb2f0b8eb5abd0ffaef54b422bdb74"
     },
     "setup-payoff-arrow-drop": {
-      "hash": "e2b92af186d469dad7b87c3acc605cf030555903dd428e24fcf0da3c55cf9666",
-      "assetHash": "801972232b35e4d2c2248964665e94d6a53029418f1a4f2012a33cb58851a9cc"
+      "hash": "abfe59839abb3ea84b585f7156ebaab66b8100949cb2034dd938b181b4d7a32b",
+      "assetHash": "4fce3d3b436a9c15d0f30c2bdf66ad919d4eedc7f5d1d98f99d5334180f17739"
     },
     "setup-payoff-cover-wipe": {
-      "hash": "631887a80c850883a3e52ab1c9387c3b484da79162853830a0d6f7a52b93bddf",
-      "assetHash": "949792a165fc8ca82a5c523516c1e2614d4cd6451e3b8a7786525b039af64c37"
+      "hash": "a71882efa8a7a34f577665bcc65d50f914b0491e3b6f09778b430b66307c480c",
+      "assetHash": "4fbe9bea63546963fc0c0a4d2bd8a536a9bbd52a87c570adf25cfacbe7636b9e"
     },
     "setup-payoff-split-pair": {
-      "hash": "4a494af551445d305485d510cbf4cb23e1b0df92e099a400242e4cb228ee1df1",
-      "assetHash": "345146e826f76fdc9e9a660d40a8f2a2b5f4f7d83cecf9e0f4886e0206b53f75"
+      "hash": "84c6f76241b8e8c3a1d0102aca0a3dc145440fe2bb9ece2f139a6f717765e325",
+      "assetHash": "46be3e4bfb7666aca22855afdddf94f30c3004b1bf4f225491cfd0e657c56f1e"
     },
     "setup-payoff-strike-swap": {
-      "hash": "3671048a0446df30211b09e1eabba8d7c85d6a1b7aa60f7f78c8a4491c795f05",
-      "assetHash": "31881191d5db39e17dbac10b7314f638f762dda99cac62705ebf8d253ac09b7b"
+      "hash": "73eba17d29ee2633ac6e8629c511348eb5fbd25e674bcacdca16c7bb399f5e4c",
+      "assetHash": "1646783659d0b891c1a3fb65d6cd4bd4958d564383dc471c003932a78e4725b0"
     },
     "share-chart-open-donut-summary": {
-      "hash": "09b5c4e17549d4bc059d971847c249366e6dd2e1189db9de7d0679b07a244a29",
-      "assetHash": "eb9ca56befa612346778cb196e15e28e5adf65839b063450a5f8dfd11ac54f58"
+      "hash": "0bb140d21967f63a63d86325d09916d82f22249a3fa47d79ac7d89a11fb87dfb",
+      "assetHash": "676882d688ef9c9a82b1ad8cb34e3aaf01f2b5192c5f6e3943d30ab17ad94a6f"
     },
     "share-chart-pie-with-one-answer": {
-      "hash": "3a8d9e6c742a04c0877a5c4dbda2f1cad28f1ed11d14aae90300256fc48c02e7",
-      "assetHash": "cb14572ce21795ac7e7136735c530bf60cdedddf21c6372ff08358c543d9732c"
+      "hash": "3b84cfbb505412253fc2dd1c5c2326b27211dfded8cf01224ef68de3bcbf894f",
+      "assetHash": "f311008871226999e408acf93538b50340a14e21cee175f1c4b626c9107f6e25"
     },
     "share-chart-two-shares-one-whole": {
-      "hash": "22f3cb24858e40c59375654ca4603b8441dc8b378c0478453738ed9b2261aaec",
-      "assetHash": "9a8acccb89925230fa96428af0dab939b9fa6866a181610151c50007e8c94e6c"
+      "hash": "478bcfce89f08190b81ee379d444a8ee6a1dce98d7f50ebc048575868586258f",
+      "assetHash": "27fba2601a13900802446b86471aff1f84837ee8d5462d74e28935fd05c475b1"
     },
     "share-chart-where-the-budget-goes": {
-      "hash": "5d0aa7a3ce5311b50fba12a023e5d8c14f90faafef64cc65634eaa67131d3c72",
-      "assetHash": "0f48d118225e24750c22af84056a2513e8dbe587c1f3736762902ea05317b3cd"
+      "hash": "1abf49062a73d00c92b42842ed229c80b76ffda91b2bd485e89516c5da5a39a7",
+      "assetHash": "56367e45665ad7046d0e1c74871c7a6597e053a3c0d93cd676c6aa5a9d90383f"
     },
     "social-actions-action-checklist": {
-      "hash": "3cc1530e494c68bb1cfc0459cbfad076b2fb8b068b6e12bef2b2823a251e3d73",
-      "assetHash": "0a02b71d178ef3c0eb95611648c1606702cfacd9c49e11bb2c9761c0af65a0b9"
+      "hash": "fa8e1480a7eb098e047dec0f9fb76c7057f6a7e01bff8ca9cd2fb554788c92c7",
+      "assetHash": "23e01f8735375a5cf5afda04b2714e9026d7c295410b8640027131d8f74f7398"
     },
     "social-actions-like-confirmation-pill": {
-      "hash": "7cbf5079e14bd9b1303061e605bf14d9a1c9dde18cf433e635fe43cb249e13a1",
-      "assetHash": "aa90af865c3df3d6b4106390fa7e01bb04fc8e682aaf1b8241e533626f760d71"
+      "hash": "44c0cd446ab1740ecf5c84683d894f392beafbbff3f4205d3a69a6f5aa135399",
+      "assetHash": "41b36899aa086995dc19119c085cd90a6b4f3240da10105469af21cba8670410"
     },
     "social-actions-one-slot-cta-cycle": {
-      "hash": "35d74cef3e7ff394d4fb34c23adde06aecfe5018ef105898ea16f8428ce87d45",
-      "assetHash": "04b3883c303b08f792a72e7c9a3b639e58e33d3dee15251c38019a6139379d17"
+      "hash": "fbe47101b6f26ba56eb8de337bda0bc1fcaaee5fa30f22645497ead6d1bced09",
+      "assetHash": "8e336c5d45a626da6710d72aa0becb29797a45e797170a9123b3dfb0d0cd0461"
     },
     "social-actions-outline-like-counter": {
-      "hash": "022ba76615c5d6d5a8b4b73e21563833b71eb4b43256792fef3e79428469a776",
-      "assetHash": "f482a3168cfb6b404d9a1c90255015e7162ea8e29a68fecb6041d763713719b1"
+      "hash": "d62f0069e02517eef9eb7576fc935587697ab2018657968d56cb792d479a89fa",
+      "assetHash": "fecee003e69c96576fe3bb47fb9f0b66e31206bcf206b9480f2ebcb04d76ee6e"
     },
     "social-actions-share-route": {
-      "hash": "e0b317238451d1895e47b009d2666e9297847f70e036240cf53857a6359f38ab",
-      "assetHash": "7c3b6cfd124dff5dc60d26459803ae28ad2b21ea66ad91a729b1007b14a3399d"
+      "hash": "27454c87925373ffade607df8c8aac6ba4c4589305bfa451e482931cf28ffebd",
+      "assetHash": "be3cf853a96eb299238fb776257d85f50ebd2060e783f3f2d4e1aeb0e28ba5d9"
     },
     "social-actions-speech-share-sticker": {
-      "hash": "72e092cee99be0b1b10b703cede15d02ff86ad48570fc061a3c02f0d014133b2",
-      "assetHash": "de9878a18fc40d4f6541c32aa73c28af2b49787b274b782120dce2300213a3bf"
+      "hash": "6968544616426d8e1d9c15759bb8c1ab7b165cb9dd3d2efb4a9181c614e89c54",
+      "assetHash": "31324c95de043d7e228a8a2fa82d4153ccbe5e184e655a07ba745f3a215c868c"
     },
     "social-actions-three-tile-actions": {
-      "hash": "8c652634917dfbfd22d009c7b4b06c1b6ac18209eb970ae2caaea66d0e13147b",
-      "assetHash": "bfe187d6eb041a31697d06e5dc87e18bbf47e5e2964078180fe448c0305788fc"
+      "hash": "ada0527a3c795d3f604a9aa8ec000dfe13e5ef63961b4e23449eabe134f51b8d",
+      "assetHash": "51035b437322ddfd6b6de5873516973d8d9c8628af7f08ec1d47819f8e467ad0"
     },
     "source-citation-footnote-card": {
-      "hash": "0b41601fcf484e8016cdbefbef8005c2e731377fbfb7dc2a942f7fb3c03d954c",
-      "assetHash": "bd624851b84aa26ddc82d8678f5d4dc3cc5a91a63e90c55c3d94d788b82bfedf"
+      "hash": "71f443aa38137caace801f2733bee66cdc69411e86e2fb71c058b15a0d5a2610",
+      "assetHash": "22a04011e7a479975b2764a44dbf67b64c8e020c43c3bcb228949e07e497116c"
     },
     "source-citation-headline-clip": {
-      "hash": "33335b7a060becb69010cae0c47a170ac7b414d9269bf0de2193c54f043f8136",
-      "assetHash": "bf05f3a5e7261ee00c0a63e2cbf8c291fe581c22229302f9bc46c79c0c2c4512"
+      "hash": "324970a48f3f2a6e2a6fd5262b4cdf9581683f4a73808495b96bbe71aba04067",
+      "assetHash": "34393fa6da55f1d536db63d19194a705c87451296011184eb3ee87f100582531"
     },
     "source-citation-quote-rail": {
-      "hash": "7db195b5d253fc0d81dc5eb26bc907e4ac8f4e6c4190833cd7c2725a3fc11dac",
-      "assetHash": "a57fea6ed62141dde35b3ca775ea6976c4def3640bc678bfd321ae119468423d"
+      "hash": "f0bb71a472cabce283b9dee85bf48fe560348d7a9d159be9a2bfbc1aaef62180",
+      "assetHash": "566a177cc6a4ce6ba7bf77a951856db7d827ecce12db05632e3f31a08e48ee91"
     },
     "source-citation-source-chip": {
-      "hash": "6d8a96430ccfc6ae332f4777f147dac60a4214684d56db04eeba6079a7c87f8e",
-      "assetHash": "001d6a06baeb15cd8396b0e944ecbf444d1c55436b491868d20b809be7256992"
+      "hash": "84eff382ae4797498a5b47bfac645ab55ee62c1a55b5a17d2599cc72eec217df",
+      "assetHash": "d44373ad3fc51886122eada8a34b7fa6a12d8a6dc297a297b2dd3f4076702dad"
     },
     "source-inset-captioned-still": {
-      "hash": "96c0ce54b6d298098b85c07d535a923dcb0d422ac1e578ff764f961c38d79801",
-      "assetHash": "95ab32b566f473737e8997e2ba0bda9fef964fc694977dd0e66c2f0b775e1c06"
+      "hash": "cc4380ef98b7bdd073864adf1e9479ea73c7438b1ef58227c87372b29dc7acd2",
+      "assetHash": "25f1ba9a016aa58efb8dfdf3fb3fbbfde6c4b7613cf7f787b49ad8bd54149775"
     },
     "source-inset-exhibit-tag": {
-      "hash": "727cf933e8e4c999a2146d7a8a0b37987e86adcd67ebf2211c22f1472afb88db",
-      "assetHash": "ee30c23fafdd7bc1ac108cb4df58731693908fb2a95a9b66d83a05c7efc34c71"
+      "hash": "4e5beced718d1d72f9352f8e38b9a840c7bd0751041fe2cadb35c9892f4e5e9d",
+      "assetHash": "a16af604d75fdc632c55b9f8f387330ca1ad2bf111b21a3039c4d46c9c89ac39"
     },
     "source-inset-side-note": {
-      "hash": "39edc6139d9c5830d4dbd2660e055e1f21722baad740200226512dd1435bbc9e",
-      "assetHash": "fd2a24737d7b764998f252e28c469bdf399603d3d23b923e7efe78a4accdd910"
+      "hash": "30525586231763cd6773f12b467fa93e4be6998b14b8f243bc8ca055ce0d18da",
+      "assetHash": "d10b2ecb64286ff3df57351e3b9066f68ac4ba3c6796f4022d28e0c2a37dee21"
     },
     "stat-counter-audience-milestone": {
-      "hash": "af3991fb50609108db9cd77e85f70fd55a7687b1d2cbad02ffebb17cb4862526",
-      "assetHash": "59faf481a70f1e0a1138ecfd27c618199f82e993be4503ed55f2fc404f8a44b9"
+      "hash": "cd2e52e1cc12fc1db890be79c550ee1278539aabdcd62357a1b271c2a3c4d498",
+      "assetHash": "53c28ca94b2beb6e9c6514f189c08cfb3acc6817b4723cf4be48b66d5148d28d"
     },
     "stat-counter-conversation-count": {
-      "hash": "4b5497e76de9fe0fd0bb9d668c4a77b32b890bc4d8b57e2b3bc8ece558a3f62d",
-      "assetHash": "62d1892c35cc95248825286e749c32ac67e480fd28086a17622971318f8280ca"
+      "hash": "c9182e72d9cbfff1c404d0520bfff6eca537a0370ee594b31b0799e10aa0525e",
+      "assetHash": "e16a1b1890b1c823e2a3380c758c1cc95a459a628dc5b52a7fbca3a8478fd8e4"
     },
     "stat-counter-follower-count-balloon": {
-      "hash": "5a42e7d1a23b636414b9f3636db1dbbaca6a671f6f3ce093525c3735dbbb5457",
-      "assetHash": "9d109d34443fca2bc4bb03bd72b451ab812e2994ca3b8a753617a636a54ffd50"
+      "hash": "10951c4863b478618ad13e4b21080beac2de6e959d957f1fba00366caff4325d",
+      "assetHash": "b419cb169d1f02fc57de859290238baa8ecf16e34f6721e9f74dc49a746c6629"
     },
     "stat-counter-heart-tally": {
-      "hash": "958a0424dd0450a096466447f9f08fbfe95f9efa9c5c5f70b6c788c274bcabcf",
-      "assetHash": "4464c7955d15810f8d859d8a0e8383a8ea325338d2f19d7044a5c76f4a52c1ac"
+      "hash": "a7db59b1347ab98fcdf4db789008b98c4a2d2a500bd02ce09959763a4ff0c733",
+      "assetHash": "8cb2417e6b3a5ff8177b2016a401b0a811133d2b6ffe25a263f4e14cfbe3cbc1"
     },
     "stat-counter-mint-view-counter": {
-      "hash": "0e64dc84d442a6211650dceb1aa01f2dc012d3d8b7d771619913e5e2d401eeed",
-      "assetHash": "bc8605cc2634cecb7ea515e73d1baa2259e334a1f0b2c55523283f2bbab49ccc"
+      "hash": "7df141cd5a81d0e8778b7efe020a0b7900ac2d8c21ec41933215574486e834dc",
+      "assetHash": "b1d8181c3d36bcde99a998494e50829c4f71d41a630f3d8832181eeb711450a0"
     },
     "stat-counter-seen-by": {
-      "hash": "1b41dd72074364ee9a80a3ac77fe9fd2b68974abf85c1f3ef50ccd9b1ef5c272",
-      "assetHash": "9d7a0e241f5dd7ae28929cceb69690739bbc65c14f1ff354ab9dca504971afaf"
+      "hash": "3a9358c013c92ef0fa1d10b36aaf3edc0e00c49c9f8e83c896e1768227e5b719",
+      "assetHash": "c3443d4c69742a60e4b33d043b1e2c8b85497aecbde78c5dbaa04202b1c292fc"
     },
     "stat-counter-share-burst": {
-      "hash": "c446e1de8a3515ea5b84535bdd999902a97cf4712f14ac86b39dcbeb45f33d2f",
-      "assetHash": "e2c244df83fa9308461937d78129000ccf68b597c10a9ae68adf390ae1ad9321"
+      "hash": "b87f1cbcd71e21578c102421325b7a58ac440fde7cfc32d3422e23f2f105351a",
+      "assetHash": "5490be718489e509bd77d661183ff9fab421435747d711d89f59204dbd30ee5b"
     },
     "stat-counter-three-metrics-rail": {
-      "hash": "7296871a9c623e3cf79bfd99ad0459f0db7e8c92989441898daa9968284e6bd8",
-      "assetHash": "ac04f532c974b8db82db58e86b8eca20a7082dd852d4ca53ebe9df2ccc426f77"
+      "hash": "5dcc3787a89fd6a02f88a4f3f8c88106f0085b2bc162bcd302e936c556672311",
+      "assetHash": "73a79138bfc1091cde0c045c8fe16ad79ab5066f14fcfa16ed4876cc4e4c687c"
     },
     "stat-counter-view-gain-pop": {
-      "hash": "0196e50b79bf64d312c09d7df6b59f21320bfb3420a4bc3121fb8a9dc14586c4",
-      "assetHash": "afc4bed2d951fc258ff247ae1931eddf6c55913057f430571f31243440492b15"
+      "hash": "582b13cd487738cd401ec579750518a142aebfa4023faf17aaf068635ade713e",
+      "assetHash": "32f52ff8a51638cd3658bc908b4406b669c1377cde99334c9d9fe7a3ee51b643"
     },
     "study-finding-big-result": {
-      "hash": "e3b01774f7690bc4311dd61a1d7e362717cd5da1365c693627ab00a512cbbf00",
-      "assetHash": "3fa519c978fda0742d298cdaa44335154be9c89108f561afc4d6758a6e91532d"
+      "hash": "fecf69357680d3cb6e8e1e378ab9760f49dd8d7e314fdc1dd9af0882184c3e81",
+      "assetHash": "90b97e7d2fed26f694784c4b0c2bc699e85fd4ae9098a6fdb18de315a0e3dc1b"
     },
     "study-finding-bracket-stat": {
-      "hash": "194b2746f18d71140fb57e643be1812606f79587a792f327b65428db23c0e105",
-      "assetHash": "f3fff332c489a2a2f71a1fd39bf8b7d1b7f520e60c9ce1cfbed5c90b7e2e57ab"
+      "hash": "ef3a30bb28d08ec5ca5359ca4e7c5dd4d276ea3211891defb3cfeded02f0ff64",
+      "assetHash": "a29a98e305744f5812c08cda3bc2bf4fd021c87b9b885cb18a8dbcfd3d0649ab"
     },
     "study-finding-lab-card": {
-      "hash": "4ca5334d3f8a4483c259bbc85dc2c56ffcc311e0ae1d8a1b7dc81fe18edf28a4",
-      "assetHash": "8f00f1acd7e9e0cf805a6905e53cb8d26b6ae5244fd7fa7454bc6e543769577a"
+      "hash": "d3cf3140431ff333825ed04f7be67051c38c9b213fcd8a795ac9d3611ee14a0f",
+      "assetHash": "ad084a29bb81ee8f51f5b48a20748c9478314fffae863f168db5965d045e086b"
     },
     "subscribe-action-bar-classic": {
-      "hash": "7b868a764ed3f12555811d1d388dd8bcadba1998418903323bfbb3d11d2c365f",
-      "assetHash": "b8028226aa7819c3de8ed9cdb4037bf18060fef15fbb81eb51b61f06d8838c5b"
+      "hash": "37eff6733f77e717593c9aff10c35bbfca7e15fd49dba7d27f5422d75cfb87fd",
+      "assetHash": "7de06433831ca3842f15bf7f3af1b1da8edd080f913ce073036fb8d647389dcf"
     },
     "subscribe-card-classic": {
-      "hash": "a11993ef49c2001bbdfb098c92b2b49aec0f09287fe9935ed84c1473f2025a30",
-      "assetHash": "80080ff52678eb547d84805b6cf82f1c832095812c0a34eea6a8ae0309267a70"
+      "hash": "561c70a2be38de951966e4c7b4edda87b86a27aa8689ed4ceacba03c147d3e79",
+      "assetHash": "0066985efcad280831307582a1fe1c2cbf93489a11b66397c0b1a52311687776"
     },
     "subscribe-cta-outline-subscribe": {
-      "hash": "d731f07e9d1344a3adb431115073b99e84d4143dddcc459947fc1a270acd698d",
-      "assetHash": "ec75b170d4d8fec5d8cec9e9d05b38c76d733c621091458b507160de8cbbc46e"
+      "hash": "648f1dd935021bebc33676eea41eb309d6f13a0ea5b1934c35e83caebf25e1b4",
+      "assetHash": "9d6e23d913fdaba7e1e70206950d57bdcf8f95652479370ec4478c816d6feb8a"
     },
     "subscribe-cta-smile-seal-subscribe": {
-      "hash": "fe695ce9e53d4b046702d6db5b6a87f0a731dd18762ee2b3ed47a72ea93974a7",
-      "assetHash": "88616be0107922fa986eb4aae405450eab9fbf75b8a10732b7bc877382bd3ed1"
+      "hash": "c976177e3a764ffa500d335fa3ef5ec312ddda431a3d1e39b38920ddb82e73f9",
+      "assetHash": "45a63bc2fb7a7c075a1188885a6c5c80533a422596157bbb14eea9cee51a062d"
     },
     "testimonial-card-classic": {
-      "hash": "70cfe496624778f3f29ce03dad4e6afa6d61d4054f04f0bf01895d801a0a3298",
-      "assetHash": "8d808f567e096e669f10c1adc939a14eb8a3b193a58f935ad3557599cf347b65"
+      "hash": "29abb665c1910762ce5b0f341a2dc42da7c219ee8ba92ff441838c2a83580a52",
+      "assetHash": "4a41b7e364ace5351e93692ec73e061b945d64cd05d91f639949cd9075e9d6d9"
     },
     "testimonial-quote-classic": {
-      "hash": "405999549e37a2e49cda3144b41ab0bef0da69be65f8c40ba9ae53eacc8d9f8b",
-      "assetHash": "6a067574cafab7f4b93f58122a88de13fb2f0f2937f8758c3b51365a793a8ebd"
+      "hash": "3038187cc5d9a0cd2681e65ea898c43850be82bcef3563468ab86a961771e891",
+      "assetHash": "5f4b8668633ab00bb9b4a89de897f1d402774ec0278b20239478e05498ccbdd0"
     },
     "text-post-dark-post-card": {
-      "hash": "36f26b08a3f2e505721d409fed086ecf0c12ec3444dc48f40753e92c6161110d",
-      "assetHash": "a311de6913695708eaed3e14939597a79a486d2ba1f8e11072c2e8def085ba7f"
+      "hash": "5a766595907c3a8b2829b3a354d0edeead060c7f61335b52dc3e0ffc73d6ce6a",
+      "assetHash": "835ed4eca3d3fb6157d63e38ec9d7e65b41d075b503ba9910578ac63c96fc637"
     },
     "text-tweet-classic": {
-      "hash": "b9204b76d313916c3802b15cd56dd3486b28f00048f9a6805d0fd12b8ee3d226",
-      "assetHash": "6875578855502305862e48facf1c0efbb1b6abfd72084b45358350d2555f7df4"
+      "hash": "c520e9e6aa0de7b5c3a1a177cf09359f718c2200729c0f1ca1ad4bbf8392b24c",
+      "assetHash": "05f61a42af8d189b28609a1e27830000af25e4b04fef1361dc87e18fa66bfee1"
     },
     "trend-line-classic": {
-      "hash": "0a238be5a55f1a5f4b255a9069d084a18358d16e963c853fd5523c5435df4c55",
-      "assetHash": "c6363bdc74cca0f356f4d4938b8ba61cdaa1f2370b38bd72bbafdc84566d27cb"
+      "hash": "19faa726f9475c2bd35f008cf7e7d16d9ad08f17dec48eafbc8aac2fc2f81112",
+      "assetHash": "cd1cd3658aa606dce15c521942a0214223d0b43c5bf33831ed42008bfb2a1928"
     },
     "tweet-card-photo": {
-      "hash": "eca17c55dbd2a36686f023ccba0917d90c8ef71667e7852f7aa6e5b2a278244b",
-      "assetHash": "912a5e87f1f8426847832dfd2565547360940ec348c1e04d58888e876fcfb3c1"
+      "hash": "84ce6a597ee6a9bfc115f093959612d050d9d79fe07889793ac4848dcb9b3f9e",
+      "assetHash": "b93b15bc2532cb1ba68bd0782e9ae29109acc00d013130968687c8b3a030e10f"
     },
     "tweet-highlight-classic": {
-      "hash": "acf4ddb69a1456e2cbe7199212cf38eafaf1f28b1d3cc1c0c13954820f2893b7",
-      "assetHash": "e047c0f8c4416066137a880cefd8be3258edd5dce305a153a5b84b4e8fd1c75c"
+      "hash": "db9b155443fbcd3fda25506d6e5fa0e23a9ffe63bc3acc6e46239d8366b66f0f",
+      "assetHash": "37fcf815f3253098c0af4ee309bad92a5557ad1af4b7888eb3091535d53bdfb2"
     },
     "twitter-post-classic": {
-      "hash": "d22bb5edf06016236b23a6d1fa538779dbcb6cc1827def60a51e1e3eceab99ad",
-      "assetHash": "6e73b94919a173fb8e1a9855426fa7826c7d3a7231b5b3ee1a5d7cc4c81b3b1c"
+      "hash": "01de51b10915e61751dd4bdee1459bd1305eaad0610a561e49e08ee451f8e2fa",
+      "assetHash": "a28eacbd6dbcd1d57d005a3951f50b05bf9b554f5518fb412073b5803449810e"
     }
   }
 }

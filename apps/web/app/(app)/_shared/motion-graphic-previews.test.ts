@@ -1,22 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { motionGraphicTemplates } from "@narriflow/validators";
-import { captionCardAssetHash } from "../../../scripts/caption-cards/asset-hash";
 import { motionGraphicPreviewSharedSources, motionGraphicPreviewSourceHash } from "../../../scripts/motion-graphic-previews/source-hash";
 import { MOTION_GRAPHIC_PREVIEW_FRAME, motionGraphicPreviewCrop, motionGraphicPreviewTimes } from "./motion-graphic-preview-frame";
-import { MOTION_GRAPHIC_PREVIEWS, motionGraphicPreviewUrls } from "./motion-graphic-previews";
+import { MOTION_GRAPHIC_PREVIEWS, motionGraphicPosterUrl } from "./motion-graphic-previews";
 
 const PUBLIC = join(import.meta.dir, "../../../public/motion-graphics");
 const RENDER = "bun run --cwd apps/web graphics:render (with a web dev server on port 3109; see the script)";
 
 describe("motion graphic previews", () => {
-  test("every catalogue template has a recorded clip and poster", () => {
-    const missing = motionGraphicTemplates.filter((template) => !MOTION_GRAPHIC_PREVIEWS[template.id] || !existsSync(join(PUBLIC, `${template.id}.mp4`)) || !existsSync(join(PUBLIC, `${template.id}.webp`)));
+  test("every catalogue template has a recorded poster", () => {
+    const missing = motionGraphicTemplates.filter((template) => !MOTION_GRAPHIC_PREVIEWS[template.id] || !existsSync(join(PUBLIC, `${template.id}.webp`)));
     expect(missing.map((template) => template.id), `record them: ${RENDER}`).toEqual([]);
   });
 
-  test("every preview was recorded from the template, family and program as they are now", () => {
+  test("every poster was recorded from the template, family and program as they are now", () => {
     const stale = motionGraphicTemplates.filter((template) => MOTION_GRAPHIC_PREVIEWS[template.id] && MOTION_GRAPHIC_PREVIEWS[template.id]!.hash !== motionGraphicPreviewSourceHash(template));
     expect(stale.map((template) => template.id), `re-record them: ${RENDER}`).toEqual([]);
   });
@@ -26,23 +26,20 @@ describe("motion graphic previews", () => {
     expect(Object.keys(MOTION_GRAPHIC_PREVIEWS).filter((id) => !ids.has(id))).toEqual([]);
   });
 
-  test("cache versions match the recorded clip and poster bytes", () => {
-    const recorded = motionGraphicTemplates.filter((template) => existsSync(join(PUBLIC, `${template.id}.mp4`)) && existsSync(join(PUBLIC, `${template.id}.webp`)));
-    const mismatched = recorded.filter((template) => MOTION_GRAPHIC_PREVIEWS[template.id]?.assetHash !== captionCardAssetHash(join(PUBLIC, `${template.id}.mp4`), join(PUBLIC, `${template.id}.webp`)));
+  test("cache versions match the recorded poster bytes", () => {
+    const recorded = motionGraphicTemplates.filter((template) => existsSync(join(PUBLIC, `${template.id}.webp`)));
+    const mismatched = recorded.filter((template) => MOTION_GRAPHIC_PREVIEWS[template.id]?.assetHash !== createHash("sha256").update(readFileSync(join(PUBLIC, `${template.id}.webp`))).digest("hex"));
     expect(mismatched.map((template) => template.id), `update the manifest: ${RENDER}`).toEqual([]);
   });
 
-  test(`every clip fits ${MOTION_GRAPHIC_PREVIEW_FRAME.maxClipBytes / 1024} KB`, () => {
-    const large = motionGraphicTemplates.filter((template) => existsSync(join(PUBLIC, `${template.id}.mp4`)) && statSync(join(PUBLIC, `${template.id}.mp4`)).size > MOTION_GRAPHIC_PREVIEW_FRAME.maxClipBytes);
-    expect(large.map((template) => template.id)).toEqual([]);
+  test("only posters are published: the tile paints the graphic itself on hover", () => {
+    expect(readdirSync(PUBLIC).filter((file) => !file.endsWith(".webp"))).toEqual([]);
   });
 
-  test("urls carry the asset version; a template without a preview has none", () => {
+  test("the url carries the asset version; a template without a poster has none", () => {
     const [template] = motionGraphicTemplates;
-    const urls = motionGraphicPreviewUrls(template!.id);
-    expect(urls?.poster).toBe(`/motion-graphics/${template!.id}.webp?v=${MOTION_GRAPHIC_PREVIEWS[template!.id]!.assetHash.slice(0, 12)}`);
-    expect(urls?.video).toStartWith(`/motion-graphics/${template!.id}.mp4?v=`);
-    expect(motionGraphicPreviewUrls("not-recorded-yet")).toBeNull();
+    expect(motionGraphicPosterUrl(template!.id)).toBe(`/motion-graphics/${template!.id}.webp?v=${MOTION_GRAPHIC_PREVIEWS[template!.id]!.assetHash.slice(0, 12)}`);
+    expect(motionGraphicPosterUrl("not-recorded-yet")).toBeNull();
   });
 });
 
@@ -108,7 +105,7 @@ describe("preview framing", () => {
     expect(motionGraphicPreviewCrop({ x1: 500, y1: 900, x2: 560, y2: 940 }).width).toBe(MOTION_GRAPHIC_PREVIEW_FRAME.minCropWidth);
   });
 
-  test("the clip runs past the settle point within 2–3 s, and the poster is in the hold", () => {
+  test("the hover loop runs past the settle point within 2–3 s, and the poster is in the hold", () => {
     // 30 fps: nothing for 3 frames, moving until frame 30 (1 s), still to frame 120.
     const frames = Array.from({ length: 120 }, (_, frame) => (frame < 3 ? "" : frame < 30 ? `move ${frame}` : "hold"));
     expect(motionGraphicPreviewTimes(frames, 30)).toEqual({ settleMs: 1000, clipMs: 2000, posterMs: 1250 });
@@ -123,7 +120,7 @@ describe("preview framing", () => {
     expect(motionGraphicPreviewTimes(frames, 30)).toEqual({ settleMs: null, clipMs: 3000, posterMs: 2000 });
   });
 
-  test("a short graphic's clip ends with it", () => {
+  test("a short graphic's loop ends with it", () => {
     const frames = Array.from({ length: 45 }, (_, frame) => (frame < 10 ? `move ${frame}` : "hold"));
     expect(motionGraphicPreviewTimes(frames, 30).clipMs).toBe(1500);
   });

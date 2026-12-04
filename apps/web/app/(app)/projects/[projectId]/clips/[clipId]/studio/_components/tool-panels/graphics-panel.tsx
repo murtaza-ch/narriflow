@@ -8,7 +8,7 @@
  * category lists in this file.
  */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Box, Button, Flex, Input, SimpleGrid, Stack, Text, Textarea, chakra } from "@chakra-ui/react";
 import { Copy, Search, Shapes, Trash2 } from "lucide-react";
 import {
@@ -22,14 +22,18 @@ import {
   type ResolvedMotionGraphic,
   type StudioMotionGraphic,
   type VisualAssetReference,
+  findMotionGraphicTemplate,
   resolveMotionGraphic,
 } from "@narriflow/validators";
-import { MOTION_GRAPHIC_PREVIEW_FRAME } from "@/app/(app)/_shared/motion-graphic-preview-frame";
-import { motionGraphicPreviewUrls } from "@/app/(app)/_shared/motion-graphic-previews";
+import { MOTION_GRAPHIC_PREVIEW_FRAME, motionGraphicPreviewCrop } from "@/app/(app)/_shared/motion-graphic-preview-frame";
+import { motionGraphicPosterUrl } from "@/app/(app)/_shared/motion-graphic-previews";
+import type { CaptionTimeSource } from "../caption-block-painter";
+import { CaptionSceneLayers } from "../caption-scene-painter";
 import { SettingsSection, ToggleCard } from "@/app/(app)/_shared/settings-fields";
 import { EmojiSwitch } from "../emoji/emoji-style-controls";
 import { showGraphicsPanelView, useGraphicsPanelView } from "../graphics-panel-view";
 import { graphemeCount } from "../motion-graphic-commands";
+import { buildMotionGraphicPreviewScene, type MotionGraphicPreviewScene } from "../motion-graphic-preview-scene";
 import { motionGraphicPrograms } from "../motion-graphic-scene";
 import { StudioLockGem } from "../studio-lock-gem";
 import { type MotionGraphicCommands, useMotionGraphicCommands } from "../use-motion-graphic-commands";
@@ -58,10 +62,10 @@ export function GraphicsLibrary({ commands }: { commands: Pick<MotionGraphicComm
   const chips = useMemo(() => graphicsLibraryChips(), []);
   const sections = useMemo(() => graphicsLibrarySections(query, chip), [query, chip]);
   const lockTier = commands.locked ? (commands.upgradePrompt?.tier ?? null) : null;
-  // The one tile whose clip plays (pointed at or focused): the grid never mounts more than one video.
+  // The one tile whose graphic plays (pointed at or focused): the grid never paints more than one live graphic.
   const [playing, setPlaying] = useState<string | null>(null);
   const reducedMotion = usePrefersReducedMotion();
-  // Turning reduced motion on stops the clip at once; it does not resume when turned off again.
+  // Turning reduced motion on stops the graphic at once; it does not resume when turned off again.
   useEffect(() => {
     if (reducedMotion) setPlaying(null);
   }, [reducedMotion]);
@@ -139,7 +143,7 @@ function usePrefersReducedMotion(): boolean {
 
 /**
  * One template: its preview and name. Offscreen tiles skip layout and paint (`content-visibility`),
- * so a 300-template grid scrolls like a short one. Pointing at or focusing a tile plays its clip.
+ * so a 300-template grid scrolls like a short one. Pointing at or focusing a tile plays its graphic.
  */
 function GraphicTile({ template, lockTier, playing, onPreview, onAdd }: { template: GraphicTemplateSpec; lockTier: PricingTier | null; playing: boolean; onPreview: (on: boolean) => void; onAdd: () => void }) {
   return (
@@ -179,38 +183,96 @@ function GraphicTile({ template, lockTier, playing, onPreview, onAdd }: { templa
 }
 
 /**
- * A tile's picture: the template's pre-rendered poster (lazy), and its intro clip over it while
- * `playing`. Never a live scene in the grid. A template not recorded yet, or a file that fails to
- * load, shows a plain card.
+ * A tile's picture: the template's pre-rendered poster (lazy) at rest and, while `playing`, the graphic itself over it,
+ * built by its family program and painted live by the Studio's scene painter, looping its intro into its hold. A
+ * template without a poster, or a poster that fails to load, shows a plain card.
  */
 function GraphicTilePreview({ templateId, playing }: { templateId: string; playing: boolean }) {
-  const urls = motionGraphicPreviewUrls(templateId);
+  const poster = motionGraphicPosterUrl(templateId);
   const [failed, setFailed] = useState(false);
-  const shown = urls && !failed ? urls : null;
   return (
     <Box data-tile-preview position="relative" overflow="hidden" aspectRatio={MOTION_GRAPHIC_PREVIEW_FRAME.aspectRatio} borderRadius="12px" bg="studio.raised" aria-hidden>
-      {shown ? (
-        <>
-          <chakra.img src={shown.poster} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} position="absolute" inset="0" w="full" h="full" objectFit="cover" />
-          {playing ? (
-            <chakra.video
-              src={shown.video}
-              poster={shown.poster}
-              autoPlay
-              muted
-              loop
-              playsInline
-              preload="auto"
-              disablePictureInPicture
-              disableRemotePlayback
-              position="absolute"
-              inset="0"
-              w="full"
-              h="full"
-              objectFit="cover"
-            />
-          ) : null}
-        </>
+      {poster && !failed ? <chakra.img src={poster} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} position="absolute" inset="0" w="full" h="full" objectFit="cover" /> : null}
+      {playing ? <GraphicTileLive templateId={templateId} /> : null}
+    </Box>
+  );
+}
+
+/** Built tile scenes by template id: pointing at a tile again replays at once. A failed build is forgotten, so the next hover retries. */
+const tileScenes = new Map<string, Promise<MotionGraphicPreviewScene>>();
+
+function tileScene(templateId: string): Promise<MotionGraphicPreviewScene> {
+  let scene = tileScenes.get(templateId);
+  if (!scene) {
+    const template = findMotionGraphicTemplate(templateId);
+    scene = template ? motionGraphicPrograms.load().then((programs) => buildMotionGraphicPreviewScene(template, programs)) : Promise.reject(new Error(`${templateId}: not in the catalogue`));
+    scene.catch(() => tileScenes.delete(templateId));
+    tileScenes.set(templateId, scene);
+  }
+  return scene;
+}
+
+/** A clock that loops 0 → `loopMs` on animation frames, from when it is created, until `stop`. */
+function loopClock(loopMs: number): { source: CaptionTimeSource; stop: () => void } {
+  const start = performance.now();
+  let now = 0;
+  let frame = 0;
+  const listeners = new Set<() => void>();
+  const tick = (at: number) => {
+    now = ((at - start) % loopMs) / 1000;
+    for (const listener of listeners) listener();
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  return {
+    source: {
+      getSnapshot: () => now,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    stop: () => cancelAnimationFrame(frame),
+  };
+}
+
+/**
+ * The hovered tile's live graphic, cropped as its poster is. The poster stays visible until the graphic is built (fonts
+ * loaded), then the graphic covers it and plays from its first frame. A graphic that cannot be built leaves the poster.
+ */
+function GraphicTileLive({ templateId }: { templateId: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [scene, setScene] = useState<MotionGraphicPreviewScene | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    let live = true;
+    tileScene(templateId).then(
+      (built) => live && setScene(built),
+      (error: unknown) => console.warn(JSON.stringify({ level: "warn", message: "motion graphic tile preview failed", templateId, error: error instanceof Error ? error.message : String(error) })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [templateId]);
+  useEffect(() => setWidth(ref.current?.clientWidth ?? 0), []);
+  const [clock, setClock] = useState<ReturnType<typeof loopClock> | null>(null);
+  useEffect(() => {
+    if (!scene) return;
+    const next = loopClock(scene.clipMs);
+    setClock(next);
+    return () => {
+      next.stop();
+      setClock(null);
+    };
+  }, [scene]);
+  const crop = scene ? motionGraphicPreviewCrop(scene.box) : null;
+  const scale = crop && width > 0 ? width / crop.width : 0;
+  return (
+    <Box ref={ref} data-tile-live position="absolute" inset="0" bg={scene && scale > 0 ? "studio.raised" : undefined}>
+      {scene && clock && crop && scale > 0 ? (
+        <Box position="absolute" left={`${-crop.x * scale}px`} top={`${-crop.y * scale}px`}>
+          <CaptionSceneLayers built={scene.built} canvas={MOTION_GRAPHIC_PREVIEW_FRAME.canvas} scale={scale} timeSource={clock.source} />
+        </Box>
       ) : null}
     </Box>
   );

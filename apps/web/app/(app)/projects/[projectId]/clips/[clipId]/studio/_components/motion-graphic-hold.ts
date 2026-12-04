@@ -27,8 +27,8 @@ export interface MotionGraphicHold {
 
 const round = (_key: string, value: unknown) => (typeof value === "number" ? Math.round(value * 100) / 100 : value);
 
-/** What is drawn at `ms`, as a string: every visible piece's pose (empty when nothing is). The tile recorder's signature. */
-function frameSignature(pieces: readonly Piece[], ms: number): string {
+/** What is drawn at `ms`, as a string: every visible piece's pose (empty when nothing is). The tile preview's signature. */
+export function frameSignature(pieces: readonly Piece[], ms: number): string {
   const drawn: string[] = [];
   for (const piece of pieces) {
     if (ms < piece.fromMs || ms >= piece.toMs) continue;

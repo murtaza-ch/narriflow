@@ -1,27 +1,25 @@
 import type { Box } from "@narriflow/caption-scene";
 
 /**
- * How a Graphics panel tile's preview is framed and timed (motion-graphics spec 2.9). The recorder
- * (`scripts/motion-graphic-previews`), the dev-only render page and the panel all read this file, and the source hash
- * covers it, so a change here marks every preview stale.
+ * How a Graphics panel tile's preview is framed and timed (motion-graphics spec 2.9): a recorded poster at rest, and the
+ * graphic itself, painted live, on hover. The poster recorder (`scripts/motion-graphic-previews`), the dev-only render
+ * page and the panel all read this file, and the source hash covers it, so a change here marks every poster stale.
  */
 export const MOTION_GRAPHIC_PREVIEW_FRAME = {
   /** The canvas a graphic is built on: a 9:16 clip at 1080p. */
   canvas: { width: 1080, height: 1920 },
-  /** Published size, px (recorded at twice this and scaled down). The tile's aspect is `width / height`. */
+  /** Poster size, px (recorded at twice this and scaled down). The tile's aspect is `width / height`. */
   width: 240,
   height: 144,
   aspectRatio: "5 / 3",
   fps: 30,
-  /** Most bytes a clip may take (spec 2.9); the recorder lowers the quality until it fits. */
-  maxClipBytes: 30 * 1024,
   /** The crop around the graphic's rest box: this share of its larger side on every side, and never narrower than `minCropWidth` canvas px. */
   margin: 0.14,
   minCropWidth: 480,
-  /** The clip runs from the graphic's first frame, past the point it settles, for 2–3 s. */
+  /** The hover loop runs from the graphic's first frame, past the point it settles, for 2–3 s. */
   minClipMs: 2000,
   maxClipMs: 3000,
-  /** After the graphic settles, the clip keeps going this long; the poster is taken this far into the hold. */
+  /** After the graphic settles, the loop keeps going this long; the poster is taken this far into the hold. */
   clipTailMs: 500,
   posterTailMs: 250,
   /** A graphic has settled when nothing moves for this long. */
@@ -54,10 +52,10 @@ export function motionGraphicPreviewCrop(box: Box): { x: number; y: number; widt
 }
 
 /**
- * When a preview's clip ends and its poster is taken, from `frames`: one signature per frame (what is drawn then, at
- * `fps` from the graphic's first frame; empty when nothing is drawn). The graphic settles at the first drawn frame that
- * stays unchanged for `stillForMs`. The clip runs past that by `clipTailMs`, kept to 2–3 s (and to the graphic); the poster is `posterTailMs`
- * into the hold. A graphic that never settles is posted at its midpoint.
+ * When a tile's hover loop restarts and where its poster is taken, from `frames`: one signature per frame (what is drawn
+ * then, at `fps` from the graphic's first frame; empty when nothing is drawn). The graphic settles at the first drawn
+ * frame that stays unchanged for `stillForMs`. The loop runs past that by `clipTailMs`, kept to 2–3 s (and to the
+ * graphic); the poster is `posterTailMs` into the hold. A graphic that never settles is posted at its midpoint.
  */
 export function motionGraphicPreviewTimes(frames: readonly string[], fps: number = MOTION_GRAPHIC_PREVIEW_FRAME.fps): { settleMs: number | null; clipMs: number; posterMs: number } {
   const frame = MOTION_GRAPHIC_PREVIEW_FRAME;
