@@ -502,7 +502,7 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
       startSec: f.document.clipStartSec,
       endSec: f.document.clipEndSec,
       previewStorageKey: null,
-      layoutEvidence: null,
+      layoutEvidence: { version: 1 },
     });
     expect(mutableRenders).toBe(0);
     expect(cleanupCount).toBe(beforeRetry);

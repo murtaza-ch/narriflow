@@ -134,7 +134,7 @@ async function preparationForGroup(db: PrismaClient, reference: ExecutionDispatc
   const object = { storageKey: row.inputStorageKey, etag: row.inputEtag, byteLength: Number(row.inputByteLength), sha256: row.inputChecksumSha256 };
   const input = await decodeClipPreparationInput(await storage.read(object), object), window = clipPreparationPreviewWindow(input);
   manifest = { version: 1, preparationId: row.id, bindingHash: admission.bindingHash, preview: { artifactId: assignments[0]!.id, startSec: window.startSec, durationSec: window.durationSec },
-    peaks: { state: "ready", artifactId: assignments[1]!.id }, layout: input.sourceProbe.video === null ? null : { version: 1, engine: "scene-evidence-v1",
+    peaks: { state: "ready", artifactId: assignments[1]!.id }, layout: input.sourceProbe.video === null ? null : { version: 2, engine: "scene-evidence-v2",
       sourceIdentity: compositionAssetRef("source", input.projectId), analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" } };
   for (const artifact of assignments) {
     const result = await send({ action: "commit-artifact", fence, artifact: { artifactId: artifact.id, role: artifact.role as "clip_preview" | "preview_peaks" | "layout_evidence",

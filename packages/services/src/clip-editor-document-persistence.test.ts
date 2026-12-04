@@ -264,7 +264,7 @@ describe("Clip Editor Document Persistence", () => {
     ).rejects.toBeInstanceOf(ClipEditorRevisionConflictError);
   });
 
-  test("boundary mutation invalidates only window-bound derived state", async () => {
+  test("boundary mutation retires the preview but keeps layout evidence", async () => {
     const { persistence, scope, store } = setup();
     const result = await persistence.mutateDocument({
       ...scope,
@@ -274,7 +274,7 @@ describe("Clip Editor Document Persistence", () => {
     expect(result.revision).toBe(4);
     const snapshot = store.inspect(scope.clipId)!;
     expect(snapshot.state.preview.storageKey).toBeNull();
-    expect(snapshot.state.evidence).toEqual({ layout: null });
+    expect(snapshot.state.evidence).toEqual(stored().evidence);
     expect(snapshot.cleanupObligations.map((item) => item.cleanupClass).sort()).toEqual([
       "mutable_render",
       "preview_peaks",
@@ -723,7 +723,7 @@ describe("Clip Editor Document Persistence", () => {
     expect(store.inspect(scope.clipId)!.writeCount).toBe(0);
   });
 
-  test("deleted-range changes retain preview and scores but invalidate composition evidence", async () => {
+  test("deleted-range changes retain preview, scores and layout evidence", async () => {
     const { persistence, scope, store } = setup();
     await persistence.mutateDocument({
       ...scope,
@@ -736,7 +736,7 @@ describe("Clip Editor Document Persistence", () => {
     const snapshot = store.inspect(scope.clipId)!;
     expect(snapshot.state.preview).toEqual(stored().preview);
     expect(snapshot.state.scores).toEqual(stored().scores);
-    expect(snapshot.state.evidence).toEqual({ layout: null });
+    expect(snapshot.state.evidence).toEqual(stored().evidence);
     expect(snapshot.cleanupObligations.map((item) => item.cleanupClass)).toEqual([
       "mutable_render",
     ]);

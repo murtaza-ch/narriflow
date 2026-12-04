@@ -137,7 +137,7 @@ suite("Clip Preparation authority and publication", () => {
     const [preview, peaks, manifest] = assignments;
     const result: ClipPreparationResult = { version: 1, preparationId: admitted.preparationId, bindingHash: admitted.bindingHash,
       preview: { artifactId: preview!.id, startSec: 0, durationSec: 14 }, peaks: { state: "ready", artifactId: peaks!.id },
-      layout: { version: 1, engine: "scene-evidence-v1", sourceIdentity: compositionAssetRef("source", f.project.id), analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" } };
+      layout: { version: 2, engine: "scene-evidence-v2", sourceIdentity: compositionAssetRef("source", f.project.id), analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" } };
     manifests.set(manifest!.id, result);
     const commit = (row: typeof assignments[number]): ExecutionCommand => ({ action: "commit-artifact", fence, artifact: { artifactId: row.id,
       role: row.role as "clip_preview" | "preview_peaks" | "layout_evidence", bindingHash: row.bindingHash, contentType: row.contentType, byteLength: 1000, etag: heads.get(row.id)!.etag, sha256: "b".repeat(64) } });
@@ -583,7 +583,7 @@ suite("Clip Preparation authority and publication", () => {
     const result = structuredClone(execution.result);
     if (changed === "window") result.preview.durationSec = 15;
     else {
-      result.layout = { version: 1, engine: "scene-evidence-v1", sourceIdentity: "unrelated-source", analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" };
+      result.layout = { version: 2, engine: "scene-evidence-v2", sourceIdentity: "unrelated-source", analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" };
     }
     execution.manifests.set(execution.manifest.id, result);
     await execution.send(execution.commit(execution.preview));

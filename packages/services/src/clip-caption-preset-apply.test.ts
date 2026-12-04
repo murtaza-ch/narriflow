@@ -202,7 +202,7 @@ describe("applyCaptionPresetToProject", () => {
             raced = true;
             const current = (await inner.read({ ...scope, clipId: "clip-b" }))!;
             await inner.commit({ scope: { ...scope, clipId: "clip-b" }, expectedRevision: current.revision, captureOriginal: null, retirePreview: false,
-              retireEvidence: false, scores: current.scores, cleanupIntents: [],
+              scores: current.scores, cleanupIntents: [],
               nextDocument: { ...current.document, studioEdits: { ...current.document.studioEdits, captionEmojis: hand } } });
           }
           return inner.commitProjectSelection(input);

@@ -10,7 +10,6 @@ import {
   DEFAULT_CAPTION_PRESET,
   applyEditorAction,
   applyStudioEditsPatchSchema,
-  deletedRangesEqual,
   editorDocumentSchema,
   editorDocumentsEqual,
   getEffectiveClipTiming,
@@ -143,7 +142,6 @@ interface ClipEditorDocumentCommit {
   nextDocument: EditorDocument;
   captureOriginal: EditorDocument | null;
   retirePreview: boolean;
-  retireEvidence: boolean;
   scores: ClipEditorDocumentStoredState["scores"];
   cleanupIntents: MediaCleanupObligationInput[];
 }
@@ -645,13 +643,6 @@ export function createClipEditorDocumentPersistence(input: {
           "clip boundaries cannot change after source media removal",
         );
       }
-      const deletedRangesChanged =
-        !windowChanged &&
-        !deletedRangesEqual(state.document.deletedRanges, next.deletedRanges, {
-          startSec: state.document.clipStartSec,
-          endSec: state.document.clipEndSec,
-        });
-      const retireEvidence = windowChanged || deletedRangesChanged;
       const cleanup = cleanupIntents(state, windowChanged);
       let committed: ClipEditorDocumentStoredState | null;
       try {
@@ -661,7 +652,6 @@ export function createClipEditorDocumentPersistence(input: {
           nextDocument: next,
           captureOriginal: state.original ? null : state.document,
           retirePreview: windowChanged,
-          retireEvidence,
           scores: windowChanged ? durationScores(state, next) : state.scores,
           cleanupIntents: cleanup,
         });
@@ -694,7 +684,6 @@ export function createClipEditorDocumentPersistence(input: {
 
       const invalidationClasses = ["mutable_renders"];
       if (windowChanged) invalidationClasses.push("preview", "duration_scores");
-      if (retireEvidence) invalidationClasses.push("composition_evidence");
       record({
         attempt: attempt + 1,
         resultingRevision: committed.revision,
@@ -792,7 +781,6 @@ export function createClipEditorDocumentPersistence(input: {
               nextDocument,
               captureOriginal: state.original ? null : state.document,
               retirePreview: false,
-              retireEvidence: false,
               scores: state.scores,
               cleanupIntents: cleanupIntents(state, false),
             },
@@ -945,9 +933,6 @@ export function createInMemoryClipEditorDocumentStore(
     record.state.scores = clone(input.scores);
     if (input.retirePreview) {
       record.state.preview = { storageKey: null, startSec: null, durationSec: null };
-    }
-    if (input.retireEvidence) {
-      record.state.evidence = { layout: null };
     }
     for (const intent of input.cleanupIntents) {
       if (
@@ -1221,11 +1206,6 @@ function prismaDocumentUpdateData(
           previewStorageKey: null,
           previewStartSec: null,
           previewDurationSec: null,
-        }
-      : {}),
-    ...(input.retireEvidence
-      ? {
-          layoutEvidence: Prisma.DbNull,
         }
       : {}),
   };

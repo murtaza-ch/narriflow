@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient, type ClipPreparation, type ExecutionArtifact, type RenderGroup, type ClipRender, type Clip, type Project } from "@prisma/client";
 import { executionDispatchReferenceSchema, sourceVideoBindingSchema, type ExecutionDispatchReference, type ExecutionDeadline } from "@narriflow/validators/execution";
 import { clipPreparationInputSchema, clipPreparationResultSchema, clipPreparationReadyObjectsSchema, type ClipPreparationInput, type ClipPreparationResult, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
-import { buildEditedTimeMap } from "@narriflow/validators";
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import { clipPreparationBinding, encodeClipPreparationInput } from "./clip-preparation-input";
 import { decodeClipEditorDocumentFromStorage, decodeFrozenClipEditorDocument } from "./clip-editor-document-codec";
@@ -15,7 +14,7 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
-import { clipPreparationTiming, clipPreparationPreviewWindow, resolveDisplayGeometry } from "./clip-preparation-policy";
+import { clipPreparationPreviewWindow, resolveDisplayGeometry } from "./clip-preparation-policy";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
 import type { ExecutorLiveAuthority } from "./executor-control";
@@ -99,7 +98,7 @@ async function now(tx: Tx): Promise<Date> {
 }
 
 export function validateClipPreparationManifest(input: ClipPreparationInput, raw: ClipPreparationResult): ClipPreparationResult {
-  const result = clipPreparationResultSchema.parse(raw), window = clipPreparationPreviewWindow(input), timing = clipPreparationTiming(input);
+  const result = clipPreparationResultSchema.parse(raw), window = clipPreparationPreviewWindow(input);
   const hasVideo = input.sourceProbe.video !== null;
   if (result.preparationId !== input.preparationId || result.bindingHash !== input.bindingHash || Math.abs(result.preview.startSec - window.startSec) > 0.001 ||
     Math.abs(result.preview.durationSec - window.durationSec) > 0.001 || (result.layout === null) === hasVideo ||
@@ -109,11 +108,9 @@ export function validateClipPreparationManifest(input: ClipPreparationInput, raw
   if (layout.sourceIdentity !== compositionAssetRef("source", input.projectId)) throw new ClipPreparationError("clip_preparation_input_invalid");
   if ("state" in layout) return result;
   const geometry = resolveDisplayGeometry({ width: input.sourceProbe.video?.width ?? 0, height: input.sourceProbe.video?.height ?? 0, facts: input.sourceProbe.facts });
-  const editedDurationSec = buildEditedTimeMap(input.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec }).editedDurationSec;
+  // Evidence is source-time over the preview proxy's padded window, whatever the clip's trim or cuts.
   if (layout.sourceWidth !== (geometry.width || 1) || layout.sourceHeight !== (geometry.height || 1) ||
-    Math.abs(layout.clipStartSec - timing.startSec) > 0.001 || Math.abs(layout.clipEndSec - timing.endSec) > 0.001 ||
-    digest(layout.deletedRanges) !== digest(input.document.deletedRanges) ||
-    Math.abs(layout.editedDurationSec - editedDurationSec) > 0.075) throw new ClipPreparationError("clip_preparation_input_invalid");
+    Math.abs(layout.rangeStartSec - window.startSec) > 0.001 || Math.abs(layout.rangeEndSec - window.endSec) > 0.001) throw new ClipPreparationError("clip_preparation_input_invalid");
   return result;
 }
 
