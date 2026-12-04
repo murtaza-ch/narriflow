@@ -1529,13 +1529,13 @@ function hdrSourceStage(
 
 /** A variable-rate source becomes constant-rate here, before any scene or
  *  layer splits it, so every branch shares one presentation clock. Real time
- *  is kept: frames repeat or drop, nothing moves. The edited clock of a cut
- *  already starts at its own zero, so it pads to zero; an uncut source is
- *  rebased first. Ordinary sources add nothing. */
+ *  is kept: frames repeat or drop, nothing moves. Both clocks (the seek-relative
+ *  clip clock and a cut's edited clock) start at their own zero, so the first
+ *  frame is held back to zero rather than rebased, which would discard its
+ *  offset from the requested start. Ordinary sources add nothing. */
 function constantRateSourceStage(
 	probe: WorkerMediaInspection,
 	label: string,
-	clockIsEdited: boolean,
 ): { label: string; filterParts: string[] } {
 	const constant = probe.hasVideo ? probe.videoClock?.constantRate : null;
 	if (!constant) return { label, filterParts: [] };
@@ -1543,11 +1543,7 @@ function constantRateSourceStage(
 	const rate = rationalText(constant);
 	return {
 		label: output,
-		filterParts: [
-			clockIsEdited
-				? `${label}fps=${rate}:start_time=0${output}`
-				: `${label}setpts=PTS-STARTPTS,fps=${rate}${output}`,
-		],
+		filterParts: [`${label}fps=${rate}:start_time=0${output}`],
 	};
 }
 
@@ -1560,10 +1556,9 @@ function displaySourceStage(
 	probe: WorkerMediaInspection,
 	plan: ClipCompositionPlan,
 	label: string,
-	clockIsEdited: boolean,
 ): { label: string; filterParts: string[] } {
 	const geometry = displayGeometryStage(probe, plan, label);
-	const rate = constantRateSourceStage(probe, geometry.label, clockIsEdited);
+	const rate = constantRateSourceStage(probe, geometry.label);
 	const sdr = hdrSourceStage(probe, rate.label);
 	return {
 		label: sdr.label,
@@ -1595,6 +1590,17 @@ function displayGeometryStage(
 	};
 }
 
+/**
+ * The source clock. Input `-ss` makes every decoded frame's PTS its source time
+ * minus the requested window start, with source time measured from the
+ * container start, so a video that starts after its audio keeps that gap. The
+ * camera detector reads the same clock (`layout-evidence-runtime.ts`), the plan
+ * stores boundaries on it, and the Studio preview's `video.currentTime` shares
+ * its origin (the container start). No stage here may rebase video to its first
+ * decoded frame: that frame sits up to a frame (or a late video start) after
+ * the seek, and discarding the offset moves every later camera switch by it.
+ * The scene trims and a cut's `select` read this clock directly.
+ */
 export function compileCompositionPlanVideo(input: {
 	plan: ClipCompositionPlan;
 	targetId: string;
@@ -1792,7 +1798,7 @@ export function compileCompositionPlanVideo(input: {
 		}
 		const sourceClock = "[composition_source_clock]";
 		const parts: string[] = [
-			`${input.videoInputLabel}${input.videoClockIsEdited ? "" : "setpts=PTS-STARTPTS,"}settb=AVTB${sourceClock}`,
+			`${input.videoInputLabel}settb=AVTB${sourceClock}`,
 		];
 		const sceneInputs = target.scenes.map((_, index) =>
 			target.scenes.length === 1
@@ -2344,9 +2350,10 @@ interface CutConcatResult {
  * pre-cut-concat renders (no filter-graph changes at all for the common
  * no-deletions case).
  *
- * Bounds are clip-relative. Video first normalizes its first decoded frame
- * exactly as the camera detector does; resetting each kept fragment instead
- * would accumulate fractional-frame errors against the planned camera cuts.
+ * Bounds are clip-relative, on the seek-relative source clock (see
+ * the source clock note on `compileCompositionPlanVideo`). Video is not rebased to its first decoded frame, and each
+ * kept fragment keeps its source PTS: resetting either would discard a
+ * fraction of a frame at every edit against the planned camera cuts.
  */
 export function buildCutConcatFilter(params: {
 	cutPlan: ClipCutPlan;
@@ -2389,7 +2396,7 @@ export function buildCutConcatFilter(params: {
 		// remainder at every edit. Preserve source PTS and subtract only deleted
 		// time, so a camera frame and its edited-time crop still share a clock.
 		filterParts.push(
-			`${videoInputRef}setpts=PTS-STARTPTS,settb=AVTB,select='${kept.join("+")}',` +
+			`${videoInputRef}settb=AVTB,select='${kept.join("+")}',` +
 				`setpts='PTS-(${removed.join("+") || "0"})/TB'${videoOutLabel}`,
 		);
 	}
@@ -3056,7 +3063,6 @@ function buildSingleVideoArgs(params: {
 		params.probe,
 		params.composition.plan,
 		cutConcat ? cutConcat.videoLabel! : (alignedVideo?.label ?? "[0:v]"),
-		isCut,
 	);
 	const videoInputLabel = sourceVideo.label;
 	const audioInputLabel = dub
@@ -3393,7 +3399,6 @@ function buildBrollVideoArgs(params: {
 		params.probe,
 		params.composition.plan,
 		cutConcat ? cutConcat.videoLabel! : (alignedVideo?.label ?? "[0:v]"),
-		isCut,
 	);
 	const videoInputLabel = sourceVideo.label;
 	const audioInputLabel = dub

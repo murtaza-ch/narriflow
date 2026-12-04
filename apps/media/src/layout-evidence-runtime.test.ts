@@ -63,6 +63,13 @@ describe("layout detector process boundary", () => {
     const filter = args[args.indexOf("-vf") + 1]!;
     expect(filter).not.toContain("STARTPTS");
     expect(filter).toContain("(PTS+PREV_INPTS)/2");
+    // "Seek + pts" is the one clock the render and the plan share: `-copyts` or
+    // `-seek_timestamp` would hand back container timestamps, so adding the seek
+    // again would move every camera boundary.
+    expect(args).not.toContain("-copyts");
+    expect(args).not.toContain("-start_at_zero");
+    expect(args).not.toContain("-seek_timestamp");
+    expect(args).not.toContain("-output_ts_offset");
   });
 
   test("cancellation after an adapter ignores abort cannot publish detector output", async () => {

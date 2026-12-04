@@ -28,17 +28,38 @@ import {
  * One frame clock for camera boundaries. The source switches camera on frames
  * 313 and 389 of a 60000/1001 fps video. Evidence stores each boundary halfway
  * between the old shot's last frame and the new shot's first, in true source
- * time, so a render that seeks from any origin puts every frame on its own
- * side: the clip's start, a padded analysis start, a trim made after analysis
- * or a kept segment that starts beside the switch.
+ * time (from the container start, as input `-ss` counts it), so a render that
+ * seeks from any origin puts every frame on its own side: the clip's start, a
+ * padded analysis start, a trim made after analysis or a kept segment that
+ * starts beside the switch. The render must keep the first decoded frame's
+ * offset from the seek instead of rebasing it to zero.
+ *
+ * Each fixture moves that offset: a seek 7 ms and 11 ms past a frame (below and
+ * above half a frame, 8.3 ms), and a source whose video starts 22 ms after its
+ * audio, with B-frames.
  */
 const frameSec = 1001 / 60000;
 const cameraFrames = [313, 389] as const;
-const boundaries = cameraFrames.map((frame) => (frame - 0.5) * frameSec);
+/** The AAC priming gap in the offset fixture: audio and container start at
+ *  4.978, the first video frame at 5.000. */
+const OFFSET_VIDEO_START_SEC = 0.022;
+
+type Fixture = {
+	label: string;
+	/** The clip's start. Its first frame sits `ceil(start / frame) * frame - start` after it. */
+	startSec: number;
+	/** `-output_ts_offset` of the encoded source, in seconds. */
+	outputTsOffset: number;
+};
+
+const fixtures: Fixture[] = [
+	{ label: "seek below half a frame", startSec: 4.047, outputTsOffset: 0 },
+	{ label: "seek above half a frame", startSec: 4.043, outputTsOffset: 0 },
+	{ label: "video starts after the container", startSec: 4.047, outputTsOffset: 5 },
+];
 
 type Scenario = {
-	/** Where the clip starts and how long it plays, in source seconds. */
-	startSec: number;
+	/** How long the clip plays, from the fixture's start, in source seconds. */
 	durationSec: number;
 	/** Analysis starts at the clip (unpadded) or at the real padded preview start. */
 	padded: boolean;
@@ -54,40 +75,45 @@ const around = (clipStartSec: number, from: number, to: number) => ({
 	startSec: clipStartSec + from,
 	endSec: clipStartSec + to,
 });
-const scenarios: Record<string, Scenario> = {
-	uncut: { startSec: 4.047, durationSec: 3.2, padded: false },
-	inserted: { startSec: 4.047, durationSec: 3.2, padded: false, insertedFrames: 60 },
-	deleted: { startSec: 4.047, durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0.3, 0.6)] },
-	"deleted-start": { startSec: 4.047, durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0, 0.3)] },
+/** Deletions beside a switch are placed from the video's own first frame. */
+const scenariosFor = (videoStartSec: number): Record<string, Scenario> => ({
+	uncut: { durationSec: 3.2, padded: false },
+	inserted: { durationSec: 3.2, padded: false, insertedFrames: 60 },
+	deleted: { durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0.3, 0.6)] },
+	"deleted-start": { durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0, 0.3)] },
 	"repeated-deletions": {
-		startSec: 4.047, durationSec: 3.2, padded: false,
+		durationSec: 3.2, padded: false,
 		deletedRanges: (c) => [around(c, 0.3, 0.6), around(c, 1.8, 2.1)],
 	},
 	combined: {
-		startSec: 4.047, durationSec: 3.2, padded: false, insertedFrames: 60,
+		durationSec: 3.2, padded: false, insertedFrames: 60,
 		deletedRanges: (c) => [around(c, 0.3, 0.6)],
 	},
-	sliver: { startSec: 4.047, durationSec: 3.2, padded: false, sliver: true, deletedRanges: (c) => [around(c, 0.05, 0.3)] },
+	sliver: { durationSec: 3.2, padded: false, sliver: true, deletedRanges: (c) => [around(c, 0.05, 0.3)] },
 	// Sol review 04: the analysis starts at the real four-second head padding.
-	padded: { startSec: 4.047, durationSec: 3.2, padded: true },
+	padded: { durationSec: 3.2, padded: true },
 	// The clip is trimmed after analysis, at a start that falls between frames.
-	"padded-trimmed": { startSec: 4.047, durationSec: 3.2, padded: true, trim: { startSec: 4.3, endSec: 7.0 } },
+	"padded-trimmed": { durationSec: 3.2, padded: true, trim: { startSec: 4.3, endSec: 7.0 } },
 	// Kept segments start just after each switch: the render's seek origin is a segment, never the clip.
 	"padded-cut": {
-		startSec: 4.047, durationSec: 3.2, padded: true,
+		durationSec: 3.2, padded: true,
 		deletedRanges: () => [
-			{ startSec: 310.5 * frameSec, endSec: 316.5 * frameSec },
-			{ startSec: 386.5 * frameSec, endSec: 391.5 * frameSec },
+			{ startSec: videoStartSec + 310.5 * frameSec, endSec: videoStartSec + 316.5 * frameSec },
+			{ startSec: videoStartSec + 386.5 * frameSec, endSec: videoStartSec + 391.5 * frameSec },
 		],
 	},
 	"padded-cut-inserted": {
-		startSec: 4.047, durationSec: 3.2, padded: true, insertedFrames: 60,
-		deletedRanges: () => [{ startSec: 310.5 * frameSec, endSec: 316.5 * frameSec }],
+		durationSec: 3.2, padded: true, insertedFrames: 60,
+		deletedRanges: () => [{ startSec: videoStartSec + 310.5 * frameSec, endSec: videoStartSec + 316.5 * frameSec }],
 	},
-};
+});
 
-test.each(Object.keys(scenarios))(
-	"native camera cuts and layout switches share every frame (%s)",
+for (const fixture of fixtures) {
+const videoStartSec = fixture.outputTsOffset ? OFFSET_VIDEO_START_SEC : 0;
+const scenarios = scenariosFor(videoStartSec);
+const boundaries = cameraFrames.map((frame) => videoStartSec + (frame - 0.5) * frameSec);
+test.concurrent.each(Object.keys(scenarios))(
+	`${fixture.label}: native camera cuts and layout switches share every frame (%s)`,
 	async (name) => {
 		const scenario = scenarios[name]!;
 		await worker.withScratchDirectory(
@@ -99,18 +125,18 @@ test.each(Object.keys(scenarios))(
 					command: "ffmpeg",
 					args: ["-hide_banner", "-loglevel", "error", "-y", ...args],
 					signal,
-					deadlineMs: 10_000,
+					deadlineMs: 30_000,
 					captureStdout: true,
 				});
 			const sourcePath = join(directory, "source.mp4");
 			const proxyPath = join(directory, "proxy.mp4");
 			const outputPath = join(directory, "output.mp4");
-			const analysisStartSec = scenario.padded ? 0.047 : scenario.startSec;
+			const analysisStartSec = scenario.padded ? 0.047 : fixture.startSec;
 			// What the plan renders: the trim if there is one, else the analysed clip.
-			const startSec = scenario.trim?.startSec ?? scenario.startSec;
-			const endSec = scenario.trim?.endSec ?? scenario.startSec + scenario.durationSec;
-			const firstFrame = Math.ceil(startSec / frameSec);
-			const endFrame = Math.ceil(endSec / frameSec);
+			const startSec = scenario.trim?.startSec ?? fixture.startSec;
+			const endSec = scenario.trim?.endSec ?? fixture.startSec + scenario.durationSec;
+			const firstFrame = Math.ceil((startSec - videoStartSec) / frameSec);
+			const endFrame = Math.ceil((endSec - videoStartSec) / frameSec);
 			const deletedRanges = scenario.deletedRanges?.(startSec) ?? [];
 			const insertedFrames = scenario.insertedFrames ?? 0;
 			const insertionFrame = 60;
@@ -150,10 +176,16 @@ test.each(Object.keys(scenarios))(
 				"-c:a",
 				"aac",
 				"-shortest",
+				...(fixture.outputTsOffset ? ["-output_ts_offset", String(fixture.outputTsOffset)] : []),
 				sourcePath,
 			]);
 			const original = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
-			const analysisEndSec = scenario.padded ? original.durationSec! : scenario.startSec + scenario.durationSec;
+			if (fixture.outputTsOffset) {
+				// Container and audio start before the video: the clock FFmpeg seeks on.
+				const containerStart = original.facts!.format.startTimeSec!;
+				expect(original.facts!.videos[0]!.startTimeSec! - containerStart).toBeCloseTo(OFFSET_VIDEO_START_SEC, 3);
+			}
+			const analysisEndSec = scenario.padded ? original.durationSec! : fixture.startSec + scenario.durationSec;
 			const rangeDurationSec = analysisEndSec - analysisStartSec;
 			// Reproduce the real bug: a 30fps proxy cannot be the camera-cut clock.
 			await execute([
@@ -267,8 +299,7 @@ test.each(Object.keys(scenarios))(
 				signal,
 				deadlineMs: 5000,
 			});
-			await execute(
-				compileClipCompositionCommand({
+			const renderArgs = compileClipCompositionCommand({
 					sourcePath,
 					outputPath,
 					startSec,
@@ -283,8 +314,12 @@ test.each(Object.keys(scenarios))(
 					),
 					encoder: { preset: "ultrafast", crf: "18" },
 					assets: { subtitlePath: null },
-				}),
-			);
+				});
+			// The render seeks on the container clock and never rebases video to its first frame.
+			expect(renderArgs).not.toContain("-copyts");
+			expect(renderArgs.slice(renderArgs.indexOf("-ss"), renderArgs.indexOf("-ss") + 2)).toEqual(["-ss", String(startSec)]);
+			expect(renderArgs[renderArgs.indexOf("-filter_complex") + 1]).not.toMatch(/\[0:v\]setpts=PTS-STARTPTS/);
+			await execute(renderArgs);
 			// Decode every output frame. The wide camera must be red/green, and the
 			// solo cameras blue. A stale crop exposes black pixels at either cut.
 			const decoded = await execute([
@@ -309,8 +344,8 @@ test.each(Object.keys(scenarios))(
 					!(scenario.sliver && index < 3) &&
 					!deletedRanges.some(
 						(range) =>
-							(index + firstFrame) * frameSec >= range.startSec &&
-							(index + firstFrame) * frameSec < range.endSec,
+							videoStartSec + (index + firstFrame) * frameSec >= range.startSec &&
+							videoStartSec + (index + firstFrame) * frameSec < range.endSec,
 					),
 			);
 			expect(frameCount).toBe(sourceFrames.length + insertedFrames);
@@ -320,6 +355,10 @@ test.each(Object.keys(scenarios))(
 				deadlineMs: 5000,
 			});
 			expect(output.hasAudio).toBe(true);
+			// Output starts at its own zero, picture and sound together: no lead-in
+			// black or held frame (the frame count and the first frame's crop above).
+			expect(Math.abs(output.facts!.videos[0]!.startTimeSec!)).toBeLessThan(0.001);
+			expect(Math.abs(output.facts!.audios[0]!.startTimeSec!)).toBeLessThan(0.001);
 			expect(
 				Math.abs(output.durationSec! - result.plan.editedDurationSec),
 			).toBeLessThan(0.05);
@@ -368,5 +407,141 @@ test.each(Object.keys(scenarios))(
 		},
 		);
 	},
-	30_000,
+	60_000,
 );
+}
+
+/**
+ * A variable-rate source: a 30 fps clock with every fifth frame missing, so the
+ * average is 23.976 fps and the render normalizes the clock to that rate. The switches
+ * sit on frames 150 and 225. Each boundary is halfway between the frames that
+ * exist beside it (149/150 and 224/225). The render seeks 4.011 s, so its first
+ * frame (4.033 s) is 22 ms in, past half a slot (21 ms): a render that rebased
+ * the first frame to zero would move every frame about a slot early.
+ */
+test("native camera cuts survive a variable-rate source on the seek clock", async () => {
+	await worker.withScratchDirectory("narriflow-camera-vfr-", async (directory) => {
+		const signal = new AbortController().signal;
+		const execute = (args: string[]) =>
+			worker.execute({
+				command: "ffmpeg",
+				args: ["-hide_banner", "-loglevel", "error", "-y", ...args],
+				signal,
+				deadlineMs: 30_000,
+				captureStdout: true,
+			});
+		const sourcePath = join(directory, "source.mp4");
+		const proxyPath = join(directory, "proxy.mp4");
+		const outputPath = join(directory, "output.mp4");
+		const [firstSwitch, secondSwitch] = [150, 225];
+		const boundaries = [149.5 / 30, 224.5 / 30];
+		const startSec = 4.011;
+		const endSec = startSec + 3.9;
+		await execute([
+			"-f", "lavfi", "-i", "color=blue:s=320x180:r=30",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
+			"-vf",
+			`drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,${firstSwitch})',` +
+				`drawbox=x=0:y=0:w=107:h=180:c=red:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
+				`drawbox=x=213:y=0:w=107:h=180:c=green:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
+				`drawbox=x=107:y=0:w=106:h=180:c=blue:t=fill:enable='gte(n,${secondSwitch})',` +
+				"select='not(eq(mod(n,5),3))'",
+			"-frames:v", "240",
+			"-fps_mode", "vfr",
+			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+			sourcePath,
+		]);
+		const original = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
+		expect(original.videoClock?.constantRate).toEqual({ numerator: 24000, denominator: 1001 });
+		const slotSec = 1001 / 24000;
+		const analysisStartSec = 0.047;
+		const rangeDurationSec = original.durationSec! - analysisStartSec;
+		await execute(["-ss", String(analysisStartSec), "-i", sourcePath, "-t", String(rangeDurationSec), "-r", "30", "-c:v", "libx264", "-an", proxyPath]);
+		const face = (cx: number, h: number) => ({ cx, cy: 0.4, w: h * 0.75, h, score: 0.99 });
+		const samples = Array.from({ length: Math.floor(rangeDurationSec * 4) }, (_, index) => {
+			const t = index / 4;
+			const wide = t >= boundaries[0]! - analysisStartSec && t < boundaries[1]! - analysisStartSec;
+			return { t, faces: wide ? [face(0.16, 0.15), face(0.84, 0.15)] : [face(0.5, 0.3)] };
+		});
+		const analysisWorker: WorkerProcessModule = {
+			inspectMedia: (request) => worker.inspectMedia(request),
+			withScratchDirectory: (prefix, work) => worker.withScratchDirectory(prefix, work),
+			execute: (request) =>
+				request.command === "python3"
+					? Promise.resolve({
+							exitCode: 0,
+							stdout: Buffer.from(JSON.stringify(request.args[0]!.endsWith("pip_detect.py") ? { candidates: [], movingPxFrac: null } : { samples })),
+						})
+					: worker.execute(request),
+		};
+		const display = resolveDisplayGeometry(original);
+		const evidence = await analyzeLayoutEvidence(
+			{
+				source: { identity: compositionAssetRef("source", "camera-vfr"), width: display.width, height: display.height },
+				clip: { id: "camera-vfr", utterances: [] },
+				range: { startSec: analysisStartSec, endSec: analysisStartSec + rangeDurationSec },
+				segment: { path: proxyPath, durationSec: rangeDurationSec },
+				sceneSource: { path: sourcePath },
+				pipMotionThreshold: 0.12,
+				signal,
+				now: Date.now,
+				delay: async () => {},
+			},
+			createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal }),
+		);
+		if ("state" in evidence) throw new Error(`camera evidence ${evidence.reason}`);
+		expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([1, 2, 1]);
+		// Midpoints of the frames that exist: the missing frames 148 and 223 do not move them (to input time-base precision).
+		expect(evidence.scenes[1]!.startSec).toBeCloseTo(boundaries[0]!, 4);
+		expect(evidence.scenes[2]!.startSec).toBeCloseTo(boundaries[1]!, 4);
+		const result = planClipComposition({
+			document: editorDocumentSchema.parse({
+				version: 1,
+				clipStartSec: startSec,
+				clipEndSec: endSec,
+				captionPreset: captionPresetSchema.parse({ visible: false }),
+				transcriptSlice: [],
+				studioEdits: studioEditsSchema.parse({}),
+				brollUrl: null,
+				deletedRanges: [],
+				sceneBlocks: [],
+			}),
+			source: { identity: evidence.sourceIdentity, kind: "video", width: 320, height: 180 },
+			evidence: { layout: evidence },
+			assets: { backgroundImage: { state: "missing" } },
+			targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
+		});
+		if (result.status === "invalid") throw new Error(result.error.code);
+		const source = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 5000 });
+		await execute(
+			compileClipCompositionCommand({
+				sourcePath,
+				outputPath,
+				startSec,
+				endSec,
+				source,
+				plan: result.plan,
+				targetId: "vertical",
+				cutPlan: buildClipCutPlan([], { startSec, endSec }),
+				audio: bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(result.plan), {}),
+				encoder: { preset: "ultrafast", crf: "18" },
+				assets: { subtitlePath: null },
+			}),
+		);
+		const decoded = await execute(["-i", outputPath, "-vf", "crop=2:160:44:0,scale=2:4:flags=neighbor,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
+		const bytesPerFrame = 24;
+		const frameCount = decoded.stdout.length / bytesPerFrame;
+		// 24000/1001 fps slots counted from the seek: slot i shows source time start + i * slot.
+		expect(Math.abs(frameCount - 3.9 / slotSec)).toBeLessThanOrEqual(1);
+		const incorrectFrames: number[] = [];
+		for (let frame = 0; frame < frameCount; frame += 1) {
+			const sourceSec = startSec + frame * slotSec;
+			const wide = sourceSec >= boundaries[0]! && sourceSec < boundaries[1]!;
+			for (const [offset, channel] of [[0, wide ? 0 : 2], [12, wide ? 1 : 2]]) {
+				const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame + offset!, frame * bytesPerFrame + offset! + 3)];
+				if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrectFrames.push(frame);
+			}
+		}
+		expect([...new Set(incorrectFrames)]).toEqual([]);
+	});
+}, 60_000);

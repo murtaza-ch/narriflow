@@ -1690,7 +1690,7 @@ describe("composition FFmpeg adapter", () => {
 			brollInputs: [],
 			sceneInputs: [],
 			filterParts: [
-				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
+				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[1:v]loop=loop=-1:size=1:start=0,trim=duration=5.000,setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30[composition_scene_0_base]",
 				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608[composition_scene_0_layer_0]",
@@ -1703,7 +1703,7 @@ describe("composition FFmpeg adapter", () => {
 			brollInputs: [],
 			sceneInputs: [],
 			filterParts: [
-				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
+				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
@@ -2026,7 +2026,7 @@ describe("composition FFmpeg adapter", () => {
 			brollInputs: [],
 			sceneInputs: [],
 			filterParts: [
-				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
+				"[0:v]settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
 				"[composition_scene_0_layer_0_src]crop=934:830:12:192,scale=1080:960[composition_scene_0_layer_0]",
@@ -2046,7 +2046,7 @@ describe("composition FFmpeg adapter", () => {
 				outputLabel: "[outv]",
 			}).filterParts,
 		).toEqual([
-			"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
+			"[0:v]settb=AVTB[composition_source_clock]",
 			"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 			"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
 			"[composition_scene_0_layer_0_src]crop=268:238:1440:734,scale=1080:960[composition_scene_0_layer_0]",
