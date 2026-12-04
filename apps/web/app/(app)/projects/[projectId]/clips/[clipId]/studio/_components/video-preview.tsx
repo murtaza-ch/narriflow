@@ -47,7 +47,7 @@ import type { AspectRatio } from "./studio-shell";
 import { BackgroundMenu } from "./layout/background-menu";
 import { LayoutMenu } from "./layout/layout-menu";
 import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL } from "./preview-toolbar";
-import { layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
+import { layoutEvidenceStatusFromNotices, layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
 import { TileSelection } from "./layout/tile-selection";
 import {
   sceneFontPreviewFamily,
@@ -918,14 +918,10 @@ export function VideoPreview() {
   // The plan says whether it chose from evidence: a pending notice means not
   // analysed yet, a degraded one means analysis failed. A poll that gave up
   // reads as unrendered: layouts are chosen when the clip is rendered.
-  const layoutEvidenceState: LayoutEvidenceStatus =
-    compositionPreview?.notices.some((notice) => notice.code === "layout_analyzing")
-      ? layoutEvidenceStatus === "failed"
-        ? "unrendered"
-        : "pending"
-      : compositionPreview?.notices.some((notice) => notice.code.startsWith("layout_"))
-        ? "failed"
-        : "available";
+  const layoutEvidenceState: LayoutEvidenceStatus = layoutEvidenceStatusFromNotices(
+    compositionPreview?.notices.map((notice) => notice.code) ?? [],
+    layoutEvidenceStatus,
+  );
   const layoutSceneTrack = useMemo(() => {
     if (!compositionPlanResult || compositionPlanResult.status === "invalid") return null;
     const target = compositionPlanResult.plan.targets.find((candidate) => candidate.id === aspectRatio);

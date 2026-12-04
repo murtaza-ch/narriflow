@@ -12,6 +12,7 @@ import {
   applySceneLayout,
   canChangeSceneLayout,
   currentLayoutNote,
+  layoutEvidenceStatusFromNotices,
   layoutSceneAt,
   layoutSceneIndexAt,
   layoutTrackEqual,
@@ -395,5 +396,74 @@ describe("setTileCrop", () => {
     );
     expect(setTileCrop(many, "9:16", trackScene(2, 6, "fill"), 0, rect, "n")).toBe("limit");
     expect(setTileCrop(defaultStudioLayout(), "9:16", { ...trackScene(2, 6, "fill"), editRange: null }, 0, rect, "n")).toBeNull();
+  });
+});
+
+describe("evidence status from the plan's notices", () => {
+  const SOURCE = { identity: "source:partial", kind: "video" as const, width: 1920, height: 1080 };
+  const TARGET = { id: "vertical", aspectRatio: "9:16" as const, width: 1080, height: 1920 };
+  const documentWith = (layout: StudioLayout) =>
+    editorDocumentSchema.parse({
+      version: 1,
+      clipStartSec: 0,
+      clipEndSec: 10,
+      captionPreset: captionPresetSchema.parse({}),
+      transcriptSlice: [],
+      studioEdits: studioEditsSchema.parse({ layout }),
+      brollUrl: null,
+      deletedRanges: [],
+    });
+  // The clip plays 0..10 but the evidence analysed 0..6: two people over the measured part, a gap after.
+  const plan = (layout: StudioLayout, evidence: "partial" | "analysis_unavailable" | "detection_unavailable") => {
+    const document = documentWith(layout);
+    const measured = layoutEvidenceFixture({
+      sourceIdentity: SOURCE.identity,
+      document,
+      range: { startSec: 0, endSec: 6 },
+      scenes: [{ startSec: 0, endSec: 6, subjects: [{ cx: 0.25 }, { cx: 0.75 }] }],
+    });
+    const result = planClipComposition({
+      document,
+      source: SOURCE,
+      evidence: { layout: evidence === "partial" ? measured : { ...measured, state: "failed", reason: evidence } as never },
+      assets: { backgroundImage: { state: "missing" } },
+      targets: [TARGET],
+    });
+    if (result.status === "invalid") throw new Error(result.error.code);
+    return result.plan;
+  };
+  const statusOf = (notices: readonly { code: string }[]) => layoutEvidenceStatusFromNotices(notices.map((notice) => notice.code), "available");
+
+  test("a partial clip stays available: a covered scene can still be pinned, and the gap alone carries its notice", () => {
+    const planned = plan(defaultStudioLayout(), "partial");
+    expect(planned.notices.map((notice) => notice.code)).toEqual(["layout_partial_coverage"]);
+    const status = statusOf(planned.notices);
+    expect(status).toBe("available");
+    const track = layoutTrackScenes(planned.targets[0]!.scenes);
+    expect(track.length).toBeGreaterThanOrEqual(2);
+    const covered = layoutSceneAt(track, 1)!;
+    expect(canChangeSceneLayout(covered, status)).toBe(true);
+    expect(layoutTriggerLabel(covered, status)).toMatch(/^Layout: /);
+    const pinned = applySceneLayout(defaultStudioLayout(), "9:16", covered, covered.layout!.kind === "split" ? "fill" : "split", "pin");
+    expect(pinned === null || pinned === "limit").toBe(false);
+    // The pin lands: the replanned covered scene follows it.
+    const after = layoutTrackScenes(plan(pinned as StudioLayout, "partial").targets[0]!.scenes);
+    expect(layoutSceneAt(after, 1)?.layout).toMatchObject({ source: "manual", editId: "pin" });
+  });
+
+  test.each(["analysis_unavailable", "detection_unavailable"] as const)("%s is a typed failure with the unavailable copy", (reason) => {
+    const planned = plan(defaultStudioLayout(), reason);
+    expect(planned.notices.map((notice) => notice.code)).toEqual([`layout_${reason}`]);
+    expect(statusOf(planned.notices)).toBe("failed");
+    expect(currentLayoutNote("failed")).toBe("Layout analysis isn't available for this clip, so it uses Fill.");
+  });
+
+  test("analyzing is pending, or unrendered once the poll gave up, and a plain plan is available", () => {
+    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], "available")).toBe("pending");
+    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], "pending")).toBe("pending");
+    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], "failed")).toBe("unrendered");
+    expect(layoutEvidenceStatusFromNotices([], "available")).toBe("available");
+    expect(layoutEvidenceStatusFromNotices(["background_image_pending"], "available")).toBe("available");
+    expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage", "layout_analysis_unavailable"], "available")).toBe("failed");
   });
 });

@@ -108,6 +108,22 @@ export function layoutTrackEqual(left: LayoutTrack | null, right: LayoutTrack | 
   );
 }
 
+/** Plan notices that mean analysis itself failed. `layout_partial_coverage` is not one: the covered scenes are measured. */
+const LAYOUT_FAILURE_NOTICES: ReadonlySet<string> = new Set(["layout_analysis_unavailable", "layout_detection_unavailable"]);
+
+/**
+ * The track's evidence status from the plan's notice codes. `pollStatus` is the Studio's own evidence poll: a poll
+ * that gave up (`failed`) while the plan still says "analyzing" means the clip was never rendered. Only the typed
+ * failures disable the scene picker; partial coverage keeps it, since every covered scene has measured layouts.
+ */
+export function layoutEvidenceStatusFromNotices(
+  noticeCodes: readonly string[],
+  pollStatus: LayoutEvidenceStatus,
+): LayoutEvidenceStatus {
+  if (noticeCodes.includes("layout_analyzing")) return pollStatus === "failed" ? "unrendered" : "pending";
+  return noticeCodes.some((code) => LAYOUT_FAILURE_NOTICES.has(code)) ? "failed" : "available";
+}
+
 /** The toolbar trigger: "Layout: Split", or "Layout: Analyzing…" before evidence exists. */
 export function layoutTriggerLabel(scene: LayoutTrackScene | null, evidenceStatus: LayoutEvidenceStatus): string {
   if (evidenceStatus === "pending") return "Layout: Analyzing…";
