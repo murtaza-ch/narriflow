@@ -167,11 +167,12 @@ describe("scene layouts in the composition plan", () => {
     expect(tile!.destination.width).toBeLessThan(1080);
   });
 
-  test("evidence for another window plans one pending Fill scene", () => {
+  test("evidence for another part of the source plans one pending Fill scene", () => {
     const document = makeDocument();
     const stale = layoutEvidenceFixture({
       sourceIdentity: SOURCE.identity,
-      document: { ...document, clipStartSec: 1 },
+      document,
+      range: { startSec: 20, endSec: 26 },
     });
     const result = plan(document, { evidence: stale });
     expect(result.status).toBe("pending");
@@ -211,7 +212,8 @@ describe("scene layouts in the composition plan", () => {
       },
     });
     const failed = (reason: "analysis_unavailable" | "detection_unavailable") => ({
-      engine: "scene-evidence-v1" as const,
+      version: 2 as const,
+      engine: "scene-evidence-v2" as const,
       sourceIdentity: SOURCE.identity,
       analyzedAtISO: "2026-12-04T00:00:00.000Z",
       state: "failed" as const,
@@ -220,8 +222,8 @@ describe("scene layouts in the composition plan", () => {
     const cases = [
       { name: "missing", evidence: null, status: "pending", code: "layout_analyzing" },
       {
-        name: "stale",
-        evidence: layoutEvidenceFixture({ sourceIdentity: SOURCE.identity, document: { ...fourOnly, clipStartSec: 1 } }),
+        name: "another part of the source",
+        evidence: layoutEvidenceFixture({ sourceIdentity: SOURCE.identity, document: fourOnly, range: { startSec: 20, endSec: 26 } }),
         status: "pending",
         code: "layout_analyzing",
       },

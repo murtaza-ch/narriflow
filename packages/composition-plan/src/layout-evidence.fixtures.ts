@@ -1,5 +1,4 @@
 import {
-  buildClipCutPlan,
   type ClipLayoutEvidence,
   type EditorDocument,
   type LayoutEvidenceScene,
@@ -13,32 +12,30 @@ type SceneInput = Partial<Omit<LayoutEvidenceScene, "subjects">> & {
 };
 
 /**
- * Layout evidence for tests and fixtures: by default one camera scene with no
- * subjects over the document's edited duration, which plans as a centred Fill.
+ * Layout evidence for tests and fixtures, in source seconds: by default one
+ * camera scene with no subjects over the analysed range (the clip's window
+ * unless `range` says otherwise), which plans as a centred Fill.
  */
 export function layoutEvidenceFixture(input: {
   readonly sourceIdentity: string;
-  readonly document: Pick<EditorDocument, "clipStartSec" | "clipEndSec" | "deletedRanges">;
+  readonly document: Pick<EditorDocument, "clipStartSec" | "clipEndSec">;
+  /** The analysed source range; defaults to the clip's window. */
+  readonly range?: { readonly startSec: number; readonly endSec: number };
   readonly source?: { readonly width: number; readonly height: number };
   readonly scenes?: readonly SceneInput[];
   readonly facecam?: ClipLayoutEvidence["facecam"];
   readonly contentMotion?: ClipLayoutEvidence["contentMotion"];
 }): ClipLayoutEvidence {
   const { document } = input;
-  const editedDurationSec = buildClipCutPlan(document.deletedRanges, {
-    startSec: document.clipStartSec,
-    endSec: document.clipEndSec,
-  }).map.editedDurationSec;
-  const scenes = input.scenes ?? [{ startSec: 0, endSec: editedDurationSec }];
+  const range = input.range ?? { startSec: document.clipStartSec, endSec: document.clipEndSec };
+  const scenes: readonly SceneInput[] = input.scenes ?? [range];
   return {
-    version: 1,
-    engine: "scene-evidence-v1",
+    version: 2,
+    engine: "scene-evidence-v2",
     sourceIdentity: input.sourceIdentity,
     analyzedAtISO: "2026-12-04T00:00:00.000Z",
-    clipStartSec: document.clipStartSec,
-    clipEndSec: document.clipEndSec,
-    deletedRanges: [...document.deletedRanges],
-    editedDurationSec,
+    rangeStartSec: range.startSec,
+    rangeEndSec: range.endSec,
     sourceWidth: input.source?.width ?? 1920,
     sourceHeight: input.source?.height ?? 1080,
     facecam: input.facecam ?? null,

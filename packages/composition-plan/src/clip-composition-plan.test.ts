@@ -1316,8 +1316,8 @@ describe("Clip Composition Plan", () => {
       ...base,
       evidence: {
         layout: {
-          version: 1,
-          engine: "scene-evidence-v1",
+          version: 2,
+          engine: "scene-evidence-v2",
           sourceIdentity: "source:fidelity",
           analyzedAtISO: "2026-12-04T00:00:00.000Z",
           state: "failed",

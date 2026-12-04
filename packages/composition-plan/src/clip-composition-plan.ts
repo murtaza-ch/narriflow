@@ -38,7 +38,7 @@ import {
   type ClipLayoutEvidence,
   type ClipLayoutEvidenceOutcome,
   isClipLayoutEvidenceFailure,
-  layoutEvidenceMatchesClipWindow,
+  layoutEvidenceCoverage,
   type LayoutEvidenceScene,
   type LayoutKind,
   layoutKindsForAspect,
@@ -60,6 +60,12 @@ import {
   dubCaptionEmojis,
   type PendingCaptionEmoji,
 } from "./caption-emoji-plan";
+import {
+  layoutSceneForSlice,
+  projectLayoutEvidence,
+  type LayoutEvidenceProjection,
+  type ProjectedLayoutScene,
+} from "./layout-evidence-projection";
 import {
   planMediaMotion,
   planTransitionMotion,
@@ -164,7 +170,9 @@ export interface ClipCompositionPlanInput {
   readonly source: CompositionSourceFacts;
   readonly evidence: {
     /** The clip's stored layout evidence (`Clip.layoutEvidence`); null = not
-     * analysed yet. Evidence for another source or window counts as null. */
+     * analysed yet. Evidence is in source time and the plan projects it through
+     * the clip's cut plan; evidence for another source, or an analysed range
+     * that shares nothing with the clip's window, counts as null. */
     readonly layout: ClipLayoutEvidenceOutcome | null;
   };
   readonly assets: {
@@ -950,7 +958,7 @@ function buildAudioSchedule(
 }
 
 type UsableLayoutEvidence =
-  | { readonly state: "ready"; readonly evidence: ClipLayoutEvidence }
+  | { readonly state: "ready"; readonly evidence: ClipLayoutEvidence; readonly projection: LayoutEvidenceProjection }
   | { readonly state: "pending" }
   | { readonly state: "failed"; readonly reason: "analysis_unavailable" | "detection_unavailable" };
 
@@ -966,21 +974,30 @@ function layoutEvidenceIdentity(outcome: ClipLayoutEvidenceOutcome | null) {
 }
 
 /**
- * The stored evidence when it describes this exact source and edited window;
- * evidence for another source, window or cut list reads as not analysed yet,
- * because Clip Preparation produces it again.
+ * The stored evidence projected onto this clip's edited timeline. Evidence for
+ * another source, or for a range that shares nothing with the clip's window,
+ * reads as not analysed yet, because Clip Preparation produces it again. A
+ * trim, cut or removed silence never does: the projection follows the cut plan.
  */
 function usableLayoutEvidence(
   input: ClipCompositionPlanInput,
-  editedDurationSec: number,
+  cutPlan: EditedTimeMap,
 ): UsableLayoutEvidence {
   const outcome = input.evidence.layout;
   if (!outcome || outcome.sourceIdentity !== input.source.identity) return { state: "pending" };
   if (isClipLayoutEvidenceFailure(outcome)) return { state: "failed", reason: outcome.reason };
-  const matches =
-    layoutEvidenceMatchesClipWindow(outcome, input.document) &&
-    Math.abs(outcome.editedDurationSec - editedDurationSec) <= SCENE_CONTINUITY_EPSILON_SEC;
-  return matches ? { state: "ready", evidence: outcome } : { state: "pending" };
+  const window = { startSec: input.document.clipStartSec, endSec: input.document.clipEndSec };
+  if (layoutEvidenceCoverage(outcome, window) === "none") return { state: "pending" };
+  return {
+    state: "ready",
+    evidence: outcome,
+    projection: projectLayoutEvidence({
+      evidence: outcome,
+      segments: cutPlan.segments,
+      editedDurationSec: cutPlan.editedDurationSec,
+      window,
+    }),
+  };
 }
 
 /** The canvas fill behind a scene's tiles for one target. */
@@ -1005,15 +1022,18 @@ function backgroundFill(
 }
 
 /**
- * One target's source scenes: one per evidence scene. Each scene's layout is
- * the user's edit that covers its midpoint, else the one AI chooses from the
- * ratio's allowed layouts; its tiles and crops come from `sceneLayoutTiles`.
- * Before usable evidence exists the whole clip is one centred Fill scene.
+ * One target's source scenes: one per projected evidence scene, or several
+ * slices of it where a tracked subject jumps at a cut join. Each scene's
+ * layout is chosen once, from the whole source shot: the user's edit that
+ * covers its midpoint, else the one AI chooses from the ratio's allowed
+ * layouts. Its tiles and crops come from `sceneLayoutTiles`. Before usable
+ * evidence exists the whole clip is one centred Fill scene.
  */
 function layoutScenesForTarget(input: {
   input: ClipCompositionPlanInput;
   target: CompositionTarget;
   evidence: ClipLayoutEvidence | null;
+  projection: LayoutEvidenceProjection | null;
   editedDurationSec: number;
 }): CompositionScene[] {
   const { target, evidence } = input;
@@ -1025,12 +1045,14 @@ function layoutScenesForTarget(input: {
     (edit) => edit.aspectRatio === aspect && offered.includes(edit.layout),
   );
   const background = document.studioEdits.background;
-  const evidenceScenes: readonly (LayoutEvidenceScene | null)[] = evidence?.scenes ?? [null];
   const fill = backgroundFill(input.input, target);
-  return evidenceScenes.map((scene, sceneIndex) => {
-    const startSec = scene?.startSec ?? 0;
-    const endSec = scene?.endSec ?? input.editedDurationSec;
-    const midSec = (startSec + endSec) / 2;
+  const planned: readonly (Omit<ProjectedLayoutScene, "scene" | "gap"> & { readonly scene?: LayoutEvidenceScene })[] =
+    input.projection?.scenes ?? [
+      { index: 0, startSec: 0, endSec: input.editedDurationSec, slices: [{ startSec: 0, endSec: input.editedDurationSec, tracks: new Map() }] },
+    ];
+  return planned.flatMap((projected) => {
+    const scene = projected.scene ?? null;
+    const midSec = (projected.startSec + projected.endSec) / 2;
     // Without usable evidence (missing, stale or failed) the clip is one
     // centred Fill scene: scene edits and the allowed set wait for real scenes.
     const edit = scene && evidence
@@ -1040,53 +1062,61 @@ function layoutScenesForTarget(input: {
       ? edit?.layout ?? chooseSceneLayout(scene, evidence, preferences.layouts, aspect)
       : "fill";
     const style = background.tiles[kind];
-    const tiles = sceneLayoutTiles({
-      kind,
-      aspect,
-      canvas: target,
-      source,
-      fitCrop: preferences.fitCrop,
-      paddingPct: style?.paddingPct ?? 0,
-      cornerPct: style?.cornerPct ?? 0,
-      scene,
-      facecam: evidence?.facecam ?? null,
-      ...(edit?.crops ? { crops: edit.crops } : {}),
-    });
     const showsBackground = kind === "fit" || (style?.paddingPct ?? 0) > 0 || (style?.cornerPct ?? 0) > 0;
-    const layers: CompositionLayer[] = [
-      ...(showsBackground
-        ? [{
-            id: `layer:background:${target.id}:${sceneIndex}`,
-            kind: "background" as const,
-            fill,
-            destination: { x: 0, y: 0, width: target.width, height: target.height },
-            fit: "cover" as const,
-            rotationDeg: 0 as const,
-            opacity: 1 as const,
-            zIndex: 0,
-          }]
-        : []),
-      ...tiles.map((tile): CompositionSourceVideoLayer => ({
-        id: `layer:source:${target.id}:${sceneIndex}:${tile.index}`,
-        kind: "source-video",
-        sourceRef: source.identity,
-        sourceCrop: tile.sourceCrop,
-        ...(tile.sourceCropTrack ? { sourceCropTrack: tile.sourceCropTrack } : {}),
-        destination: tile.destination,
-        fit: "cover",
-        opacity: 1,
-        zIndex: 1 + tile.index,
-        ...(tile.cornerRadiusPx > 0 ? { mask: { kind: "rounded" as const, radiusPx: tile.cornerRadiusPx } } : {}),
-        tile: { index: tile.index, subjectId: tile.subjectId, manualCrop: tile.manualCrop },
-      })),
-    ];
-    return {
-      id: `scene:${target.id}:${sceneIndex}`,
-      startSec,
-      endSec,
-      layout: { kind, source: edit ? "manual" : "ai", editId: edit?.id ?? null, range: { startSec, endSec } },
-      layers: sourceLayersForRange(layers, startSec, endSec),
-    };
+    return projected.slices.map((slice, sliceIndex): CompositionScene => {
+      const key = projected.slices.length === 1 ? `${projected.index}` : `${projected.index}.${sliceIndex}`;
+      const tiles = sceneLayoutTiles({
+        kind,
+        aspect,
+        canvas: target,
+        source,
+        fitCrop: preferences.fitCrop,
+        paddingPct: style?.paddingPct ?? 0,
+        cornerPct: style?.cornerPct ?? 0,
+        scene: scene ? layoutSceneForSlice(scene, slice) : null,
+        facecam: evidence?.facecam ?? null,
+        ...(edit?.crops ? { crops: edit.crops } : {}),
+      });
+      const layers: CompositionLayer[] = [
+        ...(showsBackground
+          ? [{
+              id: `layer:background:${target.id}:${key}`,
+              kind: "background" as const,
+              fill,
+              destination: { x: 0, y: 0, width: target.width, height: target.height },
+              fit: "cover" as const,
+              rotationDeg: 0 as const,
+              opacity: 1 as const,
+              zIndex: 0,
+            }]
+          : []),
+        ...tiles.map((tile): CompositionSourceVideoLayer => ({
+          id: `layer:source:${target.id}:${key}:${tile.index}`,
+          kind: "source-video",
+          sourceRef: source.identity,
+          sourceCrop: tile.sourceCrop,
+          ...(tile.sourceCropTrack ? { sourceCropTrack: tile.sourceCropTrack } : {}),
+          destination: tile.destination,
+          fit: "cover",
+          opacity: 1,
+          zIndex: 1 + tile.index,
+          ...(tile.cornerRadiusPx > 0 ? { mask: { kind: "rounded" as const, radiusPx: tile.cornerRadiusPx } } : {}),
+          tile: { index: tile.index, subjectId: tile.subjectId, manualCrop: tile.manualCrop },
+        })),
+      ];
+      return {
+        id: `scene:${target.id}:${key}`,
+        startSec: slice.startSec,
+        endSec: slice.endSec,
+        layout: {
+          kind,
+          source: edit ? "manual" : "ai",
+          editId: edit?.id ?? null,
+          range: { startSec: projected.startSec, endSec: projected.endSec },
+        },
+        layers: sourceLayersForRange(layers, slice.startSec, slice.endSec),
+      };
+    });
   });
 }
 
@@ -3556,7 +3586,7 @@ export function planClipComposition(
   );
 
   const notices: CompositionNotice[] = [];
-  const layoutEvidence = usableLayoutEvidence(input, editedTimeMap.editedDurationSec);
+  const layoutEvidence = usableLayoutEvidence(input, editedTimeMap);
   const baseTargets: CompositionBaseTargetPlan[] = input.targets.map((target) => {
     const canvas = {
       width: target.width,
@@ -3607,6 +3637,16 @@ export function planClipComposition(
         userActionPossible: false,
       });
     }
+    if (layoutEvidence.state === "ready" && layoutEvidence.projection.hasGap) {
+      // The clip reaches past the range the evidence analysed: that footage plans as Fill or Fit until the next render.
+      notices.push({
+        code: "layout_partial_coverage",
+        fidelity: "degraded",
+        targetId: target.id,
+        sceneId: null,
+        userActionPossible: false,
+      });
+    }
     return {
       id: target.id,
       aspectRatio: target.aspectRatio,
@@ -3616,6 +3656,7 @@ export function planClipComposition(
         input,
         target,
         evidence: layoutEvidence.state === "ready" ? layoutEvidence.evidence : null,
+        projection: layoutEvidence.state === "ready" ? layoutEvidence.projection : null,
         editedDurationSec: editedTimeMap.editedDurationSec,
       }),
     };

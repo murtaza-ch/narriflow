@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { deletedRangesSchema } from "./edit-ranges";
 import { normalizedRectSchema } from "./scene-layout";
 
 /**
@@ -9,12 +8,15 @@ import { normalizedRectSchema } from "./scene-layout";
  * so changing a layout never reprocesses anything. The composition plan
  * chooses and frames every tile from it.
  *
- * Coordinates are source-normalized (0..1); times are edited (post-cut)
- * seconds from the clip start.
+ * Coordinates are source-normalized (0..1); times are absolute source
+ * seconds. Evidence is a function of the source, the analysed range and the
+ * engine only, never of the clip's trim or cuts: the composition plan
+ * projects it through the clip's cut plan (`projectLayoutEvidence`), so an
+ * edit never retires it.
  */
 
-export const LAYOUT_EVIDENCE_VERSION = 1 as const;
-export const LAYOUT_EVIDENCE_ENGINE = "scene-evidence-v1" as const;
+export const LAYOUT_EVIDENCE_VERSION = 2 as const;
+export const LAYOUT_EVIDENCE_ENGINE = "scene-evidence-v2" as const;
 
 export const LAYOUT_EVIDENCE_MAX_SCENES = 128;
 export const LAYOUT_EVIDENCE_MAX_SUBJECTS = 4;
@@ -41,7 +43,7 @@ export const layoutEvidenceSubjectSchema = z.strictObject({
   presence: unitSchema,
   /** Share of the scene's speech mapped to this face; null without speaker data. */
   speechShare: unitSchema.nullable(),
-  /** Smoothed face centre over edited time, strictly increasing. */
+  /** Smoothed face centre over source time, strictly increasing. */
   track: z.array(layoutEvidenceTrackKeySchema).max(LAYOUT_EVIDENCE_MAX_TRACK_KEYS),
 });
 
@@ -68,17 +70,16 @@ const envelopeIdentity = {
 export const clipLayoutEvidenceSchema = z
   .strictObject({
     ...envelopeIdentity,
-    clipStartSec: z.number().finite().min(0),
-    clipEndSec: z.number().finite(),
-    deletedRanges: deletedRangesSchema,
-    editedDurationSec: z.number().finite().gt(0),
+    /** The analysed source range: the preview proxy's padded window. */
+    rangeStartSec: z.number().finite().min(0),
+    rangeEndSec: z.number().finite(),
     sourceWidth: z.number().int().positive(),
     sourceHeight: z.number().int().positive(),
     /** A camera inset pinned to one frame position for the clip, or null. */
     facecam: normalizedRectSchema.nullable(),
     /** "static" = screen recording, "moving" = gameplay or camera footage, null = too few samples. */
     contentMotion: z.enum(["static", "moving"]).nullable(),
-    /** Contiguous, covering [0, editedDurationSec]. */
+    /** Contiguous, covering [rangeStartSec, rangeEndSec]. */
     scenes: z.array(layoutEvidenceSceneSchema).min(1).max(LAYOUT_EVIDENCE_MAX_SCENES),
   })
   .superRefine((evidence, ctx) => {
@@ -102,29 +103,21 @@ export type ClipLayoutEvidenceOutcome = ClipLayoutEvidence | ClipLayoutEvidenceF
 type EvidenceIssue = { message: string; path: (string | number)[] };
 
 /**
- * The cross-field rules zod fields cannot state: the clip window holds the
- * edited duration, scenes are contiguous over [0, editedDurationSec], and
- * each scene's subjects are unique, left to right, with tracks inside the
- * scene in increasing time.
+ * The cross-field rules zod fields cannot state: scenes are contiguous over
+ * the analysed range, and each scene's subjects are unique, left to right,
+ * with tracks inside the scene in increasing time.
  */
 function layoutEvidenceIssue(
-  evidence: Pick<
-    ClipLayoutEvidence,
-    "clipStartSec" | "clipEndSec" | "editedDurationSec" | "scenes"
-  >,
+  evidence: Pick<ClipLayoutEvidence, "rangeStartSec" | "rangeEndSec" | "scenes">,
 ): EvidenceIssue | null {
-  const windowSec = evidence.clipEndSec - evidence.clipStartSec;
-  if (evidence.editedDurationSec > windowSec + TIME_EPSILON_SEC) {
-    return {
-      message: "editedDurationSec exceeds the clip window",
-      path: ["editedDurationSec"],
-    };
+  if (evidence.rangeEndSec <= evidence.rangeStartSec) {
+    return { message: "the range must end after it starts", path: ["rangeEndSec"] };
   }
-  let expectedStart = 0;
+  let expectedStart = evidence.rangeStartSec;
   for (const [index, scene] of evidence.scenes.entries()) {
     const path = ["scenes", index];
     if (Math.abs(scene.startSec - expectedStart) > TIME_EPSILON_SEC) {
-      return { message: "scenes must be contiguous from 0", path: [...path, "startSec"] };
+      return { message: "scenes must be contiguous from the range start", path: [...path, "startSec"] };
     }
     if (scene.endSec <= scene.startSec) {
       return { message: "a scene must end after it starts", path: [...path, "endSec"] };
@@ -135,8 +128,8 @@ function layoutEvidenceIssue(
     }
     expectedStart = scene.endSec;
   }
-  if (Math.abs(expectedStart - evidence.editedDurationSec) > TIME_EPSILON_SEC) {
-    return { message: "scenes must end at editedDurationSec", path: ["scenes"] };
+  if (Math.abs(expectedStart - evidence.rangeEndSec) > TIME_EPSILON_SEC) {
+    return { message: "scenes must end at the range end", path: ["scenes"] };
   }
   return null;
 }
@@ -191,26 +184,26 @@ export function isClipLayoutEvidenceFailure(
   return "state" in outcome;
 }
 
-/** Window bounds agree within this; evidence is measured on the same cut plan. */
+/** A window edge within this of the range edge still counts as covered. */
 export const LAYOUT_EVIDENCE_WINDOW_EPSILON_SEC = 0.05;
 
+export type LayoutEvidenceCoverage = "full" | "partial" | "none";
+
 /**
- * Whether evidence was measured for this clip window and cut list. Evidence
- * for another window reads as not analysed: Clip Preparation measures it again.
+ * How much of a clip's source window the evidence's analysed range covers:
+ * `full` when both window edges are inside it, `none` when the window and the
+ * range share nothing, else `partial` (the clip was extended past the padded
+ * preview window). Trims and cuts inside the window never change it.
  */
-export function layoutEvidenceMatchesClipWindow(
-  evidence: Pick<ClipLayoutEvidence, "clipStartSec" | "clipEndSec" | "deletedRanges">,
-  window: { clipStartSec: number; clipEndSec: number; deletedRanges: readonly { startSec: number; endSec: number }[] },
-): boolean {
-  const close = (left: number, right: number) => Math.abs(left - right) <= LAYOUT_EVIDENCE_WINDOW_EPSILON_SEC;
-  return (
-    close(evidence.clipStartSec, window.clipStartSec) &&
-    close(evidence.clipEndSec, window.clipEndSec) &&
-    evidence.deletedRanges.length === window.deletedRanges.length &&
-    evidence.deletedRanges.every(
-      (range, index) =>
-        close(range.startSec, window.deletedRanges[index]!.startSec) &&
-        close(range.endSec, window.deletedRanges[index]!.endSec),
-    )
-  );
+export function layoutEvidenceCoverage(
+  evidence: Pick<ClipLayoutEvidence, "rangeStartSec" | "rangeEndSec">,
+  window: { startSec: number; endSec: number },
+): LayoutEvidenceCoverage {
+  const epsilon = LAYOUT_EVIDENCE_WINDOW_EPSILON_SEC;
+  if (evidence.rangeEndSec <= window.startSec + epsilon || evidence.rangeStartSec >= window.endSec - epsilon) {
+    return "none";
+  }
+  return evidence.rangeStartSec <= window.startSec + epsilon && evidence.rangeEndSec >= window.endSec - epsilon
+    ? "full"
+    : "partial";
 }

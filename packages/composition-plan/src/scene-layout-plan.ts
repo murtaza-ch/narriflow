@@ -383,7 +383,7 @@ export interface SceneLayoutTile {
   readonly destination: CompositionRect;
   /** Source pixels, the tile's own ratio. */
   readonly sourceCrop: CompositionRect;
-  /** Present when an AI-framed tile follows its subject. Times are the evidence's edited seconds. */
+  /** Present when an AI-framed tile follows its subject. Times are edited seconds: the scene's subject tracks are projected per slice (`layoutSceneForSlice`). */
   readonly sourceCropTrack?: readonly CompositionCropKeyframe[];
   /** The evidence subject this tile frames, or null for a centred, facecam or manual crop. */
   readonly subjectId: string | null;
@@ -393,7 +393,7 @@ export interface SceneLayoutTile {
 }
 
 export interface SceneLayoutTilesInput extends SceneLayoutGeometryInput {
-  /** The evidence scene, or null before evidence exists (every tile centred). */
+  /** The scene as projected onto the edited timeline (tracks in edited seconds), or null before evidence exists (every tile centred). */
   readonly scene: LayoutEvidenceScene | null;
   /** The clip's facecam rect, used only when `scene.facecam`. */
   readonly facecam: NormalizedRect | null;
