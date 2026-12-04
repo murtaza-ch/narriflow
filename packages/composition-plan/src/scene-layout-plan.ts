@@ -3,6 +3,7 @@ import {
   type ClipLayoutEvidence,
   type FitCropRatio,
   LAYOUT_KINDS,
+  LAYOUT_TILE_COUNTS,
   type LayoutEvidenceScene,
   type LayoutEvidenceSubject,
   type LayoutKind,
@@ -78,7 +79,11 @@ export function frameFaceInCrop(
 // Selector
 // ---------------------------------------------------------------------------
 
-/** Two subjects closer than this in `cx` cannot get a tile each. */
+/**
+ * Two subjects in full-width tiles (Split's 1080 × 960) closer than this in
+ * `cx` cannot get a tile each: each tile's crop would show the other face.
+ * Narrower tiles need proportionally less room; see `lateralDistinctMin`.
+ */
 export const LAYOUT_LATERAL_DISTINCT_MIN = 0.28;
 /** A dominant speaker in a two-person scene gets a single-subject layout. */
 export const LAYOUT_DOMINANT_MIN_SCENE_SEC = 5;
@@ -125,16 +130,77 @@ export function classifySceneForLayout(
     return evidence.contentMotion === "static" ? "facecam-static" : "facecam-moving";
   }
   const { subjects } = scene;
-  const crowded = subjects.some(
-    (subject, index) =>
-      index > 0 && subject.cx - subjects[index - 1]!.cx < LAYOUT_LATERAL_DISTINCT_MIN,
-  );
-  if (scene.group || crowded) return "group";
+  if (scene.group || !subjectsFitTiles(subjects)) return "group";
   if (subjects.length === 4) return "four";
   if (subjects.length === 3) return "three";
   if (subjects.length === 2) return hasDominantSpeaker(scene) ? "one" : "two";
   if (subjects.length === 1) return "one";
   return scene.content === "graphics" ? "graphics" : "footage";
+}
+
+/** The layout that gives each of 2, 3 or 4 subjects its own tile. */
+const TILE_LAYOUT_FOR_COUNT: Partial<Record<number, "split" | "three" | "four">> = {
+  2: "split",
+  3: "three",
+  4: "four",
+};
+
+/**
+ * The lateral room a subject needs from its neighbours inside a tile that is
+ * `tileWidthShare` of the canvas width. Split, Three and Four tiles share one
+ * height (half the canvas), so a face gets the same zoom in each and the
+ * source crop's width scales with the tile's width: a half-width tile needs
+ * half Split's 0.28. (For a landscape source the crop keeps the full source
+ * height in every such tile, so this holds exactly.)
+ */
+export function lateralDistinctMin(tileWidthShare: number): number {
+  return LAYOUT_LATERAL_DISTINCT_MIN * tileWidthShare;
+}
+
+/**
+ * Whether every subject can get its own tile without a neighbour's face in
+ * its crop: each pair must be at least the larger of their two tiles' room
+ * apart. One subject, or more than four, has nothing to check here.
+ */
+function subjectsFitTiles(subjects: readonly LayoutEvidenceSubject[]): boolean {
+  const kind = TILE_LAYOUT_FOR_COUNT[subjects.length];
+  if (!kind) return true;
+  const { xs, spans } = tileGrid(kind, TILE_GRID_CANVAS);
+  const widthShare = (tile: number) => {
+    const [col0, col1] = spans[tile]!;
+    return (xs[col1]! - xs[col0]!) / TILE_GRID_CANVAS.width;
+  };
+  const tiles = tileSubjects(kind, subjects);
+  for (let i = 0; i < tiles.length; i++) {
+    for (let j = i + 1; j < tiles.length; j++) {
+      const room = lateralDistinctMin(Math.max(widthShare(i), widthShare(j)));
+      if (Math.abs(tiles[i]!.cx - tiles[j]!.cx) < room) return false;
+    }
+  }
+  return true;
+}
+
+/** The 9:16 canvas on which Split, Three and Four tiles are defined. */
+const TILE_GRID_CANVAS = { width: 1080, height: 1920 } as const;
+
+/**
+ * Which subject each tile of a multi-person layout frames: Split and Four
+ * left to right; Three puts the primary on top and the others left to right
+ * below. A tile without its own subject gets null (callers reuse the primary).
+ */
+function tileSubjects(
+  kind: "split" | "three" | "four",
+  subjects: readonly LayoutEvidenceSubject[],
+): (LayoutEvidenceSubject | null)[] {
+  const count = LAYOUT_TILE_COUNTS[kind];
+  if (kind !== "three") {
+    return Array.from({ length: count }, (_, index) => subjects[index] ?? null);
+  }
+  const primary = primarySubject(subjects);
+  const others = subjects.filter((subject) => subject !== primary);
+  return Array.from({ length: count }, (_, index) =>
+    index === 0 ? primary : (others[index - 1] ?? null),
+  );
 }
 
 function hasDominantSpeaker(scene: LayoutEvidenceScene): boolean {
@@ -400,12 +466,9 @@ function tileContent(input: SceneLayoutTilesInput, index: number): TileContent {
     case "fit":
       return { show: "centre", cx: subjects.length > 0 ? mean(subjects.map((s) => s.cx)) : 0.5 };
     case "split":
+    case "three":
     case "four":
-      return framed(subjects[index] ?? primary);
-    case "three": {
-      const others = subjects.filter((subject) => subject !== primary);
-      return framed(index === 0 ? primary : (others[index - 1] ?? primary));
-    }
+      return framed(tileSubjects(input.kind, subjects)[index] ?? primary);
     case "screenshare":
     case "gameplay":
       if (index > 0) return { show: "centre", cx: 0.5 };

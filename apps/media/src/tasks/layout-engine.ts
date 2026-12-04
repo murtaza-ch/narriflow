@@ -717,7 +717,7 @@ export function frameFaceInCrop(
  * shot median. A size check and bounded per-sample travel still make a brief
  * unrelated detection safer to ignore than to follow.
  */
-function cropTrackForSeat(
+export function cropTrackForSeat(
   shot: Shot,
   samples: readonly MultiFaceSample[],
   seat: ShotSeat,
@@ -869,7 +869,7 @@ export interface BuildAutoLayoutPlanResult {
 }
 
 /** Speech time per speaker within a window, from turns. */
-function speechShareInWindow(
+export function speechShareInWindow(
   turns: SpeakerTurn[],
   startSec: number,
   endSec: number,

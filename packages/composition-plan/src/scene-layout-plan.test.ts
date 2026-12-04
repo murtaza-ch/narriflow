@@ -15,6 +15,8 @@ import {
   FACE_FRAME_TARGET_FRACTION,
   frameFaceInCrop,
   LAYOUT_CAPTION_SEAM,
+  LAYOUT_LATERAL_DISTINCT_MIN,
+  lateralDistinctMin,
   primarySubject,
   SCENE_LAYOUT_RANKINGS,
   type SceneLayoutClass,
@@ -92,6 +94,38 @@ describe("classifySceneForLayout", () => {
     expect(classifySceneForLayout(close, moving)).toBe("group");
     const apart = scene({ subjects: [subject("a", 0.4), subject("b", 0.68)] });
     expect(classifySceneForLayout(apart, moving)).toBe("two");
+  });
+
+  test("narrower tiles need proportionally less lateral room", () => {
+    expect(lateralDistinctMin(1)).toBe(LAYOUT_LATERAL_DISTINCT_MIN);
+    expect(lateralDistinctMin(0.5)).toBeCloseTo(0.14, 10);
+  });
+
+  test("four subjects get Four when each pair is 0.14 apart (half-width tiles)", () => {
+    const panel = (gap: number) =>
+      scene({ subjects: [0, 1, 2, 3].map((i) => subject(`p${i}`, 0.2 + i * gap)) });
+    // A wide four-person panel: neighbours 0.15 apart (under Split's 0.28).
+    expect(classifySceneForLayout(panel(0.15), moving)).toBe("four");
+    expect(classifySceneForLayout(panel(0.14), moving)).toBe("four");
+    expect(classifySceneForLayout(panel(0.13), moving)).toBe("group");
+  });
+
+  test("Three keeps 0.28 around the primary's full-width tile and 0.14 below", () => {
+    const loud = { speechShare: 0.8 };
+    // Primary in the middle: both neighbours need 0.28 from it.
+    const middle = (gap: number) =>
+      scene({
+        subjects: [subject("a", 0.5 - gap), subject("b", 0.5, loud), subject("c", 0.5 + gap)],
+      });
+    expect(classifySceneForLayout(middle(0.28), moving)).toBe("three");
+    expect(classifySceneForLayout(middle(0.27), moving)).toBe("group");
+    // Primary on the left: the two lower tiles are half width, so 0.14 apart is enough.
+    const left = (gap: number) =>
+      scene({
+        subjects: [subject("a", 0.2, loud), subject("b", 0.5), subject("c", 0.5 + gap)],
+      });
+    expect(classifySceneForLayout(left(0.15), moving)).toBe("three");
+    expect(classifySceneForLayout(left(0.13), moving)).toBe("group");
   });
 
   test("a dominant speaker in a long two-person shot is one", () => {
