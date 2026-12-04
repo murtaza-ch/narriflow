@@ -585,9 +585,9 @@ suite("Clip Preparation authority and publication", () => {
       const index = first + offset, id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, workSetGeneration = crypto.randomUUID();
       const ended = await db.workflowRun.create({ data: { id, projectId: f.project.id, stage: "clip_rendering", status: "cancelled", idempotencyKey: crypto.randomUUID(),
         deploymentEpoch: epoch, renderWorkSetGeneration: workSetGeneration, renderWorkSetFrozenAt: new Date(), requestedCount: 1 } });
-      const member = await db.clipRender.create({ data: { clipId: f.clip.id, workflowRunId: ended.id, editorRevision: f.clip.editorRevision, aspectRatio: "ratio_9_16", resolution: "720p" } });
-      await db.renderGroup.create({ data: { workflowRunId: ended.id, workSetGeneration, clipId: f.clip.id, deploymentEpoch: epoch, preparationId: execution.admitted.preparationId, status: "superseded",
-        exportIdentity: renderGroupExportIdentity({ clipId: f.clip.id, exportId: null, editorRevision: f.clip.editorRevision, resolution: "720p", watermark: true }), members: { create: { clipRenderId: member.id } } } });
+      // The fence reads only the group-to-run link, so a settled group without members is enough (and avoids a second ordinary 9:16 variant).
+      await db.renderGroup.create({ data: { workflowRunId: ended.id, workSetGeneration, clipId: f.clip.id, deploymentEpoch: epoch, preparationId: execution.admitted.preparationId, status: "superseded", settledAt: new Date(),
+        exportIdentity: renderGroupExportIdentity({ clipId: f.clip.id, exportId: null, editorRevision: f.clip.editorRevision, resolution: "720p", watermark: true }) } });
     }));
     expect(await db.workflowRun.count({ where: { projectId: f.project.id, status: "cancelled" } })).toBeGreaterThan(100);
     await editLikeAnAcknowledgedEdit(f);

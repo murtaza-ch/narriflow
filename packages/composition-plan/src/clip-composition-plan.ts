@@ -1063,7 +1063,8 @@ function layoutScenesForTarget(input: {
     const edit = scene && evidence && !uncovered
       ? edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null
       : null;
-    const kind: LayoutKind = scene && evidence
+    // Uncovered footage is plain Fill, whatever the allowed set: its notice says so.
+    const kind: LayoutKind = scene && evidence && !uncovered
       ? edit?.layout ?? chooseSceneLayout(scene, evidence, preferences.layouts, aspect)
       : "fill";
     const style = background.tiles[kind];

@@ -473,6 +473,14 @@ describe("evidence status from the plan's notices", () => {
     expect(layoutSceneAt(track, 1)?.layout?.kind).toBe(covered.layout?.kind);
   });
 
+  test.each([["fit"], ["split"]] as const)("with only %s allowed the gap is still Fill while the covered scene follows the allowed set", (only) => {
+    const base = defaultStudioLayout();
+    const restricted: StudioLayout = { ...base, preferences: { ...base.preferences, "9:16": { ...base.preferences["9:16"], layouts: [only] } } };
+    const track = layoutTrackScenes(plan(restricted, "partial").targets[0]!.scenes);
+    expect(layoutSceneAt(track, 1)?.layout?.kind).toBe(only);
+    expect(layoutSceneAt(track, 8)?.layout).toMatchObject({ kind: "fill", uncovered: true });
+  });
+
   test.each(["analysis_unavailable", "detection_unavailable"] as const)("%s is a typed failure with the unavailable copy", (reason) => {
     const planned = plan(defaultStudioLayout(), reason);
     expect(planned.notices.map((notice) => notice.code)).toEqual([`layout_${reason}`]);
