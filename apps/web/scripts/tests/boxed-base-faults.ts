@@ -1,15 +1,16 @@
 // Regenerates the transcript invariant harness's BASE_FAULTS (transcript-invariants.base-faults.json):
 // every boxed or squeezed word the harness exempts, checked against the cue model before the boxed exemption
 // (BASE_REF, 0c9b3b540) on the same document state. It runs the harness's documents on this checkout,
-// then swaps that commit's cue model in for a moment (restored even on failure) and reads the same
-// documents' rows there. A word this model fails to paint that the base model painted (on its side, in
+// then again with that commit's cue model loaded in place of this checkout's by a Bun plugin of the
+// probe process, and reads the same documents' rows there. Nothing in the working tree is written until
+// the fixture is, after a clean run: the probes and the plugin live in a temporary directory. A word this model fails to paint that the base model painted (on its side, in
 // turn), or one this model makes short that the base model let last at no other word's cost, is a
 // regression: listed, never exempted, and the script exits 1.
 //
 //   bun apps/web/scripts/tests/boxed-base-faults.ts [documents=100000]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -18,7 +19,6 @@ const WEB = join(ROOT, "apps/web");
 const DIR = join(WEB, "app/(app)/projects/[projectId]/clips/[clipId]/studio/_components/transcript");
 const HARNESS = join(DIR, "transcript-invariants.test.ts");
 const FIXTURE = join(DIR, "transcript-invariants.base-faults.json");
-const PROBE = join(DIR, "zz-base-faults.test.ts");
 const BASE_REF = process.env.BASE_REF ?? "0c9b3b540";
 /** The cue model: what the base commit's version of these files decides. */
 const MODEL = [
@@ -41,7 +41,7 @@ export function captionMergeEnds(words: readonly Pick<TranscriptWord, "startSec"
 }
 `;
 
-/** Files the base cue model imports that this checkout has deleted; written for the probe only. */
+/** Files the base cue model imports that this checkout has deleted; the base probe gets them from the base commit. */
 const BASE_ONLY = ["packages/composition-plan/src/scene-layout-presets.ts"];
 
 /**
@@ -185,47 +185,75 @@ test("evaluate", () => {
 });
 `;
 
-/** Runs the harness's functions with `tail` appended, its own suites skipped. */
-function probe(tail: string) {
-  const harness = readFileSync(HARNESS, "utf8").replaceAll('\ndescribe("', '\ndescribe.skip("');
-  writeFileSync(PROBE, harness + tail);
-  const run = spawnSync("bun", ["test", "--timeout", "0", PROBE], { cwd: WEB, stdio: "inherit" });
+/** The base commit's text of a file. */
+function baseText(file: string): string {
+  const shown = spawnSync("git", ["show", `${BASE_REF}:${file}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (shown.status !== 0) throw new Error(`git show ${BASE_REF}:${file} failed`);
+  return shown.stdout;
+}
+
+/** The base commit's cue model files, hashed as the harness hashes its own (`sourceHash`). */
+const baseFiles: [string, string][] = MODEL.map((file) => [file, baseText(file)]);
+
+/**
+ * Bun plugin of the base probe: the base cue model is loaded for this checkout's paths. The files it imports that this checkout has
+ * deleted are written beside the probe, and its imports of them name those copies.
+ */
+function basePlugin(): string {
+  const siblings = BASE_ONLY.map((file) => {
+    const copy = join(work, file.replaceAll("/", "__"));
+    writeFileSync(copy, baseText(file));
+    return { stem: `./${file.replace(/^.*\//, "").replace(/\.ts$/, "")}`, copy };
+  });
+  const overrides: Record<string, string> = {};
+  for (const [file, text] of baseFiles) {
+    let model = file.endsWith("clip-composition-plan.ts") ? looseImports(text) + BASE_SHIM : text;
+    for (const { stem, copy } of siblings) model = model.replaceAll(`"${stem}"`, JSON.stringify(copy));
+    overrides[join(ROOT, file)] = model;
+  }
+  return `
+import { plugin } from "bun";
+const overrides: Record<string, string> = ${JSON.stringify(overrides)};
+plugin({
+  name: "base-cue-model",
+  setup(build) {
+    build.onLoad({ filter: /(clip-composition-plan|caption-cues|edit-ranges)\\.ts$/ }, async ({ path }) => ({ contents: overrides[path] ?? (await Bun.file(path).text()), loader: "ts" }));
+  },
+});
+`;
+}
+
+/** The harness as a standalone module of the temporary directory: its relative imports made absolute, its fixture the empty list, its own suites skipped, `tail` appended. */
+function probeSource(tail: string, emptyFixture: string): string {
+  return (
+    readFileSync(HARNESS, "utf8")
+      .replace(/from "(\.{1,2}\/[^"]+)"/g, (_, specifier: string) => `from ${JSON.stringify(resolve(DIR, specifier))}`)
+      .replace('new URL("./transcript-invariants.base-faults.json", import.meta.url)', JSON.stringify(emptyFixture))
+      .replace("import.meta.dir", JSON.stringify(DIR))
+      .replaceAll('\ndescribe("', '\ndescribe.skip("') + tail
+  );
+}
+
+/** Runs the harness's functions with `tail` appended, optionally under the base cue model. */
+function probe(name: string, tail: string, preload: string | null) {
+  const file = join(work, `${name}.test.ts`);
+  writeFileSync(file, probeSource(tail, join(work, "empty-fixture.json")));
+  const run = spawnSync("bun", ["test", ...(preload ? ["--preload", preload] : []), "--timeout", "0", file], { cwd: WEB, stdio: "inherit" });
   if (run.status !== 0) throw new Error(`the probe failed (${run.status})`);
 }
 
-const saved = MODEL.map((file) => {
-  const copy = join(work, file.replaceAll("/", "__"));
-  copyFileSync(join(ROOT, file), copy);
-  return copy;
-});
-let swapped = false;
-/** Base-only sibling files written for the probe, removed afterwards. */
-const added: string[] = [];
-/** The base commit's cue model files, hashed as the harness hashes its own (`sourceHash`). */
-const baseFiles: [string, string][] = [];
 try {
-  // An empty list while the harness runs here: what it lists is rebuilt from scratch.
-  writeFileSync(FIXTURE, `${JSON.stringify({ source: { base: BASE_REF, baseSha256: "", headSha256: "" }, faults: {} })}\n`);
-  probe(COLLECT);
-  swapped = true;
-  for (const file of MODEL) {
-    const shown = spawnSync("git", ["show", `${BASE_REF}:${file}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    if (shown.status !== 0) throw new Error(`git show ${BASE_REF}:${file} failed`);
-    baseFiles.push([file, shown.stdout]);
-    writeFileSync(join(ROOT, file), file.endsWith("clip-composition-plan.ts") ? looseImports(shown.stdout) + BASE_SHIM : shown.stdout);
-  }
-  for (const file of BASE_ONLY) {
-    if (existsSync(join(ROOT, file))) continue;
-    const shown = spawnSync("git", ["show", `${BASE_REF}:${file}`], { cwd: ROOT, encoding: "utf8" });
-    if (shown.status !== 0) throw new Error(`git show ${BASE_REF}:${file} failed`);
-    writeFileSync(join(ROOT, file), shown.stdout);
-    added.push(file);
-  }
-  probe(EVALUATE);
-} finally {
-  if (swapped) for (const [index, file] of MODEL.entries()) copyFileSync(saved[index]!, join(ROOT, file));
-  for (const file of added) rmSync(join(ROOT, file), { force: true });
-  rmSync(PROBE, { force: true });
+  // An empty list while the harness runs: what it lists is rebuilt from scratch.
+  writeFileSync(join(work, "empty-fixture.json"), JSON.stringify({ source: { base: BASE_REF, baseSha256: "", headSha256: "" }, faults: {} }));
+  // The probes live here: their package imports resolve through the web app's own.
+  symlinkSync(join(WEB, "node_modules"), join(work, "node_modules"));
+  probe("collect", COLLECT, null);
+  const preload = join(work, "base-plugin.ts");
+  writeFileSync(preload, basePlugin());
+  probe("evaluate", EVALUATE, preload);
+} catch (error) {
+  rmSync(work, { recursive: true, force: true });
+  throw error;
 }
 
 const found: Record<string, string> = JSON.parse(readFileSync(evidence, "utf8"));
@@ -242,12 +270,12 @@ const { headSha256 } = JSON.parse(readFileSync(headStates, "utf8")) as { headSha
 const source = { base: BASE_REF, baseSha256: baseHash.digest("hex"), headSha256 };
 // One state per line, so a change reads as the states it touches.
 const lines = Object.entries(fixture).map(([key, entries]) => `    ${JSON.stringify(key)}: ${JSON.stringify(entries)}`);
-writeFileSync(FIXTURE, `{\n  "source": ${JSON.stringify(source)},\n  "faults": {\n${lines.join(",\n")}\n  }\n}\n`);
 const counts: Record<string, number> = {};
 for (const entries of Object.values(fixture)) for (const entry of entries.split(" ")) counts[entry.at(-1)!] = (counts[entry.at(-1)!] ?? 0) + 1;
 console.log(JSON.stringify({ documents, states: Object.keys(fixture).length, evidence: counts, regressions: regressions.length }));
 rmSync(work, { recursive: true, force: true });
 if (regressions.length > 0) {
-  console.error(`Boxed words the base model showed and this one does not:\n${regressions.join("\n")}`);
+  console.error(`Boxed words the base model showed and this one does not (the fixture is left as it was):\n${regressions.join("\n")}`);
   process.exit(1);
 }
+writeFileSync(FIXTURE, `{\n  "source": ${JSON.stringify(source)},\n  "faults": {\n${lines.join(",\n")}\n  }\n}\n`);
