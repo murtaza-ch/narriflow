@@ -10,6 +10,7 @@ import {
   layoutTrackScenes,
   layoutTriggerLabel,
   setFitCrop,
+  setTileCrop,
   toggleAllowedLayout,
   type LayoutTrackScene,
 } from "./layout-menu-model";
@@ -206,5 +207,72 @@ describe("layoutTrackEqual", () => {
     expect(layoutTrackEqual(track, { ...track, evidenceStatus: "pending" })).toBe(false);
     expect(layoutTrackEqual(track, null)).toBe(false);
     expect(layoutTrackEqual(null, null)).toBe(true);
+  });
+});
+
+describe("setTileCrop", () => {
+  const rect = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
+  const other = { x: 0.5, y: 0.1, w: 0.2, h: 0.2 };
+
+  test("a crop on an AI scene pins its current layout with the scene's exact range", () => {
+    const next = setTileCrop(defaultStudioLayout(), "9:16", trackScene(2, 6, "split"), 1, rect, "edit-a");
+    expect(next).toEqual({
+      ...defaultStudioLayout(),
+      scenes: [{ id: "edit-a", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split", crops: [null, rect] }],
+    });
+  });
+
+  test("keeps the other tiles' crops and the edit id when the scene is already pinned to this layout", () => {
+    const layout = withEdits([
+      { id: "e1", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split", crops: [other] },
+    ]);
+    const next = setTileCrop(layout, "9:16", trackScene(2, 6, "split"), 1, rect, "new") as StudioLayout;
+    expect(next.scenes).toEqual([
+      { id: "e1", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split", crops: [other, rect] },
+    ]);
+  });
+
+  test("replaces overlapping edits of the ratio and keeps other ratios", () => {
+    const layout = withEdits([
+      { id: "a", aspectRatio: "9:16", startSec: 0, endSec: 3, layout: "four", crops: [other] },
+      { id: "b", aspectRatio: "16:9", startSec: 0, endSec: 9, layout: "fit" },
+    ]);
+    const next = setTileCrop(layout, "9:16", trackScene(2, 6, "fill"), 0, rect, "n") as StudioLayout;
+    expect(next.scenes.map((edit) => edit.id).sort()).toEqual(["b", "n"]);
+  });
+
+  test("clearing the last crop keeps the pin; clearing a crop that was never there does nothing", () => {
+    const layout = withEdits([{ id: "e1", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split", crops: [null, rect] }]);
+    const cleared = setTileCrop(layout, "9:16", trackScene(2, 6, "split"), 1, null, "x") as StudioLayout;
+    expect(cleared.scenes).toEqual([{ id: "e1", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split" }]);
+    expect(setTileCrop(cleared, "9:16", trackScene(2, 6, "split"), 1, null, "x")).toBeNull();
+    expect(setTileCrop(defaultStudioLayout(), "9:16", trackScene(2, 6, "split"), 0, null, "x")).toBeNull();
+  });
+
+  test("the same rect changes nothing; a tile the layout lacks is refused", () => {
+    const layout = withEdits([{ id: "e1", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split", crops: [rect] }]);
+    expect(setTileCrop(layout, "9:16", trackScene(2, 6, "split"), 0, { ...rect }, "x")).toBeNull();
+    expect(setTileCrop(defaultStudioLayout(), "9:16", trackScene(2, 6, "split"), 2, rect, "x")).toBeNull();
+    expect(setTileCrop(defaultStudioLayout(), "9:16", trackScene(2, 6, "fill"), 1, rect, "x")).toBeNull();
+  });
+
+  test("an edit pinned to another layout does not lend its crops", () => {
+    const layout = withEdits([{ id: "e1", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "four", crops: [other, other] }]);
+    const next = setTileCrop(layout, "9:16", trackScene(2, 6, "split"), 0, rect, "n") as StudioLayout;
+    expect(next.scenes).toEqual([{ id: "n", aspectRatio: "9:16", startSec: 2, endSec: 6, layout: "split", crops: [rect] }]);
+  });
+
+  test("refuses past the edit limit and a scene without an edit range", () => {
+    const many = withEdits(
+      Array.from({ length: 128 }, (_, i) => ({
+        id: `e${i}`,
+        aspectRatio: "9:16" as const,
+        startSec: 100 + i,
+        endSec: 100.5 + i,
+        layout: "fill" as const,
+      })),
+    );
+    expect(setTileCrop(many, "9:16", trackScene(2, 6, "fill"), 0, rect, "n")).toBe("limit");
+    expect(setTileCrop(defaultStudioLayout(), "9:16", { ...trackScene(2, 6, "fill"), editRange: null }, 0, rect, "n")).toBeNull();
   });
 });

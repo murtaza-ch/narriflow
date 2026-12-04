@@ -48,6 +48,7 @@ import { BackgroundMenu } from "./layout/background-menu";
 import { LayoutMenu } from "./layout/layout-menu";
 import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL } from "./preview-toolbar";
 import { layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
+import { TileSelection } from "./layout/tile-selection";
 import {
   sceneFontPreviewFamily,
   systemSceneFontPreviewFamily,
@@ -1275,6 +1276,8 @@ export function VideoPreview() {
       h: crop.height / plannedSourceDims.height,
     };
   }, [plannedMainSourceLayer, plannedSourceDims, currentTime]);
+  // The file-local second under the playhead, for the tile Crop dialog's still of the source.
+  const tileCropSourceTimeSec = editedToSource(editedTimeMap, compositeToBaseEdited(currentTime)) - activeOffsetSec;
   const secondarySourceLayers = plannedSourceLayers.slice(1);
   const secondarySourceCrops = secondarySourceLayers.map(
     (layer): SplitSecondaryTileCropRect | null => {
@@ -1746,6 +1749,19 @@ export function VideoPreview() {
                 );
               })
             : null}
+
+          {compositionPreview ? (
+            <TileSelection
+              layers={plannedSourceLayers}
+              canvas={compositionPreview.canvas}
+              track={layoutTrack}
+              timeSec={currentTime}
+              sourceDims={plannedSourceDims}
+              sourceTimeSec={tileCropSourceTimeSec}
+              videoUrl={activeVideoUrl}
+              enabled={previewPhase === "ready" && layoutEvidenceState === "available" && !brollActive && !plannedInsertedScene}
+            />
+          ) : null}
 
           {brollUrl ? (
             <video

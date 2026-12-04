@@ -4,8 +4,11 @@ import {
   type FitCropRatio,
   fitCropRatiosForAspect,
   LAYOUT_KIND_LABELS,
+  LAYOUT_TILE_COUNTS,
   type LayoutKind,
   layoutKindsForAspect,
+  type NormalizedRect,
+  type SceneLayoutEdit,
   SCENE_LAYOUT_EDIT_MIN_DURATION_SEC,
   SCENE_LAYOUT_EDITS_MAX,
   type StudioLayout,
@@ -164,4 +167,59 @@ export function setFitCrop(layout: StudioLayout, aspect: ClipAspectRatio, fitCro
   const current = layout.preferences[aspect];
   if (current.fitCrop === fitCrop || !fitCropRatiosForAspect(aspect).includes(fitCrop)) return null;
   return { ...layout, preferences: { ...layout.preferences, [aspect]: { ...current, fitCrop } } };
+}
+
+export type SetTileCropResult = StudioLayout | "limit" | null;
+
+/**
+ * Writes (or, with a null rect, clears back to automatic) one tile's manual crop in `scene`. A crop pins the
+ * scene to the layout it shows now: the edit has the scene's exact range, keeps that edit's other crops when it
+ * already pinned this layout there, and replaces every other edit of the ratio it overlaps. Clearing a crop the
+ * scene never had changes nothing; the scene stays pinned after the last crop is cleared. "limit" means the ratio
+ * already holds the most pinned scenes.
+ */
+export function setTileCrop(
+  layout: StudioLayout,
+  aspect: ClipAspectRatio,
+  scene: LayoutTrackScene,
+  tileIndex: number,
+  rect: NormalizedRect | null,
+  editId: string,
+): SetTileCropResult {
+  const range = scene.editRange;
+  const kind = scene.layout?.kind;
+  if (!kind || !range || !Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= LAYOUT_TILE_COUNTS[kind]) {
+    return null;
+  }
+  if (range.endSec - range.startSec < SCENE_LAYOUT_EDIT_MIN_DURATION_SEC) return null;
+  const midSec = (range.startSec + range.endSec) / 2;
+  const covering = layout.scenes.find(
+    (edit) => edit.aspectRatio === aspect && edit.startSec <= midSec && midSec < edit.endSec,
+  );
+  const pinned = covering?.layout === kind ? covering : null;
+  const crops: (NormalizedRect | null)[] = [...(pinned?.crops ?? [])];
+  while (crops.length <= tileIndex) crops.push(null);
+  const before = crops[tileIndex] ?? null;
+  if (before === rect || (before && rect && before.x === rect.x && before.y === rect.y && before.w === rect.w && before.h === rect.h)) {
+    return null;
+  }
+  if (!pinned && !rect) return null;
+  crops[tileIndex] = rect;
+  while (crops.length > 0 && crops[crops.length - 1] === null) crops.pop();
+  const kept = layout.scenes.filter(
+    (edit) => edit.aspectRatio !== aspect || edit.endSec <= range.startSec || edit.startSec >= range.endSec,
+  );
+  if (kept.length >= SCENE_LAYOUT_EDITS_MAX) return "limit";
+  const edit: SceneLayoutEdit = {
+    id: pinned?.id ?? editId,
+    aspectRatio: aspect,
+    startSec: range.startSec,
+    endSec: range.endSec,
+    layout: kind,
+    ...(crops.length > 0 ? { crops } : {}),
+  };
+  const scenes = [...kept, edit].sort(
+    (left, right) => left.startSec - right.startSec || left.aspectRatio.localeCompare(right.aspectRatio),
+  );
+  return { ...layout, scenes };
 }

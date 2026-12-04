@@ -22,6 +22,8 @@ export const PREVIEW_Z = {
   textFrame: 75,
   /** The selected motion graphic's frame and grips (one selection at a time: never shown with a text frame). */
   motionGraphicFrame: 75,
+  /** The selected (or hovered) layout tile's frame and Crop button: above every overlay, below status. */
+  tileFrame: 76,
   status: 80,
   snapGuides: 90,
 } as const;

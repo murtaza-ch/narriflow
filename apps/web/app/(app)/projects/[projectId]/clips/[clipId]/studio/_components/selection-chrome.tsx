@@ -65,12 +65,21 @@ export function SnapGuideLines({ guides }: { guides: SnapGuide[] }) {
  * The thin accent frame around a canvas object: a faint hairline while hovered,
  * a solid line once selected. Shared by captions and text layers.
  */
-export function SelectionFrame({ selected, hovered }: { selected: boolean; hovered: boolean }) {
+export function SelectionFrame({
+  selected,
+  hovered,
+  inset = FRAME_INSET,
+}: {
+  selected: boolean;
+  hovered: boolean;
+  /** Where the frame's line sits relative to the object; "0" draws it inside, for objects that touch a clipped edge. */
+  inset?: string;
+}) {
   if (!selected && !hovered) return null;
   return (
     <Box
       position="absolute"
-      inset={FRAME_INSET}
+      inset={inset}
       borderWidth={selected ? "1.5px" : "1px"}
       borderColor="studio.accent"
       opacity={selected ? 1 : 0.6}
