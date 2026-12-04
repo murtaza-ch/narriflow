@@ -36,7 +36,8 @@ export interface LayoutTrackScene {
 }
 
 /** Whether layouts were chosen from layout evidence yet. */
-export type LayoutEvidenceStatus = "pending" | "available" | "failed";
+/** `failed` is a typed analysis failure; `unrendered` is a poll that gave up with no evidence (the clip was never rendered). */
+export type LayoutEvidenceStatus = "pending" | "available" | "failed" | "unrendered";
 
 /** The preview target's layout scenes, as the preview reports them to the Studio. */
 export interface LayoutTrack {
@@ -126,6 +127,7 @@ export function canChangeSceneLayout(scene: LayoutTrackScene | null, evidenceSta
 export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus): string {
   if (evidenceStatus === "pending") return "Finding the best layout for each scene. You can pick one once this finishes.";
   if (evidenceStatus === "failed") return "Layout analysis isn't available for this clip, so it uses Fill.";
+  if (evidenceStatus === "unrendered") return "Layouts are chosen when this clip is rendered.";
   return "Move the playhead onto your video to change its layout.";
 }
 

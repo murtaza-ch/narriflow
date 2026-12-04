@@ -236,6 +236,7 @@ const COMPOSITION_NOTICE_COPY: Readonly<Record<string, string>> = {
   background_image_unavailable:
     "Background image unavailable. Using the selected color.",
   layout_analyzing: "Analyzing layouts… Fill is shown for now.",
+  layout_partial_coverage: "This part was added after layouts were chosen. It uses Fill until you export.",
   layout_analysis_unavailable: "Layout analysis is unavailable. Using Fill.",
   layout_detection_unavailable: "No people or scene changes were detected. Using Fill.",
   broll_asset_pending: "Checking B-roll media… Showing the base composition for now.",

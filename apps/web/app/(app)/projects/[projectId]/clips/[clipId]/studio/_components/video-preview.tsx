@@ -917,11 +917,11 @@ export function VideoPreview() {
   );
   // The plan says whether it chose from evidence: a pending notice means not
   // analysed yet, a degraded one means analysis failed. A poll that gave up
-  // also reads as failed.
+  // reads as unrendered: layouts are chosen when the clip is rendered.
   const layoutEvidenceState: LayoutEvidenceStatus =
     compositionPreview?.notices.some((notice) => notice.code === "layout_analyzing")
       ? layoutEvidenceStatus === "failed"
-        ? "failed"
+        ? "unrendered"
         : "pending"
       : compositionPreview?.notices.some((notice) => notice.code.startsWith("layout_"))
         ? "failed"

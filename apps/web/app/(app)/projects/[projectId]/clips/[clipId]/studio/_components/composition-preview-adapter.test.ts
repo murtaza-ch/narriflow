@@ -525,6 +525,17 @@ describe("composition preview adapter", () => {
       }),
     ).toBe("9:16 · Analyzing layouts… Fill is shown for now.");
     expect(
+      compositionNoticeText("layout_partial_coverage", {
+        notice: {
+          code: "layout_partial_coverage",
+          fidelity: "degraded",
+          targetId: "9:16",
+          sceneId: null,
+          userActionPossible: false,
+        },
+      }),
+    ).toBe("9:16 · This part was added after layouts were chosen. It uses Fill until you export.");
+    expect(
       compositionNoticeText("layout_detection_unavailable", {
         notice: {
           code: "layout_detection_unavailable",

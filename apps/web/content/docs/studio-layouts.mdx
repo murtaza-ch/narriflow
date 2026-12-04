@@ -38,7 +38,7 @@ Each format has a set of layouts AI can use. For each scene, AI picks the one th
 
 When the best layout isn't allowed, AI takes the next one that still shows everyone. If Split is off, a two-person scene becomes Gameplay, then ScreenShare, then Fit. When you allow only one layout, every scene uses it.
 
-The scene analysis runs once per clip, in the background. Until it is done, Studio shows **Layout: Analyzing…** and the preview shows Fill with a centred crop. If the analysis fails, the clip keeps that centred Fill.
+Narriflow analyses your footage once per clip, when the clip is first rendered. Until then, Studio shows **Layout: Analyzing…** and the preview shows Fill with a centred crop. Trimming, cutting, removing silences or filler words does not start a new analysis: layouts follow your edits. If you extend a clip by more than a few seconds, the new part uses Fill until you export again. If the analysis fails, the clip keeps that centred Fill.
 
 ## Set the defaults in your brand kit
 

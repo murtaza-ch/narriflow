@@ -191,6 +191,7 @@ describe("scene at the playhead", () => {
 describe("Current layout without usable evidence", () => {
   test("failed analysis explains itself and changes nothing, from the plan's own Fill scene to the saved edits", () => {
     expect(currentLayoutNote("failed")).toBe("Layout analysis isn't available for this clip, so it uses Fill.");
+    expect(currentLayoutNote("unrendered")).toBe("Layouts are chosen when this clip is rendered.");
     expect(currentLayoutNote("pending")).toContain("Finding the best layout");
     expect(currentLayoutNote("available")).toContain("Move the playhead");
     const failedScene = trackScene(0, 10);
