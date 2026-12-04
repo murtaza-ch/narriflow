@@ -1080,7 +1080,7 @@ function layoutScenesForTarget(input: {
         cornerPct: style?.cornerPct ?? 0,
         scene: scene ? layoutSceneForSlice(scene, slice) : null,
         facecam: evidence?.facecam ?? null,
-        ...(edit?.crops && scene ? { crops: edit.crops } : {}),
+        ...(edit?.crops && measured ? { crops: edit.crops } : {}),
       });
       const layers: CompositionLayer[] = [
         ...(showsBackground

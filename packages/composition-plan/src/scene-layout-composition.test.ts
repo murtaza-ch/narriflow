@@ -266,11 +266,17 @@ describe("scene layouts in the composition plan", () => {
           });
         }
 
-        test("a Fit pin applies and a Fill pin applies, whatever the allowed set", () => {
+        test("a Fit pin applies and a Fill pin applies, whatever the allowed set, with centred tiles", () => {
           for (const pinned of ["fit", "fill"] as const) {
-            const document = withPreferences(["split"], [{ id: "pin", aspectRatio: "9:16", startSec: 0, endSec: 6, layout: pinned }]);
-            const { scene } = unmeasured(state, document);
+            // A stored tile crop is ignored without evidence: the tile stays centred (it applies again once evidence lands).
+            const document = withPreferences(["split"], [
+              { id: "pin", aspectRatio: "9:16", startSec: 0, endSec: 6, layout: pinned, crops: [{ x: 0, y: 0, w: 0.25, h: 0.5 }] },
+            ]);
+            const { vertical, index, scene } = unmeasured(state, document);
             expect(scene.layout).toMatchObject({ kind: pinned, source: "manual", editId: "pin" });
+            const tiles = sourceLayers(vertical, index);
+            expect(tiles[0]!.tile.manualCrop).toBe(false);
+            expect(tiles[0]!.tile.subjectId).toBeNull();
           }
         });
 
