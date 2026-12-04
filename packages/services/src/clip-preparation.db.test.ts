@@ -537,6 +537,41 @@ suite("Clip Preparation authority and publication", () => {
     expect(await f.service.readReadyForGroup(f.references[0]!)).toMatchObject({ preview: { storageKey: execution.preview.storageKey }, result: execution.result });
   });
 
+  test("an edit during an ordinary first render still publishes the evidence, never the old preview, and the obsolete group is not adopted", async () => {
+    const f = await fixture(), execution = await native(f);
+    // What an acknowledged edit does: a new revision, a different window, and the non-export variants deleted.
+    await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: { increment: 1 }, endSec: 12 } });
+    await db.clipRender.deleteMany({ where: { clipId: f.clip.id, exportVariantId: null } });
+    await execution.send(execution.commit(execution.preview));
+    await execution.send(execution.commit(execution.peaks));
+    expect(await execution.send(execution.commit(execution.manifest))).toMatchObject({ disposition: "committed" });
+    expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "completed", chargedAttempts: 1 });
+    // Evidence publishes; the proxy is a cut of the old document, so the preview fields stay empty.
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: null, layoutEvidence: execution.result.layout });
+    // The edited document makes the group unrenderable: the exact revision check still refuses it.
+    await expect(f.service.readReadyForGroup(f.references[0]!)).rejects.toMatchObject({ code: "clip_preparation_input_invalid" });
+    // The stored input is written at admission.
+    expect((await db.clipPreparation.findUniqueOrThrow({ where: { id: execution.admitted.preparationId } })).input).toMatchObject({ preparationId: execution.admitted.preparationId, bindingHash: execution.admitted.bindingHash });
+  });
+
+  test("an edit does not outlive a cancelled run: the preparation is superseded and publishes nothing", async () => {
+    const f = await fixture(), execution = await native(f);
+    await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: { increment: 1 }, endSec: 12 } });
+    await db.clipRender.deleteMany({ where: { clipId: f.clip.id, exportVariantId: null } });
+    await db.workflowRun.update({ where: { id: f.run.id }, data: { status: "cancelled" } });
+    expect(await execution.send(execution.commit(execution.preview))).toMatchObject({ disposition: "superseded" });
+    expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "superseded" });
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: null, layoutEvidence: null });
+  });
+
+  test("a preparation admitted before the input column existed is superseded by an edit, as before", async () => {
+    const f = await fixture(), execution = await native(f);
+    await db.$executeRaw`UPDATE "ClipPreparation" SET "input" = NULL WHERE id = ${execution.admitted.preparationId}::uuid`;
+    await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: { increment: 1 }, endSec: 12 } });
+    await db.clipRender.deleteMany({ where: { clipId: f.clip.id, exportVariantId: null } });
+    expect(await execution.send(execution.commit(execution.preview))).toMatchObject({ disposition: "superseded" });
+  });
+
   test("an export snapshot must carry its exact frozen revision before a capsule is written", async () => {
     const f = await fixture(true, 99);
     await expect(f.service.admitForGroup(f.references[0]!)).rejects.toMatchObject({ code: "clip_preparation_input_invalid" });

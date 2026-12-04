@@ -3880,6 +3880,8 @@ model ClipPreparation {
   inputEtag String @db.VarChar(160)
   inputByteLength BigInt
   inputChecksumSha256 String @db.Char(64)
+  /// The admitted input, set on create. Lets the analysis complete after a document edit; null on older rows.
+  input Json?
   status String @default("queued") @db.VarChar(24)
   generation Int @default(1)
   deploymentEpoch Int

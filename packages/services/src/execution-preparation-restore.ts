@@ -62,6 +62,7 @@ function transition(options:{service:ClipPreparationService},prepared:Adoption):
       const failed=prepared.failed || (!prepared.result && (job.operationDeadlineAt<=clock.now || job.chargedAttempts>=3));
       await tx.clipPreparation.create({data:{id:prepared.input.preparationId,projectId:job.projectId,clipId:job.clipId,sourceRevision:job.sourceRevision,editorRevision:job.editorRevision,bindingHash:job.bindingHash,engineHash:job.engineHash,
         inputHash:clipPreparationExecutionInputHash(prepared.input.preparationId,job.bindingHash),inputStorageKey:prepared.inputObject!.storageKey,inputEtag:prepared.inputObject!.etag,inputByteLength:BigInt(prepared.inputObject!.byteLength),inputChecksumSha256:prepared.inputObject!.sha256,
+        input:prepared.input as unknown as Prisma.InputJsonValue,
         deploymentEpoch:page.deploymentEpoch,generation:job.generation+1,operationDeadlineAt:job.operationDeadlineAt,chargedAttempts:job.chargedAttempts,createdAt:job.createdAt,
         status:prepared.result?"completed":failed?"failed":"queued",completedAt:prepared.result?job.completedAt:failed?clock.now:null,retryAt:failed||prepared.result?null:job.retryAt,
         result:prepared.result as unknown as Prisma.InputJsonValue??Prisma.DbNull,readyObjects:prepared.objects??Prisma.DbNull,errorCode:failed?(job.errorCode??"clip_preparation_deadline"):null}});

@@ -8,14 +8,16 @@ import { clipPreparationEngineHash } from "./clip-preparation-policy";
 import type { ReadyClipPreparation } from "./clip-preparation";
 import { dubbingArtifactBindingHash } from "./dubbing-policy";
 import { createRenderInputSnapshot } from "./render-input-snapshot";
+import { compositionAssetRef, layoutEvidenceFixture } from "@narriflow/composition-plan";
+import { decodeRenderExecutionInput, encodeRenderExecutionInput } from "./render-execution-input";
 
 const id = () => crypto.randomUUID();
 const object = { storageKey: "execution/source", etag: '"frozen"', byteLength: 100, sha256: "a".repeat(64) };
 const requestHash = "d".repeat(64);
 
 /** The rows a render group of one export reads, as plain data behind the transaction. */
-async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null } }) {
-  const ids = { project: id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id(), image: id() };
+async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null }; layout?: { frozen: unknown; live: unknown; prepared: unknown }; projectId?: string }) {
+  const ids = { project: options.projectId ?? id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id(), image: id() };
   const parsed = editorDocumentSchema.parse(documents.cases["solo-auto-vertical"].document);
   const image = { id: ids.image, kind: "image", fingerprint: "b".repeat(64), storageKey: "assets/scene.png", sizeBytes: 90_000n, deletedAt: options.sceneImage?.deletedAt ?? null };
   const document = options.sceneImage ? editorDocumentSchema.parse({ ...parsed, sceneBlocks: [{ id: id(), schemaVersion: 1, anchorSec: 0, durationSec: 1,
@@ -27,14 +29,14 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     document, speech: [], wholeSource: false, llmModel: "fixture" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const ready = { preparationId: raw.preparationId, bindingHash: preparation.bindingHash, preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
-    preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null } } as unknown as ReadyClipPreparation;
+    preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: options.layout?.prepared ?? null } } as unknown as ReadyClipPreparation;
   const reference = { dispatchId: id(), deploymentEpoch: 1, kind: "modal_execution", subject: { kind: "render_group", id: ids.group }, generation: 1, inputHash: "e".repeat(64) } as ExecutionDispatchReference;
   const project = { id: ids.project, workspaceId: ids.workspace, sourceRevision: 1, sourceStorageKey: object.storageKey, brandSnapshot: null, languageCode: "en", transcript: { languageCode: "en" },
     workspace: { id: ids.workspace, ownerUserId: id(), personalOwnerUserId: null, pricingTier: "free" } };
   const group = { id: ids.group, generation: 1, deploymentEpoch: 1, preparationId: raw.preparationId, clipId: ids.clip, workflowRunId: ids.run, workSetGeneration: id(),
     exportIdentity: JSON.stringify(["automatic", ids.exported, 4, 1, true]), members: [{ clipRenderId: ids.render, invalidatedAt: null }], workflowRun: { project } };
   const render = { id: ids.render, aspectRatio: "ratio_9_16", resolution: "720p", exportVariantId: ids.variant, exportVariant: { exportId: ids.exported, watermark: true },
-    clipSnapshot: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null } };
+    clipSnapshot: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null, ...(options.layout ? { layoutEvidence: options.layout.frozen } : {}) } };
   const dubRow = { id: ids.dub, projectId: ids.project, clipId: ids.clip, status: "completed", targetLanguageCode: "ur", requestHash, editorRevision: 4,
     audioStorageKey: "execution/1/attempt/owner/audio", audioArtifactId: ids.audio, timingArtifactId: ids.timing, ...options.dubOverrides };
   const artifacts = [
@@ -50,7 +52,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     clipExport: { findMany: async () => [{ dubId: options.dub ? ids.dub : null }] },
     clipDub: { findUnique: async () => { reads.push("dub"); return dubRow; } },
     executionArtifact: { findMany: async () => { reads.push("artifacts"); return artifacts; } },
-    clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", brollCues: null }) },
+    clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", brollCues: null, layoutEvidence: options.layout?.live ?? null }) },
     // Behaves like the query: a `deletedAt: null` filter hides a soft-deleted row.
     visualAsset: { findMany: async ({ where }: { where: { id: { in: string[] }; deletedAt?: null } }) =>
       [image].filter(row => where.id.in.includes(row.id) && (where.deletedAt !== null || row.deletedAt === null)) },
@@ -64,7 +66,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     readArtifactJson: async artifact => { jsonRead.push({ artifactId: artifact.artifactId, role: artifact.role, byteLength: artifact.byteLength }); return timing; },
     pexelsConfigured: false, searchStock: async () => { throw Error("no stock"); },
   });
-  return { ids, reads, headed, jsonRead, run: () => snapshot(reference, preparation, ready) };
+  return { ids, reads, headed, jsonRead, preparation, document, run: () => snapshot(reference, preparation, ready) };
 }
 
 describe("a render group's frozen input", () => {
@@ -106,5 +108,44 @@ describe("a render group's frozen input", () => {
   ])("%s does not render", async (_name, dubOverrides) => {
     const { run } = await harness({ dub: true, dubOverrides });
     await expect(run()).rejects.toThrow("render_input_invalid");
+  });
+});
+
+describe("the render capsule's layout evidence", () => {
+  const projectId = crypto.randomUUID();
+  /** Three distinct measured envelopes over one window: A frozen with the export, B on the live clip, C from the preparation. */
+  const envelopes = async (range?: { startSec: number; endSec: number }, sourceIdentity?: string) => {
+    const { document } = await harness({ dub: false, projectId });
+    const identity = sourceIdentity ?? compositionAssetRef("source", projectId);
+    const make = (cx: number, over?: { startSec: number; endSec: number }) => layoutEvidenceFixture({ sourceIdentity: identity, document, ...(over ? { range: over } : {}),
+      scenes: [{ startSec: over?.startSec ?? document.clipStartSec, endSec: over?.endSec ?? document.clipEndSec, subjects: [{ cx }] }] });
+    return { A: make(0.25, range), B: make(0.5), C: make(0.75), document };
+  };
+  const render = async (layout: { frozen: unknown; live: unknown; prepared: unknown }) => harness({ dub: false, projectId, layout });
+
+  test("an export renders with the evidence frozen with it: A survives the snapshot and an encode/decode round trip; B and C are untouched", async () => {
+    const { A, B, C } = await envelopes();
+    expect(A).not.toEqual(C);
+    const { preparation, run } = await render({ frozen: A, live: B, prepared: C });
+    const input = await run();
+    expect(input.prepared.layout).toEqual(A);
+    expect(input.prepared.result.layout).toEqual(C);
+    expect(input.preparation.bindingHash).toBe(preparation.bindingHash);
+    const encoded = await encodeRenderExecutionInput(input);
+    const decoded = await decodeRenderExecutionInput(encoded.bytes, { storageKey: "x", etag: '"x"', byteLength: encoded.byteLength, sha256: encoded.sha256 });
+    expect(decoded.prepared.layout).toEqual(A);
+    expect(decoded.prepared.result.layout).toEqual(C);
+    expect(B).toEqual((await envelopes()).B);
+  });
+
+  test("partial coverage, another source, a typed failure or no frozen evidence fall back to the preparation's", async () => {
+    const { A, B, C, document } = await envelopes();
+    const narrow = (await envelopes({ startSec: document.clipStartSec, endSec: document.clipStartSec + 1 })).A;
+    const foreign = (await envelopes(undefined, "source:another")).A;
+    const failure = { version: A.version, engine: A.engine, sourceIdentity: A.sourceIdentity, analyzedAtISO: A.analyzedAtISO, state: "failed", reason: "analysis_unavailable" };
+    for (const frozen of [narrow, foreign, failure, null, "garbage"]) {
+      const input = await (await render({ frozen, live: B, prepared: C })).run();
+      expect(input.prepared.layout).toEqual(C);
+    }
   });
 });

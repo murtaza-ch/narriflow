@@ -16,7 +16,7 @@ import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { clipPreparationPreviewWindow, clipPreparationSpeech, resolveDisplayGeometry } from "./clip-preparation-policy";
-import { shouldPublishLayoutEvidence } from "./clip-layout-evidence-choice";
+import { preparationBindingHolds, preparationPublication } from "./clip-preparation-authority";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
 import type { ExecutorLiveAuthority } from "./executor-control";
@@ -293,7 +293,7 @@ export class ClipPreparationService {
           id: fresh.input.preparationId, projectId: fresh.input.projectId, clipId: fresh.input.clipId, sourceRevision: fresh.input.sourceRevision, editorRevision: fresh.input.editorRevision,
           bindingHash: fresh.input.bindingHash, engineHash: fresh.input.engineHash, inputHash: clipPreparationExecutionInputHash(fresh.input.preparationId, fresh.input.bindingHash),
           inputStorageKey: key, inputEtag: stored.etag, inputByteLength: BigInt(stored.byteLength), inputChecksumSha256: stored.sha256,
-          deploymentEpoch: fresh.deploymentEpoch, createdAt: fresh.clock, operationDeadlineAt: deadline,
+          input: fresh.input as unknown as Prisma.InputJsonValue, deploymentEpoch: fresh.deploymentEpoch, createdAt: fresh.clock, operationDeadlineAt: deadline,
         } });
         await tx.mediaCleanupObligation.updateMany({ where: { origin: "clip_preparation_input", cleanupClass: "execution_input", objectKey: row.inputStorageKey, completedAt: null },
           data: { nextAttemptAt: new Date(row.operationDeadlineAt.getTime() + 120_000) } });
@@ -365,7 +365,52 @@ export class ClipPreparationService {
         if (!(error instanceof ClipPreparationError && error.code === "clip_preparation_input_invalid")) throw error;
       }
     }
-    return null;
+    return this.detachedInput(tx, job);
+  }
+
+  /**
+   * No linked render group validates this preparation (a document edit made every
+   * automatic group obsolete). Its analysis depends only on source, range and engine,
+   * so it may still finish while an admitting run is alive and the admitted source is
+   * still the Project's. Lock order matches the group path without the group:
+   * every admitting run FOR SHARE (ordered by id), then the Clip FOR UPDATE.
+   * Live facts are read afterwards in their own statement (the READ COMMITTED rule
+   * in inputForGroupIdentity), so a cancellation that won a lock wait is seen.
+   * `admitForGroup` and `readReadyForGroup` keep their exact revision checks, so this
+   * can never hand a stale document to a render.
+   */
+  private async detachedInput(tx: Tx, job: ClipPreparation): Promise<{ input: ClipPreparationInput; permissionExpiresAt?: Date } | null> {
+    if (job.input === null) return null;
+    const linked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT DISTINCT run.id FROM "RenderGroup" g JOIN "WorkflowRun" run ON run.id = g."workflowRunId"
+      WHERE g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch} AND run."projectId" = ${job.projectId}::uuid
+      ORDER BY run.id LIMIT 100`;
+    if (linked.length === 0) return null;
+    const runIds = Prisma.join(linked.map(run => Prisma.sql`${run.id}::uuid`));
+    await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id IN (${runIds}) ORDER BY id FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM "Clip" WHERE id = ${job.clipId}::uuid FOR UPDATE`;
+    const [live] = await tx.$queryRaw<Array<{
+      sourceRevision: number; ingestStatus: Project["ingestStatus"]; sourceStorageKey: string | null; sourceSizeBytes: bigint | null; expiresAt: Date | null;
+      workspaceActive: boolean; sourceRole: ExecutionArtifact["role"] | null; sourceCommittedAt: Date | null; sourceByteLength: bigint | null;
+      sourceEtag: string | null; sourceChecksumSha256: string | null; clipExists: boolean; runStatuses: string[] | null;
+    }>>`
+      WITH clock AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
+      SELECT p."sourceRevision", p."ingestStatus", p."sourceStorageKey", p."sourceSizeBytes", p."expiresAt",
+        EXISTS (SELECT 1 FROM "Workspace" workspace WHERE workspace.id = p."workspaceId" AND workspace.status = 'active') AS "workspaceActive",
+        source.role AS "sourceRole", source."committedAt" AS "sourceCommittedAt", source."byteLength" AS "sourceByteLength",
+        source.etag AS "sourceEtag", source."checksumSha256" AS "sourceChecksumSha256",
+        EXISTS (SELECT 1 FROM "Clip" c WHERE c.id = ${job.clipId}::uuid AND c."projectId" = p.id) AS "clipExists",
+        (SELECT array_agg(run.status) FROM "WorkflowRun" run WHERE run.id IN (${runIds}) AND EXISTS (
+          SELECT 1 FROM "RenderGroup" g WHERE g."workflowRunId" = run.id AND g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch})) AS "runStatuses"
+      FROM clock JOIN "Project" p ON p.id = ${job.projectId}::uuid AND ${accessibleProjectSql("p", Prisma.sql`clock.now`)}
+      LEFT JOIN "ExecutionArtifact" source ON source."storageKey" = p."sourceStorageKey"`;
+    const source = live?.sourceStorageKey && live.sourceRole === "source_video" && live.sourceCommittedAt && live.sourceEtag && live.sourceChecksumSha256 &&
+      live.sourceByteLength !== null && live.sourceByteLength === live.sourceSizeBytes
+      ? { storageKey: live.sourceStorageKey, etag: live.sourceEtag, byteLength: Number(live.sourceByteLength), sha256: live.sourceChecksumSha256 } : null;
+    const input = preparationBindingHolds({ job, stored: job.input, engineHash: this.dependencies.engineHash,
+      project: live ? { sourceRevision: live.sourceRevision, ingestReady: live.ingestStatus === "ready", workspaceActive: live.workspaceActive, source } : null,
+      clipInProject: live?.clipExists ?? false, runStatuses: live?.runStatuses ?? [] });
+    return input ? { input, permissionExpiresAt: live!.expiresAt ?? undefined } : null;
   }
 
   private async revoke(tx: Tx, job: ClipPreparation, clock: Date, code: string) {
@@ -551,15 +596,12 @@ export class ClipPreparationService {
     let liveDocument = null;
     try { liveDocument = decodeClipEditorDocumentFromStorage(clip, { durationSec: ref.input.sourceProbe.durationSec, wholeSource: clip.wholeSource }); }
     catch { /* A frozen export can finish without replacing corrupt/newer live editor state. */ }
-    // The preview proxy is a cut of this exact document, so it still publishes only on an exact match.
-    const previewMatches = clip.editorRevision === job.editorRevision && clip.wholeSource === ref.input.wholeSource && clip.llmModel === ref.input.llmModel && liveDocument && digest(liveDocument) === digest(ref.input.document);
-    // Layout evidence depends only on source, analysed range and engine, so an edit made while this ran never blocks it:
-    // it publishes when it covers the clip's live window at least as well as what the clip stores.
-    const evidenceMatches = liveDocument !== null && shouldPublishLayoutEvidence({ stored: clip.layoutEvidence, incoming: result.layout, window: { startSec: liveDocument.clipStartSec, endSec: liveDocument.clipEndSec } });
-    if (previewMatches || evidenceMatches) {
+    // The preview proxy publishes only for the exact admitted document; evidence publishes by coverage of the live window.
+    const publish = preparationPublication(clip, ref.input, result, liveDocument);
+    if (publish.preview || publish.evidence) {
       await tx.clip.update({ where: { id: clip.id }, data: {
-        ...(previewMatches ? { previewStorageKey: ready.preview.storageKey, previewStartSec: result.preview.startSec, previewDurationSec: result.preview.durationSec } : {}),
-        ...(evidenceMatches ? { layoutEvidence: result.layout as Prisma.InputJsonValue } : {}) } });
+        ...(publish.preview ? { previewStorageKey: ready.preview.storageKey, previewStartSec: result.preview.startSec, previewDurationSec: result.preview.durationSec } : {}),
+        ...(publish.evidence ? { layoutEvidence: result.layout as Prisma.InputJsonValue } : {}) } });
     }
     const completed = await tx.clipPreparation.update({ where: { id: job.id }, data: { status: "completed", completedAt: clock, executorOwner: null, leaseExpiresAt: null,
       errorCode: null, retryAt: null, result: result as Prisma.InputJsonValue, readyObjects: clipPreparationReadyObjectsSchema.parse({ preview: ready.preview, peaks: ready.peaks, manifest: ready.manifest }) as Prisma.InputJsonValue } });
