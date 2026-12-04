@@ -39,17 +39,33 @@ The server-side module that owns canonical post-creation Clip Editor Document st
 _Avoid_: Clip Service save helper, Studio cloud state, cleanup callback
 
 **Clip Composition Plan**:
-The immutable, versioned result of resolving one Clip Editor Document, source facts, bounded evidence, asset availability, capabilities, and up to four output targets into exact timed canvases, layers, crops, destinations, text fitting, notices, and evidence requests. Studio preview and FFmpeg translate this plan; they do not choose composition policy.
+The immutable, versioned result of resolving one Clip Editor Document, source facts, bounded evidence, asset availability, capabilities, and up to four output targets into exact timed canvases, layers, crops, destinations, text fitting, and notices. It chooses each scene's Layout. Studio preview and FFmpeg translate this plan; they do not choose composition policy.
 The plan does not carry render-time media facts that only one adapter can observe, such as source frame rate or a logo image's intrinsic size. Where placement depends on such a fact, the plan states a symbolic anchor both adapters late-bind, and says so at the field. A symbolic anchor is not a leak.
 _Avoid_: FFmpeg filter graph, preview layout, auto-layout analysis
 
-**Layout Evidence**:
-Source-bound Automatic, Screen, or Split observations for one canonical Clip window and edited timeline. The media execution owner validates durable evidence, lazily obtains one complete analysis segment, normalizes detector facts, constructs current envelopes, and publishes through revision and execution-owner fences. Preview analysis and export share original source dimensions and zoom limits; proxy dimensions never choose composition policy. Typed unavailable, failed, and disabled states remain planner inputs.
-_Avoid_: Layout plan, detector payload, renderer fallback
+**Layout**:
+How a scene's footage is arranged on the output canvas: Fill, Fit, Split, Three, Four, ScreenShare or Gameplay. 9:16 offers all seven; 16:9, 1:1 and 4:5 offer Fill and Fit. Fit shows the whole frame at a crop ratio (Original, 4:3, or 1:1 on 9:16) over the clip's background. Each scene's layout is the user's Layout Scene edit, else the one AI chooses from Layout Evidence and the ratio's Layout Preferences inside the Clip Composition Plan (ADR 0027). The choice is never stored unless the user made it.
+_Avoid_: Framing mode, layout preset, reframe, Center (now Fill)
 
-**Layout Evidence Lifecycle**:
-The service module that owns preview publication and the durable Automatic analysis queue, including renewed claim leases, editor-revision and proxy fencing, completion, retry deferral, and immediate shutdown release. Claim loss aborts the analysis through its execution signal. Workflow Attempt publication uses its own execution fence.
-_Avoid_: Clip Service preview helper, analysis worker mutex
+**Layout Scene**:
+One scene of a clip's edited timeline with one Layout, as the Clip Composition Plan resolves it for one output ratio. The scenes come from Layout Evidence. A user edit (`studioEdits.layout.scenes`) pins a ratio and time range to a Layout, with optional per-Tile crops; it attaches to the scene whose midpoint it covers, so it survives re-preparation. Edits are sparse: a scene nobody pinned has no stored record. Changing a ratio's Layout Preferences clears that ratio's edits.
+_Avoid_: Shot (a detector term), speaker layout override, segment
+
+**Layout Preferences**:
+For each output ratio, the Layouts AI may choose from (at least one) and the Fit crop ratio. A Brand Profile stores them (null reads as the defaults: 9:16 Fill, Fit, Split; other ratios Fill, Fit; crop Original), and a new clip copies them from the Project's frozen brand snapshot into `studioEdits.layout.preferences`. Later kit changes do not reach existing clips.
+_Avoid_: Allowed layouts setting, layout mode, framing
+
+**Tile**:
+One rectangle of a Layout on the output canvas that shows one crop of the source: Fill and Fit have one, Split, ScreenShare and Gameplay two, Three three, Four four. The plan picks each Tile's subject left to right (Three puts the primary subject on top) and frames that face for the Tile's shape; with fewer subjects than Tiles the primary subject repeats. An AI-framed Tile follows its subject's track; a Tile with a user crop is static.
+_Avoid_: Panel, cell, speaker frame
+
+**Facecam**:
+A camera inset fixed at one position over screen or game footage, found by the picture-in-picture probe and recorded in Layout Evidence as a rect for the clip and a flag per scene. ScreenShare and Gameplay put it in their top Tile. Picture in picture is not offered as a Layout.
+_Avoid_: PiP layout, webcam overlay
+
+**Layout Evidence**:
+Facts about a clip's footage that do not depend on any Layout (`Clip.layoutEvidence`): up to 128 contiguous scenes over the edited timeline, each with its content (camera or graphics), whether it shows a group, whether the Facecam is on screen, and up to four subjects with median face position and size, presence, share of the scene's speech, and a face-centre track. The clip carries the Facecam rect and whether the content moves. Clip Preparation builds it, bound to the source identity, Clip window and deleted ranges; a change to the window or deleted ranges retires it, while Layout or preference changes never do. A failure is a typed envelope (`analysis_unavailable`, `detection_unavailable`). While it is missing or failed the plan shows one Fill (or Fit) scene with a typed notice.
+_Avoid_: Layout plan, detector payload, auto-layout analysis, framed crops
 
 **Dynamic Style**:
 An entry in `CAPTION_DYNAMIC_STYLES` that a caption preset selects with `dynamic`. It maps Caption Roles to type (font slot, size, case, spacing, colour) and lays each cue out as a Caption Block. A style is data; renderers measure and paint, and shared geometry places every word. Its decorations and hero gradient are elements the user can hide (`dynamicHidden`, read by the shared geometry); its tiles are not.
@@ -376,7 +392,7 @@ An audited editor or operator choice to recheck the existing provider operation,
 _Avoid_: Retry flag, status edit, fabricated Provider Receipt
 
 **Brand Profile**:
-A workspace or personal collection of reusable identity, media, writing guidance, and style presets for one brand; the UI calls it a brand, and a Recipe decides what runs while the Brand Profile decides how it looks. Its identity holds the brand's one logo (an immutable storage key with position, opacity and size). A new Project freezes the profile (identity, logo, voice, approval rule, audio) and its default Brand Template, with the logo, into its two snapshots; later profile edits reach only new Projects, or a Project whose brand is chosen again. New clips are seeded from the frozen snapshots: the default look, its title on AI clips, and the first music track as one full-length bed. The default intro and outro Scene Templates are the exception: selection preparation reads them from the live profile, only on a plan with `brand.defaultScenes`, and freezes them into the selection seed for new AI clips (not caption-only or library-search clips); one that cannot fit or whose media is gone is skipped. A Brand Template is a style preset inside this broader identity (a "look" in the brand studio) and carries no logo.
+A workspace or personal collection of reusable identity, media, writing guidance, and style presets for one brand; the UI calls it a brand, and a Recipe decides what runs while the Brand Profile decides how it looks. Its identity holds the brand's one logo (an immutable storage key with position, opacity and size). A new Project freezes the profile (identity, logo, voice, approval rule, audio) and its default Brand Template, with the logo, into its two snapshots; later profile edits reach only new Projects, or a Project whose brand is chosen again. New clips are seeded from the frozen snapshots: the default look, its title on AI clips, the first music track as one full-length bed, and the Layout Preferences. The default intro and outro Scene Templates are the exception: selection preparation reads them from the live profile, only on a plan with `brand.defaultScenes`, and freezes them into the selection seed for new AI clips (not caption-only or library-search clips); one that cannot fit or whose media is gone is skipped. A Brand Template is a style preset inside this broader identity (a "look" in the brand studio) and carries no logo.
 _Avoid_: Brand Template, client folder, workspace brand
 
 **Visual Asset**:
