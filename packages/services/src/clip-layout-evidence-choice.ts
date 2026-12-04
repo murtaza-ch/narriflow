@@ -2,6 +2,7 @@ import {
   isClipLayoutEvidenceFailure,
   layoutEvidenceCoverage,
   parseClipLayoutEvidence,
+  type ClipLayoutEvidence,
   type ClipLayoutEvidenceOutcome,
   type LayoutEvidenceCoverage,
 } from "@narriflow/validators";
@@ -25,9 +26,11 @@ function measuredCoverage(outcome: ClipLayoutEvidenceOutcome | null, window: Lay
  * clip's live window at least as well as the stored evidence does.
  * - Nothing incoming (null) never clears stored evidence.
  * - A typed failure fills an empty slot or replaces another failure, never measured evidence.
- * - Measured evidence must cover some of the window and match the clip's source
- *   identity (when the caller knows it), and then wins unless the stored evidence
- *   covers the window strictly better.
+ * - Measured evidence must cover some of the window, and then wins when it covers
+ *   it strictly better than the stored evidence of the same source. On an equal
+ *   rank it wins only by analysing a strictly wider range of that source, so
+ *   re-exporting a trimmed clip never narrows what is stored (a later un-trim
+ *   would otherwise find its restored ends unanalysed).
  */
 export function shouldPublishLayoutEvidence(options: {
   stored: unknown;
@@ -40,7 +43,12 @@ export function shouldPublishLayoutEvidence(options: {
   if (isClipLayoutEvidenceFailure(incoming)) return stored === null || isClipLayoutEvidenceFailure(stored);
   const incomingRank = measuredCoverage(incoming, window, null);
   if (incomingRank === 0) return false;
-  return incomingRank >= measuredCoverage(stored, window, incoming.sourceIdentity);
+  const storedRank = measuredCoverage(stored, window, incoming.sourceIdentity);
+  if (incomingRank !== storedRank) return incomingRank > storedRank;
+  // Equal rank: `storedRank > 0` here, so `stored` is measured evidence of the same source.
+  const kept = stored as ClipLayoutEvidence;
+  return incoming.rangeStartSec <= kept.rangeStartSec && incoming.rangeEndSec >= kept.rangeEndSec &&
+    (incoming.rangeStartSec < kept.rangeStartSec || incoming.rangeEndSec > kept.rangeEndSec);
 }
 
 /**

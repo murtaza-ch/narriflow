@@ -25,10 +25,24 @@ describe("shouldPublishLayoutEvidence", () => {
   test("a stored v1 or malformed value reads as empty", () => {
     expect(shouldPublishLayoutEvidence({ stored: { version: 1 }, incoming: evidence(6, 34), window })).toBe(true);
   });
-  test("better coverage replaces, worse coverage does not, equal coverage refreshes", () => {
+  test("better coverage replaces, worse coverage does not, equal ranges keep", () => {
     expect(shouldPublishLayoutEvidence({ stored: evidence(14, 34), incoming: evidence(6, 34), window })).toBe(true);
     expect(shouldPublishLayoutEvidence({ stored: evidence(6, 34), incoming: evidence(14, 34), window })).toBe(false);
-    expect(shouldPublishLayoutEvidence({ stored: evidence(6, 34), incoming: evidence(6, 34), window })).toBe(true);
+    expect(shouldPublishLayoutEvidence({ stored: evidence(6, 34), incoming: evidence(6, 34), window })).toBe(false);
+  });
+  test("trim, export, un-trim: a tie at full coverage never narrows stored evidence", () => {
+    const trimmed = { startSec: 20, endSec: 30 };
+    // stored 6-54 (from the 10-50 clip), incoming 16-34 (from the trimmed export): both fully cover 20-30.
+    expect(shouldPublishLayoutEvidence({ stored: evidence(6, 54), incoming: evidence(16, 34), window: trimmed })).toBe(false);
+    // the other way round the wider range wins.
+    expect(shouldPublishLayoutEvidence({ stored: evidence(16, 34), incoming: evidence(6, 54), window: trimmed })).toBe(true);
+    // wider on one side only still contains the stored range.
+    expect(shouldPublishLayoutEvidence({ stored: evidence(16, 34), incoming: evidence(16, 54), window: trimmed })).toBe(true);
+    // overlapping but neither contains the other: keep what is stored.
+    expect(shouldPublishLayoutEvidence({ stored: evidence(6, 34), incoming: evidence(16, 54), window: trimmed })).toBe(false);
+  });
+  test("strictly better coverage publishes even over a wider stored range", () => {
+    expect(shouldPublishLayoutEvidence({ stored: evidence(0, 24), incoming: evidence(8, 34), window })).toBe(true);
   });
   test("partial replaces nothing better but fills a failure", () => {
     expect(shouldPublishLayoutEvidence({ stored: failure, incoming: evidence(14, 34), window })).toBe(true);
@@ -40,6 +54,7 @@ describe("shouldPublishLayoutEvidence", () => {
   });
   test("stored evidence of another source does not outrank the incoming one", () => {
     expect(shouldPublishLayoutEvidence({ stored: evidence(6, 34, { sourceIdentity: "source:other" }), incoming: evidence(14, 34), window })).toBe(true);
+    expect(shouldPublishLayoutEvidence({ stored: evidence(0, 60, { sourceIdentity: "source:other" }), incoming: evidence(16, 34), window })).toBe(true);
   });
 });
 
