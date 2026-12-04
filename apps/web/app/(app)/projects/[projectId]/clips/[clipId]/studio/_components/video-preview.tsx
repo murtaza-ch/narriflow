@@ -342,11 +342,10 @@ export function VideoPreview() {
     duration,
     brandLogo,
     layoutEvidence,
-    layoutEvidenceStatus,
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutEvidenceStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -916,11 +915,9 @@ export function VideoPreview() {
     (layer): layer is CompositionInsertedSceneLayer => layer.kind === "inserted-scene",
   );
   // The plan says whether it chose from evidence: a pending notice means not
-  // analysed yet, a degraded one means analysis failed. A poll that gave up
-  // reads as unrendered: layouts are chosen when the clip is rendered.
+  // analysed yet, a degraded one means analysis failed.
   const layoutEvidenceState: LayoutEvidenceStatus = layoutEvidenceStatusFromNotices(
     compositionPreview?.notices.map((notice) => notice.code) ?? [],
-    layoutEvidenceStatus,
   );
   const layoutSceneTrack = useMemo(() => {
     if (!compositionPlanResult || compositionPlanResult.status === "invalid") return null;

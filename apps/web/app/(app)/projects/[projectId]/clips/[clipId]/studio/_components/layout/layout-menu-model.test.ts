@@ -188,7 +188,6 @@ describe("scene at the playhead", () => {
     expect(canChangeSceneLayout(scenes[0]!, "available", "9:16")).toBe(true);
     expect(canChangeSceneLayout(scenes[0]!, "failed", "9:16")).toBe(true);
     expect(canChangeSceneLayout(scenes[0]!, "pending", "9:16")).toBe(false);
-    expect(canChangeSceneLayout(scenes[0]!, "unrendered", "9:16")).toBe(false);
     expect(canChangeSceneLayout({ ...scenes[0]!, layout: null, editRange: null }, "available", "9:16")).toBe(false);
   });
 });
@@ -196,7 +195,6 @@ describe("scene at the playhead", () => {
 describe("Current layout without usable evidence", () => {
   test("one wording per state, and none promises a layout", () => {
     expect(currentLayoutNote("failed")).toBe(LAYOUT_STATE_COPY.failed);
-    expect(currentLayoutNote("unrendered")).toBe("Layouts are chosen when this clip is rendered.");
     expect(currentLayoutNote("pending")).toBe("Finding the best layout for each scene. You can pick one once this finishes.");
     expect(currentLayoutNote("available", { ...trackScene(0, 10), layout: { ...trackScene(0, 10).layout!, uncovered: true } })).toBe(
       "Layouts for this part are chosen when you export.",
@@ -221,10 +219,10 @@ describe("Current layout without usable evidence", () => {
     expect(applySceneLayout(defaultStudioLayout(), "9:16", failedScene, "split", "pin", "failed")).toBeNull();
   });
 
-  test("pending, unrendered and uncovered scenes offer no picker and no tile selection", () => {
+  test("pending and uncovered scenes offer no picker and no tile selection", () => {
     const covered = trackScene(0, 10);
     const gap = { ...covered, layout: { ...covered.layout!, uncovered: true as const } };
-    for (const status of ["pending", "unrendered"] as const) {
+    for (const status of ["pending"] as const) {
       expect(sceneLayoutChoices(covered, status, "9:16")).toEqual([]);
       expect(canSelectSceneTiles(covered, status)).toBe(false);
       expect(applySceneLayout(defaultStudioLayout(), "9:16", covered, "fit", "pin", status)).toBeNull();
@@ -485,7 +483,7 @@ describe("evidence status from the plan's notices", () => {
     if (result.status === "invalid") throw new Error(result.error.code);
     return result.plan;
   };
-  const statusOf = (notices: readonly { code: string }[]) => layoutEvidenceStatusFromNotices(notices.map((notice) => notice.code), "available");
+  const statusOf = (notices: readonly { code: string }[]) => layoutEvidenceStatusFromNotices(notices.map((notice) => notice.code));
 
   test("a partial clip stays available: a covered scene can be pinned, the gap scene shows only its note", () => {
     const planned = plan(defaultStudioLayout(), "partial");
@@ -549,12 +547,13 @@ describe("evidence status from the plan's notices", () => {
     expect(currentLayoutNote("failed")).toBe(LAYOUT_STATE_COPY.failed);
   });
 
-  test("analyzing is pending, or unrendered once the poll gave up, and a plain plan is available", () => {
-    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], "available")).toBe("pending");
-    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], "pending")).toBe("pending");
-    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], "failed")).toBe("unrendered");
-    expect(layoutEvidenceStatusFromNotices([], "available")).toBe("available");
-    expect(layoutEvidenceStatusFromNotices(["background_image_pending"], "available")).toBe("available");
-    expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage", "layout_analysis_unavailable"], "available")).toBe("failed");
+  test("the status mapping: analyzing is pending, a typed failure is failed, anything else is available", () => {
+    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"])).toBe("pending");
+    expect(layoutEvidenceStatusFromNotices([])).toBe("available");
+    expect(layoutEvidenceStatusFromNotices(["background_image_pending"])).toBe("available");
+    expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage"])).toBe("available");
+    expect(layoutEvidenceStatusFromNotices(["layout_analysis_unavailable"])).toBe("failed");
+    expect(layoutEvidenceStatusFromNotices(["layout_detection_unavailable"])).toBe("failed");
+    expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage", "layout_analysis_unavailable"])).toBe("failed");
   });
 });

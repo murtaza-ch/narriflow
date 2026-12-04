@@ -120,6 +120,7 @@ import {
 } from "@/lib/authenticated-request-browser";
 import { apiFailureBody, apiFailureStatus, createStudioExport, requireStudioApi, type StudioExportInput, studioReads, type StudioReads } from "./studio-api";
 import { useStudioApi } from "./use-studio-api";
+import { useLayoutEvidenceRefresh } from "./use-layout-evidence-refresh";
 import { usePrefetchAudioLibrary } from "./tool-panels/audio-library";
 import { CaptionEmojiPickerHost } from "./emoji/emoji-picker-host";
 import { invalidateProjectClips } from "@narriflow/api-client/clips";
@@ -603,12 +604,11 @@ interface StudioFields extends StudioState {
    *  it was not measured. Remove silence cuts only inside it when present. */
   quietRanges: SourceRange[] | null;
   /** Clip Preparation's layout evidence (or its typed failure). It is
-   *  server-seeded, then refreshed by bounded polling while the live window
-   *  has none. This read-only measurement never enters the editor document,
+   *  server-seeded, then polled while the clip has none and read again
+   *  when a render of the Project settles. This read-only measurement never enters the editor document,
    *  undo/redo history, or autosave body; the composition plan checks its
    *  source and window before choosing layouts from it. */
   layoutEvidence: ClipLayoutEvidenceOutcome | null;
-  layoutEvidenceStatus: "available" | "pending" | "failed";
   utterances: TranscriptUtterance[];
   updateParagraphText: (indices: number[], newText: string) => void;
   // The caption row commands name rows by index into `slice`, the transcript they were read from. Each
@@ -1045,6 +1045,11 @@ export function StudioShell({
     },
   );
 
+  // A render or export of the Project settling may have written or completed this clip's layout evidence.
+  useLayoutEvidenceRefresh(clipInfo.projectId, () =>
+    studioSession.dispatch({ type: "preview.refresh-layout-evidence" }),
+  );
+
   const doc = useStudioSessionSelector(studioSession, selectStudioDocument);
   const segments = useStudioSessionSelector(studioSession, selectStudioSegments,
   );
@@ -1077,7 +1082,6 @@ export function StudioShell({
   const previewStartSec = preview.proxy?.startSec ?? 0;
   const waveformPeaksUrl = preview.waveformPeaksUrl;
   const layoutEvidence = preview.layoutEvidence as ClipLayoutEvidenceOutcome | null;
-  const layoutEvidenceStatus = preview.layoutEvidenceStatus;
   const activeVideoUrl = preview.activeAsset.url;
   const activeOffsetSec = preview.activeAsset.offsetSec;
   const useOriginalSourceFallback =
@@ -2469,7 +2473,7 @@ export function StudioShell({
     previewVideoUrl, previewStartSec, waveformPeaksUrl, useOriginalSourceFallback, setUseOriginalSourceFallback, reloadPlayback,
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
-    brandLogo, quietRanges, layoutEvidence, layoutEvidenceStatus, utterances,
+    brandLogo, quietRanges, layoutEvidence, utterances,
     updateParagraphText, editCaptionRow, replaceCaptionWords, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,

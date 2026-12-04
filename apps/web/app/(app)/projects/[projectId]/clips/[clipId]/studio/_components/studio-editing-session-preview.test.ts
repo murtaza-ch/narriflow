@@ -5,6 +5,8 @@ import {
   editorDocumentSchema,
   studioEditsSchema,
   type ClipLayoutEvidence,
+  type ClipLayoutEvidenceFailure,
+  type ClipLayoutEvidenceOutcome,
   type EditorDocument,
 } from "@narriflow/validators";
 import {
@@ -457,48 +459,171 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(polls).toHaveLength(1);
   });
 
-  test("marks layout evidence failed after the bounded polling deadline", async () => {
-    const cloud = makeDocument();
-    const runtime = new ManualRuntime();
-    const session = createStudioEditingSession(
-      {
-        userId: "user",
-        projectId: "project",
-        clipId: "clip",
-        cloudRevision: 3,
-        document: cloud,
-        segments: [],
-        preview: {
-          sourceUrl: "https://cdn.example.com/source.mp4",
-          sourcePurged: false,
-          proxy: {
-            url: "https://cdn.example.com/proxy.mp4",
-            startSec: 6,
-            durationSec: 38,
-            waveformPeaksUrl: "/preview-peaks?v=current",
+  describe("layout evidence follows the data, not a clock", () => {
+    const failure = (): ClipLayoutEvidenceFailure => ({
+      version: 2,
+      engine: "scene-evidence-v2",
+      sourceIdentity: compositionAssetRef("source", "project"),
+      analyzedAtISO: "2026-12-05T00:00:00.000Z",
+      state: "failed",
+      reason: "analysis_unavailable",
+    });
+    const flush = async () => {
+      for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
+    };
+    async function openSession(
+      layoutEvidence: ClipLayoutEvidenceOutcome | null,
+      fetchLayoutEvidence: () => Promise<ClipLayoutEvidenceOutcome | null>,
+    ) {
+      const cloud = makeDocument();
+      const runtime = new ManualRuntime();
+      const session = createStudioEditingSession(
+        {
+          userId: "user",
+          projectId: "project",
+          clipId: "clip",
+          cloudRevision: 3,
+          document: cloud,
+          segments: [],
+          preview: {
+            sourceUrl: "https://cdn.example.com/source.mp4",
+            sourcePurged: false,
+            proxy: null,
+            layoutEvidence,
           },
-          layoutEvidence: null,
         },
-      },
-      makeDeterministicDependencies(cloud, {
-        runtime,
-        preview: {
-          fetchLayoutEvidence: async () => null,
-        },
-      }),
-    );
-    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
-    expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("pending");
-
-    for (let elapsedMs = 0; elapsedMs < 390_000; elapsedMs += 30_000) {
-      runtime.advance(30_000);
-      await Promise.resolve();
+        makeDeterministicDependencies(cloud, { runtime, preview: { fetchLayoutEvidence } }),
+      );
+      await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+      return { session, runtime };
     }
 
-    expect(session.getSnapshot().preview.layoutEvidence).toBeNull();
-    expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("failed");
-  });
+    test("polls at most every 5 s, slows to 30 s after six minutes, and never stops while pending", async () => {
+      const times: number[] = [];
+      let runtimeRef: ManualRuntime | null = null;
+      const { session, runtime } = await openSession(null, async () => {
+        times.push(runtimeRef!.nowMs);
+        return null;
+      });
+      runtimeRef = runtime;
+      const startMs = runtime.nowMs;
+      // The next read is scheduled when the previous one ends, which a step later than it started.
+      const stepMs = 250;
+      for (let elapsedMs = 0; elapsedMs < 600_000; elapsedMs += stepMs) {
+        runtime.advance(stepMs);
+        await flush();
+      }
 
+      expect(times[0]! - startMs).toBe(2_000);
+      const slowAtMs = startMs + 6 * 60_000;
+      for (let index = 0; index < times.length - 1; index += 1) {
+        const gap = times[index + 1]! - times[index]!;
+        if (times[index]! < slowAtMs) expect(gap).toBeLessThanOrEqual(5_000 + stepMs);
+        else expect(gap).toBeGreaterThanOrEqual(30_000);
+        if (times[index]! >= slowAtMs) expect(gap).toBeLessThanOrEqual(30_000 + stepMs);
+      }
+      // 5 s steady state, then 30 s: reads kept coming past the old six-minute stop.
+      expect(times.some((time) => time > slowAtMs + 60_000)).toBe(true);
+      expect(times.filter((time) => time <= slowAtMs).length).toBeGreaterThan(60);
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("pending");
+      expect(session.getSnapshot().preview.layoutEvidence).toBeNull();
+    });
+
+    test("evidence that lands long after the old six-minute stop is adopted, and polling then stops", async () => {
+      let calls = 0;
+      const { session, runtime } = await openSession(null, async () => {
+        calls += 1;
+        return calls === 90 ? makeLayoutEvidence() : null;
+      });
+      for (let elapsedMs = 0; elapsedMs < 1_800_000 && calls < 90; elapsedMs += 1_000) {
+        runtime.advance(1_000);
+        await flush();
+      }
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+      const settledCalls = calls;
+      runtime.advance(300_000);
+      await flush();
+      expect(calls).toBe(settledCalls);
+    });
+
+    test("a typed failure is failed, not pending, and a later success replaces it", async () => {
+      let outcome: ClipLayoutEvidenceOutcome | null = failure();
+      const { session, runtime } = await openSession(null, async () => outcome);
+      runtime.advance(2_000);
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("failed");
+      outcome = makeLayoutEvidence();
+      runtime.advance(5_000);
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+    });
+
+    test("a render settling reads the evidence exactly once, with nothing polling around it", async () => {
+      let reads = 0;
+      const { session, runtime } = await openSession(makeLayoutEvidence(), async () => {
+        reads += 1;
+        return makeLayoutEvidence();
+      });
+      runtime.advance(60_000);
+      await flush();
+      expect(reads).toBe(0);
+
+      expect(session.dispatch({ type: "preview.refresh-layout-evidence" })).toEqual({ accepted: true });
+      await flush();
+      expect(reads).toBe(1);
+      runtime.advance(60_000);
+      await flush();
+      expect(reads).toBe(1);
+    });
+
+    test("partial coverage followed by an export settling leads to full coverage", async () => {
+      const partial = { ...makeLayoutEvidence(), rangeEndSec: 25 };
+      let reads = 0;
+      const { session, runtime } = await openSession(partial, async () => {
+        reads += 1;
+        return makeLayoutEvidence();
+      });
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+      expect(session.getSnapshot().preview.layoutEvidence).toMatchObject({ rangeEndSec: 25 });
+      // Partial is available and nothing polls for it.
+      runtime.advance(60_000);
+      await flush();
+      expect(reads).toBe(0);
+
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(reads).toBe(1);
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+      expect(session.getSnapshot().preview.layoutEvidence).toMatchObject({ rangeEndSec: 44 });
+    });
+
+    test("a settle that finds a failure keeps the measured evidence", async () => {
+      const { session } = await openSession(makeLayoutEvidence(), async () => failure());
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+      expect(session.getSnapshot().preview.layoutEvidence).toMatchObject({ rangeEndSec: 44 });
+    });
+
+    test("a settle during a read reads once more, so the result cannot predate it", async () => {
+      const reads: Array<ReturnType<typeof deferred<ClipLayoutEvidenceOutcome | null>>> = [];
+      const { session } = await openSession(makeLayoutEvidence(), () => {
+        const read = deferred<ClipLayoutEvidenceOutcome | null>();
+        reads.push(read);
+        return read.promise;
+      });
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      expect(reads).toHaveLength(1);
+      reads[0]!.resolve(null);
+      await flush();
+      expect(reads).toHaveLength(2);
+      reads[1]!.resolve(null);
+      await flush();
+      expect(reads).toHaveLength(2);
+    });
+  });
 
   test("bounds proxy readiness polling", async () => {
     const cloud = makeDocument();

@@ -37,8 +37,11 @@ const PREVIEW_POLL_INTERVAL_MS = 8_000;
 const PREVIEW_POLL_MAX_ATTEMPTS = 45;
 const LAYOUT_EVIDENCE_POLL_INITIAL_MS = 2_000;
 const LAYOUT_EVIDENCE_POLL_TARGET = "layout-evidence";
-const LAYOUT_EVIDENCE_POLL_MAX_MS = 30_000;
-const LAYOUT_EVIDENCE_POLL_DEADLINE_MS = 6 * 60_000;
+/** While evidence is pending, it can land at most this long before the Studio looks for it. */
+const LAYOUT_EVIDENCE_POLL_MAX_MS = 5_000;
+/** After this long the clip is probably not being prepared; keep looking, slowly, and never give up. */
+const LAYOUT_EVIDENCE_POLL_SLOW_AFTER_MS = 6 * 60_000;
+const LAYOUT_EVIDENCE_POLL_SLOW_MS = 30_000;
 /** How long leaving the Studio waits for the last edits to reach the cloud before the Device Draft carries them. */
 export const CLOSE_CHECKPOINT_TIMEOUT_MS = 5_000;
 
@@ -180,6 +183,8 @@ export type StudioSessionIntent =
   | { type: "history.undo"; onlyStep?: HistoryStep }
   | { type: "history.redo" }
   | { type: "preview.set-source-fallback"; enabled: boolean }
+  /** A render or export of this clip settled: read its layout evidence once (a render writes it, and a covering export completes it). */
+  | { type: "preview.refresh-layout-evidence" }
   | { type: "preview.set-source-audio-envelope"; gain: number }
   | { type: "preview.set-motion"; motion: StudioMotionPreview | null }
   | { type: "playback.seek"; editedTimeSec: number }
@@ -701,13 +706,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private proxyPollGeneration = 0;
   private proxyPollRunning = false;
   private layoutEvidencePollTimer: number | null = null;
-  private layoutEvidenceDeadlineTimer: number | null = null;
   private layoutEvidencePollTarget: string | null = null;
-  private layoutEvidencePollDeadline = 0;
+  /** From this time on the poll runs at the slow rate instead of stopping. */
+  private layoutEvidencePollSlowAt = 0;
   private layoutEvidencePollDelayMs = LAYOUT_EVIDENCE_POLL_INITIAL_MS;
-  private layoutEvidencePollGeneration = 0;
-  private layoutEvidencePollRunning = false;
-  private layoutEvidencePollFailed = false;
+  private layoutEvidenceFetching = false;
+  /** A settle arrived while a read was in flight: that read may predate it, so read once more after it. */
+  private layoutEvidenceRefetchQueued = false;
   private playbackMap: EditedTimeMap;
   private playbackDocument: EditorDocument;
   private playbackSourceTimeSec: number;
@@ -855,6 +860,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         }
       }
       this.publish();
+      return { accepted: true };
+    }
+    if (intent.type === "preview.refresh-layout-evidence") {
+      if (this.projection.status !== "ready") {
+        return { accepted: false, reason: this.projection.status === "closed" ? "closed" : "starting" };
+      }
+      this.requestLayoutEvidenceRead();
       return { accepted: true };
     }
     if (intent.type === "preview.set-source-fallback") {
@@ -1979,10 +1991,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       proxy,
       waveformPeaksUrl: proxy?.waveformPeaksUrl ?? null,
       layoutEvidence,
+      // The state of the data, never of a clock: no evidence yet is pending, however long it takes.
       layoutEvidenceStatus: evidenceIsCurrent
         ? "available"
-        : this.layoutEvidencePollFailed ||
-            (layoutEvidence && isClipLayoutEvidenceFailure(layoutEvidence))
+        : layoutEvidence && isClipLayoutEvidenceFailure(layoutEvidence)
           ? "failed"
           : "pending",
       motion: this.motionPreview,
@@ -2584,7 +2596,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const dependencies = this.dependencies;
     const document = this.unified.doc.present;
     // Evidence is source-time and survives every edit, so one poll serves the whole session: it runs only while
-    // the clip has none (the first render has not published it yet).
+    // the clip has none, and never stops before it does (a render may be queued behind others, or start later).
     const target = LAYOUT_EVIDENCE_POLL_TARGET;
     const layoutEvidenceIsSettled = Boolean(
       this.retainedLayoutEvidence &&
@@ -2604,121 +2616,100 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       return;
     }
     if (!dependencies) return;
+    const nowMs = dependencies.runtime.now();
     if (this.layoutEvidencePollTarget !== target) {
       this.clearLayoutEvidencePolling();
       this.layoutEvidencePollTarget = target;
-      this.layoutEvidencePollDeadline =
-        dependencies.runtime.now() + LAYOUT_EVIDENCE_POLL_DEADLINE_MS;
-      const deadlineGeneration = this.layoutEvidencePollGeneration;
-      this.layoutEvidenceDeadlineTimer = dependencies.runtime.setTimeout(
-        () => {
-          this.layoutEvidenceDeadlineTimer = null;
-          if (
-            this.layoutEvidencePollGeneration !== deadlineGeneration ||
-            this.layoutEvidencePollTarget !== target
-          ) {
-            return;
-          }
-          if (this.layoutEvidencePollTimer !== null) {
-            dependencies.runtime.clearTimeout(this.layoutEvidencePollTimer);
-            this.layoutEvidencePollTimer = null;
-          }
-          this.layoutEvidencePollFailed = true;
-          this.publish();
-        },
-        LAYOUT_EVIDENCE_POLL_DEADLINE_MS,
+      this.layoutEvidencePollSlowAt = nowMs + LAYOUT_EVIDENCE_POLL_SLOW_AFTER_MS;
+    }
+    if (this.layoutEvidencePollTimer !== null || this.layoutEvidenceFetching) {
+      return;
+    }
+    const slow = nowMs >= this.layoutEvidencePollSlowAt;
+    const delayMs = slow
+      ? LAYOUT_EVIDENCE_POLL_SLOW_MS
+      : this.layoutEvidencePollDelayMs;
+    if (!slow) {
+      this.layoutEvidencePollDelayMs = Math.min(
+        LAYOUT_EVIDENCE_POLL_MAX_MS,
+        Math.round(delayMs * 1.7),
       );
     }
-    if (dependencies.runtime.now() >= this.layoutEvidencePollDeadline) {
-      if (!this.layoutEvidencePollFailed) {
-        this.layoutEvidencePollFailed = true;
-        this.publish();
-      }
-      return;
-    }
-    if (
-      !dependencies?.preview?.fetchLayoutEvidence ||
-      this.layoutEvidencePollTimer !== null ||
-      this.layoutEvidencePollRunning
-    ) {
-      return;
-    }
-    const pollGeneration = this.layoutEvidencePollGeneration;
-    const delayMs = this.layoutEvidencePollDelayMs;
-    this.layoutEvidencePollDelayMs = Math.min(
-      LAYOUT_EVIDENCE_POLL_MAX_MS,
-      Math.round(delayMs * 1.7),
-    );
     this.layoutEvidencePollTimer = dependencies.runtime.setTimeout(() => {
       this.layoutEvidencePollTimer = null;
-      void this.pollLayoutEvidence(target, pollGeneration);
+      // A read in flight reconciles when it ends.
+      if (!this.layoutEvidenceFetching) void this.readLayoutEvidence();
     }, delayMs);
   }
 
-  private async pollLayoutEvidence(
-    target: string,
-    pollGeneration: number,
-  ): Promise<void> {
+  /** One read of the clip's layout evidence now, however the poll stands; a read already in flight is read again after. */
+  private requestLayoutEvidenceRead(): void {
+    if (!this.dependencies?.preview?.fetchLayoutEvidence) return;
+    if (this.layoutEvidenceFetching) {
+      this.layoutEvidenceRefetchQueued = true;
+      return;
+    }
+    void this.readLayoutEvidence();
+  }
+
+  private async readLayoutEvidence(): Promise<void> {
     const dependencies = this.dependencies;
     if (!dependencies?.preview?.fetchLayoutEvidence) return;
     const expectedSessionGeneration = this.sessionGeneration;
-    this.layoutEvidencePollRunning = true;
+    this.layoutEvidenceFetching = true;
     let outcome: ClipLayoutEvidenceOutcome | null = null;
     try {
       outcome = await dependencies.preview.fetchLayoutEvidence();
     } catch {
-      // Readiness is eventually consistent; a later bounded poll may succeed.
+      // Readiness is eventually consistent; a later poll or settle may succeed.
     }
-    if (
-      this.layoutEvidencePollGeneration !== pollGeneration ||
-      this.sessionGeneration !== expectedSessionGeneration ||
-      this.layoutEvidencePollTarget !== target
-    ) {
+    if (this.sessionGeneration !== expectedSessionGeneration) return;
+    this.layoutEvidenceFetching = false;
+    const changed = this.adoptLayoutEvidence(outcome);
+    if (this.layoutEvidenceRefetchQueued) {
+      this.layoutEvidenceRefetchQueued = false;
+      if (changed) this.publish();
+      void this.readLayoutEvidence();
       return;
     }
-    this.layoutEvidencePollRunning = false;
+    if (changed) this.publish();
+    else this.reconcileLayoutEvidencePolling();
+  }
+
+  /** Keeps what a read returned when it is evidence for this clip; true when the retained evidence changed. */
+  private adoptLayoutEvidence(outcome: ClipLayoutEvidenceOutcome | null): boolean {
+    if (!outcome) return false;
     const document = this.unified.doc.present;
-    if (dependencies.runtime.now() >= this.layoutEvidencePollDeadline) {
-      if (!this.layoutEvidencePollFailed) {
-        this.layoutEvidencePollFailed = true;
-        this.publish();
-      }
-      return;
-    }
-    if (outcome && this.layoutEvidenceMatchesDocument(outcome, document)) {
+    if (this.layoutEvidenceMatchesDocument(outcome, document)) {
       this.retainedLayoutEvidence = deepFreeze(structuredClone(outcome));
-      this.publish();
-      return;
+      return true;
     }
-    // A failure is shown while polling continues: a later preparation may
-    // still produce evidence for this clip before the deadline.
+    // A failure is shown until evidence arrives, and never replaces evidence the clip already has: a later
+    // export that could not analyse leaves the measured layouts as they were.
+    const hasEvidence = Boolean(
+      this.retainedLayoutEvidence &&
+        this.layoutEvidenceMatchesDocument(this.retainedLayoutEvidence, document),
+    );
     if (
-      outcome &&
+      !hasEvidence &&
       isClipLayoutEvidenceFailure(outcome) &&
       outcome.sourceIdentity === this.layoutEvidenceSourceIdentity &&
       this.retainedLayoutEvidence?.analyzedAtISO !== outcome.analyzedAtISO
     ) {
       this.retainedLayoutEvidence = deepFreeze(structuredClone(outcome));
-      this.publish();
+      return true;
     }
-    this.reconcileLayoutEvidencePolling();
+    return false;
   }
 
   private clearLayoutEvidencePolling(): void {
     if (this.layoutEvidencePollTimer !== null && this.dependencies) {
       this.dependencies.runtime.clearTimeout(this.layoutEvidencePollTimer);
     }
-    if (this.layoutEvidenceDeadlineTimer !== null && this.dependencies) {
-      this.dependencies.runtime.clearTimeout(this.layoutEvidenceDeadlineTimer);
-    }
     this.layoutEvidencePollTimer = null;
-    this.layoutEvidenceDeadlineTimer = null;
     this.layoutEvidencePollTarget = null;
-    this.layoutEvidencePollDeadline = 0;
+    this.layoutEvidencePollSlowAt = 0;
     this.layoutEvidencePollDelayMs = LAYOUT_EVIDENCE_POLL_INITIAL_MS;
-    this.layoutEvidencePollRunning = false;
-    this.layoutEvidencePollFailed = false;
-    this.layoutEvidencePollGeneration += 1;
   }
 
   /** Evidence measured for this source whose analysed range reaches the clip's window (never a failure). */
@@ -2740,6 +2731,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private clearDerivedPolling(): void {
     this.clearProxyPolling();
     this.clearLayoutEvidencePolling();
+    this.layoutEvidenceFetching = false;
+    this.layoutEvidenceRefetchQueued = false;
   }
 
   private get deviceDraftKey(): string {
