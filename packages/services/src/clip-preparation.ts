@@ -16,7 +16,8 @@ import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { clipPreparationPreviewWindow, clipPreparationSpeech, resolveDisplayGeometry } from "./clip-preparation-policy";
-import { preparationBindingHolds, preparationPublication } from "./clip-preparation-authority";
+import { preparationBindingHolds, preparationPublication, RUN_ENDED_STATUSES } from "./clip-preparation-authority";
+import { DETACHED_RUN_ROUNDS, eligibleAdmittingRunsSql } from "./clip-preparation-runs";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
 import type { ExecutorLiveAuthority } from "./executor-control";
@@ -373,44 +374,52 @@ export class ClipPreparationService {
    * automatic group obsolete). Its analysis depends only on source, range and engine,
    * so it may still finish while an admitting run is alive and the admitted source is
    * still the Project's. Lock order matches the group path without the group:
-   * every admitting run FOR SHARE (ordered by id), then the Clip FOR UPDATE.
-   * Live facts are read afterwards in their own statement (the READ COMMITTED rule
-   * in inputForGroupIdentity), so a cancellation that won a lock wait is seen.
+   * the candidate runs FOR SHARE (ordered by id), then the Clip FOR UPDATE.
+   * Candidates are only runs that are not cancelled or failed, so a long history of
+   * ended runs cannot hide a surviving one. Live facts, including each locked run's
+   * status, are read afterwards in their own statement (the READ COMMITTED rule in
+   * inputForGroupIdentity), so a cancellation that won a lock wait is seen. When every
+   * locked candidate ended while we waited, search again (bounded) before concluding
+   * that no eligible run exists. Earlier rounds' shared run locks stay held until the
+   * transaction ends; that only delays writers of runs that are already ended.
    * `admitForGroup` and `readReadyForGroup` keep their exact revision checks, so this
    * can never hand a stale document to a render.
    */
   private async detachedInput(tx: Tx, job: ClipPreparation): Promise<{ input: ClipPreparationInput; permissionExpiresAt?: Date } | null> {
     if (job.input === null) return null;
-    const linked = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT DISTINCT run.id FROM "RenderGroup" g JOIN "WorkflowRun" run ON run.id = g."workflowRunId"
-      WHERE g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch} AND run."projectId" = ${job.projectId}::uuid
-      ORDER BY run.id LIMIT 100`;
-    if (linked.length === 0) return null;
-    const runIds = Prisma.join(linked.map(run => Prisma.sql`${run.id}::uuid`));
-    await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id IN (${runIds}) ORDER BY id FOR SHARE`;
-    await tx.$queryRaw`SELECT id FROM "Clip" WHERE id = ${job.clipId}::uuid FOR UPDATE`;
-    const [live] = await tx.$queryRaw<Array<{
-      sourceRevision: number; ingestStatus: Project["ingestStatus"]; sourceStorageKey: string | null; sourceSizeBytes: bigint | null; expiresAt: Date | null;
-      workspaceActive: boolean; sourceRole: ExecutionArtifact["role"] | null; sourceCommittedAt: Date | null; sourceByteLength: bigint | null;
-      sourceEtag: string | null; sourceChecksumSha256: string | null; clipExists: boolean; runStatuses: string[] | null;
-    }>>`
-      WITH clock AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
-      SELECT p."sourceRevision", p."ingestStatus", p."sourceStorageKey", p."sourceSizeBytes", p."expiresAt",
-        EXISTS (SELECT 1 FROM "Workspace" workspace WHERE workspace.id = p."workspaceId" AND workspace.status = 'active') AS "workspaceActive",
-        source.role AS "sourceRole", source."committedAt" AS "sourceCommittedAt", source."byteLength" AS "sourceByteLength",
-        source.etag AS "sourceEtag", source."checksumSha256" AS "sourceChecksumSha256",
-        EXISTS (SELECT 1 FROM "Clip" c WHERE c.id = ${job.clipId}::uuid AND c."projectId" = p.id) AS "clipExists",
-        (SELECT array_agg(run.status) FROM "WorkflowRun" run WHERE run.id IN (${runIds}) AND EXISTS (
-          SELECT 1 FROM "RenderGroup" g WHERE g."workflowRunId" = run.id AND g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch})) AS "runStatuses"
-      FROM clock JOIN "Project" p ON p.id = ${job.projectId}::uuid AND ${accessibleProjectSql("p", Prisma.sql`clock.now`)}
-      LEFT JOIN "ExecutionArtifact" source ON source."storageKey" = p."sourceStorageKey"`;
-    const source = live?.sourceStorageKey && live.sourceRole === "source_video" && live.sourceCommittedAt && live.sourceEtag && live.sourceChecksumSha256 &&
-      live.sourceByteLength !== null && live.sourceByteLength === live.sourceSizeBytes
-      ? { storageKey: live.sourceStorageKey, etag: live.sourceEtag, byteLength: Number(live.sourceByteLength), sha256: live.sourceChecksumSha256 } : null;
-    const input = preparationBindingHolds({ job, stored: job.input, engineHash: this.dependencies.engineHash,
-      project: live ? { sourceRevision: live.sourceRevision, ingestReady: live.ingestStatus === "ready", workspaceActive: live.workspaceActive, source } : null,
-      clipInProject: live?.clipExists ?? false, runStatuses: live?.runStatuses ?? [] });
-    return input ? { input, permissionExpiresAt: live!.expiresAt ?? undefined } : null;
+    for (let round = 0; round < DETACHED_RUN_ROUNDS; round++) {
+      const candidates = await tx.$queryRaw<Array<{ id: string }>>(eligibleAdmittingRunsSql(job));
+      if (candidates.length === 0) return null;
+      const runIds = Prisma.join(candidates.map(run => Prisma.sql`${run.id}::uuid`));
+      await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id IN (${runIds}) ORDER BY id FOR SHARE`;
+      await tx.$queryRaw`SELECT id FROM "Clip" WHERE id = ${job.clipId}::uuid FOR UPDATE`;
+      const [live] = await tx.$queryRaw<Array<{
+        sourceRevision: number; ingestStatus: Project["ingestStatus"]; sourceStorageKey: string | null; sourceSizeBytes: bigint | null; expiresAt: Date | null;
+        workspaceActive: boolean; sourceRole: ExecutionArtifact["role"] | null; sourceCommittedAt: Date | null; sourceByteLength: bigint | null;
+        sourceEtag: string | null; sourceChecksumSha256: string | null; clipExists: boolean; runStatuses: string[] | null;
+      }>>`
+        WITH clock AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
+        SELECT p."sourceRevision", p."ingestStatus", p."sourceStorageKey", p."sourceSizeBytes", p."expiresAt",
+          EXISTS (SELECT 1 FROM "Workspace" workspace WHERE workspace.id = p."workspaceId" AND workspace.status = 'active') AS "workspaceActive",
+          source.role AS "sourceRole", source."committedAt" AS "sourceCommittedAt", source."byteLength" AS "sourceByteLength",
+          source.etag AS "sourceEtag", source."checksumSha256" AS "sourceChecksumSha256",
+          EXISTS (SELECT 1 FROM "Clip" c WHERE c.id = ${job.clipId}::uuid AND c."projectId" = p.id) AS "clipExists",
+          (SELECT array_agg(run.status) FROM "WorkflowRun" run WHERE run.id IN (${runIds}) AND EXISTS (
+            SELECT 1 FROM "RenderGroup" g WHERE g."workflowRunId" = run.id AND g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch})) AS "runStatuses"
+        FROM clock JOIN "Project" p ON p.id = ${job.projectId}::uuid AND ${accessibleProjectSql("p", Prisma.sql`clock.now`)}
+        LEFT JOIN "ExecutionArtifact" source ON source."storageKey" = p."sourceStorageKey"`;
+      const runStatuses = live?.runStatuses ?? [];
+      // Every candidate ended while the lock waited: the next page may hold a survivor.
+      if (live && !runStatuses.some(status => !RUN_ENDED_STATUSES.has(status))) continue;
+      const source = live?.sourceStorageKey && live.sourceRole === "source_video" && live.sourceCommittedAt && live.sourceEtag && live.sourceChecksumSha256 &&
+        live.sourceByteLength !== null && live.sourceByteLength === live.sourceSizeBytes
+        ? { storageKey: live.sourceStorageKey, etag: live.sourceEtag, byteLength: Number(live.sourceByteLength), sha256: live.sourceChecksumSha256 } : null;
+      const input = preparationBindingHolds({ job, stored: job.input, engineHash: this.dependencies.engineHash,
+        project: live ? { sourceRevision: live.sourceRevision, ingestReady: live.ingestStatus === "ready", workspaceActive: live.workspaceActive, source } : null,
+        clipInProject: live?.clipExists ?? false, runStatuses });
+      return input ? { input, permissionExpiresAt: live!.expiresAt ?? undefined } : null;
+    }
+    return null;
   }
 
   private async revoke(tx: Tx, job: ClipPreparation, clock: Date, code: string) {

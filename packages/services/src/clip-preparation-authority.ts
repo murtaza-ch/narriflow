@@ -2,7 +2,7 @@ import { clipPreparationInputSchema, type ClipPreparationInput, type ClipPrepara
 import { shouldPublishLayoutEvidence } from "./clip-layout-evidence-choice";
 
 /** Run statuses that end a preparation's reason to exist (the cancel fence). */
-const RUN_ENDED = new Set(["cancelled", "failed"]);
+export const RUN_ENDED_STATUSES: ReadonlySet<string> = new Set(["cancelled", "failed"]);
 
 /** What one detached read of live state says; every field is read after the locks. */
 export interface PreparationBindingFacts {
@@ -39,7 +39,7 @@ export function preparationBindingHolds(facts: PreparationBindingFacts): ClipPre
   const live = project.source, admitted = input.source;
   if (live.storageKey !== admitted.storageKey || live.etag !== admitted.etag || live.byteLength !== admitted.byteLength || live.sha256 !== admitted.sha256) return null;
   if (!facts.clipInProject) return null;
-  if (!facts.runStatuses.some(status => !RUN_ENDED.has(status))) return null;
+  if (!facts.runStatuses.some(status => !RUN_ENDED_STATUSES.has(status))) return null;
   return input;
 }
 

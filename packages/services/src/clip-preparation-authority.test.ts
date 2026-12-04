@@ -98,6 +98,30 @@ describe("a document edit while the analysis runs", () => {
     expect(preparationPublication(clip(), input, manifest(), { ...live, clipStartSec: 11 }).preview).toBe(false);
   });
 
+  /** The same JSON value with every object's keys in reverse order, at every depth (a jsonb round trip may do this). */
+  const reorderKeys = (value: unknown): unknown => Array.isArray(value) ? value.map(reorderKeys)
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([key, entry]) => [key, reorderKeys(entry)])) : value;
+
+  test("a live document with its nested keys reordered is the same document: the preview publishes", () => {
+    const input = preparationBindingHolds(facts())!;
+    const live = reorderKeys(admitted.document) as typeof admitted.document;
+    expect(Object.keys(live.studioEdits.layout.preferences)).not.toEqual(Object.keys(admitted.document.studioEdits.layout.preferences));
+    expect(JSON.stringify(live)).not.toBe(JSON.stringify(admitted.document));
+    expect(preparationPublication(clip(), input, manifest(), live)).toEqual({ evidence: true, preview: true });
+  });
+
+  test("a nested value or array order that differs is another document: no preview, evidence still publishes", () => {
+    const input = preparationBindingHolds(facts())!, live = admitted.document;
+    const preferences = live.studioEdits.layout.preferences;
+    const withPreferences = (aspect: "9:16", change: Partial<(typeof preferences)["9:16"]>) =>
+      ({ ...live, studioEdits: { ...live.studioEdits, layout: { ...live.studioEdits.layout, preferences: { ...preferences, [aspect]: { ...preferences[aspect], ...change } } } } }) as typeof live;
+    // A nested scalar differs.
+    expect(preparationPublication(clip(), input, manifest(), withPreferences("9:16", { fitCrop: "9:16" as never }))).toEqual({ evidence: true, preview: false });
+    // The same elements in another array order differ.
+    expect(preferences["9:16"].layouts.length).toBeGreaterThan(1);
+    expect(preparationPublication(clip(), input, manifest(), withPreferences("9:16", { layouts: [...preferences["9:16"].layouts].reverse() }))).toEqual({ evidence: true, preview: false });
+  });
+
   test("an undecodable live document publishes nothing; null evidence never clears and a failure never replaces measured evidence", () => {
     const input = preparationBindingHolds(facts())!;
     expect(preparationPublication(clip(), input, manifest(), null)).toEqual({ evidence: false, preview: false });

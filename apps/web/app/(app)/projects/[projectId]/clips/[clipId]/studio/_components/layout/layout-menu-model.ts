@@ -101,6 +101,7 @@ export function layoutTrackEqual(left: LayoutTrack | null, right: LayoutTrack | 
         scene.layout?.kind === other.layout?.kind &&
         scene.layout?.source === other.layout?.source &&
         scene.layout?.editId === other.layout?.editId &&
+        scene.layout?.uncovered === other.layout?.uncovered &&
         scene.editRange?.startSec === other.editRange?.startSec &&
         scene.editRange?.endSec === other.editRange?.endSec
       );
@@ -133,17 +134,19 @@ export function layoutTriggerLabel(scene: LayoutTrackScene | null, evidenceStatu
 /**
  * Whether the Current layout list can change this scene: a source scene whose layouts came from evidence. Without
  * usable evidence (still analysing, failed, or a poll that gave up) the plan is one Fill scene that ignores every pin,
- * so an edit would be saved with no effect.
+ * so an edit would be saved with no effect. Footage the analysis never reached (`layout.uncovered`) shows only its
+ * note: nothing was measured there to pick a layout from.
  */
 export function canChangeSceneLayout(scene: LayoutTrackScene | null, evidenceStatus: LayoutEvidenceStatus): boolean {
-  return evidenceStatus === "available" && Boolean(scene?.layout && scene.editRange);
+  return evidenceStatus === "available" && Boolean(scene?.layout && scene.editRange) && !scene?.layout?.uncovered;
 }
 
 /** What the Current layout group says in place of its list when `canChangeSceneLayout` is false. */
-export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus): string {
+export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus, scene?: LayoutTrackScene | null): string {
   if (evidenceStatus === "pending") return "Finding the best layout for each scene. You can pick one once this finishes.";
   if (evidenceStatus === "failed") return "Layout analysis isn't available for this clip, so it uses Fill.";
   if (evidenceStatus === "unrendered") return "Layouts are chosen when this clip is rendered.";
+  if (scene?.layout?.uncovered) return "This part was added after layouts were chosen. It has no layout options until you export.";
   return "Move the playhead onto your video to change its layout.";
 }
 
@@ -162,7 +165,7 @@ export function applySceneLayout(
   editId: string,
 ): ApplySceneLayoutResult {
   const range = scene.editRange;
-  if (!scene.layout || !range || !layoutKindsForAspect(aspect).includes(kind)) return null;
+  if (!scene.layout || scene.layout.uncovered || !range || !layoutKindsForAspect(aspect).includes(kind)) return null;
   if (scene.layout.kind === kind) return null;
   if (range.endSec - range.startSec < SCENE_LAYOUT_EDIT_MIN_DURATION_SEC) return null;
   const kept = layout.scenes.filter(
@@ -217,7 +220,7 @@ export function setTileCrop(
 ): SetTileCropResult {
   const range = scene.editRange;
   const kind = scene.layout?.kind;
-  if (!kind || !range || !Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= LAYOUT_TILE_COUNTS[kind]) {
+  if (!kind || scene.layout?.uncovered || !range || !Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= LAYOUT_TILE_COUNTS[kind]) {
     return null;
   }
   if (range.endSec - range.startSec < SCENE_LAYOUT_EDIT_MIN_DURATION_SEC) return null;

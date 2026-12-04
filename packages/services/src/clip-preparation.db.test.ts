@@ -1,4 +1,4 @@
-import { compositionAssetRef } from "@narriflow/composition-plan";
+import { compositionAssetRef, layoutEvidenceFixture } from "@narriflow/composition-plan";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -39,7 +39,8 @@ suite("Clip Preparation authority and publication", () => {
     const user = await db.user.create({ data: { clerkId: `clip-preparation:${crypto.randomUUID()}` } });
     const workspace = await db.workspace.create({ data: { name: "Clip preparation gate", ownerUserId: user.id } });
     const epoch = (await db.executionEpoch.findUniqueOrThrow({ where: { id: 1 } })).epoch;
-    const sourceProbe = { durationSec: 20, video: null, audio: { sampleRate: 48000, channels: 2 }, facts: {
+    // A video source: the manifest check wants a layout envelope for video and none for audio-only.
+    const sourceProbe = { durationSec: 20, video: { width: 1920, height: 1080, frameRate: { numerator: 30, denominator: 1 }, startTimecode: null }, audio: { sampleRate: 48000, channels: 2 }, facts: {
       format: { name: "matroska", startTimeSec: 0, durationSec: 20, sizeBytes: 1000, bitRate: null }, attachedPictureCount: 0, videos: [],
       audios: [{ index: 0, codec: "opus", profile: null, timeBase: null, startPts: null, startTimeSec: 0, durationTs: null, durationSec: 20, endTimeSec: 20,
         frameCount: null, bitRate: null, sampleRate: 48000, channels: 2, channelLayout: "stereo", sampleFormat: "fltp", initialPadding: null, trailingPadding: null }],
@@ -537,17 +538,28 @@ suite("Clip Preparation authority and publication", () => {
     expect(await f.service.readReadyForGroup(f.references[0]!)).toMatchObject({ preview: { storageKey: execution.preview.storageKey }, result: execution.result });
   });
 
-  test("an edit during an ordinary first render still publishes the evidence, never the old preview, and the obsolete group is not adopted", async () => {
-    const f = await fixture(), execution = await native(f);
-    // What an acknowledged edit does: a new revision, a different window, and the non-export variants deleted.
+  /** The measured envelope the analysis returns for the fixture's padded window (clip 0..10, 4 s tail pad). */
+  const measuredLayout = (f: Awaited<ReturnType<typeof fixture>>) => layoutEvidenceFixture({
+    sourceIdentity: compositionAssetRef("source", f.project.id), document: { clipStartSec: 0, clipEndSec: 14 }, range: { startSec: 0, endSec: 14 },
+    scenes: [{ startSec: 0, endSec: 14, subjects: [{ cx: 0.5 }] }],
+  });
+  const editLikeAnAcknowledgedEdit = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    // A new revision, a different window, and the non-export variants deleted.
     await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: { increment: 1 }, endSec: 12 } });
     await db.clipRender.deleteMany({ where: { clipId: f.clip.id, exportVariantId: null } });
+  };
+
+  test("an edit during an ordinary first render still publishes the measured evidence, never the old preview, and the obsolete group is not adopted", async () => {
+    const f = await fixture(), execution = await native(f);
+    const layout = measuredLayout(f);
+    execution.manifests.set(execution.manifest.id, { ...execution.result, layout });
+    await editLikeAnAcknowledgedEdit(f);
     await execution.send(execution.commit(execution.preview));
     await execution.send(execution.commit(execution.peaks));
     expect(await execution.send(execution.commit(execution.manifest))).toMatchObject({ disposition: "committed" });
     expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "completed", chargedAttempts: 1 });
     // Evidence publishes; the proxy is a cut of the old document, so the preview fields stay empty.
-    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: null, layoutEvidence: execution.result.layout });
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: null, layoutEvidence: layout });
     // The edited document makes the group unrenderable: the exact revision check still refuses it.
     await expect(f.service.readReadyForGroup(f.references[0]!)).rejects.toMatchObject({ code: "clip_preparation_input_invalid" });
     // The stored input is written at admission.
@@ -556,19 +568,55 @@ suite("Clip Preparation authority and publication", () => {
 
   test("an edit does not outlive a cancelled run: the preparation is superseded and publishes nothing", async () => {
     const f = await fixture(), execution = await native(f);
-    await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: { increment: 1 }, endSec: 12 } });
-    await db.clipRender.deleteMany({ where: { clipId: f.clip.id, exportVariantId: null } });
+    await editLikeAnAcknowledgedEdit(f);
     await db.workflowRun.update({ where: { id: f.run.id }, data: { status: "cancelled" } });
     expect(await execution.send(execution.commit(execution.preview))).toMatchObject({ disposition: "superseded" });
     expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "superseded" });
     expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: null, layoutEvidence: null });
   });
 
+  test("a surviving run outside the first page of ended runs keeps the preparation wanted after an edit", async () => {
+    const f = await fixture(), execution = await native(f);
+    const layout = measuredLayout(f);
+    execution.manifests.set(execution.manifest.id, { ...execution.result, layout });
+    const epoch = (await db.executionEpoch.findUniqueOrThrow({ where: { id: 1 } })).epoch;
+    // More cancelled runs than one candidate page, every one linked to this preparation and sorting before the survivor (the fixture's random run id).
+    for (let first = 0; first <= 100; first += 20) await Promise.all(Array.from({ length: 20 }, async (_, offset) => {
+      const index = first + offset, id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`, workSetGeneration = crypto.randomUUID();
+      const ended = await db.workflowRun.create({ data: { id, projectId: f.project.id, stage: "clip_rendering", status: "cancelled", idempotencyKey: crypto.randomUUID(),
+        deploymentEpoch: epoch, renderWorkSetGeneration: workSetGeneration, renderWorkSetFrozenAt: new Date(), requestedCount: 1 } });
+      const member = await db.clipRender.create({ data: { clipId: f.clip.id, workflowRunId: ended.id, editorRevision: f.clip.editorRevision, aspectRatio: "ratio_9_16", resolution: "720p" } });
+      await db.renderGroup.create({ data: { workflowRunId: ended.id, workSetGeneration, clipId: f.clip.id, deploymentEpoch: epoch, preparationId: execution.admitted.preparationId, status: "superseded",
+        exportIdentity: renderGroupExportIdentity({ clipId: f.clip.id, exportId: null, editorRevision: f.clip.editorRevision, resolution: "720p", watermark: true }), members: { create: { clipRenderId: member.id } } } });
+    }));
+    expect(await db.workflowRun.count({ where: { projectId: f.project.id, status: "cancelled" } })).toBeGreaterThan(100);
+    await editLikeAnAcknowledgedEdit(f);
+    await execution.send(execution.commit(execution.preview));
+    await execution.send(execution.commit(execution.peaks));
+    expect(await execution.send(execution.commit(execution.manifest))).toMatchObject({ disposition: "committed" });
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ layoutEvidence: layout });
+  });
+
+  test("the immutable-input trigger freezes the stored input on every update", async () => {
+    const f = await fixture(), execution = await native(f);
+    const id = execution.admitted.preparationId;
+    await expect(db.$executeRaw`UPDATE "ClipPreparation" SET "input" = '{}'::jsonb WHERE id = ${id}::uuid`).rejects.toThrow("ClipPreparation input is immutable");
+    await expect(db.$executeRaw`UPDATE "ClipPreparation" SET "input" = NULL WHERE id = ${id}::uuid`).rejects.toThrow("ClipPreparation input is immutable");
+    // An update that leaves it alone is still an ordinary update.
+    await db.$executeRaw`UPDATE "ClipPreparation" SET "updatedAt" = now() WHERE id = ${id}::uuid`;
+    expect((await db.clipPreparation.findUniqueOrThrow({ where: { id } })).input).toMatchObject({ preparationId: id });
+  });
+
   test("a preparation admitted before the input column existed is superseded by an edit, as before", async () => {
     const f = await fixture(), execution = await native(f);
-    await db.$executeRaw`UPDATE "ClipPreparation" SET "input" = NULL WHERE id = ${execution.admitted.preparationId}::uuid`;
-    await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: { increment: 1 }, endSec: 12 } });
-    await db.clipRender.deleteMany({ where: { clipId: f.clip.id, exportVariantId: null } });
+    // A row from before the column cannot be admitted any more, and the trigger now forbids changing the column, so build it the way the
+    // cutover migrations do: switch the trigger off for this one statement, inside a transaction that switches it back on.
+    await db.$transaction(async tx => {
+      await tx.$executeRaw`ALTER TABLE "ClipPreparation" DISABLE TRIGGER "ClipPreparation_immutable_input"`;
+      await tx.$executeRaw`UPDATE "ClipPreparation" SET "input" = NULL WHERE id = ${execution.admitted.preparationId}::uuid`;
+      await tx.$executeRaw`ALTER TABLE "ClipPreparation" ENABLE TRIGGER "ClipPreparation_immutable_input"`;
+    });
+    await editLikeAnAcknowledgedEdit(f);
     expect(await execution.send(execution.commit(execution.preview))).toMatchObject({ disposition: "superseded" });
   });
 

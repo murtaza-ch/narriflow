@@ -615,6 +615,9 @@ export interface CompositionSceneLayout {
   /** The whole layout scene (one evidence scene) in edited time before inserted scenes: the span a scene edit covers.
    * B-roll and inserted scenes split a scene into slices; every slice carries the whole scene's range. */
   readonly range: CompositionActiveRange;
+  /** True for footage the layout evidence never analysed (partial coverage). It plans as plain footage, takes no pin
+   * and offers no layout choice until the next render measures it. Absent on every measured scene. */
+  readonly uncovered?: true;
 }
 
 export interface CompositionTargetPlan {
@@ -1046,7 +1049,7 @@ function layoutScenesForTarget(input: {
   );
   const background = document.studioEdits.background;
   const fill = backgroundFill(input.input, target);
-  const planned: readonly (Omit<ProjectedLayoutScene, "scene" | "gap"> & { readonly scene?: LayoutEvidenceScene })[] =
+  const planned: readonly (Omit<ProjectedLayoutScene, "scene" | "gap"> & { readonly scene?: LayoutEvidenceScene; readonly gap?: boolean })[] =
     input.projection?.scenes ?? [
       { index: 0, startSec: 0, endSec: input.editedDurationSec, slices: [{ startSec: 0, endSec: input.editedDurationSec, tracks: new Map() }] },
     ];
@@ -1055,7 +1058,9 @@ function layoutScenesForTarget(input: {
     const midSec = (projected.startSec + projected.endSec) / 2;
     // Without usable evidence (missing, stale or failed) the clip is one
     // centred Fill scene: scene edits and the allowed set wait for real scenes.
-    const edit = scene && evidence
+    // A pin never applies to uncovered footage: nothing was measured there to frame a layout from.
+    const uncovered = projected.gap === true;
+    const edit = scene && evidence && !uncovered
       ? edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null
       : null;
     const kind: LayoutKind = scene && evidence
@@ -1113,6 +1118,7 @@ function layoutScenesForTarget(input: {
           source: edit ? "manual" : "ai",
           editId: edit?.id ?? null,
           range: { startSec: projected.startSec, endSec: projected.endSec },
+          ...(uncovered ? { uncovered: true as const } : {}),
         },
         layers: sourceLayersForRange(layers, slice.startSec, slice.endSec),
       };

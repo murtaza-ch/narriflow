@@ -235,7 +235,7 @@ export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; time
                 })
               ) : (
                 <Text px="2.5" pb="2" pt="0.5" maxW="240px" fontSize="13px" color="studio.fgSubtle">
-                  {currentLayoutNote(evidenceStatus)}
+                  {currentLayoutNote(evidenceStatus, scene)}
                 </Text>
               )}
             </Menu.ItemGroup>

@@ -327,6 +327,9 @@ describe("layoutTrackEqual", () => {
     expect(layoutTrackEqual(track, { ...track, scenes: [trackScene(0, 4)] })).toBe(true);
     expect(layoutTrackEqual(track, { ...track, scenes: [trackScene(0, 4, "fit")] })).toBe(false);
     expect(layoutTrackEqual(track, { ...track, evidenceStatus: "pending" })).toBe(false);
+    const gap = { ...trackScene(0, 4), layout: { ...trackScene(0, 4).layout!, uncovered: true as const } };
+    expect(layoutTrackEqual(track, { ...track, scenes: [gap] })).toBe(false);
+    expect(layoutTrackEqual({ ...track, scenes: [gap] }, { ...track, scenes: [{ ...gap }] })).toBe(true);
     expect(layoutTrackEqual(track, null)).toBe(false);
     expect(layoutTrackEqual(null, null)).toBe(true);
   });
@@ -434,14 +437,16 @@ describe("evidence status from the plan's notices", () => {
   };
   const statusOf = (notices: readonly { code: string }[]) => layoutEvidenceStatusFromNotices(notices.map((notice) => notice.code), "available");
 
-  test("a partial clip stays available: a covered scene can still be pinned, and the gap alone carries its notice", () => {
+  test("a partial clip stays available: a covered scene can be pinned, the gap scene shows only its note", () => {
     const planned = plan(defaultStudioLayout(), "partial");
     expect(planned.notices.map((notice) => notice.code)).toEqual(["layout_partial_coverage"]);
     const status = statusOf(planned.notices);
     expect(status).toBe("available");
     const track = layoutTrackScenes(planned.targets[0]!.scenes);
     expect(track.length).toBeGreaterThanOrEqual(2);
+    // Playhead on the measured part (0..6).
     const covered = layoutSceneAt(track, 1)!;
+    expect(covered.layout?.uncovered).toBeUndefined();
     expect(canChangeSceneLayout(covered, status)).toBe(true);
     expect(layoutTriggerLabel(covered, status)).toMatch(/^Layout: /);
     const pinned = applySceneLayout(defaultStudioLayout(), "9:16", covered, covered.layout!.kind === "split" ? "fill" : "split", "pin");
@@ -449,6 +454,23 @@ describe("evidence status from the plan's notices", () => {
     // The pin lands: the replanned covered scene follows it.
     const after = layoutTrackScenes(plan(pinned as StudioLayout, "partial").targets[0]!.scenes);
     expect(layoutSceneAt(after, 1)?.layout).toMatchObject({ source: "manual", editId: "pin" });
+    // Playhead on the gap (6..10): only the note, no picker, no pin.
+    const gap = layoutSceneAt(track, 8)!;
+    expect(gap.layout?.uncovered).toBe(true);
+    expect(canChangeSceneLayout(gap, status)).toBe(false);
+    expect(currentLayoutNote(status, gap)).toContain("added after layouts were chosen");
+    expect(currentLayoutNote(status, covered)).toContain("Move the playhead");
+    for (const kind of ["fill", "fit", "split"] as const) expect(applySceneLayout(defaultStudioLayout(), "9:16", gap, kind, "pin")).toBeNull();
+    expect(setTileCrop(defaultStudioLayout(), "9:16", gap, 0, { x: 0, y: 0, w: 0.5, h: 0.5 }, "crop")).toBeNull();
+  });
+
+  test("a pin on the uncovered span is ignored by the plan and never crashes it", () => {
+    const covered = layoutSceneAt(layoutTrackScenes(plan(defaultStudioLayout(), "partial").targets[0]!.scenes), 1)!;
+    const pinOnGap: StudioLayout = { ...defaultStudioLayout(), scenes: [{ id: "gap-pin", aspectRatio: "9:16", startSec: 6, endSec: 10, layout: "split" }] };
+    const track = layoutTrackScenes(plan(pinOnGap, "partial").targets[0]!.scenes);
+    const gap = layoutSceneAt(track, 8)!;
+    expect(gap.layout).toMatchObject({ source: "ai", editId: null, uncovered: true });
+    expect(layoutSceneAt(track, 1)?.layout?.kind).toBe(covered.layout?.kind);
   });
 
   test.each(["analysis_unavailable", "detection_unavailable"] as const)("%s is a typed failure with the unavailable copy", (reason) => {
