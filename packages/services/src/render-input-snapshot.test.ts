@@ -24,7 +24,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
   const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: id(), projectId: ids.project, clipId: ids.clip, sourceRevision: 1, editorRevision: 4,
     toolchainFingerprint: "b".repeat(64), engineHash: await clipPreparationEngineHash("b".repeat(64)), source: object,
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
-    document, wholeSource: false, llmModel: "fixture" };
+    document, speech: [], wholeSource: false, llmModel: "fixture" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const ready = { preparationId: raw.preparationId, bindingHash: preparation.bindingHash, preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
     preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null } } as unknown as ReadyClipPreparation;

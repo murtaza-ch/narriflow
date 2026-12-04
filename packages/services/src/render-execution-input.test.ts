@@ -10,7 +10,7 @@ test("render capsule binds completed source observations, exact objects and froz
   const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: id(), projectId: id(), clipId: id(), sourceRevision: 1, editorRevision: 4,
     toolchainFingerprint: "b".repeat(64), engineHash: await clipPreparationEngineHash("b".repeat(64)), source: object,
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
-    document: documents.cases["solo-auto-vertical"].document, wholeSource: false, llmModel: "fixture" };
+    document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: false, llmModel: "fixture" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
     prepared: { preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,

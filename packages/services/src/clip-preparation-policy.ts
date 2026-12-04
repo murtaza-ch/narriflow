@@ -1,5 +1,5 @@
 export { resolveDisplayGeometry, type DisplayGeometry } from "@narriflow/validators/source-display-geometry";
-import { LAYOUT_EVIDENCE_ENGINE, resolveClipRenderTiming } from "@narriflow/validators";
+import { LAYOUT_EVIDENCE_ENGINE, resolveClipRenderTiming, type TranscriptUtterance } from "@narriflow/validators";
 import type { ClipPreparationInput } from "@narriflow/validators/clip-preparation";
 import { sha256Hex } from "./execution-hash";
 
@@ -82,6 +82,16 @@ export function computeClipPreviewWindow(
 export function clipPreparationTiming(input: Pick<ClipPreparationInput, "document" | "sourceProbe" | "llmModel">) {
   return resolveClipRenderTiming({ llmModel: input.llmModel, utterances: input.document.transcriptSlice,
     startSec: input.document.clipStartSec, endSec: input.document.clipEndSec });
+}
+/**
+ * The source utterances that can speak for the analysed range: any overlapping
+ * the padded preview window, in source order. The preparation reads speech
+ * shares from these, not from the clip's caption slice, so a shot that extends
+ * into the padding keeps the share of its whole shot. Media clamps the words.
+ */
+export function clipPreparationSpeech(utterances: readonly TranscriptUtterance[], window: Pick<ClipPreviewWindow, "startSec" | "endSec">): TranscriptUtterance[] {
+  return utterances.filter(utterance => utterance.startSec < window.endSec && utterance.endSec > window.startSec)
+    .sort((a, b) => a.startSec - b.startSec || a.index - b.index);
 }
 export function clipPreparationPreviewWindow(input: Pick<ClipPreparationInput, "document" | "sourceProbe" | "llmModel">) {
   const effective = clipPreparationTiming(input);

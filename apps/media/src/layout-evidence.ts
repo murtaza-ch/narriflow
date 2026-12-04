@@ -34,6 +34,7 @@ export interface LayoutEvidenceDetectors {
  * envelope records the original source's dimensions. */
 export interface AnalyzeLayoutEvidenceInput {
   source: { identity: string; width: number; height: number };
+  /** `utterances` are source transcript utterances covering `range`, never the caption slice. */
   clip: { id: string; utterances: TranscriptUtterance[] };
   /** The analysed source range: the preview proxy's padded window. Never the clip's trim or cuts. */
   range: { startSec: number; endSec: number };

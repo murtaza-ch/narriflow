@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { chooseSceneLayout } from "@narriflow/composition-plan";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import { isClipLayoutEvidenceFailure, type ClipLayoutEvidence } from "@narriflow/validators";
 import {
@@ -87,6 +88,38 @@ describe("analyzeLayoutEvidence", () => {
       detectors().value,
     ));
     expect(result.scenes[0]!.subjects.map((subject) => subject.speechShare)).toEqual([null, null]);
+  });
+
+  test("speech dominance covers the whole analysed shot, padding included", async () => {
+    // One two-person shot spans the padded range 6..24. The larger left person speaks 10..20 (the clip);
+    // the right person speaks in both paddings, 6..10 and 20..24.
+    const person = (cx: number, h: number, active: boolean) => ({ cx, cy: 0.4, w: h * 0.75, h, score: 0.99, m: active ? 0.08 : 0.02, fm: 0.03 });
+    const samples = Array.from({ length: 72 }, (_, index) => {
+      const t = index / 4;
+      const leftTalking = t >= 4 && t < 14;
+      return { t, faces: [person(0.3, 0.3, leftTalking), person(0.75, 0.15, !leftTalking)] };
+    });
+    const said = (speakerLabel: string, index: number, startSec: number, endSec: number) => ({
+      index, speaker: index, speakerLabel, startSec, endSec, text: "w", confidence: 1,
+      words: [{ word: "w", startSec, endSec, confidence: 1 }],
+    });
+    const clipOnly = [said("A", 1, 10, 20)];
+    const wholeRange = [said("B", 0, 6, 10), said("A", 1, 10, 20), said("B", 2, 20, 24)];
+    const detect = detectors({ detectMultiFacePath: async () => ({ samples }), detectPipPath: async () => null, detectSceneCuts: async () => [] }).value;
+    const layoutFor = async (utterances: typeof wholeRange) => {
+      const result = evidence(await analyzeLayoutEvidence(input({ clip: { id: "clip-1", utterances: utterances as never } }), detect));
+      const scene = result.scenes[0]!;
+      return { shares: scene.subjects.map((subject) => subject.speechShare), layout: chooseSceneLayout(scene, result, ["fill", "fit", "split"], "9:16") };
+    };
+    // The clip's own slice would make the left person the only speaker and choose Fill.
+    expect(await layoutFor(clipOnly)).toEqual({ shares: [1, 0], layout: "fill" });
+    // Both speakers count over the analysed range, so the shot is a conversation.
+    const whole = await layoutFor(wholeRange);
+    expect(whole.shares[0]).toBeCloseTo(10 / 18, 6);
+    expect(whole.shares[1]).toBeCloseTo(8 / 18, 6);
+    expect(whole.layout).toBe("split");
+    // A clip that later extends into the padding sees the same envelope: speech is range input, not clip input.
+    expect(await layoutFor(wholeRange)).toEqual(whole);
   });
 
   test("detection that cannot speak for the clip is detection_unavailable", async () => {

@@ -37,8 +37,9 @@ export interface SpeakerTurn {
  * range. Utterance/word times are SOURCE-ABSOLUTE seconds; detector samples
  * and shots run from the range start. This is the single conversion point.
  * Words are never retimed through the clip's cuts: evidence describes the
- * footage, not the edit. Words outside the range are dropped or clamped;
- * the transcript slice only covers the clip, so the padding has no speech.
+ * footage, not the edit. Words outside the range are dropped or clamped.
+ * Callers pass the source transcript, never the clip's caption slice, so
+ * speech in the padding counts.
  * Utterances with no word timings contribute the utterance span itself as
  * one pseudo-word so diarization-only transcripts still produce turns.
  */

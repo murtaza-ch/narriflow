@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import { encodeClipPreparationInput, encodeClipPreparationResult } from "@narriflow/services/clip-preparation-input";
-import { CLIP_PREPARATION_POLICY, clipPreparationEngineHash, clipPreparationTiming, clipPreparationPreviewWindow } from "@narriflow/services/clip-preparation-policy";
+import { CLIP_PREPARATION_POLICY, clipPreparationEngineHash, clipPreparationPreviewWindow } from "@narriflow/services/clip-preparation-policy";
 import { sourceProbeSchema } from "@narriflow/validators";
 import type { ClipPreparationInput, ClipPreparationResult } from "@narriflow/validators/clip-preparation";
 import { analyzeLayoutEvidence, type LayoutDetectionInput, type LayoutEvidenceDetectors } from "./layout-evidence";
@@ -42,7 +42,7 @@ export async function prepareClip(options: {
   signal.throwIfAborted();
   const probe = await timed("probe", () => workerProcess.inspectMedia({ sourcePath: options.sourcePath, signal, deadlineMs: config.probeCommandTimeoutMs }));
   if (JSON.stringify(sourceProbeSchema.parse(probe.sourceProbe)) !== JSON.stringify(sourceProbeSchema.parse(input.sourceProbe))) throw new Error("source_identity_mismatch");
-  const window = clipPreparationPreviewWindow(input), timing = clipPreparationTiming(input);
+  const window = clipPreparationPreviewWindow(input);
   if (window.durationSec <= 0) throw new Error("clip_preparation_window_invalid");
   const previewPath = join(options.work, "preview.mp4"), layoutPath = join(options.work, "layout.json");
   const geometry = resolveDisplayGeometry(probe);
@@ -69,7 +69,8 @@ export async function prepareClip(options: {
   const detectors = options.detectors ?? createLayoutEvidenceDetectors({ workerProcess, config, signal });
   const layout = !probe.hasVideo ? null : await analyzeLayoutEvidence({
     source: { identity: sourceIdentity, width: geometry.width || 1, height: geometry.height || 1 },
-    clip: { id: input.clipId, utterances: timing.transcriptSlice },
+    // Speech shares cover the whole analysed range: the source transcript, not the clip's caption slice.
+    clip: { id: input.clipId, utterances: input.speech },
     range: { startSec: window.startSec, endSec: window.endSec },
     segment: { path: previewPath, durationSec: window.durationSec },
     sceneSource: { path: options.sourcePath },

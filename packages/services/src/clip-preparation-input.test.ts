@@ -10,7 +10,7 @@ async function frozen(): Promise<ClipPreparationInput> {
     sourceRevision: 1, editorRevision: 3, toolchainFingerprint: "a".repeat(64), engineHash: "b".repeat(64),
     source: { storageKey: "execution/1/source/object", etag: '"source"', byteLength: 1000, sha256: "c".repeat(64) },
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 1000, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
-    document: documents.cases["solo-auto-vertical"].document, wholeSource: false, llmModel: "fixture",
+    document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: false, llmModel: "fixture",
   };
   return clipPreparationInputSchema.parse({ ...input, bindingHash: await clipPreparationBinding(input as ClipPreparationInput) });
 }

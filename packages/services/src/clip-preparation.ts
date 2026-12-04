@@ -6,6 +6,7 @@ import { Prisma, type PrismaClient, type ClipPreparation, type ExecutionArtifact
 import { executionDispatchReferenceSchema, sourceVideoBindingSchema, type ExecutionDispatchReference, type ExecutionDeadline } from "@narriflow/validators/execution";
 import { clipPreparationInputSchema, clipPreparationResultSchema, clipPreparationReadyObjectsSchema, type ClipPreparationInput, type ClipPreparationResult, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import { compositionAssetRef } from "@narriflow/composition-plan";
+import { transcriptUtteranceSchema } from "@narriflow/validators";
 import { clipPreparationBinding, encodeClipPreparationInput } from "./clip-preparation-input";
 import { decodeClipEditorDocumentFromStorage, decodeFrozenClipEditorDocument } from "./clip-editor-document-codec";
 import { appendExecutionDispatch, appendExecutionDispatches, readExecutionDispatch } from "./execution-dispatch";
@@ -14,7 +15,7 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
-import { clipPreparationPreviewWindow, resolveDisplayGeometry } from "./clip-preparation-policy";
+import { clipPreparationPreviewWindow, clipPreparationSpeech, resolveDisplayGeometry } from "./clip-preparation-policy";
 import { shouldPublishLayoutEvidence } from "./clip-layout-evidence-choice";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
@@ -223,9 +224,14 @@ export class ClipPreparationService {
       return !snapshot || snapshot.editorRevision !== configuration[2] || snapshot.wholeSource !== wholeSource || snapshot.llmModel !== llmModel ||
         digest(decodeFrozenClipEditorDocument(snapshot, probe.durationSec)) !== digest(document);
     })) throw new ClipPreparationError("clip_preparation_input_invalid");
+    // Speech shares describe the whole analysed range, so they read the source transcript, not the clip's caption slice.
+    const transcript = await tx.transcript.findUnique({ where: { projectId: project.id }, select: { utterancesJson: true } });
+    const utterances = transcriptUtteranceSchema.array().safeParse(transcript?.utterancesJson ?? []);
+    if (!utterances.success) throw new ClipPreparationError("clip_preparation_input_invalid");
+    const speech = clipPreparationSpeech(utterances.data, clipPreparationPreviewWindow({ document, sourceProbe: probe, llmModel }));
     const base = { version: 1 as const, kind: "prepare_clip" as const, preparationId: "00000000-0000-0000-0000-000000000000", projectId: project.id, clipId: clip.id,
       sourceRevision: project.sourceRevision, editorRevision: configuration[2] as number, engineHash: this.dependencies.engineHash, toolchainFingerprint: this.dependencies.toolchainFingerprint,
-      source: { storageKey: source.storageKey, etag: source.etag, byteLength: Number(source.byteLength), sha256: source.checksumSha256 }, sourceProbe: probe, document, wholeSource, llmModel };
+      source: { storageKey: source.storageKey, etag: source.etag, byteLength: Number(source.byteLength), sha256: source.checksumSha256 }, sourceProbe: probe, document, speech, wholeSource, llmModel };
     const bindingHash = await clipPreparationBinding(base);
     const id = clipPreparationIdentity(epoch.epoch, clip.id, bindingHash);
     if ((group.preparationId !== null && group.preparationId !== id) || (group.status === "running" && group.preparationId === null)) throw new ClipPreparationError("clip_preparation_input_invalid");

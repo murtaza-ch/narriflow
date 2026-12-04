@@ -18,7 +18,7 @@ test("native preparation produces a validated preview, peaks and layout evidence
     const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 20000 });
     const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6", sourceRevision: 1, editorRevision: 3,
       toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)), source: { storageKey: "execution/1/original", etag: '"source"', byteLength: (await stat(sourcePath)).size, sha256: createHash("sha256").update(await readFile(sourcePath)).digest("hex") },
-      sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, wholeSource: true, llmModel: "fixture" };
+      sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: true, llmModel: "fixture" };
     const decoded = clipPreparationInputSchema.omit({ bindingHash: true }).parse(raw);
     const input = clipPreparationInputSchema.parse({ ...decoded, bindingHash: await clipPreparationBinding(decoded) });
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
@@ -70,12 +70,12 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       for (const word of utterance.words ?? []) { word.startSec += 10; word.endSec += 10; }
     }
     const byteLength = (await stat(sourcePath)).size, sha256 = createHash("sha256").update(await readFile(sourcePath)).digest("hex");
-    const inputFor = async (candidate: typeof document) => {
+    const inputFor = async (candidate: typeof document, speech: unknown[] = []) => {
       const raw = clipPreparationInputSchema.omit({ bindingHash: true }).parse({ version: 1, kind: "prepare_clip",
         preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
         sourceRevision: 1, editorRevision: 0, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
         source: { storageKey: "execution/1/original", etag: '"source"', byteLength, sha256 }, sourceProbe: probe.sourceProbe,
-        document: candidate, wholeSource: false, llmModel: "caption-only" });
+        document: candidate, speech, wholeSource: false, llmModel: "caption-only" });
       return clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) });
     };
     const input = await inputFor(document), raw = { source: { byteLength } };
@@ -111,6 +111,28 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       expect(cutInput.bindingHash).not.toBe(input.bindingHash);
       const sameEnvelope = (value: unknown) => ({ ...(value as object), analyzedAtISO: "" });
       expect(sameEnvelope(second.result.layout)).toEqual(sameEnvelope(output.result.layout));
+      // Speech shares read the source transcript over the whole padded window (6..24 s),
+      // never the clip's caption slice (10..20 s): speakers in both paddings count.
+      const said = (speakerLabel: string, index: number, startSec: number, endSec: number) => ({ index, speaker: index, speakerLabel, startSec, endSec, text: "w", confidence: 1,
+        words: [{ word: "w", startSec, endSec, confidence: 1 }] });
+      const talking = (t: number) => t >= 4 && t < 14; // A speaks 10..20 s of the source
+      const twoPeople = { ...seenFaces, detectSceneCuts: async () => [], detectMultiFacePath: async () => ({ samples: Array.from({ length: 72 }, (_, index) => {
+        const t = index * 0.25;
+        return { t, faces: [{ cx: 0.3, cy: 0.4, w: 0.225, h: 0.3, score: 0.99, m: talking(t) ? 0.08 : 0.02, fm: 0.03 }, { cx: 0.75, cy: 0.4, w: 0.113, h: 0.15, score: 0.99, m: talking(t) ? 0.02 : 0.08, fm: 0.03 }] };
+      }) }) };
+      const sharesFor = async (name: string, speech: unknown[]) => {
+        await mkdir(join(work, name));
+        const prepared = await prepareClip({ input: await inputFor(document, speech), sourcePath: `http://127.0.0.1:${server.port}/original`, work: join(work, name),
+          previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99",
+          workerProcess: worker, config: parseRenderConfig({}), signal, detectors: twoPeople });
+        return (prepared.result.layout as { scenes: { subjects: { speechShare: number | null }[] }[] }).scenes[0]!.subjects.map(subject => subject.speechShare);
+      };
+      const wholeRange = await sharesFor("speech", [said("B", 0, 6, 10), said("A", 1, 10, 20), said("B", 2, 20, 24)]);
+      expect(wholeRange[0]).toBeCloseTo(10 / 18, 6);
+      expect(wholeRange[1]).toBeCloseTo(8 / 18, 6);
+      // The document still carries a caption transcript in the clip window; preparation ignores it.
+      expect(document.transcriptSlice.length).toBeGreaterThan(0);
+      expect(await sharesFor("no-speech", [])).toEqual([null, null]);
       // Policy v2 did not normalize previews. Its sealed evidence must not alias.
       expect(input.engineHash).not.toBe("05ad624c5ba46244452cae48a7aaf95b7ca53883c74a5ef4a9fa9779017c3bda");
     } finally { server.stop(true); }
@@ -140,7 +162,7 @@ test("a source with a short audio stream, an early video end or an audio hole st
         const raw = clipPreparationInputSchema.omit({ bindingHash: true }).parse({ version: 1, kind: "prepare_clip", preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
           sourceRevision: 1, editorRevision: 3, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
           source: { storageKey: "execution/1/original", etag: '"source"', byteLength: (await stat(sourcePath)).size, sha256: createHash("sha256").update(await readFile(sourcePath)).digest("hex") },
-          sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, wholeSource: true, llmModel: "fixture" });
+          sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: true, llmModel: "fixture" });
         const output = await prepareClip({ input: clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) }), sourcePath: `http://127.0.0.1:${server.port}/${name}.mp4`, work: directory,
           previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: counted, config: parseRenderConfig({ WORKER_RENDER_DEADLINE_FACTOR: "100" }), signal,
           detectors: { detectMultiFacePath: async () => ({ samples: [] }), detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { clipLayoutEvidenceFailureSchema, clipLayoutEvidenceSchema } from "./layout-evidence";
 import { editorDocumentSchema } from "./editor-document";
 import { sourceProbeSchema, mediaFactsSchema } from "./source-probe";
+import { transcriptUtteranceSchema } from "./transcript";
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 export const clipPreparationObjectSchema = z.strictObject({
@@ -18,6 +19,9 @@ export const clipPreparationInputSchema = z.strictObject({
   source: clipPreparationObjectSchema,
   sourceProbe: sourceProbeSchema.extend({ facts: mediaFactsSchema }),
   document: editorDocumentSchema,
+  /** Source utterances overlapping the padded analysis window (`clipPreparationSpeech`). Speech
+   * statistics only: the caption transcript stays `document.transcriptSlice`. */
+  speech: z.array(transcriptUtteranceSchema).max(20_000),
   wholeSource: z.boolean(),
   llmModel: z.string().min(1).max(160),
 });
