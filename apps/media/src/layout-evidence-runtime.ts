@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import type { LayoutDetectionInput, LayoutEvidenceDetectors, PipDetectionResult } from "./layout-evidence";
 import type { RenderConfig } from "./render-config";
-import { sourceFrameGridFilter } from "./source-frame-grid";
+import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "./source-frame-grid";
 import { WorkerProcessFailure, type WorkerProcessModule } from "./worker-process";
 import type { MultiFaceSample } from "./tasks/two-up";
 
@@ -87,10 +87,17 @@ export function createLayoutEvidenceDetectors(input: {
    * adjacent grid slots and a boundary splits every consumer's frames alike.
    */
   const detectSceneCuts = async (params: LayoutDetectionInput): Promise<number[]> => {
+    // A variable-rate source decodes from the keyframe at or before the seek, so
+    // the frame before a range that opens inside a gap survives (the input `-t`
+    // would count from that keyframe, so `trim` ends the range instead; it also
+    // stops the read).
+    const grid = params.frameRate
+      ? { input: params.startSec > 0 ? sourceFrameGridInputArgs(params.startSec) : [], bound: [] as string[],
+          filter: `${sourceFrameGridFilter(params.frameRate, params.startSec)},trim=end=${params.durationSec},` }
+      : { input: params.startSec > 0 ? ["-ss", String(params.startSec)] : [], bound: ["-t", String(params.durationSec)], filter: "" };
     const out = await execute("ffmpeg", [
-      "-hide_banner", "-nostats", ...(params.startSec > 0 ? ["-ss", String(params.startSec)] : []),
-      "-t", String(params.durationSec), "-i", params.sourcePath, "-vf",
-      `${params.frameRate ? `${sourceFrameGridFilter(params.frameRate, params.startSec)},` : ""}settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gt(scene,${config.reframeSceneThreshold})',metadata=print:file=-`,
+      "-hide_banner", "-nostats", ...grid.input, ...grid.bound, "-i", params.sourcePath, "-vf",
+      `${grid.filter}settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gt(scene,${config.reframeSceneThreshold})',metadata=print:file=-`,
       "-an", "-f", "null", "-",
     ]);
     return [...out.matchAll(/\bpts:(-?\d+)\s+pts_time:/g)].map((match) => Number(match[1]) / 1_000_000);

@@ -48,6 +48,15 @@ import {
  * source behaves as a constant-rate one from there on. Each fixture has a
  * different missing-frame pattern beside the switch, and each variant renders
  * from six clip starts spread across one slot (41.7 ms).
+ *
+ * Sparse and burst fixtures (ticket 29): the same grid on sources whose gaps
+ * span many slots, a 2 fps clock with every fifth frame missing (1 s gaps, on
+ * a 15 fps grid) and a 30 fps clock keeping four frames in twelve. A seek that
+ * falls inside a gap must still show, in every slot from the seek on, the
+ * frame BEFORE the gap, exactly as an unseeked normalization does, so the grid
+ * reads its video from an input that decodes from the keyframe before the seek
+ * and keeps the predecessor (`sourceFrameGridInputArgs`). The clips start at
+ * the gap's first frame, inside the gap and just before its end.
  */
 const slotSec = 1001 / 24000;
 const gridRate = 24000 / 1001;
@@ -74,6 +83,10 @@ type Spec = {
 	wholeFrameCuts?: boolean;
 	/** The constant rate the probe must have chosen for a variable-rate source. */
 	frameRate?: { numerator: number; denominator: number };
+	/** Scene lengths and anchors are written in 41.7 ms frames; a slower grid scales them to the same seconds. */
+	insertScale?: number;
+	/** Only these scenarios run, for specs that vary one thing beyond the clip start. */
+	scenarioNames?: readonly string[];
 	sourceArgs(sourcePath: string): string[];
 	extraScenarios?: (spec: Spec) => Record<string, Scenario>;
 };
@@ -121,42 +134,52 @@ const constantRateSpecs: Spec[] = [
 	sourceArgs: cfrSource(outputTsOffset),
 }));
 
-/** Native frames of the variable-rate fixture: a 30 fps clock, index mod 5 = 3 missing. */
-const nativePresent = (index: number) => index % 5 !== 3;
+/** A variable-rate fixture's clock: native frame `index` is at `index / fps`
+ *  seconds when `present(index)`, and the grid runs at `rate` slots a second. */
+type Clock = { fps: number; rate: number; present: (index: number) => boolean; select: string };
 
-/** The native frame grid slot `slot` shows: fps rounds each frame onto a slot,
+/** A 30 fps clock, index mod 5 = 3 missing, on the 24000/1001 grid. */
+const everyFifth: Clock = { fps: 30, rate: gridRate, present: (index) => index % 5 !== 3, select: "not(eq(mod(n,5),3))" };
+/** A 2 fps clock, index mod 5 = 3 missing: one-second gaps, on a 15 fps grid. A frame sits on every second slot's
+ *  midpoint (0.5 s is 7.5 slots), the rounding tie the grid's bias resolves. */
+const sparseClock: Clock = { fps: 2, rate: 15, present: (index) => index % 5 !== 3, select: "not(eq(mod(n,5),3))" };
+/** A 30 fps clock keeping four frames in twelve: 0.27 s gaps, on a 15 fps grid. */
+const burstClock: Clock = { fps: 30, rate: 15, present: (index) => index % 12 < 4, select: "lt(mod(n,12),4)" };
+
+/** The native frame grid slot `slot` shows: fps rounds each frame onto a slot
+ *  (an eighth of a slot late: the grid's tie bias, `gridTieBiasMicroseconds`),
  *  keeps the later of two landing in one, and holds the last into an empty one. */
-function gridSlotNativeFrame(slot: number): number {
+function gridSlotNativeFrame(clock: Clock, slot: number): number {
 	let shown = -1;
 	for (let index = 0; index < 400; index += 1) {
-		if (nativePresent(index) && Math.round((index / 30) * gridRate) <= slot) shown = index;
+		if (clock.present(index) && Math.round((index / clock.fps) * clock.rate + 0.125) <= slot) shown = index;
 	}
 	return shown;
 }
 
 /** The first grid slot showing native frame `switchFrame` or later. */
-function gridSlotOfSwitch(switchFrame: number): number {
+function gridSlotOfSwitch(clock: Clock, switchFrame: number): number {
 	let slot = 0;
-	while (gridSlotNativeFrame(slot) < switchFrame) slot += 1;
+	while (gridSlotNativeFrame(clock, slot) < switchFrame) slot += 1;
 	return slot;
 }
 
 /** The variable-rate fixture's encode arguments: blue until `firstSwitch`, then
  *  red/green side panels on black (two people) until `secondSwitch`, then a
- *  blue centre panel on black. Frames whose index mod 5 is 3 are dropped. */
-function variableRateSourceArgs(firstSwitch: number, secondSwitch: number) {
+ *  blue centre panel on black. Frames the clock does not keep are dropped. */
+function variableRateSourceArgs(clock: Clock, firstSwitch: number, secondSwitch: number, frames: number, encode: string[] = []) {
 	return (sourcePath: string): string[] => [
-		"-f", "lavfi", "-i", "color=blue:s=320x180:r=30",
+		"-f", "lavfi", "-i", `color=blue:s=320x180:r=${clock.fps}`,
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
 		"-vf",
 		`drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,${firstSwitch})',` +
 			`drawbox=x=0:y=0:w=107:h=180:c=red:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
 			`drawbox=x=213:y=0:w=107:h=180:c=green:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
 			`drawbox=x=107:y=0:w=106:h=180:c=blue:t=fill:enable='gte(n,${secondSwitch})',` +
-			"select='not(eq(mod(n,5),3))'",
-		"-frames:v", "240",
+			`select='${clock.select}'`,
+		"-frames:v", String(frames),
 		"-fps_mode", "vfr",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+		"-c:v", "libx264", ...encode, "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
 		sourcePath,
 	];
 }
@@ -174,7 +197,7 @@ const variableRateSpecs: Spec[] = (
 		["a frame is missing just before the switch", 154],
 	] as const
 ).map(([label, switchFrame]) => {
-	const cameraFrames = [gridSlotOfSwitch(switchFrame), gridSlotOfSwitch(switchFrame + 40)] as const;
+	const cameraFrames = [gridSlotOfSwitch(everyFifth, switchFrame), gridSlotOfSwitch(everyFifth, switchFrame + 40)] as const;
 	return {
 		label: `variable rate, ${label}`,
 		frameSec: slotSec,
@@ -184,29 +207,87 @@ const variableRateSpecs: Spec[] = (
 		trim: (startSec: number) => ({ startSec: startSec + 0.253, endSec: startSec + 2.953 }),
 		frameRate: { numerator: 24000, denominator: 1001 },
 		wholeFrameCuts: true,
-		sourceArgs: variableRateSourceArgs(switchFrame, switchFrame + 40),
+		sourceArgs: variableRateSourceArgs(everyFifth, switchFrame, switchFrame + 40, 240),
 		// Review 10: a cut across a camera switch, whose retained frames on either
 		// side sit at different distances from it, with and without a scene
 		// inserted before it.
 		extraScenarios: (spec: Spec): Record<string, Scenario> => {
-			const across = () => [{ startSec: (spec.cameraFrames[0] - 1.6) * slotSec, endSec: (spec.cameraFrames[0] + 2.7) * slotSec }];
+			const across = () => [{ startSec: (spec.cameraFrames[0] - 1.6) * spec.frameSec, endSec: (spec.cameraFrames[0] + 2.7) * spec.frameSec }];
+			const scaled = (frames: number) => Math.round(frames * (spec.insertScale ?? 1));
 			return {
 				"cut-across-switch": { durationSec: 3.2, padded: true, deletedRanges: across },
-				"cut-across-switch-inserted": { durationSec: 3.2, padded: true, deletedRanges: across, insertedFrames: 24, insertionFrame: 12 },
+				"cut-across-switch-inserted": { durationSec: 3.2, padded: true, deletedRanges: across, insertedFrames: scaled(24), insertionFrame: scaled(12) },
 			};
 		},
 	};
 });
 
+/**
+ * Sparse and burst clocks (ticket 29). Each source has gaps of many slots, so a
+ * clip that starts inside one must show the frame before the gap until the
+ * next frame arrives. Sparse (Sol review 11): a 2 fps clock on a 15 fps grid,
+ * switching on native frames 9 (4.5 s, slot 67.5) and 15, with 3.5 s the last
+ * frame before the first gap and 4.5 s its end. Burst: four frames in twelve
+ * at 30 fps on a 15 fps grid; the first switch's own frame (150) is inside a
+ * gap, so the new camera first appears at 156, 0.27 s after the old one's last.
+ */
+const slowSpec = (label: string, clock: Clock, switches: readonly [number, number], frames: number, startSecs: number[], scenarioNames?: readonly string[]): Spec => ({
+	label,
+	frameSec: 1 / clock.rate,
+	cameraFrames: [gridSlotOfSwitch(clock, switches[0]), gridSlotOfSwitch(clock, switches[1])],
+	videoStartSec: 0,
+	startSecs,
+	trim: (startSec: number) => ({ startSec: startSec + 0.253, endSec: startSec + 2.953 }),
+	frameRate: { numerator: clock.rate, denominator: 1 },
+	wholeFrameCuts: true,
+	insertScale: 0.5,
+	...(scenarioNames ? { scenarioNames } : {}),
+	// B-frames off and a keyframe every eight frames: the input seek decodes from the keyframe before the clip.
+	sourceArgs: variableRateSourceArgs(clock, switches[0], switches[1], frames, ["-bf", "0", "-g", "8"]),
+	extraScenarios(spec) {
+		const across = () => [{ startSec: (spec.cameraFrames[0] - 1.6) * spec.frameSec, endSec: (spec.cameraFrames[0] + 2.7) * spec.frameSec }];
+		const wholeSlots = (clipStartSec: number) => [{ startSec: clipStartSec + 0.3, endSec: clipStartSec + 0.3 + Math.round(0.3 * spec.frameSec ** -1) * spec.frameSec }];
+		return {
+			"cut-across-switch": { durationSec: 3.2, padded: true, deletedRanges: across },
+			"padded-deleted": { durationSec: 3.2, padded: true, deletedRanges: wholeSlots },
+			"padded-inserted": { durationSec: 3.2, padded: true, insertedFrames: 2 * clock.rate },
+		};
+	},
+});
+// Clips this late start after the first switch, so only an analysis from the padded start sees it.
+const lateScenarios: readonly string[] = ["padded", "padded-trimmed", "padded-deleted", "padded-inserted"] as const;
+// The second switch (frame 12, 6.0 s) is inside every unpadded clip range, which ends 3.2 s after its start.
+// No start sits on a slot or a cut's whole-slot offset: a frame exactly on a cut edge is a float tie of the test's own.
+const sparseSpec = slowSpec("sparse 2 fps gaps", sparseClock, [9, 12], 20, [3.503, 3.607, 4.13, 4.208]);
+variableRateSpecs.push(
+	sparseSpec,
+	// Starts at the end of the first gap: the last slots before the new camera, then the new camera itself.
+	slowSpec("sparse 2 fps gaps, clips starting at the gap's end", sparseClock, [9, 12], 20, [4.403, 4.457, 4.503, 4.557], lateScenarios),
+	// Sol's review 11 fixture: the second switch at 7.5 s is outside the 3.6 to 6.8 s clip, so only the padded analysis sees it.
+	slowSpec("sparse 2 fps gaps, review 11 reproducer", sparseClock, [9, 15], 20, [3.6], ["padded"]),
+	slowSpec("burst gaps", burstClock, [150, 190], 300, [4.903, 4.921]),
+	// Clips starting inside the gap and at its end: the first deletion of the cut scenarios would precede them, and
+	// an unpadded analysis would see an old camera shorter than its own sampling interval.
+	slowSpec("burst gaps, clips starting inside the gap", burstClock, [150, 190], 300, [4.971, 5.003, 5.107, 5.191], lateScenarios),
+);
+
+test("the model of the sparse fixture puts the switches where the detector and the plan do", () => {
+	// 4.5 s is slot 67.5, a tie that rounds up; 7.5 s is slot 112.5. The boundaries sit at 4.5 s and 7.5 s.
+	expect([gridSlotOfSwitch(sparseClock, 9), gridSlotOfSwitch(sparseClock, 15)]).toEqual([68, 113]);
+	// Slots 53 to 67 hold the frame before the gap (3.5 s).
+	expect([52, 53, 60, 67, 68].map((slot) => gridSlotNativeFrame(sparseClock, slot))).toEqual([6, 7, 7, 7, 9]);
+});
+
 /** Deletions beside a switch are placed from the video's own first frame. */
 const scenariosFor = (spec: Spec): Record<string, Scenario> => {
+const scaled = (frames: number) => Math.round(frames * (spec.insertScale ?? 1));
 const around = (clipStartSec: number, from: number, to: number) => ({
 	startSec: clipStartSec + from,
 	endSec: clipStartSec + from + (spec.wholeFrameCuts ? Math.round((to - from) / spec.frameSec) * spec.frameSec : to - from),
 });
 return {
 	uncut: { durationSec: 3.2, padded: false },
-	inserted: { durationSec: 3.2, padded: false, insertedFrames: 60 },
+	inserted: { durationSec: 3.2, padded: false, insertedFrames: scaled(60) },
 	deleted: { durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0.3, 0.6)] },
 	"deleted-start": { durationSec: 3.2, padded: false, deletedRanges: (c) => [around(c, 0, 0.3)] },
 	"repeated-deletions": {
@@ -214,7 +295,7 @@ return {
 		deletedRanges: (c) => [around(c, 0.3, 0.6), around(c, 1.8, 2.1)],
 	},
 	combined: {
-		durationSec: 3.2, padded: false, insertedFrames: 60,
+		durationSec: 3.2, padded: false, insertedFrames: scaled(60),
 		deletedRanges: (c) => [around(c, 0.3, 0.6)],
 	},
 	sliver: { durationSec: 3.2, padded: false, sliver: true, deletedRanges: (c) => [around(c, 0.05, 0.3)] },
@@ -231,12 +312,19 @@ return {
 		],
 	},
 	"padded-cut-inserted": {
-		durationSec: 3.2, padded: true, insertedFrames: 60,
+		durationSec: 3.2, padded: true, insertedFrames: scaled(60),
 		deletedRanges: () => [{ startSec: spec.videoStartSec + (spec.cameraFrames[0] - 2.5) * spec.frameSec, endSec: spec.videoStartSec + (spec.cameraFrames[0] + 3.5) * spec.frameSec }],
 	},
 	...(spec.extraScenarios?.(spec) ?? {}),
 };
 };
+
+/** The proxy is built for an HTTP source; a local file takes the same args without the reconnect options, on every input. */
+function localProxyArgs(args: string[]): string[] {
+	const out = [...args];
+	for (let at = out.indexOf(HTTP_SOURCE_ARGS[0]!); at >= 0; at = out.indexOf(HTTP_SOURCE_ARGS[0]!)) out.splice(at, HTTP_SOURCE_ARGS.length);
+	return out;
+}
 
 const execute = (signal: AbortSignal, args: string[]) =>
 	worker.execute({
@@ -249,7 +337,7 @@ const execute = (signal: AbortSignal, args: string[]) =>
 
 for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 	const boundaries = spec.cameraFrames.map((frame) => spec.videoStartSec + (frame - 0.5) * spec.frameSec);
-	test.concurrent.each(Object.keys(scenariosFor(spec)))(
+	test.concurrent.each(Object.keys(scenariosFor(spec)).filter((name) => !spec.scenarioNames || spec.scenarioNames.includes(name)))(
 		`${spec.label}: native camera cuts and layout switches share every frame (%s)`,
 		async (name) => {
 			const scenario = scenariosFor(spec)[name]!;
@@ -282,7 +370,7 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 					const endFrame = Math.ceil((endSec - spec.videoStartSec) / spec.frameSec - 1e-9);
 					const deletedRanges = scenario.deletedRanges?.(startSec) ?? [];
 					const insertedFrames = scenario.insertedFrames ?? 0;
-					const insertionFrame = scenario.insertionFrame ?? 60;
+					const insertionFrame = scenario.insertionFrame ?? Math.round(60 * (spec.insertScale ?? 1));
 					const sceneBlocks = insertedFrames
 						? [
 								{
@@ -406,7 +494,8 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 					// black or held frame (the frame count and the first frame's crop above).
 					expect(Math.abs(output.facts!.videos[0]!.startTimeSec!)).toBeLessThan(0.001);
 					expect(Math.abs(output.facts!.audios[0]!.startTimeSec!)).toBeLessThan(0.001);
-					expect(Math.abs(output.durationSec! - result.plan.editedDurationSec)).toBeLessThan(0.05);
+					// A slot longer than 50 ms rounds the length by up to one slot.
+					expect(Math.abs(output.durationSec! - result.plan.editedDurationSec)).toBeLessThan(Math.max(0.05, spec.frameSec));
 					for (let frame = 0; frame < frameCount; frame += 1) {
 						if (insertedFrames && frame >= insertionFrame && frame < insertionFrame + insertedFrames) {
 							const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame, frame * bytesPerFrame + 3)];
@@ -417,7 +506,7 @@ for (const spec of [...constantRateSpecs, ...variableRateSpecs]) {
 						const wide = sourceFrame >= spec.cameraFrames[0] && sourceFrame < spec.cameraFrames[1];
 						for (const [offset, channel] of [[0, wide ? 0 : 2], [12, wide ? 1 : 2]]) {
 							const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame + offset!, frame * bytesPerFrame + offset! + 3)];
-							if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrectFrames.push(`seek ${clipStartSec} frame ${frame}`);
+							if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrectFrames.push(`seek ${clipStartSec} frame ${frame} (source slot ${sourceFrame}, wide ${wide}) rgb ${rgb}`);
 						}
 					}
 				}
@@ -461,8 +550,7 @@ test("the preview proxy shows the render's grid slot on every variable-rate came
 				x264Crf: "18",
 				x264Threads: "1",
 			});
-			const inputStart = proxyArgs.indexOf(HTTP_SOURCE_ARGS[0]!);
-			await run([...proxyArgs.slice(0, inputStart), ...proxyArgs.slice(inputStart + HTTP_SOURCE_ARGS.length)]);
+			await run(localProxyArgs(proxyArgs));
 			const decoded = await run(["-i", outputPath, "-vf", "crop=2:2:2:90,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
 			const frames = decoded.stdout.length / 12;
 			const firstSlot = Math.ceil(windowStartSec * gridRate - 1e-9);
@@ -484,6 +572,57 @@ test("the preview proxy shows the render's grid slot on every variable-rate came
 		}
 	});
 }, 60_000);
+
+/**
+ * Ticket 29: a proxy whose window opens inside a gap of many slots shows, in
+ * every slot, the frame an unseeked normalization shows there: the frame before
+ * the gap, until the next arrives. The proxy has audio, so its video comes from
+ * its own keyframe-seeking input; audio keeps the exact seek and both streams
+ * start where they always did.
+ */
+for (const [spec, windowStarts] of [
+	[variableRateSpecs.find((candidate) => candidate.label === "sparse 2 fps gaps")!, [3.503, 3.6, 4.2, 4.45, 4.5]],
+	[variableRateSpecs.find((candidate) => candidate.label === "burst gaps")!, [4.9, 4.971, 5.1, 5.19]],
+] as const) {
+	test(`the preview proxy of ${spec.label} shows the frame before the gap from every window start inside it`, async () => {
+		await worker.withScratchDirectory("narriflow-camera-vfr-gap-proxy-", async (directory) => {
+			const signal = new AbortController().signal;
+			const run = (args: string[]) => execute(signal, args);
+			const sourcePath = join(directory, "source.mp4");
+			await run(spec.sourceArgs(sourcePath));
+			const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
+			const frameRate = probe.videoClock!.constantRate!;
+			const rate = frameRate.numerator / frameRate.denominator;
+			for (const windowStartSec of windowStarts) {
+				const outputPath = join(directory, `proxy-${windowStartSec}.mp4`);
+				await run(localProxyArgs(buildClipPreviewArgs({
+					sourcePath, outputPath, windowStartSec, windowDurationSec: 3.93, hasAudio: true, frameRate, variableClock: true,
+					maxHeight: 180, x264Preset: "ultrafast", x264Crf: "18", x264Threads: "1",
+				})));
+				const decoded = await run(["-i", outputPath, "-vf", "crop=2:2:2:90,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
+				const frames = decoded.stdout.length / 12;
+				const firstSlot = Math.ceil(windowStartSec * rate - 1e-9);
+				expect({ windowStartSec, frames }).toEqual({ windowStartSec, frames: Math.ceil((windowStartSec + 3.93) * rate - 1e-9) - firstSlot });
+				const wrong: string[] = [];
+				for (let frame = 0; frame < frames; frame += 1) {
+					const slot = firstSlot + frame;
+					const rgb = [...decoded.stdout.subarray(frame * 12, frame * 12 + 3)];
+					const channel = slot < spec.cameraFrames[0] ? 2 : slot < spec.cameraFrames[1] ? 0 : -1;
+					const ok = channel < 0 ? Math.max(...rgb) < 60 : rgb[channel]! > Math.max(...rgb.filter((_, index) => index !== channel)) + 40;
+					if (!ok) wrong.push(`slot ${slot}`);
+				}
+				expect({ windowStartSec, wrong }).toEqual({ windowStartSec, wrong: [] });
+				// Picture and sound start where they did: sound at the window start, the picture at its first slot (under one slot later).
+				const proxy = await worker.inspectMedia({ sourcePath: outputPath, signal, deadlineMs: 30_000 });
+				expect(Math.abs(proxy.facts!.audios[0]!.startTimeSec!)).toBeLessThan(0.001);
+				const videoStart = proxy.facts!.videos[0]!.startTimeSec!;
+				expect(videoStart).toBeGreaterThanOrEqual(-0.001);
+				expect(videoStart).toBeLessThan(1 / rate + 0.001);
+				expect(videoStart).toBeCloseTo(firstSlot / rate - windowStartSec, 2);
+			}
+		});
+	}, 90_000);
+}
 
 /**
  * Review 10: a slow variable-rate tail. A 10 s, 2 fps source (every fifth
@@ -567,8 +706,7 @@ test("the preview proxy of a slow variable-rate tail ends its picture at the sou
 			frameRate: source.videoClock!.constantRate!, variableClock: true, maxHeight: 90,
 			x264Preset: "ultrafast", x264Crf: "18", x264Threads: "1",
 		});
-		const inputStart = proxyArgs.indexOf(HTTP_SOURCE_ARGS[0]!);
-		await execute(signal, [...proxyArgs.slice(0, inputStart), ...proxyArgs.slice(inputStart + HTTP_SOURCE_ARGS.length)]);
+		await execute(signal, localProxyArgs(proxyArgs));
 		const proxy = await worker.inspectMedia({ sourcePath: outputPath, signal, deadlineMs: 30_000 });
 		// Proxy time is source time minus the window start (7 s): the picture ends at 3.0, sound at 4.0.
 		expect(proxy.facts!.videos[0]!.endTimeSec!).toBeLessThanOrEqual(3 + 1 / 15 + 0.001);
@@ -576,3 +714,40 @@ test("the preview proxy of a slow variable-rate tail ends its picture at the sou
 		expect(proxy.facts!.audios[0]!.endTimeSec!).toBeGreaterThan(3.9);
 	});
 }, 60_000);
+
+/**
+ * Ticket 29: the camera detector reads the same grid. A range that opens inside
+ * a gap keeps the frame before it, so its boundaries sit where those of a
+ * from-0 run sit, the midpoint between the last slot of the old shot and the
+ * first of the new one, whatever frames the range itself skips.
+ */
+for (const [label, clipSpec, rangeStarts] of [
+	["sparse", variableRateSpecs.find((candidate) => candidate.label === "sparse 2 fps gaps")!, [0.047, 3.503, 3.6, 4.2, 4.45, 4.5, 5.9, 6.2]],
+	["burst", variableRateSpecs.find((candidate) => candidate.label === "burst gaps")!, [0.047, 4.903, 4.971, 5.1, 5.19, 6.0]],
+] as const) {
+	test(`the camera detector puts ${label} boundaries where a from-0 run does from every range start inside a gap`, async () => {
+		await worker.withScratchDirectory("narriflow-camera-vfr-gap-detector-", async (directory) => {
+			const signal = new AbortController().signal;
+			const sourcePath = join(directory, "source.mp4");
+			await execute(signal, clipSpec.sourceArgs(sourcePath));
+			const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
+			const frameRate = probe.videoClock!.constantRate!;
+			const rate = frameRate.numerator / frameRate.denominator;
+			const detectors = createLayoutEvidenceDetectors({ workerProcess: worker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal });
+			const detect = async (startSec: number) =>
+				(await detectors.detectSceneCuts({ sourcePath, startSec, durationSec: 9.5 - startSec, frameRate })).map((time) => time + startSec);
+			// Where a from-0 run puts them: halfway between the two slots at each switch.
+			const expected = clipSpec.cameraFrames.map((slot) => (slot - 0.5) / rate);
+			const fromZero = await detect(0);
+			expect(fromZero).toHaveLength(2);
+			for (const [index, time] of fromZero.entries()) expect(time).toBeCloseTo(expected[index]!, 4);
+			for (const startSec of rangeStarts) {
+				const firstSlot = Math.ceil(startSec * rate - 1e-9);
+				// A boundary before the range's first slot has no pair of slots to sit between.
+				const wanted = fromZero.filter((time) => time > (firstSlot + 0.25) / rate);
+				const cuts = await detect(startSec);
+				expect({ startSec, cuts: cuts.map((time) => Number(time.toFixed(4))) }).toEqual({ startSec, cuts: wanted.map((time) => Number(time.toFixed(4))) });
+			}
+		});
+	}, 90_000);
+}

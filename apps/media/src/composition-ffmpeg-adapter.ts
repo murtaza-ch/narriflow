@@ -15,7 +15,7 @@ import {
 	resolveDisplayGeometry,
 	type WorkerMediaInspection,
 } from "./worker-process";
-import { sourceFrameGridFilter } from "./source-frame-grid";
+import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "./source-frame-grid";
 import { buildDuckingVolumeExpression } from "./tasks/ducking";
 import { type CaptionTrack, renderCaptionTrack } from "./caption-ass";
 import type { CaptionEmojiArtMap } from "./caption-emoji-ass";
@@ -1548,6 +1548,27 @@ function constantRateSourceStage(
 	};
 }
 
+/** A source on the frame grid reads its video from its own last input, opened
+ *  with `-noaccurate_seek` (`sourceFrameGridInputArgs`) so the frame before a
+ *  window that opens inside a gap survives the seek. Source audio stays on
+ *  input 0, which keeps its exact seek, so A/V sync is the one the other
+ *  sources have. An ordinary source reads both from input 0. */
+function sourceFrameGridInput(
+	probe: WorkerMediaInspection,
+	index: number,
+): { label: string; args: (params: { sourcePath: string; startSec: number }) => string[] } | null {
+	if (!probe.hasVideo || !probe.videoClock?.constantRate) return null;
+	return {
+		label: `[${index}:v]`,
+		args: ({ sourcePath, startSec }) => [
+			...httpSourceInputArgs(sourcePath),
+			...sourceFrameGridInputArgs(startSec),
+			"-i",
+			sourcePath,
+		],
+	};
+}
+
 /** FFmpeg autorotation has already applied the display matrix when the source
  *  is decoded, so the planner works in display orientation. A non-square pixel
  *  aspect is the one correction left for the graph: scale to the planned square
@@ -2459,6 +2480,8 @@ function alignSourceVideoTail(params: {
 	probe: SourceProbe;
 	startSec: number;
 	endSec: number;
+	/** The source video's input label: `[0:v]`, or the grid's own input. */
+	videoInput: string;
 }): { filterParts: string[]; label: string } | null {
 	const { probe } = params;
 	const video = probe.facts?.videos[0];
@@ -2472,7 +2495,7 @@ function alignSourceVideoTail(params: {
 	const tailSec = params.endSec - sourceEnd;
 	if (params.startSec >= sourceEnd || tailSec > 0.1 || tailSec <= rate.denominator / rate.numerator + 0.000002) return null;
 	const label = "[composition_source_video_tail]";
-	return { label, filterParts: [`[0:v]tpad=stop_mode=clone:stop_duration=${tailSec.toFixed(6)}${label}`] };
+	return { label, filterParts: [`${params.videoInput}tpad=stop_mode=clone:stop_duration=${tailSec.toFixed(6)}${label}`] };
 }
 
 /**
@@ -3048,37 +3071,6 @@ function buildSingleVideoArgs(params: {
 	const dubAudio = dub ? dubDialogueAudio(params.audio) : null;
 	const hasDialogue = Boolean(dub) || params.probe.hasAudio;
 
-	const alignedAudio = dub ? null : alignSourceAudioClock(params);
-	const alignedVideo = alignSourceVideoTail(params);
-	// The frame grid comes before any cut: a cut keeps whole grid frames.
-	const gridVideo = constantRateSourceStage(
-		params.probe,
-		alignedVideo?.label ?? "[0:v]",
-		params.startSec,
-	);
-	const cutConcat = isCut
-		? buildCutConcatFilter({
-				cutPlan: params.cutPlan!,
-				clipStartSec: params.startSec,
-				includeAudio: !dub && params.probe.hasAudio,
-				videoInputRef: gridVideo.label,
-				...(alignedAudio ? { audioInputRef: alignedAudio.label } : {}),
-			})
-		: null;
-	const sourceVideo = displaySourceStage(
-		params.probe,
-		params.composition.plan,
-		cutConcat ? cutConcat.videoLabel! : gridVideo.label,
-	);
-	const videoInputLabel = sourceVideo.label;
-	const audioInputLabel = dub
-		? DUB_AUDIO_LABEL
-		: cutConcat
-			? cutConcat.audioLabel
-			: params.probe.hasAudio
-				? (alignedAudio?.label ?? "[0:a:0]")
-				: null;
-
 	// Input index bookkeeping: source is always 0; background image (fit mode
 	// only, when a local downloaded path is available), logo, music, then each
 	// SFX placement each consume the next slot IF present — same order the
@@ -3122,6 +3114,39 @@ function buildSingleVideoArgs(params: {
 	const musicInputIndexes = params.audio.music.map(() => nextInputIndex++);
 	const sfxInputIndexes = params.audio.soundEffects.map(() => nextInputIndex++);
 	const dubInputIndex = dub ? nextInputIndex++ : null;
+	// A source on the frame grid reads its video from a last input.
+	const gridInput = sourceFrameGridInput(params.probe, nextInputIndex);
+
+	const alignedAudio = dub ? null : alignSourceAudioClock(params);
+	const alignedVideo = alignSourceVideoTail({ ...params, videoInput: gridInput?.label ?? "[0:v]" });
+	// The frame grid comes before any cut: a cut keeps whole grid frames.
+	const gridVideo = constantRateSourceStage(
+		params.probe,
+		alignedVideo?.label ?? gridInput?.label ?? "[0:v]",
+		params.startSec,
+	);
+	const cutConcat = isCut
+		? buildCutConcatFilter({
+				cutPlan: params.cutPlan!,
+				clipStartSec: params.startSec,
+				includeAudio: !dub && params.probe.hasAudio,
+				videoInputRef: gridVideo.label,
+				...(alignedAudio ? { audioInputRef: alignedAudio.label } : {}),
+			})
+		: null;
+	const sourceVideo = displaySourceStage(
+		params.probe,
+		params.composition.plan,
+		cutConcat ? cutConcat.videoLabel! : gridVideo.label,
+	);
+	const videoInputLabel = sourceVideo.label;
+	const audioInputLabel = dub
+		? DUB_AUDIO_LABEL
+		: cutConcat
+			? cutConcat.audioLabel
+			: params.probe.hasAudio
+				? (alignedAudio?.label ?? "[0:a:0]")
+				: null;
 
 	const filterParts: string[] = [
 		...(dubInputIndex === null
@@ -3227,6 +3252,7 @@ function buildSingleVideoArgs(params: {
 	}
 
 	if (dub) args.push("-i", dub.path);
+	if (gridInput) args.push(...gridInput.args(params));
 
 	const audioForRender = dubAudio
 		? dubAudio
@@ -3391,12 +3417,31 @@ function buildBrollVideoArgs(params: {
 	const dubAudio = dub ? dubDialogueAudio(params.audio) : null;
 	const hasDialogue = Boolean(dub) || params.probe.hasAudio;
 
+	// One input per planned placement, so a reused asset takes two slots and
+	// resolved assets outside the plan take none.
+	const cutawayCount = plannedCompositionBrollPlacements(
+		params.composition.plan,
+		params.composition.targetId,
+	).length;
+	// The source's frame-grid video, when it needs one, is the last input.
+	const gridInput = sourceFrameGridInput(
+		params.probe,
+		1 +
+			bgOffset +
+			cutawayCount +
+			sceneAssetRefs.length +
+			(plannedTargetForScenes.visualLayers.some((layer) => layer.kind === "logo") ? 1 : 0) +
+			params.audio.music.length +
+			params.audio.soundEffects.length +
+			(dub ? 1 : 0),
+	);
+
 	const alignedAudio = dub ? null : alignSourceAudioClock(params);
-	const alignedVideo = alignSourceVideoTail(params);
+	const alignedVideo = alignSourceVideoTail({ ...params, videoInput: gridInput?.label ?? "[0:v]" });
 	// The frame grid comes before any cut: a cut keeps whole grid frames.
 	const gridVideo = constantRateSourceStage(
 		params.probe,
-		alignedVideo?.label ?? "[0:v]",
+		alignedVideo?.label ?? gridInput?.label ?? "[0:v]",
 		params.startSec,
 	);
 	const cutConcat = isCut
@@ -3429,12 +3474,6 @@ function buildBrollVideoArgs(params: {
 		...(cutConcat ? cutConcat.filterParts : []),
 		...sourceVideo.filterParts,
 	];
-	// One input per planned placement, so a reused asset takes two slots and
-	// resolved assets outside the plan take none.
-	const cutawayCount = plannedCompositionBrollPlacements(
-		params.composition.plan,
-		params.composition.targetId,
-	).length;
 	const compiledComposition = compileCompositionPlanVideo({
 		plan: params.composition.plan,
 		targetId: params.composition.targetId,
@@ -3572,6 +3611,7 @@ function buildBrollVideoArgs(params: {
 			}),
 		);
 	}
+	if (gridInput) args.push(...gridInput.args(params));
 
 	const audioForRender = dubAudio
 		? dubAudio

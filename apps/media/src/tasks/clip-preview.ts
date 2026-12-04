@@ -4,12 +4,11 @@ import { computeClipPreviewWindow as compileClipPreviewWindow } from "@narriflow
 import { executorProcessFailure } from "../worker-process";
 /** Native preview encoding and waveform extraction. Admission, retries and publication belong to the service. */
 
-import { sourceFrameGridFilter } from "../source-frame-grid";
+import { sourceFrameGridFilter, sourceFrameGridInputArgs } from "../source-frame-grid";
 import { passthroughColor, validateRenderOutput, type RenderOutputExpectation } from "../render-output-validation";
 import { standardFrameRate, type FrameRate } from "@narriflow/validators";
 import type { ClipPreviewPeaks } from "@narriflow/services";
 import { DEFAULT_CAPTION_PRESET } from "@narriflow/validators";
-import type { CaptionPreset } from "@narriflow/validators";
 import { resolveDisplayGeometry, type WorkerProcessModule, type VideoClockDecision } from "../worker-process";
 
 
@@ -235,21 +234,28 @@ export function buildClipPreviewArgs(params: {
     ? `scale=${Math.max(2, Math.round((maxHeight * params.squarePixelAspect) / 2) * 2)}:${maxHeight},setsar=1`
     : `scale=-2:${maxHeight}`;
 
+  // A variable-rate proxy reads its video from its own input, opened with
+  // `-noaccurate_seek`, so the frame before a window that opens inside a gap
+  // survives the seek (`sourceFrameGridInputArgs`). Audio keeps the exact seek.
+  const gridVideo = Boolean(params.frameRate && params.variableClock);
+  const windowArgs = ["-ss", String(params.windowStartSec), "-t", String(params.windowDurationSec), "-i", params.sourcePath];
   const args = [
     "-y",
-    ...HTTP_SOURCE_ARGS,
-    "-ss",
-    String(params.windowStartSec),
-    "-t",
-    String(params.windowDurationSec),
-    "-i",
-    params.sourcePath,
+    ...(gridVideo
+      ? [
+          ...(params.hasAudio ? [...HTTP_SOURCE_ARGS, ...windowArgs] : []),
+          ...HTTP_SOURCE_ARGS,
+          ...sourceFrameGridInputArgs(params.windowStartSec),
+          "-i",
+          params.sourcePath,
+        ]
+      : [...HTTP_SOURCE_ARGS, ...windowArgs]),
     "-vf",
     params.frameRate
       ? `${scaleFilter},${params.variableClock ? sourceFrameGridFilter(params.frameRate, params.windowStartSec) : `fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0`}`
       : scaleFilter,
     "-map",
-    "0:v:0",
+    gridVideo && params.hasAudio ? "1:v:0" : "0:v:0",
     "-c:v",
     "libx264",
     "-preset",
@@ -354,14 +360,15 @@ export function buildAudiogramPreviewArgs(params: {
   x264Preset?: string;
   x264Crf?: string;
   audioBitrate?: string;
-  captionPreset?: CaptionPreset | null;
+  /** The caption highlight colour the waveform bakes in (`#rrggbb`); null or absent means the default preset's. */
+  highlightColor?: string | null;
   x264Threads?: string;
 }): string[] {
   const { width: W, height: H } = audiogramPreviewDimensions(params.maxHeight);
   // Match the background color of the Clip Composition Plan's audiogram layer.
   const bgColor = "0x0F172A";
   const waveColor = hexToFfmpegRgb(
-    params.captionPreset?.highlightColor ?? DEFAULT_CAPTION_PRESET.highlightColor,
+    params.highlightColor ?? DEFAULT_CAPTION_PRESET.highlightColor,
   );
   const waveHeight = Math.round(H * 0.42);
 

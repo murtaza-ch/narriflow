@@ -76,12 +76,18 @@ describe("layout detector process boundary", () => {
     const seen: string[][] = [];
     const d = detectors(async (request) => { seen.push(request.args); return { exitCode: 0, stdout: Buffer.from("") }; });
     await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 4.02, durationSec: 3, frameRate: { numerator: 24000, denominator: 1001 } });
-    const filter = seen[0]![seen[0]!.indexOf("-vf") + 1]!;
-    // Source time restored, rounded onto slots anchored at 0, seek-relative again, then the boundary between adjacent grid frames.
-    expect(filter.startsWith("settb=AVTB,setpts=PTS+4020000,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000,settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)'")).toBe(true);
+    const args = seen[0]!;
+    const filter = args[args.indexOf("-vf") + 1]!;
+    // Source time restored, rounded onto slots anchored at 0, seek-relative again, the range ended, then the boundary between adjacent grid frames.
+    expect(filter.startsWith("settb=AVTB,setpts=PTS+4025213,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000,trim=end=3,settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)'")).toBe(true);
+    // The frame before a range that opens inside a gap survives the seek; the input `-t` would count from the keyframe, so it is absent.
+    expect(args.slice(args.indexOf("-noaccurate_seek"), args.indexOf("-noaccurate_seek") + 3)).toEqual(["-noaccurate_seek", "-ss", "4.02"]);
+    expect(args).not.toContain("-t");
     // A constant-rate source's arguments carry no grid.
     await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 4.02, durationSec: 3 });
     expect(seen[1]![seen[1]!.indexOf("-vf") + 1]!.startsWith("settb=AVTB,setpts='if(isnan(PREV_INPTS)")).toBe(true);
+    expect(seen[1]).not.toContain("-noaccurate_seek");
+    expect(seen[1]!.slice(seen[1]!.indexOf("-ss"), seen[1]!.indexOf("-ss") + 4)).toEqual(["-ss", "4.02", "-t", "3"]);
   });
 
   test("cancellation after an adapter ignores abort cannot publish detector output", async () => {

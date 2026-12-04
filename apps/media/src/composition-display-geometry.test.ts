@@ -201,8 +201,31 @@ describe("anamorphic preview proxy", () => {
     const filter = (extra: object) => { const args = buildClipPreviewArgs({ ...base, windowStartSec: 4.02, frameRate, ...extra }); return args[args.indexOf("-vf") + 1]; };
     expect(filter({})).toBe("scale=-2:540,fps=24000/1001:start_time=0");
     expect(filter({ variableClock: true })).toBe(
-      "scale=-2:540,settb=AVTB,setpts=PTS+4020000,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000",
+      "scale=-2:540,settb=AVTB,setpts=PTS+4025213,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000",
     );
+  });
+  test("a variable-rate proxy reads its video from its own keyframe-seeking input and its audio from an exact one", () => {
+    const frameRate = { numerator: 24000, denominator: 1001 };
+    const inputsOf = (args: string[]) => args.flatMap((arg, index) => (arg === "-i" ? [args.slice(0, index)] : []));
+    const withAudio = buildClipPreviewArgs({ ...base, windowStartSec: 4.02, frameRate, variableClock: true, hasAudio: true });
+    const [audioInput, videoInput] = inputsOf(withAudio);
+    // Input 0 is today's exact seek with the window length, input 1 decodes from the keyframe and has no length of its own.
+    expect(audioInput!.slice(-4)).toEqual(["-ss", "4.02", "-t", "4"]);
+    expect(audioInput).not.toContain("-noaccurate_seek");
+    expect(videoInput!.slice(-3)).toEqual(["-noaccurate_seek", "-ss", "4.02"]);
+    expect(videoInput!.slice(videoInput!.lastIndexOf("-i") + 1)).not.toContain("-t");
+    expect(withAudio.slice(withAudio.indexOf("-map"), withAudio.indexOf("-map") + 2)).toEqual(["-map", "1:v:0"]);
+    expect(withAudio.slice(withAudio.lastIndexOf("-map"), withAudio.lastIndexOf("-map") + 2)).toEqual(["-map", "0:a:0"]);
+    // The output bounds the window, since the grid's input cannot.
+    expect(withAudio.slice(withAudio.indexOf("-t", withAudio.indexOf("-vf")), withAudio.indexOf("-t", withAudio.indexOf("-vf")) + 2)).toEqual(["-t", "4.000"]);
+    // Without audio there is one input, the keyframe-seeking one.
+    const silent = buildClipPreviewArgs({ ...base, windowStartSec: 4.02, frameRate, variableClock: true });
+    expect(inputsOf(silent)).toHaveLength(1);
+    expect(silent.slice(silent.indexOf("-map"), silent.indexOf("-map") + 2)).toEqual(["-map", "0:v:0"]);
+    // A constant-rate proxy keeps the one exact input.
+    const constant = buildClipPreviewArgs({ ...base, windowStartSec: 4.02, frameRate, hasAudio: true });
+    expect(inputsOf(constant)).toHaveLength(1);
+    expect(constant).not.toContain("-noaccurate_seek");
   });
   test("an anamorphic source is scaled to its displayed size with square pixels", () => {
     const args = buildClipPreviewArgs({ ...base, squarePixelAspect: 1280 / 360 });
