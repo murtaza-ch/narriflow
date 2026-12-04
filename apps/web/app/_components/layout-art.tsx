@@ -12,6 +12,12 @@ import { useId, type ReactNode } from "react";
  * and dark mode.
  */
 
+/**
+ * A thumbnail's label size. The longest name, ScreenShare, measures 66.4px in Geist Sans medium at 11px, so a tile
+ * must be at least 68px wide to show every name in full (the labels never truncate).
+ */
+export const LAYOUT_LABEL_FONT_PX = 11;
+
 /** What a tile shows: one of four people, a shared screen, or a game. */
 export type LayoutArtContent = { kind: "person"; person: 0 | 1 | 2 | 3 } | { kind: "screen" } | { kind: "game" };
 /** A tile as fractions of the canvas. */
@@ -298,7 +304,7 @@ function SelectableThumb({
           </Box>
         ) : null}
       </Box>
-      <Text fontSize="12px" fontWeight="500" color={selected ? "fg" : "fg.muted"} truncate>
+      <Text fontSize={`${LAYOUT_LABEL_FONT_PX}px`} fontWeight="500" color={selected ? "fg" : "fg.muted"} whiteSpace="nowrap">
         {label}
       </Text>
     </chakra.button>

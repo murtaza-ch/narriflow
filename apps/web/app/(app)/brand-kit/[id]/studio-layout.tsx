@@ -27,8 +27,11 @@ export const FIT_CROP_HINT = "Only applies when AI uses the Fit layout. Choose t
 /** The ratio rows in OpusClip's order: two per line. */
 const RATIOS: readonly ClipAspectRatio[] = ["9:16", "16:9", "1:1", "4:5"];
 
-/** A thumbnail's width per canvas ratio, so the popovers keep one thumbnail height. */
-const THUMB_WIDTH: Record<ClipAspectRatio, string> = { "9:16": "56px", "16:9": "112px", "1:1": "72px", "4:5": "60px" };
+/**
+ * A thumbnail's width per canvas ratio. Only 9:16 offers the long names (ScreenShare, Gameplay), so its tile is
+ * 68px: the width ScreenShare needs at the label size, so every name shows in full.
+ */
+export const THUMB_WIDTH_PX: Record<ClipAspectRatio, number> = { "9:16": 68, "16:9": 112, "1:1": 72, "4:5": 60 };
 
 /** Sets one ratio's Fit crop; the same crop returns the same object. */
 export function withFitCrop(preferences: LayoutPreferences, aspect: ClipAspectRatio, fitCrop: FitCropRatio): LayoutPreferences {
@@ -162,7 +165,7 @@ function RatioRow({ aspect, preference, edit }: { aspect: ClipAspectRatio; prefe
 
 /** One ratio's picker: the layouts AI can use and, while Fit is one of them, Fit's crop ratio. */
 export function LayoutPicker({ aspect, preference, edit }: { aspect: ClipAspectRatio; preference: LayoutPreference; edit: RatioEdit }) {
-  const width = THUMB_WIDTH[aspect];
+  const width = `${THUMB_WIDTH_PX[aspect]}px`;
   return (
     <Stack gap="5">
       <Stack gap="3">
