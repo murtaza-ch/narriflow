@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { brandTemplateSnapshotSchema } from "./brand-template";
 import { logoCenterSchema, logoPositionSchema } from "./logo-position";
+import { layoutPreferencesSchema } from "./scene-layout";
 
 const idSchema = z.string().uuid();
 const fingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/i);
@@ -73,7 +74,16 @@ export const brandProfileSnapshotSchema = z.strictObject({
   approvalRule: brandApprovalRuleSchema,
   style: brandTemplateSnapshotSchema.nullable(),
   audio: brandAudioSnapshotSchema,
+  /** Which layouts AI may use per output ratio; a snapshot frozen before kits had layouts reads as the defaults. */
+  layout: layoutPreferencesSchema,
 });
+
+/**
+ * Layout preferences a create or update may carry. Without the schema's
+ * default: an update that omits it keeps the stored layout (a `.default()`
+ * would survive `.partial()` and reset it on every PATCH).
+ */
+const brandLayoutInputSchema = layoutPreferencesSchema.unwrap();
 
 export const brandProfileCreateSchema = z
   .object({
@@ -82,6 +92,8 @@ export const brandProfileCreateSchema = z
     slug: z.string().trim().min(1).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
     identity: brandVisualIdentitySchema.optional(),
     voice: brandVoiceGuidanceSchema.optional(),
+    /** Omitted: the kit reads as the default layouts until it is edited. */
+    layout: brandLayoutInputSchema.optional(),
     approvalRule: brandApprovalRuleSchema.default("none"),
     defaultTemplateId: idSchema.nullable().optional(),
   })

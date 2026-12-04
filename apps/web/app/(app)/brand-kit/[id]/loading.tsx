@@ -6,7 +6,7 @@ import { Panel } from "../_components/brand-kit-ui";
 /** The breakpoints of `BrandStudio` (`STUDIO_RAIL_QUERY`, `STUDIO_PREVIEW_QUERY`), as CSS so the server-drawn skeleton matches. */
 const RAIL = "@media (min-width: 1440px)";
 const PREVIEW = "@media (min-width: 1280px)";
-const SECTIONS = ["Logo", "Colors", "Looks", "Title", "Intro & outro", "Music", "Fonts", "Voice", "Publishing"];
+const SECTIONS = ["Logo", "Colors", "Looks", "Title", "Layout", "Intro & outro", "Music", "Fonts", "Voice", "Publishing"];
 
 /** The brand studio: header, the section rail (chips on narrower screens), the first sections and the preview. */
 export default function BrandProfileLoading() {

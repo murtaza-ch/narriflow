@@ -3,7 +3,7 @@ import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LAYOUT_KINDS as KINDS } from "@narriflow/validators";
-import { LayoutArt, layoutArtTiles, LayoutThumb } from "./layout-art";
+import { FitCropThumb, LayoutArt, layoutArtTiles, LayoutThumb } from "./layout-art";
 
 const render = (node: React.ReactNode) => renderToStaticMarkup(<ChakraProvider value={system}>{node}</ChakraProvider>);
 
@@ -42,6 +42,16 @@ describe("layout art", () => {
     expect(wide!.height).toBeLessThan(1);
   });
 
+  test("Fit's crop ratio cuts its footage: taller bands at full width, then a centred square", () => {
+    const heights = (["original", "4:3", "1:1"] as const).map((crop) => layoutArtTiles("fit", "9:16", crop)[0]!);
+    expect(heights.map((tile) => tile.width)).toEqual([1, 1, 1]);
+    expect(heights[1]!.height).toBeCloseTo(((90 * 3) / 4) / 160);
+    expect(heights[2]!.height).toBeCloseTo(90 / 160);
+    // On a wide canvas a 4:3 cut keeps its shape inside the backdrop.
+    const [wide] = layoutArtTiles("fit", "16:9", "4:3");
+    expect((wide!.width * 160) / (wide!.height * 90)).toBeCloseTo(4 / 3);
+  });
+
   test("the art renders one tile group per tile", () => {
     for (const kind of KINDS) {
       const markup = render(<LayoutArt kind={kind} />);
@@ -56,6 +66,16 @@ describe("layout art", () => {
     expect(on).toContain(">Split<");
     const off = render(<LayoutThumb kind="split" label="Split" selected={false} onToggle={() => undefined} />);
     expect(off).toContain('aria-pressed="false"');
+    expect(off).not.toContain("data-selected-check");
+  });
+
+  test("a crop ratio thumbnail is a radio that shows its check when chosen", () => {
+    const on = render(<FitCropThumb crop="4:3" label="4:3" selected onSelect={() => undefined} />);
+    expect(on).toContain('role="radio"');
+    expect(on).toContain('aria-checked="true"');
+    expect(on).toContain("data-selected-check");
+    const off = render(<FitCropThumb crop="1:1" label="1:1" selected={false} onSelect={() => undefined} />);
+    expect(off).toContain('aria-checked="false"');
     expect(off).not.toContain("data-selected-check");
   });
 });

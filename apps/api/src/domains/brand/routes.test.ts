@@ -3,6 +3,7 @@ import type { AppUser, WorkspaceActorContext } from "@narriflow/auth";
 import { BrandProfileConflictError, BrandProfileNotFoundError } from "@narriflow/services/brand-profile.service";
 import { BrandTemplateConflictError } from "@narriflow/services/brand-template.service";
 import { GeneratedMediaJobError } from "@narriflow/services/generated-media";
+import { DEFAULT_LAYOUT_PREFERENCES } from "@narriflow/validators";
 import { Hono } from "hono";
 import {
   installRequestPolicy,
@@ -50,6 +51,7 @@ const profile = {
   identity: {},
   voice: {},
   approvalRule: "none" as const,
+  layout: DEFAULT_LAYOUT_PREFERENCES,
   defaultTemplateId: null,
   defaultIntroSceneTemplateId: null,
   defaultOutroSceneTemplateId: null,
@@ -370,6 +372,22 @@ describe("literal paths and input", () => {
       revision: 3,
       replacementProfileId: TEMPLATE_ID,
     });
+  });
+
+  test("a profile PATCH carries the kit's layouts per ratio and refuses a layout the ratio does not offer", async () => {
+    const { services, request } = harness();
+    const layout = { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["fill", "split", "gameplay"], fitCrop: "4:3" } };
+    const saved = await request(`/brand-profiles/${PROFILE_ID}`, { method: "PATCH", json: { revision: 3, layout } });
+    expect(saved.status).toBe(200);
+    expect(services.profiles!.update).toHaveBeenCalledWith(expect.anything(), PROFILE_ID, { revision: 3, layout });
+    expect(((await saved.json()) as { layout: unknown }).layout).toEqual(DEFAULT_LAYOUT_PREFERENCES);
+
+    services.profiles!.update!.mockClear();
+    const wideSplit = { ...DEFAULT_LAYOUT_PREFERENCES, "16:9": { layouts: ["split"], fitCrop: "original" } };
+    expect((await request(`/brand-profiles/${PROFILE_ID}`, { method: "PATCH", json: { revision: 3, layout: wideSplit } })).status).toBe(400);
+    const noLayout = { ...DEFAULT_LAYOUT_PREFERENCES, "4:5": { layouts: [], fitCrop: "original" } };
+    expect((await request(`/brand-profiles/${PROFILE_ID}`, { method: "PATCH", json: { revision: 3, layout: noLayout } })).status).toBe(400);
+    expect(services.profiles!.update).not.toHaveBeenCalled();
   });
 
   test("a stale profile revision is the service's conflict, in the common envelope", async () => {

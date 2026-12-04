@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DEFAULT_CAPTION_PRESET, type BrandVisualIdentity } from "@narriflow/validators";
+import { DEFAULT_CAPTION_PRESET, DEFAULT_LAYOUT_PREFERENCES, type BrandVisualIdentity, type LayoutPreferences } from "@narriflow/validators";
 
 // Every export the app imports from next/navigation: module mocks are shared across test files.
 let search = new URLSearchParams();
@@ -19,6 +19,7 @@ const { StubBrandApi } = await import("../_components/brand-api.test-support");
 const { ProfileEditorProvider } = await import("../_components/profile-editor");
 const { BrandStudio } = await import("./profile-screen");
 const { BrandLookPreview } = await import("../_components/brand-look-preview");
+const { FIT_CROP_HINT, LAYOUTS_AI_CAN_USE_HINT, LAYOUT_SECTION_COPY, LayoutPicker, withFitCrop } = await import("./studio-layout");
 
 type StudioProps = Parameters<typeof BrandStudio>[0];
 
@@ -55,9 +56,10 @@ type Overrides = {
   defaultScenes?: Requirement | null;
   audio?: { id: string; title: string; kind: string; position: number; durationSec: number }[];
   assets?: unknown[];
+  layout?: LayoutPreferences;
 };
 
-function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null, scenes = [], defaultIntro = null, defaultScenes = null, audio = [], assets = [] }: Overrides = {}): StudioProps["detail"] {
+function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null, scenes = [], defaultIntro = null, defaultScenes = null, audio = [], assets = [], layout = DEFAULT_LAYOUT_PREFERENCES }: Overrides = {}): StudioProps["detail"] {
   const editor = role === "editor";
   return {
     profile: {
@@ -69,6 +71,7 @@ function detail(role: "editor" | "viewer", { looks = true, isDefault = true, cre
       logoUrl: "https://assets.test/logo.png",
       voice: { audience: "", tone: ["warm"], preferredTerms: [], blockedTerms: [], hashtagGuidance: "" },
       approvalRule: "none",
+      layout,
       defaultTemplateId: looks ? "t1" : null,
       defaultIntroSceneTemplateId: defaultIntro,
       defaultOutroSceneTemplateId: null,
@@ -107,7 +110,7 @@ function render(role: "editor" | "viewer", overrides: Overrides = {}) {
 describe("the brand studio", () => {
   test("one page holds every section, in order, with no tab switching", () => {
     const html = render("editor");
-    const ids = ["logo", "colors", "looks", "title", "intro-outro", "music", "fonts", "voice", "publishing"];
+    const ids = ["logo", "colors", "looks", "title", "layout", "intro-outro", "music", "fonts", "voice", "publishing"];
     const positions = ids.map((id) => html.indexOf(`id="brand-${id}"`));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -132,8 +135,8 @@ describe("the brand studio", () => {
   });
 
   test("progress counts the sections with real content", () => {
-    // Logo, colours, looks, title (on by default), voice and publishing.
-    expect(render("editor")).toContain("6 of 9");
+    // Logo, colours, looks, title (on by default), layout, voice and publishing.
+    expect(render("editor")).toContain("7 of 10");
   });
 
   test("on a narrow screen the preview is a strip above the sections that opens on tap", () => {
@@ -405,5 +408,66 @@ describe("the Fonts section", () => {
     expect(fonts).toContain("come first in the look editor");
     expect(fonts).toContain("Upload font");
     expect(fonts).not.toContain("System typography");
+  });
+});
+
+describe("the Layout section", () => {
+  /** The Layout section's markup, up to the Intro & outro section. */
+  const layoutOf = (html: string) => html.slice(html.indexOf('id="brand-layout"'), html.indexOf('id="brand-intro-outro"'));
+  const renderPicker = (aspect: "9:16" | "16:9", preference: LayoutPreferences["9:16"]) =>
+    renderToStaticMarkup(
+      <ChakraProvider value={system}>
+        <LayoutPicker aspect={aspect} preference={preference} edit={{ toggle: () => {}, crop: () => {} }} />
+      </ChakraProvider>,
+    );
+
+  test("an editor gets four ratio rows, each opening its picker from the summary of its layouts", () => {
+    const section = layoutOf(render("editor", { layout: { ...DEFAULT_LAYOUT_PREFERENCES, "4:5": { layouts: ["fit"], fitCrop: "4:3" } } }));
+    expect(section).toContain(">Layout<");
+    expect(section).toContain(LAYOUT_SECTION_COPY);
+    expect(section.match(/data-layout-ratio="/g)).toHaveLength(4);
+    expect(section).toContain('aria-label="9:16 layouts: Fill, Fit, Split"');
+    expect(section).toContain('aria-label="16:9 layouts: Fill, Fit"');
+    expect(section).toContain('aria-label="1:1 layouts: Fill, Fit"');
+    expect(section).toContain('aria-label="4:5 layouts: Fit"');
+    expect(section).toContain('aria-haspopup="dialog"');
+  });
+
+  test("a viewer reads the summaries with no picker to open", () => {
+    const section = layoutOf(render("viewer"));
+    expect(section.match(/data-layout-ratio="/g)).toHaveLength(4);
+    expect(section).toContain(">Fill, Fit, Split<");
+    expect(section).not.toContain("aria-haspopup");
+  });
+
+  test("9:16 offers all seven layouts and three Fit crops while Fit is selected", () => {
+    const html = renderPicker("9:16", { layouts: ["fill", "fit", "split"], fitCrop: "4:3" });
+    expect(html).toContain(">Layouts AI can use<");
+    expect(html).toContain(`aria-label="${LAYOUTS_AI_CAN_USE_HINT}"`);
+    for (const label of ["Fill", "Fit", "Split", "Three", "Four", "ScreenShare", "Gameplay"]) expect(html).toContain(`>${label}<`);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(3);
+    expect(html.match(/aria-pressed="false"/g)).toHaveLength(4);
+    expect(html).toContain(">Fit layout: Crop ratio<");
+    expect(html).toContain(`aria-label="${FIT_CROP_HINT}"`);
+    expect(html.match(/role="radio"/g)).toHaveLength(3);
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+  });
+
+  test("other ratios offer Fill and Fit with two crops; without Fit the crop row is hidden", () => {
+    const wide = renderPicker("16:9", { layouts: ["fill", "fit"], fitCrop: "original" });
+    expect(wide).not.toContain(">Split<");
+    expect(wide.match(/aria-pressed=/g)).toHaveLength(2);
+    expect(wide.match(/role="radio"/g)).toHaveLength(2);
+    expect(wide).not.toContain(">1:1<");
+    const fillOnly = renderPicker("16:9", { layouts: ["fill"], fitCrop: "4:3" });
+    expect(fillOnly).not.toContain("Fit layout: Crop ratio");
+    expect(fillOnly).not.toContain('role="radio"');
+  });
+
+  test("choosing a crop changes only that ratio and keeps it while Fit is off", () => {
+    const next = withFitCrop(DEFAULT_LAYOUT_PREFERENCES, "9:16", "1:1");
+    expect(next["9:16"]).toEqual({ layouts: ["fill", "fit", "split"], fitCrop: "1:1" });
+    expect(next["16:9"]).toBe(DEFAULT_LAYOUT_PREFERENCES["16:9"]);
+    expect(withFitCrop(next, "9:16", "1:1")).toBe(next);
   });
 });

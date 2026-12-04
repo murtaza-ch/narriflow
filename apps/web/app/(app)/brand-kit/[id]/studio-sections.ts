@@ -6,6 +6,7 @@ export const STUDIO_SECTIONS = [
   { id: "colors", label: "Colors" },
   { id: "looks", label: "Looks" },
   { id: "title", label: "Title" },
+  { id: "layout", label: "Layout" },
   { id: "intro-outro", label: "Intro & outro" },
   { id: "music", label: "Music" },
   { id: "fonts", label: "Fonts" },
@@ -48,8 +49,9 @@ export interface StudioProgressInput {
 }
 
 /**
- * Which sections have real content. Colors and Publishing always hold a
- * choice (a palette, a publishing rule), so they always count as done.
+ * Which sections have real content. Colors, Layout and Publishing always hold
+ * a choice (a palette, the layouts AI can use, a publishing rule), so they
+ * always count as done.
  */
 export function studioSectionsDone(input: StudioProgressInput): Record<StudioSectionId, boolean> {
   const { voice } = input;
@@ -58,6 +60,7 @@ export function studioSectionsDone(input: StudioProgressInput): Record<StudioSec
     colors: true,
     looks: input.defaultLook !== null,
     title: input.defaultLook !== null && brandTitleOrDefault(input.defaultLook.title).enabled,
+    layout: true,
     "intro-outro": Boolean(input.defaultIntroSceneTemplateId || input.defaultOutroSceneTemplateId),
     music: input.audio.some((track) => track.kind === "music"),
     fonts: input.fonts.length > 0,
@@ -70,8 +73,8 @@ const counted = (count: number, word: string) => `${count} ${count === 1 ? word 
 
 /**
  * One line of what a brand has set, from the same rules as the studio rail:
- * "Logo · 2 looks · Intro · Music". Colors and Publishing always hold a
- * choice, so they are left out.
+ * "Logo · 2 looks · Intro · Music". Colors, Layout and Publishing always
+ * hold a choice, so they are left out.
  */
 export function studioSetSummary(input: StudioProgressInput & { lookCount: number }): string {
   const done = studioSectionsDone(input);

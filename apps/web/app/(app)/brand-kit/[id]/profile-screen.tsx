@@ -22,6 +22,7 @@ import { ProfileFontRoles } from "../_components/profile-font-roles";
 import { ProfileLogoPanel } from "../_components/profile-logo";
 import BrandProfileLoading from "./loading";
 import { StudioHeader } from "./studio-header";
+import { LayoutSection } from "./studio-layout";
 import { IntroOutroSection } from "./studio-scenes";
 import { LookSaveBar, LooksSection, TitleSection, useStudioLooks } from "./studio-looks";
 import { StudioChips, StudioRail, scrollToStudioSection, useCurrentStudioSection } from "./studio-rail";
@@ -169,6 +170,9 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
           </StudioSection>
           <StudioSection id="title">
             <TitleSection ctl={looks} />
+          </StudioSection>
+          <StudioSection id="layout">
+            <LayoutSection layout={profile.layout} access={editAccess} />
           </StudioSection>
           <StudioSection id="intro-outro">
             <IntroOutroSection detail={detail} />

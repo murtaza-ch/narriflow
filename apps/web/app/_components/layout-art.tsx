@@ -2,8 +2,8 @@
 
 import { Box, chakra, Text } from "@chakra-ui/react";
 import { Check } from "lucide-react";
-import type { ClipAspectRatio, LayoutKind } from "@narriflow/validators";
-import { useId } from "react";
+import type { ClipAspectRatio, FitCropRatio, LayoutKind } from "@narriflow/validators";
+import { useId, type ReactNode } from "react";
 
 /**
  * Thumbnails for the seven layouts (Fill, Fit, Split, Three, Four, ScreenShare, Gameplay), modelled on OpusClip's
@@ -24,21 +24,26 @@ const ASPECT_BOX: Record<ClipAspectRatio, { width: number; height: number }> = {
   "4:5": { width: 96, height: 120 },
 };
 
+/** The footage's shape in Fit's tile: Original draws a 16:9 source. */
+const FIT_CROP_SHAPE: Record<FitCropRatio, number> = { original: 16 / 9, "4:3": 4 / 3, "1:1": 1 };
+
 const person = (index: 0 | 1 | 2 | 3): LayoutArtContent => ({ kind: "person", person: index });
 const tile = (x: number, y: number, width: number, height: number, content: LayoutArtContent): LayoutArtTile => ({ x, y, width, height, content });
 
 /**
- * The tiles a layout draws, in tile order (fable-advice.md §2.3, on a portrait canvas). Fit's tile is a 16:9 source
- * at full width, centred; on a wide canvas it keeps 16:9 and shrinks so the backdrop still shows around it.
+ * The tiles a layout draws, in tile order (fable-advice.md §2.3, on a portrait canvas). Fit's tile is the source cut
+ * to `fitCrop` (Original is 16:9) at full width, centred; when that would cover most of the canvas it keeps its
+ * shape and shrinks so the backdrop still shows around it.
  */
-export function layoutArtTiles(kind: LayoutKind, aspect: ClipAspectRatio = "9:16"): LayoutArtTile[] {
+export function layoutArtTiles(kind: LayoutKind, aspect: ClipAspectRatio = "9:16", fitCrop: FitCropRatio = "original"): LayoutArtTile[] {
   switch (kind) {
     case "fill":
       return [tile(0, 0, 1, 1, person(0))];
     case "fit": {
       const box = ASPECT_BOX[aspect];
-      const height = Math.min((box.width * 9) / 16, box.height * 0.7);
-      const width = (height * 16) / 9;
+      const shape = FIT_CROP_SHAPE[fitCrop];
+      const height = Math.min(box.width / shape, box.height * 0.7);
+      const width = height * shape;
       return [tile((1 - width / box.width) / 2, (1 - height / box.height) / 2, width / box.width, height / box.height, person(0))];
     }
     case "split":
@@ -123,11 +128,11 @@ function Game({ x, y, width, height, id }: { x: number; y: number; width: number
   );
 }
 
-/** A layout's art, filling its box at the canvas ratio. */
-export function LayoutArt({ kind, aspect = "9:16" }: { kind: LayoutKind; aspect?: ClipAspectRatio }) {
+/** A layout's art, filling its box at the canvas ratio; Fit draws its footage cut to `fitCrop`. */
+export function LayoutArt({ kind, aspect = "9:16", fitCrop = "original" }: { kind: LayoutKind; aspect?: ClipAspectRatio; fitCrop?: FitCropRatio }) {
   const id = useId().replace(/:/g, "");
   const box = ASPECT_BOX[aspect];
-  const tiles = layoutArtTiles(kind, aspect).map((entry) => ({
+  const tiles = layoutArtTiles(kind, aspect, fitCrop).map((entry) => ({
     ...entry,
     x: entry.x * box.width,
     y: entry.y * box.height,
@@ -201,6 +206,53 @@ export function LayoutThumb({
   selected: boolean;
   onToggle: () => void;
 }) {
+  return (
+    <SelectableThumb aspect={aspect} label={label} selected={selected} aria-pressed={selected} onClick={onToggle}>
+      <LayoutArt kind={kind} aspect={aspect} />
+    </SelectableThumb>
+  );
+}
+
+/**
+ * One choice of Fit's crop ratio: the Fit art with its footage cut to `crop`. A radio inside a `radiogroup`, since
+ * exactly one crop ratio is chosen.
+ */
+export function FitCropThumb({
+  crop,
+  label,
+  aspect = "9:16",
+  selected,
+  onSelect,
+}: {
+  crop: FitCropRatio;
+  label: string;
+  aspect?: ClipAspectRatio;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <SelectableThumb aspect={aspect} label={label} selected={selected} role="radio" aria-checked={selected} onClick={onSelect}>
+      <LayoutArt kind="fit" aspect={aspect} fitCrop={crop} />
+    </SelectableThumb>
+  );
+}
+
+function SelectableThumb({
+  aspect,
+  label,
+  selected,
+  children,
+  ...button
+}: {
+  aspect: ClipAspectRatio;
+  label: string;
+  selected: boolean;
+  children: ReactNode;
+  onClick: () => void;
+  role?: "radio";
+  "aria-pressed"?: boolean;
+  "aria-checked"?: boolean;
+}) {
   const box = ASPECT_BOX[aspect];
   return (
     <chakra.button
@@ -209,13 +261,13 @@ export function LayoutThumb({
       flexDirection="column"
       alignItems="stretch"
       gap="1.5"
+      w="full"
       minW="0"
       cursor="pointer"
       textAlign="center"
       borderRadius="l2"
-      aria-pressed={selected}
-      onClick={onToggle}
       _focusVisible={{ outline: "2px solid", outlineColor: "accent.solid", outlineOffset: "2px" }}
+      {...button}
     >
       <Box
         position="relative"
@@ -227,7 +279,7 @@ export function LayoutThumb({
         outlineOffset="2px"
         transition="outline-color 150ms ease"
       >
-        <LayoutArt kind={kind} aspect={aspect} />
+        {children}
         {selected ? (
           <Box
             position="absolute"

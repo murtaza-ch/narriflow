@@ -13,6 +13,7 @@ import {
   brandProfileUpdateSchema,
   brandVisualIdentitySchema,
   brandVoiceGuidanceSchema,
+  layoutPreferencesSchema,
   presignBrandLogoSchema,
   resolvePricingTier,
   type BrandAudioSnapshot,
@@ -78,7 +79,7 @@ export interface BrandProfileUsage {
 
 type SnapshotProfile = Pick<
   BrandProfile,
-  "id" | "name" | "revision" | "visualIdentity" | "voiceGuidance" | "approvalRule"
+  "id" | "name" | "revision" | "visualIdentity" | "voiceGuidance" | "approvalRule" | "layoutPreferences"
 > | {
   id: string;
   name: string;
@@ -86,7 +87,13 @@ type SnapshotProfile = Pick<
   visualIdentity: unknown;
   voiceGuidance: unknown;
   approvalRule: string;
+  layoutPreferences?: unknown;
 };
+
+/** The kit's layout preferences; a profile never edited (null) reads as the defaults. */
+export function brandLayoutPreferences(stored: unknown) {
+  return layoutPreferencesSchema.parse(stored ?? undefined);
+}
 
 type SnapshotTemplate = BrandTemplateSnapshotSource;
 
@@ -138,6 +145,7 @@ export function buildBrandProfileSnapshot(
     approvalRule: profile.approvalRule,
     style: effectiveBrandStyle(template, identity.logo),
     audio,
+    layout: brandLayoutPreferences(profile.layoutPreferences),
   };
 }
 
@@ -415,6 +423,7 @@ async function toAggregate(profile: ProfileAggregate, options: { signAccess?: bo
     logoUrl: identity.logo ? await accessUrlOf(identity.logo.storageKey) : null,
     voice: brandVoiceGuidanceSchema.parse(profile.voiceGuidance),
     approvalRule: profile.approvalRule as "none" | "approval_required",
+    layout: brandLayoutPreferences(profile.layoutPreferences),
     defaultTemplateId: profile.defaultTemplateId,
     defaultIntroSceneTemplateId: profile.defaultIntroSceneTemplateId,
     defaultOutroSceneTemplateId: profile.defaultOutroSceneTemplateId,
@@ -660,6 +669,7 @@ export class BrandProfileService {
             visualIdentity: identity as Prisma.InputJsonValue,
             voiceGuidance: (parsed.voice ?? brandVoiceGuidanceSchema.parse({})) as Prisma.InputJsonValue,
             approvalRule: parsed.approvalRule,
+            ...(parsed.layout ? { layoutPreferences: parsed.layout as Prisma.InputJsonValue } : {}),
             defaultTemplateId: template?.id ?? null,
           },
         });
@@ -747,6 +757,7 @@ export class BrandProfileService {
     if (identity !== undefined) data.visualIdentity = identity as Prisma.InputJsonValue;
     if (parsed.voice !== undefined) data.voiceGuidance = parsed.voice as Prisma.InputJsonValue;
     if (parsed.approvalRule !== undefined) data.approvalRule = parsed.approvalRule;
+    if (parsed.layout !== undefined) data.layoutPreferences = parsed.layout as Prisma.InputJsonValue;
     if (parsed.defaultTemplateId !== undefined) {
       if (parsed.defaultTemplateId) {
         const membership = await prisma.brandProfileTemplate.findFirst({

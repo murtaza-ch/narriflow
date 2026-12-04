@@ -2391,6 +2391,8 @@ model BrandProfile {
   visualIdentity              Json
   voiceGuidance               Json
   approvalRule                String    @default("none")
+  /// Layouts AI may use per output ratio (`layoutPreferencesSchema`); null reads as the defaults.
+  layoutPreferences           Json?
   defaultTemplateId           String?   @db.Uuid
   defaultIntroSceneTemplateId String?   @db.Uuid
   defaultOutroSceneTemplateId String?   @db.Uuid

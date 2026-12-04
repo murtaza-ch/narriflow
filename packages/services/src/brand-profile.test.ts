@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { brandProfileSnapshotSchema, brandTemplateSnapshotSchema, DEFAULT_CAPTION_PRESET, type BrandLogo } from "@narriflow/validators";
+import { brandProfileSnapshotSchema, brandTemplateSnapshotSchema, DEFAULT_CAPTION_PRESET, DEFAULT_LAYOUT_PREFERENCES, type BrandLogo } from "@narriflow/validators";
 import { PENDING_UPLOADS_PREFIX, type BrandActorScope } from "./brand-ownership";
 import {
   BrandProfileLogoError,
@@ -92,6 +92,39 @@ describe("Brand Profile audio snapshot", () => {
     const { audio: _omitted, ...withoutAudio } = snapshot;
     expect(brandProfileSnapshotSchema.safeParse(withoutAudio).success).toBe(false);
     expect(buildBrandProfileSnapshot(profile, template, brandAudioSnapshot([])).audio).toEqual({ music: [], sfx: [] });
+  });
+});
+
+describe("Brand Profile layout", () => {
+  const portraitSplitOnly = { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["split"], fitCrop: "1:1" } };
+
+  test("a kit never edited freezes the default layouts; an edited one freezes its own", () => {
+    expect(buildBrandProfileSnapshot({ ...profile, layoutPreferences: null }, template, brandAudioSnapshot([])).layout).toEqual(DEFAULT_LAYOUT_PREFERENCES);
+    const snapshot = buildBrandProfileSnapshot({ ...profile, layoutPreferences: portraitSplitOnly }, template, brandAudioSnapshot([]));
+    expect(brandProfileSnapshotSchema.parse(JSON.parse(JSON.stringify(snapshot))).layout).toEqual(portraitSplitOnly);
+  });
+
+  test("a PATCH writes the layout only when it sends one", async () => {
+    const writes: Array<{ data: Record<string, unknown> }> = [];
+    const service = new BrandProfileService();
+    Object.assign(service as unknown as Record<string, unknown>, {
+      requirePrisma: () => ({
+        brandProfile: {
+          findFirst: async () => ({ visualIdentity: {}, approvalRule: "none" }),
+          updateMany: async (input: { data: Record<string, unknown> }) => {
+            writes.push(input);
+            return { count: 1 };
+          },
+        },
+      }),
+      get: async () => ({ id: profile.id }),
+    });
+    await service.update(scope, profile.id, { revision: 3, name: "Renamed" });
+    await service.update(scope, profile.id, { revision: 4, layout: portraitSplitOnly });
+    expect(writes[0]!.data).not.toHaveProperty("layoutPreferences");
+    expect(writes[1]!.data.layoutPreferences).toEqual(portraitSplitOnly);
+    // A layout edit is brand work, not cleanup: a plan without brand kits cannot make it.
+    await expect(service.update({ ...scope, pricingTier: "free" }, profile.id, { revision: 5, layout: portraitSplitOnly })).rejects.toMatchObject({ code: "plan_feature_required" });
   });
 });
 

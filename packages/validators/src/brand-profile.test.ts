@@ -15,6 +15,7 @@ import {
   visualAssetFinalizeSchema,
   visualAssetUploadSchema,
 } from "./brand-profile";
+import { DEFAULT_LAYOUT_PREFERENCES } from "./scene-layout";
 
 const fingerprint = "a".repeat(64);
 
@@ -137,5 +138,35 @@ describe("Brand Profile contracts", () => {
         profileId: "not-a-profile-id",
       }),
     ).toThrow();
+  });
+
+  test("a profile update keeps the stored layout unless it sends one", () => {
+    expect(brandProfileUpdateSchema.parse({ revision: 2, name: "Acme" })).not.toHaveProperty("layout");
+    expect(brandProfileCreateSchema.parse({ name: "Acme" })).not.toHaveProperty("layout");
+    const layout = { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["split", "fill"], fitCrop: "1:1" } };
+    expect(brandProfileUpdateSchema.parse({ revision: 2, layout }).layout?.["9:16"]).toEqual({ layouts: ["split", "fill"], fitCrop: "1:1" });
+  });
+
+  test("a profile layout must be offered for its ratio and keep one layout", () => {
+    const withRow = (row: unknown) => ({ revision: 2, layout: { ...DEFAULT_LAYOUT_PREFERENCES, "16:9": row } });
+    expect(brandProfileUpdateSchema.safeParse(withRow({ layouts: ["split"], fitCrop: "original" })).success).toBe(false);
+    expect(brandProfileUpdateSchema.safeParse(withRow({ layouts: [], fitCrop: "original" })).success).toBe(false);
+    expect(brandProfileUpdateSchema.safeParse(withRow({ layouts: ["fit"], fitCrop: "1:1" })).success).toBe(false);
+    expect(brandProfileUpdateSchema.safeParse(withRow({ layouts: ["fit"], fitCrop: "4:3" })).success).toBe(true);
+  });
+
+  test("a snapshot frozen before kits had layouts reads as the default layouts", () => {
+    const snapshot = {
+      version: 1,
+      profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db",
+      profileRevision: 2,
+      name: "Acme",
+      identity: {},
+      voice: {},
+      approvalRule: "none",
+      style: null,
+      audio: { music: [], sfx: [] },
+    };
+    expect(brandProfileSnapshotSchema.parse(snapshot).layout).toEqual(DEFAULT_LAYOUT_PREFERENCES);
   });
 });

@@ -16,8 +16,8 @@ const doneIds = (input: StudioProgressInput) =>
   Object.entries(studioSectionsDone(input)).filter(([, done]) => done).map(([id]) => id);
 
 describe("brand studio sections", () => {
-  test("nine sections in page order", () => {
-    expect(STUDIO_SECTIONS.map((section) => section.label)).toEqual(["Logo", "Colors", "Looks", "Title", "Intro & outro", "Music", "Fonts", "Voice", "Publishing"]);
+  test("ten sections in page order", () => {
+    expect(STUDIO_SECTIONS.map((section) => section.label)).toEqual(["Logo", "Colors", "Looks", "Title", "Layout", "Intro & outro", "Music", "Fonts", "Voice", "Publishing"]);
   });
 
   test("old tab values keep scrolling to where their content went", () => {
@@ -32,7 +32,7 @@ describe("brand studio sections", () => {
   });
 
   test("a new brand has only the sections that always hold a choice", () => {
-    expect(doneIds(empty)).toEqual(["colors", "publishing"]);
+    expect(doneIds(empty)).toEqual(["colors", "layout", "publishing"]);
   });
 
   test("each section is done once it has real content", () => {
@@ -45,7 +45,7 @@ describe("brand studio sections", () => {
       fonts: [{}],
       voice: { ...empty.voice, tone: ["warm"] },
     };
-    expect(doneIds(full)).toHaveLength(9);
+    expect(doneIds(full)).toHaveLength(10);
   });
 
   test("a title that is off, sound effects alone and blank voice text do not count", () => {
