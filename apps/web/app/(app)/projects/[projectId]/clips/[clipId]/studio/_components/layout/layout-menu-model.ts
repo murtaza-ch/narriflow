@@ -29,8 +29,8 @@ export interface LayoutTrackScene {
   /** The plan's layout and who chose it; null for an inserted scene. */
   readonly layout: CompositionSceneLayout | null;
   /**
-   * The whole layout scene in edited time before inserted scenes, which is what a scene edit covers. An
-   * inserted scene splits a layout scene into slices; every slice carries the whole scene's range.
+   * The whole layout scene in edited time before inserted scenes, which is what a scene edit covers. B-roll and
+   * inserted scenes split a layout scene into slices; every slice carries the whole scene's range.
    */
   readonly editRange: { readonly startSec: number; readonly endSec: number } | null;
 }
@@ -45,31 +45,31 @@ export interface LayoutTrack {
   readonly scenes: readonly LayoutTrackScene[];
 }
 
-const INSERT_SLICE = ":insert-slice:";
-
-/** The layout track of one plan target. Slices of one layout scene share its id prefix and its edit range. */
+/**
+ * The layout track of one plan target. Every slice of a layout scene carries the scene's whole range
+ * (`layout.range`), which is what an edit writes. Slices that touch on the clock (B-roll splits one) are one entry; an
+ * inserted scene between two slices keeps them apart.
+ */
 export function layoutTrackScenes(scenes: readonly CompositionScene[]): LayoutTrackScene[] {
-  const ranges = new Map<string, { startSec: number; endSec: number }>();
-  const baseIdOf = (id: string) => id.split(INSERT_SLICE)[0]!;
+  const track: LayoutTrackScene[] = [];
   for (const scene of scenes) {
-    if (!scene.layout) continue;
-    const range = scene.sourceRange ?? { startSec: scene.startSec, endSec: scene.endSec };
-    const baseId = baseIdOf(scene.id);
-    const known = ranges.get(baseId);
-    ranges.set(
-      baseId,
-      known
-        ? { startSec: Math.min(known.startSec, range.startSec), endSec: Math.max(known.endSec, range.endSec) }
-        : { startSec: range.startSec, endSec: range.endSec },
-    );
+    const layout = scene.layout ?? null;
+    const editRange = layout ? { startSec: layout.range.startSec, endSec: layout.range.endSec } : null;
+    const last = track[track.length - 1];
+    if (
+      last?.layout &&
+      last.editRange &&
+      editRange &&
+      last.editRange.startSec === editRange.startSec &&
+      last.editRange.endSec === editRange.endSec &&
+      Math.abs(last.endSec - scene.startSec) < 1e-6
+    ) {
+      track[track.length - 1] = { ...last, endSec: scene.endSec };
+      continue;
+    }
+    track.push({ id: scene.id, startSec: scene.startSec, endSec: scene.endSec, layout, editRange });
   }
-  return scenes.map((scene) => ({
-    id: scene.id,
-    startSec: scene.startSec,
-    endSec: scene.endSec,
-    layout: scene.layout ?? null,
-    editRange: scene.layout ? (ranges.get(baseIdOf(scene.id)) ?? null) : null,
-  }));
+  return track;
 }
 
 /** Index of the scene at `timeSec` (the last scene owns the clip's end), or -1. */
@@ -113,9 +113,20 @@ export function layoutTriggerLabel(scene: LayoutTrackScene | null, evidenceStatu
   return scene?.layout ? `Layout: ${LAYOUT_KIND_LABELS[scene.layout.kind]}` : "Layout";
 }
 
-/** Whether the Current layout list can change this scene: a source scene whose layouts came from evidence (or its failure). */
+/**
+ * Whether the Current layout list can change this scene: a source scene whose layouts came from evidence. Without
+ * usable evidence (still analysing, failed, or a poll that gave up) the plan is one Fill scene that ignores every pin,
+ * so an edit would be saved with no effect.
+ */
 export function canChangeSceneLayout(scene: LayoutTrackScene | null, evidenceStatus: LayoutEvidenceStatus): boolean {
-  return evidenceStatus !== "pending" && Boolean(scene?.layout && scene.editRange);
+  return evidenceStatus === "available" && Boolean(scene?.layout && scene.editRange);
+}
+
+/** What the Current layout group says in place of its list when `canChangeSceneLayout` is false. */
+export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus): string {
+  if (evidenceStatus === "pending") return "Finding the best layout for each scene. You can pick one once this finishes.";
+  if (evidenceStatus === "failed") return "Layout analysis isn't available for this clip, so it uses Fill.";
+  return "Move the playhead onto your video to change its layout.";
 }
 
 export type ApplySceneLayoutResult = StudioLayout | "limit" | null;

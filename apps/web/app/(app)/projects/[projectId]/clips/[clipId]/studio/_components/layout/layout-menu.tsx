@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import { Box, Flex, Menu, Portal, Text } from "@chakra-ui/react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -11,7 +11,6 @@ import {
   type LayoutKind,
   layoutKindsForAspect,
   type StudioLayout,
-  studioLayoutEqual,
 } from "@narriflow/validators";
 import {
   Cast,
@@ -33,6 +32,7 @@ import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL }
 import {
   applySceneLayout,
   canChangeSceneLayout,
+  currentLayoutNote,
   layoutSceneAt,
   layoutTriggerLabel,
   setFitCrop,
@@ -60,11 +60,7 @@ const SCENE_HINT = "Change the layout for the selected scene";
  * Fit's crop ratio. Changing the global set resets the ratio's scene edits in one undoable step.
  */
 export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; timeSec: number }) {
-  const { studioEdits, setStudioEdits, handleUndo } = useStudio("studioEdits", "setStudioEdits", "handleUndo");
-  const latestLayout = useRef(studioEdits.layout);
-  useEffect(() => {
-    latestLayout.current = studioEdits.layout;
-  }, [studioEdits.layout]);
+  const { studioEdits, setStudioEdits, latestHistoryStep, undoHistoryStep } = useStudio("studioEdits", "setStudioEdits", "latestHistoryStep", "undoHistoryStep");
 
   if (!track) return null;
   const { aspect, evidenceStatus } = track;
@@ -99,17 +95,13 @@ export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; time
   const toggleGlobal = (kind: LayoutKind) => {
     const result = toggleAllowedLayout(studioEdits.layout, aspect, kind);
     if (!result || !write(result.layout) || !result.reset) return;
+    // The toast undoes this reset's own history step, and does nothing once any later edit, undo or redo happened.
+    const resetStep = latestHistoryStep();
     toaster.create({
       type: "info",
       duration: 8000,
       title: LAYOUT_RESET_NOTE,
-      action: {
-        label: "Undo",
-        // Undo only while the reset is still the latest edit, so it never undoes something newer.
-        onClick: () => {
-          if (studioLayoutEqual(latestLayout.current, result.layout)) handleUndo();
-        },
-      },
+      action: { label: "Undo", onClick: () => undoHistoryStep(resetStep) },
     });
   };
 
@@ -243,9 +235,7 @@ export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; time
                 })
               ) : (
                 <Text px="2.5" pb="2" pt="0.5" maxW="240px" fontSize="13px" color="studio.fgSubtle">
-                  {evidenceStatus === "pending"
-                    ? "Finding the best layout for each scene. You can pick one once this finishes."
-                    : "Move the playhead onto your video to change its layout."}
+                  {currentLayoutNote(evidenceStatus)}
                 </Text>
               )}
             </Menu.ItemGroup>

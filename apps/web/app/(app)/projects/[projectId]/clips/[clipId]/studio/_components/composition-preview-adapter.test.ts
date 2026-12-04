@@ -649,7 +649,7 @@ describe("composition preview adapter", () => {
       sceneStartSec: 0,
       sceneEndSec: 6,
       sourceRange: null,
-      layout: { kind: "fill", source: "ai", editId: null },
+      layout: { kind: "fill", source: "ai", editId: null, range: { startSec: 0, endSec: 6 } },
       layers: [
         {
           id: "layer:source:9:16:0:0",

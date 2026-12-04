@@ -93,7 +93,7 @@ import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
 import { keyBelongsToTarget } from "./studio-shortcut-target";
-import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type IntentReceipt, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
+import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
 import { DraftRecoveryDialog } from "./draft-recovery-dialog";
@@ -719,6 +719,10 @@ interface StudioFields extends StudioState {
   reportCaptionLayers: (layers: readonly CompositionCaptionVisualLayer[], sceneCuts?: readonly { readonly startSec: number; readonly endSec: number }[]) => void;
   compositionPlanQaFixture: CompositionPlanQaFixture | null;
   handleUndo: () => void;
+  /** The newest undoable step now (see `HistoryStep`). */
+  latestHistoryStep: () => HistoryStep;
+  /** Undoes `step` only while it is still the newest step: later edits make this do nothing. */
+  undoHistoryStep: (step: HistoryStep) => void;
   handleRedo: () => void;
   handleReset: () => void;
   /** In-studio trim (vizard-parity.md Phase B step 13): commits a drag on
@@ -1833,6 +1837,15 @@ export function StudioShell({
     applyHistoryIntent("history.undo");
   }, [applyHistoryIntent]);
 
+  const latestHistoryStep = useCallback(() => studioSession.latestHistoryStep(), [studioSession]);
+
+  const undoHistoryStep = useCallback(
+    (step: HistoryStep) => {
+      studioSession.dispatch({ type: "history.undo", onlyStep: step });
+    },
+    [studioSession],
+  );
+
   const handleRedo = useCallback(() => {
     applyHistoryIntent("history.redo");
   }, [applyHistoryIntent]);
@@ -2468,7 +2481,7 @@ export function StudioShell({
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,
     reportCompositionPlanStatus, reportCaptionLayers, compositionPlanQaFixture,
-    handleUndo, handleRedo, handleReset, commitTrim, trimHandlesDisabled,
+    handleUndo, latestHistoryStep, undoHistoryStep, handleRedo, handleReset, commitTrim, trimHandlesDisabled,
     insertSceneBlock, moveSceneBlock, trimSceneBlock, duplicateSceneBlock, replaceSceneBlock, updateSceneMotion, upsertMediaMotion, deleteSceneBlock,
     setCensorSegments, censorWords, setCensorWords, updateProjectCensorTerms, replaceWorkspaceCensorWords, resetWorkspaceCensorWords, recordAutoCensorEvent,
     reads: transport.reads,

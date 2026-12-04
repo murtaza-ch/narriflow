@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import type { CompositionScene } from "@narriflow/composition-plan";
-import { defaultStudioLayout, type LayoutKind, type StudioLayout } from "@narriflow/validators";
+import { type CompositionScene, layoutEvidenceFixture, planClipComposition } from "@narriflow/composition-plan";
+import {
+  captionPresetSchema,
+  defaultStudioLayout,
+  editorDocumentSchema,
+  type LayoutKind,
+  type StudioLayout,
+  studioEditsSchema,
+} from "@narriflow/validators";
 import {
   applySceneLayout,
   canChangeSceneLayout,
+  currentLayoutNote,
   layoutSceneAt,
   layoutSceneIndexAt,
   layoutTrackEqual,
@@ -25,7 +33,7 @@ const sourceScene = (
   id,
   startSec,
   endSec,
-  layout: { kind, source: "ai", editId: null },
+  layout: { kind, source: "ai", editId: null, range: { startSec, endSec } },
   layers: [],
   ...extra,
 });
@@ -42,7 +50,7 @@ const trackScene = (startSec: number, endSec: number, kind: LayoutKind = "fill")
   id: `scene:${startSec}`,
   startSec,
   endSec,
-  layout: { kind, source: "ai", editId: null },
+  layout: { kind, source: "ai", editId: null, range: { startSec, endSec } },
   editRange: { startSec, endSec },
 });
 
@@ -62,19 +70,95 @@ describe("layoutTrackScenes", () => {
   });
 
   test("slices of one scene split by an inserted scene carry the whole scene's pre-insertion range", () => {
+    const whole = { startSec: 0, endSec: 4 };
+    const next = { startSec: 4, endSec: 9 };
+    const slice = (id: string, startSec: number, endSec: number, kind: LayoutKind, range: typeof whole) =>
+      sourceScene(id, startSec, endSec, kind, { layout: { kind, source: "ai", editId: null, range } });
     const track = layoutTrackScenes([
-      sourceScene("scene:9:16:0:insert-slice:0", 0, 2, "fill", { sourceRange: { startSec: 0, endSec: 2 } }),
+      slice("scene:9:16:0:insert-slice:0", 0, 2, "fill", whole),
       insertedScene("scene:inserted:9:16:a", 2, 5),
-      sourceScene("scene:9:16:0:insert-slice:1", 5, 7, "fill", { sourceRange: { startSec: 2, endSec: 4 } }),
-      sourceScene("scene:9:16:1:insert-slice:2", 7, 12, "fit", { sourceRange: { startSec: 4, endSec: 9 } }),
+      slice("scene:9:16:0:insert-slice:1", 5, 7, "fill", whole),
+      slice("scene:9:16:1:insert-slice:2", 7, 12, "fit", next),
     ]);
-    expect(track.map((scene) => scene.editRange)).toEqual([
-      { startSec: 0, endSec: 4 },
-      null,
-      { startSec: 0, endSec: 4 },
-      { startSec: 4, endSec: 9 },
-    ]);
+    expect(track.map((scene) => scene.editRange)).toEqual([whole, null, whole, next]);
     expect(track[1]!.layout).toBeNull();
+  });
+
+  test("slices that touch on the clock (B-roll splits a scene) are one entry with the scene's range", () => {
+    const whole = { startSec: 0, endSec: 10 };
+    const slice = (id: string, startSec: number, endSec: number) =>
+      sourceScene(id, startSec, endSec, "fill", { layout: { kind: "fill", source: "ai", editId: null, range: whole } });
+    const track = layoutTrackScenes([slice("scene:v:0:slice:0", 0, 2), slice("scene:v:0:slice:1", 2, 4), slice("scene:v:0:slice:2", 4, 10)]);
+    expect(track).toHaveLength(1);
+    expect(track[0]).toMatchObject({ startSec: 0, endSec: 10, editRange: whole });
+  });
+});
+
+describe("a layout scene split by B-roll, through the planner", () => {
+  const SOURCE = { identity: "source:broll-layout", kind: "video" as const, width: 1920, height: 1080 };
+  const TARGET = { id: "vertical", aspectRatio: "9:16" as const, width: 1080, height: 1920 };
+  const documentWith = (layout: StudioLayout) =>
+    editorDocumentSchema.parse({
+      version: 1,
+      clipStartSec: 0,
+      clipEndSec: 10,
+      captionPreset: captionPresetSchema.parse({}),
+      transcriptSlice: [],
+      studioEdits: studioEditsSchema.parse({ layout }),
+      brollUrl: null,
+      deletedRanges: [],
+    });
+  // One evidence scene [0,10] with two people (the AI picks Fill or Split by its own rules; a pin decides), B-roll over [2,4].
+  const replan = (layout: StudioLayout) => {
+    const document = documentWith(layout);
+    const result = planClipComposition({
+      document,
+      source: SOURCE,
+      evidence: {
+        layout: layoutEvidenceFixture({
+          sourceIdentity: SOURCE.identity,
+          document,
+          scenes: [{ startSec: 0, endSec: 10, subjects: [{ cx: 0.25 }, { cx: 0.75 }] }],
+        }),
+      },
+      assets: {
+        backgroundImage: { state: "missing" },
+        broll: { state: "available", placements: [{ id: "b", ref: "broll:b", startSec: 2, endSec: 4, kind: "video" }] },
+      },
+      targets: [TARGET],
+    });
+    if (result.status === "invalid") throw new Error(result.error.code);
+    return result.plan.targets[0]!;
+  };
+
+  test("the track has one entry per evidence scene, and a pin or crop from any slice writes the scene's range", () => {
+    const target = replan(defaultStudioLayout());
+    expect(target.scenes).toHaveLength(3);
+    const track = layoutTrackScenes(target.scenes);
+    expect(track).toHaveLength(1);
+    expect(track[0]).toMatchObject({ startSec: 0, endSec: 10, editRange: { startSec: 0, endSec: 10 } });
+
+    // Choosing Three from the playhead at 1 s pins the whole scene, so every slice follows it on replan.
+    const pinned = applySceneLayout(defaultStudioLayout(), "9:16", layoutSceneAt(track, 1)!, "three", "pin");
+    expect(pinned !== "limit" && pinned?.scenes).toEqual([{ id: "pin", aspectRatio: "9:16", startSec: 0, endSec: 10, layout: "three" }]);
+    const after = replan(pinned as StudioLayout);
+    expect(after.scenes.map((scene) => [scene.layout?.kind, scene.layout?.source, scene.layout?.editId])).toEqual([
+      ["three", "manual", "pin"],
+      ["three", "manual", "pin"],
+      ["three", "manual", "pin"],
+    ]);
+
+    // A tile crop written from the last slice's entry lands on the same edit and every slice draws it.
+    const afterTrack = layoutTrackScenes(after.scenes);
+    const cropped = setTileCrop(pinned as StudioLayout, "9:16", layoutSceneAt(afterTrack, 9)!, 0, { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, "unused");
+    expect(cropped).not.toBeNull();
+    const withCrop = replan(cropped as StudioLayout);
+    for (const scene of withCrop.scenes) {
+      const first = scene.layers.find((layer) => layer.kind === "source-video" && layer.tile.index === 0);
+      expect(first?.kind === "source-video" && first.tile.manualCrop).toBe(true);
+    }
+    expect((cropped as StudioLayout).scenes).toHaveLength(1);
+    expect((cropped as StudioLayout).scenes[0]).toMatchObject({ startSec: 0, endSec: 10 });
   });
 });
 
@@ -96,11 +180,47 @@ describe("scene at the playhead", () => {
     expect(layoutTriggerLabel(null, "available")).toBe("Layout");
   });
 
-  test("the current list is inert while pending and on inserted scenes", () => {
+  test("the current list is inert while pending, when analysis failed and on inserted scenes", () => {
     expect(canChangeSceneLayout(scenes[0]!, "available")).toBe(true);
-    expect(canChangeSceneLayout(scenes[0]!, "failed")).toBe(true);
+    expect(canChangeSceneLayout(scenes[0]!, "failed")).toBe(false);
     expect(canChangeSceneLayout(scenes[0]!, "pending")).toBe(false);
     expect(canChangeSceneLayout({ ...scenes[0]!, layout: null, editRange: null }, "available")).toBe(false);
+  });
+});
+
+describe("Current layout without usable evidence", () => {
+  test("failed analysis explains itself and changes nothing, from the plan's own Fill scene to the saved edits", () => {
+    expect(currentLayoutNote("failed")).toBe("Layout analysis isn't available for this clip, so it uses Fill.");
+    expect(currentLayoutNote("pending")).toContain("Finding the best layout");
+    expect(currentLayoutNote("available")).toContain("Move the playhead");
+    const failedScene = trackScene(0, 10);
+    expect(canChangeSceneLayout(failedScene, "failed")).toBe(false);
+  });
+
+  test("a plan without evidence is one Fill scene that ignores a pin, which is why the list stays inert", () => {
+    const document = editorDocumentSchema.parse({
+      version: 1,
+      clipStartSec: 0,
+      clipEndSec: 10,
+      captionPreset: captionPresetSchema.parse({}),
+      transcriptSlice: [],
+      studioEdits: studioEditsSchema.parse({
+        layout: { ...defaultStudioLayout(), scenes: [{ id: "p", aspectRatio: "9:16", startSec: 0, endSec: 10, layout: "split" }] },
+      }),
+      brollUrl: null,
+      deletedRanges: [],
+    });
+    const result = planClipComposition({
+      document,
+      source: { identity: "source:failed", kind: "video", width: 1920, height: 1080 },
+      evidence: { layout: null },
+      assets: { backgroundImage: { state: "missing" } },
+      targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
+    });
+    if (result.status === "invalid") throw new Error(result.error.code);
+    const track = layoutTrackScenes(result.plan.targets[0]!.scenes);
+    expect(track[0]?.layout).toMatchObject({ kind: "fill", source: "ai", editId: null });
+    expect(canChangeSceneLayout(track[0]!, "failed")).toBe(false);
   });
 });
 
@@ -119,7 +239,7 @@ describe("applySceneLayout", () => {
       { id: "before", aspectRatio: "9:16", startSec: 0, endSec: 4, layout: "fit" },
       { id: "other-ratio", aspectRatio: "1:1", startSec: 4, endSec: 9, layout: "fit" },
     ]);
-    const scene: LayoutTrackScene = { ...trackScene(4, 9, "three"), layout: { kind: "three", source: "manual", editId: "old" } };
+    const scene: LayoutTrackScene = { ...trackScene(4, 9, "three"), layout: { kind: "three", source: "manual", editId: "old", range: { startSec: 4, endSec: 9 } } };
     const next = applySceneLayout(layout, "9:16", scene, "four", "new");
     expect(next !== "limit" && next?.scenes.map((edit) => edit.id)).toEqual(["before", "other-ratio", "new"]);
   });

@@ -12,6 +12,8 @@ mock.module("../studio-shell", () => ({
     layoutTrack: track,
     studioEdits: { layout: defaultStudioLayout() },
     setStudioEdits: () => ({ accepted: true }),
+    latestHistoryStep: () => ({}),
+    undoHistoryStep: noop,
     handleUndo: noop,
     seekTo: noop,
     playbackClock: { getSnapshot: () => 5, getServerSnapshot: () => 5, subscribe: () => noop },
@@ -25,9 +27,9 @@ const portrait = (evidenceStatus: LayoutTrack["evidenceStatus"]): LayoutTrack =>
   aspect: "9:16",
   evidenceStatus,
   scenes: [
-    { id: "a", startSec: 0, endSec: 4, layout: { kind: "fill", source: "ai", editId: null }, editRange: { startSec: 0, endSec: 4 } },
+    { id: "a", startSec: 0, endSec: 4, layout: { kind: "fill", source: "ai", editId: null, range: { startSec: 0, endSec: 4 } }, editRange: { startSec: 0, endSec: 4 } },
     { id: "ins", startSec: 4, endSec: 4.5, layout: null, editRange: null },
-    { id: "b", startSec: 4.5, endSec: 9, layout: { kind: "split", source: "manual", editId: "e" }, editRange: { startSec: 4, endSec: 8.5 } },
+    { id: "b", startSec: 4.5, endSec: 9, layout: { kind: "split", source: "manual", editId: "e", range: { startSec: 4, endSec: 8.5 } }, editRange: { startSec: 4, endSec: 8.5 } },
   ],
 });
 

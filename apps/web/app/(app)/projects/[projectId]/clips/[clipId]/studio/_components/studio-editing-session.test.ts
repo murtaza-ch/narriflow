@@ -117,6 +117,50 @@ describe("StudioEditingSession document and history seam", () => {
     expect(session.getSnapshot().document.studioEdits.layout.scenes[0]?.layout).toBe("split");
   });
 
+  test("undoes a named history step only while it is still the newest (the layout reset toast's Undo)", () => {
+    const session = makeSession();
+    const pin = {
+      id: "scene-layout-test",
+      aspectRatio: "9:16" as const,
+      startSec: 0,
+      endSec: 30,
+      layout: "split" as const,
+    };
+    const layoutEdit = (scenes: (typeof pin)[]) =>
+      session.dispatch({
+        type: "document.edit",
+        action: { type: "setStudioEdits", studioEdits: { ...session.getSnapshot().document.studioEdits, layout: { ...session.getSnapshot().document.studioEdits.layout, scenes } } as never },
+      });
+    layoutEdit([pin]);
+    // The reset clears the pin; the toast remembers that step.
+    layoutEdit([]);
+    const resetStep = session.latestHistoryStep();
+    // A newer, unrelated edit lands before the toast's Undo is pressed.
+    session.dispatch({
+      type: "document.edit",
+      action: { type: "setStudioEdits", studioEdits: { ...session.getSnapshot().document.studioEdits, background: { ...session.getSnapshot().document.studioEdits.background, blur: 7 } } as never },
+    });
+    const withBackground = session.getSnapshot().document;
+    session.dispatch({ type: "history.undo", onlyStep: resetStep });
+    expect(session.getSnapshot().document).toBe(withBackground);
+    expect(session.getSnapshot().document.studioEdits.layout.scenes).toEqual([]);
+
+    // Right after the reset, the same call undoes it, once.
+    const fresh = makeSession();
+    const step = (scenes: (typeof pin)[]) =>
+      fresh.dispatch({
+        type: "document.edit",
+        action: { type: "setStudioEdits", studioEdits: { ...fresh.getSnapshot().document.studioEdits, layout: { ...fresh.getSnapshot().document.studioEdits.layout, scenes } } as never },
+      });
+    step([pin]);
+    step([]);
+    const resetOnly = fresh.latestHistoryStep();
+    fresh.dispatch({ type: "history.undo", onlyStep: resetOnly });
+    expect(fresh.getSnapshot().document.studioEdits.layout.scenes).toEqual([pin]);
+    fresh.dispatch({ type: "history.undo", onlyStep: resetOnly });
+    expect(fresh.getSnapshot().document.studioEdits.layout.scenes).toEqual([pin]);
+  });
+
   test("keeps the public snapshot stable for a no-op edit", () => {
     const session = makeSession();
     const before = session.getSnapshot();

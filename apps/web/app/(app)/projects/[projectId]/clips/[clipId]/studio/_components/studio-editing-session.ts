@@ -176,7 +176,8 @@ export type StudioSessionIntent =
     }
   | { type: "segments.replace"; segments: TimelineSegment[] }
   | { type: "gesture.end" }
-  | { type: "history.undo" }
+  /** `onlyStep` (from `latestHistoryStep`) undoes only while that step is still the newest, so a toast's Undo never reverts later work. */
+  | { type: "history.undo"; onlyStep?: HistoryStep }
   | { type: "history.redo" }
   | { type: "preview.set-source-fallback"; enabled: boolean }
   | { type: "preview.set-source-audio-envelope"; gain: number }
@@ -186,6 +187,9 @@ export type StudioSessionIntent =
   | { type: "playback.pause" }
   | { type: "playback.toggle" }
   | { type: "playback.set-rate"; rate: number };
+
+/** Names the newest undoable step of the unified history; it equals an earlier answer only while nothing was done or undone since. */
+export type HistoryStep = object;
 
 export type IntentReceipt =
   | { accepted: true }
@@ -273,6 +277,8 @@ export interface StudioEditingSession {
   getSnapshot(): StudioSessionSnapshot;
   subscribe(listener: Listener): () => void;
   dispatch(intent: StudioSessionIntent): IntentReceipt;
+  /** The newest undoable step now; `{ type: "history.undo", onlyStep }` undoes it only while it is still the newest. */
+  latestHistoryStep(): HistoryStep;
   perform(operation: StudioSessionOperation): Promise<StudioOperationResult>;
 }
 
@@ -821,6 +827,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
 
   getSnapshot = (): StudioSessionSnapshot => this.snapshot;
 
+  latestHistoryStep = (): HistoryStep => this.unified.metaUndo;
+
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -926,6 +934,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         this.unified = applyUnifiedEditorAction(this.unified, { kind: "endCoalesce" });
         break;
       case "history.undo":
+        if (intent.onlyStep && intent.onlyStep !== this.unified.metaUndo) break;
         this.unified = applyUnifiedEditorAction(this.unified, { kind: "undo" });
         break;
       case "history.redo":
@@ -3338,6 +3347,7 @@ export function createStudioEditingSession(
     getSnapshot: implementation.getSnapshot,
     subscribe: implementation.subscribe,
     dispatch: implementation.dispatch,
+    latestHistoryStep: implementation.latestHistoryStep,
     perform: implementation.perform,
   };
   return session;
