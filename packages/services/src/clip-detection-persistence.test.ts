@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { planClipComposition } from "@narriflow/composition-plan";
-import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_LAYOUT_PREFERENCES, buildCaptionedVideoContentPack, buildCaptionedVideoSettings, buildGenerationContentPack, DEFAULT_CAPTION_PRESET, encodeQuietRanges, fillerWordKey, normalizeTranscriptSliceForClip, type CaptionEmojiPick, type FillerTaggingOutcome,
+import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_LAYOUT_PREFERENCES, brandProfileSnapshotSchema, buildCaptionedVideoContentPack, buildCaptionedVideoSettings, buildGenerationContentPack, DEFAULT_CAPTION_PRESET, encodeQuietRanges, fillerWordKey, normalizeTranscriptSliceForClip, type CaptionEmojiPick, type FillerTaggingOutcome,
   type TranscriptUtterance, type TranscriptWord } from "@narriflow/validators";
 import { decodeClipEditorDocumentFromStorage } from "./clip-editor-document-codec";
 import { buildDetectedClipRows, prepareDetectedClipSeed, runDefaultCaptionPreset, type DetectedClip } from "./clip-detection-persistence";
@@ -50,6 +50,32 @@ describe("generation framing", () => {
     if (result.status === "invalid") throw new Error(result.error.code);
     expect(result.status).toBe("pending");
     expect(result.plan.notices.map(notice => notice.code)).toEqual(["layout_analyzing"]);
+  });
+});
+
+describe("brand kit layout", () => {
+  const kitLayout = { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["fill", "split", "three"], fitCrop: "1:1" }, "16:9": { layouts: ["fit"], fitCrop: "4:3" } };
+  const brandProfileSnapshot = brandProfileSnapshotSchema.parse({ version: 1, profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db", profileRevision: 3, name: "Kit",
+    identity: {}, voice: {}, approvalRule: "none", style: null, audio: { music: [], sfx: [] }, layout: kitLayout });
+  const layoutOf = (pack: ReturnType<typeof buildGenerationContentPack>, snapshot: unknown) => {
+    const seed = prepareDetectedClipSeed({ ...project, brandProfileSnapshot: snapshot }, pack, { quietRanges: null, languageCode: "en" });
+    const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice,
+      llmMeta: { provider: "openai", model: "m", totalTokensUsed: 0 } });
+    return decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: seed.wholeSource }).studioEdits.layout;
+  };
+
+  test("AI clipping copies the snapshot's layout preferences", () => {
+    expect(layoutOf(buildGenerationContentPack({ mode: "clip" }), brandProfileSnapshot)).toEqual({ preferences: kitLayout, scenes: [] });
+  });
+
+  test("a profile snapshot frozen before kits had layouts, or no profile, gives the defaults", () => {
+    const { layout: _none, ...older } = brandProfileSnapshot;
+    expect(layoutOf(buildGenerationContentPack({ mode: "clip" }), older)).toEqual({ preferences: DEFAULT_LAYOUT_PREFERENCES, scenes: [] });
+    expect(layoutOf(buildGenerationContentPack({ mode: "clip" }), null)).toEqual({ preferences: DEFAULT_LAYOUT_PREFERENCES, scenes: [] });
+  });
+
+  test("a caption-only generation keeps its framing over the kit", () => {
+    expect(layoutOf(buildGenerationContentPack({ mode: "caption_only" }), brandProfileSnapshot).preferences["9:16"].layouts).toEqual(["fit"]);
   });
 });
 

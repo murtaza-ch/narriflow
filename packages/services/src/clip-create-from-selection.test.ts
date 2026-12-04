@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   CLIP_MAX_DURATION_SEC,
   CLIP_MIN_DURATION_SEC,
+  DEFAULT_LAYOUT_PREFERENCES,
+  brandProfileSnapshotSchema,
   studioEditsSchema,
   type TranscriptUtterance,
 } from "@narriflow/validators";
@@ -297,9 +299,14 @@ describe("planCreateClipFromSelection", () => {
 });
 
 describe("planStudioEditsForClipFromSelection", () => {
-  test("returns null when the source clip has no studioEdits", () => {
-    expect(planStudioEditsForClipFromSelection(null)).toBeNull();
-    expect(planStudioEditsForClipFromSelection(undefined)).toBeNull();
+  test("takes layout preferences from the Project's Brand Profile snapshot, not the source clip", () => {
+    const sourceLayout = { preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["split"], fitCrop: "original" } }, scenes: [] };
+    const kitLayout = { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["fit"], fitCrop: "1:1" } };
+    const snapshot = brandProfileSnapshotSchema.parse({ version: 1, profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db", profileRevision: 1, name: "Kit",
+      identity: {}, voice: {}, approvalRule: "none", style: null, audio: { music: [], sfx: [] }, layout: kitLayout });
+    expect(planStudioEditsForClipFromSelection({ layout: sourceLayout }, snapshot).layout).toEqual({ preferences: kitLayout, scenes: [] });
+    // A Project without a profile: the defaults.
+    expect(planStudioEditsForClipFromSelection({ layout: sourceLayout }, null).layout).toEqual({ preferences: DEFAULT_LAYOUT_PREFERENCES, scenes: [] });
   });
 
   test("drops edits timed against the source clip and keeps window-independent fields", () => {
@@ -362,7 +369,7 @@ describe("planStudioEditsForClipFromSelection", () => {
       logo: { enabled: true, position: null, center: null, opacity: null, scalePct: null },
     };
 
-    const result = planStudioEditsForClipFromSelection(sourceStudioEdits);
+    const result = planStudioEditsForClipFromSelection(sourceStudioEdits, null);
 
     expect(result).not.toBeNull();
     expect(result!.textLayers).toEqual([]);
@@ -405,15 +412,14 @@ describe("planStudioEditsForClipFromSelection", () => {
           fit: "cover",
         },
       ],
-    });
+    }, null);
     expect(result!.visualBroll).toEqual([]);
   });
 
-  test("still returns non-null (schema defaults) for a source clip with no textLayers/sfx to begin with", () => {
-    const result = planStudioEditsForClipFromSelection({});
-    expect(result).not.toBeNull();
-    expect(result!.textLayers).toEqual([]);
-    expect(result!.sfx).toEqual([]);
+  test("schema defaults for a source clip with no textLayers/sfx to begin with", () => {
+    const result = planStudioEditsForClipFromSelection({}, null);
+    expect(result.textLayers).toEqual([]);
+    expect(result.sfx).toEqual([]);
   });
 });
 
@@ -470,7 +476,7 @@ describe("planCaptionEmojisForClipFromSelection", () => {
   });
 
   test("the new clip's Studio Edits do not copy the parent's emoji map; the carried one replaces it", () => {
-    const edits = planStudioEditsForClipFromSelection({ captionEmojis: { "800": { id: "party-popper" } } });
-    expect(edits && "captionEmojis" in edits).toBe(false);
+    const edits = planStudioEditsForClipFromSelection({ captionEmojis: { "800": { id: "party-popper" } } }, null);
+    expect("captionEmojis" in edits).toBe(false);
   });
 });

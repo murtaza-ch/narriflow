@@ -1,5 +1,5 @@
 import { createScheduledMediaCleanupAdmissionStore } from "./media-cleanup-admission";
-import { seedBrandMusic, runDefaultCaptionPreset } from "./clip-detection-persistence";
+import { brandClipLayout, seedBrandMusic, runDefaultCaptionPreset } from "./clip-detection-persistence";
 export { seedBrandMusic, resolveClipCaptionPresetForContentPack } from "./clip-detection-persistence";
 import { readServiceEnvironment } from "./runtime-environment";
 import { getOperationReceiptExecutor } from "./operation-receipt-runtime";
@@ -473,8 +473,9 @@ function deriveTitleAndHookFromSlice(
  * same way, so the new clip keeps only the first block's track as one
  * full-length bed (its volume and fades, in-point 0). Caption Emojis are keyed
  * by the source clip's words, so they are carried separately
- * (`planCaptionEmojisForClipFromSelection`). Window-independent styling is
- * copied unchanged.
+ * (`planCaptionEmojisForClipFromSelection`). Layout preferences come from the
+ * Project's Brand Profile snapshot, as for every new clip (`brandClipLayout`).
+ * Other window-independent styling is copied unchanged.
  *
  * Pulled out as its own pure step (mirrors `deriveTitleAndHookFromSlice`
  * above) so it's unit-testable without a database — `createClipFromSelection`
@@ -482,16 +483,14 @@ function deriveTitleAndHookFromSlice(
  */
 export function planStudioEditsForClipFromSelection(
   sourceStudioEdits: unknown,
-): StudioEdits | null {
-  if (sourceStudioEdits === null || sourceStudioEdits === undefined) {
-    return null;
-  }
+  brandProfileSnapshot: unknown,
+): StudioEdits {
   const { captionEmojis: _carriedSeparately, ...parsed } = studioEditsSchema.parse(sourceStudioEdits);
   const firstBlock = parsed.music.blocks[0];
   return {
     ...parsed,
     textLayers: [],
-    layout: { ...parsed.layout, scenes: [] },
+    layout: brandClipLayout(brandProfileSnapshot),
     sfx: [],
     visualBroll: [],
     motionGraphics: [],
@@ -1703,6 +1702,7 @@ export class ClipService {
         select: {
           sourceDurationSeconds: true,
           sourceProbe: true,
+          brandProfileSnapshot: true,
           transcript: { select: { utterancesJson: true } },
         },
       }),
@@ -1730,9 +1730,7 @@ export class ClipService {
       range: input,
       look: {
         captionPreset: sourceDocument.captionPreset,
-        studioEdits:
-          planStudioEditsForClipFromSelection(sourceDocument.studioEdits) ??
-          studioEditsSchema.parse(undefined),
+        studioEdits: planStudioEditsForClipFromSelection(sourceDocument.studioEdits, project.brandProfileSnapshot),
         brollUrl: sourceDocument.brollUrl,
         captionEmojisFrom: sourceDocument,
       },
@@ -1786,7 +1784,7 @@ export class ClipService {
       range: input,
       look: {
         captionPreset: runDefaultCaptionPreset(project.brandSnapshot, run?.contentPack),
-        studioEdits: seedBrandMusic(studioEditsSchema.parse(undefined), project.brandProfileSnapshot),
+        studioEdits: seedBrandMusic(studioEditsSchema.parse({ layout: brandClipLayout(project.brandProfileSnapshot) }), project.brandProfileSnapshot),
         brollUrl: null,
       },
       origin: { reasoning: "Created from a library search result.", llmModel: "library-search" },

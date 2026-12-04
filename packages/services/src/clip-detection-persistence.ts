@@ -3,9 +3,9 @@ import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_CAPTION_EMOJI_DENSITY, DEFAULT
   insertDefaultSceneBlocks, type DefaultSceneBlocks,
   brandTitleOrDefault, captionPresetSchema, titleTextLayer,
   captionWordKey, captionedVideoFramingEdits, clipEmphasisWords, clipSourceEdgeSec, decodeQuietRanges, detectClipCleanupRanges, encodedQuietRangesSchema, getCaptionPresetById,
-  isBrandDefaultCaptionPresetId, replaceCaptionEmojis, selectCaptionEmojiPicks, studioEditsSchema, studioMusicBlockSchema,
+  isBrandDefaultCaptionPresetId, replaceCaptionEmojis, selectCaptionEmojiPicks, studioEditsSchema, studioLayoutSchema, studioMusicBlockSchema,
   type BrollCue, type CaptionEmojiPick, type CaptionPreset, type ClipCategory, type ClipPlatformTarget, type ContentPack, type EncodedQuietRanges,
-  type BrandTitle, type FillerTaggingOutcome, type SourceRange, type StudioEdits, type TranscriptUtterance } from "@narriflow/validators";
+  type BrandTitle, type FillerTaggingOutcome, type SourceRange, type StudioEdits, type StudioLayout, type TranscriptUtterance } from "@narriflow/validators";
 import { canonicalizeDocument, encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
 import { clipEmojiWords } from "./clip-emoji-suggestion";
 import { clipEditedDurationSec, clipTitleWords } from "./clip-title-text";
@@ -70,6 +70,14 @@ export function resolveClipCaptionPresetForContentPack(
   return getCaptionPresetById(id)?.preset ?? templateCaptionPreset;
 }
 
+/** A new clip's layout: the preferences frozen in its Project's Brand Profile snapshot (the
+ * defaults without a profile) and no pinned scenes. The clip owns this copy, so applying a kit to
+ * the Project later leaves existing clips alone. */
+export function brandClipLayout(brandProfileSnapshot: unknown): StudioLayout {
+  const snapshot = brandProfileSnapshotSchema.safeParse(brandProfileSnapshot);
+  return studioLayoutSchema.parse({ preferences: snapshot.success ? snapshot.data.layout : undefined, scenes: [] });
+}
+
 /** `blockId` defaults to a fresh id; a seed that is hashed passes a fixed one. */
 export function seedBrandMusic(
   studioEdits: StudioEdits,
@@ -123,11 +131,13 @@ export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brand
     const resolvedCaptionPreset = runDefaultCaptionPreset(project?.brandSnapshot, contentPack);
     // A caption-only generation's clip is its whole source (see
     // clipDurationBounds). It keeps the whole frame (Fit) unless it asks for
-    // Center (Fill); AI clipping starts from the default layout preferences.
+    // Center (Fill); AI clipping starts from the brand kit's layout preferences.
     const wholeSource = contentPack?.mode === "caption_only";
     const studioEdits = seedBrandMusic(
       studioEditsSchema.parse(
-        wholeSource ? captionedVideoFramingEdits(contentPack?.captionedVideo?.framing ?? "fit") : undefined,
+        wholeSource
+          ? captionedVideoFramingEdits(contentPack?.captionedVideo?.framing ?? "fit")
+          : { layout: brandClipLayout(project?.brandProfileSnapshot) },
       ),
       project?.brandProfileSnapshot,
       // The seed is hashed and compared when selection commits, so nothing random goes in it.
