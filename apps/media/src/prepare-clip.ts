@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import { encodeClipPreparationInput, encodeClipPreparationResult } from "@narriflow/services/clip-preparation-input";
-import { CLIP_PREPARATION_POLICY, clipPreparationEngineHash, clipPreparationPreviewWindow } from "@narriflow/services/clip-preparation-policy";
+import { CLIP_PREPARATION_POLICY, clipPreparationEngineHash } from "@narriflow/services/clip-preparation-policy";
+import { previewWindowOf } from "@narriflow/services/clip-preparation-window";
 import { sourceProbeSchema } from "@narriflow/validators";
 import type { ClipPreparationInput, ClipPreparationResult } from "@narriflow/validators/clip-preparation";
 import { analyzeLayoutEvidence, type LayoutDetectionInput, type LayoutEvidenceDetectors } from "./layout-evidence";
@@ -11,7 +12,8 @@ import { hdrColorOf } from "./composition-ffmpeg-adapter";
 import type { RenderConfig } from "./render-config";
 import { renderEncodeDeadlineMs } from "./render-resource-budget";
 import { executorProcessFailure, resolveDisplayGeometry, type WorkerProcessModule } from "./worker-process";
-import { buildAudiogramPreviewArgs, buildClipPreviewArgs, clipPreviewOutputExpectation, encodeAndValidateClipPreview, generateClipPreviewPeaks } from "./tasks/clip-preview";
+import { resolveSourceFrameGridSeek } from "./source-frame-grid";
+import { buildAudiogramPreviewArgs, buildClipPreviewArgs, clipPreviewOutputExpectation, encodeAndValidateClipPreview, generateClipPreviewPeaks, HTTP_SOURCE_ARGS } from "./tasks/clip-preview";
 import { renderFfmpegArgs } from "./ffmpeg-thread-policy";
 
 /** Source observations are prepared once. Optional B-roll's application gate
@@ -42,15 +44,18 @@ export async function prepareClip(options: {
   signal.throwIfAborted();
   const probe = await timed("probe", () => workerProcess.inspectMedia({ sourcePath: options.sourcePath, signal, deadlineMs: config.probeCommandTimeoutMs }));
   if (JSON.stringify(sourceProbeSchema.parse(probe.sourceProbe)) !== JSON.stringify(sourceProbeSchema.parse(input.sourceProbe))) throw new Error("source_identity_mismatch");
-  const window = clipPreparationPreviewWindow(input);
+  const window = previewWindowOf(input.window);
   if (window.durationSec <= 0) throw new Error("clip_preparation_window_invalid");
   const previewPath = join(options.work, "preview.mp4"), layoutPath = join(options.work, "layout.json");
   const geometry = resolveDisplayGeometry(probe);
   const expected = clipPreviewOutputExpectation(probe, window, policy.preview.maxHeight);
   const shared = { sourcePath: options.sourcePath, outputPath: previewPath, windowStartSec: window.startSec, windowDurationSec: window.durationSec, ...policy.preview };
-  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(probe.videoClock?.constantRate),
+  const gridRate = probe.hasVideo ? probe.videoClock?.constantRate : null;
+  const gridSeekSec = gridRate ? await timed("gridSeek", () => resolveSourceFrameGridSeek({ workerProcess, sourcePath: options.sourcePath, seekSec: window.startSec, rate: gridRate, signal,
+    deadlineMs: config.probeCommandTimeoutMs, openArgs: HTTP_SOURCE_ARGS })) : 0;
+  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(gridRate), gridSeekSec,
     ...(geometry.anamorphic ? { squarePixelAspect: geometry.width / geometry.height } : {}) })
-    : buildAudiogramPreviewArgs({ ...shared, captionPreset: input.document.captionPreset });
+    : buildAudiogramPreviewArgs({ ...shared, highlightColor: input.audiogramColor });
   const deadlineMs = renderEncodeDeadlineMs({ editedDurationSec: window.durationSec, sourceWidth: probe.width, sourceHeight: probe.height, hdr: hdrColorOf(probe) !== null }, config);
   await timed("preview", () => encodeAndValidateClipPreview({ workerProcess, signal, args, outputPath: previewPath, expected, deadlineMs }));
   let peaksPath: string | null = null;

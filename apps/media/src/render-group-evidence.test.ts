@@ -19,14 +19,15 @@ test("the render composition input receives the capsule's selected evidence (A),
   const projectId = id(), sourceIdentity = compositionAssetRef("source", projectId);
   const make = (cx: number) => layoutEvidenceFixture({ sourceIdentity, document, scenes: [{ startSec: document.clipStartSec, endSec: document.clipEndSec, subjects: [{ cx }] }] });
   const A = make(0.25), C = make(0.75);
-  const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: id(), projectId, clipId: id(), sourceRevision: 1, editorRevision: 4,
+  const raw = { version: 2 as const, kind: "prepare_clip" as const, preparationId: id(), projectId, clipId: id(), sourceRevision: 1,
     toolchainFingerprint: "b".repeat(64), engineHash: await clipPreparationEngineHash("b".repeat(64)), source: object,
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
-    document, speech: [], wholeSource: false, llmModel: "fixture" };
+    window: { startMs: 0, endMs: 20_000 }, speech: [], audiogramColor: "#ffffff" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const renderId = id();
   const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
-    prepared: { preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
+    edit: { editorRevision: 4, wholeSource: true, llmModel: "edit-model", document },
+    prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: C }, layout: A },
     workspace: { id: id(), ownerUserId: id(), pricingTier: "free" }, captionLanguage: null, brandSnapshot: null, dub: null,
     clip: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null },
@@ -39,4 +40,7 @@ test("the render composition input receives the capsule's selected evidence (A),
   const received = parseClipLayoutEvidence(frozen.pendingRenders[0]!.clip.layoutEvidence);
   expect(received).toEqual(A);
   expect(received).not.toEqual(C);
+  // The renderer reads the frozen edit, not the preparation (which names no document), and no proxy.
+  const clip = frozen.pendingRenders[0]!.clip as unknown as Record<string, unknown>;
+  expect(clip).toMatchObject({ editorRevision: 4, wholeSource: true, llmModel: "edit-model", previewStorageKey: null, startSec: document.clipStartSec, endSec: document.clipEndSec });
 });

@@ -4,22 +4,27 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { clipPreparationEngineHash } from "@narriflow/services/clip-preparation-policy";
 import { clipPreparationBinding } from "@narriflow/services/clip-preparation-input";
-import { clipPreparationInputSchema, clipPreparationResultSchema } from "@narriflow/validators/clip-preparation";
+import { preparationNeed, preparationWindow } from "@narriflow/services/clip-preparation-window";
+import { editorDocumentSchema } from "@narriflow/validators";
+import { clipPreparationInputFields, clipPreparationInputSchema, clipPreparationResultSchema } from "@narriflow/validators/clip-preparation";
 import { isClipPreviewPeaks } from "@narriflow/validators/clip-preview-peaks";
 import documents from "./__fixtures__/render-golden/documents.json";
 import { prepareClip } from "./prepare-clip";
 import { parseRenderConfig } from "./render-config";
 import { productionWorkerProcessModule as worker } from "./worker-process";
 
+/** The padded window a group of this document would be prepared over. */
+const windowOf = (document: unknown, llmModel: string, durationSec: number) => preparationWindow(preparationNeed(editorDocumentSchema.parse(document), llmModel), durationSec);
+
 test("native preparation produces a validated preview, peaks and layout evidence through the existing media engine", async () => {
   await worker.withScratchDirectory("preparation-native-", async work => {
     const signal = new AbortController().signal, sourcePath = join(work, "original.mp4");
     await worker.execute({ command: "ffmpeg", args: ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=f=330:sample_rate=48000:d=4", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-shortest", sourcePath], signal, deadlineMs: 20000 });
     const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 20000 });
-    const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6", sourceRevision: 1, editorRevision: 3,
+    const raw = { version: 2 as const, kind: "prepare_clip" as const, preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6", sourceRevision: 1,
       toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)), source: { storageKey: "execution/1/original", etag: '"source"', byteLength: (await stat(sourcePath)).size, sha256: createHash("sha256").update(await readFile(sourcePath)).digest("hex") },
-      sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: true, llmModel: "fixture" };
-    const decoded = clipPreparationInputSchema.omit({ bindingHash: true }).parse(raw);
+      sourceProbe: probe.sourceProbe, window: windowOf(documents.cases["solo-auto-vertical"].document, "fixture", probe.sourceProbe.durationSec), speech: [], audiogramColor: null };
+    const decoded = clipPreparationInputFields.omit({ bindingHash: true }).parse(raw);
     const input = clipPreparationInputSchema.parse({ ...decoded, bindingHash: await clipPreparationBinding(decoded) });
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: request => {
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("Range") ?? "");
@@ -71,11 +76,11 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
     }
     const byteLength = (await stat(sourcePath)).size, sha256 = createHash("sha256").update(await readFile(sourcePath)).digest("hex");
     const inputFor = async (candidate: typeof document, speech: unknown[] = []) => {
-      const raw = clipPreparationInputSchema.omit({ bindingHash: true }).parse({ version: 1, kind: "prepare_clip",
+      const raw = clipPreparationInputFields.omit({ bindingHash: true }).parse({ version: 2, kind: "prepare_clip",
         preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
-        sourceRevision: 1, editorRevision: 0, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
+        sourceRevision: 1, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
         source: { storageKey: "execution/1/original", etag: '"source"', byteLength, sha256 }, sourceProbe: probe.sourceProbe,
-        document: candidate, speech, wholeSource: false, llmModel: "caption-only" });
+        window: windowOf(candidate, "caption-only", probe.sourceProbe.durationSec), speech, audiogramColor: null });
       return clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) });
     };
     const input = await inputFor(document), raw = { source: { byteLength } };
@@ -108,7 +113,8 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       const second = await prepareClip({ input: cutInput, sourcePath: `http://127.0.0.1:${server.port}/original`, work: join(work, "cut"),
         previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99",
         workerProcess: worker, config: parseRenderConfig({}), signal, detectors: seenFaces });
-      expect(cutInput.bindingHash).not.toBe(input.bindingHash);
+      // The key names no document: a cut inside the same window is the same preparation.
+      expect(cutInput.bindingHash).toBe(input.bindingHash);
       const sameEnvelope = (value: unknown) => ({ ...(value as object), analyzedAtISO: "" });
       expect(sameEnvelope(second.result.layout)).toEqual(sameEnvelope(output.result.layout));
       // Speech shares read the source transcript over the whole padded window (6..24 s),
@@ -159,10 +165,10 @@ test("a source with a short audio stream, an early video end or an audio hole st
         await mkdir(directory);
         await worker.execute({ command: "ffmpeg", args: ["-nostdin", "-v", "error", "-y", ...args, "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", sourcePath], signal, deadlineMs: 20000 });
         const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 20000 });
-        const raw = clipPreparationInputSchema.omit({ bindingHash: true }).parse({ version: 1, kind: "prepare_clip", preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
-          sourceRevision: 1, editorRevision: 3, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
+        const raw = clipPreparationInputFields.omit({ bindingHash: true }).parse({ version: 2, kind: "prepare_clip", preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", projectId: "36b818df-487f-4429-ab59-53be156ab532", clipId: "0e282bd8-a3b4-4422-bafb-ae4f68d59ac6",
+          sourceRevision: 1, toolchainFingerprint: "a".repeat(64), engineHash: await clipPreparationEngineHash("a".repeat(64)),
           source: { storageKey: "execution/1/original", etag: '"source"', byteLength: (await stat(sourcePath)).size, sha256: createHash("sha256").update(await readFile(sourcePath)).digest("hex") },
-          sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: true, llmModel: "fixture" });
+          sourceProbe: probe.sourceProbe, window: windowOf(documents.cases["solo-auto-vertical"].document, "fixture", probe.sourceProbe.durationSec), speech: [], audiogramColor: null });
         const output = await prepareClip({ input: clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) }), sourcePath: `http://127.0.0.1:${server.port}/${name}.mp4`, work: directory,
           previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: counted, config: parseRenderConfig({ WORKER_RENDER_DEADLINE_FACTOR: "100" }), signal,
           detectors: { detectMultiFacePath: async () => ({ samples: [] }), detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });

@@ -26,7 +26,7 @@ async function main() {
   const input = renderExecutionInputSchema.parse(JSON.parse(await readFile(inputPath, "utf8")));
   const controller = new AbortController(), cancel = () => controller.abort(new Error("render_cancelled"));
   process.once("SIGTERM", cancel); process.once("SIGINT", cancel);
-  const { document, sourceProbe } = input.preparation;
+  const { sourceProbe } = input.preparation, { document } = input.edit;
   const deadlineMs = renderGroupDeadlineMs({ editedDurationSec: document.clipEndSec - document.clipStartSec, sourceWidth: sourceProbe.video?.width ?? null,
     sourceHeight: sourceProbe.video?.height ?? null, hdr: false, variants: command.renderIds.length }, parseRenderConfig({}));
   const timer = setTimeout(() => {

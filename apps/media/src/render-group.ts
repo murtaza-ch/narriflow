@@ -24,7 +24,7 @@ export interface RenderInvocationPorts {
 export async function renderGroup(options: { input: RenderExecutionInput; attemptToken: string; work: string; signal: AbortSignal; ports: RenderInvocationPorts }) {
   const input = renderExecutionInputSchema.parse(options.input);
   await encodeRenderExecutionInput(input);
-  const source = input.preparation.source, doc = input.preparation.document;
+  const source = input.preparation.source, doc = input.edit.document;
   const attempt: ClipRenderingWorkflowAttempt = { projectId: input.preparation.projectId, workflowRunId: input.workflowRunId,
     stage: "clip_rendering", attemptId: options.attemptToken, attemptCount: 1 };
   if (!options.ports.renderIds.length || new Set(options.ports.renderIds).size !== options.ports.renderIds.length || options.ports.renderIds.some(id => !input.variants.some(variant => variant.renderId === id))) throw new Error("render_command_invalid");
@@ -40,8 +40,8 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
       : clipRenderAttemptStorageKey(attempt.projectId, input.preparation.clipId, slug, attempt.attemptId);
     return [key, variant.renderId];
   }));
-  const clip = { id: input.preparation.clipId, ...input.clip, editorRevision: input.preparation.editorRevision, llmModel: input.preparation.llmModel,
-    wholeSource: input.preparation.wholeSource, previewStorageKey: input.prepared.preview.storageKey,
+  const clip = { id: input.preparation.clipId, ...input.clip, editorRevision: input.edit.editorRevision, llmModel: input.edit.llmModel,
+    wholeSource: input.edit.wholeSource, previewStorageKey: null,
     editorDocumentVersion: doc.version, startSec: doc.clipStartSec, endSec: doc.clipEndSec, captionPreset: doc.captionPreset,
     transcriptSlice: doc.transcriptSlice, studioEdits: doc.studioEdits, brollUrl: doc.brollUrl, deletedRanges: doc.deletedRanges,
     sceneBlocks: doc.sceneBlocks, censorSegments: doc.censorSegments, mediaMotions: doc.mediaMotions,
