@@ -138,7 +138,7 @@ describe("display geometry in the plan and graph", () => {
     expect(composition.source).toMatchObject({ width: 1280, height: 720 });
     expect(centerCrop(composition)).toEqual({ x: 438, y: 0, width: 406, height: 720 });
     const graph = graphOf(source, composition);
-    expect(graph).toContain("[0:v]crop=405:720:438:0,scale=1080:1920,setsar=1,format=yuv420p");
+    expect(graph).toContain("[0:v]crop=406:720:438:0,scale=1080:1920,setsar=1,format=yuv420p");
     expect(graph).not.toContain("composition_display_source");
   });
 
@@ -156,7 +156,7 @@ describe("display geometry in the plan and graph", () => {
       const source = inspection(1280, 720, { matrix });
       const composition = plan(source);
       expect(centerCrop(composition)).toEqual({ x: 438, y: 0, width: 406, height: 720 });
-      expect(graphOf(source, composition)).toContain("[0:v]crop=405:720:438:0,scale=1080:1920,setsar=1,format=yuv420p");
+      expect(graphOf(source, composition)).toContain("[0:v]crop=406:720:438:0,scale=1080:1920,setsar=1,format=yuv420p");
       expect(graphOf(source, composition)).not.toContain("composition_display_source");
     }
   });
@@ -181,7 +181,7 @@ describe("display geometry in the plan and graph", () => {
     const source = inspection(321, 181);
     const composition = plan(source);
     expect(centerCrop(composition)).toEqual({ x: 110, y: 0, width: 102, height: 180 });
-    expect(graphOf(source, composition)).toContain("crop=102:181:110:0,scale=1080:1920,setsar=1,format=yuv420p");
+    expect(graphOf(source, composition)).toContain("crop=102:180:110:0,scale=1080:1920,setsar=1,format=yuv420p");
   });
 
   test("a plan made for other dimensions than the displayed source is refused", () => {
