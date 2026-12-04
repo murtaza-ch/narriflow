@@ -65,6 +65,8 @@ export * from "./transcript-tagging";
 export * from "./source-probe";
 export * from "./scene-template";
 export * from "./scene-layouts";
+export * from "./scene-layout";
+export * from "./layout-evidence";
 export * from "./performance";
 export * from "./social";
 export * from "./social-provider-capabilities";
