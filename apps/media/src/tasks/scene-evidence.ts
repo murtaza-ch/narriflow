@@ -69,18 +69,37 @@ export interface BuildSceneEvidenceParams {
 
 export type SceneEvidence = Pick<ClipLayoutEvidence, "facecam" | "contentMotion" | "scenes">;
 
+/**
+ * The clip's facecam. `pinned` marks one found by `gameplayFacecam`: a
+ * broadcast overlay that stays for the whole clip, so every scene shows it
+ * even where the detector loses the face (a streamer looking down).
+ */
+type ClipFacecam = Pick<SceneEvidence, "facecam" | "contentMotion"> & { readonly pinned: boolean };
+
 /** Detection that stopped this long before the clip's end cannot speak for the tail. */
 export const SCENE_EVIDENCE_MAX_TAIL_GAP_SEC = 3;
-/** A source shot that ever shows more faces than this is a group. */
+/** A source shot that shows more faces than this in a quarter of its samples is a group. */
 export const SCENE_EVIDENCE_MAX_SUBJECT_FACES = 4;
+/** One duplicate detection in a four-person shot must not make it a crowd. */
+export const SCENE_EVIDENCE_CROWD_MIN_SHARE = 0.25;
 /** A person who gets a tile was seen in at least this share of the scene... */
 export const SCENE_SUBJECT_MIN_PRESENCE = 0.55;
-/** ...with a face at least this tall (photos, audiences and B-roll faces are smaller). */
-export const SCENE_SUBJECT_MIN_FACE_HEIGHT = 0.1;
+/**
+ * ...with a face at least this tall. Seated people in a wide four-person
+ * shot measure 0.08–0.11 of the frame height; photos, audiences and B-roll
+ * faces are smaller.
+ */
+export const SCENE_SUBJECT_MIN_FACE_HEIGHT = 0.07;
 /** Scenes shorter than this carry no tracks (keeps the envelope small). */
 export const SCENE_TRACK_MIN_SEC = 1;
 /** A scene shows the facecam when this share of its samples has a face inside it. */
 export const SCENE_FACECAM_MIN_SHARE = 0.5;
+/**
+ * A face opens a track at this score or better; weaker faces only continue a
+ * recent track (the old engine's 0.85 rejected real people in wide group
+ * shots, whose faces score 0.7–0.8).
+ */
+export const SCENE_FACE_MIN_START_SCORE = 0.7;
 /** Face discontinuity cuts this close to a source cut duplicate it. */
 const FACE_CUT_MERGE_SEC = 0.6;
 
@@ -94,7 +113,7 @@ const FACE_CUT_MERGE_SEC = 0.6;
  * discontinuities, with sub-0.25 s slivers at either clip edge merged into
  * their neighbour. Each scene carries up to four co-observed subjects, left
  * to right. A scene is a `group` when its source shot shows more than four
- * faces, a further face position was not co-observed with the subjects, or
+ * faces in a quarter of its samples, a further face position was not co-observed with the subjects, or
  * a subject is too brief or too small to earn its own tile.
  */
 export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvidence | null {
@@ -102,7 +121,10 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
   if (params.durationSec <= 0 || !lastSample) return null;
   if (params.durationSec - lastSample.t > SCENE_EVIDENCE_MAX_TAIL_GAP_SEC) return null;
 
-  const samples = filterAutomaticFaceSamples(params.samples, { resetAtSecs: params.sceneCuts });
+  const samples = filterAutomaticFaceSamples(params.samples, {
+    minStartScore: SCENE_FACE_MIN_START_SCORE,
+    resetAtSecs: params.sceneCuts,
+  });
   const faceCuts = deriveFaceDiscontinuityCuts(samples).filter(
     (faceCut) =>
       !params.sceneCuts.some((sceneCut) => Math.abs(sceneCut - faceCut) < FACE_CUT_MERGE_SEC),
@@ -113,11 +135,13 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
   );
   // Crowds are judged per source shot, so an auxiliary face cut cannot hide
   // a crowd from the part of the camera shot that saw only a few faces.
-  const crowdedSourceShots = segmentShots(params.sceneCuts, params.durationSec).filter((shot) =>
-    samplesIn(shot, samples).some(
+  const crowdedSourceShots = segmentShots(params.sceneCuts, params.durationSec).filter((shot) => {
+    const inShot = samplesIn(shot, samples);
+    const crowded = inShot.filter(
       (sample) => sample.faces.length > SCENE_EVIDENCE_MAX_SUBJECT_FACES,
-    ),
-  );
+    ).length;
+    return crowded > 0 && crowded >= SCENE_EVIDENCE_CROWD_MIN_SHARE * inShot.length;
+  });
   const turns = buildSpeakerTurns(params.words);
   const clip = clipFacecam(params.pip, samples, params.pipMotionThreshold);
 
@@ -144,7 +168,7 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
       endSec: shot.endSec,
       content: shotShowsGraphics(shot, params.samples) ? "graphics" : "camera",
       group: crowded || notCoObserved || untrusted,
-      facecam: sceneShowsFacecam(shot, samples, clip.facecam),
+      facecam: clip.pinned ? true : sceneShowsFacecam(shot, samples, clip.facecam),
       subjects: seats.map(
         (seat, index): LayoutEvidenceSubject => ({
           id: `scene:${sceneIndex}:subject:${index}`,
@@ -158,7 +182,7 @@ export function buildSceneEvidence(params: BuildSceneEvidenceParams): SceneEvide
       ),
     };
   });
-  return { ...clip, scenes };
+  return { facecam: clip.facecam, contentMotion: clip.contentMotion, scenes };
 }
 
 // ---------------------------------------------------------------------------
@@ -265,25 +289,32 @@ function evenlyKept<T>(items: readonly T[], max: number): T[] {
 }
 
 // ---------------------------------------------------------------------------
-// Facecam (ScreenShare)
+// Facecam (ScreenShare and Gameplay)
 // ---------------------------------------------------------------------------
 
 /**
- * The clip's PiP facecam and content motion. A clip whose frame barely moves
- * is a screen recording (`contentMotion: "static"`); its PiP rect is the
- * facecam when a detected face sits inside it. Too few samples gives null
- * motion. The gameplay facecam rule (a moving frame) is ticket 12.
+ * The clip's facecam and content motion.
+ *
+ * - A clip whose frame barely moves is a screen recording
+ *   (`contentMotion: "static"`); its PiP rect is the facecam when a detected
+ *   face sits inside it.
+ * - On moving content the motion detector cannot see an inset, because the
+ *   whole frame moves; the facecam is the face pinned near a side edge
+ *   (`gameplayFacecam`).
+ * - Too few PiP samples gives null motion and no facecam: a still face in a
+ *   corner of unknown content could be a wide camera shot.
  */
 function clipFacecam(
   pip: ScenePipDetection | null,
   samples: readonly MultiFaceSample[],
   threshold: number | undefined,
-): Pick<SceneEvidence, "facecam" | "contentMotion"> {
+): ClipFacecam {
   if (!pip || pip.insufficientSamples || pip.movingPxFrac === null) {
-    return { facecam: null, contentMotion: null };
+    return { facecam: null, contentMotion: null, pinned: false };
   }
   if (!classifyScreencast(pip.movingPxFrac, threshold)) {
-    return { facecam: null, contentMotion: "moving" };
+    const facecam = gameplayFacecam(samples);
+    return { facecam, contentMotion: "moving", pinned: facecam !== null };
   }
   const rect = selectPipRect(pip.candidates);
   // The single-face confirmation reads one face per sample: the face inside
@@ -295,7 +326,88 @@ function clipFacecam(
       null,
   }));
   const facecam = rect && confirmsFaceInRect(faceSamples, rect) ? normalizedRect(rect) : null;
-  return { facecam, contentMotion: "static" };
+  return { facecam, contentMotion: "static", pinned: false };
+}
+
+/** A gameplay facecam face is at most this tall (a camera person fills more of the frame)... */
+export const GAMEPLAY_FACECAM_MAX_FACE_HEIGHT = 0.2;
+/** ...its centre stays within this distance of its median position... */
+export const GAMEPLAY_FACECAM_MAX_SPREAD = 0.015;
+/** ...in at least this share of the clip's samples... */
+export const GAMEPLAY_FACECAM_MIN_PRESENCE = 0.6;
+/**
+ * ...with the centre this close to the left or right edge. Streamers pin the
+ * inset to a corner or halfway up a side (the measured clip sits at y 0.54),
+ * so the vertical position is free.
+ */
+export const GAMEPLAY_FACECAM_SIDE_ZONE = 0.25;
+/** A face this far from the anchor in a sample is another face. */
+const GAMEPLAY_FACECAM_MATCH_DISTANCE = 2 * GAMEPLAY_FACECAM_MAX_SPREAD;
+/** The facecam rect spans this many face widths and face heights (a 4:3 inset around a square face). */
+const GAMEPLAY_FACECAM_FACE_WIDTHS = 4;
+const GAMEPLAY_FACECAM_FACE_HEIGHTS = 3;
+
+/**
+ * The facecam over moving content (fable-advice.md §3): one small face
+ * pinned near a side edge for most of the clip. Position is judged over the
+ * whole clip, so a face that holds still within one shot but moves across
+ * a cut is not a facecam. Returns the face box expanded to a fixed 4:3
+ * multiple, shifted inside the frame, or null.
+ */
+export function gameplayFacecam(samples: readonly MultiFaceSample[]): NormalizedRect | null {
+  if (samples.length === 0) return null;
+  const candidates = samples.map((sample) =>
+    sample.faces.filter((face) => face.h <= GAMEPLAY_FACECAM_MAX_FACE_HEIGHT && inSideZone(face)),
+  );
+  const near = (face: DetectedFace, anchor: DetectedFace) =>
+    Math.max(Math.abs(face.cx - anchor.cx), Math.abs(face.cy - anchor.cy)) <=
+    GAMEPLAY_FACECAM_MATCH_DISTANCE;
+  // The anchor is the corner face that most samples see again near the same spot.
+  let anchor: DetectedFace | null = null;
+  let anchorSupport = 0;
+  for (const face of candidates.flat()) {
+    const support = candidates.filter((faces) => faces.some((other) => near(other, face))).length;
+    if (support > anchorSupport) {
+      anchor = face;
+      anchorSupport = support;
+    }
+  }
+  if (!anchor || anchorSupport < GAMEPLAY_FACECAM_MIN_PRESENCE * samples.length) return null;
+  const pinned = anchor;
+  const matched = candidates.flatMap((faces) => {
+    const hits = faces.filter((face) => near(face, pinned));
+    return hits.length > 0 ? [nearest(hits, pinned)] : [];
+  });
+  const centre = { cx: median(matched.map((f) => f.cx)), cy: median(matched.map((f) => f.cy)) };
+  const spread = median(
+    matched.map((f) => Math.max(Math.abs(f.cx - centre.cx), Math.abs(f.cy - centre.cy))),
+  );
+  if (spread > GAMEPLAY_FACECAM_MAX_SPREAD || !inSideZone(centre)) return null;
+  const w = Math.min(1, GAMEPLAY_FACECAM_FACE_WIDTHS * median(matched.map((f) => f.w)));
+  const h = Math.min(1, GAMEPLAY_FACECAM_FACE_HEIGHTS * median(matched.map((f) => f.h)));
+  return normalizedRect({
+    x: Math.min(1 - w, Math.max(0, centre.cx - w / 2)),
+    y: Math.min(1 - h, Math.max(0, centre.cy - h / 2)),
+    w,
+    h,
+  });
+}
+
+function inSideZone(point: { cx: number }): boolean {
+  return Math.min(point.cx, 1 - point.cx) <= GAMEPLAY_FACECAM_SIDE_ZONE;
+}
+
+function nearest(faces: readonly DetectedFace[], to: DetectedFace): DetectedFace {
+  const distance = (face: DetectedFace) => Math.hypot(face.cx - to.cx, face.cy - to.cy);
+  return faces.reduce((best, face) => (distance(face) < distance(best) ? face : best));
+}
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? sorted[middle]!
+    : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
 function sceneShowsFacecam(

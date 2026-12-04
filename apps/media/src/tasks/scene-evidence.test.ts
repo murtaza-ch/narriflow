@@ -427,7 +427,7 @@ describe("buildSceneEvidence subjects", () => {
 
   it("a small or brief second face makes the scene a group (keeps both in Fit)", () => {
     const small = buildSceneEvidence(
-      params(samplesOver(10, () => [face(0.3, 0.4, 0.25), face(0.75, 0.4, 0.08)])),
+      params(samplesOver(10, () => [face(0.3, 0.4, 0.25), face(0.75, 0.4, 0.05)])),
     )!;
     expect(small.scenes[0]!.group).toBe(true);
     const brief = buildSceneEvidence(

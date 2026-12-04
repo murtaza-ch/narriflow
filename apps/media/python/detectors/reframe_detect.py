@@ -38,12 +38,19 @@ Output (stdout), --multi mode (vizard-parity.md "Split-screen 2-up" spike):
 import json
 import sys
 
-# YuNet is a small CNN designed for ~320x320 inputs. Feeding it a full 1080p+
-# frame is pure wasted compute — detection quality holds up fine on a
-# downscaled frame (preserving aspect ratio, never upscaling), as long as the
-# detected box is scaled back to source pixels before normalizing so the
+# YuNet is a small CNN designed for ~320x320 inputs, but small faces vanish at
+# that size. Feeding it a full 1080p+ frame is wasted compute, so the frame is
+# downscaled (preserving aspect ratio, never upscaling) to this longer side and
+# the detected box is scaled back to source pixels before normalizing, so the
 # emitted cx matches what full-resolution detection would have produced.
-DETECT_MAX_DIM = 320
+#
+# 640, not 320, is deliberate (measured on real CC footage through the 540p
+# preparation proxy, 4 samples/s): a four-person wide shot (faces ~0.09 of the
+# frame height) had all four faces in 33% of samples at 320, 68% at 480 and 98%
+# at 640, and a gameplay facecam (face ~0.06 of the frame height) was seen in
+# 0% / 20% / 70% of samples. Detector CPU time is roughly 2x the 320 cost
+# (4.1 s -> 8.5 s for a 68 s clip); the three detectors run in parallel.
+DETECT_MAX_DIM = 640
 
 
 def _compute_detect_size(width: int, height: int, max_dim: int = DETECT_MAX_DIM):
