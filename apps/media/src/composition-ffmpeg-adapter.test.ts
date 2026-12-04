@@ -2023,8 +2023,8 @@ describe("composition FFmpeg adapter", () => {
 				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
-				"[composition_scene_0_layer_0_src]crop=935:831:13:191,scale=1080:960[composition_scene_0_layer_0]",
-				"[composition_scene_0_layer_1_src]crop=935:831:973:191,scale=1080:960[composition_scene_0_layer_1]",
+				"[composition_scene_0_layer_0_src]crop=934:830:12:192,scale=1080:960[composition_scene_0_layer_0]",
+				"[composition_scene_0_layer_1_src]crop=934:830:972:192,scale=1080:960[composition_scene_0_layer_1]",
 				"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
@@ -2044,7 +2044,7 @@ describe("composition FFmpeg adapter", () => {
 			"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 			"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
 			"[composition_scene_0_layer_0_src]crop=268:238:1440:734,scale=1080:960[composition_scene_0_layer_0]",
-			"[composition_scene_0_layer_1_src]crop=1215:1080:353:0,scale=1080:960[composition_scene_0_layer_1]",
+			"[composition_scene_0_layer_1_src]crop=1216:1080:352:0,scale=1080:960[composition_scene_0_layer_1]",
 			"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 			"[composition_scene_0]format=yuv420p[outv]",
 		]);
@@ -3402,8 +3402,38 @@ describe("composition FFmpeg adapter", () => {
       outputLabel: "[outv]",
     });
     expect(compiled.filterParts.join(";")).toContain(
-      "x='if(lt(t,5.000),13+(100-13)*(t-0.000)/5.000,100)'",
+      "x='if(lt(t,5.000),2*floor((12+(100-12)*(t-0.000)/5.000)/2),100)'",
     );
+  });
+
+  test("the crop track's x expression lands on the same even pixel as the preview between keys", () => {
+    const plan = planSplit();
+    const target = plan.targets[0]!;
+    const scene = target.scenes[0]!;
+    const layer = scene.layers.find((candidate) => candidate.kind === "source-video")!;
+    if (layer.kind !== "source-video") throw new Error("expected a source video layer");
+    const sourceCropTrack = [
+      { ...layer.sourceCrop, x: 0, timeSec: scene.startSec },
+      { ...layer.sourceCrop, x: 2, timeSec: scene.startSec + 1 },
+      { ...layer.sourceCrop, x: 10, timeSec: scene.startSec + 5 },
+    ];
+    const tracked = {
+      ...plan,
+      targets: [{
+        ...target,
+        scenes: [{ ...scene, layers: scene.layers.map((candidate) => candidate === layer ? { ...layer, sourceCropTrack } : candidate) }],
+      }],
+    };
+    const compiled = compileCompositionPlanVideo({ plan: tracked, targetId: "variant-1", videoInputLabel: "[0:v]", outputLabel: "[outv]" });
+    const expression = /x='([^']+)'/.exec(compiled.filterParts.join(";"))![1]!;
+    // FFmpeg's expression language: if(c,a,b), lt(a,b), floor(a) over the scene clock `t`.
+    const evaluate = new Function("IF", "LT", "t", `return ${expression.replace(/\bif\(/g, "IF(").replace(/\blt\(/g, "LT(").replace(/\bfloor\(/g, "Math.floor(")};`);
+    for (const t of [0.5, 0.99, 1, 2.3, 3.7]) {
+      const exported = evaluate((c: number, a: number, b: number) => (c ? a : b), (a: number, b: number) => (a < b ? 1 : 0), t);
+      const preview = interpolateCompositionCropTrack(layer.sourceCrop, sourceCropTrack, scene.startSec + t).x;
+      expect(exported).toBe(preview);
+      expect(exported % 2).toBe(0);
+    }
   });
 
   test("renders scene-relative crop tracking at three times and matches preview interpolation", async () => {

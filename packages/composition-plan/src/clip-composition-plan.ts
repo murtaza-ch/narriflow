@@ -228,8 +228,14 @@ export interface CompositionLayerMask {
   readonly radiusPx: number;
 }
 
-/** Preview and FFmpeg use this same linear interpolation. Tracks never cross
- * scene boundaries, so a source cut remains an instant cut. */
+/** The even pixel at or before `value`: FFmpeg's chroma-aligned `crop` places a yuv420p window on the even grid, so the
+ * position between two keys is snapped the same way (an exported frame never sits where the preview does not). */
+export function floorToEvenPixel(value: number): number {
+  return 2 * Math.floor(value / 2);
+}
+
+/** Preview and FFmpeg use this same linear interpolation, with x and y on the even pixel grid (`floorToEvenPixel`).
+ * Tracks never cross scene boundaries, so a source cut remains an instant cut. */
 export function interpolateCompositionCropTrack(
   crop: CompositionRect,
   track: readonly CompositionCropKeyframe[] | undefined,
@@ -245,8 +251,8 @@ export function interpolateCompositionCropTrack(
   const fraction = (timeSec - left.timeSec) / (right.timeSec - left.timeSec);
   const lerp = (a: number, b: number) => a + (b - a) * fraction;
   return {
-    x: lerp(left.x, right.x),
-    y: lerp(left.y, right.y),
+    x: floorToEvenPixel(lerp(left.x, right.x)),
+    y: floorToEvenPixel(lerp(left.y, right.y)),
     width: lerp(left.width, right.width),
     height: lerp(left.height, right.height),
   };
@@ -598,6 +604,9 @@ export interface CompositionSceneLayout {
   readonly kind: LayoutKind;
   readonly source: "ai" | "manual";
   readonly editId: string | null;
+  /** The whole layout scene (one evidence scene) in edited time before inserted scenes: the span a scene edit covers.
+   * B-roll and inserted scenes split a scene into slices; every slice carries the whole scene's range. */
+  readonly range: CompositionActiveRange;
 }
 
 export interface CompositionTargetPlan {
@@ -1075,7 +1084,7 @@ function layoutScenesForTarget(input: {
       id: `scene:${target.id}:${sceneIndex}`,
       startSec,
       endSec,
-      layout: { kind, source: edit ? "manual" : "ai", editId: edit?.id ?? null },
+      layout: { kind, source: edit ? "manual" : "ai", editId: edit?.id ?? null, range: { startSec, endSec } },
       layers: sourceLayersForRange(layers, startSec, endSec),
     };
   });

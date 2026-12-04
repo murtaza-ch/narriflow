@@ -94,7 +94,7 @@ describe("scene layouts in the composition plan", () => {
     });
     const result = plan(document, { targets: [VERTICAL, WIDE] });
     const [vertical, wide] = result.plan.targets;
-    expect(vertical!.scenes[2]?.layout).toEqual({ kind: "four", source: "manual", editId: "pin-four" });
+    expect(vertical!.scenes[2]?.layout).toEqual({ kind: "four", source: "manual", editId: "pin-four", range: { startSec: 4, endSec: 6 } });
     expect(sourceLayers(vertical!, 2)).toHaveLength(4);
     expect(new Set(sourceLayers(vertical!, 2).map((layer) => layer.id)).size).toBe(4);
     // The edit belongs to 9:16; the wide target keeps its AI choice.
@@ -177,7 +177,7 @@ describe("scene layouts in the composition plan", () => {
     expect(result.status).toBe("pending");
     const vertical = result.plan.targets[0]!;
     expect(vertical.scenes).toHaveLength(1);
-    expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null });
+    expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null, range: { startSec: 0, endSec: 6 } });
     expect(result.plan.notices).toContainEqual(expect.objectContaining({ code: "layout_analyzing", targetId: "vertical" }));
   });
 
@@ -234,7 +234,7 @@ describe("scene layouts in the composition plan", () => {
         expect(result.status).toBe(entry.status);
         const vertical = result.plan.targets[0]!;
         expect(vertical.scenes).toHaveLength(1);
-        expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null });
+        expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null, range: { startSec: 0, endSec: 6 } });
         const tiles = sourceLayers(vertical, 0);
         expect(tiles).toHaveLength(1);
         // Centred: a 9:16 cover crop in the middle of the 1920 x 1080 source, not the pinned crop.

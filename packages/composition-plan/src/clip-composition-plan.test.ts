@@ -14,8 +14,8 @@ import {
 } from "@narriflow/validators";
 import {
   deriveCaptionCues,
+  floorToEvenPixel,
   interpolateCompositionCropTrack,
-  CLIP_COMPOSITION_MAX_SERIALIZED_BYTES,
   compositionOutputSize,
   NARRIFLOW_WATERMARK_ART,
   planClipComposition,
@@ -52,25 +52,6 @@ function centerDocument() {
     studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [{ startSec: 12, endSec: 14 }],
-  });
-}
-
-function fitDocument() {
-  return editorDocumentSchema.parse({
-    version: 1,
-    clipStartSec: 0,
-    clipEndSec: 12,
-    captionPreset: captionPresetSchema.parse({}),
-    transcriptSlice: [],
-    studioEdits: studioEditsSchema.parse({
-      background: {
-        style: "image",
-        color: "#123456",
-        imageUrl: "https://example.com/background.jpg",
-      },
-    }),
-    brollUrl: null,
-    deletedRanges: [],
   });
 }
 
@@ -1367,7 +1348,7 @@ describe("Clip Composition Plan", () => {
     // Without evidence every target still shows one centred Fill scene.
     if (pending.status === "invalid") throw new Error(pending.error.code);
     expect(pending.plan.targets[0]!.scenes).toHaveLength(1);
-    expect(pending.plan.targets[0]!.scenes[0]!.layout).toEqual({ kind: "fill", source: "ai", editId: null });
+    expect(pending.plan.targets[0]!.scenes[0]!.layout).toMatchObject({ kind: "fill", source: "ai", editId: null });
   });
 
   test("splices inserted scenes into one contiguous preview and render timeline", () => {
@@ -2263,5 +2244,27 @@ describe("Free-plan watermark badge", () => {
     expect(bytes.subarray(12, 16).toString("ascii")).toBe("IHDR");
     expect(bytes.readUInt32BE(16)).toBe(NARRIFLOW_WATERMARK_ART.width);
     expect(bytes.readUInt32BE(20)).toBe(NARRIFLOW_WATERMARK_ART.height);
+  });
+});
+
+describe("crop tracking between keys", () => {
+  const crop = { x: 0, y: 0, width: 100, height: 100 };
+  const track = [
+    { ...crop, timeSec: 0 },
+    { ...crop, x: 2, y: 4, timeSec: 1 },
+  ];
+
+  test("the position sits on the even pixel grid FFmpeg's chroma-aligned crop uses", () => {
+    expect(floorToEvenPixel(1)).toBe(0);
+    expect(floorToEvenPixel(3.9)).toBe(2);
+    // Even keys 0 and 2 meet at 1 halfway: the exported frame crops at 0, so the preview must too.
+    expect(interpolateCompositionCropTrack(crop, track, 0.5)).toMatchObject({ x: 0, y: 2 });
+    expect(interpolateCompositionCropTrack(crop, track, 0.99)).toMatchObject({ x: 0, y: 2 });
+    expect(interpolateCompositionCropTrack(crop, track, 1)).toMatchObject({ x: 2, y: 4 });
+    for (let t = 0; t <= 1; t += 0.05) {
+      const at = interpolateCompositionCropTrack(crop, track, t);
+      expect(at.x % 2).toBe(0);
+      expect(at.y % 2).toBe(0);
+    }
   });
 });

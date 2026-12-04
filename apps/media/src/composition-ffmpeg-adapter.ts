@@ -1070,7 +1070,8 @@ function cropCoordinateExpression(
 		const left = points[index]!;
 		const right = points[index + 1]!;
 		const linear = `${left.value}+(${right.value}-${left.value})*(t-${left.timeSec.toFixed(3)})/${Math.max(0.001, right.timeSec - left.timeSec).toFixed(3)}`;
-		expression = `if(lt(t,${right.timeSec.toFixed(3)}),${linear},${expression})`;
+		// Between keys the position is floored to the even grid, as `interpolateCompositionCropTrack` does for the preview.
+		expression = `if(lt(t,${right.timeSec.toFixed(3)}),2*floor((${linear})/2),${expression})`;
 	}
 	return expression;
 }
