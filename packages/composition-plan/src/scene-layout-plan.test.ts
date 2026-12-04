@@ -394,7 +394,7 @@ describe("sceneLayoutTiles", () => {
       subjects: [subject("a", 0.5, { track: [{ timeSec: 1, cx: 0.6, cy: 0.4 }] })],
     });
     const [original] = tiles("fit", input);
-    expect(original!.sourceCrop).toEqual({ x: 1, y: 0, width: 1918, height: 1080 });
+    expect(original!.sourceCrop).toEqual({ x: 2, y: 0, width: 1918, height: 1080 });
     expect(original!.sourceCropTrack).toBeUndefined();
     const twoPeople = scene({ subjects: [subject("a", 0.6), subject("b", 0.9)] });
     const [square] = tiles("fit", twoPeople, { fitCrop: "1:1" });
@@ -430,15 +430,15 @@ describe("sceneLayoutTiles", () => {
     expect(face!.subjectId).toBe("a");
     expect(face!.sourceCrop.height).toBeLessThan(fill!.sourceCrop.height);
     expect(screen!.subjectId).toBeNull();
-    expect(screen!.sourceCrop).toEqual({ x: 353, y: 0, width: 1215, height: 1080 });
+    expect(screen!.sourceCrop).toEqual({ x: 352, y: 0, width: 1216, height: 1080 });
   });
 
   test("a facecam scene frames tile 0 from the facecam rect", () => {
     const facecam = { x: 0.75, y: 0.05, w: 0.2, h: 0.25 };
     const input = scene({ facecam: true, subjects: [subject("a", 0.85)] });
     const [face, game] = tiles("gameplay", input, { facecam });
-    // 384×270 px rect; the 1080:576 tile ratio fits 384×205 inside it, centred.
-    expect(face!.sourceCrop).toEqual({ x: 1440, y: 87, width: 384, height: 205 });
+    // 384×270 px rect; the 1080:576 tile ratio fits 384×205 inside it, centred, on the even grid.
+    expect(face!.sourceCrop).toEqual({ x: 1440, y: 86, width: 384, height: 206 });
     expect(face!.subjectId).toBeNull();
     expect(game!.sourceCrop).toEqual({ x: 526, y: 0, width: 868, height: 1080 });
     // Without the scene flag the rect is ignored and the face is framed.
@@ -463,8 +463,8 @@ describe("sceneLayoutTiles", () => {
     const manual = tiles("split", input, { crops: [{ x: 0, y: 0, w: 0.5, h: 1 }, null] });
     expect(manual[0]!.manualCrop).toBe(true);
     expect(manual[0]!.sourceCropTrack).toBeUndefined();
-    // 960×1080 px crop; the 1080:960 tile ratio fits 960×853 inside it, centred.
-    expect(manual[0]!.sourceCrop).toEqual({ x: 0, y: 114, width: 960, height: 853 });
+    // 960×1080 px crop; the 1080:960 tile ratio fits 960×853 inside it, centred, on the even grid.
+    expect(manual[0]!.sourceCrop).toEqual({ x: 0, y: 114, width: 960, height: 854 });
     expect(manual[1]!.manualCrop).toBe(false);
     expect(manual[1]!.subjectId).toBe("b");
   });
@@ -475,7 +475,7 @@ describe("sceneLayoutTiles", () => {
     expect(tiles("split", null)[0]!.cornerRadiusPx).toBe(0);
   });
 
-  test("every crop and track key stays inside the source and keeps the tile ratio", () => {
+  test("every crop and track key stays inside the source, on the even grid, and keeps the tile ratio", () => {
     const sources = [LANDSCAPE, { width: 1080, height: 1920 }, { width: 1440, height: 1080 }];
     const positions = [0, 0.02, 0.3, 0.5, 0.71, 0.98, 1];
     for (const source of sources) {
@@ -507,8 +507,11 @@ describe("sceneLayoutTiles", () => {
                 expect(crop.height).toBeGreaterThanOrEqual(2);
                 expect(crop.x + crop.width).toBeLessThanOrEqual(source.width);
                 expect(crop.y + crop.height).toBeLessThanOrEqual(source.height);
+                // FFmpeg crops 4:2:0 frames on the even grid; the Studio must draw that same rect.
+                for (const value of [crop.x, crop.y, crop.width, crop.height]) expect(value % 2).toBe(0);
+                // The tile ratio within the grid's rounding: at most one pixel off each side.
                 const tileRatio = tile.destination.width / tile.destination.height;
-                expect(Math.abs(crop.width / crop.height - tileRatio) / tileRatio).toBeLessThan(0.02);
+                expect(Math.abs(crop.width - crop.height * tileRatio)).toBeLessThanOrEqual(1 + tileRatio);
               }
             }
           }

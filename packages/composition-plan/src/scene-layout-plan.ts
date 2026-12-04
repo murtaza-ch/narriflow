@@ -534,24 +534,40 @@ function coverCropAt(
   zoom: number,
 ): CompositionRect {
   const size = coverSize(source, ratio);
-  const width = Math.min(source.width, Math.max(2, Math.round(size.width / zoom)));
-  const height = Math.min(source.height, Math.max(2, Math.round(size.height / zoom)));
-  return {
-    x: clamp(Math.round(cxNorm * source.width - width / 2), 0, source.width - width),
-    y: clamp(Math.round(cyNorm * source.height - height / 2), 0, source.height - height),
-    width,
-    height,
-  };
+  const width = Math.min(source.width, size.width / zoom);
+  const height = Math.min(source.height, size.height / zoom);
+  return evenSourceCrop(
+    { x: cxNorm * source.width - width / 2, y: cyNorm * source.height - height / 2, width, height },
+    source,
+  );
 }
 
 /** The largest `ratio` rect inside `bounds`, centred on it. */
 function largestRectInside(source: Size, ratio: number, bounds: CompositionRect): CompositionRect {
   const size = coverSize(bounds, ratio);
-  const width = Math.max(2, Math.min(size.width, source.width));
-  const height = Math.max(2, Math.min(size.height, source.height));
+  return evenSourceCrop(
+    {
+      x: bounds.x + (bounds.width - size.width) / 2,
+      y: bounds.y + (bounds.height - size.height) / 2,
+      width: size.width,
+      height: size.height,
+    },
+    source,
+  );
+}
+
+/**
+ * A source crop on the even-pixel grid, inside the source: even size (at
+ * least 2) and even origin. FFmpeg's `crop` rounds a 4:2:0 picture's crop to
+ * this grid on its own, so a crop already on it is drawn the same in the
+ * Studio and the export.
+ */
+export function evenSourceCrop(rect: CompositionRect, source: Size): CompositionRect {
+  const width = clamp(even(rect.width), 2, evenDown(source.width));
+  const height = clamp(even(rect.height), 2, evenDown(source.height));
   return {
-    x: clamp(Math.round(bounds.x + (bounds.width - width) / 2), 0, source.width - width),
-    y: clamp(Math.round(bounds.y + (bounds.height - height) / 2), 0, source.height - height),
+    x: clamp(even(rect.x), 0, evenDown(source.width - width)),
+    y: clamp(even(rect.y), 0, evenDown(source.height - height)),
     width,
     height,
   };
@@ -566,8 +582,13 @@ function pixelRect(rect: NormalizedRect, source: Size): CompositionRect {
   };
 }
 
-function even(value: number): number {
+/** The nearest even pixel. */
+export function even(value: number): number {
   return Math.round(value / 2) * 2;
+}
+
+function evenDown(value: number): number {
+  return Math.floor(value / 2) * 2;
 }
 
 function clamp(value: number, min: number, max: number): number {

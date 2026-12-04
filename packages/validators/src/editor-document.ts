@@ -664,8 +664,11 @@ function rebaseSceneLayouts(
   let changed = false;
   const rebased: SceneLayoutEdit[] = [];
   for (const selection of selections) {
+    // Half-open: the start maps forward onto the footage that plays at it,
+    // the end back onto the last footage the edit covered, so an edit ending
+    // at a cut never reaches across it when the cut is restored.
     const sourceStartSec = editedToSource(oldMap, selection.startSec);
-    const sourceEndSec = editedToSource(oldMap, selection.endSec);
+    const sourceEndSec = editedEndToSource(oldMap, selection.endSec);
     const edited = sourceRangeToEdited(newMap, {
       startSec: Math.max(newMap.clipStartSec, sourceStartSec),
       endSec: Math.min(newMap.clipEndSec, sourceEndSec),

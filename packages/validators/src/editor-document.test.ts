@@ -107,6 +107,38 @@ describe("renderable edited timing", () => {
     expect(next.studioEdits.layout.preferences).toBe(document.studioEdits.layout.preferences);
   });
 
+  test("restoring a cut keeps pins of the scenes beside it on their own footage", () => {
+    // 0–15 s with source 5–10 s cut: edited 0–5 s is source 0–5, edited 5–10 s is source 10–15.
+    const base = editorDocumentSchema.parse({
+      ...makeDocument(), clipStartSec: 0, clipEndSec: 15, transcriptSlice: [],
+      deletedRanges: [{ startSec: 5, endSec: 10 }],
+    });
+    const document = {
+      ...base,
+      studioEdits: {
+        ...base.studioEdits,
+        layout: {
+          ...base.studioEdits.layout,
+          scenes: [
+            // A ends exactly at the join; B starts there.
+            { id: "a", aspectRatio: "9:16" as const, startSec: 0, endSec: 5, layout: "split" as const },
+            { id: "b", aspectRatio: "9:16" as const, startSec: 5, endSec: 10, layout: "fit" as const },
+          ],
+        },
+      },
+    };
+    const restored = applyEditorAction(document, { type: "revertRange", range: { startSec: 5, endSec: 10 } });
+    expect(restored.deletedRanges).toEqual([]);
+    // The restored source 5–10 s belongs to neither pin.
+    expect(restored.studioEdits.layout.scenes).toEqual([
+      { id: "a", aspectRatio: "9:16", startSec: 0, endSec: 5, layout: "split" },
+      { id: "b", aspectRatio: "9:16", startSec: 10, endSec: 15, layout: "fit" },
+    ]);
+    // Cutting it again maps both pins back exactly.
+    const recut = applyEditorAction(restored, { type: "deleteRange", range: { startSec: 5, endSec: 10 } });
+    expect(recut.studioEdits.layout.scenes).toEqual(document.studioEdits.layout.scenes);
+  });
+
   test("a Scene Block cannot be anchored past the retained footage", () => {
     const parsed = editorDocumentSchema.safeParse({
       ...makeDocument(), clipStartSec: 0, clipEndSec: 3.2, transcriptSlice: [],

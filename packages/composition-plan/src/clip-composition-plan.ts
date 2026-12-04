@@ -67,6 +67,7 @@ import {
 } from "./motion-plan";
 import {
   chooseSceneLayout,
+  even,
   sceneLayoutCaptionSeamY,
   sceneLayoutTiles,
 } from "./scene-layout-plan";
@@ -995,10 +996,10 @@ function backgroundFill(
 }
 
 /**
- * One target's source scenes: one per evidence scene (or one for the whole
- * clip before evidence exists). Each scene's layout is the user's edit that
- * covers its midpoint, else the one AI chooses from the ratio's allowed
- * layouts; its tiles and crops come from `sceneLayoutTiles`.
+ * One target's source scenes: one per evidence scene. Each scene's layout is
+ * the user's edit that covers its midpoint, else the one AI chooses from the
+ * ratio's allowed layouts; its tiles and crops come from `sceneLayoutTiles`.
+ * Before usable evidence exists the whole clip is one centred Fill scene.
  */
 function layoutScenesForTarget(input: {
   input: ClipCompositionPlanInput;
@@ -1022,15 +1023,14 @@ function layoutScenesForTarget(input: {
     const startSec = scene?.startSec ?? 0;
     const endSec = scene?.endSec ?? input.editedDurationSec;
     const midSec = (startSec + endSec) / 2;
-    const edit = edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null;
-    const kind =
-      edit?.layout ??
-      chooseSceneLayout(
-        scene ?? { startSec, endSec, content: "camera", group: false, facecam: false, subjects: [] },
-        motion,
-        preferences.layouts,
-        aspect,
-      );
+    // Without usable evidence (missing, stale or failed) the clip is one
+    // centred Fill scene: scene edits and the allowed set wait for real scenes.
+    const edit = scene
+      ? edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null
+      : null;
+    const kind: LayoutKind = scene
+      ? edit?.layout ?? chooseSceneLayout(scene, motion, preferences.layouts, aspect)
+      : "fill";
     const style = background.tiles[kind];
     const tiles = sceneLayoutTiles({
       kind,
@@ -1092,12 +1092,13 @@ function sourceLayersForRange(
     if (layer.kind !== "source-video" || !layer.sourceCropTrack?.length) return layer;
     const endpoint = (timeSec: number): CompositionCropKeyframe => {
       const crop = interpolateCompositionCropTrack(layer.sourceCrop, layer.sourceCropTrack, timeSec);
+      // Between two keys on the even grid, the nearest even pixel stays between them.
       return {
         timeSec: timeSec + shiftSec,
-        x: Math.round(crop.x),
-        y: Math.round(crop.y),
-        width: Math.round(crop.width),
-        height: Math.round(crop.height),
+        x: even(crop.x),
+        y: even(crop.y),
+        width: even(crop.width),
+        height: even(crop.height),
       };
     };
     return {

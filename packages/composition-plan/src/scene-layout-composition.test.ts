@@ -180,4 +180,69 @@ describe("scene layouts in the composition plan", () => {
     expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null });
     expect(result.plan.notices).toContainEqual(expect.objectContaining({ code: "layout_analyzing", targetId: "vertical" }));
   });
+
+  test("every planned source crop and track key is on FFmpeg's even grid", () => {
+    // Tracked subjects whose keys fall between scene bounds, so the plan interpolates scene endpoints.
+    const document = makeDocument();
+    const evidence = layoutEvidenceFixture({
+      sourceIdentity: SOURCE.identity,
+      document,
+      scenes: [
+        { startSec: 0, endSec: 2.5, subjects: [{ cx: 0.31, cy: 0.37, track: [{ timeSec: 0.3, cx: 0.33, cy: 0.41 }, { timeSec: 2.9, cx: 0.61, cy: 0.29 }] }] },
+        { startSec: 2.5, endSec: 6, subjects: [{ cx: 0.27, track: [{ timeSec: 2, cx: 0.2, cy: 0.33 }, { timeSec: 5.3, cx: 0.41, cy: 0.47 }] }, { cx: 0.73 }] },
+      ],
+    });
+    const vertical = plan(document, { evidence }).plan.targets[0]!;
+    const crops = vertical.scenes.flatMap((_, index) =>
+      sourceLayers(vertical, index).flatMap((layer) => [layer.sourceCrop, ...(layer.sourceCropTrack ?? [])]),
+    );
+    expect(crops.length).toBeGreaterThan(4);
+    for (const crop of crops) {
+      expect([crop.x % 2, crop.y % 2, crop.width % 2, crop.height % 2]).toEqual([0, 0, 0, 0]);
+    }
+  });
+
+  describe("without usable evidence the clip is one centred Fill scene", () => {
+    // Four only, and a pinned Four crop covering the whole clip's midpoint (3 s).
+    const fourOnly = makeDocument({
+      layout: {
+        preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["four"], fitCrop: "original" } },
+        scenes: [{ id: "pin-four", aspectRatio: "9:16", startSec: 0, endSec: 6, layout: "four", crops: [{ x: 0, y: 0, w: 0.25, h: 0.5 }] }],
+      },
+    });
+    const failed = (reason: "analysis_unavailable" | "detection_unavailable") => ({
+      engine: "scene-evidence-v1" as const,
+      sourceIdentity: SOURCE.identity,
+      analyzedAtISO: "2026-12-04T00:00:00.000Z",
+      state: "failed" as const,
+      reason,
+    });
+    const cases = [
+      { name: "missing", evidence: null, status: "pending", code: "layout_analyzing" },
+      {
+        name: "stale",
+        evidence: layoutEvidenceFixture({ sourceIdentity: SOURCE.identity, document: { ...fourOnly, clipStartSec: 1 } }),
+        status: "pending",
+        code: "layout_analyzing",
+      },
+      { name: "failed detection", evidence: failed("detection_unavailable"), status: "ready", code: "layout_detection_unavailable" },
+      { name: "failed analysis", evidence: failed("analysis_unavailable"), status: "ready", code: "layout_analysis_unavailable" },
+    ] as const;
+    for (const entry of cases) {
+      test(`${entry.name} evidence ignores the allowed set and scene edits`, () => {
+        const result = plan(fourOnly, { evidence: entry.evidence as never });
+        expect(result.status).toBe(entry.status);
+        const vertical = result.plan.targets[0]!;
+        expect(vertical.scenes).toHaveLength(1);
+        expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null });
+        const tiles = sourceLayers(vertical, 0);
+        expect(tiles).toHaveLength(1);
+        // Centred: a 9:16 cover crop in the middle of the 1920 x 1080 source, not the pinned crop.
+        expect(tiles[0]!.tile.manualCrop).toBe(false);
+        expect(tiles[0]!.sourceCrop.x + tiles[0]!.sourceCrop.width / 2).toBe(960);
+        expect(tiles[0]!.destination).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+        expect(result.plan.notices).toContainEqual(expect.objectContaining({ code: entry.code, targetId: "vertical" }));
+      });
+    }
+  });
 });
