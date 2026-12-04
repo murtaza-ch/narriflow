@@ -328,6 +328,8 @@ export interface StudioLayoutRead {
 }
 
 export interface StudioPreviewSeed {
+  /** The source has no video: its proxy is a waveform that bakes in the caption highlight colour. */
+  audioOnly?: boolean;
   sourceUrl: string | null;
   sourcePurged: boolean;
   proxy: StudioProxySeed | null;
@@ -634,10 +636,17 @@ function snapshotsObservablyEqual(
   );
 }
 
+/**
+ * What a proxy was cut for: the trim window and, for an audio-only source, the highlight colour its
+ * waveform bakes in. The server retires such a proxy on a colour change, so the session drops it too
+ * and acquires the new one; a video proxy bakes in no document value.
+ */
 function documentWindowFingerprint(
-  document: Pick<EditorDocument, "clipStartSec" | "clipEndSec">,
+  document: Pick<EditorDocument, "clipStartSec" | "clipEndSec"> & { captionPreset?: Pick<EditorDocument["captionPreset"], "highlightColor"> },
+  audioOnly = false,
 ): StudioDocumentWindowFingerprint {
-  return `${document.clipStartSec.toFixed(3)}:${document.clipEndSec.toFixed(3)}`;
+  const window = `${document.clipStartSec.toFixed(3)}:${document.clipEndSec.toFixed(3)}`;
+  return audioOnly && document.captionPreset ? `${window}:${document.captionPreset.highlightColor.toLowerCase()}` : window;
 }
 
 function playbackInputFingerprint(
@@ -713,6 +722,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private replacementSourceFallback = false;
   private manualSourceFallback = false;
   private proxyPollTimer: number | null = null;
+  private readonly audioOnly: boolean;
   private proxyPollTarget: StudioDocumentWindowFingerprint | null = null;
   private proxyPollAttempts = 0;
   private proxyPollGeneration = 0;
@@ -764,6 +774,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       ownDocument(seed.document),
       ownSegments(seed.segments),
     );
+    this.audioOnly = seed.preview?.audioOnly ?? false;
     this.sourceUrl = seed.preview?.sourceUrl ?? null;
     this.sourcePurged = seed.preview?.sourcePurged ?? false;
     this.layoutEvidenceSourceIdentity = seed.projectId
@@ -772,7 +783,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.retainedProxy = seed.preview?.proxy
       ? deepFreeze({
           ...structuredClone(seed.preview.proxy),
-          windowFingerprint: documentWindowFingerprint(seed.document),
+          windowFingerprint: this.fingerprintOf(seed.document),
         })
       : null;
     this.retainedLayoutEvidence = seed.preview?.layoutEvidence
@@ -1971,9 +1982,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.reconcileLayoutEvidencePolling();
   }
 
+  /** What a proxy for `document` must have been cut for (`documentWindowFingerprint`). */
+  private fingerprintOf(document: Parameters<typeof documentWindowFingerprint>[0]): StudioDocumentWindowFingerprint {
+    return documentWindowFingerprint(document, this.audioOnly);
+  }
+
   private previewSnapshot(): StudioPreviewSnapshot {
     const document = this.unified.doc.present;
-    const windowFingerprint = documentWindowFingerprint(this.unified.doc.present);
+    const windowFingerprint = this.fingerprintOf(this.unified.doc.present);
     const proxy =
       this.retainedProxy?.windowFingerprint === windowFingerprint
         ? this.retainedProxy
@@ -2175,15 +2191,15 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const generation = ++this.playbackRefreshGeneration;
     const sessionGeneration = this.sessionGeneration;
     const mediaGeneration = this.mediaGeneration;
-    const target = documentWindowFingerprint(this.unified.doc.present);
+    const target = this.fingerprintOf(this.unified.doc.present);
     const current = () => {
       const selected = this.previewSnapshot().activeAsset;
       return this.projection.status === "ready" &&
         generation === this.playbackRefreshGeneration &&
         sessionGeneration === this.sessionGeneration &&
         mediaGeneration === this.mediaGeneration &&
-        target === documentWindowFingerprint(this.unified.doc.present) &&
-        (asset.kind !== "proxy" || target === documentWindowFingerprint(this.cloudDocument)) &&
+        target === this.fingerprintOf(this.unified.doc.present) &&
+        (asset.kind !== "proxy" || target === this.fingerprintOf(this.cloudDocument)) &&
         selected.kind === asset.kind && selected.url === asset.url;
     };
     const result = (outcome: "refreshed" | "failed" | "superseded"): StudioOperationResult => ({
@@ -2511,8 +2527,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     current: EditorDocument,
   ): void {
     if (
-      documentWindowFingerprint(previous) !==
-      documentWindowFingerprint(current)
+      this.fingerprintOf(previous) !==
+      this.fingerprintOf(current)
     ) {
       this.retainedProxy = null;
       this.replacementSourceFallback = true;
@@ -2521,8 +2537,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
 
   private reconcileProxyPolling(): void {
     const dependencies = this.dependencies;
-    const target = documentWindowFingerprint(this.unified.doc.present);
-    const cloudTarget = documentWindowFingerprint(this.cloudDocument);
+    const target = this.fingerprintOf(this.unified.doc.present);
+    const cloudTarget = this.fingerprintOf(this.cloudDocument);
     const proxyIsEligible = this.retainedProxy?.windowFingerprint === target;
     const shouldPoll =
       Boolean(dependencies?.preview?.fetchProxyStatus) &&
@@ -2579,8 +2595,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.proxyPollRunning = false;
     if (
       status?.previewUrl &&
-      documentWindowFingerprint(this.unified.doc.present) === target &&
-      documentWindowFingerprint(this.cloudDocument) === target
+      this.fingerprintOf(this.unified.doc.present) === target &&
+      this.fingerprintOf(this.cloudDocument) === target
     ) {
       this.retainedProxy = deepFreeze({
         url: status.previewUrl,

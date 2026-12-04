@@ -1024,6 +1024,7 @@ export function StudioShell({
       document: initialEditorDocument,
       segments: timelineSegments,
       preview: {
+        audioOnly: clipInfo.sourceKind === "audio",
         sourceUrl: sourceVideoUrl,
         sourcePurged,
         proxy: initialPreviewVideoUrl

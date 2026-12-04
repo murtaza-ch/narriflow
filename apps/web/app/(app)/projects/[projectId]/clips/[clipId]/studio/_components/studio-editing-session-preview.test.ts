@@ -296,6 +296,54 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(afterUndo.activeAsset.kind).toBe("source");
   });
 
+  describe("a proxy that bakes in the caption highlight colour", () => {
+    const BLUE = { ...DEFAULT_CAPTION_PRESET, highlightColor: "#2563eb" };
+    async function sessionFor(audioOnly: boolean) {
+      const cloud = makeDocument();
+      const runtime = new ManualRuntime();
+      const polls: Array<ReturnType<typeof deferred<{ previewUrl: string | null; previewStartSec: number; previewDurationSec: number | null; waveformPeaksUrl: string | null }>>> = [];
+      const session = createStudioEditingSession(
+        { userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: cloud, segments: [],
+          preview: { audioOnly, sourceUrl: "https://cdn.example.com/source.mp3", sourcePurged: false,
+            proxy: { url: "https://cdn.example.com/red.mp4", startSec: 6, durationSec: 38, waveformPeaksUrl: "/preview-peaks?v=red" }, layoutEvidence: null } },
+        makeDeterministicDependencies(cloud, { runtime, preview: {
+          fetchProxyStatus: () => { const poll = deferred<{ previewUrl: string | null; previewStartSec: number; previewDurationSec: number | null; waveformPeaksUrl: string | null }>(); polls.push(poll); return poll.promise; },
+          fetchLayout: async () => ({ evidence: null, preparing: false }) } }),
+      );
+      await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+      return { session, runtime, polls };
+    }
+
+    test("an audio-only clip drops the old-colour waveform when the colour change is acknowledged, then re-acquires the proxy", async () => {
+      const { session, runtime, polls } = await sessionFor(true);
+      expect(session.getSnapshot().preview.proxy).not.toBeNull();
+      session.dispatch({ type: "document.edit", action: { type: "setCaptionPreset", captionPreset: BLUE } });
+      // Unacknowledged edits keep what is playing; the proxy retires with the acknowledged save, as a boundary edit does.
+      expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({ kind: "cloud-current", revision: 4 });
+      const retired = session.getSnapshot().preview;
+      expect(retired.proxy).toBeNull();
+      expect(retired.waveformPeaksUrl).toBeNull();
+      expect(retired.activeAsset.kind).toBe("source");
+      expect(retired.windowFingerprint).toBe("10.000:40.000:#2563eb");
+      runtime.advance(8_000);
+      expect(polls).toHaveLength(1);
+      polls[0]!.resolve({ previewUrl: "https://cdn.example.com/blue.mp4", previewStartSec: 6, previewDurationSec: 38, waveformPeaksUrl: "/preview-peaks?v=blue" });
+      await waitForSnapshot(session, (snapshot) => snapshot.preview.proxy?.url.endsWith("blue.mp4") === true);
+      expect(session.getSnapshot().preview.proxy).toMatchObject({ waveformPeaksUrl: "/preview-peaks?v=blue", windowFingerprint: "10.000:40.000:#2563eb" });
+      expect(session.getSnapshot().preview.activeAsset.kind).toBe("proxy");
+    });
+
+    test("a video clip keeps its proxy through a colour change, and the colour is not in its fingerprint", async () => {
+      const { session, polls } = await sessionFor(false);
+      session.dispatch({ type: "document.edit", action: { type: "setCaptionPreset", captionPreset: BLUE } });
+      await session.perform({ type: "checkpoint-cloud" });
+      const preview = session.getSnapshot().preview;
+      expect(preview.proxy).toMatchObject({ url: "https://cdn.example.com/red.mp4", windowFingerprint: "10.000:40.000" });
+      expect(preview.activeAsset.kind).toBe("proxy");
+      expect(polls).toHaveLength(0);
+    });
+  });
+
   test("adopts only a matching replacement proxy and ignores a stale poll response", async () => {
     const cloud = makeDocument();
     const runtime = new ManualRuntime();
