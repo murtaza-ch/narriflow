@@ -15,6 +15,7 @@ import {
 	resolveDisplayGeometry,
 	type WorkerMediaInspection,
 } from "./worker-process";
+import { nearestFrameRateFilter } from "./nearest-frame-rate";
 import { buildDuckingVolumeExpression } from "./tasks/ducking";
 import { type CaptionTrack, renderCaptionTrack } from "./caption-ass";
 import type { CaptionEmojiArtMap } from "./caption-emoji-ass";
@@ -1532,7 +1533,9 @@ function hdrSourceStage(
  *  is kept: frames repeat or drop, nothing moves. Both clocks (the seek-relative
  *  clip clock and a cut's edited clock) start at their own zero, so the first
  *  frame is held back to zero rather than rebased, which would discard its
- *  offset from the requested start. Ordinary sources add nothing. */
+ *  offset from the requested start. Each slot shows the native frame nearest
+ *  in time (`nearestFrameRateFilter`), the frame a camera boundary halfway
+ *  between native frames assigns it. Ordinary sources add nothing. */
 function constantRateSourceStage(
 	probe: WorkerMediaInspection,
 	label: string,
@@ -1540,10 +1543,9 @@ function constantRateSourceStage(
 	const constant = probe.hasVideo ? probe.videoClock?.constantRate : null;
 	if (!constant) return { label, filterParts: [] };
 	const output = "[composition_constant_rate_source]";
-	const rate = rationalText(constant);
 	return {
 		label: output,
-		filterParts: [`${label}fps=${rate}:start_time=0${output}`],
+		filterParts: [`${label}${nearestFrameRateFilter(constant)}${output}`],
 	};
 }
 

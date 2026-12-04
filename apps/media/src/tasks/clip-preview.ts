@@ -4,6 +4,7 @@ import { computeClipPreviewWindow as compileClipPreviewWindow } from "@narriflow
 import { executorProcessFailure } from "../worker-process";
 /** Native preview encoding and waveform extraction. Admission, retries and publication belong to the service. */
 
+import { nearestFrameRateFilter } from "../nearest-frame-rate";
 import { passthroughColor, validateRenderOutput, type RenderOutputExpectation } from "../render-output-validation";
 import { standardFrameRate, type FrameRate } from "@narriflow/validators";
 import type { ClipPreviewPeaks } from "@narriflow/services";
@@ -214,6 +215,11 @@ export function buildClipPreviewArgs(params: {
   hasAudio: boolean;
   /** The frozen preparation output clock; frames repeat/drop without moving audio. */
   frameRate?: FrameRate;
+  /** The source has a variable frame clock that `frameRate` normalizes. Each
+   *  proxy frame is then the native frame nearest in time, the one a camera
+   *  boundary assigns it (the render's rule). A constant-rate source keeps
+   *  plain `fps`, which already lands every frame on its slot. */
+  variableClock?: boolean;
   maxHeight?: number;
   /** Displayed width / height of an anamorphic source. Its proxy is scaled to
    *  square pixels so the proxy's frame size is its displayed size. */
@@ -238,7 +244,9 @@ export function buildClipPreviewArgs(params: {
     "-i",
     params.sourcePath,
     "-vf",
-    params.frameRate ? `${scaleFilter},fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0` : scaleFilter,
+    params.frameRate
+      ? `${scaleFilter},${params.variableClock ? nearestFrameRateFilter(params.frameRate) : `fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0`}`
+      : scaleFilter,
     "-map",
     "0:v:0",
     "-c:v",

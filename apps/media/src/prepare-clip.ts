@@ -48,7 +48,7 @@ export async function prepareClip(options: {
   const geometry = resolveDisplayGeometry(probe);
   const expected = clipPreviewOutputExpectation(probe, window, policy.preview.maxHeight);
   const shared = { sourcePath: options.sourcePath, outputPath: previewPath, windowStartSec: window.startSec, windowDurationSec: window.durationSec, ...policy.preview };
-  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hasAudio: probe.hasAudio, frameRate: expected.frameRate,
+  const args = probe.hasVideo ? buildClipPreviewArgs({ ...shared, hasAudio: probe.hasAudio, frameRate: expected.frameRate, variableClock: Boolean(probe.videoClock?.constantRate),
     ...(geometry.anamorphic ? { squarePixelAspect: geometry.width / geometry.height } : {}) })
     : buildAudiogramPreviewArgs({ ...shared, captionPreset: input.document.captionPreset });
   const deadlineMs = renderEncodeDeadlineMs({ editedDurationSec: window.durationSec, sourceWidth: probe.width, sourceHeight: probe.height, hdr: hdrColorOf(probe) !== null }, config);

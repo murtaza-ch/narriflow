@@ -15,6 +15,7 @@ import {
 	compileClipCompositionCommand,
 	compileCompositionPlanAudioSchedule,
 } from "./composition-ffmpeg-adapter";
+import { buildClipPreviewArgs, HTTP_SOURCE_ARGS } from "./tasks/clip-preview";
 import { parseRenderConfig } from "./render-config";
 import { analyzeLayoutEvidence } from "./layout-evidence";
 import { createLayoutEvidenceDetectors } from "./layout-evidence-runtime";
@@ -412,14 +413,57 @@ test.concurrent.each(Object.keys(scenarios))(
 }
 
 /**
- * A variable-rate source: a 30 fps clock with every fifth frame missing, so the
- * average is 23.976 fps and the render normalizes the clock to that rate. The switches
- * sit on frames 150 and 225. Each boundary is halfway between the frames that
- * exist beside it (149/150 and 224/225). The render seeks 4.011 s, so its first
- * frame (4.033 s) is 22 ms in, past half a slot (21 ms): a render that rebased
- * the first frame to zero would move every frame about a slot early.
+ * A variable-rate source: a 30 fps clock with every fifth frame missing (index
+ * mod 5 is 3), so the average is 23.976 fps and the render normalizes the clock
+ * to that rate. The camera switches on frame `switchFrame` and 75 frames later.
+ * Each boundary is halfway between the frames that exist beside it, so a
+ * missing frame next to a switch moves the midpoint by half a frame without
+ * changing which frames belong to which camera. Every output slot must show the
+ * native frame nearest in time and carry that frame's own camera crop; a slot
+ * that repeats the frame before a missing one under the next camera's crop is
+ * the defect (a black or wrong-colour frame).
+ *
+ * `switchFrame` 150 has both neighbours; 152 loses the frame after the switch's
+ * first (153); 153 is itself missing; 154 loses the frame just before it (153).
+ * The seeks spread across one output slot (41.7 ms) so every phase of the grid
+ * meets each switch, and include 4.011 (first frame 22 ms in, past half a slot)
+ * and 4.020 (review 09's reproducer, frames 26 and 86).
  */
-test("native camera cuts survive a variable-rate source on the seek clock", async () => {
+const slotSec = 1001 / 24000;
+const variableRateSeeks = [4.011, 4.02, ...Array.from({ length: 8 }, (_, index) => 4 + (index * slotSec) / 8)];
+
+/** The boundary between the last present frame before `switchFrame` and the
+ *  first present one at or after it, in seconds (frames 30 per second). */
+function variableRateBoundary(switchFrame: number): number {
+	const present = (frame: number) => frame % 5 !== 3;
+	let before = switchFrame - 1;
+	while (!present(before)) before -= 1;
+	let after = switchFrame;
+	while (!present(after)) after += 1;
+	return (before + after) / 2 / 30;
+}
+
+/** The variable-rate fixture's encode arguments: blue until `firstSwitch`, then
+ *  red/green side panels on black (two people) until `secondSwitch`, then a
+ *  blue centre panel on black. Frames whose index mod 5 is 3 are dropped. */
+function variableRateSourceArgs(firstSwitch: number, secondSwitch: number, sourcePath: string): string[] {
+	return [
+		"-f", "lavfi", "-i", "color=blue:s=320x180:r=30",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
+		"-vf",
+		`drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,${firstSwitch})',` +
+			`drawbox=x=0:y=0:w=107:h=180:c=red:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
+			`drawbox=x=213:y=0:w=107:h=180:c=green:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
+			`drawbox=x=107:y=0:w=106:h=180:c=blue:t=fill:enable='gte(n,${secondSwitch})',` +
+			"select='not(eq(mod(n,5),3))'",
+		"-frames:v", "240",
+		"-fps_mode", "vfr",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+		sourcePath,
+	];
+}
+
+async function renderVariableRateSwitch(switchFrame: number) {
 	await worker.withScratchDirectory("narriflow-camera-vfr-", async (directory) => {
 		const signal = new AbortController().signal;
 		const execute = (args: string[]) =>
@@ -432,28 +476,11 @@ test("native camera cuts survive a variable-rate source on the seek clock", asyn
 			});
 		const sourcePath = join(directory, "source.mp4");
 		const proxyPath = join(directory, "proxy.mp4");
-		const outputPath = join(directory, "output.mp4");
-		const [firstSwitch, secondSwitch] = [150, 225];
-		const boundaries = [149.5 / 30, 224.5 / 30];
-		const startSec = 4.011;
-		const endSec = startSec + 3.9;
-		await execute([
-			"-f", "lavfi", "-i", "color=blue:s=320x180:r=30",
-			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=10",
-			"-vf",
-			`drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill:enable='gte(n,${firstSwitch})',` +
-				`drawbox=x=0:y=0:w=107:h=180:c=red:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
-				`drawbox=x=213:y=0:w=107:h=180:c=green:t=fill:enable='between(n,${firstSwitch},${secondSwitch - 1})',` +
-				`drawbox=x=107:y=0:w=106:h=180:c=blue:t=fill:enable='gte(n,${secondSwitch})',` +
-				"select='not(eq(mod(n,5),3))'",
-			"-frames:v", "240",
-			"-fps_mode", "vfr",
-			"-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
-			sourcePath,
-		]);
+		const [firstSwitch, secondSwitch] = [switchFrame, switchFrame + 75];
+		const boundaries = [variableRateBoundary(firstSwitch), variableRateBoundary(secondSwitch)];
+		await execute(variableRateSourceArgs(firstSwitch, secondSwitch, sourcePath));
 		const original = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
 		expect(original.videoClock?.constantRate).toEqual({ numerator: 24000, denominator: 1001 });
-		const slotSec = 1001 / 24000;
 		const analysisStartSec = 0.047;
 		const rangeDurationSec = original.durationSec! - analysisStartSec;
 		await execute(["-ss", String(analysisStartSec), "-i", sourcePath, "-t", String(rangeDurationSec), "-r", "30", "-c:v", "libx264", "-an", proxyPath]);
@@ -491,57 +518,123 @@ test("native camera cuts survive a variable-rate source on the seek clock", asyn
 		);
 		if ("state" in evidence) throw new Error(`camera evidence ${evidence.reason}`);
 		expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([1, 2, 1]);
-		// Midpoints of the frames that exist: the missing frames 148 and 223 do not move them (to input time-base precision).
+		// Midpoints of the frames that exist: a missing frame beside a switch does not move which frames belong to it.
 		expect(evidence.scenes[1]!.startSec).toBeCloseTo(boundaries[0]!, 4);
 		expect(evidence.scenes[2]!.startSec).toBeCloseTo(boundaries[1]!, 4);
-		const result = planClipComposition({
-			document: editorDocumentSchema.parse({
-				version: 1,
-				clipStartSec: startSec,
-				clipEndSec: endSec,
-				captionPreset: captionPresetSchema.parse({ visible: false }),
-				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({}),
-				brollUrl: null,
-				deletedRanges: [],
-				sceneBlocks: [],
-			}),
-			source: { identity: evidence.sourceIdentity, kind: "video", width: 320, height: 180 },
-			evidence: { layout: evidence },
-			assets: { backgroundImage: { state: "missing" } },
-			targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
-		});
-		if (result.status === "invalid") throw new Error(result.error.code);
 		const source = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 5000 });
-		await execute(
-			compileClipCompositionCommand({
-				sourcePath,
-				outputPath,
-				startSec,
-				endSec,
-				source,
-				plan: result.plan,
-				targetId: "vertical",
-				cutPlan: buildClipCutPlan([], { startSec, endSec }),
-				audio: bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(result.plan), {}),
-				encoder: { preset: "ultrafast", crf: "18" },
-				assets: { subtitlePath: null },
-			}),
-		);
-		const decoded = await execute(["-i", outputPath, "-vf", "crop=2:160:44:0,scale=2:4:flags=neighbor,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
-		const bytesPerFrame = 24;
-		const frameCount = decoded.stdout.length / bytesPerFrame;
-		// 24000/1001 fps slots counted from the seek: slot i shows source time start + i * slot.
-		expect(Math.abs(frameCount - 3.9 / slotSec)).toBeLessThanOrEqual(1);
-		const incorrectFrames: number[] = [];
-		for (let frame = 0; frame < frameCount; frame += 1) {
-			const sourceSec = startSec + frame * slotSec;
-			const wide = sourceSec >= boundaries[0]! && sourceSec < boundaries[1]!;
-			for (const [offset, channel] of [[0, wide ? 0 : 2], [12, wide ? 1 : 2]]) {
-				const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame + offset!, frame * bytesPerFrame + offset! + 3)];
-				if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrectFrames.push(frame);
+		const incorrect: string[] = [];
+		for (const startSec of variableRateSeeks) {
+			const endSec = startSec + 3.9;
+			const outputPath = join(directory, `output-${startSec}.mp4`);
+			const result = planClipComposition({
+				document: editorDocumentSchema.parse({
+					version: 1,
+					clipStartSec: startSec,
+					clipEndSec: endSec,
+					captionPreset: captionPresetSchema.parse({ visible: false }),
+					transcriptSlice: [],
+					studioEdits: studioEditsSchema.parse({}),
+					brollUrl: null,
+					deletedRanges: [],
+					sceneBlocks: [],
+				}),
+				source: { identity: evidence.sourceIdentity, kind: "video", width: 320, height: 180 },
+				evidence: { layout: evidence },
+				assets: { backgroundImage: { state: "missing" } },
+				targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
+			});
+			if (result.status === "invalid") throw new Error(result.error.code);
+			await execute(
+				compileClipCompositionCommand({
+					sourcePath,
+					outputPath,
+					startSec,
+					endSec,
+					source,
+					plan: result.plan,
+					targetId: "vertical",
+					cutPlan: buildClipCutPlan([], { startSec, endSec }),
+					audio: bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(result.plan), {}),
+					encoder: { preset: "ultrafast", crf: "18" },
+					assets: { subtitlePath: null },
+				}),
+			);
+			const decoded = await execute(["-i", outputPath, "-vf", "crop=2:160:44:0,scale=2:4:flags=neighbor,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
+			const bytesPerFrame = 24;
+			const frameCount = decoded.stdout.length / bytesPerFrame;
+			// 24000/1001 fps slots counted from the seek: slot i shows source time start + i * slot.
+			expect(Math.abs(frameCount - 3.9 / slotSec)).toBeLessThanOrEqual(1);
+			for (let frame = 0; frame < frameCount; frame += 1) {
+				const sourceSec = startSec + frame * slotSec;
+				const wide = sourceSec >= boundaries[0]! && sourceSec < boundaries[1]!;
+				for (const [offset, channel] of [[0, wide ? 0 : 2], [12, wide ? 1 : 2]]) {
+					const rgb = [...decoded.stdout.subarray(frame * bytesPerFrame + offset!, frame * bytesPerFrame + offset! + 3)];
+					if (rgb[channel!]! < Math.max(...rgb.filter((_, index) => index !== channel)) + 40) incorrect.push(`seek ${startSec} frame ${frame}`);
+				}
 			}
 		}
-		expect([...new Set(incorrectFrames)]).toEqual([]);
+		expect([...new Set(incorrect)]).toEqual([]);
+	});
+}
+
+for (const [label, switchFrame] of [
+	["both frames beside the switch exist", 150],
+	["a frame is missing after the switch's first", 152],
+	["the switch's own frame is missing", 153],
+	["a frame is missing just before the switch", 154],
+] as const) {
+	test(`native camera cuts survive a variable-rate source on the seek clock: ${label}`, () => renderVariableRateSwitch(switchFrame), 120_000);
+}
+
+/**
+ * The Studio preview proxy re-grids the same variable-rate source with the
+ * same rule, from its own window start, so its frame at proxy time t is the one
+ * a camera boundary assigns it: before the first switch the plain blue frame,
+ * between the switches the wide shot (red on the left), after the second the
+ * solo frame (black on the left). Studio reads the boundaries on that clock.
+ */
+test("the preview proxy lands on the same side of every variable-rate camera boundary", async () => {
+	await worker.withScratchDirectory("narriflow-camera-vfr-proxy-", async (directory) => {
+		const signal = new AbortController().signal;
+		const execute = (args: string[]) =>
+			worker.execute({ command: "ffmpeg", args: ["-hide_banner", "-loglevel", "error", "-y", ...args], signal, deadlineMs: 30_000, captureStdout: true });
+		const sourcePath = join(directory, "source.mp4");
+		const switches = [154, 229] as const;
+		const boundaries = switches.map(variableRateBoundary);
+		await execute(variableRateSourceArgs(...switches, sourcePath));
+		const probe = await worker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
+		const frameRate = probe.videoClock!.constantRate!;
+		for (const windowStartSec of [4.02, 4.011, 4.0, 4.037]) {
+			const outputPath = join(directory, `proxy-${windowStartSec}.mp4`);
+			// The proxy is built for an HTTP source; a local file takes the same args without the reconnect options.
+			const proxyArgs = buildClipPreviewArgs({
+					sourcePath,
+					outputPath,
+					windowStartSec,
+					windowDurationSec: 3.9,
+					hasAudio: false,
+					frameRate,
+					variableClock: true,
+					maxHeight: 180,
+					x264Preset: "ultrafast",
+					x264Crf: "18",
+					x264Threads: "1",
+				});
+			const httpArgs = HTTP_SOURCE_ARGS.length;
+			const inputStart = proxyArgs.indexOf(HTTP_SOURCE_ARGS[0]!);
+			await execute([...proxyArgs.slice(0, inputStart), ...proxyArgs.slice(inputStart + httpArgs)]);
+			const decoded = await execute(["-i", outputPath, "-vf", "crop=2:2:2:90,format=rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
+			const frames = decoded.stdout.length / 12;
+			expect(Math.abs(frames - 3.9 / slotSec)).toBeLessThanOrEqual(1);
+			const wrong: number[] = [];
+			for (let frame = 0; frame < frames; frame += 1) {
+				const sourceSec = windowStartSec + frame * slotSec;
+				const rgb = [...decoded.stdout.subarray(frame * 12, frame * 12 + 3)];
+				const channel = sourceSec < boundaries[0]! ? 2 : sourceSec < boundaries[1]! ? 0 : -1;
+				const ok = channel < 0 ? Math.max(...rgb) < 60 : rgb[channel]! > Math.max(...rgb.filter((_, index) => index !== channel)) + 40;
+				if (!ok) wrong.push(frame);
+			}
+			expect(wrong).toEqual([]);
+		}
 	});
 }, 60_000);
