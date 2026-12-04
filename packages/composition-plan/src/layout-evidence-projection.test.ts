@@ -349,3 +349,67 @@ describe("planClipComposition with projected evidence", () => {
     expect(layer && "sourceCropTrack" in layer ? layer.sourceCropTrack?.length : 0).toBeGreaterThan(1);
   });
 });
+
+describe("track slicing edge cases", () => {
+  const key = (timeSec: number, cx: number, cy = 0.4) => ({ timeSec, cx, cy });
+
+  test.each([
+    ["cx", "exactly the jump", [0.02, 0.4], [0.04, 0.4], 1],
+    ["cx", "below the jump", [0.02, 0.4], [0.0399, 0.4], 1],
+    ["cx", "above the jump", [0.02, 0.4], [0.0401, 0.4], 2],
+    ["cy", "exactly the jump", [0.5, 0.02], [0.5, 0.04], 1],
+    ["cy", "below the jump", [0.5, 0.02], [0.5, 0.0399], 1],
+    ["cy", "above the jump", [0.5, 0.02], [0.5, 0.0401], 2],
+  ] as const)("a %s move %s at a cut join", (_axis, _name, before, after, slices) => {
+    // The subject holds `before` until 14.5, then `after` from 14.6: the cut 14..15 puts them side by side.
+    const track = [key(12, ...before), key(14.5, ...before), key(14.6, ...after), key(18, ...after)];
+    const { projection } = project([{ startSec: 14, endSec: 15 }], {
+      scenes: [
+        { startSec: 6, endSec: 12, subjects: [solo(0.5)] },
+        { startSec: 12, endSec: 18, subjects: [solo(0.2, track)] },
+        { startSec: 18, endSec: 26, subjects: [solo(0.5)] },
+      ],
+    });
+    expect(LAYOUT_TRACK_JUMP).toBe(0.02);
+    expect(projection.scenes[1]!.slices).toHaveLength(slices);
+  });
+
+  test("a trim interpolates the first and last keys at the window bounds", () => {
+    const track = [key(12, 0.3), key(14, 0.32), key(16, 0.34), key(18, 0.36)];
+    const { projection } = project([], {
+      window: { startSec: 13, endSec: 17 },
+      scenes: [
+        { startSec: 6, endSec: 12, subjects: [solo(0.5)] },
+        { startSec: 12, endSec: 18, subjects: [solo(0.3, track)] },
+        { startSec: 18, endSec: 26, subjects: [solo(0.5)] },
+      ],
+    });
+    expect(bounds(projection.scenes)).toEqual([[1, 0, 4]]);
+    const keys = [...projection.scenes[0]!.slices[0]!.tracks.values()][0]!;
+    // Source 13 s is halfway between the 12 s and 14 s keys; 17 s is halfway between 16 s and 18 s.
+    expect(keys.map((item) => item.timeSec)).toEqual([0, 1, 3, 4]);
+    close(keys[0]!.cx, 0.31);
+    close(keys[1]!.cx, 0.32);
+    close(keys.at(-1)!.cx, 0.35);
+  });
+
+  test("head and tail gaps at once keep the evidence scenes and a pin on them", () => {
+    const pin = {
+      layout: { preferences: DEFAULT_LAYOUT_PREFERENCES, scenes: [{ id: "pin", aspectRatio: "9:16", startSec: 6, endSec: 12, layout: "fit" }] },
+    };
+    // The clip plays 2..32, the evidence covers 6..26: 4 s uncovered before it and 6 s after.
+    const result = plan([], pin, { startSec: 2, endSec: 32 });
+    const scenes = result.plan.targets[0]!.scenes;
+    expect(scenes.map((scene) => scene.id)).toEqual([
+      "scene:vertical:3", "scene:vertical:0", "scene:vertical:1", "scene:vertical:2", "scene:vertical:4",
+    ]);
+    expectContiguous(scenes, result.plan.editedDurationSec);
+    // Edited time: head gap 0..4, evidence scenes 4..10, 10..16 and 16..24, tail gap 24..30. The pin (6..12, midpoint 9)
+    // rides on the first evidence scene; neither gap takes it.
+    expect(scenes[0]!.layout).toMatchObject({ kind: "fill", source: "ai" });
+    expect(scenes[4]!.layout).toMatchObject({ kind: "fill", source: "ai" });
+    expect(scenes[1]!.layout).toMatchObject({ kind: "fit", source: "manual", editId: "pin" });
+    expect(scenes.filter((scene) => scene.layout?.source === "manual")).toHaveLength(1);
+    expect(result.plan.notices.filter((notice) => notice.code === "layout_partial_coverage")).toHaveLength(1);
+  });
+});

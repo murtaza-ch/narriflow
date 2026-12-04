@@ -86,3 +86,49 @@ test("tracked Split uses the final scene clock across an inserted block in actua
   }
   expect(await pixelAt(1.5, 40)).toEqual([0, 0, 0]);
 }, 30_000);
+
+test("a maximal projected track passes the final plan and FFmpeg: 48 keys per layer, every cut kept", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "narriflow-maximal-track-"));
+  directories.push(directory);
+  const sourcePath = join(directory, "source.mp4");
+  const outputPath = join(directory, "output.mp4");
+  const graphPath = join(directory, "graph.ffgraph");
+  const signal = new AbortController().signal;
+  const execute = (args: string[]) => productionWorkerProcessModule.execute({ command: "ffmpeg", args, signal, deadlineMs: 30_000, captureStdout: true });
+  await execute(["-y", "-f", "lavfi", "-i", "color=blue:s=320x180:r=24", "-t", "20", "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath]);
+  const sourceIdentity = "source:maximal-track";
+  // Two people drifting slowly across a 20 s shot; 24 keys each. Forty cuts of 0.05 s add two join keys each.
+  const drift = (id: string, start: number) => ({
+    id, cx: start, cy: 0.5, h: 0.2, presence: 1, speechShare: null,
+    track: Array.from({ length: 24 }, (_, index) => ({ timeSec: (index * 20) / 23, cx: start + index * 0.004, cy: 0.5 })),
+  });
+  const evidence = clipLayoutEvidenceSchema.parse({
+    version: 2, engine: "scene-evidence-v2", sourceIdentity,
+    analyzedAtISO: "2026-12-04T00:00:00.000Z", rangeStartSec: 0, rangeEndSec: 20, sourceWidth: 320, sourceHeight: 180,
+    facecam: null, contentMotion: "moving",
+    scenes: [{ startSec: 0, endSec: 20, content: "camera", group: false, facecam: false, subjects: [drift("left", 0.25), drift("right", 0.7)] }],
+  });
+  const deletedRanges = Array.from({ length: 40 }, (_, index) => ({ startSec: 1 + index * 0.4, endSec: 1.05 + index * 0.4 }));
+  const document = editorDocumentSchema.parse({
+    version: 1, clipStartSec: 0, clipEndSec: 20,
+    captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
+    studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges,
+  });
+  const result = planClipComposition({
+    document, source: { identity: sourceIdentity, kind: "video", width: 320, height: 180 },
+    evidence: { layout: evidence },
+    assets: { backgroundImage: { state: "missing" } },
+    targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
+  });
+  if (result.status === "invalid") throw new Error(result.error.code);
+  const target = result.plan.targets[0]!;
+  const tracked = target.scenes.flatMap((scene) => scene.layers).filter((layer): layer is CompositionSourceVideoLayer => layer.kind === "source-video");
+  expect(tracked.length).toBeGreaterThan(0);
+  // The projection capped every slice at the adapter's limit, and the cut-heavy shot reached it.
+  expect(Math.max(...tracked.map((layer) => layer.sourceCropTrack?.length ?? 0))).toBe(48);
+  const compiled = compileCompositionPlanVideo({ plan: result.plan, targetId: target.id, videoInputLabel: "[0:v]", outputLabel: "[outv]", fps: 24 });
+  await writeFile(graphPath, compiled.filterParts.join(";"));
+  await execute(["-y", "-i", sourcePath, "-filter_complex_script", graphPath, "-map", "[outv]", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", outputPath]);
+  const output = await productionWorkerProcessModule.inspectMedia({ sourcePath: outputPath, signal, deadlineMs: 10_000 });
+  expect(Math.abs(output.durationSec! - result.plan.editedDurationSec)).toBeLessThan(0.1);
+}, 60_000);
