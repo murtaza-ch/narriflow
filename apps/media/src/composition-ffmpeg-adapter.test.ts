@@ -399,7 +399,15 @@ function planFit(imageAvailable: boolean) {
 			width: 1920,
 			height: 1080,
 		},
-		evidence: { layout: null },
+		// Fit needs usable evidence: without it the clip is one centred Fill scene.
+		evidence: {
+			layout: layoutEvidence({
+				sourceIdentity: "source:key",
+				clipEndSec: 5,
+				source: { width: 1920, height: 1080 },
+				scenes: [{ startSec: 0, endSec: 5, subjects: [{ id: "one", cx: 0.5 }] }],
+			}),
+		},
 		assets: {
 			backgroundImage: imageAvailable
 				? { state: "available", ref: "background:image" }
@@ -1687,7 +1695,7 @@ describe("composition FFmpeg adapter", () => {
 				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[1:v]loop=loop=-1:size=1:start=0,trim=duration=5.000,setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30[composition_scene_0_base]",
-				"[composition_scene_0_trim]crop=1918:1080:1:0,scale=1080:608[composition_scene_0_layer_0]",
+				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608[composition_scene_0_layer_0]",
 				"[composition_scene_0_base][composition_scene_0_layer_0]overlay=0:656:shortest=1:format=auto,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
@@ -1699,7 +1707,7 @@ describe("composition FFmpeg adapter", () => {
 			filterParts: [
 				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
-				"[composition_scene_0_trim]crop=1918:1080:1:0,scale=1080:608,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[composition_scene_0]",
+				"[composition_scene_0_trim]crop=1918:1080:2:0,scale=1080:608,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
 		});
