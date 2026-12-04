@@ -13,7 +13,6 @@ import { useCensorToolRow } from "./ai-tools/censor-row";
 import { useEmojiToolRow } from "./ai-tools/emoji-row";
 import { useEmphasisToolRow } from "./ai-tools/emphasis-row";
 import { useFillerToolRow } from "./ai-tools/filler-row";
-import { useReframeToolRow } from "./ai-tools/reframe-row";
 import { useSilenceToolRow } from "./ai-tools/silence-row";
 
 /**
@@ -34,7 +33,6 @@ export function AiToolsList({ emojiEditor }: { emojiEditor: CaptionEmojiEditor }
     useEmojiToolRow(emojiEditor),
     useSilenceToolRow(),
     useFillerToolRow(),
-    useReframeToolRow(),
     useCensorToolRow(),
     useEmphasisToolRow(),
     useBrollToolRow(),
@@ -94,11 +92,6 @@ function RowText({ row }: { row: AiToolRowState }) {
         <Text fontSize="12.5px" color="studio.fgMuted" lineHeight="1.45" fontVariantNumeric="tabular-nums">
           {row.description}
         </Text>
-        {row.note ? (
-          <Text fontSize="12px" color="studio.fgSubtle" lineHeight="1.45" mt="1">
-            {row.note}
-          </Text>
-        ) : null}
       </Box>
     </Stack>
   );

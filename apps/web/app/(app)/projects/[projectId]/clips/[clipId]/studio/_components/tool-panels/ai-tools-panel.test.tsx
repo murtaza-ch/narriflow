@@ -26,7 +26,7 @@ function renderPanel(scenario: Scenario, emoji: EmojiInput = { run: { status: "i
 
 /** Row titles in the order they render. */
 function rowTitles(markup: string): string[] {
-  return [...markup.matchAll(/<p[^>]*>(Add emojis|Remove silences|Remove filler words|Auto reframe|Auto-censor|Emphasize keywords|B-roll)<\/p>/g)].map((match) => match[1]!);
+  return [...markup.matchAll(/<p[^>]*>(Add emojis|Remove silences|Remove filler words|Auto-censor|Emphasize keywords|B-roll)<\/p>/g)].map((match) => match[1]!);
 }
 
 /** The markup of the row titled `title`, up to the next row. */
@@ -42,16 +42,14 @@ const applyButtons = (markup: string) => [...markup.matchAll(/<button[^>]*>(?:<[
 describe("AI tools panel", () => {
   test("a fresh English clip lists every tool in order, with Apply where one click does it", () => {
     const markup = renderPanel("fresh");
-    expect(rowTitles(markup)).toEqual(["Add emojis", "Remove silences", "Remove filler words", "Auto reframe", "Auto-censor", "Emphasize keywords", "B-roll"]);
+    expect(rowTitles(markup)).toEqual(["Add emojis", "Remove silences", "Remove filler words", "Auto-censor", "Emphasize keywords", "B-roll"]);
     expect(row(markup, "Add emojis")).toContain("AI adds emojis that match what is said");
     expect(row(markup, "Remove silences")).toMatch(/2 silences, \d+\.\d s shorter/);
     expect(row(markup, "Remove filler words")).toMatch(/3 filler words, \d+\.\d s shorter/);
-    expect(row(markup, "Auto reframe")).toContain("Keep the speaker in frame");
-    expect(row(markup, "Auto reframe")).toContain("Speaker analysis is still running");
     expect(row(markup, "Auto-censor")).toContain("2 words found");
     expect(row(markup, "B-roll")).toContain("Add visuals over your clip");
-    // Emojis, silences, fillers, reframe.
-    expect(applyButtons(markup)).toBe(4);
+    // Emojis, silences, fillers.
+    expect(applyButtons(markup)).toBe(3);
   });
 
   test("Auto-censor on a plan that cannot apply carries the plan gem, as the Censor panel does", () => {
@@ -64,15 +62,13 @@ describe("AI tools panel", () => {
     expect(row(markup, "Add emojis")).toContain("12 emojis");
     expect(row(markup, "Remove silences")).toContain("No silences found");
     expect(row(markup, "Remove filler words")).toContain("No filler words found");
-    expect(row(markup, "Auto reframe")).toContain(">On<");
-    expect(row(markup, "Auto reframe")).not.toContain("Speaker analysis");
     expect(row(markup, "B-roll")).toContain("Cutaway added");
     expect(applyButtons(markup)).toBe(0);
   });
 
   test("tools that cannot work for this clip are left out, not greyed", () => {
     const markup = renderPanel("urdu-audio");
-    // No filler list for Urdu, no picture to frame, no hero word on a classic style.
+    // No filler list for Urdu, no hero word on a classic style.
     expect(rowTitles(markup)).toEqual(["Add emojis", "Remove silences", "Auto-censor", "B-roll"]);
     expect(markup).not.toMatch(/<button[^>]*(\sdisabled[\s=>]|aria-disabled="true")/);
   });
@@ -167,12 +163,12 @@ describe("tool rail", () => {
     expect(new Set(ids).size).toBe(ids.length);
     // PANEL_MAP is a Record over every ToolId, so equal key sets mean every tool has a title and a panel.
     expect([...ids].sort()).toEqual(Object.keys(PANEL_MAP).sort());
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(11);
   });
 
   test("Auto-censor has no rail button: it opens from AI tools, which stays selected", () => {
     expect(RAIL_TOOLS.map((tool) => tool.id)).not.toContain("censor");
-    expect(RAIL_TOOLS).toHaveLength(10);
+    expect(RAIL_TOOLS).toHaveLength(9);
     expect(TOOLS.find((tool) => tool.id === "censor")?.parent).toBe("ai");
     // A tool without a rail button must be reachable from a tool that has one.
     for (const tool of TOOLS) if (tool.parent) expect(RAIL_TOOLS.some((rail) => rail.id === tool.parent)).toBe(true);

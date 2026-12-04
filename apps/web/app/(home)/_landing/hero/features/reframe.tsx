@@ -927,7 +927,7 @@ function ApplyAll() {
   );
 }
 
-/** One layout tile, as `framing-preset-thumbnails.tsx` draws it: the template's glyph art and its label. */
+/** One layout tile of the demo panel: the template's glyph art and its label. */
 function LayoutCard({ choice, active, onSelect }: { choice: LayoutChoice; active: boolean; onSelect(id: string): void }) {
   const label = choice.id === "clip-default" ? "Use clip default layout" : `Use ${choice.label} layout`;
   return (

@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { studioEditsSchema, type TranscriptUtterance } from "@narriflow/validators";
+import type { TranscriptUtterance } from "@narriflow/validators";
 import { REMOVE_SILENCE_DEFAULTS, fillerCuts, silenceCuts, studioSilenceRanges } from "../../cleanup-cuts";
-import { sceneLayoutEdits, wholeClipIsAuto } from "../layout-panel-model";
 import {
   censorRowDescription,
   cleanupCutsDescription,
   emojiRowView,
   orderAiToolRows,
-  reframeNote,
   rowControl,
   type AiToolRowState,
 } from "./ai-tools-model";
@@ -94,46 +92,6 @@ describe("Remove filler words row", () => {
     const cuts = fillerCuts({ ...input, utterances: clean }, "en");
     expect(cuts?.count).toBe(0);
     expect(cleanupCutsDescription(cuts!, { one: "filler word", many: "filler words" }, "No filler words found")).toBe("No filler words found");
-  });
-});
-
-describe("Auto reframe row", () => {
-  const defaults = studioEditsSchema.parse({});
-
-  test("a new clip is already Auto", () => {
-    expect(defaults.framing.mode).toBe("auto");
-    expect(wholeClipIsAuto(defaults, "9:16", 30)).toBe(true);
-  });
-
-  test("a scene on another layout, a manual speaker move or a fitted background turn it off", () => {
-    const split = sceneLayoutEdits(defaults, { aspectRatio: "9:16", scene: { startSec: 4, endSec: 10, speakerLayerCount: 2 }, applyToAllScenes: false, editedDurationSec: 30, choice: "side-by-side", id: "s1" });
-    expect(wholeClipIsAuto(split, "9:16", 30)).toBe(false);
-    const fitted = { ...defaults, background: { ...defaults.background, mode: "color" as const } };
-    expect(wholeClipIsAuto(fitted, "9:16", 30)).toBe(false);
-    const centered = { ...defaults, framing: { mode: "center" as const } };
-    expect(wholeClipIsAuto(centered, "9:16", 30)).toBe(false);
-    // Another aspect ratio's choices do not count.
-    expect(wholeClipIsAuto(split, "1:1", 30)).toBe(true);
-  });
-
-  test("Apply sets the whole clip to Auto in one edit, dropping scene choices and speaker moves", () => {
-    const centered = { ...defaults, framing: { mode: "center" as const } };
-    const split = sceneLayoutEdits(centered, { aspectRatio: "9:16", scene: { startSec: 4, endSec: 10, speakerLayerCount: 2 }, applyToAllScenes: false, editedDurationSec: 30, choice: "side-by-side", id: "s1" });
-    const applied = sceneLayoutEdits(split, { aspectRatio: "9:16", scene: null, applyToAllScenes: true, editedDurationSec: 30, choice: "auto", id: "all" });
-    expect(applied.sceneLayouts.filter((selection) => selection.aspectRatio === "9:16")).toEqual([{ id: "all", aspectRatio: "9:16", startSec: 0, endSec: 30, preset: "auto" }]);
-    expect(wholeClipIsAuto(applied, "9:16", 30)).toBe(true);
-  });
-
-  test("Auto selections with a gap fall back to the clip default there", () => {
-    const centered = { ...defaults, framing: { mode: "center" as const } };
-    const partial = sceneLayoutEdits(centered, { aspectRatio: "9:16", scene: { startSec: 0, endSec: 10, speakerLayerCount: 1 }, applyToAllScenes: false, editedDurationSec: 30, choice: "auto", id: "a" });
-    expect(wholeClipIsAuto(partial, "9:16", 30)).toBe(false);
-  });
-
-  test("the speaker-analysis line", () => {
-    expect(reframeNote("available")).toBeNull();
-    expect(reframeNote("pending")).toMatch(/running/);
-    expect(reframeNote("failed")).toMatch(/isn’t available/);
   });
 });
 

@@ -303,7 +303,6 @@ export type ToolId =
   | "text"
   | "graphics"
   | "music"
-  | "layout"
   | "scenes"
   | "censor";
 

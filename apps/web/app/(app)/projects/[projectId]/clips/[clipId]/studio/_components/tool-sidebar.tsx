@@ -13,7 +13,6 @@ import {
   Shuffle,
   Type,
   Music,
-  Crop,
   X,
   PanelsTopLeft,
   ShieldCheck,
@@ -42,7 +41,6 @@ const GraphicsPanel = dynamic(() => import("./tool-panels/graphics-panel").then(
 const MusicPanel = dynamic(() => import("./tool-panels/music-panel").then((m) => m.MusicPanel), { loading: PanelPending });
 const BrandTemplatePanel = dynamic(() => import("./tool-panels/brand-template-panel").then((m) => m.BrandTemplatePanel), { loading: PanelPending });
 const TransitionsPanel = dynamic(() => import("./tool-panels/transitions-panel").then((m) => m.TransitionsPanel), { loading: PanelPending });
-const LayoutPanel = dynamic(() => import("./tool-panels/layout-panel").then((m) => m.LayoutPanel), { loading: PanelPending });
 const ScenesPanel = dynamic(() => import("./tool-panels/scenes-panel").then((m) => m.ScenesPanel), { loading: PanelPending });
 const CensorPanel = dynamic(() => import("./tool-panels/censor-panel").then((m) => m.CensorPanel), { loading: PanelPending });
 const EmojisPanel = dynamic(() => import("./tool-panels/emojis-panel").then((m) => m.EmojisPanel), { loading: PanelPending });
@@ -60,7 +58,6 @@ export const TOOLS: { id: ToolId; label: string; railLabel?: string; icon: React
   { id: "text",        label: "Text",     icon: <Type size={22} strokeWidth={1.75} /> },
   { id: "graphics",    label: "Motion graphics", railLabel: "Graphics", icon: <Blend size={22} strokeWidth={1.75} /> },
   { id: "music",       label: "Music",    icon: <Music size={22} strokeWidth={1.75} /> },
-  { id: "layout",      label: "Layout",   icon: <Crop size={22} strokeWidth={1.75} /> },
   { id: "scenes",      label: "Scenes",   icon: <PanelsTopLeft size={22} strokeWidth={1.75} /> },
   { id: "censor",      label: "Auto-censor", icon: <ShieldCheck size={22} strokeWidth={1.75} />, parent: "ai" },
   { id: "emojis",      label: "Emojis",   icon: <Smile size={22} strokeWidth={1.75} />, parent: "ai" },
@@ -78,7 +75,6 @@ export const PANEL_MAP: Record<ToolId, React.ReactNode> = {
   "text":        <TextPanel />,
   "graphics":    <GraphicsPanel />,
   "music":       <MusicPanel />,
-  "layout":      <LayoutPanel />,
   "scenes":      <ScenesPanel />,
   "censor":      <CensorPanel />,
   "emojis":      <EmojisPanel />,

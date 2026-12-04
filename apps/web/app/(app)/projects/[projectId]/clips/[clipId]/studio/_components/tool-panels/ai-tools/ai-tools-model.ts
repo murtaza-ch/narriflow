@@ -6,10 +6,10 @@ import type { CleanupCuts } from "../../cleanup-cuts";
 // Pure decisions behind the AI tools panel. Each row is a front door to a tool the Studio already
 // has: these functions only say what the row shows; the tools' own functions do the work.
 
-export type AiToolId = "emojis" | "silences" | "fillers" | "reframe" | "censor" | "emphasis" | "broll";
+export type AiToolId = "emojis" | "silences" | "fillers" | "censor" | "emphasis" | "broll";
 
 /** Row order, as in the panel. */
-export const AI_TOOL_ORDER: readonly AiToolId[] = ["emojis", "silences", "fillers", "reframe", "censor", "emphasis", "broll"];
+export const AI_TOOL_ORDER: readonly AiToolId[] = ["emojis", "silences", "fillers", "censor", "emphasis", "broll"];
 
 export type AiToolControl =
   /** A one-shot edit (one undo step). `busy` shows progress inside the button. */
@@ -24,8 +24,6 @@ export interface AiToolRowState {
   readonly icon: ReactNode;
   readonly title: string;
   readonly description: string;
-  /** A quiet second line (speaker analysis still running). */
-  readonly note?: string | null;
   readonly control: AiToolControl;
   /** The plan gem when the tool's apply step needs a higher plan. */
   readonly gem?: PricingTier | null;
@@ -68,13 +66,6 @@ export function censorRowDescription(found: number, censored: number): string {
   if (found === 0) return censoredPart ?? "No sensitive words found";
   const foundPart = `${found} ${found === 1 ? "word" : "words"} found`;
   return censoredPart ? `${foundPart}, ${censoredPart}` : foundPart;
-}
-
-/** The quiet line Auto reframe shows while speaker analysis cannot place the speaker yet. */
-export function reframeNote(status: "available" | "pending" | "failed"): string | null {
-  if (status === "pending") return "Speaker analysis is still running";
-  if (status === "failed") return "Speaker analysis isn’t available for this clip";
-  return null;
 }
 
 /** Shown rows in panel order; a row that cannot work for this clip is left out, never greyed. */

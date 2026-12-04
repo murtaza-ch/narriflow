@@ -12,7 +12,6 @@ const AREA_LABELS: readonly [prefix: string, label: string][] = [
   ["studioEdits.sourceAudio", "Original audio"],
   ["studioEdits.logo", "Logo"],
   ["studioEdits.background", "Background"],
-  ["studioEdits.framing", "Framing"],
   ["studioEdits.speakerLayoutOverrides", "Layout"],
   ["studioEdits.sceneLayouts", "Layout"],
   ["studioEdits.sfx", "Sound effects"],

@@ -19,7 +19,7 @@ import type { CaptionEmojiEditor } from "../../emoji/use-caption-emojis";
 export type AiToolsScenario =
   /** A fresh English clip: everything to offer, Auto-censor gated on Free, speaker analysis running. */
   | "fresh"
-  /** Everything applied: emojis exist, pauses and hesitations cut, the whole clip Auto, a cutaway. */
+  /** Everything applied: emojis exist, pauses and hesitations cut, a cutaway. */
   | "applied"
   /** An Urdu audio clip on a classic style: no filler list, nothing to frame, no hero word. */
   | "urdu-audio"
@@ -70,7 +70,7 @@ function fixtureDocument(scenario: AiToolsScenario): EditorDocument {
     clipEndSec,
     captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById(urdu ? "bold-pop" : "headline")!.preset, emojis: applied }),
     transcriptSlice: utterances,
-    studioEdits: studioEditsSchema.parse({ framing: { mode: applied ? "auto" : "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: applied ? "https://example.com/cutaway.mp4" : null,
     deletedRanges,
   });
@@ -104,7 +104,6 @@ export function aiToolsFixtureFields(
     studioEdits: document.studioEdits,
     captionPreset: document.captionPreset,
     brollUrl: document.brollUrl,
-    autoLayoutAnalysisStatus: scenario === "fresh" ? "pending" : "available",
     autoCensorPolicy: {
       locale: urdu ? "ur" : "en",
       workspaceTerms: ["damn", "hell"],

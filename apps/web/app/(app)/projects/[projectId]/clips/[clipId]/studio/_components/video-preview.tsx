@@ -31,7 +31,6 @@ import {
   Square,
   Monitor,
   RectangleVertical,
-  PanelsTopLeft,
   Check,
   ChevronDown,
   AlertTriangle,
@@ -45,10 +44,8 @@ import {
   resolveEffectiveLogoSettings,
   SCREEN_LAYOUT_ENGINE_VERSION,
   SCREEN_LAYOUT_VERSION,
-  speakerLayoutOverrideFromScene,
   type LogoCenter,
   type LogoPosition,
-  type SpeakerLayerRole,
   type SpeakerLayerTransform,
   type ResolvedSpeakerLayoutScene,
 } from "@narriflow/validators";
@@ -74,11 +71,6 @@ import { CensorBeepPreviewTrack } from "./censor-beep-preview-track";
 import { SplitSecondaryTile, type SplitSecondaryTileCropRect } from "./split-secondary-tile";
 import type { NormalizedCropRect } from "./normalized-crop";
 import {
-  activeAutoLayoutSegment,
-  resetSpeakerLayerTransform,
-} from "./auto-layout-preview";
-import { InteractiveSpeakerLayer } from "./interactive-speaker-layer";
-import {
   brollPreviewLocalTime,
   manualBrollPreviewWindow,
   type ManualBrollPreviewWindow,
@@ -93,6 +85,7 @@ import {
   plannedCompositionFrameStyle,
   plannedCompositionMaskStyle,
   plannedCompositionAudioState,
+  plannedCompositionBackgroundBlurStyle,
   plannedCompositionSourceDimensions,
   plannedCompositionUsesStackedStage,
   plannedCompositionVideoStyle,
@@ -382,7 +375,7 @@ export function VideoPreview() {
     motionPreview,
     clipInfo,
     aspectRatio, setAspectRatio,
-    activeTool, setActiveTool, reportLayoutScene,
+    reportLayoutScene,
     studioEdits,
     mediaRef,
     playbackClock,
@@ -406,10 +399,6 @@ export function VideoPreview() {
     deselectTextLayer,
     selectedMotionGraphicId,
     deselectMotionGraphic,
-    captionSelected,
-    selectedTextLayerId,
-    setStudioEdits,
-    endCoalesce,
     isPlaying,
     playbackRate,
     duration,
@@ -423,7 +412,7 @@ export function VideoPreview() {
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "activeTool", "setActiveTool", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "captionSelected", "selectedTextLayerId", "setStudioEdits", "endCoalesce", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutAnalysis", "layoutAnalysisFailure", "autoLayoutAnalysis", "splitLayoutAnalysis", "splitLayoutFailure", "autoLayoutAnalysisStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutAnalysis", "layoutAnalysisFailure", "autoLayoutAnalysis", "splitLayoutAnalysis", "splitLayoutFailure", "autoLayoutAnalysisStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -460,8 +449,6 @@ export function VideoPreview() {
   const [previewWidth, setPreviewWidth] = useState(0);
   // The rendered preview height is needed to map plan destinations to CSS.
   const [previewHeight, setPreviewHeight] = useState(0);
-  const [selectedSpeakerRole, setSelectedSpeakerRole] =
-    useState<SpeakerLayerRole | null>(null);
   // Source dimensions are captured from loadedmetadata and feed the same
   // plan geometry used by export.
   // Null until the main video has loaded metadata at least once; a source
@@ -1148,12 +1135,15 @@ export function VideoPreview() {
   const analyzedSpeakerLayerCount = useMemo(() => {
     const sourceTime = compositionSourceStartSec;
     if (sourceTime === null) return 0;
-    const evidenceSegment = activeAutoLayoutSegment(
-      automaticLayoutAnalysis?.segments ?? [],
-      sourceTime,
+    const time = Math.max(0, sourceTime);
+    const segments = automaticLayoutAnalysis?.segments ?? [];
+    const segment = segments.find(
+      (candidate, index) =>
+        time >= candidate.startSec &&
+        (time < candidate.endSec ||
+          (index === segments.length - 1 && time <= candidate.endSec + 0.075)),
     );
-    if (evidenceSegment) return evidenceSegment.subjects.length;
-    return 0;
+    return segment?.subjects.length ?? 0;
   }, [automaticLayoutAnalysis, compositionSourceStartSec]);
   useEffect(() => {
     if (!compositionSceneId) {
@@ -1338,114 +1328,6 @@ export function VideoPreview() {
     };
   }, [compositionPreview, plannedSourceLayers]);
   const activeSpeakerScene = plannedSpeakerScene;
-  const activeSpeakerSceneKey = activeSpeakerScene
-    ? `${aspectRatio}:${activeSpeakerScene.startSec.toFixed(3)}:${activeSpeakerScene.endSec.toFixed(3)}:${activeSpeakerScene.layout}`
-    : null;
-
-  useEffect(() => {
-    if (captionSelected || selectedTextLayerId) {
-      setSelectedSpeakerRole(null);
-    }
-  }, [captionSelected, selectedTextLayerId]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the scene key intentionally invalidates selection when scene boundaries change.
-  useEffect(() => {
-    if (
-      selectedSpeakerRole &&
-      !activeSpeakerScene?.layers.some((layer) => layer.role === selectedSpeakerRole)
-    ) {
-      setSelectedSpeakerRole(null);
-    }
-  }, [activeSpeakerSceneKey, activeSpeakerScene, selectedSpeakerRole]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedSpeakerRole(null);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
-  const selectSpeakerLayer = useCallback(
-    (role: SpeakerLayerRole) => {
-      deselectCaption();
-      deselectTextLayer();
-      if (selectedMotionGraphicId) deselectMotionGraphic();
-      setSelectedSpeakerRole(role);
-    },
-    [deselectCaption, deselectTextLayer, selectedMotionGraphicId, deselectMotionGraphic],
-  );
-
-  const updateSpeakerLayer = useCallback(
-    (nextLayer: SpeakerLayerTransform, gesture: string) => {
-      if (!activeSpeakerScene) return;
-      setStudioEdits(
-        (previous) => {
-          const nextScene = {
-            ...activeSpeakerScene,
-            layers: activeSpeakerScene.layers.map((layer) =>
-              layer.role === nextLayer.role ? nextLayer : layer,
-            ),
-          };
-          const id =
-            activeSpeakerScene.overrideId ??
-            `speaker-scene-${crypto.randomUUID()}`;
-          const override = speakerLayoutOverrideFromScene(nextScene, aspectRatio, id);
-          const withoutCurrent = previous.speakerLayoutOverrides.filter(
-            (candidate) => candidate.id !== activeSpeakerScene.overrideId,
-          );
-          return {
-            ...previous,
-            speakerLayoutOverrides: [...withoutCurrent.slice(-63), override],
-          };
-        },
-        `${activeSpeakerSceneKey ?? "speaker-scene"}:${gesture}`,
-      );
-    },
-    [activeSpeakerScene, activeSpeakerSceneKey, aspectRatio, setStudioEdits],
-  );
-
-  const resetActiveSpeakerLayer = useCallback((role: SpeakerLayerRole) => {
-    if (!activeSpeakerScene) return;
-    setStudioEdits((previous) => {
-      if (!activeSpeakerScene.overrideId) return previous;
-
-      if (plannedSourceLayers.length === 0) return previous;
-      const defaults = {
-        ...activeSpeakerScene,
-        overrideId: null,
-        layers: plannedSourceLayers.map((layer) => ({
-          ...layer.speaker!.defaultTransform,
-        })),
-      };
-      const reset = resetSpeakerLayerTransform(
-        activeSpeakerScene.layers,
-        defaults.layers,
-        role,
-      );
-      if (!reset.changed) return previous;
-
-      const nextScene = { ...activeSpeakerScene, layers: reset.layers };
-      const withoutCurrent = previous.speakerLayoutOverrides.filter(
-        (candidate) => candidate.id !== activeSpeakerScene.overrideId,
-      );
-
-      return {
-        ...previous,
-        speakerLayoutOverrides: reset.isFullyReset
-          ? withoutCurrent
-          : [
-              ...withoutCurrent.slice(-63),
-              speakerLayoutOverrideFromScene(
-                nextScene,
-                aspectRatio,
-                activeSpeakerScene.overrideId,
-              ),
-            ],
-      };
-    });
-    endCoalesce();
-  }, [activeSpeakerScene, aspectRatio, endCoalesce, plannedSourceLayers, setStudioEdits]);
 
   const autoTwoUp = activeSpeakerScene?.layout === "two-up";
   const hasSecondarySource = plannedSourceLayers.length > 1 || autoTwoUp;
@@ -1459,6 +1341,14 @@ export function VideoPreview() {
         }
       : { backgroundColor: plannedBackgroundLayer.color }
     : {};
+  const backgroundBlurStyle =
+    plannedBackgroundLayer && compositionPreview
+      ? plannedCompositionBackgroundBlurStyle(
+          plannedBackgroundLayer,
+          compositionPreview.canvas,
+          previewWidth,
+        )
+      : null;
 
   const resetLoadIndicators = useCallback(() => {
     setVideoLoaded(false);
@@ -1636,7 +1526,7 @@ export function VideoPreview() {
   // `playerRippleStartSec` above does for the clip's opening instant. Only
   // meaningful (and only computed) while split or screen is active; the tile
   // that consumes it doesn't otherwise exist.
-  const secondaryTileTargetTimeSec = hasSecondarySource
+  const secondaryTileTargetTimeSec = hasSecondarySource || backgroundBlurStyle
     ? editedToSource(editedTimeMap, compositeToBaseEdited(currentTime)) - activeOffsetSec
     : 0;
 
@@ -1826,19 +1716,6 @@ export function VideoPreview() {
           </Portal>
         </Menu.Root>
 
-        {/* Opens the same scene layout gallery shown in the inspector. */}
-        <Flex
-          as="button"
-          {...PILL_STYLES}
-          bg={activeTool === "layout" ? "studio.raised" : "transparent"}
-          _hover={{ bg: "studio.raised", color: "studio.fg" }}
-          onClick={() => setActiveTool("layout")}
-          title="Open scene layouts"
-          aria-label="Open scene layouts"
-        >
-          <PanelsTopLeft size={16} />
-          Layout
-        </Flex>
       </Flex>
 
       {/* Video area */}
@@ -1883,7 +1760,21 @@ export function VideoPreview() {
         >
           {/* Clip background sits behind letterboxed source layers. */}
           {backgroundActive && (
-            <Box position="absolute" inset="0" style={backgroundStageStyle} />
+            <Box position="absolute" inset="0" overflow="hidden" style={backgroundStageStyle}>
+              {backgroundBlurStyle && activeVideoUrl ? (
+                <Box style={backgroundBlurStyle}>
+                  <SplitSecondaryTile
+                    src={activeVideoUrl}
+                    isPlaying={isPlaying}
+                    targetTimeSec={secondaryTileTargetTimeSec}
+                    objectFit="cover"
+                    objectPosition="50% 50%"
+                    visible={previewPhase === "ready"}
+                    mainVideoRef={mainVideoRef}
+                  />
+                </Box>
+              ) : null}
+            </Box>
           )}
 
           {compositionStatusItems.length > 0 ? (
@@ -2109,22 +2000,10 @@ export function VideoPreview() {
                 onProgress={handleVideoProgress}
               />
             </Box>
-            {activeSpeakerScene && autoMainLayer ? (
-              <InteractiveSpeakerLayer
-                layer={autoMainLayer}
-                canvasRef={videoContainerRef}
-                selected={selectedSpeakerRole === autoMainLayer.role}
-                onSelect={() => selectSpeakerLayer(autoMainLayer.role)}
-                onChange={updateSpeakerLayer}
-                onGestureEnd={endCoalesce}
-                onReset={() => resetActiveSpeakerLayer(autoMainLayer.role)}
-              />
-            ) : null}
           </Box>
 
           {activeVideoUrl
             ? secondarySourceLayers.map((sourceLayer, index) => {
-                const speakerLayer = sourceLayer.speaker?.transform ?? null;
                 return (
                   <Box
                     key={`secondary-source-${index}`}
@@ -2157,17 +2036,6 @@ export function VideoPreview() {
                         mainVideoRef={mainVideoRef}
                       />
                     </Box>
-                    {activeSpeakerScene && speakerLayer ? (
-                      <InteractiveSpeakerLayer
-                        layer={speakerLayer}
-                        canvasRef={videoContainerRef}
-                        selected={selectedSpeakerRole === speakerLayer.role}
-                        onSelect={() => selectSpeakerLayer(speakerLayer.role)}
-                        onChange={updateSpeakerLayer}
-                        onGestureEnd={endCoalesce}
-                        onReset={() => resetActiveSpeakerLayer(speakerLayer.role)}
-                      />
-                    ) : null}
                   </Box>
                 );
               })
