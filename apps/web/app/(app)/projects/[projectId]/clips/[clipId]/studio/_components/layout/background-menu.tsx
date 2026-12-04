@@ -42,7 +42,7 @@ export function BackgroundMenu({
   const { studioEdits, setStudioEdits, endCoalesce } = useStudio("studioEdits", "setStudioEdits", "endCoalesce");
   const background = studioEdits.background;
   const scene = track ? layoutSceneAt(track.scenes, timeSec) : null;
-  const kind = track && canChangeSceneLayout(scene, track.evidenceStatus) ? (scene?.layout?.kind ?? null) : null;
+  const kind = track && canChangeSceneLayout(scene, track.evidenceStatus, track.aspect) ? (scene?.layout?.kind ?? null) : null;
   const tile = kind ? tileStyleOf(background, kind) : null;
 
   const write = (update: (previous: StudioBackground) => StudioBackground, coalesceKey?: string) => {

@@ -11,13 +11,16 @@ import {
 import {
   applySceneLayout,
   canChangeSceneLayout,
+  canSelectSceneTiles,
   currentLayoutNote,
+  LAYOUT_STATE_COPY,
   layoutEvidenceStatusFromNotices,
   layoutSceneAt,
   layoutSceneIndexAt,
   layoutTrackEqual,
   layoutTrackScenes,
   layoutTriggerLabel,
+  sceneLayoutChoices,
   setFitCrop,
   setTileCrop,
   toggleAllowedLayout,
@@ -181,48 +184,95 @@ describe("scene at the playhead", () => {
     expect(layoutTriggerLabel(null, "available")).toBe("Layout");
   });
 
-  test("the current list is inert while pending, when analysis failed and on inserted scenes", () => {
-    expect(canChangeSceneLayout(scenes[0]!, "available")).toBe(true);
-    expect(canChangeSceneLayout(scenes[0]!, "failed")).toBe(false);
-    expect(canChangeSceneLayout(scenes[0]!, "pending")).toBe(false);
-    expect(canChangeSceneLayout({ ...scenes[0]!, layout: null, editRange: null }, "available")).toBe(false);
+  test("the current list is inert while pending and on inserted scenes; after a failure it offers Fill and Fit", () => {
+    expect(canChangeSceneLayout(scenes[0]!, "available", "9:16")).toBe(true);
+    expect(canChangeSceneLayout(scenes[0]!, "failed", "9:16")).toBe(true);
+    expect(canChangeSceneLayout(scenes[0]!, "pending", "9:16")).toBe(false);
+    expect(canChangeSceneLayout(scenes[0]!, "unrendered", "9:16")).toBe(false);
+    expect(canChangeSceneLayout({ ...scenes[0]!, layout: null, editRange: null }, "available", "9:16")).toBe(false);
   });
 });
 
 describe("Current layout without usable evidence", () => {
-  test("failed analysis explains itself and changes nothing, from the plan's own Fill scene to the saved edits", () => {
-    expect(currentLayoutNote("failed")).toBe("Layout analysis isn't available for this clip, so it uses Fill.");
+  test("one wording per state, and none promises a layout", () => {
+    expect(currentLayoutNote("failed")).toBe(LAYOUT_STATE_COPY.failed);
     expect(currentLayoutNote("unrendered")).toBe("Layouts are chosen when this clip is rendered.");
-    expect(currentLayoutNote("pending")).toContain("Finding the best layout");
+    expect(currentLayoutNote("pending")).toBe("Finding the best layout for each scene. You can pick one once this finishes.");
+    expect(currentLayoutNote("available", { ...trackScene(0, 10), layout: { ...trackScene(0, 10).layout!, uncovered: true } })).toBe(
+      "Layouts for this part are chosen when you export.",
+    );
     expect(currentLayoutNote("available")).toContain("Move the playhead");
-    const failedScene = trackScene(0, 10);
-    expect(canChangeSceneLayout(failedScene, "failed")).toBe(false);
+    // The uncovered wording wins over the failed one on a gap scene.
+    const gap = { ...trackScene(0, 10), layout: { ...trackScene(0, 10).layout!, uncovered: true } };
+    expect(currentLayoutNote("failed", gap)).toBe(LAYOUT_STATE_COPY.uncovered);
+    for (const copy of Object.values(LAYOUT_STATE_COPY)) expect(copy).not.toMatch(/\bFill\b(?! or Fit)/);
   });
 
-  test("a plan without evidence is one Fill scene that ignores a pin, which is why the list stays inert", () => {
-    const document = editorDocumentSchema.parse({
+  test("a failed scene offers exactly Fill and Fit, on every ratio, and a pin works", () => {
+    const failedScene = trackScene(0, 10, "fit");
+    expect(sceneLayoutChoices(failedScene, "failed", "9:16")).toEqual(["fill", "fit"]);
+    expect(sceneLayoutChoices(failedScene, "failed", "16:9")).toEqual(["fill", "fit"]);
+    expect(sceneLayoutChoices(failedScene, "available", "9:16")).toHaveLength(7);
+    const pinned = applySceneLayout(defaultStudioLayout(), "9:16", failedScene, "fill", "pin", "failed");
+    expect(pinned !== null && pinned !== "limit" && pinned.scenes).toEqual([
+      { id: "pin", aspectRatio: "9:16", startSec: 0, endSec: 10, layout: "fill" },
+    ]);
+    // Nothing measured frames Split, so the model refuses it even though the ratio offers it.
+    expect(applySceneLayout(defaultStudioLayout(), "9:16", failedScene, "split", "pin", "failed")).toBeNull();
+  });
+
+  test("pending, unrendered and uncovered scenes offer no picker and no tile selection", () => {
+    const covered = trackScene(0, 10);
+    const gap = { ...covered, layout: { ...covered.layout!, uncovered: true as const } };
+    for (const status of ["pending", "unrendered"] as const) {
+      expect(sceneLayoutChoices(covered, status, "9:16")).toEqual([]);
+      expect(canSelectSceneTiles(covered, status)).toBe(false);
+      expect(applySceneLayout(defaultStudioLayout(), "9:16", covered, "fit", "pin", status)).toBeNull();
+    }
+    for (const status of ["available", "failed"] as const) {
+      expect(sceneLayoutChoices(gap, status, "9:16")).toEqual([]);
+      expect(canSelectSceneTiles(gap, status)).toBe(false);
+    }
+    expect(canSelectSceneTiles(covered, "failed")).toBe(false);
+    expect(canSelectSceneTiles(covered, "available")).toBe(true);
+    expect(canSelectSceneTiles({ ...covered, layout: null, editRange: null }, "available")).toBe(false);
+  });
+
+  const documentWith = (layout: StudioLayout) =>
+    editorDocumentSchema.parse({
       version: 1,
       clipStartSec: 0,
       clipEndSec: 10,
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({
-        layout: { ...defaultStudioLayout(), scenes: [{ id: "p", aspectRatio: "9:16", startSec: 0, endSec: 10, layout: "split" }] },
-      }),
+      studioEdits: studioEditsSchema.parse({ layout }),
       brollUrl: null,
       deletedRanges: [],
     });
+  const planWithoutEvidence = (layout: StudioLayout) => {
     const result = planClipComposition({
-      document,
+      document: documentWith(layout),
       source: { identity: "source:failed", kind: "video", width: 1920, height: 1080 },
       evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" } },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);
-    const track = layoutTrackScenes(result.plan.targets[0]!.scenes);
+    return layoutTrackScenes(result.plan.targets[0]!.scenes);
+  };
+
+  test("a Fit pin applies without evidence and a Split pin is ignored, so the picker offers only what applies", () => {
+    const pin = (layout: LayoutKind): StudioLayout => ({
+      ...defaultStudioLayout(),
+      scenes: [{ id: "p", aspectRatio: "9:16", startSec: 0, endSec: 10, layout }],
+    });
+    expect(planWithoutEvidence(pin("split"))[0]?.layout).toMatchObject({ kind: "fill", source: "ai", editId: null });
+    expect(planWithoutEvidence(pin("fit"))[0]?.layout).toMatchObject({ kind: "fit", source: "manual", editId: "p" });
+    const track = planWithoutEvidence(defaultStudioLayout());
     expect(track[0]?.layout).toMatchObject({ kind: "fill", source: "ai", editId: null });
-    expect(canChangeSceneLayout(track[0]!, "failed")).toBe(false);
+    // Pinning Fit from the failed picker round-trips through the plan.
+    const next = applySceneLayout(defaultStudioLayout(), "9:16", track[0]!, "fit", "pin", "failed");
+    expect(planWithoutEvidence(next as StudioLayout)[0]?.layout).toMatchObject({ kind: "fit", source: "manual", editId: "pin" });
   });
 });
 
@@ -447,7 +497,7 @@ describe("evidence status from the plan's notices", () => {
     // Playhead on the measured part (0..6).
     const covered = layoutSceneAt(track, 1)!;
     expect(covered.layout?.uncovered).toBeUndefined();
-    expect(canChangeSceneLayout(covered, status)).toBe(true);
+    expect(canChangeSceneLayout(covered, status, "9:16")).toBe(true);
     expect(layoutTriggerLabel(covered, status)).toMatch(/^Layout: /);
     const pinned = applySceneLayout(defaultStudioLayout(), "9:16", covered, covered.layout!.kind === "split" ? "fill" : "split", "pin");
     expect(pinned === null || pinned === "limit").toBe(false);
@@ -457,11 +507,22 @@ describe("evidence status from the plan's notices", () => {
     // Playhead on the gap (6..10): only the note, no picker, no pin.
     const gap = layoutSceneAt(track, 8)!;
     expect(gap.layout?.uncovered).toBe(true);
-    expect(canChangeSceneLayout(gap, status)).toBe(false);
-    expect(currentLayoutNote(status, gap)).toContain("added after layouts were chosen");
+    expect(canChangeSceneLayout(gap, status, "9:16")).toBe(false);
+    expect(canSelectSceneTiles(gap, status)).toBe(false);
+    expect(currentLayoutNote(status, gap)).toBe(LAYOUT_STATE_COPY.uncovered);
     expect(currentLayoutNote(status, covered)).toContain("Move the playhead");
     for (const kind of ["fill", "fit", "split"] as const) expect(applySceneLayout(defaultStudioLayout(), "9:16", gap, kind, "pin")).toBeNull();
     expect(setTileCrop(defaultStudioLayout(), "9:16", gap, 0, { x: 0, y: 0, w: 0.5, h: 0.5 }, "crop")).toBeNull();
+  });
+
+  test("a Fit pin on the uncovered span applies and a Split pin is ignored", () => {
+    const pinFit: StudioLayout = { ...defaultStudioLayout(), scenes: [{ id: "gap-fit", aspectRatio: "9:16", startSec: 6, endSec: 10, layout: "fit" }] };
+    expect(layoutSceneAt(layoutTrackScenes(plan(pinFit, "partial").targets[0]!.scenes), 8)?.layout).toMatchObject({
+      kind: "fit",
+      source: "manual",
+      editId: "gap-fit",
+      uncovered: true,
+    });
   });
 
   test("a pin on the uncovered span is ignored by the plan and never crashes it", () => {
@@ -473,19 +534,19 @@ describe("evidence status from the plan's notices", () => {
     expect(layoutSceneAt(track, 1)?.layout?.kind).toBe(covered.layout?.kind);
   });
 
-  test.each([["fit"], ["split"]] as const)("with only %s allowed the gap is still Fill while the covered scene follows the allowed set", (only) => {
+  test.each([["fit"], ["split"]] as const)("with only %s allowed the gap is Fit, like the covered scene", (only) => {
     const base = defaultStudioLayout();
     const restricted: StudioLayout = { ...base, preferences: { ...base.preferences, "9:16": { ...base.preferences["9:16"], layouts: [only] } } };
     const track = layoutTrackScenes(plan(restricted, "partial").targets[0]!.scenes);
     expect(layoutSceneAt(track, 1)?.layout?.kind).toBe(only);
-    expect(layoutSceneAt(track, 8)?.layout).toMatchObject({ kind: "fill", uncovered: true });
+    expect(layoutSceneAt(track, 8)?.layout).toMatchObject({ kind: "fit", uncovered: true });
   });
 
   test.each(["analysis_unavailable", "detection_unavailable"] as const)("%s is a typed failure with the unavailable copy", (reason) => {
     const planned = plan(defaultStudioLayout(), reason);
     expect(planned.notices.map((notice) => notice.code)).toEqual([`layout_${reason}`]);
     expect(statusOf(planned.notices)).toBe("failed");
-    expect(currentLayoutNote("failed")).toBe("Layout analysis isn't available for this clip, so it uses Fill.");
+    expect(currentLayoutNote("failed")).toBe(LAYOUT_STATE_COPY.failed);
   });
 
   test("analyzing is pending, or unrendered once the poll gave up, and a plain plan is available", () => {

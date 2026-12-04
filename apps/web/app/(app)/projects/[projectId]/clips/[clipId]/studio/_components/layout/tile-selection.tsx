@@ -11,7 +11,14 @@ import { refusedEditToast } from "../edit-refusal";
 import { PREVIEW_Z } from "../preview-stacking";
 import { SelectionFrame } from "../selection-chrome";
 import { useStudio } from "../studio-shell";
-import { type LayoutTrack, layoutSceneAt, type LayoutTrackScene, setFitCrop, setTileCrop } from "./layout-menu-model";
+import {
+  canSelectSceneTiles,
+  type LayoutTrack,
+  layoutSceneAt,
+  type LayoutTrackScene,
+  setFitCrop,
+  setTileCrop,
+} from "./layout-menu-model";
 import { TileCropDialog } from "./tile-crop-dialog";
 import type { CropFrame, CropRect } from "./tile-crop-model";
 
@@ -72,8 +79,10 @@ export function TileSelection({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [session, setSession] = useState<CropSession | null>(null);
 
-  const selected = enabled ? (layers.find((layer) => layer.id === selectedId) ?? null) : null;
   const scene = track ? layoutSceneAt(track.scenes, timeSec) : null;
+  // Tiles are selectable only where evidence was measured: a pending, failed or uncovered scene has centred tiles.
+  const tilesEnabled = enabled && track !== null && canSelectSceneTiles(scene, track.evidenceStatus);
+  const selected = tilesEnabled ? (layers.find((layer) => layer.id === selectedId) ?? null) : null;
 
   // A tile that left the plan (another scene, another layout) is no longer selected.
   useEffect(() => {
@@ -102,7 +111,7 @@ export function TileSelection({
     };
   }, [selectionActive]);
 
-  if (!enabled || !track || layers.length === 0) return null;
+  if (!tilesEnabled || !track || layers.length === 0) return null;
 
   const openCrop = () => {
     if (!selected || !scene?.layout || !sourceDims) return;

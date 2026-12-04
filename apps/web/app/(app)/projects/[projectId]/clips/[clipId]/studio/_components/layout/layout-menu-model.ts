@@ -132,21 +132,63 @@ export function layoutTriggerLabel(scene: LayoutTrackScene | null, evidenceStatu
 }
 
 /**
- * Whether the Current layout list can change this scene: a source scene whose layouts came from evidence. Without
- * usable evidence (still analysing, failed, or a poll that gave up) the plan is one Fill scene that ignores every pin,
- * so an edit would be saved with no effect. Footage the analysis never reached (`layout.uncovered`) shows only its
- * note: nothing was measured there to pick a layout from.
+ * The one wording per evidence state, shared by the Current layout note, the lane and the plan's notices
+ * (`composition-preview-adapter.ts`). Nothing here promises a layout: without evidence the plan shows Fill when the
+ * ratio allows it, else Fit, and the copy names no layout.
  */
-export function canChangeSceneLayout(scene: LayoutTrackScene | null, evidenceStatus: LayoutEvidenceStatus): boolean {
+export const LAYOUT_STATE_COPY = {
+  /** The lane label while evidence is pending. */
+  analyzingLabel: "Analyzing…",
+  analyzing: "Finding the best layout for each scene. You can pick one once this finishes.",
+  unrendered: "Layouts are chosen when this clip is rendered.",
+  uncovered: "Layouts for this part are chosen when you export.",
+  failed: "Layout analysis isn't available for this clip. Pick Fill or Fit for each scene.",
+} as const;
+
+/** The layouts a scene without measured evidence can be pinned to: nothing was measured to frame any other. */
+const UNMEASURED_LAYOUT_KINDS: readonly LayoutKind[] = ["fill", "fit"];
+
+/**
+ * The layouts the Current layout list offers for this scene, in canonical order; empty when it offers none.
+ * With evidence that is every layout the ratio offers. After a typed failure it is Fill and Fit only, both pinnable.
+ * While evidence is pending (or the poll gave up) and on footage the analysis never reached (`layout.uncovered`)
+ * there is no list: evidence is coming, and a pin made now would override AI picks later.
+ */
+export function sceneLayoutChoices(
+  scene: LayoutTrackScene | null,
+  evidenceStatus: LayoutEvidenceStatus,
+  aspect: ClipAspectRatio,
+): readonly LayoutKind[] {
+  if (!scene?.layout || !scene.editRange || scene.layout.uncovered) return [];
+  const offered = layoutKindsForAspect(aspect);
+  if (evidenceStatus === "available") return offered;
+  if (evidenceStatus === "failed") return offered.filter((kind) => UNMEASURED_LAYOUT_KINDS.includes(kind));
+  return [];
+}
+
+/** Whether the Current layout list can change this scene. */
+export function canChangeSceneLayout(
+  scene: LayoutTrackScene | null,
+  evidenceStatus: LayoutEvidenceStatus,
+  aspect: ClipAspectRatio,
+): boolean {
+  return sceneLayoutChoices(scene, evidenceStatus, aspect).length > 0;
+}
+
+/**
+ * Whether the scene's tiles can be selected and cropped: only where evidence was measured. A crop frames a tile
+ * on a subject, and a scene without evidence has centred tiles and no subjects.
+ */
+export function canSelectSceneTiles(scene: LayoutTrackScene | null, evidenceStatus: LayoutEvidenceStatus): boolean {
   return evidenceStatus === "available" && Boolean(scene?.layout && scene.editRange) && !scene?.layout?.uncovered;
 }
 
 /** What the Current layout group says in place of its list when `canChangeSceneLayout` is false. */
 export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus, scene?: LayoutTrackScene | null): string {
-  if (evidenceStatus === "pending") return "Finding the best layout for each scene. You can pick one once this finishes.";
-  if (evidenceStatus === "failed") return "Layout analysis isn't available for this clip, so it uses Fill.";
-  if (evidenceStatus === "unrendered") return "Layouts are chosen when this clip is rendered.";
-  if (scene?.layout?.uncovered) return "This part was added after layouts were chosen. It uses Fill until you export.";
+  if (evidenceStatus === "pending") return LAYOUT_STATE_COPY.analyzing;
+  if (evidenceStatus === "unrendered") return LAYOUT_STATE_COPY.unrendered;
+  if (scene?.layout?.uncovered) return LAYOUT_STATE_COPY.uncovered;
+  if (evidenceStatus === "failed") return LAYOUT_STATE_COPY.failed;
   return "Move the playhead onto your video to change its layout.";
 }
 
@@ -154,7 +196,7 @@ export type ApplySceneLayoutResult = StudioLayout | "limit" | null;
 
 /**
  * Pins `scene` to `kind` for `aspect`: one edit with the scene's exact range replaces every edit of that ratio
- * it overlaps (their crops go with them). Picking the layout the scene already shows changes nothing; "limit"
+ * it overlaps (their crops go with them). `evidenceStatus` limits the layouts to `sceneLayoutChoices`. Picking the layout the scene already shows changes nothing; "limit"
  * means the ratio already holds the most pinned scenes.
  */
 export function applySceneLayout(
@@ -163,10 +205,11 @@ export function applySceneLayout(
   scene: LayoutTrackScene,
   kind: LayoutKind,
   editId: string,
+  evidenceStatus: LayoutEvidenceStatus = "available",
 ): ApplySceneLayoutResult {
   const range = scene.editRange;
-  if (!scene.layout || scene.layout.uncovered || !range || !layoutKindsForAspect(aspect).includes(kind)) return null;
-  if (scene.layout.kind === kind) return null;
+  if (!range || !sceneLayoutChoices(scene, evidenceStatus, aspect).includes(kind)) return null;
+  if (scene.layout?.kind === kind) return null;
   if (range.endSec - range.startSec < SCENE_LAYOUT_EDIT_MIN_DURATION_SEC) return null;
   const kept = layout.scenes.filter(
     (edit) => edit.aspectRatio !== aspect || edit.endSec <= range.startSec || edit.startSec >= range.endSec,

@@ -523,7 +523,7 @@ describe("composition preview adapter", () => {
           userActionPossible: false,
         },
       }),
-    ).toBe("9:16 · Analyzing layouts… Fill is shown for now.");
+    ).toBe("9:16 · Finding the best layout for each scene. You can pick one once this finishes.");
     expect(
       compositionNoticeText("layout_partial_coverage", {
         notice: {
@@ -534,7 +534,7 @@ describe("composition preview adapter", () => {
           userActionPossible: false,
         },
       }),
-    ).toBe("9:16 · This part was added after layouts were chosen. It uses Fill until you export.");
+    ).toBe("9:16 · Layouts for this part are chosen when you export.");
     expect(
       compositionNoticeText("layout_detection_unavailable", {
         notice: {
@@ -546,7 +546,7 @@ describe("composition preview adapter", () => {
         },
       }),
     ).toBe(
-      "9:16, scene scene:2 · No people or scene changes were detected. Using Fill. Choose another layout to clear this notice.",
+      "9:16, scene scene:2 · Layout analysis isn't available for this clip. Pick Fill or Fit for each scene. Choose another layout to clear this notice.",
     );
   });
 

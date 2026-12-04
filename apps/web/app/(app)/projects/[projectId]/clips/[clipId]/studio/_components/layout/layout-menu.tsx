@@ -31,7 +31,7 @@ import { refusedEditToast } from "../edit-refusal";
 import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL } from "../preview-toolbar";
 import {
   applySceneLayout,
-  canChangeSceneLayout,
+  sceneLayoutChoices,
   currentLayoutNote,
   layoutSceneAt,
   layoutTriggerLabel,
@@ -80,7 +80,7 @@ export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; time
 
   const pickSceneLayout = (kind: LayoutKind) => {
     if (!scene) return;
-    const next = applySceneLayout(studioEdits.layout, aspect, scene, kind, crypto.randomUUID());
+    const next = applySceneLayout(studioEdits.layout, aspect, scene, kind, crypto.randomUUID(), evidenceStatus);
     if (next === "limit") {
       toaster.create({
         type: "error",
@@ -111,7 +111,7 @@ export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; time
   };
 
   const label = layoutTriggerLabel(scene, evidenceStatus);
-  const changeable = canChangeSceneLayout(scene, evidenceStatus);
+  const choices = sceneLayoutChoices(scene, evidenceStatus, aspect);
 
   return (
     <Menu.Root
@@ -208,8 +208,8 @@ export function LayoutMenu({ track, timeSec }: { track: LayoutTrack | null; time
               <Menu.ItemGroupLabel px="2.5" pt="1.5" pb="1" fontSize="12px" fontWeight="500" color="studio.fgMuted">
                 Current layout
               </Menu.ItemGroupLabel>
-              {changeable ? (
-                layoutKindsForAspect(aspect).map((kind) => {
+              {choices.length > 0 ? (
+                choices.map((kind) => {
                   const Icon = LAYOUT_KIND_ICONS[kind];
                   const current = kind === currentKind;
                   return (

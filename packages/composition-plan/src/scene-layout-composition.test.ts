@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  captionedVideoFramingEdits,
   captionPresetSchema,
   DEFAULT_LAYOUT_PREFERENCES,
   editorDocumentSchema,
@@ -203,48 +204,98 @@ describe("scene layouts in the composition plan", () => {
     }
   });
 
-  describe("without usable evidence the clip is one centred Fill scene", () => {
-    // Four only, and a pinned Four crop covering the whole clip's midpoint (3 s).
-    const fourOnly = makeDocument({
-      layout: {
-        preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["four"], fitCrop: "original" } },
-        scenes: [{ id: "pin-four", aspectRatio: "9:16", startSec: 0, endSec: 6, layout: "four", crops: [{ x: 0, y: 0, w: 0.25, h: 0.5 }] }],
-      },
-    });
-    const failed = (reason: "analysis_unavailable" | "detection_unavailable") => ({
+  describe("without usable evidence the scene follows the allowed set", () => {
+    const failed = {
       version: 2 as const,
       engine: "scene-evidence-v2" as const,
       sourceIdentity: SOURCE.identity,
       analyzedAtISO: "2026-12-04T00:00:00.000Z",
       state: "failed" as const,
-      reason,
-    });
-    const cases = [
-      { name: "missing", evidence: null, status: "pending", code: "layout_analyzing" },
-      {
-        name: "another part of the source",
-        evidence: layoutEvidenceFixture({ sourceIdentity: SOURCE.identity, document: fourOnly, range: { startSec: 20, endSec: 26 } }),
-        status: "pending",
-        code: "layout_analyzing",
+      reason: "analysis_unavailable" as const,
+    };
+    const ALLOWED = {
+      "Fill, Fit and Split": { layouts: ["fill", "fit", "split"], expected: "fill" },
+      "Fit": { layouts: ["fit"], expected: "fit" },
+      "Split": { layouts: ["split"], expected: "fit" },
+      "Fit and Split": { layouts: ["fit", "split"], expected: "fit" },
+    } as const;
+    const withPreferences = (layouts: readonly string[], scenes: unknown[] = []) =>
+      makeDocument({
+        layout: { preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts, fitCrop: "original" } }, scenes },
+      });
+    // The three states: pending (no evidence), failed, and uncovered (evidence for the first 3 s of a 6 s clip).
+    const STATES = {
+      pending: { code: "layout_analyzing", evidence: () => null },
+      failed: { code: "layout_analysis_unavailable", evidence: () => failed },
+      uncovered: {
+        code: "layout_partial_coverage",
+        evidence: (document: ReturnType<typeof makeDocument>) =>
+          layoutEvidenceFixture({
+            sourceIdentity: SOURCE.identity,
+            document,
+            range: { startSec: 0, endSec: 3 },
+            scenes: [{ startSec: 0, endSec: 3, subjects: [{ cx: 0.5 }] }],
+          }),
       },
-      { name: "failed detection", evidence: failed("detection_unavailable"), status: "ready", code: "layout_detection_unavailable" },
-      { name: "failed analysis", evidence: failed("analysis_unavailable"), status: "ready", code: "layout_analysis_unavailable" },
-    ] as const;
-    for (const entry of cases) {
-      test(`${entry.name} evidence ignores the allowed set and scene edits`, () => {
-        const result = plan(fourOnly, { evidence: entry.evidence as never });
-        expect(result.status).toBe(entry.status);
-        const vertical = result.plan.targets[0]!;
-        expect(vertical.scenes).toHaveLength(1);
-        expect(vertical.scenes[0]?.layout).toEqual({ kind: "fill", source: "ai", editId: null, range: { startSec: 0, endSec: 6 } });
-        const tiles = sourceLayers(vertical, 0);
-        expect(tiles).toHaveLength(1);
-        // Centred: a 9:16 cover crop in the middle of the 1920 x 1080 source, not the pinned crop.
-        expect(tiles[0]!.tile.manualCrop).toBe(false);
-        expect(tiles[0]!.sourceCrop.x + tiles[0]!.sourceCrop.width / 2).toBe(960);
-        expect(tiles[0]!.destination).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
-        expect(result.plan.notices).toContainEqual(expect.objectContaining({ code: entry.code, targetId: "vertical" }));
+    } as const;
+    /** The scene with no evidence: the only one, or the uncovered tail. */
+    const unmeasured = (state: keyof typeof STATES, document: ReturnType<typeof makeDocument>) => {
+      const result = plan(document, { evidence: STATES[state].evidence(document) as never });
+      const vertical = result.plan.targets[0]!;
+      const index = vertical.scenes.length - 1;
+      expect(vertical.scenes.length).toBe(state === "uncovered" ? 2 : 1);
+      expect(result.plan.notices).toContainEqual(expect.objectContaining({ code: STATES[state].code, targetId: "vertical" }));
+      return { vertical, index, scene: vertical.scenes[index]! };
+    };
+
+    for (const state of ["pending", "failed", "uncovered"] as const) {
+      describe(state, () => {
+        for (const [name, { layouts, expected }] of Object.entries(ALLOWED)) {
+          test(`allowed ${name} is ${expected}, centred`, () => {
+            const { vertical, index, scene } = unmeasured(state, withPreferences(layouts));
+            expect(scene.layout).toMatchObject({ kind: expected, source: "ai", editId: null });
+            const tiles = sourceLayers(vertical, index);
+            expect(tiles).toHaveLength(1);
+            expect(tiles[0]!.tile.manualCrop).toBe(false);
+            expect(tiles[0]!.tile.subjectId).toBeNull();
+            if (expected === "fill") {
+              // A 9:16 cover crop in the middle of the 1920 x 1080 source.
+              expect(tiles[0]!.sourceCrop.x + tiles[0]!.sourceCrop.width / 2).toBe(960);
+              expect(tiles[0]!.destination).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+            }
+          });
+        }
+
+        test("a Fit pin applies and a Fill pin applies, whatever the allowed set", () => {
+          for (const pinned of ["fit", "fill"] as const) {
+            const document = withPreferences(["split"], [{ id: "pin", aspectRatio: "9:16", startSec: 0, endSec: 6, layout: pinned }]);
+            const { scene } = unmeasured(state, document);
+            expect(scene.layout).toMatchObject({ kind: pinned, source: "manual", editId: "pin" });
+          }
+        });
+
+        test("a pin of any other layout is ignored and the rule applies", () => {
+          for (const pinned of ["split", "three", "four", "screenshare", "gameplay"] as const) {
+            const document = withPreferences(["fit", "split"], [
+              { id: "pin", aspectRatio: "9:16", startSec: 0, endSec: 6, layout: pinned, crops: [{ x: 0, y: 0, w: 0.25, h: 0.5 }] },
+            ]);
+            const { vertical, index, scene } = unmeasured(state, document);
+            expect(scene.layout).toMatchObject({ kind: "fit", source: "ai", editId: null });
+            expect(sourceLayers(vertical, index)[0]!.tile.manualCrop).toBe(false);
+          }
+        });
+
+        test("a Captioned Video with fit framing is Fit", () => {
+          const document = makeDocument(captionedVideoFramingEdits("fit"));
+          expect(unmeasured(state, document).scene.layout).toMatchObject({ kind: "fit", source: "ai", editId: null });
+        });
       });
     }
+
+    test("the same plan serves another ratio: a 16:9 clip allowing Fit only is Fit", () => {
+      const document = makeDocument(captionedVideoFramingEdits("fit"));
+      const result = plan(document, { evidence: null, targets: [WIDE] });
+      expect(result.plan.targets[0]!.scenes[0]!.layout).toMatchObject({ kind: "fit" });
+    });
   });
 });

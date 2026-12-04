@@ -17,6 +17,7 @@ import {
   type CompositionMotionPlan,
 } from "@narriflow/composition-plan";
 import { duckingGainMultiplierAt } from "@narriflow/validators";
+import { LAYOUT_STATE_COPY } from "./layout/layout-menu-model";
 
 /** Keeps planner layer order intact so the first source layer remains the
  * stable, clock-driving video and every later layer becomes a companion. */
@@ -235,10 +236,10 @@ const COMPOSITION_NOTICE_COPY: Readonly<Record<string, string>> = {
   background_image_pending: "Checking background image…",
   background_image_unavailable:
     "Background image unavailable. Using the selected color.",
-  layout_analyzing: "Analyzing layouts… Fill is shown for now.",
-  layout_partial_coverage: "This part was added after layouts were chosen. It uses Fill until you export.",
-  layout_analysis_unavailable: "Layout analysis is unavailable. Using Fill.",
-  layout_detection_unavailable: "No people or scene changes were detected. Using Fill.",
+  layout_analyzing: LAYOUT_STATE_COPY.analyzing,
+  layout_partial_coverage: LAYOUT_STATE_COPY.uncovered,
+  layout_analysis_unavailable: LAYOUT_STATE_COPY.failed,
+  layout_detection_unavailable: LAYOUT_STATE_COPY.failed,
   broll_asset_pending: "Checking B-roll media… Showing the base composition for now.",
   broll_asset_unavailable: "B-roll is unavailable. Showing the base composition.",
   logo_asset_pending: "Checking logo media…",

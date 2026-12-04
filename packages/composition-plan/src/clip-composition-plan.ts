@@ -1030,7 +1030,7 @@ function backgroundFill(
  * layout is chosen once, from the whole source shot: the user's edit that
  * covers its midpoint, else the one AI chooses from the ratio's allowed
  * layouts. Its tiles and crops come from `sceneLayoutTiles`. Before usable
- * evidence exists the whole clip is one centred Fill scene.
+ * evidence exists the whole clip is one centred scene, Fill when the ratio allows it, else Fit.
  */
 function layoutScenesForTarget(input: {
   input: ClipCompositionPlanInput;
@@ -1056,17 +1056,16 @@ function layoutScenesForTarget(input: {
   return planned.flatMap((projected) => {
     const scene = projected.scene ?? null;
     const midSec = (projected.startSec + projected.endSec) / 2;
-    // Without usable evidence (missing, stale or failed) the clip is one
-    // centred Fill scene: scene edits and the allowed set wait for real scenes.
-    // A pin never applies to uncovered footage: nothing was measured there to frame a layout from.
+    // With no usable evidence (still analysing, failed, or footage the analysis never reached) nothing was
+    // measured to frame a layout from. The scene is Fill when the ratio's allowed set includes it, else Fit,
+    // with centred tiles and no subjects. A Fill or Fit pin still applies; a pin of any other layout is ignored.
     const uncovered = projected.gap === true;
-    const edit = scene && evidence && !uncovered
-      ? edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null
-      : null;
-    // Uncovered footage is plain Fill, whatever the allowed set: its notice says so.
-    const kind: LayoutKind = scene && evidence && !uncovered
-      ? edit?.layout ?? chooseSceneLayout(scene, evidence, preferences.layouts, aspect)
-      : "fill";
+    const measured = Boolean(scene && evidence && !uncovered);
+    const covering = edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null;
+    const edit = measured || (covering && (covering.layout === "fill" || covering.layout === "fit")) ? covering : null;
+    const kind: LayoutKind = measured
+      ? edit?.layout ?? chooseSceneLayout(scene!, evidence!, preferences.layouts, aspect)
+      : edit?.layout ?? (preferences.layouts.includes("fill") ? "fill" : "fit");
     const style = background.tiles[kind];
     const showsBackground = kind === "fit" || (style?.paddingPct ?? 0) > 0 || (style?.cornerPct ?? 0) > 0;
     return projected.slices.map((slice, sliceIndex): CompositionScene => {
@@ -1081,7 +1080,7 @@ function layoutScenesForTarget(input: {
         cornerPct: style?.cornerPct ?? 0,
         scene: scene ? layoutSceneForSlice(scene, slice) : null,
         facecam: evidence?.facecam ?? null,
-        ...(edit?.crops ? { crops: edit.crops } : {}),
+        ...(edit?.crops && scene ? { crops: edit.crops } : {}),
       });
       const layers: CompositionLayer[] = [
         ...(showsBackground
