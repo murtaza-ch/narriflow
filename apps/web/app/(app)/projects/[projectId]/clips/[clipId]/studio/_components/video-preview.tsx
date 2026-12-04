@@ -75,6 +75,7 @@ import {
 import {
   adoptCompositionPreviewResult,
   adoptCompositionMotion,
+  BACKGROUND_BLUR_VIDEO_FIT,
   compositionInvalidText,
   compositionNoticeEntries,
   manualBrollAvailabilityForPlan,
@@ -1478,17 +1479,20 @@ export function VideoPreview() {
           {backgroundActive && (
             <Box position="absolute" inset="0" overflow="hidden" style={backgroundStageStyle}>
               {backgroundBlurStyle && activeVideoUrl ? (
-                <Box style={backgroundBlurStyle}>
-                  <SplitSecondaryTile
-                    src={activeVideoUrl}
-                    isPlaying={isPlaying}
-                    targetTimeSec={secondaryTileTargetTimeSec}
-                    objectFit="cover"
-                    objectPosition="50% 50%"
-                    visible={previewPhase === "ready"}
-                    mainVideoRef={mainVideoRef}
-                  />
-                </Box>
+                <>
+                  <Box position="absolute" inset="0">
+                    <SplitSecondaryTile
+                      src={activeVideoUrl}
+                      isPlaying={isPlaying}
+                      targetTimeSec={secondaryTileTargetTimeSec}
+                      objectFit={BACKGROUND_BLUR_VIDEO_FIT.objectFit}
+                      objectPosition={BACKGROUND_BLUR_VIDEO_FIT.objectPosition}
+                      visible={previewPhase === "ready"}
+                      mainVideoRef={mainVideoRef}
+                    />
+                  </Box>
+                  <Box style={backgroundBlurStyle} />
+                </>
               ) : null}
             </Box>
           )}

@@ -22,6 +22,7 @@ import {
   orderedCompositionSourceLayers,
   plannedCompositionSourceDimensions,
   plannedCompositionAudioState,
+  BACKGROUND_BLUR_VIDEO_FIT,
   plannedCompositionBackgroundBlurStyle,
   plannedCompositionFrameStyle,
   plannedCompositionMaskStyle,
@@ -793,19 +794,78 @@ describe("composition preview adapter", () => {
     const sigmaPx = compositionBackgroundBlurSigmaPx(30, canvas);
     expect(sigmaPx).toBe(49);
 
-    // A 270 px preview is a quarter of the canvas: a quarter of the sigma,
-    // and a box reaching three sigmas past each edge.
+    // A 270 px preview is a quarter of the canvas: a quarter of the sigma. The
+    // blur layer covers exactly the canvas box (a backdrop blur keeps edge pixels).
     expect(
       plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx } }, canvas, 270),
-    ).toEqual({ position: "absolute", inset: "-36.75px", filter: "blur(12.25px)" });
+    ).toEqual({
+      position: "absolute",
+      inset: "0px",
+      backdropFilter: "blur(12.25px)",
+      WebkitBackdropFilter: "blur(12.25px)",
+    });
     expect(
       plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx: 0 } }, canvas, 270),
-    ).toEqual({ position: "absolute", inset: "0px", filter: "none" });
+    ).toEqual({ position: "absolute", inset: "0px", backdropFilter: "none", WebkitBackdropFilter: "none" });
     // Colour and image backgrounds, or an unmeasured preview, draw no blur.
     expect(plannedCompositionBackgroundBlurStyle(background, canvas, 270)).toBeNull();
     expect(
       plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx } }, canvas, 0),
     ).toBeNull();
+  });
+
+  test("the blur background frames the source as the export does, whatever the Amount", () => {
+    const canvas = { width: 1080, height: 1920 };
+    const background = {
+      id: "layer:background",
+      kind: "background" as const,
+      fill: { kind: "blur" as const, sigmaPx: 49 },
+      destination: { x: 0, y: 0, ...canvas },
+      fit: "cover" as const,
+      rotationDeg: 0 as const,
+      opacity: 1 as const,
+      zIndex: 0,
+    };
+    // Export: `scale=…:force_original_aspect_ratio=increase,crop=canvas` takes the centred canvas-shaped crop.
+    const exportPoint = (source: { width: number; height: number }, feature: { x: number; y: number }) => {
+      const scale = Math.max(canvas.width / source.width, canvas.height / source.height);
+      return {
+        x: feature.x * source.width * scale - (source.width * scale - canvas.width) / 2,
+        y: feature.y * source.height * scale - (source.height * scale - canvas.height) / 2,
+      };
+    };
+    // Preview: CSS `object-fit: cover` at `object-position` p inside the blur video's box, a canvas-sized box.
+    const previewPoint = (
+      source: { width: number; height: number },
+      box: { width: number; height: number },
+      feature: { x: number; y: number },
+    ) => {
+      expect(BACKGROUND_BLUR_VIDEO_FIT.objectFit).toBe("cover");
+      expect(BACKGROUND_BLUR_VIDEO_FIT.objectPosition).toBe("50% 50%");
+      const scale = Math.max(box.width / source.width, box.height / source.height);
+      return {
+        x: feature.x * source.width * scale - (source.width * scale - box.width) * 0.5,
+        y: feature.y * source.height * scale - (source.height * scale - box.height) * 0.5,
+      };
+    };
+    const previewWidth = 324;
+    const sources = [{ width: 1920, height: 1080 }, { width: 1080, height: 1920 }, { width: 1440, height: 1080 }];
+    const features = [{ x: 0.1, y: 0.2 }, { x: 0.5, y: 0.5 }, { x: 0.9, y: 0.75 }];
+    for (const sigmaPx of [0, 49, 163]) {
+      const style = plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur", sigmaPx } }, canvas, previewWidth)!;
+      // The blur layer never resizes the video's box: Amount cannot zoom the backdrop.
+      expect(style.inset).toBe("0px");
+      const box = { width: previewWidth, height: (previewWidth * canvas.height) / canvas.width };
+      const k = previewWidth / canvas.width;
+      for (const source of sources) {
+        for (const feature of features) {
+          const expected = exportPoint(source, feature);
+          const actual = previewPoint(source, box, feature);
+          expect(actual.x).toBeCloseTo(expected.x * k, 6);
+          expect(actual.y).toBeCloseTo(expected.y * k, 6);
+        }
+      }
+    }
   });
 
   test("translates a cropped tile without re-deciding fit policy", () => {

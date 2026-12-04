@@ -382,12 +382,22 @@ export function plannedCompositionMaskStyle(
   return { borderRadius: `${layer.mask.radiusPx * scale}px` };
 }
 
-/** The preview of a blur background, drawn as a cover-fit copy of the source
- * inside a box with this style. The plan's sigma is scaled to the rendered
- * canvas. The box reaches three sigmas past every edge, and the caller clips
- * it to the stage: CSS blur fades to transparent at an element's edge, while
- * FFmpeg's gblur keeps the edge pixels. Null when the layer is not a blur or
- * the preview has no measured width yet; the stage shows black instead. */
+/** How the blur background's video fills the canvas: the export's
+ * `scale=…:force_original_aspect_ratio=increase,crop=canvas`, which CSS
+ * `object-fit: cover` at the centre reproduces. The video box is the canvas
+ * itself, never a larger one, so Amount changes the blur and nothing else. */
+export const BACKGROUND_BLUR_VIDEO_FIT = {
+  objectFit: "cover",
+  objectPosition: "50% 50%",
+} as const;
+
+/** The preview of a blur background: a layer over the cover-fit video (above)
+ * that blurs what is behind it. The plan's sigma is scaled to the rendered
+ * canvas. A backdrop blur keeps the video's edge pixels as FFmpeg's gblur
+ * does, where a CSS `filter` on the video would fade to transparent at its
+ * edge and tempt the caller to enlarge the video to hide that. Null when the
+ * layer is not a blur or the preview has no measured width yet; the stage
+ * shows black instead. */
 export function plannedCompositionBackgroundBlurStyle(
   layer: Extract<CompositionLayer, { kind: "background" }>,
   canvas: { width: number; height: number },
@@ -397,10 +407,12 @@ export function plannedCompositionBackgroundBlurStyle(
     return null;
   }
   const sigmaPx = (layer.fill.sigmaPx * previewWidth) / canvas.width;
+  const filter = sigmaPx > 0 ? `blur(${sigmaPx}px)` : "none";
   return {
     position: "absolute" as const,
-    inset: `${-3 * sigmaPx}px`,
-    filter: sigmaPx > 0 ? `blur(${sigmaPx}px)` : "none",
+    inset: "0px",
+    backdropFilter: filter,
+    WebkitBackdropFilter: filter,
   };
 }
 
