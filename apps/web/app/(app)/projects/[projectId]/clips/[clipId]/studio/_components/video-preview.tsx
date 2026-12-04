@@ -43,7 +43,10 @@ import {
 } from "@narriflow/validators";
 import { useStudio } from "./studio-shell";
 import { fetchAudioPlayback, useAudioApi } from "./tool-panels/audio-library";
-import type { AspectRatio, StudioLayoutScene } from "./studio-shell";
+import type { AspectRatio } from "./studio-shell";
+import { LayoutMenu } from "./layout/layout-menu";
+import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL } from "./preview-toolbar";
+import { layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
 import {
   sceneFontPreviewFamily,
   systemSceneFontPreviewFamily,
@@ -180,22 +183,6 @@ function explicitCropVideoStyle(
   };
 }
 
-const PILL_STYLES = {
-  alignItems: "center",
-  gap: "8px",
-  px: "12px",
-  h: "36px",
-  bg: "transparent",
-  borderWidth: "0",
-  borderRadius: "l2",
-  color: "studio.fg",
-  fontSize: "14px",
-  fontWeight: "500",
-  cursor: "pointer",
-  transition: "background 120ms ease, border-color 120ms ease, color 120ms ease",
-  userSelect: "none",
-} as const;
-
 function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
@@ -323,7 +310,7 @@ export function VideoPreview() {
     motionPreview,
     clipInfo,
     aspectRatio, setAspectRatio,
-    reportLayoutScene,
+    reportLayoutTrack,
     studioEdits,
     mediaRef,
     playbackClock,
@@ -356,7 +343,7 @@ export function VideoPreview() {
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutEvidenceStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutEvidenceStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -925,22 +912,10 @@ export function VideoPreview() {
   const plannedInsertedScene = compositionPreview?.layers.find(
     (layer): layer is CompositionInsertedSceneLayer => layer.kind === "inserted-scene",
   );
-  const compositionSourceStartSec = plannedInsertedScene
-    ? null
-    : compositionPreview?.sourceRange?.startSec ??
-      compositionPreview?.sceneStartSec ??
-      null;
-  const compositionSourceEndSec = plannedInsertedScene
-    ? null
-    : compositionPreview?.sourceRange?.endSec ??
-      compositionPreview?.sceneEndSec ??
-      null;
-  const compositionSceneId = compositionPreview?.sceneId ?? null;
-  const compositionSceneLayout = compositionPreview?.layout ?? null;
   // The plan says whether it chose from evidence: a pending notice means not
   // analysed yet, a degraded one means analysis failed. A poll that gave up
   // also reads as failed.
-  const layoutEvidenceState: StudioLayoutScene["evidenceStatus"] =
+  const layoutEvidenceState: LayoutEvidenceStatus =
     compositionPreview?.notices.some((notice) => notice.code === "layout_analyzing")
       ? layoutEvidenceStatus === "failed"
         ? "failed"
@@ -948,33 +923,19 @@ export function VideoPreview() {
       : compositionPreview?.notices.some((notice) => notice.code.startsWith("layout_"))
         ? "failed"
         : "available";
+  const layoutSceneTrack = useMemo(() => {
+    if (!compositionPlanResult || compositionPlanResult.status === "invalid") return null;
+    const target = compositionPlanResult.plan.targets.find((candidate) => candidate.id === aspectRatio);
+    return target ? layoutTrackScenes(target.scenes) : null;
+  }, [aspectRatio, compositionPlanResult]);
+  const layoutTrack = useMemo(
+    (): LayoutTrack | null =>
+      layoutSceneTrack ? { aspect: aspectRatio, evidenceStatus: layoutEvidenceState, scenes: layoutSceneTrack } : null,
+    [aspectRatio, layoutEvidenceState, layoutSceneTrack],
+  );
   useEffect(() => {
-    if (!compositionSceneId) {
-      reportLayoutScene(null);
-      return;
-    }
-    reportLayoutScene({
-      id: compositionSceneId,
-      startSec: compositionSourceStartSec,
-      endSec: compositionSourceEndSec,
-      layout: compositionSceneLayout,
-      evidenceStatus: layoutEvidenceState,
-      coveredBy: plannedInsertedScene
-        ? "inserted-scene"
-        : plannedBrollLayer
-          ? "broll"
-          : null,
-    });
-  }, [
-    compositionSceneId,
-    compositionSceneLayout,
-    compositionSourceStartSec,
-    compositionSourceEndSec,
-    layoutEvidenceState,
-    plannedBrollLayer,
-    plannedInsertedScene,
-    reportLayoutScene,
-  ]);
+    reportLayoutTrack(layoutTrack);
+  }, [layoutTrack, reportLayoutTrack]);
   const insertedSceneAssetReference = (() => {
     const content = plannedInsertedScene?.content;
     return content?.kind === "image" || content?.kind === "video" ? content.asset : null;
@@ -1409,7 +1370,7 @@ export function VideoPreview() {
       align="center"
       overflow="hidden"
     >
-      {/* Controls bar */}
+      {/* Controls bar, in OpusClip's order: Background · ratio · Layout */}
       <Flex
         w="100%"
         align="center"
@@ -1428,8 +1389,7 @@ export function VideoPreview() {
           <Menu.Trigger asChild>
             <Flex
               as="button"
-              {...PILL_STYLES}
-              _hover={{ bg: "studio.raised", color: "studio.fg" }}
+              {...PREVIEW_TOOLBAR_PILL}
               aria-label={`Change aspect ratio (current: ${arConfig.label})`}
               title="Change aspect ratio"
             >
@@ -1440,29 +1400,14 @@ export function VideoPreview() {
           </Menu.Trigger>
           <Portal>
             <Menu.Positioner>
-              <Menu.Content
-                minW="220px"
-                p="1"
-                bg="studio.surface"
-                borderWidth="0"
-                borderRadius="12px"
-                boxShadow="none"
-              >
+              <Menu.Content {...PREVIEW_TOOLBAR_MENU}>
                 {Object.entries(ASPECT_RATIO_CONFIG).map(([ratio, cfg]) => {
                   const isCurrent = aspectRatio === ratio;
                   return (
                     <Menu.Item
                       key={ratio}
                       value={ratio}
-                      gap="2.5"
-                      h="36px"
-                      px="2.5"
-                      borderRadius="8px"
-                      color="studio.fg"
-                      bg="transparent"
-                      _hover={{ bg: "studio.raised" }}
-                      _highlighted={{ bg: "studio.raised" }}
-                      cursor="pointer"
+                      {...PREVIEW_TOOLBAR_MENU_ITEM}
                     >
                       <Box color="studio.fgMuted">{cfg.icon}</Box>
                       <Text fontSize="14px">{cfg.name}</Text>
@@ -1480,6 +1425,7 @@ export function VideoPreview() {
           </Portal>
         </Menu.Root>
 
+        <LayoutMenu track={layoutTrack} timeSec={currentTime} />
       </Flex>
 
       {/* Video area */}

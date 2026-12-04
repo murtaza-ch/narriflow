@@ -26,6 +26,7 @@ import {
   Heading,
   Music,
   Blend,
+  LayoutPanelTop,
 } from "lucide-react";
 import {
   editedToSource,
@@ -74,6 +75,7 @@ import { MUSIC_LANE_EMPTY_HEIGHT, MUSIC_LANE_HEIGHT, MusicLane } from "./music-l
 import { MIN_TEXT_LAYER_DURATION_SEC, textChipRows, textLayerSeekTarget } from "./text-layer-commands";
 import { showTextPanelTab } from "./text-panel-tab";
 import { GraphicsLane, graphicsLaneHeight } from "./graphics-lane";
+import { hasLayoutLane, LAYOUT_LANE_HEIGHT, LayoutLane } from "./layout/layout-lane";
 import { motionGraphicRows } from "./graphics-lane-model";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -1922,7 +1924,8 @@ export function Timeline() {
 		baseEditedRangeToComposite,
     compositeToBaseEdited,
     isInsertedSceneTime,
-  } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "clipInfo", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime");
+    layoutTrack,
+  } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "clipInfo", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "layoutTrack");
 
   const stripRef = useRef<HTMLDivElement>(null);
   // The hover line follows the pointer by direct DOM writes, like the playhead.
@@ -2273,7 +2276,10 @@ export function Timeline() {
   const textRows = useMemo(() => textChipRows(studioEdits.textLayers, editedTimeMap.editedDurationSec), [studioEdits.textLayers, editedTimeMap.editedDurationSec]);
   const textLaneHeight = textRows.count * TEXT_TRACK_HEIGHT + Math.max(0, textRows.count - 1) * TEXT_ROW_GAP;
   const hasSceneBlocks = sceneBlocks.length > 0;
-  const sceneTrackTop = RULER_HEIGHT + TRACK_HEIGHT + 4;
+  // The layout lane labels each scene's layout right above the video strip, as OpusClip's does.
+  const showLayoutLane = hasLayoutLane(layoutTrack);
+  const videoTrackTop = RULER_HEIGHT + (showLayoutLane ? LAYOUT_LANE_HEIGHT + 3 : 0);
+  const sceneTrackTop = videoTrackTop + TRACK_HEIGHT + 4;
   const brollTrackTop = sceneTrackTop + (hasSceneBlocks ? SCENE_TRACK_HEIGHT + 4 : 0);
   // ── Graphics lane (motion-graphics spec 2.9): above the text lane, as graphics paint above text.
   const hasGraphics = studioEdits.motionGraphics.length > 0;
@@ -2482,7 +2488,8 @@ export function Timeline() {
           aria-hidden="true"
         >
           {[
-            { top: RULER_HEIGHT, height: TRACK_HEIGHT, icon: <Film size={13} /> },
+            ...(showLayoutLane ? [{ top: RULER_HEIGHT, height: LAYOUT_LANE_HEIGHT, icon: <LayoutPanelTop size={11} /> }] : []),
+            { top: videoTrackTop, height: TRACK_HEIGHT, icon: <Film size={13} /> },
             ...(hasSceneBlocks ? [{ top: sceneTrackTop, height: SCENE_TRACK_HEIGHT, icon: <Clapperboard size={13} /> }] : []),
             ...(hasBrollLane ? [{ top: brollTrackTop, height: BROLL_TRACK_HEIGHT, icon: <ImageIcon size={13} /> }] : []),
             ...(hasGraphics ? [{ top: graphicsTrackTop, height: graphicsLaneHeightPx, icon: <Blend size={13} /> }] : []),
@@ -2632,10 +2639,13 @@ export function Timeline() {
               ))}
             </Box>
 
+            {/* ── Layout lane: each scene's layout ─────────────── */}
+            <LayoutLane left={LEFT_GUTTER} top={RULER_HEIGHT} width={totalWidth} pxPerSec={TIMELINE_PX_PER_SEC} />
+
             {/* ── Video track (thumbnails) ─────────────────────── */}
             <Box
               position="absolute"
-              top={`${RULER_HEIGHT}px`}
+              top={`${videoTrackTop}px`}
               left={`${LEFT_GUTTER}px`}
               style={{
                 width: `${totalWidth}px`,

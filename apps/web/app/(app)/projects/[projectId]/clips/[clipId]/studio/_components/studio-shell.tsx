@@ -19,10 +19,8 @@ import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useAuth } from "@clerk/nextjs";
 import type { StudioBootstrap } from "@narriflow/api-client/studio";
-import {
-  type CompositionCaptionVisualLayer,
-  type CompositionSceneLayout,
-} from "@narriflow/composition-plan";
+import { type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
+import { layoutTrackEqual, type LayoutTrack } from "./layout/layout-menu-model";
 import {
   getEffectiveClipTiming,
   editedToSource,
@@ -233,17 +231,6 @@ function useIsViewportBelow(px: number): boolean {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type AspectRatio = "9:16" | "1:1" | "16:9" | "4:5";
-/** The composition scene at the playhead, as the preview reports it. */
-export interface StudioLayoutScene {
-  id: string;
-  startSec: number | null;
-  endSec: number | null;
-  /** The plan's layout for this scene and who chose it; null for an inserted scene. */
-  layout: CompositionSceneLayout | null;
-  /** Whether layouts were chosen from layout evidence yet. */
-  evidenceStatus: "pending" | "available" | "failed";
-  coveredBy: "broll" | "inserted-scene" | null;
-}
 export type StudioSaveState =
   | "idle"
   | "local"
@@ -442,7 +429,8 @@ interface StudioState {
   showTimeline: boolean;
   timelineSnapping: boolean;
   aspectRatio: AspectRatio;
-  layoutScene: StudioLayoutScene | null;
+  /** The preview target's layout scenes, as the preview reports them (null before the first plan). */
+  layoutTrack: LayoutTrack | null;
   showShortcuts: boolean;
   timelineZoom: number;
   selectedSegmentId: string | null;
@@ -663,7 +651,7 @@ interface StudioFields extends StudioState {
   setShowTimeline: (v: boolean) => void;
   setTimelineSnapping: (v: boolean) => void;
   setAspectRatio: (r: AspectRatio) => void;
-  reportLayoutScene: (scene: StudioLayoutScene | null) => void;
+  reportLayoutTrack: (track: LayoutTrack | null) => void;
   setShowShortcuts: (v: boolean) => void;
   setTimelineZoom: React.Dispatch<React.SetStateAction<number>>;
   setSelectedSegmentId: (id: string | null) => void;
@@ -1217,26 +1205,9 @@ export function StudioShell({
   const { openUpgrade } = useUpgrade();
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(clipInfo.aspectRatio,
   );
-  const [layoutScene, setLayoutScene] = useState<StudioLayoutScene | null>(null);
-  const reportLayoutScene = useCallback((scene: StudioLayoutScene | null) => {
-    setLayoutScene((current) => {
-      if (current === scene) return current;
-      if (
-        current &&
-        scene &&
-        current.id === scene.id &&
-        current.startSec === scene.startSec &&
-        current.endSec === scene.endSec &&
-        current.layout?.kind === scene.layout?.kind &&
-        current.layout?.source === scene.layout?.source &&
-        current.layout?.editId === scene.layout?.editId &&
-        current.evidenceStatus === scene.evidenceStatus &&
-        current.coveredBy === scene.coveredBy
-      ) {
-        return current;
-      }
-      return scene;
-    });
+  const [layoutTrack, setLayoutTrack] = useState<LayoutTrack | null>(null);
+  const reportLayoutTrack = useCallback((track: LayoutTrack | null) => {
+    setLayoutTrack((current) => (layoutTrackEqual(current, track) ? current : track));
   }, []);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
@@ -2461,7 +2432,7 @@ export function StudioShell({
 
   const fields: StudioFields = {
     isPlaying, playbackRate, duration, activeTool, showTimeline, timelineSnapping, aspectRatio,
-    layoutScene, showShortcuts, timelineZoom, selectedSegmentId, transcriptSelectionRange,
+    layoutTrack, showShortcuts, timelineZoom, selectedSegmentId, transcriptSelectionRange,
     captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
@@ -2489,7 +2460,7 @@ export function StudioShell({
     updateParagraphText, editCaptionRow, replaceCaptionWords, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,
-    reportLayoutScene, setShowShortcuts, setTimelineZoom,
+    reportLayoutTrack, setShowShortcuts, setTimelineZoom,
     setSelectedSegmentId: chooseSegment, setTranscriptSelectionRange, setCaptionPreset, selectCaption, deselectCaption,
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
     selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
