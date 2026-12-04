@@ -72,6 +72,18 @@ describe("layout detector process boundary", () => {
     expect(args).not.toContain("-output_ts_offset");
   });
 
+  test("a variable-rate source is read on the same frame grid the render and the proxy use", async () => {
+    const seen: string[][] = [];
+    const d = detectors(async (request) => { seen.push(request.args); return { exitCode: 0, stdout: Buffer.from("") }; });
+    await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 4.02, durationSec: 3, frameRate: { numerator: 24000, denominator: 1001 } });
+    const filter = seen[0]![seen[0]!.indexOf("-vf") + 1]!;
+    // Source time restored, rounded onto slots anchored at 0, seek-relative again, then the boundary between adjacent grid frames.
+    expect(filter.startsWith("settb=AVTB,setpts=PTS+4020000,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000,settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)'")).toBe(true);
+    // A constant-rate source's arguments carry no grid.
+    await d.detectSceneCuts({ sourcePath: "original.mp4", startSec: 4.02, durationSec: 3 });
+    expect(seen[1]![seen[1]!.indexOf("-vf") + 1]!.startsWith("settb=AVTB,setpts='if(isnan(PREV_INPTS)")).toBe(true);
+  });
+
   test("cancellation after an adapter ignores abort cannot publish detector output", async () => {
     const controller = new AbortController(); const reason = new Error("claim lost");
     const d = detectors(async () => { controller.abort(reason); return { exitCode: 0, stdout: Buffer.from('{"samples":[]}') }; }, controller.signal);

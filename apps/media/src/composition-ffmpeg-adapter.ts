@@ -15,7 +15,7 @@ import {
 	resolveDisplayGeometry,
 	type WorkerMediaInspection,
 } from "./worker-process";
-import { nearestFrameRateFilter } from "./nearest-frame-rate";
+import { sourceFrameGridFilter } from "./source-frame-grid";
 import { buildDuckingVolumeExpression } from "./tasks/ducking";
 import { type CaptionTrack, renderCaptionTrack } from "./caption-ass";
 import type { CaptionEmojiArtMap } from "./caption-emoji-ass";
@@ -1528,24 +1528,23 @@ function hdrSourceStage(
 	return { label: output, filterParts: [`${label}${hdrToSdrChain(hdr)}${output}`] };
 }
 
-/** A variable-rate source becomes constant-rate here, before any scene or
- *  layer splits it, so every branch shares one presentation clock. Real time
- *  is kept: frames repeat or drop, nothing moves. Both clocks (the seek-relative
- *  clip clock and a cut's edited clock) start at their own zero, so the first
- *  frame is held back to zero rather than rebased, which would discard its
- *  offset from the requested start. Each slot shows the native frame nearest
- *  in time (`nearestFrameRateFilter`), the frame a camera boundary halfway
- *  between native frames assigns it. Ordinary sources add nothing. */
+/** A variable-rate source becomes constant-rate here, on the one frame grid
+ *  anchored at source time 0 (`sourceFrameGridFilter`), before any cut, scene
+ *  or layer splits it. The camera detector and the preview proxy run the same
+ *  grid, so every consumer sees the same frames at the same source times and a
+ *  cut, trim or insertion afterwards behaves as it does on a constant-rate
+ *  source. Ordinary sources add nothing. */
 function constantRateSourceStage(
 	probe: WorkerMediaInspection,
 	label: string,
+	seekSec: number,
 ): { label: string; filterParts: string[] } {
 	const constant = probe.hasVideo ? probe.videoClock?.constantRate : null;
 	if (!constant) return { label, filterParts: [] };
 	const output = "[composition_constant_rate_source]";
 	return {
 		label: output,
-		filterParts: [`${label}${nearestFrameRateFilter(constant)}${output}`],
+		filterParts: [`${label}${sourceFrameGridFilter(constant, seekSec)}${output}`],
 	};
 }
 
@@ -1560,11 +1559,10 @@ function displaySourceStage(
 	label: string,
 ): { label: string; filterParts: string[] } {
 	const geometry = displayGeometryStage(probe, plan, label);
-	const rate = constantRateSourceStage(probe, geometry.label);
-	const sdr = hdrSourceStage(probe, rate.label);
+	const sdr = hdrSourceStage(probe, geometry.label);
 	return {
 		label: sdr.label,
-		filterParts: [...geometry.filterParts, ...rate.filterParts, ...sdr.filterParts],
+		filterParts: [...geometry.filterParts, ...sdr.filterParts],
 	};
 }
 
@@ -3052,19 +3050,25 @@ function buildSingleVideoArgs(params: {
 
 	const alignedAudio = dub ? null : alignSourceAudioClock(params);
 	const alignedVideo = alignSourceVideoTail(params);
+	// The frame grid comes before any cut: a cut keeps whole grid frames.
+	const gridVideo = constantRateSourceStage(
+		params.probe,
+		alignedVideo?.label ?? "[0:v]",
+		params.startSec,
+	);
 	const cutConcat = isCut
 		? buildCutConcatFilter({
 				cutPlan: params.cutPlan!,
 				clipStartSec: params.startSec,
 				includeAudio: !dub && params.probe.hasAudio,
-				...(alignedVideo ? { videoInputRef: alignedVideo.label } : {}),
+				videoInputRef: gridVideo.label,
 				...(alignedAudio ? { audioInputRef: alignedAudio.label } : {}),
 			})
 		: null;
 	const sourceVideo = displaySourceStage(
 		params.probe,
 		params.composition.plan,
-		cutConcat ? cutConcat.videoLabel! : (alignedVideo?.label ?? "[0:v]"),
+		cutConcat ? cutConcat.videoLabel! : gridVideo.label,
 	);
 	const videoInputLabel = sourceVideo.label;
 	const audioInputLabel = dub
@@ -3131,6 +3135,7 @@ function buildSingleVideoArgs(params: {
 				]),
 		...(alignedAudio?.filterParts ?? []),
 		...(alignedVideo?.filterParts ?? []),
+		...gridVideo.filterParts,
 		...(cutConcat ? cutConcat.filterParts : []),
 		...sourceVideo.filterParts,
 	];
@@ -3388,19 +3393,25 @@ function buildBrollVideoArgs(params: {
 
 	const alignedAudio = dub ? null : alignSourceAudioClock(params);
 	const alignedVideo = alignSourceVideoTail(params);
+	// The frame grid comes before any cut: a cut keeps whole grid frames.
+	const gridVideo = constantRateSourceStage(
+		params.probe,
+		alignedVideo?.label ?? "[0:v]",
+		params.startSec,
+	);
 	const cutConcat = isCut
 		? buildCutConcatFilter({
 				cutPlan: params.cutPlan!,
 				clipStartSec: params.startSec,
 				includeAudio: !dub && params.probe.hasAudio,
-				...(alignedVideo ? { videoInputRef: alignedVideo.label } : {}),
+				videoInputRef: gridVideo.label,
 				...(alignedAudio ? { audioInputRef: alignedAudio.label } : {}),
 			})
 		: null;
 	const sourceVideo = displaySourceStage(
 		params.probe,
 		params.composition.plan,
-		cutConcat ? cutConcat.videoLabel! : (alignedVideo?.label ?? "[0:v]"),
+		cutConcat ? cutConcat.videoLabel! : gridVideo.label,
 	);
 	const videoInputLabel = sourceVideo.label;
 	const audioInputLabel = dub
@@ -3414,6 +3425,7 @@ function buildBrollVideoArgs(params: {
 	const parts: string[] = [
 		...(alignedAudio?.filterParts ?? []),
 		...(alignedVideo?.filterParts ?? []),
+		...gridVideo.filterParts,
 		...(cutConcat ? cutConcat.filterParts : []),
 		...sourceVideo.filterParts,
 	];

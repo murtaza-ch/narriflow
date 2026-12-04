@@ -4,7 +4,7 @@ import { computeClipPreviewWindow as compileClipPreviewWindow } from "@narriflow
 import { executorProcessFailure } from "../worker-process";
 /** Native preview encoding and waveform extraction. Admission, retries and publication belong to the service. */
 
-import { nearestFrameRateFilter } from "../nearest-frame-rate";
+import { sourceFrameGridFilter } from "../source-frame-grid";
 import { passthroughColor, validateRenderOutput, type RenderOutputExpectation } from "../render-output-validation";
 import { standardFrameRate, type FrameRate } from "@narriflow/validators";
 import type { ClipPreviewPeaks } from "@narriflow/services";
@@ -215,10 +215,11 @@ export function buildClipPreviewArgs(params: {
   hasAudio: boolean;
   /** The frozen preparation output clock; frames repeat/drop without moving audio. */
   frameRate?: FrameRate;
-  /** The source has a variable frame clock that `frameRate` normalizes. Each
-   *  proxy frame is then the native frame nearest in time, the one a camera
-   *  boundary assigns it (the render's rule). A constant-rate source keeps
-   *  plain `fps`, which already lands every frame on its slot. */
+  /** The source has a variable frame clock that `frameRate` normalizes. The
+   *  proxy then sits on the one global frame grid anchored at source time 0
+   *  (`sourceFrameGridFilter`), the grid the camera detector and the renderer
+   *  use, so a proxy frame is the frame they see at the same source time. A
+   *  constant-rate source keeps plain `fps`. */
   variableClock?: boolean;
   maxHeight?: number;
   /** Displayed width / height of an anamorphic source. Its proxy is scaled to
@@ -245,7 +246,7 @@ export function buildClipPreviewArgs(params: {
     params.sourcePath,
     "-vf",
     params.frameRate
-      ? `${scaleFilter},${params.variableClock ? nearestFrameRateFilter(params.frameRate) : `fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0`}`
+      ? `${scaleFilter},${params.variableClock ? sourceFrameGridFilter(params.frameRate, params.windowStartSec) : `fps=${params.frameRate.numerator}/${params.frameRate.denominator}:start_time=0`}`
       : scaleFilter,
     "-map",
     "0:v:0",

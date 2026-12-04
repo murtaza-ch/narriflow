@@ -238,7 +238,7 @@ describe("render graph clock", () => {
   test("a variable-rate source is made constant before any branch and generated scenes use its exact rate", () => {
     const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
     const graph = graphOf(command({ source, insertScene: true }));
-    expect(graph).toContain(`[0:v]settb=AVTB,tpad=stop_mode=clone:stop=1,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',fps=15:start_time=0:round=up[composition_constant_rate_source]`);
+    expect(graph).toContain(`[0:v]settb=AVTB,setpts=PTS+0,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
     expect(graph).toContain("[composition_constant_rate_source]settb=AVTB[composition_source_clock]");
     expect(graph).toContain(":r=15:d=1.000");
     expect(graph).not.toContain("90000");
@@ -248,14 +248,24 @@ describe("render graph clock", () => {
   test("an exact NTSC average keeps its fraction in the source and generated scenes", () => {
     const source = fakeInspection({ fps: 30000 / 1001, videoClock: clockOf(90000, { numerator: 30000, denominator: 1001 }) });
     const graph = graphOf(command({ source, insertScene: true }));
-    expect(graph).toContain(`fps=30000/1001:start_time=0:round=up[composition_constant_rate_source]`);
+    expect(graph).toContain(`fps=30000/1001:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
     expect(graph).toContain(":r=30000/1001:d=1.000");
   });
 
-  test("a cut runs the constant rate on the edited clock, padded to zero", () => {
+  test("a cut keeps whole grid frames: the grid runs on the source clock before the cut", () => {
     const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
     const graph = graphOf(command({ source, deletedRanges: [{ startSec: 1.5, endSec: 2 }] }));
-    expect(graph).toMatch(/\[vcat\]settb=AVTB,tpad=stop_mode=clone:stop=1,setpts='if\(isnan\(PREV_INPTS\),PTS,\(PTS\+PREV_INPTS\)\/2\)',fps=15:start_time=0:round=up\[composition_constant_rate_source\]/);
+    expect(graph).toContain(`[0:v]settb=AVTB,setpts=PTS+0,fps=15:start_time=0.000000:eof_action=pass,settb=AVTB,setpts=PTS-0[composition_constant_rate_source]`);
+    expect(graph).toContain("[composition_constant_rate_source]settb=AVTB,select=");
+    expect(graph).not.toContain("tpad=stop_mode=clone:stop=1");
+    expect(graph).not.toContain("PREV_INPTS");
+  });
+
+  test("the grid is anchored at source time 0: the seek is restored, rounded onto slots and taken off again", () => {
+    const source = fakeInspection({ fps: 15, videoClock: clockOf(90000, { numerator: 15, denominator: 1 }) });
+    // 4.020 s is 60.3 slots in: the first slot at or after the seek is 61, at 4.066667 s.
+    const graph = graphOf(command({ source, startSec: 4.02, endSec: 8 }));
+    expect(graph).toContain("[0:v]settb=AVTB,setpts=PTS+4020000,fps=15:start_time=4.066667:eof_action=pass,settb=AVTB,setpts=PTS-4020000[composition_constant_rate_source]");
   });
 
   test("ordinary sources keep their exact args, whether or not a clock was examined", () => {

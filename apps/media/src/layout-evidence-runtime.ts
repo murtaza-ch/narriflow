@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import type { LayoutDetectionInput, LayoutEvidenceDetectors, PipDetectionResult } from "./layout-evidence";
 import type { RenderConfig } from "./render-config";
+import { sourceFrameGridFilter } from "./source-frame-grid";
 import { WorkerProcessFailure, type WorkerProcessModule } from "./worker-process";
 import type { MultiFaceSample } from "./tasks/two-up";
 
@@ -81,12 +82,15 @@ export function createLayoutEvidenceDetectors(input: {
    * frame of the old shot and the first frame of the new one (`setpts` sees
    * the previous frame as `PREV_INPTS`), the tolerant point for any later seek.
    * Times come from the integer microsecond pts, not the six-digit pts_time.
+   * A variable-rate source is first put on the one frame grid the renderer and
+   * the preview proxy use (`sourceFrameGridFilter`), so "adjacent frames" are
+   * adjacent grid slots and a boundary splits every consumer's frames alike.
    */
   const detectSceneCuts = async (params: LayoutDetectionInput): Promise<number[]> => {
     const out = await execute("ffmpeg", [
       "-hide_banner", "-nostats", ...(params.startSec > 0 ? ["-ss", String(params.startSec)] : []),
       "-t", String(params.durationSec), "-i", params.sourcePath, "-vf",
-      `settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gt(scene,${config.reframeSceneThreshold})',metadata=print:file=-`,
+      `${params.frameRate ? `${sourceFrameGridFilter(params.frameRate, params.startSec)},` : ""}settb=AVTB,setpts='if(isnan(PREV_INPTS),PTS,(PTS+PREV_INPTS)/2)',scale=320:-2,select='gt(scene,${config.reframeSceneThreshold})',metadata=print:file=-`,
       "-an", "-f", "null", "-",
     ]);
     return [...out.matchAll(/\bpts:(-?\d+)\s+pts_time:/g)].map((match) => Number(match[1]) / 1_000_000);

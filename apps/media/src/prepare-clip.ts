@@ -73,7 +73,7 @@ export async function prepareClip(options: {
     clip: { id: input.clipId, utterances: input.speech },
     range: { startSec: window.startSec, endSec: window.endSec },
     segment: { path: previewPath, durationSec: window.durationSec },
-    sceneSource: { path: options.sourcePath },
+    sceneSource: { path: options.sourcePath, ...(probe.videoClock?.constantRate ? { frameRate: probe.videoClock.constantRate } : {}) },
     pipMotionThreshold: config.pipMotionThreshold, signal, now: Date.now,
   }, {
     detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),

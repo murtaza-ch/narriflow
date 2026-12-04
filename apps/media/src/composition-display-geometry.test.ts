@@ -196,6 +196,14 @@ describe("anamorphic preview proxy", () => {
   test("ordinary sources keep the existing scale filter", () => {
     expect(buildClipPreviewArgs(base)[buildClipPreviewArgs(base).indexOf("-vf") + 1]).toBe("scale=-2:540");
   });
+  test("a constant-rate source keeps plain fps, a variable-rate one the global frame grid at the window start", () => {
+    const frameRate = { numerator: 24000, denominator: 1001 };
+    const filter = (extra: object) => { const args = buildClipPreviewArgs({ ...base, windowStartSec: 4.02, frameRate, ...extra }); return args[args.indexOf("-vf") + 1]; };
+    expect(filter({})).toBe("scale=-2:540,fps=24000/1001:start_time=0");
+    expect(filter({ variableClock: true })).toBe(
+      "scale=-2:540,settb=AVTB,setpts=PTS+4020000,fps=24000/1001:start_time=4.045708:eof_action=pass,settb=AVTB,setpts=PTS-4020000",
+    );
+  });
   test("an anamorphic source is scaled to its displayed size with square pixels", () => {
     const args = buildClipPreviewArgs({ ...base, squarePixelAspect: 1280 / 360 });
     expect(args[args.indexOf("-vf") + 1]).toBe("scale=1920:540,setsar=1");

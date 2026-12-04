@@ -18,6 +18,8 @@ export interface LayoutDetectionInput {
   sourcePath: string;
   startSec: number;
   durationSec: number;
+  /** Scene cuts only: the constant rate a variable-rate source is normalized to. The detector reads it on the source frame grid. */
+  frameRate?: { numerator: number; denominator: number };
   logContext?: Record<string, unknown>;
 }
 
@@ -40,8 +42,8 @@ export interface AnalyzeLayoutEvidenceInput {
   range: { startSec: number; endSec: number };
   /** Local media covering the whole range from its first frame: faces and PiP are read from it. */
   segment: { path: string; durationSec: number };
-  /** Camera cuts use the original video clock, never a retimed proxy. */
-  sceneSource: { path: string };
+  /** Camera cuts use the original video clock, never a retimed proxy. A variable-rate source carries its constant rate: cuts are read on the same frame grid the renderer uses. */
+  sceneSource: { path: string; frameRate?: { numerator: number; denominator: number } };
   pipMotionThreshold: number;
   signal: AbortSignal;
   now(): number;
@@ -134,7 +136,7 @@ async function detectWithRetries(
     const [faces, pip, sceneCuts] = await Promise.allSettled([
       detectors.detectMultiFacePath({ sourcePath: input.segment.path, ...window }),
       detectors.detectPipPath({ sourcePath: input.segment.path, ...window }),
-      detectors.detectSceneCuts({ sourcePath: input.sceneSource.path, ...window, startSec: input.range.startSec }),
+      detectors.detectSceneCuts({ sourcePath: input.sceneSource.path, ...window, startSec: input.range.startSec, ...(input.sceneSource.frameRate ? { frameRate: input.sceneSource.frameRate } : {}) }),
     ]);
     signal.throwIfAborted();
     if (faces.status === "fulfilled" && pip.status === "fulfilled" && sceneCuts.status === "fulfilled") {
