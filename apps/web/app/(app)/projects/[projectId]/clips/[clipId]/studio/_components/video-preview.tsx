@@ -303,6 +303,30 @@ function BrollPreviewLayer({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
+/** A soft-fill action on the preview placeholder card. It grows with its label
+ *  (min height, not a fixed one) so a wrapped label or a larger browser font
+ *  never spills out of the control. */
+const PLACEHOLDER_ACTION_STYLE = {
+  align: "center",
+  justify: "center",
+  gap: "1.5",
+  maxW: "full",
+  minH: "32px",
+  px: "3",
+  py: "1.5",
+  borderRadius: "l2",
+  bg: "studio.raised",
+  color: "studio.fg",
+  fontSize: "12px",
+  fontWeight: "500",
+  lineHeight: "1.3",
+  textAlign: "center",
+  cursor: "pointer",
+  transition: "background 120ms ease",
+  _hover: { bg: "studio.borderStrong" },
+  _focusVisible: { outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" },
+} as const;
+
 const NO_CAPTION_LAYERS: readonly CompositionCaptionVisualLayer[] = [];
 const NO_INSERTED_SCENES: readonly CompositionActiveRange[] = [];
 
@@ -1538,12 +1562,11 @@ export function VideoPreview() {
                 w="70%"
                 maxW="240px"
                 aspectRatio={videoW / videoH}
-                borderWidth="1px"
-                borderStyle="dashed"
-                borderColor={previewPhase === "error" ? "studio.dangerBorder" : "studio.borderStrong"}
-                borderRadius="l2"
+                bg="studio.surface"
+                borderRadius="l3"
                 color="studio.fgSubtle"
                 p="4"
+                textAlign="center"
               >
                 {previewPhase === "generating" && (
                   <>
@@ -1551,33 +1574,21 @@ export function VideoPreview() {
                     <Text fontSize="12px" color="studio.fgMuted">
                       Preview generating…
                     </Text>
-                    <Text fontSize="11px" color="studio.fgSubtle" textAlign="center">
-                      A lightweight preview is being cut for this clip — this
-                      usually takes a minute or two.
+                    <Text fontSize="11px" color="studio.fgSubtle">
+                      Usually ready in a minute or two.
                     </Text>
                     {sourceVideoUrl && (
                       <>
                         <Flex
                           as="button"
                           onClick={() => setUseOriginalSourceFallback(true)}
-                          align="center"
-                          gap="1.5"
-                          px="10px"
-                          h="28px"
-                          borderRadius="l2"
-                          borderWidth="1px"
-                          borderColor="studio.borderStrong"
-                          color="studio.fg"
-                          fontSize="12px"
-                          fontWeight="500"
-                          cursor="pointer"
-                          transition="background 120ms ease, border-color 120ms ease"
-                          _hover={{ bg: "studio.raised", borderColor: "studio.fgSubtle" }}
+                          {...PLACEHOLDER_ACTION_STYLE}
+                          mt="1"
                         >
-                          Use original source instead
+                          Use original source
                         </Flex>
-                        <Text fontSize="10px" color="studio.fgSubtle" textAlign="center">
-                          Can be slow to load for long sources.
+                        <Text fontSize="10px" color="studio.fgSubtle">
+                          Slower for long videos.
                         </Text>
                       </>
                     )}
@@ -1630,26 +1641,10 @@ export function VideoPreview() {
                     <Flex color="studio.danger" align="center" justify="center">
                       <AlertTriangle size={24} strokeWidth={1.5} aria-hidden />
                     </Flex>
-                    <Text fontSize="12px" color="studio.danger" textAlign="center">
+                    <Text fontSize="12px" color="studio.danger">
                       Couldn&rsquo;t load the video preview
                     </Text>
-                    <Flex
-                      as="button"
-                      onClick={handleRetry}
-                      align="center"
-                      gap="1.5"
-                      px="10px"
-                      h="28px"
-                      borderRadius="l2"
-                      borderWidth="1px"
-                      borderColor="studio.borderStrong"
-                      color="studio.fg"
-                      fontSize="12px"
-                      fontWeight="500"
-                      cursor="pointer"
-                      transition="background 120ms ease, border-color 120ms ease"
-                      _hover={{ bg: "studio.raised", borderColor: "studio.fgSubtle" }}
-                    >
+                    <Flex as="button" onClick={handleRetry} {...PLACEHOLDER_ACTION_STYLE}>
                       <RotateCcw size={12} />
                       Retry
                     </Flex>
