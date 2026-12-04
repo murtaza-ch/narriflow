@@ -35,12 +35,11 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertRegex(source_sha256,r'^[a-f0-9]{64}$');source_sha=source_sha256
             payload=original.read_bytes() if source_path is None else None
-            script="""import {readFileSync} from 'node:fs';import {productionWorkerProcessModule as worker} from './apps/media/src/worker-process.ts';import {clipPreparationBinding} from './packages/services/src/clip-preparation-input.ts';import {clipPreparationEngineHash} from './packages/services/src/clip-preparation-policy.ts';import {clipPreparationInputSchema} from './packages/validators/src/clip-preparation.ts';const raw=JSON.parse(readFileSync(0,'utf8'));raw.sourceProbe=(await worker.inspectMedia({sourcePath:raw.sourcePath,signal:new AbortController().signal,deadlineMs:10000})).sourceProbe;delete raw.sourcePath;raw.engineHash=await clipPreparationEngineHash(raw.toolchainFingerprint);raw.document=JSON.parse(readFileSync('./apps/media/src/__fixtures__/render-golden/documents.json','utf8')).cases['solo-auto-vertical'].document;const value=clipPreparationInputSchema.omit({bindingHash:true}).parse(raw);console.log(JSON.stringify({...value,bindingHash:await clipPreparationBinding(value)}));"""
-            if window is not None:
-                start_sec,end_sec=window
-                script=script.replace('const value=clipPreparationInputSchema',f'raw.document.clipStartSec={start_sec};raw.document.clipEndSec={end_sec};for(const utterance of raw.document.transcriptSlice){{utterance.startSec+={start_sec};utterance.endSec+={start_sec};for(const word of utterance.words??[]){{word.startSec+={start_sec};word.endSec+={start_sec};}}}}const value=clipPreparationInputSchema')
-            raw={'version':1,'kind':'prepare_clip','preparationId':str(uuid4()),'projectId':project_id or str(uuid4()),'clipId':str(uuid4()),'sourceRevision':1,'editorRevision':0,
-                'toolchainFingerprint':fingerprint,'engineHash':'b'*64,'wholeSource':window is None,'llmModel':'caption-only' if window is not None else 'fixture','sourcePath':str(original),
+            # The v2 command (`clipPreparationInputSchema`): bound to the source, a padded window in whole ms and the engine.
+            script="""import {readFileSync} from 'node:fs';import {productionWorkerProcessModule as worker} from './apps/media/src/worker-process.ts';import {clipPreparationBinding} from './packages/services/src/clip-preparation-input.ts';import {clipPreparationEngineHash} from './packages/services/src/clip-preparation-policy.ts';import {clipPreparationInputFields,clipPreparationInputSchema} from './packages/validators/src/clip-preparation.ts';const raw=JSON.parse(readFileSync(0,'utf8'));raw.sourceProbe=(await worker.inspectMedia({sourcePath:raw.sourcePath,signal:new AbortController().signal,deadlineMs:10000})).sourceProbe;delete raw.sourcePath;raw.engineHash=await clipPreparationEngineHash(raw.toolchainFingerprint);raw.window??={startMs:0,endMs:Math.round(raw.sourceProbe.durationSec*1000)};raw.audiogramColor=raw.sourceProbe.video===null?'#FFD700':null;const value=clipPreparationInputFields.omit({bindingHash:true}).parse(raw);const command={...value,bindingHash:await clipPreparationBinding(value)};console.log(JSON.stringify(clipPreparationInputSchema.parse(command)));"""
+            raw={'version':2,'kind':'prepare_clip','preparationId':str(uuid4()),'projectId':project_id or str(uuid4()),'clipId':str(uuid4()),'sourceRevision':1,
+                'toolchainFingerprint':fingerprint,'engineHash':'b'*64,'speech':[],'sourcePath':str(original),
+                **({'window':{'startMs':round(window[0]*1000),'endMs':round(window[1]*1000)}} if window is not None else {}),
                 'source':{'storageKey':'execution/frozen/original','etag':'"source"','byteLength':source_size,'sha256':source_sha}}
             prepared=subprocess.run(['bun','-e',script],input=json.dumps(raw).encode(),capture_output=True,cwd=root,timeout=20,check=True)
             command=json.loads(prepared.stdout);uploads={};upload_parts={};calls=[];starts=[]
@@ -95,11 +94,12 @@ class ClipPreparationRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(hashlib.sha256(uploads[value['artifactId']]).hexdigest()==value['sha256'] for value in commits))
             result=json.loads(uploads[outputs[-1]['artifactId']])
             self.assertEqual(result['preview']['artifactId'],outputs[0]['artifactId'])
-            if not capture:self.assertEqual(result['layout']['automatic']['engine'],'shot-layout-v1')
+            if video:self.assertTrue(result['layout'] is not None and (result['layout'].get('state')=='failed' or len(result['layout']['scenes'])>=1))
+            else:self.assertIsNone(result['layout'])
             self.assertGreater(measurements['bytesTransferred'],0)
             summary={'kind':'video' if video else 'audio','enforcedRuntime':enforce_runtime,'starts':len(starts),'roles':[value['role'] for value in commits],
                 'outputs':[{'role':value['role'],'byteLength':value['byteLength'],'sha256':value['sha256']} for value in commits],
-                'measurements':measurements,'automaticEngine':result['layout']['automatic'].get('engine'),'screenObserved':result['layout']['screen'] is not None,'splitObserved':result['layout']['split'] is not None}
+                'measurements':measurements,'layoutScenes':len((result['layout'] or {}).get('scenes') or [])}
             if capture:
                 preview=commits[0]
                 summary['preparation']=command

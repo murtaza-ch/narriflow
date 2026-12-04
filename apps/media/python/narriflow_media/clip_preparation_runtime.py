@@ -55,7 +55,7 @@ async def run_prepare_clip(session,package,work:Path,*,transport=None,source_tra
                            verify_runtime=verify_prepare_runtime):
     package.assert_session(session);session.assert_live();directory=_work(work);command=package.command
     if (package.function_name!='prepare_clip' or not isinstance(command,dict) or command.get('kind')!='prepare_clip'
-            or command.get('version')!=1):raise NativeOperationFailure('clip_preparation_command_invalid')
+            or command.get('version')!=2):raise NativeOperationFailure('clip_preparation_command_invalid')
     if await verify_runtime(session,bun_executable=bun_executable)!=command.get('toolchainFingerprint'):
         raise NativeOperationFailure('clip_preparation_runtime_invalid',True)
     original=[source for source in package.sources if source['name']=='original']
