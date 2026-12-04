@@ -11,6 +11,9 @@ import talkingHead from "../__fixtures__/layout-samples/talking-head.json";
 import { buildSceneEvidence, type SceneEvidence } from "./scene-evidence";
 import type { MultiFaceSample } from "./two-up";
 
+/** The 16:9 source frame these fixtures were detected on: the layout rule frames faces in crops of the real source. */
+const withSource = (evidence: SceneEvidence) => ({ ...evidence, sourceWidth: 1280, sourceHeight: 720 });
+
 // Real detector output on short CC clips (see __fixtures__/layout-samples/README.md).
 
 interface SampleFixture {
@@ -49,7 +52,7 @@ function evidenceOf(fixture: unknown): SceneEvidence {
 
 const allKinds = [...LAYOUT_KINDS];
 const layoutOf = (evidence: SceneEvidence, index: number) =>
-  chooseSceneLayout(evidence.scenes[index]!, evidence, allKinds, "9:16");
+  chooseSceneLayout(evidence.scenes[index]!, withSource(evidence), allKinds, "9:16");
 
 describe("gameplay facecam on real footage", () => {
   const evidence = evidenceOf(gameplayFacecam);
@@ -153,13 +156,18 @@ describe("3–4 subject recall on a real four-person wide shot", () => {
     const evidence = evidenceOf(groupOfFour);
     for (let index = 0; index < evidence.scenes.length; index++) {
       expect(
-        chooseSceneLayout(evidence.scenes[index]!, evidence, ["fill", "fit", "split"], "9:16"),
+        chooseSceneLayout(evidence.scenes[index]!, withSource(evidence), ["fill", "fit", "split"], "9:16"),
       ).toBe("fit");
     }
   });
 
-  // chooseSceneLayout needs 0.14 between half-width tiles (lateralDistinctMin), but a face
-  // framed at the zoom these faces get (h 0.09 -> zoom 2.5) shows only about 0.063 either
-  // side of its centre, so 0.12 is enough. Only 2 of this clip's 7 scenes pick Four today.
-  it.todo("AI picks Four for the whole clip once the lateral rule accounts for framing zoom");
+  // Neighbours are 0.124-0.149 apart, but each face is framed at zoom 2.5 (h 0.09), so a half-width
+  // tile shows only about 0.063 either side of it and no neighbour's face is in it.
+  it("AI picks Four for the whole clip", () => {
+    const evidence = evidenceOf(groupOfFour);
+    expect(evidence.scenes.length).toBeGreaterThan(1);
+    for (let index = 0; index < evidence.scenes.length; index++) {
+      expect(layoutOf(evidence, index)).toBe("four");
+    }
+  });
 });

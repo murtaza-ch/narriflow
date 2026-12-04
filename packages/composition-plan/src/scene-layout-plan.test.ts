@@ -15,8 +15,6 @@ import {
   FACE_FRAME_TARGET_FRACTION,
   frameFaceInCrop,
   LAYOUT_CAPTION_SEAM,
-  LAYOUT_LATERAL_DISTINCT_MIN,
-  lateralDistinctMin,
   primarySubject,
   SCENE_LAYOUT_RANKINGS,
   type SceneLayoutClass,
@@ -53,7 +51,8 @@ function scene(extra: Partial<LayoutEvidenceScene> = {}): LayoutEvidenceScene {
   };
 }
 
-const moving = { contentMotion: "moving" } as const;
+const facts = (contentMotion: "static" | "moving" | null) => ({ contentMotion, sourceWidth: LANDSCAPE.width, sourceHeight: LANDSCAPE.height });
+const moving = facts("moving");
 const ALL = LAYOUT_KINDS;
 
 /** One scene per class row, in the table's order. */
@@ -67,7 +66,12 @@ const CLASS_SCENES: Record<SceneLayoutClass, [LayoutEvidenceScene, "static" | "m
     }),
     null,
   ],
-  three: [scene({ subjects: [subject("a", 0.1), subject("b", 0.5), subject("c", 0.9)] }), null],
+  three: [
+    scene({
+      subjects: [subject("a", 0.1, { h: 0.1 }), subject("b", 0.5, { h: 0.1 }), subject("c", 0.9, { h: 0.1 })],
+    }),
+    null,
+  ],
   two: [scene({ subjects: [subject("a", 0.25), subject("b", 0.75)] }), null],
   one: [scene({ subjects: [subject("a", 0.5)] }), null],
   graphics: [scene({ content: "graphics" }), null],
@@ -77,55 +81,74 @@ const CLASS_SCENES: Record<SceneLayoutClass, [LayoutEvidenceScene, "static" | "m
 describe("classifySceneForLayout", () => {
   for (const [expected, [input, motion]] of Object.entries(CLASS_SCENES)) {
     test(`classifies ${expected}`, () => {
-      expect(classifySceneForLayout(input, { contentMotion: motion })).toBe(
+      expect(classifySceneForLayout(input, facts(motion))).toBe(
         expected as SceneLayoutClass,
       );
     });
   }
 
   test("a facecam with unknown motion is treated as moving", () => {
-    expect(classifySceneForLayout(scene({ facecam: true }), { contentMotion: null })).toBe(
+    expect(classifySceneForLayout(scene({ facecam: true }), facts(null))).toBe(
       "facecam-moving",
     );
   });
 
-  test("two subjects closer than 0.28 in cx are a group", () => {
-    const close = scene({ subjects: [subject("a", 0.4), subject("b", 0.67)] });
-    expect(classifySceneForLayout(close, moving)).toBe("group");
-    const apart = scene({ subjects: [subject("a", 0.4), subject("b", 0.68)] });
-    expect(classifySceneForLayout(apart, moving)).toBe("two");
+  // The rule: each subject is framed as its tile frames it, and a layout fits when no other
+  // face falls inside that crop. On a 16:9 source (face width = its height in pixels).
+  const withFaces = (h: number, ...cx: number[]) =>
+    scene({ subjects: cx.map((x, index) => subject(`p${index}`, x, { h })) });
+
+  test("two subjects are a group when Split's crop around one shows the other", () => {
+    // Faces 0.2 tall (zoom 1.3): a Split tile shows 0.38 of the width, and a face edge 0.056 from its centre.
+    expect(classifySceneForLayout(withFaces(0.2, 0.4, 0.71), moving)).toBe("two");
+    expect(classifySceneForLayout(withFaces(0.2, 0.4, 0.69), moving)).toBe("group");
+    // Small faces are framed tighter, so they need less room.
+    expect(classifySceneForLayout(withFaces(0.09, 0.4, 0.56), moving)).toBe("two");
+    expect(classifySceneForLayout(withFaces(0.09, 0.4, 0.54), moving)).toBe("group");
   });
 
-  test("narrower tiles need proportionally less lateral room", () => {
-    expect(lateralDistinctMin(1)).toBe(LAYOUT_LATERAL_DISTINCT_MIN);
-    expect(lateralDistinctMin(0.5)).toBeCloseTo(0.14, 10);
+  test("a crop pushed against the frame edge shows what the clamp leaves, not the centred window", () => {
+    // A face at x 0.02 gets a crop 0.253 wide, shifted in to start at 0 (a centred window would end at 0.147),
+    // so a neighbour at 0.2 (left edge 0.175) is inside it; one at 0.3 is not.
+    expect(classifySceneForLayout(withFaces(0.09, 0.02, 0.2), moving)).toBe("group");
+    expect(classifySceneForLayout(withFaces(0.09, 0.02, 0.3), moving)).toBe("two");
   });
 
-  test("four subjects get Four when each pair is 0.14 apart (half-width tiles)", () => {
-    const panel = (gap: number) =>
-      scene({ subjects: [0, 1, 2, 3].map((i) => subject(`p${i}`, 0.2 + i * gap)) });
-    // A wide four-person panel: neighbours 0.15 apart (under Split's 0.28).
-    expect(classifySceneForLayout(panel(0.15), moving)).toBe("four");
-    expect(classifySceneForLayout(panel(0.14), moving)).toBe("four");
-    expect(classifySceneForLayout(panel(0.13), moving)).toBe("group");
+  test("four subjects get Four when no face falls in a neighbour's half-width crop", () => {
+    const panel = (gap: number, h = 0.09) =>
+      withFaces(h, ...[0, 1, 2, 3].map((i) => 0.2 + i * gap));
+    // The real four-person shot: neighbours 0.124 apart, faces 0.09 tall.
+    expect(classifySceneForLayout(panel(0.124), moving)).toBe("four");
+    expect(classifySceneForLayout(panel(0.09), moving)).toBe("four");
+    expect(classifySceneForLayout(panel(0.08), moving)).toBe("group");
+    // Larger faces fill more of the crop: the same spacing fails at h 0.2.
+    expect(classifySceneForLayout(panel(0.124, 0.2), moving)).toBe("group");
   });
 
-  test("Three keeps 0.28 around the primary's full-width tile and 0.14 below", () => {
-    const loud = { speechShare: 0.8 };
-    // Primary in the middle: both neighbours need 0.28 from it.
+  test("Three checks the primary's full-width tile and the half-width tiles below", () => {
+    const loud = { speechShare: 0.8, h: 0.09 };
+    // Primary in the middle: both neighbours sit outside its wide crop.
     const middle = (gap: number) =>
       scene({
-        subjects: [subject("a", 0.5 - gap), subject("b", 0.5, loud), subject("c", 0.5 + gap)],
+        subjects: [
+          subject("a", 0.5 - gap, { h: 0.09 }),
+          subject("b", 0.5, loud),
+          subject("c", 0.5 + gap, { h: 0.09 }),
+        ],
       });
-    expect(classifySceneForLayout(middle(0.28), moving)).toBe("three");
-    expect(classifySceneForLayout(middle(0.27), moving)).toBe("group");
-    // Primary on the left: the two lower tiles are half width, so 0.14 apart is enough.
+    expect(classifySceneForLayout(middle(0.16), moving)).toBe("three");
+    expect(classifySceneForLayout(middle(0.14), moving)).toBe("group");
+    // Primary on the left: the lower pair needs only a half-width crop of room.
     const left = (gap: number) =>
       scene({
-        subjects: [subject("a", 0.2, loud), subject("b", 0.5), subject("c", 0.5 + gap)],
+        subjects: [
+          subject("a", 0.2, loud),
+          subject("b", 0.5, { h: 0.09 }),
+          subject("c", 0.5 + gap, { h: 0.09 }),
+        ],
       });
-    expect(classifySceneForLayout(left(0.15), moving)).toBe("three");
-    expect(classifySceneForLayout(left(0.13), moving)).toBe("group");
+    expect(classifySceneForLayout(left(0.1), moving)).toBe("three");
+    expect(classifySceneForLayout(left(0.08), moving)).toBe("group");
   });
 
   test("a dominant speaker in a long two-person shot is one", () => {
@@ -157,7 +180,7 @@ describe("chooseSceneLayout", () => {
       const expected = [...ranking, ...ALL.filter((kind) => !ranking.includes(kind))];
       const allowed: LayoutKind[] = [...ALL];
       for (const kind of expected) {
-        expect(chooseSceneLayout(input, { contentMotion: motion }, allowed, "9:16")).toBe(kind);
+        expect(chooseSceneLayout(input, facts(motion), allowed, "9:16")).toBe(kind);
         if (allowed.length > 1) allowed.splice(allowed.indexOf(kind), 1);
       }
     });
@@ -176,7 +199,7 @@ describe("chooseSceneLayout", () => {
   // OpusClip, observed live (opus-findings.md "Observed global behavior").
   const clip = Object.values(CLASS_SCENES);
   const choose = (allowed: readonly LayoutKind[]) =>
-    clip.map(([input, motion]) => chooseSceneLayout(input, { contentMotion: motion }, allowed, "9:16"));
+    clip.map(([input, motion]) => chooseSceneLayout(input, facts(motion), allowed, "9:16"));
 
   test("Fill only: every scene is Fill", () => {
     expect(new Set(choose(["fill"]))).toEqual(new Set(["fill"]));

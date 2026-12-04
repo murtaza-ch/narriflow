@@ -18,6 +18,9 @@ import {
 import PARITY_EXPECTED from "./scene-evidence.parity.json";
 import type { MultiFaceSample } from "./two-up";
 
+/** The 16:9 source frame these fixtures were detected on: the layout rule frames faces in crops of the real source. */
+const withSource = (evidence: SceneEvidence) => ({ ...evidence, sourceWidth: 1280, sourceHeight: 720 });
+
 // Fixture helpers mirror layout-engine.test.ts so the parity cases replay the
 // old engine's fixtures exactly.
 
@@ -59,7 +62,7 @@ function chosen(evidence: SceneEvidence, aspect: ClipAspectRatio, allowed = SPLI
   return evidence.scenes.map((scene) => ({
     startSec: scene.startSec,
     endSec: scene.endSec,
-    layout: chooseSceneLayout(scene, evidence, allowed, aspect),
+    layout: chooseSceneLayout(scene, withSource(evidence), allowed, aspect),
   }));
 }
 
@@ -404,15 +407,17 @@ describe("buildSceneEvidence subjects", () => {
       "scene:0:subject:2",
       "scene:0:subject:3",
     ]);
-    expect(chooseSceneLayout(scene!, evidence, [...LAYOUT_KINDS], "9:16")).toBe("four");
+    expect(chooseSceneLayout(scene!, withSource(evidence), [...LAYOUT_KINDS], "9:16")).toBe("four");
   });
 
   it("a 3-person panel gets Three", () => {
+    // Faces 0.1 tall: the primary's full-width Three tile (zoomed on the 0.2 face) then shows none of the others.
+    // (At 0.2 tall it would show the middle face's left half, so the scene is a group and gets Fit.)
     const evidence = buildSceneEvidence(
-      params(samplesOver(10, () => [face(0.2), face(0.5), face(0.8)])),
+      params(samplesOver(10, () => [face(0.2, 0.4, 0.1), face(0.5, 0.4, 0.1), face(0.8, 0.4, 0.1)])),
     )!;
     expect(evidence.scenes[0]!.subjects).toHaveLength(3);
-    expect(chooseSceneLayout(evidence.scenes[0]!, evidence, [...LAYOUT_KINDS], "9:16")).toBe(
+    expect(chooseSceneLayout(evidence.scenes[0]!, withSource(evidence), [...LAYOUT_KINDS], "9:16")).toBe(
       "three",
     );
   });
@@ -422,7 +427,7 @@ describe("buildSceneEvidence subjects", () => {
       params(samplesOver(10, () => [0.1, 0.3, 0.5, 0.7, 0.9].map((cx) => face(cx)))),
     )!;
     expect(evidence.scenes[0]!.group).toBe(true);
-    expect(chooseSceneLayout(evidence.scenes[0]!, evidence, [...LAYOUT_KINDS], "9:16")).toBe("fit");
+    expect(chooseSceneLayout(evidence.scenes[0]!, withSource(evidence), [...LAYOUT_KINDS], "9:16")).toBe("fit");
   });
 
   it("a small or brief second face makes the scene a group (keeps both in Fit)", () => {
@@ -547,7 +552,7 @@ describe("buildSceneEvidence facecam", () => {
     expect(evidence.facecam).toEqual(facecamRect);
     expect(evidence.scenes.map((scene) => scene.facecam)).toEqual([true, false]);
     const all = [...LAYOUT_KINDS];
-    expect(chooseSceneLayout(evidence.scenes[0]!, evidence, all, "9:16")).toBe("screenshare");
+    expect(chooseSceneLayout(evidence.scenes[0]!, withSource(evidence), all, "9:16")).toBe("screenshare");
     expect(() => envelope(evidence, 20)).not.toThrow();
   });
 

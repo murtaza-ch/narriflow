@@ -1017,7 +1017,6 @@ function layoutScenesForTarget(input: {
   );
   const background = document.studioEdits.background;
   const evidenceScenes: readonly (LayoutEvidenceScene | null)[] = evidence?.scenes ?? [null];
-  const motion = { contentMotion: evidence?.contentMotion ?? null };
   const fill = backgroundFill(input.input, target);
   return evidenceScenes.map((scene, sceneIndex) => {
     const startSec = scene?.startSec ?? 0;
@@ -1025,11 +1024,11 @@ function layoutScenesForTarget(input: {
     const midSec = (startSec + endSec) / 2;
     // Without usable evidence (missing, stale or failed) the clip is one
     // centred Fill scene: scene edits and the allowed set wait for real scenes.
-    const edit = scene
+    const edit = scene && evidence
       ? edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null
       : null;
-    const kind: LayoutKind = scene
-      ? edit?.layout ?? chooseSceneLayout(scene, motion, preferences.layouts, aspect)
+    const kind: LayoutKind = scene && evidence
+      ? edit?.layout ?? chooseSceneLayout(scene, evidence, preferences.layouts, aspect)
       : "fill";
     const style = background.tiles[kind];
     const tiles = sceneLayoutTiles({

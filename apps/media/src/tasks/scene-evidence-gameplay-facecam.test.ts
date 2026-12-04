@@ -10,6 +10,9 @@ import {
 } from "./scene-evidence";
 import type { MultiFaceSample } from "./two-up";
 
+/** The 16:9 source frame these fixtures were detected on: the layout rule frames faces in crops of the real source. */
+const withSource = (evidence: SceneEvidence) => ({ ...evidence, sourceWidth: 1280, sourceHeight: 720 });
+
 function face(cx: number, cy: number, h = 0.06) {
   return { cx, cy, w: h * 0.75, h, score: 0.9 };
 }
@@ -131,7 +134,7 @@ describe("buildSceneEvidence gameplay facecam", () => {
     expect(evidence.facecam).not.toBeNull();
     expect(evidence.scenes[0]!.facecam).toBe(true);
     expect(() => envelope(evidence)).not.toThrow();
-    expect(chooseSceneLayout(evidence.scenes[0]!, evidence, [...LAYOUT_KINDS], "9:16")).toBe(
+    expect(chooseSceneLayout(evidence.scenes[0]!, withSource(evidence), [...LAYOUT_KINDS], "9:16")).toBe(
       "gameplay",
     );
   });

@@ -79,12 +79,6 @@ export function frameFaceInCrop(
 // Selector
 // ---------------------------------------------------------------------------
 
-/**
- * Two subjects in full-width tiles (Split's 1080 × 960) closer than this in
- * `cx` cannot get a tile each: each tile's crop would show the other face.
- * Narrower tiles need proportionally less room; see `lateralDistinctMin`.
- */
-export const LAYOUT_LATERAL_DISTINCT_MIN = 0.28;
 /** A dominant speaker in a two-person scene gets a single-subject layout. */
 export const LAYOUT_DOMINANT_MIN_SCENE_SEC = 5;
 export const LAYOUT_DOMINANT_MIN_SPEECH_SHARE = 0.72;
@@ -119,7 +113,8 @@ export const SCENE_LAYOUT_RANKINGS: Record<SceneLayoutClass, readonly LayoutKind
   footage: ["fill", "fit"],
 };
 
-type LayoutEvidenceMotion = Pick<ClipLayoutEvidence, "contentMotion">;
+/** What classifying a scene needs of its clip: the motion verdict and the source frame the tiles crop from. */
+type LayoutEvidenceMotion = Pick<ClipLayoutEvidence, "contentMotion" | "sourceWidth" | "sourceHeight">;
 
 /** Classifies a scene by what is on screen; the first matching rule wins. */
 export function classifySceneForLayout(
@@ -130,7 +125,9 @@ export function classifySceneForLayout(
     return evidence.contentMotion === "static" ? "facecam-static" : "facecam-moving";
   }
   const { subjects } = scene;
-  if (scene.group || !subjectsFitTiles(subjects)) return "group";
+  if (scene.group || !subjectsFitTiles(subjects, { width: evidence.sourceWidth, height: evidence.sourceHeight })) {
+    return "group";
+  }
   if (subjects.length === 4) return "four";
   if (subjects.length === 3) return "three";
   if (subjects.length === 2) return hasDominantSpeaker(scene) ? "one" : "two";
@@ -146,38 +143,48 @@ const TILE_LAYOUT_FOR_COUNT: Partial<Record<number, "split" | "three" | "four">>
 };
 
 /**
- * The lateral room a subject needs from its neighbours inside a tile that is
- * `tileWidthShare` of the canvas width. Split, Three and Four tiles share one
- * height (half the canvas), so a face gets the same zoom in each and the
- * source crop's width scales with the tile's width: a half-width tile needs
- * half Split's 0.28. (For a landscape source the crop keeps the full source
- * height in every such tile, so this holds exactly.)
- */
-export function lateralDistinctMin(tileWidthShare: number): number {
-  return LAYOUT_LATERAL_DISTINCT_MIN * tileWidthShare;
-}
-
-/**
  * Whether every subject can get its own tile without a neighbour's face in
- * its crop: each pair must be at least the larger of their two tiles' room
- * apart. One subject, or more than four, has nothing to check here.
+ * its crop. Each subject is framed exactly as `sceneLayoutTiles` frames it
+ * (`framedTile`, for the real source) in the tile `tileSubjects` gives it;
+ * the layout fits when no other subject's face box falls inside that crop.
+ * Evidence stores a face's height only, so its width is taken as the same
+ * number of pixels (detector boxes are close to square). One subject, or
+ * more than four, has nothing to check here.
  */
-function subjectsFitTiles(subjects: readonly LayoutEvidenceSubject[]): boolean {
+function subjectsFitTiles(subjects: readonly LayoutEvidenceSubject[], source: Size): boolean {
   const kind = TILE_LAYOUT_FOR_COUNT[subjects.length];
   if (!kind) return true;
-  const { xs, spans } = tileGrid(kind, TILE_GRID_CANVAS);
-  const widthShare = (tile: number) => {
-    const [col0, col1] = spans[tile]!;
-    return (xs[col1]! - xs[col0]!) / TILE_GRID_CANVAS.width;
-  };
+  const rects = sceneLayoutTileRects({
+    kind,
+    aspect: "9:16",
+    canvas: TILE_GRID_CANVAS,
+    source,
+    fitCrop: "original",
+  });
   const tiles = tileSubjects(kind, subjects);
-  for (let i = 0; i < tiles.length; i++) {
-    for (let j = i + 1; j < tiles.length; j++) {
-      const room = lateralDistinctMin(Math.max(widthShare(i), widthShare(j)));
-      if (Math.abs(tiles[i]!.cx - tiles[j]!.cx) < room) return false;
-    }
-  }
-  return true;
+  return tiles.every((owner, index) => {
+    if (!owner) return true;
+    const { sourceCrop } = framedTile(
+      { index, destination: rects[index]!, cornerRadiusPx: 0 },
+      source,
+      owner,
+    );
+    return subjects.every(
+      (other) => other === owner || !faceInCrop(other, sourceCrop, source),
+    );
+  });
+}
+
+/** Whether any of a subject's face box (centre ± half its size) lies inside a source crop. */
+function faceInCrop(face: LayoutEvidenceSubject, crop: CompositionRect, source: Size): boolean {
+  const halfHeight = face.h / 2;
+  const halfWidth = (face.h * source.height) / source.width / 2;
+  return (
+    face.cx + halfWidth > crop.x / source.width &&
+    face.cx - halfWidth < (crop.x + crop.width) / source.width &&
+    face.cy + halfHeight > crop.y / source.height &&
+    face.cy - halfHeight < (crop.y + crop.height) / source.height
+  );
 }
 
 /** The 9:16 canvas on which Split, Three and Four tiles are defined. */
