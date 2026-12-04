@@ -100,7 +100,7 @@ db("Operation Status lineage", () => {
 
   describe("a captioned video", () => {
     const probe = { durationSec: 8, video: { width: 1920, height: 1080, frameRate: { numerator: 24, denominator: 1 }, startTimecode: null }, audio: null };
-    async function captioned(framing: "fit" | "center") {
+    async function captioned(framing: "fit" | "fill") {
       const created = await prisma.project.create({ data: { workspaceId, createdByUserId: userId, title: "Captioned", sourceMediaUrl: "r2://source.mp4", ingestStatus: "ready", sourceDurationSeconds: 8, sourceProbe: probe } });
       const settings = buildCaptionedVideoSettings({ framing, aspectRatios: ["9:16", "1:1"], captions: { source: "none" } });
       const pack = await prisma.contentPack.create({ data: { projectId: created.id, ...buildCaptionedVideoContentPack(settings) } });
@@ -182,9 +182,9 @@ db("Operation Status lineage", () => {
       expect(await read("generation", origin.id)).toMatchObject({ state: "failed", failureCode: "export_unavailable", results: { exportId: exported.id } });
     }));
 
-    test("Center reports where it crops the frame, Fit reports nothing, and a clip-mode generation has no notices", bindServiceTestEnvironment(async () => {
-      const center = await captioned("center");
-      expect(await read("generation", center.origin.id)).toMatchObject({ notices: [{ code: "framing_degraded", aspectRatio: "9:16", croppedPercent: 68 }, { code: "framing_degraded", aspectRatio: "1:1", croppedPercent: 44 }] });
+    test("Fill reports where it crops the frame, Fit reports nothing, and a clip-mode generation has no notices", bindServiceTestEnvironment(async () => {
+      const fill = await captioned("fill");
+      expect(await read("generation", fill.origin.id)).toMatchObject({ notices: [{ code: "framing_degraded", aspectRatio: "9:16", croppedPercent: 68 }, { code: "framing_degraded", aspectRatio: "1:1", croppedPercent: 44 }] });
       const fit = await captioned("fit");
       expect((await read("generation", fit.origin.id)).notices).toEqual([]);
       const { id: projectId } = await project();

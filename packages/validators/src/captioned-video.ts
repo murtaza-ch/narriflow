@@ -8,7 +8,7 @@ import {
 import { transcriptUtteranceSchema, type TranscriptUtterance } from "./transcript";
 
 /** Captioned videos: a finished short, such as an AI-generated one, captioned
- * from speech or from supplied captions, framed Fit or Center, and exported.
+ * from speech or from supplied captions, framed Fit or Fill, and exported.
  * The settings are frozen into the generation's Content Pack at acceptance
  * (`captionedVideo`, with `mode: "caption_only"`), so every stage reads one
  * record. This file imports nothing from clip.ts or content-pack.ts, which
@@ -20,9 +20,10 @@ const aspectRatioSchema = z.enum(["9:16", "1:1", "16:9", "4:5"]);
 const resolutionSchema = z.enum(["720p", "1080p"]);
 export type CaptionedVideoAspectRatio = z.infer<typeof aspectRatioSchema>;
 
-/** Fit keeps the whole frame and pads the rest. Center fills the frame with a
- * centered cover crop. */
-export const captionedVideoFramingSchema = z.enum(["fit", "center"]);
+/** The one layout the video uses on every format, named as in Studio. Fit
+ * keeps the whole frame over a blurred copy of itself. Fill covers the frame
+ * with a crop that follows the main subject. */
+export const captionedVideoFramingSchema = z.enum(["fit", "fill"]);
 
 /** What to export. The Finishing settings use the same two field names. */
 export const captionedVideoExportOptionsSchema = z.strictObject({
@@ -45,7 +46,8 @@ export const captionedVideoCaptionsRequestSchema = z.discriminatedUnion("source"
 ]);
 
 export const captionedVideoOptionsSchema = captionedVideoExportOptionsSchema.extend({
-  framing: captionedVideoFramingSchema.default("fit"),
+  framing: captionedVideoFramingSchema.default("fit")
+    .describe("fit keeps the whole frame over a blurred copy of itself; fill covers the frame with a crop that follows the main subject"),
   captions: captionedVideoCaptionsRequestSchema.default({ source: "auto" }),
 });
 export type CaptionedVideoOptions = z.input<typeof captionedVideoOptionsSchema>;
@@ -79,14 +81,12 @@ export function buildCaptionedVideoSettings(input: CaptionedVideoOptions): Capti
 }
 
 /** The Studio edits that express a framing: the one layout AI may use on
- * every ratio. Fit keeps the whole frame over the default blurred
- * background; Center fills the frame (the Fill layout). The shared
- * composition plan renders it, so Studio and export agree. Plain data, so
- * this file needs nothing from scene-layout.ts (which imports clip.ts). */
+ * every ratio, over the default blurred background. The shared composition
+ * plan renders it, so Studio and export agree. Plain data, so this file needs
+ * nothing from scene-layout.ts (which imports clip.ts). */
 export function captionedVideoFramingEdits(framing: CaptionedVideoSettings["framing"]) {
-  const layout = framing === "fit" ? ("fit" as const) : ("fill" as const);
   const preferences = Object.fromEntries(
-    aspectRatioSchema.options.map((aspectRatio) => [aspectRatio, { layouts: [layout], fitCrop: "original" as const }]),
+    aspectRatioSchema.options.map((aspectRatio) => [aspectRatio, { layouts: [framing], fitCrop: "original" as const }]),
   ) as Record<CaptionedVideoAspectRatio, { layouts: ["fit" | "fill"]; fitCrop: "original" }>;
   return { layout: { preferences, scenes: [] } };
 }
@@ -107,11 +107,11 @@ export function planTranscript(input: { captionedVideo?: CaptionedVideoSettings;
   return { kind: "speech_to_text" };
 }
 
-/** Operation Status carries this when Center crops away part of the frame. */
+/** Operation Status carries this when Fill crops away part of the frame. */
 export const framingNoticeSchema = z.strictObject({
   code: z.literal("framing_degraded"),
   aspectRatio: aspectRatioSchema,
-  croppedPercent: z.number().int().min(1).max(99).describe("How much of the source frame the centered cover crop discards"),
+  croppedPercent: z.number().int().min(1).max(99).describe("How much of the source frame the Fill crop discards"),
 });
 export type FramingNotice = z.infer<typeof framingNoticeSchema>;
 
@@ -120,11 +120,12 @@ function ratioValue(aspectRatio: CaptionedVideoAspectRatio) {
   return width! / height!;
 }
 
-/** Center is a fixed cover crop with no subject detection, so whatever it
- * discards, including a subject, is lost. This reports each requested format
- * where the crop discards part of the frame. Fit never does. */
+/** Fill covers the frame, so a source of another shape loses part of its
+ * frame; the crop follows the main subject, but anything else outside it is
+ * lost. This reports each requested format where the crop discards part of
+ * the frame. Fit never does. */
 export function captionedVideoFramingNotices(settings: Pick<CaptionedVideoSettings, "framing" | "aspectRatios">, sourceProbe: SourceProbe | null): FramingNotice[] {
-  if (settings.framing !== "center" || !sourceProbe?.video) return [];
+  if (settings.framing !== "fill" || !sourceProbe?.video) return [];
   const source = sourceProbe.video.width / sourceProbe.video.height;
   return settings.aspectRatios.flatMap((aspectRatio) => {
     const target = ratioValue(aspectRatio);

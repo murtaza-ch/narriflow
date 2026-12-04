@@ -80,13 +80,13 @@ describe("Captioned video tool", () => {
     const queue = track(spyOn(projectService, "queueLinkIngest").mockResolvedValue({ project: { id: PROJECT } as never, queuedJobId: KEY }));
     const client = await connect(oauth());
     const result = await client.callTool({ name: "narriflow_create_captioned_video", arguments: { workspaceId: WORKSPACE, clientIdempotencyKey: KEY, url: "https://example.test/short.mp4",
-      framing: "center", aspectRatios: ["9:16", "1:1"], captions: { source: "supplied", text: "1\n00:00:00,000 --> 00:00:02,000\nHello there" } } });
+      framing: "fill", aspectRatios: ["9:16", "1:1"], captions: { source: "supplied", text: "1\n00:00:00,000 --> 00:00:02,000\nHello there" } } });
     expect(data(result)).toEqual({ projectId: PROJECT, operation: { kind: "intake", id: KEY }, status: "accepted", statusTool: "narriflow_get_operation", reviewUrl: `https://app.narriflow.test/projects/${PROJECT}` });
     const [, link, options] = queue.mock.calls[0]!;
     expect(link).toMatchObject({ url: "https://example.test/short.mp4" });
     expect(options).toMatchObject({ command: "create_captioned_video" });
     const pack = options!.generationContext!.contentPack;
-    expect(pack).toMatchObject({ mode: "caption_only", defaultAspectRatio: "9:16", captionedVideo: { framing: "center", aspectRatios: ["9:16", "1:1"], resolution: "1080p",
+    expect(pack).toMatchObject({ mode: "caption_only", defaultAspectRatio: "9:16", captionedVideo: { framing: "fill", aspectRatios: ["9:16", "1:1"], resolution: "1080p",
       captions: { source: "supplied", utterances: [{ text: "Hello there", startSec: 0, endSec: 2, words: [{ word: "Hello" }, { word: "there" }] }] } } });
   }));
 

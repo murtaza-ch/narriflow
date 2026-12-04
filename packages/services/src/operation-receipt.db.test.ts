@@ -344,7 +344,7 @@ describeDb("Operation Receipt PostgreSQL acceptance invariants", () => {
 		const scope = { actorUserId, workspaceId };
 		const input = { title: "AI short", url: "https://www.dropbox.com/s/receipt-source/video.mp4" };
 		const mutation = { clientIdempotencyKey: randomUUID() };
-		const settings = captionedVideoSettings({ framing: "center", aspectRatios: ["9:16", "1:1"], resolution: "720p",
+		const settings = captionedVideoSettings({ framing: "fill", aspectRatios: ["9:16", "1:1"], resolution: "720p",
 			captions: { source: "supplied", text: "1\n00:00:00,000 --> 00:00:02,000\nHello there" } });
 		const options = { generationContext: captionedVideoGenerationContext(settings), mutation, command: "create_captioned_video" as const };
 		const accepted = await projectService.queueLinkIngest(scope, input, options);

@@ -41,7 +41,7 @@ A timeline is a clip's edit written as an editor project: your original video, c
 - **The video's own timecode.** If the file carries a start timecode, such as `01:00:00:00` from a camera, the timeline cuts at that source timecode. Otherwise it assumes the video starts at `00:00:00:00`. Timecode is non-drop-frame unless the video's own start timecode is drop-frame; then the whole timeline is. So one hour of 29.97 fps non-drop footage reads `00:59:56:12`. The EDL starts its timeline at `01:00:00:00`.
 - **The original audio**, linked to the video.
 
-The timeline has no Narriflow scenes, overlays, music, B-roll, reframing or burned-in captions. Those are part of the rendered export, not the source, so they are not editable layers. Captions come in the SRT, timed to the cuts without any inserted scenes.
+The timeline has no Narriflow scenes, overlays, music, B-roll, [layouts](/docs/studio-layouts) or burned-in captions. Those are part of the rendered export, not the source, so they are not editable layers. Captions come in the SRT, timed to the cuts without any inserted scenes.
 
 <Note>
   Projects imported before this feature existed do not have the video details a timeline needs. Import the video again to export a timeline. Audio-only sources cannot be exported as a timeline, and neither can videos at a frame rate other than those listed above, such as variable-frame-rate phone video that does not average to one of them. Convert the video to a constant frame rate and import it again.

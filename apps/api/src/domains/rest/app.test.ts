@@ -354,7 +354,7 @@ describe("REST v1 captioned videos", () => {
     const intake = spy(projectService, "queueLinkIngest").mockResolvedValue(linkIntake() as never);
     const { call, requireActor } = harness();
     const response = await call("/captioned-videos", { method: "POST", idempotencyKey: "short-1", json: {
-      source: { kind: "url", url: link, callback: { url: "https://hooks.example/resume/abc" } }, framing: "center", aspectRatios: ["9:16", "16:9"], resolution: "720p",
+      source: { kind: "url", url: link, callback: { url: "https://hooks.example/resume/abc" } }, framing: "fill", aspectRatios: ["9:16", "16:9"], resolution: "720p",
       captions: { source: "supplied", text: srt } } });
     expect(response.status).toBe(202);
     const operationId = encodeOperationId({ kind: "intake", id: JOB_ID });
@@ -364,7 +364,7 @@ describe("REST v1 captioned videos", () => {
     const [, input, options] = intake.mock.calls[0]!;
     expect(input).toEqual({ url: link, title: undefined, brandProfileId: undefined });
     expect(options).toMatchObject({ command: "create_captioned_video", mutation: { clientIdempotencyKey: "short-1", callback: { url: new URL("https://hooks.example/resume/abc") } } });
-    expect(options.generationContext.contentPack).toMatchObject({ mode: "caption_only", defaultAspectRatio: "9:16", captionedVideo: { framing: "center", aspectRatios: ["9:16", "16:9"], resolution: "720p",
+    expect(options.generationContext.contentPack).toMatchObject({ mode: "caption_only", defaultAspectRatio: "9:16", captionedVideo: { framing: "fill", aspectRatios: ["9:16", "16:9"], resolution: "720p",
       captions: { source: "supplied", utterances: [{ text: "Hello there", words: [{ word: "Hello", startSec: 0 }, { word: "there", endSec: 2 }] }, { text: "A short film" }] } } });
   }));
 

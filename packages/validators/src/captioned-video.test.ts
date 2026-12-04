@@ -38,14 +38,14 @@ describe("captioned video settings", () => {
   });
 
   test("supplied captions are normalized into utterances at acceptance; the request carries text only", () => {
-    const settings = buildCaptionedVideoSettings({ framing: "center", aspectRatios: ["1:1", "16:9"], resolution: "720p", captions: { source: "supplied", text: srt } });
+    const settings = buildCaptionedVideoSettings({ framing: "fill", aspectRatios: ["1:1", "16:9"], resolution: "720p", captions: { source: "supplied", text: srt } });
     expect(settings.captions).toMatchObject({ source: "supplied", utterances: [{ text: "Hello there", words: [{ word: "Hello" }, { word: "there" }] }] });
     expect(captionedVideoSettingsSchema.parse(settings)).toEqual(settings);
     expect(() => buildCaptionedVideoSettings({ captions: { source: "supplied", text: "nope" } })).toThrow(SuppliedCaptionsError);
   });
 
   test("reject unknown fields, unknown framing, and repeated or missing formats", () => {
-    for (const input of [{ framing: "stretch" }, { aspectRatios: [] }, { aspectRatios: ["9:16", "9:16"] }, { aspectRatios: ["2:1"] }, { resolution: "4k" }, { extra: true }, { captions: { source: "supplied" } }]) {
+    for (const input of [{ framing: "stretch" }, { framing: "center" }, { aspectRatios: [] }, { aspectRatios: ["9:16", "9:16"] }, { aspectRatios: ["2:1"] }, { resolution: "4k" }, { extra: true }, { captions: { source: "supplied" } }]) {
       expect(captionedVideoOptionsSchema.safeParse(input).success, JSON.stringify(input)).toBe(false);
     }
     expect(captionedVideoExportOptionsSchema.parse({})).toEqual({ aspectRatios: ["9:16"], resolution: "1080p" });
@@ -57,7 +57,7 @@ describe("captioned video settings", () => {
   });
 
   test("freeze into a caption-only Content Pack that survives storage, and require caption_only", () => {
-    const settings = buildCaptionedVideoSettings({ framing: "center", aspectRatios: ["4:5"], captions: { source: "none" } });
+    const settings = buildCaptionedVideoSettings({ framing: "fill", aspectRatios: ["4:5"], captions: { source: "none" } });
     const pack = buildCaptionedVideoContentPack(settings);
     expect(pack).toMatchObject({ mode: "caption_only", defaultAspectRatio: "4:5", processingStartSec: null, captionedVideo: settings });
     expect(parseStoredContentPack(JSON.parse(JSON.stringify(pack)))).toEqual(pack);
@@ -78,10 +78,10 @@ describe("captioned video settings", () => {
 
   test("each framing is expressed as Studio edits the composition plan already renders", () => {
     const fit = studioEditsSchema.parse(captionedVideoFramingEdits("fit"));
-    const center = studioEditsSchema.parse(captionedVideoFramingEdits("center"));
+    const fill = studioEditsSchema.parse(captionedVideoFramingEdits("fill"));
     for (const aspect of ["9:16", "16:9", "1:1", "4:5"] as const) {
       expect(fit.layout.preferences[aspect]).toEqual({ layouts: ["fit"], fitCrop: "original" });
-      expect(center.layout.preferences[aspect]).toEqual({ layouts: ["fill"], fitCrop: "original" });
+      expect(fill.layout.preferences[aspect]).toEqual({ layouts: ["fill"], fitCrop: "original" });
     }
     expect(fit.background.style).toBe("blur");
     expect(fit.layout.scenes).toEqual([]);
@@ -111,22 +111,22 @@ describe("planTranscript", () => {
 });
 
 describe("framing notices", () => {
-  const center = (aspectRatios: Array<"9:16" | "1:1" | "16:9" | "4:5">) => ({ framing: "center" as const, aspectRatios });
+  const fill = (aspectRatios: Array<"9:16" | "1:1" | "16:9" | "4:5">) => ({ framing: "fill" as const, aspectRatios });
 
-  test("Center reports how much of the frame each requested format discards", () => {
-    expect(captionedVideoFramingNotices(center(["9:16", "1:1", "16:9", "4:5"]), probe(1920, 1080))).toEqual([
+  test("Fill reports how much of the frame each requested format discards", () => {
+    expect(captionedVideoFramingNotices(fill(["9:16", "1:1", "16:9", "4:5"]), probe(1920, 1080))).toEqual([
       { code: "framing_degraded", aspectRatio: "9:16", croppedPercent: 68 },
       { code: "framing_degraded", aspectRatio: "1:1", croppedPercent: 44 },
       { code: "framing_degraded", aspectRatio: "4:5", croppedPercent: 55 },
     ]);
-    expect(captionedVideoFramingNotices(center(["9:16", "16:9"]), probe(1080, 1920))).toEqual([{ code: "framing_degraded", aspectRatio: "16:9", croppedPercent: 68 }]);
+    expect(captionedVideoFramingNotices(fill(["9:16", "16:9"]), probe(1080, 1920))).toEqual([{ code: "framing_degraded", aspectRatio: "16:9", croppedPercent: 68 }]);
   });
 
   test("a crop that discards nothing, Fit, and an unprobed or audio-only source report nothing", () => {
-    expect(captionedVideoFramingNotices(center(["9:16"]), probe(1080, 1920))).toEqual([]);
+    expect(captionedVideoFramingNotices(fill(["9:16"]), probe(1080, 1920))).toEqual([]);
     expect(captionedVideoFramingNotices({ framing: "fit", aspectRatios: ["9:16"] }, probe(1920, 1080))).toEqual([]);
-    expect(captionedVideoFramingNotices(center(["9:16"]), null)).toEqual([]);
-    expect(captionedVideoFramingNotices(center(["9:16"]), { ...probe(1, 1), video: null })).toEqual([]);
+    expect(captionedVideoFramingNotices(fill(["9:16"]), null)).toEqual([]);
+    expect(captionedVideoFramingNotices(fill(["9:16"]), { ...probe(1, 1), video: null })).toEqual([]);
   });
 });
 

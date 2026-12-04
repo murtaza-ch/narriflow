@@ -1,0 +1,81 @@
+---
+title: Layouts
+sidebarTitle: Layouts
+description: How each scene of a clip is arranged on the frame, how AI picks a layout per scene, and how to change it in Studio and in your brand kit.
+---
+
+A layout arranges a scene's footage on the output frame. Narriflow splits each clip into scenes at the shot changes, and AI picks a layout for each scene from the ones you allow. You can change any scene by hand in Studio. The preview and the export follow the same plan, so what you see is what renders, and changing a layout never reprocesses the video.
+
+## The seven layouts
+
+| Layout | On a 9:16 frame | Formats |
+| --- | --- | --- |
+| **Fill** | One crop covers the whole frame and follows the main speaker. | All |
+| **Fit** | The whole shot, full width and centred, over the background. | All |
+| **Split** | Two people, one above the other, each on half the frame. | 9:16 |
+| **Three** | The main speaker on the top half, two people side by side below. | 9:16 |
+| **Four** | Four people in a 2 × 2 grid. | 9:16 |
+| **ScreenShare** | The speaker on the top half, the screen on the bottom half. | 9:16 |
+| **Gameplay** | The facecam in a strip across the top 30%, the game below. | 9:16 |
+
+9:16 offers all seven. 16:9, 1:1 and 4:5 offer Fill and Fit.
+
+**Fit crop ratio.** Fit shows the shot at its own shape (**Original**) or cropped to **4:3**, and on 9:16 also **1:1**. The crop is centred on the people in the shot.
+
+**Tracking.** A tile that shows a person follows them as they move. Fit, the screen in ScreenShare, the game in Gameplay, and any tile you have cropped by hand stay still.
+
+**Captions.** On Split, Three, Four and ScreenShare, captions move to the seam in the middle of the frame, unless you have moved them yourself.
+
+## How AI picks a layout
+
+Each format has a set of layouts AI can use. For each scene, AI picks the one that keeps every detected person on screen without repeating anyone:
+
+- One person speaking: **Fill**.
+- Two people: **Split**. In a two-person shot where one voice does most of the talking and that face is clearly larger, **Fill**.
+- Three or four people: **Three** or **Four**.
+- A camera inset over a screen recording: **ScreenShare**. Over moving footage, such as a game: **Gameplay**.
+- A crowd, slides or graphics: **Fit**.
+
+When the best layout isn't allowed, AI takes the next one that still shows everyone. If Split is off, a two-person scene becomes Gameplay, then ScreenShare, then Fit. When you allow only one layout, every scene uses it.
+
+The scene analysis runs once per clip, in the background. Until it is done, Studio shows **Layout: Analyzing…** and the preview shows Fill with a centred crop. If the analysis fails, the clip keeps that centred Fill.
+
+## Set the defaults in your brand kit
+
+Open your brand in **Brand kit** and find **Layout**. Each of the four formats has a row that lists its layouts, such as "Fill, Fit, Split". Open a row to choose:
+
+- **Layouts AI can use.** Select every layout you want for this format. If you select more than one, AI picks the best one for each scene. At least one stays selected.
+- **Fit layout: Crop ratio.** Shown while Fit is selected. It only applies when AI uses Fit.
+
+A new brand starts with Fill, Fit and Split on 9:16, Fill and Fit on the other formats, and the Original crop everywhere.
+
+A new clip copies the layouts from the brand its Project was imported with. Changing the brand later doesn't change clips that already exist. Captioned videos use the [framing](/docs/api/caption-ai-shorts) their request names, and caption-only imports use Fit.
+
+## Change layouts in Studio
+
+The toolbar above the preview shows **Background**, the format, and **Layout: Fill**, where Fill is the layout of the scene at the playhead.
+
+**One scene.** Open **Layout** and pick a layout under **Current layout**. It changes the scene at the playhead, and that scene keeps it until you change it again. You can choose any layout the format offers, including ones AI isn't allowed to use.
+
+**The whole clip.** Open **Layout → Global layout settings** to choose the layouts AI can use on this clip's format, and, while Fit is checked, the Fit crop ratio. These work like the brand kit's, for this clip only. Checking or unchecking a layout resets the scenes you changed by hand, and Studio says "Note that your modified layouts have been reset." Select **Undo** to bring them back.
+
+**The timeline.** A layout lane on the timeline names each scene's layout. Select a label to jump to that scene.
+
+## Background
+
+Fit, and any layout with padding or rounded corners, shows a background behind the footage. Open **Background** in the toolbar to choose:
+
+- **Blur**, the default: a blurred copy of the video. **Amount** sets how strong the blur is.
+- **None**: black.
+- **Color**: one color.
+- **Image**: an image you choose.
+
+**Corner** rounds the corners of each tile, and **Padding** insets the tiles from the edges and from each other. Your choice applies to every scene with the same layout.
+
+## Crop a tile
+
+Select a tile in the preview, then **Crop**. The dialog shows the video frame at the playhead with one rectangle in the tile's shape; for Fit you can also pick a crop ratio. Drag or resize the rectangle, then **Apply**, or **Reset** to go back to AI's framing. Cropping a tile keeps the scene on its current layout, and the cropped tile no longer follows its person.
+
+## In the API and assistants
+
+Captioned videos take `framing`: `fit` or `fill`, applied to every scene. See [Caption an AI short](/docs/api/caption-ai-shorts).

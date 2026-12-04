@@ -286,7 +286,7 @@ The transport-neutral, lineage-derived state of one accepted mutation: an intake
 _Avoid_: Task state, project status, job status
 
 **Captioned Video**:
-A finished short, such as an AI-generated one, that Narriflow captions, frames, and exports without detecting clips. It is a caption-only generation whose settings (framing Fit or Center, caption source, export formats) are frozen in the Content Pack at acceptance. The Project gets one Whole-source Clip, and the generation's Operation Status ends with that clip's export. The export is admitted in the transaction that completes detection, so it exists exactly when the run is completed. The generation names that export and reports the first final outcome the export reached: retrying a failed export updates the export's own operation, but the generation stays as it was first announced, and deleting the export afterwards does not change it.
+A finished short, such as an AI-generated one, that Narriflow captions, frames, and exports without detecting clips. It is a caption-only generation whose settings (framing Fit or Fill, caption source, export formats) are frozen in the Content Pack at acceptance. The Project gets one Whole-source Clip, and the generation's Operation Status ends with that clip's export. The export is admitted in the transaction that completes detection, so it exists exactly when the run is completed. The generation names that export and reports the first final outcome the export reached: retrying a failed export updates the export's own operation, but the generation stays as it was first announced, and deleting the export afterwards does not change it.
 _Avoid_: Finish job, caption-only upload
 
 **Whole-source Clip**:

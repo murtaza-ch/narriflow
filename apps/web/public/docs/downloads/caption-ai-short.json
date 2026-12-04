@@ -394,7 +394,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "// The intake's status follows the whole job: import, captions, framing, and the export.\nconst latest = $input.first().json;\nconst status = latest.state && latest.results ? latest : $('Read intake').first().json;\nif (!['completed', 'partial'].includes(status.state) || !status.results.exportId) {\n  throw new Error(`Narriflow could not caption this video (${status.state}: ${status.failureCode || 'no export'}). Open ${status.reviewUrl} for details.`);\n}\n// notices carries framing_degraded when Center cropped part of the frame.\nreturn [{ json: status }];"
+        "jsCode": "// The intake's status follows the whole job: import, captions, framing, and the export.\nconst latest = $input.first().json;\nconst status = latest.state && latest.results ? latest : $('Read intake').first().json;\nif (!['completed', 'partial'].includes(status.state) || !status.results.exportId) {\n  throw new Error(`Narriflow could not caption this video (${status.state}: ${status.failureCode || 'no export'}). Open ${status.reviewUrl} for details.`);\n}\n// notices carries framing_degraded when Fill cropped part of the frame.\nreturn [{ json: status }];"
       },
       "id": "51e993ec-2f11-5258-bb56-f9153205b106",
       "name": "Check result",

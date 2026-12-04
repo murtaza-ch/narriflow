@@ -72,7 +72,7 @@ On its first run the workflow finds the newest finished run and starts after it,
 
 A second template captions a finished short, such as an AI-generated video, and fetches the exported MP4. It downloads the video from a URL, uploads it with `POST /captioned-videos`, waits for the export with the same signed-callback pattern, checks the result, and downloads the files. <a href="/docs/downloads/caption-ai-short.json" download="caption-ai-short.json">Download caption-ai-short.json</a>. Use the same API key credential, variables and callback secret as above. See [Caption an AI short](/docs/api/caption-ai-shorts) for the request.
 
-In **AI short and options**, set `videoUrl` to your video, `framing` to `fit` or `center`, and `captions` to `auto`, `none` or `supplied` (with the SRT or WebVTT text in `srt`). **Check result** stops the run with Narriflow's failure code if the video could not be captioned, and passes `notices` along so a later node can act on `framing_degraded`. **Fetch MP4** downloads one file per requested format, and you connect your own storage or posting node after it.
+In **AI short and options**, set `videoUrl` to your video, `framing` to `fit` or `fill`, and `captions` to `auto`, `none` or `supplied` (with the SRT or WebVTT text in `srt`). **Check result** stops the run with Narriflow's failure code if the video could not be captioned, and passes `notices` along so a later node can act on `framing_degraded`. **Fetch MP4** downloads one file per requested format, and you connect your own storage or posting node after it.
 
 <Note>
   A recorded run on a real n8n instance with Google Drive and Slack is still pending. The workflow passes its offline checks, including signature verification, but treat your first run as a test.

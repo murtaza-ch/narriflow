@@ -1637,9 +1637,10 @@
             "type": "string",
             "enum": [
               "fit",
-              "center"
+              "fill"
             ],
-            "default": "fit"
+            "default": "fit",
+            "description": "fit keeps the whole frame over a blurred copy of itself; fill covers the frame with a crop that follows the main subject"
           },
           "captions": {
             "oneOf": [
@@ -2991,7 +2992,7 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 99,
-                  "description": "How much of the source frame the centered cover crop discards"
+                  "description": "How much of the source frame the Fill crop discards"
                 }
               },
               "required": [
@@ -5594,7 +5595,7 @@
         "tags": [
           "Projects"
         ],
-        "description": "Captions a short, finished video, such as an AI-generated one, frames it Fit (the whole frame) or Center (a centered cover crop), and exports it at each requested format. There is no clip detection: the Project gets one clip, the whole video, up to 3 minutes. Captions come from the speech (auto), from SRT or WebVTT you supply, or are omitted (none); a video without an audio stream gets no speech captions. Send a link to import it (202), or describe a file to open an Upload Session that carries these settings (200), upload it, and finalize it with POST /uploads/{id}/finalize. Follow the work with GET /operations/{id}: its results name the export, and its notices report framing_degraded when Center crops part of the frame.",
+        "description": "Captions a short, finished video, such as an AI-generated one, frames it Fit (the whole frame over a blurred copy of itself) or Fill (a crop that covers the frame and follows the main subject), and exports it at each requested format. There is no clip detection: the Project gets one clip, the whole video, up to 3 minutes. Captions come from the speech (auto), from SRT or WebVTT you supply, or are omitted (none); a video without an audio stream gets no speech captions. Send a link to import it (202), or describe a file to open an Upload Session that carries these settings (200), upload it, and finalize it with POST /uploads/{id}/finalize. Follow the work with GET /operations/{id}: its results name the export, and its notices report framing_degraded when Fill crops part of the frame.",
         "parameters": [
           {
             "schema": {

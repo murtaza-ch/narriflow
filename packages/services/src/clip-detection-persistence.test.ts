@@ -30,7 +30,7 @@ describe("generation framing", () => {
   test.each([
     { name: "caption-only upload", pack: buildGenerationContentPack({ mode: "caption_only" }), layouts: ["fit"] },
     { name: "captioned video Fit", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "fit" })), layouts: ["fit"] },
-    { name: "captioned video Center", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "center" })), layouts: ["fill"] },
+    { name: "captioned video Fill", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "fill" })), layouts: ["fill"] },
     { name: "AI clipping", pack: buildGenerationContentPack({ mode: "clip" }), layouts: DEFAULT_LAYOUT_PREFERENCES["9:16"].layouts },
   ])("$name starts with $layouts", ({ pack, layouts }) => {
     const seed = prepareDetectedClipSeed(project, pack, { quietRanges: null, languageCode: "en" });

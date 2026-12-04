@@ -74,7 +74,7 @@ MCP has `narriflow_create_captioned_video` for links.
   can be half a second short; a source that rounds to 3 minutes (up to 180.4
   seconds) qualifies.
 - **Notices.** Operation Status `notices` carries `framing_degraded` per
-  requested format when Center's cover crop discards part of the source frame
+  requested format when Fill's crop discards part of the source frame
   (derived from the stored probe, not persisted).
 - **Limits.** The ingest handoff refuses a captioned video's window over 3 minutes or
   under 1 second (`whole_source_too_long`, `whole_source_too_short`) before

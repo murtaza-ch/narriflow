@@ -18,6 +18,7 @@ The studio is one page. The rail on the left lists its sections and marks the on
 - **Colors.** A primary, a secondary and an accent color. They lead the color swatches of looks and scenes, and a new look starts from them. If the primary color on the secondary reads below 3:1, the studio says so.
 - **Looks.** The brand's caption styles. One is the default, which new Projects use. **New look** opens the look gallery, with categories and search. A look's menu has **Make default** and **Remove from brand**.
 - **Title.** Whether new clips get a title in the open look, and its style and position.
+- **Layout.** For each format, the [layouts](/docs/studio-layouts) AI can choose from, and the crop ratio Fit uses.
 - **Intro & outro.** Scenes that open and close a clip, made from a text card, an image or a video. Turn on **Use on every new clip** to make a scene the brand's default intro or outro.
 - **Music.** Tracks for the brand. The first music track is the default; **Make default** moves another one first.
 - **Fonts.** A font for each role: Display, Body, Caption and Fallback. Fonts in a role can be used on the brand's scenes and come first in the look editor's font list.
@@ -38,12 +39,13 @@ The logo sits 112 px in from the sides of a 1080 px wide export, so it stays who
 
 **Choosing a brand.** On the import form the brand sits beside the Recipe. Select **Make default** in a brand's studio to make it the Workspace default. The import form starts with it, and API and assistant requests that don't name a Brand Profile use it. A Recipe names its own brand, or none.
 
-**Frozen at import.** A new Project keeps a copy of its brand as it was at import. That copy holds the logo, the default look and title, the colors, the default music, the voice and the publishing rule. Editing the brand later changes new Projects only.
+**Frozen at import.** A new Project keeps a copy of its brand as it was at import. That copy holds the logo, the default look and title, the colors, the layouts, the default music, the voice and the publishing rule. Editing the brand later changes new Projects only.
 
 **What new clips start with.**
 
 - The brand's default look, unless the Recipe or the import picks a built-in look.
 - A title, on AI clips, when the look's title is on.
+- The brand's layouts for each format. Caption-only imports use Fit, and captioned videos use the framing their request names. Each clip keeps its own copy, so changing the brand, or one clip's settings in Studio, never changes another clip.
 - The default music track, as one bed under the whole clip.
 - The default intro at the start and the default outro at the end, on AI clips only. Captioned videos and clips added from library search get neither. These are read each time Narriflow makes clips, so a change to them reaches the next clips of any Project with the brand. A default that doesn't fit the clip, or whose image, video or font is gone, is left out and the clip is still made.
 
