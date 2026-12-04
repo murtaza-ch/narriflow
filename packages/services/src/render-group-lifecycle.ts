@@ -714,14 +714,21 @@ export class RenderGroupLifecycle {
     });
   }
 
-  async failPreparation(reference: ExecutionDispatchReference, preparationId: string): Promise<readonly string[]> {
+  /**
+   * Settles a group whose linked preparation can no longer serve it. `unusable` is the preparation service's
+   * verdict, evaluated here after this transaction's locks from plain reads, so a row is never declared stale on
+   * a stale read and a usable row is never failed. When it no longer holds (a later transcript replacement
+   * restored the original speech, say) nothing settles and the retryable `render_input_unavailable` makes the
+   * driver admit again before the group's deadline.
+   */
+  async failPreparation(reference: ExecutionDispatchReference, preparationId: string, settlement: { code: "clip_preparation_failed" | "clip_preparation_stale"; unusable(tx: Tx): Promise<boolean> }): Promise<readonly string[]> {
     return this.transaction(async tx => {
       const state = await this.prepareInputWithinTransaction(tx, reference);
       if (state.kind !== "ready") return state.dispatchIds;
       const preparation = await tx.clipPreparation.findUnique({ where: { id: preparationId } });
-      if (state.group.status !== "queued" || state.group.attemptToken || state.group.preparationId !== preparationId || !preparation || !["failed", "superseded"].includes(preparation.status)) throw new Error("render_input_unavailable");
+      if (state.group.status !== "queued" || state.group.attemptToken || state.group.preparationId !== preparationId || !preparation || !await settlement.unusable(tx)) throw new Error("render_input_unavailable");
       const result = await this.expireQueuedExecution(tx, { ...state, ref: { groupId: state.group.id, workflowRunId: state.parent.id, workSetGeneration: state.group.workSetGeneration,
-        projectId: state.parent.projectId, generation: state.group.generation, deploymentEpoch: state.group.deploymentEpoch, attemptToken: reference.dispatchId } }, reference, reference.dispatchId, "clip_preparation_failed");
+        projectId: state.parent.projectId, generation: state.group.generation, deploymentEpoch: state.group.deploymentEpoch, attemptToken: reference.dispatchId } }, reference, reference.dispatchId, settlement.code);
       return [...state.dispatchIds, ...("dispatchIds" in result ? result.dispatchIds ?? [] : [])];
     });
   }

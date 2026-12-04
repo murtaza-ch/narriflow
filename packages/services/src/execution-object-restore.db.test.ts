@@ -3,7 +3,8 @@ import { redispatchWorkflowPage,redispatchRenderGroupPage,redispatchSelectionPag
 import { editorDocumentSchema } from "@narriflow/validators";
 import documents from "../../../apps/media/src/__fixtures__/render-golden/documents.json";
 import { ClipPreparationService } from "./clip-preparation";
-import { clipPreparationEngineHash,clipPreparationPreviewWindow } from "./clip-preparation-policy";
+import { clipPreparationEngineHash } from "./clip-preparation-policy";
+import { previewWindowOf } from "./clip-preparation-window";
 import { encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
 import { decodeClipPreparationInput,encodeClipPreparationResult,decodeClipPreparationResult } from "./clip-preparation-input";
 import { renderGroupExportIdentity } from "./render-group-contract";
@@ -107,7 +108,7 @@ suite("Restore of immutable paid object results",()=>{
     const objects=new Map<string,Uint8Array>(),metadata=new Map<string,{etag:string;byteLength:number;sha256:string}>();let writes=0;
     const storage:PrivateJsonStorage={async write(key,bytes){if(objects.has(key))throw Error("Immutable destination exists");writes++;const value={etag:'"sealed"',byteLength:bytes.byteLength,sha256:await clipSelectionBytesHash(bytes)};objects.set(key,bytes.slice());metadata.set(key,value);return value;},async read(ref){const bytes=objects.get(ref.storageKey),stored=metadata.get(ref.storageKey);if(!bytes||!stored||stored.etag!==ref.etag)throw Error("Object changed");return bytes.slice();},async inspect(plan){const value=metadata.get(plan.storageKey);return value&&value.sha256===plan.sha256&&value.byteLength===plan.byteLength?value:null;}};
     const service=new ClipPreparationService(db,{toolchainFingerprint:"e".repeat(64),engineHash:await clipPreparationEngineHash("e".repeat(64)),storage,register:async()=>{}}),admitted=await service.admitForGroup(groupRef),oldJob=await db.clipPreparation.findUniqueOrThrow({where:{id:admitted.preparationId}});
-    const inputRef={storageKey:oldJob.inputStorageKey,etag:oldJob.inputEtag,byteLength:Number(oldJob.inputByteLength),sha256:oldJob.inputChecksumSha256},input=await decodeClipPreparationInput(await storage.read(inputRef),inputRef),window=clipPreparationPreviewWindow(input);
+    const inputRef={storageKey:oldJob.inputStorageKey,etag:oldJob.inputEtag,byteLength:Number(oldJob.inputByteLength),sha256:oldJob.inputChecksumSha256},input=await decodeClipPreparationInput(await storage.read(inputRef),inputRef),window=previewWindowOf(input.window);
     const token=crypto.randomUUID(),owner=crypto.randomUUID(),nativeRef=(await db.$transaction(tx=>appendExecutionDispatch(tx,{kind:"modal_execution",subject:{kind:"clip_preparation",id:oldJob.id},deploymentEpoch:epoch,generation:oldJob.generation,inputHash:oldJob.inputHash,dueAt:oldJob.createdAt}))).reference;
     await db.executionAttempt.create({data:{attemptToken:token,dispatchId:nativeRef.dispatchId,deploymentEpoch:epoch,generation:1,inputHash:oldJob.inputHash,functionName:"prepare_clip",owner,leaseExpiresAt:new Date(Date.now()+120000),processStartedAt:new Date(),status:"running",operationDeadlineAt:oldJob.operationDeadlineAt}});
     await db.clipPreparation.update({where:{id:oldJob.id},data:{status:"running",attemptToken:token,executorOwner:owner,leaseExpiresAt:new Date(Date.now()+120000),chargedAttempts:1}});

@@ -3,7 +3,7 @@ import { clipPreparationReadyObjectsSchema,clipPreparationObjectSchema,type Clip
 import type { ExecutionRestorePage,ExecutionRestorePreparedPhase,ExecutionRestorePhaseHandler } from "./execution-restore";
 import { assertExecutionRestorePage } from "./execution-restore-pages";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
-import { ClipPreparationService,clipPreparationExecutionInputHash,validateClipPreparationManifest } from "./clip-preparation";
+import { ClipPreparationService,clipPreparationExecutionInputHash,clipPreparationRestoreId,validateClipPreparationManifest } from "./clip-preparation";
 import { decodeClipPreparationInput,encodeClipPreparationInput,encodeClipPreparationResult } from "./clip-preparation-input";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
@@ -14,14 +14,20 @@ import { clipSelectionBytesHash } from "./clip-selection-input";
 type Tx=Prisma.TransactionClient;
 const invalid=()=>Error("restore_preparation_input_unavailable");
 const fingerprint=(job:ClipPreparation)=>clipSelectionBytesHash(new TextEncoder().encode(JSON.stringify([job.id,job.deploymentEpoch,job.generation,job.bindingHash,job.engineHash,job.inputHash,job.inputStorageKey,job.inputEtag,Number(job.inputByteLength),job.inputChecksumSha256,job.status,job.attemptToken,job.executorOwner,job.leaseExpiresAt?.toISOString(),job.operationDeadlineAt.toISOString(),job.retryAt?.toISOString(),job.createdAt.toISOString(),job.chargedAttempts,job.result,job.readyObjects,job.errorCode,job.completedAt?.toISOString()])));
+/** Candidates are usable rows only (§6.3): in-flight rows, and the completed row that produced the clip's current proxy
+ * unless its layout failed transiently. A failed row is never restored, and an in-flight row yields to a usable completed row of its key. */
 async function snapshot(tx:Tx,page:ExecutionRestorePage,service:ClipPreparationService,lock=false){
   await assertExecutionRestorePage(tx,page);
   const after=page.after?Prisma.sql`AND (job."createdAt",job.id)>((${page.after.at}::timestamp),${page.after.id}::uuid)`:Prisma.empty;
   const candidates=await tx.$queryRaw<Array<{id:string;at:Date;projectId:string;workspaceId:string}>>`SELECT job.id,job."createdAt" AS at,job."projectId",p."workspaceId" FROM "ClipPreparation" job JOIN "Project" p ON p.id=job."projectId"
-    WHERE job."deploymentEpoch"<=${page.snapshotEpoch} AND job.status IN ('queued','running','completed','failed')
+    JOIN "Clip" c ON c.id=job."clipId" AND c."projectId"=job."projectId"
+    WHERE job."deploymentEpoch"<=${page.snapshotEpoch} AND job."engineHash"=${service.engineHash}
+      AND (job.status IN ('queued','running') OR (job.status='completed' AND job."readyObjects" #>> '{preview,storageKey}'=c."previewStorageKey" AND (job."result" #>> '{layout,reason}') IS DISTINCT FROM 'analysis_unavailable'))
       AND job."createdAt"<=(${page.cutoff}::timestamp)
       AND NOT EXISTS(SELECT 1 FROM "ClipPreparation" current WHERE current."clipId"=job."clipId" AND current."bindingHash"=job."bindingHash" AND current."deploymentEpoch"=${page.deploymentEpoch})
-      AND (job.status IN ('queued','running') OR EXISTS(SELECT 1 FROM "RenderGroup" g JOIN "WorkflowRun" r ON r.id=g."workflowRunId" WHERE g."clipId"=job."clipId" AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='queued' AND NOT EXISTS(SELECT 1 FROM "RenderGroupMember" m WHERE m."groupId"=g.id AND m."invalidatedAt" IS NOT NULL) AND p."sourceRevision"=job."sourceRevision" AND (g."exportIdentity"::jsonb->>2)=job."editorRevision"::text))
+      AND NOT (job.status IN ('queued','running') AND EXISTS(SELECT 1 FROM "ClipPreparation" better WHERE better."clipId"=job."clipId" AND better."bindingHash"=job."bindingHash" AND better."deploymentEpoch"=job."deploymentEpoch"
+        AND better.status='completed' AND better."readyObjects" #>> '{preview,storageKey}'=c."previewStorageKey" AND (better."result" #>> '{layout,reason}') IS DISTINCT FROM 'analysis_unavailable'))
+      AND (job.status IN ('queued','running') OR EXISTS(SELECT 1 FROM "RenderGroup" g JOIN "WorkflowRun" r ON r.id=g."workflowRunId" WHERE g."clipId"=job."clipId" AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='queued' AND NOT EXISTS(SELECT 1 FROM "RenderGroupMember" m WHERE m."groupId"=g.id AND m."invalidatedAt" IS NOT NULL) AND p."sourceRevision"=job."sourceRevision"))
       ${after} ORDER BY job."createdAt",job.id LIMIT 2`;
   const target=candidates[0];if(!target)return null;
   if(lock)await lockExecutionRecoveryParents(tx,[target]);
@@ -29,11 +35,13 @@ async function snapshot(tx:Tx,page:ExecutionRestorePage,service:ClipPreparationS
   const groups=await tx.$queryRaw<Array<{id:string}>>`SELECT g.id FROM "RenderGroup" g JOIN "WorkflowRun" r ON r.id=g."workflowRunId" JOIN "Project" p ON p.id=r."projectId"
     WHERE g."clipId"=${job.clipId}::uuid AND g."deploymentEpoch"=${page.deploymentEpoch} AND g.status='queued' AND r.status='queued'
       AND NOT EXISTS(SELECT 1 FROM "RenderGroupMember" m WHERE m."groupId"=g.id AND m."invalidatedAt" IS NOT NULL) AND p."sourceRevision"=${job.sourceRevision} AND p."purgeStartedAt" IS NULL AND (p."expiresAt" IS NULL OR p."expiresAt">(${page.cutoff}::timestamp))
-      AND (g."exportIdentity"::jsonb->>2)=${String(job.editorRevision)} ORDER BY g.id LIMIT 1`;
-  const group=groups[0],desired=group?await service.restoreInputForGroup(tx,group.id,page):null;
-  if(desired && desired.input.bindingHash!==job.bindingHash)throw invalid();
+      ORDER BY g.id LIMIT 1`;
+  // The job's own window and colour stay: a smaller window derived from the group would not be the row that finished.
+  const group=groups[0],state=group?await service.restoreInputForGroup(tx,group.id,page):null;
+  const restored={...job,id:clipPreparationRestoreId(page.deploymentEpoch,job.id),deploymentEpoch:page.deploymentEpoch};
+  const input=state && await service.servesGroup(restored,state)?await service.rebuildInput(restored,state):null;
   if(lock)await tx.$queryRaw`SELECT id FROM "ClipPreparation" WHERE id=${job.id}::uuid FOR UPDATE`;
-  return {target,next:candidates.length>1?target:null,job,desired};
+  return {target,next:candidates.length>1?target:null,job,desired:input?{input}:null};
 }
 async function validateObjects(tx:Tx,job:ClipPreparation,result:ClipPreparationResult){
   const objects=clipPreparationReadyObjectsSchema.parse(job.readyObjects);
@@ -60,9 +68,8 @@ function transition(options:{service:ClipPreparationService},prepared:Adoption):
       for(const storageKey of prepared.keys.slice().sort())await lockPlannedExecutionObject(tx,{origin:"clip_preparation_input",storageKey});
       const [clock]=await tx.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;if(!clock)throw invalid();
       const failed=prepared.failed || (!prepared.result && (job.operationDeadlineAt<=clock.now || job.chargedAttempts>=3));
-      await tx.clipPreparation.create({data:{id:prepared.input.preparationId,projectId:job.projectId,clipId:job.clipId,sourceRevision:job.sourceRevision,editorRevision:job.editorRevision,bindingHash:job.bindingHash,engineHash:job.engineHash,
+      await tx.clipPreparation.create({data:{id:prepared.input.preparationId,projectId:job.projectId,clipId:job.clipId,sourceRevision:job.sourceRevision,windowStartMs:job.windowStartMs,windowEndMs:job.windowEndMs,audiogramColor:job.audiogramColor,bindingHash:job.bindingHash,engineHash:job.engineHash,
         inputHash:clipPreparationExecutionInputHash(prepared.input.preparationId,job.bindingHash),inputStorageKey:prepared.inputObject!.storageKey,inputEtag:prepared.inputObject!.etag,inputByteLength:BigInt(prepared.inputObject!.byteLength),inputChecksumSha256:prepared.inputObject!.sha256,
-        input:prepared.input as unknown as Prisma.InputJsonValue,
         deploymentEpoch:page.deploymentEpoch,generation:job.generation+1,operationDeadlineAt:job.operationDeadlineAt,chargedAttempts:job.chargedAttempts,createdAt:job.createdAt,
         status:prepared.result?"completed":failed?"failed":"queued",completedAt:prepared.result?job.completedAt:failed?clock.now:null,retryAt:failed||prepared.result?null:job.retryAt,
         result:prepared.result as unknown as Prisma.InputJsonValue??Prisma.DbNull,readyObjects:prepared.objects??Prisma.DbNull,errorCode:failed?(job.errorCode??"clip_preparation_deadline"):null}});
@@ -113,9 +120,10 @@ export function createPreparationLinkRestore(service:ClipPreparationService):Exe
     const selected=rows.slice(0,limit);await lockExecutionRecoveryParents(tx,selected);
     for(const id of [...new Set(selected.map(row=>row.workflowRunId))].sort())await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id=${id}::uuid FOR UPDATE`;
     for(const row of [...selected].sort((a,b)=>a.id.localeCompare(b.id))){
-      const desired=await service.restoreInputForGroup(tx,row.id,page),job=await tx.clipPreparation.findUnique({where:{id:desired.input.preparationId}});
+      const state=await service.restoreInputForGroup(tx,row.id,page),job=await service.adoptableForRestore(tx,state);
       if(!job)continue;
-      if(job.deploymentEpoch!==page.deploymentEpoch || job.bindingHash!==desired.input.bindingHash || job.inputChecksumSha256!==(await encodeClipPreparationInput(desired.input)).sha256)throw invalid();
+      const input=await service.rebuildInput(job,state);
+      if(!input || job.deploymentEpoch!==page.deploymentEpoch || job.inputChecksumSha256!==(await encodeClipPreparationInput(input)).sha256)throw invalid();
       await tx.renderGroup.update({where:{id:row.id},data:{preparationId:job.id}});
     }
     return {processed:selected.length,next:rows.length>limit?{at:selected.at(-1)!.at,id:selected.at(-1)!.id}:null,dispatchIds:[]};

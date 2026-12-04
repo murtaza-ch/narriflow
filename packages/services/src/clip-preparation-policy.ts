@@ -1,6 +1,5 @@
 export { resolveDisplayGeometry, type DisplayGeometry } from "@narriflow/validators/source-display-geometry";
-import { LAYOUT_EVIDENCE_ENGINE, resolveClipRenderTiming, type TranscriptUtterance } from "@narriflow/validators";
-import type { ClipPreparationInput } from "@narriflow/validators/clip-preparation";
+import { LAYOUT_EVIDENCE_ENGINE, type TranscriptUtterance } from "@narriflow/validators";
 import { sha256Hex } from "./execution-hash";
 
 export const DEFAULT_PREVIEW_PADDING_SEC = 4;
@@ -15,7 +14,7 @@ export const DEFAULT_PREVIEW_PEAKS_PER_SEC = 20;
 export const DEFAULT_CLIP_PREVIEW_PADDING_SEC = DEFAULT_PREVIEW_PADDING_SEC;
 
 export const CLIP_PREPARATION_POLICY = Object.freeze({
-  version: 9,
+  version: 10,
   sourceTiming: "clip-render-timing-v1",
   preview: Object.freeze({ paddingSec: DEFAULT_PREVIEW_PADDING_SEC, maxHeight: DEFAULT_PREVIEW_MAX_HEIGHT,
     videoClock: "source-frame-grid-v1",
@@ -78,11 +77,6 @@ export function computeClipPreviewWindow(
 }
 
 
-/** Same effective source window as preview admission and the Studio snapshot. */
-export function clipPreparationTiming(input: Pick<ClipPreparationInput, "document" | "sourceProbe" | "llmModel">) {
-  return resolveClipRenderTiming({ llmModel: input.llmModel, utterances: input.document.transcriptSlice,
-    startSec: input.document.clipStartSec, endSec: input.document.clipEndSec });
-}
 /**
  * The source utterances that can speak for the analysed range: any overlapping
  * the padded preview window, in source order. The preparation reads speech
@@ -92,8 +86,4 @@ export function clipPreparationTiming(input: Pick<ClipPreparationInput, "documen
 export function clipPreparationSpeech(utterances: readonly TranscriptUtterance[], window: Pick<ClipPreviewWindow, "startSec" | "endSec">): TranscriptUtterance[] {
   return utterances.filter(utterance => utterance.startSec < window.endSec && utterance.endSec > window.startSec)
     .sort((a, b) => a.startSec - b.startSec || a.index - b.index);
-}
-export function clipPreparationPreviewWindow(input: Pick<ClipPreparationInput, "document" | "sourceProbe" | "llmModel">) {
-  const effective = clipPreparationTiming(input);
-  return computeClipPreviewWindow(effective.startSec, effective.endSec, input.sourceProbe.durationSec);
 }

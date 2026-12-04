@@ -4,9 +4,9 @@ import type { ExecutionRestorePage } from "./execution-restore";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient, type ClipPreparation, type ExecutionArtifact, type RenderGroup, type ClipRender, type Clip, type Project } from "@prisma/client";
 import { executionDispatchReferenceSchema, sourceVideoBindingSchema, type ExecutionDispatchReference, type ExecutionDeadline } from "@narriflow/validators/execution";
-import { clipPreparationInputSchema, clipPreparationResultSchema, clipPreparationReadyObjectsSchema, type ClipPreparationInput, type ClipPreparationResult, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
+import { clipPreparationInputFields, clipPreparationResultSchema, clipPreparationReadyObjectsSchema, type ClipPreparationInput, type ClipPreparationResult, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import { compositionAssetRef } from "@narriflow/composition-plan";
-import { transcriptUtteranceSchema } from "@narriflow/validators";
+import { transcriptUtteranceSchema, type EditorDocument } from "@narriflow/validators";
 import { clipPreparationBinding, encodeClipPreparationInput } from "./clip-preparation-input";
 import { decodeClipEditorDocumentFromStorage, decodeFrozenClipEditorDocument } from "./clip-editor-document-codec";
 import { appendExecutionDispatch, appendExecutionDispatches, readExecutionDispatch } from "./execution-dispatch";
@@ -15,9 +15,11 @@ import { lockWorkspaceUsage } from "./processing-usage";
 import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
-import { clipPreparationPreviewWindow, clipPreparationSpeech, resolveDisplayGeometry } from "./clip-preparation-policy";
-import { preparationBindingHolds, preparationPublication, RUN_ENDED_STATUSES } from "./clip-preparation-authority";
-import { DETACHED_RUN_ROUNDS, eligibleAdmittingRunsSql } from "./clip-preparation-runs";
+import { resolveDisplayGeometry } from "./clip-preparation-policy";
+import { preparationAudiogramColor, preparationNeed, preparationWindow, previewWindowOf } from "./clip-preparation-window";
+import { linkedPreparationAdmission, preparationBindingHash, preparationKey, preparationLiveInput, preparationPublication, preparationServes, preparationUnusable, rebuildPreparationInput,
+  RUN_ENDED_STATUSES, selectPreparationAdoption, stalePreparationWakeKind, type PreparationGroupNeed, type PreparationLiveFacts, type PreparationRowKey } from "./clip-preparation-authority";
+import { FENCE_RUN_ROUNDS, eligibleAdmittingRunsSql } from "./clip-preparation-runs";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
 import type { ExecutorLiveAuthority } from "./executor-control";
@@ -45,9 +47,22 @@ type InputSnapshotRead = Clip & {
   variantResolution: ClipRender["resolution"]; variantEditorRevision: number | null;
   variantClipSnapshot: ClipRender["clipSnapshot"]; variantExportId: string | null;
 };
+/** What a group's command read under its locks: the edit it freezes and the live facts a preparation key is rebuilt from. */
+export interface ClipPreparationGroupState {
+  groupId: string; projectId: string; clipId: string; groupStatus: RenderGroup["status"];
+  /** The preparation the group is already linked to, if any. */
+  linkedPreparationId: string | null;
+  deploymentEpoch: number; clock: Date; groupDeadlineAt: Date; permissionExpiresAt?: Date;
+  /** `Clip.previewStorageKey`: the proxy the Studio holds, which admission prefers to reuse. */
+  clipPreviewStorageKey: string | null;
+  live: PreparationLiveFacts;
+  edit: { editorRevision: number; wholeSource: boolean; llmModel: string; document: EditorDocument };
+}
 const namespace = "7d4f8579-d68c-5240-bd5e-05411d012f22";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-export const clipPreparationIdentity = (epoch:number,clipId:string,bindingHash:string)=>uuidV5(namespace,JSON.stringify([epoch,clipId,bindingHash]));
+/** A group inserts at most one preparation, so the group names it; a restore names its copy of an old row. */
+export const clipPreparationAdmissionId = (epoch: number, groupId: string) => uuidV5(namespace, JSON.stringify(["admit", epoch, groupId]));
+export const clipPreparationRestoreId = (newEpoch: number, oldPreparationId: string) => uuidV5(namespace, JSON.stringify(["restore", newEpoch, oldPreparationId]));
 export const clipPreparationExecutionInputHash = (id:string,bindingHash:string)=>digest(["clip-preparation-v1",id,bindingHash]);
 const deadlineMs = 45 * 60_000;
 /** Failures before process start (runtime check, start confirmation) never
@@ -71,6 +86,8 @@ export interface ClipPreparationDependencies {
 }
 export interface ClipPreparationAdmission {
   kind: "wait" | "ready" | "failed";
+  /** Why a failed admission settles its group. Set exactly when `kind` is "failed". */
+  code?: "clip_preparation_failed" | "clip_preparation_stale";
   preparationId: string;
   bindingHash: string;
   dueAt: Date;
@@ -84,13 +101,13 @@ export type ClipPreparationArtifactCommit = ExecutorArtifactCommit & (
 export type ClipPreparationExecution = { kind: "terminal" | "superseded"; dispatchIds: string[] }
   | { kind: "sleep"; dueAt: Date; dispatchIds: string[] }
   | { kind: "waiting"; deadline: ExecutionDeadline; deliveryId: string; dispatchIds: string[] };
+/** A completed preparation that serves a group, with the edit the group freezes. Rebuilt under the
+ * group's locks from live facts plus the row; the binding hash pins it, so no stored copy is read. */
 export interface ReadyClipPreparation {
   preparationId: string;
   bindingHash: string;
-  input: ClipPreparationObject;
-  preview: ClipPreparationObject;
-  peaks: ClipPreparationObject | null;
-  manifest: ClipPreparationObject;
+  preparation: ClipPreparationInput;
+  edit: { editorRevision: number; wholeSource: boolean; llmModel: string; document: EditorDocument };
   result: ClipPreparationResult;
 }
 
@@ -100,8 +117,30 @@ async function now(tx: Tx): Promise<Date> {
   return clock.now;
 }
 
+/** The committed source and its probe, proved equal to the source binding; null when either is not a valid ready source. */
+function liveSourceOf(
+  project: { id: string; sourceStorageKey: string | null; sourceSizeBytes: bigint | null; sourceRevision: number; sourceProbe: unknown },
+  source: { role: ExecutionArtifact["role"] | null; committedAt: Date | null; byteLength: bigint | null; etag: string | null; checksumSha256: string | null; sourceVideoBinding: unknown } | null,
+): { source: ClipPreparationObject; sourceProbe: ClipPreparationInput["sourceProbe"] } | null {
+  if (!project.sourceStorageKey || !source || source.role !== "source_video" || !source.committedAt || source.byteLength === null || !source.etag ||
+    !source.checksumSha256 || source.byteLength !== project.sourceSizeBytes) return null;
+  const measured = sourceVideoBindingSchema.safeParse(source.sourceVideoBinding), probe = clipPreparationInputFields.shape.sourceProbe.safeParse(project.sourceProbe);
+  if (!measured.success || !probe.success || measured.data.projectId !== project.id || measured.data.sourceRevision !== project.sourceRevision ||
+    JSON.stringify(measured.data.probe) !== JSON.stringify(probe.data)) return null;
+  return { source: { storageKey: project.sourceStorageKey, etag: source.etag, byteLength: Number(source.byteLength), sha256: source.checksumSha256 }, sourceProbe: probe.data };
+}
+
+/** The project transcript's utterances, or null when the stored transcript is malformed. */
+async function readUtterances(tx: Tx, projectId: string) {
+  const transcript = await tx.transcript.findUnique({ where: { projectId }, select: { utterancesJson: true } });
+  const parsed = transcriptUtteranceSchema.array().safeParse(transcript?.utterancesJson ?? []);
+  return parsed.success ? parsed.data : null;
+}
+
+const rowKey = (row: ClipPreparation): PreparationRowKey => row;
+
 export function validateClipPreparationManifest(input: ClipPreparationInput, raw: ClipPreparationResult): ClipPreparationResult {
-  const result = clipPreparationResultSchema.parse(raw), window = clipPreparationPreviewWindow(input);
+  const result = clipPreparationResultSchema.parse(raw), window = previewWindowOf(input.window);
   const hasVideo = input.sourceProbe.video !== null;
   if (result.preparationId !== input.preparationId || result.bindingHash !== input.bindingHash || Math.abs(result.preview.startSec - window.startSec) > 0.001 ||
     Math.abs(result.preview.durationSec - window.durationSec) > 0.001 || (result.layout === null) === hasVideo ||
@@ -199,13 +238,11 @@ export class ClipPreparationService {
       group.runDeploymentEpoch !== epoch.epoch || group.runStage !== "clip_rendering" || !["waiting", "queued"].includes(group.runStatus) ||
       group.runLeaseOwner || group.runAttemptId || !["queued", "running"].includes(group.status) ||
       group.memberIds.length === 0 || group.invalidatedMemberCount !== 0) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const source = snapshot.sourceId ? { role: snapshot.sourceRole, committedAt: snapshot.sourceCommittedAt, byteLength: snapshot.sourceByteLength,
-      etag: snapshot.sourceEtag, checksumSha256: snapshot.sourceChecksumSha256, sourceVideoBinding: snapshot.sourceVideoBinding, storageKey: project.sourceStorageKey } : null;
-    if (!source || source.role !== "source_video" || !source.committedAt || source.byteLength === null || !source.etag || !source.checksumSha256 ||
-      source.byteLength !== project.sourceSizeBytes) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const measured = sourceVideoBindingSchema.parse(source.sourceVideoBinding);
-    const probe = clipPreparationInputSchema.shape.sourceProbe.parse(project.sourceProbe);
-    if (measured.projectId !== project.id || measured.sourceRevision !== project.sourceRevision || JSON.stringify(measured.probe) !== JSON.stringify(probe)) throw new ClipPreparationError("clip_preparation_input_invalid");
+    const sourceRow = snapshot.sourceId ? { role: snapshot.sourceRole, committedAt: snapshot.sourceCommittedAt, byteLength: snapshot.sourceByteLength,
+      etag: snapshot.sourceEtag, checksumSha256: snapshot.sourceChecksumSha256, sourceVideoBinding: snapshot.sourceVideoBinding } : null;
+    const liveSource = liveSourceOf({ id: project.id, sourceStorageKey: project.sourceStorageKey, sourceSizeBytes: project.sourceSizeBytes, sourceRevision: project.sourceRevision, sourceProbe: project.sourceProbe }, sourceRow);
+    if (!liveSource) throw new ClipPreparationError("clip_preparation_input_invalid");
+    const probe = liveSource.sourceProbe;
     const configuration: unknown = JSON.parse(group.exportIdentity);
     if (!Array.isArray(configuration) || configuration.length !== 5 || !["automatic", "export"].includes(configuration[0]) ||
       !Number.isSafeInteger(configuration[2]) || configuration[2] < 0 || typeof configuration[3] !== "string" || typeof configuration[4] !== "boolean") throw new ClipPreparationError("clip_preparation_input_invalid");
@@ -226,33 +263,46 @@ export class ClipPreparationService {
         digest(decodeFrozenClipEditorDocument(snapshot, probe.durationSec)) !== digest(document);
     })) throw new ClipPreparationError("clip_preparation_input_invalid");
     // Speech shares describe the whole analysed range, so they read the source transcript, not the clip's caption slice.
-    const transcript = await tx.transcript.findUnique({ where: { projectId: project.id }, select: { utterancesJson: true } });
-    const utterances = transcriptUtteranceSchema.array().safeParse(transcript?.utterancesJson ?? []);
-    if (!utterances.success) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const speech = clipPreparationSpeech(utterances.data, clipPreparationPreviewWindow({ document, sourceProbe: probe, llmModel }));
-    const base = { version: 1 as const, kind: "prepare_clip" as const, preparationId: "00000000-0000-0000-0000-000000000000", projectId: project.id, clipId: clip.id,
-      sourceRevision: project.sourceRevision, editorRevision: configuration[2] as number, engineHash: this.dependencies.engineHash, toolchainFingerprint: this.dependencies.toolchainFingerprint,
-      source: { storageKey: source.storageKey, etag: source.etag, byteLength: Number(source.byteLength), sha256: source.checksumSha256 }, sourceProbe: probe, document, speech, wholeSource, llmModel };
-    const bindingHash = await clipPreparationBinding(base);
-    const id = clipPreparationIdentity(epoch.epoch, clip.id, bindingHash);
-    if ((group.preparationId !== null && group.preparationId !== id) || (group.status === "running" && group.preparationId === null)) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const input: ClipPreparationInput = { ...base, preparationId: id, bindingHash };
+    const utterances = await readUtterances(tx, project.id);
+    if (!utterances) throw new ClipPreparationError("clip_preparation_input_invalid");
+    if ((group.status === "running" && group.preparationId === null)) throw new ClipPreparationError("clip_preparation_input_invalid");
     // A linked preparation must already have the deadline frozen by admission.
     // Never upgrade its shared group lock to initialize authority during a grant.
     if (locked && !group.operationDeadlineAt) throw new ClipPreparationError("clip_preparation_input_invalid");
     const groupDeadlineAt = group.operationDeadlineAt ?? new Date(clock.getTime() + deadlineMs);
     // A deadline holds a render slot, so restore only reads: it must not admit a waiting group.
     if (!group.operationDeadlineAt && !options.readOnly) await tx.renderGroup.update({ where: { id: group.id }, data: { operationDeadlineAt: groupDeadlineAt } });
-    return { input, groupId: group.id, deploymentEpoch: epoch.epoch, clock, groupDeadlineAt, permissionExpiresAt: project.expiresAt ?? undefined };
+    const live: PreparationLiveFacts = { projectId: project.id, clipId: clip.id, sourceRevision: project.sourceRevision, source: liveSource.source, sourceProbe: probe,
+      utterances, toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
+    return { groupId: group.id, projectId: project.id, clipId: clip.id, groupStatus: group.status, linkedPreparationId: group.preparationId, deploymentEpoch: epoch.epoch, clock, groupDeadlineAt,
+      permissionExpiresAt: project.expiresAt ?? undefined, clipPreviewStorageKey: snapshot.previewStorageKey, live,
+      edit: { editorRevision: configuration[2] as number, wholeSource, llmModel, document } };
   }
 
   /** Reuses the same source/editor/export validation without registering any
    * product permission while the proved restore remains fenced. */
-  async restoreInputForGroup(tx: Tx, groupId: string, page: ExecutionRestorePage) {
+  async restoreInputForGroup(tx: Tx, groupId: string, page: ExecutionRestorePage): Promise<ClipPreparationGroupState> {
     await assertExecutionRestorePage(tx,page);
     const group=await tx.renderGroup.findUniqueOrThrow({where:{id:groupId},select:{generation:true,deploymentEpoch:true}});
     if(group.deploymentEpoch!==page.deploymentEpoch)throw new ClipPreparationError("clip_preparation_input_invalid");
     return this.inputForGroupIdentity(tx,{id:groupId,generation:group.generation,deploymentEpoch:group.deploymentEpoch},undefined,{readOnly:true});
+  }
+
+  /** This service's engine, which a restore filters its candidates by. */
+  get engineHash(): string { return this.dependencies.engineHash; }
+
+  private groupNeed(state: ClipPreparationGroupState): PreparationGroupNeed {
+    return { projectId: state.projectId, clipId: state.clipId, deploymentEpoch: state.deploymentEpoch, document: state.edit.document, llmModel: state.edit.llmModel };
+  }
+
+  /** Whether `row` serves the group under its live facts (§3.1). */
+  servesGroup(row: PreparationRowKey, state: ClipPreparationGroupState): Promise<boolean> {
+    return preparationServes(row, this.groupNeed(state), state.live);
+  }
+
+  /** The sealed input `row`'s key rebuilds to under the live facts of a group's state; null when its live key broke. */
+  rebuildInput(row: PreparationRowKey, state: ClipPreparationGroupState): Promise<ClipPreparationInput | null> {
+    return rebuildPreparationInput(row, state.live);
   }
 
   private async admission(tx: Tx, row: ClipPreparation, groupId: string): Promise<ClipPreparationAdmission> {
@@ -262,7 +312,60 @@ export class ClipPreparationService {
     const dispatchIds: string[] = [];
     if (kind === "wait") dispatchIds.push((await appendExecutionDispatch(tx, { deploymentEpoch: row.deploymentEpoch, kind: "operation_driver", subject: { kind: "clip_preparation", id: row.id }, generation: row.generation,
       inputHash: row.inputHash, dueAt: row.retryAt ?? row.createdAt })).reference.dispatchId);
-    return { kind, preparationId: row.id, bindingHash: row.bindingHash, dueAt: row.operationDeadlineAt, dispatchIds };
+    return { kind, ...(kind === "failed" ? { code: "clip_preparation_failed" as const } : {}), preparationId: row.id, bindingHash: row.bindingHash, dueAt: row.operationDeadlineAt, dispatchIds };
+  }
+
+  /**
+   * A group already linked to a preparation (§3.4 steps 1-5). Lineage is corruption; an ended row fails
+   * before `serves`; an in-flight row whose live key broke waits for its own supersession, with a dedicated
+   * idempotent wake so that happens even when its first driver errored; a completed row whose key broke is stale.
+   */
+  private async linkedAdmission(tx: Tx, state: ClipPreparationGroupState): Promise<ClipPreparationAdmission> {
+    const row = await tx.clipPreparation.findUnique({ where: { id: state.linkedPreparationId! } });
+    if (!row || row.projectId !== state.projectId || row.clipId !== state.clipId || row.deploymentEpoch !== state.deploymentEpoch) throw new ClipPreparationError("clip_preparation_input_invalid");
+    const decision = await linkedPreparationAdmission(row, () => this.servesGroup(row, state));
+    if (decision.kind === "failed") return { kind: "failed", code: decision.code, preparationId: row.id, bindingHash: row.bindingHash, dueAt: row.operationDeadlineAt, dispatchIds: [] };
+    const admitted = await this.admission(tx, row, state.groupId);
+    if (decision.kind === "admit") return admitted;
+    const liveHash = await preparationBindingHash(state.live, { startMs: row.windowStartMs, endMs: row.windowEndMs }, row.audiogramColor);
+    // The identity is subject, epoch, generation and wake kind; `dueAt` is immutable, so a repeat appends the same row.
+    const wake = await appendExecutionDispatch(tx, { deploymentEpoch: row.deploymentEpoch, kind: "operation_driver", subject: { kind: "clip_preparation", id: row.id }, generation: row.generation,
+      inputHash: row.inputHash, dueAt: row.createdAt, wakeKind: stalePreparationWakeKind(liveHash) });
+    return { ...admitted, dispatchIds: [...new Set([...admitted.dispatchIds, wake.reference.dispatchId])] };
+  }
+
+  /** §3.2: the usable completed row, the exact-key in-flight row, then other covering in-flight rows. Inserts nothing. */
+  private async adoptionFor(tx: Tx, state: ClipPreparationGroupState) {
+    const need = preparationNeed(state.edit.document, state.edit.llmModel);
+    const window = preparationWindow(need, state.live.sourceProbe.durationSec);
+    const audiogramColor = preparationAudiogramColor(state.edit.document, state.live.sourceProbe);
+    const exactBindingHash = await preparationBindingHash(state.live, window, audiogramColor);
+    const scope = { projectId: state.projectId, clipId: state.clipId, deploymentEpoch: state.deploymentEpoch };
+    const inFlight = { status: { in: ["queued", "running"] } };
+    const adoption = await selectPreparationAdoption<ClipPreparation>({
+      need, exactBindingHash, serves: row => this.servesGroup(row, state),
+      onBrokenInvariant: rows => console.warn(JSON.stringify({ level: "error", message: "clip_preparation_current_proxy_ambiguous", clipId: state.clipId, preparationIds: rows.map(row => row.id) })),
+      store: {
+        // Both filters run before the limit, so rejected history can never hide the usable row.
+        completed: async () => state.clipPreviewStorageKey === null ? [] : tx.$queryRaw<ClipPreparation[]>`
+          SELECT p.* FROM "ClipPreparation" p
+          WHERE p."clipId" = ${state.clipId}::uuid AND p."projectId" = ${state.projectId}::uuid AND p."deploymentEpoch" = ${state.deploymentEpoch}
+            AND p."sourceRevision" = ${state.live.sourceRevision} AND p."engineHash" = ${state.live.engineHash} AND p.status = 'completed'
+            AND p."readyObjects" #>> '{preview,storageKey}' = ${state.clipPreviewStorageKey}
+            AND (p."result" #>> '{layout,reason}') IS DISTINCT FROM 'analysis_unavailable'
+          ORDER BY p.id LIMIT 2`,
+        exact: bindingHash => tx.clipPreparation.findFirst({ where: { ...scope, bindingHash, ...inFlight } }),
+        covering: needed => tx.clipPreparation.findMany({ where: { ...scope, sourceRevision: state.live.sourceRevision, engineHash: state.live.engineHash, ...inFlight,
+          windowStartMs: { lte: needed.startMs }, windowEndMs: { gte: needed.endMs } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 8 }),
+      },
+    });
+    return { adoption, window, audiogramColor };
+  }
+
+  /** The row a group could adopt in its epoch, never inserting one (restore's link phase). */
+  async adoptableForRestore(tx: Tx, state: ClipPreparationGroupState): Promise<ClipPreparation | null> {
+    const { adoption } = await this.adoptionFor(tx, state);
+    return adoption.kind === "adopt" ? adoption.row : null;
   }
 
   async admitForGroup(value: ExecutionDispatchReference): Promise<ClipPreparationAdmission> {
@@ -270,31 +373,39 @@ export class ClipPreparationService {
     const prepared = await this.database.$transaction(async tx => {
       const frozen = await this.inputForGroup(tx, reference);
       if (frozen.groupDeadlineAt <= frozen.clock) throw new ClipPreparationError("clip_preparation_input_invalid");
-      const existing = await tx.clipPreparation.findUnique({ where: { id: frozen.input.preparationId } });
-      const key = `projects/${frozen.input.projectId}/preparations/${frozen.input.preparationId}/${crypto.randomUUID()}.json`;
-      if (!existing) await admitMediaCleanupObligations(tx, [{ origin: "clip_preparation_input", cleanupClass: "execution_input", projectId: frozen.input.projectId,
-        clipId: frozen.input.clipId, objectKey: key, notBefore: new Date(frozen.clock.getTime() + deadlineMs + 120_000) }]);
-      return { ...frozen, key, existing: existing ? await this.admission(tx, existing, frozen.groupId) : null };
+      if (frozen.linkedPreparationId) return { kind: "done" as const, result: await this.linkedAdmission(tx, frozen) };
+      const { adoption, window, audiogramColor } = await this.adoptionFor(tx, frozen);
+      if (adoption.kind === "adopt") return { kind: "done" as const, result: await this.admission(tx, adoption.row, frozen.groupId) };
+      const input = await this.newInput(frozen, window, audiogramColor);
+      const key = `projects/${input.projectId}/preparations/${input.preparationId}/${crypto.randomUUID()}.json`;
+      await admitMediaCleanupObligations(tx, [{ origin: "clip_preparation_input", cleanupClass: "execution_input", projectId: input.projectId,
+        clipId: input.clipId, objectKey: key, notBefore: new Date(frozen.clock.getTime() + deadlineMs + 120_000) }]);
+      return { kind: "insert" as const, input, key };
     });
-    let result = prepared.existing;
-    if (!result) {
+    let result: ClipPreparationAdmission;
+    if (prepared.kind === "done") result = prepared.result;
+    else {
       const encoded = await encodeClipPreparationInput(prepared.input);
       const key = prepared.key;
       const stored = await this.dependencies.storage.write(key, encoded.bytes);
       if (stored.byteLength !== encoded.byteLength || stored.sha256 !== encoded.sha256 || !/^"[^\r\n"]+"$/.test(stored.etag)) throw new ClipPreparationError("clip_preparation_input_invalid");
       result = await this.database.$transaction(async tx => {
         const fresh = await this.inputForGroup(tx, reference);
-        if (fresh.input.bindingHash !== prepared.input.bindingHash || fresh.input.preparationId !== prepared.input.preparationId) throw new ClipPreparationError("clip_preparation_input_invalid");
-        const deadline = new Date(Math.min(fresh.clock.getTime() + deadlineMs, fresh.groupDeadlineAt?.getTime() ?? Infinity));
+        // Linked meanwhile: follow the linked rules. The R2 object stays ordinary cleanup work.
+        if (fresh.linkedPreparationId) return this.linkedAdmission(tx, fresh);
+        const { adoption, window, audiogramColor } = await this.adoptionFor(tx, fresh);
+        if (adoption.kind === "adopt") return this.admission(tx, adoption.row, fresh.groupId);
+        const input = await this.newInput(fresh, window, audiogramColor);
+        if (input.bindingHash !== prepared.input.bindingHash || input.preparationId !== prepared.input.preparationId) throw new ClipPreparationError("clip_preparation_input_invalid");
+        const deadline = new Date(Math.min(fresh.clock.getTime() + deadlineMs, fresh.groupDeadlineAt.getTime()));
         if (deadline <= fresh.clock) throw new ClipPreparationError("clip_preparation_input_invalid");
-        const existing = await tx.clipPreparation.findUnique({ where: { id: fresh.input.preparationId } });
-        if (existing) return this.admission(tx, existing, fresh.groupId);
         await lockPlannedExecutionObject(tx, { origin: "clip_preparation_input", storageKey: key });
-        const row = await tx.clipPreparation.upsert({ where: { id: fresh.input.preparationId }, update: {}, create: {
-          id: fresh.input.preparationId, projectId: fresh.input.projectId, clipId: fresh.input.clipId, sourceRevision: fresh.input.sourceRevision, editorRevision: fresh.input.editorRevision,
-          bindingHash: fresh.input.bindingHash, engineHash: fresh.input.engineHash, inputHash: clipPreparationExecutionInputHash(fresh.input.preparationId, fresh.input.bindingHash),
+        const row = await tx.clipPreparation.create({ data: {
+          id: input.preparationId, projectId: input.projectId, clipId: input.clipId, sourceRevision: input.sourceRevision,
+          windowStartMs: input.window.startMs, windowEndMs: input.window.endMs, audiogramColor: input.audiogramColor,
+          bindingHash: input.bindingHash, engineHash: input.engineHash, inputHash: clipPreparationExecutionInputHash(input.preparationId, input.bindingHash),
           inputStorageKey: key, inputEtag: stored.etag, inputByteLength: BigInt(stored.byteLength), inputChecksumSha256: stored.sha256,
-          input: fresh.input as unknown as Prisma.InputJsonValue, deploymentEpoch: fresh.deploymentEpoch, createdAt: fresh.clock, operationDeadlineAt: deadline,
+          deploymentEpoch: fresh.deploymentEpoch, createdAt: fresh.clock, operationDeadlineAt: deadline,
         } });
         await tx.mediaCleanupObligation.updateMany({ where: { origin: "clip_preparation_input", cleanupClass: "execution_input", objectKey: row.inputStorageKey, completedAt: null },
           data: { nextAttemptAt: new Date(row.operationDeadlineAt.getTime() + 120_000) } });
@@ -306,12 +417,17 @@ export class ClipPreparationService {
     return result;
   }
 
+  private async newInput(state: ClipPreparationGroupState, window: { startMs: number; endMs: number }, audiogramColor: string | null): Promise<ClipPreparationInput> {
+    const preparationId = clipPreparationAdmissionId(state.deploymentEpoch, state.groupId), base = preparationKey(state.live, window, audiogramColor);
+    return { ...base, preparationId, bindingHash: await clipPreparationBinding({ ...base, preparationId }) };
+  }
+
   private async lockPreparation(tx: Tx, reference: ExecutionDispatchReference) {
     if (reference.subject.kind !== "clip_preparation" || !["operation_driver", "modal_execution"].includes(reference.kind)) return null;
     const parsed = executionDispatchReferenceSchema.safeParse(reference);
     if (!parsed.success || JSON.stringify(parsed.data) !== JSON.stringify(reference)) return null;
     // Dispatch subjects are generic strings; this domain alone requires a UUID.
-    if (!clipPreparationInputSchema.shape.preparationId.safeParse(reference.subject.id).success) return null;
+    if (!clipPreparationInputFields.shape.preparationId.safeParse(reference.subject.id).success) return null;
     const [initial] = await tx.$queryRaw<Array<Pick<ClipPreparation, "id" | "projectId" | "inputHash" | "generation" | "deploymentEpoch"> & { workspaceId: string; currentEpoch: number; wakeKind: string | null }>>`
       SELECT preparation.id, preparation."projectId", preparation."inputHash", preparation.generation, preparation."deploymentEpoch", project."workspaceId", epoch.epoch AS "currentEpoch"
         , dispatch."wakeKind"
@@ -339,70 +455,38 @@ export class ClipPreparationService {
     return { job, record: { wakeKind: initial.wakeKind } };
   }
 
-  private async currentInput(tx: Tx, job: ClipPreparation): Promise<{ input: ClipPreparationInput; permissionExpiresAt?: Date } | null> {
-    // Exports retain their snapshot while ordinary groups follow the live Clip.
-    // Prefer an export when a later edit made an ordinary group obsolete.
-    const groups = await tx.$queryRaw<Array<RenderGroup & { baseDispatchId: string | null; baseInputHash: string | null }>>`
-      SELECT g.*, base.id AS "baseDispatchId", base."inputHash" AS "baseInputHash"
-      FROM "RenderGroup" g JOIN "WorkflowRun" run ON run.id = g."workflowRunId"
-      LEFT JOIN "ExecutionDispatch" base ON base."deploymentEpoch" = g."deploymentEpoch" AND base.kind = 'operation_driver'
-        AND base."subjectKind" = 'render_group' AND base."subjectId" = g.id::text AND base.generation = g.generation
-        AND base."wakeKind" IS NULL AND base."deadlineKind" IS NULL
-      WHERE g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch} AND g.status IN ('queued', 'running')
-        AND run."projectId" = ${job.projectId}::uuid AND run.status IN ('queued', 'waiting')
-        AND EXISTS (SELECT 1 FROM "RenderGroupMember" member WHERE member."groupId" = g.id AND member."invalidatedAt" IS NULL)
-      ORDER BY g."exportIdentity" DESC, g.id ASC LIMIT 100`;
-    for (const group of groups) {
-      if (!group.baseDispatchId) throw new ClipPreparationError("clip_preparation_unavailable", job.id);
-      executionDispatchReferenceSchema.parse({ dispatchId: group.baseDispatchId, deploymentEpoch: group.deploymentEpoch,
-        kind: "operation_driver", subject: { kind: "render_group", id: group.id }, generation: group.generation, inputHash: group.baseInputHash });
-      try {
-        // lockPreparation already holds the current epoch, Workspace and
-        // Project authority. Keep this candidate's fresh row locks and reads,
-        // without recursively rereading the same dispatch and parent locks.
-        const state = await this.inputForGroupIdentity(tx, { id: group.id, generation: group.generation, deploymentEpoch: job.deploymentEpoch }, { group, projectId: job.projectId });
-        if (state?.input.preparationId === job.id && state.input.bindingHash === job.bindingHash && state.input.engineHash === job.engineHash) return { input: state.input, permissionExpiresAt: state.permissionExpiresAt };
-      } catch (error) {
-        if (!(error instanceof ClipPreparationError && error.code === "clip_preparation_input_invalid")) throw error;
-      }
-    }
-    return this.detachedInput(tx, job);
-  }
-
   /**
-   * No linked render group validates this preparation (a document edit made every
-   * automatic group obsolete). Its analysis depends only on source, range and engine,
-   * so it may still finish while an admitting run is alive and the admitted source is
-   * still the Project's. Lock order matches the group path without the group:
-   * the candidate runs FOR SHARE (ordered by id), then the Clip FOR UPDATE.
+   * The one completion authority of a preparation command: is its analysis still wanted, and is its
+   * live key still its own? Its key is rebuilt from live Project, source and transcript state plus the
+   * row, so it needs neither a render group nor a stored copy of the input. A document edit is not a fact it
+   * reads. Lock order: the candidate runs FOR SHARE (ordered by id), then the Clip FOR UPDATE.
    * Candidates are only runs that are not cancelled or failed, so a long history of
    * ended runs cannot hide a surviving one. Live facts, including each locked run's
-   * status, are read afterwards in their own statement (the READ COMMITTED rule in
+   * status, are read afterwards in their own statements (the READ COMMITTED rule in
    * inputForGroupIdentity), so a cancellation that won a lock wait is seen. When every
    * locked candidate ended while we waited, search again (bounded) before concluding
    * that no eligible run exists. Earlier rounds' shared run locks stay held until the
    * transaction ends; that only delays writers of runs that are already ended.
-   * `admitForGroup` and `readReadyForGroup` keep their exact revision checks, so this
-   * can never hand a stale document to a render.
+   * Transcript writers take the exclusive project advisory lock (the STT executor does), so the
+   * transcript read below never interleaves with a replacement.
    */
-  private async detachedInput(tx: Tx, job: ClipPreparation): Promise<{ input: ClipPreparationInput; permissionExpiresAt?: Date } | null> {
-    if (job.input === null) return null;
-    for (let round = 0; round < DETACHED_RUN_ROUNDS; round++) {
+  private async liveInput(tx: Tx, job: ClipPreparation): Promise<{ input: ClipPreparationInput; permissionExpiresAt?: Date } | null> {
+    for (let round = 0; round < FENCE_RUN_ROUNDS; round++) {
       const candidates = await tx.$queryRaw<Array<{ id: string }>>(eligibleAdmittingRunsSql(job));
       if (candidates.length === 0) return null;
       const runIds = Prisma.join(candidates.map(run => Prisma.sql`${run.id}::uuid`));
       await tx.$queryRaw`SELECT id FROM "WorkflowRun" WHERE id IN (${runIds}) ORDER BY id FOR SHARE`;
       await tx.$queryRaw`SELECT id FROM "Clip" WHERE id = ${job.clipId}::uuid FOR UPDATE`;
       const [live] = await tx.$queryRaw<Array<{
-        sourceRevision: number; ingestStatus: Project["ingestStatus"]; sourceStorageKey: string | null; sourceSizeBytes: bigint | null; expiresAt: Date | null;
+        sourceRevision: number; ingestStatus: Project["ingestStatus"]; sourceStorageKey: string | null; sourceSizeBytes: bigint | null; sourceProbe: Project["sourceProbe"]; expiresAt: Date | null;
         workspaceActive: boolean; sourceRole: ExecutionArtifact["role"] | null; sourceCommittedAt: Date | null; sourceByteLength: bigint | null;
-        sourceEtag: string | null; sourceChecksumSha256: string | null; clipExists: boolean; runStatuses: string[] | null;
+        sourceEtag: string | null; sourceChecksumSha256: string | null; sourceVideoBinding: ExecutionArtifact["sourceVideoBinding"]; clipExists: boolean; runStatuses: string[] | null;
       }>>`
         WITH clock AS MATERIALIZED (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now)
-        SELECT p."sourceRevision", p."ingestStatus", p."sourceStorageKey", p."sourceSizeBytes", p."expiresAt",
+        SELECT p."sourceRevision", p."ingestStatus", p."sourceStorageKey", p."sourceSizeBytes", p."sourceProbe", p."expiresAt",
           EXISTS (SELECT 1 FROM "Workspace" workspace WHERE workspace.id = p."workspaceId" AND workspace.status = 'active') AS "workspaceActive",
           source.role AS "sourceRole", source."committedAt" AS "sourceCommittedAt", source."byteLength" AS "sourceByteLength",
-          source.etag AS "sourceEtag", source."checksumSha256" AS "sourceChecksumSha256",
+          source.etag AS "sourceEtag", source."checksumSha256" AS "sourceChecksumSha256", source."sourceVideoBinding",
           EXISTS (SELECT 1 FROM "Clip" c WHERE c.id = ${job.clipId}::uuid AND c."projectId" = p.id) AS "clipExists",
           (SELECT array_agg(run.status) FROM "WorkflowRun" run WHERE run.id IN (${runIds}) AND EXISTS (
             SELECT 1 FROM "RenderGroup" g WHERE g."workflowRunId" = run.id AND g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch})) AS "runStatuses"
@@ -411,15 +495,38 @@ export class ClipPreparationService {
       const runStatuses = live?.runStatuses ?? [];
       // Every candidate ended while the lock waited: the next page may hold a survivor.
       if (live && !runStatuses.some(status => !RUN_ENDED_STATUSES.has(status))) continue;
-      const source = live?.sourceStorageKey && live.sourceRole === "source_video" && live.sourceCommittedAt && live.sourceEtag && live.sourceChecksumSha256 &&
-        live.sourceByteLength !== null && live.sourceByteLength === live.sourceSizeBytes
-        ? { storageKey: live.sourceStorageKey, etag: live.sourceEtag, byteLength: Number(live.sourceByteLength), sha256: live.sourceChecksumSha256 } : null;
-      const input = preparationBindingHolds({ job, stored: job.input, engineHash: this.dependencies.engineHash,
-        project: live ? { sourceRevision: live.sourceRevision, ingestReady: live.ingestStatus === "ready", workspaceActive: live.workspaceActive, source } : null,
-        clipInProject: live?.clipExists ?? false, runStatuses });
+      let facts: PreparationLiveFacts | null = null;
+      if (live) {
+        const source = liveSourceOf({ id: job.projectId, sourceStorageKey: live.sourceStorageKey, sourceSizeBytes: live.sourceSizeBytes, sourceRevision: live.sourceRevision, sourceProbe: live.sourceProbe },
+          { role: live.sourceRole, committedAt: live.sourceCommittedAt, byteLength: live.sourceByteLength, etag: live.sourceEtag, checksumSha256: live.sourceChecksumSha256, sourceVideoBinding: live.sourceVideoBinding });
+        const utterances = source ? await readUtterances(tx, job.projectId) : null;
+        if (source && utterances) facts = { projectId: job.projectId, clipId: job.clipId, sourceRevision: live.sourceRevision, source: source.source, sourceProbe: source.sourceProbe, utterances,
+          toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash };
+      }
+      const input = await preparationLiveInput({ job: rowKey(job), clipInProject: live?.clipExists ?? false, runStatuses,
+        project: live ? { ingestReady: live.ingestStatus === "ready", workspaceActive: live.workspaceActive, live: facts } : null });
       return input ? { input, permissionExpiresAt: live!.expiresAt ?? undefined } : null;
     }
     return null;
+  }
+
+  /** Plain reads in `failPreparation`'s own transaction: whether a group's failed admission still stands (§3.4). */
+  async unusableWithinTransaction(tx: Tx, preparationId: string): Promise<boolean> {
+    const row = await tx.clipPreparation.findUnique({ where: { id: preparationId } });
+    if (!row) return false;
+    const live = row.status === "completed" ? await this.readLiveFacts(tx, row.projectId, row.clipId) : null;
+    return preparationUnusable({ ...rowKey(row), status: row.status }, live);
+  }
+
+  /** Live source, probe and transcript from plain reads; null when the project's source is not a valid ready one. */
+  private async readLiveFacts(tx: Tx, projectId: string, clipId: string): Promise<PreparationLiveFacts | null> {
+    const project = await tx.project.findUnique({ where: { id: projectId }, select: { id: true, sourceStorageKey: true, sourceSizeBytes: true, sourceRevision: true, sourceProbe: true, ingestStatus: true } });
+    if (!project || project.ingestStatus !== "ready" || !project.sourceStorageKey) return null;
+    const artifact = await tx.executionArtifact.findUnique({ where: { storageKey: project.sourceStorageKey } });
+    const source = liveSourceOf(project, artifact);
+    const utterances = source ? await readUtterances(tx, projectId) : null;
+    return source && utterances ? { projectId, clipId, sourceRevision: project.sourceRevision, source: source.source, sourceProbe: source.sourceProbe, utterances,
+      toolchainFingerprint: this.dependencies.toolchainFingerprint, engineHash: this.dependencies.engineHash } : null;
   }
 
   private async revoke(tx: Tx, job: ClipPreparation, clock: Date, code: string) {
@@ -460,7 +567,7 @@ export class ClipPreparationService {
         const after = cursor ? `${cursor.slice(0, 8)}-${cursor.slice(8, 12)}-${cursor.slice(12, 16)}-${cursor.slice(16, 20)}-${cursor.slice(20)}` : undefined;
         return { kind: "terminal" as const, dispatchIds: await this.wakeGroups(tx, job, after) };
       }
-      const input = await this.currentInput(tx, job), clock = await now(tx);
+      const input = await this.liveInput(tx, job), clock = await now(tx);
       if (!input) {
         await this.revoke(tx, job, clock, "clip_preparation_superseded");
         const ended = await tx.clipPreparation.update({ where: { id: job.id }, data: { status: "superseded", executorOwner: null, leaseExpiresAt: null, completedAt: clock, errorCode: "clip_preparation_superseded" } });
@@ -491,7 +598,7 @@ export class ClipPreparationService {
     const { job } = state;
     if (["completed", "failed", "superseded"].includes(job.status)) return { kind: "terminal", disposition: job.status === "failed" ? { disposition: "failed", failureCode: job.errorCode ?? "clip_preparation_failed" }
       : { disposition: job.status === "completed" ? "completed" : "superseded" }, dispatchIds: await this.wakeGroups(tx, job) };
-    const input = await this.currentInput(tx, job);
+    const input = await this.liveInput(tx, job);
     if (!input) {
       const clock = await now(tx);
       await this.revoke(tx, job, clock, "clip_preparation_superseded");
@@ -571,7 +678,7 @@ export class ClipPreparationService {
     return { storageKey: row.storageKey, etag: row.etag, byteLength: Number(row.byteLength), sha256: row.checksumSha256 };
   }
 
-  private async ready(tx: Tx, job: ClipPreparation, result: ClipPreparationResult, current?: { artifact: ClipPreparationArtifactCommit; clock: Date }): Promise<ReadyClipPreparation | null> {
+  private async ready(tx: Tx, job: ClipPreparation, result: ClipPreparationResult, current?: { artifact: ClipPreparationArtifactCommit; clock: Date }) {
     if (!job.attemptToken) throw new ClipPreparationError("clip_preparation_input_invalid");
     const attempt = await tx.executionAttempt.findUniqueOrThrow({ where: { attemptToken: job.attemptToken }, select: { owner: true } });
     if (!attempt.owner) throw new ClipPreparationError("clip_preparation_input_invalid");
@@ -588,9 +695,7 @@ export class ClipPreparationService {
     const manifest = rows.find(row => row.role === "layout_evidence");
     if (!preview?.committedAt || !manifest?.committedAt || (peaksId && !peaks?.committedAt)) return null;
     if (preview.contentType !== "video/mp4" || manifest.contentType !== "application/json" || (peaks && (peaks.contentType !== "application/json" || peaks.storageKey !== derivePeaksStorageKey(preview.storageKey)))) throw new ClipPreparationError("clip_preparation_input_invalid");
-    return { preparationId: job.id, bindingHash: job.bindingHash,
-      input: { storageKey: job.inputStorageKey, etag: job.inputEtag, byteLength: Number(job.inputByteLength), sha256: job.inputChecksumSha256 },
-      preview: this.object(preview), peaks: peaks ? this.object(peaks) : null, manifest: this.object(manifest), result };
+    return { preview: this.object(preview), peaks: peaks ? this.object(peaks) : null, manifest: this.object(manifest) };
   }
 
   async commitArtifactExecution(tx: Tx, ref: ClipPreparationExecutionReference, context: ExecutorMutationContext, artifact: ClipPreparationArtifactCommit): Promise<ExecutorMutationResult> {
@@ -605,7 +710,8 @@ export class ClipPreparationService {
     let liveDocument = null;
     try { liveDocument = decodeClipEditorDocumentFromStorage(clip, { durationSec: ref.input.sourceProbe.durationSec, wholeSource: clip.wholeSource }); }
     catch { /* A frozen export can finish without replacing corrupt/newer live editor state. */ }
-    // The preview proxy publishes only for the exact admitted document; evidence publishes by coverage of the live window.
+    // The proxy publishes when its window strictly contains the live document's effective window (and its baked
+    // colour is the live one); evidence publishes by coverage of the live window.
     const publish = preparationPublication(clip, ref.input, result, liveDocument);
     if (publish.preview || publish.evidence) {
       await tx.clip.update({ where: { id: clip.id }, data: {
@@ -618,18 +724,22 @@ export class ClipPreparationService {
   }
 
   /** Kept inside the current command scope; only private object references and
-   * metadata leave the Workflow handler, never this layout/caption payload. */
+   * metadata leave the Workflow handler, never this layout/caption payload. A
+   * preparation that no longer serves the group (its live key broke after admission
+   * returned ready) is not ready: the caller retries and reaches the linked rules. */
   async readReadyForGroup(reference: ExecutionDispatchReference): Promise<ReadyClipPreparation | null> {
     return this.database.$transaction(async tx => {
       const state = await this.inputForGroup(tx, executionDispatchReferenceSchema.parse(reference));
-      const job = await tx.clipPreparation.findUnique({ where: { id: state.input.preparationId } });
+      if (!state.linkedPreparationId) return null;
+      const job = await tx.clipPreparation.findUnique({ where: { id: state.linkedPreparationId } });
       if (!job || job.status !== "completed" || job.result === null) return null;
-      const result = validateClipPreparationManifest(state.input, job.result as ClipPreparationResult);
+      if (job.projectId !== state.projectId || job.clipId !== state.clipId || job.deploymentEpoch !== state.deploymentEpoch) throw new ClipPreparationError("clip_preparation_input_invalid");
+      const preparation = await this.servesGroup(job, state) ? await this.rebuildInput(job, state) : null;
+      if (!preparation) return null;
+      const result = validateClipPreparationManifest(preparation, job.result as ClipPreparationResult);
       const objects = clipPreparationReadyObjectsSchema.safeParse(job.readyObjects);
       if (!objects.success || (result.peaks.state === "ready") !== (objects.data.peaks !== null)) throw new ClipPreparationError("clip_preparation_input_invalid");
-      return { preparationId: job.id, bindingHash: job.bindingHash, input: { storageKey: job.inputStorageKey, etag: job.inputEtag,
-        byteLength: Number(job.inputByteLength), sha256: job.inputChecksumSha256 }, ...objects.data, result };
-
+      return { preparationId: job.id, bindingHash: job.bindingHash, preparation, edit: state.edit, result };
     });
   }
 

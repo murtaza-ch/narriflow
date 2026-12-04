@@ -106,3 +106,19 @@ test("a local fetch spawn is acknowledged as a registration", async () => {
   const confirmed = await scoped(database).run(() => withServiceEnvironment({ APP_ENV: "development", YOUTUBE_FETCH_MODE: "local", LOCAL_FETCH_WORKSPACE_IDS_JSON: JSON.stringify([workspaceId]) }, () => deliverLocalFetchReference(local, bindings)));
   expect(confirmed.status).toBe("confirmed_created");
 });
+
+test("a stale-preparation wake reaches an errored original instance and still registers an independent continuation", async () => {
+  const { stalePreparationWakeKind } = await import("@narriflow/services/clip-preparation-authority");
+  const wakeKind = stalePreparationWakeKind("c".repeat(64));
+  const preparation: ExecutionDispatchReference = { ...reference, subject: { kind: "clip_preparation", id: crypto.randomUUID() } };
+  const identity = await executionDispatchIdentity({ ...preparation, wakeKind });
+  const registered: string[] = [];
+  const bindings = {
+    // P's first driver ran out of retries before any attempt or watchdog existed: the instance is errored and rejects the event.
+    OPERATION_DRIVER: { get: async (id: string) => ({ id, status: async () => ({ status: "errored" }), sendEvent: async () => { throw new Error("Instance is errored"); } }) },
+    MAINTENANCE: { create: async (input: { id: string; params: unknown }) => { registered.push(input.id); expect(input.params).toEqual(preparation); return { id: input.id }; } },
+  } as unknown as ApiWorkerBindings;
+  const result = await createWorkerExecutionScheduler(bindings).deliver({ reference: preparation, ...identity, dueAt: new Date(), mode: "wake", wakeKind, deadlineKind: null, observedDeadlineAt: null });
+  expect(result).toEqual({ status: "confirmed_notified", destinationId: dispatchContinuationInstanceId(preparation) });
+  expect(registered).toEqual([dispatchContinuationInstanceId(preparation)]);
+});

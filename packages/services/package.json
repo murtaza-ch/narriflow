@@ -651,6 +651,10 @@
       "types": "./src/clip-preparation-policy.ts",
       "default": "./src/clip-preparation-policy.ts"
     },
+    "./clip-preparation-window": {
+      "types": "./src/clip-preparation-window.ts",
+      "default": "./src/clip-preparation-window.ts"
+    },
     "./publication-checkpoint-blob": "./src/publication-checkpoint-blob.ts",
     "./render-artifact": {
       "types": "./src/render-artifact.ts",

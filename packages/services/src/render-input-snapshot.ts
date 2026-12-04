@@ -1,7 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { brandTemplateSnapshotSchema, brollCuesArraySchema, buildClipCutPlan, clipAspectRatioFromDb, resolveClipRenderTiming, resolvePricingTier } from "@narriflow/validators";
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
-import type { ClipPreparationInput } from "@narriflow/validators/clip-preparation";
 import { renderAssetObjectSchema, renderExecutionInputSchema, type RenderExecutionInput } from "@narriflow/validators/render-execution";
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import { chooseRenderLayoutEvidence } from "./clip-layout-evidence-choice";
@@ -24,7 +23,8 @@ export interface RenderInputSnapshotDependencies {
 
 /** Frozen metadata retains source ownership and the existing optional-media policy. */
 export function createRenderInputSnapshot(database: PrismaClient, dependencies: RenderInputSnapshotDependencies) {
-  return async (reference: ExecutionDispatchReference, preparation: ClipPreparationInput, ready: ReadyClipPreparation): Promise<RenderExecutionInput> => {
+  return async (reference: ExecutionDispatchReference, ready: ReadyClipPreparation): Promise<RenderExecutionInput> => {
+    const { preparation, edit } = ready;
     const metadata = await database.$transaction(async tx => {
       const group = await tx.renderGroup.findUniqueOrThrow({ where: { id: reference.subject.id }, include: { workflowRun: { include: { project: { include: { workspace: true, transcript: { select: { languageCode: true } } } } } }, members: true } });
       const project = group.workflowRun.project;
@@ -49,7 +49,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       const clip = await tx.clip.findFirst({ where: { id: group.clipId, projectId: project.id } });
       const stored = (variants[0]!.exportVariant ? variants[0]!.clipSnapshot : clip) as Record<string, unknown> | null;
       if (!stored) throw new Error("render_input_invalid");
-      const doc = preparation.document, workspace = project.workspace;
+      const doc = edit.document, workspace = project.workspace;
       const owner = workspace.personalOwnerUserId ? { userId: workspace.personalOwnerUserId, workspaceId: null } : { workspaceId: workspace.id };
       const visualIds = [...new Set([...doc.sceneBlocks.flatMap(block => block.content.kind === "image" || block.content.kind === "video" ? [block.content.asset.id] : []), ...doc.studioEdits.visualBroll.map(item => item.asset.id), ...doc.studioEdits.motionGraphics.flatMap(graphic => Object.values(graphic.images).map(image => image.id))])];
       const fontIds = [...new Set([...documentFontReferences(doc).map(font => font.id), ...doc.sceneBlocks.flatMap(block => block.content.kind === "text" && block.content.fontAsset ? [block.content.fontAsset.id] : [])])];
@@ -84,7 +84,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const fonts = (await boundedMap(metadata.fonts, async font => { const object = await freeze(font.storageKey, font.fingerprint, Number(font.sizeBytes)); return object ? { name: `font_${font.id.replaceAll("-", "")}`, id: font.id, family: font.family, format: font.format, fingerprint: font.fingerprint, object } : null; })).filter(value => value !== null);
     const audio = (await boundedMap(metadata.audio, async asset => { const object = await freeze(asset.storageKey); return object ? { name: `audio_${asset.id.replaceAll("-", "")}`, id: asset.id, title: asset.title, durationSec: asset.durationSec, object } : null; })).filter(value => value !== null);
     // The committed narration is a required source: unlike an optional asset, it is never skipped.
-    const dubObjects = metadata.dub ? await verifyRenderDub(metadata.dub, { projectId: project.id, clipId: group.clipId, editorRevision: preparation.editorRevision }) : null;
+    const dubObjects = metadata.dub ? await verifyRenderDub(metadata.dub, { projectId: project.id, clipId: group.clipId, editorRevision: edit.editorRevision }) : null;
     const dubAudio = dubObjects ? await freeze(dubObjects.audio.storageKey, dubObjects.audio.sha256, dubObjects.audio.byteLength) : null;
     if (metadata.dub && dubObjects && (!dubAudio || dubAudio.etag !== dubObjects.audio.etag)) throw new Error("render_input_unavailable");
     const dubInput = metadata.dub && dubAudio ? { audio: { name: "dub_audio", object: dubAudio }, language: metadata.dub.dub.targetLanguageCode,
@@ -93,21 +93,22 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const logoObject = brand.success && brand.data.logoStorageKey ? await freeze(brand.data.logoStorageKey) : null;
     const variants = metadata.variants.map(variant => ({ renderId: variant.id, aspectRatio: variant.aspectRatio, resolution: variant.resolution,
       exportVariantId: variant.exportVariantId, export: variant.exportVariant ? { id: variant.exportVariant.exportId, watermark: variant.exportVariant.watermark } : null }));
-    const timing = resolveClipRenderTiming({ llmModel: preparation.llmModel, startSec: preparation.document.clipStartSec, endSec: preparation.document.clipEndSec, utterances: preparation.document.transcriptSlice });
-    const cutPlan = buildClipCutPlan(preparation.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec });
+    const timing = resolveClipRenderTiming({ llmModel: edit.llmModel, startSec: edit.document.clipStartSec, endSec: edit.document.clipEndSec, utterances: edit.document.transcriptSlice });
+    const cutPlan = buildClipCutPlan(edit.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec });
     const duration = cutPlan.isUncut ? timing.durationSec : cutPlan.editedDurationSec;
     const clip = renderExecutionInputSchema.shape.clip.parse(metadata.clip);
     // An export carries the clip's own evidence as frozen at export time (`stored` is its snapshot), so a render matches the
-    // preview the person approved; the preparation's result only fills in when that evidence does not fully cover the window.
+    // preview the person approved; the preparation's result only fills in when that evidence does not fully cover the window
+    // the render actually renders (the effective timing, which sentence expansion moves past the raw trim).
     const layout = chooseRenderLayoutEvidence({ clipEvidence: metadata.layoutEvidence, prepared: ready.result.layout,
-      window: { startSec: preparation.document.clipStartSec, endSec: preparation.document.clipEndSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
-    const request = dependencies.pexelsConfigured && preparation.sourceProbe.video && duration >= 12 && !preparation.document.brollUrl ? compileBrollSearchRequest({
+      window: { startSec: timing.startSec, endSec: timing.endSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
+    const request = dependencies.pexelsConfigured && preparation.sourceProbe.video && duration >= 12 && !edit.document.brollUrl ? compileBrollSearchRequest({
       clipDurationSec: duration, rawCues: clip.brollCues, cutPlan, clipStartSec: timing.startSec, title: clip.title, hookText: clip.hookText, category: clip.category,
       aspects: variants.map(variant => clipAspectRatioFromDb[variant.aspectRatio]) }) : null;
     const resolved = request ? await resolveBrollCutaways(request, dependencies.searchStock) : [];
     return renderExecutionInputSchema.parse({ version: 1, kind: "render_group", groupId: group.id, workflowRunId: group.workflowRunId, workSetGeneration: group.workSetGeneration,
       watermark: configuration[4],
-      preparation, prepared: { preview: ready.preview, result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
+      preparation, edit, prepared: { result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
       captionLanguage: dubInput ? dubInput.language : effectiveCaptionLanguage(project), brandSnapshot: project.brandSnapshot, dub: dubInput, clip, variants,
       assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null }, autoBroll: { configured: dependencies.pexelsConfigured, request, resolved } });
   };

@@ -8,8 +8,7 @@ const ids = { preparation: "02fd9a96-e78d-455f-a676-3b3909a1589a", project: "36b
 const bindingHash = "a".repeat(64);
 /** The clip plays 10..20 of a 30 s source, so the preview proxy covers 6..24. */
 const input = {
-  preparationId: ids.preparation, projectId: ids.project, bindingHash, llmModel: "fixture", wholeSource: false,
-  document: { ...documents.cases["solo-auto-vertical"].document, clipStartSec: 10, clipEndSec: 20, transcriptSlice: [] },
+  preparationId: ids.preparation, projectId: ids.project, bindingHash, window: { startMs: 6000, endMs: 24000 }, audiogramColor: null,
   sourceProbe: {
     durationSec: 30, audio: null, video: { width: 1920, height: 1080, frameRate: { numerator: 30, denominator: 1 }, startTimecode: null },
     facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 30, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] },
@@ -20,7 +19,7 @@ const manifest = (range: { startSec: number; endSec: number }): ClipPreparationR
   version: 1, preparationId: ids.preparation, bindingHash,
   preview: { artifactId: ids.artifact, startSec: 6, durationSec: 18 },
   peaks: { state: "unavailable", reason: "no_audio" },
-  layout: layoutEvidenceFixture({ sourceIdentity: compositionAssetRef("source", ids.project), document: input.document, range }),
+  layout: layoutEvidenceFixture({ sourceIdentity: compositionAssetRef("source", ids.project), document: documents.cases["solo-auto-vertical"].document as never, range }),
 });
 
 describe("preparation manifest evidence range", () => {

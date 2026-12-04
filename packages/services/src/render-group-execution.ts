@@ -1,8 +1,7 @@
 import type { ExecutionArtifact, ExecutionAttempt, PrismaClient } from "@prisma/client";
 import type { ExecutionDispatchReference, ExecutorFence } from "@narriflow/validators/execution";
-import { clipPreparationObjectSchema, type ClipPreparationInput, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
+import { clipPreparationObjectSchema, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import type { RenderExecutionInput } from "@narriflow/validators/render-execution";
-import { decodeClipPreparationInput } from "./clip-preparation-input";
 import { decodeRenderExecutionInput, encodeRenderExecutionInput } from "./render-execution-input";
 import { prepareRenderArtifact, renderArtifactBindingHash } from "./render-artifact";
 import type { ClipPreparationService, ReadyClipPreparation } from "./clip-preparation";
@@ -19,12 +18,12 @@ import { sha256Hex } from "./execution-hash";
 export interface RenderGroupExecutionDependencies {
   toolchainFingerprint: string;
   maxAdmittedGroups: number;
-  preparation: Pick<ClipPreparationService, "admitForGroup" | "readReadyForGroup">;
+  preparation: Pick<ClipPreparationService, "admitForGroup" | "readReadyForGroup" | "unusableWithinTransaction">;
   inputStorage: {
     write(key: string, bytes: Uint8Array): Promise<{ etag: string; byteLength: number; sha256: string }>;
     read(reference: ClipPreparationObject): Promise<Uint8Array>;
   };
-  snapshot(reference: ExecutionDispatchReference, preparation: ClipPreparationInput, ready: ReadyClipPreparation): Promise<RenderExecutionInput>;
+  snapshot(reference: ExecutionDispatchReference, ready: ReadyClipPreparation): Promise<RenderExecutionInput>;
   register(ids: readonly string[]): Promise<void>;
 }
 
@@ -73,15 +72,18 @@ export class RenderGroupExecutionService {
     if (!initial.group.inputStorageKey) {
       const admission = await this.dependencies.preparation.admitForGroup(reference);
       if (admission.kind === "failed") {
-        await this.dependencies.register(await this.domain.failPreparation(reference, admission.preparationId));
+        // Terminal only after failPreparation returns: it settles the group, or the group was already terminal. When the
+        // recheck no longer holds it throws a retryable error, and the driver admits again before the deadline.
+        const { preparationId } = admission;
+        await this.dependencies.register(await this.domain.failPreparation(reference, preparationId, { code: admission.code ?? "clip_preparation_failed",
+          unusable: tx => this.dependencies.preparation.unusableWithinTransaction(tx, preparationId) }));
         return { kind: "terminal" };
       }
       if (admission.kind !== "ready") return { kind: "dependency_wait", dueAt: initial.deadlineAt, deadlineDispatchId: initial.deadlineDispatchId,
         dispatchIds: [...new Set([...initial.dispatchIds, ...admission.dispatchIds])] };
       const ready = await this.dependencies.preparation.readReadyForGroup(reference);
       if (!ready) throw new Error("render_input_unavailable");
-      const preparation = await decodeClipPreparationInput(await this.dependencies.inputStorage.read(ready.input), ready.input);
-      const input = await this.dependencies.snapshot(reference, preparation, ready);
+      const input = await this.dependencies.snapshot(reference, ready);
       if (input.groupId !== initial.group.id || input.workflowRunId !== initial.parent.id || input.workSetGeneration !== initial.group.workSetGeneration ||
         input.preparation.bindingHash !== ready.bindingHash || input.preparation.preparationId !== ready.preparationId || input.preparation.toolchainFingerprint !== this.dependencies.toolchainFingerprint) throw new Error("render_input_invalid");
       const encoded = await encodeRenderExecutionInput(input);
@@ -94,6 +96,12 @@ export class RenderGroupExecutionService {
     if (prepared.kind === "waiting") await this.dependencies.register(prepared.dispatchIds);
     return prepared;
   }
+}
+
+/** The frozen edit and watermark agree with the group's configuration, and an automatic group's work revision with that edit. */
+export function capsuleMatchesWork(input: Pick<RenderExecutionInput, "edit" | "watermark">, work: { editorRevision: number | null }, configuration: unknown): boolean {
+  return Array.isArray(configuration) && configuration.length === 5 && input.edit.editorRevision === configuration[2] && input.watermark === configuration[4] &&
+    (configuration[0] !== "automatic" || work.editorRevision === input.edit.editorRevision);
 }
 
 /** Same capsule drives provenance, current output assignments and exact scoped reads. */
@@ -128,13 +136,12 @@ export function createRenderGroupExecution(options: {
     if (input.groupId !== ref.groupId || input.workflowRunId !== ref.workflowRunId || input.workSetGeneration !== ref.workSetGeneration ||
       input.preparation.projectId !== ref.projectId || input.preparation.clipId !== work.clipId || input.preparation.preparationId !== work.preparationId || input.preparation.bindingHash !== work.bindingHash ||
       input.preparation.sourceRevision !== work.sourceRevision || input.preparation.source.storageKey !== work.sourceStorageKey ||
-      !Array.isArray(configuration) || configuration.length !== 5 || input.preparation.editorRevision !== configuration[2] || input.watermark !== configuration[4] ||
-      (configuration[0] === "automatic" && work.editorRevision !== input.preparation.editorRevision)) throw new ExecutorControlError("authority_lost");
-    const pending = work.pending;
+      !capsuleMatchesWork(input, work, configuration)) throw new ExecutorControlError("authority_lost");
+    const [, exportId, , , watermark] = configuration as unknown[], pending = work.pending;
     if (pending.some(member => {
       const variant = input.variants.find(value => value.renderId === member.id);
       return !variant || variant.aspectRatio !== member.aspectRatio || variant.resolution !== member.resolution || variant.exportVariantId !== member.exportVariantId ||
-        (variant.export?.id ?? null) !== configuration[1] || (variant.export && variant.export.watermark !== configuration[4]);
+        (variant.export?.id ?? null) !== exportId || (variant.export && variant.export.watermark !== watermark);
     })) throw new ExecutorControlError("authority_lost");
     const outputs = await Promise.all(pending.flatMap(variant => (["render_variant", "render_outcome"] as const).map(async role => ({ role, bindingHash: await renderArtifactBindingHash({ inputHash: authority.fence.reference.inputHash, renderId: variant.id, role }),
       contentType: role === "render_variant" ? "video/mp4" : "application/json", maxBytes: role === "render_variant" ? 10 * 1024 ** 3 : 65536 }))));

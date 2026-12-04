@@ -235,7 +235,7 @@ One partition of a Render Work Set containing one clip and one frozen export con
 _Avoid_: Render Work Set, per-clip Workflow Run, render queue
 
 **Clip Preparation**:
-One bounded execution that creates a preview, optional waveform and source layout observations for a frozen Clip, source, editor revision and engine binding. Render Groups share its committed artifacts and typed unavailable outcomes while their parent remains unleased. A frozen export may reuse its own preparation after a live editor change; it cannot replace the newer live Clip's preview or evidence. B-roll availability gates application of source observations during rendering.
+One bounded execution that creates a preview, optional waveform and source layout observations for a Clip over one padded source window. It is bound to the committed source, its probe, the speech in the window and the engine (and, for an audio-only source, the baked highlight colour), not to an editor revision or document. A Render Group adopts any preparation whose window strictly contains the group's effective window under an unchanged live key, and shares its committed artifacts and typed unavailable outcomes while their parent remains unleased. An edit that stays inside the window keeps the preparation and the Clip's preview proxy; one that leaves it retires the proxy and a new window is prepared. B-roll availability gates application of source observations during rendering.
 _Avoid_: Preview poller, per-aspect analysis, render ownership
 
 **Frozen Rendering State**:

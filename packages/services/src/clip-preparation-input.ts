@@ -1,4 +1,4 @@
-import { clipPreparationResultSchema, type ClipPreparationResult, clipPreparationInputSchema, type ClipPreparationInput, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
+import { clipPreparationResultSchema, type ClipPreparationResult, clipPreparationInputFields, clipPreparationInputSchema, type ClipPreparationInput, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
 import { sha256Hex } from "./execution-hash";
 import { canonicalJson } from "./canonical-json";
 
@@ -8,13 +8,13 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 export async function clipPreparationBinding(input: Omit<ClipPreparationInput, "bindingHash">): Promise<string> {
   const { preparationId: _id, bindingHash: _binding, ...raw } = input as ClipPreparationInput;
-  const fields = clipPreparationInputSchema.omit({ preparationId: true, bindingHash: true }).parse(raw);
+  const fields = clipPreparationInputFields.omit({ preparationId: true, bindingHash: true }).parse(raw);
   return sha256(new TextEncoder().encode(canonicalJson(fields)));
 }
 export async function encodeClipPreparationInput(raw: ClipPreparationInput) {
   const input = clipPreparationInputSchema.parse(raw);
   if (input.bindingHash !== await clipPreparationBinding(input)) throw new Error("clip_preparation_binding_invalid");
-  if (input.document.clipEndSec > input.sourceProbe.durationSec + 0.001) throw new Error("clip_preparation_binding_invalid");
+  if (input.window.endMs > Math.round(input.sourceProbe.durationSec * 1000) + 1) throw new Error("clip_preparation_binding_invalid");
   const bytes = new TextEncoder().encode(canonicalJson(input));
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_INPUT_BYTES) throw new Error("clip_preparation_input_invalid");
   return { bytes, byteLength: bytes.byteLength, sha256: await sha256(bytes), input };

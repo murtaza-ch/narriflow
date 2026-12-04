@@ -3872,7 +3872,13 @@ model ClipPreparation {
   /// Historical accepted Clip identity; admission validates the live Project/Clip pair.
   clipId String @db.Uuid
   sourceRevision Int
-  editorRevision Int
+  /// The padded source window the proxy and the layout evidence are cut over, in whole milliseconds. Part of the
+  /// key: with the source, the speech inside the window, the engine and the audio-only colour, it rebuilds the sealed
+  /// input from live facts. A preparation is bound to those, never to a Clip Editor Document revision.
+  windowStartMs Int
+  windowEndMs Int
+  /// The caption highlight colour an audiogram proxy bakes in; null when the source has video.
+  audiogramColor String? @db.VarChar(7)
   bindingHash String @db.Char(64)
   engineHash String @db.Char(64)
   inputHash String @db.Char(64)
@@ -3880,8 +3886,6 @@ model ClipPreparation {
   inputEtag String @db.VarChar(160)
   inputByteLength BigInt
   inputChecksumSha256 String @db.Char(64)
-  /// The admitted input, set on create. Lets the analysis complete after a document edit; null on older rows.
-  input Json?
   status String @default("queued") @db.VarChar(24)
   generation Int @default(1)
   deploymentEpoch Int
@@ -3899,7 +3903,9 @@ model ClipPreparation {
   completedAt DateTime?
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
-  @@unique([clipId, bindingHash, deploymentEpoch])
+  /// A partial unique index "ClipPreparation_in_flight_key" ("clipId","bindingHash","deploymentEpoch") WHERE status IN
+  /// ('queued','running') holds the real invariant (one in-flight row per key and epoch). Prisma cannot express it, so it is SQL only.
+  @@index([clipId, deploymentEpoch, status, windowStartMs], map: "ClipPreparation_adoption_idx")
   @@index([projectId, status])
 }
 

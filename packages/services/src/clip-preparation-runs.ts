@@ -1,9 +1,9 @@
 import { Prisma } from "@prisma/client";
 
-/** Run candidates one detached round locks. A round that finds all of them ended searches again. */
-export const DETACHED_RUN_PAGE = 100;
-/** Rounds before the detached path gives up. Each round only repeats when every locked run ended while it waited. */
-export const DETACHED_RUN_ROUNDS = 5;
+/** Run candidates one fence round locks. A round that finds all of them ended searches again. */
+export const FENCE_RUN_PAGE = 100;
+/** Rounds before the fence gives up. Each round only repeats when every locked run ended while it waited. */
+export const FENCE_RUN_ROUNDS = 5;
 
 /**
  * The runs that can still keep a preparation wanted: linked to it at its epoch, in its project, and neither
@@ -16,5 +16,5 @@ export function eligibleAdmittingRunsSql(job: { id: string; projectId: string; d
       SELECT DISTINCT run.id FROM "RenderGroup" g JOIN "WorkflowRun" run ON run.id = g."workflowRunId"
       WHERE g."preparationId" = ${job.id}::uuid AND g."deploymentEpoch" = ${job.deploymentEpoch} AND run."projectId" = ${job.projectId}::uuid
         AND run.status NOT IN ('cancelled', 'failed')
-      ORDER BY run.id LIMIT ${DETACHED_RUN_PAGE}`;
+      ORDER BY run.id LIMIT ${FENCE_RUN_PAGE}`;
 }

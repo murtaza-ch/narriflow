@@ -7,13 +7,14 @@ import { renderExecutionInputSchema } from "@narriflow/validators/render-executi
 
 test("render capsule binds completed source observations, exact objects and frozen export members", async () => {
   const id = () => crypto.randomUUID(), object = { storageKey: "execution/source", etag: '"frozen"', byteLength: 100, sha256: "a".repeat(64) };
-  const raw = { version: 1 as const, kind: "prepare_clip" as const, preparationId: id(), projectId: id(), clipId: id(), sourceRevision: 1, editorRevision: 4,
+  const raw = { version: 2 as const, kind: "prepare_clip" as const, preparationId: id(), projectId: id(), clipId: id(), sourceRevision: 1,
     toolchainFingerprint: "b".repeat(64), engineHash: await clipPreparationEngineHash("b".repeat(64)), source: object,
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
-    document: documents.cases["solo-auto-vertical"].document, speech: [], wholeSource: false, llmModel: "fixture" };
+    window: { startMs: 0, endMs: 20_000 }, speech: [], audiogramColor: "#ffffff" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const input = renderExecutionInputSchema.parse({ version: 1, kind: "render_group", watermark: true, groupId: id(), workflowRunId: id(), workSetGeneration: id(), preparation,
-    prepared: { preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
+    edit: { editorRevision: 4, wholeSource: false, llmModel: "fixture", document: documents.cases["solo-auto-vertical"].document },
+    prepared: { result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
       preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null }, layout: null },
     workspace: { id: id(), ownerUserId: id(), pricingTier: "free" }, captionLanguage: null, brandSnapshot: null, dub: null,
     clip: { index: 0, title: null, hookText: "frozen", category: "hook", brollCues: null },
@@ -39,6 +40,12 @@ test("render capsule binds completed source observations, exact objects and froz
   expect(renderExecutionInputSchema.safeParse({ ...withDub, variants: [{ ...input.variants[0], exportVariantId: null, export: null }] }).success).toBe(false);
   expect(renderExecutionInputSchema.safeParse({ ...withDub, dub: { ...dub, audio: { ...dub.audio, object: { ...object, storageKey: "execution/dub", sha256: undefined, etag: "" } } } }).success).toBe(false);
   expect(renderExecutionInputSchema.safeParse({ ...withDub, dub: { ...dub, segments: [] } }).success).toBe(false);
+  // The capsule carries the frozen edit and no preview object; the preparation names no document.
+  expect(input.edit.document).toBeDefined();
+  expect(renderExecutionInputSchema.safeParse({ ...input, prepared: { ...input.prepared, preview: object } }).success).toBe(false);
+  const { edit: _edit, ...withoutEdit } = input;
+  expect(renderExecutionInputSchema.safeParse(withoutEdit).success).toBe(false);
+  expect(renderExecutionInputSchema.safeParse({ ...input, preparation: { ...input.preparation, document: input.edit.document } }).success).toBe(false);
   const { dub: _dub, ...withoutDub } = input;
   expect(renderExecutionInputSchema.safeParse(withoutDub).success).toBe(false);
 });

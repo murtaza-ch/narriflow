@@ -13,7 +13,8 @@ import { ProcessingUsage } from "./processing-usage";
 import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { ClipPreparationService, type ClipPreparationArtifactCommit } from "./clip-preparation";
 import { decodeClipPreparationInput } from "./clip-preparation-input";
-import { clipPreparationEngineHash, clipPreparationPreviewWindow } from "./clip-preparation-policy";
+import { clipPreparationEngineHash } from "./clip-preparation-policy";
+import { previewWindowOf } from "./clip-preparation-window";
 import { RenderGroupExecutionService, createRenderGroupExecution } from "./render-group-execution";
 import { createRenderInputSnapshot } from "./render-input-snapshot";
 import { createExecutionStorage } from "./execution-storage";
@@ -132,7 +133,7 @@ async function preparationForGroup(db: PrismaClient, reference: ExecutionDispatc
   }
   const row = await db.clipPreparation.findUniqueOrThrow({ where: { id: admission.preparationId } });
   const object = { storageKey: row.inputStorageKey, etag: row.inputEtag, byteLength: Number(row.inputByteLength), sha256: row.inputChecksumSha256 };
-  const input = await decodeClipPreparationInput(await storage.read(object), object), window = clipPreparationPreviewWindow(input);
+  const input = await decodeClipPreparationInput(await storage.read(object), object), window = previewWindowOf(input.window);
   manifest = { version: 1, preparationId: row.id, bindingHash: admission.bindingHash, preview: { artifactId: assignments[0]!.id, startSec: window.startSec, durationSec: window.durationSec },
     peaks: { state: "ready", artifactId: assignments[1]!.id }, layout: input.sourceProbe.video === null ? null : { version: 2, engine: "scene-evidence-v2",
       sourceIdentity: compositionAssetRef("source", input.projectId), analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" } };

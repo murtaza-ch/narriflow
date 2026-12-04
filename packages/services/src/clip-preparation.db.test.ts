@@ -426,7 +426,8 @@ suite("Clip Preparation authority and publication", () => {
     const input = await decodeClipPreparationInput(f.objects.get(preparation.inputStorageKey)!, { storageKey: preparation.inputStorageKey, etag: preparation.inputEtag,
       byteLength: Number(preparation.inputByteLength), sha256: preparation.inputChecksumSha256 });
     expect(input.source).toEqual({ storageKey: f.source.storageKey, etag: '"source"', byteLength: 1000, sha256: "c".repeat(64) });
-    expect(input.document.clipEndSec).toBe(10);
+    // The clip plays 0..10 of a 20 s source, so the proxy window is 0..14.
+    expect(input.window).toEqual({ startMs: 0, endMs: 14_000 });
     expect(await db.workflowRun.findUnique({ where: { id: f.run.id } })).toMatchObject({ attemptId: null, leaseOwner: null, attemptCount: 0 });
     expect(await db.renderGroup.count({ where: { workflowRunId: f.run.id, leaseOwner: { not: null } } })).toBe(0);
     expect(await db.executionAttempt.count({ where: { dispatch: { subjectKind: "clip_preparation", subjectId: preparation.id } } })).toBe(0);
@@ -523,19 +524,20 @@ suite("Clip Preparation authority and publication", () => {
       preview: { storageKey: execution.preview.storageKey }, peaks: { storageKey: execution.peaks.storageKey }, manifest: { storageKey: execution.manifest.storageKey },
     });
     const ready = await f.service.readReadyForGroup(f.references[1]!);
-    expect(ready).toMatchObject({ preparationId: execution.admitted.preparationId, preview: { storageKey: execution.preview.storageKey }, peaks: { storageKey: execution.peaks.storageKey }, result: execution.result });
+    expect(ready).toMatchObject({ preparationId: execution.admitted.preparationId, result: execution.result });
     expect(await db.workflowRun.findUnique({ where: { id: f.run.id } })).toMatchObject({ attemptId: null, leaseOwner: null, attemptCount: 0 });
   });
 
-  test("a frozen export finishes its preparation after a live edit without replacing the newer preview", async () => {
+  test("a frozen export finishes its preparation after a live edit: the proxy publishes only because its window contains the live window", async () => {
     const f = await fixture(true), execution = await native(f);
     await db.clip.update({ where: { id: f.clip.id }, data: { editorRevision: 1, startSec: 1, endSec: 11, previewStorageKey: "projects/newer-preview.mp4", previewStartSec: 1, previewDurationSec: 10 } });
     await execution.send(execution.commit(execution.preview));
     await execution.send(execution.commit(execution.peaks));
     await execution.send(execution.commit(execution.manifest));
     expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "completed", chargedAttempts: 1 });
-    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ editorRevision: 1, previewStorageKey: "projects/newer-preview.mp4", startSec: 1, endSec: 11 });
-    expect(await f.service.readReadyForGroup(f.references[0]!)).toMatchObject({ preview: { storageKey: execution.preview.storageKey }, result: execution.result });
+    // The live trim 1..11 lies inside the proxy window 0..14, so containment (not a document match) lets it replace the stored one.
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ editorRevision: 1, previewStorageKey: execution.preview.storageKey, startSec: 1, endSec: 11 });
+    expect(await f.service.readReadyForGroup(f.references[0]!)).toMatchObject({ result: execution.result });
   });
 
   /** The measured envelope the analysis returns for the fixture's padded window (clip 0..10, 4 s tail pad). */
@@ -558,12 +560,12 @@ suite("Clip Preparation authority and publication", () => {
     await execution.send(execution.commit(execution.peaks));
     expect(await execution.send(execution.commit(execution.manifest))).toMatchObject({ disposition: "committed" });
     expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "completed", chargedAttempts: 1 });
-    // Evidence publishes; the proxy is a cut of the old document, so the preview fields stay empty.
-    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: null, layoutEvidence: layout });
+    // Evidence publishes, and so does the proxy: the edited window 0..12 is inside the proxy's 0..14.
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: execution.preview.storageKey, layoutEvidence: layout });
     // The edited document makes the group unrenderable: the exact revision check still refuses it.
     await expect(f.service.readReadyForGroup(f.references[0]!)).rejects.toMatchObject({ code: "clip_preparation_input_invalid" });
-    // The stored input is written at admission.
-    expect((await db.clipPreparation.findUniqueOrThrow({ where: { id: execution.admitted.preparationId } })).input).toMatchObject({ preparationId: execution.admitted.preparationId, bindingHash: execution.admitted.bindingHash });
+    // The row carries the key's window; the input is rebuilt from live state, never stored on the row.
+    expect(await db.clipPreparation.findUniqueOrThrow({ where: { id: execution.admitted.preparationId } })).toMatchObject({ bindingHash: execution.admitted.bindingHash, windowStartMs: 0, windowEndMs: 14_000 });
   });
 
   test("an edit does not outlive a cancelled run: the preparation is superseded and publishes nothing", async () => {
@@ -597,14 +599,14 @@ suite("Clip Preparation authority and publication", () => {
     expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ layoutEvidence: layout });
   });
 
-  test("the immutable-input trigger freezes the stored input on every update", async () => {
+  test("the immutable-input trigger freezes the window and colour on every update", async () => {
     const f = await fixture(), execution = await native(f);
     const id = execution.admitted.preparationId;
-    await expect(db.$executeRaw`UPDATE "ClipPreparation" SET "input" = '{}'::jsonb WHERE id = ${id}::uuid`).rejects.toThrow("ClipPreparation input is immutable");
-    await expect(db.$executeRaw`UPDATE "ClipPreparation" SET "input" = NULL WHERE id = ${id}::uuid`).rejects.toThrow("ClipPreparation input is immutable");
-    // An update that leaves it alone is still an ordinary update.
+    await expect(db.$executeRaw`UPDATE "ClipPreparation" SET "windowEndMs" = "windowEndMs" + 1 WHERE id = ${id}::uuid`).rejects.toThrow("ClipPreparation input is immutable");
+    await expect(db.$executeRaw`UPDATE "ClipPreparation" SET "audiogramColor" = '#ffffff' WHERE id = ${id}::uuid`).rejects.toThrow("ClipPreparation input is immutable");
+    // An update that leaves them alone is still an ordinary update.
     await db.$executeRaw`UPDATE "ClipPreparation" SET "updatedAt" = now() WHERE id = ${id}::uuid`;
-    expect((await db.clipPreparation.findUniqueOrThrow({ where: { id } })).input).toMatchObject({ preparationId: id });
+    expect(await db.clipPreparation.findUniqueOrThrow({ where: { id } })).toMatchObject({ windowStartMs: 0, windowEndMs: 14_000 });
   });
 
   test("a preparation admitted before the input column existed is superseded by an edit, as before", async () => {
@@ -762,8 +764,8 @@ suite("Clip Preparation authority and publication", () => {
     expect(frozen.workspace.pricingTier).toBe("business");
     expect(frozen.watermark).toBe(true);
     expect(frozen.variants).toHaveLength(1);
-    expect(frozen.preparation.document).toEqual((await decodeClipPreparationInput(f.objects.get((await db.clipPreparation.findUniqueOrThrow({ where: { id: group.preparationId! } })).inputStorageKey)!,
-      await f.service.readReadyForGroup(reference).then(ready => ready!.input))).document);
+    expect(frozen.edit.document.clipEndSec).toBe(10);
+    expect(frozen.preparation).toEqual((await f.service.readReadyForGroup(reference))!.preparation);
     expect((await executionInputRetainUntil(db, group.inputStorageKey!))!.getTime()).toBeGreaterThan(group.operationDeadlineAt!.getTime());
     const writes = f.objects.size;
     expect(await service.prepareExecution(reference)).toEqual(results[0]);
@@ -806,10 +808,9 @@ suite("Clip Preparation authority and publication", () => {
     const execution = await native(f);
     await execution.send(execution.commit(execution.preview)); await execution.send(execution.commit(execution.peaks)); await execution.send(execution.commit(execution.manifest));
     const ready = (await f.service.readReadyForGroup(f.references[0]!))!;
-    const preparation = await decodeClipPreparationInput(f.objects.get(ready.input.storageKey)!, ready.input);
     const keys: string[] = [];
     const snapshot = await createRenderInputSnapshot(db, { pexelsConfigured: false, searchStock: async () => { throw new Error("No stock media"); },
-      object: async key => { keys.push(key); return { storageKey: key, etag: '"audio"', byteLength: 1000 }; } })(f.references[0]!, preparation, ready);
+      object: async key => { keys.push(key); return { storageKey: key, etag: '"audio"', byteLength: 1000 }; } })(f.references[0]!, ready);
     expect(snapshot.assets.audio.map(asset => asset.id).sort()).toEqual([own.id,curated.id].sort());
     expect(keys.sort()).toEqual([own.storageKey,curated.storageKey].sort());
     expect(JSON.stringify(snapshot.assets)).not.toContain(denied.storageKey);
