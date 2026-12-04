@@ -3,6 +3,8 @@ import { brandTemplateSnapshotSchema, brollCuesArraySchema, buildClipCutPlan, cl
 import type { ExecutionDispatchReference } from "@narriflow/validators/execution";
 import type { ClipPreparationInput } from "@narriflow/validators/clip-preparation";
 import { renderAssetObjectSchema, renderExecutionInputSchema, type RenderExecutionInput } from "@narriflow/validators/render-execution";
+import { compositionAssetRef } from "@narriflow/composition-plan";
+import { chooseRenderLayoutEvidence } from "./clip-layout-evidence-choice";
 import { compileBrollSearchRequest, resolveBrollCutaways, type BrollSearch } from "./broll-plan";
 import { documentFontReferences } from "./brand-font-contract";
 import type { ReadyClipPreparation } from "./clip-preparation";
@@ -61,7 +63,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
         audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, deletedAt: null, OR: [{ userId: null, workspaceId: null }, { workspaceId: workspace.id }] } }) : [],
       ]);
       const broll = brollCuesArraySchema.safeParse(stored.brollCues);
-      return { group, project, variants, visuals, fonts, audio, dub, clip: { index: stored.index, title: stored.title, hookText: stored.hookText, category: stored.category, brollCues: broll.success ? broll.data : null } };
+      return { group, project, variants, visuals, fonts, audio, dub, layoutEvidence: stored.layoutEvidence, clip: { index: stored.index, title: stored.title, hookText: stored.hookText, category: stored.category, brollCues: broll.success ? broll.data : null } };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     const { group, project } = metadata;
     const configuration: unknown = JSON.parse(group.exportIdentity);
@@ -95,13 +97,17 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
     const cutPlan = buildClipCutPlan(preparation.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec });
     const duration = cutPlan.isUncut ? timing.durationSec : cutPlan.editedDurationSec;
     const clip = renderExecutionInputSchema.shape.clip.parse(metadata.clip);
+    // An export carries the clip's own evidence as frozen at export time (`stored` is its snapshot), so a render matches the
+    // preview the person approved; the preparation's result only fills in when that evidence does not fully cover the window.
+    const layout = chooseRenderLayoutEvidence({ clipEvidence: metadata.layoutEvidence, prepared: ready.result.layout,
+      window: { startSec: preparation.document.clipStartSec, endSec: preparation.document.clipEndSec }, sourceIdentity: compositionAssetRef("source", preparation.projectId) });
     const request = dependencies.pexelsConfigured && preparation.sourceProbe.video && duration >= 12 && !preparation.document.brollUrl ? compileBrollSearchRequest({
       clipDurationSec: duration, rawCues: clip.brollCues, cutPlan, clipStartSec: timing.startSec, title: clip.title, hookText: clip.hookText, category: clip.category,
       aspects: variants.map(variant => clipAspectRatioFromDb[variant.aspectRatio]) }) : null;
     const resolved = request ? await resolveBrollCutaways(request, dependencies.searchStock) : [];
     return renderExecutionInputSchema.parse({ version: 1, kind: "render_group", groupId: group.id, workflowRunId: group.workflowRunId, workSetGeneration: group.workSetGeneration,
       watermark: configuration[4],
-      preparation, prepared: { preview: ready.preview, result: ready.result }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
+      preparation, prepared: { preview: ready.preview, result: ready.result, layout }, workspace: { id: project.workspaceId, ownerUserId: project.workspace.ownerUserId, pricingTier: resolvePricingTier(project.workspace.pricingTier) },
       captionLanguage: dubInput ? dubInput.language : effectiveCaptionLanguage(project), brandSnapshot: project.brandSnapshot, dub: dubInput, clip, variants,
       assets: { visuals, fonts, audio, logo: logoObject ? { name: "brand_logo", object: logoObject } : null }, autoBroll: { configured: dependencies.pexelsConfigured, request, resolved } });
   };

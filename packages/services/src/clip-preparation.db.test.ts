@@ -674,6 +674,8 @@ suite("Clip Preparation authority and publication", () => {
     expect(attempts[0]).toMatchObject({ owner: null, status: "admitted", inputStorageKey: group.inputStorageKey, inputEtag: group.inputEtag, operationDeadlineAt: group.operationDeadlineAt });
     const frozen = await service.loadInput(attempts[0]!);
     expect(frozen.prepared.result).toEqual(execution.result);
+    // The Clip holds only this preparation's failure (not full coverage), so the capsule carries the preparation's result.
+    expect(frozen.prepared.layout).toEqual(execution.result.layout);
     expect(frozen.workspace.pricingTier).toBe("business");
     expect(frozen.watermark).toBe(true);
     expect(frozen.variants).toHaveLength(1);

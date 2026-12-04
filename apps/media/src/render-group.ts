@@ -46,7 +46,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     transcriptSlice: doc.transcriptSlice, studioEdits: doc.studioEdits, brollUrl: doc.brollUrl, deletedRanges: doc.deletedRanges,
     sceneBlocks: doc.sceneBlocks, censorSegments: doc.censorSegments, mediaMotions: doc.mediaMotions,
     ...(doc.emphasisWords ? { emphasisWords: doc.emphasisWords } : {}),
-    layoutEvidence: input.prepared.result.layout };
+    layoutEvidence: input.prepared.layout };
   const frozen = { sourceStorageKey: source.storageKey, sourceSizeBytes: source.byteLength, sourceDurationSeconds: input.preparation.sourceProbe.durationSec,
     frozenWatermark: input.watermark,
     workspaceOwnerUserId: input.workspace.ownerUserId, workspaceId: input.workspace.id, captionLanguage: input.captionLanguage,

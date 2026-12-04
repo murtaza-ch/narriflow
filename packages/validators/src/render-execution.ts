@@ -3,6 +3,7 @@ import { clipPreparationInputSchema, clipPreparationObjectSchema, clipPreparatio
 import { clipAspectRatioDbSchema, clipCategorySchema, clipRenderResolutionSchema } from "./clip";
 import { brollCuesArraySchema, pexelsOrientationSchema } from "./broll";
 import { pricingTierSchema } from "./pricing";
+import { clipLayoutEvidenceFailureSchema, clipLayoutEvidenceSchema } from "./layout-evidence";
 
 /** A failed variant has a sealed outcome instead of fabricated media bytes. */
 export const renderVariantFailureSchema = z.strictObject({
@@ -55,7 +56,9 @@ export const renderExecutionInputSchema = z.strictObject({
   version: z.literal(1), kind: z.literal("render_group"), groupId: id, workflowRunId: id, workSetGeneration: id,
   watermark: z.boolean(),
   preparation: clipPreparationInputSchema,
-  prepared: z.strictObject({ preview: clipPreparationObjectSchema, result: clipPreparationResultSchema }),
+  /** `layout` is what the renderer reads: the clip's own evidence when it fully covers the window, else `result.layout`. */
+  prepared: z.strictObject({ preview: clipPreparationObjectSchema, result: clipPreparationResultSchema,
+    layout: z.union([clipLayoutEvidenceSchema, clipLayoutEvidenceFailureSchema]).nullable() }),
   workspace: z.strictObject({ id, ownerUserId: id, pricingTier: pricingTierSchema }),
   captionLanguage: z.string().max(80).nullable(), brandSnapshot: z.json().nullable(),
   /** Set for a dub's video export: the narration replaces the source's dialogue. */

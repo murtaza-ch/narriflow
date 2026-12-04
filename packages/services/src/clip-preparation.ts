@@ -15,6 +15,7 @@ import { uuidV5 } from "./uuid-v5";
 import { admitMediaCleanupObligations } from "./media-cleanup";
 import { lockPlannedExecutionObject } from "./execution-object-cleanup";
 import { clipPreparationPreviewWindow, resolveDisplayGeometry } from "./clip-preparation-policy";
+import { shouldPublishLayoutEvidence } from "./clip-layout-evidence-choice";
 import type { ExecutorArtifactCommit, ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { derivePeaksStorageKey } from "./clip-preview-storage";
 import type { ExecutorLiveAuthority } from "./executor-control";
@@ -544,9 +545,15 @@ export class ClipPreparationService {
     let liveDocument = null;
     try { liveDocument = decodeClipEditorDocumentFromStorage(clip, { durationSec: ref.input.sourceProbe.durationSec, wholeSource: clip.wholeSource }); }
     catch { /* A frozen export can finish without replacing corrupt/newer live editor state. */ }
-    if (clip.editorRevision === job.editorRevision && clip.wholeSource === ref.input.wholeSource && clip.llmModel === ref.input.llmModel && liveDocument && digest(liveDocument) === digest(ref.input.document)) {
-      await tx.clip.update({ where: { id: clip.id }, data: { previewStorageKey: ready.preview.storageKey, previewStartSec: result.preview.startSec, previewDurationSec: result.preview.durationSec,
-        layoutEvidence: result.layout === null ? Prisma.DbNull : result.layout as Prisma.InputJsonValue } });
+    // The preview proxy is a cut of this exact document, so it still publishes only on an exact match.
+    const previewMatches = clip.editorRevision === job.editorRevision && clip.wholeSource === ref.input.wholeSource && clip.llmModel === ref.input.llmModel && liveDocument && digest(liveDocument) === digest(ref.input.document);
+    // Layout evidence depends only on source, analysed range and engine, so an edit made while this ran never blocks it:
+    // it publishes when it covers the clip's live window at least as well as what the clip stores.
+    const evidenceMatches = liveDocument !== null && shouldPublishLayoutEvidence({ stored: clip.layoutEvidence, incoming: result.layout, window: { startSec: liveDocument.clipStartSec, endSec: liveDocument.clipEndSec } });
+    if (previewMatches || evidenceMatches) {
+      await tx.clip.update({ where: { id: clip.id }, data: {
+        ...(previewMatches ? { previewStorageKey: ready.preview.storageKey, previewStartSec: result.preview.startSec, previewDurationSec: result.preview.durationSec } : {}),
+        ...(evidenceMatches ? { layoutEvidence: result.layout as Prisma.InputJsonValue } : {}) } });
     }
     const completed = await tx.clipPreparation.update({ where: { id: job.id }, data: { status: "completed", completedAt: clock, executorOwner: null, leaseExpiresAt: null,
       errorCode: null, retryAt: null, result: result as Prisma.InputJsonValue, readyObjects: clipPreparationReadyObjectsSchema.parse({ preview: ready.preview, peaks: ready.peaks, manifest: ready.manifest }) as Prisma.InputJsonValue } });
