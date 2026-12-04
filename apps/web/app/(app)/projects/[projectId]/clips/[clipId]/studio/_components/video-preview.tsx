@@ -44,6 +44,7 @@ import {
 import { useStudio } from "./studio-shell";
 import { fetchAudioPlayback, useAudioApi } from "./tool-panels/audio-library";
 import type { AspectRatio } from "./studio-shell";
+import { BackgroundMenu } from "./layout/background-menu";
 import { LayoutMenu } from "./layout/layout-menu";
 import { PREVIEW_TOOLBAR_MENU, PREVIEW_TOOLBAR_MENU_ITEM, PREVIEW_TOOLBAR_PILL } from "./preview-toolbar";
 import { layoutTrackScenes, type LayoutEvidenceStatus, type LayoutTrack } from "./layout/layout-menu-model";
@@ -1381,6 +1382,8 @@ export function VideoPreview() {
         flexShrink={0}
         position="relative"
       >
+        <BackgroundMenu track={layoutTrack} timeSec={currentTime} backgroundVisible={backgroundActive} />
+
         {/* Aspect ratio menu */}
         <Menu.Root
           onSelect={({ value }) => setAspectRatio(value as AspectRatio)}
