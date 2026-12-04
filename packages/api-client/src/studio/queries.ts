@@ -46,8 +46,8 @@ export function studioQueries(transport: ApiTransport, scope: WorkspaceScope) {
         ...poll,
       }),
 
-    /** The clip's layout evidence; null until Clip Preparation has analysed it. */
-    layoutEvidence: (target: StudioClipTarget) =>
+    /** The clip's layout evidence (null until Clip Preparation has analysed it) and whether a render of it is queued or running. */
+    layout: (target: StudioClipTarget) =>
       queryOptions({
         queryKey: key("layout", target),
         queryFn: async ({ signal }) =>

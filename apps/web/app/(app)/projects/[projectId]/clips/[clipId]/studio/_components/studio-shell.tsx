@@ -93,7 +93,7 @@ import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
 import { keyBelongsToTarget } from "./studio-shortcut-target";
-import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
+import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioLayoutRead, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
 import { DraftRecoveryDialog } from "./draft-recovery-dialog";
@@ -609,6 +609,8 @@ interface StudioFields extends StudioState {
    *  undo/redo history, or autosave body; the composition plan checks its
    *  source and window before choosing layouts from it. */
   layoutEvidence: ClipLayoutEvidenceOutcome | null;
+  /** Whether a render or export of this clip is queued or running: the only thing that can write layout evidence. */
+  layoutPreparing: boolean;
   utterances: TranscriptUtterance[];
   updateParagraphText: (indices: number[], newText: string) => void;
   // The caption row commands name rows by index into `slice`, the transcript they were read from. Each
@@ -871,7 +873,7 @@ interface StudioShellProps {
   fetchSourceUrl?: () => Promise<{ url: string | null }>;
   /** Used while layout evidence is still pending. The client accepts only
    *  evidence matching its live clip window and deleted ranges. */
-  fetchLayoutEvidence?: () => Promise<ClipLayoutEvidenceOutcome | null>;
+  fetchLayout?: () => Promise<StudioLayoutRead>;
   /** Server-seeded brand logo (see studio/page.tsx and `StudioBrandLogo`'s
    *  doc comment), or null/omitted when the project has none. */
   brandLogo?: StudioBrandLogo | null;
@@ -924,7 +926,7 @@ export function StudioShell({
   sourcePurged = false,
   fetchPreviewStatus,
   fetchSourceUrl,
-  fetchLayoutEvidence,
+  fetchLayout,
   brandLogo = null,
   quietRanges: encodedQuietRanges = null,
   layoutEvidence: initialLayoutEvidence = null,
@@ -1040,7 +1042,7 @@ export function StudioShell({
       preview: {
         ...(fetchPreviewStatus ? { fetchProxyStatus: fetchPreviewStatus } : {}),
         ...(fetchSourceUrl ? { fetchSourceUrl } : {}),
-        ...(fetchLayoutEvidence ? { fetchLayoutEvidence } : {}),
+        ...(fetchLayout ? { fetchLayout } : {}),
       },
     },
   );
@@ -1082,6 +1084,7 @@ export function StudioShell({
   const previewStartSec = preview.proxy?.startSec ?? 0;
   const waveformPeaksUrl = preview.waveformPeaksUrl;
   const layoutEvidence = preview.layoutEvidence as ClipLayoutEvidenceOutcome | null;
+  const layoutPreparing = preview.layoutPreparing;
   const activeVideoUrl = preview.activeAsset.url;
   const activeOffsetSec = preview.activeAsset.offsetSec;
   const useOriginalSourceFallback =
@@ -1935,6 +1938,8 @@ export function StudioShell({
         throw new StudioExportRequestError("export_queue_failed");
       }
       setExportState("queued");
+      // The export is queued: the clip now has a render in flight, so its layout read changes from "chosen when exported".
+      studioSession.dispatch({ type: "preview.refresh-layout-evidence" });
       router.push(
         `/projects/${clipInfo.projectId}/clips/${clipInfo.id}/exports/${created.export.id}`,
       );
@@ -2473,7 +2478,7 @@ export function StudioShell({
     previewVideoUrl, previewStartSec, waveformPeaksUrl, useOriginalSourceFallback, setUseOriginalSourceFallback, reloadPlayback,
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
-    brandLogo, quietRanges, layoutEvidence, utterances,
+    brandLogo, quietRanges, layoutEvidence, layoutPreparing, utterances,
     updateParagraphText, editCaptionRow, replaceCaptionWords, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,

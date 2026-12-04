@@ -223,9 +223,9 @@ describe("StudioEditingSession preview eligibility seam", () => {
         runtime,
         preview: {
           fetchProxyStatus: async () => ({ previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null }),
-          fetchLayoutEvidence: async () => {
+          fetchLayout: async () => {
             polls += 1;
-            return null;
+            return { evidence: null, preparing: true };
           },
         },
       }),
@@ -338,7 +338,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
             polls.push(poll);
             return poll.promise;
           },
-          fetchLayoutEvidence: async () => null,
+          fetchLayout: async () => ({ evidence: null, preparing: true }),
         },
       }),
     );
@@ -426,10 +426,10 @@ describe("StudioEditingSession preview eligibility seam", () => {
             previewDurationSec: null,
             waveformPeaksUrl: null,
           }),
-          fetchLayoutEvidence: () => {
+          fetchLayout: () => {
             const poll = deferred<ClipLayoutEvidence | null>();
             polls.push(poll);
-            return poll.promise;
+            return poll.promise.then((evidence) => ({ evidence, preparing: true }));
           },
         },
       }),
@@ -471,10 +471,13 @@ describe("StudioEditingSession preview eligibility seam", () => {
     const flush = async () => {
       for (let tick = 0; tick < 8; tick += 1) await Promise.resolve();
     };
+    /** `layout.preparing` is what the server says about a render or export of the clip being queued or running. */
     async function openSession(
       layoutEvidence: ClipLayoutEvidenceOutcome | null,
-      fetchLayoutEvidence: () => Promise<ClipLayoutEvidenceOutcome | null>,
+      fetchEvidence: () => Promise<ClipLayoutEvidenceOutcome | null>,
     ) {
+      const layout = { preparing: true };
+      const fetchLayout = async () => ({ evidence: await fetchEvidence(), preparing: layout.preparing });
       const cloud = makeDocument();
       const runtime = new ManualRuntime();
       const session = createStudioEditingSession(
@@ -492,10 +495,10 @@ describe("StudioEditingSession preview eligibility seam", () => {
             layoutEvidence,
           },
         },
-        makeDeterministicDependencies(cloud, { runtime, preview: { fetchLayoutEvidence } }),
+        makeDeterministicDependencies(cloud, { runtime, preview: { fetchLayout } }),
       );
       await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
-      return { session, runtime };
+      return { session, runtime, layout };
     }
 
     test("polls at most every 5 s, slows to 30 s after six minutes, and never stops while pending", async () => {
@@ -603,6 +606,53 @@ describe("StudioEditingSession preview eligibility seam", () => {
       await flush();
       expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
       expect(session.getSnapshot().preview.layoutEvidence).toMatchObject({ rangeEndSec: 44 });
+    });
+
+    test("no evidence reads as pending while a render is in flight, unprepared when none is, and flips both ways", async () => {
+      const { session, runtime, layout } = await openSession(null, async () => null);
+      // Before the first read nothing says a render is not coming.
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("pending");
+      expect(session.getSnapshot().preview.layoutPreparing).toBe(true);
+
+      layout.preparing = false;
+      runtime.advance(2_000);
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("unprepared");
+      expect(session.getSnapshot().preview.layoutPreparing).toBe(false);
+
+      // An export starts: the Studio re-reads once, and the clip is pending again.
+      layout.preparing = true;
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("pending");
+    });
+
+    test("unprepared, then an export starts, then it settles into available", async () => {
+      let evidence: ClipLayoutEvidenceOutcome | null = null;
+      const { session, runtime, layout } = await openSession(null, async () => evidence);
+      layout.preparing = false;
+      runtime.advance(2_000);
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("unprepared");
+
+      layout.preparing = true;
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("pending");
+
+      evidence = makeLayoutEvidence();
+      layout.preparing = false;
+      session.dispatch({ type: "preview.refresh-layout-evidence" });
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("available");
+    });
+
+    test("a typed failure is failed whether or not anything is in flight", async () => {
+      const { session, runtime, layout } = await openSession(null, async () => failure());
+      layout.preparing = false;
+      runtime.advance(2_000);
+      await flush();
+      expect(session.getSnapshot().preview.layoutEvidenceStatus).toBe("failed");
     });
 
     test("a settle during a read reads once more, so the result cannot predate it", async () => {

@@ -35,8 +35,12 @@ export interface LayoutTrackScene {
   readonly editRange: { readonly startSec: number; readonly endSec: number } | null;
 }
 
-/** Whether layouts were chosen from evidence: `failed` is a typed analysis failure. It follows the data, never a clock. */
-export type LayoutEvidenceStatus = "pending" | "available" | "failed";
+/**
+ * Whether layouts were chosen from evidence. It follows the data, never a clock: `pending` has no evidence and a
+ * render or export of the clip is queued or running, `unprepared` has none and nothing is coming until the clip is
+ * exported, `failed` is a typed analysis failure.
+ */
+export type LayoutEvidenceStatus = "pending" | "unprepared" | "available" | "failed";
 
 /** The preview target's layout scenes, as the preview reports them to the Studio. */
 export interface LayoutTrack {
@@ -112,12 +116,13 @@ export function layoutTrackEqual(left: LayoutTrack | null, right: LayoutTrack | 
 const LAYOUT_FAILURE_NOTICES: ReadonlySet<string> = new Set(["layout_analysis_unavailable", "layout_detection_unavailable"]);
 
 /**
- * The track's evidence status from the plan's notice codes: "analyzing" is pending, only the typed failures are
- * failed, and everything else, partial coverage included, is available. Partial coverage keeps the picker on every
- * covered scene, since each has measured layouts.
+ * The track's evidence status from the plan's notice codes and whether a render or export of the clip is queued or
+ * running: "analyzing" is pending while something is in flight and unprepared when nothing is (the plan is the same
+ * either way), only the typed failures are failed, and everything else, partial coverage included, is available.
+ * Partial coverage keeps the picker on every covered scene, since each has measured layouts.
  */
-export function layoutEvidenceStatusFromNotices(noticeCodes: readonly string[]): LayoutEvidenceStatus {
-  if (noticeCodes.includes("layout_analyzing")) return "pending";
+export function layoutEvidenceStatusFromNotices(noticeCodes: readonly string[], preparing: boolean): LayoutEvidenceStatus {
+  if (noticeCodes.includes("layout_analyzing")) return preparing ? "pending" : "unprepared";
   return noticeCodes.some((code) => LAYOUT_FAILURE_NOTICES.has(code)) ? "failed" : "available";
 }
 
@@ -136,6 +141,8 @@ export const LAYOUT_STATE_COPY = {
   /** The lane label while evidence is pending. */
   analyzingLabel: "Analyzing…",
   analyzing: "Finding the best layout for each scene. You can pick one once this finishes.",
+  /** No evidence and no render or export queued: the layouts are chosen when the clip is exported. */
+  unprepared: "Layouts are chosen when this clip is exported.",
   uncovered: "Layouts for this part are chosen when you export.",
   failed: "Layout analysis isn't available for this clip. Pick Fill or Fit for each scene.",
 } as const;
@@ -181,6 +188,7 @@ export function canSelectSceneTiles(scene: LayoutTrackScene | null, evidenceStat
 /** What the Current layout group says in place of its list when `canChangeSceneLayout` is false. */
 export function currentLayoutNote(evidenceStatus: LayoutEvidenceStatus, scene?: LayoutTrackScene | null): string {
   if (evidenceStatus === "pending") return LAYOUT_STATE_COPY.analyzing;
+  if (evidenceStatus === "unprepared") return LAYOUT_STATE_COPY.unprepared;
   if (scene?.layout?.uncovered) return LAYOUT_STATE_COPY.uncovered;
   if (evidenceStatus === "failed") return LAYOUT_STATE_COPY.failed;
   return "Move the playhead onto your video to change its layout.";

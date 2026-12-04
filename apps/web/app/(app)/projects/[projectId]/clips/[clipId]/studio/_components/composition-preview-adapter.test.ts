@@ -524,6 +524,19 @@ describe("composition preview adapter", () => {
         },
       }),
     ).toBe("9:16 · Finding the best layout for each scene. You can pick one once this finishes.");
+    // The same notice, with no render or export queued or running, says when the layouts are chosen.
+    expect(
+      compositionNoticeText("layout_analyzing", {
+        layoutPreparing: false,
+        notice: {
+          code: "layout_analyzing",
+          fidelity: "pending",
+          targetId: "9:16",
+          sceneId: null,
+          userActionPossible: false,
+        },
+      }),
+    ).toBe("9:16 · Layouts are chosen when this clip is exported.");
     expect(
       compositionNoticeText("layout_partial_coverage", {
         notice: {

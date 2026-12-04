@@ -321,6 +321,12 @@ export interface StudioProxyStatus {
   waveformPeaksUrl: string | null;
 }
 
+/** One read of the clip's layout: its evidence, and whether a render of it is queued or running. */
+export interface StudioLayoutRead {
+  evidence: ClipLayoutEvidenceOutcome | null;
+  preparing: boolean;
+}
+
 export interface StudioPreviewSeed {
   sourceUrl: string | null;
   sourcePurged: boolean;
@@ -337,7 +343,10 @@ export interface StudioPreviewSnapshot {
   proxy: DeepReadonly<StudioProxyDescriptor> | null;
   waveformPeaksUrl: string | null;
   layoutEvidence: DeepReadonly<ClipLayoutEvidenceOutcome> | null;
-  layoutEvidenceStatus: "available" | "pending" | "failed";
+  /** Pending while a render of the clip is queued or running; unprepared when no evidence and none is coming. */
+  layoutEvidenceStatus: "available" | "pending" | "unprepared" | "failed";
+  /** Whether a render or export of the clip is queued or running, as of the last read. True until the first read. */
+  layoutPreparing: boolean;
   motion: DeepReadonly<StudioMotionPreview> | null;
   activeAsset:
     | { kind: "proxy"; url: string; offsetSec: number }
@@ -501,7 +510,7 @@ export interface StudioSessionDependencies {
   preview?: {
     fetchProxyStatus?(): Promise<StudioProxyStatus>;
     fetchSourceUrl?(): Promise<{ url: string | null }>;
-    fetchLayoutEvidence?(): Promise<ClipLayoutEvidenceOutcome | null>;
+    fetchLayout?(): Promise<StudioLayoutRead>;
   };
   media?: StudioMediaAdapter;
   runtime: {
@@ -584,6 +593,7 @@ export function studioPreviewSnapshotsEqual(
     left.waveformPeaksUrl === right.waveformPeaksUrl &&
     left.layoutEvidence === right.layoutEvidence &&
     left.layoutEvidenceStatus === right.layoutEvidenceStatus &&
+    left.layoutPreparing === right.layoutPreparing &&
     left.motion === right.motion &&
     left.activeAsset.kind === right.activeAsset.kind &&
     left.activeAsset.url === right.activeAsset.url &&
@@ -698,6 +708,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private readonly layoutEvidenceSourceIdentity: string | null;
   private retainedProxy: StudioProxyDescriptor | null;
   private retainedLayoutEvidence: ClipLayoutEvidenceOutcome | null;
+  /** Whether a render of the clip is queued or running. Unknown until the first read, which reads as true. */
+  private layoutPreparing = true;
   private replacementSourceFallback = false;
   private manualSourceFallback = false;
   private proxyPollTimer: number | null = null;
@@ -1996,7 +2008,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         ? "available"
         : layoutEvidence && isClipLayoutEvidenceFailure(layoutEvidence)
           ? "failed"
-          : "pending",
+          : this.layoutPreparing
+            ? "pending"
+            : "unprepared",
+      layoutPreparing: this.layoutPreparing,
       motion: this.motionPreview,
       activeAsset,
     });
@@ -2606,7 +2621,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         ),
     );
     const shouldPoll =
-      Boolean(dependencies?.preview?.fetchLayoutEvidence) &&
+      Boolean(dependencies?.preview?.fetchLayout) &&
       this.projection.status === "ready" &&
       !layoutEvidenceIsSettled;
     if (!shouldPoll) {
@@ -2644,7 +2659,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
 
   /** One read of the clip's layout evidence now, however the poll stands; a read already in flight is read again after. */
   private requestLayoutEvidenceRead(): void {
-    if (!this.dependencies?.preview?.fetchLayoutEvidence) return;
+    if (!this.dependencies?.preview?.fetchLayout) return;
     if (this.layoutEvidenceFetching) {
       this.layoutEvidenceRefetchQueued = true;
       return;
@@ -2654,18 +2669,23 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
 
   private async readLayoutEvidence(): Promise<void> {
     const dependencies = this.dependencies;
-    if (!dependencies?.preview?.fetchLayoutEvidence) return;
+    if (!dependencies?.preview?.fetchLayout) return;
     const expectedSessionGeneration = this.sessionGeneration;
     this.layoutEvidenceFetching = true;
     let outcome: ClipLayoutEvidenceOutcome | null = null;
+    let preparing: boolean | null = null;
     try {
-      outcome = await dependencies.preview.fetchLayoutEvidence();
+      ({ evidence: outcome, preparing } = await dependencies.preview.fetchLayout());
     } catch {
       // Readiness is eventually consistent; a later poll or settle may succeed.
     }
     if (this.sessionGeneration !== expectedSessionGeneration) return;
     this.layoutEvidenceFetching = false;
-    const changed = this.adoptLayoutEvidence(outcome);
+    let changed = this.adoptLayoutEvidence(outcome);
+    if (preparing !== null && preparing !== this.layoutPreparing) {
+      this.layoutPreparing = preparing;
+      changed = true;
+    }
     if (this.layoutEvidenceRefetchQueued) {
       this.layoutEvidenceRefetchQueued = false;
       if (changed) this.publish();

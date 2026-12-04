@@ -35,7 +35,7 @@ export interface StudioRouteDeps {
     | "getClipSnapshot"
     | "getClipPreviewSource"
     | "getClipEditorDocument"
-    | "getClipLayoutEvidence"
+    | "getClipLayout"
     | "updateClipTitle"
   >;
   clipEditorDocumentPersistence: Pick<typeof clipEditorDocumentPersistence, "mutateDocument">;
@@ -129,17 +129,15 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
       },
     )
 
-    // The clip's layout evidence from Clip Preparation: a lightweight
-    // single-column read the Studio polls while the clip is being analysed.
+    // The clip's layout evidence from Clip Preparation, and whether a render of
+    // the clip is queued or running: a lightweight read the Studio polls while
+    // the clip has no evidence.
     .get(
       "/projects/:id/clips/:clipId/layout",
       uuidParams("id", "clipId"),
       async (c) => {
         const { id, clipId } = c.req.valid("param");
-        return c.json(
-          { evidence: await clipService.getClipLayoutEvidence(getActor(c), id, clipId) },
-          200,
-        );
+        return c.json(await clipService.getClipLayout(getActor(c), id, clipId), 200);
       },
     )
 

@@ -222,7 +222,7 @@ describe("Current layout without usable evidence", () => {
   test("pending and uncovered scenes offer no picker and no tile selection", () => {
     const covered = trackScene(0, 10);
     const gap = { ...covered, layout: { ...covered.layout!, uncovered: true as const } };
-    for (const status of ["pending"] as const) {
+    for (const status of ["pending", "unprepared"] as const) {
       expect(sceneLayoutChoices(covered, status, "9:16")).toEqual([]);
       expect(canSelectSceneTiles(covered, status)).toBe(false);
       expect(applySceneLayout(defaultStudioLayout(), "9:16", covered, "fit", "pin", status)).toBeNull();
@@ -465,7 +465,7 @@ describe("evidence status from the plan's notices", () => {
       deletedRanges: [],
     });
   // The clip plays 0..10 but the evidence analysed 0..6: two people over the measured part, a gap after.
-  const plan = (layout: StudioLayout, evidence: "partial" | "analysis_unavailable" | "detection_unavailable") => {
+  const plan = (layout: StudioLayout, evidence: "partial" | "missing" | "analysis_unavailable" | "detection_unavailable") => {
     const document = documentWith(layout);
     const measured = layoutEvidenceFixture({
       sourceIdentity: SOURCE.identity,
@@ -476,14 +476,14 @@ describe("evidence status from the plan's notices", () => {
     const result = planClipComposition({
       document,
       source: SOURCE,
-      evidence: { layout: evidence === "partial" ? measured : { ...measured, state: "failed", reason: evidence } as never },
+      evidence: { layout: evidence === "partial" ? measured : evidence === "missing" ? null : ({ ...measured, state: "failed", reason: evidence } as never) },
       assets: { backgroundImage: { state: "missing" } },
       targets: [TARGET],
     });
     if (result.status === "invalid") throw new Error(result.error.code);
     return result.plan;
   };
-  const statusOf = (notices: readonly { code: string }[]) => layoutEvidenceStatusFromNotices(notices.map((notice) => notice.code));
+  const statusOf = (notices: readonly { code: string }[]) => layoutEvidenceStatusFromNotices(notices.map((notice) => notice.code), true);
 
   test("a partial clip stays available: a covered scene can be pinned, the gap scene shows only its note", () => {
     const planned = plan(defaultStudioLayout(), "partial");
@@ -547,13 +547,36 @@ describe("evidence status from the plan's notices", () => {
     expect(currentLayoutNote("failed")).toBe(LAYOUT_STATE_COPY.failed);
   });
 
-  test("the status mapping: analyzing is pending, a typed failure is failed, anything else is available", () => {
-    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"])).toBe("pending");
-    expect(layoutEvidenceStatusFromNotices([])).toBe("available");
-    expect(layoutEvidenceStatusFromNotices(["background_image_pending"])).toBe("available");
-    expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage"])).toBe("available");
-    expect(layoutEvidenceStatusFromNotices(["layout_analysis_unavailable"])).toBe("failed");
-    expect(layoutEvidenceStatusFromNotices(["layout_detection_unavailable"])).toBe("failed");
-    expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage", "layout_analysis_unavailable"])).toBe("failed");
+  test("the status mapping: evidence present or missing, crossed with a render in flight or not", () => {
+    for (const preparing of [true, false]) {
+      // Evidence present (no analyzing notice), however the render state stands.
+      expect(layoutEvidenceStatusFromNotices([], preparing)).toBe("available");
+      expect(layoutEvidenceStatusFromNotices(["background_image_pending"], preparing)).toBe("available");
+      expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage"], preparing)).toBe("available");
+      expect(layoutEvidenceStatusFromNotices(["layout_analysis_unavailable"], preparing)).toBe("failed");
+      expect(layoutEvidenceStatusFromNotices(["layout_detection_unavailable"], preparing)).toBe("failed");
+      expect(layoutEvidenceStatusFromNotices(["layout_partial_coverage", "layout_analysis_unavailable"], preparing)).toBe("failed");
+    }
+    // Evidence missing: pending while something is in flight, a distinct state when nothing is.
+    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], true)).toBe("pending");
+    expect(layoutEvidenceStatusFromNotices(["layout_analyzing"], false)).toBe("unprepared");
+  });
+
+  test("pending and unprepared plan the same and offer no picker, tiles or crop; only the copy differs", () => {
+    const planned = plan(defaultStudioLayout(), "missing");
+    expect(planned.notices.map((notice) => notice.code)).toEqual(["layout_analyzing"]);
+    const track = layoutTrackScenes(planned.targets[0]!.scenes);
+    const scene = layoutSceneAt(track, 1)!;
+    for (const status of ["pending", "unprepared"] as const) {
+      expect(sceneLayoutChoices(scene, status, "9:16")).toEqual([]);
+      expect(canChangeSceneLayout(scene, status, "9:16")).toBe(false);
+      expect(canSelectSceneTiles(scene, status)).toBe(false);
+      for (const kind of ["fill", "fit", "split"] as const) expect(applySceneLayout(defaultStudioLayout(), "9:16", scene, kind, "pin", status)).toBeNull();
+    }
+    expect(currentLayoutNote("pending", scene)).toBe(LAYOUT_STATE_COPY.analyzing);
+    expect(currentLayoutNote("unprepared", scene)).toBe(LAYOUT_STATE_COPY.unprepared);
+    expect(LAYOUT_STATE_COPY.unprepared).toBe("Layouts are chosen when this clip is exported.");
+    expect(layoutTriggerLabel(scene, "pending")).toBe("Layout: Analyzing…");
+    expect(layoutTriggerLabel(scene, "unprepared")).toMatch(/^Layout: (Fill|Fit)$/);
   });
 });

@@ -287,9 +287,15 @@ function compositionNoticeAction(code: string): string {
 
 export function compositionNoticeText(
   code: string | null | undefined,
-  context?: { notice: CompositionNotice },
+  context?: { notice: CompositionNotice; layoutPreparing?: boolean },
 ): string | null {
-  const detail = code ? COMPOSITION_NOTICE_COPY[code] ?? null : null;
+  // The plan says only that there is no evidence; whether anything is coming is the clip's render state.
+  const detail =
+    code === "layout_analyzing" && context?.layoutPreparing === false
+      ? LAYOUT_STATE_COPY.unprepared
+      : code
+        ? COMPOSITION_NOTICE_COPY[code] ?? null
+        : null;
   if (!detail || !context) return detail;
   const scope = context.notice.sceneId
     ? `${context.notice.targetId}, scene ${context.notice.sceneId}`
@@ -302,15 +308,17 @@ export function compositionNoticeText(
 
 export function compositionNoticeTexts(
   notices: readonly CompositionNotice[],
+  layoutPreparing?: boolean,
 ): string[] {
-  return compositionNoticeEntries(notices).map((entry) => entry.text);
+  return compositionNoticeEntries(notices, layoutPreparing).map((entry) => entry.text);
 }
 
 export function compositionNoticeEntries(
   notices: readonly CompositionNotice[],
+  layoutPreparing?: boolean,
 ): Array<{ key: string; text: string }> {
   return notices.flatMap((notice) => {
-    const text = compositionNoticeText(notice.code, { notice });
+    const text = compositionNoticeText(notice.code, { notice, layoutPreparing });
     return text
       ? [
           {

@@ -155,7 +155,7 @@ function StudioData({
         sourcePurged={seed.source.purged}
         fetchPreviewStatus={pollers.fetchPreviewStatus}
         fetchSourceUrl={pollers.fetchSourceUrl}
-        fetchLayoutEvidence={pollers.fetchLayoutEvidence}
+        fetchLayout={pollers.fetchLayout}
         brandLogo={seed.brandLogo}
         quietRanges={seed.quietRanges}
         // Clip Preparation's layout evidence rides alongside the document as a

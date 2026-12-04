@@ -177,7 +177,7 @@ export function studioPollers(api: StudioApi, target: ClipTarget) {
       });
       return { url: "url" in grant ? grant.url : null };
     },
-    fetchLayoutEvidence: async () => (await queryClient.fetchQuery(queries.layoutEvidence(target))).evidence,
+    fetchLayout: async () => queryClient.fetchQuery(queries.layout(target)),
   };
 }
 

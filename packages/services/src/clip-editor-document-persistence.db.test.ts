@@ -149,7 +149,7 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     const unknownEvidence = { version: 99, engine: "scene-evidence-v99" };
     await prisma.clip.update({ where: { id: f.clip.id }, data: { layoutEvidence: unknownEvidence } });
 
-    expect(await clipService.getClipLayoutEvidence(fixtureActorScope(f), f.project.id, f.clip.id)).toBeNull();
+    expect(await clipService.getClipLayout(fixtureActorScope(f), f.project.id, f.clip.id)).toEqual({ evidence: null, preparing: false });
     const stored = await prisma.clip.findUniqueOrThrow({ where: { id: f.clip.id } });
     expect(stored.layoutEvidence).toEqual(unknownEvidence);
   }));

@@ -7,6 +7,7 @@ import { flushWorkspaceEvents } from "./workspace-event";
 import { flushProjectProgressDrains } from "./progress-outbox";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
 import { exportWithHistoryWhere } from "./clip-history";
+import { clipLayoutInFlight } from "./clip-layout-in-flight";
 import { assertExecutionAdmissionOpen, requireExecutionAdmissionOpen } from "./execution-admission";
 
 export { motionRenderAnalyticsMetadata, type MotionRenderAnalyticsMetadata } from "./motion-render-analytics";
@@ -2618,14 +2619,14 @@ export class ClipService {
     };
   }
 
-  /** Lightweight readiness read for the Studio's short-lived poll while a
-   * clip prepares. Keep this separate from getClipEditorDocument: transcripts
-   * and editor JSON can be large, while the poll needs one derived column. */
-  async getClipLayoutEvidence(
+  /** Lightweight readiness read for the Studio's poll while a clip prepares. Keep this separate from
+   * getClipEditorDocument: transcripts and editor JSON can be large, while the poll needs one derived column and
+   * whether a render of the clip is queued or running (the only thing that can write it). */
+  async getClipLayout(
     scope: ActorScope,
     projectId: string,
     clipId: string,
-  ): Promise<ClipLayoutEvidenceOutcome | null> {
+  ): Promise<{ evidence: ClipLayoutEvidenceOutcome | null; preparing: boolean }> {
     await this.authorizeActor(scope, "content.view");
     const prisma = requirePrisma();
     const clip = await prisma.clip.findFirst({
@@ -2633,7 +2634,7 @@ export class ClipService {
       select: { layoutEvidence: true },
     });
     if (!clip) throw new ClipActionError("clip_not_found");
-    return parseClipLayoutEvidence(clip.layoutEvidence);
+    return { evidence: parseClipLayoutEvidence(clip.layoutEvidence), preparing: await clipLayoutInFlight(prisma, clipId) };
   }
 }
 

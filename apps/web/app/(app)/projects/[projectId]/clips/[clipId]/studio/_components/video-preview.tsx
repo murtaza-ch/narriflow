@@ -342,10 +342,11 @@ export function VideoPreview() {
     duration,
     brandLogo,
     layoutEvidence,
+    layoutPreparing,
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -918,6 +919,7 @@ export function VideoPreview() {
   // analysed yet, a degraded one means analysis failed.
   const layoutEvidenceState: LayoutEvidenceStatus = layoutEvidenceStatusFromNotices(
     compositionPreview?.notices.map((notice) => notice.code) ?? [],
+    layoutPreparing,
   );
   const layoutSceneTrack = useMemo(() => {
     if (!compositionPlanResult || compositionPlanResult.status === "invalid") return null;
@@ -1035,7 +1037,7 @@ export function VideoPreview() {
     ? null
     : compositionPlanResult?.plan.source ?? null;
   const compositionNoticeItems = compositionPreview
-    ? compositionNoticeEntries(compositionPreview.notices)
+    ? compositionNoticeEntries(compositionPreview.notices, layoutPreparing)
     : [];
   const compositionInvalidTextValue =
     compositionPlanResult?.status === "invalid"

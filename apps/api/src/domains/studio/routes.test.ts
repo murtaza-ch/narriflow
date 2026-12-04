@@ -131,7 +131,7 @@ function harness(
         previewDurationSec: null,
         waveformPeaksUrl: null,
       }),
-      getClipLayoutEvidence: async () => null,
+      getClipLayout: async () => ({ evidence: null, preparing: false }),
     },
     clipEditorDocumentPersistence: {
       mutateDocument: async (input: unknown) => {
@@ -580,7 +580,7 @@ describe("Studio bootstrap", () => {
 describe("Studio polls and censor controls", () => {
   test("the layout poll names its payload and preview-source returns the readiness facts", async () => {
     const { request } = harness();
-    expect(await (await request(`${clipPath}/layout`)).json()).toEqual({ evidence: null });
+    expect(await (await request(`${clipPath}/layout`)).json()).toEqual({ evidence: null, preparing: false });
     expect(await (await request(`${clipPath}/preview-source`)).json()).toMatchObject({
       previewUrl: null,
       waveformPeaksUrl: null,
