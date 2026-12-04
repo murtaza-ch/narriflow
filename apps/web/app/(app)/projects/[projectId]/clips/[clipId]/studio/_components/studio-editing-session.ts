@@ -646,7 +646,7 @@ function documentWindowFingerprint(
   audioOnly = false,
 ): StudioDocumentWindowFingerprint {
   const window = `${document.clipStartSec.toFixed(3)}:${document.clipEndSec.toFixed(3)}`;
-  return audioOnly && document.captionPreset ? `${window}:${document.captionPreset.highlightColor.toLowerCase()}` : window;
+  return audioOnly && document.captionPreset ? `${window}:${document.captionPreset.highlightColor}` : window;
 }
 
 function playbackInputFingerprint(

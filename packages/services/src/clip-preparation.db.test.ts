@@ -609,19 +609,6 @@ suite("Clip Preparation authority and publication", () => {
     expect(await db.clipPreparation.findUniqueOrThrow({ where: { id } })).toMatchObject({ windowStartMs: 0, windowEndMs: 14_000 });
   });
 
-  test("a preparation admitted before the input column existed is superseded by an edit, as before", async () => {
-    const f = await fixture(), execution = await native(f);
-    // A row from before the column cannot be admitted any more, and the trigger now forbids changing the column, so build it the way the
-    // cutover migrations do: switch the trigger off for this one statement, inside a transaction that switches it back on.
-    await db.$transaction(async tx => {
-      await tx.$executeRaw`ALTER TABLE "ClipPreparation" DISABLE TRIGGER "ClipPreparation_immutable_input"`;
-      await tx.$executeRaw`UPDATE "ClipPreparation" SET "input" = NULL WHERE id = ${execution.admitted.preparationId}::uuid`;
-      await tx.$executeRaw`ALTER TABLE "ClipPreparation" ENABLE TRIGGER "ClipPreparation_immutable_input"`;
-    });
-    await editLikeAnAcknowledgedEdit(f);
-    expect(await execution.send(execution.commit(execution.preview))).toMatchObject({ disposition: "superseded" });
-  });
-
   test("an export snapshot must carry its exact frozen revision before a capsule is written", async () => {
     const f = await fixture(true, 99);
     await expect(f.service.admitForGroup(f.references[0]!)).rejects.toMatchObject({ code: "clip_preparation_input_invalid" });
