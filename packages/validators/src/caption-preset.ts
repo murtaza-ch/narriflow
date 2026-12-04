@@ -313,7 +313,8 @@ function namedPreset<const Id extends CaptionCatalogPresetId>(
   name: string,
   group: CaptionPresetGroup,
   preset: CaptionPresetInput,
-) {
+): { id: Id; name: string; group: CaptionPresetGroup; preset: CaptionPreset } {
+  // The named return type keeps the catalog's emitted declaration small (TS7056).
   return { id, name, group, preset: captionPresetSchema.parse(preset) };
 }
 
