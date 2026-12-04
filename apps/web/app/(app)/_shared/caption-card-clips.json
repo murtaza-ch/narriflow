@@ -310,8 +310,8 @@
       ]
     },
     "handheld": {
-      "hash": "5727751f776e349c807778e60025ddfd93546dbd9a079bd46b044bc6add1ea07",
-      "assetHash": "5b67054706a3d249cfba7066df29276bb43358e9b945b3d2c2d2ce9f38dbade2",
+      "hash": "0d906de591050c42f75fe68d4290d2c9358b51e658ffc72fddbd52907dd242be",
+      "assetHash": "630ae54887aac2aa7105a9778b6a3d661775dfbf272ab055f293b4adbcaaa2ed",
       "faces": [
         "Pixelify Sans Bold",
         "Silkscreen Bold"
@@ -368,8 +368,8 @@
       ]
     },
     "index": {
-      "hash": "7019785c14b2ec0495f65b1b906e77976bdb08be2e83dfde49eb0b201fa17c90",
-      "assetHash": "58510e7d9a072c787191783cb7038b11af8457bbc2748970ecc2d0c5172def6a",
+      "hash": "710aa8778692781eeb6ad28f8675920afdde37476877a9d7fc0079dfcd4c1076",
+      "assetHash": "445b803a7062be22188bc31a9c863058fa0ad20c8e33c4121700b8d226056265",
       "faces": [
         "Inter",
         "Inter SemiBold",
@@ -579,8 +579,8 @@
       ]
     },
     "receipt": {
-      "hash": "bfe9851f2e18041a36bea022eb3347cecf1bbad5dc9841cf162f2908c1e13421",
-      "assetHash": "8c2a4bc89ac6125945475f3766243562867377b10af3886db0b4735527f096c3",
+      "hash": "5c5941b6035817f7be19794c6b1c6b42aece2368a0266d0d91babccad8329313",
+      "assetHash": "b87f7a03d9e4dd440b07e111522fb8dbc1c7706a6e264ce25f9767aff40ba5d8",
       "faces": [
         "Space Mono Bold"
       ]
