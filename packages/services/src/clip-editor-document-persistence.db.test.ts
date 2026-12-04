@@ -144,18 +144,14 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     expect((await prisma.clip.findUniqueOrThrow({ where: { id: f.clip.id } })).editorRevision).toBe(saved.revision);
   }));
 
-  test("unknown automatic layout evidence fails closed without upgrading its stored facts", scopedDatabase.bind(async () => {
+  test("unknown layout evidence reads as not analysed without changing its stored facts", scopedDatabase.bind(async () => {
     const f = await fixture();
-    const unknownEvidence = { version: 99, engine: "shot-layout-v99" };
-    await prisma.clip.update({
-      where: { id: f.clip.id },
-      data: { autoLayoutStatus: "completed", autoLayoutAnalysis: unknownEvidence },
-    });
+    const unknownEvidence = { version: 99, engine: "scene-evidence-v99" };
+    await prisma.clip.update({ where: { id: f.clip.id }, data: { layoutEvidence: unknownEvidence } });
 
-    await expect(clipService.getClipAutoLayoutAnalysis(fixtureActorScope(f), f.project.id, f.clip.id)).rejects.toMatchObject({ code: "unsupported_clip_composition_evidence_version" });
+    expect(await clipService.getClipLayoutEvidence(fixtureActorScope(f), f.project.id, f.clip.id)).toBeNull();
     const stored = await prisma.clip.findUniqueOrThrow({ where: { id: f.clip.id } });
-    expect(stored.autoLayoutStatus).toBe("completed");
-    expect(stored.autoLayoutAnalysis).toEqual(unknownEvidence);
+    expect(stored.layoutEvidence).toEqual(unknownEvidence);
   }));
 
   test("document, revision, original, render retirement, and cleanup commit together", scopedDatabase.bind(async () => {
@@ -163,12 +159,12 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     const persistence = createClipEditorDocumentPersistence({ authorize: (scope, capability) => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
       store: prismaClipEditorDocumentStore,
     });
-    const sceneLayouts = [
-      { id: "opening-layout", aspectRatio: "9:16" as const, startSec: 0, endSec: 2, preset: "fit" as const },
-      { id: "closing-layout", aspectRatio: "9:16" as const, startSec: 2, endSec: 4, preset: "screen-top-two-circle" as const },
+    const sceneEdits = [
+      { id: "opening-layout", aspectRatio: "9:16" as const, startSec: 0, endSec: 2, layout: "fit" as const },
+      { id: "closing-layout", aspectRatio: "9:16" as const, startSec: 2, endSec: 4, layout: "split" as const },
     ];
     const next = editorDocument({
-      studioEdits: studioEditsSchema.parse({ sceneLayouts }),
+      studioEdits: studioEditsSchema.parse({ layout: { scenes: sceneEdits } }),
     });
     const result = await persistence.mutateDocument({
       ...fixtureActorScope(f),
@@ -186,13 +182,13 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     expect(clip.editorRevision).toBe(1);
     expect(editorDocumentSchema.parse(clip.editorOriginal)).toEqual(f.document);
     expect(clip.brollUrl).toBe(next.brollUrl);
-    expect(studioEditsSchema.parse(clip.studioEdits).sceneLayouts).toEqual(sceneLayouts);
+    expect(studioEditsSchema.parse(clip.studioEdits).layout.scenes).toEqual(sceneEdits);
     const reopened = await persistence.readDocument({
       ...fixtureActorScope(f),
       projectId: f.project.id,
       clipId: f.clip.id,
     });
-    expect(reopened.document.studioEdits.sceneLayouts).toEqual(sceneLayouts);
+    expect(reopened.document.studioEdits.layout.scenes).toEqual(sceneEdits);
     expect(mutableRenderCount).toBe(0);
     expect(obligations.map((item) => item.cleanupClass)).toEqual(["mutable_render"]);
     expect(obligations.map((item) => item.origin)).toEqual([
@@ -361,9 +357,7 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     expect(clips[1]).toMatchObject({
       brollUrl: secondDocument.brollUrl,
       previewStorageKey: `projects/${f.project.id}/clips/preview-1.mp4`,
-      layoutAnalysis: { version: 1 },
-      autoLayoutAnalysis: { version: 1 },
-      splitLayoutAnalysis: { version: 1 },
+      layoutEvidence: { version: 1 },
     });
     expect(studioEditsSchema.parse(clips[1]!.studioEdits).sourceAudio.volume).toBe(64);
     expect(renderCount).toBe(0);
@@ -467,9 +461,7 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
         previewStorageKey: `projects/${f.project.id}/clips/rebuilt-preview.mp4`,
         previewStartSec: 8,
         previewDurationSec: 28,
-        layoutAnalysis: { version: 1 },
-        autoLayoutAnalysis: { version: 1 },
-        splitLayoutAnalysis: { version: 1 },
+        layoutEvidence: { version: 1 },
       },
     });
     await prisma.clipRender.create({
@@ -510,9 +502,7 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
       startSec: f.document.clipStartSec,
       endSec: f.document.clipEndSec,
       previewStorageKey: null,
-      layoutAnalysis: null,
-      autoLayoutAnalysis: null,
-      splitLayoutAnalysis: null,
+      layoutEvidence: null,
     });
     expect(mutableRenders).toBe(0);
     expect(cleanupCount).toBe(beforeRetry);

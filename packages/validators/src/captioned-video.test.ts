@@ -77,10 +77,14 @@ describe("captioned video settings", () => {
   });
 
   test("each framing is expressed as Studio edits the composition plan already renders", () => {
-    expect(studioEditsSchema.parse(captionedVideoFramingEdits("fit")).background).toEqual({ mode: "color", color: null, imageUrl: null });
-    expect(studioEditsSchema.parse(captionedVideoFramingEdits("fit")).framing.mode).toBe("auto");
-    expect(studioEditsSchema.parse(captionedVideoFramingEdits("center")).framing.mode).toBe("center");
-    expect(studioEditsSchema.parse(captionedVideoFramingEdits("center")).background.mode).toBe("off");
+    const fit = studioEditsSchema.parse(captionedVideoFramingEdits("fit"));
+    const center = studioEditsSchema.parse(captionedVideoFramingEdits("center"));
+    for (const aspect of ["9:16", "16:9", "1:1", "4:5"] as const) {
+      expect(fit.layout.preferences[aspect]).toEqual({ layouts: ["fit"], fitCrop: "original" });
+      expect(center.layout.preferences[aspect]).toEqual({ layouts: ["fill"], fitCrop: "original" });
+    }
+    expect(fit.background.style).toBe("blur");
+    expect(fit.layout.scenes).toEqual([]);
   });
 });
 

@@ -198,7 +198,7 @@ function command(options: { source: WorkerMediaInspection; startSec?: number; en
       version: 1, clipStartSec: startSec, clipEndSec: endSec,
       captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
       deletedRanges: options.deletedRanges ?? [],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       sceneBlocks: options.insertScene
         ? [{
@@ -208,9 +208,8 @@ function command(options: { source: WorkerMediaInspection; startSec?: number; en
         : [],
     }),
     source: { identity: "source:vfr", kind: "video", width: options.source.width, height: options.source.height, hasAudio: options.source.hasAudio },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

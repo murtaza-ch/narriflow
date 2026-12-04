@@ -25,7 +25,6 @@ function planTwoBlocks(ducking: boolean) {
         words: [{ word: "Speech", startSec: 7, endSec: 7.5, confidence: 1 }],
       }],
       studioEdits: studioEditsSchema.parse({
-        framing: { mode: "center" },
         sourceAudio: { muted: true },
         music: {
           ducking,
@@ -38,7 +37,7 @@ function planTwoBlocks(ducking: boolean) {
       brollUrl: null, deletedRanges: [],
     }),
     source: { identity: "source:music-blocks", kind: "video", width: 90, height: 160, hasAudio: true },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: {
       backgroundImage: { state: "missing" },
       music: {
@@ -46,7 +45,6 @@ function planTwoBlocks(ducking: boolean) {
         bed: { state: "available", ref: "music:bed", durationSec: 5 },
       },
     },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -181,7 +179,6 @@ describe("music schedule float tolerance", () => {
         captionPreset: captionPresetSchema.parse({ visible: false }),
         transcriptSlice: [],
         studioEdits: studioEditsSchema.parse({
-          framing: { mode: "center" },
           music: {
             blocks: [{
               id: "short",
@@ -196,9 +193,8 @@ describe("music schedule float tolerance", () => {
         brollUrl: null, deletedRanges: [],
       }),
       source: { identity: "source:music-short", kind: "video", width: 90, height: 160, hasAudio: true },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" }, music: { short: { state: "available", ref: "music:short", durationSec: 3 } } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);

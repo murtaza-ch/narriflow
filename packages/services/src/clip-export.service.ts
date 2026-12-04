@@ -244,9 +244,7 @@ function frozenClipSnapshot(clip: {
   studioEdits: Prisma.JsonValue | null;
   deletedRanges: Prisma.JsonValue | null;
   emphasisWords: Prisma.JsonValue | null;
-  layoutAnalysis: Prisma.JsonValue | null;
-  autoLayoutAnalysis: Prisma.JsonValue | null;
-  splitLayoutAnalysis: Prisma.JsonValue | null;
+  layoutEvidence: Prisma.JsonValue | null;
   previewStorageKey: string | null;
   editorRevision: number;
   llmModel: string;
@@ -276,9 +274,7 @@ function frozenClipSnapshot(clip: {
     censorSegments: document.censorSegments,
     mediaMotions: document.mediaMotions,
     ...(document.emphasisWords ? { emphasisWords: document.emphasisWords } : {}),
-    layoutAnalysis: clip.layoutAnalysis ?? Prisma.JsonNull,
-    autoLayoutAnalysis: clip.autoLayoutAnalysis ?? Prisma.JsonNull,
-    splitLayoutAnalysis: clip.splitLayoutAnalysis ?? Prisma.JsonNull,
+    layoutEvidence: clip.layoutEvidence ?? Prisma.JsonNull,
     previewStorageKey: clip.previewStorageKey,
     editorRevision: clip.editorRevision,
     llmModel: clip.llmModel,

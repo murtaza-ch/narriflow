@@ -80,7 +80,7 @@ function stored(overrides: Partial<ClipEditorDocumentStoredState> = {}) {
       startSec: 6,
       durationSec: 28,
     },
-    evidence: { screen: { version: 1 }, automatic: { version: 1 }, split: { version: 1 } },
+    evidence: { layout: { version: 1 } },
     scores: { durationOptimality: 80, tiktok: 80, youtube: 70, instagram: 75 },
     mutableRenders: [{ id: "render-1", storageKey: "projects/project-1/renders/current.mp4" }],
     ...overrides,
@@ -274,7 +274,7 @@ describe("Clip Editor Document Persistence", () => {
     expect(result.revision).toBe(4);
     const snapshot = store.inspect(scope.clipId)!;
     expect(snapshot.state.preview.storageKey).toBeNull();
-    expect(snapshot.state.evidence).toEqual({ screen: null, automatic: null, split: null });
+    expect(snapshot.state.evidence).toEqual({ layout: null });
     expect(snapshot.cleanupObligations.map((item) => item.cleanupClass).sort()).toEqual([
       "mutable_render",
       "preview_peaks",
@@ -483,8 +483,7 @@ describe("Clip Editor Document Persistence", () => {
 
   test("project selection applies one grouped layout intent atomically and excludes the open clip", async () => {
     const targetStudioEdits = studioEditsSchema.parse({
-      background: { mode: "off" },
-      framing: { mode: "center" },
+      background: { style: "none" },
     });
     const open = stored({ clipId: "clip-open" });
     const matching = stored({
@@ -494,8 +493,7 @@ describe("Clip Editor Document Persistence", () => {
     const changedDocument = document({
       brollUrl: "https://cdn.example.com/keep.mp4",
       studioEdits: studioEditsSchema.parse({
-        background: { mode: "color", color: "#112233" },
-        framing: { mode: "auto" },
+        background: { style: "color", color: "#112233" },
         sourceAudio: { volume: 61, muted: false },
       }),
     });
@@ -511,7 +509,6 @@ describe("Clip Editor Document Persistence", () => {
         kind: "patch_studio_edits",
         patches: [
           { background: targetStudioEdits.background },
-          { framing: targetStudioEdits.framing },
         ],
       },
     });
@@ -533,7 +530,6 @@ describe("Clip Editor Document Persistence", () => {
           transcriptSlice: changedDocument.transcriptSlice,
           studioEdits: {
             background: targetStudioEdits.background,
-            framing: targetStudioEdits.framing,
             sourceAudio: changedDocument.studioEdits.sourceAudio,
           },
         },
@@ -708,7 +704,7 @@ describe("Clip Editor Document Persistence", () => {
     }),
     studioEditsSchema.parse({
       background: {
-        mode: "image",
+        style: "image",
         imageUrl: "http://127.0.0.1/background.png",
       },
     }),
@@ -740,7 +736,7 @@ describe("Clip Editor Document Persistence", () => {
     const snapshot = store.inspect(scope.clipId)!;
     expect(snapshot.state.preview).toEqual(stored().preview);
     expect(snapshot.state.scores).toEqual(stored().scores);
-    expect(snapshot.state.evidence).toEqual({ screen: null, automatic: null, split: null });
+    expect(snapshot.state.evidence).toEqual({ layout: null });
     expect(snapshot.cleanupObligations.map((item) => item.cleanupClass)).toEqual([
       "mutable_render",
     ]);
@@ -772,7 +768,7 @@ describe("Clip Editor Document Persistence", () => {
       name: "Studio visual",
       intent: {
         kind: "set_studio_edits" as const,
-        studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+        studioEdits: studioEditsSchema.parse({ background: { style: "color", color: "#123456" } }),
       },
     },
     {
@@ -1255,7 +1251,7 @@ describe("Apply to all clips: an unreadable clip", () => {
     const row = (id: string, editorOriginal: unknown) => ({
       ...encodeClipEditorDocumentForStorage(document(), { durationSec: 300, wholeSource: false }),
       id, projectId: "project-1", editorRevision: 7, editorOriginal, title: "T", hookText: "H", viralityScore: 70, status: "detected",
-      previewStorageKey: null, previewStartSec: null, previewDurationSec: null, layoutAnalysis: null, autoLayoutAnalysis: null, splitLayoutAnalysis: null,
+      previewStorageKey: null, previewStartSec: null, previewDurationSec: null, layoutEvidence: null,
       durationOptimalityScore: 80, tiktokScore: 80, youtubeScore: 70, instagramScore: 75, renders: [],
     });
     const client = { project: { findFirst: async () => ({ workspaceId: "workspace-1", sourceDurationSeconds: 300, sourceProbe: null, sourceStorageKey: null, transcript: null,
@@ -1298,7 +1294,7 @@ describe("Apply to all clips: title timing and counts", () => {
   test("a background change beside an unchanged title is not counted as restyled", async () => {
     const matching = studioTextLayerSchema.parse({ id: "title", role: "title", text: "Mine", style, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 });
     const clip = stored({ clipId: "a", document: document({ studioEdits: studioEditsSchema.parse({ textLayers: [matching] }) }) });
-    const { result } = await run([clip], { kind: "patch_studio_edits", patches: [{ title: patch(0, 5) }, { background: { mode: "color", color: "#112233" } }] });
+    const { result } = await run([clip], { kind: "patch_studio_edits", patches: [{ title: patch(0, 5) }, { background: { style: "color", color: "#112233" } }] });
     expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
   });
 });

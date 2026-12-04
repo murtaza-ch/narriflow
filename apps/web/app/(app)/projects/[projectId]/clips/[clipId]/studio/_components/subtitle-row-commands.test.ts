@@ -34,7 +34,7 @@ function documentOf(lines: TranscriptUtterance[], extra: Partial<EditorDocument[
   return editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: 12, captionPreset: captionPresetSchema.parse({ wordsPerCue: 3, textTransform: "none" }),
     transcriptSlice: lines,
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, ...extra }),
+    studioEdits: studioEditsSchema.parse({ ...extra }),
     brollUrl: null, deletedRanges: [],
   });
 }

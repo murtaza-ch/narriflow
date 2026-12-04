@@ -9,7 +9,7 @@ function frozen(preset: Record<string, unknown>, llmModel = "gpt-test") {
     captionPreset: captionPresetSchema.parse({ textTransform: "none", wordsPerCue: 2, ...preset }),
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", confidence: 0.9, startSec: 10.5, endSec: 12.5, text: "Frozen words only",
       words: [{ word: "Frozen", startSec: 10.5, endSec: 11, confidence: 0.9 }, { word: "words", startSec: 11.1, endSec: 11.6, confidence: 0.9 }, { word: "only", startSec: 12, endSec: 12.5, confidence: 0.9 }] }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: [],
   });
   return { ...encodeClipEditorDocumentForStorage(document, { durationSec: 600, wholeSource: false }), llmModel };

@@ -85,6 +85,28 @@ describe("renderable edited timing", () => {
     expect(next.studioEdits.textLayers[0]).toMatchObject({ startSec: 0.1, endSec: 1.1 });
   });
 
+  test("deleting footage (and the 50 ms fragment before it) keeps scene layout edits on their footage and drops emptied ones", () => {
+    const base = editorDocumentSchema.parse({ ...makeDocument(), clipStartSec: 0, clipEndSec: 3.2, transcriptSlice: [] });
+    const document = {
+      ...base,
+      studioEdits: {
+        ...base.studioEdits,
+        layout: {
+          ...base.studioEdits.layout,
+          scenes: [
+            { id: "a", aspectRatio: "9:16" as const, startSec: 0.05, endSec: 0.3, layout: "split" as const },
+            { id: "b", aspectRatio: "9:16" as const, startSec: 1, endSec: 2, layout: "fit" as const },
+          ],
+        },
+      },
+    };
+    const next = applyEditorAction(document, { type: "deleteRange", range: { startSec: 0.05, endSec: 0.3 } });
+    expect(next.studioEdits.layout.scenes).toEqual([
+      { id: "b", aspectRatio: "9:16", startSec: 0.7, endSec: 1.7, layout: "fit" },
+    ]);
+    expect(next.studioEdits.layout.preferences).toBe(document.studioEdits.layout.preferences);
+  });
+
   test("a Scene Block cannot be anchored past the retained footage", () => {
     const parsed = editorDocumentSchema.safeParse({
       ...makeDocument(), clipStartSec: 0, clipEndSec: 3.2, transcriptSlice: [],
@@ -245,47 +267,9 @@ describe("Clip Editor Document equality", () => {
         startSec: 2,
       }),
     ];
-    const overrides = [
-      {
-        id: "override-1",
-        aspectRatio: "9:16" as const,
-        startSec: 0,
-        endSec: 5,
-        layout: "single" as const,
-        layers: [
-          {
-            role: "single" as const,
-            frameX: 0,
-            frameY: 0,
-            frameWidth: 1,
-            frameHeight: 1,
-            rotationDeg: 0,
-            cropCxNorm: 0.5,
-            cropCyNorm: 0.5,
-            cropZoom: 1,
-          },
-        ],
-      },
-      {
-        id: "override-2",
-        aspectRatio: "9:16" as const,
-        startSec: 5,
-        endSec: 10,
-        layout: "single" as const,
-        layers: [
-          {
-            role: "single" as const,
-            frameX: 0,
-            frameY: 0,
-            frameWidth: 1,
-            frameHeight: 1,
-            rotationDeg: 0,
-            cropCxNorm: 0.6,
-            cropCyNorm: 0.5,
-            cropZoom: 1,
-          },
-        ],
-      },
+    const layoutScenes = [
+      { id: "edit-1", aspectRatio: "9:16" as const, startSec: 0, endSec: 5, layout: "split" as const },
+      { id: "edit-2", aspectRatio: "9:16" as const, startSec: 5, endSec: 10, layout: "fit" as const },
     ];
     const populated = editorDocumentSchema.parse({
     version: 1,
@@ -294,7 +278,7 @@ describe("Clip Editor Document equality", () => {
         ...document.studioEdits,
         textLayers,
         sfx,
-        speakerLayoutOverrides: overrides,
+        layout: { preferences: document.studioEdits.layout.preferences, scenes: layoutScenes },
       },
     });
 
@@ -321,9 +305,10 @@ describe("Clip Editor Document equality", () => {
         ...populated,
         studioEdits: {
           ...populated.studioEdits,
-          speakerLayoutOverrides: [
-            ...populated.studioEdits.speakerLayoutOverrides,
-          ].reverse(),
+          layout: {
+            ...populated.studioEdits.layout,
+            scenes: [...populated.studioEdits.layout.scenes].reverse(),
+          },
         },
       },
     ];

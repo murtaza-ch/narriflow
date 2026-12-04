@@ -6,9 +6,9 @@
  *     [--tone 1-5] [--add key=glyph,...]
  *
  * The script holds no data. `document.json` is a clip's editor document (`caption-scene-real-fetch.ts` writes it),
- * `evidence.json` its stored layout analyses, `source.mp4` the source object. Per preset it runs what the render
+ * `evidence.json` its stored layout evidence, `source.mp4` the source object. Per preset it runs what the render
  * worker runs, as `render-golden.ts` does: inspectMedia -> planClipComposition (the document's own clip timing, deleted
- * ranges and stored automatic-layout evidence; only `captionPreset` swapped, through `applyCaptionPresetLook` as the
+ * ranges and stored layout evidence; only `captionPreset` swapped, through `applyCaptionPresetLook` as the
  * Studio does) -> audio schedule -> renderCaptionTrack (compileCompositionPlanCaptions) -> compileClipCompositionCommand ->
  * ffmpeg with the production encoder settings (`parseRenderConfig`: x264 veryfast, crf 21) and thread policy ->
  * `validateRenderOutput`. Not run: the mix-peak guard (audio is the same for every preset) and asset fetches (no logo,
@@ -182,7 +182,7 @@ function timedFfmpeg(argv: string[], timeoutMs: number): Promise<{ code: number 
 
 export async function renderRealClip(input: {
   document: unknown;
-  evidence: { automatic?: unknown } | null;
+  evidence: { layout?: unknown } | null;
   sourcePath: string;
   outDir: string;
   presets: string[];

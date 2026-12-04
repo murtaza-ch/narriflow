@@ -74,7 +74,6 @@ export function dynamicCaptionLayers(fixture: DynamicCaptionFixture): Compositio
       },
     ],
     studioEdits: studioEditsSchema.parse({
-      framing: { mode: "center" },
       ...(Object.keys(fixture.overrides).length > 0 ? { captionEmphasis: fixture.overrides } : {}),
     }),
     brollUrl: null,
@@ -84,9 +83,8 @@ export function dynamicCaptionLayers(fixture: DynamicCaptionFixture): Compositio
     document,
     captionLanguage: fixture.language,
     source: { identity: `source:${fixture.id}`, kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
   });
   if (result.status === "invalid") throw new Error(`${fixture.id}: ${result.error.code}`);

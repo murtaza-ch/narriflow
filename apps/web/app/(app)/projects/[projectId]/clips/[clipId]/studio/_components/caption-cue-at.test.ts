@@ -22,7 +22,7 @@ function planLayers(presetId: string, deletedRanges: { startSec: number; endSec:
       text: words.map(([word]) => word).join(" "),
       words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
     }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges,
   });
@@ -30,9 +30,8 @@ function planLayers(presetId: string, deletedRanges: { startSec: number; endSec:
     document,
     captionLanguage: "en",
     source: { identity: "source:cue-at", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -130,7 +129,7 @@ describe("the classic line of a Scene Style target (fix 7)", () => {
         { index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 3, confidence: 1, text: "Nobody feels ready", words: [["Nobody", 1, 1.6], ["feels", 1.7, 2.2], ["ready", 2.3, 3]].map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })) },
         { index: 1, speaker: 0, speakerLabel: "Speaker 1", startSec: 6, endSec: 8, confidence: 1, text: "Start anyway today", words: [] },
       ],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
     });
@@ -138,9 +137,8 @@ describe("the classic line of a Scene Style target (fix 7)", () => {
       document,
       captionLanguage: "en",
       source: { identity: "source:untimed", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" }, music: {} },
-      capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);

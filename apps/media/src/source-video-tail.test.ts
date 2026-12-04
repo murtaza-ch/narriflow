@@ -32,13 +32,12 @@ async function render(options: { broll?: boolean; cut?: boolean; endSec?: number
   const document = editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: endSec,
     captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges,
+    studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges,
   });
   const result = planClipComposition({
     document, source: { identity: "video-tail", kind: "video", width: 160, height: 90 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, ...(options.broll ? { broll: { state: "available" as const, placements: [{ id: "cutaway", ref: "broll:cutaway", startSec: 0.1, endSec: 0.2 }] } } : {}) },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

@@ -60,36 +60,6 @@ export function compileOptionalMediaValidationCommand(
 	];
 }
 
-export function compileLayoutEvidenceSegmentCommand(input: {
-	sourcePath: string;
-	outputPath: string;
-	startSec: number;
-	durationSec: number;
-}): string[] {
-	return [
-		"-y",
-		...httpSourceInputArgs(input.sourcePath),
-		"-ss",
-		String(input.startSec),
-		"-t",
-		String(input.durationSec),
-		"-i",
-		input.sourcePath,
-		"-map",
-		"0:v:0",
-		"-vf",
-		"scale=-2:360",
-		"-c:v",
-		"libx264",
-		"-preset",
-		"ultrafast",
-		"-crf",
-		"30",
-		"-an",
-		input.outputPath,
-	];
-}
-
 export function compileCompositionPlanAudiogram(
 	plan: ClipCompositionPlan,
 	targetId: string,
@@ -99,7 +69,7 @@ export function compileCompositionPlanAudiogram(
 	}
 	const target = plan.targets.find((candidate) => candidate.id === targetId);
 	if (!target) throw new Error("clip_composition_target_missing");
-	if (target.effectiveMode !== "audiogram" || target.scenes.length === 0) {
+	if (target.kind !== "audiogram" || target.scenes.length === 0) {
 		throw new Error("clip_composition_audiogram_missing");
 	}
 	const scene = target.scenes.find((candidate) =>
@@ -1120,12 +1090,6 @@ function sourceLayerMaskSuffix(layer: CompositionSourceVideoLayer): string {
 	if (!layer.mask) return "";
 	const { width, height } = layer.destination;
 	const rgbChannels = "r='r(X,Y)':g='g(X,Y)':b='b(X,Y)'";
-	if (layer.mask.kind === "circle") {
-		const alpha =
-			"if(lte((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2)," +
-			"(min(W,H)/2)*(min(W,H)/2)),255,0)";
-		return `,format=rgba,geq=${rgbChannels}:a='${alpha}'`;
-	}
 	const radius = layer.mask.radiusPx;
 	if (
 		!Number.isFinite(radius) ||
@@ -1786,17 +1750,42 @@ export function compileCompositionPlanVideo(input: {
 	};
 	const target = baseOnlyTarget(plannedTarget);
 	const hasInsertedScenes = insertedLayers.length > 0;
-	const needsSceneCompiler =
-		hasInsertedScenes ||
-		target.effectiveMode === "auto" ||
-		target.effectiveMode === "split" ||
-		target.effectiveMode === "screen" ||
-		target.scenes.length > 1 ||
-		target.scenes.some((scene) => scene.layoutSelection != null) ||
-		target.scenes.some((scene) =>
-			scene.layers.some((layer) => layer.kind === "background" && layer.blur),
+	// One static full-canvas Fill scene (an unanalysed clip, or Fill with no
+	// face to follow) needs no source clock, trim or scene label: crop and
+	// scale the input directly.
+	const onlyLayer =
+		!hasInsertedScenes && target.scenes.length === 1
+			? target.scenes[0]!.layers[0]
+			: undefined;
+	if (
+		onlyLayer?.kind === "source-video" &&
+		target.scenes[0]!.layers.length === 1 &&
+		!onlyLayer.mask &&
+		(onlyLayer.sourceCropTrack?.length ?? 0) === 0 &&
+		onlyLayer.destination.x === 0 &&
+		onlyLayer.destination.y === 0 &&
+		onlyLayer.destination.width === target.canvas.width &&
+		onlyLayer.destination.height === target.canvas.height
+	) {
+		if (onlyLayer.sourceRef !== input.plan.source.ref) {
+			throw new Error("invalid_clip_composition_source_ref");
+		}
+		assertRect(
+			onlyLayer.sourceCrop,
+			input.plan.source,
+			"invalid_clip_composition_source_crop",
 		);
-	if (needsSceneCompiler) {
+		const crop = onlyLayer.sourceCrop;
+		return finalize({
+			filterParts: [
+				`${input.videoInputLabel}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},` +
+					`scale=${target.canvas.width}:${target.canvas.height},setsar=1,` +
+					`format=yuv420p${baseSuffix}${baseOutputLabel}`,
+			],
+			backgroundImageInputRequired: false,
+		});
+	}
+	{
 		if (target.scenes.length === 0) {
 			throw new Error("invalid_clip_composition_scenes");
 		}
@@ -1817,7 +1806,7 @@ export function compileCompositionPlanVideo(input: {
 		const imageBackgroundSceneIndexes = target.scenes.flatMap((scene, index) =>
 			scene.layers.some(
 				(layer) =>
-					layer.kind === "background" && layer.imageRef !== null && !layer.blur,
+					layer.kind === "background" && layer.fill.kind === "image",
 			)
 				? [index]
 				: [],
@@ -1914,10 +1903,10 @@ export function compileCompositionPlanVideo(input: {
 					throw new Error("unsupported_clip_composition_destination");
 				}
 				if (
-					backgroundLayer.blur &&
-					(!Number.isFinite(backgroundLayer.blur.sigmaPx) ||
-						backgroundLayer.blur.sigmaPx < 0 ||
-						backgroundLayer.blur.sigmaPx >
+					backgroundLayer.fill.kind === "blur" &&
+					(!Number.isFinite(backgroundLayer.fill.sigmaPx) ||
+						backgroundLayer.fill.sigmaPx < 0 ||
+						backgroundLayer.fill.sigmaPx >
 							Math.max(target.canvas.width, target.canvas.height))
 				) {
 					throw new Error("invalid_clip_composition_background_blur");
@@ -1962,8 +1951,7 @@ export function compileCompositionPlanVideo(input: {
 				layers[0]!.destination.y === 0 &&
 				layers[0]!.destination.width === target.canvas.width &&
 				layers[0]!.destination.height === target.canvas.height &&
-				!layers[0]!.mask &&
-				Math.abs(layers[0]!.rotationDeg) < 0.01;
+				!layers[0]!.mask;
 			if (isFullCanvasSingle) {
 				const layer = layers[0]!;
 				const crop = layer.sourceCrop;
@@ -1982,8 +1970,7 @@ export function compileCompositionPlanVideo(input: {
 					(layer) =>
 						layer.destination.x === 0 &&
 						layer.destination.width === target.canvas.width &&
-						!layer.mask &&
-						Math.abs(layer.rotationDeg) < 0.01,
+						!layer.mask,
 				) &&
 				layers[0]!.destination.y === 0 &&
 				layers[1]!.destination.y === layers[0]!.destination.height &&
@@ -2009,13 +1996,7 @@ export function compileCompositionPlanVideo(input: {
 					const cropPrefix = isFullSource
 						? ""
 						: `${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},`;
-					const scale =
-						layer.fit === "contain"
-							? `scale=${layer.destination.width}:${layer.destination.height}:` +
-								"force_original_aspect_ratio=decrease," +
-								`pad=${layer.destination.width}:${layer.destination.height}:` +
-								"(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-							: `scale=${layer.destination.width}:${layer.destination.height}`;
+					const scale = `scale=${layer.destination.width}:${layer.destination.height}`;
 					parts.push(
 						`${sourceLabels[layerIndex]}${cropPrefix}${scale}${outputLabels[layerIndex]}`,
 					);
@@ -2026,18 +2007,35 @@ export function compileCompositionPlanVideo(input: {
 				return;
 			}
 
+			if (
+				backgroundLayer?.fill.kind === "color" &&
+				layers.length === 1 &&
+				!layers[0]!.mask
+			) {
+				const layer = layers[0]!;
+				parts.push(
+					`${trimLabel}${cropFilter(layer.sourceCrop, layer.sourceCropTrack, scene.startSec)},` +
+						`scale=${layer.destination.width}:${layer.destination.height},setsar=1,` +
+						`pad=${target.canvas.width}:${target.canvas.height}:` +
+						`${layer.destination.x}:${layer.destination.y}:` +
+						`color=${backgroundLayer.fill.color.replace("#", "0x")},` +
+						`format=yuv420p${sceneOutput}`,
+				);
+				return;
+			}
+
 			const baseSource = `[composition_scene_${sceneIndex}_base_src]`;
 			const layerSources = layers.map(
 				(_, layerIndex) =>
 					`[composition_scene_${sceneIndex}_layer_${layerIndex}_src]`,
 			);
 			let composite = `[composition_scene_${sceneIndex}_base]`;
-			if (backgroundLayer?.blur) {
+			if (backgroundLayer?.fill.kind === "blur") {
 				parts.push(
 					`${trimLabel}split=${layers.length + 1}${baseSource}${layerSources.join("")}`,
-					`${baseSource}${blurredCoverBase(target.canvas, backgroundLayer.blur.sigmaPx)}${composite}`,
+					`${baseSource}${blurredCoverBase(target.canvas, backgroundLayer.fill.sigmaPx)}${composite}`,
 				);
-			} else if (backgroundLayer?.imageRef) {
+			} else if (backgroundLayer?.fill.kind === "image") {
 				const backgroundInput = imageBackgroundInputs.get(sceneIndex);
 				if (!backgroundInput) {
 					throw new Error("clip_composition_background_input_missing");
@@ -2059,7 +2057,8 @@ export function compileCompositionPlanVideo(input: {
 						`${target.canvas.height},fps=${fps}${composite}`,
 				);
 			} else {
-				const backgroundColor = backgroundLayer?.color ?? "#000000";
+				const backgroundColor =
+					backgroundLayer?.fill.kind === "color" ? backgroundLayer.fill.color : "#000000";
 				parts.push(
 					`${trimLabel}split=${layers.length + 1}${baseSource}${layerSources.join("")}`,
 					`${baseSource}scale=${target.canvas.width}:${target.canvas.height},` +
@@ -2070,15 +2069,10 @@ export function compileCompositionPlanVideo(input: {
 			layers.forEach((layer, layerIndex) => {
 				const crop = layer.sourceCrop;
 				const layerOutput = `[composition_scene_${sceneIndex}_layer_${layerIndex}]`;
-				const rotated = Math.abs(layer.rotationDeg) >= 0.01;
 				const mask = sourceLayerMaskSuffix(layer);
-				const rotation = rotated
-					? `,format=rgba,rotate=${layer.rotationDeg.toFixed(3)}*PI/180:` +
-						"ow=rotw(iw):oh=roth(ih):c=black@0"
-					: "";
 				parts.push(
 					`${layerSources[layerIndex]}${cropFilter(crop, layer.sourceCropTrack, scene.startSec)},` +
-						`scale=${layer.destination.width}:${layer.destination.height}${mask}${rotation}${layerOutput}`,
+						`scale=${layer.destination.width}:${layer.destination.height}${mask}${layerOutput}`,
 				);
 				const next =
 					layerIndex === layers.length - 1
@@ -2086,14 +2080,8 @@ export function compileCompositionPlanVideo(input: {
 						: `[composition_scene_${sceneIndex}_composite_${layerIndex}]`;
 				const final =
 					layerIndex === layers.length - 1 ? ",setsar=1,format=yuv420p" : "";
-				const overlayX = rotated
-					? `${layer.destination.x}+(${layer.destination.width}-overlay_w)/2`
-					: String(layer.destination.x);
-				const overlayY = rotated
-					? `${layer.destination.y}+(${layer.destination.height}-overlay_h)/2`
-					: String(layer.destination.y);
 				parts.push(
-					`${composite}${layerOutput}overlay=${overlayX}:${overlayY}:` +
+					`${composite}${layerOutput}overlay=${layer.destination.x}:${layer.destination.y}:` +
 						`shortest=1:format=auto${final}${next}`,
 				);
 				composite = next;
@@ -2139,100 +2127,6 @@ export function compileCompositionPlanVideo(input: {
 			backgroundImageInputRequired: imageBackgroundSceneIndexes.length > 0,
 		});
 	}
-	if (target.scenes.length !== 1) {
-		throw new Error("unsupported_clip_composition_target");
-	}
-	const scene = target.scenes[0]!;
-	const sourceLayer = scene.layers.find(
-		(layer) => layer.kind === "source-video",
-	);
-	if (!sourceLayer) {
-		throw new Error("invalid_clip_composition_layers");
-	}
-	if (sourceLayer.sourceRef !== input.plan.source.ref) {
-		throw new Error("invalid_clip_composition_source_ref");
-	}
-	assertRect(
-		sourceLayer.sourceCrop,
-		input.plan.source,
-		"invalid_clip_composition_source_crop",
-	);
-	assertRect(
-		sourceLayer.destination,
-		target.canvas,
-		"invalid_clip_composition_destination",
-	);
-	const crop = sourceLayer.sourceCrop;
-	if (target.effectiveMode === "fit") {
-		const backgroundLayer = scene.layers.find(
-			(layer) => layer.kind === "background",
-		);
-		if (!backgroundLayer || scene.layers.length !== 2) {
-			throw new Error("invalid_clip_composition_layers");
-		}
-		assertRect(
-			backgroundLayer.destination,
-			target.canvas,
-			"invalid_clip_composition_destination",
-		);
-		const sourceChain =
-			`${input.videoInputLabel}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},` +
-			`scale=${sourceLayer.destination.width}:${sourceLayer.destination.height}` +
-			",setsar=1";
-		if (backgroundLayer.imageRef) {
-			if (input.backgroundImageInputIndex == null) {
-				throw new Error("clip_composition_background_input_missing");
-			}
-			const fps = generatedFrameRate(input.fps);
-			return finalize({
-				filterParts: [
-					`[${input.backgroundImageInputIndex}:v]scale=${target.canvas.width}:${target.canvas.height}:` +
-						`force_original_aspect_ratio=increase,crop=${target.canvas.width}:${target.canvas.height},` +
-						`fps=${fps}[composition_bg]`,
-					`${sourceChain}[composition_source]`,
-					`[composition_bg][composition_source]overlay=${sourceLayer.destination.x}:` +
-						`${sourceLayer.destination.y},format=yuv420p${baseSuffix}${baseOutputLabel}`,
-				],
-				backgroundImageInputRequired: true,
-			});
-		}
-		return finalize({
-			filterParts: [
-				`${sourceChain},pad=${target.canvas.width}:${target.canvas.height}:` +
-					`${sourceLayer.destination.x}:${sourceLayer.destination.y}:` +
-					`color=${backgroundLayer.color.replace("#", "0x")},` +
-					`format=yuv420p${baseSuffix}${baseOutputLabel}`,
-			],
-			backgroundImageInputRequired: false,
-		});
-	}
-	if (target.effectiveMode !== "center" || scene.layers.length !== 1) {
-		throw new Error("unsupported_clip_composition_target");
-	}
-	if (
-		sourceLayer.destination.x !== 0 ||
-		sourceLayer.destination.y !== 0 ||
-		sourceLayer.destination.width !== target.canvas.width ||
-		sourceLayer.destination.height !== target.canvas.height
-	) {
-		throw new Error("unsupported_clip_composition_destination");
-	}
-	if (
-		crop.x !==
-			Math.max(0, Math.round((input.plan.source.width - crop.width) / 2)) ||
-		crop.y !==
-			Math.max(0, Math.round((input.plan.source.height - crop.height) / 2))
-	) {
-		throw new Error("unsupported_clip_composition_center_crop");
-	}
-	return finalize({
-		filterParts: [
-			`${input.videoInputLabel}crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},` +
-				`scale=${target.canvas.width}:${target.canvas.height},setsar=1,` +
-				`format=yuv420p${baseSuffix}${baseOutputLabel}`,
-		],
-		backgroundImageInputRequired: false,
-	});
 }
 
 /** The scene's own source as a blurred, cover-fit backdrop. Blurring at a

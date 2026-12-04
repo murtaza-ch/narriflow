@@ -210,7 +210,7 @@ async function render(input: { source: WorkerMediaInspection; sourcePath: string
   const result = planClipComposition({
     document: editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
-      deletedRanges: [], studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null,
+      deletedRanges: [], studioEdits: studioEditsSchema.parse({}), brollUrl: null,
       sceneBlocks: input.colorScene ? [{
         schemaVersion: 1, id: SCENE_ID, anchorSec: 1, durationSec: 1,
         content: { kind: "color", color: "#112233" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,
@@ -221,9 +221,8 @@ async function render(input: { source: WorkerMediaInspection; sourcePath: string
       }] : [],
     }),
     source: { identity: "source:hdr", kind: "video", width: input.source.width, height: input.source.height, hasAudio: false },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, ...(input.scene ? { sceneVisuals: { [SCENE_ID]: { state: "available", ref } } } : {}) },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: WIDTH, height: HEIGHT }],
   } as Parameters<typeof planClipComposition>[0]);
   if (result.status === "invalid") throw new Error(result.error.code);

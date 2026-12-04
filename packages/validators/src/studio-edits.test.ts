@@ -11,7 +11,6 @@ import {
   MAX_DUCKING_WINDOWS,
   MUSIC_BLOCK_MIN_DURATION_SEC,
   STUDIO_EDIT_LIMITS,
-  resolveEffectiveFramingMode,
   resolveMusicFadeWindows,
   studioEditsEqual,
   studioEditsSchema,
@@ -22,6 +21,7 @@ import {
   withCaptionEmojis,
   type DuckingWindow,
 } from "./studio-edits";
+import { DEFAULT_LAYOUT_PREFERENCES } from "./scene-layout";
 import type { TranscriptUtterance } from "./transcript";
 
 function makeUtterance(
@@ -101,87 +101,31 @@ describe("studioEditsSchema (source audio + music fades)", () => {
   });
 
 
-  test("parse({}) defaults background to off/null/null", () => {
+  test("parse({}) defaults background to a blur of 30 and layout to the default preferences", () => {
     const parsed = studioEditsSchema.parse({});
-    expect(parsed.background).toEqual({
-      mode: "off",
-      color: null,
-      imageUrl: null,
-    });
+    expect(parsed.background).toEqual({ style: "blur", blur: 30, color: null, imageUrl: null, tiles: {} });
+    expect(parsed.layout).toEqual({ preferences: DEFAULT_LAYOUT_PREFERENCES, scenes: [] });
   });
 
-
-  test("accepts explicit color/image background values", () => {
-    const color = studioEditsSchema.parse({
-      background: { mode: "color", color: "#112233", imageUrl: null },
-    });
-    expect(color.background).toEqual({
-      mode: "color",
-      color: "#112233",
-      imageUrl: null,
-    });
-
-    const image = studioEditsSchema.parse({
-      background: {
-        mode: "image",
-        color: null,
-        imageUrl: "https://cdn.example/bg.png",
-      },
-    });
-    expect(image.background).toEqual({
-      mode: "image",
-      color: null,
-      imageUrl: "https://cdn.example/bg.png",
-    });
+  test("accepts explicit color/image backgrounds and rejects bad values", () => {
+    expect(studioEditsSchema.parse({ background: { style: "color", color: "#112233" } }).background.color).toBe("#112233");
+    expect(studioEditsSchema.parse({ background: { style: "image", imageUrl: "https://cdn.example/bg.png" } }).background.imageUrl).toBe("https://cdn.example/bg.png");
+    for (const background of [
+      { style: "solid" },
+      { mode: "color" },
+      { style: "color", color: "112233" },
+      { style: "image", imageUrl: "file:///etc/passwd" },
+      { style: "image", imageUrl: "javascript:alert(1)" },
+    ]) {
+      expect(studioEditsSchema.safeParse({ background }).success).toBe(false);
+    }
   });
 
-  test("rejects an invalid mode, malformed hex color, and malformed image URL", () => {
-    expect(() =>
-      studioEditsSchema.parse({ background: { mode: "solid" } }),
-    ).toThrow();
-    expect(() =>
-      studioEditsSchema.parse({
-        background: { mode: "color", color: "112233" },
-      }),
-    ).toThrow();
-    expect(() =>
-      studioEditsSchema.parse({
-        background: { mode: "color", color: "#12345" },
-      }),
-    ).toThrow();
-    expect(() =>
-      studioEditsSchema.parse({
-        background: { mode: "image", imageUrl: "not-a-url" },
-      }),
-    ).toThrow();
-  });
-
-  test("rejects non-http(s) image URL schemes", () => {
-    expect(() =>
-      studioEditsSchema.parse({
-        background: { mode: "image", imageUrl: "file:///etc/passwd" },
-      }),
-    ).toThrow();
-    expect(() =>
-      studioEditsSchema.parse({
-        background: { mode: "image", imageUrl: "ftp://cdn.example/bg.png" },
-      }),
-    ).toThrow();
-    expect(() =>
-      studioEditsSchema.parse({
-        background: { mode: "image", imageUrl: "javascript:alert(1)" },
-      }),
-    ).toThrow();
-
-    const https = studioEditsSchema.parse({
-      background: { mode: "image", imageUrl: "https://cdn.example/bg.png" },
-    });
-    expect(https.background.imageUrl).toBe("https://cdn.example/bg.png");
-
-    const http = studioEditsSchema.parse({
-      background: { mode: "image", imageUrl: "http://cdn.example/bg.png" },
-    });
-    expect(http.background.imageUrl).toBe("http://cdn.example/bg.png");
+  test("drops removed and unknown top-level fields", () => {
+    for (const legacy of [{ framing: { mode: "center" } }, { tracking: { mode: "auto" } }]) {
+      const parsed = studioEditsSchema.parse(legacy) as Record<string, unknown>;
+      expect(Object.keys(legacy).some((key) => key in parsed)).toBe(false);
+    }
   });
 
   test("accepts explicit logo overrides within range and rejects out-of-range ones", () => {
@@ -271,91 +215,6 @@ describe("studioEditsSchema (source audio + music fades)", () => {
     ).toThrow();
   });
 
-  test("parse({}) defaults framing to auto", () => {
-    const parsed = studioEditsSchema.parse({});
-    expect(parsed.framing).toEqual({ mode: "auto" });
-  });
-
-
-  test("accepts an explicit center framing mode", () => {
-    const parsed = studioEditsSchema.parse({ framing: { mode: "center" } });
-    expect(parsed.framing).toEqual({ mode: "center" });
-  });
-
-  test("accepts an explicit split framing mode", () => {
-    const parsed = studioEditsSchema.parse({ framing: { mode: "split" } });
-    expect(parsed.framing).toEqual({ mode: "split" });
-  });
-
-
-  test("accepts an explicit screen framing mode", () => {
-    const parsed = studioEditsSchema.parse({ framing: { mode: "screen" } });
-    expect(parsed.framing).toEqual({ mode: "screen" });
-  });
-
-
-  test("rejects an invalid framing mode (fit is not a framing value)", () => {
-    expect(() =>
-      studioEditsSchema.parse({ framing: { mode: "fit" } }),
-    ).toThrow();
-    expect(() =>
-      studioEditsSchema.parse({ framing: { mode: "off" } }),
-    ).toThrow();
-  });
-});
-
-describe("resolveEffectiveFramingMode (Phase C-2 stage 1 — background/framing fold)", () => {
-  test("defaults to auto when background is off and framing is unset", () => {
-    const parsed = studioEditsSchema.parse({});
-    expect(resolveEffectiveFramingMode(parsed)).toBe("auto");
-  });
-
-  test("resolves to center when background is off and framing.mode is center", () => {
-    const parsed = studioEditsSchema.parse({ framing: { mode: "center" } });
-    expect(resolveEffectiveFramingMode(parsed)).toBe("center");
-  });
-
-  test("resolves to split when background is off and framing.mode is split", () => {
-    const parsed = studioEditsSchema.parse({ framing: { mode: "split" } });
-    expect(resolveEffectiveFramingMode(parsed)).toBe("split");
-  });
-
-  test("resolves to screen when background is off and framing.mode is screen", () => {
-    const parsed = studioEditsSchema.parse({ framing: { mode: "screen" } });
-    expect(resolveEffectiveFramingMode(parsed)).toBe("screen");
-  });
-
-  test("background active always resolves to fit, regardless of framing.mode", () => {
-    const withAuto = studioEditsSchema.parse({
-      background: { mode: "color", color: "#112233", imageUrl: null },
-      framing: { mode: "auto" },
-    });
-    expect(resolveEffectiveFramingMode(withAuto)).toBe("fit");
-
-    const withCenter = studioEditsSchema.parse({
-      background: { mode: "color", color: "#112233", imageUrl: null },
-      framing: { mode: "center" },
-    });
-    expect(resolveEffectiveFramingMode(withCenter)).toBe("fit");
-
-    const withImage = studioEditsSchema.parse({
-      background: { mode: "image", color: null, imageUrl: "https://cdn.example/bg.png" },
-      framing: { mode: "center" },
-    });
-    expect(resolveEffectiveFramingMode(withImage)).toBe("fit");
-
-    const withSplit = studioEditsSchema.parse({
-      background: { mode: "color", color: "#112233", imageUrl: null },
-      framing: { mode: "split" },
-    });
-    expect(resolveEffectiveFramingMode(withSplit)).toBe("fit");
-
-    const withScreen = studioEditsSchema.parse({
-      background: { mode: "color", color: "#112233", imageUrl: null },
-      framing: { mode: "screen" },
-    });
-    expect(resolveEffectiveFramingMode(withScreen)).toBe("fit");
-  });
 });
 
 describe("resolveMusicFadeWindows", () => {
@@ -401,66 +260,17 @@ describe("applyStudioEditsPatchSchema (vizard-parity Phase C — apply-to-all)",
   });
 
   test("accepts a background-only patch", () => {
-    const parsed = applyStudioEditsPatchSchema.parse({
-      background: { mode: "color", color: "#112233", imageUrl: null },
-    });
-    expect(parsed.background).toEqual({
-      mode: "color",
-      color: "#112233",
-      imageUrl: null,
-    });
+    const parsed = applyStudioEditsPatchSchema.parse({ background: { style: "color", color: "#112233" } });
+    expect(parsed.background).toEqual({ style: "color", blur: 30, color: "#112233", imageUrl: null, tiles: {} });
     expect(parsed.transition).toBeUndefined();
-    expect(parsed.framing).toBeUndefined();
   });
 
-  test("accepts a framing-only patch", () => {
-    const parsed = applyStudioEditsPatchSchema.parse({
-      framing: { mode: "center" },
-    });
-    expect(parsed.framing).toEqual({ mode: "center" });
-    expect(parsed.transition).toBeUndefined();
-    expect(parsed.background).toBeUndefined();
-  });
-
-  test("accepts a split framing patch", () => {
-    const parsed = applyStudioEditsPatchSchema.parse({
-      framing: { mode: "split" },
-    });
-    expect(parsed.framing).toEqual({ mode: "split" });
-    expect(parsed.transition).toBeUndefined();
-    expect(parsed.background).toBeUndefined();
-  });
-
-  test("accepts a screen framing patch", () => {
-    const parsed = applyStudioEditsPatchSchema.parse({
-      framing: { mode: "screen" },
-    });
-    expect(parsed.framing).toEqual({ mode: "screen" });
-    expect(parsed.transition).toBeUndefined();
-    expect(parsed.background).toBeUndefined();
-  });
-
-  test("rejects a patch with two fields", () => {
+  test("rejects a framing patch and a patch with two fields", () => {
+    expect(() => applyStudioEditsPatchSchema.parse({ framing: { mode: "center" } })).toThrow();
     expect(() =>
       applyStudioEditsPatchSchema.parse({
         transition: { type: "fade", durationSec: 0.4 },
-        background: { mode: "off", color: null, imageUrl: null },
-      }),
-    ).toThrow();
-    expect(() =>
-      applyStudioEditsPatchSchema.parse({
-        background: { mode: "off", color: null, imageUrl: null },
-        framing: { mode: "center" },
-      }),
-    ).toThrow();
-  });
-
-  test("rejects a patch with all three fields", () => {
-    expect(() =>
-      applyStudioEditsPatchSchema.parse({
-        transition: { type: "fade", durationSec: 0.4 },
-        background: { mode: "off", color: null, imageUrl: null },
-        framing: { mode: "center" },
+        background: { style: "none" },
       }),
     ).toThrow();
   });
@@ -968,8 +778,8 @@ describe("applyStudioEditsToAllSchema (bulk apply request body)", () => {
   test("accepts one coherent grouped layout request", () => {
     const parsed = applyStudioEditsToAllSchema.parse({
       patches: [
-        { background: { mode: "off", color: null, imageUrl: null } },
-        { framing: { mode: "center" } },
+        { background: { style: "none" } },
+        { transition: { type: "fade", durationSec: 0.4 } },
       ],
     });
     expect(parsed.patches).toHaveLength(2);
@@ -979,22 +789,22 @@ describe("applyStudioEditsToAllSchema (bulk apply request body)", () => {
     expect(() =>
       applyStudioEditsToAllSchema.parse({
         patches: [
-          { framing: { mode: "auto" } },
-          { framing: { mode: "center" } },
+          { background: { style: "none" } },
+          { background: { style: "blur" } },
         ],
       }),
     ).toThrow();
     expect(() =>
       applyStudioEditsToAllSchema.parse({
-        patch: { framing: { mode: "auto" } },
-        patches: [{ background: { mode: "off" } }],
+        patch: { background: { style: "none" } },
+        patches: [{ background: { style: "none" } }],
       }),
     ).toThrow();
   });
 
   test("accepts a well-formed excludeClipId", () => {
     const parsed = applyStudioEditsToAllSchema.parse({
-      patch: { background: { mode: "off", color: null, imageUrl: null } },
+      patch: { background: { style: "none" } },
       excludeClipId: "3f3e3d3c-3b3a-4939-8837-363534333231",
     });
     expect(parsed.excludeClipId).toBe("3f3e3d3c-3b3a-4939-8837-363534333231");

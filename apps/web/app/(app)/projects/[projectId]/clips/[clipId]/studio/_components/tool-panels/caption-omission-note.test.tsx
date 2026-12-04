@@ -14,7 +14,7 @@ function documentWith(text: string, visible: boolean) {
       index: 0, speaker: 0, speakerLabel: "Speaker 1", confidence: 0.9, startSec: 0, endSec: 3, text,
       words: text.split(" ").map((word, index) => ({ word, startSec: index, endSec: index + 1, confidence: 0.9 })),
     }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: [],
   });
 }

@@ -22,7 +22,7 @@ export function studioQueries(transport: ApiTransport, scope: WorkspaceScope) {
     scopedKey(scope, "studio", resource, target) as unknown[];
   const client = () => createStudioClient(transport.scoped(scope));
   const param = (target: StudioClipTarget) => ({ param: { id: target.projectId, clipId: target.clipId } });
-  /** Layout analyses are polled by bounded loops: always fresh, never retried, not kept. */
+  /** Layout evidence is polled by a bounded loop: always fresh, never retried, not kept. */
   const poll = { staleTime: POLL_STALE_MS, gcTime: 0, retry: false } as const;
 
   return {
@@ -46,27 +46,12 @@ export function studioQueries(transport: ApiTransport, scope: WorkspaceScope) {
         ...poll,
       }),
 
-    autoLayout: (target: StudioClipTarget) =>
+    /** The clip's layout evidence; null until Clip Preparation has analysed it. */
+    layoutEvidence: (target: StudioClipTarget) =>
       queryOptions({
-        queryKey: key("layout-auto", target),
+        queryKey: key("layout", target),
         queryFn: async ({ signal }) =>
-          (await client().projects[":id"].clips[":clipId"].layout.auto.$get(param(target), { init: { signal } })).json(),
-        ...poll,
-      }),
-
-    splitLayout: (target: StudioClipTarget) =>
-      queryOptions({
-        queryKey: key("layout-split", target),
-        queryFn: async ({ signal }) =>
-          (await client().projects[":id"].clips[":clipId"].layout.split.$get(param(target), { init: { signal } })).json(),
-        ...poll,
-      }),
-
-    screenLayout: (target: StudioClipTarget) =>
-      queryOptions({
-        queryKey: key("layout-screen", target),
-        queryFn: async ({ signal }) =>
-          (await client().projects[":id"].clips[":clipId"].layout.screen.$get(param(target), { init: { signal } })).json(),
+          (await client().projects[":id"].clips[":clipId"].layout.$get(param(target), { init: { signal } })).json(),
         ...poll,
       }),
 

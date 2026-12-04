@@ -185,7 +185,7 @@ test("a schema-valid 64-scene composition executes a production graph above Linu
 			clipEndSec: 1,
 			transcriptSlice: [],
 			captionPreset: { visible: false },
-			studioEdits: { framing: { mode: "center" } },
+			studioEdits: {},
 			sceneBlocks: Array.from({ length: 64 }, (_, i) => ({
 				schemaVersion: 1,
 				id: `20000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
@@ -206,7 +206,7 @@ test("a schema-valid 64-scene composition executes a production graph above Linu
 			document,
 			source: compositionSourceFor(source, "large-graph-source"),
 			assets: { backgroundImage: { state: "missing" } },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			capabilities: { automaticSpeakerLayout: false },
 			targets: [{ id: "large", aspectRatio: "1:1", width: 64, height: 64 }],
 		});

@@ -1,5 +1,6 @@
 /** Test-only external media boundaries. Ownership, process charging, sealed
  * preparation and publication all use the current production Core/services. */
+import { compositionAssetRef } from "@narriflow/composition-plan";
 import { createHash, randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { ExecutionCommand, ExecutionDispatchReference } from "@narriflow/validators/execution";
@@ -133,7 +134,8 @@ async function preparationForGroup(db: PrismaClient, reference: ExecutionDispatc
   const object = { storageKey: row.inputStorageKey, etag: row.inputEtag, byteLength: Number(row.inputByteLength), sha256: row.inputChecksumSha256 };
   const input = await decodeClipPreparationInput(await storage.read(object), object), window = clipPreparationPreviewWindow(input);
   manifest = { version: 1, preparationId: row.id, bindingHash: admission.bindingHash, preview: { artifactId: assignments[0]!.id, startSec: window.startSec, durationSec: window.durationSec },
-    peaks: { state: "ready", artifactId: assignments[1]!.id }, layout: { automatic: { state: "failed", reason: "analysis_unavailable" }, screen: null, split: null } };
+    peaks: { state: "ready", artifactId: assignments[1]!.id }, layout: input.sourceProbe.video === null ? null : { version: 1, engine: "scene-evidence-v1",
+      sourceIdentity: compositionAssetRef("source", input.projectId), analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" } };
   for (const artifact of assignments) {
     const result = await send({ action: "commit-artifact", fence, artifact: { artifactId: artifact.id, role: artifact.role as "clip_preview" | "preview_peaks" | "layout_evidence",
       bindingHash: artifact.bindingHash, contentType: artifact.contentType, byteLength: bytes.byteLength, etag: heads.get(artifact.id)!.etag, sha256 } });

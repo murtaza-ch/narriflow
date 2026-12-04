@@ -1,11 +1,12 @@
 import { compositionAssetRef } from "@narriflow/composition-plan";
 import {
-  clipAutoLayoutMatchesInputs,
   deletedRangesEqual,
   editedToSource,
   editorDocumentsEqual,
+  isClipLayoutEvidenceFailure,
+  layoutEvidenceMatchesClipWindow,
   sourceToEdited,
-  type ClipAutoLayoutAnalysis,
+  type ClipLayoutEvidenceOutcome,
   type EditedTimeMap,
   type EditorAction,
   type EditorDocument,
@@ -35,9 +36,9 @@ import { stepRipple } from "./ripple-playback";
 type Listener = () => void;
 const PREVIEW_POLL_INTERVAL_MS = 8_000;
 const PREVIEW_POLL_MAX_ATTEMPTS = 45;
-const AUTO_LAYOUT_POLL_INITIAL_MS = 2_000;
-const AUTO_LAYOUT_POLL_MAX_MS = 30_000;
-const AUTO_LAYOUT_POLL_DEADLINE_MS = 6 * 60_000;
+const LAYOUT_EVIDENCE_POLL_INITIAL_MS = 2_000;
+const LAYOUT_EVIDENCE_POLL_MAX_MS = 30_000;
+const LAYOUT_EVIDENCE_POLL_DEADLINE_MS = 6 * 60_000;
 /** How long leaving the Studio waits for the last edits to reach the cloud before the Device Draft carries them. */
 export const CLOSE_CHECKPOINT_TIMEOUT_MS = 5_000;
 
@@ -313,7 +314,7 @@ export interface StudioPreviewSeed {
   sourceUrl: string | null;
   sourcePurged: boolean;
   proxy: StudioProxySeed | null;
-  automaticLayout: ClipAutoLayoutAnalysis | null;
+  layoutEvidence: ClipLayoutEvidenceOutcome | null;
 }
 
 export interface StudioProxyDescriptor extends StudioProxySeed {
@@ -324,8 +325,8 @@ export interface StudioPreviewSnapshot {
   windowFingerprint: StudioDocumentWindowFingerprint;
   proxy: DeepReadonly<StudioProxyDescriptor> | null;
   waveformPeaksUrl: string | null;
-  automaticLayout: DeepReadonly<ClipAutoLayoutAnalysis> | null;
-  automaticLayoutStatus: "available" | "pending" | "failed";
+  layoutEvidence: DeepReadonly<ClipLayoutEvidenceOutcome> | null;
+  layoutEvidenceStatus: "available" | "pending" | "failed";
   motion: DeepReadonly<StudioMotionPreview> | null;
   activeAsset:
     | { kind: "proxy"; url: string; offsetSec: number }
@@ -489,7 +490,7 @@ export interface StudioSessionDependencies {
   preview?: {
     fetchProxyStatus?(): Promise<StudioProxyStatus>;
     fetchSourceUrl?(): Promise<{ url: string | null }>;
-    fetchAutomaticLayout?(): Promise<ClipAutoLayoutAnalysis | null>;
+    fetchLayoutEvidence?(): Promise<ClipLayoutEvidenceOutcome | null>;
   };
   media?: StudioMediaAdapter;
   runtime: {
@@ -570,8 +571,8 @@ export function studioPreviewSnapshotsEqual(
     left.windowFingerprint === right.windowFingerprint &&
     left.proxy === right.proxy &&
     left.waveformPeaksUrl === right.waveformPeaksUrl &&
-    left.automaticLayout === right.automaticLayout &&
-    left.automaticLayoutStatus === right.automaticLayoutStatus &&
+    left.layoutEvidence === right.layoutEvidence &&
+    left.layoutEvidenceStatus === right.layoutEvidenceStatus &&
     left.motion === right.motion &&
     left.activeAsset.kind === right.activeAsset.kind &&
     left.activeAsset.url === right.activeAsset.url &&
@@ -618,7 +619,7 @@ function documentWindowFingerprint(
   return `${document.clipStartSec.toFixed(3)}:${document.clipEndSec.toFixed(3)}`;
 }
 
-function automaticLayoutInputFingerprint(
+function layoutEvidenceInputFingerprint(
   document: Pick<
     EditorDocument,
     "clipStartSec" | "clipEndSec" | "deletedRanges" | "sceneBlocks"
@@ -698,9 +699,9 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private sourceUrl: string | null;
   private playbackRefreshGeneration = 0;
   private readonly sourcePurged: boolean;
-  private readonly automaticLayoutSourceIdentity: string | null;
+  private readonly layoutEvidenceSourceIdentity: string | null;
   private retainedProxy: StudioProxyDescriptor | null;
-  private retainedAutomaticLayout: ClipAutoLayoutAnalysis | null;
+  private retainedLayoutEvidence: ClipLayoutEvidenceOutcome | null;
   private replacementSourceFallback = false;
   private manualSourceFallback = false;
   private proxyPollTimer: number | null = null;
@@ -708,14 +709,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private proxyPollAttempts = 0;
   private proxyPollGeneration = 0;
   private proxyPollRunning = false;
-  private automaticLayoutPollTimer: number | null = null;
-  private automaticLayoutDeadlineTimer: number | null = null;
-  private automaticLayoutPollTarget: string | null = null;
-  private automaticLayoutPollDeadline = 0;
-  private automaticLayoutPollDelayMs = AUTO_LAYOUT_POLL_INITIAL_MS;
-  private automaticLayoutPollGeneration = 0;
-  private automaticLayoutPollRunning = false;
-  private automaticLayoutPollFailed = false;
+  private layoutEvidencePollTimer: number | null = null;
+  private layoutEvidenceDeadlineTimer: number | null = null;
+  private layoutEvidencePollTarget: string | null = null;
+  private layoutEvidencePollDeadline = 0;
+  private layoutEvidencePollDelayMs = LAYOUT_EVIDENCE_POLL_INITIAL_MS;
+  private layoutEvidencePollGeneration = 0;
+  private layoutEvidencePollRunning = false;
+  private layoutEvidencePollFailed = false;
   private playbackMap: EditedTimeMap;
   private playbackDocument: EditorDocument;
   private playbackSourceTimeSec: number;
@@ -757,7 +758,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     );
     this.sourceUrl = seed.preview?.sourceUrl ?? null;
     this.sourcePurged = seed.preview?.sourcePurged ?? false;
-    this.automaticLayoutSourceIdentity = seed.projectId
+    this.layoutEvidenceSourceIdentity = seed.projectId
       ? compositionAssetRef("source", seed.projectId)
       : null;
     this.retainedProxy = seed.preview?.proxy
@@ -766,8 +767,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           windowFingerprint: documentWindowFingerprint(seed.document),
         })
       : null;
-    this.retainedAutomaticLayout = seed.preview?.automaticLayout
-      ? deepFreeze(structuredClone(seed.preview.automaticLayout))
+    this.retainedLayoutEvidence = seed.preview?.layoutEvidence
+      ? deepFreeze(structuredClone(seed.preview.layoutEvidence))
       : null;
     this.playbackMap = this.playbackMapFor(seed.document);
     this.playbackDocument = this.unified.doc.present;
@@ -1949,7 +1950,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       for (const listener of this.listeners) listener();
     }
     this.reconcileProxyPolling();
-    this.reconcileAutomaticLayoutPolling();
+    this.reconcileLayoutEvidencePolling();
   }
 
   private previewSnapshot(): StudioPreviewSnapshot {
@@ -1967,22 +1968,27 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           this.sourceUrl
         ? { kind: "source", url: this.sourceUrl, offsetSec: 0 }
         : { kind: "unavailable", url: null, offsetSec: 0 };
-    const automaticLayout =
-      this.retainedAutomaticLayout &&
-      this.automaticLayoutMatchesDocument(
-        this.retainedAutomaticLayout,
-        document,
-      )
-        ? this.retainedAutomaticLayout
+    const retained = this.retainedLayoutEvidence;
+    const evidenceIsCurrent = Boolean(
+      retained && this.layoutEvidenceMatchesDocument(retained, document),
+    );
+    // A failure names no window: it stands until a new analysis replaces it.
+    const layoutEvidence =
+      retained &&
+      (evidenceIsCurrent ||
+        (isClipLayoutEvidenceFailure(retained) &&
+          retained.sourceIdentity === this.layoutEvidenceSourceIdentity))
+        ? retained
         : null;
     return deepFreeze({
       windowFingerprint,
       proxy,
       waveformPeaksUrl: proxy?.waveformPeaksUrl ?? null,
-      automaticLayout,
-      automaticLayoutStatus: automaticLayout
+      layoutEvidence,
+      layoutEvidenceStatus: evidenceIsCurrent
         ? "available"
-        : this.automaticLayoutPollFailed
+        : this.layoutEvidencePollFailed ||
+            (layoutEvidence && isClipLayoutEvidenceFailure(layoutEvidence))
           ? "failed"
           : "pending",
       motion: this.motionPreview,
@@ -2498,7 +2504,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         endSec: current.clipEndSec,
       })
     ) {
-      this.retainedAutomaticLayout = null;
+      this.retainedLayoutEvidence = null;
     }
   }
 
@@ -2590,163 +2596,171 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.proxyPollGeneration += 1;
   }
 
-  private reconcileAutomaticLayoutPolling(): void {
+  private reconcileLayoutEvidencePolling(): void {
     const dependencies = this.dependencies;
     const document = this.unified.doc.present;
-    const target = automaticLayoutInputFingerprint(document);
-    const cloudTarget = automaticLayoutInputFingerprint(this.cloudDocument);
+    const target = layoutEvidenceInputFingerprint(document);
+    const cloudTarget = layoutEvidenceInputFingerprint(this.cloudDocument);
     const proxyIsEligible =
       this.retainedProxy?.windowFingerprint ===
       documentWindowFingerprint(document);
-    const automaticLayoutIsEligible = Boolean(
-      this.retainedAutomaticLayout &&
-        this.automaticLayoutMatchesDocument(
-          this.retainedAutomaticLayout,
+    const layoutEvidenceIsSettled = Boolean(
+      this.retainedLayoutEvidence &&
+        this.layoutEvidenceMatchesDocument(
+          this.retainedLayoutEvidence,
           document,
         ),
     );
     const shouldPoll =
-      Boolean(dependencies?.preview?.fetchAutomaticLayout) &&
+      Boolean(dependencies?.preview?.fetchLayoutEvidence) &&
       this.projection.status === "ready" &&
       proxyIsEligible &&
-      !automaticLayoutIsEligible &&
+      !layoutEvidenceIsSettled &&
       target === cloudTarget;
     if (!shouldPoll) {
-      if (this.automaticLayoutPollTarget !== null) {
-        this.clearAutomaticLayoutPolling();
+      if (this.layoutEvidencePollTarget !== null) {
+        this.clearLayoutEvidencePolling();
       }
       return;
     }
     if (!dependencies) return;
-    if (this.automaticLayoutPollTarget !== target) {
-      this.clearAutomaticLayoutPolling();
-      this.automaticLayoutPollTarget = target;
-      this.automaticLayoutPollDeadline =
-        dependencies.runtime.now() + AUTO_LAYOUT_POLL_DEADLINE_MS;
-      const deadlineGeneration = this.automaticLayoutPollGeneration;
-      this.automaticLayoutDeadlineTimer = dependencies.runtime.setTimeout(
+    if (this.layoutEvidencePollTarget !== target) {
+      this.clearLayoutEvidencePolling();
+      this.layoutEvidencePollTarget = target;
+      this.layoutEvidencePollDeadline =
+        dependencies.runtime.now() + LAYOUT_EVIDENCE_POLL_DEADLINE_MS;
+      const deadlineGeneration = this.layoutEvidencePollGeneration;
+      this.layoutEvidenceDeadlineTimer = dependencies.runtime.setTimeout(
         () => {
-          this.automaticLayoutDeadlineTimer = null;
+          this.layoutEvidenceDeadlineTimer = null;
           if (
-            this.automaticLayoutPollGeneration !== deadlineGeneration ||
-            this.automaticLayoutPollTarget !== target
+            this.layoutEvidencePollGeneration !== deadlineGeneration ||
+            this.layoutEvidencePollTarget !== target
           ) {
             return;
           }
-          if (this.automaticLayoutPollTimer !== null) {
-            dependencies.runtime.clearTimeout(this.automaticLayoutPollTimer);
-            this.automaticLayoutPollTimer = null;
+          if (this.layoutEvidencePollTimer !== null) {
+            dependencies.runtime.clearTimeout(this.layoutEvidencePollTimer);
+            this.layoutEvidencePollTimer = null;
           }
-          this.automaticLayoutPollFailed = true;
+          this.layoutEvidencePollFailed = true;
           this.publish();
         },
-        AUTO_LAYOUT_POLL_DEADLINE_MS,
+        LAYOUT_EVIDENCE_POLL_DEADLINE_MS,
       );
     }
-    if (dependencies.runtime.now() >= this.automaticLayoutPollDeadline) {
-      if (!this.automaticLayoutPollFailed) {
-        this.automaticLayoutPollFailed = true;
+    if (dependencies.runtime.now() >= this.layoutEvidencePollDeadline) {
+      if (!this.layoutEvidencePollFailed) {
+        this.layoutEvidencePollFailed = true;
         this.publish();
       }
       return;
     }
     if (
-      !dependencies?.preview?.fetchAutomaticLayout ||
-      this.automaticLayoutPollTimer !== null ||
-      this.automaticLayoutPollRunning
+      !dependencies?.preview?.fetchLayoutEvidence ||
+      this.layoutEvidencePollTimer !== null ||
+      this.layoutEvidencePollRunning
     ) {
       return;
     }
-    const pollGeneration = this.automaticLayoutPollGeneration;
-    const delayMs = this.automaticLayoutPollDelayMs;
-    this.automaticLayoutPollDelayMs = Math.min(
-      AUTO_LAYOUT_POLL_MAX_MS,
+    const pollGeneration = this.layoutEvidencePollGeneration;
+    const delayMs = this.layoutEvidencePollDelayMs;
+    this.layoutEvidencePollDelayMs = Math.min(
+      LAYOUT_EVIDENCE_POLL_MAX_MS,
       Math.round(delayMs * 1.7),
     );
-    this.automaticLayoutPollTimer = dependencies.runtime.setTimeout(() => {
-      this.automaticLayoutPollTimer = null;
-      void this.pollAutomaticLayout(target, pollGeneration);
+    this.layoutEvidencePollTimer = dependencies.runtime.setTimeout(() => {
+      this.layoutEvidencePollTimer = null;
+      void this.pollLayoutEvidence(target, pollGeneration);
     }, delayMs);
   }
 
-  private async pollAutomaticLayout(
+  private async pollLayoutEvidence(
     target: string,
     pollGeneration: number,
   ): Promise<void> {
     const dependencies = this.dependencies;
-    if (!dependencies?.preview?.fetchAutomaticLayout) return;
+    if (!dependencies?.preview?.fetchLayoutEvidence) return;
     const expectedSessionGeneration = this.sessionGeneration;
-    this.automaticLayoutPollRunning = true;
-    let analysis: ClipAutoLayoutAnalysis | null = null;
+    this.layoutEvidencePollRunning = true;
+    let outcome: ClipLayoutEvidenceOutcome | null = null;
     try {
-      analysis = await dependencies.preview.fetchAutomaticLayout();
+      outcome = await dependencies.preview.fetchLayoutEvidence();
     } catch {
       // Readiness is eventually consistent; a later bounded poll may succeed.
     }
     if (
-      this.automaticLayoutPollGeneration !== pollGeneration ||
+      this.layoutEvidencePollGeneration !== pollGeneration ||
       this.sessionGeneration !== expectedSessionGeneration ||
-      this.automaticLayoutPollTarget !== target
+      this.layoutEvidencePollTarget !== target
     ) {
       return;
     }
-    this.automaticLayoutPollRunning = false;
+    this.layoutEvidencePollRunning = false;
     const document = this.unified.doc.present;
-    if (dependencies.runtime.now() >= this.automaticLayoutPollDeadline) {
-      if (!this.automaticLayoutPollFailed) {
-        this.automaticLayoutPollFailed = true;
+    if (dependencies.runtime.now() >= this.layoutEvidencePollDeadline) {
+      if (!this.layoutEvidencePollFailed) {
+        this.layoutEvidencePollFailed = true;
         this.publish();
       }
       return;
     }
-    if (
-      analysis &&
-      automaticLayoutInputFingerprint(document) === target &&
-      automaticLayoutInputFingerprint(this.cloudDocument) === target &&
-      this.automaticLayoutMatchesDocument(analysis, document)
-    ) {
-      this.retainedAutomaticLayout = deepFreeze(structuredClone(analysis));
+    const sameTarget =
+      layoutEvidenceInputFingerprint(document) === target &&
+      layoutEvidenceInputFingerprint(this.cloudDocument) === target;
+    if (outcome && sameTarget && this.layoutEvidenceMatchesDocument(outcome, document)) {
+      this.retainedLayoutEvidence = deepFreeze(structuredClone(outcome));
       this.publish();
       return;
     }
-    this.reconcileAutomaticLayoutPolling();
+    // A failure is shown while polling continues: a later preparation may
+    // still produce evidence for this window before the deadline.
+    if (
+      outcome &&
+      sameTarget &&
+      isClipLayoutEvidenceFailure(outcome) &&
+      outcome.sourceIdentity === this.layoutEvidenceSourceIdentity &&
+      this.retainedLayoutEvidence?.analyzedAtISO !== outcome.analyzedAtISO
+    ) {
+      this.retainedLayoutEvidence = deepFreeze(structuredClone(outcome));
+      this.publish();
+    }
+    this.reconcileLayoutEvidencePolling();
   }
 
-  private clearAutomaticLayoutPolling(): void {
-    if (this.automaticLayoutPollTimer !== null && this.dependencies) {
-      this.dependencies.runtime.clearTimeout(this.automaticLayoutPollTimer);
+  private clearLayoutEvidencePolling(): void {
+    if (this.layoutEvidencePollTimer !== null && this.dependencies) {
+      this.dependencies.runtime.clearTimeout(this.layoutEvidencePollTimer);
     }
-    if (this.automaticLayoutDeadlineTimer !== null && this.dependencies) {
-      this.dependencies.runtime.clearTimeout(this.automaticLayoutDeadlineTimer);
+    if (this.layoutEvidenceDeadlineTimer !== null && this.dependencies) {
+      this.dependencies.runtime.clearTimeout(this.layoutEvidenceDeadlineTimer);
     }
-    this.automaticLayoutPollTimer = null;
-    this.automaticLayoutDeadlineTimer = null;
-    this.automaticLayoutPollTarget = null;
-    this.automaticLayoutPollDeadline = 0;
-    this.automaticLayoutPollDelayMs = AUTO_LAYOUT_POLL_INITIAL_MS;
-    this.automaticLayoutPollRunning = false;
-    this.automaticLayoutPollFailed = false;
-    this.automaticLayoutPollGeneration += 1;
+    this.layoutEvidencePollTimer = null;
+    this.layoutEvidenceDeadlineTimer = null;
+    this.layoutEvidencePollTarget = null;
+    this.layoutEvidencePollDeadline = 0;
+    this.layoutEvidencePollDelayMs = LAYOUT_EVIDENCE_POLL_INITIAL_MS;
+    this.layoutEvidencePollRunning = false;
+    this.layoutEvidencePollFailed = false;
+    this.layoutEvidencePollGeneration += 1;
   }
 
-  private automaticLayoutMatchesDocument(
-    analysis: ClipAutoLayoutAnalysis,
+  /** Evidence measured for this source, window and cut list (never a failure). */
+  private layoutEvidenceMatchesDocument(
+    outcome: ClipLayoutEvidenceOutcome,
     document: EditorDocument,
   ): boolean {
     return (
-      (this.automaticLayoutSourceIdentity === null ||
-        analysis.sourceIdentity === this.automaticLayoutSourceIdentity) &&
-      clipAutoLayoutMatchesInputs(analysis, {
-        clipStartSec: document.clipStartSec,
-        clipEndSec: document.clipEndSec,
-        deletedRanges: document.deletedRanges,
-      })
+      !isClipLayoutEvidenceFailure(outcome) &&
+      (this.layoutEvidenceSourceIdentity === null ||
+        outcome.sourceIdentity === this.layoutEvidenceSourceIdentity) &&
+      layoutEvidenceMatchesClipWindow(outcome, document)
     );
   }
 
   private clearDerivedPolling(): void {
     this.clearProxyPolling();
-    this.clearAutomaticLayoutPolling();
+    this.clearLayoutEvidencePolling();
   }
 
   private get deviceDraftKey(): string {

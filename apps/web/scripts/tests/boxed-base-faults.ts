@@ -9,7 +9,7 @@
 //   bun apps/web/scripts/tests/boxed-base-faults.ts [documents=100000]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -40,6 +40,27 @@ export function captionMergeEnds(words: readonly Pick<TranscriptWord, "startSec"
   return { first, last };
 }
 `;
+
+/** Files the base cue model imports that this checkout has deleted; written for the probe only. */
+const BASE_ONLY = ["packages/composition-plan/src/scene-layout-presets.ts"];
+
+/**
+ * The base cue model imports names this checkout no longer exports (the old layout model). Reads its
+ * value imports through a namespace, so a missing name is undefined instead of a link error; the
+ * caption cue path never calls them.
+ */
+function looseImports(source: string): string {
+  let index = 0;
+  return source.replace(/^import \{([^}]*)\} from "([^"]+)";$/gm, (_, names: string, from: string) => {
+    const values = names
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name && !name.startsWith("type "))
+      .map((name) => name.replace(/\s+as\s+/, ": "));
+    const namespace = `__base_import_${index++}`;
+    return `import * as ${namespace} from "${from}";\nconst { ${values.join(", ")} } = ${namespace} as Record<string, any>;`;
+  });
+}
 
 const documents = Number(process.argv[2] ?? 100_000);
 const work = mkdtempSync(join(tmpdir(), "base-faults-"));
@@ -178,6 +199,8 @@ const saved = MODEL.map((file) => {
   return copy;
 });
 let swapped = false;
+/** Base-only sibling files written for the probe, removed afterwards. */
+const added: string[] = [];
 /** The base commit's cue model files, hashed as the harness hashes its own (`sourceHash`). */
 const baseFiles: [string, string][] = [];
 try {
@@ -189,11 +212,19 @@ try {
     const shown = spawnSync("git", ["show", `${BASE_REF}:${file}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (shown.status !== 0) throw new Error(`git show ${BASE_REF}:${file} failed`);
     baseFiles.push([file, shown.stdout]);
-    writeFileSync(join(ROOT, file), file.endsWith("clip-composition-plan.ts") ? shown.stdout + BASE_SHIM : shown.stdout);
+    writeFileSync(join(ROOT, file), file.endsWith("clip-composition-plan.ts") ? looseImports(shown.stdout) + BASE_SHIM : shown.stdout);
+  }
+  for (const file of BASE_ONLY) {
+    if (existsSync(join(ROOT, file))) continue;
+    const shown = spawnSync("git", ["show", `${BASE_REF}:${file}`], { cwd: ROOT, encoding: "utf8" });
+    if (shown.status !== 0) throw new Error(`git show ${BASE_REF}:${file} failed`);
+    writeFileSync(join(ROOT, file), shown.stdout);
+    added.push(file);
   }
   probe(EVALUATE);
 } finally {
   if (swapped) for (const [index, file] of MODEL.entries()) copyFileSync(saved[index]!, join(ROOT, file));
+  for (const file of added) rmSync(join(ROOT, file), { force: true });
   rmSync(PROBE, { force: true });
 }
 

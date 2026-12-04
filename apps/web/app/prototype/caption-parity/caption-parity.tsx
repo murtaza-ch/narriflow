@@ -123,7 +123,7 @@ function fixtureCaptionLayer(fixture: DynamicCaptionCase): CompositionCaptionVis
         words: words.map(({ key: _key, ...word }) => ({ ...word, confidence: 1 })),
       },
     ],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmphasis: fixture.overrides }),
+    studioEdits: studioEditsSchema.parse({ captionEmphasis: fixture.overrides }),
     brollUrl: null,
     deletedRanges: [],
   });
@@ -131,9 +131,8 @@ function fixtureCaptionLayer(fixture: DynamicCaptionCase): CompositionCaptionVis
     document,
     captionLanguage: fixture.language,
     source: { identity: "source:parity", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
   });
   if (result.status === "invalid") return null;
@@ -334,9 +333,8 @@ export function RealSceneParity({
     const result = planClipComposition({
       document,
       source: { identity: "source:real-parity", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" }, music: {} },
-      capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
     });
     if (result.status === "invalid") return null;

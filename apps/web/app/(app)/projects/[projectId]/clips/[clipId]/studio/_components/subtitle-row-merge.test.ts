@@ -40,7 +40,7 @@ function base(extra: Partial<EditorDocument["studioEdits"]> = {}): EditorDocumen
   return editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: 6, captionPreset: captionPresetSchema.parse({ wordsPerCue: 3, textTransform: "none" }),
     transcriptSlice: [utterance(0, LINE), utterance(1, NEXT, 1)],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, ...extra }),
+    studioEdits: studioEditsSchema.parse({ ...extra }),
     brollUrl: null, deletedRanges: [],
   });
 }
@@ -166,7 +166,7 @@ describe("Merge with next", () => {
     const document = editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 4, captionPreset: captionPresetSchema.parse({ wordsPerCue: 2, textTransform: "none" }),
       transcriptSlice: [utterance(0, [["Look", 1, 1.145], ["closely", 1.286, 1.644]]), utterance(1, [["Wait", 1.176, 1.7]], 1)],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
     });
     expect(texts(document)).toEqual(["Look closely", "Wait"]);
     const actions = captionRowCommandActions(document, mergeAt(document, 0));
@@ -185,7 +185,7 @@ describe("Merge with next", () => {
     const document = editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 4, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
       transcriptSlice: [utterance(0, [["Look", 1, 1.145], ["closely", 1.286, 1.644]]), utterance(1, [["Wait", 1.176, 1.7]], 1)],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
     });
     const rows = captionRows(document, "en");
     expect(rows.map((row) => [row.text, row.mergeBlocked])).toEqual([

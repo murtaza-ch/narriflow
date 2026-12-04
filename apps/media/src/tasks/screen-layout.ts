@@ -4,7 +4,6 @@
  * shared Clip Composition Plan. FFmpeg geometry is compiled only by the plan
  * adapter; this module does not expose an alternate renderer.
  */
-import type { FaceSample } from "./reframe";
 
 /** One `pip_detect.py` candidate region — a connected component of the
  *  thresholded motion map. All of `x`/`y`/`w`/`h`/`areaFrac` are normalized
@@ -14,6 +13,12 @@ import type { FaceSample } from "./reframe";
  *  exactly the structural prior `selectPipRect` filters on; `medianDiffMean`
  *  is reported but not currently consumed by selection (available for
  *  future tie-breaking/debugging). */
+/** One face per detector sample: the face centre X normalized 0..1, or null when no face was found. */
+export interface FaceSample {
+  t: number;
+  cx: number | null;
+}
+
 export interface PipCandidate {
   x: number;
   y: number;
@@ -297,11 +302,8 @@ const PIP_FACE_CONFIRM_MIN_INSIDE_SHARE = 0.6;
  * sample list isn't a confident signal either way), AND (b) among the
  * face-bearing samples, the detected face's horizontal center falls INSIDE
  * `pipRect`'s `[x, x+w]` span in at least `PIP_FACE_CONFIRM_MIN_INSIDE_SHARE`
- * of them. `FaceSample` (the single-face `reframe_detect.py`/`reframe.ts`
- * detection contract) carries only a normalized `cx`, no `cy` — vertical
- * containment is deliberately NOT checked here (there's nothing to check
- * it against), matching this packet's decision to accept "cx alone" when
- * that's all the shared single-face detector provides.
+ * of them. `FaceSample` carries only a normalized `cx`, so vertical
+ * containment is deliberately not checked.
  */
 export function confirmsFaceInRect(
   samples: FaceSample[] | null,

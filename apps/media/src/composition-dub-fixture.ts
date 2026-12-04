@@ -44,7 +44,6 @@ export function planScenario(scenario: DubScenario) {
 			captionPreset: captionPresetSchema.parse({}),
 			transcriptSlice: [],
 			studioEdits: studioEditsSchema.parse({
-				framing: { mode: "center" },
 				sourceAudio: { muted: scenario.sourceMuted ?? false, volume: scenario.sourceVolume ?? 100 },
 				...(scenario.music ? { music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 20 }], ducking: true } } : {}),
 			}),
@@ -57,13 +56,12 @@ export function planScenario(scenario: DubScenario) {
 			}] : [],
 		}),
 		source: { identity: "source:key", kind: probe.hasVideo ? "video" : "audio", width: probe.width, height: probe.height, hasAudio: probe.hasAudio },
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: {
 			backgroundImage: { state: "missing" },
 			...(scenario.music ? { music: { bed: { state: "available", ref: "music:bed", durationSec: 30 } } } as const : {}),
 			...(scenario.builder === "broll" ? { broll: { state: "available", placements: [{ id: "cutaway", ref: "broll:clip", startSec: 0.5, endSec: 1.5 }] } } as const : {}),
 		},
-		capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
 		targets: [{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 }],
 		...(scenario.captionOverride ? { captionOverride: scenario.captionOverride } : {}),
 	});

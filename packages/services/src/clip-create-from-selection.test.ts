@@ -325,15 +325,17 @@ describe("planStudioEditsForClipFromSelection", () => {
       motionGraphics: [
         { id: "graphic-1", templateId: "big-number-classic", startSec: 1, endSec: 4 },
       ],
-      sceneLayouts: [
-        {
-          id: "layout-1",
-          aspectRatio: "9:16",
-          startSec: 1,
-          endSec: 5,
-          preset: "stacked",
-        },
-      ],
+      layout: {
+        scenes: [
+          {
+            id: "layout-1",
+            aspectRatio: "9:16",
+            startSec: 1,
+            endSec: 5,
+            layout: "split",
+          },
+        ],
+      },
       transition: { type: "fade", durationSec: 0.6 },
       music: {
         blocks: [
@@ -365,7 +367,7 @@ describe("planStudioEditsForClipFromSelection", () => {
     expect(result).not.toBeNull();
     expect(result!.textLayers).toEqual([]);
     expect(result!.sfx).toEqual([]);
-    expect(result!.sceneLayouts).toEqual([]);
+    expect(result!.layout.scenes).toEqual([]);
     expect(result!.motionGraphics).toEqual([]);
     expect(result!.transition).toEqual(sourceStudioEdits.transition);
     // Music Blocks are timed against the source window too: the first

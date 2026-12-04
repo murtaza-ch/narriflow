@@ -5,14 +5,11 @@ import { Box, Flex, Menu, Portal, Text } from "@chakra-ui/react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import watermarkBadge from "@narriflow/composition-plan/watermark-badge.png";
 import {
-  automaticLayoutInputFingerprint,
   captionSceneCutRanges,
   compositionAssetRef,
   insertedSceneRanges,
   interpolateCompositionCropTrack,
   planClipComposition,
-  screenLayoutInputFingerprint,
-  splitLayoutInputFingerprint,
   type CompositionBackgroundLayer,
   type CompositionBrollVideoLayer,
   type CompositionBrollImageLayer,
@@ -37,21 +34,16 @@ import {
   RotateCcw,
 } from "lucide-react";
 import {
-  CLIP_AUTO_LAYOUT_ENGINE,
   clipAspectRatioOptions,
   editedToSource,
-  resolveEffectiveFramingMode,
+  isClipLayoutEvidenceFailure,
   resolveEffectiveLogoSettings,
-  SCREEN_LAYOUT_ENGINE_VERSION,
-  SCREEN_LAYOUT_VERSION,
   type LogoCenter,
   type LogoPosition,
-  type SpeakerLayerTransform,
-  type ResolvedSpeakerLayoutScene,
 } from "@narriflow/validators";
 import { useStudio } from "./studio-shell";
 import { fetchAudioPlayback, useAudioApi } from "./tool-panels/audio-library";
-import type { AspectRatio } from "./studio-shell";
+import type { AspectRatio, StudioLayoutScene } from "./studio-shell";
 import {
   sceneFontPreviewFamily,
   systemSceneFontPreviewFamily,
@@ -87,7 +79,6 @@ import {
   plannedCompositionAudioState,
   plannedCompositionBackgroundBlurStyle,
   plannedCompositionSourceDimensions,
-  plannedCompositionUsesStackedStage,
   plannedCompositionVideoStyle,
   plannedSceneTextPreview,
 } from "./composition-preview-adapter";
@@ -152,18 +143,6 @@ function logoPositionStyle(
   return style;
 }
 
-function speakerFrameStyle(layer: SpeakerLayerTransform): React.CSSProperties {
-  return {
-    position: "absolute",
-    left: `${layer.frameX * 100}%`,
-    top: `${layer.frameY * 100}%`,
-    width: `${layer.frameWidth * 100}%`,
-    height: `${layer.frameHeight * 100}%`,
-    transform: `rotate(${layer.rotationDeg}deg)`,
-    transformOrigin: "center",
-  };
-}
-
 // ─── Aspect ratio helpers ─────────────────────────────────────────────────────
 
 const ASPECT_RATIO_CONFIG: Record<AspectRatio, { w: number; h: number; icon: React.ReactNode; label: string; name: string }> = {
@@ -200,37 +179,6 @@ function explicitCropVideoStyle(
     display: visible ? "block" : "none",
   };
 }
-
-// Split preview (split packet C): heuristic horizontal seat positions for
-// the stacked 2-up tiles, fed straight into CSS `object-position`'s X
-// component. These are fixed, hand-picked positions, NOT per-segment: the
-// render pipeline instead detects real face clusters per shot segment and
-// re-centers each tile individually (see the worker's split framing task,
-// packet B), and switches which framing (2-up vs single speaker) applies
-// per segment. No face detection is available client-side, so the live
-// preview always shows this same static 2-up regardless of playhead
-// position — same "render is the source of truth" stance as the music
-// preview comment further down in this file: good enough to block out
-// where the two speakers will sit, without claiming frame-accurate parity
-// with the actual export.
-//
-// H2 (adversarial review): these are NOT "a fraction of the source video's
-// width" the way a plain centered crop's `cx` is (that's what the render
-// pipeline's `TwoUpRegionSpec.cx` means, and what an earlier version of this
-// comment wrongly implied these matched). Under `object-fit: cover`,
-// `object-position`'s X component `p` does NOT pick a point on the
-// UNSCALED source — `cover` first scales the source up until it fills the
-// tile in both dimensions, THEN `p` anchors the overflow: the resulting
-// VISIBLE center lands at `p*(1-r) + r/2` of the way across the source,
-// where `r = tileAspect / videoAspect` is the fraction of source width the
-// tile's viewport actually shows. For a 1920x1080 source stacked into 9:16
-// tiles, r ~= 0.775, so the previous `0.33`/`0.67` values rendered as visible
-// centers ~0.438/0.562 — far from the intended left/right seats, and close
-// enough to each other to read as near-duplicate tiles.
-//
-// Anchoring to the source's left edge keeps the initial media position stable
-// before the planned layer transform is applied.
-const SPLIT_TOP_TILE_CX = 0;
 
 const PILL_STYLES = {
   alignItems: "center",
@@ -403,16 +351,12 @@ export function VideoPreview() {
     playbackRate,
     duration,
     brandLogo,
-    layoutAnalysis,
-    layoutAnalysisFailure,
-    autoLayoutAnalysis,
-    splitLayoutAnalysis,
-    splitLayoutFailure,
-    autoLayoutAnalysisStatus,
+    layoutEvidence,
+    layoutEvidenceStatus,
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutAnalysis", "layoutAnalysisFailure", "autoLayoutAnalysis", "splitLayoutAnalysis", "splitLayoutFailure", "autoLayoutAnalysisStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutScene", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutEvidenceStatus", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -609,7 +553,7 @@ export function VideoPreview() {
   // settings remain clip-wide and sit behind any letterboxed source layers.
   const background = studioEdits.background;
   useEffect(() => {
-    if (background.mode !== "image" || !background.imageUrl) {
+    if (background.style !== "image" || !background.imageUrl) {
       setBackgroundImageAvailability({ state: "missing" });
       return;
     }
@@ -633,72 +577,25 @@ export function VideoPreview() {
       image.onload = null;
       image.onerror = null;
     };
-  }, [background.imageUrl, background.mode]);
-  const effectiveFramingMode = resolveEffectiveFramingMode(studioEdits);
+  }, [background.imageUrl, background.style]);
   const compositionSourceIdentity = compositionAssetRef(
     "source",
     clipInfo.projectId,
   );
-  const splitEngineVersion = "explicit-split-v1";
-  const screenEngineVersion = SCREEN_LAYOUT_ENGINE_VERSION;
-  const splitFingerprint = splitLayoutInputFingerprint({
-    sourceIdentity: compositionSourceIdentity,
-    clipStartSec: editorDocument.clipStartSec,
-    clipEndSec: editorDocument.clipEndSec,
-    deletedRanges: editorDocument.deletedRanges,
-    engineVersion: splitEngineVersion,
-  });
-  const screenFingerprint = screenLayoutInputFingerprint({
-    sourceIdentity: compositionSourceIdentity,
-    clipStartSec: editorDocument.clipStartSec,
-    clipEndSec: editorDocument.clipEndSec,
-    deletedRanges: editorDocument.deletedRanges,
-    engineVersion: screenEngineVersion,
-  });
-  const eligibleAutoLayoutAnalysis =
-    autoLayoutAnalysis?.sourceIdentity === compositionSourceIdentity
-      ? autoLayoutAnalysis
+  // Evidence for another source reads as not analysed; the plan checks the
+  // window itself.
+  const eligibleLayoutEvidence =
+    layoutEvidence?.sourceIdentity === compositionSourceIdentity
+      ? layoutEvidence
       : null;
-  const automaticLayoutAnalysis =
-    eligibleAutoLayoutAnalysis?.engine === CLIP_AUTO_LAYOUT_ENGINE
-      ? eligibleAutoLayoutAnalysis
-      : null;
-  const eligibleSplitLayoutAnalysis =
-    splitLayoutAnalysis?.sourceIdentity === compositionSourceIdentity
-      ? splitLayoutAnalysis
-      : null;
-  const exactScreenLayoutAnalysis =
-    layoutAnalysis?.version === SCREEN_LAYOUT_VERSION &&
-    layoutAnalysis.sourceIdentity === compositionSourceIdentity &&
-    layoutAnalysis.inputFingerprint === screenFingerprint
-      ? layoutAnalysis
-      : null;
-  const exactSplitLayoutFailure =
-    splitLayoutFailure?.sourceIdentity === compositionSourceIdentity &&
-    splitLayoutFailure.inputFingerprint === splitFingerprint
-      ? splitLayoutFailure
-      : null;
-  const exactScreenLayoutFailure =
-    layoutAnalysisFailure?.sourceIdentity === compositionSourceIdentity &&
-    layoutAnalysisFailure.inputFingerprint === screenFingerprint
-      ? layoutAnalysisFailure
+  const measuredLayoutEvidence =
+    eligibleLayoutEvidence && !isClipLayoutEvidenceFailure(eligibleLayoutEvidence)
+      ? eligibleLayoutEvidence
       : null;
   const compositionSourceDims = useMemo(() => {
     if (!sourceDims) return null;
-    const durableDimensions =
-      effectiveFramingMode === "screen"
-        ? exactScreenLayoutAnalysis
-        : effectiveFramingMode === "split"
-          ? eligibleSplitLayoutAnalysis
-          : automaticLayoutAnalysis;
-    return plannedCompositionSourceDimensions(sourceDims, durableDimensions);
-  }, [
-    automaticLayoutAnalysis,
-    effectiveFramingMode,
-    eligibleSplitLayoutAnalysis,
-    exactScreenLayoutAnalysis,
-    sourceDims,
-  ]);
+    return plannedCompositionSourceDimensions(sourceDims, measuredLayoutEvidence);
+  }, [measuredLayoutEvidence, sourceDims]);
   const musicBlockPlayback = useMemo(
     (): Record<
       string,
@@ -860,84 +757,7 @@ export function VideoPreview() {
         height: clipInfo.sourceKind === "audio" ? 0 : compositionSourceDims.height,
         hasAudio: true,
       },
-      evidence: {
-        automaticLayout: automaticLayoutAnalysis
-            ? {
-                state: "available",
-                value: {
-                  sourceIdentity: compositionSourceIdentity,
-                  inputFingerprint: automaticLayoutInputFingerprint({
-                    sourceIdentity: compositionSourceIdentity,
-                    clipStartSec: editorDocument.clipStartSec,
-                    clipEndSec: editorDocument.clipEndSec,
-                    deletedRanges: editorDocument.deletedRanges,
-                    engineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-                  }),
-                  engineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-                  analysis: automaticLayoutAnalysis,
-                },
-              }
-            : {
-                state:
-                  autoLayoutAnalysisStatus === "failed" ? "failed" : "missing",
-              },
-        splitLayout: eligibleSplitLayoutAnalysis
-          ? {
-              state: "available",
-              value: {
-                sourceIdentity: compositionSourceIdentity,
-                inputFingerprint: splitLayoutInputFingerprint({
-                  sourceIdentity: compositionSourceIdentity,
-                  clipStartSec: eligibleSplitLayoutAnalysis.clipStartSec,
-                  clipEndSec: eligibleSplitLayoutAnalysis.clipEndSec,
-                  deletedRanges: eligibleSplitLayoutAnalysis.deletedRanges,
-                  engineVersion: splitEngineVersion,
-                }),
-                engineVersion: splitEngineVersion,
-                source: "explicit-detector",
-                segments: eligibleSplitLayoutAnalysis.segments,
-                fallbackSegments: eligibleSplitLayoutAnalysis.noSplitSegments,
-              },
-            }
-          : exactSplitLayoutFailure
-            ? { state: "failed", reason: exactSplitLayoutFailure.reason }
-          : {
-              state: "missing",
-            },
-        screenLayout:
-          exactScreenLayoutAnalysis
-            ? {
-                state: "available",
-                value: {
-                  sourceIdentity: compositionSourceIdentity,
-                  inputFingerprint: exactScreenLayoutAnalysis.inputFingerprint,
-                  engineVersion: screenEngineVersion,
-                  source: "durable-pip",
-                  pictureInPicture:
-                    exactScreenLayoutAnalysis.pipUsable &&
-                    exactScreenLayoutAnalysis.pipRect
-                      ? {
-                          state: "confirmed",
-                          rect: {
-                            x: exactScreenLayoutAnalysis.pipRect.x,
-                            y: exactScreenLayoutAnalysis.pipRect.y,
-                            width: exactScreenLayoutAnalysis.pipRect.w,
-                            height: exactScreenLayoutAnalysis.pipRect.h,
-                          },
-                        }
-                      : { state: "unavailable" },
-                  faceBand: exactScreenLayoutAnalysis.faceBandSegments
-                    ? {
-                        state: "available",
-                        segments: exactScreenLayoutAnalysis.faceBandSegments,
-                      }
-                    : { state: "unavailable" },
-                },
-            }
-            : exactScreenLayoutFailure
-              ? { state: "failed", reason: exactScreenLayoutFailure.reason }
-              : { state: "missing" },
-      },
+      evidence: { layout: eligibleLayoutEvidence },
       assets: {
         backgroundImage: backgroundImageAvailability,
         music: musicAvailability,
@@ -969,16 +789,6 @@ export function VideoPreview() {
             : { logo: { state: "failed" as const } }
           : {}),
       },
-      capabilities: {
-        automaticSpeakerLayout:
-          true,
-        automaticSpeakerEngineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-        explicitSplitLayout:
-          true,
-        splitEngineVersion,
-        screenLayout: true,
-        screenEngineVersion,
-      },
       targets: [
         {
           id: aspectRatio,
@@ -997,9 +807,8 @@ export function VideoPreview() {
     aspectRatio,
     backgroundImageAvailability,
     compositionSourceIdentity,
-    editorDocument,
     previewEditorDocument,
-    automaticLayoutAnalysis,
+    eligibleLayoutEvidence,
     brollUrl,
     brollMediaState,
     brollWindow,
@@ -1015,11 +824,6 @@ export function VideoPreview() {
 		sceneVisualAvailability,
 		sceneFontAvailability,
 		graphicImageAvailability,
-    eligibleSplitLayoutAnalysis,
-    autoLayoutAnalysisStatus,
-    exactScreenLayoutAnalysis,
-    exactScreenLayoutFailure,
-    exactSplitLayoutFailure,
     compositionSourceDims,
     compositionPlanQaFixture,
   ]);
@@ -1132,19 +936,18 @@ export function VideoPreview() {
       compositionPreview?.sceneEndSec ??
       null;
   const compositionSceneId = compositionPreview?.sceneId ?? null;
-  const analyzedSpeakerLayerCount = useMemo(() => {
-    const sourceTime = compositionSourceStartSec;
-    if (sourceTime === null) return 0;
-    const time = Math.max(0, sourceTime);
-    const segments = automaticLayoutAnalysis?.segments ?? [];
-    const segment = segments.find(
-      (candidate, index) =>
-        time >= candidate.startSec &&
-        (time < candidate.endSec ||
-          (index === segments.length - 1 && time <= candidate.endSec + 0.075)),
-    );
-    return segment?.subjects.length ?? 0;
-  }, [automaticLayoutAnalysis, compositionSourceStartSec]);
+  const compositionSceneLayout = compositionPreview?.layout ?? null;
+  // The plan says whether it chose from evidence: a pending notice means not
+  // analysed yet, a degraded one means analysis failed. A poll that gave up
+  // also reads as failed.
+  const layoutEvidenceState: StudioLayoutScene["evidenceStatus"] =
+    compositionPreview?.notices.some((notice) => notice.code === "layout_analyzing")
+      ? layoutEvidenceStatus === "failed"
+        ? "failed"
+        : "pending"
+      : compositionPreview?.notices.some((notice) => notice.code.startsWith("layout_"))
+        ? "failed"
+        : "available";
   useEffect(() => {
     if (!compositionSceneId) {
       reportLayoutScene(null);
@@ -1154,12 +957,8 @@ export function VideoPreview() {
       id: compositionSceneId,
       startSec: compositionSourceStartSec,
       endSec: compositionSourceEndSec,
-      speakerLayerCount: analyzedSpeakerLayerCount,
-      speakerAnalysisStatus: automaticLayoutAnalysis
-        ? "available"
-        : autoLayoutAnalysisStatus === "failed"
-          ? "failed"
-          : "pending",
+      layout: compositionSceneLayout,
+      evidenceStatus: layoutEvidenceState,
       coveredBy: plannedInsertedScene
         ? "inserted-scene"
         : plannedBrollLayer
@@ -1167,12 +966,11 @@ export function VideoPreview() {
           : null,
     });
   }, [
-    analyzedSpeakerLayerCount,
     compositionSceneId,
+    compositionSceneLayout,
     compositionSourceStartSec,
     compositionSourceEndSec,
-    autoLayoutAnalysisStatus,
-    automaticLayoutAnalysis,
+    layoutEvidenceState,
     plannedBrollLayer,
     plannedInsertedScene,
     reportLayoutScene,
@@ -1280,10 +1078,7 @@ export function VideoPreview() {
     ? null
     : compositionPlanResult?.plan.source ?? null;
   const compositionNoticeItems = compositionPreview
-    ? compositionNoticeEntries(compositionPreview.notices, {
-        requestedMode: compositionPreview.requestedMode,
-        effectiveMode: compositionPreview.effectiveMode,
-      })
+    ? compositionNoticeEntries(compositionPreview.notices)
     : [];
   const compositionInvalidTextValue =
     compositionPlanResult?.status === "invalid"
@@ -1299,48 +1094,21 @@ export function VideoPreview() {
         : [],
     );
   const backgroundActive = Boolean(plannedBackgroundLayer);
-  const isSplit = Boolean(
-    compositionPreview?.effectiveMode === "split" &&
-      plannedCompositionUsesStackedStage(compositionPreview),
-  );
-  const isScreen = compositionPreview?.effectiveMode === "screen";
-  const plannedSpeakerScene = useMemo<ResolvedSpeakerLayoutScene | null>(() => {
-    const speakerRoles = plannedSourceLayers.map((layer) => layer.speaker?.role);
-    const supportsManualOverride =
-      (speakerRoles.length === 1 && speakerRoles[0] === "single") ||
-      (speakerRoles.length === 2 &&
-        speakerRoles.includes("top") &&
-        speakerRoles.includes("bottom"));
-    if (
-      !compositionPreview ||
-      plannedSourceLayers.length === 0 ||
-      plannedSourceLayers.some((layer) => !layer.speaker) ||
-      !supportsManualOverride
-    ) {
-      return null;
-    }
-    return {
-      startSec: compositionPreview.sceneStartSec,
-      endSec: compositionPreview.sceneEndSec,
-      layout: plannedSourceLayers.length === 2 ? "two-up" : "single",
-      layers: plannedSourceLayers.map((layer) => ({ ...layer.speaker!.transform })),
-      overrideId: plannedSourceLayers[0]!.speaker!.overrideId,
-    };
-  }, [compositionPreview, plannedSourceLayers]);
-  const activeSpeakerScene = plannedSpeakerScene;
-
-  const autoTwoUp = activeSpeakerScene?.layout === "two-up";
-  const hasSecondarySource = plannedSourceLayers.length > 1 || autoTwoUp;
-  const backgroundStageStyle: React.CSSProperties = plannedBackgroundLayer
-    ? plannedBackgroundLayer.imageRef && background.imageUrl
+  const hasSecondarySource = plannedSourceLayers.length > 1;
+  const backgroundFill = plannedBackgroundLayer?.fill ?? null;
+  const backgroundStageStyle: React.CSSProperties =
+    backgroundFill?.kind === "image" && background.imageUrl
       ? {
           backgroundImage: `url(${background.imageUrl})`,
           backgroundSize: "cover",
           backgroundPosition: "center",
-          backgroundColor: plannedBackgroundLayer.color,
+          backgroundColor: backgroundFill.fallbackColor,
         }
-      : { backgroundColor: plannedBackgroundLayer.color }
-    : {};
+      : backgroundFill?.kind === "image"
+        ? { backgroundColor: backgroundFill.fallbackColor }
+        : backgroundFill?.kind === "color"
+          ? { backgroundColor: backgroundFill.color }
+          : {};
   const backgroundBlurStyle =
     plannedBackgroundLayer && compositionPreview
       ? plannedCompositionBackgroundBlurStyle(
@@ -1530,9 +1298,6 @@ export function VideoPreview() {
     ? editedToSource(editedTimeMap, compositeToBaseEdited(currentTime)) - activeOffsetSec
     : 0;
 
-  const autoMainLayer = activeSpeakerScene?.layers.find((layer) =>
-    activeSpeakerScene.layout === "two-up" ? layer.role === "top" : layer.role === "single",
-  );
   const plannedMainSourceLayer = plannedSourceLayers[0];
   const autoMainCrop = useMemo(() => {
     if (!plannedMainSourceLayer || !plannedSourceDims) return null;
@@ -1552,7 +1317,6 @@ export function VideoPreview() {
   const secondarySourceCrops = secondarySourceLayers.map(
     (layer): SplitSecondaryTileCropRect | null => {
       if (
-        layer.fit === "contain" ||
         !plannedSourceDims ||
         !compositionPreview ||
         previewWidth <= 0 ||
@@ -1591,8 +1355,8 @@ export function VideoPreview() {
 
   const autoMainVideoStyle = explicitCropVideoStyle(
     autoMainCrop,
-    previewWidth * (autoMainLayer?.frameWidth ?? 1),
-    previewHeight * (autoMainLayer?.frameHeight ?? (autoTwoUp ? 0.5 : 1)),
+    previewWidth,
+    previewHeight,
     previewPhase === "ready",
   );
   const plannedMainVideoStyle =
@@ -1950,28 +1714,23 @@ export function VideoPreview() {
               using the planner's exact destination and crop. */}
           <Box
             style={
-              plannedSourceFrameStyle ?? (autoMainLayer
-                ? speakerFrameStyle(autoMainLayer)
-                : {
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: hasSecondarySource ? "50%" : 0,
-                  })
+              plannedSourceFrameStyle ?? {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+              }
             }
             overflow="visible"
             zIndex={
               plannedMainSourceLayer?.zIndex ?? 1
             }
-            borderBottomWidth={hasSecondarySource && !plannedSourceFrameStyle ? "1px" : "0"}
-            borderColor="studio.border"
           >
             <Box
               position="absolute"
               inset="0"
               overflow="hidden"
-              bg={plannedMainSourceLayer?.fit === "contain" ? "black" : undefined}
               style={plannedMainMaskStyle}
             >
               {/* biome-ignore lint/a11y/useMediaCaption: captions render via the separate interactive caption overlay; the raw video has no VTT track source to attach. */}
@@ -1983,8 +1742,7 @@ export function VideoPreview() {
                     inset: 0,
                     width: "100%",
                     height: "100%",
-                    objectFit: isScreen ? "contain" : "cover",
-                    objectPosition: isSplit ? `${SPLIT_TOP_TILE_CX * 100}% 50%` : undefined,
+                    objectFit: "cover",
                     display: previewPhase === "ready" ? "block" : "none",
                   }
                 }
@@ -2022,7 +1780,6 @@ export function VideoPreview() {
                       position="absolute"
                       inset="0"
                       overflow="hidden"
-                      bg={sourceLayer.fit === "contain" ? "black" : undefined}
                       style={secondarySourceMaskStyles[index]}
                     >
                       <SplitSecondaryTile

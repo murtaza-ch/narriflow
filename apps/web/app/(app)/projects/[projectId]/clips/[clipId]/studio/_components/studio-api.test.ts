@@ -57,9 +57,7 @@ describe("studio queries", () => {
 
   test("polls unwrap the API's wrappers and always ask the server", async () => {
     const outcomes: Record<string, unknown> = {
-      "layout/auto": { analysis: { version: 1 } },
-      "layout/split": { outcome: null },
-      "layout/screen": { outcome: { state: "failed" } },
+      "/layout": { evidence: { version: 1 } },
     };
     const { api, calls } = setup((url) => {
       if (url.endsWith("source-url")) return Response.json({ url: "https://cdn.test/source-fresh.mp4", expiresAt: "2026-11-01T12:00:00Z" });
@@ -68,9 +66,7 @@ describe("studio queries", () => {
       return Response.json({ previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null });
     });
     const pollers = studioPollers(api, target);
-    expect(await pollers.fetchAutoLayoutAnalysis()).toEqual({ version: 1 });
-    expect(await pollers.fetchSplitLayoutAnalysis()).toBeNull();
-    expect(await pollers.fetchScreenLayoutAnalysis()).toEqual({ state: "failed" });
+    expect(await pollers.fetchLayoutEvidence()).toEqual({ version: 1 });
     await pollers.fetchPreviewStatus();
     await pollers.fetchPreviewStatus();
     expect((await pollers.fetchSourceUrl()).url).toBe("https://cdn.test/source-fresh.mp4");

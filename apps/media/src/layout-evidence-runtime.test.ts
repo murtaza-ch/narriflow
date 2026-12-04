@@ -13,7 +13,7 @@ function detectors(execute: WorkerProcessModule["execute"], signal = new AbortCo
 }
 
 describe("layout detector process boundary", () => {
-  test.each(["detectFacePath", "detectMultiFacePath", "detectPipPath", "detectSceneCuts"] as const)("%s preserves typed process and source failures", async (method) => {
+  test.each(["detectMultiFacePath", "detectPipPath", "detectSceneCuts"] as const)("%s preserves typed process and source failures", async (method) => {
     for (const failure of [
       new WorkerProcessFailure("worker_command_spawn_failed", "retryable", "spawn", "", null, { failureScope: "executor", errno: "EMFILE" }),
       new WorkerProcessFailure("worker_command_unavailable", "retryable", "missing", "", null, { failureScope: "configuration" }),
@@ -31,7 +31,7 @@ describe("layout detector process boundary", () => {
   });
 
   test("unreadable detector input retries and malformed JSON cannot become empty evidence", async () => {
-    await expect(detectors(async () => ({ exitCode: 4, stdout: Buffer.from('{"error":"cannot open video"}') })).detectFacePath(detection)).rejects.toMatchObject({ code: "analysis_input_unavailable", disposition: "retryable" });
+    await expect(detectors(async () => ({ exitCode: 4, stdout: Buffer.from('{"error":"cannot open video"}') })).detectMultiFacePath(detection)).rejects.toMatchObject({ code: "analysis_input_unavailable", disposition: "retryable" });
     for (const out of ["not json", '{}', '{"samples":[{"t":"bad","faces":[]}]}', '{"samples":[{"t":0,"faces":[],"content":{"edge":"x","text":0}}]}']) {
       await expect(detectors(async () => ({ exitCode: 0, stdout: Buffer.from(out) })).detectMultiFacePath(detection)).rejects.toMatchObject({ code: "analysis_output_invalid", disposition: "retryable" });
     }
@@ -44,7 +44,6 @@ describe("layout detector process boundary", () => {
 
   test("successful empty content remains available, with no camera cuts", async () => {
     const d = detectors(async (request) => ({ exitCode: 0, stdout: Buffer.from(request.command === "ffmpeg" ? "" : request.args[0]?.endsWith("pip_detect.py") ? '{"movingPxFrac":null,"insufficientSamples":true,"candidates":[]}' : '{"samples":[]}') }));
-    expect(await d.detectFacePath(detection)).toEqual({ samples: [] });
     expect(await d.detectMultiFacePath(detection)).toEqual({ samples: [] });
     expect(await d.detectPipPath(detection)).toEqual({ movingPxFrac: null, insufficientSamples: true, candidates: [] });
     expect(await d.detectSceneCuts(detection)).toEqual([]);

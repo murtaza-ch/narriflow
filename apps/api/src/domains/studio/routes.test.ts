@@ -122,11 +122,7 @@ function harness(
           revision: 7,
           document: current,
           original: current,
-          layoutAnalysis: null,
-          autoLayoutAnalysis: null,
-          splitLayoutAnalysis: null,
-          splitLayoutFailure: null,
-          layoutAnalysisFailure: null,
+          layoutEvidence: null,
         };
       },
       getClipPreviewSource: read("preview", {
@@ -135,9 +131,7 @@ function harness(
         previewDurationSec: null,
         waveformPeaksUrl: null,
       }),
-      getClipAutoLayoutAnalysis: async () => null,
-      getClipSplitLayoutOutcome: async () => null,
-      getClipLayoutAnalysisOutcome: async () => null,
+      getClipLayoutEvidence: async () => null,
     },
     clipEditorDocumentPersistence: {
       mutateDocument: async (input: unknown) => {
@@ -286,8 +280,8 @@ function harness(
 const clipPath = `/projects/${PROJECT_ID}/clips/${CLIP_ID}`;
 
 describe("Studio admission", () => {
-  test("declares exactly the fifteen studio routes", () => {
-    expect(Object.keys(studioAdmission)).toHaveLength(15);
+  test("declares exactly the thirteen studio routes", () => {
+    expect(Object.keys(studioAdmission)).toHaveLength(13);
   });
 
   test("every declaration is mounted and every mounted route is declared", () => {
@@ -317,9 +311,7 @@ describe("Studio admission", () => {
     const denied = [
       request(`${clipPath}/studio`),
       request(`${clipPath}/preview-source`),
-      request(`${clipPath}/layout/auto`),
-      request(`${clipPath}/layout/split`),
-      request(`${clipPath}/layout/screen`),
+      request(`${clipPath}/layout`),
       request(`${clipPath}/editor-assets`),
       request(`${clipPath}/editor`),
       request("/generated-images/capability"),
@@ -586,11 +578,9 @@ describe("Studio bootstrap", () => {
 });
 
 describe("Studio polls and censor controls", () => {
-  test("layout polls name their payload and preview-source returns the readiness facts", async () => {
+  test("the layout poll names its payload and preview-source returns the readiness facts", async () => {
     const { request } = harness();
-    expect(await (await request(`${clipPath}/layout/auto`)).json()).toEqual({ analysis: null });
-    expect(await (await request(`${clipPath}/layout/split`)).json()).toEqual({ outcome: null });
-    expect(await (await request(`${clipPath}/layout/screen`)).json()).toEqual({ outcome: null });
+    expect(await (await request(`${clipPath}/layout`)).json()).toEqual({ evidence: null });
     expect(await (await request(`${clipPath}/preview-source`)).json()).toMatchObject({
       previewUrl: null,
       waveformPeaksUrl: null,

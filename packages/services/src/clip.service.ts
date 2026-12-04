@@ -39,13 +39,7 @@ import {
 	EDITOR_DOCUMENT_VERSION,
   getEffectiveClipTiming,
   joinTranscriptWords,
-  parseClipAutoLayoutAnalysis,
-  parseClipSplitLayoutAnalysis,
-  parseClipSplitLayoutFailure,
-  parseClipSplitLayoutOutcome,
-  parseClipLayoutAnalysis,
-  parseClipLayoutAnalysisFailure,
-  parseClipLayoutAnalysisOutcome,
+  parseClipLayoutEvidence,
   replaceCaptionEmojis,
   resolveCaptionEmojiAnchors,
   resolvePricingTier,
@@ -57,16 +51,10 @@ import type {
   CaptionEmojiRef,
   CaptionPreset,
   ClipAspectRatio,
-  ClipAutoLayoutAnalysis,
-  ClipLayoutAnalysis,
-  ClipLayoutAnalysisFailure,
-  ClipLayoutAnalysisOutcome,
+  ClipLayoutEvidenceOutcome,
   ClipPlatformTarget,
   ClipRenderResolution,
   ClipRenderVariant,
-  ClipSplitLayoutAnalysis,
-  ClipSplitLayoutFailure,
-  ClipSplitLayoutOutcome,
   ClipSnapshot,
   ContentPack,
   EditorDocument,
@@ -477,7 +465,7 @@ function deriveTitleAndHookFromSlice(
 }
 
 /**
- * `studioEdits.textLayers`, `studioEdits.sfx`, `studioEdits.sceneLayouts`,
+ * `studioEdits.textLayers`, `studioEdits.sfx`, `studioEdits.layout.scenes`,
  * `studioEdits.visualBroll` and `studioEdits.motionGraphics` carry
  * edited-timeline seconds relative to the source clip's window. Those
  * ranges have no meaning after this action creates a clip with a different
@@ -503,7 +491,7 @@ export function planStudioEditsForClipFromSelection(
   return {
     ...parsed,
     textLayers: [],
-    sceneLayouts: [],
+    layout: { ...parsed.layout, scenes: [] },
     sfx: [],
     visualBroll: [],
     motionGraphics: [],
@@ -2614,25 +2602,10 @@ export class ClipService {
     revision: number;
     document: EditorDocument;
     original: EditorDocument;
-    /** Screen-mode PiP layout analysis (packet A — db/services foundation),
-     *  parsed via `parseClipLayoutAnalysis`: `null` for "never analyzed"
-     *  (column NULL) or unversioned malformed JSON. A declared unknown
-     *  version fails closed so the browser cannot adopt evidence written by
-     *  a contract this deployment does not understand. Only the worker-side
-     *  write path (`setClipLayoutAnalysis`) needs the column's NULL-vs-envelope
-     *  distinction. Rides alongside `document`/`original` as a sibling
-     *  derived field, same as `revision` — NOT folded into `document`
-     *  itself, since it's worker-derived data the client never PUTs back
-     *  through `saveEditorDocumentSchema`. Consumed by the studio preview
-     *  (packet C) to render the true facecam crop instead of guessing from
-     *  a face-centered band. */
-    layoutAnalysis: ClipLayoutAnalysis | null;
-    /** Automatic shot/speaker layout consumed by preview and render. */
-    autoLayoutAnalysis: ClipAutoLayoutAnalysis | null;
-    /** Explicit Split detector evidence, independent from Automatic. */
-    splitLayoutAnalysis: ClipSplitLayoutAnalysis | null;
-    splitLayoutFailure: ClipSplitLayoutFailure | null;
-    layoutAnalysisFailure: ClipLayoutAnalysisFailure | null;
+    /** `Clip.layoutEvidence` from `prepare_clip`, or null before analysis
+     *  (or when stored evidence no longer parses). Derived data beside the
+     *  document; the client never saves it. */
+    layoutEvidence: ClipLayoutEvidenceOutcome | null;
   }> {
     const result = await clipEditorDocumentPersistence.readDocument({
       ...actor,
@@ -2643,67 +2616,26 @@ export class ClipService {
       revision: result.revision,
       document: result.document,
       original: result.original,
-      layoutAnalysis: parseClipLayoutAnalysis(result.evidence.screen),
-      autoLayoutAnalysis: parseClipAutoLayoutAnalysis(result.evidence.automatic,
-      ),
-      splitLayoutAnalysis: parseClipSplitLayoutAnalysis(result.evidence.split),
-      splitLayoutFailure: parseClipSplitLayoutFailure(result.evidence.split),
-      layoutAnalysisFailure: parseClipLayoutAnalysisFailure(result.evidence.screen,
-      ),
+      layoutEvidence: parseClipLayoutEvidence(result.evidence.layout),
     };
   }
 
-  /** Lightweight readiness read for the studio's short-lived background
-   * poll. Keep this separate from getClipEditorDocument: transcripts and
-   * editor JSON can be large, while the poll needs exactly one derived
-   * column. */
-  async getClipAutoLayoutAnalysis(
+  /** Lightweight readiness read for the Studio's short-lived poll while a
+   * clip prepares. Keep this separate from getClipEditorDocument: transcripts
+   * and editor JSON can be large, while the poll needs one derived column. */
+  async getClipLayoutEvidence(
     scope: ActorScope,
     projectId: string,
     clipId: string,
-  ): Promise<ClipAutoLayoutAnalysis | null> {
+  ): Promise<ClipLayoutEvidenceOutcome | null> {
     await this.authorizeActor(scope, "content.view");
     const prisma = requirePrisma();
     const clip = await prisma.clip.findFirst({
       where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
-      select: { autoLayoutAnalysis: true },
-    });
-    if (!clip) {
-      throw new ClipActionError("clip_not_found");
-    }
-    return parseClipAutoLayoutAnalysis(clip.autoLayoutAnalysis);
-  }
-
-
-  async getClipSplitLayoutOutcome(
-    scope: ActorScope,
-    projectId: string,
-    clipId: string,
-  ): Promise<ClipSplitLayoutOutcome | null> {
-    await this.authorizeActor(scope, "content.view");
-    const prisma = requirePrisma();
-    const clip = await prisma.clip.findFirst({
-      where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
-      select: { splitLayoutAnalysis: true },
+      select: { layoutEvidence: true },
     });
     if (!clip) throw new ClipActionError("clip_not_found");
-    return parseClipSplitLayoutOutcome(clip.splitLayoutAnalysis);
-  }
-
-
-  async getClipLayoutAnalysisOutcome(
-    scope: ActorScope,
-    projectId: string,
-    clipId: string,
-  ): Promise<ClipLayoutAnalysisOutcome | null> {
-    await this.authorizeActor(scope, "content.view");
-    const prisma = requirePrisma();
-    const clip = await prisma.clip.findFirst({
-      where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
-      select: { layoutAnalysis: true },
-    });
-    if (!clip) throw new ClipActionError("clip_not_found");
-    return parseClipLayoutAnalysisOutcome(clip.layoutAnalysis);
+    return parseClipLayoutEvidence(clip.layoutEvidence);
   }
 }
 

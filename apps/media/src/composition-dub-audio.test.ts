@@ -182,7 +182,6 @@ describe("a dub renders through real ffmpeg", () => {
 				document: editorDocumentSchema.parse({
 					version: 1, clipStartSec: 0, clipEndSec: sourceLength, captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [], deletedRanges,
 					studioEdits: studioEditsSchema.parse({
-						framing: { mode: "center" },
 						sourceAudio: { muted: "sourceMuted" in scenario && scenario.sourceMuted, volume: "sourceVolume" in scenario ? scenario.sourceVolume : 100 },
 						...(music ? { music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 20 }] } } : {}),
 					}),
@@ -193,13 +192,12 @@ describe("a dub renders through real ffmpeg", () => {
 					}] : [],
 				}),
 				source: { identity: "source:dub", kind: audiogram ? "audio" : "video", width: inspection.width, height: inspection.height, hasAudio: inspection.hasAudio },
-				evidence: { automaticLayout: { state: "missing" } },
+				evidence: { layout: null },
 				assets: {
 					backgroundImage: { state: "missing" },
 					...(music ? { music: { bed: { state: "available", ref: "music:bed", durationSec: 5 } } } as const : {}),
 					...(broll ? { broll: { state: "available", placements: [{ id: "cutaway", ref: "broll:clip", startSec: 0.2, endSec: 0.8 }] } } as const : {}),
 				},
-				capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
 				targets: [{ id: "vertical", aspectRatio: "9:16", width: audiogram ? 1080 : 90, height: audiogram ? 1920 : 160 }],
 				captionOverride: { language: "ur", segments: words },
 			});

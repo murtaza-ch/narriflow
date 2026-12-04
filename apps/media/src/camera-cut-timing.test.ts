@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import {
-	automaticLayoutInputFingerprint,
 	compositionAssetRef,
 	planClipComposition,
 } from "@narriflow/composition-plan";
 import {
-	CLIP_AUTO_LAYOUT_ENGINE,
 	buildClipCutPlan,
 	captionPresetSchema,
 	editorDocumentSchema,
@@ -18,7 +16,7 @@ import {
 	compileCompositionPlanAudioSchedule,
 } from "./composition-ffmpeg-adapter";
 import { parseRenderConfig } from "./render-config";
-import { LayoutEvidence } from "./layout-evidence";
+import { analyzeLayoutEvidence } from "./layout-evidence";
 import { createLayoutEvidenceDetectors } from "./layout-evidence-runtime";
 import {
 	productionWorkerProcessModule as worker,
@@ -150,37 +148,38 @@ test.each([
 					request.command === "python3"
 						? Promise.resolve({
 								exitCode: 0,
-								stdout: Buffer.from(JSON.stringify({ samples })),
+								stdout: Buffer.from(
+									JSON.stringify(
+										request.args[0]!.endsWith("pip_detect.py")
+											? { candidates: [], movingPxFrac: null }
+											: { samples },
+									),
+								),
 							})
 						: worker.execute(request),
 			};
 			const original = await analysisWorker.inspectMedia({ sourcePath, signal, deadlineMs: 120000 });
 			const display = resolveDisplayGeometry(original);
-			const owner = new LayoutEvidence({
-				source: { identity: compositionAssetRef("source", "camera-clock"), hasVideo: true, width: display.width, height: display.height },
-				clip: { id: "camera-clock", startSec, endSec: startSec + durationSec, deletedRanges, utterances: [], editorRevision: 0, previewStorageKey: null },
-				durable: {}, enabled: { automatic: true, screen: false, split: false }, hasBroll: false, pipMotionThreshold: 0.12, signal,
-				preparationPreviewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2",
-				sceneSource: { path: sourcePath, startSec },
-				getSegment: async () => ({ path: proxyPath, startSec: 0, durationSec }),
-			}, {
-				detectors: createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal }),
-				persist: async () => true, now: Date.now, rethrowControl: () => signal.throwIfAborted(), diagnose: () => {},
-			});
-			await owner.fulfill([{ key: "automatic", kind: "automatic-speaker-layout", engineVersion: CLIP_AUTO_LAYOUT_ENGINE }]);
-			const available = owner.availability.automaticLayout;
-			if (available.state !== "available") throw new Error("camera preparation unavailable");
-			const analysis = available.value.analysis;
+			const evidence = await analyzeLayoutEvidence(
+				{
+					source: { identity: compositionAssetRef("source", "camera-clock"), width: display.width, height: display.height },
+					clip: { id: "camera-clock", startSec, endSec: startSec + durationSec, deletedRanges, utterances: [] },
+					segment: { path: proxyPath, startSec: 0, durationSec },
+					sceneSource: { path: sourcePath, startSec },
+					pipMotionThreshold: 0.12,
+					signal,
+					now: Date.now,
+					delay: async () => {},
+				},
+				createLayoutEvidenceDetectors({ workerProcess: analysisWorker, config: parseRenderConfig({ REFRAME_SCENE_THRESHOLD: "0.1" }), signal }),
+			);
+			if ("state" in evidence) throw new Error(`camera evidence ${evidence.reason}`);
 			if (!deletedRanges.length) {
-				expect(analysis.segments.map((segment) => segment.layout)).toEqual([
-					"single",
-					"two-up",
-					"single",
-				]);
-				expect(analysis.segments[1]!.startSec).toBeCloseTo(cuts[0]!, 6);
-				expect(analysis.segments[2]!.startSec).toBeCloseTo(cuts[1]!, 6);
+				expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([1, 2, 1]);
+				expect(evidence.scenes[1]!.startSec).toBeCloseTo(cuts[0]!, 6);
+				expect(evidence.scenes[2]!.startSec).toBeCloseTo(cuts[1]!, 6);
 			}
-			const sourceIdentity = analysis.sourceIdentity;
+			const sourceIdentity = evidence.sourceIdentity;
 			const result = planClipComposition({
 				document: editorDocumentSchema.parse({
 					version: 1,
@@ -188,7 +187,7 @@ test.each([
 					clipEndSec: startSec + durationSec,
 					captionPreset: captionPresetSchema.parse({ visible: false }),
 					transcriptSlice: [],
-					studioEdits: studioEditsSchema.parse({ framing: { mode: "auto" } }),
+					studioEdits: studioEditsSchema.parse({}),
 					brollUrl: null,
 					deletedRanges,
 					sceneBlocks,
@@ -199,28 +198,8 @@ test.each([
 					width: 320,
 					height: 180,
 				},
-				evidence: {
-					automaticLayout: {
-						state: "available",
-						value: {
-							sourceIdentity,
-							engineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-							analysis,
-							inputFingerprint: automaticLayoutInputFingerprint({
-								sourceIdentity,
-								clipStartSec: startSec,
-								clipEndSec: startSec + durationSec,
-								deletedRanges,
-								engineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-							}),
-						},
-					},
-				},
+				evidence: { layout: evidence },
 				assets: { backgroundImage: { state: "missing" } },
-				capabilities: {
-					automaticSpeakerLayout: true,
-					automaticSpeakerEngineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-				},
 				targets: [
 					{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 },
 				],

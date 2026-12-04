@@ -8,23 +8,19 @@ import { documentFontReferences, resolveRenderBrandFonts, prepareCaptionFontsDir
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, extname, join } from "node:path";
 import {
-	automaticLayoutInputFingerprint,
 	compositionAssetRef,
 	planClipComposition,
-	sceneLayoutPresetShowsBackground,
 	type ClipCompositionPlan,
 	type ClipCompositionPlanInput,
-	type CompositionMode,
 } from "@narriflow/composition-plan";
 import { decodeFrozenClipEditorDocument } from "@narriflow/services/clip-editor-document-codec";
 import { motionRenderAnalyticsMetadata, type MotionRenderAnalyticsMetadata } from "@narriflow/services/motion-render-analytics";
 import { type FrameRate, hasFeature } from "@narriflow/validators";
 import type { RenderDub } from "@narriflow/validators/render-execution";
 import { rethrowWorkflowAttemptLost, WorkflowAttemptLost, WorkflowFailure, workflowFailureFromUnknown, type WorkflowAttemptContext, type WorkflowAttemptRef } from "@narriflow/services/workflow-attempt-contract";
-import type { audioAssetService as productionAudioAssetService, clipService as productionClipService, deleteObject as productionDeleteObject, DownloadObjectToFile as productionDownloadObjectToFile, presignDownloadUrl as productionPresignDownloadUrl, PutFileFromPath as productionPutFileFromPath, DurableLayoutEvidenceReader } from "@narriflow/services";
+import type { audioAssetService as productionAudioAssetService, clipService as productionClipService, deleteObject as productionDeleteObject, DownloadObjectToFile as productionDownloadObjectToFile, presignDownloadUrl as productionPresignDownloadUrl, PutFileFromPath as productionPutFileFromPath } from "@narriflow/services";
 import {
 	AUDIO_UPLOAD_MAX_BYTES,
-	CLIP_AUTO_LAYOUT_ENGINE,
 	CLIP_RENDER_CAPTION_DIAGNOSTICS_LIMIT,
 	brandTemplateSnapshotSchema,
 	brollCuesArraySchema,
@@ -33,9 +29,8 @@ import {
 	clipAspectRatioOptions,
 	clipRenderResolutionSchema,
 	resolveClipRenderTiming,
-	resolveEffectiveFramingMode,
 	resolveEffectiveLogoSettings,
-	SCREEN_LAYOUT_ENGINE_VERSION,
+	parseClipLayoutEvidence,
 } from "@narriflow/validators";
 import type {
 	BrandTemplateSnapshot,
@@ -48,11 +43,6 @@ import type {
 	StudioMusicBlock,
 } from "@narriflow/validators";
 import { buildClipCutPlan } from "./cut-plan";
-import {
-	LayoutEvidence,
-	type LayoutEvidenceDetectors,
-	type LayoutEvidenceAvailability,
-} from "../layout-evidence";
 import { planBrollWindow } from "@narriflow/validators";
 import { compileBrollSearchRequest } from "@narriflow/services/broll-plan";
 import type { getCachedBrollAssetPath, ResolveBrollCutaways, saveBrollAssetToCache, BrollCueInput } from "./broll";
@@ -273,8 +263,6 @@ export interface ClipRenderAttemptAdapters {
     getFrozenRenderingStateForWorkSet(...args: Parameters<typeof productionClipService.getFrozenRenderingStateForWorkSet>):
       Promise<(NonNullable<Awaited<ReturnType<typeof productionClipService.getFrozenRenderingStateForWorkSet>>> & { frozenWatermark?: boolean; dub?: FrozenRenderDub | null }) | null>;
   };
-	/** Layout evidence another group stored since this attempt's snapshot. */
-	layoutEvidence: DurableLayoutEvidenceReader & { completedPreparation?: boolean };
 	/** Immutable facts shared by every render in this worker process. */
 	facts: RenderFactCache;
 	clip: {
@@ -299,36 +287,6 @@ export interface ClipRenderAttemptAdapters {
 			errorCode: string,
 			disposition?: "retryable" | "permanent",
 			motionAnalytics?: MotionRenderAnalyticsMetadata,
-		): Promise<void>;
-		completeClipAutoLayoutAnalysis(
-			attempt: WorkflowAttemptRef,
-			clipId: string,
-			analysis: unknown,
-			expected: { editorRevision: number; previewStorageKey: string },
-		): Promise<boolean>;
-		completeClipSplitLayoutAnalysis(
-			attempt: WorkflowAttemptRef,
-			clipId: string,
-			analysis: unknown,
-			expected: { editorRevision: number; previewStorageKey: string },
-		): Promise<boolean>;
-		completeClipSplitLayoutFailure(
-			attempt: WorkflowAttemptRef,
-			clipId: string,
-			failure: unknown,
-			expected: { editorRevision: number; previewStorageKey: string },
-		): Promise<boolean>;
-		setClipLayoutAnalysis(
-			attempt: WorkflowAttemptRef,
-			clipId: string,
-			analysis: unknown,
-			expected: { editorRevision: number; previewStorageKey: string },
-		): Promise<void>;
-		setClipLayoutAnalysisFailure(
-			attempt: WorkflowAttemptRef,
-			clipId: string,
-			failure: unknown,
-			expected: { editorRevision: number; previewStorageKey: string },
 		): Promise<void>;
 	};
 	audioAsset: Pick<typeof productionAudioAssetService, "resolveRenderSource">;
@@ -372,20 +330,6 @@ export interface ClipRenderAttemptAdapters {
 		probeMediaDurationSec(path: string): Promise<number | null>;
 		probeBackgroundImageDecodable(path: string): Promise<boolean>;
 	};
-	analysis: LayoutEvidenceDetectors & {
-		extractFaceDetectionSegment(params: {
-			sourcePath: string;
-			tempDir: string;
-			clipId: string;
-			workflowRunId: string;
-			clipStartSec: number;
-			durationSec: number;
-			suffix?: string;
-			/** The source's display matrix rotates or reflects the frame. Detectors
-			 *  must read the autorotated segment, never the original. */
-			orientedSource?: boolean;
-		}): Promise<{ path: string; startSec: number } | null>;
-	};
 	storage: {
 		deleteObject: typeof productionDeleteObject;
 		downloadObjectToFile: productionDownloadObjectToFile;
@@ -408,7 +352,6 @@ export interface ClipRenderAttemptAdapters {
 export type ClipRenderAttemptAdapterOverrides = Partial<
 	Omit<
 		ClipRenderAttemptAdapters,
-		| "analysis"
 		| "clip"
 		| "composition"
 		| "optionalAssets"
@@ -419,7 +362,6 @@ export type ClipRenderAttemptAdapterOverrides = Partial<
 		| "workerProcess"
 	>
 > & {
-	analysis?: Partial<ClipRenderAttemptAdapters["analysis"]>;
 	clip?: Partial<ClipRenderAttemptAdapters["clip"]>;
 	optionalAssets?: Partial<ClipRenderAttemptAdapters["optionalAssets"]>;
 	storage?: Partial<ClipRenderAttemptAdapters["storage"]>;
@@ -447,68 +389,6 @@ type SourceProbe = WorkerMediaInspection;
 type CompositionPlannerSource = Parameters<
 	typeof planClipComposition
 >[0]["source"];
-
-/** The render and golden runner share the exact evidence supplied to the planner. */
-export function deriveRenderCompositionEvidence(input: {
- availability: LayoutEvidenceAvailability;
- framingDegraded?: ClipCompositionPlanInput["evidence"]["framingDegraded"];
- /** Frozen golden fixtures may deliberately request provisional evidence. */
- unavailableAutomaticState?: "missing" | "pending" | "failed" | "disabled";
- sourceIdentity: string;
- clipStartSec: number;
- clipEndSec: number;
- deletedRanges: EditorDocument["deletedRanges"];
-}): ClipCompositionPlanInput["evidence"] {
- const automatic = input.availability.automaticLayout;
- return {
-  automaticLayout: automatic.state === "available" ? {
-   state: "available",
-   value: {
-    sourceIdentity: input.sourceIdentity,
-    inputFingerprint: automaticLayoutInputFingerprint({
-     sourceIdentity: input.sourceIdentity, clipStartSec: input.clipStartSec,
-     clipEndSec: input.clipEndSec, deletedRanges: input.deletedRanges,
-     engineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-    }),
-    engineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-    analysis: automatic.value.analysis,
-   },
-  } : { state: automatic.state === "disabled" ? "disabled" : automatic.state === "failed" ? "failed" : input.unavailableAutomaticState ?? "failed" },
-  ...(input.framingDegraded ? { framingDegraded: input.framingDegraded } : {}),
-  splitLayout: input.availability.splitLayout,
-  screenLayout: input.availability.screenLayout,
- };
-}
-
-type DurableLayoutEvidence = NonNullable<
-	Awaited<ReturnType<DurableLayoutEvidenceReader["readCompatibleDurable"]>>
->;
-
-/**
- * The durable evidence a render group plans from: its attempt-start snapshot,
- * completed by evidence another group stored for the same editor revision and
- * preview since. Evidence the snapshot holds always wins, so reuse never changes
- * a decision already made. Screen and Split evidence come only from renders and
- * are interchangeable. Automatic evidence is also written from the Studio
- * preview proxy, whose crops differ slightly from a render's own source
- * extraction, so late Automatic evidence is adopted only when a render wrote it.
- * Content compatibility (source, window, cuts, engine) is still checked by the
- * Layout Evidence owner's fingerprints.
- */
-export function selectDurableLayoutEvidence(
-	frozen: { automatic: unknown; screen: unknown; split: unknown },
-	late: DurableLayoutEvidence | null,
-): { automatic: unknown; screen: unknown; split: unknown } {
-	if (!late) return frozen;
-	const lateAutomatic = late.automatic as { analysisPath?: unknown } | null;
-	return {
-		automatic:
-			frozen.automatic ??
-			(lateAutomatic?.analysisPath === "source" ? late.automatic : null),
-		screen: frozen.screen ?? late.screen,
-		split: frozen.split ?? late.split,
-	};
-}
 
 /** The one derivation of display-oriented planner source facts. */
 export function compositionSourceFor(
@@ -2190,11 +2070,9 @@ export class ClipRenderAttempt {
 			...providedAdapters,
  workerProcess: telemetry.wrap(providedAdapters.workerProcess, { inspectMedia: "probe" }),
  storage: telemetry.wrap(providedAdapters.storage, { presignDownloadUrl: "presign", downloadObjectToFile: "download", putFileFromPath: "upload", deleteObject: "cleanup" }),
- analysis: telemetry.wrap(providedAdapters.analysis, { extractFaceDetectionSegment: "download", detectFacePath: "analysis", detectMultiFacePath: "analysis", detectSceneCuts: "analysis", detectPipPath: "analysis" }),
  optionalAssets: telemetry.wrap(providedAdapters.optionalAssets, { downloadUrlToFile: "download", validateOptionalMedia: "asset_validation" }),
  clip: telemetry.wrap(providedAdapters.clip, { markClipRenderVariantRendering: "persistence", completeClipRenderVariant: "persistence", failClipRenderVariant: "persistence" }),
  composition: telemetry.wrap(providedAdapters.composition, { compileCommand: "compose" }),
- ...(providedAdapters.layoutEvidence ? { layoutEvidence: telemetry.wrap(providedAdapters.layoutEvidence, { readCompatibleDurable: "evidence_read" }) } : {}),
 			diagnose: withAttemptDiagnosticContext(providedAdapters.diagnose),
 		};
 		return renderExecutionStorage.run(
@@ -2829,18 +2707,10 @@ async function renderClipGroup(input: {
 	const compositionResources = {
 		planVersion: null as number | null,
 		planFingerprint: null as string | null,
-		requestedMode: null as CompositionMode | null,
-		effectiveModes: [] as CompositionMode[],
+		layoutKinds: [] as string[],
 		sceneCount: 0,
 		visualLayerCount: 0,
 		planningDurationMs: 0,
-		analysisRequestKeys: new Set<string>(),
-		analysisAttempts: 0,
-		analysisExecutionCount: 0,
-		detectorExecutionCount: 0,
-		evidenceReadMs: 0,
-		evidenceReused: [] as string[],
-		extractedSegmentCount: 0,
 		commandCount: 0,
 		sourceDecodeCount: 0,
 		commandBytes: 0,
@@ -2876,24 +2746,6 @@ async function renderClipGroup(input: {
 		}
 		return durationMs;
 	};
-	const getAnalysisSegment = async () => {
-		const segment =
-			await currentRenderAdapters().analysis.extractFaceDetectionSegment({
-				sourcePath,
-				tempDir,
-				clipId: clip.id,
-				workflowRunId: run.id,
-				clipStartSec,
-				durationSec: effective.durationSec,
-				...(resolveDisplayGeometry(probe).oriented
-					? { orientedSource: true }
-					: {}),
-			});
-		if (segment && segment.path !== sourcePath)
-			compositionResources.extractedSegmentCount += 1;
-		return segment ? { ...segment, durationSec: effective.durationSec } : null;
-	};
-
 	const captionPreset = editorDocument.captionPreset;
 	const studioEdits = editorDocument.studioEdits;
 
@@ -3515,207 +3367,8 @@ async function renderClipGroup(input: {
 				: [],
 		),
 	);
-	// Re-read only the stored layout evidence, as late as planning allows, so
-	// evidence a sibling group stored after this attempt's snapshot is reused
-	// instead of detected again. The editor document is never re-read.
-	const frozenDurable = {
-		automatic: clip.autoLayoutAnalysis,
-		screen: clip.layoutAnalysis,
-		split: clip.splitLayoutAnalysis,
-	};
-	let lateEvidence: DurableLayoutEvidence | null = null;
-	const evidenceReadStartedAtMs = currentTimeMs();
-	if (
-		clip.previewStorageKey &&
-		(frozenDurable.automatic == null ||
-			frozenDurable.screen == null ||
-			frozenDurable.split == null)
-	) {
-		const previewStorageKey = clip.previewStorageKey;
-		try {
-			lateEvidence = await withRenderOperationDeadline({
-				operation: () =>
-					currentRenderAdapters().layoutEvidence.readCompatibleDurable(
-						clip.id,
-						{ editorRevision: clip.editorRevision, previewStorageKey },
-					),
-				deadlineMs: currentRenderConfig().storageOperationTimeoutMs,
-				timeoutFailure: () =>
-					new WorkflowFailure(
-						"layout_evidence_refresh_timeout",
-						"retryable",
-						"Layout evidence refresh timed out",
-					),
-			});
-		} catch (error) {
-			rethrowRenderControlFlow(error);
-			// A missed refresh only costs the analysis it would have saved.
-			log("error", "layout_evidence_refresh_failed", {
-				workflowRunId: run.id,
-				clipId: clip.id,
-				phase: "evidence_read",
-				failureCode:
-					error instanceof WorkflowFailure
-						? error.code
-						: "layout_evidence_refresh_failed",
-			});
-		}
-	}
-	const durableEvidence = selectDurableLayoutEvidence(frozenDurable, lateEvidence);
-	compositionResources.evidenceReadMs = currentTimeMs() - evidenceReadStartedAtMs;
-	compositionResources.evidenceReused = (
-		["automatic", "screen", "split"] as const
-	).filter(
-		(kind) => frozenDurable[kind] == null && durableEvidence[kind] != null,
-	);
-	const layoutEvidence = new LayoutEvidence(
-		{
-			source: {
-				identity: compositionSourceIdentity,
-				hasVideo: probe.hasVideo,
-				width: plannerSource.width || 1,
-				height: plannerSource.height || 1,
-			},
-			clip: {
-				id: clip.id,
-				startSec: clipStartSec,
-				endSec: clipEndSec,
-				deletedRanges,
-				utterances,
-				editorRevision: clip.editorRevision,
-				previewStorageKey: clip.previewStorageKey,
-			},
-			durable: durableEvidence,
-			enabled: {
-				automatic: true,
-				screen: true,
-				split: true,
-			},
-			hasBroll: Boolean(brollPlan),
-            completedPreparation: currentRenderAdapters().layoutEvidence.completedPreparation,
-			pipMotionThreshold: currentRenderConfig().pipMotionThreshold,
-			signal: currentRenderSignal() ?? new AbortController().signal,
-			getSegment: getAnalysisSegment,
-			sceneSource: { path: sourcePath, startSec: clipStartSec },
-		},
-		{
-			detectors: currentRenderAdapters().analysis,
-			now: currentTimeMs,
-			rethrowControl: rethrowRenderControlFlow,
-			diagnose: (message, context) =>
-				log(message.includes("failed") ? "error" : "info", message, {
-					workflowRunId: run.id,
-					...context,
-				}),
-			persist: async (write, snapshot) => {
-				if (!snapshot.previewStorageKey) return false;
-				const expected = {
-					editorRevision: snapshot.editorRevision,
-					previewStorageKey: snapshot.previewStorageKey,
-				};
-				const adapter = currentRenderAdapters().clip;
-				if (write.kind === "automatic")
-					return adapter.completeClipAutoLayoutAnalysis(
-						attempt,
-						clip.id,
-						{ ...write.value, analysisPath: "source" },
-						expected,
-					);
-				if (write.kind === "split")
-					return adapter.completeClipSplitLayoutAnalysis(
-						attempt,
-						clip.id,
-						write.value,
-						expected,
-					);
-				if (write.kind === "split-failure")
-					return adapter.completeClipSplitLayoutFailure(
-						attempt,
-						clip.id,
-						write.value,
-						expected,
-					);
-				if (write.kind === "screen")
-					await adapter.setClipLayoutAnalysis(
-						attempt,
-						clip.id,
-						write.value,
-						expected,
-					);
-				else
-					await adapter.setClipLayoutAnalysisFailure(
-						attempt,
-						clip.id,
-						write.value,
-						expected,
-					);
-				return undefined;
-			},
-		},
-	);
-	// Ask the shared planner which evidence this exact document and target set
-	// needs. Scene layout selections can require speaker analysis even when the
-	// clip-wide framing mode is Center or Fit, so the global mode is not a
-	// complete scheduling signal.
-	const layoutEvidenceProbe = probe.hasVideo
-		? planClipComposition({
-				document: compositionDocument,
-				captionLanguage: frozenState.captionLanguage,
-				source: {
-					identity: compositionSourceIdentity,
-					kind: "video",
-					width: plannerSource.width,
-					height: plannerSource.height,
-				},
-				evidence: layoutEvidence.availability,
-				assets: {
-					backgroundImage: { state: "missing" },
-					sceneVisuals: sceneVisualAvailability,
-					sceneFonts: sceneFontAvailability,
-				},
-				capabilities: {
-					automaticSpeakerLayout: true,
-					automaticSpeakerEngineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-					explicitSplitLayout: true,
-					splitEngineVersion: "explicit-split-v1",
-					screenLayout: true,
-					screenEngineVersion: SCREEN_LAYOUT_ENGINE_VERSION,
-				},
-				targets: outputs.map((output) => {
-					const target = aspectRatioConfig.get(output.aspectRatio)!;
-					return {
-						id: output.clipRenderId,
-						aspectRatio: output.aspectRatio,
-						width: target.width,
-						height: target.height,
-					};
-				}),
-			})
-		: null;
-	const requestedLayoutEvidence =
-		layoutEvidenceProbe && layoutEvidenceProbe.status !== "invalid"
-			? layoutEvidenceProbe.plan.evidenceRequests
-			: [];
-	await layoutEvidence.fulfill(requestedLayoutEvidence);
-	for (const key of layoutEvidence.resources.requestKeys)
-		compositionResources.analysisRequestKeys.add(key);
-	compositionResources.analysisAttempts += layoutEvidence.resources.analysisAttempts;
-	compositionResources.analysisExecutionCount +=
-		layoutEvidence.resources.analysisExecutionCount;
-	compositionResources.detectorExecutionCount +=
-		layoutEvidence.resources.detectorExecutionCount;
-	const automaticAvailability = layoutEvidence.availability.automaticLayout;
-	const automaticLayoutAnalysisForPlan =
-		automaticAvailability.state === "available"
-			? automaticAvailability.value.analysis
-			: null;
- const compositionEvidence = deriveRenderCompositionEvidence({
-  availability: layoutEvidence.availability, framingDegraded: layoutEvidence.framingDegraded, sourceIdentity: compositionSourceIdentity,
-  clipStartSec, clipEndSec, deletedRanges,
- });
-	const automaticLayoutEvidenceSource = layoutEvidence.automaticSource;
-	const splitLayoutEvidenceForPlan = layoutEvidence.availability.splitLayout;
-	const screenLayoutEvidenceForPlan = layoutEvidence.availability.screenLayout;
+	// Layout evidence is prepared once by prepare_clip; render never detects.
+	const compositionEvidence = { layout: parseClipLayoutEvidence(clip.layoutEvidence) };
 
 	const { musicPlans, sfxPlans } = await resolveClipAudioAssets({
 		run,
@@ -3736,31 +3389,19 @@ async function renderClipGroup(input: {
 		? { language: frozenState.dub.language, segments: frozenState.dub.segments }
 		: null;
 
-	const renderedAspectRatios = new Set(
-		outputs.map((output) => output.aspectRatio),
-	);
-	const needsCanvasBackground =
-		resolveEffectiveFramingMode(studioEdits) === "fit" ||
-		studioEdits.sceneLayouts.some(
-			(selection) =>
-				sceneLayoutPresetShowsBackground(selection.preset) &&
-				renderedAspectRatios.has(selection.aspectRatio),
-		);
+	// Only an image background needs work before planning: the plan reads its
+	// availability, and the adapter draws blur and colour itself.
+	const backgroundImageUrl =
+		probe.hasVideo && studioEdits.background.style === "image"
+			? studioEdits.background.imageUrl
+			: null;
 
-	// Canvas background (vizard-parity Phase C item 2): mirrors the music
-	// plan above — resolve once per clip, downloading the background image
-	// (if any) to a local file so the per-output builders never touch the
-	// network themselves. A bad/unsafe image URL, a failed download, or a
-	// downloaded file that ffprobe can't find a decodable video/image
-	// stream in (e.g. the URL 200s with an HTML page instead of an image)
-	// degrades to the solid-color fallback (black if no color was chosen
-	// either) rather than failing the render — same "best effort, never
-	// fail the clip" policy the music/B-roll downloads follow.
-	//
-	// Timed templates with gaps, contained source, or masked corners expose the
-	// canvas just like Fit. Limit that work to aspect ratios rendered here.
+	// The background image is downloaded once per clip so the per-output
+	// builders never touch the network. A bad or unsafe URL, a failed
+	// download, or a file with no decodable image degrades to the colour
+	// fallback rather than failing the render, like music and B-roll.
 	let backgroundPlan: BackgroundPlan | null = null;
-	if (needsCanvasBackground) {
+	if (backgroundImageUrl) {
 		const fallbackColor = studioEdits.background.color ?? "#000000";
 		backgroundPlan = {
 			mode: "color",
@@ -3768,13 +3409,10 @@ async function renderClipGroup(input: {
 			imagePath: null,
 		};
 
-		if (
-			studioEdits.background.mode === "image" &&
-			studioEdits.background.imageUrl
-		) {
+		{
 			let imageUrlSafe = false;
 			try {
-				currentRenderAdapters().optionalAssets.assertUrlAllowed(studioEdits.background.imageUrl);
+				currentRenderAdapters().optionalAssets.assertUrlAllowed(backgroundImageUrl);
 				imageUrlSafe = true;
 			} catch {
 				diagnoseOptionalAssetFallback({
@@ -3789,7 +3427,7 @@ async function renderClipGroup(input: {
 				const backgroundImagePath = join(tempDir, `background-${clip.id}.bin`);
 				try {
 					await currentRenderAdapters().optionalAssets.downloadUrlToFile(
-						studioEdits.background.imageUrl,
+						backgroundImageUrl,
 						backgroundImagePath,
 						"background_image_download_failed",
 					);
@@ -3837,7 +3475,6 @@ async function renderClipGroup(input: {
 	const captionFps = outputRate.numerator / outputRate.denominator;
 	// Text Layers are timed on the frames their `ass` stage sees (the audiogram's 25 fps for audio-only sources).
 	const textFrameRate = compositionFrameRate(probe);
-	const requestedCompositionMode = resolveEffectiveFramingMode(studioEdits);
 	let plannedAudio: BoundCompositionAudioRenderRequest | null = null;
 	let compositionPlan: ClipCompositionPlan | null = null;
 	/** The plan's caption emoji art, loaded once before any caption script is written. */
@@ -3875,18 +3512,17 @@ async function renderClipGroup(input: {
 		};
 	{
 		const backgroundImageAvailability =
-			needsCanvasBackground &&
 			backgroundPlan?.mode === "image" &&
 			backgroundPlan.imagePath &&
-			studioEdits.background.imageUrl
+			backgroundImageUrl
 				? {
 						state: "available" as const,
 						ref: compositionAssetRef(
 							"background",
-							studioEdits.background.imageUrl,
+							backgroundImageUrl,
 						),
 					}
-				: needsCanvasBackground && studioEdits.background.mode === "image"
+				: backgroundImageUrl
 					? ({ state: "failed" } as const)
 					: ({ state: "missing" } as const);
 		const planningStartedAtMs = currentTimeMs();
@@ -3903,14 +3539,6 @@ async function renderClipGroup(input: {
 				brandLogoWasRequested, plannedLogoSettings, musicPlans, sfxPlans,
 				...(motionGraphicImageReferences.length > 0 ? { motionGraphicImages: motionGraphicImageAvailability } : {}),
 			}),
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-				explicitSplitLayout: true,
-				splitEngineVersion: "explicit-split-v1",
-				screenLayout: true,
-				screenEngineVersion: SCREEN_LAYOUT_ENGINE_VERSION,
-			},
 			targets: outputs.map((output) => {
 				const target = aspectRatioConfig.get(output.aspectRatio)!;
 				return {
@@ -3938,10 +3566,14 @@ async function renderClipGroup(input: {
 		}
 		compositionResources.planVersion = planned.plan.version;
 		compositionResources.planFingerprint = planned.plan.fingerprint;
-		compositionResources.requestedMode = requestedCompositionMode;
-		compositionResources.effectiveModes = planned.plan.targets.map(
-			(target) => target.effectiveMode,
-		);
+		const layoutKinds = [
+			...new Set(
+				planned.plan.targets.flatMap((target) =>
+					target.scenes.flatMap((scene) => (scene.layout ? [scene.layout.kind] : [])),
+				),
+			),
+		].sort();
+		compositionResources.layoutKinds = layoutKinds;
 		compositionResources.planningDurationMs = planningDurationMs;
 		const sceneCount = planned.plan.targets.reduce(
 			(count, target) => count + target.scenes.length,
@@ -3953,25 +3585,6 @@ async function renderClipGroup(input: {
 		);
 		compositionResources.sceneCount = sceneCount;
 		compositionResources.visualLayerCount = visualLayerCount;
-		const compositionEvidenceDiagnostics =
-			requestedCompositionMode === "auto"
-				? {
-						source: automaticLayoutEvidenceSource,
-						version: automaticLayoutAnalysisForPlan?.version ?? null,
-					}
-				: requestedCompositionMode === "split" &&
-						splitLayoutEvidenceForPlan.state === "available"
-					? {
-							source: splitLayoutEvidenceForPlan.value.source,
-							version: splitLayoutEvidenceForPlan.value.engineVersion,
-						}
-					: requestedCompositionMode === "screen" &&
-							screenLayoutEvidenceForPlan.state === "available"
-						? {
-								source: screenLayoutEvidenceForPlan.value.source,
-								version: screenLayoutEvidenceForPlan.value.engineVersion,
-							}
-						: { source: null, version: null };
 		log("info", "clip_composition_plan", {
 			workflowRunId: run.id,
 			clipId: clip.id,
@@ -3988,13 +3601,12 @@ async function renderClipGroup(input: {
 				soundEffectCount: planned.plan.audioSchedule.soundEffects.length,
 			},
 			planningDurationMs,
-			requestedMode: requestedCompositionMode,
-			evidenceSource: compositionEvidenceDiagnostics.source,
-			evidenceVersion: compositionEvidenceDiagnostics.version,
-			evidenceRequestCount: planned.plan.evidenceRequests.length,
-			effectiveModes: planned.plan.targets.map(
-				(target) => target.effectiveMode,
-			),
+			layoutEvidence: compositionEvidence.layout
+				? "state" in compositionEvidence.layout
+					? compositionEvidence.layout.reason
+					: "available"
+				: "missing",
+			layoutKinds,
 			targets: planned.plan.targets.map((target) => ({
 				id: target.id,
 				aspectRatio: target.aspectRatio,
@@ -4002,6 +3614,7 @@ async function renderClipGroup(input: {
 				scenes: target.scenes.map((scene) => ({
 					startSec: scene.startSec,
 					endSec: scene.endSec,
+					layout: scene.layout?.kind ?? null,
 					layerKinds: scene.layers.map((layer) => layer.kind),
 				})),
 				visualLayerKinds: target.visualLayers.map((layer) => layer.kind),
@@ -4410,22 +4023,12 @@ async function renderClipGroup(input: {
 		clipId: clip.id,
 		planVersion: compositionResources.planVersion,
 		planFingerprint: compositionResources.planFingerprint,
-		requestedMode: compositionResources.requestedMode,
-		effectiveModes: compositionResources.effectiveModes,
+		layoutKinds: compositionResources.layoutKinds,
 		sceneCount: compositionResources.sceneCount,
 		visualLayerCount: compositionResources.visualLayerCount,
 		commandGrouping: "independent",
 		targetCount: outputs.length,
-		analysisRequestCount: compositionResources.analysisRequestKeys.size,
-		analysisRequestKeys: [...compositionResources.analysisRequestKeys].sort(),
-		analysisAttempts: compositionResources.analysisAttempts,
-		analysisAttemptLimit: 3,
-		analysisExecutionCount: compositionResources.analysisExecutionCount,
-		detectorExecutionCount: compositionResources.detectorExecutionCount,
-		evidenceReadMs: compositionResources.evidenceReadMs,
-		evidenceReused: compositionResources.evidenceReused,
 		renderFactCache: currentRenderAdapters().facts.stats(),
-		extractedSegmentCount: compositionResources.extractedSegmentCount,
 		commandCount: compositionResources.commandCount,
 		sourceDecodeCount: compositionResources.sourceDecodeCount,
 		commandBytes: compositionResources.commandBytes,

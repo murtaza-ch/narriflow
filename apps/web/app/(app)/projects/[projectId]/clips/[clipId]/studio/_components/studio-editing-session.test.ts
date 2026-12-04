@@ -94,28 +94,27 @@ describe("StudioEditingSession document and history seam", () => {
         type: "setStudioEdits",
         studioEdits: {
           ...current,
-          sceneLayouts: [
-            {
-              id: "scene-layout-test",
-              aspectRatio: "9:16",
-              startSec: 0,
-              endSec: 30,
-              preset: "side-by-side",
-            },
-          ],
+          layout: {
+            ...current.layout,
+            scenes: [
+              {
+                id: "scene-layout-test",
+                aspectRatio: "9:16",
+                startSec: 0,
+                endSec: 30,
+                layout: "split",
+              },
+            ],
+          },
         },
       },
     });
 
-    expect(session.getSnapshot().document.studioEdits.sceneLayouts[0]?.preset).toBe(
-      "side-by-side",
-    );
+    expect(session.getSnapshot().document.studioEdits.layout.scenes[0]?.layout).toBe("split");
     session.dispatch({ type: "history.undo" });
-    expect(session.getSnapshot().document.studioEdits.sceneLayouts).toEqual([]);
+    expect(session.getSnapshot().document.studioEdits.layout.scenes).toEqual([]);
     session.dispatch({ type: "history.redo" });
-    expect(session.getSnapshot().document.studioEdits.sceneLayouts[0]?.preset).toBe(
-      "side-by-side",
-    );
+    expect(session.getSnapshot().document.studioEdits.layout.scenes[0]?.layout).toBe("split");
   });
 
   test("keeps the public snapshot stable for a no-op edit", () => {

@@ -55,7 +55,6 @@ function plan(input: {
       captionPreset: captionPresetSchema.parse(input.captions === false || input.captions === undefined ? { visible: false } : input.captions),
       transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 0, endSec: 10, text: WORDS.map((w) => w.word).join(" "), confidence: 1, words: WORDS }],
       studioEdits: studioEditsSchema.parse({
-        framing: { mode: "center" },
         textLayers: input.text ? [{ id: "hook", text: "Hook", startSec: 1, endSec: 4 }] : [],
         motionGraphics: (input.graphics ?? []).map((graphic) => ({ templateId: TEMPLATE, ...graphic })),
       }),
@@ -63,13 +62,12 @@ function plan(input: {
     }),
     captionLanguage: "en",
     source: { identity: "source:motion-graphic-ass", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: {
       backgroundImage: { state: "missing" },
       music: {},
       ...(input.logo ? { logo: { state: "available", ref: "logo:brand", settings: { enabled: true, position: "top-right", opacity: 80, scalePct: 12 } } } : {}),
     },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

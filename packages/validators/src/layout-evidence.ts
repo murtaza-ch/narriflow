@@ -190,3 +190,27 @@ export function isClipLayoutEvidenceFailure(
 ): outcome is ClipLayoutEvidenceFailure {
   return "state" in outcome;
 }
+
+/** Window bounds agree within this; evidence is measured on the same cut plan. */
+export const LAYOUT_EVIDENCE_WINDOW_EPSILON_SEC = 0.05;
+
+/**
+ * Whether evidence was measured for this clip window and cut list. Evidence
+ * for another window reads as not analysed: Clip Preparation measures it again.
+ */
+export function layoutEvidenceMatchesClipWindow(
+  evidence: Pick<ClipLayoutEvidence, "clipStartSec" | "clipEndSec" | "deletedRanges">,
+  window: { clipStartSec: number; clipEndSec: number; deletedRanges: readonly { startSec: number; endSec: number }[] },
+): boolean {
+  const close = (left: number, right: number) => Math.abs(left - right) <= LAYOUT_EVIDENCE_WINDOW_EPSILON_SEC;
+  return (
+    close(evidence.clipStartSec, window.clipStartSec) &&
+    close(evidence.clipEndSec, window.clipEndSec) &&
+    evidence.deletedRanges.length === window.deletedRanges.length &&
+    evidence.deletedRanges.every(
+      (range, index) =>
+        close(range.startSec, window.deletedRanges[index]!.startSec) &&
+        close(range.endSec, window.deletedRanges[index]!.endSec),
+    )
+  );
+}

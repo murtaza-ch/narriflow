@@ -33,21 +33,16 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  automaticLayoutInputFingerprint,
   compositionAssetRef,
   planClipComposition,
-  screenLayoutInputFingerprint,
-  splitLayoutInputFingerprint,
   type ClipCompositionPlan,
-  type ClipCompositionPlanInput,
 } from "@narriflow/composition-plan";
 import {
-  CLIP_AUTO_LAYOUT_ENGINE,
-  SCREEN_LAYOUT_ENGINE_VERSION,
   autoCensorWordId,
   buildClipCutPlan,
   clipAspectRatioOptions,
-  clipAutoLayoutAnalysisSchema,
+  clipLayoutEvidenceSchema,
+  type ClipLayoutEvidence,
   editorDocumentSchema,
   resolveEffectiveLogoSettings,
 } from "@narriflow/validators";
@@ -67,7 +62,7 @@ import {
 import { compositionOutputExpectation, validateRenderOutput } from "../src/render-output-validation";
 import { compileCompositionPlanTextLayers } from "../src/text-layer-ass";
 import { guardMixPeak, MixPeakError, mixPeakMeasureDeadlineMs } from "../src/render-mix-peak";
-import { compositionSourceFor, deriveRenderCompositionEvidence, deriveRenderCompositionAssets } from "../src/tasks/clip-render-attempt";
+import { compositionSourceFor, deriveRenderCompositionAssets } from "../src/tasks/clip-render-attempt";
 import { productionWorkerProcessModule, type WorkerMediaInspection, withAudioTimestampGaps } from "../src/worker-process";
 import {
   collectRuntimeFingerprint,
@@ -443,55 +438,30 @@ function aspectOption(aspectRatio: string) {
   return option;
 }
 
-function buildEvidence(definition: Dict, name: string | undefined, input: { sourceIdentity: string; clipStartSec: number; clipEndSec: number; deletedRanges: any[]; editedDurationSec: number; width: number; height: number }): ClipCompositionPlanInput["evidence"] {
-  if (!name) return { automaticLayout: { state: "missing" as const } };
+/**
+ * A case's layout evidence: the fixture's scenes and facecam inside an
+ * envelope bound to this case's source and clip window, as `prepare_clip`
+ * would write it. No evidence name means the clip was never analysed.
+ */
+function buildEvidence(definition: Dict, name: string | undefined, input: { sourceIdentity: string; clipStartSec: number; clipEndSec: number; deletedRanges: any[]; editedDurationSec: number; width: number; height: number }): ClipLayoutEvidence | null {
+  if (!name) return null;
   const entry = definition[name];
   if (!entry) throw new Error(`unknown evidence ${name}`);
-  const common = { sourceIdentity: input.sourceIdentity, clipStartSec: input.clipStartSec, clipEndSec: input.clipEndSec, deletedRanges: input.deletedRanges };
-  if (entry.kind === "auto") {
-    const analysis = clipAutoLayoutAnalysisSchema.parse({
-      version: 1,
-      engine: CLIP_AUTO_LAYOUT_ENGINE,
-      sourceIdentity: input.sourceIdentity,
-      analyzedAtISO: "2026-10-29T00:00:00.000Z",
-      clipStartSec: input.clipStartSec,
-      clipEndSec: input.clipEndSec,
-      deletedRanges: input.deletedRanges,
-      editedDurationSec: input.editedDurationSec,
-      sourceWidth: input.width,
-      sourceHeight: input.height,
-      segments: entry.segments,
-      noSplitSegments: entry.noSplitSegments,
-      shotCount: entry.shotCount,
-      soloShotCount: entry.soloShotCount,
-      multiShotCount: entry.multiShotCount,
-      twoUpSegmentCount: entry.twoUpSegmentCount,
-      speakerCount: entry.speakerCount,
-      mappedSpeakerCount: entry.mappedSpeakerCount,
-    });
-    return {
-      automaticLayout: {
-        state: "available" as const,
-        value: { sourceIdentity: input.sourceIdentity, inputFingerprint: automaticLayoutInputFingerprint({ ...common, engineVersion: CLIP_AUTO_LAYOUT_ENGINE }), engineVersion: CLIP_AUTO_LAYOUT_ENGINE, analysis },
-      },
-    };
-  }
-  if (entry.kind === "split") {
-    return {
-      automaticLayout: { state: "missing" as const },
-      splitLayout: {
-        state: "available" as const,
-        value: { sourceIdentity: input.sourceIdentity, inputFingerprint: splitLayoutInputFingerprint({ ...common, engineVersion: "explicit-split-v1" }), engineVersion: "explicit-split-v1", source: entry.source, segments: entry.segments, fallbackSegments: entry.fallbackSegments },
-      },
-    };
-  }
-  return {
-    automaticLayout: { state: "missing" as const },
-    screenLayout: {
-      state: "available" as const,
-      value: { sourceIdentity: input.sourceIdentity, inputFingerprint: screenLayoutInputFingerprint({ ...common, engineVersion: SCREEN_LAYOUT_ENGINE_VERSION }), engineVersion: SCREEN_LAYOUT_ENGINE_VERSION, source: entry.source, pictureInPicture: entry.pictureInPicture, faceBand: entry.faceBand },
-    },
-  };
+  return clipLayoutEvidenceSchema.parse({
+    version: 1,
+    engine: "scene-evidence-v1",
+    sourceIdentity: input.sourceIdentity,
+    analyzedAtISO: "2026-12-04T00:00:00.000Z",
+    clipStartSec: input.clipStartSec,
+    clipEndSec: input.clipEndSec,
+    deletedRanges: input.deletedRanges,
+    editedDurationSec: input.editedDurationSec,
+    sourceWidth: input.width,
+    sourceHeight: input.height,
+    facecam: entry.facecam,
+    contentMotion: entry.contentMotion,
+    scenes: entry.scenes,
+  });
 }
 
 interface Planned {
@@ -528,12 +498,12 @@ async function planCase(context: CaseContext, id: string, definition: CaseDefini
   const cutPlan = buildClipCutPlan(document.deletedRanges, { startSec: document.clipStartSec, endSec: document.clipEndSec });
   const hasVideo = inspection.hasVideo;
   const plannerSource = compositionSourceFor(inspection, sourceIdentity);
-  const evidence: ClipCompositionPlanInput["evidence"] = hasVideo
+  const layoutEvidence = hasVideo
     ? buildEvidence(context.inputs.evidence, definition.evidence, {
         sourceIdentity, clipStartSec: document.clipStartSec, clipEndSec: document.clipEndSec, deletedRanges: document.deletedRanges,
         editedDurationSec: cutPlan.isUncut ? document.clipEndSec - document.clipStartSec : cutPlan.editedDurationSec, width: plannerSource.width, height: plannerSource.height,
       })
-    : { automaticLayout: { state: "missing" as const } };
+    : null;
 
   const studio = document.studioEdits;
   const assetDefs: Dict = definition.assets ?? {};
@@ -609,17 +579,13 @@ async function planCase(context: CaseContext, id: string, definition: CaseDefini
   let backgroundImage: Dict = { state: "missing" };
   if (assetDefs.background) {
     background = { mode: "image", color: assetDefs.background.color, imagePath: fixturePath(assetDefs.background.fixture) };
-    if (studio.background.mode === "image" && studio.background.imageUrl) backgroundImage = { state: "available", ref: compositionAssetRef("background", studio.background.imageUrl) };
+    if (studio.background.style === "image" && studio.background.imageUrl) backgroundImage = { state: "available", ref: compositionAssetRef("background", studio.background.imageUrl) };
   }
 
   const result = planClipComposition({
     document,
     source: plannerSource,
-    evidence: deriveRenderCompositionEvidence({
-      unavailableAutomaticState: "missing",
-      availability: { automaticLayout: evidence.automaticLayout, splitLayout: evidence.splitLayout ?? { state: "missing" }, screenLayout: evidence.screenLayout ?? { state: "missing" } },
-      sourceIdentity, clipStartSec: document.clipStartSec, clipEndSec: document.clipEndSec, deletedRanges: document.deletedRanges,
-    }),
+    evidence: { layout: layoutEvidence },
     assets: deriveRenderCompositionAssets({
       document, resolvedSceneAssets: scenes, sceneVisualAvailability: sceneVisuals, sceneFontAvailability: {},
       backgroundImage: backgroundImage as any, brollPlan: null, userBrollUrl: document.brollUrl,
@@ -628,14 +594,6 @@ async function planCase(context: CaseContext, id: string, definition: CaseDefini
       musicPlans: musicPaths.map((entry) => ({ id: entry.id, path: entry.path, ref: entry.sourceRef, durationSec: music[entry.id].durationSec })),
       sfxPlans: sfxPaths.map((effect) => ({ id: effect.id, path: effect.path, ref: effect.sourceRef, durationSec: soundEffects[effect.id].durationSec })),
     }),
-    capabilities: {
-      automaticSpeakerLayout: true,
-      automaticSpeakerEngineVersion: CLIP_AUTO_LAYOUT_ENGINE,
-      explicitSplitLayout: true,
-      splitEngineVersion: "explicit-split-v1",
-      screenLayout: true,
-      screenEngineVersion: SCREEN_LAYOUT_ENGINE_VERSION,
-    },
     targets: definition.targets.map((target) => {
       const option = aspectOption(target.aspectRatio);
       return { id: target.id, aspectRatio: option.value, width: option.width, height: option.height, outputTreatment: { resolution: target.resolution ?? "1080p", watermark: target.watermark ?? false } } as any;

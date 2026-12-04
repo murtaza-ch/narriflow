@@ -189,16 +189,15 @@ describe("the whole emoji catalog", () => {
         clipEndSec: 1 + toned.length * pitch,
         captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById("bold-pop")!.preset, wordsPerCue: 1, emojis: true, ...(emojiTone ? { emojiTone } : {}) }),
         transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker", startSec: 0.2, endSec: spans.at(-1)!.endSec, text: spans.map((span) => span.word).join(" "), confidence: 1, words: spans }],
-        studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: entries }),
+        studioEdits: studioEditsSchema.parse({ captionEmojis: entries }),
         brollUrl: null,
         deletedRanges: [],
       });
       const result = planClipComposition({
         document,
         source: { identity: "caption-emoji-catalog", kind: "video", width: 1280, height: 720 },
-        evidence: { automaticLayout: { state: "missing" } },
+        evidence: { layout: null },
         assets: { backgroundImage: { state: "missing" } },
-        capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
         targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
       });
       if (result.status === "invalid") throw new Error(result.error.code);

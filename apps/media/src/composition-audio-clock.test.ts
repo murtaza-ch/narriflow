@@ -40,7 +40,6 @@ function plannedCommand(options: {
       captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
       deletedRanges: options.deletedRanges ?? [],
       studioEdits: studioEditsSchema.parse({
-        framing: { mode: "center" },
         ...(options.music ? { music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 20 }] } } : {}),
       }),
       brollUrl: null,
@@ -53,12 +52,11 @@ function plannedCommand(options: {
         : [],
     }),
     source: { identity: "source:audio-clock", kind: "video", width: options.source.width, height: options.source.height, hasAudio: options.source.hasAudio },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: {
       backgroundImage: { state: "missing" },
       ...(options.music ? { music: { bed: { state: "available", ref: "music:bed", durationSec: options.music.durationSec } } } as const : {}),
     },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

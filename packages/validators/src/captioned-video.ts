@@ -78,13 +78,17 @@ export function buildCaptionedVideoSettings(input: CaptionedVideoOptions): Capti
   };
 }
 
-/** The Studio edits that express a framing. Fit is a background (the source
- * letterboxes onto black), Center is the explicit centered cover crop; either
- * way the shared composition plan renders it, so Studio and export agree. */
+/** The Studio edits that express a framing: the one layout AI may use on
+ * every ratio. Fit keeps the whole frame over the default blurred
+ * background; Center fills the frame (the Fill layout). The shared
+ * composition plan renders it, so Studio and export agree. Plain data, so
+ * this file needs nothing from scene-layout.ts (which imports clip.ts). */
 export function captionedVideoFramingEdits(framing: CaptionedVideoSettings["framing"]) {
-  return framing === "fit"
-    ? { background: { mode: "color" as const, color: null, imageUrl: null } }
-    : { framing: { mode: "center" as const } };
+  const layout = framing === "fit" ? ("fit" as const) : ("fill" as const);
+  const preferences = Object.fromEntries(
+    aspectRatioSchema.options.map((aspectRatio) => [aspectRatio, { layouts: [layout], fitCrop: "original" as const }]),
+  ) as Record<CaptionedVideoAspectRatio, { layouts: ["fit" | "fill"]; fitCrop: "original" }>;
+  return { layout: { preferences, scenes: [] } };
 }
 
 export type TranscriptPlan =

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ClipAspectRatio, clipAspectRatioSchema } from "./clip";
+import { type ClipAspectRatio, clipAspectRatioSchema } from "./aspect-ratio";
 
 /**
  * Layout vocabulary for OpusClip-style layouts (`.scratch/opus-layout/spec.md`).
@@ -242,7 +242,7 @@ export const sceneLayoutEditsSchema = z
 /** A clip's layout state: AI preferences per ratio plus sparse scene edits. */
 export const studioLayoutSchema = z.strictObject({
   preferences: layoutPreferencesSchema,
-  scenes: sceneLayoutEditsSchema.default([]),
+  scenes: sceneLayoutEditsSchema.default(() => []),
 });
 export type StudioLayout = z.infer<typeof studioLayoutSchema>;
 
@@ -251,23 +251,15 @@ const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
 /** http/https only, matching `assertPublicHttpUrl` at render time. */
 const httpUrlSchema = z.url({ protocol: /^https?$/ });
 
-export const STUDIO_LAYOUT_BACKGROUND_STYLES = [
-  "blur",
-  "none",
-  "color",
-  "image",
-] as const;
+export const STUDIO_BACKGROUND_STYLES = ["blur", "none", "color", "image"] as const;
 
 /**
  * Clip-wide background behind every tile. "none" is black. Corner and padding
  * are kept per layout kind (absent = 0 / 0), which gives OpusClip's
  * "Apply to all same layout" result without per-scene state.
- *
- * Named `studioLayoutBackgroundSchema` until ticket 06 replaces today's
- * `studioBackgroundSchema` in `studio-edits.ts`.
  */
-export const studioLayoutBackgroundSchema = z.strictObject({
-  style: z.enum(STUDIO_LAYOUT_BACKGROUND_STYLES).default("blur"),
+export const studioBackgroundSchema = z.strictObject({
+  style: z.enum(STUDIO_BACKGROUND_STYLES).default("blur"),
   /** Blur amount, 0..100. */
   blur: z.number().int().min(0).max(100).default(30),
   color: hexColorSchema.nullable().default(null),
@@ -282,4 +274,62 @@ export const studioLayoutBackgroundSchema = z.strictObject({
     )
     .default({}),
 });
-export type StudioLayoutBackground = z.infer<typeof studioLayoutBackgroundSchema>;
+export type StudioBackground = z.infer<typeof studioBackgroundSchema>;
+
+export function defaultStudioBackground(): StudioBackground {
+  return { style: "blur", blur: 30, color: null, imageUrl: null, tiles: {} };
+}
+
+export function defaultStudioLayout(): StudioLayout {
+  return { preferences: defaultLayoutPreferences(), scenes: [] };
+}
+
+/** Field-aware equality for the clip's layout state. */
+export function studioLayoutEqual(left: StudioLayout, right: StudioLayout): boolean {
+  if (left === right) return true;
+  const preferencesEqual = clipAspectRatioSchema.options.every((aspect) => {
+    const a = left.preferences[aspect];
+    const b = right.preferences[aspect];
+    return (
+      a.fitCrop === b.fitCrop &&
+      a.layouts.length === b.layouts.length &&
+      a.layouts.every((kind, index) => kind === b.layouts[index])
+    );
+  });
+  return (
+    preferencesEqual &&
+    left.scenes.length === right.scenes.length &&
+    left.scenes.every((edit, index) => sceneLayoutEditEqual(edit, right.scenes[index]!))
+  );
+}
+
+function sceneLayoutEditEqual(left: SceneLayoutEdit, right: SceneLayoutEdit): boolean {
+  const crops = (edit: SceneLayoutEdit) => edit.crops ?? [];
+  const rectEqual = (a: NormalizedRect | null, b: NormalizedRect | null) =>
+    a === b || (a !== null && b !== null && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
+  return (
+    left.id === right.id &&
+    left.aspectRatio === right.aspectRatio &&
+    left.startSec === right.startSec &&
+    left.endSec === right.endSec &&
+    left.layout === right.layout &&
+    crops(left).length === crops(right).length &&
+    crops(left).every((crop, index) => rectEqual(crop, crops(right)[index] ?? null))
+  );
+}
+
+/** Field-aware equality for the clip background. */
+export function studioBackgroundEqual(left: StudioBackground, right: StudioBackground): boolean {
+  if (left === right) return true;
+  return (
+    left.style === right.style &&
+    left.blur === right.blur &&
+    left.color === right.color &&
+    left.imageUrl === right.imageUrl &&
+    LAYOUT_KINDS.every(
+      (kind) =>
+        left.tiles[kind]?.cornerPct === right.tiles[kind]?.cornerPct &&
+        left.tiles[kind]?.paddingPct === right.tiles[kind]?.paddingPct,
+    )
+  );
+}

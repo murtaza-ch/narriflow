@@ -1,0 +1,82 @@
+{
+  "camera cut rounded to detector milliseconds": {
+    "portrait": [{"startSec": 0, "endSec": 0.933333, "layout": "fill"}, {"startSec": 0.933333, "endSec": 5.733, "layout": "split"}],
+    "square": [{"startSec": 0, "endSec": 0.933333, "layout": "fill"}, {"startSec": 0.933333, "endSec": 5.733, "layout": "fit"}]
+  },
+  "four co-occurring subjects merged by seat clustering": {
+    "portrait": [{"startSec": 0, "endSec": 10, "layout": "fit"}],
+    "square": [{"startSec": 0, "endSec": 10, "layout": "fit"}]
+  },
+  "multicam solo / two-shot / solo": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "split"}, {"startSec": 16, "endSec": 24, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}, {"startSec": 16, "endSec": 24, "layout": "fill"}]
+  },
+  "single-camera talking head": {
+    "portrait": [{"startSec": 0, "endSec": 24, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 24, "layout": "fill"}]
+  },
+  "moving subject in one shot": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}]
+  },
+  "long track decimated with only the last frame moving": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}]
+  },
+  "fast camera pan": {
+    "portrait": [{"startSec": 0, "endSec": 4, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 4, "layout": "fill"}]
+  },
+  "crowd collapsing to two lateral clusters": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fit"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fit"}]
+  },
+  "no faces at all": {
+    "portrait": [{"startSec": 0, "endSec": 5, "layout": "fit"}, {"startSec": 5, "endSec": 10, "layout": "fit"}, {"startSec": 10, "endSec": 20, "layout": "fit"}],
+    "square": [{"startSec": 0, "endSec": 5, "layout": "fit"}, {"startSec": 5, "endSec": 10, "layout": "fit"}, {"startSec": 10, "endSec": 20, "layout": "fit"}]
+  },
+  "balanced two-person shot across speaker turns": {
+    "portrait": [{"startSec": 0, "endSec": 20, "layout": "split"}],
+    "square": [{"startSec": 0, "endSec": 20, "layout": "fit"}]
+  },
+  "rapid exchange in a balanced wide shot": {
+    "portrait": [{"startSec": 0, "endSec": 6, "layout": "split"}, {"startSec": 6, "endSec": 12, "layout": "split"}],
+    "square": [{"startSec": 0, "endSec": 6, "layout": "fit"}, {"startSec": 6, "endSec": 12, "layout": "fit"}]
+  },
+  "consecutive source cuts with matching framing": {
+    "portrait": [{"startSec": 0, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 20, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 20, "layout": "fill"}]
+  },
+  "rapid source cuts": {
+    "portrait": [{"startSec": 0, "endSec": 0.7, "layout": "fill"}, {"startSec": 0.7, "endSec": 1.4, "layout": "fill"}, {"startSec": 1.4, "endSec": 2.1, "layout": "fill"}, {"startSec": 2.1, "endSec": 2.8, "layout": "fill"}, {"startSec": 2.8, "endSec": 3.5, "layout": "fill"}, {"startSec": 3.5, "endSec": 4.2, "layout": "fill"}, {"startSec": 4.2, "endSec": 4.9, "layout": "fill"}, {"startSec": 4.9, "endSec": 5.6, "layout": "fill"}, {"startSec": 5.6, "endSec": 6.3, "layout": "fill"}, {"startSec": 6.3, "endSec": 7, "layout": "fill"}, {"startSec": 7, "endSec": 7.7, "layout": "fill"}, {"startSec": 7.7, "endSec": 8.4, "layout": "fill"}, {"startSec": 8.4, "endSec": 9.1, "layout": "fill"}, {"startSec": 9.1, "endSec": 9.8, "layout": "fill"}, {"startSec": 9.8, "endSec": 10.5, "layout": "fill"}, {"startSec": 10.5, "endSec": 11.2, "layout": "fill"}, {"startSec": 11.2, "endSec": 11.9, "layout": "fill"}, {"startSec": 11.9, "endSec": 12.6, "layout": "fill"}, {"startSec": 12.6, "endSec": 13.3, "layout": "fill"}, {"startSec": 13.3, "endSec": 14, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 0.7, "layout": "fill"}, {"startSec": 0.7, "endSec": 1.4, "layout": "fill"}, {"startSec": 1.4, "endSec": 2.1, "layout": "fill"}, {"startSec": 2.1, "endSec": 2.8, "layout": "fill"}, {"startSec": 2.8, "endSec": 3.5, "layout": "fill"}, {"startSec": 3.5, "endSec": 4.2, "layout": "fill"}, {"startSec": 4.2, "endSec": 4.9, "layout": "fill"}, {"startSec": 4.9, "endSec": 5.6, "layout": "fill"}, {"startSec": 5.6, "endSec": 6.3, "layout": "fill"}, {"startSec": 6.3, "endSec": 7, "layout": "fill"}, {"startSec": 7, "endSec": 7.7, "layout": "fill"}, {"startSec": 7.7, "endSec": 8.4, "layout": "fill"}, {"startSec": 8.4, "endSec": 9.1, "layout": "fill"}, {"startSec": 9.1, "endSec": 9.8, "layout": "fill"}, {"startSec": 9.8, "endSec": 10.5, "layout": "fill"}, {"startSec": 10.5, "endSec": 11.2, "layout": "fill"}, {"startSec": 11.2, "endSec": 11.9, "layout": "fill"}, {"startSec": 11.9, "endSec": 12.6, "layout": "fill"}, {"startSec": 12.6, "endSec": 13.3, "layout": "fill"}, {"startSec": 13.3, "endSec": 14, "layout": "fill"}]
+  },
+  "faceless shot between person shots": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}, {"startSec": 16, "endSec": 24, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}, {"startSec": 16, "endSec": 24, "layout": "fill"}]
+  },
+  "faceless footage between person shots": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fill"}, {"startSec": 16, "endSec": 24, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fill"}, {"startSec": 16, "endSec": 24, "layout": "fill"}]
+  },
+  "faceless article after a person": {
+    "portrait": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}],
+    "square": [{"startSec": 0, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 16, "layout": "fit"}]
+  },
+  "faceless clip with footage then article": {
+    "portrait": [{"startSec": 0, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 20, "layout": "fit"}],
+    "square": [{"startSec": 0, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 20, "layout": "fit"}]
+  },
+  "source cuts a few frames inside the clip edges": {
+    "portrait": [{"startSec": 0, "endSec": 12, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 12, "layout": "fill"}]
+  },
+  "repeated edge cuts around a two-shot": {
+    "portrait": [{"startSec": 0, "endSec": 10, "layout": "split"}],
+    "square": [{"startSec": 0, "endSec": 10, "layout": "fit"}]
+  },
+  "runaway source cuts": {
+    "portrait": [{"startSec": 0, "endSec": 1, "layout": "fill"}, {"startSec": 1, "endSec": 2, "layout": "fill"}, {"startSec": 2, "endSec": 3, "layout": "fill"}, {"startSec": 3, "endSec": 4, "layout": "fill"}, {"startSec": 4, "endSec": 5, "layout": "fill"}, {"startSec": 5, "endSec": 6, "layout": "fill"}, {"startSec": 6, "endSec": 7, "layout": "fill"}, {"startSec": 7, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 9, "layout": "fill"}, {"startSec": 9, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 11, "layout": "fill"}, {"startSec": 11, "endSec": 12, "layout": "fill"}, {"startSec": 12, "endSec": 13, "layout": "fill"}, {"startSec": 13, "endSec": 14, "layout": "fill"}, {"startSec": 14, "endSec": 15, "layout": "fill"}, {"startSec": 15, "endSec": 16, "layout": "fill"}, {"startSec": 16, "endSec": 17, "layout": "fill"}, {"startSec": 17, "endSec": 18, "layout": "fill"}, {"startSec": 18, "endSec": 19, "layout": "fill"}, {"startSec": 19, "endSec": 20, "layout": "fill"}, {"startSec": 20, "endSec": 21, "layout": "fill"}, {"startSec": 21, "endSec": 22, "layout": "fill"}, {"startSec": 22, "endSec": 23, "layout": "fill"}, {"startSec": 23, "endSec": 24, "layout": "fill"}, {"startSec": 24, "endSec": 25, "layout": "fill"}, {"startSec": 25, "endSec": 26, "layout": "fill"}, {"startSec": 26, "endSec": 27, "layout": "fill"}, {"startSec": 27, "endSec": 28, "layout": "fill"}, {"startSec": 28, "endSec": 29, "layout": "fill"}, {"startSec": 29, "endSec": 30, "layout": "fill"}, {"startSec": 30, "endSec": 31, "layout": "fill"}, {"startSec": 31, "endSec": 32, "layout": "fill"}, {"startSec": 32, "endSec": 33, "layout": "fill"}, {"startSec": 33, "endSec": 34, "layout": "fill"}, {"startSec": 34, "endSec": 35, "layout": "fill"}, {"startSec": 35, "endSec": 36, "layout": "fill"}, {"startSec": 36, "endSec": 37, "layout": "fill"}, {"startSec": 37, "endSec": 38, "layout": "fill"}, {"startSec": 38, "endSec": 39, "layout": "fill"}, {"startSec": 39, "endSec": 40, "layout": "fill"}, {"startSec": 40, "endSec": 41, "layout": "fill"}, {"startSec": 41, "endSec": 42, "layout": "fill"}, {"startSec": 42, "endSec": 43, "layout": "fill"}, {"startSec": 43, "endSec": 44, "layout": "fill"}, {"startSec": 44, "endSec": 45, "layout": "fill"}, {"startSec": 45, "endSec": 46, "layout": "fill"}, {"startSec": 46, "endSec": 47, "layout": "fill"}, {"startSec": 47, "endSec": 48, "layout": "fill"}, {"startSec": 48, "endSec": 49, "layout": "fill"}, {"startSec": 49, "endSec": 50, "layout": "fill"}, {"startSec": 50, "endSec": 51, "layout": "fill"}, {"startSec": 51, "endSec": 52, "layout": "fill"}, {"startSec": 52, "endSec": 53, "layout": "fill"}, {"startSec": 53, "endSec": 54, "layout": "fill"}, {"startSec": 54, "endSec": 55, "layout": "fill"}, {"startSec": 55, "endSec": 56, "layout": "fill"}, {"startSec": 56, "endSec": 57, "layout": "fill"}, {"startSec": 57, "endSec": 58, "layout": "fill"}, {"startSec": 58, "endSec": 59, "layout": "fill"}, {"startSec": 59, "endSec": 60, "layout": "fill"}],
+    "square": [{"startSec": 0, "endSec": 1, "layout": "fill"}, {"startSec": 1, "endSec": 2, "layout": "fill"}, {"startSec": 2, "endSec": 3, "layout": "fill"}, {"startSec": 3, "endSec": 4, "layout": "fill"}, {"startSec": 4, "endSec": 5, "layout": "fill"}, {"startSec": 5, "endSec": 6, "layout": "fill"}, {"startSec": 6, "endSec": 7, "layout": "fill"}, {"startSec": 7, "endSec": 8, "layout": "fill"}, {"startSec": 8, "endSec": 9, "layout": "fill"}, {"startSec": 9, "endSec": 10, "layout": "fill"}, {"startSec": 10, "endSec": 11, "layout": "fill"}, {"startSec": 11, "endSec": 12, "layout": "fill"}, {"startSec": 12, "endSec": 13, "layout": "fill"}, {"startSec": 13, "endSec": 14, "layout": "fill"}, {"startSec": 14, "endSec": 15, "layout": "fill"}, {"startSec": 15, "endSec": 16, "layout": "fill"}, {"startSec": 16, "endSec": 17, "layout": "fill"}, {"startSec": 17, "endSec": 18, "layout": "fill"}, {"startSec": 18, "endSec": 19, "layout": "fill"}, {"startSec": 19, "endSec": 20, "layout": "fill"}, {"startSec": 20, "endSec": 21, "layout": "fill"}, {"startSec": 21, "endSec": 22, "layout": "fill"}, {"startSec": 22, "endSec": 23, "layout": "fill"}, {"startSec": 23, "endSec": 24, "layout": "fill"}, {"startSec": 24, "endSec": 25, "layout": "fill"}, {"startSec": 25, "endSec": 26, "layout": "fill"}, {"startSec": 26, "endSec": 27, "layout": "fill"}, {"startSec": 27, "endSec": 28, "layout": "fill"}, {"startSec": 28, "endSec": 29, "layout": "fill"}, {"startSec": 29, "endSec": 30, "layout": "fill"}, {"startSec": 30, "endSec": 31, "layout": "fill"}, {"startSec": 31, "endSec": 32, "layout": "fill"}, {"startSec": 32, "endSec": 33, "layout": "fill"}, {"startSec": 33, "endSec": 34, "layout": "fill"}, {"startSec": 34, "endSec": 35, "layout": "fill"}, {"startSec": 35, "endSec": 36, "layout": "fill"}, {"startSec": 36, "endSec": 37, "layout": "fill"}, {"startSec": 37, "endSec": 38, "layout": "fill"}, {"startSec": 38, "endSec": 39, "layout": "fill"}, {"startSec": 39, "endSec": 40, "layout": "fill"}, {"startSec": 40, "endSec": 41, "layout": "fill"}, {"startSec": 41, "endSec": 42, "layout": "fill"}, {"startSec": 42, "endSec": 43, "layout": "fill"}, {"startSec": 43, "endSec": 44, "layout": "fill"}, {"startSec": 44, "endSec": 45, "layout": "fill"}, {"startSec": 45, "endSec": 46, "layout": "fill"}, {"startSec": 46, "endSec": 47, "layout": "fill"}, {"startSec": 47, "endSec": 48, "layout": "fill"}, {"startSec": 48, "endSec": 49, "layout": "fill"}, {"startSec": 49, "endSec": 50, "layout": "fill"}, {"startSec": 50, "endSec": 51, "layout": "fill"}, {"startSec": 51, "endSec": 52, "layout": "fill"}, {"startSec": 52, "endSec": 53, "layout": "fill"}, {"startSec": 53, "endSec": 54, "layout": "fill"}, {"startSec": 54, "endSec": 55, "layout": "fill"}, {"startSec": 55, "endSec": 56, "layout": "fill"}, {"startSec": 56, "endSec": 57, "layout": "fill"}, {"startSec": 57, "endSec": 58, "layout": "fill"}, {"startSec": 58, "endSec": 59, "layout": "fill"}, {"startSec": 59, "endSec": 60, "layout": "fill"}]
+  }
+}

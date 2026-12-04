@@ -175,7 +175,7 @@ export function compositionOutputExpectation(input: {
 		width: Math.trunc((target.canvas.width * scale) / 2) * 2,
 		height: Math.trunc((target.canvas.height * scale) / 2) * 2,
 		frameRate:
-			target.effectiveMode === "audiogram"
+			target.kind === "audiogram"
 				? { numerator: 25, denominator: 1 }
 				: renderOutputFrameRate(input.source),
 		sampleAspectRatio: { numerator: 1, denominator: 1 },

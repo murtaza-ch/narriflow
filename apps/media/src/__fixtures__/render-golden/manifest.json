@@ -1225,8 +1225,11 @@
     "normal": [
       "solo-auto-vertical",
       "two-up-speaker-vertical",
-      "screen-pip-portrait",
-      "explicit-split-portrait",
+      "three-speakers-vertical",
+      "four-speakers-vertical",
+      "screenshare-vertical",
+      "gameplay-vertical",
+      "fit-blur-vertical",
       "rtl-arabic-captions",
       "cjk-dense-captions",
       "logo-broll-music-sfx-censor",

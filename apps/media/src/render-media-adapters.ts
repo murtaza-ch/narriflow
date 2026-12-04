@@ -1,5 +1,4 @@
 import { createWriteStream as productionCreateWriteStream, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { assertPublicHttpUrl } from "@narriflow/services/url-policy";
 import { Readable } from "node:stream";
 import { pipeline as productionPipeline } from "node:stream/promises";
@@ -8,9 +7,8 @@ import { rethrowWorkflowAttemptLost, WorkflowFailure, workflowHttpFailureDisposi
 import type { RenderConfig } from "./render-config";
 import { productionWorkerProcessModule, WorkerProcessFailure, executorProcessFailure, type WorkerProcessDiagnostic } from "./worker-process";
 import { productionRenderClockAdapter, productionRenderWorkspaceAdapter } from "./render-runtime-adapters";
-import { createLayoutEvidenceDetectors } from "./layout-evidence-runtime";
 import { processRenderFactCache, validateMediaOnce } from "./render-fact-cache";
-import { compileClipCompositionCommand, compileLayoutEvidenceSegmentCommand, compileOptionalMediaValidationCommand } from "./composition-ffmpeg-adapter";
+import { compileClipCompositionCommand, compileOptionalMediaValidationCommand } from "./composition-ffmpeg-adapter";
 import { getCachedBrollAssetPath, saveBrollAssetToCache, type ResolveBrollCutaways } from "./tasks/broll";
 import { normalizeRenderProcessFailure, type ClipRenderAttemptAdapters, type ClipRenderAttemptAdapterOverrides, type CompositionResourceMeasurement } from "./tasks/clip-render-attempt";
 
@@ -19,7 +17,7 @@ export interface RemoteMediaAdapter {
  guardedFetch: typeof productionGuardedFetch;
  pipeline: typeof productionPipeline;
 }
-export type NativeRenderAdapters = Pick<ClipRenderAttemptAdapters, "workerProcess" | "facts" | "optionalAssets" | "analysis" | "workspace" | "clock" | "resource" | "composition" | "diagnose"> & { remoteMedia: RemoteMediaAdapter };
+export type NativeRenderAdapters = Pick<ClipRenderAttemptAdapters, "workerProcess" | "facts" | "optionalAssets" | "workspace" | "clock" | "resource" | "composition" | "diagnose"> & { remoteMedia: RemoteMediaAdapter };
 export type NativeRenderAdapterOverrides = ClipRenderAttemptAdapterOverrides & { remoteMedia?: Partial<RemoteMediaAdapter> };
 /** Native defaults own processes and files. Domain reads, writes and storage credentials are required ports. */
 export function createNativeRenderAdapters(input: {
@@ -61,12 +59,6 @@ export function createNativeRenderAdapters(input: {
 	const rethrowRenderCancellation = (_error: unknown): void => {
 		signal.throwIfAborted();
 	};
-	const detectors = createLayoutEvidenceDetectors({
-		workerProcess,
-		config,
-		signal,
-		rethrowControl: rethrowRenderControlFlow,
-	});
 	function log(
 		level: "info" | "error",
 		message: string,
@@ -102,13 +94,12 @@ export function createNativeRenderAdapters(input: {
  const defaults: NativeRenderAdapters = {
  workerProcess, facts: processRenderFactCache,
  optionalAssets: { assertUrlAllowed: assertPublicHttpUrl, downloadUrlToFile, validateOptionalMedia, resolveBrollCutaways, getCachedBrollAssetPath, saveBrollAssetToCache, probeMediaDurationSec, probeBackgroundImageDecodable },
- analysis: { extractFaceDetectionSegment, detectFacePath: (input) => detectors.detectFacePath(input), detectMultiFacePath: (input) => detectors.detectMultiFacePath(input), detectSceneCuts: (input) => detectors.detectSceneCuts(input), detectPipPath: (input) => detectors.detectPipPath(input) },
  remoteMedia: { createWriteStream: productionCreateWriteStream, guardedFetch: productionGuardedFetch, pipeline: productionPipeline },
  workspace: productionRenderWorkspaceAdapter, clock: productionRenderClockAdapter,
  resource: { measure: measureCompositionResource }, composition: { compileCommand: compileClipCompositionCommand }, diagnose,
  };
  const adapters: NativeRenderAdapters = { ...defaults, ...overrides, workerProcess,
- remoteMedia: { ...defaults.remoteMedia, ...overrides?.remoteMedia }, analysis: { ...defaults.analysis, ...overrides?.analysis },
+ remoteMedia: { ...defaults.remoteMedia, ...overrides?.remoteMedia },
  optionalAssets: { ...defaults.optionalAssets, ...overrides?.optionalAssets }, workspace: { ...defaults.workspace, ...overrides?.workspace }, clock: { ...defaults.clock, ...overrides?.clock }, resource: { ...defaults.resource, ...overrides?.resource }, composition: { ...defaults.composition, ...overrides?.composition },
  };
  return adapters;
@@ -225,43 +216,6 @@ export function createNativeRenderAdapters(input: {
 		}
 	}
 
-	/**
-	 * Extracts a low-res local segment for face detection when the source is an
-	 * HTTP(S) presigned URL (the YuNet detector needs a frame-accurate local
-	 * file) — shared by both the single-face auto-reframe path and the
-	 * multi-face split-detection path (split packet B), which previously
-	 * duplicated this exact extraction. Re-encodes (never `-c copy`: a stream
-	 * copy snaps to the previous keyframe and would shift every face sample by
-	 * up to a GOP). Returns the ORIGINAL `sourcePath`/`clipStartSec` unchanged
-	 * for a local/non-HTTP source (no extraction needed, unless `orientedSource`
-	 * says the display matrix must be baked in by FFmpeg first), and preserves typed extraction failures for the analysis retry owner.
-	 * `suffix` keeps the two call sites' temp files from colliding when both run
-	 * for the same clip (split falling back to auto-reframe within one render).
-	 */
-	async function extractFaceDetectionSegment(params: {
-		sourcePath: string;
-		tempDir: string;
-		clipId: string;
-		workflowRunId: string;
-		clipStartSec: number;
-		durationSec: number;
-		suffix?: string;
-		orientedSource?: boolean;
-	}): Promise<{ path: string; startSec: number } | null> {
-		if (!isHttpSource(params.sourcePath) && !params.orientedSource) {
-			return { path: params.sourcePath, startSec: params.clipStartSec };
-		}
-		const segmentPath = join(
-			params.tempDir,
-			`face-seg-${params.clipId}${params.suffix ?? ""}.mp4`,
-		);
-  await execCommand(
-    "ffmpeg",
-    compileLayoutEvidenceSegmentCommand({ sourcePath: params.sourcePath, outputPath: segmentPath, startSec: params.clipStartSec, durationSec: params.durationSec }),
-  );
-  return { path: segmentPath, startSec: 0 };
-	}
-
 	type DownloadUrlToFileOverrides = Parameters<
 		ClipRenderAttemptAdapters["optionalAssets"]["downloadUrlToFile"]
 	>[3];
@@ -364,10 +318,6 @@ function measureCompositionResource(): CompositionResourceMeasurement {
 				? "worker_only"
 				: "worker_and_command_processes",
 	};
-}
-
-function isHttpSource(input: string): boolean {
-	return /^https?:\/\//i.test(input);
 }
 
 class RenderIOFailure extends WorkflowFailure {

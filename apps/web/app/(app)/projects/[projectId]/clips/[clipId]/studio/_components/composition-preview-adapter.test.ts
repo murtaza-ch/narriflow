@@ -23,7 +23,6 @@ import {
   plannedCompositionSourceDimensions,
   plannedCompositionAudioState,
   plannedCompositionBackgroundBlurStyle,
-  plannedCompositionUsesStackedStage,
   plannedCompositionFrameStyle,
   plannedCompositionMaskStyle,
   plannedCompositionVideoStyle,
@@ -39,17 +38,13 @@ function centerPlan() {
       clipEndSec: 6,
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
     }),
     source: { identity: "preview:key-1", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: {
-      automaticSpeakerLayout: true,
-      automaticSpeakerEngineVersion: "shot-layout-v1",
-    },
     targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -111,9 +106,8 @@ describe("composition preview adapter", () => {
       const result = planClipComposition({
         document,
         source: { identity: "preview:fixture", kind: "video", width: fixture.target.width, height: fixture.target.height },
-        evidence: { automaticLayout: { state: "missing" } },
+        evidence: { layout: null },
         assets: { backgroundImage: { state: "missing" } },
-        capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
         targets: [{ id: fixture.target.id, aspectRatio: fixture.target.id === "vertical" ? "9:16" : fixture.target.id === "square" ? "1:1" : "16:9", width: fixture.target.width, height: fixture.target.height }],
       });
       if (result.status === "invalid") throw new Error(result.error.code);
@@ -148,10 +142,6 @@ describe("composition preview adapter", () => {
   });
 
   test("keeps every active scoped fallback accessible", () => {
-    const context = {
-      requestedMode: "fit" as const,
-      effectiveMode: "fit" as const,
-    };
     expect(
       compositionNoticeTexts(
         [
@@ -160,7 +150,6 @@ describe("composition preview adapter", () => {
             fidelity: "degraded",
             targetId: "9:16",
             sceneId: null,
-            effectiveFallback: "fit",
             userActionPossible: true,
           },
           {
@@ -168,11 +157,9 @@ describe("composition preview adapter", () => {
             fidelity: "degraded",
             targetId: "9:16",
             sceneId: null,
-            effectiveFallback: "fit",
             userActionPossible: true,
           },
         ],
-        context,
       ),
     ).toHaveLength(2);
   });
@@ -184,11 +171,9 @@ describe("composition preview adapter", () => {
         fidelity: "degraded" as const,
         targetId: "9:16",
         sceneId: null,
-        effectiveFallback: "center" as const,
         userActionPossible: true,
         assetId,
       })),
-      { requestedMode: "center", effectiveMode: "center" },
     );
     expect(entries.map((entry) => entry.key)).toEqual([
       "sound_effect_asset_unavailable:9:16:target:first",
@@ -492,26 +477,20 @@ describe("composition preview adapter", () => {
         captionPreset: captionPresetSchema.parse({}),
         transcriptSlice: [],
         studioEdits: studioEditsSchema.parse({
-          background: { mode: "color", color: "#123456" },
+          background: { style: "color", color: "#123456" },
         }),
         brollUrl: null,
         deletedRanges: [],
       }),
       source: { identity: "audio:one", kind: "audio", width: 0, height: 0 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" } },
-      capabilities: {
-        automaticSpeakerLayout: true,
-        automaticSpeakerEngineVersion: "shot-layout-v1",
-      },
       targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);
 
     expect(adoptCompositionPreview(result.plan, "9:16", 1)).toMatchObject({
       mainMediaKey: "audio:one",
-      requestedMode: "fit",
-      effectiveMode: "audiogram",
       layers: [{ kind: "audiogram", backgroundColor: "#0F172A" }],
       notices: [{ code: "audio_only_background_unsupported" }],
     });
@@ -534,36 +513,28 @@ describe("composition preview adapter", () => {
 
   test("names scoped pending and degraded fallbacks in accessible text", () => {
     expect(
-      compositionNoticeText("automatic_layout_analyzing", {
+      compositionNoticeText("layout_analyzing", {
         notice: {
-          code: "automatic_layout_analyzing",
+          code: "layout_analyzing",
           fidelity: "pending",
           targetId: "9:16",
           sceneId: null,
-          effectiveFallback: "center",
           userActionPossible: false,
         },
-        requestedMode: "auto",
-        effectiveMode: "center",
       }),
-    ).toBe(
-      "9:16 · Auto requested; previewing Center. Speaker framing is not ready. Center framing is shown for now.",
-    );
+    ).toBe("9:16 · Analyzing layouts… Fill is shown for now.");
     expect(
-      compositionNoticeText("screen_no_face_detected", {
+      compositionNoticeText("layout_detection_unavailable", {
         notice: {
-          code: "screen_no_face_detected",
+          code: "layout_detection_unavailable",
           fidelity: "degraded",
-          targetId: "1:1",
-          sceneId: "scene:screen:2",
-          effectiveFallback: "center",
+          targetId: "9:16",
+          sceneId: "scene:2",
           userActionPossible: true,
         },
-        requestedMode: "screen",
-        effectiveMode: "center",
       }),
     ).toBe(
-      "1:1, scene scene:screen:2 · Screen requested; preview and export use Center. No speaker face was detected. Using a centered speaker tile. Choose another framing mode to clear this notice.",
+      "9:16, scene scene:2 · No people or scene changes were detected. Using Fill. Choose another layout to clear this notice.",
     );
   });
 
@@ -594,20 +565,12 @@ describe("composition preview adapter", () => {
     });
   });
 
-  test("maps every durable Split and Screen failure notice to accessible copy", () => {
-    const durableFailureCodes = [
-      "split_detection_unavailable",
-      "split_insufficient_clusters",
-      "split_empty_plan",
-      "split_no_two_up_segments",
-      "split_tiles_not_distinct",
-      "screen_analysis_unavailable",
-      "screen_detection_unavailable",
-      "screen_no_face_detected",
-      "screen_no_trustworthy_faces",
-    ];
-
-    for (const code of durableFailureCodes) {
+  test("maps every durable layout failure notice to accessible copy", () => {
+    for (const code of [
+      "layout_analyzing",
+      "layout_analysis_unavailable",
+      "layout_detection_unavailable",
+    ]) {
       expect(compositionNoticeText(code), code).toBeTruthy();
     }
   });
@@ -681,26 +644,33 @@ describe("composition preview adapter", () => {
       planFingerprint: expect.any(String),
       mainMediaKey: "preview:key-1",
       canvas: { width: 1080, height: 1920, divisibleBy: 2 },
-      sceneId: "scene:center:9:16:0",
+      sceneId: "scene:9:16:0",
       sceneStartSec: 0,
       sceneEndSec: 6,
       sourceRange: null,
-      requestedMode: "center",
-      effectiveMode: "center",
+      layout: { kind: "fill", source: "ai", editId: null },
       layers: [
         {
-          id: "layer:source:9:16:0",
+          id: "layer:source:9:16:0:0",
           kind: "source-video",
           sourceRef: "preview:key-1",
           sourceCrop: { x: 656, y: 0, width: 608, height: 1080 },
           destination: { x: 0, y: 0, width: 1080, height: 1920 },
           fit: "cover",
-          rotationDeg: 0,
           opacity: 1,
-          zIndex: 0,
+          zIndex: 1,
+          tile: { index: 0, subjectId: null, manualCrop: false },
         },
       ],
-      notices: [],
+      notices: [
+        {
+          code: "layout_analyzing",
+          fidelity: "pending",
+          targetId: "9:16",
+          sceneId: null,
+          userActionPossible: false,
+        },
+      ],
     });
   });
 
@@ -748,8 +718,6 @@ describe("composition preview adapter", () => {
       targets: [
         {
           ...target,
-          requestedMode: "auto" as const,
-          effectiveMode: "auto" as const,
           scenes: [
             {
               id: "scene:auto:first",
@@ -773,7 +741,7 @@ describe("composition preview adapter", () => {
     );
   });
 
-  test("translates planned main and secondary rotation without choosing geometry", () => {
+  test("places a planned tile as canvas percentages", () => {
     const layer = centerPlan().targets[0]!.scenes[0]!.layers[0]!;
     if (layer.kind !== "source-video") throw new Error("expected source layer");
     const canvas = { width: 1080, height: 1920 };
@@ -783,7 +751,6 @@ describe("composition preview adapter", () => {
         {
           ...layer,
           destination: { x: 108, y: 240, width: 864, height: 720 },
-          rotationDeg: 12.5,
         },
         canvas,
       ),
@@ -793,12 +760,10 @@ describe("composition preview adapter", () => {
       top: "12.5%",
       width: "80%",
       height: "37.5%",
-      transform: "rotate(12.5deg)",
-      transformOrigin: "center",
     });
   });
 
-  test("scales rounded and circular source masks from output pixels", () => {
+  test("scales rounded source masks from output pixels", () => {
     const layer = centerPlan().targets[0]!.scenes[0]!.layers[0]!;
     if (layer.kind !== "source-video") throw new Error("expected source layer");
     expect(
@@ -809,12 +774,8 @@ describe("composition preview adapter", () => {
       ),
     ).toEqual({ borderRadius: "5px" });
     expect(
-      plannedCompositionMaskStyle(
-        { ...layer, mask: { kind: "circle" } },
-        { width: 1080, height: 1920 },
-        { width: 270, height: 480 },
-      ),
-    ).toEqual({ borderRadius: "50%" });
+      plannedCompositionMaskStyle(layer, { width: 1080, height: 1920 }, { width: 270, height: 480 }),
+    ).toEqual({});
   });
 
   test("scales the planned background blur to the rendered canvas", () => {
@@ -822,8 +783,7 @@ describe("composition preview adapter", () => {
     const background = {
       id: "layer:background",
       kind: "background" as const,
-      color: "#123456",
-      imageRef: null,
+      fill: { kind: "color" as const, color: "#123456" },
       destination: { x: 0, y: 0, ...canvas },
       fit: "cover" as const,
       rotationDeg: 0 as const,
@@ -836,42 +796,21 @@ describe("composition preview adapter", () => {
     // A 270 px preview is a quarter of the canvas: a quarter of the sigma,
     // and a box reaching three sigmas past each edge.
     expect(
-      plannedCompositionBackgroundBlurStyle({ ...background, blur: { sigmaPx } }, canvas, 270),
+      plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx } }, canvas, 270),
     ).toEqual({ position: "absolute", inset: "-36.75px", filter: "blur(12.25px)" });
     expect(
-      plannedCompositionBackgroundBlurStyle({ ...background, blur: { sigmaPx: 0 } }, canvas, 270),
+      plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx: 0 } }, canvas, 270),
     ).toEqual({ position: "absolute", inset: "0px", filter: "none" });
     // Colour and image backgrounds, or an unmeasured preview, draw no blur.
     expect(plannedCompositionBackgroundBlurStyle(background, canvas, 270)).toBeNull();
     expect(
-      plannedCompositionBackgroundBlurStyle({ ...background, blur: { sigmaPx } }, canvas, 0),
+      plannedCompositionBackgroundBlurStyle({ ...background, fill: { kind: "blur" as const, sigmaPx } }, canvas, 0),
     ).toBeNull();
   });
 
-  test("translates Screen contain and crop layers without re-deciding fit policy", () => {
+  test("translates a cropped tile without re-deciding fit policy", () => {
     const layer = centerPlan().targets[0]!.scenes[0]!.layers[0]!;
     if (layer.kind !== "source-video") throw new Error("expected source layer");
-
-    expect(
-      plannedCompositionVideoStyle(
-        {
-          ...layer,
-          fit: "contain",
-          sourceCrop: { x: 0, y: 0, width: 1920, height: 1080 },
-          destination: { x: 0, y: 0, width: 1080, height: 676 },
-        },
-        { width: 1920, height: 1080 },
-        { width: 540, height: 338 },
-        true,
-      ),
-    ).toEqual({
-      position: "absolute",
-      inset: 0,
-      width: "100%",
-      height: "100%",
-      objectFit: "contain",
-      display: "block",
-    });
 
     expect(
       plannedCompositionVideoStyle(
@@ -916,22 +855,6 @@ describe("composition preview adapter", () => {
     expect(style).toMatchObject({ left: "-135px", width: "1080px" });
   });
 
-  test("mounts the secondary tile only for a two-layer planned scene", () => {
-    const single = adoptCompositionPreview(centerPlan(), "9:16", 0);
-    const splitSingle = {
-      ...single,
-      requestedMode: "split" as const,
-      effectiveMode: "split" as const,
-    };
-    const splitTwoUp = {
-      ...splitSingle,
-      layers: [single.layers[0]!, { ...single.layers[0]!, id: "bottom" }],
-    };
-
-    expect(plannedCompositionUsesStackedStage(splitSingle)).toBe(false);
-    expect(plannedCompositionUsesStackedStage(splitTwoUp)).toBe(true);
-  });
-
   test("keeps the planner's primary source first in mixed speaker and screen layouts", () => {
     const base = adoptCompositionPreview(centerPlan(), "9:16", 0).layers[0]!;
     if (base.kind !== "source-video") throw new Error("expected source layer");
@@ -972,7 +895,7 @@ describe("composition preview adapter", () => {
         clipEndSec: 6,
         captionPreset: captionPresetSchema.parse({}),
         transcriptSlice: [],
-        studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+        studioEdits: studioEditsSchema.parse({}),
         brollUrl: "https://example.com/cutaway.mp4",
         deletedRanges: [],
       }),
@@ -982,7 +905,7 @@ describe("composition preview adapter", () => {
         width: base.source.width,
         height: base.source.height,
       },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: {
         backgroundImage: { state: "missing" },
         broll: {
@@ -991,10 +914,6 @@ describe("composition preview adapter", () => {
             { id: "manual", ref: "broll:manual", startSec: 2, endSec: 4 },
           ],
         },
-      },
-      capabilities: {
-        automaticSpeakerLayout: true,
-        automaticSpeakerEngineVersion: "shot-layout-v1",
       },
       targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
@@ -1030,7 +949,6 @@ describe("composition preview adapter", () => {
         captionPreset: captionPresetSchema.parse({ visible: false }),
         transcriptSlice: [],
         studioEdits: studioEditsSchema.parse({
-          framing: { mode: "center" },
           textLayers: [
             { id: "early", text: "Early", startSec: 0, endSec: 2 },
             { id: "late", text: "Late", startSec: 2, endSec: 6 },
@@ -1041,7 +959,7 @@ describe("composition preview adapter", () => {
         deletedRanges: [],
       }),
       source: { identity: "preview:visual", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: {
         backgroundImage: { state: "missing" },
         logo: {
@@ -1054,10 +972,6 @@ describe("composition preview adapter", () => {
             scalePct: 12,
           },
         },
-      },
-      capabilities: {
-        automaticSpeakerLayout: true,
-        automaticSpeakerEngineVersion: "shot-layout-v1",
       },
       targets: [
         {
@@ -1093,7 +1007,7 @@ describe("composition preview adapter", () => {
       clipEndSec: 6,
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
     });
@@ -1111,9 +1025,8 @@ describe("composition preview adapter", () => {
         }],
       },
       source: { identity: "preview:inserted", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);

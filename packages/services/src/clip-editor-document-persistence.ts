@@ -63,9 +63,8 @@ export interface ClipEditorDocumentStoredState {
     durationSec: number | null;
   };
   evidence: {
-    screen: unknown | null;
-    automatic: unknown | null;
-    split: unknown | null;
+    /** `Clip.layoutEvidence`, unparsed. */
+    layout: unknown | null;
   };
   scores: {
     durationOptimality: number;
@@ -948,7 +947,7 @@ export function createInMemoryClipEditorDocumentStore(
       record.state.preview = { storageKey: null, startSec: null, durationSec: null };
     }
     if (input.retireEvidence) {
-      record.state.evidence = { screen: null, automatic: null, split: null };
+      record.state.evidence = { layout: null };
     }
     for (const intent of input.cleanupIntents) {
       if (
@@ -1165,9 +1164,7 @@ function decodePrismaState(
       durationSec: row.previewDurationSec,
     },
     evidence: {
-      screen: row.layoutAnalysis,
-      automatic: row.autoLayoutAnalysis,
-      split: row.splitLayoutAnalysis,
+      layout: row.layoutEvidence,
     },
     scores: {
       durationOptimality: row.durationOptimalityScore,
@@ -1228,10 +1225,7 @@ function prismaDocumentUpdateData(
       : {}),
     ...(input.retireEvidence
       ? {
-          layoutAnalysis: Prisma.DbNull,
-          autoLayoutAnalysis: Prisma.DbNull,
-          splitLayoutAnalysis: Prisma.DbNull,
-          autoLayoutStatus: "pending" as const,
+          layoutEvidence: Prisma.DbNull,
         }
       : {}),
   };

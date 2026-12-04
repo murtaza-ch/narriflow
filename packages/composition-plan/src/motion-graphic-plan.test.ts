@@ -9,6 +9,7 @@ import {
   type CompositionCaptionVisualLayer,
   type CompositionMotionGraphicVisualLayer,
 } from "./clip-composition-plan";
+import { layoutEvidenceFixture } from "./layout-evidence.fixtures";
 
 /** Motion Graphics in the plan (spec 2.4): the layer, one span across inserted scenes, and Hide captions. */
 
@@ -61,7 +62,6 @@ function makeDocument(input: {
       text: words.map((word) => word.word).join(" "), confidence: 1, words,
     })),
     studioEdits: studioEditsSchema.parse({
-      framing: { mode: "center" },
       ...(input.emojis ? { captionEmojis: input.emojis } : {}),
       textLayers: input.textLayers ?? [],
       motionGraphics: (input.graphics ?? []).map((graphic) => ({ templateId: TEMPLATE, ...graphic })),
@@ -79,9 +79,8 @@ function plan(
     document,
     captionLanguage: "en",
     source: { identity: "source:motion-graphics", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: layoutEvidenceFixture({ sourceIdentity: "source:motion-graphics", document }) },
     assets: { backgroundImage: { state: "missing" }, music: {}, ...(motionGraphicImages ? { motionGraphicImages } : {}) },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets,
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -158,8 +157,8 @@ describe("Motion Graphic layer", () => {
     );
     expect(result.targets.map((target) => graphicsOf(target).map((layer) => layer.value.id))).toEqual([["kept"], ["kept"]]);
     expect(result.notices).toEqual([
-      { code: "motion_graphic_unknown_template", fidelity: "degraded", targetId: "vertical", sceneId: null, effectiveFallback: "center", userActionPossible: true, assetId: "gone" },
-      { code: "motion_graphic_unknown_template", fidelity: "degraded", targetId: "wide", sceneId: null, effectiveFallback: "center", userActionPossible: true, assetId: "gone" },
+      { code: "motion_graphic_unknown_template", fidelity: "degraded", targetId: "vertical", sceneId: null, userActionPossible: true, assetId: "gone" },
+      { code: "motion_graphic_unknown_template", fidelity: "degraded", targetId: "wide", sceneId: null, userActionPossible: true, assetId: "gone" },
     ]);
     expect(result.fidelity).toBe("degraded");
     // A skipped graphic hides nothing.
@@ -179,7 +178,7 @@ describe("Motion Graphic layer", () => {
     const result = plan(document, undefined, { ...available, [`${other.id}:${other.fingerprint}`]: { state: "failed" } });
     expect(graphicsOf(result.targets[0]!).map((layer) => [layer.value.id, layer.value.images])).toEqual([["shown", { avatar }], ["lost", {}]]);
     expect(result.notices).toEqual([
-      { code: "motion_graphic_image_unavailable", fidelity: "degraded", targetId: "vertical", sceneId: null, effectiveFallback: "center", userActionPossible: true, assetId: other.id },
+      { code: "motion_graphic_image_unavailable", fidelity: "degraded", targetId: "vertical", sceneId: null, userActionPossible: true, assetId: other.id },
     ]);
     // An upload the renderer was not told about counts as missing; one still loading is pending.
     expect(graphicsOf(plan(document).targets[0]!).every((layer) => Object.keys(layer.value.images).length === 0)).toBe(true);

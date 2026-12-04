@@ -109,7 +109,7 @@ async function pausedStudio() {
       cloudRevision: 1,
       document,
       segments: [],
-      preview: { sourceUrl: "https://cdn.example.com/source.mp4", sourcePurged: false, proxy: { url: "https://cdn.example.com/proxy.mp4", startSec: 6, durationSec: 38, waveformPeaksUrl: null }, automaticLayout: null },
+      preview: { sourceUrl: "https://cdn.example.com/source.mp4", sourcePurged: false, proxy: { url: "https://cdn.example.com/proxy.mp4", startSec: 6, durationSec: 38, waveformPeaksUrl: null }, layoutEvidence: null },
     },
     {
       drafts: { load: async () => null, write: async () => "written", remove: async () => "removed" },

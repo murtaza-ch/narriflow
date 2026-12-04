@@ -17,7 +17,7 @@ function document(patch: Record<string, unknown> = {}, preset: Record<string, un
     version: 1, clipStartSec: 0, clipEndSec: 6,
     captionPreset: captionPresetSchema.parse({ textTransform: "none", wordsPerCue: 3, ...preset }),
     transcriptSlice: [utterance(0, spoken)],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: [], ...patch,
   });
 }
@@ -44,8 +44,7 @@ describe("subtitle cues share burn-in's derivation", () => {
     expect(cues.map((cue) => [cue.startSec, cue.endSec])).toEqual([[0, 1.5], [1.5, 3], [4, 5]]);
     const planned = planClipComposition({
       document: captioned, source: { identity: "source:test", kind: "video", width: 1080, height: 1920 },
-      evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
+      evidence: { layout: null }, assets: { backgroundImage: { state: "missing" } },
       targets: [{ id: "t", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (planned.status === "invalid") throw new Error(planned.error.code);
@@ -218,9 +217,8 @@ describe("subtitle cues share burn-in's derivation", () => {
     const result = planClipComposition({
       document: snapshot,
       source: { identity: "source:parity", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }, { id: "square", aspectRatio: "1:1", width: 1080, height: 1080 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);

@@ -1,8 +1,9 @@
+import { compositionAssetRef } from "@narriflow/composition-plan";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { editorDocumentSchema, CLIP_AUTO_LAYOUT_ENGINE, CLIP_AUTO_LAYOUT_VERSION } from "@narriflow/validators";
+import { editorDocumentSchema } from "@narriflow/validators";
 import documents from "../../../apps/media/src/__fixtures__/render-golden/documents.json";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { assertExecutionDatabaseTestTarget } from "./execution-db-test-support";
@@ -136,7 +137,7 @@ suite("Clip Preparation authority and publication", () => {
     const [preview, peaks, manifest] = assignments;
     const result: ClipPreparationResult = { version: 1, preparationId: admitted.preparationId, bindingHash: admitted.bindingHash,
       preview: { artifactId: preview!.id, startSec: 0, durationSec: 14 }, peaks: { state: "ready", artifactId: peaks!.id },
-      layout: { automatic: { state: "failed", reason: "analysis_unavailable" }, screen: null, split: null } };
+      layout: { version: 1, engine: "scene-evidence-v1", sourceIdentity: compositionAssetRef("source", f.project.id), analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" } };
     manifests.set(manifest!.id, result);
     const commit = (row: typeof assignments[number]): ExecutionCommand => ({ action: "commit-artifact", fence, artifact: { artifactId: row.id,
       role: row.role as "clip_preview" | "preview_peaks" | "layout_evidence", bindingHash: row.bindingHash, contentType: row.contentType, byteLength: 1000, etag: heads.get(row.id)!.etag, sha256: "b".repeat(64) } });
@@ -512,7 +513,7 @@ suite("Clip Preparation authority and publication", () => {
     execution.loseAck(true);
     await expect(execution.send(command, request)).rejects.toThrow("Lost preparation wake");
     expect(await db.clipPreparation.findUnique({ where: { id: execution.admitted.preparationId } })).toMatchObject({ status: "completed", chargedAttempts: 1, executorOwner: null });
-    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: execution.preview.storageKey, previewStartSec: 0, previewDurationSec: 14, autoLayoutStatus: "completed" });
+    expect(await db.clip.findUnique({ where: { id: f.clip.id } })).toMatchObject({ previewStorageKey: execution.preview.storageKey, previewStartSec: 0, previewDurationSec: 14, layoutEvidence: execution.result.layout });
     execution.loseAck(false);
     expect(await execution.send(command, request)).toMatchObject({ disposition: "committed" });
     expect(execution.wakes.at(-1)).toEqual(execution.wakes.at(-2));
@@ -582,10 +583,7 @@ suite("Clip Preparation authority and publication", () => {
     const result = structuredClone(execution.result);
     if (changed === "window") result.preview.durationSec = 15;
     else {
-      const segment = { startSec: 0, endSec: 10, layout: "single" as const, cxNorm: 0.5, cyNorm: 0.5, zoom: 1, subjects: [] };
-      result.layout.automatic = { version: CLIP_AUTO_LAYOUT_VERSION, engine: CLIP_AUTO_LAYOUT_ENGINE, sourceIdentity: "unrelated-source", analyzedAtISO: new Date().toISOString(),
-        clipStartSec: 0, clipEndSec: 10, deletedRanges: [], editedDurationSec: 10, sourceWidth: 1, sourceHeight: 1, segments: [segment], noSplitSegments: [segment],
-        shotCount: 0, soloShotCount: 0, multiShotCount: 0, twoUpSegmentCount: 0, speakerCount: 0, mappedSpeakerCount: 0 };
+      result.layout = { version: 1, engine: "scene-evidence-v1", sourceIdentity: "unrelated-source", analyzedAtISO: new Date().toISOString(), state: "failed", reason: "analysis_unavailable" };
     }
     execution.manifests.set(execution.manifest.id, result);
     await execution.send(execution.commit(execution.preview));

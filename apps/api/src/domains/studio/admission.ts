@@ -14,9 +14,7 @@ import type { AdmissionTable } from "../platform/admission-table";
 export const studioAdmission = {
   "GET /projects/:id/clips/:clipId/studio": { kind: "project", capability: "content.edit", projectParam: "id" },
   "GET /projects/:id/clips/:clipId/preview-source": { kind: "project", capability: "content.edit", projectParam: "id" },
-  "GET /projects/:id/clips/:clipId/layout/auto": { kind: "project", capability: "content.edit", projectParam: "id" },
-  "GET /projects/:id/clips/:clipId/layout/split": { kind: "project", capability: "content.edit", projectParam: "id" },
-  "GET /projects/:id/clips/:clipId/layout/screen": { kind: "project", capability: "content.edit", projectParam: "id" },
+  "GET /projects/:id/clips/:clipId/layout": { kind: "project", capability: "content.edit", projectParam: "id" },
   "GET /projects/:id/clips/:clipId/editor-assets": { kind: "project", capability: "content.edit", projectParam: "id" },
   "PUT /projects/:id/censor-terms": { kind: "project", capability: "content.edit", projectParam: "id" },
   "POST /projects/:id/clips/:clipId/censor-events": { kind: "project", capability: "content.view", projectParam: "id" },

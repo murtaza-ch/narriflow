@@ -35,7 +35,7 @@ function planFor(presetId: string, stepSec: number, flameOn = 2) {
     clipEndSec: 6,
     captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById(presetId)!.preset, wordsPerCue: 4, emojis: true }),
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "A", startSec: 0.31, endSec: words.at(-1)!.endSec, text: WORDS.join(" "), confidence: 1, words }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: { [String(Math.round(words[flameOn]!.startSec * 1000))]: { id: "flame" } } }),
+    studioEdits: studioEditsSchema.parse({ captionEmojis: { [String(Math.round(words[flameOn]!.startSec * 1000))]: { id: "flame" } } }),
     brollUrl: null,
     deletedRanges: [],
   });
@@ -43,9 +43,8 @@ function planFor(presetId: string, stepSec: number, flameOn = 2) {
     document,
     captionLanguage: "en",
     source: { identity: "frame-rate", kind: "video", width: 1280, height: 720 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

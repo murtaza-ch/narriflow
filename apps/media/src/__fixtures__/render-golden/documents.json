@@ -9,7 +9,7 @@
           "aspectRatio": "9:16"
         }
       ],
-      "description": "Solo speaker, automatic layout, 9:16 1080p",
+      "description": "Solo speaker, AI picks Fill, 9:16 1080p",
       "source": "talk-720p",
       "document": {
         "version": 1,
@@ -104,8 +104,42 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "auto"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -114,7 +148,7 @@
         "censorSegments": [],
         "mediaMotions": []
       },
-      "evidence": "auto-solo"
+      "evidence": "solo"
     },
     "two-up-speaker-vertical": {
       "class": "normal",
@@ -124,7 +158,7 @@
           "aspectRatio": "9:16"
         }
       ],
-      "description": "Two speakers, automatic two-up layout, 9:16",
+      "description": "Two speakers, AI picks Split, 9:16",
       "source": "talk-720p",
       "document": {
         "version": 1,
@@ -219,8 +253,42 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "auto"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -229,17 +297,17 @@
         "censorSegments": [],
         "mediaMotions": []
       },
-      "evidence": "auto-two-up"
+      "evidence": "two-speakers"
     },
-    "screen-pip-portrait": {
+    "three-speakers-vertical": {
       "class": "normal",
       "targets": [
         {
-          "id": "portrait",
-          "aspectRatio": "4:5"
+          "id": "vertical",
+          "aspectRatio": "9:16"
         }
       ],
-      "description": "Screen layout with a confirmed picture-in-picture, 4:5",
+      "description": "Three speakers, AI picks Three, 9:16",
       "source": "talk-720p",
       "document": {
         "version": 1,
@@ -334,8 +402,42 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "screen"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -344,17 +446,17 @@
         "censorSegments": [],
         "mediaMotions": []
       },
-      "evidence": "screen-pip"
+      "evidence": "three-speakers"
     },
-    "explicit-split-portrait": {
+    "four-speakers-vertical": {
       "class": "normal",
       "targets": [
         {
-          "id": "portrait",
-          "aspectRatio": "4:5"
+          "id": "vertical",
+          "aspectRatio": "9:16"
         }
       ],
-      "description": "Explicit split layout, 4:5",
+      "description": "Four speakers, AI picks Four, 9:16",
       "source": "talk-720p",
       "document": {
         "version": 1,
@@ -449,8 +551,42 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "split"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -459,7 +595,448 @@
         "censorSegments": [],
         "mediaMotions": []
       },
-      "evidence": "split-two-up"
+      "evidence": "four-speakers"
+    },
+    "screenshare-vertical": {
+      "class": "normal",
+      "targets": [
+        {
+          "id": "vertical",
+          "aspectRatio": "9:16"
+        }
+      ],
+      "description": "Static screen with a facecam inset, AI picks ScreenShare, 9:16",
+      "source": "talk-720p",
+      "document": {
+        "version": 1,
+        "clipStartSec": 0,
+        "clipEndSec": 4,
+        "captionPreset": {
+          "wordsPerCue": 3
+        },
+        "transcriptSlice": [
+          {
+            "index": 0,
+            "speaker": 0,
+            "speakerLabel": "Speaker 1",
+            "startSec": 0.2,
+            "endSec": 3.755,
+            "text": "money talks and fire never stops so watch this amazing growth explode",
+            "confidence": 0.98,
+            "words": [
+              {
+                "word": "money",
+                "startSec": 0.2,
+                "endSec": 0.455,
+                "confidence": 0.98
+              },
+              {
+                "word": "talks",
+                "startSec": 0.5,
+                "endSec": 0.755,
+                "confidence": 0.98
+              },
+              {
+                "word": "and",
+                "startSec": 0.8,
+                "endSec": 1.055,
+                "confidence": 0.98
+              },
+              {
+                "word": "fire",
+                "startSec": 1.1,
+                "endSec": 1.355,
+                "confidence": 0.98
+              },
+              {
+                "word": "never",
+                "startSec": 1.4,
+                "endSec": 1.655,
+                "confidence": 0.98
+              },
+              {
+                "word": "stops",
+                "startSec": 1.7,
+                "endSec": 1.955,
+                "confidence": 0.98
+              },
+              {
+                "word": "so",
+                "startSec": 2,
+                "endSec": 2.255,
+                "confidence": 0.98
+              },
+              {
+                "word": "watch",
+                "startSec": 2.3,
+                "endSec": 2.555,
+                "confidence": 0.98
+              },
+              {
+                "word": "this",
+                "startSec": 2.6,
+                "endSec": 2.855,
+                "confidence": 0.98
+              },
+              {
+                "word": "amazing",
+                "startSec": 2.9,
+                "endSec": 3.155,
+                "confidence": 0.98
+              },
+              {
+                "word": "growth",
+                "startSec": 3.2,
+                "endSec": 3.455,
+                "confidence": 0.98
+              },
+              {
+                "word": "explode",
+                "startSec": 3.5,
+                "endSec": 3.755,
+                "confidence": 0.98
+              }
+            ]
+          }
+        ],
+        "studioEdits": {
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
+          }
+        },
+        "brollUrl": null,
+        "deletedRanges": [],
+        "sceneBlocks": [],
+        "censorSegments": [],
+        "mediaMotions": []
+      },
+      "evidence": "screen-facecam"
+    },
+    "gameplay-vertical": {
+      "class": "normal",
+      "targets": [
+        {
+          "id": "vertical",
+          "aspectRatio": "9:16"
+        }
+      ],
+      "description": "Moving content with a facecam inset, AI picks Gameplay, 9:16",
+      "source": "talk-720p",
+      "document": {
+        "version": 1,
+        "clipStartSec": 0,
+        "clipEndSec": 4,
+        "captionPreset": {
+          "wordsPerCue": 3
+        },
+        "transcriptSlice": [
+          {
+            "index": 0,
+            "speaker": 0,
+            "speakerLabel": "Speaker 1",
+            "startSec": 0.2,
+            "endSec": 3.755,
+            "text": "money talks and fire never stops so watch this amazing growth explode",
+            "confidence": 0.98,
+            "words": [
+              {
+                "word": "money",
+                "startSec": 0.2,
+                "endSec": 0.455,
+                "confidence": 0.98
+              },
+              {
+                "word": "talks",
+                "startSec": 0.5,
+                "endSec": 0.755,
+                "confidence": 0.98
+              },
+              {
+                "word": "and",
+                "startSec": 0.8,
+                "endSec": 1.055,
+                "confidence": 0.98
+              },
+              {
+                "word": "fire",
+                "startSec": 1.1,
+                "endSec": 1.355,
+                "confidence": 0.98
+              },
+              {
+                "word": "never",
+                "startSec": 1.4,
+                "endSec": 1.655,
+                "confidence": 0.98
+              },
+              {
+                "word": "stops",
+                "startSec": 1.7,
+                "endSec": 1.955,
+                "confidence": 0.98
+              },
+              {
+                "word": "so",
+                "startSec": 2,
+                "endSec": 2.255,
+                "confidence": 0.98
+              },
+              {
+                "word": "watch",
+                "startSec": 2.3,
+                "endSec": 2.555,
+                "confidence": 0.98
+              },
+              {
+                "word": "this",
+                "startSec": 2.6,
+                "endSec": 2.855,
+                "confidence": 0.98
+              },
+              {
+                "word": "amazing",
+                "startSec": 2.9,
+                "endSec": 3.155,
+                "confidence": 0.98
+              },
+              {
+                "word": "growth",
+                "startSec": 3.2,
+                "endSec": 3.455,
+                "confidence": 0.98
+              },
+              {
+                "word": "explode",
+                "startSec": 3.5,
+                "endSec": 3.755,
+                "confidence": 0.98
+              }
+            ]
+          }
+        ],
+        "studioEdits": {
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
+          }
+        },
+        "brollUrl": null,
+        "deletedRanges": [],
+        "sceneBlocks": [],
+        "censorSegments": [],
+        "mediaMotions": []
+      },
+      "evidence": "gameplay-facecam"
+    },
+    "fit-blur-vertical": {
+      "class": "normal",
+      "targets": [
+        {
+          "id": "vertical",
+          "aspectRatio": "9:16"
+        }
+      ],
+      "description": "Fit over the default blurred background, 9:16",
+      "source": "talk-720p",
+      "document": {
+        "version": 1,
+        "clipStartSec": 0,
+        "clipEndSec": 4,
+        "captionPreset": {
+          "wordsPerCue": 3
+        },
+        "transcriptSlice": [
+          {
+            "index": 0,
+            "speaker": 0,
+            "speakerLabel": "Speaker 1",
+            "startSec": 0.2,
+            "endSec": 3.755,
+            "text": "money talks and fire never stops so watch this amazing growth explode",
+            "confidence": 0.98,
+            "words": [
+              {
+                "word": "money",
+                "startSec": 0.2,
+                "endSec": 0.455,
+                "confidence": 0.98
+              },
+              {
+                "word": "talks",
+                "startSec": 0.5,
+                "endSec": 0.755,
+                "confidence": 0.98
+              },
+              {
+                "word": "and",
+                "startSec": 0.8,
+                "endSec": 1.055,
+                "confidence": 0.98
+              },
+              {
+                "word": "fire",
+                "startSec": 1.1,
+                "endSec": 1.355,
+                "confidence": 0.98
+              },
+              {
+                "word": "never",
+                "startSec": 1.4,
+                "endSec": 1.655,
+                "confidence": 0.98
+              },
+              {
+                "word": "stops",
+                "startSec": 1.7,
+                "endSec": 1.955,
+                "confidence": 0.98
+              },
+              {
+                "word": "so",
+                "startSec": 2,
+                "endSec": 2.255,
+                "confidence": 0.98
+              },
+              {
+                "word": "watch",
+                "startSec": 2.3,
+                "endSec": 2.555,
+                "confidence": 0.98
+              },
+              {
+                "word": "this",
+                "startSec": 2.6,
+                "endSec": 2.855,
+                "confidence": 0.98
+              },
+              {
+                "word": "amazing",
+                "startSec": 2.9,
+                "endSec": 3.155,
+                "confidence": 0.98
+              },
+              {
+                "word": "growth",
+                "startSec": 3.2,
+                "endSec": 3.455,
+                "confidence": 0.98
+              },
+              {
+                "word": "explode",
+                "startSec": 3.5,
+                "endSec": 3.755,
+                "confidence": 0.98
+              }
+            ]
+          }
+        ],
+        "studioEdits": {
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
+          }
+        },
+        "brollUrl": null,
+        "deletedRanges": [],
+        "sceneBlocks": [],
+        "censorSegments": [],
+        "mediaMotions": []
+      },
+      "evidence": "solo"
     },
     "rtl-arabic-captions": {
       "class": "normal",
@@ -559,8 +1136,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -1274,8 +1876,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -1364,9 +1991,6 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
-          },
           "music": {
             "blocks": [
               {
@@ -1405,7 +2029,35 @@
               "endSec": 2.4,
               "fit": "cover"
             }
-          ]
+          ],
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
+          }
         },
         "brollUrl": null,
         "deletedRanges": [],
@@ -1570,8 +2222,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -1751,8 +2428,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -1885,8 +2587,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -1904,7 +2631,7 @@
           "aspectRatio": "9:16"
         }
       ],
-      "description": "Fit framing over an image canvas background",
+      "description": "Fit over an image background",
       "source": "talk-720p",
       "document": {
         "version": 1,
@@ -1999,13 +2726,38 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
-          },
           "background": {
-            "mode": "image",
+            "style": "image",
             "color": "#102030",
             "imageUrl": "https://example.com/background.png"
+          },
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2124,8 +2876,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2238,8 +3015,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2352,8 +3154,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2466,8 +3293,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2580,8 +3432,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2694,9 +3571,6 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
-          },
           "transition": {
             "type": "fade",
             "durationSec": 0.4
@@ -2716,11 +3590,47 @@
                 "fontSize": 64,
                 "bold": true,
                 "color": "#FFFFFF",
-                "stroke": { "color": "#000000", "width": 3 },
-                "background": { "color": "#000000", "opacity": 0.5, "corners": "rounded", "display": "line" }
+                "stroke": {
+                  "color": "#000000",
+                  "width": 3
+                },
+                "background": {
+                  "color": "#000000",
+                  "opacity": 0.5,
+                  "corners": "rounded",
+                  "display": "line"
+                }
               }
             }
-          ]
+          ],
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
+          }
         },
         "brollUrl": null,
         "deletedRanges": [],
@@ -2832,8 +3742,42 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "auto"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill",
+                  "fit",
+                  "split",
+                  "three",
+                  "four",
+                  "screenshare",
+                  "gameplay"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill",
+                  "fit"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -2842,7 +3786,7 @@
         "censorSegments": [],
         "mediaMotions": []
       },
-      "evidence": "auto-solo",
+      "evidence": "solo",
       "viewState": {
         "playbackRate": 2
       },
@@ -2951,8 +3895,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3071,8 +4040,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3191,8 +4185,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3311,8 +4330,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3431,8 +4475,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3551,8 +4620,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3668,8 +4762,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3782,8 +4901,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -3899,8 +5043,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4019,9 +5188,6 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
-          },
           "music": {
             "blocks": [
               {
@@ -4038,6 +5204,34 @@
               }
             ],
             "ducking": false
+          },
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4177,8 +5371,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4271,8 +5490,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4357,8 +5601,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4479,9 +5748,6 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
-          },
           "music": {
             "blocks": [
               {
@@ -4507,7 +5773,35 @@
               "startSec": 0.5,
               "volume": 100
             }
-          ]
+          ],
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
+          }
         },
         "brollUrl": null,
         "deletedRanges": [],
@@ -4622,16 +5916,54 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
-          },
           "captionEmojis": {
-            "200": { "id": "money-bag" },
-            "600": { "id": "flame" },
-            "1000": { "id": "heart" },
-            "1400": { "id": "flexed-biceps", "tone": 3 },
-            "1800": { "id": "rocket" },
-            "2600": { "id": "party" }
+            "200": {
+              "id": "money-bag"
+            },
+            "600": {
+              "id": "flame"
+            },
+            "1000": {
+              "id": "heart"
+            },
+            "1400": {
+              "id": "flexed-biceps",
+              "tone": 3
+            },
+            "1800": {
+              "id": "rocket"
+            },
+            "2600": {
+              "id": "party"
+            }
+          },
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4691,8 +6023,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4769,8 +6126,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,
@@ -4883,8 +6265,33 @@
           }
         ],
         "studioEdits": {
-          "framing": {
-            "mode": "center"
+          "layout": {
+            "preferences": {
+              "9:16": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "16:9": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "1:1": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              },
+              "4:5": {
+                "layouts": [
+                  "fill"
+                ],
+                "fitCrop": "original"
+              }
+            }
           }
         },
         "brollUrl": null,

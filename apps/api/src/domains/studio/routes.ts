@@ -35,9 +35,7 @@ export interface StudioRouteDeps {
     | "getClipSnapshot"
     | "getClipPreviewSource"
     | "getClipEditorDocument"
-    | "getClipAutoLayoutAnalysis"
-    | "getClipSplitLayoutOutcome"
-    | "getClipLayoutAnalysisOutcome"
+    | "getClipLayoutEvidence"
     | "updateClipTitle"
   >;
   clipEditorDocumentPersistence: Pick<typeof clipEditorDocumentPersistence, "mutateDocument">;
@@ -131,36 +129,15 @@ export function createStudioRoutes(deps: StudioRouteDeps) {
       },
     )
 
-    // Worker-derived layout evidence, each a lightweight single-column read.
+    // The clip's layout evidence from Clip Preparation: a lightweight
+    // single-column read the Studio polls while the clip is being analysed.
     .get(
-      "/projects/:id/clips/:clipId/layout/auto",
+      "/projects/:id/clips/:clipId/layout",
       uuidParams("id", "clipId"),
       async (c) => {
         const { id, clipId } = c.req.valid("param");
         return c.json(
-          { analysis: await clipService.getClipAutoLayoutAnalysis(getActor(c), id, clipId) },
-          200,
-        );
-      },
-    )
-    .get(
-      "/projects/:id/clips/:clipId/layout/split",
-      uuidParams("id", "clipId"),
-      async (c) => {
-        const { id, clipId } = c.req.valid("param");
-        return c.json(
-          { outcome: await clipService.getClipSplitLayoutOutcome(getActor(c), id, clipId) },
-          200,
-        );
-      },
-    )
-    .get(
-      "/projects/:id/clips/:clipId/layout/screen",
-      uuidParams("id", "clipId"),
-      async (c) => {
-        const { id, clipId } = c.req.valid("param");
-        return c.json(
-          { outcome: await clipService.getClipLayoutAnalysisOutcome(getActor(c), id, clipId) },
+          { evidence: await clipService.getClipLayoutEvidence(getActor(c), id, clipId) },
           200,
         );
       },

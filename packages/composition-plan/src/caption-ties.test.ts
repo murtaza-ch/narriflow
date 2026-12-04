@@ -20,7 +20,7 @@ function documentOf(lines: Word[][], options: { wordsPerCue: number; captionMerg
     version: 1, clipStartSec: 0, clipEndSec: options.clipEndSec ?? Math.ceil(Math.max(...lines.flat().map(([, , end]) => end))) + 1,
     captionPreset: captionPresetSchema.parse({ wordsPerCue: options.wordsPerCue, textTransform: "none" }),
     transcriptSlice: lines.map((line, index) => utterance(index, line)),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, ...(options.captionMerges ? { captionMerges: options.captionMerges } : {}) }),
+    studioEdits: studioEditsSchema.parse({ ...(options.captionMerges ? { captionMerges: options.captionMerges } : {}) }),
     brollUrl: null, deletedRanges: [],
     sceneBlocks: (options.sceneAnchors ?? []).map((anchorSec, at) => ({
       schemaVersion: 1, id: `8ab9d330-688f-4574-932c-27ac6612450${at}`, anchorSec, durationSec: 1,
@@ -35,8 +35,7 @@ function surfaces(document: EditorDocument) {
   const cues = deriveCaptionCues(document);
   const result = planClipComposition({
     document, source: { identity: "source:ties", kind: "video", width: 1920, height: 1080, hasAudio: true },
-    evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
+    evidence: { layout: null }, assets: { backgroundImage: { state: "missing" } },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

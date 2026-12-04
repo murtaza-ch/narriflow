@@ -21,7 +21,7 @@ function documentOf(texts: readonly string[]): EditorDocument {
   });
   return editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: Math.ceil(t), captionPreset: captionPresetSchema.parse({ wordsPerCue: 3, textTransform: "none" }),
-    transcriptSlice, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+    transcriptSlice, studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
   });
 }
 

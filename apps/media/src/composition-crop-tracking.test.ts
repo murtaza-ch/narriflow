@@ -3,16 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  automaticLayoutInputFingerprint,
   interpolateCompositionCropTrack,
   planClipComposition,
   type CompositionSourceVideoLayer,
 } from "@narriflow/composition-plan";
 import {
-  CLIP_AUTO_LAYOUT_ENGINE,
-  CLIP_AUTO_LAYOUT_VERSION,
   captionPresetSchema,
-  clipAutoLayoutAnalysisSchema,
+  clipLayoutEvidenceSchema,
   editorDocumentSchema,
   studioEditsSchema,
 } from "@narriflow/validators";
@@ -24,7 +21,7 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
-test("tracked two-up uses the final scene clock across an inserted block in actual FFmpeg output", async () => {
+test("tracked Split uses the final scene clock across an inserted block in actual FFmpeg output", async () => {
   const directory = await mkdtemp(join(tmpdir(), "narriflow-tracked-insert-"));
   directories.push(directory);
   const sourcePath = join(directory, "source.mp4");
@@ -38,34 +35,28 @@ test("tracked two-up uses the final scene clock across an inserted block in actu
     "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath,
   ]);
   const sourceIdentity = "source:tracked-insert";
-  const analysis = clipAutoLayoutAnalysisSchema.parse({
-    version: CLIP_AUTO_LAYOUT_VERSION, engine: CLIP_AUTO_LAYOUT_ENGINE, sourceIdentity,
+  // Two subjects that swap sides at 2 s: each Split tile follows its own face.
+  const subject = (id: string, from: number, to: number) => ({
+    id, cx: from, cy: 0.5, h: 0.2, presence: 1, speechShare: null,
+    track: [{ timeSec: 0, cx: from, cy: 0.5 }, { timeSec: 2, cx: to, cy: 0.5 }, { timeSec: 5, cx: to, cy: 0.5 }],
+  });
+  const evidence = clipLayoutEvidenceSchema.parse({
+    version: 1, engine: "scene-evidence-v1", sourceIdentity,
     analyzedAtISO: "2026-10-04T00:00:00.000Z", clipStartSec: 0, clipEndSec: 5,
     deletedRanges: [], editedDurationSec: 5, sourceWidth: 320, sourceHeight: 180,
-    segments: [{
-      startSec: 0, endSec: 5, layout: "two-up", topCxNorm: 0.25, bottomCxNorm: 0.75,
-      topCyNorm: 0.5, bottomCyNorm: 0.5, topZoom: 1.1, bottomZoom: 1.1,
-      topCropTrack: [{ timeSec: 0, cxNorm: 0.25, cyNorm: 0.5 }, { timeSec: 2, cxNorm: 0.75, cyNorm: 0.5 }, { timeSec: 5, cxNorm: 0.75, cyNorm: 0.5 }],
-      bottomCropTrack: [{ timeSec: 0, cxNorm: 0.75, cyNorm: 0.5 }, { timeSec: 2, cxNorm: 0.25, cyNorm: 0.5 }, { timeSec: 5, cxNorm: 0.25, cyNorm: 0.5 }],
-      subjects: [{ id: "left", cxNorm: 0.25, cyNorm: 0.5, zoom: 1.1 }, { id: "right", cxNorm: 0.75, cyNorm: 0.5, zoom: 1.1 }],
-    }],
-    noSplitSegments: [{ startSec: 0, endSec: 5, layout: "single", intent: "fit", cxNorm: 0.5, cyNorm: 0.5, zoom: 1, subjects: [] }],
-    shotCount: 1, soloShotCount: 0, multiShotCount: 1, twoUpSegmentCount: 1, speakerCount: 0, mappedSpeakerCount: 0,
+    facecam: null, contentMotion: "moving",
+    scenes: [{ startSec: 0, endSec: 5, content: "camera", group: false, facecam: false, subjects: [subject("left", 0.25, 0.75), subject("right", 0.75, 0.25)] }],
   });
   const document = editorDocumentSchema.parse({
     version: 1, clipStartSec: 0, clipEndSec: 5,
     captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "auto" } }), brollUrl: null, deletedRanges: [],
+    studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
     sceneBlocks: [{ id: "38784fe0-1640-4079-ad09-7f88ab9da720", schemaVersion: 1, anchorSec: 1, durationSec: 1, content: { kind: "color", color: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null }],
   });
   const result = planClipComposition({
     document, source: { identity: sourceIdentity, kind: "video", width: 320, height: 180 },
-    evidence: { automaticLayout: { state: "available", value: {
-      sourceIdentity, inputFingerprint: automaticLayoutInputFingerprint({ sourceIdentity, clipStartSec: 0, clipEndSec: 5, deletedRanges: [], engineVersion: CLIP_AUTO_LAYOUT_ENGINE }),
-      engineVersion: CLIP_AUTO_LAYOUT_ENGINE, analysis,
-    } } },
+    evidence: { layout: evidence },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: CLIP_AUTO_LAYOUT_ENGINE },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

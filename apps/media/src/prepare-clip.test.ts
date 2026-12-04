@@ -11,7 +11,7 @@ import { prepareClip } from "./prepare-clip";
 import { parseRenderConfig } from "./render-config";
 import { productionWorkerProcessModule as worker } from "./worker-process";
 
-test("native preparation produces a validated preview, peaks and all source observations through the existing media engine", async () => {
+test("native preparation produces a validated preview, peaks and layout evidence through the existing media engine", async () => {
   await worker.withScratchDirectory("preparation-native-", async work => {
     const signal = new AbortController().signal, sourcePath = join(work, "original.mp4");
     await worker.execute({ command: "ffmpeg", args: ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=f=330:sample_rate=48000:d=4", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-shortest", sourcePath], signal, deadlineMs: 20000 });
@@ -32,25 +32,25 @@ test("native preparation produces a validated preview, peaks and all source obse
     const previous = Object.fromEntries(Object.keys(overrides).map(name => [name, process.env[name]]));
     Object.assign(process.env, overrides);
     try {
-    const calls = { multi: 0, face: 0, pip: 0, cuts: 0 };
+    const calls = { multi: 0, pip: 0, cuts: 0 };
     const output = await prepareClip({ input, sourcePath: `http://127.0.0.1:${server.port}/original`, work, previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: worker, config: parseRenderConfig({}), signal,
-      detectors: { detectMultiFacePath: async () => { calls.multi++; return { samples: [] }; }, detectFacePath: async () => { calls.face++; return { samples: [] }; }, detectPipPath: async () => { calls.pip++; return { movingPxFrac: 0, insufficientSamples: false, candidates: [] }; }, detectSceneCuts: async () => { calls.cuts++; return []; } } });
+      detectors: { detectMultiFacePath: async () => { calls.multi++; return { samples: [] }; }, detectPipPath: async () => { calls.pip++; return { movingPxFrac: 0, insufficientSamples: false, candidates: [] }; }, detectSceneCuts: async () => { calls.cuts++; return []; } } });
     expect((await stat(output.previewPath)).size).toBeGreaterThan(1000);
-    expect(Object.keys(output.phaseMs).sort()).toEqual(["faces", "multiFaces", "peaks", "pip", "preview", "probe", "sceneCuts"]);
+    expect(Object.keys(output.phaseMs).sort()).toEqual(["multiFaces", "peaks", "pip", "preview", "probe", "sceneCuts"]);
     expect(Object.values(output.phaseMs).every(value => Number.isInteger(value) && value >= 0)).toBe(true);
     expect(output.peaksPath).not.toBeNull();
     expect(isClipPreviewPeaks(JSON.parse(await readFile(output.peaksPath!, "utf8")))).toBe(true);
     const result = clipPreparationResultSchema.parse(JSON.parse(await readFile(output.layoutPath, "utf8")));
     expect(result).toMatchObject({ preparationId: input.preparationId, bindingHash: input.bindingHash, peaks: { state: "ready" } });
-    expect(result.layout.automatic).toMatchObject({ engine: "shot-layout-v1", analysisPath: "proxy" });
-    expect(result.layout.screen).not.toBeNull(); expect(result.layout.split).not.toBeNull();
+    // No faces were detected, so detection cannot speak for the clip.
+    expect(result.layout).toMatchObject({ engine: "scene-evidence-v1", state: "failed", reason: "detection_unavailable" });
     expect((await worker.inspectMedia({ sourcePath: output.previewPath, signal, deadlineMs: 10000 })).height).toBe(540);
     expect(JSON.parse(await readFile(output.peaksPath!, "utf8")).peaksPerSec).toBe(20);
     const foreign = { ...input, engineHash: "f".repeat(64) };
     foreign.bindingHash = await clipPreparationBinding(foreign);
     await expect(prepareClip({ input: foreign, sourcePath: "/missing-source", work, previewArtifactId: result.preview.artifactId,
       peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: worker, config: parseRenderConfig({}), signal })).rejects.toThrow("clip_preparation_engine_invalid");
-    expect(calls).toEqual({ multi: 1, face: 1, pip: 1, cuts: 1 });
+    expect(calls).toEqual({ multi: 1, pip: 1, cuts: 1 });
     } finally { for (const [name,value] of Object.entries(previous)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } }
     } finally { server.stop(true); }
   });
@@ -86,7 +86,7 @@ test("native preparation normalizes a valid VFR preview without moving its sourc
       const output = await prepareClip({ input, sourcePath: `http://127.0.0.1:${server.port}/original`, work,
         previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99",
         workerProcess: worker, config: parseRenderConfig({}), signal,
-        detectors: { detectMultiFacePath: async () => ({ samples: [] }), detectFacePath: async () => ({ samples: [] }),
+        detectors: { detectMultiFacePath: async () => ({ samples: [] }),
           detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });
       const preview = await worker.inspectMedia({ sourcePath: output.previewPath, signal, analyzeVideoClock: false, deadlineMs: 10000 });
       expect(output.result.preview).toMatchObject({ startSec: 6, durationSec: 18 });
@@ -126,7 +126,7 @@ test("a source with a short audio stream, an early video end or an audio hole st
           sourceProbe: probe.sourceProbe, document: documents.cases["solo-auto-vertical"].document, wholeSource: true, llmModel: "fixture" });
         const output = await prepareClip({ input: clipPreparationInputSchema.parse({ ...raw, bindingHash: await clipPreparationBinding(raw) }), sourcePath: `http://127.0.0.1:${server.port}/${name}.mp4`, work: directory,
           previewArtifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", peaksArtifactId: "2cb10336-094a-424e-81ce-e967550d8b99", workerProcess: counted, config: parseRenderConfig({ WORKER_RENDER_DEADLINE_FACTOR: "100" }), signal,
-          detectors: { detectMultiFacePath: async () => ({ samples: [] }), detectFacePath: async () => ({ samples: [] }), detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });
+          detectors: { detectMultiFacePath: async () => ({ samples: [] }), detectPipPath: async () => ({ movingPxFrac: 0, insufficientSamples: false, candidates: [] }), detectSceneCuts: async () => [] } });
         expect((await stat(output.previewPath)).size).toBeGreaterThan(1000);
         expect(output.result.preview.durationSec).toBe(4);
       }

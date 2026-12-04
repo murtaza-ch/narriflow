@@ -32,16 +32,15 @@ function planFor(presetId: string, positionY: number | undefined): ClipCompositi
     clipEndSec: 0.6 + WORDS.length * 0.4,
     captionPreset: captionPresetSchema.parse({ ...preset, wordsPerCue: 4, emojis: true, ...(positionY === undefined ? {} : { positionY }) }),
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker", startSec: 0.2, endSec: spans.at(-1)!.endSec, text: WORDS.join(" "), confidence: 1, words: spans }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: Object.fromEntries(EMOJI_WORDS.map((word, at) => [keyOf(word), { id: IDS[at % IDS.length]! }])) }),
+    studioEdits: studioEditsSchema.parse({ captionEmojis: Object.fromEntries(EMOJI_WORDS.map((word, at) => [keyOf(word), { id: IDS[at % IDS.length]! }])) }),
     brollUrl: null,
     deletedRanges: [],
   });
   const result = planClipComposition({
     document,
     source: { identity: "caption-emoji-closeness", kind: "video", width: 1280, height: 720 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

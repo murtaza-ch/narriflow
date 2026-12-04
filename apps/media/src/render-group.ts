@@ -46,7 +46,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     transcriptSlice: doc.transcriptSlice, studioEdits: doc.studioEdits, brollUrl: doc.brollUrl, deletedRanges: doc.deletedRanges,
     sceneBlocks: doc.sceneBlocks, censorSegments: doc.censorSegments, mediaMotions: doc.mediaMotions,
     ...(doc.emphasisWords ? { emphasisWords: doc.emphasisWords } : {}),
-    autoLayoutAnalysis: input.prepared.result.layout.automatic, layoutAnalysis: input.prepared.result.layout.screen, splitLayoutAnalysis: input.prepared.result.layout.split };
+    layoutEvidence: input.prepared.result.layout };
   const frozen = { sourceStorageKey: source.storageKey, sourceSizeBytes: source.byteLength, sourceDurationSeconds: input.preparation.sourceProbe.durationSec,
     frozenWatermark: input.watermark,
     workspaceOwnerUserId: input.workspace.ownerUserId, workspaceId: input.workspace.id, captionLanguage: input.captionLanguage,
@@ -55,24 +55,18 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     pendingRenders: input.variants.filter(variant => options.ports.renderIds.includes(variant.renderId)).map(variant => ({ id: variant.renderId,
       clipId: clip.id, aspectRatio: variant.aspectRatio, resolution: variant.resolution, editorRevision: clip.editorRevision, clip,
       clipSnapshot: variant.export ? clip : null, exportVariantId: variant.exportVariantId, exportVariant: variant.export ? { exportId: variant.export.id, watermark: variant.export.watermark } : null })) };
-  const immutableLayout = async (): Promise<never> => { throw new WorkflowFailure("prepared_layout_immutable", "permanent", "Completed source observations cannot be analyzed again"); };
   const ports: ClipRenderControlPorts = {
     state: { getFrozenRenderingStateForWorkSet: async (projectId, workflowRunId, ids) => {
       if (projectId !== attempt.projectId || workflowRunId !== attempt.workflowRunId || !ids || !isDeepStrictEqual([...ids].sort(), [...options.ports.renderIds].sort())) return lost();
       return frozen as unknown as NonNullable<Awaited<ReturnType<ClipRenderAttemptAdapters["state"]["getFrozenRenderingStateForWorkSet"]>>>;
     }, getProjectRenderStorageReferences: async () => { throw new Error("render_cleanup_owned_by_api"); } },
-    layoutEvidence: { completedPreparation: true, readCompatibleDurable: async (clipId, expected) => {
-      if (clipId !== clip.id || expected.editorRevision !== clip.editorRevision || expected.previewStorageKey !== clip.previewStorageKey) return lost();
-      return input.prepared.result.layout;
-    } },
     clip: { markClipRenderVariantRendering: async (_attempt, renderId) => options.ports.renderIds.includes(renderId),
       completeClipRenderVariant: async (_attempt, renderId, facts) => {
         if (logicalKeys.get(facts.storageKey) !== renderId) return lost();
         await request({ operation: "complete", renderId, byteLength: facts.sizeBytes, durationSec: facts.durationSec, captionDiagnostics: facts.captionDiagnostics ?? null });
         return { persisted: true };
       }, failClipRenderVariant: async (_attempt, renderId, errorCode, disposition = "retryable") => { await request({ operation: "fail", renderId, errorCode, disposition }); },
-      completeClipAutoLayoutAnalysis: immutableLayout, completeClipSplitLayoutAnalysis: immutableLayout,
-      completeClipSplitLayoutFailure: immutableLayout, setClipLayoutAnalysis: immutableLayout, setClipLayoutAnalysisFailure: immutableLayout },
+    },
     audioAsset: { resolveRenderSource: async (ownerId, assetId, workspaceId) => {
       if (ownerId !== input.workspace.ownerUserId || workspaceId !== input.workspace.id) return lost();
       const asset = input.assets.audio.find(value => value.id === assetId);

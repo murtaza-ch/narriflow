@@ -34,14 +34,13 @@ import {
   type StudioEdits,
   type StudioMusicBlock,
   type StudioSfxPlacement,
-  type StudioSpeakerLayoutOverride,
 } from "./studio-edits";
 import type { StudioTextLayer } from "./text-layer";
 import { MOTION_GRAPHIC_MIN_SEC, type StudioMotionGraphic } from "./motion-graphic";
 import {
-  SCENE_LAYOUT_MIN_DURATION_SEC,
-  type StudioSceneLayoutSelection,
-} from "./scene-layouts";
+  SCENE_LAYOUT_EDIT_MIN_DURATION_SEC,
+  type SceneLayoutEdit,
+} from "./scene-layout";
 import {
   transcriptSlicesEqual,
   transcriptUtteranceSchema,
@@ -112,11 +111,11 @@ export const editorDocumentSchema = z
       endSec: doc.clipEndSec,
     }).map;
     const sourceDurationSec = editedTimeMap.editedDurationSec;
-    doc.studioEdits.sceneLayouts.forEach((selection, index) => {
-      if (selection.endSec > sourceDurationSec + 0.001) {
+    doc.studioEdits.layout.scenes.forEach((edit, index) => {
+      if (edit.endSec > sourceDurationSec + 0.001) {
         context.addIssue({
           code: "custom",
-          path: ["studioEdits", "sceneLayouts", index, "endSec"],
+          path: ["studioEdits", "layout", "scenes", index, "endSec"],
           message: "scene layout is outside the edited source timeline",
         });
       }
@@ -653,60 +652,17 @@ function rebaseMusicBlocks(
   return changed ? rebased : blocks;
 }
 
-/** Keep manual speaker-scene edits attached to the same source footage when
- * cuts or clip boundaries move the edited timeline. Overrides whose source
- * scene is fully removed are dropped; partially retained scenes clamp to the
- * remaining kept interval and will be matched back to the regenerated AI
- * scene by overlap in resolveSpeakerLayoutScene. */
-function rebaseSpeakerLayoutOverrides(
-  overrides: StudioSpeakerLayoutOverride[],
-  oldMap: EditedTimeMap,
-  newMap: EditedTimeMap,
-): StudioSpeakerLayoutOverride[] {
-  if (overrides.length === 0) return overrides;
-  let changed = false;
-  const rebased: StudioSpeakerLayoutOverride[] = [];
-
-  for (const override of overrides) {
-    const sourceStartSec = editedToSource(oldMap, override.startSec);
-    const sourceEndSec = editedToSource(oldMap, override.endSec);
-    const clampedSource = {
-      startSec: Math.max(newMap.clipStartSec, sourceStartSec),
-      endSec: Math.min(newMap.clipEndSec, sourceEndSec),
-    };
-    const edited = sourceRangeToEdited(newMap, clampedSource);
-    if (
-      !edited ||
-      edited.endSec - edited.startSec < SCENE_LAYOUT_MIN_DURATION_SEC
-    ) {
-      changed = true;
-      continue;
-    }
-    if (
-      edited.startSec === override.startSec &&
-      edited.endSec === override.endSec
-    ) {
-      rebased.push(override);
-      continue;
-    }
-    changed = true;
-    rebased.push({
-      ...override,
-      startSec: edited.startSec,
-      endSec: edited.endSec,
-    });
-  }
-  return changed ? rebased : overrides;
-}
-
+/** Keeps scene layout edits on the same source footage when cuts or clip
+ * boundaries move the edited timeline. Edits whose footage is fully removed
+ * (or left shorter than an edit may be) are dropped. */
 function rebaseSceneLayouts(
-  selections: StudioSceneLayoutSelection[],
+  selections: SceneLayoutEdit[],
   oldMap: EditedTimeMap,
   newMap: EditedTimeMap,
-): StudioSceneLayoutSelection[] {
+): SceneLayoutEdit[] {
   if (selections.length === 0) return selections;
   let changed = false;
-  const rebased: StudioSceneLayoutSelection[] = [];
+  const rebased: SceneLayoutEdit[] = [];
   for (const selection of selections) {
     const sourceStartSec = editedToSource(oldMap, selection.startSec);
     const sourceEndSec = editedToSource(oldMap, selection.endSec);
@@ -714,7 +670,7 @@ function rebaseSceneLayouts(
       startSec: Math.max(newMap.clipStartSec, sourceStartSec),
       endSec: Math.min(newMap.clipEndSec, sourceEndSec),
     });
-    if (!edited || edited.endSec - edited.startSec < 0.075) {
+    if (!edited || edited.endSec - edited.startSec < SCENE_LAYOUT_EDIT_MIN_DURATION_SEC) {
       changed = true;
       continue;
     }
@@ -748,23 +704,13 @@ function rebaseStudioEdits(
   const sfx = rebaseSfxPlacements(doc.studioEdits.sfx, oldMap, newMap);
   const motionGraphics = rebaseMotionGraphics(doc.studioEdits.motionGraphics, oldMap, newMap);
   const musicBlocks = rebaseMusicBlocks(doc.studioEdits.music.blocks, oldMap, newMap);
-  const speakerLayoutOverrides = rebaseSpeakerLayoutOverrides(
-    doc.studioEdits.speakerLayoutOverrides,
-    oldMap,
-    newMap,
-  );
-  const sceneLayouts = rebaseSceneLayouts(
-    doc.studioEdits.sceneLayouts,
-    oldMap,
-    newMap,
-  );
+  const layoutScenes = rebaseSceneLayouts(doc.studioEdits.layout.scenes, oldMap, newMap);
   if (
     textLayers === doc.studioEdits.textLayers &&
     sfx === doc.studioEdits.sfx &&
     motionGraphics === doc.studioEdits.motionGraphics &&
     musicBlocks === doc.studioEdits.music.blocks &&
-    speakerLayoutOverrides === doc.studioEdits.speakerLayoutOverrides &&
-    sceneLayouts === doc.studioEdits.sceneLayouts
+    layoutScenes === doc.studioEdits.layout.scenes
   ) {
     return doc.studioEdits;
   }
@@ -777,8 +723,10 @@ function rebaseStudioEdits(
       musicBlocks === doc.studioEdits.music.blocks
         ? doc.studioEdits.music
         : { ...doc.studioEdits.music, blocks: musicBlocks },
-    speakerLayoutOverrides,
-    sceneLayouts,
+    layout:
+      layoutScenes === doc.studioEdits.layout.scenes
+        ? doc.studioEdits.layout
+        : { ...doc.studioEdits.layout, scenes: layoutScenes },
   };
 }
 

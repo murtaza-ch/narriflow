@@ -27,7 +27,7 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     document, wholeSource: false, llmModel: "fixture" };
   const preparation = { ...raw, bindingHash: await clipPreparationBinding(raw) };
   const ready = { preparationId: raw.preparationId, bindingHash: preparation.bindingHash, preview: object, result: { version: 1, preparationId: raw.preparationId, bindingHash: preparation.bindingHash,
-    preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: { automatic: { state: "failed", reason: "analysis_unavailable" }, screen: null, split: null } } } as unknown as ReadyClipPreparation;
+    preview: { artifactId: id(), startSec: 0, durationSec: 8 }, peaks: { state: "unavailable", reason: "no_audio" }, layout: null } } as unknown as ReadyClipPreparation;
   const reference = { dispatchId: id(), deploymentEpoch: 1, kind: "modal_execution", subject: { kind: "render_group", id: ids.group }, generation: 1, inputHash: "e".repeat(64) } as ExecutionDispatchReference;
   const project = { id: ids.project, workspaceId: ids.workspace, sourceRevision: 1, sourceStorageKey: object.storageKey, brandSnapshot: null, languageCode: "en", transcript: { languageCode: "en" },
     workspace: { id: ids.workspace, ownerUserId: id(), personalOwnerUserId: null, pricingTier: "free" } };

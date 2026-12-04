@@ -31,7 +31,7 @@ describe("Clip Composition Plan browser fixture", () => {
       clipEndSec: 6,
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
     });

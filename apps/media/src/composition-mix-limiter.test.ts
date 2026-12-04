@@ -73,7 +73,6 @@ async function plan(source: string, mix: Mix) {
     document: editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
       studioEdits: studioEditsSchema.parse({
-        framing: { mode: "center" },
         ...(mix.musicGain === null ? {} : { music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 20 }] } }),
       }),
       brollUrl: null,
@@ -86,12 +85,11 @@ async function plan(source: string, mix: Mix) {
         : [],
     }),
     source: { identity: "source:mix", kind: "video", width: inspection.width, height: inspection.height, hasAudio: true },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: {
       backgroundImage: { state: "missing" },
       ...(mix.musicGain === null ? {} : { music: { bed: { state: "available", ref: "music:bed", durationSec: 4 } } } as const),
     },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

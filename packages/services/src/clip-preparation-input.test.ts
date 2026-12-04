@@ -30,7 +30,7 @@ test("frozen preparation survives JSONB property order and rejects stale bytes o
 test("sealed preparation outcome preserves optional peaks degradation and rejects mixed artifact identities", async () => {
   const result = { version: 1 as const, preparationId: "02fd9a96-e78d-455f-a676-3b3909a1589a", bindingHash: "a".repeat(64),
     preview: { artifactId: "1926d146-807b-4e55-8ef6-0ac87f95bea2", startSec: 16, durationSec: 48 },
-    peaks: { state: "unavailable" as const, reason: "peaks_unavailable" as const }, layout: { automatic: { state: "failed" as const, reason: "analysis_unavailable" as const }, screen: null, split: null } };
+    peaks: { state: "unavailable" as const, reason: "peaks_unavailable" as const }, layout: null };
   const encoded = await encodeClipPreparationResult(result);
   expect(await decodeClipPreparationResult(encoded.bytes, { storageKey: "execution/preparation/layout", etag: '"layout"', byteLength: encoded.byteLength, sha256: encoded.sha256 })).toEqual(result);
   await expect(encodeClipPreparationResult({ ...result, peaks: { state: "ready", artifactId: result.preview.artifactId } })).rejects.toThrow();

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { planClipComposition } from "@narriflow/composition-plan";
 import {
   captionPresetSchema,
+  DEFAULT_LAYOUT_PREFERENCES,
   editorDocumentSchema,
   studioEditsSchema,
   type MediaFacts,
@@ -84,23 +85,25 @@ describe("resolveDisplayGeometry", () => {
   });
 });
 
-function plan(source: WorkerMediaInspection, mode: "center" | "fit" = "center") {
+function plan(source: WorkerMediaInspection, mode: "fill" | "fit" = "fill") {
   const document = editorDocumentSchema.parse({
     version: 1,
     clipStartSec: 0,
     clipEndSec: 4,
     captionPreset: captionPresetSchema.parse({ visible: false }),
     transcriptSlice: [],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, ...(mode === "fit" ? { background: { mode: "color", color: "#112233" } } : {}) }),
+    studioEdits: studioEditsSchema.parse({
+      layout: { preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: [mode], fitCrop: "original" } } },
+      ...(mode === "fit" ? { background: { style: "color", color: "#112233" } } : {}),
+    }),
     brollUrl: null,
     deletedRanges: [],
   });
   const result = planClipComposition({
     document,
     source: compositionSourceFor(source, "source:geometry"),
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

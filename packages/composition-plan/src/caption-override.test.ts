@@ -35,7 +35,7 @@ function document(overrides: Record<string, unknown> = {}, preset: Record<string
         { word: "words", startSec: 0.5, endSec: 1, confidence: 1 },
       ],
     }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [],
     ...overrides,
@@ -62,9 +62,8 @@ function plan(doc: ReturnType<typeof document>, captionOverride?: CaptionOverrid
     captionLanguage,
     ...(captionOverride ? { captionOverride } : {}),
     source: { identity: "source:override", kind: "video", width: 320, height: 180 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: { bed: { state: "available", ref: "music:bed" } } },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -178,7 +177,6 @@ describe("caption override", () => {
   test("music ducking follows the override words, not the transcript", () => {
     const doc = document({
       studioEdits: studioEditsSchema.parse({
-        framing: { mode: "center" },
         music: { blocks: [{ id: "bed", url: "https://example.com/music.mp3", startSec: 0 }], ducking: true },
       }),
     });
@@ -198,7 +196,6 @@ describe("caption override", () => {
     const doc = document({
       sceneBlocks: [SCENE],
       studioEdits: studioEditsSchema.parse({
-        framing: { mode: "center" },
         music: { blocks: [{ id: "bed", url: "https://example.com/music.mp3", startSec: 0 }], ducking: true },
       }),
     });

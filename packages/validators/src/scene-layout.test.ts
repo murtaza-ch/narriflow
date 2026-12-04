@@ -10,7 +10,7 @@ import {
   sceneLayoutEditSchema,
   sceneLayoutEditsIssue,
   sceneLayoutEditsSchema,
-  studioLayoutBackgroundSchema,
+  studioBackgroundSchema,
   studioLayoutSchema,
   toggleAllowedLayout,
 } from "./scene-layout";
@@ -206,9 +206,9 @@ describe("studioLayoutSchema", () => {
   });
 });
 
-describe("studioLayoutBackgroundSchema", () => {
+describe("studioBackgroundSchema", () => {
   test("defaults to a 30 blur with no corner or padding", () => {
-    expect(studioLayoutBackgroundSchema.parse({})).toEqual({
+    expect(studioBackgroundSchema.parse({})).toEqual({
       style: "blur",
       blur: 30,
       color: null,
@@ -219,27 +219,27 @@ describe("studioLayoutBackgroundSchema", () => {
 
   test("keeps corner and padding per layout kind within bounds", () => {
     expect(
-      studioLayoutBackgroundSchema.safeParse({ tiles: { split: { cornerPct: 10, paddingPct: 4 } } })
+      studioBackgroundSchema.safeParse({ tiles: { split: { cornerPct: 10, paddingPct: 4 } } })
         .success,
     ).toBe(true);
     expect(
-      studioLayoutBackgroundSchema.safeParse({ tiles: { split: { cornerPct: 60, paddingPct: 4 } } })
+      studioBackgroundSchema.safeParse({ tiles: { split: { cornerPct: 60, paddingPct: 4 } } })
         .success,
     ).toBe(false);
     expect(
-      studioLayoutBackgroundSchema.safeParse({ tiles: { pip: { cornerPct: 0, paddingPct: 0 } } })
+      studioBackgroundSchema.safeParse({ tiles: { pip: { cornerPct: 0, paddingPct: 0 } } })
         .success,
     ).toBe(false);
   });
 
   test("accepts only http(s) image URLs and hex colors", () => {
     expect(
-      studioLayoutBackgroundSchema.safeParse({ imageUrl: "https://cdn.example/bg.png" }).success,
+      studioBackgroundSchema.safeParse({ imageUrl: "https://cdn.example/bg.png" }).success,
     ).toBe(true);
     expect(
-      studioLayoutBackgroundSchema.safeParse({ imageUrl: "javascript:alert(1)" }).success,
+      studioBackgroundSchema.safeParse({ imageUrl: "javascript:alert(1)" }).success,
     ).toBe(false);
-    expect(studioLayoutBackgroundSchema.safeParse({ color: "#00ff00" }).success).toBe(true);
-    expect(studioLayoutBackgroundSchema.safeParse({ color: "green" }).success).toBe(false);
+    expect(studioBackgroundSchema.safeParse({ color: "#00ff00" }).success).toBe(true);
+    expect(studioBackgroundSchema.safeParse({ color: "green" }).success).toBe(false);
   });
 });

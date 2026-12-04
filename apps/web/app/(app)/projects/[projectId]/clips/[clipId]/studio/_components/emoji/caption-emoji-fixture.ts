@@ -114,7 +114,7 @@ export function emojiFixtureDocument(options: EmojiFixtureOptions): EditorDocume
       text: words.map((word) => word.word).join(" "),
       words: words.map((word) => ({ ...word, confidence: 1 })),
     })),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis }),
+    studioEdits: studioEditsSchema.parse({ captionEmojis }),
     brollUrl: null,
     deletedRanges: [],
   });
@@ -134,7 +134,7 @@ export function emojiFixtureManyLines(options: { readonly presetId: string; read
     return { index, speaker: 0, speakerLabel: "Speaker 1", startSec: words[0]!.startSec, endSec: words.at(-1)!.endSec, confidence: 1, text: words.map((word) => word.word).join(" "), words };
   });
   const document = emojiFixtureDocument({ presetId: options.presetId });
-  return { ...document, clipEndSec: t + 1, transcriptSlice, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }) };
+  return { ...document, clipEndSec: t + 1, transcriptSlice, studioEdits: studioEditsSchema.parse({}) };
 }
 
 /** The caption layers the real composition plan builds for a document. */
@@ -144,9 +144,8 @@ export function emojiFixtureLayersFor(document: EditorDocument, options: Pick<Em
     document,
     captionLanguage: options.rtl ? "ur" : "en",
     source: { identity: "source:caption-emojis", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "target", aspectRatio: canvas.width === canvas.height ? "1:1" : canvas.width > canvas.height ? "16:9" : "9:16", width: canvas.width, height: canvas.height }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

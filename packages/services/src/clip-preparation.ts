@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient, type ClipPreparation, type ExecutionArtifact, type RenderGroup, type ClipRender, type Clip, type Project } from "@prisma/client";
 import { executionDispatchReferenceSchema, sourceVideoBindingSchema, type ExecutionDispatchReference, type ExecutionDeadline } from "@narriflow/validators/execution";
 import { clipPreparationInputSchema, clipPreparationResultSchema, clipPreparationReadyObjectsSchema, type ClipPreparationInput, type ClipPreparationResult, type ClipPreparationObject } from "@narriflow/validators/clip-preparation";
-import { buildEditedTimeMap, clipAutoLayoutMatchesInputs, CLIP_AUTO_LAYOUT_ENGINE, SCREEN_LAYOUT_ENGINE_VERSION } from "@narriflow/validators";
-import { compositionAssetRef, screenLayoutInputFingerprint, splitLayoutInputFingerprint } from "@narriflow/composition-plan";
+import { buildEditedTimeMap } from "@narriflow/validators";
+import { compositionAssetRef } from "@narriflow/composition-plan";
 import { clipPreparationBinding, encodeClipPreparationInput } from "./clip-preparation-input";
 import { decodeClipEditorDocumentFromStorage, decodeFrozenClipEditorDocument } from "./clip-editor-document-codec";
 import { appendExecutionDispatch, appendExecutionDispatches, readExecutionDispatch } from "./execution-dispatch";
@@ -99,34 +99,23 @@ async function now(tx: Tx): Promise<Date> {
 }
 
 export function validateClipPreparationManifest(input: ClipPreparationInput, raw: ClipPreparationResult): ClipPreparationResult {
-    const result = clipPreparationResultSchema.parse(raw), window = clipPreparationPreviewWindow(input), timing = clipPreparationTiming(input);
-    if (result.preparationId !== input.preparationId || result.bindingHash !== input.bindingHash || Math.abs(result.preview.startSec - window.startSec) > 0.001 ||
-      Math.abs(result.preview.durationSec - window.durationSec) > 0.001 || result.layout.automatic === null ||
-      (input.sourceProbe.video === null && (result.layout.screen !== null || result.layout.split !== null)) ||
-      (input.sourceProbe.video !== null && (result.layout.screen === null || result.layout.split === null)) ||
-      (result.peaks.state === "unavailable" && (result.peaks.reason === "no_audio") !== (input.sourceProbe.audio === null))) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const sourceIdentity = compositionAssetRef("source", input.projectId);
-    const geometry = resolveDisplayGeometry({ width: input.sourceProbe.video?.width ?? 0, height: input.sourceProbe.video?.height ?? 0, facts: input.sourceProbe.facts });
-    const editedDurationSec = buildEditedTimeMap(input.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec }).editedDurationSec;
-    for (const value of [result.layout.automatic, result.layout.split]) {
-      if (!value || "state" in value) continue;
-      if (value.sourceIdentity !== sourceIdentity || value.sourceWidth !== (geometry.width || 1) || value.sourceHeight !== (geometry.height || 1) ||
-        !clipAutoLayoutMatchesInputs(value, { clipStartSec: timing.startSec, clipEndSec: timing.endSec, deletedRanges: input.document.deletedRanges }) ||
-        Math.abs(value.editedDurationSec - editedDurationSec) > 0.075) throw new ClipPreparationError("clip_preparation_input_invalid");
-    }
-    const automatic = result.layout.automatic;
-    if (!("state" in automatic) && automatic.engine !== CLIP_AUTO_LAYOUT_ENGINE) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const binding = { sourceIdentity, clipStartSec: timing.startSec, clipEndSec: timing.endSec, deletedRanges: input.document.deletedRanges };
-    const screen = result.layout.screen;
-    if (screen && (screen.sourceIdentity !== sourceIdentity || screen.inputFingerprint !== screenLayoutInputFingerprint({ ...binding, engineVersion: SCREEN_LAYOUT_ENGINE_VERSION }))) throw new ClipPreparationError("clip_preparation_input_invalid");
-    if (screen && !("state" in screen) && (screen.sourceWidth !== (geometry.width || 1) || screen.sourceHeight !== (geometry.height || 1) ||
-      Math.abs(screen.clipStartSec - timing.startSec) > 0.001 || Math.abs(screen.clipEndSec - timing.endSec) > 0.001 ||
-      Math.abs(screen.sourceStartSec - timing.startSec) > 0.001 || Math.abs(screen.sourceDurationSec - (timing.endSec - timing.startSec)) > 0.001 ||
-      digest(screen.deletedRanges) !== digest(input.document.deletedRanges))) throw new ClipPreparationError("clip_preparation_input_invalid");
-    const split = result.layout.split;
-    if (split && "state" in split && (split.sourceIdentity !== sourceIdentity || split.inputFingerprint !== splitLayoutInputFingerprint({ ...binding, engineVersion: "explicit-split-v1" }))) throw new ClipPreparationError("clip_preparation_input_invalid");
-    return result;
-  }
+  const result = clipPreparationResultSchema.parse(raw), window = clipPreparationPreviewWindow(input), timing = clipPreparationTiming(input);
+  const hasVideo = input.sourceProbe.video !== null;
+  if (result.preparationId !== input.preparationId || result.bindingHash !== input.bindingHash || Math.abs(result.preview.startSec - window.startSec) > 0.001 ||
+    Math.abs(result.preview.durationSec - window.durationSec) > 0.001 || (result.layout === null) === hasVideo ||
+    (result.peaks.state === "unavailable" && (result.peaks.reason === "no_audio") !== (input.sourceProbe.audio === null))) throw new ClipPreparationError("clip_preparation_input_invalid");
+  const layout = result.layout;
+  if (!layout) return result;
+  if (layout.sourceIdentity !== compositionAssetRef("source", input.projectId)) throw new ClipPreparationError("clip_preparation_input_invalid");
+  if ("state" in layout) return result;
+  const geometry = resolveDisplayGeometry({ width: input.sourceProbe.video?.width ?? 0, height: input.sourceProbe.video?.height ?? 0, facts: input.sourceProbe.facts });
+  const editedDurationSec = buildEditedTimeMap(input.document.deletedRanges, { startSec: timing.startSec, endSec: timing.endSec }).editedDurationSec;
+  if (layout.sourceWidth !== (geometry.width || 1) || layout.sourceHeight !== (geometry.height || 1) ||
+    Math.abs(layout.clipStartSec - timing.startSec) > 0.001 || Math.abs(layout.clipEndSec - timing.endSec) > 0.001 ||
+    digest(layout.deletedRanges) !== digest(input.document.deletedRanges) ||
+    Math.abs(layout.editedDurationSec - editedDurationSec) > 0.075) throw new ClipPreparationError("clip_preparation_input_invalid");
+  return result;
+}
 
 
 /** Owns immutable preparation admission and publication. Native code receives
@@ -560,9 +549,7 @@ export class ClipPreparationService {
     catch { /* A frozen export can finish without replacing corrupt/newer live editor state. */ }
     if (clip.editorRevision === job.editorRevision && clip.wholeSource === ref.input.wholeSource && clip.llmModel === ref.input.llmModel && liveDocument && digest(liveDocument) === digest(ref.input.document)) {
       await tx.clip.update({ where: { id: clip.id }, data: { previewStorageKey: ready.preview.storageKey, previewStartSec: result.preview.startSec, previewDurationSec: result.preview.durationSec,
-        autoLayoutAnalysis: result.layout.automatic && !("state" in result.layout.automatic) ? result.layout.automatic as Prisma.InputJsonValue : Prisma.DbNull,
-        layoutAnalysis: result.layout.screen as Prisma.InputJsonValue ?? Prisma.DbNull, splitLayoutAnalysis: result.layout.split as Prisma.InputJsonValue ?? Prisma.DbNull,
-        autoLayoutStatus: "completed" } });
+        layoutEvidence: result.layout === null ? Prisma.DbNull : result.layout as Prisma.InputJsonValue } });
     }
     const completed = await tx.clipPreparation.update({ where: { id: job.id }, data: { status: "completed", completedAt: clock, executorOwner: null, leaseExpiresAt: null,
       errorCode: null, retryAt: null, result: result as Prisma.InputJsonValue, readyObjects: clipPreparationReadyObjectsSchema.parse({ preview: ready.preview, peaks: ready.peaks, manifest: ready.manifest }) as Prisma.InputJsonValue } });

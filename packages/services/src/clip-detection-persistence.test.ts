@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { planClipComposition } from "@narriflow/composition-plan";
-import { BRAND_DEFAULT_CAPTION_PRESET_ID, buildCaptionedVideoContentPack, buildCaptionedVideoSettings, buildGenerationContentPack, DEFAULT_CAPTION_PRESET, encodeQuietRanges, fillerWordKey, normalizeTranscriptSliceForClip, type CaptionEmojiPick, type FillerTaggingOutcome,
+import { BRAND_DEFAULT_CAPTION_PRESET_ID, DEFAULT_LAYOUT_PREFERENCES, buildCaptionedVideoContentPack, buildCaptionedVideoSettings, buildGenerationContentPack, DEFAULT_CAPTION_PRESET, encodeQuietRanges, fillerWordKey, normalizeTranscriptSliceForClip, type CaptionEmojiPick, type FillerTaggingOutcome,
   type TranscriptUtterance, type TranscriptWord } from "@narriflow/validators";
 import { decodeClipEditorDocumentFromStorage } from "./clip-editor-document-codec";
 import { buildDetectedClipRows, prepareDetectedClipSeed, runDefaultCaptionPreset, type DetectedClip } from "./clip-detection-persistence";
@@ -28,27 +28,28 @@ const quietRanges = encodeQuietRanges([{ startSec: 10.9, endSec: 13.6 }]);
 
 describe("generation framing", () => {
   test.each([
-    { name: "caption-only upload", pack: buildGenerationContentPack({ mode: "caption_only" }), mode: "fit" },
-    { name: "captioned video Fit", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "fit" })), mode: "fit" },
-    { name: "captioned video Center", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "center" })), mode: "center" },
-    { name: "AI clipping", pack: buildGenerationContentPack({ mode: "clip" }), mode: "auto" },
-  ])("$name starts with $mode framing", ({ pack, mode }) => {
+    { name: "caption-only upload", pack: buildGenerationContentPack({ mode: "caption_only" }), layouts: ["fit"] },
+    { name: "captioned video Fit", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "fit" })), layouts: ["fit"] },
+    { name: "captioned video Center", pack: buildCaptionedVideoContentPack(buildCaptionedVideoSettings({ framing: "center" })), layouts: ["fill"] },
+    { name: "AI clipping", pack: buildGenerationContentPack({ mode: "clip" }), layouts: DEFAULT_LAYOUT_PREFERENCES["9:16"].layouts },
+  ])("$name starts with $layouts", ({ pack, layouts }) => {
     const seed = prepareDetectedClipSeed(project, pack, { quietRanges: null, languageCode: "en" });
     const [row] = buildDetectedClipRows({ projectId: "p", workflowRunId: "w", clips: [clip()], seed, utterances: slice,
       llmMeta: { provider: "openai", model: pack.mode === "caption_only" ? "caption-only" : "m", totalTokensUsed: 0 } });
+    const document = decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: seed.wholeSource });
+    expect(document.studioEdits.layout.preferences["9:16"].layouts).toEqual(layouts);
+    expect(document.studioEdits.layout.scenes).toEqual([]);
+    // Evidence arrives with the clip's preparation; until then the plan waits.
     const result = planClipComposition({
-      document: decodeClipEditorDocumentFromStorage(row!, { durationSec: 60, wholeSource: seed.wholeSource }),
+      document,
       source: { identity: "source:p", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "9:16", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);
-    expect(result.plan.targets[0]!.requestedMode).toBe(mode);
-    expect(result.plan.evidenceRequests.map(request => request.kind)).toEqual(mode === "auto" ? ["automatic-speaker-layout"] : []);
-    expect(result.plan.notices.map(notice => notice.code)).toEqual(mode === "auto" ? ["automatic_layout_analyzing"] : []);
-    expect(result.status).toBe(mode === "auto" ? "pending" : "ready");
+    expect(result.status).toBe("pending");
+    expect(result.plan.notices.map(notice => notice.code)).toEqual(["layout_analyzing"]);
   });
 });
 

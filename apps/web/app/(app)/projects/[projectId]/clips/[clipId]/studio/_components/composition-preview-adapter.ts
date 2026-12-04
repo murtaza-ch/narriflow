@@ -11,7 +11,6 @@ import {
   type CompositionAudioSchedule,
   type CompositionLayer,
   type CompositionSourceVideoLayer,
-  type CompositionMode,
   type CompositionNotice,
   type CompositionSceneTextRender,
   type CompositionVisualLayer,
@@ -236,43 +235,9 @@ const COMPOSITION_NOTICE_COPY: Readonly<Record<string, string>> = {
   background_image_pending: "Checking background image…",
   background_image_unavailable:
     "Background image unavailable. Using the selected color.",
-  automatic_layout_analyzing:
-    "Speaker framing is not ready. Center framing is shown for now.",
-  automatic_layout_disabled: "Automatic speaker layout is disabled. Using Center.",
-  automatic_layout_unavailable: "Speaker analysis unavailable. Using Center.",
-  split_layout_analyzing: "Speaker framing is not ready. Center framing is shown for now.",
-  split_layout_disabled:
-    "Split analysis is disabled. Using single-speaker framing.",
-  split_target_ineligible:
-    "Split is unavailable for this format. Using single-speaker framing.",
-  split_detection_unavailable:
-    "Split analysis failed. Using single-speaker framing.",
-  split_insufficient_clusters:
-    "Two stable speakers were not found. Using single-speaker framing.",
-  split_empty_plan: "No usable Split scenes were found. Using single-speaker framing.",
-  split_no_two_up_segments:
-    "Two stable speakers were not found. Using single-speaker framing.",
-  split_tiles_not_distinct:
-    "The detected speakers cannot be separated for this format. Using single-speaker framing.",
-  split_layout_unavailable: "Split analysis is unavailable. Using Center.",
-  screen_layout_analyzing:
-    "Analyzing screen layout… A centered speaker tile is shown for now.",
-  screen_layout_disabled: "Screen layout is disabled. Using Center.",
-  screen_analysis_unavailable:
-    "Screen analysis failed. Using a centered speaker tile.",
-  screen_detection_unavailable:
-    "Speaker detection failed. Using a centered speaker tile.",
-  screen_no_face_detected:
-    "No speaker face was detected. Using a centered speaker tile.",
-  screen_no_trustworthy_faces:
-    "No stable speaker face was found. Using a centered speaker tile.",
-  screen_pip_too_small:
-    "The facecam is too small for this format. Using the speaker fallback.",
-  screen_face_band_fallback: "Using the detected speaker band.",
-  screen_static_center_fallback:
-    "Speaker tracking is unavailable. Using a centered speaker tile.",
-  split_broll_conflict: "B-roll uses single-speaker framing for this whole clip.",
-  screen_broll_conflict: "B-roll uses single-speaker framing for this whole clip.",
+  layout_analyzing: "Analyzing layouts… Fill is shown for now.",
+  layout_analysis_unavailable: "Layout analysis is unavailable. Using Fill.",
+  layout_detection_unavailable: "No people or scene changes were detected. Using Fill.",
   broll_asset_pending: "Checking B-roll media… Showing the base composition for now.",
   broll_asset_unavailable: "B-roll is unavailable. Showing the base composition.",
   logo_asset_pending: "Checking logo media…",
@@ -300,12 +265,6 @@ const COMPOSITION_NOTICE_COPY: Readonly<Record<string, string>> = {
     "Audiograms use the standard waveform background. Remove the background choice to clear this notice.",
 };
 
-function compositionModeLabel(mode: CompositionMode): string {
-  return mode === "audiogram"
-    ? "Audiogram"
-    : `${mode.charAt(0).toUpperCase()}${mode.slice(1)}`;
-}
-
 function compositionNoticeAction(code: string): string {
   if (code.includes("background")) {
     return "Choose another background or turn it off.";
@@ -321,53 +280,35 @@ function compositionNoticeAction(code: string): string {
 	if (code.startsWith("scene_")) return "Replace or remove the affected Scene reference.";
   if (code.startsWith("motion_graphic_image_")) return "Upload the image again, or remove it, in the graphic's settings.";
   if (code.startsWith("motion_graphic_")) return "Delete the graphic from the Graphics lane.";
-  return "Choose another framing mode to clear this notice.";
+  return "Choose another layout to clear this notice.";
 }
 
 export function compositionNoticeText(
   code: string | null | undefined,
-  context?: {
-    notice: CompositionNotice;
-    requestedMode: CompositionMode;
-    effectiveMode: CompositionMode;
-  },
+  context?: { notice: CompositionNotice },
 ): string | null {
   const detail = code ? COMPOSITION_NOTICE_COPY[code] ?? null : null;
   if (!detail || !context) return detail;
   const scope = context.notice.sceneId
     ? `${context.notice.targetId}, scene ${context.notice.sceneId}`
     : context.notice.targetId;
-  const requested = compositionModeLabel(context.requestedMode);
-  const effective = compositionModeLabel(context.effectiveMode);
-  const fidelity =
-    context.notice.fidelity === "pending"
-      ? `${requested} requested; previewing ${effective}.`
-      : `${requested} requested; preview and export use ${effective}.`;
   const action = context.notice.userActionPossible
     ? ` ${compositionNoticeAction(context.notice.code)}`
     : "";
-  return `${scope} · ${fidelity} ${detail}${action}`;
+  return `${scope} · ${detail}${action}`;
 }
 
 export function compositionNoticeTexts(
   notices: readonly CompositionNotice[],
-  context: {
-    requestedMode: CompositionMode;
-    effectiveMode: CompositionMode;
-  },
 ): string[] {
-  return compositionNoticeEntries(notices, context).map((entry) => entry.text);
+  return compositionNoticeEntries(notices).map((entry) => entry.text);
 }
 
 export function compositionNoticeEntries(
   notices: readonly CompositionNotice[],
-  context: {
-    requestedMode: CompositionMode;
-    effectiveMode: CompositionMode;
-  },
 ): Array<{ key: string; text: string }> {
   return notices.flatMap((notice) => {
-    const text = compositionNoticeText(notice.code, { ...context, notice });
+    const text = compositionNoticeText(notice.code, { notice });
     return text
       ? [
           {
@@ -424,8 +365,6 @@ export function plannedCompositionFrameStyle(
     top: `${(layer.destination.y / canvas.height) * 100}%`,
     width: `${(layer.destination.width / canvas.width) * 100}%`,
     height: `${(layer.destination.height / canvas.height) * 100}%`,
-    transform: `rotate(${layer.rotationDeg}deg)`,
-    transformOrigin: "center",
   };
 }
 
@@ -436,7 +375,6 @@ export function plannedCompositionMaskStyle(
   preview: { width: number; height: number },
 ) {
   if (!layer.mask) return {};
-  if (layer.mask.kind === "circle") return { borderRadius: "50%" };
   const scale = Math.min(
     preview.width / canvas.width,
     preview.height / canvas.height,
@@ -449,16 +387,16 @@ export function plannedCompositionMaskStyle(
  * canvas. The box reaches three sigmas past every edge, and the caller clips
  * it to the stage: CSS blur fades to transparent at an element's edge, while
  * FFmpeg's gblur keeps the edge pixels. Null when the layer is not a blur or
- * the preview has no measured width yet; the layer's colour shows instead. */
+ * the preview has no measured width yet; the stage shows black instead. */
 export function plannedCompositionBackgroundBlurStyle(
   layer: Extract<CompositionLayer, { kind: "background" }>,
   canvas: { width: number; height: number },
   previewWidth: number,
 ) {
-  if (!layer.blur || !Number.isFinite(previewWidth) || previewWidth <= 0) {
+  if (layer.fill.kind !== "blur" || !Number.isFinite(previewWidth) || previewWidth <= 0) {
     return null;
   }
-  const sigmaPx = (layer.blur.sigmaPx * previewWidth) / canvas.width;
+  const sigmaPx = (layer.fill.sigmaPx * previewWidth) / canvas.width;
   return {
     position: "absolute" as const,
     inset: `${-3 * sigmaPx}px`,
@@ -473,16 +411,6 @@ export function plannedCompositionVideoStyle(
   visible: boolean,
   timeSec?: number,
 ) {
-  if (layer.fit === "contain") {
-    return {
-      position: "absolute" as const,
-      inset: 0,
-      width: "100%",
-      height: "100%",
-      objectFit: "contain" as const,
-      display: visible ? "block" : "none",
-    };
-  }
   const crop = interpolateCompositionCropTrack(
     layer.sourceCrop,
     layer.sourceCropTrack,
@@ -505,20 +433,6 @@ export function plannedCompositionVideoStyle(
     maxWidth: "none" as const,
     display: visible ? "block" : "none",
   };
-}
-
-export function plannedCompositionUsesStackedStage(
-  preview: ReturnType<typeof adoptCompositionPreview>,
-): boolean {
-  if (
-    preview.effectiveMode !== "split" &&
-    preview.effectiveMode !== "screen"
-  ) {
-    return false;
-  }
-  return (
-    preview.layers.filter((layer) => layer.kind === "source-video").length > 1
-  );
 }
 
 function assertFiniteRect(
@@ -677,8 +591,8 @@ export function adoptCompositionPreview(
     sceneStartSec: scene.startSec,
     sceneEndSec: scene.endSec,
     sourceRange: scene.sourceRange ?? null,
-    requestedMode: target.requestedMode,
-    effectiveMode: target.effectiveMode,
+    /** The scene's layout and who chose it; null for an inserted scene. */
+    layout: scene.layout ?? null,
     layers: [...scene.layers, ...visualLayers],
     notices: plan.notices.filter(
       (notice) =>

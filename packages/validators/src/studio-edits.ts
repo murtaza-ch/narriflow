@@ -17,10 +17,6 @@ import {
   type EditedTimeMap,
 } from "./edit-ranges";
 import type { TranscriptUtterance } from "./transcript";
-import {
-  speakerLayoutOverridesEqual,
-  studioSpeakerLayoutOverrideSchema,
-} from "./speaker-layout-overrides";
 import { visualAssetReferenceSchema } from "./timed-edits";
 import {
   studioTextLayerSchema,
@@ -30,11 +26,13 @@ import {
 } from "./text-layer";
 import { studioMotionGraphicSchema, type StudioMotionGraphic } from "./motion-graphic";
 import {
-  sceneLayoutSelectionsEqual,
-  studioSceneLayoutSelectionsSchema,
-} from "./scene-layouts";
-
-const hexColorSchema = z.string().regex(/^#[0-9A-Fa-f]{6}$/);
+  defaultStudioBackground,
+  defaultStudioLayout,
+  studioBackgroundEqual,
+  studioBackgroundSchema,
+  studioLayoutEqual,
+  studioLayoutSchema,
+} from "./scene-layout";
 
 /** `.url()` alone accepts any scheme (file://, ftp://, javascript:, ...) — this
  *  refines to http/https only, matching `assertPublicHttpUrl`'s expectations
@@ -439,40 +437,6 @@ const STUDIO_LOGO_DEFAULT = {
   center: null,
 } as const;
 
-// Per-clip canvas background (vizard-parity.md Phase C item 2): when enabled,
-// the source video letterboxes ("fit" — scale + pad) instead of cropping to
-// fill, and the empty frame area shows a solid color or an image behind it.
-// "off" (the default) preserves today's crop-to-fill behavior everywhere —
-// the studio preview's cosmetic `layoutMode` local state (fill/fit/blur,
-// video-preview.tsx) is left untouched when this is off, and only overridden
-// once a mode is actually chosen here. `color`/`imageUrl` are independent of
-// `mode` so switching modes back and forth doesn't lose the user's last pick;
-// `color: null` is treated as black (both by the worker's pad filter and the
-// preview's stage background) and `imageUrl: null`/invalid falls back to
-// color/black the same way on both sides.
-export const studioBackgroundSchema = z.object({
-  mode: z.enum(["off", "color", "image"]).default("off"),
-  color: hexColorSchema.nullable().default(null),
-  imageUrl: httpUrlSchema.nullable().default(null),
-});
-
-const STUDIO_BACKGROUND_DEFAULT = {
-  mode: "off",
-  color: null,
-  imageUrl: null,
-} as const;
-
-// Per-clip framing intent. "fit" is deliberately derived from
-// `background.mode !== "off"` rather than duplicated here. Split and Screen
-// are resolved exclusively through the shared Clip Composition Plan: the
-// worker supplies identity-bound evidence, the planner owns exact per-target
-// geometry and typed fallbacks, and Studio plus FFmpeg consume the same plan.
-export const studioFramingSchema = z.object({
-  mode: z.enum(["auto", "center", "split", "screen"]).default("auto"),
-});
-
-const STUDIO_FRAMING_DEFAULT = { mode: "auto" } as const;
-
 const STUDIO_MUSIC_DEFAULT: z.output<typeof studioMusicSchema> = {
   blocks: [],
   ducking: false,
@@ -538,13 +502,10 @@ export const studioEditsSchema = z
     music: studioMusicSchema.default(STUDIO_MUSIC_DEFAULT),
     sourceAudio: studioSourceAudioSchema.default({ volume: 100, muted: false }),
     logo: studioLogoSchema.default(STUDIO_LOGO_DEFAULT),
-    background: studioBackgroundSchema.default(STUDIO_BACKGROUND_DEFAULT),
-    framing: studioFramingSchema.default(STUDIO_FRAMING_DEFAULT),
-    speakerLayoutOverrides: z
-      .array(studioSpeakerLayoutOverrideSchema)
-      .max(64)
-      .default([]),
-    sceneLayouts: studioSceneLayoutSelectionsSchema,
+    /** Clip-wide background behind every tile (`scene-layout.ts`). */
+    background: studioBackgroundSchema.default(defaultStudioBackground),
+    /** Layouts AI may use per ratio plus the scenes the user pinned (`scene-layout.ts`). */
+    layout: studioLayoutSchema.default(defaultStudioLayout),
     sfx: z.array(studioSfxPlacementSchema).max(STUDIO_EDIT_LIMITS.sfx).default([]),
     visualBroll: z.array(studioVisualBrollPlacementSchema).max(STUDIO_EDIT_LIMITS.visualBroll).default([]),
     /** Motion Graphics in document order (later ones draw on top). */
@@ -571,20 +532,18 @@ export const studioEditsSchema = z
       context.addIssue({ code: "custom", path: ["motionGraphics"], message: "motion graphic ids must be unique" });
     }
   })
-  .default({
+  .default(() => ({
     textLayers: [],
-    transition: { type: "none", durationSec: 0.4 },
+    transition: { type: "none" as const, durationSec: 0.4 },
     music: STUDIO_MUSIC_DEFAULT,
     sourceAudio: { volume: 100, muted: false },
     logo: STUDIO_LOGO_DEFAULT,
-    background: STUDIO_BACKGROUND_DEFAULT,
-    framing: STUDIO_FRAMING_DEFAULT,
-    speakerLayoutOverrides: [],
-    sceneLayouts: [],
+    background: defaultStudioBackground(),
+    layout: defaultStudioLayout(),
     sfx: [],
     visualBroll: [],
     motionGraphics: [],
-  });
+  }));
 
 export const updateClipStudioEditsSchema = z.object({
   studioEdits: studioEditsSchema,
@@ -595,9 +554,6 @@ export type StudioMusic = z.infer<typeof studioMusicSchema>;
 export type StudioMusicBlock = z.infer<typeof studioMusicBlockSchema>;
 export type StudioSourceAudio = z.infer<typeof studioSourceAudioSchema>;
 export type StudioLogo = z.infer<typeof studioLogoSchema>;
-export type StudioBackground = z.infer<typeof studioBackgroundSchema>;
-export type StudioFraming = z.infer<typeof studioFramingSchema>;
-export type { StudioSpeakerLayoutOverride, SpeakerLayerTransform } from "./speaker-layout-overrides";
 export type StudioSfxPlacement = z.infer<typeof studioSfxPlacementSchema>;
 export type StudioVisualBrollPlacement = z.infer<typeof studioVisualBrollPlacementSchema>;
 export type StudioEdits = z.infer<typeof studioEditsSchema>;
@@ -819,47 +775,16 @@ export function studioEditsEqual(
     left.logo.scalePct === right.logo.scalePct &&
     left.logo.center?.xPct === right.logo.center?.xPct &&
     left.logo.center?.yPct === right.logo.center?.yPct &&
-    left.background.mode === right.background.mode &&
-    left.background.color === right.background.color &&
-    left.background.imageUrl === right.background.imageUrl &&
-    left.framing.mode === right.framing.mode &&
+    studioBackgroundEqual(left.background, right.background) &&
+    studioLayoutEqual(left.layout, right.layout) &&
     studioTextLayersEqual(left.textLayers, right.textLayers) &&
     studioSfxPlacementsEqual(left.sfx, right.sfx) &&
     studioVisualBrollEqual(left.visualBroll, right.visualBroll) &&
     studioMotionGraphicsEqual(left.motionGraphics, right.motionGraphics) &&
     wordKeyRecordEqual(left.captionEmphasis, right.captionEmphasis) &&
     wordKeyRecordEqual(left.captionMerges, right.captionMerges) &&
-    captionEmojisEqual(left.captionEmojis, right.captionEmojis) &&
-    speakerLayoutOverridesEqual(
-      left.speakerLayoutOverrides,
-      right.speakerLayoutOverrides,
-    ) &&
-    sceneLayoutSelectionsEqual(left.sceneLayouts, right.sceneLayouts)
+    captionEmojisEqual(left.captionEmojis, right.captionEmojis)
   );
-}
-
-export type EffectiveFramingMode = "auto" | "center" | "fit" | "split" | "screen";
-
-/**
- * The single source of truth for "how is this clip actually framed" —
- * folds `background` and `framing` into one of five effective modes so the
- * worker's render pipeline and the studio's Layout panel/preview can never
- * fork on the answer. `background.mode !== "off"` always wins as "fit"
- * regardless of `framing.mode` — including when `framing.mode === "split"`
- * or `"screen"`: a user picking Split/Screen in the panel also turns
- * background off via the same choice handler that Auto/Center use (see
- * layout-panel.tsx's `setFramingChoice`), so in practice "fit" never
- * coexists with either, but the precedence rule here is unconditional
- * either way. Fit isn't a `framing` enum value (see `studioFramingSchema`'s
- * doc comment), it's derived entirely from `background`. Only when
- * background is off does `framing.mode` (auto vs center vs split vs screen)
- * take effect.
- */
-export function resolveEffectiveFramingMode(
-  studioEdits: Pick<StudioEdits, "background" | "framing">,
-): EffectiveFramingMode {
-  if (studioEdits.background.mode !== "off") return "fit";
-  return studioEdits.framing.mode;
 }
 
 /**
@@ -874,17 +799,16 @@ export const applyStudioEditsPatchSchema = z
   .object({
     transition: studioTransitionSchema.optional(),
     background: studioBackgroundSchema.optional(),
-    framing: studioFramingSchema.optional(),
     /** Every clip's title gets this style, placement, width and timing (not a `studioEdits` key). */
     title: textLayerTitlePatchSchema.optional(),
   })
   .strict()
   .refine(
     (patch) =>
-      [patch.transition, patch.background, patch.framing, patch.title].filter(
+      [patch.transition, patch.background, patch.title].filter(
         (value) => value !== undefined,
       ).length === 1,
-    { message: "patch must contain exactly one of: transition, background, framing, title" },
+    { message: "patch must contain exactly one of: transition, background, title" },
   );
 
 export type ApplyStudioEditsPatch = z.infer<typeof applyStudioEditsPatchSchema>;

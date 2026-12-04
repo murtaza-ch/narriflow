@@ -8,13 +8,14 @@ import {
   LAYOUT_KINDS,
   type LayoutKind,
 } from "@narriflow/validators";
-import { type BuildAutoLayoutPlanParams, buildAutoLayoutPlan, type SpeechWord } from "./layout-engine";
+import type { SpeechWord } from "./layout-engine";
 import {
   type BuildSceneEvidenceParams,
   buildSceneEvidence,
   type SceneEvidence,
   type ScenePipDetection,
 } from "./scene-evidence";
+import PARITY_EXPECTED from "./scene-evidence.parity.json";
 import type { MultiFaceSample } from "./two-up";
 
 // Fixture helpers mirror layout-engine.test.ts so the parity cases replay the
@@ -43,7 +44,7 @@ const article = { edge: 0.45, text: 0.15 };
 const withContent = (samples: MultiFaceSample[], at: (t: number) => MultiFaceSample["content"]) =>
   samples.map((sample) => ({ ...sample, content: at(sample.t) }));
 
-type Fixture = Pick<BuildAutoLayoutPlanParams, "samples" | "sceneCuts" | "words" | "durationSec">;
+type Fixture = Pick<BuildSceneEvidenceParams, "samples" | "sceneCuts" | "words" | "durationSec">;
 
 const SPLIT_DEFAULTS: LayoutKind[] = ["fill", "fit", "split"];
 
@@ -62,18 +63,16 @@ function chosen(evidence: SceneEvidence, aspect: ClipAspectRatio, allowed = SPLI
   }));
 }
 
-/** The old engine's segments in the new vocabulary. */
-function oldLayouts(fixture: Fixture, allowTwoUp: boolean) {
-  return buildAutoLayoutPlan({ ...fixture, allowTwoUp }).segments.map((segment) => ({
-    startSec: segment.startSec,
-    endSec: segment.endSec,
-    layout:
-      segment.layout === "two-up"
-        ? "split"
-        : "intent" in segment && segment.intent === "fit"
-          ? "fit"
-          : "fill",
-  }));
+/**
+ * The deleted `buildAutoLayoutPlan`'s segments for each parity fixture, in the
+ * new vocabulary (two-up = split, intent fit = fit, else fill), recorded
+ * before ticket 06 removed it: "portrait" with two-up allowed, "square"
+ * without.
+ */
+function oldLayouts(name: string, allowTwoUp: boolean) {
+  const expected = (PARITY_EXPECTED as Record<string, { portrait: unknown; square: unknown }>)[name];
+  if (!expected) throw new Error(`no recorded parity for ${name}`);
+  return allowTwoUp ? expected.portrait : expected.square;
 }
 
 /** Wraps evidence in the stored envelope, so the schema's invariants run. */
@@ -120,7 +119,7 @@ const turnsAB: SpeechWord[] = [
   { startSec: 9.4, endSec: 20, speaker: "B" },
 ];
 
-/** Every default-path `buildAutoLayoutPlan` fixture in layout-engine.test.ts. */
+/** Every default-path fixture the old `buildAutoLayoutPlan` tests used. */
 const PARITY_FIXTURES: Record<string, Fixture> = {
   "camera cut rounded to detector milliseconds": {
     samples: [
@@ -289,15 +288,13 @@ const PARITY_FIXTURES: Record<string, Fixture> = {
   },
 };
 
-describe("buildSceneEvidence parity with buildAutoLayoutPlan", () => {
+describe("buildSceneEvidence parity with the old engine", () => {
   for (const [name, fixture] of Object.entries(PARITY_FIXTURES)) {
     it(`9:16 with Fill, Fit, Split = the old two-up plan: ${name}`, () => {
-      expect(chosen(evidenceFor(fixture), "9:16")).toEqual(oldLayouts(fixture, true));
+      expect(chosen(evidenceFor(fixture), "9:16")).toEqual(oldLayouts(name, true));
     });
     it(`1:1 (Fill, Fit only) = the old no-split plan: ${name}`, () => {
-      expect(chosen(evidenceFor(fixture), "1:1", ["fill", "fit"])).toEqual(
-        oldLayouts(fixture, false),
-      );
+      expect(chosen(evidenceFor(fixture), "1:1", ["fill", "fit"])).toEqual(oldLayouts(name, false));
     });
     it(`satisfies the stored envelope's invariants: ${name}`, () => {
       expect(() => envelope(evidenceFor(fixture), fixture.durationSec)).not.toThrow();
@@ -324,7 +321,6 @@ describe("buildSceneEvidence parity with buildAutoLayoutPlan", () => {
       [1, 0],
       [1, 0],
     ]);
-    expect(chosen(evidence, "9:16")).toEqual(oldLayouts(fixture, true));
     expect(chosen(evidence, "9:16").map((scene) => scene.layout)).toEqual(["fill", "fill"]);
   });
 
@@ -335,7 +331,6 @@ describe("buildSceneEvidence parity with buildAutoLayoutPlan", () => {
       words: [],
       durationSec: 30,
     };
-    expect(oldLayouts(fixture, true)).toEqual([]);
     expect(buildSceneEvidence({ ...fixture, pip: null })).toBeNull();
     expect(buildSceneEvidence({ ...fixture, samples: [], pip: null })).toBeNull();
   });
@@ -354,7 +349,7 @@ describe("buildSceneEvidence intentional differences from the old engine", () =>
       ],
       durationSec: 20,
     };
-    expect(oldLayouts(fixture, true).map((scene) => scene.layout)).toEqual(["fill", "fill"]);
+    // The old engine gave ["fill", "fill"] here.
     const evidence = evidenceFor(fixture);
     expect(evidence.scenes.every((scene) => scene.subjects.every((s) => s.speechShare === null))).toBe(true);
     expect(chosen(evidence, "9:16").map((scene) => scene.layout)).toEqual(["split", "split"]);
@@ -371,7 +366,7 @@ describe("buildSceneEvidence intentional differences from the old engine", () =>
       words: [],
       durationSec: 4,
     };
-    expect(oldLayouts(fixture, true).map((scene) => scene.layout)).toEqual(["fit", "fit"]);
+    // The old engine gave ["fit", "fit"] here.
     const evidence = evidenceFor(fixture);
     expect(evidence.scenes.map((scene) => scene.subjects.length)).toEqual([2, 3]);
     // The three faces 0.09 apart cannot each get a Three tile: group → Fit.

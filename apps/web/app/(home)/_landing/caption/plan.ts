@@ -71,7 +71,7 @@ export function planProductCaption(presetId: string, words: readonly CaptionWord
         words: timed,
       },
     ],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [],
   });
@@ -79,9 +79,8 @@ export function planProductCaption(presetId: string, words: readonly CaptionWord
     document,
     captionLanguage: "en",
     source: { identity: "landing:caption", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "landing", aspectRatio: nearestRatio(canvas), width: canvas.width, height: canvas.height }],
   });
   if (result.status === "invalid") return null;

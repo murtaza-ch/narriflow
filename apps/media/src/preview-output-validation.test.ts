@@ -44,10 +44,9 @@ async function encodePreview(name: string, probe: WorkerMediaInspection, window:
 async function render(name: string, path: string, probe: WorkerMediaInspection) {
   const result = planClipComposition({
     document: editorDocumentSchema.parse({ version: 1, clipStartSec: 0, clipEndSec: 6, captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
-      deletedRanges: [], studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, sceneBlocks: [] }),
+      deletedRanges: [], studioEdits: studioEditsSchema.parse({}), brollUrl: null, sceneBlocks: [] }),
     source: { identity: `source:${name}`, kind: "video", width: probe.width, height: probe.height, hasAudio: probe.hasAudio },
-    evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
+    evidence: { layout: null }, assets: { backgroundImage: { state: "missing" } },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

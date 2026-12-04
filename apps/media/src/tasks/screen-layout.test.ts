@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { FaceSample } from "./reframe";
 import {
   classifyScreencast,
   confirmsFaceInRect,
+  type FaceSample,
   selectPipRect,
   type PipCandidate,
 } from "./screen-layout";

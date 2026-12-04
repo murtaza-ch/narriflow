@@ -35,7 +35,7 @@ function makeSession(withSourcePreview = false) {
             sourceUrl: "https://cdn.example.com/source.mp4",
             sourcePurged: false,
             proxy: null,
-            automaticLayout: null,
+            layoutEvidence: null,
           },
         }
       : {}),

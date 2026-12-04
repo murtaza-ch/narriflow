@@ -155,18 +155,12 @@ function StudioData({
         sourcePurged={seed.source.purged}
         fetchPreviewStatus={pollers.fetchPreviewStatus}
         fetchSourceUrl={pollers.fetchSourceUrl}
-        fetchAutoLayoutAnalysis={pollers.fetchAutoLayoutAnalysis}
-        fetchSplitLayoutAnalysis={pollers.fetchSplitLayoutAnalysis}
-        fetchScreenLayoutAnalysis={pollers.fetchScreenLayoutAnalysis}
+        fetchLayoutEvidence={pollers.fetchLayoutEvidence}
         brandLogo={seed.brandLogo}
         quietRanges={seed.quietRanges}
-        // The worker's screen-mode facecam layout analysis rides alongside the
-        // document as a read-only sibling; it never folds into the editor document.
-        layoutAnalysis={seed.editor.layoutAnalysis}
-        autoLayoutAnalysis={seed.editor.autoLayoutAnalysis}
-        splitLayoutAnalysis={seed.editor.splitLayoutAnalysis}
-        splitLayoutFailure={seed.editor.splitLayoutFailure}
-        layoutAnalysisFailure={seed.editor.layoutAnalysisFailure}
+        // Clip Preparation's layout evidence rides alongside the document as a
+        // read-only sibling; it never folds into the editor document.
+        layoutEvidence={seed.editor.layoutEvidence}
         compositionPlanQaFixture={compositionPlanQaFixture}
         visualAssets={seed.visualAssets}
         brandProfileId={seed.brandProfileId}

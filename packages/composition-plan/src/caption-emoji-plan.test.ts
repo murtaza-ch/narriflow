@@ -46,7 +46,7 @@ function document(input: {
     clipEndSec: 10,
     captionPreset: captionPresetSchema.parse({ textTransform: "none", wordsPerCue: 3, emojis: true, ...input.preset }),
     transcriptSlice: (input.lines ?? [LINE_ONE, LINE_TWO]).map((words, index) => utterance(index, words)),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, ...(input.emojis ? { captionEmojis: input.emojis } : {}) }),
+    studioEdits: studioEditsSchema.parse({ ...(input.emojis ? { captionEmojis: input.emojis } : {}) }),
     brollUrl: null,
     deletedRanges: [],
     ...input.overrides,
@@ -59,9 +59,8 @@ function captionLayers(doc: ReturnType<typeof document>, captionOverride?: Capti
     captionLanguage: "en",
     ...(captionOverride ? { captionOverride } : {}),
     source: { identity: "source:emoji", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -223,7 +222,7 @@ describe("Caption Emojis in the plan", () => {
       const other = plain[cue]!.words.findIndex((word) => word.text === "ever");
       const otherKey = String(Math.round(plain[cue]!.words[other]!.startSec * 1000));
       const overridden = captionLayers(document({ preset, emojis: { [key]: { id: "brain" } },
-        overrides: { studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: { [key]: { id: "brain" } }, captionEmphasis: { [otherKey]: "hero" } }) } }));
+        overrides: { studioEdits: studioEditsSchema.parse({ captionEmojis: { [key]: { id: "brain" } }, captionEmphasis: { [otherKey]: "hero" } }) } }));
       expect(roles(overridden)[cue]![other]).toBe("hero");
       expect(roles(overridden)[cue]![target]).toBe("body");
       // Switched off with the entry still stored, or the cue already shows a typed emoji: the scorer's roles.

@@ -48,7 +48,7 @@ function document(preset: Record<string, unknown>, extra: Record<string, unknown
     version: 1, clipStartSec: 0, clipEndSec: 8,
     captionPreset: captionPresetSchema.parse(preset),
     transcriptSlice: [utterance(0, FIRST), utterance(1, SECOND)],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     // "um," is cut.
     deletedRanges: [{ startSec: 1.45, endSec: 1.82 }],
@@ -61,8 +61,7 @@ function document(preset: Record<string, unknown>, extra: Record<string, unknown
 function plannedCues(doc: EditorDocument) {
   const result = planClipComposition({
     document: doc, source: { identity: "source:caption-lines", kind: "video", width: 1920, height: 1080, hasAudio: true },
-    evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
+    evidence: { layout: null }, assets: { backgroundImage: { state: "missing" } },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
@@ -140,7 +139,7 @@ describe("deriveCaptionLines", () => {
     // "is waiting for" + "damn permission." (3 words per cue) as one caption.
     const merges = { [captionWordKey(2.55)]: captionWordKey(3.75) };
     const merged = (preset: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-      document(preset, { sceneBlocks: [], studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionMerges: merges }), ...extra });
+      document(preset, { sceneBlocks: [], studioEdits: studioEditsSchema.parse({ captionMerges: merges }), ...extra });
 
     test.each(CAPTION_PRESETS.map((named) => [named.id, named.preset] as const))("%s: the video and the lines show the merged words as one caption", (_, preset) => {
       const doc = merged(preset);

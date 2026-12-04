@@ -14,7 +14,7 @@ function studioDocument(words: readonly Word[], patch: Record<string, unknown> &
       startSec: words[0]![1], endSec: words.at(-1)![2], text: words.map(([word]) => word).join(" "),
       words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 0.9 })),
     }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: [], ...rest,
   });
 }

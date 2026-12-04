@@ -50,7 +50,7 @@ test.each([
         version: 1, clipStartSec: 0, clipEndSec: 2,
         captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [], deletedRanges: [],
         studioEdits: studioEditsSchema.parse({
-          framing: { mode: "center" }, sourceAudio: { muted, volume: 25 },
+          sourceAudio: { muted, volume: 25 },
           ...(music ? { music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 20 }] } } : {}),
         }),
         brollUrl: mode === "broll" ? "https://example.com/cutaway.mp4" : null,
@@ -61,13 +61,12 @@ test.each([
         }],
       }),
       source: { identity: "source:scene-audio", kind: mode === "audiogram" ? "audio" : "video", width: inspection.width, height: inspection.height, hasAudio: inspection.hasAudio },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: {
         backgroundImage: { state: "missing" },
         ...(music ? { music: { bed: { state: "available", ref: "music:bed", durationSec: 3 } } } as const : {}),
         ...(mode === "broll" ? { broll: { state: "available", placements: [{ id: "cutaway", ref: "broll:clip", startSec: 0, endSec: 0.5 }] } } as const : {}),
       },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: mode === "audiogram" ? 1080 : 90, height: mode === "audiogram" ? 1920 : 160 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);

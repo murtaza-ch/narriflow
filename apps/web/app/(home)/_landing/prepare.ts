@@ -77,7 +77,7 @@ function cuesForPreset(cut: SampleCut, preset: (typeof CAPTION_PRESETS)[number][
     // Case is the style's (CSS text-transform), so the shared cues keep the words as spoken.
     captionPreset: { ...preset, textTransform: "none", visible: true },
     transcriptSlice: transcriptSlice(cut),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [],
     censorSegments: [],

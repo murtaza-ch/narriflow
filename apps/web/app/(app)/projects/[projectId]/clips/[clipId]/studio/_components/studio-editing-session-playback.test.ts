@@ -117,7 +117,7 @@ function makeSession(
           durationSec: 38,
           waveformPeaksUrl: null,
         },
-        automaticLayout: null,
+        layoutEvidence: null,
       },
     },
     {

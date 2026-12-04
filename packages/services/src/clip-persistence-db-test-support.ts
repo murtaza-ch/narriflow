@@ -129,9 +129,7 @@ export async function createClipPersistenceFixture(prisma: PrismaClient) {
       previewStorageKey: `projects/${project.id}/clips/preview.mp4`,
       previewStartSec: 6,
       previewDurationSec: 28,
-      layoutAnalysis: { version: 1 },
-      autoLayoutAnalysis: { version: 1 },
-      splitLayoutAnalysis: { version: 1 },
+      layoutEvidence: { version: 1 },
     },
   });
   await prisma.clipRender.create({
@@ -178,9 +176,7 @@ export async function addClipPersistenceFixtureClip(
       previewStorageKey: `projects/${fixture.project.id}/clips/preview-${index}.mp4`,
       previewStartSec: 6,
       previewDurationSec: 28,
-      layoutAnalysis: { version: 1 },
-      autoLayoutAnalysis: { version: 1 },
-      splitLayoutAnalysis: { version: 1 },
+      layoutEvidence: { version: 1 },
     },
   });
   await prisma.clipRender.create({

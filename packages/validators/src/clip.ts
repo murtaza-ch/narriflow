@@ -43,12 +43,8 @@ export const clipRenderStatusSchema = z.enum([
  *  clamps an unentitled 1080p request down to 720p rather than erroring. */
 export const clipRenderResolutionSchema = z.enum(["720p", "1080p"]);
 
-export const clipAspectRatioSchema = z.enum([
-  "9:16",
-  "1:1",
-  "16:9",
-  "4:5",
-]);
+import { clipAspectRatioSchema } from "./aspect-ratio";
+export { clipAspectRatioSchema, type ClipAspectRatio } from "./aspect-ratio";
 
 export const clipAspectRatioDbSchema = z.enum([
   "ratio_9_16",
@@ -420,7 +416,6 @@ export const clipDetectionLlmResponseSchema = z.object({
 export type ClipCategory = z.infer<typeof clipCategorySchema>;
 export type ClipStatus = z.infer<typeof clipStatusSchema>;
 export type ClipRenderStatus = z.infer<typeof clipRenderStatusSchema>;
-export type ClipAspectRatio = z.infer<typeof clipAspectRatioSchema>;
 export type ClipAspectRatioDb = z.infer<typeof clipAspectRatioDbSchema>;
 export type ClipRenderVariant = z.infer<typeof clipRenderVariantSchema>;
 export type ClipRenderResolution = z.infer<typeof clipRenderResolutionSchema>;

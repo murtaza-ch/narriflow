@@ -9,11 +9,23 @@
       "contract": [],
       "change": "output-pixel-format"
     },
-    "screen-pip-portrait": {
+    "three-speakers-vertical": {
       "contract": [],
       "change": "output-pixel-format"
     },
-    "explicit-split-portrait": {
+    "four-speakers-vertical": {
+      "contract": [],
+      "change": "output-pixel-format"
+    },
+    "screenshare-vertical": {
+      "contract": [],
+      "change": "output-pixel-format"
+    },
+    "gameplay-vertical": {
+      "contract": [],
+      "change": "output-pixel-format"
+    },
+    "fit-blur-vertical": {
       "contract": [],
       "change": "output-pixel-format"
     },

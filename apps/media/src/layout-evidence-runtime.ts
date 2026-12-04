@@ -3,7 +3,6 @@ import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
 import type { LayoutDetectionInput, LayoutEvidenceDetectors, PipDetectionResult } from "./layout-evidence";
 import type { RenderConfig } from "./render-config";
 import { WorkerProcessFailure, type WorkerProcessModule } from "./worker-process";
-import type { FaceSample } from "./tasks/reframe";
 import type { MultiFaceSample } from "./tasks/two-up";
 
 /** Process failures stay typed. Empty detector output alone means no content. */
@@ -45,21 +44,12 @@ export function createLayoutEvidenceDetectors(input: {
   };
   const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
   const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-  const run = async (name: string, params: LayoutDetectionInput, multi = false) => {
+  const run = async (name: string, params: LayoutDetectionInput) => {
     const script = fileURLToPath(new URL(`../python/detectors/${name}`, import.meta.url));
-    return parse(await execute(config.reframePython, [script, params.sourcePath, String(params.startSec), String(params.durationSec), ...(name === "reframe_detect.py" ? [String(config.reframeSampleFps), config.reframeModelPath, ...(multi ? ["--multi"] : [])] : [])], true));
-  };
-  const detectFacePath = async (params: LayoutDetectionInput): Promise<{ samples: FaceSample[] }> => {
-    const parsed = await run("reframe_detect.py", params);
-    if (!Array.isArray(parsed.samples)) return invalid();
-    const samples = parsed.samples.map((sample: unknown): FaceSample => {
-      if (!object(sample) || !number(sample.t) || !(sample.cx === null || number(sample.cx))) return invalid();
-      return { t: sample.t, cx: sample.cx };
-    });
-    return { samples };
+    return parse(await execute(config.reframePython, [script, params.sourcePath, String(params.startSec), String(params.durationSec), ...(name === "reframe_detect.py" ? [String(config.reframeSampleFps), config.reframeModelPath, "--multi"] : [])], true));
   };
   const detectMultiFacePath = async (params: LayoutDetectionInput): Promise<{ samples: MultiFaceSample[] }> => {
-    const parsed = await run("reframe_detect.py", params, true);
+    const parsed = await run("reframe_detect.py", params);
     if (!Array.isArray(parsed.samples)) return invalid();
     const samples = parsed.samples.map((sample: unknown): MultiFaceSample => {
       if (!object(sample) || !number(sample.t) || sample.faces !== undefined && !Array.isArray(sample.faces)) return invalid();
@@ -92,5 +82,5 @@ export function createLayoutEvidenceDetectors(input: {
     ]);
     return [...out.matchAll(/pts_time:([0-9]+(?:\.[0-9]+)?)/g)].map((match) => Number(match[1]));
   };
-  return { detectFacePath, detectMultiFacePath, detectPipPath, detectSceneCuts };
+  return { detectMultiFacePath, detectPipPath, detectSceneCuts };
 }

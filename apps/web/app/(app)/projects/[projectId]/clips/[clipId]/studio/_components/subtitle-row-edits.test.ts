@@ -123,7 +123,7 @@ describe("caption row edits", () => {
     const next = addCaptionRowAfter(lines, middle);
     const document = editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 6, captionPreset: captionPresetSchema.parse({ wordsPerCue: 3, textTransform: "none" }),
-      transcriptSlice: next, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      transcriptSlice: next, studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
     });
     expect(deriveCaptionLines(document).map((line) => line.text)).toEqual(["We threw", "a huge party for", "Subtitle here", "the whole team.", "Everyone came."]);
   });
@@ -165,7 +165,7 @@ describe("caption row edits", () => {
   test("a row command read from another transcript is stale: nothing is applied", () => {
     const document = editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 6, captionPreset: captionPresetSchema.parse({ wordsPerCue: 3 }),
-      transcriptSlice: lines, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      transcriptSlice: lines, studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
     });
     const slice = document.transcriptSlice;
     const row = { utterance: 0, words: [6, 7, 8] };
@@ -188,7 +188,7 @@ describe("caption row edits", () => {
     const tied = [utterance(0, [["Yeah", 1.0, 1.0], ["Listen", 1.0, 1.3]])];
     const document = editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1, textTransform: "none" }),
-      transcriptSlice: tied, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      transcriptSlice: tied, studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
       sceneBlocks: [{
         schemaVersion: 1, id: "8ab9d330-688f-4574-932c-27ac66124500", anchorSec: 1.08, durationSec: 1,
         content: { kind: "color", color: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,
@@ -206,7 +206,7 @@ describe("caption row edits", () => {
     const tied = [utterance(0, [["is", 1.0, 1.2], ["pathetic.", 1.5, 1.5], ["That's", 1.5, 1.8], ["it", 1.9, 2.2]])];
     const rows = deriveCaptionLines(editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 3, captionPreset: captionPresetSchema.parse({ wordsPerCue: 1 }),
-      transcriptSlice: tied, studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null, deletedRanges: [],
+      transcriptSlice: tied, studioEdits: studioEditsSchema.parse({}), brollUrl: null, deletedRanges: [],
     }));
     expect(rows.map((row) => row.words)).toEqual([[0], [1, 2], [3]]);
     const { lines: edited } = replaceCaptionRowText(tied, { utterance: 0, words: rows[1]!.words }, "sad. This");
@@ -218,7 +218,7 @@ describe("what a row edit keeps", () => {
   test("an emoji and an emphasis override on a neighbouring caption survive", () => {
     const entries = { [key(1.25)]: { id: "throw", word: "threw" }, [key(2.8)]: { id: "team", word: "whole" } };
     const emphasis = { [key(1.25)]: "hero" as const, [key(3.15)]: "plain" as const };
-    const edits = studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: entries, captionEmphasis: emphasis });
+    const edits = studioEditsSchema.parse({ captionEmojis: entries, captionEmphasis: emphasis });
     for (const text of ["massive feast for", "massive surprise party just for", ""]) {
       const edit = replaceCaptionRowText(lines, middle, text);
       const carried = moveWordKeyedEdits(edits, edit.movedKeys);
@@ -231,7 +231,7 @@ describe("what a row edit keeps", () => {
 
   test("an emoji on an edited word stays when its text is unchanged and is dropped when the word was rewritten", () => {
     const entries = { [key(2.0)]: { id: "party", word: "party" }, [key(1.65)]: { id: "big", word: "huge" } };
-    const edits = studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: entries, captionEmphasis: { [key(2.0)]: "hero" } });
+    const edits = studioEditsSchema.parse({ captionEmojis: entries, captionEmphasis: { [key(2.0)]: "hero" } });
     // Same count: "huge" rewritten, "party" unchanged.
     const same = replaceCaptionRowText(lines, middle, "giant party for");
     expect(emojiWords(same.lines, moveWordKeyedEdits(edits, same.movedKeys).captionEmojis!)).toEqual({ party: "party" });
@@ -271,7 +271,7 @@ describe("one commit is one undo step", () => {
     const base = editorDocumentSchema.parse({
       version: 1, clipStartSec: 0, clipEndSec: 6, captionPreset: captionPresetSchema.parse({ wordsPerCue: 3 }),
       transcriptSlice: lines, censorSegments: [censorOn(lines, 0, 7)],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: { [key(2.0)]: { id: "party", word: "party" } } }),
+      studioEdits: studioEditsSchema.parse({ captionEmojis: { [key(2.0)]: { id: "party", word: "party" } } }),
       brollUrl: null, deletedRanges: [],
     });
     const edit = replaceCaptionRowText(base.transcriptSlice, middle, "a really huge party for");

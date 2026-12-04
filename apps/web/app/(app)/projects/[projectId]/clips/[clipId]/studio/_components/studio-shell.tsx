@@ -20,21 +20,15 @@ import { toaster } from "@narriflow/ui/components/toaster";
 import { useAuth } from "@clerk/nextjs";
 import type { StudioBootstrap } from "@narriflow/api-client/studio";
 import {
-  compositionAssetRef,
-  screenLayoutInputFingerprint,
-  splitLayoutInputFingerprint,
   type CompositionCaptionVisualLayer,
+  type CompositionSceneLayout,
 } from "@narriflow/composition-plan";
 import {
   getEffectiveClipTiming,
-  clipAutoLayoutMatchesInputs,
   editedToSource,
   deletedRangesEqual,
   editorDocumentsEqual,
   normalizeDeletedRanges,
-  resolveEffectiveFramingMode,
-  SCREEN_LAYOUT_ENGINE_VERSION,
-  SCREEN_LAYOUT_VERSION,
   buildTranscriptSliceForWindow,
   mergeCorrectedWordsIntoWindow,
   type TranscriptUtterance,
@@ -49,13 +43,7 @@ import {
   type EditedTimeMap,
   type SourceRange,
   type ClipWindow,
-  type ClipLayoutAnalysis,
-  type ClipLayoutAnalysisFailure,
-  type ClipLayoutAnalysisOutcome,
-  type ClipAutoLayoutAnalysis,
-  type ClipSplitLayoutAnalysis,
-  type ClipSplitLayoutFailure,
-  type ClipSplitLayoutOutcome,
+  type ClipLayoutEvidenceOutcome,
   type BrollCue,
   type SceneBlock,
   type SceneContent,
@@ -245,12 +233,15 @@ function useIsViewportBelow(px: number): boolean {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type AspectRatio = "9:16" | "1:1" | "16:9" | "4:5";
+/** The composition scene at the playhead, as the preview reports it. */
 export interface StudioLayoutScene {
   id: string;
   startSec: number | null;
   endSec: number | null;
-  speakerLayerCount: number;
-  speakerAnalysisStatus: "pending" | "available" | "failed";
+  /** The plan's layout for this scene and who chose it; null for an inserted scene. */
+  layout: CompositionSceneLayout | null;
+  /** Whether layouts were chosen from layout evidence yet. */
+  evidenceStatus: "pending" | "available" | "failed";
   coveredBy: "broll" | "inserted-scene" | null;
 }
 export type StudioSaveState =
@@ -623,19 +614,13 @@ interface StudioFields extends StudioState {
   /** Measured quiet audio of the source (decoded Quiet Ranges), or null when
    *  it was not measured. Remove silence cuts only inside it when present. */
   quietRanges: SourceRange[] | null;
-  /** Worker-derived Screen/PiP evidence. It is server-seeded, then refreshed
-   *  by exact source-identity/fingerprint polling while requested evidence is
-   *  pending. This read-only measurement never enters the editor document,
-   *  undo/redo history, or autosave body. Consumers must still validate the
-   *  evidence window and source identity before adopting its crop. */
-  layoutAnalysis: ClipLayoutAnalysis | null;
-  /** Persisted automatic shot-layout plan; derived/read-only like PiP analysis. */
-  autoLayoutAnalysis: ClipAutoLayoutAnalysis | null;
-  /** Durable explicit Split evidence, isolated from Automatic analysis. */
-  splitLayoutAnalysis: ClipSplitLayoutAnalysis | null;
-  splitLayoutFailure: ClipSplitLayoutFailure | null;
-  layoutAnalysisFailure: ClipLayoutAnalysisFailure | null;
-  autoLayoutAnalysisStatus: "available" | "pending" | "failed";
+  /** Clip Preparation's layout evidence (or its typed failure). It is
+   *  server-seeded, then refreshed by bounded polling while the live window
+   *  has none. This read-only measurement never enters the editor document,
+   *  undo/redo history, or autosave body; the composition plan checks its
+   *  source and window before choosing layouts from it. */
+  layoutEvidence: ClipLayoutEvidenceOutcome | null;
+  layoutEvidenceStatus: "available" | "pending" | "failed";
   utterances: TranscriptUtterance[];
   updateParagraphText: (indices: number[], newText: string) => void;
   // The caption row commands name rows by index into `slice`, the transcript they were read from. Each
@@ -892,24 +877,17 @@ interface StudioShellProps {
     waveformPeaksUrl: string | null;
   }>;
   fetchSourceUrl?: () => Promise<{ url: string | null }>;
-  /** Used while worker-derived shot analysis is still pending. The client
-   *  accepts only a plan matching its live clip window and deleted ranges. */
-  fetchAutoLayoutAnalysis?: () => Promise<ClipAutoLayoutAnalysis | null>;
-  fetchSplitLayoutAnalysis?: () => Promise<ClipSplitLayoutOutcome | null>;
-  fetchScreenLayoutAnalysis?: () => Promise<ClipLayoutAnalysisOutcome | null>;
+  /** Used while layout evidence is still pending. The client accepts only
+   *  evidence matching its live clip window and deleted ranges. */
+  fetchLayoutEvidence?: () => Promise<ClipLayoutEvidenceOutcome | null>;
   /** Server-seeded brand logo (see studio/page.tsx and `StudioBrandLogo`'s
    *  doc comment), or null/omitted when the project has none. */
   brandLogo?: StudioBrandLogo | null;
   /** The source's encoded Quiet Ranges from the bootstrap, or null when not measured. */
   quietRanges?: EncodedQuietRanges | null;
-  /** Server-seeded screen-mode PiP layout analysis (see
-   *  `StudioFields.layoutAnalysis`'s doc comment), or null/omitted
-   *  when the clip has none yet. */
-  layoutAnalysis?: ClipLayoutAnalysis | null;
-  autoLayoutAnalysis?: ClipAutoLayoutAnalysis | null;
-  splitLayoutAnalysis?: ClipSplitLayoutAnalysis | null;
-  splitLayoutFailure?: ClipSplitLayoutFailure | null;
-  layoutAnalysisFailure?: ClipLayoutAnalysisFailure | null;
+  /** Server-seeded layout evidence (see `StudioFields.layoutEvidence`), or
+   *  null/omitted when the clip has none yet. */
+  layoutEvidence?: ClipLayoutEvidenceOutcome | null;
   /** Development-only browser fixture. The server page never forwards this
    *  in production. It exists so Chrome QA can prove the invalid-plan alert
    *  and export block without corrupting a Clip Editor Document. */
@@ -954,16 +932,10 @@ export function StudioShell({
   sourcePurged = false,
   fetchPreviewStatus,
   fetchSourceUrl,
-  fetchAutoLayoutAnalysis,
-  fetchSplitLayoutAnalysis,
-  fetchScreenLayoutAnalysis,
+  fetchLayoutEvidence,
   brandLogo = null,
   quietRanges: encodedQuietRanges = null,
-  layoutAnalysis: initialLayoutAnalysis = null,
-  autoLayoutAnalysis: initialAutoLayoutAnalysis = null,
-  splitLayoutAnalysis: initialSplitLayoutAnalysis = null,
-  splitLayoutFailure: initialSplitLayoutFailure = null,
-  layoutAnalysisFailure: initialLayoutAnalysisFailure = null,
+  layoutEvidence: initialLayoutEvidence = null,
   compositionPlanQaFixture = null,
   visualAssets = [],
 	brandProfileId = null,
@@ -1037,14 +1009,6 @@ export function StudioShell({
 	const unregisterVisualAsset = useCallback((assetId: string) => {
 		setStudioVisualAssets((current) => current.filter((candidate) => candidate.id !== assetId));
 	}, []);
-  const [layoutAnalysis, setLayoutAnalysis] =
-    useState<ClipLayoutAnalysis | null>(initialLayoutAnalysis);
-  const [splitLayoutAnalysis, setSplitLayoutAnalysis] =
-    useState<ClipSplitLayoutAnalysis | null>(initialSplitLayoutAnalysis);
-  const [splitLayoutFailure, setSplitLayoutFailure] =
-    useState<ClipSplitLayoutFailure | null>(initialSplitLayoutFailure);
-  const [layoutAnalysisFailure, setLayoutAnalysisFailure] =
-    useState<ClipLayoutAnalysisFailure | null>(initialLayoutAnalysisFailure);
 
   // React creates one clip-scoped session, then subscribes to focused
   // immutable projections below. All editing protocols remain owned by the
@@ -1076,7 +1040,7 @@ export function StudioShell({
               waveformPeaksUrl: initialWaveformPeaksUrl,
             }
           : null,
-        automaticLayout: initialAutoLayoutAnalysis,
+        layoutEvidence: initialLayoutEvidence,
       },
     },
     {
@@ -1084,170 +1048,12 @@ export function StudioShell({
       preview: {
         ...(fetchPreviewStatus ? { fetchProxyStatus: fetchPreviewStatus } : {}),
         ...(fetchSourceUrl ? { fetchSourceUrl } : {}),
-        ...(fetchAutoLayoutAnalysis ? { fetchAutomaticLayout: fetchAutoLayoutAnalysis } : {}),
+        ...(fetchLayoutEvidence ? { fetchLayoutEvidence } : {}),
       },
     },
   );
 
   const doc = useStudioSessionSelector(studioSession, selectStudioDocument);
-  const evidenceFramingMode = resolveEffectiveFramingMode(doc.studioEdits);
-  const compositionSourceIdentity = compositionAssetRef(
-    "source",
-    clipInfo.projectId,
-  );
-  const splitEvidenceMatchesDocument = Boolean(
-    (splitLayoutAnalysis &&
-      splitLayoutAnalysis.sourceIdentity === compositionSourceIdentity &&
-      clipAutoLayoutMatchesInputs(splitLayoutAnalysis, {
-        clipStartSec: doc.clipStartSec,
-        clipEndSec: doc.clipEndSec,
-        deletedRanges: doc.deletedRanges,
-      })) ||
-      (splitLayoutFailure?.sourceIdentity === compositionSourceIdentity &&
-        splitLayoutFailure.inputFingerprint ===
-          splitLayoutInputFingerprint({
-            sourceIdentity: compositionSourceIdentity,
-            clipStartSec: doc.clipStartSec,
-            clipEndSec: doc.clipEndSec,
-            deletedRanges: doc.deletedRanges,
-            engineVersion: "explicit-split-v1",
-          })),
-  );
-  const screenEvidenceMatchesDocument = Boolean(
-    (layoutAnalysis?.version === SCREEN_LAYOUT_VERSION &&
-      layoutAnalysis.engine === SCREEN_LAYOUT_ENGINE_VERSION &&
-      layoutAnalysis.sourceIdentity === compositionSourceIdentity &&
-      layoutAnalysis.inputFingerprint ===
-        screenLayoutInputFingerprint({
-          sourceIdentity: compositionSourceIdentity,
-          clipStartSec: doc.clipStartSec,
-          clipEndSec: doc.clipEndSec,
-          deletedRanges: doc.deletedRanges,
-          engineVersion: SCREEN_LAYOUT_ENGINE_VERSION,
-        })) ||
-      (layoutAnalysisFailure?.sourceIdentity === compositionSourceIdentity &&
-        layoutAnalysisFailure.inputFingerprint ===
-        screenLayoutInputFingerprint({
-          sourceIdentity: compositionSourceIdentity,
-          clipStartSec: doc.clipStartSec,
-          clipEndSec: doc.clipEndSec,
-          deletedRanges: doc.deletedRanges,
-          engineVersion: SCREEN_LAYOUT_ENGINE_VERSION,
-        })),
-  );
-
-  useEffect(() => {
-    if (
-      !fetchScreenLayoutAnalysis ||
-      evidenceFramingMode !== "screen" ||
-      screenEvidenceMatchesDocument
-    ) {
-      return;
-    }
-    let cancelled = false;
-    let attempts = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const poll = async () => {
-      attempts += 1;
-      try {
-        const next = await fetchScreenLayoutAnalysis();
-        if (cancelled) return;
-        const failed = next && "state" in next;
-        setLayoutAnalysis(failed ? null : next);
-        setLayoutAnalysisFailure(failed ? next : null);
-        if (
-          next?.version === SCREEN_LAYOUT_VERSION &&
-          next.engine === SCREEN_LAYOUT_ENGINE_VERSION &&
-          next.sourceIdentity === compositionSourceIdentity &&
-          next.inputFingerprint ===
-            screenLayoutInputFingerprint({
-              sourceIdentity: compositionSourceIdentity,
-              clipStartSec: doc.clipStartSec,
-              clipEndSec: doc.clipEndSec,
-              deletedRanges: doc.deletedRanges,
-              engineVersion: SCREEN_LAYOUT_ENGINE_VERSION,
-            })
-        ) {
-          return;
-        }
-      } catch {
-        if (cancelled) return;
-      }
-      if (attempts < 30) timer = setTimeout(poll, 2_000);
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [
-    doc.clipEndSec,
-    doc.clipStartSec,
-    doc.deletedRanges,
-    compositionSourceIdentity,
-    evidenceFramingMode,
-    fetchScreenLayoutAnalysis,
-    screenEvidenceMatchesDocument,
-  ]);
-
-  useEffect(() => {
-    if (
-      !fetchSplitLayoutAnalysis ||
-      evidenceFramingMode !== "split" ||
-      splitEvidenceMatchesDocument
-    ) {
-      return;
-    }
-    let cancelled = false;
-    let attempts = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const poll = async () => {
-      attempts += 1;
-      try {
-        const next = await fetchSplitLayoutAnalysis();
-        if (cancelled) return;
-        const failed = next && "state" in next;
-        setSplitLayoutAnalysis(failed ? null : next);
-        setSplitLayoutFailure(failed ? next : null);
-        if (
-          next &&
-          next.sourceIdentity === compositionSourceIdentity &&
-          ("state" in next
-            ? next.inputFingerprint ===
-              splitLayoutInputFingerprint({
-                sourceIdentity: compositionSourceIdentity,
-                clipStartSec: doc.clipStartSec,
-                clipEndSec: doc.clipEndSec,
-                deletedRanges: doc.deletedRanges,
-                engineVersion: "explicit-split-v1",
-              })
-            : clipAutoLayoutMatchesInputs(next, {
-                clipStartSec: doc.clipStartSec,
-                clipEndSec: doc.clipEndSec,
-                deletedRanges: doc.deletedRanges,
-              }))
-        ) {
-          return;
-        }
-      } catch {
-        if (cancelled) return;
-      }
-      if (attempts < 30) timer = setTimeout(poll, 2_000);
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [
-    doc.clipEndSec,
-    doc.clipStartSec,
-    doc.deletedRanges,
-    compositionSourceIdentity,
-    evidenceFramingMode,
-    fetchSplitLayoutAnalysis,
-    splitEvidenceMatchesDocument,
-  ]);
   const segments = useStudioSessionSelector(studioSession, selectStudioSegments,
   );
   const canUndo = useStudioSessionSelector(studioSession, selectStudioCanUndo);
@@ -1278,9 +1084,8 @@ export function StudioShell({
   const previewVideoUrl = preview.proxy?.url ?? null;
   const previewStartSec = preview.proxy?.startSec ?? 0;
   const waveformPeaksUrl = preview.waveformPeaksUrl;
-  const autoLayoutAnalysis =
-    preview.automaticLayout as ClipAutoLayoutAnalysis | null;
-  const autoLayoutAnalysisStatus = preview.automaticLayoutStatus;
+  const layoutEvidence = preview.layoutEvidence as ClipLayoutEvidenceOutcome | null;
+  const layoutEvidenceStatus = preview.layoutEvidenceStatus;
   const activeVideoUrl = preview.activeAsset.url;
   const activeOffsetSec = preview.activeAsset.offsetSec;
   const useOriginalSourceFallback =
@@ -1422,8 +1227,10 @@ export function StudioShell({
         current.id === scene.id &&
         current.startSec === scene.startSec &&
         current.endSec === scene.endSec &&
-        current.speakerLayerCount === scene.speakerLayerCount &&
-        current.speakerAnalysisStatus === scene.speakerAnalysisStatus &&
+        current.layout?.kind === scene.layout?.kind &&
+        current.layout?.source === scene.layout?.source &&
+        current.layout?.editId === scene.layout?.editId &&
+        current.evidenceStatus === scene.evidenceStatus &&
         current.coveredBy === scene.coveredBy
       ) {
         return current;
@@ -2678,7 +2485,7 @@ export function StudioShell({
     previewVideoUrl, previewStartSec, waveformPeaksUrl, useOriginalSourceFallback, setUseOriginalSourceFallback, reloadPlayback,
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
-    brandLogo, quietRanges, layoutAnalysis, layoutAnalysisFailure, autoLayoutAnalysis, splitLayoutAnalysis, splitLayoutFailure, autoLayoutAnalysisStatus, utterances,
+    brandLogo, quietRanges, layoutEvidence, layoutEvidenceStatus, utterances,
     updateParagraphText, editCaptionRow, replaceCaptionWords, addCaptionRowAfter, deleteCaptionRow, mergeCaptionRowWithNext,
     updateWord, deleteSourceRange, applyDetectedCuts,
     setPlaybackRate, setActiveTool, openTool, toolTarget, clearToolTarget, setShowTimeline, setTimelineSnapping, setAspectRatio,

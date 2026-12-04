@@ -172,7 +172,7 @@ async def main(host: bool) -> dict:
     fingerprint = 'a' * 64 if host else await verify_prepare_runtime(Verification())
     cases = []
     document = {'version': 1, 'clipStartSec': START, 'clipEndSec': START + DURATION,
-        'captionPreset': {'visible': False}, 'transcriptSlice': [], 'studioEdits': {'framing': {'mode': 'center'}},
+        'captionPreset': {'visible': False}, 'transcriptSlice': [], 'studioEdits': {},
         'brollUrl': None, 'deletedRanges': []}
     with tempfile.TemporaryDirectory() as directory:
         for gop in (15, 120):

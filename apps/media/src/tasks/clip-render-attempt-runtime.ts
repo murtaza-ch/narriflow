@@ -5,7 +5,7 @@ import type { ResolveBrollCutaways } from "./broll";
 
 /** Reads and writes cross the signed control boundary. There is no database or storage-account fallback. */
 export type ClipRenderControlPorts = Pick<ClipRenderAttemptAdapters,
- "state" | "layoutEvidence" | "clip" | "audioAsset" | "assets" | "storage"> & {
+ "state" | "clip" | "audioAsset" | "assets" | "storage"> & {
  resolveBrollCutaways: ResolveBrollCutaways;
 };
 

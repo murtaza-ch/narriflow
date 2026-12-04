@@ -5,7 +5,7 @@
  *
  * Writes into <outDir> (keep it under `.scratch/motion-captions/out/real/`, which is git-ignored; the clip is
  * private): `document.json` (the clip's editor document, exactly the fields the render attempt decodes),
- * `evidence.json` (the stored layout analyses), `meta.json` (project facts, no secrets) and `source.mp4` (the
+ * `evidence.json` (the stored layout evidence), `meta.json` (project facts, no secrets) and `source.mp4` (the
  * project's source object from R2, a GET).
  *
  * The database is opened with `default_transaction_read_only=on` through `psql`; R2 is only read. Credentials are
@@ -68,7 +68,7 @@ async function main(): Promise<void> {
         'studioEdits', c."studioEdits", 'brollUrl', c."brollUrl", 'deletedRanges', c."deletedRanges",
         'editorDocumentVersion', c."editorDocumentVersion", 'sceneBlocks', c."sceneBlocks", 'censorSegments', c."censorSegments",
         'mediaMotions', c."mediaMotions", 'emphasisWords', c."emphasisWords", 'wholeSource', c."wholeSource"),
-      'evidence', json_build_object('automatic', c."autoLayoutAnalysis", 'screen', c."layoutAnalysis", 'split', c."splitLayoutAnalysis"),
+      'evidence', json_build_object('layout', c."layoutEvidence"),
       'project', json_build_object('sourceStorageKey', p."sourceStorageKey", 'sourceMimeType', p."sourceMimeType", 'sourceSizeBytes', p."sourceSizeBytes",
         'sourceDurationSeconds', p."sourceDurationSeconds", 'languageCode', p."languageCode", 'sourceType', p."sourceType")
     ) from "Clip" c join "Project" p on p.id = c."projectId" where c.id = '${clipId}'`,

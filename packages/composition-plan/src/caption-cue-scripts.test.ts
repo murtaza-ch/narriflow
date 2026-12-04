@@ -18,7 +18,7 @@ function document(tokens: Token[], preset: Record<string, unknown> = {}) {
       index: 0, speaker: 0, speakerLabel: "Speaker 1", confidence: 0.9,
       startSec: 0, endSec: words.at(-1)!.endSec, text: words.map((w) => w.word).join(" "), words,
     }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: [],
   });
 }
@@ -47,9 +47,8 @@ function plannedCues(doc: ReturnType<typeof document>) {
   const result = planClipComposition({
     document: doc, captionLanguage: "zh",
     source: { identity: "source:scripts", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }, { id: "square", aspectRatio: "1:1", width: 1080, height: 1080 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

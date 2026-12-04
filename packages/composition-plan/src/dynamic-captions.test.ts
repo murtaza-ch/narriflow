@@ -61,7 +61,6 @@ function document(input: {
     captionPreset: captionPresetSchema.parse(input.preset),
     transcriptSlice: input.utterances,
     studioEdits: studioEditsSchema.parse({
-      framing: { mode: "center" },
       ...(input.captionEmphasis ? { captionEmphasis: input.captionEmphasis } : {}),
     }),
     brollUrl: null,
@@ -75,9 +74,8 @@ function captionLayers(doc: ReturnType<typeof document>, language: string | null
     captionLanguage: language,
     ...(captionOverride ? { captionOverride } : {}),
     source: { identity: "source:dynamic", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

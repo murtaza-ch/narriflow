@@ -3,7 +3,6 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-	automaticLayoutInputFingerprint,
 	compositionBackgroundBlurSigmaPx,
 	interpolateCompositionCropTrack,
 	compositionAssetRef,
@@ -12,22 +11,20 @@ import {
 	planClipComposition,
 	planMediaMotion,
 	sampleCompositionMotion,
-	screenLayoutInputFingerprint,
-	splitLayoutInputFingerprint,
 } from "@narriflow/composition-plan";
 import {
 	autoCensorWordId,
 	captionPresetSchema,
-	clipAutoLayoutAnalysisSchema,
+	type ClipAspectRatio,
+	clipLayoutEvidenceSchema,
+	DEFAULT_LAYOUT_PREFERENCES,
 	editorDocumentSchema,
 	insertDefaultSceneBlocks,
+	type LayoutKind,
 	studioEditsSchema,
-	type SceneLayoutPreset,
 } from "@narriflow/validators";
 import {
 	compileClipCompositionCommand,
-	compileLayoutEvidenceSegmentCommand,
-	compileOptionalMediaValidationCommand,
 	compileCompositionPlanAudiogram,
 	compileCompositionPlanAudioSchedule,
 	compileCompositionPlanSceneAudio,
@@ -51,7 +48,7 @@ function planCenter() {
 			clipEndSec: 5,
 			captionPreset: captionPresetSchema.parse({}),
 			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: null,
 			deletedRanges: [],
 		}),
@@ -61,12 +58,8 @@ function planCenter() {
 			width: 1920,
 			height: 1080,
 		},
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: { backgroundImage: { state: "missing" } },
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-		},
 		targets: [
 			{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
 		],
@@ -74,6 +67,71 @@ function planCenter() {
 	if (result.status === "invalid") throw new Error(result.error.code);
 	return result.plan;
 }
+
+interface EvidenceSubjectInput {
+	id: string;
+	cx: number;
+	cy?: number;
+	h?: number;
+	track?: { timeSec: number; cx: number; cy: number }[];
+}
+
+/** A `scene-evidence-v1` envelope for an uncut clip that starts at 0. */
+function layoutEvidence(input: {
+	sourceIdentity: string;
+	clipEndSec: number;
+	source: { width: number; height: number };
+	scenes: Array<{
+		startSec: number;
+		endSec: number;
+		subjects?: EvidenceSubjectInput[];
+		facecam?: boolean;
+		content?: "camera" | "graphics";
+	}>;
+	facecam?: { x: number; y: number; w: number; h: number } | null;
+	contentMotion?: "static" | "moving" | null;
+}) {
+	return clipLayoutEvidenceSchema.parse({
+		version: 1,
+		engine: "scene-evidence-v1",
+		sourceIdentity: input.sourceIdentity,
+		analyzedAtISO: "2026-12-04T00:00:00.000Z",
+		clipStartSec: 0,
+		clipEndSec: input.clipEndSec,
+		deletedRanges: [],
+		editedDurationSec: input.clipEndSec,
+		sourceWidth: input.source.width,
+		sourceHeight: input.source.height,
+		facecam: input.facecam ?? null,
+		contentMotion: input.contentMotion === undefined ? "moving" : input.contentMotion,
+		scenes: input.scenes.map((scene) => ({
+			startSec: scene.startSec,
+			endSec: scene.endSec,
+			content: scene.content ?? "camera",
+			group: false,
+			facecam: scene.facecam ?? false,
+			subjects: (scene.subjects ?? []).map((subject) => ({
+				id: subject.id,
+				cx: subject.cx,
+				cy: subject.cy ?? 0.5,
+				h: subject.h ?? 0.2,
+				presence: 1,
+				speechShare: null,
+				track: subject.track ?? [],
+			})),
+		})),
+	});
+}
+
+/** The default preferences with one ratio's AI layouts replaced. */
+function layoutPreferences(aspect: ClipAspectRatio, layouts: LayoutKind[]) {
+	return {
+		...DEFAULT_LAYOUT_PREFERENCES,
+		[aspect]: { layouts, fitCrop: "original" as const },
+	};
+}
+
+const FACECAM_RECT = { x: 0.72, y: 0.68, w: 0.2, h: 0.22 };
 
 test("encoded music ducks at the speech's final time after a Scene Block", async () => {
   await productionWorkerProcessModule.withScratchDirectory("narriflow-duck-clock-", async (directory) => {
@@ -101,7 +159,6 @@ test("encoded music ducks at the speech's final time after a Scene Block", async
           words: [{ word: "Speech", startSec: 2, endSec: 2.5, confidence: 1 }],
         }],
         studioEdits: studioEditsSchema.parse({
-          framing: { mode: "center" },
           music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 100 }], ducking: true },
         }),
         brollUrl: null, deletedRanges: [],
@@ -112,9 +169,8 @@ test("encoded music ducks at the speech's final time after a Scene Block", async
         }],
       }),
       source: { identity: "source:audio-clock", kind: "video", width: 90, height: 160 },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" }, music: { bed: { state: "available", ref: "music:bed", durationSec: 6 } } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
     });
     if (result.status === "invalid") throw new Error(result.error.code);
@@ -169,20 +225,19 @@ test("one-frame camera scenes preserve the continuous source clock", async () =>
 		document: editorDocumentSchema.parse({
 			version: 1, clipStartSec: 0, clipEndSec: 1,
 			captionPreset: captionPresetSchema.parse({ visible: false }), transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: null, deletedRanges: [],
 		}),
 		source: { identity: "camera-clock", kind: "video", width: 160, height: 90 },
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: { backgroundImage: { state: "missing" } },
-		capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
 		targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
 	});
 	if (result.status === "invalid") throw new Error(result.error.code);
 	const target = result.plan.targets[0]!;
 	const original = target.scenes[0]!;
 	const bounds = [0, 0.033333, 0.066667, 0.1, 1];
-	const plan = { ...result.plan, targets: [{ ...target, effectiveMode: "auto" as const,
+	const plan = { ...result.plan, targets: [{ ...target,
 		scenes: bounds.slice(1).map((endSec, index) => ({
 			...original, id: `camera-${index}`, startSec: bounds[index]!, endSec,
 			layers: original.layers.map((layer) => ({ ...layer, id: `${layer.id}-${index}` })),
@@ -202,71 +257,6 @@ test("one-frame camera scenes preserve the continuous source clock", async () =>
 	expect(output.decoded.video.frames).toBe(30);
 	expect(output.decoded.video.durationSec).toBeCloseTo(1, 6);
 }, 30_000);
-
-test("analysis segment commands seek and decode a bounded low-resolution video without audio", async () => {
-	const directory = await mkdtemp(
-		join(tmpdir(), "narriflow-analysis-segment-"),
-	);
-	realMediaDirectories.push(directory);
-	const sourcePath = join(directory, "source.mp4");
-	const outputPath = join(directory, "segment.mp4");
-	const signal = new AbortController().signal;
-	const execute = (args: string[]) =>
-		productionWorkerProcessModule.execute({
-			command: "ffmpeg",
-			args,
-			signal,
-			deadlineMs: 5_000,
-		});
-	await execute([
-		"-y",
-		"-f",
-		"lavfi",
-		"-i",
-		"testsrc2=size=640x480:rate=10:duration=3",
-		"-f",
-		"lavfi",
-		"-i",
-		"sine=frequency=440:duration=3",
-		"-c:v",
-		"libx264",
-		"-preset",
-		"ultrafast",
-		"-pix_fmt",
-		"yuv420p",
-		"-c:a",
-		"aac",
-		sourcePath,
-	]);
-	await execute(
-		compileLayoutEvidenceSegmentCommand({
-			sourcePath,
-			outputPath,
-			startSec: 1,
-			durationSec: 0.5,
-		}),
-	);
-	await execute(compileOptionalMediaValidationCommand(outputPath, "video"));
-	const probe = await productionWorkerProcessModule.inspectMedia({
-		sourcePath: outputPath,
-		signal,
-		deadlineMs: 5_000,
-	});
-	expect(probe.height).toBe(360);
-	expect(probe.width).toBe(480);
-	expect(probe.durationSec).toBeCloseTo(0.5, 2);
-	expect(probe.hasVideo).toBe(true);
-	expect(probe.hasAudio).toBe(false);
-	const remote = compileLayoutEvidenceSegmentCommand({
-		sourcePath: "https://media.example/source.mp4",
-		outputPath,
-		startSec: 1,
-		durationSec: 0.5,
-	});
-	expect(remote.indexOf("-reconnect")).toBeLessThan(remote.indexOf("-i"));
-	expect(remote).toContain("429,500,502,503,504");
-	expect(remote).toContain("-rw_timeout");
-});
 
 function planInsertedScenes(
 	targets = [
@@ -293,7 +283,7 @@ function planInsertedScenes(
 			clipEndSec: 5,
 			captionPreset: captionPresetSchema.parse({}),
 			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: null,
 			deletedRanges: [],
 			censorSegments: [],
@@ -371,12 +361,8 @@ function planInsertedScenes(
 			],
 		}),
 		source: { identity: "source:key", kind: "video", ...source },
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: { backgroundImage: { state: "missing" } },
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-		},
 		targets,
 	});
 	if (result.status === "invalid") throw new Error(result.error.code);
@@ -397,8 +383,9 @@ function planFit(imageAvailable: boolean) {
 			captionPreset: captionPresetSchema.parse({}),
 			transcriptSlice: [],
 			studioEdits: studioEditsSchema.parse({
+				layout: { preferences: layoutPreferences("9:16", ["fit"]) },
 				background: {
-					mode: "image",
+					style: "image",
 					color: "#123456",
 					imageUrl: "https://example.com/background.jpg",
 				},
@@ -412,16 +399,12 @@ function planFit(imageAvailable: boolean) {
 			width: 1920,
 			height: 1080,
 		},
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: {
 			backgroundImage: imageAvailable
 				? { state: "available", ref: "background:image" }
 				: { state: "failed" },
 		},
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-		},
 		targets: [
 			{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
 		],
@@ -430,102 +413,10 @@ function planFit(imageAvailable: boolean) {
 	return result.plan;
 }
 
-function planAuto() {
-	const document = editorDocumentSchema.parse({
-		version: 1,
-		clipStartSec: 0,
-		clipEndSec: 5,
-		captionPreset: captionPresetSchema.parse({}),
-		transcriptSlice: [],
-		studioEdits: studioEditsSchema.parse({ framing: { mode: "auto" } }),
-		brollUrl: null,
-		deletedRanges: [],
-	});
-	const sourceIdentity = "source:key";
-	const analysis = clipAutoLayoutAnalysisSchema.parse({
-		version: 1,
-		engine: "shot-layout-v1",
-		sourceIdentity,
-		analyzedAtISO: "2026-08-26T00:00:00.000Z",
-		clipStartSec: 0,
-		clipEndSec: 5,
-		deletedRanges: [],
-		editedDurationSec: 5,
-		sourceWidth: 1920,
-		sourceHeight: 1080,
-		segments: [
-			{
-				startSec: 0,
-				endSec: 5,
-				layout: "two-up",
-				topCxNorm: 0.25,
-				bottomCxNorm: 0.75,
-				subjects: [
-					{ id: "left", cxNorm: 0.25, cyNorm: 0.5, zoom: 1 },
-					{ id: "right", cxNorm: 0.75, cyNorm: 0.5, zoom: 1 },
-				],
-			},
-		],
-		noSplitSegments: [
-			{
-				startSec: 0,
-				endSec: 5,
-				layout: "single",
-				cxNorm: 0.5,
-				subjects: [
-					{ id: "left", cxNorm: 0.25, cyNorm: 0.5, zoom: 1 },
-					{ id: "right", cxNorm: 0.75, cyNorm: 0.5, zoom: 1 },
-				],
-			},
-		],
-		shotCount: 1,
-		soloShotCount: 0,
-		multiShotCount: 1,
-		twoUpSegmentCount: 1,
-		speakerCount: 2,
-		mappedSpeakerCount: 2,
-	});
-	const result = planClipComposition({
-		document,
-		source: {
-			identity: sourceIdentity,
-			kind: "video",
-			width: 1920,
-			height: 1080,
-		},
-		evidence: {
-			automaticLayout: {
-				state: "available",
-				value: {
-					sourceIdentity,
-					inputFingerprint: automaticLayoutInputFingerprint({
-						sourceIdentity,
-						clipStartSec: 0,
-						clipEndSec: 5,
-						deletedRanges: [],
-						engineVersion: "shot-layout-v1",
-					}),
-					engineVersion: "shot-layout-v1",
-					analysis,
-				},
-			},
-		},
-		assets: { backgroundImage: { state: "missing" } },
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-		},
-		targets: [
-			{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
-		],
-	});
-	if (result.status === "invalid") throw new Error(result.error.code);
-	return result.plan;
-}
-
+/** Two speakers far apart on a 9:16 target: AI picks Split. */
 function planSplit() {
 	const sourceIdentity = "source:key";
-	const engineVersion = "explicit-split-v1";
+	const source = { width: 1920, height: 1080 };
 	const result = planClipComposition({
 		document: editorDocumentSchema.parse({
 			version: 1,
@@ -533,125 +424,104 @@ function planSplit() {
 			clipEndSec: 5,
 			captionPreset: captionPresetSchema.parse({}),
 			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "split" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: null,
 			deletedRanges: [],
 		}),
-		source: {
-			identity: sourceIdentity,
-			kind: "video",
-			width: 1920,
-			height: 1080,
-		},
+		source: { identity: sourceIdentity, kind: "video", ...source },
 		evidence: {
-			automaticLayout: { state: "missing" },
-			splitLayout: {
-				state: "available",
-				value: {
-					sourceIdentity,
-					inputFingerprint: splitLayoutInputFingerprint({
-						sourceIdentity,
-						clipStartSec: 0,
-						clipEndSec: 5,
-						deletedRanges: [],
-						engineVersion,
-					}),
-					engineVersion,
-					source: "explicit-detector",
-					segments: [
-						{
-							startSec: 0,
-							endSec: 5,
-							layout: "two-up",
-							topCxNorm: 0.25,
-							bottomCxNorm: 0.75,
-						},
-					],
-					fallbackSegments: [
-						{ startSec: 0, endSec: 5, layout: "single", cxNorm: 0.5 },
-					],
-				},
-			},
-		},
-		assets: { backgroundImage: { state: "missing" } },
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-			explicitSplitLayout: true,
-			splitEngineVersion: engineVersion,
-		},
-		targets: [
-			{ id: "variant-1", aspectRatio: "4:5", width: 1080, height: 1350 },
-		],
-	});
-	if (result.status === "invalid") throw new Error(result.error.code);
-	return result.plan;
-}
-
-function planScreen() {
-	const sourceIdentity = "source:key";
-	const engineVersion = "screen-layout-v1";
-	const result = planClipComposition({
-		document: editorDocumentSchema.parse({
-			version: 1,
-			clipStartSec: 0,
-			clipEndSec: 5,
-			captionPreset: captionPresetSchema.parse({}),
-			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "screen" } }),
-			brollUrl: null,
-			deletedRanges: [],
-		}),
-		source: {
-			identity: sourceIdentity,
-			kind: "video",
-			width: 1920,
-			height: 1080,
-		},
-		evidence: {
-			automaticLayout: { state: "missing" },
-			screenLayout: {
-				state: "available",
-				value: {
-					sourceIdentity,
-					inputFingerprint: screenLayoutInputFingerprint({
-						sourceIdentity,
-						clipStartSec: 0,
-						clipEndSec: 5,
-						deletedRanges: [],
-						engineVersion,
-					}),
-					engineVersion,
-					source: "durable-pip",
-					pictureInPicture: {
-						state: "confirmed",
-						rect: { x: 0.72, y: 0.68, width: 0.2, height: 0.22 },
+			layout: layoutEvidence({
+				sourceIdentity,
+				clipEndSec: 5,
+				source,
+				scenes: [
+					{
+						startSec: 0,
+						endSec: 5,
+						subjects: [
+							{ id: "left", cx: 0.25 },
+							{ id: "right", cx: 0.75 },
+						],
 					},
-					faceBand: { state: "unavailable" },
-				},
-			},
+				],
+			}),
 		},
 		assets: { backgroundImage: { state: "missing" } },
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-			screenLayout: true,
-			screenEngineVersion: engineVersion,
-		},
 		targets: [
-			{ id: "variant-1", aspectRatio: "4:5", width: 1080, height: 1350 },
+			{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
 		],
 	});
 	if (result.status === "invalid") throw new Error(result.error.code);
 	return result.plan;
 }
 
+/** A static screen recording with a facecam inset: AI picks ScreenShare. */
+function planScreenShare() {
+	const sourceIdentity = "source:key";
+	const source = { width: 1920, height: 1080 };
+	const result = planClipComposition({
+		document: editorDocumentSchema.parse({
+			version: 1,
+			clipStartSec: 0,
+			clipEndSec: 5,
+			captionPreset: captionPresetSchema.parse({}),
+			transcriptSlice: [],
+			studioEdits: studioEditsSchema.parse({
+				layout: {
+					preferences: layoutPreferences("9:16", ["fill", "fit", "screenshare"]),
+				},
+			}),
+			brollUrl: null,
+			deletedRanges: [],
+		}),
+		source: { identity: sourceIdentity, kind: "video", ...source },
+		evidence: {
+			layout: layoutEvidence({
+				sourceIdentity,
+				clipEndSec: 5,
+				source,
+				facecam: FACECAM_RECT,
+				contentMotion: "static",
+				scenes: [
+					{
+						startSec: 0,
+						endSec: 5,
+						content: "graphics",
+						facecam: true,
+						subjects: [{ id: "host", cx: 0.82, cy: 0.79, h: 0.1 }],
+					},
+				],
+			}),
+		},
+		assets: { backgroundImage: { state: "missing" } },
+		targets: [
+			{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
+		],
+	});
+	if (result.status === "invalid") throw new Error(result.error.code);
+	return result.plan;
+}
+
+/**
+ * A 1 s clip in three evidence scenes, four speakers in each. The middle
+ * scene (0.25–0.75 s) is pinned to `kind`; AI fills the others from `layouts`.
+ */
 function planSceneLayout(
-	preset: SceneLayoutPreset | null,
-	background: "off" | "color" | "image" = "off",
+	kind: LayoutKind | null,
+	background: "none" | "color" | "image" | "blur" = "none",
+	options: {
+		layouts?: LayoutKind[];
+		tiles?: Partial<Record<LayoutKind, { cornerPct: number; paddingPct: number }>>;
+	} = {},
 ) {
 	const sourceIdentity = "source:scene-layout";
-	const screenEngineVersion = "screen-layout-v1";
+	const source = { width: 320, height: 180 };
+	const speakers = [
+		{ id: "one", cx: 0.14 },
+		{ id: "two", cx: 0.38 },
+		{ id: "three", cx: 0.62 },
+		{ id: "four", cx: 0.86 },
+	];
 	const document = editorDocumentSchema.parse({
 		version: 1,
 		clipStartSec: 0,
@@ -659,160 +529,52 @@ function planSceneLayout(
 		captionPreset: captionPresetSchema.parse({ visible: false }),
 		transcriptSlice: [],
 		studioEdits: studioEditsSchema.parse({
-			framing: { mode: "center" },
-			background:
-				background === "image"
-					? {
-							mode: "image",
-							color: "#123456",
-							imageUrl: "https://example.com/background.jpg",
-						}
-					: background === "color"
-						? { mode: "color", color: "#123456" }
-						: { mode: "off" },
-			sceneLayouts: preset
-				? [
-						{
-							id: `layout-${preset}`,
-							aspectRatio: "9:16",
-							startSec: 0.25,
-							endSec: 0.75,
-							preset,
-						},
-					]
-				: [],
+			background: {
+				style: background,
+				color: background === "none" ? null : "#123456",
+				imageUrl:
+					background === "image" ? "https://example.com/background.jpg" : null,
+				tiles: options.tiles ?? {},
+			},
+			layout: {
+				preferences: layoutPreferences("9:16", options.layouts ?? ["fill"]),
+				scenes: kind
+					? [
+							{
+								id: `layout-${kind}`,
+								aspectRatio: "9:16",
+								startSec: 0.25,
+								endSec: 0.75,
+								layout: kind,
+							},
+						]
+					: [],
+			},
 		}),
 		brollUrl: null,
 		deletedRanges: [],
 	});
-	const analysis = clipAutoLayoutAnalysisSchema.parse({
-		version: 1,
-		engine: "shot-layout-v1",
-		sourceIdentity,
-		analyzedAtISO: "2026-09-13T00:00:00.000Z",
-		clipStartSec: 0,
-		clipEndSec: 1,
-		deletedRanges: [],
-		editedDurationSec: 1,
-		sourceWidth: 320,
-		sourceHeight: 180,
-		segments: [
-			{
-				startSec: 0,
-				endSec: 0.5,
-				layout: "two-up",
-				topCxNorm: 0.28,
-				bottomCxNorm: 0.72,
-				subjects: [
-					{ id: "one", cxNorm: 0.14, cyNorm: 0.5, zoom: 1 },
-					{ id: "two", cxNorm: 0.38, cyNorm: 0.5, zoom: 1 },
-					{ id: "three", cxNorm: 0.62, cyNorm: 0.5, zoom: 1 },
-					{ id: "four", cxNorm: 0.86, cyNorm: 0.5, zoom: 1 },
-				],
-			},
-			{
-				startSec: 0.5,
-				endSec: 1,
-				layout: "two-up",
-				topCxNorm: 0.32,
-				bottomCxNorm: 0.68,
-				subjects: [
-					{ id: "one", cxNorm: 0.16, cyNorm: 0.5, zoom: 1 },
-					{ id: "two", cxNorm: 0.39, cyNorm: 0.5, zoom: 1 },
-					{ id: "three", cxNorm: 0.61, cyNorm: 0.5, zoom: 1 },
-					{ id: "four", cxNorm: 0.84, cyNorm: 0.5, zoom: 1 },
-				],
-			},
-		],
-		noSplitSegments: [
-			{
-				startSec: 0,
-				endSec: 0.5,
-				layout: "single",
-				cxNorm: 0.72,
-				subjects: [
-					{ id: "one", cxNorm: 0.14, cyNorm: 0.5, zoom: 1 },
-					{ id: "two", cxNorm: 0.38, cyNorm: 0.5, zoom: 1 },
-					{ id: "three", cxNorm: 0.62, cyNorm: 0.5, zoom: 1 },
-					{ id: "four", cxNorm: 0.86, cyNorm: 0.5, zoom: 1 },
-				],
-			},
-			{
-				startSec: 0.5,
-				endSec: 1,
-				layout: "single",
-				cxNorm: 0.68,
-				subjects: [
-					{ id: "one", cxNorm: 0.16, cyNorm: 0.5, zoom: 1 },
-					{ id: "two", cxNorm: 0.39, cyNorm: 0.5, zoom: 1 },
-					{ id: "three", cxNorm: 0.61, cyNorm: 0.5, zoom: 1 },
-					{ id: "four", cxNorm: 0.84, cyNorm: 0.5, zoom: 1 },
-				],
-			},
-		],
-		shotCount: 2,
-		soloShotCount: 0,
-		multiShotCount: 2,
-		twoUpSegmentCount: 2,
-		speakerCount: 4,
-		mappedSpeakerCount: 4,
-	});
 	const result = planClipComposition({
 		document,
-		source: {
-			identity: sourceIdentity,
-			kind: "video",
-			width: 320,
-			height: 180,
-		},
+		source: { identity: sourceIdentity, kind: "video", ...source },
 		evidence: {
-			automaticLayout: {
-				state: "available",
-				value: {
-					sourceIdentity,
-					inputFingerprint: automaticLayoutInputFingerprint({
-						sourceIdentity,
-						clipStartSec: 0,
-						clipEndSec: 1,
-						deletedRanges: [],
-						engineVersion: "shot-layout-v1",
-					}),
-					engineVersion: "shot-layout-v1",
-					analysis,
-				},
-			},
-			screenLayout: {
-				state: "available",
-				value: {
-					sourceIdentity,
-					inputFingerprint: screenLayoutInputFingerprint({
-						sourceIdentity,
-						clipStartSec: 0,
-						clipEndSec: 1,
-						deletedRanges: [],
-						engineVersion: screenEngineVersion,
-					}),
-					engineVersion: screenEngineVersion,
-					source: "durable-pip",
-					pictureInPicture: {
-						state: "confirmed",
-						rect: { x: 0.72, y: 0.68, width: 0.2, height: 0.22 },
-					},
-					faceBand: { state: "unavailable" },
-				},
-			},
+			layout: layoutEvidence({
+				sourceIdentity,
+				clipEndSec: 1,
+				source,
+				facecam: FACECAM_RECT,
+				scenes: [
+					{ startSec: 0, endSec: 0.25, subjects: speakers },
+					{ startSec: 0.25, endSec: 0.75, subjects: speakers },
+					{ startSec: 0.75, endSec: 1, subjects: speakers },
+				],
+			}),
 		},
 		assets: {
 			backgroundImage:
 				background === "image"
 					? { state: "available", ref: "background:scene-layout" }
 					: { state: "missing" },
-		},
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-			screenLayout: true,
-			screenEngineVersion,
 		},
 		targets: [
 			{ id: "scene-layout", aspectRatio: "9:16", width: 180, height: 320 },
@@ -830,7 +592,7 @@ function planBroll() {
 			clipEndSec: 5,
 			captionPreset: captionPresetSchema.parse({}),
 			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: "https://example.com/cutaway.mp4",
 			deletedRanges: [],
 		}),
@@ -840,7 +602,7 @@ function planBroll() {
 			width: 1920,
 			height: 1080,
 		},
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: {
 			backgroundImage: { state: "missing" },
 			broll: {
@@ -849,10 +611,6 @@ function planBroll() {
 					{ id: "cutaway", ref: "broll:cutaway", startSec: 1.5, endSec: 4 },
 				],
 			},
-		},
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
 		},
 		targets: [
 			{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
@@ -870,7 +628,7 @@ function planBrollWithInsertions(anchors = [2.5]) {
 			clipEndSec: 5,
 			captionPreset: captionPresetSchema.parse({ visible: false }),
 			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: "https://example.com/cutaway.mp4",
 			deletedRanges: [],
 			sceneBlocks: anchors.map((anchorSec, index) => ({
@@ -900,7 +658,7 @@ function planBrollWithInsertions(anchors = [2.5]) {
 			],
 		}),
 		source: { identity: "source:key", kind: "video", width: 160, height: 90 },
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: {
 			backgroundImage: { state: "missing" },
 			broll: {
@@ -909,10 +667,6 @@ function planBrollWithInsertions(anchors = [2.5]) {
 					{ id: "cutaway", ref: "broll:cutaway", startSec: 1.5, endSec: 4 },
 				],
 			},
-		},
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
 		},
 		targets: [
 			{ id: "inserted-broll", aspectRatio: "16:9", width: 160, height: 90 },
@@ -958,7 +712,6 @@ function planVisualStack(
 					]
 				: [],
 			studioEdits: studioEditsSchema.parse({
-				framing: { mode: "center" },
 				textLayers: input.noText ? [] : [{ id: "hook", text: "It's 50%", startSec: 1, endSec: 4 }],
 				transition: {
 					type: input.transitionType ?? "dip-white",
@@ -974,7 +727,7 @@ function planVisualStack(
 			width: 1920,
 			height: 1080,
 		},
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: {
 			backgroundImage: { state: "missing" },
 			logo: {
@@ -988,10 +741,6 @@ function planVisualStack(
 					center: input.logoCenter ?? null,
 				},
 			},
-		},
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
 		},
 		targets: [
 			{
@@ -1018,19 +767,14 @@ function planTransitionOnly(
 			captionPreset: captionPresetSchema.parse({ visible: false }),
 			transcriptSlice: [],
 			studioEdits: studioEditsSchema.parse({
-				framing: { mode: "center" },
 				transition: { type, durationSec: 0.3 },
 			}),
 			brollUrl: null,
 			deletedRanges: [],
 		}),
 		source: { identity: "source:key", kind: "video", width: 320, height: 180 },
-		evidence: { automaticLayout: { state: "missing" } },
+		evidence: { layout: null },
 		assets: { backgroundImage: { state: "missing" } },
-		capabilities: {
-			automaticSpeakerLayout: true,
-			automaticSpeakerEngineVersion: "shot-layout-v1",
-		},
 		targets: [{ id: "smoke", aspectRatio: "16:9", width: 320, height: 180 }],
 	});
 	if (result.status === "invalid") throw new Error(result.error.code);
@@ -1094,7 +838,6 @@ describe("composition FFmpeg adapter", () => {
 				captionPreset: captionPresetSchema.parse({ visible: false }),
 				transcriptSlice: [],
 				studioEdits: studioEditsSchema.parse({
-					framing: { mode: "center" },
 					transition: { type: "wipe-left", durationSec: 0.25 },
 				}),
 				brollUrl: null,
@@ -1106,12 +849,8 @@ describe("composition FFmpeg adapter", () => {
 				width: 320,
 				height: 180,
 			},
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [
 				{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 },
 				{ id: "square", aspectRatio: "1:1", width: 120, height: 120 },
@@ -1178,17 +917,13 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 5,
 				captionPreset: captionPresetSchema.parse({ highlightColor: "#12AB34" }),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 			}),
 			source: { identity: "audio:key", kind: "audio", width: 0, height: 0 },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [
 				{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
 			],
@@ -1212,7 +947,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 5,
 				captionPreset: captionPresetSchema.parse({}),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 				censorSegments: [],
@@ -1230,12 +965,8 @@ describe("composition FFmpeg adapter", () => {
 				],
 			}),
 			source: { identity: "audio:key", kind: "audio", width: 0, height: 0 },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [
 				{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
 			],
@@ -1289,7 +1020,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 30.002,
 				captionPreset: captionPresetSchema.parse({}),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 			}),
@@ -1301,12 +1032,8 @@ describe("composition FFmpeg adapter", () => {
 		const result = planClipComposition({
 			document,
 			source: { identity: "source:defaults", kind: "video", width: 1920, height: 1080 },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 }],
 		});
 		if (result.status === "invalid") throw new Error(result.error.code);
@@ -1463,7 +1190,7 @@ describe("composition FFmpeg adapter", () => {
 					index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 1, endSec: 1.5,
 					text: "Fuck!", confidence: 0.98, words: [word],
 				}],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 				censorSegments: [
@@ -1482,12 +1209,8 @@ describe("composition FFmpeg adapter", () => {
 				],
 			}),
 			source: { identity: "source:key", kind: "video", width: 1920, height: 1080, hasAudio: true },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 }],
 		});
 		if (planned.status === "invalid") throw new Error(planned.error.code);
@@ -1847,7 +1570,7 @@ describe("composition FFmpeg adapter", () => {
 			}),
 		).toThrow("unsupported_composition_motion_version");
 	});
-	test("compiles the Center plan's exact crop without choosing geometry", () => {
+	test("compiles an unanalysed clip's Fill crop without choosing geometry", () => {
 		expect(
 			compileCompositionPlanVideo({
 				plan: planCenter(),
@@ -1910,43 +1633,6 @@ describe("composition FFmpeg adapter", () => {
 		).toThrow("invalid_clip_composition_source_crop");
 	});
 
-	test("rejects a non-centered Center crop instead of letting FFmpeg choose", () => {
-		const plan = planCenter();
-		const target = plan.targets[0]!;
-		const scene = target.scenes[0]!;
-		const layer = scene.layers[0]!;
-		const invalid = {
-			...plan,
-			targets: [
-				{
-					...target,
-					scenes: [
-						{
-							...scene,
-							layers: [
-								{
-									...layer,
-									sourceCrop: {
-										...layer.sourceCrop,
-										x: layer.sourceCrop.x - 1,
-									},
-								},
-							],
-						},
-					],
-				},
-			],
-		};
-		expect(() =>
-			compileCompositionPlanVideo({
-				plan: invalid,
-				targetId: "variant-1",
-				videoInputLabel: "[0:v]",
-				outputLabel: "[outv]",
-			}),
-		).toThrow("unsupported_clip_composition_center_crop");
-	});
-
 	test("the production single-output builder rejects an unknown plan before FFmpeg starts", () => {
 		expect(() =>
 			compileClipCompositionCommand({
@@ -1998,9 +1684,12 @@ describe("composition FFmpeg adapter", () => {
 			brollInputs: [],
 			sceneInputs: [],
 			filterParts: [
-				"[1:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30[composition_bg]",
-				"[0:v]crop=1920:1080:0:0,scale=1080:608,setsar=1[composition_source]",
-				"[composition_bg][composition_source]overlay=0:656,format=yuv420p[outv]",
+				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
+				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
+				"[1:v]loop=loop=-1:size=1:start=0,trim=duration=5.000,setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30[composition_scene_0_base]",
+				"[composition_scene_0_trim]crop=1918:1080:1:0,scale=1080:608[composition_scene_0_layer_0]",
+				"[composition_scene_0_base][composition_scene_0_layer_0]overlay=0:656:shortest=1:format=auto,setsar=1,format=yuv420p[composition_scene_0]",
+				"[composition_scene_0]format=yuv420p[outv]",
 			],
 		});
 		expect(fallback).toEqual({
@@ -2008,12 +1697,15 @@ describe("composition FFmpeg adapter", () => {
 			brollInputs: [],
 			sceneInputs: [],
 			filterParts: [
-				"[0:v]crop=1920:1080:0:0,scale=1080:608,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[outv]",
+				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
+				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
+				"[composition_scene_0_trim]crop=1918:1080:1:0,scale=1080:608,setsar=1,pad=1080:1920:0:656:color=0x123456,format=yuv420p[composition_scene_0]",
+				"[composition_scene_0]format=yuv420p[outv]",
 			],
 		});
 	});
 
-	test("renders timed Fit backgrounds and Inset geometry through real FFmpeg", async () => {
+	test("renders timed Fit backgrounds and padded tiles through real FFmpeg", async () => {
 		const cases = [
 			{
 				label: "fit color",
@@ -2025,7 +1717,13 @@ describe("composition FFmpeg adapter", () => {
 				plan: planSceneLayout("fit", "image"),
 				image: true,
 			},
-			{ label: "inset", plan: planSceneLayout("inset"), image: false },
+			{
+				label: "padded four",
+				plan: planSceneLayout("four", "color", {
+					tiles: { four: { cornerPct: 0, paddingPct: 5 } },
+				}),
+				image: false,
+			},
 		];
 
 		for (const renderCase of cases) {
@@ -2045,7 +1743,7 @@ describe("composition FFmpeg adapter", () => {
 				expect(graph).toContain("color=0x123456");
 			} else if (renderCase.label === "fit image") {
 				expect(graph).toContain(
-					"[composition_scene_1_background_src]loop=loop=-1:size=1:start=0,trim=duration=0.500",
+					"[1:v]loop=loop=-1:size=1:start=0,trim=duration=0.500",
 				);
 			} else {
 				expect(graph).toContain("overlay=");
@@ -2087,23 +1785,9 @@ describe("composition FFmpeg adapter", () => {
 	}, 30_000);
 
 	test("renders a blurred source backdrop behind Fit through real FFmpeg", async () => {
-		const planned = planSceneLayout("fit", "image");
-		const target = planned.targets[0]!;
+		const plan = planSceneLayout("fit", "blur");
+		const target = plan.targets[0]!;
 		const sigmaPx = compositionBackgroundBlurSigmaPx(30, target.canvas);
-		const plan = {
-			...planned,
-			targets: [
-				{
-					...target,
-					scenes: target.scenes.map((scene) => ({
-						...scene,
-						layers: scene.layers.map((layer) =>
-							layer.kind === "background" ? { ...layer, blur: { sigmaPx } } : layer,
-						),
-					})),
-				},
-			],
-		};
 		const fitScene = plan.targets[0]!.scenes.find((scene) =>
 			scene.layers.some((layer) => layer.kind === "background"),
 		)!;
@@ -2119,7 +1803,7 @@ describe("composition FFmpeg adapter", () => {
 			outputLabel: "[outv]",
 			fps: 24,
 		});
-		// Blur replaces the image and colour fill, so no image input is needed.
+		// The blurred source is the fill, so no image input is needed.
 		expect(compiled.backgroundImageInputRequired).toBe(false);
 		const graph = compiled.filterParts.join(";");
 		expect(graph).toContain(
@@ -2179,40 +1863,35 @@ describe("composition FFmpeg adapter", () => {
 		expect(Math.max(...steps)).toBeLessThan(40);
 	}, 30_000);
 
-	test("renders masked circles, rounded corners, and three/four-layer templates", async () => {
+	test("renders rounded corners and every multi-tile layout through real FFmpeg", async () => {
 		const cases: Array<{
-			preset: SceneLayoutPreset;
+			kind: LayoutKind;
 			expectedSourceLayers: number;
-			inspectPixels: "circle" | "rounded" | null;
+			inspectRounded: boolean;
 		}> = [
-			{
-				preset: "screen-top-circle",
-				expectedSourceLayers: 2,
-				inspectPixels: "circle",
-			},
-			{
-				preset: "screen-top-two-circle",
-				expectedSourceLayers: 3,
-				inspectPixels: null,
-			},
-			{ preset: "three-top", expectedSourceLayers: 3, inspectPixels: null },
-			{
-				preset: "four-grid-padded",
-				expectedSourceLayers: 4,
-				inspectPixels: "rounded",
-			},
+			{ kind: "split", expectedSourceLayers: 2, inspectRounded: false },
+			{ kind: "three", expectedSourceLayers: 3, inspectRounded: false },
+			{ kind: "four", expectedSourceLayers: 4, inspectRounded: true },
+			{ kind: "screenshare", expectedSourceLayers: 2, inspectRounded: false },
+			{ kind: "gameplay", expectedSourceLayers: 2, inspectRounded: false },
 		];
 
 		for (const renderCase of cases) {
-			const plan = planSceneLayout(renderCase.preset, "color");
+			const plan = planSceneLayout(renderCase.kind, "color", {
+				tiles: renderCase.inspectRounded
+					? { four: { cornerPct: 30, paddingPct: 4 } }
+					: {},
+			});
 			const target = plan.targets[0]!;
 			const selectedScene = target.scenes.find(
-				(scene) => scene.layoutSelection?.preset === renderCase.preset,
+				(scene) =>
+					scene.layout?.kind === renderCase.kind &&
+					scene.layout.source === "manual",
 			)!;
 			const sourceLayers = selectedScene.layers.filter(
 				(layer) => layer.kind === "source-video",
 			);
-			expect(sourceLayers, renderCase.preset).toHaveLength(
+			expect(sourceLayers, renderCase.kind).toHaveLength(
 				renderCase.expectedSourceLayers,
 			);
 			const compiled = compileCompositionPlanVideo({
@@ -2249,10 +1928,10 @@ describe("composition FFmpeg adapter", () => {
 				new Response(process.stderr).text(),
 				new Response(process.stdout).arrayBuffer(),
 			]);
-			expect(await process.exited, `${renderCase.preset}: ${stderr}`).toBe(0);
-			expect(buffer.byteLength, renderCase.preset).toBe(180 * 320 * 3 * 24);
+			expect(await process.exited, `${renderCase.kind}: ${stderr}`).toBe(0);
+			expect(buffer.byteLength, renderCase.kind).toBe(180 * 320 * 3 * 24);
 
-			if (renderCase.inspectPixels) {
+			if (renderCase.inspectRounded) {
 				const bytes = new Uint8Array(buffer);
 				const pixel = (x: number, y: number) => {
 					const frameOffset = 12 * 180 * 320 * 3;
@@ -2273,48 +1952,31 @@ describe("composition FFmpeg adapter", () => {
 					blue >= 70 &&
 					blue <= 105;
 				const maskedLayers = sourceLayers.filter((layer) => layer.mask);
-				if (renderCase.inspectPixels === "circle") {
-					const circle = maskedLayers.find(
-						(layer) => layer.mask?.kind === "circle",
-					)!;
-					expect(circle.destination.width).toBe(circle.destination.height);
+				expect(maskedLayers).toHaveLength(4);
+				for (const layer of maskedLayers) {
 					expect(
 						isSourceRed(
 							pixel(
-								circle.destination.x + circle.destination.width / 2,
-								circle.destination.y + circle.destination.height / 2,
+								layer.destination.x + layer.destination.width / 2,
+								layer.destination.y + layer.destination.height / 2,
 							),
 						),
 					).toBe(true);
 					expect(
 						isPlannedBackground(
-							pixel(circle.destination.x + 1, circle.destination.y + 1),
+							pixel(layer.destination.x + 1, layer.destination.y + 1),
 						),
 					).toBe(true);
-				} else {
-					expect(maskedLayers).toHaveLength(4);
-					for (const layer of maskedLayers) {
-						expect(
-							isSourceRed(
-								pixel(
-									layer.destination.x + layer.destination.width / 2,
-									layer.destination.y + layer.destination.height / 2,
-								),
-							),
-						).toBe(true);
-						expect(
-							isPlannedBackground(
-								pixel(layer.destination.x + 1, layer.destination.y + 1),
-							),
-						).toBe(true);
-					}
 				}
 			}
 		}
 	}, 30_000);
 
-	test("accepts planner scene boundaries under clip-wide Center and Fit modes", () => {
-		const plans = [planSceneLayout(null), planSceneLayout(null, "color")].map(
+	test("accepts planner scene boundaries under clip-wide Fill and Fit", () => {
+		const plans = [
+			planSceneLayout(null),
+			planSceneLayout(null, "color", { layouts: ["fit"] }),
+		].map(
 			(plan) => {
 				const target = plan.targets[0]!;
 				const scene = target.scenes[0]!;
@@ -2345,10 +2007,10 @@ describe("composition FFmpeg adapter", () => {
 		}
 	});
 
-	test("compiles Auto scenes from exact planned crops and destinations", () => {
+	test("compiles Split scenes from exact planned crops and destinations", () => {
 		expect(
 			compileCompositionPlanVideo({
-				plan: planAuto(),
+				plan: planSplit(),
 				targetId: "variant-1",
 				videoInputLabel: "[0:v]",
 				outputLabel: "[outv]",
@@ -2361,37 +2023,18 @@ describe("composition FFmpeg adapter", () => {
 				"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
 				"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 				"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
-				"[composition_scene_0_layer_0_src]crop=1215:1080:0:0,scale=1080:960[composition_scene_0_layer_0]",
-				"[composition_scene_0_layer_1_src]crop=1215:1080:705:0,scale=1080:960[composition_scene_0_layer_1]",
+				"[composition_scene_0_layer_0_src]crop=935:831:13:191,scale=1080:960[composition_scene_0_layer_0]",
+				"[composition_scene_0_layer_1_src]crop=935:831:973:191,scale=1080:960[composition_scene_0_layer_1]",
 				"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 				"[composition_scene_0]format=yuv420p[outv]",
 			],
 		});
 	});
 
-	test("compiles explicit Split with the planner's encodable 4:5 partition", () => {
-		const compiled = compileCompositionPlanVideo({
-			plan: planSplit(),
-			targetId: "variant-1",
-			videoInputLabel: "[0:v]",
-			outputLabel: "[outv]",
-		});
-
-		expect(compiled.filterParts).toContain(
-			"[composition_scene_0_layer_0_src]crop=1725:1080:0:0,scale=1080:676[composition_scene_0_layer_0]",
-		);
-		expect(compiled.filterParts).toContain(
-			"[composition_scene_0_layer_1_src]crop=1731:1080:189:0,scale=1080:674[composition_scene_0_layer_1]",
-		);
-		expect(compiled.filterParts).toContain(
-			"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
-		);
-	});
-
-	test("compiles Screen from planned contain and PiP geometry", () => {
+	test("compiles ScreenShare from planned facecam geometry", () => {
 		expect(
 			compileCompositionPlanVideo({
-				plan: planScreen(),
+				plan: planScreenShare(),
 				targetId: "variant-1",
 				videoInputLabel: "[0:v]",
 				outputLabel: "[outv]",
@@ -2400,51 +2043,11 @@ describe("composition FFmpeg adapter", () => {
 			"[0:v]setpts=PTS-STARTPTS,settb=AVTB[composition_source_clock]",
 			"[composition_source_clock]trim=start=0.000000:end=5.000000,setpts=PTS-STARTPTS[composition_scene_0_trim]",
 			"[composition_scene_0_trim]split=2[composition_scene_0_layer_0_src][composition_scene_0_layer_1_src]",
-			"[composition_scene_0_layer_0_src]scale=1080:676:force_original_aspect_ratio=decrease,pad=1080:676:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[composition_scene_0_layer_0]",
-			"[composition_scene_0_layer_1_src]crop=445:278:1352:714,scale=1080:674[composition_scene_0_layer_1]",
+			"[composition_scene_0_layer_0_src]crop=268:238:1440:734,scale=1080:960[composition_scene_0_layer_0]",
+			"[composition_scene_0_layer_1_src]crop=1215:1080:353:0,scale=1080:960[composition_scene_0_layer_1]",
 			"[composition_scene_0_layer_0][composition_scene_0_layer_1]vstack=inputs=2,setsar=1,format=yuv420p[composition_scene_0]",
 			"[composition_scene_0]format=yuv420p[outv]",
 		]);
-	});
-
-	test("keeps a rotated manual layer centered on its planned destination", () => {
-		const plan = planAuto();
-		const target = plan.targets[0]!;
-		const scene = target.scenes[0]!;
-		const layer = scene.layers[0]!;
-		const rotated = {
-			...plan,
-			targets: [
-				{
-					...target,
-					scenes: [
-						{
-							...scene,
-							layers: [
-								{
-									...layer,
-									destination: { x: 108, y: 200, width: 864, height: 720 },
-									rotationDeg: 15,
-								},
-							],
-						},
-					],
-				},
-			],
-		};
-
-		const compiled = compileCompositionPlanVideo({
-			plan: rotated,
-			targetId: "variant-1",
-			videoInputLabel: "[0:v]",
-			outputLabel: "[outv]",
-		}).filterParts.join(";");
-		expect(compiled).toContain(
-			"rotate=15.000*PI/180:ow=rotw(iw):oh=roth(ih):c=black@0",
-		);
-		expect(compiled).toContain(
-			"overlay=108+(864-overlay_w)/2:200+(720-overlay_h)/2",
-		);
 	});
 
 	test("maps B-roll inputs from planned windows while compiling the unchanged base geometry", () => {
@@ -2486,7 +2089,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 6,
 				captionPreset: captionPresetSchema.parse({ visible: false }),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: "https://example.com/cutaway.mp4",
 				deletedRanges: [],
 				sceneBlocks: [
@@ -2507,7 +2110,7 @@ describe("composition FFmpeg adapter", () => {
 				],
 			}),
 			source: { identity: "source:key", kind: "video", width: 1920, height: 1080 },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: {
 				backgroundImage: { state: "missing" },
 				broll: {
@@ -2517,10 +2120,6 @@ describe("composition FFmpeg adapter", () => {
 						{ id: "second", ref: "broll:cutaway", startSec: 3, endSec: 4 },
 					],
 				},
-			},
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
 			},
 			targets: [
 				{ id: "variant-1", aspectRatio: "9:16", width: 1080, height: 1920 },
@@ -2795,7 +2394,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 4,
 				captionPreset: captionPresetSchema.parse({ visible: false }),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 				sceneBlocks: [
@@ -2832,12 +2431,8 @@ describe("composition FFmpeg adapter", () => {
 				width: 160,
 				height: 90,
 			},
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [
 				{ id: "delayed-scene", aspectRatio: "16:9", width: 160, height: 90 },
 			],
@@ -2933,36 +2528,18 @@ describe("composition FFmpeg adapter", () => {
 		);
 	}, 30_000);
 
-	test("bounds source-fragment compilation at 64 Automatic scenes and four targets", () => {
+	test("bounds source-fragment compilation at 64 AI scenes and four targets", () => {
 		const sourceIdentity = "source:max-inserted-scenes";
-		const segments = Array.from({ length: 64 }, (_, index) => ({
-			startSec: index,
-			endSec: index + 1,
-			layout: "single" as const,
-			cxNorm: index % 2 === 0 ? 0.3 : 0.7,
-			cyNorm: 0.5,
-			zoom: 1,
-			subjects: [],
-		}));
-		const analysis = clipAutoLayoutAnalysisSchema.parse({
-			version: 1,
-			engine: "shot-layout-v1",
+		const source = { width: 1920, height: 1080 };
+		const evidence = layoutEvidence({
 			sourceIdentity,
-			analyzedAtISO: "2026-10-04T00:00:00.000Z",
-			clipStartSec: 0,
 			clipEndSec: 64,
-			deletedRanges: [],
-			editedDurationSec: 64,
-			sourceWidth: 1920,
-			sourceHeight: 1080,
-			segments,
-			noSplitSegments: segments,
-			shotCount: 64,
-			soloShotCount: 64,
-			multiShotCount: 0,
-			twoUpSegmentCount: 0,
-			speakerCount: 1,
-			mappedSpeakerCount: 1,
+			source,
+			scenes: Array.from({ length: 64 }, (_, index) => ({
+				startSec: index,
+				endSec: index + 1,
+				subjects: [{ id: "speaker", cx: index % 2 === 0 ? 0.3 : 0.7 }],
+			})),
 		});
 		const document = editorDocumentSchema.parse({
 			version: 1,
@@ -2970,7 +2547,7 @@ describe("composition FFmpeg adapter", () => {
 			clipEndSec: 64,
 			captionPreset: captionPresetSchema.parse({ visible: false }),
 			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({ framing: { mode: "auto" } }),
+			studioEdits: studioEditsSchema.parse({}),
 			brollUrl: "https://example.com/cutaway.mp4",
 			deletedRanges: [],
 			sceneBlocks: [
@@ -2994,23 +2571,7 @@ describe("composition FFmpeg adapter", () => {
 				width: 1920,
 				height: 1080,
 			},
-			evidence: {
-				automaticLayout: {
-					state: "available",
-					value: {
-						sourceIdentity,
-						engineVersion: "shot-layout-v1",
-						analysis,
-						inputFingerprint: automaticLayoutInputFingerprint({
-							sourceIdentity,
-							clipStartSec: 0,
-							clipEndSec: 64,
-							deletedRanges: [],
-							engineVersion: "shot-layout-v1",
-						}),
-					},
-				},
-			},
+			evidence: { layout: evidence },
 			assets: {
 				backgroundImage: { state: "missing" },
 				broll: {
@@ -3019,10 +2580,6 @@ describe("composition FFmpeg adapter", () => {
 						{ id: "cutaway", ref: "broll:cutaway", startSec: 0, endSec: 64 },
 					],
 				},
-			},
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
 			},
 			targets: [
 				{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 },
@@ -3168,7 +2725,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 1,
 				captionPreset: captionPresetSchema.parse({ visible: false }),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 				sceneBlocks: [
@@ -3196,12 +2753,8 @@ describe("composition FFmpeg adapter", () => {
 				width: 1080,
 				height: 1080,
 			},
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [
 				{ id: "square", aspectRatio: "1:1", width: 1080, height: 1080 },
 			],
@@ -3343,7 +2896,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 4,
 				captionPreset: captionPresetSchema.parse({}),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 				sceneBlocks: families.map((entrance, index) => ({
@@ -3367,12 +2920,8 @@ describe("composition FFmpeg adapter", () => {
 				width: 320,
 				height: 180,
 			},
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [{ id: "real", aspectRatio: "9:16", width: 180, height: 320 }],
 		});
 		if (planned.status === "invalid") throw new Error(planned.error.code);
@@ -3568,7 +3117,6 @@ describe("composition FFmpeg adapter", () => {
 				captionPreset: captionPresetSchema.parse({}),
 				transcriptSlice: [],
 				studioEdits: studioEditsSchema.parse({
-					framing: { mode: "center" },
 					music: { blocks: [{ id: "bed", url: "https://example.com/music.wav", startSec: 0, volume: 30 }] },
 				}),
 				brollUrl: null,
@@ -3611,11 +3159,7 @@ describe("composition FFmpeg adapter", () => {
 				height: 180,
 				hasAudio: true,
 			},
-			evidence: { automaticLayout: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
+			evidence: { layout: null },
 			assets: {
 				backgroundImage: { state: "missing" },
 				music: { bed: { state: "available", ref: "music:censor-real", durationSec: 4 } },
@@ -3736,7 +3280,7 @@ describe("composition FFmpeg adapter", () => {
 				clipEndSec: 0.5,
 				captionPreset: captionPresetSchema.parse({}),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 				censorSegments: [
@@ -3763,11 +3307,7 @@ describe("composition FFmpeg adapter", () => {
 				height: 90,
 				hasAudio: true,
 			},
-			evidence: { automaticLayout: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
 			targets: [{ id: "real", aspectRatio: "16:9", width: 160, height: 90 }],
 		});
@@ -3834,8 +3374,8 @@ describe("composition FFmpeg adapter", () => {
 	}, 30_000);
 });
 
-  test("interpolates an automatic crop track inside its shot without changing crop size", () => {
-    const plan = planAuto();
+  test("interpolates a crop track inside its scene without changing crop size", () => {
+    const plan = planSplit();
     const target = plan.targets[0]!;
     const scene = target.scenes[0]!;
     const layer = scene.layers.find((candidate) => candidate.kind === "source-video")!;
@@ -3862,7 +3402,7 @@ describe("composition FFmpeg adapter", () => {
       outputLabel: "[outv]",
     });
     expect(compiled.filterParts.join(";")).toContain(
-      "x='if(lt(t,5.000),0+(100-0)*(t-0.000)/5.000,100)'",
+      "x='if(lt(t,5.000),13+(100-13)*(t-0.000)/5.000,100)'",
     );
   });
 
@@ -3883,44 +3423,27 @@ describe("composition FFmpeg adapter", () => {
       "-t", "5", "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath,
     ]);
     const sourceIdentity = "source:crop-track";
-    const analysis = clipAutoLayoutAnalysisSchema.parse({
-      version: 1,
-      engine: "shot-layout-v1",
+    // One speaker, centred, then followed from left to right across 2–3 s.
+    const evidence = layoutEvidence({
       sourceIdentity,
-      analyzedAtISO: "2026-09-14T00:00:00.000Z",
-      clipStartSec: 0,
       clipEndSec: 5,
-      deletedRanges: [],
-      editedDurationSec: 5,
-      sourceWidth: 320,
-      sourceHeight: 180,
-      segments: [
-        { startSec: 0, endSec: 2, layout: "single", cxNorm: 0.5, cyNorm: 0.5, zoom: 1, subjects: [] },
+      source: { width: 320, height: 180 },
+      scenes: [
+        { startSec: 0, endSec: 2, subjects: [{ id: "speaker", cx: 0.5 }] },
         {
           startSec: 2,
           endSec: 5,
-          layout: "single",
-          cxNorm: 0.25,
-          cyNorm: 0.5,
-          zoom: 1,
-          cropTrack: [
-            { timeSec: 2, cxNorm: 0.25, cyNorm: 0.5 },
-            { timeSec: 3, cxNorm: 0.75, cyNorm: 0.5 },
-            { timeSec: 5, cxNorm: 0.75, cyNorm: 0.5 },
-          ],
-          subjects: [],
+          subjects: [{
+            id: "speaker",
+            cx: 0.75,
+            track: [
+              { timeSec: 2, cx: 0.25, cy: 0.5 },
+              { timeSec: 3, cx: 0.75, cy: 0.5 },
+              { timeSec: 5, cx: 0.75, cy: 0.5 },
+            ],
+          }],
         },
       ],
-      noSplitSegments: [
-        { startSec: 0, endSec: 2, layout: "single", cxNorm: 0.5, cyNorm: 0.5, zoom: 1, subjects: [] },
-        { startSec: 2, endSec: 5, layout: "single", cxNorm: 0.25, cyNorm: 0.5, zoom: 1, cropTrack: [{ timeSec: 2, cxNorm: 0.25, cyNorm: 0.5 }, { timeSec: 3, cxNorm: 0.75, cyNorm: 0.5 }, { timeSec: 5, cxNorm: 0.75, cyNorm: 0.5 }], subjects: [] },
-      ],
-      shotCount: 2,
-      soloShotCount: 2,
-      multiShotCount: 0,
-      twoUpSegmentCount: 0,
-      speakerCount: 0,
-      mappedSpeakerCount: 0,
     });
     const document = editorDocumentSchema.parse({
       version: 1,
@@ -3928,16 +3451,15 @@ describe("composition FFmpeg adapter", () => {
       clipEndSec: 5,
       captionPreset: captionPresetSchema.parse({ visible: false }),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "auto" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
     });
     const planResult = planClipComposition({
       document,
       source: { identity: sourceIdentity, kind: "video", width: 320, height: 180 },
-      evidence: { automaticLayout: { state: "available", value: { sourceIdentity, inputFingerprint: automaticLayoutInputFingerprint({ sourceIdentity, clipStartSec: 0, clipEndSec: 5, deletedRanges: [], engineVersion: "shot-layout-v1" }), engineVersion: "shot-layout-v1", analysis } } },
+      evidence: { layout: evidence },
       assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 }],
     });
     if (planResult.status === "invalid") throw new Error(planResult.error.code);
@@ -3986,7 +3508,7 @@ describe("composition FFmpeg adapter", () => {
 
 
 test("rejects malformed crop tracking instead of emitting unsafe FFmpeg expressions", () => {
-  const plan = planAuto();
+  const plan = planSplit();
   const target = plan.targets[0]!;
   const scene = target.scenes[0]!;
   const layer = scene.layers.find((candidate) => candidate.kind === "source-video")!;
@@ -4006,14 +3528,14 @@ test("rejects malformed crop tracking instead of emitting unsafe FFmpeg expressi
 });
 
 
-test("compiles 128 tracked two-up shots for four targets within the independent FFmpeg command budget", () => {
+test("compiles 128 tracked Split scenes for four targets within the independent FFmpeg command budget", () => {
     const document = editorDocumentSchema.parse({
     version: 1,
       clipStartSec: 0,
       clipEndSec: 128,
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "auto" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
     });
@@ -4023,68 +3545,24 @@ test("compiles 128 tracked two-up shots for four targets within the independent 
       width: 1920,
       height: 1080,
     };
-    const segments = Array.from({ length: 128 }, (_, index) => ({ subjects: [{ id: "person-0", cxNorm: 0.25, cyNorm: 0.5, zoom: 1 }, { id: "person-1", cxNorm: 0.75, cyNorm: 0.5, zoom: 1 }],
-      startSec: index,
-      endSec: index + 1,
-      layout: "two-up" as const,
-      topCxNorm: 0.25,
-      bottomCxNorm: 0.75,
-      topCropTrack: [{ timeSec: index, cxNorm: 0.25, cyNorm: 0.5 }, { timeSec: index + 1, cxNorm: 0.3, cyNorm: 0.5 }],
-      bottomCropTrack: [{ timeSec: index, cxNorm: 0.75, cyNorm: 0.5 }, { timeSec: index + 1, cxNorm: 0.7, cyNorm: 0.5 }],
-    }));
-    const noSplitSegments = Array.from({ length: 128 }, (_, index) => ({ subjects: [{ id: "person-0", cxNorm: 0.5, cyNorm: 0.5, zoom: 1 }],
-      startSec: index,
-      endSec: index + 1,
-      layout: "single" as const,
-      cxNorm: 0.5,
-      cropTrack: [{ timeSec: index, cxNorm: 0.5, cyNorm: 0.5 }, { timeSec: index + 1, cxNorm: 0.55, cyNorm: 0.5 }],
-    }));
-    const analysis = clipAutoLayoutAnalysisSchema.parse({
-      version: 1,
-      engine: "shot-layout-v1",
+    const evidence = layoutEvidence({
       sourceIdentity: source.identity,
-      analyzedAtISO: "2026-08-26T00:00:00.000Z",
-      clipStartSec: 0,
       clipEndSec: 128,
-      deletedRanges: [],
-      editedDurationSec: 128,
-      sourceWidth: 1920,
-      sourceHeight: 1080,
-      segments,
-      noSplitSegments,
-      shotCount: 128,
-      soloShotCount: 0,
-      multiShotCount: 128,
-      twoUpSegmentCount: 128,
-      speakerCount: 2,
-      mappedSpeakerCount: 2,
-    });
-    const inputFingerprint = automaticLayoutInputFingerprint({
-      sourceIdentity: source.identity,
-      clipStartSec: 0,
-      clipEndSec: 128,
-      deletedRanges: [],
-      engineVersion: "shot-layout-v1",
+      source,
+      scenes: Array.from({ length: 128 }, (_, index) => ({
+        startSec: index,
+        endSec: index + 1,
+        subjects: [
+          { id: `left-${index}`, cx: 0.27, track: [{ timeSec: index, cx: 0.25, cy: 0.5 }, { timeSec: index + 1, cx: 0.3, cy: 0.5 }] },
+          { id: `right-${index}`, cx: 0.73, track: [{ timeSec: index, cx: 0.75, cy: 0.5 }, { timeSec: index + 1, cx: 0.7, cy: 0.5 }] },
+        ],
+      })),
     });
     const input = {
       document,
       source,
-      evidence: {
-        automaticLayout: {
-          state: "available" as const,
-          value: {
-            sourceIdentity: source.identity,
-            inputFingerprint,
-            engineVersion: "shot-layout-v1",
-            analysis,
-          },
-        },
-      },
+      evidence: { layout: evidence },
       assets: { backgroundImage: { state: "missing" as const } },
-      capabilities: {
-        automaticSpeakerLayout: true,
-        automaticSpeakerEngineVersion: "shot-layout-v1",
-      },
       targets: [
         { id: "vertical", aspectRatio: "9:16" as const, width: 1080, height: 1920 },
         { id: "square", aspectRatio: "1:1" as const, width: 1080, height: 1080 },
@@ -4099,7 +3577,10 @@ test("compiles 128 tracked two-up shots for four targets within the independent 
   const audio = bindCompositionPlanAudioInputs(compileCompositionPlanAudioSchedule(plan), {});
   for (const target of plan.targets) {
     expect(target.scenes).toHaveLength(128);
-    expect(target.scenes.every((scene) => scene.layers.some((layer) => layer.kind === "source-video" && (layer.sourceCropTrack?.length ?? 0) > 0))).toBe(true);
+    // Split (9:16 only) follows both faces; the other ratios fall back to Fit.
+    if (target.aspectRatio === "9:16") {
+      expect(target.scenes.every((scene) => scene.layout?.kind === "split" && scene.layers.some((layer) => layer.kind === "source-video" && (layer.sourceCropTrack?.length ?? 0) > 0))).toBe(true);
+    }
     const args = compileClipCompositionCommand({
       sourcePath: "/tmp/source.mp4", outputPath: "/tmp/output.mp4",
       startSec: 0, endSec: 128, source: { width: 1920, height: 1080, hasVideo: true, hasAudio: true, hasVisualStream: true, durationSec: 128, fps: 30 },
@@ -4135,17 +3616,13 @@ describe("Free-plan watermark badge", () => {
 				clipEndSec: 1,
 				captionPreset: captionPresetSchema.parse({ visible: false }),
 				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+				studioEdits: studioEditsSchema.parse({}),
 				brollUrl: null,
 				deletedRanges: [],
 			}),
 			source: { identity: "source:watermark", kind: "video", width: 1920, height: 1080 },
-			evidence: { automaticLayout: { state: "missing" } },
+			evidence: { layout: null },
 			assets: { backgroundImage: { state: "missing" } },
-			capabilities: {
-				automaticSpeakerLayout: true,
-				automaticSpeakerEngineVersion: "shot-layout-v1",
-			},
 			targets: [{ id: "target", ...target, outputTreatment: { resolution, watermark } }],
 		});
 		if (result.status === "invalid") throw new Error(result.error.code);

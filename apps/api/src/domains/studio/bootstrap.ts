@@ -372,11 +372,7 @@ export async function loadStudioBootstrap(
       revision: editorDoc.revision,
       document: editorDoc.document,
       original: editorDoc.original,
-      layoutAnalysis: editorDoc.layoutAnalysis,
-      autoLayoutAnalysis: editorDoc.autoLayoutAnalysis,
-      splitLayoutAnalysis: editorDoc.splitLayoutAnalysis,
-      splitLayoutFailure: editorDoc.splitLayoutFailure,
-      layoutAnalysisFailure: editorDoc.layoutAnalysisFailure,
+      layoutEvidence: editorDoc.layoutEvidence,
     },
     source: {
       videoUrl: sourceVideoUrl,

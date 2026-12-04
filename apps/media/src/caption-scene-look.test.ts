@@ -27,7 +27,7 @@ function sceneLayers(preset: ReturnType<typeof captionPresetSchema.parse>): Comp
     clipEndSec: 4,
     captionPreset: preset,
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker", startSec: 0.2, endSec: 3.5, text: WORDS.join(" "), confidence: 1, words: spans }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [],
     sceneBlocks: [],
@@ -35,9 +35,8 @@ function sceneLayers(preset: ReturnType<typeof captionPresetSchema.parse>): Comp
   const result = planClipComposition({
     document,
     source: { identity: "caption-scene-look", kind: "video", width: 1280, height: 720 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

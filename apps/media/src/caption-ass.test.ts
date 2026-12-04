@@ -172,13 +172,12 @@ describe("burn-in and subtitle parity", () => {
       captionPreset: captionPresetSchema.parse({ wordsPerCue: 3 }),
       transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", confidence: 0.9, startSec: 0.5, endSec: 6.2, text: "Ready to go. Then we ship it.",
         words: [word("Ready", 0.5, 0.9), word("to", 1, 1.04), word("go.", 1.1, 1.13), word("Then", 3, 3.4), word("we", 3.5, 3.7), word("ship", 3.8, 4.4), word("it.", 6, 6.02)] }],
-      studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null, deletedRanges: [{ startSec: 4.6, endSec: 5.5 }], sceneBlocks,
     });
     const planned = planClipComposition({
       document, source: { identity: "source:ass-parity", kind: "video", width: 1920, height: 1080 },
-      evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
+      evidence: { layout: null }, assets: { backgroundImage: { state: "missing" } },
       targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
     });
     if (planned.status === "invalid") throw new Error(planned.error.code);
@@ -333,7 +332,7 @@ function tiedCaptions(
       text: words.map(([word]) => word).join(" "), confidence: 1,
       words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 1 })),
     })),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }), brollUrl: null,
+    studioEdits: studioEditsSchema.parse({}), brollUrl: null,
     deletedRanges: (options.cuts ?? []).map(([startSec, endSec]) => ({ startSec, endSec })),
     sceneBlocks: (options.sceneAnchors ?? []).map((anchorSec, at) => ({
       schemaVersion: 1, id: `8ab9d330-688f-4574-932c-27ac6612450${at}`, anchorSec, durationSec: 1,
@@ -342,8 +341,7 @@ function tiedCaptions(
   });
   const planned = planClipComposition({
     document, source: { identity: "source:ass-ties", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } }, assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
+    evidence: { layout: null }, assets: { backgroundImage: { state: "missing" } },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (planned.status === "invalid") throw new Error(planned.error.code);

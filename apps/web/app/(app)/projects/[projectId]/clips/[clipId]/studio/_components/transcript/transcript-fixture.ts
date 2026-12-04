@@ -105,7 +105,7 @@ export function transcriptFixtureDocument(options: TranscriptFixtureOptions = {}
     clipEndSec: Math.ceil(slice.at(-1)!.endSec + 1),
     captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById(options.presetId ?? "bold-pop")!.preset, emojis: options.emojisOn ?? emojis !== "none" }),
     transcriptSlice: slice,
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis }),
+    studioEdits: studioEditsSchema.parse({ captionEmojis }),
     brollUrl: null,
     deletedRanges: [],
   });
@@ -153,7 +153,7 @@ function sceneDocument(transcriptSlice: TranscriptUtterance[], clipEndSec: numbe
     version: 1, clipStartSec: 0, clipEndSec,
     captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById("electric")!.preset, wordsPerCue: 4 }),
     transcriptSlice,
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: [],
     sceneBlocks: anchorSec === null ? [] : [{
       schemaVersion: 1, id: "8ab9d330-688f-4574-932c-27ac661245c2", anchorSec, durationSec: 2,

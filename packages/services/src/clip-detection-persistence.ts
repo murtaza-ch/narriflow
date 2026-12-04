@@ -122,8 +122,8 @@ export function prepareDetectedClipSeed(project: { brandSnapshot: unknown; brand
     defaultScenes?: DefaultSceneBlocks | null }): DetectedClipSeed {
     const resolvedCaptionPreset = runDefaultCaptionPreset(project?.brandSnapshot, contentPack);
     // A caption-only generation's clip is its whole source (see
-    // clipDurationBounds). Preserve its whole frame unless it explicitly asks
-    // for Center; Auto framing belongs to AI clipping by default.
+    // clipDurationBounds). It keeps the whole frame (Fit) unless it asks for
+    // Center (Fill); AI clipping starts from the default layout preferences.
     const wholeSource = contentPack?.mode === "caption_only";
     const studioEdits = seedBrandMusic(
       studioEditsSchema.parse(

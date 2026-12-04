@@ -424,7 +424,7 @@ describe("the committed suites", () => {
 
   test("the normal suite covers the matrix in the spec", () => {
     const normal = inputs.manifest.suites.normal!;
-    for (const id of ["solo-auto-vertical", "two-up-speaker-vertical", "screen-pip-portrait", "explicit-split-portrait", "rtl-arabic-captions", "cjk-dense-captions", "logo-broll-music-sfx-censor", "cut-and-inserted-scenes", "exact-source-end", "treatments-720p-watermark-1080p", "image-background-fit", "audio-only-audiogram", "mono-44k", "silent-video", "ntsc-24000-1001", "ntsc-30000-1001", "speed-playback-rate-ui-only"]) expect(normal).toContain(id);
+    for (const id of ["solo-auto-vertical", "two-up-speaker-vertical", "three-speakers-vertical", "four-speakers-vertical", "screenshare-vertical", "gameplay-vertical", "fit-blur-vertical", "rtl-arabic-captions", "cjk-dense-captions", "logo-broll-music-sfx-censor", "cut-and-inserted-scenes", "exact-source-end", "treatments-720p-watermark-1080p", "image-background-fit", "audio-only-audiogram", "mono-44k", "silent-video", "ntsc-24000-1001", "ntsc-30000-1001", "speed-playback-rate-ui-only"]) expect(normal).toContain(id);
     const treatments = inputs.cases["treatments-720p-watermark-1080p"]!.targets;
     expect(new Set(treatments.map((target) => target.aspectRatio))).toEqual(new Set(["9:16", "1:1", "16:9"]));
     expect(treatments.some((target) => target.resolution === "720p" && target.watermark)).toBe(true);

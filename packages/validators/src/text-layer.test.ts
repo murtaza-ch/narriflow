@@ -263,14 +263,14 @@ describe("Studio edits", () => {
     expect(studioEditsEqual(base, { ...base, textLayers: [{ ...base.textLayers[0]!, role: "title" }] })).toBe(false);
   });
 
-  test("Apply to all takes a title patch, alone or grouped with the other three", () => {
+  test("Apply to all takes a title patch, alone or grouped with the other two", () => {
     const title = { style: DEFAULT_TITLE_STYLE, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 };
     expect(applyStudioEditsToAllSchema.parse({ patch: { title } }).patches).toEqual([{ title }]);
     const grouped = applyStudioEditsToAllSchema.parse({
-      patches: [{ title }, { transition: { type: "fade", durationSec: 0.4 } }, { background: { mode: "off" } }, { framing: { mode: "center" } }],
+      patches: [{ title }, { transition: { type: "fade", durationSec: 0.4 } }, { background: { style: "none" } }],
     });
-    expect(grouped.patches).toHaveLength(4);
-    expect(applyStudioEditsToAllSchema.safeParse({ patch: { title, framing: { mode: "center" } } }).success).toBe(false);
+    expect(grouped.patches).toHaveLength(3);
+    expect(applyStudioEditsToAllSchema.safeParse({ patch: { title, background: { style: "none" } } }).success).toBe(false);
     expect(applyStudioEditsToAllSchema.safeParse({ patch: { title: { ...title, text: "words" } } }).success).toBe(false);
     expect(applyStudioEditsToAllSchema.safeParse({ patch: { title: { ...title, startSec: 5, endSec: 5 } } }).success).toBe(false);
   });

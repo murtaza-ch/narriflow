@@ -29,7 +29,7 @@ function planFor(presetId: string, scene: { startSec: number; endSec: number } |
     captionPreset: captionPresetSchema.parse({ ...getCaptionPresetById(presetId)!.preset, wordsPerCue: 4, emojis: true }),
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker", startSec: 0.2, endSec: 4.95, text: WORDS.join(" "), confidence: 1, words: spans }],
     // 1000 ms is "mistake": the flame shows before the scene.
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" }, captionEmojis: { "1000": { id: "flame" } } }),
+    studioEdits: studioEditsSchema.parse({ captionEmojis: { "1000": { id: "flame" } } }),
     brollUrl: null,
     deletedRanges: [],
     sceneBlocks: scene ? [{ schemaVersion: 1, id: "38784fe0-1640-4079-ad09-7f88ab9da721", anchorSec: scene.startSec, durationSec: scene.endSec - scene.startSec,
@@ -38,9 +38,8 @@ function planFor(presetId: string, scene: { startSec: number; endSec: number } |
   const result = planClipComposition({
     document,
     source: { identity: "caption-inserted-scene", kind: "video", width: 1280, height: 720 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: CANVAS.width, height: CANVAS.height }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

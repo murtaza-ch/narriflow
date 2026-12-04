@@ -19,9 +19,8 @@ describe("golden runner Text Layers", () => {
     const planned = planClipComposition({
       document: editorDocumentSchema.parse(structuredClone(definition.document)),
       source: { identity: "golden:talk-720p", kind: "video", width: 1280, height: 720, hasAudio: true },
-      evidence: { automaticLayout: { state: "missing" } },
+      evidence: { layout: null },
       assets: { backgroundImage: { state: "missing" } },
-      capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
       targets: definition.targets.map((target) => ({ id: target.id, aspectRatio: target.aspectRatio, width: 1080, height: 1920 })),
     });
     if (planned.status === "invalid") throw new Error(planned.error.code);

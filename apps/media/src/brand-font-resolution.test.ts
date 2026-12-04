@@ -71,7 +71,6 @@ function document(fingerprint: string) {
       textLayers: [
         { id: "title", text: "Uploaded text", style: { fontAsset } },
       ],
-      framing: { mode: "center" },
     }),
     brollUrl: null,
     deletedRanges: [],
@@ -81,13 +80,9 @@ function plan(fingerprint: string) {
   const result = planClipComposition({
     document: document(fingerprint),
     source: { identity: "test", kind: "video", width: 320, height: 240 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: {
-      automaticSpeakerLayout: true,
-      automaticSpeakerEngineVersion: "shot-layout-v1",
-    },
-    targets: [{ id: "test", aspectRatio: "4:3", width: 320, height: 240 }],
+    targets: [{ id: "test", aspectRatio: "16:9", width: 320, height: 240 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);
   return result.plan;

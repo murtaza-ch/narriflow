@@ -1,11 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { compositionAssetRef, screenLayoutInputFingerprint, splitLayoutInputFingerprint, type CompositionEvidenceRequest } from "@narriflow/composition-plan";
+import { compositionAssetRef } from "@narriflow/composition-plan";
 import { encodeClipPreparationInput, encodeClipPreparationResult } from "@narriflow/services/clip-preparation-input";
 import { CLIP_PREPARATION_POLICY, clipPreparationEngineHash, clipPreparationTiming, clipPreparationPreviewWindow } from "@narriflow/services/clip-preparation-policy";
-import { CLIP_AUTO_LAYOUT_ENGINE, SCREEN_LAYOUT_ENGINE_VERSION, SCREEN_LAYOUT_VERSION, clipLayoutAnalysisFailureSchema, clipSplitLayoutFailureSchema, sourceProbeSchema } from "@narriflow/validators";
+import { sourceProbeSchema } from "@narriflow/validators";
 import type { ClipPreparationInput, ClipPreparationResult } from "@narriflow/validators/clip-preparation";
-import { LayoutEvidence, type LayoutDetectionInput, type LayoutEvidenceDetectors, type LayoutEvidenceWrite } from "./layout-evidence";
+import { analyzeLayoutEvidence, type LayoutDetectionInput, type LayoutEvidenceDetectors } from "./layout-evidence";
 import { createLayoutEvidenceDetectors } from "./layout-evidence-runtime";
 import { hdrColorOf } from "./composition-ffmpeg-adapter";
 import type { RenderConfig } from "./render-config";
@@ -66,48 +66,24 @@ export async function prepareClip(options: {
     }
   }
   const sourceIdentity = compositionAssetRef("source", input.projectId);
-  const writes: LayoutEvidenceWrite[] = [];
   const detectors = options.detectors ?? createLayoutEvidenceDetectors({ workerProcess, config, signal });
-  const evidence = new LayoutEvidence({
-    source: { identity: sourceIdentity, hasVideo: probe.hasVideo, width: geometry.width || 1, height: geometry.height || 1 },
-    clip: { id: input.clipId, startSec: timing.startSec, endSec: timing.endSec, deletedRanges: input.document.deletedRanges,
-      utterances: timing.transcriptSlice, editorRevision: input.editorRevision, previewStorageKey: null },
-    durable: {}, enabled: { automatic: true, screen: probe.hasVideo, split: probe.hasVideo },
-    hasBroll: false, preparationPreviewArtifactId: options.previewArtifactId, pipMotionThreshold: config.pipMotionThreshold, signal,
+  const segmentStartSec = Math.max(0, timing.startSec - window.startSec);
+  const layout = !probe.hasVideo ? null : await analyzeLayoutEvidence({
+    source: { identity: sourceIdentity, width: geometry.width || 1, height: geometry.height || 1 },
+    clip: { id: input.clipId, startSec: timing.startSec, endSec: timing.endSec, deletedRanges: input.document.deletedRanges, utterances: timing.transcriptSlice },
+    segment: { path: previewPath, startSec: segmentStartSec, durationSec: Math.max(0, window.durationSec - segmentStartSec) },
     sceneSource: { path: options.sourcePath, startSec: timing.startSec },
-    getSegment: async () => ({ path: previewPath, startSec: Math.max(0, timing.startSec-window.startSec),
-      durationSec: Math.max(0, window.durationSec-Math.max(0, timing.startSec-window.startSec)) }),
+    pipMotionThreshold: config.pipMotionThreshold, signal, now: Date.now,
   }, {
-    detectors: {
-      detectFacePath: (request: LayoutDetectionInput) => timed("faces", () => detectors.detectFacePath(request)),
-      detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),
-      detectPipPath: (request: LayoutDetectionInput) => timed("pip", () => detectors.detectPipPath(request)),
-      detectSceneCuts: (request: LayoutDetectionInput) => timed("sceneCuts", () => detectors.detectSceneCuts(request)),
-    },
-    persist: async write => { writes.push(write); return true; }, now: Date.now,
-    rethrowControl: () => signal.throwIfAborted(), diagnose: () => {},
+    detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),
+    detectPipPath: (request: LayoutDetectionInput) => timed("pip", () => detectors.detectPipPath(request)),
+    detectSceneCuts: (request: LayoutDetectionInput) => timed("sceneCuts", () => detectors.detectSceneCuts(request)),
   });
-  const requests: CompositionEvidenceRequest[] = [{ key: "automatic", kind: "automatic-speaker-layout", engineVersion: CLIP_AUTO_LAYOUT_ENGINE }];
-  if (probe.hasVideo) requests.push({ key: "screen", kind: "screen-layout", engineVersion: SCREEN_LAYOUT_ENGINE_VERSION },
-    { key: "split", kind: "split-speaker-layout", engineVersion: "explicit-split-v1" });
-  await evidence.fulfill(requests);
-  const automatic = writes.find(write => write.kind === "automatic"), screen = writes.find(write => write.kind === "screen" || write.kind === "screen-failure"), split = writes.find(write => write.kind === "split" || write.kind === "split-failure");
-  const binding = { sourceIdentity, clipStartSec: timing.startSec, clipEndSec: timing.endSec, deletedRanges: input.document.deletedRanges };
-  const unavailable = { state: "failed" as const, sourceIdentity, analyzedAtISO: new Date().toISOString() };
-  const screenState = evidence.availability.screenLayout, splitState = evidence.availability.splitLayout;
-  const screenReason = clipLayoutAnalysisFailureSchema.shape.reason.safeParse(screenState.state === "failed" ? screenState.reason : undefined);
-  const splitReason = clipSplitLayoutFailureSchema.shape.reason.safeParse(splitState.state === "failed" ? splitState.reason : undefined);
   const result: ClipPreparationResult = {
     version: 1, preparationId: input.preparationId, bindingHash: input.bindingHash,
     preview: { artifactId: options.previewArtifactId, startSec: window.startSec, durationSec: window.durationSec },
     peaks: peaksPath ? { state: "ready", artifactId: options.peaksArtifactId } : { state: "unavailable", reason: probe.hasAudio ? "peaks_unavailable" : "no_audio" },
-    layout: {
-      automatic: automatic ? { ...automatic.value, analysisPath: "proxy" } : { state: "failed", reason: "analysis_unavailable" },
-      screen: !probe.hasVideo ? null : screen?.value ?? { ...unavailable, version: SCREEN_LAYOUT_VERSION, engine: SCREEN_LAYOUT_ENGINE_VERSION,
-        inputFingerprint: screenLayoutInputFingerprint({ ...binding, engineVersion: SCREEN_LAYOUT_ENGINE_VERSION }), reason: screenReason.success ? screenReason.data : "analysis_unavailable" },
-      split: !probe.hasVideo ? null : split?.value ?? { ...unavailable, version: 1, engine: "explicit-split-v1",
-        inputFingerprint: splitLayoutInputFingerprint({ ...binding, engineVersion: "explicit-split-v1" }), reason: splitReason.success ? splitReason.data : "detection_unavailable" },
-    },
+    layout,
   };
   const encoded = await encodeClipPreparationResult(result);
   await writeFile(layoutPath, encoded.bytes);

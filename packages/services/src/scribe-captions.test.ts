@@ -28,7 +28,7 @@ function cuesFor(
     version: 1, clipStartSec: clip.startSec, clipEndSec: clip.endSec,
     captionPreset: captionPresetSchema.parse({ textTransform: "none", wordsPerCue: 3, punctuation: opts.punctuation ?? true }),
     transcriptSlice: normalizeTranscriptSliceForClip(utterances, clip.startSec, clip.endSec),
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: opts.deletedRanges ?? [],
   });
   return deriveCaptionCues(document);

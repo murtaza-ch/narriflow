@@ -22,7 +22,7 @@ function layersFor(preset: Record<string, unknown>, utterances: ReturnType<typeo
     clipEndSec: 20,
     captionPreset: captionPresetSchema.parse(preset),
     transcriptSlice: utterances,
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [],
   });
@@ -30,9 +30,8 @@ function layersFor(preset: Record<string, unknown>, utterances: ReturnType<typeo
     document,
     captionLanguage: "en",
     source: { identity: "source:scene", kind: "video", width: 1920, height: 1080 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" }, music: {} },
-    capabilities: { automaticSpeakerLayout: false, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

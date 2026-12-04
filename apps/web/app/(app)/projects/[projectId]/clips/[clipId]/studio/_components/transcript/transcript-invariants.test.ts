@@ -340,7 +340,7 @@ function generatedDocument(rand: Random, cutRand: Random | null, overlapRand: Ra
     version: 1, clipStartSec: 0, clipEndSec,
     captionPreset: captionPresetSchema.parse({ wordsPerCue: 1 + rand.int(5), textTransform: "none" }),
     transcriptSlice: slice,
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges,
     sceneBlocks: scenes,
   });

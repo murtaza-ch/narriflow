@@ -21,16 +21,15 @@ function planFor(scene: string | null, words = WORDS) {
     clipEndSec: 0.6 + words.length * 0.4,
     captionPreset: captionPresetSchema.parse({ ...base, wordsPerCue: 4 }),
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker", startSec: 0.2, endSec: spans.at(-1)!.endSec, text: words.join(" "), confidence: 1, words: spans }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null,
     deletedRanges: [],
   });
   const result = planClipComposition({
     document,
     source: { identity: "scene-failure", kind: "video", width: 1280, height: 720 },
-    evidence: { automaticLayout: { state: "missing" } },
+    evidence: { layout: null },
     assets: { backgroundImage: { state: "missing" } },
-    capabilities: { automaticSpeakerLayout: true, automaticSpeakerEngineVersion: "shot-layout-v1" },
     targets: [{ id: "vertical", aspectRatio: "9:16", width: 540, height: 960 }],
   });
   if (result.status === "invalid") throw new Error(result.error.code);

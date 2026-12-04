@@ -26,7 +26,7 @@ function storedClip(edits: { deletedRanges?: Array<{ startSec: number; endSec: n
     captionPreset: captionPresetSchema.parse({ textTransform: "none", wordsPerCue: edits.wordsPerCue ?? 2 }),
     transcriptSlice: [{ index: 0, speaker: 0, speakerLabel: "Speaker 1", confidence: 0.9, startSec: words[0]![1], endSec: words.at(-1)![2], text: words.map(([word]) => word).join(" "),
       words: words.map(([word, startSec, endSec]) => ({ word, startSec, endSec, confidence: 0.9 })) }],
-    studioEdits: studioEditsSchema.parse({ framing: { mode: "center" } }),
+    studioEdits: studioEditsSchema.parse({}),
     brollUrl: null, deletedRanges: edits.deletedRanges ?? [], sceneBlocks: edits.sceneBlocks ?? [],
   });
   return { ...encodeClipEditorDocumentForStorage(document, { durationSec: 600, wholeSource: false }), llmModel: "gpt-test", title: "Big Idea", hookText: "Hook", editorRevision: 4 };

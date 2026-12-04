@@ -13,13 +13,9 @@ import {
   captionWordIsMinor,
   captionWordKey,
   CAPTION_POSITION_Y_DEFAULTS,
-  CLIP_AUTO_LAYOUT_MAX_SEGMENTS,
-  CLIP_AUTO_LAYOUT_VERSION,
-  CLIP_SPLIT_LAYOUT_MAX_SEGMENTS,
   DUCKING_DEFAULTS,
   buildClipCutPlan,
   capDuckingWindows,
-  clipAutoLayoutMatchesInputs,
   computeSpeechWindows,
   extractSpeechWordIntervals,
   formatCaptionWord,
@@ -31,12 +27,6 @@ import {
   normalizeCensorAudioSchedule,
   resolveMotionGraphic,
   resolveMusicFadeWindows,
-  resolveEffectiveFramingMode,
-  resolveSpeakerLayoutScene,
-  sceneLayoutPresetNeedsAutomaticEvidence,
-  sceneLayoutSelectionAt,
-  SCENE_LAYOUT_MIN_DURATION_SEC,
-  SCREEN_LAYOUT_ENGINE_VERSION,
   sourceRangeToEdited,
   sourceWordToEdited,
   type CaptionBlock,
@@ -45,25 +35,24 @@ import {
   type CaptionEmphasisWord,
   type CaptionPreset,
   type ClipAspectRatio,
-  type ClipAutoLayoutAnalysis,
-  type ClipAutoLayoutSegment,
-  type ClipAutoLayoutSubject,
-  type ClipSplitLayoutSegment,
+  type ClipLayoutEvidence,
+  type ClipLayoutEvidenceOutcome,
+  isClipLayoutEvidenceFailure,
+  layoutEvidenceMatchesClipWindow,
+  type LayoutEvidenceScene,
+  type LayoutKind,
+  layoutKindsForAspect,
   type EditorDocument,
   type EditedTimeMap,
   type SceneBlock,
   type SceneContent,
   type EffectiveLogoSettings,
   type LogoPosition,
-  type SpeakerLayerRole,
-  type SpeakerLayerTransform,
-  type SceneLayoutPreset,
   type StudioMotionGraphic,
-  type StudioSceneLayoutSelection,
   type StudioTextLayer,
   type TranscriptWord,
 } from "@narriflow/validators";
-import type { CompositionBackgroundBlur } from "./background-blur";
+import { compositionBackgroundBlurSigmaPx } from "./background-blur";
 import {
   attachCaptionEmojis,
   captionEmojisByWord,
@@ -77,13 +66,10 @@ import {
   type CompositionMotionPlan,
 } from "./motion-plan";
 import {
-  resolveSceneLayoutPresetTemplate,
-  sceneLayoutPresetDefinition,
-  sceneLayoutPresetShowsBackground,
-  type SceneLayoutLayerMask,
-} from "./scene-layout-presets";
-
-export { SCENE_LAYOUT_PRESET_CATALOG } from "./scene-layout-presets";
+  chooseSceneLayout,
+  sceneLayoutCaptionSeamY,
+  sceneLayoutTiles,
+} from "./scene-layout-plan";
 
 export const CLIP_COMPOSITION_PLAN_VERSION = 1 as const;
 export const CLIP_COMPOSITION_MAX_TARGETS = 4;
@@ -91,14 +77,6 @@ export const CLIP_COMPOSITION_MAX_SERIALIZED_BYTES = 1024 * 1024;
 export const CLIP_AUDIO_FADE_IN_SEC = 0.04;
 export const CLIP_AUDIO_FADE_OUT_SEC = 0.12;
 export const SCENE_CONTINUITY_EPSILON_SEC = 0.075;
-
-export type CompositionMode =
-  | "auto"
-  | "center"
-  | "fit"
-  | "split"
-  | "screen"
-  | "audiogram";
 
 export interface CompositionSourceFacts {
   readonly identity: string;
@@ -160,78 +138,6 @@ export type CompositionBrollAvailability =
       readonly placements: readonly CompositionBrollPlacement[];
     };
 
-export type AutomaticLayoutEvidenceAvailability =
-  | { readonly state: "missing" | "pending" | "failed" | "disabled" }
-  | {
-      readonly state: "available";
-      readonly value: AutomaticLayoutEvidence;
-    };
-
-export interface AutomaticLayoutEvidence {
-  readonly sourceIdentity: string;
-  readonly inputFingerprint: string;
-  readonly engineVersion: string;
-  readonly analysis: ClipAutoLayoutAnalysis;
-}
-
-export type CompositionEvidenceAvailability<T, TFailureReason extends string = string> =
-  | { readonly state: "missing" | "pending" | "disabled" }
-  | { readonly state: "failed"; readonly reason?: TFailureReason }
-  | { readonly state: "available"; readonly value: T };
-
-export type SplitLayoutFailureReason =
-  | "disabled"
-  | "broll_conflict"
-  | "detection_unavailable"
-  | "insufficient_clusters"
-  | "empty_plan"
-  | "no_two_up_segments"
-  | "tiles_not_distinct";
-
-export type ScreenLayoutFailureReason =
-  | "disabled"
-  | "broll_conflict"
-  | "analysis_unavailable"
-  | "detection_unavailable"
-  | "no_face_detected"
-  | "no_trustworthy_faces";
-
-export interface SplitLayoutEvidence {
-  readonly sourceIdentity: string;
-  readonly inputFingerprint: string;
-  readonly engineVersion: string;
-  readonly source:
-    | "explicit-detector"
-    | "durable-explicit"
-    | "automatic-layout";
-  readonly segments: readonly ClipSplitLayoutSegment[];
-  readonly fallbackSegments: readonly ClipSplitLayoutSegment[];
-}
-
-export interface ScreenLayoutEvidence {
-  readonly sourceIdentity: string;
-  readonly inputFingerprint: string;
-  readonly engineVersion: string;
-  readonly source: "durable-pip" | "analysis";
-  readonly pictureInPicture:
-    | {
-        readonly state: "confirmed";
-        readonly rect: {
-          readonly x: number;
-          readonly y: number;
-          readonly width: number;
-          readonly height: number;
-        };
-      }
-    | { readonly state: "unavailable" };
-  readonly faceBand:
-    | {
-      readonly state: "available";
-      readonly segments: readonly ClipSplitLayoutSegment[];
-      }
-    | { readonly state: "unavailable" };
-}
-
 /** Words on the edited timeline (before inserted scene blocks) that replace
  * the transcript as the caption and ducking source, one array per sentence.
  * A dub supplies its target-language words; cues never straddle a sentence. */
@@ -256,20 +162,9 @@ export interface ClipCompositionPlanInput {
   readonly captionOverride?: CaptionOverride;
   readonly source: CompositionSourceFacts;
   readonly evidence: {
-    readonly framingDegraded?: {
-      readonly attempts: number;
-      readonly causeCode: string;
-      readonly modes: readonly ("auto" | "screen" | "split")[];
-    };
-    readonly automaticLayout: AutomaticLayoutEvidenceAvailability;
-    readonly splitLayout?: CompositionEvidenceAvailability<
-      SplitLayoutEvidence,
-      SplitLayoutFailureReason
-    >;
-    readonly screenLayout?: CompositionEvidenceAvailability<
-      ScreenLayoutEvidence,
-      ScreenLayoutFailureReason
-    >;
+    /** The clip's stored layout evidence (`Clip.layoutEvidence`); null = not
+     * analysed yet. Evidence for another source or window counts as null. */
+    readonly layout: ClipLayoutEvidenceOutcome | null;
   };
   readonly assets: {
     readonly backgroundImage: CompositionAssetAvailability;
@@ -291,14 +186,6 @@ export interface ClipCompositionPlanInput {
      */
     readonly motionGraphicImages?: Readonly<Record<string, CompositionAssetAvailability>>;
   };
-  readonly capabilities: {
-    readonly automaticSpeakerLayout: boolean;
-    readonly automaticSpeakerEngineVersion: string;
-    readonly explicitSplitLayout?: boolean;
-    readonly splitEngineVersion?: string;
-    readonly screenLayout?: boolean;
-    readonly screenEngineVersion?: string;
-  };
   readonly targets: readonly CompositionTarget[];
 }
 
@@ -318,21 +205,26 @@ export interface CompositionSourceVideoLayer {
   readonly kind: "source-video";
   readonly sourceRef: string;
   readonly sourceCrop: CompositionRect;
-  /** Present only for automatic, non-overridden within-shot tracking. */
+  /** Present when an AI-framed tile follows its subject inside the scene. */
   readonly sourceCropTrack?: readonly CompositionCropKeyframe[];
   readonly destination: CompositionRect;
-  readonly fit: "cover" | "contain";
-  readonly rotationDeg: number;
+  readonly fit: "cover";
   readonly opacity: number;
   readonly zIndex: number;
-  readonly mask?: SceneLayoutLayerMask;
-  readonly speaker?: {
-    readonly role: SpeakerLayerRole;
-    readonly transform: SpeakerLayerTransform;
-    readonly defaultTransform: SpeakerLayerTransform;
-    readonly overrideId: string | null;
-    readonly subjectId?: string;
+  readonly mask?: CompositionLayerMask;
+  /** Which tile of the scene's layout this layer draws. */
+  readonly tile: {
+    readonly index: number;
+    /** The evidence subject the tile frames, or null for a centred, facecam or manual crop. */
+    readonly subjectId: string | null;
+    readonly manualCrop: boolean;
   };
+}
+
+/** Rounded corners on a tile, in canvas pixels. */
+export interface CompositionLayerMask {
+  readonly kind: "rounded";
+  readonly radiusPx: number;
 }
 
 /** Preview and FFmpeg use this same linear interpolation. Tracks never cross
@@ -359,14 +251,18 @@ export function interpolateCompositionCropTrack(
   };
 }
 
+/** What fills the canvas behind a scene's tiles. Blur is a blurred, cover-fit
+ * copy of the scene's own source; `sigmaPx` is in canvas pixels so preview
+ * (CSS) and export (FFmpeg) use one number. */
+export type CompositionBackgroundFill =
+  | { readonly kind: "color"; readonly color: string }
+  | { readonly kind: "image"; readonly ref: string; readonly fallbackColor: string }
+  | { readonly kind: "blur"; readonly sigmaPx: number };
+
 export interface CompositionBackgroundLayer {
   readonly id: string;
   readonly kind: "background";
-  readonly color: string;
-  readonly imageRef: string | null;
-  /** A blurred copy of the scene's source. When present it is the fill, and
-   * `color` and `imageRef` are not drawn. */
-  readonly blur?: CompositionBackgroundBlur;
+  readonly fill: CompositionBackgroundFill;
   readonly destination: CompositionRect;
   readonly fit: "cover";
   readonly rotationDeg: 0;
@@ -691,18 +587,23 @@ export interface CompositionScene {
   /** Position in the pre-insertion edited source timeline. Inserted scenes
    * have no source range; shifted source scenes retain their original range. */
   readonly sourceRange?: CompositionActiveRange | null;
-  readonly layoutSelection?: {
-    readonly id: string;
-    readonly preset: SceneLayoutPreset;
-  } | null;
+  /** Source scenes only: the scene's layout and who chose it. An edit pins a
+   * scene by time; `editId` names it. Inserted scenes have none. */
+  readonly layout?: CompositionSceneLayout;
   readonly layers: readonly CompositionLayer[];
+}
+
+export interface CompositionSceneLayout {
+  readonly kind: LayoutKind;
+  readonly source: "ai" | "manual";
+  readonly editId: string | null;
 }
 
 export interface CompositionTargetPlan {
   readonly id: string;
   readonly aspectRatio: ClipAspectRatio;
-  readonly requestedMode: CompositionMode;
-  readonly effectiveMode: CompositionMode;
+  /** Audiogram for an audio-only source, else video. */
+  readonly kind: "video" | "audiogram";
   readonly canvas: {
     readonly width: number;
     readonly height: number;
@@ -721,23 +622,11 @@ export interface CompositionTargetPlan {
 
 type CompositionBaseTargetPlan = Omit<CompositionTargetPlan, "visualLayers" | "captionHiddenRanges">;
 
-export interface CompositionEvidenceRequest {
-  readonly key: string;
-  readonly kind:
-    | "automatic-speaker-layout"
-    | "split-speaker-layout"
-    | "screen-layout";
-  readonly engineVersion: string;
-}
-
 export interface CompositionNotice {
-  readonly attempts?: number;
-  readonly causeCode?: string;
   readonly code: string;
   readonly fidelity: "pending" | "degraded";
   readonly targetId: string;
   readonly sceneId: string | null;
-  readonly effectiveFallback: CompositionMode;
   readonly userActionPossible: boolean;
   readonly assetId?: string;
 }
@@ -802,7 +691,6 @@ export interface ClipCompositionPlan {
   readonly audioSchedule: CompositionAudioSchedule;
   readonly targets: readonly CompositionTargetPlan[];
   readonly notices: readonly CompositionNotice[];
-  readonly evidenceRequests: readonly CompositionEvidenceRequest[];
 }
 
 export type ClipCompositionPlanResult =
@@ -815,7 +703,6 @@ export type ClipCompositionPlanResult =
           | "too_many_targets"
           | "empty_edited_timeline"
           | "invalid_broll_placement"
-          | "unsupported_mode"
           | "text_scene_unfit"
           | "plan_size_exceeded";
         readonly targetId?: string;
@@ -847,35 +734,6 @@ function hashString(value: string): string {
 export function compositionAssetRef(kind: string, identity: string): string {
   return `${kind}:${hashString(identity)}`;
 }
-
-export function automaticLayoutInputFingerprint(input: {
-  sourceIdentity: string;
-  clipStartSec: number;
-  clipEndSec: number;
-  deletedRanges: EditorDocument["deletedRanges"];
-  engineVersion: string;
-}): string {
-  return hashString(
-    JSON.stringify({
-      sourceIdentity: input.sourceIdentity,
-      clipStartSec: input.clipStartSec,
-      clipEndSec: input.clipEndSec,
-      deletedRanges: input.deletedRanges
-        .map((range) => ({
-          startSec: range.startSec,
-          endSec: range.endSec,
-        }))
-        .sort(
-          (left, right) =>
-            left.startSec - right.startSec || left.endSec - right.endSec,
-        ),
-      engineVersion: input.engineVersion,
-    }),
-  );
-}
-
-export const splitLayoutInputFingerprint = automaticLayoutInputFingerprint;
-export const screenLayoutInputFingerprint = automaticLayoutInputFingerprint;
 
 function deepFreeze<T>(value: T): Readonly<T> {
   if (!value || typeof value !== "object" || Object.isFrozen(value)) {
@@ -1081,885 +939,147 @@ function buildAudioSchedule(
   } satisfies CompositionAudioSchedule;
 }
 
-function centeredCoverCrop(
-  source: Pick<CompositionSourceFacts, "width" | "height">,
-  target: Pick<CompositionTarget, "width" | "height">,
-): CompositionRect {
-  const sourceRatio = source.width / source.height;
-  const targetRatio = target.width / target.height;
-  const width =
-    sourceRatio >= targetRatio
-      ? Math.round(source.height * targetRatio)
-      : source.width;
-  const height =
-    sourceRatio >= targetRatio
-      ? source.height
-      : Math.round(source.width / targetRatio);
+type UsableLayoutEvidence =
+  | { readonly state: "ready"; readonly evidence: ClipLayoutEvidence }
+  | { readonly state: "pending" }
+  | { readonly state: "failed"; readonly reason: "analysis_unavailable" | "detection_unavailable" };
+
+/** What part of the evidence the plan's fingerprint depends on: its identity, not its body. */
+function layoutEvidenceIdentity(outcome: ClipLayoutEvidenceOutcome | null) {
+  if (!outcome) return null;
   return {
-    x: Math.max(0, Math.round((source.width - width) / 2)),
-    y: Math.max(0, Math.round((source.height - height) / 2)),
-    width: Math.min(source.width, width),
-    height: Math.min(source.height, height),
+    engine: outcome.engine,
+    sourceIdentity: outcome.sourceIdentity,
+    analyzedAtISO: outcome.analyzedAtISO,
+    ...(isClipLayoutEvidenceFailure(outcome) ? { reason: outcome.reason } : {}),
   };
 }
 
-function evenNearest(value: number): number {
-  return Math.max(2, Math.round(value / 2) * 2);
-}
-
-function containedDestination(
-  source: Pick<CompositionSourceFacts, "width" | "height">,
-  target: Pick<CompositionTarget, "width" | "height">,
-): CompositionRect {
-  const scale = Math.min(
-    target.width / source.width,
-    target.height / source.height,
-  );
-  const width = Math.min(target.width, evenNearest(source.width * scale));
-  const height = Math.min(target.height, evenNearest(source.height * scale));
-  return {
-    x: Math.round((target.width - width) / 2),
-    y: Math.round((target.height - height) / 2),
-    width,
-    height,
-  };
-}
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.max(minimum, Math.min(maximum, value));
-}
-
-function framePixels(
-  transform: SpeakerLayerTransform,
-  target: CompositionTarget,
-): CompositionRect {
-  const width = clamp(
-    Math.round(transform.frameWidth * target.width),
-    2,
-    target.width,
-  );
-  const height = clamp(
-    Math.round(transform.frameHeight * target.height),
-    2,
-    target.height,
-  );
-  return {
-    x: clamp(Math.round(transform.frameX * target.width), 0, target.width - width),
-    y: clamp(Math.round(transform.frameY * target.height), 0, target.height - height),
-    width,
-    height,
-  };
-}
-
-function cropForSpeakerLayer(
-  source: CompositionSourceFacts,
-  destination: CompositionRect,
-  transform: SpeakerLayerTransform,
-): CompositionRect {
-  const targetRatio = destination.width / destination.height;
-  const sourceRatio = source.width / source.height;
-  const baseWidth =
-    sourceRatio >= targetRatio
-      ? Math.round(source.height * targetRatio)
-      : source.width;
-  const baseHeight =
-    sourceRatio >= targetRatio
-      ? source.height
-      : Math.round(source.width / targetRatio);
-  const zoom = clamp(transform.cropZoom, 1, 4);
-  const width = Math.max(2, Math.round(baseWidth / zoom));
-  const height = Math.max(2, Math.round(baseHeight / zoom));
-  return {
-    x: clamp(
-      Math.round(transform.cropCxNorm * source.width - width / 2),
-      0,
-      source.width - width,
-    ),
-    y: clamp(
-      Math.round(transform.cropCyNorm * source.height - height / 2),
-      0,
-      source.height - height,
-    ),
-    width: Math.min(source.width, width),
-    height: Math.min(source.height, height),
-  };
-}
-
-function cropTrackForSpeakerLayer(
-  source: CompositionSourceFacts,
-  destination: CompositionRect,
-  transform: SpeakerLayerTransform,
-  track: readonly { timeSec: number; cxNorm: number; cyNorm: number }[] | undefined,
-): readonly CompositionCropKeyframe[] | undefined {
-  if (!track || track.length === 0) return undefined;
-  return track.map((keyframe) => ({
-    ...cropForSpeakerLayer(source, destination, {
-      ...transform,
-      cropCxNorm: keyframe.cxNorm,
-      cropCyNorm: keyframe.cyNorm,
-    }),
-    timeSec: keyframe.timeSec,
-  }));
-}
-
-function targetSupportsTwoUp(
-  source: CompositionSourceFacts,
-  target: CompositionTarget,
-): boolean {
-  return evenStackFrames(target).every((frame) => {
-    const tileRatio = frame.width / frame.height;
-    const cropWidth =
-      source.width / source.height >= tileRatio
-        ? Math.round(source.height * tileRatio)
-        : source.width;
-    return cropWidth < source.width;
-  });
-}
-
-function evenStackFrames(target: CompositionTarget): readonly [CompositionRect, CompositionRect] {
-  const bottomHeight = 2 * Math.floor(target.height / 4);
-  const topHeight = target.height - bottomHeight;
-  return [
-    { x: 0, y: 0, width: target.width, height: topHeight },
-    { x: 0, y: topHeight, width: target.width, height: bottomHeight },
-  ];
-}
-
-function cropsAreLaterallyDistinct(
-  left: CompositionRect,
-  right: CompositionRect,
-  sourceWidth: number,
-): boolean {
-  const leftCenter = left.x + left.width / 2;
-  const rightCenter = right.x + right.width / 2;
-  return Math.abs(leftCenter - rightCenter) >= Math.max(2, sourceWidth * 0.02);
-}
-
-function segmentsAreComplete(
-  segments: readonly (ClipAutoLayoutSegment | ClipSplitLayoutSegment)[],
-  editedDurationSec: number,
-  maxSegments: number,
-): boolean {
-  if (segments.length === 0 || segments.length > maxSegments) return false;
-  let cursor = 0;
-  for (const segment of segments) {
-    if (
-      !Number.isFinite(segment.startSec) ||
-      !Number.isFinite(segment.endSec) ||
-      Math.abs(segment.startSec - cursor) > SCENE_CONTINUITY_EPSILON_SEC ||
-      segment.endSec <= segment.startSec
-    ) {
-      return false;
-    }
-    cursor = segment.endSec;
-  }
-  return Math.abs(cursor - editedDurationSec) <= SCENE_CONTINUITY_EPSILON_SEC;
-}
-
-function evidenceMatches(
-  value: Pick<
-    SplitLayoutEvidence | ScreenLayoutEvidence,
-    "sourceIdentity" | "inputFingerprint" | "engineVersion"
-  >,
+/**
+ * The stored evidence when it describes this exact source and edited window;
+ * evidence for another source, window or cut list reads as not analysed yet,
+ * because Clip Preparation produces it again.
+ */
+function usableLayoutEvidence(
   input: ClipCompositionPlanInput,
-  engineVersion: string,
-): boolean {
-  return (
-    value.sourceIdentity === input.source.identity &&
-    value.engineVersion === engineVersion &&
-    value.inputFingerprint ===
-      automaticLayoutInputFingerprint({
-        sourceIdentity: input.source.identity,
-        clipStartSec: input.document.clipStartSec,
-        clipEndSec: input.document.clipEndSec,
-        deletedRanges: input.document.deletedRanges,
-        engineVersion,
-      })
-  );
+  editedDurationSec: number,
+): UsableLayoutEvidence {
+  const outcome = input.evidence.layout;
+  if (!outcome || outcome.sourceIdentity !== input.source.identity) return { state: "pending" };
+  if (isClipLayoutEvidenceFailure(outcome)) return { state: "failed", reason: outcome.reason };
+  const matches =
+    layoutEvidenceMatchesClipWindow(outcome, input.document) &&
+    Math.abs(outcome.editedDurationSec - editedDurationSec) <= SCENE_CONTINUITY_EPSILON_SEC;
+  return matches ? { state: "ready", evidence: outcome } : { state: "pending" };
 }
 
-function canonicalSplitTransforms(
-  segment: ClipAutoLayoutSegment | ClipSplitLayoutSegment,
+/** The canvas fill behind a scene's tiles for one target. */
+function backgroundFill(
+  input: ClipCompositionPlanInput,
   target: CompositionTarget,
-): readonly SpeakerLayerTransform[] {
-  if (segment.layout === "single") {
-    return [
-      {
-        role: "single",
-        frameX: 0,
-        frameY: 0,
-        frameWidth: 1,
-        frameHeight: 1,
-        rotationDeg: 0,
-        cropCxNorm: segment.cxNorm,
-        cropCyNorm: segment.cyNorm ?? 0.5,
-        cropZoom: segment.zoom ?? 1,
-      },
-    ];
-  }
-  const [top, bottom] = evenStackFrames(target);
-  return [
-    {
-      role: "top",
-      frameX: 0,
-      frameY: 0,
-      frameWidth: 1,
-      frameHeight: top.height / target.height,
-      rotationDeg: 0,
-      cropCxNorm: segment.topCxNorm,
-      cropCyNorm: segment.topCyNorm ?? 0.5,
-      cropZoom: segment.topZoom ?? 1,
-    },
-    {
-      role: "bottom",
-      frameX: 0,
-      frameY: top.height / target.height,
-      frameWidth: 1,
-      frameHeight: bottom.height / target.height,
-      rotationDeg: 0,
-      cropCxNorm: segment.bottomCxNorm,
-      cropCyNorm: segment.bottomCyNorm ?? 0.5,
-      cropZoom: segment.bottomZoom ?? 1,
-    },
-  ];
-}
-
-function cropTrackForSegmentRole(
-  segment: ClipAutoLayoutSegment | ClipSplitLayoutSegment,
-  role: SpeakerLayerRole,
-) {
-  if (!("subjects" in segment)) return undefined;
-  const automatic = segment as ClipAutoLayoutSegment;
-  if (automatic.layout === "single") return automatic.cropTrack;
-  return role === "top" ? automatic.topCropTrack : role === "bottom" ? automatic.bottomCropTrack : undefined;
-}
-
-/** The clip's chosen background behind any scene that shows the full source. */
-interface SceneBackground {
-  readonly color: string;
-  readonly imageRef: string | null;
-}
-
-function resolveSceneBackground(input: ClipCompositionPlanInput): SceneBackground {
+): CompositionBackgroundFill {
   const background = input.document.studioEdits.background;
-  return {
-    color: background.mode === "off" ? "#000000" : (background.color ?? "#000000"),
-    imageRef:
-      background.mode === "image" &&
-      background.imageUrl &&
-      input.assets.backgroundImage.state === "available"
-        ? input.assets.backgroundImage.ref
-        : null,
-  };
+  const color = background.color ?? "#000000";
+  switch (background.style) {
+    case "blur":
+      return { kind: "blur", sigmaPx: compositionBackgroundBlurSigmaPx(background.blur, target) };
+    case "none":
+      return { kind: "color", color: "#000000" };
+    case "color":
+      return { kind: "color", color };
+    case "image":
+      return background.imageUrl && input.assets.backgroundImage.state === "available"
+        ? { kind: "image", ref: input.assets.backgroundImage.ref, fallbackColor: color }
+        : { kind: "color", color };
+  }
 }
 
-function speakerScenes(input: {
-  mode: "auto" | "split";
-  source: CompositionSourceFacts;
+/**
+ * One target's source scenes: one per evidence scene (or one for the whole
+ * clip before evidence exists). Each scene's layout is the user's edit that
+ * covers its midpoint, else the one AI chooses from the ratio's allowed
+ * layouts; its tiles and crops come from `sceneLayoutTiles`.
+ */
+function layoutScenesForTarget(input: {
+  input: ClipCompositionPlanInput;
   target: CompositionTarget;
-  segments: readonly (ClipAutoLayoutSegment | ClipSplitLayoutSegment)[];
-  overrides: EditorDocument["studioEdits"]["speakerLayoutOverrides"];
-  background: SceneBackground;
+  evidence: ClipLayoutEvidence | null;
+  editedDurationSec: number;
 }): CompositionScene[] {
-  return input.segments.map((segment, sceneIndex) => {
-    const automaticSegment = segment as ClipAutoLayoutSegment;
-    const defaults = resolveSpeakerLayoutScene(
-      segment,
-      [],
-      input.target.aspectRatio,
-    );
-    const resolved = resolveSpeakerLayoutScene(
-      segment,
-      input.overrides,
-      input.target.aspectRatio,
-    );
-    if (
-      input.mode === "auto" &&
-      automaticSegment.layout === "single" &&
-      automaticSegment.intent === "fit" &&
-      !resolved.overrideId
-    ) {
-      return {
-        id: `scene:auto:${input.target.id}:${sceneIndex}`,
-        startSec: segment.startSec,
-        endSec: segment.endSec,
-        layers: [
-          {
-            id: `layer:background:${input.target.id}:${sceneIndex}`,
-            kind: "background",
-            color: input.background.color,
-            imageRef: input.background.imageRef,
-            destination: { x: 0, y: 0, width: input.target.width, height: input.target.height },
-            fit: "cover",
-            rotationDeg: 0,
-            opacity: 1,
-            zIndex: 0,
-          },
-          fullSourceLayer(
-            input.source,
-            containedDestination(input.source, input.target),
-            `layer:source:${input.target.id}:${sceneIndex}`,
-            1,
-          ),
-        ],
-      };
-    }
-    const canonical =
-      input.mode === "split"
-        ? canonicalSplitTransforms(segment, input.target)
-        : defaults.layers;
-    const transforms = resolved.overrideId ? resolved.layers : canonical;
-    return {
-      id: `scene:${input.mode}:${input.target.id}:${sceneIndex}`,
-      startSec: segment.startSec,
-      endSec: segment.endSec,
-      layers: transforms.map((transform, layerIndex) => {
-        const defaultTransform = canonical.find(
-          (candidate) => candidate.role === transform.role,
-        )!;
-        const destination = framePixels(transform, input.target);
-        const subject = Object.hasOwn(segment, "subjects")
-          ? [...(segment as ClipAutoLayoutSegment).subjects].sort(
-              (left, right) =>
-                Math.hypot(
-                  left.cxNorm - transform.cropCxNorm,
-                  left.cyNorm - transform.cropCyNorm,
-                ) -
-                Math.hypot(
-                  right.cxNorm - transform.cropCxNorm,
-                  right.cyNorm - transform.cropCyNorm,
-                ),
-            )[0]
-          : undefined;
-        return {
-          id: `layer:speaker:${transform.role}:${input.target.id}:${sceneIndex}`,
-          kind: "source-video" as const,
-          sourceRef: input.source.identity,
-          sourceCrop: cropForSpeakerLayer(
-            input.source,
-            destination,
-            transform,
-          ),
-          ...(!resolved.overrideId
-            ? {
-                sourceCropTrack: cropTrackForSpeakerLayer(
-                  input.source,
-                  destination,
-                  transform,
-                  cropTrackForSegmentRole(segment, transform.role),
-                ),
-              }
-            : {}),
-          destination,
-          fit: "cover" as const,
-          rotationDeg: transform.rotationDeg,
-          opacity: 1,
-          zIndex: layerIndex,
-          speaker: {
-            role: transform.role,
-            transform: { ...transform },
-            defaultTransform: { ...defaultTransform },
-            overrideId: resolved.overrideId,
-            ...(subject ? { subjectId: subject.id } : {}),
-          },
-        };
-      }),
-    };
-  });
-}
-
-function screenPipCrop(
-  rect: Extract<
-    ScreenLayoutEvidence["pictureInPicture"],
-    { state: "confirmed" }
-  >["rect"],
-  target: CompositionTarget,
-  source: CompositionSourceFacts,
-): CompositionRect | null {
-  const [, bottom] = evenStackFrames(target);
-  const tileRatio = bottom.width / bottom.height;
-  const cx = (rect.x + rect.width / 2) * source.width;
-  const cy = (rect.y + rect.height / 2) * source.height;
-  let width = rect.width * source.width * 1.16;
-  let height = rect.height * source.height * 1.16;
-  const ratio = width / height;
-  if (ratio < tileRatio) width = height * tileRatio;
-  else if (ratio > tileRatio) height = width / tileRatio;
-  const shrink = Math.min(1, source.width / width, source.height / height);
-  width = Math.round(width * shrink);
-  height = Math.round(height * shrink);
-  const x = Math.round(clamp(cx - width / 2, 0, source.width - width));
-  const y = Math.round(clamp(cy - height / 2, 0, source.height - height));
-  return width < target.width * 0.4 ? null : { x, y, width, height };
-}
-
-function screenScene(
-  source: CompositionSourceFacts,
-  target: CompositionTarget,
-  sceneIndex: number,
-  startSec: number,
-  endSec: number,
-  bottomCrop: CompositionRect,
-): CompositionScene {
-  const [top, bottom] = evenStackFrames(target);
-  return {
-    id: `scene:screen:${target.id}:${sceneIndex}`,
-    startSec,
-    endSec,
-    layers: [
-      {
-        id: `layer:screen:${target.id}:${sceneIndex}`,
-        kind: "source-video",
-        sourceRef: source.identity,
-        sourceCrop: { x: 0, y: 0, width: source.width, height: source.height },
-        destination: top,
-        fit: "contain",
-        rotationDeg: 0,
-        opacity: 1,
-        zIndex: 0,
-      },
-      {
-        id: `layer:speaker:bottom:${target.id}:${sceneIndex}`,
-        kind: "source-video",
-        sourceRef: source.identity,
-        sourceCrop: bottomCrop,
-        destination: bottom,
-        fit: "cover",
-        rotationDeg: 0,
-        opacity: 1,
-        zIndex: 1,
-      },
-    ],
-  };
-}
-
-function containedInFrame(
-  source: Pick<CompositionSourceFacts, "width" | "height">,
-  frame: CompositionRect,
-): CompositionRect {
-  const local = containedDestination(source, {
-    width: frame.width,
-    height: frame.height,
-  });
-  return {
-    x: frame.x + local.x,
-    y: frame.y + local.y,
-    width: local.width,
-    height: local.height,
-  };
-}
-
-function presetSpeakerLayer(
-  input: {
-    source: CompositionSourceFacts;
-    target: CompositionTarget;
-    anchor: CompositionSourceVideoLayer;
-    destination: CompositionRect;
-    mask?: SceneLayoutLayerMask;
-    id: string;
-    zIndex: number;
-  },
-): CompositionSourceVideoLayer {
-  const anchorTransform = input.anchor.speaker!.transform;
-  const anchorDefault = input.anchor.speaker!.defaultTransform;
-  const presetFrame = {
-    x: input.destination.x / input.target.width,
-    y: input.destination.y / input.target.height,
-    width: input.destination.width / input.target.width,
-    height: input.destination.height / input.target.height,
-  };
-  let transform: SpeakerLayerTransform = input.anchor.speaker!.overrideId
-    ? { ...anchorTransform }
-    : {
-        ...anchorTransform,
-        frameX: presetFrame.x,
-        frameY: presetFrame.y,
-        frameWidth: presetFrame.width,
-        frameHeight: presetFrame.height,
-        rotationDeg: 0,
-      };
-  let defaultTransform: SpeakerLayerTransform = {
-    ...anchorDefault,
-    frameX: presetFrame.x,
-    frameY: presetFrame.y,
-    frameWidth: presetFrame.width,
-    frameHeight: presetFrame.height,
-    rotationDeg: 0,
-  };
-  if (input.mask?.kind === "circle") {
-    const squareTransform = (candidate: SpeakerLayerTransform) => {
-      const pixels = framePixels(candidate, input.target);
-      const size = Math.min(pixels.width, pixels.height);
-      return {
-        ...candidate,
-        frameX: (pixels.x + (pixels.width - size) / 2) / input.target.width,
-        frameY: (pixels.y + (pixels.height - size) / 2) / input.target.height,
-        frameWidth: size / input.target.width,
-        frameHeight: size / input.target.height,
-      };
-    };
-    transform = squareTransform(transform);
-    defaultTransform = squareTransform(defaultTransform);
-  }
-  const destination = framePixels(transform, input.target);
-  return {
-    id: input.id,
-    kind: "source-video",
-    sourceRef: input.source.identity,
-    sourceCrop: cropForSpeakerLayer(input.source, destination, transform),
-    destination,
-    fit: "cover",
-    rotationDeg: transform.rotationDeg,
-    opacity: 1,
-    zIndex: input.zIndex,
-    ...(input.mask
-      ? {
-          mask:
-            input.mask.kind === "rounded"
-              ? {
-                  kind: "rounded" as const,
-                  radiusPx: Math.min(
-                    input.mask.radiusPx,
-                    Math.floor(Math.min(destination.width, destination.height) / 2),
-                  ),
-                }
-              : input.mask,
-        }
-      : {}),
-    speaker: {
-      role: transform.role,
-      transform,
-      defaultTransform,
-      overrideId: input.anchor.speaker!.overrideId,
-      ...(input.anchor.speaker!.subjectId
-        ? { subjectId: input.anchor.speaker!.subjectId }
-        : {}),
-    },
-  };
-}
-
-function fullSourceLayer(
-  source: CompositionSourceFacts,
-  destination: CompositionRect,
-  id: string,
-  zIndex: number,
-  fit: "cover" | "contain" = "contain",
-): CompositionSourceVideoLayer {
-  return {
-    id,
-    kind: "source-video",
-    sourceRef: source.identity,
-    sourceCrop: { x: 0, y: 0, width: source.width, height: source.height },
-    destination,
-    fit,
-    rotationDeg: 0,
-    opacity: 1,
-    zIndex,
-  };
-}
-
-function subjectAnchorLayer(input: {
-  source: CompositionSourceFacts;
-  target: CompositionTarget;
-  subject: ClipAutoLayoutSubject;
-  role: SpeakerLayerRole;
-}): CompositionSourceVideoLayer {
-  const transform: SpeakerLayerTransform = {
-    role: input.role,
-    frameX: 0,
-    frameY: 0,
-    frameWidth: 1,
-    frameHeight: 1,
-    rotationDeg: 0,
-    cropCxNorm: input.subject.cxNorm,
-    cropCyNorm: input.subject.cyNorm,
-    cropZoom: input.subject.zoom,
-  };
-  const destination = framePixels(transform, input.target);
-  return {
-    id: `layer:subject-anchor:${input.subject.id}`,
-    kind: "source-video",
-    sourceRef: input.source.identity,
-    sourceCrop: cropForSpeakerLayer(input.source, destination, transform),
-    destination,
-    fit: "cover",
-    rotationDeg: 0,
-    opacity: 1,
-    zIndex: 0,
-    speaker: {
-      role: input.role,
-      transform,
-      defaultTransform: { ...transform },
-      overrideId: null,
-      subjectId: input.subject.id,
-    },
-  };
-}
-
-function sceneLayoutLayers(input: {
-  selection: StudioSceneLayoutSelection;
-  source: CompositionSourceFacts;
-  target: CompositionTarget;
-  automaticScene: CompositionScene | null;
-  automaticSegment: ClipAutoLayoutSegment | null;
-  backgroundImageRef: string | null;
-  backgroundColor: string;
-}): readonly CompositionLayer[] | null {
-  const { selection, source, target } = input;
-  const automaticSpeakers =
-    input.automaticScene?.layers.filter(
-      (layer): layer is CompositionSourceVideoLayer =>
-        layer.kind === "source-video" && Boolean(layer.speaker),
-    ) ?? [];
-  const full = { x: 0, y: 0, width: target.width, height: target.height };
-
-  if (selection.preset === "auto") {
-    return input.automaticScene?.layers ?? null;
-  }
-  const definition = sceneLayoutPresetDefinition(selection.preset);
-  const subjects = input.automaticSegment?.subjects ?? [];
-  if (subjects.length < definition.minimumSpeakers) return null;
-  const resolvedTemplate = resolveSceneLayoutPresetTemplate(selection.preset, target);
-  const speakerCount = resolvedTemplate.filter(
-    (templateLayer) => templateLayer.kind === "speaker",
-  ).length;
-  const layers: CompositionLayer[] = [];
-  if (definition.showsBackground) {
-    layers.push({
-      id: `layer:scene-layout:${selection.id}:background`,
-      kind: "background",
-      color: input.backgroundColor,
-      imageRef: input.backgroundImageRef,
-      destination: full,
-      fit: "cover",
-      rotationDeg: 0,
-      opacity: 1,
-      zIndex: 0,
-    });
-  }
-  const zOffset = layers.length;
-  for (const [index, templateLayer] of resolvedTemplate.entries()) {
-    if (templateLayer.kind === "source") {
-      const destination =
-        templateLayer.fit === "contain"
-          ? containedInFrame(source, templateLayer.frame)
-          : templateLayer.frame;
-      const layer = fullSourceLayer(
-        source,
-        destination,
-        `layer:scene-layout:${selection.id}:source:${index}`,
-        zOffset + index,
-        templateLayer.fit,
-      );
-      layers.push(
-        templateLayer.fit === "cover"
-          ? {
-              ...layer,
-              sourceCrop: centeredCoverCrop(source, destination),
-            }
-          : layer,
-      );
-      continue;
-    }
-    const subjectIndex = templateLayer.subjectIndex ?? 0;
-    const subject = subjects[subjectIndex];
-    if (!subject) return null;
-    const role: SpeakerLayerRole =
-      speakerCount === 1
-        ? "single"
-        : (["top", "bottom", "third", "fourth"] as const)[subjectIndex];
-    const observedAnchor = subjectAnchorLayer({ source, target, subject, role });
-    const manual = automaticSpeakers.find(
-      (candidate) =>
-        candidate.speaker?.role === role &&
-        candidate.speaker.overrideId !== null,
-    );
-    const anchor = manual?.speaker
-      ? {
-          ...observedAnchor,
-          speaker: {
-            ...manual.speaker,
-            role,
-            transform: { ...manual.speaker.transform, role },
-            defaultTransform: { ...observedAnchor.speaker!.defaultTransform, role },
-            subjectId: subject.id,
-          },
-        }
-      : observedAnchor;
-    layers.push(
-      presetSpeakerLayer({
-        source,
-        target,
-        anchor,
-        destination: templateLayer.frame,
-        mask: templateLayer.mask,
-        id: `layer:scene-layout:${selection.id}:speaker:${subjectIndex}`,
-        zIndex: zOffset + index,
-      }),
-    );
-  }
-  return layers;
-}
-
-function applySceneLayoutSelections(input: {
-  target: CompositionBaseTargetPlan;
-  targetInput: CompositionTarget;
-  source: CompositionSourceFacts;
-  selections: readonly StudioSceneLayoutSelection[];
-  automaticScenes: readonly CompositionScene[];
-  automaticDefaultScenes: readonly CompositionScene[];
-  automaticSegments: readonly ClipAutoLayoutSegment[];
-  automaticEvidencePending: boolean;
-  backgroundImageRef: string | null;
-  backgroundColor: string;
-}): { target: CompositionBaseTargetPlan; notices: CompositionNotice[] } {
-  if (input.source.kind !== "video") return { target: input.target, notices: [] };
-  const selections = input.selections.filter(
-    (selection) => selection.aspectRatio === input.target.aspectRatio,
+  const { target, evidence } = input;
+  const { document, source } = input.input;
+  const aspect = target.aspectRatio;
+  const offered = layoutKindsForAspect(aspect);
+  const preferences = document.studioEdits.layout.preferences[aspect];
+  const edits = document.studioEdits.layout.scenes.filter(
+    (edit) => edit.aspectRatio === aspect && offered.includes(edit.layout),
   );
-  if (selections.length === 0 && input.automaticScenes.length === 0) {
-    return { target: input.target, notices: [] };
-  }
-  const notices: CompositionNotice[] = [];
-  const scenes: CompositionScene[] = [];
-  for (const base of input.target.scenes) {
-    const boundaries = [base.startSec, base.endSec];
-    const addBoundary = (value: number, toleranceSec: number) => {
-      if (boundaries.some((boundary) => Math.abs(boundary - value) < toleranceSec)) {
-        return;
-      }
-      boundaries.push(value);
+  const background = document.studioEdits.background;
+  const evidenceScenes: readonly (LayoutEvidenceScene | null)[] = evidence?.scenes ?? [null];
+  const motion = { contentMotion: evidence?.contentMotion ?? null };
+  const fill = backgroundFill(input.input, target);
+  return evidenceScenes.map((scene, sceneIndex) => {
+    const startSec = scene?.startSec ?? 0;
+    const endSec = scene?.endSec ?? input.editedDurationSec;
+    const midSec = (startSec + endSec) / 2;
+    const edit = edits.find((candidate) => candidate.startSec <= midSec && midSec < candidate.endSec) ?? null;
+    const kind =
+      edit?.layout ??
+      chooseSceneLayout(
+        scene ?? { startSec, endSec, content: "camera", group: false, facecam: false, subjects: [] },
+        motion,
+        preferences.layouts,
+        aspect,
+      );
+    const style = background.tiles[kind];
+    const tiles = sceneLayoutTiles({
+      kind,
+      aspect,
+      canvas: target,
+      source,
+      fitCrop: preferences.fitCrop,
+      paddingPct: style?.paddingPct ?? 0,
+      cornerPct: style?.cornerPct ?? 0,
+      scene,
+      facecam: evidence?.facecam ?? null,
+      ...(edit?.crops ? { crops: edit.crops } : {}),
+    });
+    const showsBackground = kind === "fit" || (style?.paddingPct ?? 0) > 0 || (style?.cornerPct ?? 0) > 0;
+    const layers: CompositionLayer[] = [
+      ...(showsBackground
+        ? [{
+            id: `layer:background:${target.id}:${sceneIndex}`,
+            kind: "background" as const,
+            fill,
+            destination: { x: 0, y: 0, width: target.width, height: target.height },
+            fit: "cover" as const,
+            rotationDeg: 0 as const,
+            opacity: 1 as const,
+            zIndex: 0,
+          }]
+        : []),
+      ...tiles.map((tile): CompositionSourceVideoLayer => ({
+        id: `layer:source:${target.id}:${sceneIndex}:${tile.index}`,
+        kind: "source-video",
+        sourceRef: source.identity,
+        sourceCrop: tile.sourceCrop,
+        ...(tile.sourceCropTrack ? { sourceCropTrack: tile.sourceCropTrack } : {}),
+        destination: tile.destination,
+        fit: "cover",
+        opacity: 1,
+        zIndex: 1 + tile.index,
+        ...(tile.cornerRadiusPx > 0 ? { mask: { kind: "rounded" as const, radiusPx: tile.cornerRadiusPx } } : {}),
+        tile: { index: tile.index, subjectId: tile.subjectId, manualCrop: tile.manualCrop },
+      })),
+    ];
+    return {
+      id: `scene:${target.id}:${sceneIndex}`,
+      startSec,
+      endSec,
+      layout: { kind, source: edit ? "manual" : "ai", editId: edit?.id ?? null },
+      layers: sourceLayersForRange(layers, startSec, endSec),
     };
-    for (const candidate of selections) {
-      if (candidate.endSec <= base.startSec || candidate.startSec >= base.endSec) continue;
-      addBoundary(Math.max(base.startSec, candidate.startSec), 0.001);
-      addBoundary(Math.min(base.endSec, candidate.endSec), 0.001);
-    }
-    for (const candidate of input.automaticScenes) {
-      if (candidate.endSec <= base.startSec || candidate.startSec >= base.endSec) continue;
-      addBoundary(
-        Math.max(base.startSec, candidate.startSec),
-        SCENE_LAYOUT_MIN_DURATION_SEC,
-      );
-      addBoundary(
-        Math.min(base.endSec, candidate.endSec),
-        SCENE_LAYOUT_MIN_DURATION_SEC,
-      );
-    }
-    const ordered = boundaries.sort((left, right) => left - right);
-    for (let index = 0; index < ordered.length - 1; index += 1) {
-      const startSec = ordered[index]!;
-      const endSec = ordered[index + 1]!;
-      if (endSec <= startSec) continue;
-      const midpoint = startSec + (endSec - startSec) / 2;
-      const selection = sceneLayoutSelectionAt(
-        selections,
-        input.target.aspectRatio,
-        midpoint,
-      );
-      const automaticScene =
-        ((selection &&
-        sceneLayoutPresetDefinition(selection.preset).minimumSpeakers >= 2)
-          ? input.automaticScenes
-          : input.automaticDefaultScenes
-        ).find(
-          (candidate) =>
-            candidate.startSec <= midpoint && midpoint < candidate.endSec,
-        ) ?? null;
-      const automaticSegment =
-        input.automaticSegments.find(
-          (candidate) =>
-            candidate.startSec <= midpoint && midpoint < candidate.endSec,
-        ) ?? null;
-      const layers = selection
-        ? sceneLayoutLayers({
-            selection,
-            source: input.source,
-            target: input.targetInput,
-            automaticScene,
-            automaticSegment,
-            backgroundImageRef: input.backgroundImageRef,
-            backgroundColor: input.backgroundColor,
-          })
-        : null;
-      const id = `${base.id}:layout-slice:${scenes.length}`;
-      if (selection && !layers) {
-        const awaitingEvidence =
-          sceneLayoutPresetNeedsAutomaticEvidence(selection.preset) &&
-          input.automaticEvidencePending;
-        notices.push({
-          code: awaitingEvidence
-            ? "scene_layout_analyzing"
-            : "scene_layout_subjects_unavailable",
-          fidelity: awaitingEvidence ? "pending" : "degraded",
-          targetId: input.target.id,
-          sceneId: id,
-          effectiveFallback: input.target.effectiveMode,
-          userActionPossible: true,
-        });
-      }
-      scenes.push({
-        ...base,
-        id,
-        startSec,
-        endSec,
-        layoutSelection: selection
-          ? { id: selection.id, preset: selection.preset }
-          : null,
-        layers: sourceLayersForRange(layers ?? base.layers, startSec, endSec),
-      });
-    }
-  }
-  const customSelectionApplied = scenes.some((scene) => Boolean(scene.layoutSelection));
-  return {
-    target: {
-      ...input.target,
-      effectiveMode:
-        customSelectionApplied ? "auto" : input.target.effectiveMode,
-      scenes,
-    },
-    notices,
-  };
-}
-
-function validAutomaticLayoutEvidence(
-  evidence: AutomaticLayoutEvidenceAvailability,
-  input: ClipCompositionPlanInput,
-  editedDurationSec: number,
-): ClipAutoLayoutAnalysis | null {
-  if (evidence.state !== "available") return null;
-  const expectedFingerprint = automaticLayoutInputFingerprint({
-    sourceIdentity: input.source.identity,
-    clipStartSec: input.document.clipStartSec,
-    clipEndSec: input.document.clipEndSec,
-    deletedRanges: input.document.deletedRanges,
-    engineVersion: input.capabilities.automaticSpeakerEngineVersion,
   });
-  const value = evidence.value;
-  const analysis = value.analysis;
-  if (
-    value.sourceIdentity !== input.source.identity ||
-    value.inputFingerprint !== expectedFingerprint ||
-    value.engineVersion !== input.capabilities.automaticSpeakerEngineVersion ||
-    analysis.version !== CLIP_AUTO_LAYOUT_VERSION ||
-    analysis.engine !== input.capabilities.automaticSpeakerEngineVersion ||
-    analysis.sourceIdentity !== input.source.identity ||
-    // Speaker coordinates are normalized. Evidence may have been measured
-    // on the source-derived Studio proxy and then applied to the original
-    // render dimensions, so pixel dimensions are descriptive rather than
-    // part of the evidence invalidation key.
-    Math.abs(analysis.editedDurationSec - editedDurationSec) >
-      SCENE_CONTINUITY_EPSILON_SEC ||
-    !clipAutoLayoutMatchesInputs(analysis, {
-      clipStartSec: input.document.clipStartSec,
-      clipEndSec: input.document.clipEndSec,
-      deletedRanges: input.document.deletedRanges,
-    })
-  ) {
-    return null;
-  }
-
-  return analysis;
 }
 
 function sourceLayersForRange(
@@ -2390,7 +1510,6 @@ function applyTargetMediaMotion(input: {
               fidelity: "degraded",
               targetId: input.target.id,
               sceneId: block.id,
-              effectiveFallback: input.target.effectiveMode,
               userActionPossible: true,
             });
           }
@@ -2410,7 +1529,6 @@ function applyTargetMediaMotion(input: {
               fidelity: "degraded",
               targetId: input.target.id,
               sceneId: block.id,
-              effectiveFallback: input.target.effectiveMode,
               userActionPossible: true,
             });
           }
@@ -4127,6 +3245,22 @@ function plannableMotionGraphics(document: EditorDocument, durationSec: number, 
   return { graphics, unknown, unavailableImages };
 }
 
+/** The caption seam of the first scene overlapping `range` whose layout has one. */
+function captionSeamY(scenes: readonly CompositionScene[], range: CompositionActiveRange): number | null {
+  for (const scene of scenes) {
+    if (!scene.layout || scene.startSec >= range.endSec || scene.endSec <= range.startSec) continue;
+    const tiles = scene.layers.flatMap((layer) =>
+      layer.kind === "source-video" ? [{ index: layer.tile.index, rect: layer.destination }] : [],
+    );
+    const seam = sceneLayoutCaptionSeamY(
+      scene.layout.kind,
+      tiles.sort((left, right) => left.index - right.index).map((tile) => tile.rect),
+    );
+    if (seam !== null) return seam;
+  }
+  return null;
+}
+
 function visualLayersForTarget(input: {
   document: EditorDocument;
   target: CompositionTarget;
@@ -4184,25 +3318,13 @@ function visualLayersForTarget(input: {
     language: captionLanguage,
     captionOverride,
   });
-  const useSpeakerSeam = document.studioEdits.framing.mode === "auto" &&
-    document.captionPreset.position === "bottom" &&
+  const useLayoutSeam = document.captionPreset.position === "bottom" &&
     document.captionPreset.positionY === undefined;
   for (const caption of captions) {
-    // A bottom speaker's face sits near 71% of the full canvas, directly
-    // behind the default bottom captions. Keep the canonical cue intact and
-    // use the tile seam whenever it overlaps a stacked camera scene.
-    const stackedScene = useSpeakerSeam ? input.scenes.find((scene) =>
-      scene.startSec < caption.activeRange.endSec &&
-      scene.endSec > caption.activeRange.startSec &&
-      scene.layers.some((layer) => layer.kind === "source-video" && layer.speaker?.role === "top") &&
-      scene.layers.some((layer) => layer.kind === "source-video" && layer.speaker?.role === "bottom"),
-    ) : undefined;
-    const top = stackedScene?.layers.find((layer) => layer.kind === "source-video" && layer.speaker?.role === "top");
-    const bottom = stackedScene?.layers.find((layer) => layer.kind === "source-video" && layer.speaker?.role === "bottom");
-    const seam = top && bottom &&
-      Math.abs(top.destination.y + top.destination.height - bottom.destination.y) <= 2
-      ? (top.destination.y + top.destination.height + bottom.destination.y) / 2
-      : null;
+    // Default bottom captions would sit on the lower tile's face. Over a scene
+    // whose layout has a seam (Split, Three, Four, ScreenShare) the cue moves
+    // to that seam, keeping the canonical cue intact.
+    const seam = useLayoutSeam ? captionSeamY(input.scenes, caption.activeRange) : null;
     visualLayers.push(seam === null ? caption : {
       ...caption,
       anchor: { ...caption.anchor, yPct: seam / target.height * 100 },
@@ -4338,7 +3460,6 @@ export function planClipComposition(
 ): ClipCompositionPlanResult {
   const invalid = validateInput(input);
   if (invalid) return invalid;
-  const sceneBackground = resolveSceneBackground(input);
 
   const sceneTextRenders = new Map<string, CompositionSceneTextRender>();
   for (const target of input.targets) {
@@ -4396,26 +3517,6 @@ export function planClipComposition(
       };
     }
   }
-  const hasActiveBroll = brollPlacements.length > 0;
-
-  const requestedMode = resolveEffectiveFramingMode(input.document.studioEdits);
-  const targetAspectRatios = new Set(input.targets.map((target) => target.aspectRatio));
-  const activeSceneLayouts = input.document.studioEdits.sceneLayouts.filter(
-    (selection) => targetAspectRatios.has(selection.aspectRatio),
-  );
-  const sceneLayoutsNeedAutomaticEvidence = activeSceneLayouts.some((selection) =>
-    sceneLayoutPresetNeedsAutomaticEvidence(selection.preset),
-  );
-  if (
-    requestedMode !== "center" &&
-    requestedMode !== "fit" &&
-    requestedMode !== "auto" &&
-    requestedMode !== "split" &&
-    requestedMode !== "screen"
-  ) {
-    return { status: "invalid", error: { code: "unsupported_mode" } };
-  }
-
   const inputFingerprint = hashString(
     JSON.stringify({
       source: input.source,
@@ -4424,14 +3525,8 @@ export function planClipComposition(
         endSec: input.document.clipEndSec,
         deletedRanges: input.document.deletedRanges,
       },
-      mode: requestedMode,
-      background: {
-        mode: input.document.studioEdits.background.mode,
-        color: input.document.studioEdits.background.color,
-      },
-      speakerLayoutOverrides:
-        input.document.studioEdits.speakerLayoutOverrides,
-      sceneLayouts: input.document.studioEdits.sceneLayouts,
+      layout: input.document.studioEdits.layout,
+      background: input.document.studioEdits.background,
       visualLayers: {
         captionPreset: input.document.captionPreset,
         transcriptSlice: input.document.transcriptSlice,
@@ -4446,165 +3541,14 @@ export function planClipComposition(
         : {}),
       ...(input.captionOverride ? { captionOverride: input.captionOverride } : {}),
       assets: input.assets,
-      evidence:
-        {
-          automatic:
-            input.evidence.automaticLayout.state === "available"
-              ? {
-                  state: "available",
-                  sourceIdentity:
-                    input.evidence.automaticLayout.value.sourceIdentity,
-                  inputFingerprint:
-                    input.evidence.automaticLayout.value.inputFingerprint,
-                  engineVersion:
-                    input.evidence.automaticLayout.value.engineVersion,
-                }
-              : { state: input.evidence.automaticLayout.state },
-          split:
-            input.evidence.splitLayout?.state === "available"
-              ? {
-                  state: "available",
-                  sourceIdentity: input.evidence.splitLayout.value.sourceIdentity,
-                  inputFingerprint:
-                    input.evidence.splitLayout.value.inputFingerprint,
-                  engineVersion: input.evidence.splitLayout.value.engineVersion,
-                  source: input.evidence.splitLayout.value.source,
-                }
-              : { state: input.evidence.splitLayout?.state ?? "missing" },
-          screen:
-            input.evidence.screenLayout?.state === "available"
-              ? {
-                  state: "available",
-                  sourceIdentity: input.evidence.screenLayout.value.sourceIdentity,
-                  inputFingerprint:
-                    input.evidence.screenLayout.value.inputFingerprint,
-                  engineVersion: input.evidence.screenLayout.value.engineVersion,
-                  source: input.evidence.screenLayout.value.source,
-                }
-              : { state: input.evidence.screenLayout?.state ?? "missing" },
-        },
-      ...(input.evidence.framingDegraded ? { framingDegraded: input.evidence.framingDegraded } : {}),
-      capabilities: input.capabilities,
+      evidence: layoutEvidenceIdentity(input.evidence.layout),
       targets: input.targets,
     }),
   );
 
   const notices: CompositionNotice[] = [];
-  const evidenceRequests: CompositionEvidenceRequest[] = [];
-  const automaticEvidenceFingerprint = automaticLayoutInputFingerprint({
-    sourceIdentity: input.source.identity,
-    clipStartSec: input.document.clipStartSec,
-    clipEndSec: input.document.clipEndSec,
-    deletedRanges: input.document.deletedRanges,
-    engineVersion: input.capabilities.automaticSpeakerEngineVersion,
-  });
-  const automaticAnalysis =
-    input.source.kind === "video" &&
-    input.capabilities.automaticSpeakerLayout
-      ? validAutomaticLayoutEvidence(
-          input.evidence.automaticLayout,
-          input,
-          editedTimeMap.editedDurationSec,
-        )
-      : null;
-  const automaticEvidenceIsProvisional =
-    input.source.kind === "video" &&
-    (requestedMode === "auto" ||
-      sceneLayoutsNeedAutomaticEvidence ||
-      (hasActiveBroll &&
-        (requestedMode === "split" || requestedMode === "screen"))) &&
-    input.capabilities.automaticSpeakerLayout &&
-    !automaticAnalysis &&
-    input.evidence.automaticLayout.state !== "failed" &&
-    input.evidence.automaticLayout.state !== "disabled";
-  if (automaticEvidenceIsProvisional) {
-    evidenceRequests.push({
-      key: `automatic-speaker-layout:${automaticEvidenceFingerprint}`,
-      kind: "automatic-speaker-layout",
-      engineVersion: input.capabilities.automaticSpeakerEngineVersion,
-    });
-  }
-
-  const splitEngineVersion = input.capabilities.splitEngineVersion ?? "explicit-split-v1";
-  const splitAvailability = input.evidence.splitLayout ?? { state: "missing" as const };
-  const splitEvidence =
-    requestedMode === "split" &&
-    input.capabilities.explicitSplitLayout !== false &&
-    splitAvailability.state === "available" &&
-    evidenceMatches(splitAvailability.value, input, splitEngineVersion) &&
-    segmentsAreComplete(
-      splitAvailability.value.segments,
-      editedTimeMap.editedDurationSec,
-      CLIP_SPLIT_LAYOUT_MAX_SEGMENTS,
-    ) &&
-    segmentsAreComplete(
-      splitAvailability.value.fallbackSegments,
-      editedTimeMap.editedDurationSec,
-      CLIP_SPLIT_LAYOUT_MAX_SEGMENTS,
-    )
-      ? splitAvailability.value
-      : null;
-  const splitEvidenceIsProvisional =
-    input.source.kind === "video" &&
-    requestedMode === "split" &&
-    input.capabilities.explicitSplitLayout !== false &&
-    !hasActiveBroll &&
-    !splitEvidence &&
-    splitAvailability.state !== "failed" &&
-    splitAvailability.state !== "disabled";
-  if (splitEvidenceIsProvisional) {
-    evidenceRequests.push({
-      key: `split-speaker-layout:${splitLayoutInputFingerprint({
-        sourceIdentity: input.source.identity,
-        clipStartSec: input.document.clipStartSec,
-        clipEndSec: input.document.clipEndSec,
-        deletedRanges: input.document.deletedRanges,
-        engineVersion: splitEngineVersion,
-      })}`,
-      kind: "split-speaker-layout",
-      engineVersion: splitEngineVersion,
-    });
-  }
-
-  const screenEngineVersion =
-    input.capabilities.screenEngineVersion ?? SCREEN_LAYOUT_ENGINE_VERSION;
-  const screenAvailability = input.evidence.screenLayout ?? { state: "missing" as const };
-  const screenEvidence =
-    requestedMode === "screen" &&
-    input.capabilities.screenLayout !== false &&
-    screenAvailability.state === "available" &&
-    evidenceMatches(screenAvailability.value, input, screenEngineVersion) &&
-    (screenAvailability.value.faceBand.state !== "available" ||
-      segmentsAreComplete(
-        screenAvailability.value.faceBand.segments,
-        editedTimeMap.editedDurationSec,
-        CLIP_AUTO_LAYOUT_MAX_SEGMENTS,
-      ))
-      ? screenAvailability.value
-      : null;
-  const screenEvidenceIsProvisional =
-    input.source.kind === "video" &&
-    requestedMode === "screen" &&
-    input.capabilities.screenLayout !== false &&
-    !hasActiveBroll &&
-    !screenEvidence &&
-    screenAvailability.state !== "failed" &&
-    screenAvailability.state !== "disabled";
-  if (screenEvidenceIsProvisional) {
-    evidenceRequests.push({
-      key: `screen-layout:${screenLayoutInputFingerprint({
-        sourceIdentity: input.source.identity,
-        clipStartSec: input.document.clipStartSec,
-        clipEndSec: input.document.clipEndSec,
-        deletedRanges: input.document.deletedRanges,
-        engineVersion: screenEngineVersion,
-      })}`,
-      kind: "screen-layout",
-      engineVersion: screenEngineVersion,
-    });
-  }
-
-  const initialBaseTargets: CompositionBaseTargetPlan[] = input.targets.map((target) => {
+  const layoutEvidence = usableLayoutEvidence(input, editedTimeMap.editedDurationSec);
+  const baseTargets: CompositionBaseTargetPlan[] = input.targets.map((target) => {
     const canvas = {
       width: target.width,
       height: target.height,
@@ -4614,8 +3558,7 @@ export function planClipComposition(
       return {
         id: target.id,
         aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode: "audiogram",
+        kind: "audiogram",
         canvas,
         scenes: [
           {
@@ -4646,543 +3589,33 @@ export function planClipComposition(
         ],
       };
     }
-    const degraded = input.evidence.framingDegraded;
-    if (degraded && degraded.modes.some((mode) => mode === requestedMode)) {
-      notices.push({ code: "framing_degraded", fidelity: "degraded", targetId: target.id, sceneId: null, effectiveFallback: "center", userActionPossible: false, attempts: degraded.attempts, causeCode: degraded.causeCode });
-      return {
-        id: target.id, aspectRatio: target.aspectRatio, requestedMode, effectiveMode: "center", canvas,
-        scenes: [{ id: `scene:framing-degraded:${target.id}:0`, startSec: 0, endSec: editedTimeMap.editedDurationSec, layers: [{
-          id: `layer:source:${target.id}:0`, kind: "source-video", sourceRef: input.source.identity,
-          sourceCrop: centeredCoverCrop(input.source, target), destination: { x: 0, y: 0, width: target.width, height: target.height },
-          fit: "cover", rotationDeg: 0, opacity: 1, zIndex: 0,
-        }] }],
-      };
-    }
-    if (requestedMode === "split") {
-      const fallbackSegments =
-        splitEvidence?.fallbackSegments ?? automaticAnalysis?.noSplitSegments ?? null;
-      const centerFallback = (effectiveMode: "center" | "auto") => ({
-        id: target.id,
-        aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode,
-        canvas,
-        scenes:
-          effectiveMode === "auto" && fallbackSegments
-            ? speakerScenes({
-                mode: "auto",
-                source: input.source,
-                target,
-                segments: fallbackSegments,
-                overrides: input.document.studioEdits.speakerLayoutOverrides,
-                background: sceneBackground,
-              })
-            : [
-                {
-                  id: `scene:split-fallback:${target.id}:0`,
-                  startSec: 0,
-                  endSec: editedTimeMap.editedDurationSec,
-                  layers: [
-                    {
-                      id: `layer:source:${target.id}:0`,
-                      kind: "source-video" as const,
-                      sourceRef: input.source.identity,
-                      sourceCrop: centeredCoverCrop(input.source, target),
-                      destination: {
-                        x: 0,
-                        y: 0,
-                        width: target.width,
-                        height: target.height,
-                      },
-                      fit: "cover" as const,
-                      rotationDeg: 0,
-                      opacity: 1,
-                      zIndex: 0,
-                    },
-                  ],
-                },
-              ],
-      });
-      const brollConflict = hasActiveBroll;
-      const disabled = input.capabilities.explicitSplitLayout === false;
-      if (brollConflict || disabled || !splitEvidence) {
-        const provisional = splitEvidenceIsProvisional;
-        const effectiveFallback =
-          brollConflict && fallbackSegments ? "auto" : "center";
-        notices.push({
-          code: brollConflict
-            ? "split_broll_conflict"
-            : provisional
-              ? "split_layout_analyzing"
-              : disabled || splitAvailability.state === "disabled"
-                ? "split_layout_disabled"
-                : splitAvailability.state === "failed" && splitAvailability.reason
-                  ? `split_${splitAvailability.reason}`
-                  : "split_layout_unavailable",
-          fidelity: provisional ? "pending" : "degraded",
-          targetId: target.id,
-          sceneId: null,
-          effectiveFallback,
-          userActionPossible: false,
-        });
-        return centerFallback(effectiveFallback);
-      }
-      if (!splitEvidence.segments.some((segment) => segment.layout === "two-up")) {
-        notices.push({
-          code: "split_no_two_up_scenes",
-          fidelity: "degraded",
-          targetId: target.id,
-          sceneId: null,
-          effectiveFallback: "auto",
-          userActionPossible: false,
-        });
-        return centerFallback("auto");
-      }
-      if (!targetSupportsTwoUp(input.source, target)) {
-        notices.push({
-          code: "split_target_ineligible",
-          fidelity: "degraded",
-          targetId: target.id,
-          sceneId: null,
-          effectiveFallback: "auto",
-          userActionPossible: false,
-        });
-        return centerFallback("auto");
-      }
-      const scenes = speakerScenes({
-        mode: "split",
-        source: input.source,
-        target,
-        segments: splitEvidence.segments,
-        overrides: input.document.studioEdits.speakerLayoutOverrides,
-        background: sceneBackground,
-      });
-      const resolvedScenes = scenes.flatMap((scene) => {
-        const layers = scene.layers.filter(
-          (layer) => layer.kind === "source-video",
-        );
-        const duplicated =
-          layers.length === 2 &&
-          !cropsAreLaterallyDistinct(
-            layers[0]!.sourceCrop,
-            layers[1]!.sourceCrop,
-            input.source.width,
-          );
-        if (!duplicated) return [scene];
-        notices.push({
-          code: "split_tiles_not_distinct",
-          fidelity: "degraded",
-          targetId: target.id,
-          sceneId: scene.id,
-          effectiveFallback: "auto",
-          userActionPossible: false,
-        });
-        const fallbackSegments = splitEvidence.fallbackSegments
-          .filter(
-            (segment) =>
-              segment.endSec > scene.startSec && segment.startSec < scene.endSec,
-          )
-          .map((segment) => ({
-            ...segment,
-            startSec: Math.max(segment.startSec, scene.startSec),
-            endSec: Math.min(segment.endSec, scene.endSec),
-          }));
-        return speakerScenes({
-          mode: "auto",
-          source: input.source,
-          target,
-          segments: fallbackSegments,
-          overrides: input.document.studioEdits.speakerLayoutOverrides,
-          background: sceneBackground,
-        }).map((fallbackScene, index) => ({
-          ...fallbackScene,
-          id: `${scene.id}:fallback:${index}`,
-        }));
-      });
-      const hasUsableTwoUpScene = resolvedScenes.some(
-        (scene) =>
-          scene.layers.filter((layer) => layer.kind === "source-video").length ===
-          2,
-      );
-      return {
-        id: target.id,
-        aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode: hasUsableTwoUpScene ? "split" : "auto",
-        canvas,
-        scenes: resolvedScenes,
-      };
-    }
-    if (requestedMode === "screen") {
-      const screenFallbackSegments = automaticAnalysis?.noSplitSegments ?? null;
-      const wholeClipFallback = (effectiveMode: "center" | "auto") => ({
-        id: target.id,
-        aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode,
-        canvas,
-        scenes:
-          effectiveMode === "auto" && screenFallbackSegments
-            ? speakerScenes({
-                mode: "auto",
-                source: input.source,
-                target,
-                segments: screenFallbackSegments,
-                overrides: input.document.studioEdits.speakerLayoutOverrides,
-                background: sceneBackground,
-              })
-            : [
-                {
-                  id: `scene:screen-fallback:${target.id}:0`,
-                  startSec: 0,
-                  endSec: editedTimeMap.editedDurationSec,
-                  layers: [
-                    {
-                      id: `layer:source:${target.id}:0`,
-                      kind: "source-video" as const,
-                      sourceRef: input.source.identity,
-                      sourceCrop: centeredCoverCrop(input.source, target),
-                      destination: {
-                        x: 0,
-                        y: 0,
-                        width: target.width,
-                        height: target.height,
-                      },
-                      fit: "cover" as const,
-                      rotationDeg: 0,
-                      opacity: 1,
-                      zIndex: 0,
-                    },
-                  ],
-                },
-              ],
-      });
-      const brollConflict = hasActiveBroll;
-      const disabled = input.capabilities.screenLayout === false;
-      if (brollConflict || disabled) {
-        const effectiveFallback =
-          brollConflict && screenFallbackSegments ? "auto" : "center";
-        notices.push({
-          code: brollConflict ? "screen_broll_conflict" : "screen_layout_disabled",
-          fidelity: "degraded",
-          targetId: target.id,
-          sceneId: null,
-          effectiveFallback,
-          userActionPossible: false,
-        });
-        return wholeClipFallback(effectiveFallback);
-      }
-
-      const pipCrop =
-        screenEvidence?.pictureInPicture.state === "confirmed"
-          ? screenPipCrop(
-              screenEvidence.pictureInPicture.rect,
-              target,
-              input.source,
-            )
-          : null;
-      let scenes: CompositionScene[];
-      if (pipCrop) {
-        scenes = [
-          screenScene(
-            input.source,
-            target,
-            0,
-            0,
-            editedTimeMap.editedDurationSec,
-            pipCrop,
-          ),
-        ];
-      } else if (
-        screenEvidence?.faceBand.state === "available" &&
-        targetSupportsTwoUp(input.source, target)
-      ) {
-        const [, bottom] = evenStackFrames(target);
-        scenes = screenEvidence.faceBand.segments.map((segment, sceneIndex) => {
-          const single =
-            segment.layout === "single"
-              ? segment
-              : {
-                  startSec: segment.startSec,
-                  endSec: segment.endSec,
-                  layout: "single" as const,
-                  cxNorm: (segment.topCxNorm + segment.bottomCxNorm) / 2,
-                  cyNorm: 0.5,
-                  zoom: 1,
-                };
-          const transform = canonicalSplitTransforms(single, target)[0]!;
-          return screenScene(
-            input.source,
-            target,
-            sceneIndex,
-            segment.startSec,
-            segment.endSec,
-            cropForSpeakerLayer(input.source, bottom, transform),
-          );
-        });
-      } else {
-        const [, bottom] = evenStackFrames(target);
-        scenes = [
-          screenScene(
-            input.source,
-            target,
-            0,
-            0,
-            editedTimeMap.editedDurationSec,
-            centeredCoverCrop(input.source, bottom),
-          ),
-        ];
-      }
-
-      const provisional = screenEvidenceIsProvisional;
-      if (!screenEvidence || !pipCrop) {
-        notices.push({
-          code: provisional
-            ? "screen_layout_analyzing"
-            : screenAvailability.state === "failed" && screenAvailability.reason
-              ? `screen_${screenAvailability.reason}`
-              : pipCrop === null && screenEvidence?.pictureInPicture.state === "confirmed"
-                ? "screen_pip_too_small"
-                : screenEvidence?.faceBand.state === "available" &&
-                    targetSupportsTwoUp(input.source, target)
-                  ? "screen_face_band_fallback"
-                  : "screen_static_center_fallback",
-          fidelity: provisional ? "pending" : "degraded",
-          targetId: target.id,
-          sceneId: null,
-          effectiveFallback: "screen",
-          userActionPossible: false,
-        });
-      }
-      return {
-        id: target.id,
-        aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode: "screen",
-        canvas,
-        scenes,
-      };
-    }
-    if (requestedMode === "auto") {
-      if (automaticAnalysis) {
-        const segments = targetSupportsTwoUp(input.source, target)
-          ? automaticAnalysis.segments
-          : automaticAnalysis.noSplitSegments;
-        if (segments.length > 0) {
-          return {
-            id: target.id,
-            aspectRatio: target.aspectRatio,
-            requestedMode,
-            effectiveMode: "auto",
-            canvas,
-            scenes: speakerScenes({
-              mode: "auto",
-              source: input.source,
-              target,
-              segments,
-              overrides: input.document.studioEdits.speakerLayoutOverrides,
-              background: sceneBackground,
-            }),
-          };
-        }
-      }
-
-      const provisional = automaticEvidenceIsProvisional;
-      const disabled =
-        !input.capabilities.automaticSpeakerLayout ||
-        input.evidence.automaticLayout.state === "disabled";
+    if (layoutEvidence.state !== "ready") {
       notices.push({
-        code: provisional
-          ? "automatic_layout_analyzing"
-          : disabled
-            ? "automatic_layout_disabled"
-            : "automatic_layout_unavailable",
-        fidelity: provisional ? "pending" : "degraded",
+        code: layoutEvidence.state === "pending" ? "layout_analyzing" : `layout_${layoutEvidence.reason}`,
+        fidelity: layoutEvidence.state === "pending" ? "pending" : "degraded",
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: "center",
         userActionPossible: false,
       });
-      return {
-        id: target.id,
-        aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode: "center",
-        canvas,
-        scenes: [
-          {
-            id: `scene:auto-fallback:${target.id}:0`,
-            startSec: 0,
-            endSec: editedTimeMap.editedDurationSec,
-            layers: [
-              {
-                id: `layer:source:${target.id}:0`,
-                kind: "source-video",
-                sourceRef: input.source.identity,
-                sourceCrop: centeredCoverCrop(input.source, target),
-                destination: {
-                  x: 0,
-                  y: 0,
-                  width: target.width,
-                  height: target.height,
-                },
-                fit: "cover",
-                rotationDeg: 0,
-                opacity: 1,
-                zIndex: 0,
-              },
-            ],
-          },
-        ],
-      };
-    }
-    if (requestedMode === "fit") {
-      const imageRef =
-        input.document.studioEdits.background.mode === "image" &&
-        input.assets.backgroundImage.state === "available"
-          ? input.assets.backgroundImage.ref
-          : null;
-      return {
-        id: target.id,
-        aspectRatio: target.aspectRatio,
-        requestedMode,
-        effectiveMode: "fit",
-        canvas,
-        scenes: [
-          {
-            id: `scene:fit:${target.id}:0`,
-            startSec: 0,
-            endSec: editedTimeMap.editedDurationSec,
-            layers: [
-              {
-                id: `layer:background:${target.id}:0`,
-                kind: "background",
-                color: input.document.studioEdits.background.color ?? "#000000",
-                imageRef,
-                destination: {
-                  x: 0,
-                  y: 0,
-                  width: target.width,
-                  height: target.height,
-                },
-                fit: "cover",
-                rotationDeg: 0,
-                opacity: 1,
-                zIndex: 0,
-              },
-              {
-                id: `layer:source:${target.id}:0`,
-                kind: "source-video",
-                sourceRef: input.source.identity,
-                sourceCrop: {
-                  x: 0,
-                  y: 0,
-                  width: input.source.width,
-                  height: input.source.height,
-                },
-                destination: containedDestination(input.source, target),
-                fit: "contain",
-                rotationDeg: 0,
-                opacity: 1,
-                zIndex: 1,
-              },
-            ],
-          },
-        ],
-      };
     }
     return {
       id: target.id,
       aspectRatio: target.aspectRatio,
-      requestedMode,
-      effectiveMode: "center",
+      kind: "video",
       canvas,
-      scenes: [
-        {
-          id: `scene:center:${target.id}:0`,
-          startSec: 0,
-          endSec: editedTimeMap.editedDurationSec,
-          layers: [
-            {
-              id: `layer:source:${target.id}:0`,
-              kind: "source-video",
-              sourceRef: input.source.identity,
-              sourceCrop: centeredCoverCrop(input.source, target),
-              destination: { x: 0, y: 0, width: target.width, height: target.height },
-              fit: "cover",
-              rotationDeg: 0,
-              opacity: 1,
-              zIndex: 0,
-            },
-          ],
-        },
-      ],
+      scenes: layoutScenesForTarget({
+        input,
+        target,
+        evidence: layoutEvidence.state === "ready" ? layoutEvidence.evidence : null,
+        editedDurationSec: editedTimeMap.editedDurationSec,
+      }),
     };
   });
 
-  const sceneLayoutWantsImage =
-    activeSceneLayouts.some((selection) =>
-      sceneLayoutPresetShowsBackground(selection.preset),
-    ) &&
-    input.document.studioEdits.background.mode === "image" &&
-    Boolean(input.document.studioEdits.background.imageUrl);
-  const backgroundWantsImage =
-    (requestedMode === "fit" &&
-      input.document.studioEdits.background.mode === "image") ||
-    sceneLayoutWantsImage;
-
-  const baseTargets: CompositionBaseTargetPlan[] = initialBaseTargets.map(
-    (baseTarget) => {
-      const targetInput = input.targets.find((candidate) => candidate.id === baseTarget.id)!;
-      const automaticScenes = automaticAnalysis
-        ? speakerScenes({
-            mode: "auto",
-            source: input.source,
-            target: targetInput,
-            segments: automaticAnalysis.segments,
-            overrides: input.document.studioEdits.speakerLayoutOverrides,
-            background: sceneBackground,
-          })
-        : [];
-      const automaticDefaultScenes = automaticAnalysis
-        ? speakerScenes({
-            mode: "auto",
-            source: input.source,
-            target: targetInput,
-            segments: targetSupportsTwoUp(input.source, targetInput)
-              ? automaticAnalysis.segments
-              : automaticAnalysis.noSplitSegments,
-            overrides: input.document.studioEdits.speakerLayoutOverrides,
-            background: sceneBackground,
-          })
-        : [];
-      const degraded = input.evidence.framingDegraded;
-      const sceneLayouts = degraded?.modes.includes("auto")
-        ? activeSceneLayouts.map((selection) => {
-            if (selection.aspectRatio !== baseTarget.aspectRatio || !sceneLayoutPresetNeedsAutomaticEvidence(selection.preset)) return selection;
-            notices.push({ code: "framing_degraded", fidelity: "degraded", targetId: baseTarget.id, sceneId: selection.id, effectiveFallback: "center", userActionPossible: false, attempts: degraded.attempts, causeCode: degraded.causeCode });
-            return { ...selection, preset: "center" as const };
-          })
-        : activeSceneLayouts;
-      const applied = applySceneLayoutSelections({
-        target: baseTarget,
-        targetInput,
-        source: input.source,
-        selections: sceneLayouts,
-        automaticScenes,
-        automaticDefaultScenes,
-        automaticSegments: automaticAnalysis?.segments ?? [],
-        automaticEvidencePending: automaticEvidenceIsProvisional,
-        backgroundImageRef: sceneBackground.imageRef,
-        backgroundColor: sceneBackground.color,
-      });
-      notices.push(...applied.notices);
-      return applied.target;
-    },
-  );
+  const background = input.document.studioEdits.background;
   if (
     input.source.kind === "audio" &&
-    input.document.studioEdits.background.mode !== "off"
+    (background.style === "color" || background.style === "image")
   ) {
     notices.push(
       ...input.targets.map((target) => ({
@@ -5190,40 +3623,28 @@ export function planClipComposition(
         fidelity: "degraded" as const,
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: "audiogram" as const,
         userActionPossible: true,
       })),
     );
   }
-  if (
-    input.source.kind === "video" &&
-    backgroundWantsImage &&
-    input.assets.backgroundImage.state !== "available" &&
-    input.assets.backgroundImage.state !== "pending"
-  ) {
-    notices.push(
-      ...input.targets.map((target) => ({
-        code: "background_image_unavailable",
-        fidelity: "degraded" as const,
-        targetId: target.id,
-        sceneId: null,
-        effectiveFallback: "fit" as const,
-        userActionPossible: true,
-      })),
+  const imageBackgroundShown =
+    background.style === "image" &&
+    baseTargets.some((target) =>
+      target.scenes.some((scene) => scene.layers.some((layer) => layer.kind === "background")),
     );
-  } else if (
-    input.source.kind === "video" &&
-    backgroundWantsImage &&
-    input.assets.backgroundImage.state === "pending"
+  if (
+    imageBackgroundShown &&
+    (input.assets.backgroundImage.state === "pending" ||
+      input.assets.backgroundImage.state !== "available")
   ) {
+    const pending = input.assets.backgroundImage.state === "pending";
     notices.push(
       ...input.targets.map((target) => ({
-        code: "background_image_pending",
-        fidelity: "pending" as const,
+        code: pending ? "background_image_pending" : "background_image_unavailable",
+        fidelity: pending ? ("pending" as const) : ("degraded" as const),
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: "fit" as const,
-        userActionPossible: false,
+        userActionPossible: !pending,
       })),
     );
   }
@@ -5236,7 +3657,6 @@ export function planClipComposition(
         fidelity: pending ? ("pending" as const) : ("degraded" as const),
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: target.effectiveMode,
         userActionPossible: !pending,
       })),
     );
@@ -5296,8 +3716,7 @@ export function planClipComposition(
           fidelity: pending ? ("pending" as const) : ("degraded" as const),
           targetId: target.id,
           sceneId: scene.id,
-          effectiveFallback: target.effectiveMode,
-          userActionPossible: !pending,
+            userActionPossible: !pending,
           assetId,
         })));
       }
@@ -5314,8 +3733,7 @@ export function planClipComposition(
           fidelity: pending ? ("pending" as const) : ("degraded" as const),
           targetId: target.id,
           sceneId: scene.id,
-          effectiveFallback: target.effectiveMode,
-          userActionPossible: !pending,
+            userActionPossible: !pending,
           assetId,
         })));
       }
@@ -5330,7 +3748,6 @@ export function planClipComposition(
         fidelity: pending ? ("pending" as const) : ("degraded" as const),
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: target.effectiveMode,
         userActionPossible: !pending,
         assetId,
       })),
@@ -5343,7 +3760,6 @@ export function planClipComposition(
         fidelity: "degraded" as const,
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: target.effectiveMode,
         userActionPossible: true,
         assetId: graphic.id,
       })),
@@ -5358,7 +3774,6 @@ export function planClipComposition(
         fidelity: pending ? ("pending" as const) : ("degraded" as const),
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: target.effectiveMode,
         userActionPossible: !pending,
       })),
     );
@@ -5373,7 +3788,6 @@ export function planClipComposition(
         fidelity: pending ? ("pending" as const) : ("degraded" as const),
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: target.effectiveMode,
         userActionPossible: !pending,
         assetId: block.id,
       })),
@@ -5391,7 +3805,6 @@ export function planClipComposition(
         fidelity: pending ? ("pending" as const) : ("degraded" as const),
         targetId: target.id,
         sceneId: null,
-        effectiveFallback: target.effectiveMode,
         userActionPossible: !pending,
         assetId: placement.id,
       })),
@@ -5424,7 +3837,6 @@ export function planClipComposition(
     audioSchedule,
     targets,
     notices,
-    evidenceRequests,
   };
   const serialized = JSON.stringify(withoutFingerprint);
   if (

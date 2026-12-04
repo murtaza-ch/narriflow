@@ -28,7 +28,7 @@ describe("Motion Graphic image uploads in the Studio", () => {
     expect(setMotionGraphicImage(set, "g", "avatar", other)[0]!.images).toEqual({ avatar: other });
     const removed = setMotionGraphicImage(set, "g", "avatar", null);
     expect(removed[0]!.images).toEqual({});
-    expect(studioEditsSchema.safeParse({ framing: { mode: "center" }, motionGraphics: set }).success).toBe(true);
+    expect(studioEditsSchema.safeParse({ motionGraphics: set }).success).toBe(true);
     // Another graphic is untouched (same object).
     const two = [graphic(), { ...graphic(), id: "h" }];
     expect(setMotionGraphicImage(two, "g", "avatar", upload)[1]).toBe(two[1]!);
