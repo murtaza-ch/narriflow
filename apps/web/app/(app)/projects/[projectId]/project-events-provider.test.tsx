@@ -15,12 +15,24 @@ mock.module("@/app/_components/api-provider", () => ({
   useApiRuntime: () => ({ queryClient: {} }),
   useWorkspaceScope: () => ({ userId: "u", workspaceId: "w" }),
 }));
-const { ProjectEventsProvider, shouldRefreshWithoutStream } = await import("./project-events-provider");
+const { ProjectEventsProvider, progressFingerprint, refreshFromSnapshot, shouldRefreshWithoutStream } = await import(
+  "./project-events-provider"
+);
+
+type Snapshot = Parameters<typeof progressFingerprint>[0];
+function snapshot(overrides: { lastSeq?: number; runStatus?: string; stage?: string; ingestStatus?: string } = {}): Snapshot {
+  return {
+    project: { ingestStatus: overrides.ingestStatus ?? "ready" },
+    progress: { status: "processing" },
+    activeRun: { workflowRunId: "r1", stage: overrides.stage ?? "stt", status: overrides.runStatus ?? "running" },
+    lastSeq: overrides.lastSeq ?? 4,
+  } as unknown as Snapshot;
+}
 
 function render() {
   streams.length = 0;
   renderToStaticMarkup(
-    <ProjectEventsProvider projectId="p" initialSeq={0} initialEvents={[]} working={false}>
+    <ProjectEventsProvider projectId="p" snapshot={snapshot()} initialEvents={[]} working={false}>
       <span />
     </ProjectEventsProvider>,
   );
@@ -53,5 +65,52 @@ describe("Refreshing without a live stream", () => {
   test("an idle page and a hidden tab make no requests", () => {
     expect(shouldRefreshWithoutStream({ ...running, working: false })).toBe(false);
     expect(shouldRefreshWithoutStream({ ...running, visible: false })).toBe(false);
+  });
+});
+
+describe("The fallback poll reads the cheap snapshot and refreshes only on change", () => {
+  function poll(next: Snapshot | Error) {
+    const seen = { current: progressFingerprint(snapshot()) };
+    let refreshes = 0;
+    const tick = () =>
+      refreshFromSnapshot({
+        read: async () => {
+          if (next instanceof Error) throw next;
+          return next;
+        },
+        seen,
+        refresh: async () => {
+          refreshes += 1;
+        },
+      });
+    return { tick, refreshes: () => refreshes };
+  }
+
+  test("nothing new since the last read refreshes nothing", async () => {
+    const { tick, refreshes } = poll(snapshot());
+    await tick();
+    await tick();
+    expect(refreshes()).toBe(0);
+  });
+
+  test("a new event refreshes once, and the next unchanged read does not", async () => {
+    const { tick, refreshes } = poll(snapshot({ lastSeq: 5 }));
+    await tick();
+    await tick();
+    expect(refreshes()).toBe(1);
+  });
+
+  test("a run that changes status, moves stage or an import that lands refreshes", async () => {
+    for (const next of [snapshot({ runStatus: "completed" }), snapshot({ stage: "render" }), snapshot({ ingestStatus: "failed" })]) {
+      const { tick, refreshes } = poll(next);
+      await tick();
+      expect(refreshes()).toBe(1);
+    }
+  });
+
+  test("a failed read falls back to refreshing, so the page still learns what the server says", async () => {
+    const { tick, refreshes } = poll(new Error("offline"));
+    await tick();
+    expect(refreshes()).toBe(1);
   });
 });

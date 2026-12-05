@@ -140,6 +140,13 @@ const clipSnapshotSelect = {
   previewStorageKey: true, createdAt: true,
 } satisfies Prisma.ClipSelect;
 
+/** A snapshot's whole read: its columns, the source facts and the clip's own renders (not export variants). */
+const clipSnapshotReadSelect = {
+  ...clipSnapshotSelect,
+  project: { select: { sourceDurationSeconds: true, sourceProbe: true } },
+  renders: { where: { exportVariantId: null }, select: clipRenderVariantSelect },
+} satisfies Prisma.ClipSelect;
+
 type ClipRenderVariantRow = Prisma.ClipRenderGetPayload<{ select: typeof clipRenderVariantSelect }>;
 type ClipWithRenders = Prisma.ClipGetPayload<{ select: typeof clipSnapshotSelect }> & {
   renders: ClipRenderVariantRow[];
@@ -996,10 +1003,7 @@ export class ClipService {
     await this.authorizeActor(scope, "content.view");
     const clip = await requirePrisma().clip.findFirst({
       where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
-      include: {
-        project: { select: { sourceDurationSeconds: true, sourceProbe: true } },
-        renders: true,
-      },
+      select: clipSnapshotReadSelect,
     });
     if (!clip) throw new ClipActionError("clip_not_found");
     return toClipSnapshot(clip);
@@ -1014,11 +1018,7 @@ export class ClipService {
         projectId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
       },
-      select: {
-        ...clipSnapshotSelect,
-        project: { select: { sourceDurationSeconds: true, sourceProbe: true } },
-        renders: { where: { exportVariantId: null }, select: clipRenderVariantSelect },
-      },
+      select: clipSnapshotReadSelect,
       orderBy: { viralityScore: "desc" },
     });
 
@@ -1052,10 +1052,7 @@ export class ClipService {
     const updated = await prisma.clip.update({
       where: { id: clipId },
       data: { title },
-      include: {
-        project: { select: { sourceDurationSeconds: true, sourceProbe: true } },
-        renders: true,
-      },
+      select: clipSnapshotReadSelect,
     });
 
     return toClipSnapshot(updated);
@@ -2005,10 +2002,7 @@ export class ClipService {
       toClipSnapshot(
         await db.clip.findUniqueOrThrow({
           where: { id },
-          include: {
-            project: { select: { sourceDurationSeconds: true, sourceProbe: true } },
-            renders: true,
-          },
+          select: clipSnapshotReadSelect,
         }),
       );
     if (acceptance) {

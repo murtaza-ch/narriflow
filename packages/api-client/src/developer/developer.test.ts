@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MutationObserver } from "@tanstack/query-core";
+import { MutationObserver, QueryObserver } from "@tanstack/query-core";
 import { ApiError } from "../core/error";
 import { scopedKey } from "../core/keys";
 import { createApiRuntime } from "../core/runtime";
@@ -11,7 +11,7 @@ import {
   rotateCallbackSigningSecretMutation,
   testWebhookMutation,
 } from "./mutations";
-import { developerSettingsQuery, integrationsOverviewQuery, webhookTestQuery } from "./queries";
+import { developerSettingsQuery, integrationsOverviewQuery, webhookTestObserved, webhookTestQuery } from "./queries";
 
 const scope = { userId: USER, workspaceId: WORKSPACE_A };
 const headers = { "X-Workspace-Id": WORKSPACE_A };
@@ -178,6 +178,34 @@ test("test status is scoped to user, Workspace, webhook and admitted delivery; t
  expect(query.queryKey).toEqual(scopedKey(scope,"developer","webhook-test",{webhookId:id,deliveryId}));
  expect(webhookTestQuery(api.transport,scope,null,null).enabled).toBe(false);
  if(typeof query.refetchInterval!=="function")throw new Error("Expected observation interval");
- expect(query.refetchInterval({state:{data:{state:"pending"}}} as never)).toBe(1000);
- expect(query.refetchInterval({state:{data:{state:"unconfirmed"}}} as never)).toBe(false);
+ const observed=(state:string|undefined,reads:number,failures=0)=>query.refetchInterval!({state:{data:state?{state}:undefined,dataUpdateCount:reads,errorUpdateCount:failures}} as never);
+ expect(observed("pending",1)).toBe(2000);
+ expect(observed(undefined,0,1)).toBe(2000);
+ expect(observed("unconfirmed",1)).toBe(false);
+ // About a minute of reads, failed ones included, then a still-pending test stops being observed.
+ expect(observed("pending",29)).toBe(2000);
+ expect(observed("pending",30)).toBe(false);
+ expect(observed(undefined,10,20)).toBe(false);
+});
+
+test("a caller stops waiting on a test exactly when its observation ends",()=>{
+ expect(webhookTestObserved(undefined)).toBe(true);
+ expect(webhookTestObserved({data:{state:"pending"},dataUpdateCount:29,errorUpdateCount:0} as never)).toBe(true);
+ expect(webhookTestObserved({data:{state:"pending"},dataUpdateCount:30,errorUpdateCount:0} as never)).toBe(false);
+ expect(webhookTestObserved({data:{state:"delivered"},dataUpdateCount:1,errorUpdateCount:0} as never)).toBe(false);
+});
+
+test("a caller that reads only the data still renders when 30 identical pending reads end the observation (Sol review 2)",async()=>{
+ const id="60000000-0000-4000-8000-000000000001",deliveryId="60000000-0000-4000-8000-000000000002";
+ const {api}=setup(()=>jsonResponse({deliveryId,eventId:deliveryId,state:"pending",status:null,durationMs:null},{headers}));
+ const query=webhookTestQuery(api.transport,scope,id,deliveryId);
+ const observer=new QueryObserver(api.queryClient,{...query,refetchInterval:false});
+ // The panel reads data and isError, then asks the cache whether it is still waiting.
+ const shown:boolean[]=[];
+ const unsubscribe=observer.subscribe((result)=>{observer.trackResult(result).data;shown.push(webhookTestObserved(api.queryClient.getQueryState(query.queryKey)));});
+ observer.trackResult(observer.getCurrentResult()).data;
+ for(let read=0;read<30;read+=1)await observer.refetch();
+ unsubscribe();
+ expect(api.queryClient.getQueryState(query.queryKey)?.dataUpdateCount).toBe(30);
+ expect(shown.at(-1)).toBe(false);
 });

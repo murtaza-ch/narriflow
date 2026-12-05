@@ -34,6 +34,14 @@ describe("workspace queries", () => {
   });
 });
 
+describe("the Workspace bootstrap's freshness", () => {
+  // Every page mounts it and focus refetches stale reads; the mutations that change it invalidate it.
+  test("stays fresh for a minute, so a quick tab switch does not re-read it", () => {
+    const { api } = setup(() => jsonResponse({}));
+    expect(workspaceBootstrapQuery(api.transport, scope).staleTime).toBe(60_000);
+  });
+});
+
 describe("seeding the Workspace bootstrap from the identity bootstrap", () => {
   const summary = { id: WORKSPACE_A, name: "W", role: "owner", status: "active", pricingTier: "pro", isPersonal: true, avatarUrl: null };
   const session = {

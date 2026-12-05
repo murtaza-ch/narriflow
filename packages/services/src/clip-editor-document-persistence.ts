@@ -59,7 +59,6 @@ export interface ClipEditorDocumentStoredState {
   /** The committed source has no video, so its preview proxy is an audiogram that bakes in the caption highlight colour. */
   sourceAudioOnly: boolean;
   sourceStorageKey: string | null;
-  sourceTranscript: TranscriptUtterance[];
   viralityScore: number;
   status: ClipStatus;
   preview: {
@@ -168,6 +167,11 @@ interface ClipEditorProjectSelectionCommit {
 
 export interface ClipEditorDocumentStore {
   read(scope: ClipEditorDocumentScope): Promise<ClipEditorDocumentStoredState | null>;
+  /**
+   * The Project's whole source transcript (megabytes), read only by a boundary edit. Empty only
+   * when the Project has no transcript; a malformed one is `corrupt_stored_document`.
+   */
+  readSourceTranscript(scope: ClipEditorDocumentScope): Promise<TranscriptUtterance[]>;
   confirmRevision(scope: ClipEditorDocumentScope, expectedRevision: number): Promise<boolean>;
   commit(input: ClipEditorDocumentCommit): Promise<ClipEditorDocumentStoredState | null>;
   readProjectSelection(
@@ -279,9 +283,71 @@ export function previewEffect(
   return { affected, retire: storageKey !== null && (colourChanged || (windowChanged && !contained)), expectedPreview: affected ? state.preview : null };
 }
 
+type ClipBoundaryIntent = Extract<ClipEditorDocumentMutationIntent, { kind: "set_boundaries" }>;
+type ClipDocumentIntent = Exclude<ClipEditorDocumentMutationIntent, ClipBoundaryIntent>;
+
+/**
+ * A boundary edit re-derives the clip's words from the Project's source transcript. The transcript is
+ * an argument, not stored state, so only this planner can see it and the caller must have read it:
+ * an empty one writes an empty slice, which is right only for a Project that has no transcript.
+ */
+function planBoundaries(
+  state: ClipEditorDocumentStoredState,
+  intent: ClipBoundaryIntent,
+  sourceTranscript: TranscriptUtterance[],
+): EditorDocument {
+  const requested = updateClipBoundariesSchema.safeParse(intent);
+  if (!requested.success) {
+    persistenceError("editor_boundaries_invalid", "clip boundaries are invalid");
+  }
+  const bounds = clipDurationBounds(state.wholeSource);
+  const requestedDurationSec = requested.data.endSec - requested.data.startSec;
+  if (!clipDurationWithinBounds(requestedDurationSec, state.wholeSource, 0)) {
+    persistenceError(
+      "editor_boundaries_invalid",
+      `clip must be ${bounds.minSec} to ${bounds.maxSec} seconds`,
+    );
+  }
+  if (
+    state.sourceDurationSec !== null &&
+    requested.data.endSec > state.sourceDurationSec + 0.001
+  ) {
+    persistenceError(
+      "editor_boundaries_invalid",
+      "clip boundaries extend beyond the source duration",
+    );
+  }
+  const effective = getEffectiveClipTiming({
+    utterances: splitUtterancesIntoSentences(sourceTranscript),
+    startSec: requested.data.startSec,
+    endSec: requested.data.endSec,
+    sourceDurationSec: state.sourceDurationSec,
+  });
+  // The same reducer the Studio uses, so Scenes, text, SFX, and whole-clip
+  // motion move with the footage instead of being left behind.
+  const moved = applyEditorAction(state.document, {
+    type: "setClipBoundaries",
+    startSec: effective.startSec,
+    endSec: effective.endSec,
+  });
+  return canonicalizeDocument(
+    applyEditorAction(moved, {
+      type: "setTranscriptSlice",
+      transcriptSlice:
+        sourceTranscript.length > 0
+          ? mergeCorrectedWordsIntoWindow(
+              effective.transcriptSlice,
+              state.document.transcriptSlice,
+            )
+          : [],
+    }),
+    sourceOf(state),
+  );
+}
+
 function planNextDocument(
   state: ClipEditorDocumentStoredState,
-  intent: ClipEditorDocumentMutationIntent,
+  intent: ClipDocumentIntent,
 ): EditorDocument | null {
   if (intent.kind === "replace") {
     return withStoredEmphasisWords(canonicalizeDocument(intent.document, sourceOf(state)), state.document);
@@ -290,55 +356,6 @@ function planNextDocument(
     return state.original
       ? withStoredEmphasisWords(canonicalizeDocument(state.original, sourceOf(state)), state.document)
       : null;
-  }
-  if (intent.kind === "set_boundaries") {
-    const requested = updateClipBoundariesSchema.safeParse(intent);
-    if (!requested.success) {
-      persistenceError("editor_boundaries_invalid", "clip boundaries are invalid");
-    }
-    const bounds = clipDurationBounds(state.wholeSource);
-    const requestedDurationSec = requested.data.endSec - requested.data.startSec;
-    if (!clipDurationWithinBounds(requestedDurationSec, state.wholeSource, 0)) {
-      persistenceError(
-        "editor_boundaries_invalid",
-        `clip must be ${bounds.minSec} to ${bounds.maxSec} seconds`,
-      );
-    }
-    if (
-      state.sourceDurationSec !== null &&
-      requested.data.endSec > state.sourceDurationSec + 0.001
-    ) {
-      persistenceError(
-        "editor_boundaries_invalid",
-        "clip boundaries extend beyond the source duration",
-      );
-    }
-    const effective = getEffectiveClipTiming({
-      utterances: splitUtterancesIntoSentences(state.sourceTranscript),
-      startSec: requested.data.startSec,
-      endSec: requested.data.endSec,
-      sourceDurationSec: state.sourceDurationSec,
-    });
-    // The same reducer the Studio uses, so Scenes, text, SFX, and whole-clip
-    // motion move with the footage instead of being left behind.
-    const moved = applyEditorAction(state.document, {
-      type: "setClipBoundaries",
-      startSec: effective.startSec,
-      endSec: effective.endSec,
-    });
-    return canonicalizeDocument(
-      applyEditorAction(moved, {
-        type: "setTranscriptSlice",
-        transcriptSlice:
-          state.sourceTranscript.length > 0
-            ? mergeCorrectedWordsIntoWindow(
-                effective.transcriptSlice,
-                state.document.transcriptSlice,
-              )
-            : [],
-      }),
-      sourceOf(state),
-    );
   }
   if (intent.kind === "set_caption_preset") {
     return canonicalizeDocument(
@@ -616,7 +633,9 @@ export function createClipEditorDocumentPersistence(input: {
       lastRevision = state.revision;
       let next: EditorDocument | null;
       try {
-        next = planNextDocument(state, request.intent);
+        next = request.intent.kind === "set_boundaries"
+          ? planBoundaries(state, request.intent, await input.store.readSourceTranscript(request))
+          : planNextDocument(state, request.intent);
         if (next !== null) assertEditorDocumentFeatureDelta(pricingTier, state.document, next);
         if (next !== null && input.assertIntroducedReferences) await input.assertIntroducedReferences(request, state.document, next);
       } catch (error) {
@@ -904,8 +923,11 @@ export function createClipEditorDocumentPersistence(input: {
   };
 }
 
+/** An in-memory clip, with its Project's source transcript when the test needs one. */
+export type ClipEditorDocumentSeed = ClipEditorDocumentStoredState & { sourceTranscript?: TranscriptUtterance[] };
+
 export function createInMemoryClipEditorDocumentStore(
-  seeds: ClipEditorDocumentStoredState[],
+  seeds: ClipEditorDocumentSeed[],
 ): ClipEditorDocumentStore & {
   inspect(clipId: string): {
     state: ClipEditorDocumentStoredState;
@@ -918,8 +940,12 @@ export function createInMemoryClipEditorDocumentStore(
   /** A writer that is not the planner: a preparation publishing a proxy (no revision change), or another editor's save. */
   mutateStored(clipId: string, mutate: (state: ClipEditorDocumentStoredState) => void): void;
 } {
+  const sourceTranscripts = new Map<string, TranscriptUtterance[]>();
+  for (const { projectId, sourceTranscript } of seeds) {
+    if (sourceTranscript) sourceTranscripts.set(projectId, clone(sourceTranscript));
+  }
   const records = new Map(
-    seeds.map((seed) => [
+    seeds.map(({ sourceTranscript: _transcript, ...seed }) => [
       seed.clipId,
       {
         state: clone(seed),
@@ -998,6 +1024,9 @@ export function createInMemoryClipEditorDocumentStore(
         return null;
       }
       return clone(record.state);
+    },
+    async readSourceTranscript(scope) {
+      return clone(sourceTranscripts.get(scope.projectId) ?? []);
     },
     async confirmRevision(scope, expectedRevision) {
       const record = records.get(scope.clipId);
@@ -1152,7 +1181,6 @@ function decodePrismaState(
       sourceDurationSeconds: number | null;
       sourceProbe: Prisma.JsonValue | null;
       sourceStorageKey: string | null;
-      transcript: { utterancesJson: Prisma.JsonValue } | null;
     };
     renders: Array<{ id: string; storageKey: string | null }>;
   },
@@ -1169,14 +1197,6 @@ function decodePrismaState(
   if (original && !original.success) {
     persistenceError("corrupt_stored_document", "Stored original Clip Editor Document is malformed");
   }
-  const sourceTranscript = row.project.transcript
-    ? updateClipTranscriptSliceSchema.safeParse({
-        transcriptSlice: row.project.transcript.utterancesJson,
-      })
-    : null;
-  if (sourceTranscript && !sourceTranscript.success) {
-    persistenceError("corrupt_stored_document", "Stored source transcript is malformed");
-  }
   return {
     workspaceId: row.project.workspaceId,
     projectId: row.projectId,
@@ -1191,7 +1211,6 @@ function decodePrismaState(
     llmModel: row.llmModel,
     sourceAudioOnly: sourceProbeSchema.safeParse(row.project.sourceProbe).data?.video === null,
     sourceStorageKey: row.project.sourceStorageKey,
-    sourceTranscript: sourceTranscript?.data.transcriptSlice ?? [],
     viralityScore: row.viralityScore,
     status: row.status,
     preview: {
@@ -1219,7 +1238,6 @@ const prismaClipInclude = {
       sourceDurationSeconds: true,
       sourceProbe: true,
       sourceStorageKey: true,
-      transcript: { select: { utterancesJson: true } },
     },
   },
   renders: {
@@ -1284,6 +1302,19 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
     return row ? decodePrismaState(row) : null;
   },
 
+  async readSourceTranscript(scope) {
+    const row = await requirePrisma().transcript.findFirst({
+      where: { projectId: scope.projectId, project: prismaProjectAccessWhere(scope) },
+      select: { utterancesJson: true },
+    });
+    if (!row) return [];
+    const parsed = updateClipTranscriptSliceSchema.safeParse({ transcriptSlice: row.utterancesJson });
+    if (!parsed.success) {
+      persistenceError("corrupt_stored_document", "Stored source transcript is malformed");
+    }
+    return parsed.data.transcriptSlice;
+  },
+
   async confirmRevision(scope, expectedRevision) {
     const count = await requirePrisma().clip.count({
       where: {
@@ -1341,7 +1372,6 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
         sourceDurationSeconds: true,
         sourceProbe: true,
         sourceStorageKey: true,
-        transcript: { select: { utterancesJson: true } },
         clips: {
           where: scope.excludeClipId ? { id: { not: scope.excludeClipId } } : {},
           orderBy: { id: "asc" },
@@ -1359,7 +1389,6 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
             sourceDurationSeconds: project.sourceDurationSeconds,
             sourceProbe: project.sourceProbe,
             sourceStorageKey: project.sourceStorageKey,
-            transcript: project.transcript,
           },
         });
       } catch (error) {

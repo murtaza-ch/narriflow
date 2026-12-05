@@ -31,10 +31,10 @@ function fakes(overrides: Record<string, unknown> = {}) {
     projectService: {
       getProjectSnapshot: track("snapshot", { project: { id: "p1", sourceStorageKey: "key" }, lastSeq: 4 }),
       getTranscriptSnapshot: track("transcript.full", { status: "completed" }),
-      getTranscriptStatusSnapshot: track("transcript.status", { status: "queued", errorCode: null }),
+      getTranscriptStatusSnapshot: track("transcript.status", { status: "queued", errorCode: null, completedAt: null }),
       getLatestContentPack: track("contentPack", null),
       getWorkflowHistory: track("history", []),
-      getUsageSummary: track("usage", { tier: "creator" }),
+      getAuthorizedUsageSummary: track("usage", { tier: "creator" }),
     },
     workspaceLibraryService: {
       listProjects: track("listProjects", page),
@@ -52,14 +52,8 @@ function fakes(overrides: Record<string, unknown> = {}) {
       getDubbingAllowance: track("allowance", { used: 0, remaining: 3 }),
     },
     brandProfileService: {
-      list: track("brands", [
-        {
-          id: "b1",
-          name: "Brand",
-          identity: { primaryColor: "#FFFFFF" },
-          logoUrl: "https://assets/logo.png",
-          assets: [{ id: "asset-1", role: "image", accessUrl: "https://assets/photo.png" }],
-        },
+      listChoices: track("brands", [
+        { id: "b1", name: "Brand", identity: { primaryColor: "#FFFFFF" }, logoUrl: "https://assets/logo.png" },
       ]),
     },
     reviewService: { internalRoom: track("review", { rounds: [] }) },
@@ -154,7 +148,7 @@ describe("project detail aggregate", () => {
     expect(calls).not.toContain("analytics");
     expect(calls).not.toContain("review");
     expect(calls).not.toContain("dubs");
-    expect(detail?.transcript.view).toBe("status");
+    expect(detail?.transcript).toEqual({ status: "queued", errorCode: null, completedAt: null });
     expect(detail?.tabData.brandChoices).toEqual([
       { id: "b1", name: "Brand", colors: { primaryColor: "#FFFFFF" }, logoUrl: "https://assets/logo.png" },
     ]);
@@ -164,12 +158,20 @@ describe("project detail aggregate", () => {
     expect(detail?.snapshot.lastSeq).toBe(4);
   });
 
-  test("only the transcript tab loads the full transcript", async () => {
+  test("reads the brand choices in one narrow read and the usage for the admitted plan, without re-authorizing", async () => {
+    const { deps } = fakes();
+    const admitted = actor({ pricingTier: "pro" } as never);
+    await readProjectDetail(deps, admitted, "p1", "clips");
+    expect(deps.brandProfileService.listChoices).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: admitted.workspaceId }), 100);
+    expect(deps.projectService.getAuthorizedUsageSummary).toHaveBeenCalledWith({ workspaceId: admitted.workspaceId, pricingTier: "pro" });
+  });
+
+  test("no tab embeds the full transcript; the transcript tab reads it on its own", async () => {
     const { deps, calls } = fakes();
     const detail = await readProjectDetail(deps, actor(), "p1", "transcript");
-    expect(calls).toContain("transcript.full");
-    expect(calls).not.toContain("transcript.status");
-    expect(detail?.transcript).toEqual({ view: "full", data: { status: "completed" } });
+    expect(calls).toContain("transcript.status");
+    expect(calls).not.toContain("transcript.full");
+    expect(detail?.transcript).toEqual({ status: "queued", errorCode: null, completedAt: null });
     expect(calls).not.toContain("brands");
     expect(calls).not.toContain("presign");
   });
@@ -219,7 +221,7 @@ describe("project detail aggregate", () => {
         getTranscriptStatusSnapshot: slow("transcript", null),
         getLatestContentPack: slow("pack", null),
         getWorkflowHistory: slow("history", []),
-        getUsageSummary: slow("usage", { tier: "creator" }),
+        getAuthorizedUsageSummary: slow("usage", { tier: "creator" }),
       },
       socialService: { listProjectPosts: slow("posts", { items: [], nextCursor: null }) },
     });
@@ -248,7 +250,7 @@ describe("project detail aggregate", () => {
         getTranscriptStatusSnapshot: mock(async () => null),
         getLatestContentPack: mock(async () => null),
         getWorkflowHistory: mock(async () => []),
-        getUsageSummary: mock(async () => ({ tier: "creator" })),
+        getAuthorizedUsageSummary: mock(async () => ({ tier: "creator" })),
       },
     });
     expect(await readProjectDetail(deps, actor(), "p1", "clips")).toBeNull();

@@ -95,7 +95,7 @@ export interface StudioLooks {
 
 export function useStudioLooks(detail: Detail, highlightId: string | undefined): StudioLooks {
   const { profile, access, styles } = detail;
-  const { mutations, invalidate, scope, queries, queryClient } = useBrandApi();
+  const { mutations, invalidate, applyLook, scope, queries, queryClient } = useBrandApi();
   const createIntent = useIntent<CreateBrandTemplateInput>();
   const { confirm, dialog: confirmDialog } = useConfirm();
   const canEdit = access.canAttach;
@@ -243,7 +243,7 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
       setDraft(draftOfLook(look));
       setRestored(false);
       toaster.create({ type: "success", title: created ? `${look.name} added to the brand` : `${look.name} saved` });
-      await invalidate();
+      await applyLook(profile.id, look, { created });
     },
     onError: (error, request) => {
       toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) });

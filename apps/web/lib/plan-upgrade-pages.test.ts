@@ -51,7 +51,7 @@ function projectView(sourceSeconds: number | null, creditUsage: CreditUsage) {
       project, progress: { active: false, status: "pending", label: "Ready" }, activeRun: null, lastSeq: 0,
       ingestAttemptCount: 0, ingestJobType: "ingest",
     },
-    transcript: { view: "status", data: null },
+    transcript: null,
     clips: [],
     contentPack: null,
     socialPosts: { items: [], nextCursor: null },

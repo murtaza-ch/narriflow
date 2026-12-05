@@ -81,7 +81,8 @@ export function ProfileEditorProvider({
             const sent = body.identity?.logo?.storageKey;
             const kept = updated.identity.logo?.storageKey;
             if (sent && kept && sent !== kept) setLocal((shown) => (shown?.key === sent ? { ...shown, key: kept } : shown));
-            void latest.current.invalidate();
+            // The response is the whole profile: the studio shows it without reading itself again.
+            void latest.current.applyProfile(updated);
             return { revision: updated.revision, identity: updated.identity };
           },
           onFailure: (error) => {

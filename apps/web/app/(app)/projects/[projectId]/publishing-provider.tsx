@@ -92,6 +92,15 @@ export function mergeRefreshedPosts(
 	return [...merged.values()];
 }
 
+/**
+ * Posts in flight change within seconds. Otherwise the read only discovers
+ * posts that Finishing, the API or assistants add, which can wait two minutes;
+ * focus and this page's own commands refresh at once.
+ */
+export function postPollIntervalMs(hasLivePosts: boolean): number {
+	return hasLivePosts ? 5_000 : 120_000;
+}
+
 export function nextTrackedPostBatch(ids: string[], offset: number) {
 	if (offset < 0) return { ids: [], nextOffset: 0 };
 	const batch = ids.slice(offset, offset + 100);
@@ -161,7 +170,7 @@ export function PublishingProvider({
 	const api = useMemo(() => createProjectPublishingApi(runtime.transport, scope, runtime.queryClient), [runtime.transport, scope, runtime.queryClient]);
 	useEffect(() => setPosts(config.initialPosts), [config.initialPosts]);
 	useEffect(() => setNextPostsCursor(config.initialPostsCursor), [config.initialPostsCursor]);
-	// Live posts are re-read every 5s while any is in flight, every 30s otherwise,
+	// Live posts are re-read every 5s while any is in flight, every 2 min otherwise,
 	// only while the tab is visible and again when it regains focus. Each answer is
 	// merged into the list; one batch of at most 100 tracked ids per read.
 	const postsRef = useRef(posts);
@@ -178,7 +187,7 @@ export function PublishingProvider({
 		},
 		staleTime: 0,
 		retry: false,
-		refetchInterval: hasLivePosts ? 5000 : 30000,
+		refetchInterval: postPollIntervalMs(hasLivePosts),
 		refetchOnWindowFocus: true,
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dataUpdatedAt re-merges an unchanged answer into a list another effect reset.

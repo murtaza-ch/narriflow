@@ -85,12 +85,12 @@ function AudioLibraryList({
 }) {
   const [kind, setKind] = useState<AudioAssetKindInput>("music");
   const [search, setSearch] = useState("");
-  const { assets, loading, error, retry, hasMore, loadingMore, loadMore } = useAudioLibrary(kind, search);
+  const { query, assets, loading, error, retry, hasMore, loadingMore, loadMore } = useAudioLibrary(kind, search);
   const uploadAudioFile = useAudioUpload();
   const { invalidate } = useBrandApi();
   const { busy, run, put } = useMembershipChange("Could not add the audio");
   const preview = useAudioPreview();
-  const libraryEmpty = !search.trim() && assets.length === 0;
+  const libraryEmpty = !query && assets.length === 0;
   const fileInput = useRef<HTMLInputElement>(null);
   // One upload at a time, shown as a row at the top of the list from the moment the file is picked until it is added.
   const [upload, setUpload] = useState<UploadState | null>(null);

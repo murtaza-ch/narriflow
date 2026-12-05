@@ -4,20 +4,24 @@ import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import type { AudioAssetKindInput } from "@narriflow/validators";
 import { uploadAudioFile, type AudioUploadProgress } from "@/lib/audio-upload";
+import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { type BrandData, useBrandApi } from "./brand-api";
 
 const PAGE_SIZE = 30;
+/** Typing asks for the library once it pauses, not once per key (the Studio's audio search waits the same). */
+export const AUDIO_SEARCH_DEBOUNCE_MS = 250;
 
 export type AudioLibraryRow = BrandData<"audioAssets">["assets"][number];
 
 /**
  * The Music/SFX library one page at a time (`nextOffset` continues it). The
  * pages are ordinary cached reads, so reopening the picker shows the last
- * results while it refreshes.
+ * results while it refreshes. `search` is read once typing pauses; `query` is
+ * the search the results are for.
  */
 export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
   const { queries } = useBrandApi();
-  const trimmed = search.trim();
+  const trimmed = useDebouncedValue(search.trim(), AUDIO_SEARCH_DEBOUNCE_MS);
   // The page count belongs to one filter; a new kind or search starts again at the first page.
   const [paging, setPaging] = useState({ filter: "", pages: 1 });
   const filter = `${kind}\u0000${trimmed}`;
@@ -33,6 +37,7 @@ export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
   const nextOffset = last?.data?.nextOffset ?? null;
   const assets = results.flatMap((result) => result.data?.assets ?? []);
   return {
+    query: trimmed,
     assets,
     loading: first?.isPending ?? true,
     error: first?.isError && !first.data ? "Couldn't load the audio library." : null,

@@ -5,12 +5,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
 import type { CaptionFontFace, CaptionPreset } from "@narriflow/validators";
 import type { UpgradePrompt } from "../../_components/upgrade";
+import { holdFontFace, releaseFontFace } from "./brand-font-faces";
 
 export type FontReference = NonNullable<CaptionPreset["fontAsset"]>;
 export interface BrandFontChoice {
@@ -52,42 +54,42 @@ export function BrandFontsProvider({
   children: ReactNode;
 }) {
   const [loaded, setLoaded] = useState<ReadonlySet<string>>(new Set());
+  // The fonts this screen can draw, by id and content: a refetch with new signed links (or a new array) is the same set.
+  const sources = fonts.flatMap((font) =>
+    font.accessUrl && font.face ? [{ family: brandFontFamily(font), url: font.accessUrl, face: font.face }] : [],
+  );
+  const families = sources.map((source) => source.family).join("|");
+  // A file that failed to load is tried again only when a refetch brings it a new link (its grant may have expired).
+  const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map());
+  const retryLinks = sources
+    .flatMap((source) => (failed.has(source.family) && failed.get(source.family) !== source.url ? [source.url] : []))
+    .join("|");
+  const latest = useRef(sources);
+  latest.current = sources;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `families` and `retryLinks` name what to load; links are read from `latest` when a face is first loaded.
   useEffect(() => {
     let cancelled = false;
-    const faces: FontFace[] = [];
-    setLoaded(new Set());
-    for (const font of fonts) {
-      if (!font.accessUrl || !font.face) continue;
-      const metrics = font.face;
-      const family = brandFontFamily(font);
-      const face = new FontFace(
-        family,
-        `url(${JSON.stringify(font.accessUrl)})`,
-        {
-          weight: String(metrics.weight),
-          style: metrics.style,
-          ascentOverride: `${metrics.ascent * 100}%`,
-          descentOverride: `${metrics.descent * 100}%`,
-          lineGapOverride: "0%",
+    const held = latest.current.map(holdFontFace);
+    // Faces another screen already loaded draw at once; a font that lost its link (a permission change) is dropped.
+    setLoaded(new Set(held.filter((face) => face.loaded()).map((face) => face.family)));
+    for (const face of held) {
+      face.ready.then(
+        () => {
+          if (cancelled) return;
+          setLoaded((prior) => (prior.has(face.family) ? prior : new Set([...prior, face.family])));
+          setFailed((prior) => (prior.has(face.family) ? new Map([...prior].filter(([family]) => family !== face.family)) : prior));
+        },
+        () => {
+          // Missing font uses the document's built-in fallback.
+          if (!cancelled) setFailed((prior) => (prior.get(face.family) === face.url ? prior : new Map([...prior, [face.family, face.url]])));
         },
       );
-      void face
-        .load()
-        .then(() => {
-          if (cancelled) return;
-          document.fonts.add(face);
-          faces.push(face);
-          setLoaded((prior) => new Set([...prior, family]));
-        })
-        .catch(() => {
-          /* Missing font uses the document's built-in fallback. */
-        });
     }
     return () => {
       cancelled = true;
-      for (const face of faces) document.fonts.delete(face);
+      for (const face of held) releaseFontFace(face);
     };
-  }, [fonts]);
+  }, [families, retryLinks]);
   const value = useMemo(
     () => ({ fonts, loaded, requirement, upgrade }),
     [fonts, loaded, requirement, upgrade],

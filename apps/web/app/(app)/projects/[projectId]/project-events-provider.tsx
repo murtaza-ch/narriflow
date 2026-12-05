@@ -11,7 +11,13 @@ import {
   type ReactNode,
 } from "react";
 import { CLIENT_ERROR_CODES } from "@narriflow/api-client/core";
-import { clearProjectAccess, invalidateProject } from "@narriflow/api-client/projects";
+import {
+  type ProjectSnapshotData,
+  clearProjectAccess,
+  createProjectsClient,
+  invalidateProject,
+  projectQueries,
+} from "@narriflow/api-client/projects";
 import {
   invalidateAfterProgress,
   invalidateAfterTerminalProgress,
@@ -26,7 +32,7 @@ import {
   workflowEventRowIdentity,
 } from "@/lib/project-state";
 
-/** How often a page with work in progress re-reads the Project while it has no stream. */
+/** How often a page with work in progress reads the Project's snapshot while it has no stream. */
 const REFRESH_WITHOUT_STREAM_MS = 8_000;
 
 /**
@@ -40,6 +46,49 @@ export function shouldRefreshWithoutStream(state: {
   streamOpen: boolean;
 }): boolean {
   return state.working && state.visible && !state.streamOpen;
+}
+
+type ProgressSnapshot = Pick<ProjectSnapshotData, "lastSeq" | "activeRun" | "progress"> & {
+  project: Pick<NonNullable<ProjectSnapshotData["project"]>, "ingestStatus"> | null;
+};
+
+/**
+ * What the Project page shows of a run, from the snapshot alone: the newest
+ * event, the run, its stage and status, and the import. Progress percentages
+ * are left out; the page refreshes on events, not on every percent.
+ */
+export function progressFingerprint(snapshot: ProgressSnapshot): string {
+  const run = snapshot.activeRun;
+  return JSON.stringify([
+    snapshot.lastSeq,
+    run?.workflowRunId ?? null,
+    run?.stage ?? null,
+    run?.status ?? null,
+    snapshot.progress?.status ?? null,
+    snapshot.project?.ingestStatus ?? null,
+  ]);
+}
+
+/**
+ * One tick of the streamless fallback: read the cheap snapshot and refresh the
+ * Project's reads only when it changed since the last read. A failed read
+ * refreshes anyway, so the server's own answer (gone, restricted) reaches the page.
+ */
+export async function refreshFromSnapshot(deps: {
+  read: () => Promise<ProgressSnapshot>;
+  seen: { current: string };
+  refresh: () => Promise<void>;
+}): Promise<void> {
+  let fingerprint: string;
+  try {
+    fingerprint = progressFingerprint(await deps.read());
+  } catch {
+    await deps.refresh();
+    return;
+  }
+  if (fingerprint === deps.seen.current) return;
+  deps.seen.current = fingerprint;
+  await deps.refresh();
 }
 
 function sortAndCapEvents(
@@ -90,11 +139,13 @@ const ProjectEventsContext = createContext<ProjectEventsContextValue | null>(
  * tab, device or integration shows up on a page that was idle. A hidden tab
  * keeps none. Coming back to the tab refetches the Project, and the stream
  * resumes from the newest event this page holds. While work is in progress and
- * the stream is down, the page re-reads the Project on a timer instead.
+ * the stream is down, the page reads the Project's snapshot on a timer instead
+ * and refreshes the rest only when the snapshot moved.
  */
 export function ProjectEventsProvider(props: {
   projectId: string;
-  initialSeq: number;
+  /** The snapshot the page rendered from; the stream resumes after its `lastSeq`. */
+  snapshot: ProgressSnapshot;
   initialEvents: WorkflowStageUpdatedEvent[];
   /** The Project has work in progress, so the page must keep updating. */
   working: boolean;
@@ -106,17 +157,18 @@ export function ProjectEventsProvider(props: {
 
 function ProjectEventsState({
   projectId,
-  initialSeq,
+  snapshot,
   initialEvents,
   working,
   children,
 }: {
   projectId: string;
-  initialSeq: number;
+  snapshot: ProgressSnapshot;
   initialEvents: WorkflowStageUpdatedEvent[];
   working: boolean;
   children: ReactNode;
 }) {
+  const initialSeq = snapshot.lastSeq;
   const runtime = useApiRuntime();
   const scope = useWorkspaceScope();
   const [events, setEvents] = useState<WorkflowStageUpdatedEvent[]>(() =>
@@ -192,11 +244,22 @@ function ProjectEventsState({
     if (returned && scope) void invalidateProject(runtime.queryClient, scope, projectId);
   }, [visible, runtime, scope, projectId]);
 
+  // The last snapshot state the page knows of; a refetched detail moves it too.
+  const seenProgress = useRef(progressFingerprint(snapshot));
+  const renderedProgress = progressFingerprint(snapshot);
+  useEffect(() => {
+    seenProgress.current = renderedProgress;
+  }, [renderedProgress]);
+
   useEffect(() => {
     if (!scope || !shouldRefreshWithoutStream({ working, visible, streamOpen })) return;
+    const projects = createProjectsClient(runtime.transport.scoped(scope));
     const timer = setInterval(() => {
-      void invalidateProject(runtime.queryClient, scope, projectId);
-      void invalidateAfterProgress(runtime.queryClient, scope, projectId);
+      void refreshFromSnapshot({
+        read: () => runtime.queryClient.fetchQuery(projectQueries.snapshot(projects, scope, projectId)),
+        seen: seenProgress,
+        refresh: () => invalidateAfterProgress(runtime.queryClient, scope, projectId),
+      });
     }, REFRESH_WITHOUT_STREAM_MS);
     return () => clearInterval(timer);
   }, [working, visible, streamOpen, runtime, scope, projectId]);

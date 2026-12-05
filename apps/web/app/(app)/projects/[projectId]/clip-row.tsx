@@ -331,8 +331,8 @@ export function ClipRow({
 		!queuedAspectRatios.includes(selectedAspectRatio);
 
 	// "Always show something playable": every row asks for its Project's preview
-	// grants (one shared request per format), and refetches when this clip's
-	// render readiness changes. Grants expire, so they are never persisted.
+	// grants (one shared request per format). The clips panel renews them once when
+	// any clip's readiness changes. Grants expire, so they are never persisted.
 	const previewOptions = api
 		? clipQueries.previews(api.clips, api.scope, clip.projectId, { aspectRatio: selectedAspectRatio })
 		: null;
@@ -347,18 +347,6 @@ export function ClipRow({
 	const renewPreviewGrant = useCallback(() => {
 		if (Date.now() - dataUpdatedAt > PREVIEW_RENEW_MIN_MS) void refetchPreviews();
 	}, [dataUpdatedAt, refetchPreviews]);
-	const previewReadiness = [
-		clip.hasPreview,
-		selectedVariantHasAsset,
-		selectedVariant?.status,
-		selectedVariant?.completedAt,
-	].join("|");
-	const seenPreviewReadiness = useRef(previewReadiness);
-	useEffect(() => {
-		if (seenPreviewReadiness.current === previewReadiness) return;
-		seenPreviewReadiness.current = previewReadiness;
-		if (api) void invalidateScoped(api.queryClient, api.scope, "clips", "previews", { id: clip.projectId });
-	}, [previewReadiness, api, clip.projectId]);
 
 	const preview = useMemo(() => {
 		const idle: { url: string | null; isProxy: boolean; offsetSec: number; pending: boolean; error: string | null } = {

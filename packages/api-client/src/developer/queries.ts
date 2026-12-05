@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/query-core";
+import type { QueryClient, QueryState } from "@tanstack/query-core";
 import { queryOptions } from "@tanstack/react-query";
 import {
 	type ApiTransport,
@@ -67,6 +67,22 @@ export function invalidateDeveloper(
 	return invalidateScoped(queryClient, scope, "developer");
 }
 
+const WEBHOOK_TEST_POLL_MS = 2_000;
+const WEBHOOK_TEST_MAX_READS = 60_000 / WEBHOOK_TEST_POLL_MS;
+
+/**
+ * A test delivery is read every 2 s while its outcome is pending, for about a
+ * minute of reads (failed ones included). After that the caller stops waiting
+ * on it; a focus refetch can still settle a slower one.
+ */
+export function webhookTestObserved(
+	state: Pick<QueryState<{ state: string }>, "data" | "dataUpdateCount" | "errorUpdateCount"> | undefined,
+): boolean {
+	if (!state) return true;
+	if (state.data && state.data.state !== "pending") return false;
+	return state.dataUpdateCount + state.errorUpdateCount < WEBHOOK_TEST_MAX_READS;
+}
+
 /** Only a caller's scoped, explicitly admitted test delivery is observed. */
 export function webhookTestQuery(
 	transport: ApiTransport,
@@ -91,7 +107,9 @@ export function webhookTestQuery(
 			).json();
 		},
 		staleTime: 0,
-		refetchInterval: (query) =>
-			!query.state.data || query.state.data.state === "pending" ? 1000 : false,
+		refetchInterval: (query) => (webhookTestObserved(query.state) ? WEBHOOK_TEST_POLL_MS : false),
+		// Identical pending reads share their data, so a tracked render would never see the
+		// read count reach the limit. Every read renders, and the caller stops waiting on time.
+		notifyOnChangeProps: "all",
 	});
 }

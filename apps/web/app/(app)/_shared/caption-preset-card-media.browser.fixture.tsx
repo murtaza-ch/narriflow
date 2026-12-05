@@ -27,7 +27,12 @@ beforeAll(async () => {
   Object.assign(globalThis, {
     window: browser, document: browser.document, navigator: browser.navigator, HTMLElement: browser.HTMLElement,
     Element: browser.Element, Node: browser.Node, Event: browser.Event, Image: FakeImage,
-    IntersectionObserver: class { observe() {} disconnect() {} },
+    // Every card is on screen: its poster loads at once.
+    IntersectionObserver: class {
+      constructor(private readonly callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
+      observe() { this.callback([{ isIntersecting: true }]); }
+      disconnect() {}
+    },
     matchMedia: browser.matchMedia.bind(browser), IS_REACT_ACT_ENVIRONMENT: true,
   });
   ({ CaptionPresetCardMedia } = await import("./caption-preset-card-media"));

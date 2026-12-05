@@ -220,8 +220,8 @@ export function isProjectActive(project: Pick<ProjectListItem, "progress">): boo
   return project.progress.active;
 }
 
-/** How often the list re-asks the server while something is still processing. */
-const LIVE_REFRESH_INTERVAL_MS = 6000;
+/** How often the list re-asks the server while something is still processing: a progress pill, not a live meter. */
+const LIVE_REFRESH_INTERVAL_MS = 10_000;
 
 export function ProjectsExplorer({
   api,

@@ -138,11 +138,11 @@ export function ProfileAudioList({
   canMakeDefault: boolean;
 }) {
   const preview = useAudioPreview();
-  const { mutations, invalidate } = useBrandApi();
+  const { mutations, applyProfile } = useBrandApi();
   const defaultId = defaultMusicId(audio);
   const promote = useMutation({
     mutationFn: (audioId: string) => mutations.makeDefaultMusic(profileId, audioId),
-    onSuccess: () => invalidate(),
+    onSuccess: (profile) => applyProfile(profile),
     onError: (error) => toaster.create({ type: "error", title: "Couldn't change the default track", description: failureMessage(error) }),
   });
   return (

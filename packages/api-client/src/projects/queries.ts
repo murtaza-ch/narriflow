@@ -126,11 +126,26 @@ export const projectQueries = {
     });
   },
 
-  /** The full transcript. Only the transcript tab asks for it. */
-  transcript(client: ProjectsClient, scope: WorkspaceScope, projectId: string) {
+  /**
+   * The full transcript, which can be megabytes. Only the transcript tab asks
+   * for it. Its words change only when a transcription moves on, so the key
+   * carries the status and completion time the Project detail already reports:
+   * the read never goes stale, and a changed transcript is a new key.
+   */
+  transcript(
+    client: ProjectsClient,
+    scope: WorkspaceScope,
+    projectId: string,
+    revision: { status: string; completedAt: string | null },
+  ) {
     return queryOptions({
-      queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.transcript, { id: projectId, view: "full" }),
-      staleTime: STALE_TIME.default,
+      queryKey: scopedKey(scope, "projects", PROJECT_RESOURCES.transcript, {
+        id: projectId,
+        view: "full",
+        status: revision.status,
+        completedAt: revision.completedAt,
+      }),
+      staleTime: Number.POSITIVE_INFINITY,
       queryFn: async ({ signal }) =>
         (
           await client.projects[":id"].transcript.$get(

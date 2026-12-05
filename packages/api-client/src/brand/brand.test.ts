@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/query-core";
+import { QueryClient, QueryObserver } from "@tanstack/query-core";
 import { type ApiTransport, scopedKey, type WorkspaceScope } from "../core";
 import { brandMutations } from "./mutations";
-import { brandQueries, invalidateBrand } from "./queries";
+import { applyBrandLook, applyBrandProfile, brandQueries, invalidateBrand, markBrandStale } from "./queries";
 import { studioQueries } from "../studio/queries";
 
 const scope: WorkspaceScope = { userId: "user-1", workspaceId: "workspace-1" };
@@ -44,6 +44,14 @@ function recording(respond: (call: Call) => unknown = () => ({ ok: true })) {
 async function run<T>(options: { queryFn?: unknown }): Promise<T> {
   const queryFn = options.queryFn as (context: { signal: AbortSignal }) => Promise<T>;
   return queryFn({ signal: new AbortController().signal });
+}
+
+async function waitFor(condition: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 200; turn += 1) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  throw new Error("condition never held");
 }
 
 describe("brand queries", () => {
@@ -233,5 +241,187 @@ describe("invalidateBrand", () => {
     expect(stale(scope, "studio", "bootstrap")).toBe(false);
     expect(stale(scope, "ingest", "resume")).toBe(false);
     expect(stale(other, "brand", "kit")).toBe(false);
+  });
+});
+
+describe("writing a confirmed response into the cache", () => {
+  const look = (id: string, name: string) => ({ id, name, primaryColor: "#111111", secondaryColor: "#FFFFFF", accentColor: null });
+  const member = (id: string, name: string, position: number) => ({ ...look(id, name), position, isBuiltIn: false });
+  const profileAt = (revision: number, overrides: Record<string, unknown> = {}) => ({
+    id: ID,
+    name: "Acme",
+    revision,
+    identity: { primaryColor: "#111111" },
+    templates: [member("t1", "One", 0)],
+    fonts: [],
+    ...overrides,
+  });
+  const detailOf = (profile: ReturnType<typeof profileAt>) => ({
+    profile,
+    isDefault: true,
+    usage: { isDefault: true, recipes: [] },
+    styles: {
+      templates: { builtIns: [], mine: [look("t3", "Three"), look("t2", "Two"), look("t1", "One")], defaultId: null, effectiveDefaultId: null },
+      available: [look("t3", "Three"), look("t2", "Two")].map(({ id, name }) => ({ id, name })),
+      createRequirement: null,
+    },
+  });
+
+  function setup() {
+    const queryClient = new QueryClient();
+    const queries = brandQueries(recording().api);
+    const detailKey = queries.profileDetail(ID).queryKey;
+    const fetches: string[] = [];
+    // A mounted read (as on screen): an invalidation that refetches it records its name.
+    const observe = (queryKey: readonly unknown[], name: string) =>
+      new QueryObserver(queryClient, {
+        queryKey: queryKey as unknown[],
+        staleTime: 60_000,
+        queryFn: async () => {
+          fetches.push(name);
+          return queryClient.getQueryData(queryKey as unknown[]);
+        },
+      }).subscribe(() => {});
+    return { queryClient, queries, detailKey, fetches, observe };
+  }
+  const seed = (queryClient: QueryClient, target: WorkspaceScope, domain: Parameters<typeof scopedKey>[1], resource: string) =>
+    queryClient.setQueryData(scopedKey(target, domain, resource) as unknown[], { seeded: true });
+  const stale = (queryClient: QueryClient, domain: Parameters<typeof scopedKey>[1], resource: string) =>
+    queryClient.getQueryState(scopedKey(scope, domain, resource) as unknown[])?.isInvalidated;
+
+  test("a profile PATCH response replaces the studio's profile, keeps it fresh and refetches nothing", async () => {
+    const { queryClient, detailKey, fetches, observe } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(4)) as never);
+    observe(detailKey, "detail");
+    seed(queryClient, scope, "brand", "kit");
+    observe(scopedKey(scope, "brand", "kit"), "kit");
+    seed(queryClient, scope, "recipes", "list");
+    seed(queryClient, scope, "studio", "brand-snapshot");
+    await applyBrandProfile(queryClient, scope, profileAt(5, { name: "Acme Studio" }) as never);
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.profile).toMatchObject({ revision: 5, name: "Acme Studio" });
+    expect(detail.isDefault).toBe(true);
+    expect(detail.usage).toEqual({ isDefault: true, recipes: [] });
+    expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    expect(stale(queryClient, "brand", "kit")).toBe(true);
+    expect(stale(queryClient, "recipes", "list")).toBe(true);
+    expect(stale(queryClient, "studio", "brand-snapshot")).toBe(true);
+    expect(fetches).toEqual([]);
+  });
+
+  test("a response older than the cached revision is never adopted; the studio is read again", async () => {
+    const { queryClient, detailKey, fetches, observe } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(7, { name: "Newer" })) as never);
+    observe(detailKey, "detail");
+    await applyBrandProfile(queryClient, scope, profileAt(6, { name: "Older" }) as never);
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.profile.name).toBe("Newer");
+    expect(fetches).toEqual(["detail"]);
+  });
+
+  /** A mounted studio whose first read is held and answers `older`; every later read answers what the server now holds. */
+  function heldRead(queryClient: QueryClient, detailKey: readonly unknown[], older: unknown, server: () => unknown) {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    new QueryObserver(queryClient, {
+      queryKey: detailKey as unknown[],
+      staleTime: 60_000,
+      queryFn: async () => {
+        reads += 1;
+        if (reads === 1) {
+          await held;
+          return older;
+        }
+        return server();
+      },
+    }).subscribe(() => {});
+    return { release, reads: () => reads };
+  }
+
+  test("a read already in flight when a profile write lands never puts the older profile back (Sol review 1)", async () => {
+    const { queryClient, detailKey } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(4)) as never);
+    queryClient.invalidateQueries({ queryKey: detailKey, refetchType: "none" });
+    const saved = profileAt(5, { name: "Saved" });
+    const read = heldRead(queryClient, detailKey, detailOf(profileAt(4, { name: "Old" })), () => detailOf(saved));
+    await waitFor(() => read.reads() === 1);
+    await applyBrandProfile(queryClient, scope, saved as never);
+    read.release();
+    await waitFor(() => queryClient.getQueryState(detailKey)?.fetchStatus === "idle");
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.profile).toMatchObject({ revision: 5, name: "Saved" });
+  });
+
+  test("a read already in flight when a look update lands never puts the older look back (Sol review 1)", async () => {
+    const { queryClient, detailKey } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(3)) as never);
+    queryClient.invalidateQueries({ queryKey: detailKey, refetchType: "none" });
+    const saved = { ...look("t1", "Renamed"), captionPreset: { id: "x" } };
+    const afterSave = detailOf(profileAt(3));
+    afterSave.styles.templates.mine[2] = saved as never;
+    const read = heldRead(queryClient, detailKey, detailOf(profileAt(3)), () => afterSave);
+    await waitFor(() => read.reads() === 1);
+    await applyBrandLook(queryClient, scope, ID, saved as never, { created: false });
+    read.release();
+    await waitFor(() => queryClient.getQueryState(detailKey)?.fetchStatus === "idle");
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.styles.templates.mine[2]).toMatchObject({ id: "t1", name: "Renamed" });
+  });
+
+  test("a look attached or removed by membership moves in or out of the looks no brand uses", async () => {
+    const { queryClient, detailKey } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(3)) as never);
+    // t2 joins; t1 leaves.
+    await applyBrandProfile(queryClient, scope, profileAt(3, { templates: [member("t2", "Two", 1)] }) as never);
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.styles.available).toEqual([{ id: "t3", name: "Three" }, { id: "t1", name: "One" }]);
+    expect(detail.profile.templates.map(({ id }) => id)).toEqual(["t2"]);
+  });
+
+  test("without a mounted studio only staleness is recorded", async () => {
+    const { queryClient, detailKey } = setup();
+    seed(queryClient, scope, "brand", "kit");
+    await applyBrandProfile(queryClient, scope, profileAt(2) as never);
+    expect(queryClient.getQueryData(detailKey)).toBeUndefined();
+    expect(stale(queryClient, "brand", "kit")).toBe(true);
+  });
+
+  test("a saved look replaces itself in the studio's styles and the profile's list", async () => {
+    const { queryClient, detailKey, fetches, observe } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(3)) as never);
+    observe(detailKey, "detail");
+    const saved = { ...look("t1", "Renamed"), primaryColor: "#FF0000", captionPreset: { id: "x" } };
+    await applyBrandLook(queryClient, scope, ID, saved as never, { created: false });
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.styles.templates.mine[2]).toEqual(saved as never);
+    expect(detail.profile.templates[0]).toMatchObject({ id: "t1", name: "Renamed", primaryColor: "#FF0000", position: 0 });
+    expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(false);
+    expect(fetches).toEqual([]);
+  });
+
+  test("a created look reads that studio again (membership, default and plan room are not in its response), and nothing else", async () => {
+    const { queryClient, detailKey, fetches, observe } = setup();
+    queryClient.setQueryData(detailKey, detailOf(profileAt(3)) as never);
+    queryClient.setQueryData(scopedKey(scope, "brand", "kit") as unknown[], { seeded: true });
+    observe(detailKey, "detail");
+    observe(scopedKey(scope, "brand", "kit"), "kit");
+    await applyBrandLook(queryClient, scope, ID, look("t9", "New") as never, { created: true });
+    expect(fetches).toEqual(["detail"]);
+    expect(stale(queryClient, "brand", "kit")).toBe(true);
+  });
+
+  test("marking stale keeps named entries fresh and stays inside the Workspace", async () => {
+    const queryClient = new QueryClient();
+    const other: WorkspaceScope = { userId: "user-1", workspaceId: "workspace-2" };
+    seed(queryClient, scope, "brand", "kit");
+    seed(queryClient, scope, "brand", "fonts");
+    seed(queryClient, other, "brand", "kit");
+    await markBrandStale(queryClient, scope, [scopedKey(scope, "brand", "fonts") as unknown[]]);
+    expect(stale(queryClient, "brand", "kit")).toBe(true);
+    expect(stale(queryClient, "brand", "fonts")).toBe(false);
+    expect(queryClient.getQueryState(scopedKey(other, "brand", "kit") as unknown[])?.isInvalidated).toBe(false);
   });
 });

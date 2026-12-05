@@ -126,7 +126,7 @@ export function deriveProjectView(detail: ProjectDetail, project: ProjectRecord)
 		hasFeature(pricingTier, "brand.profiles") && workspaceAllowsCapability(capability, "brand.manage");
 	const viewOnlyNote = projectViewOnlyNote(capability);
 
-	const transcript = detail.transcript.data;
+	const { transcript } = detail;
 	const transcriptReady = transcript?.status === "completed";
 	const transcriptInFlight = transcript?.status === "queued" || transcript?.status === "processing";
 

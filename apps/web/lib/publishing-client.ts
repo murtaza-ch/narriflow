@@ -41,8 +41,12 @@ export type SocialAccountView = Data<"accounts">["accounts"][number];
 export type TikTokOptionsView = Data<"tiktokOptions">;
 export type CalendarWindowQuery = Parameters<Reads["calendar"]>[0];
 
-/** The calendar and the queue re-ask while posts are in flight; this is their slowest cadence otherwise. */
-const QUEUE_REFRESH_MS = 30_000;
+/**
+ * The queue holds proposals, which other surfaces add while the page is open.
+ * Nothing in it predicts the next one, so it keeps re-asking, slowly; focus
+ * and publishing commands refresh it at once.
+ */
+const QUEUE_REFRESH_MS = 120_000;
 
 type Runtime = Parameters<typeof domainPublishingQueries.queue>[0];
 

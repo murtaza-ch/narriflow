@@ -31,8 +31,9 @@ export type CreateGeneratedImageRequest = JsonOf<
 >;
 
 /**
- * Brand Kit commands. Each returns the confirmed body; callers then run
- * `invalidateBrand` (or set returned canonical state first). Creates take the
+ * Brand Kit commands. Each returns the confirmed body; callers then write a
+ * returned profile or look into the cache (`applyBrandProfile`,
+ * `applyBrandLook`) or run `invalidateBrand`. Creates take the
  * per-intent idempotency key; naturally idempotent replacements and deletes
  * (set default, membership, favorites, soft deletes) and revision-guarded
  * edits keep their native guards and are never retried automatically.

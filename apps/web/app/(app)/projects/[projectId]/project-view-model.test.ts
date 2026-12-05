@@ -56,10 +56,10 @@ function detail(overrides: {
 			ingestAttemptCount: overrides.ingestAttemptCount ?? 0,
 			ingestJobType: "ingest",
 		},
-		transcript: {
-			view: "status",
-			data: overrides.transcriptStatus === null ? null : { status: overrides.transcriptStatus ?? "completed" },
-		},
+		transcript:
+			overrides.transcriptStatus === null
+				? null
+				: { status: overrides.transcriptStatus ?? "completed", errorCode: null, completedAt: null },
 		clips: overrides.clips ?? [],
 		contentPack: overrides.pack === undefined ? { mode: "clip", draft: false } : overrides.pack,
 		socialPosts: { items: [], nextCursor: null },

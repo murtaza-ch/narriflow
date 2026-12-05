@@ -21,7 +21,7 @@ const NO_PROXY = { storageKey: null, startSec: null, durationSec: null };
 function state(over: Partial<ClipEditorDocumentStoredState> = {}, clipId = "clip-1"): ClipEditorDocumentStoredState {
   return {
     workspaceId: "w", projectId: "p", clipId, revision: 3, document: doc(12, 48), original: doc(12, 48), title: null, hookText: "hook", sourceDurationSec: 300, wholeSource: false,
-    llmModel: "caption-only", sourceAudioOnly: false, sourceStorageKey: "projects/p/source.mp4", sourceTranscript: [], viralityScore: 70, status: "detected",
+    llmModel: "caption-only", sourceAudioOnly: false, sourceStorageKey: "projects/p/source.mp4", viralityScore: 70, status: "detected",
     preview: proxy(6, 54), evidence: { layout: null }, scores: { durationOptimality: 80, tiktok: 80, youtube: 70, instagram: 75 }, mutableRenders: [], ...over,
   };
 }

@@ -29,7 +29,12 @@ const fakeFetch = (async () => {
 let runtime: ApiRuntime;
 
 // The shared stream is replaced by a handle the test drives; its join options are recorded.
-const stream: { enabled: boolean; sinceSeq: number; onEvent: (event: WorkflowStageUpdatedEvent) => void } = {
+const stream: {
+  enabled: boolean;
+  sinceSeq: number;
+  onEvent: (event: WorkflowStageUpdatedEvent) => void;
+  onStatus?: (status: { state: string }) => void;
+} = {
   enabled: false,
   sinceSeq: -1,
   onEvent: () => undefined,
@@ -52,6 +57,7 @@ beforeAll(async () => {
       stream.enabled = options.enabled ?? true;
       stream.sinceSeq = options.sinceSeq ?? 0;
       stream.onEvent = options.onEvent;
+      stream.onStatus = options.onStatus;
     },
   }));
   const { createApiRuntime } = await import("@narriflow/api-client");
@@ -165,4 +171,20 @@ test("a snapshot read still in flight when a retry is accepted never brings the 
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
   expect(seen.current).toEqual({ ingestStatus: "queued", errorCode: null });
   expect(stream.enabled).toBe(true);
+});
+
+test("an open stream carries the import, so the snapshot is read once and polled only while the stream is down", async () => {
+  await render({ ingestStatus: "queued", errorCode: null }, 0, 40);
+  await act(async () => stream.onStatus?.({ state: "open" }));
+  await settle();
+  const reads = snapshotReads;
+  expect(reads).toBeGreaterThanOrEqual(1);
+  await settle();
+  await settle();
+  expect(snapshotReads).toBe(reads);
+
+  await act(async () => stream.onStatus?.({ state: "reconnecting" }));
+  await settle();
+  await settle();
+  expect(snapshotReads).toBeGreaterThan(reads);
 });

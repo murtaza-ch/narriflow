@@ -997,11 +997,12 @@ export class RenderGroupLifecycle {
         recordedAt: now,
       },
     });
-    if (!variant.exportVariantId) await appendWorkflowEvent(tx, {
+    // Every finished variant is owed to live progress; only automatic renders are generation results.
+    await appendWorkflowEvent(tx, {
       projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token,
       stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting", progress: parent.progress,
       errorCode: null, transition: `child_completed:${id}`,
-      generationRenderResults: [{ renderId: id, status: "completed", errorCode: null }],
+      ...(variant.exportVariantId ? {} : { generationRenderResults: [{ renderId: id, status: "completed" as const, errorCode: null }] }),
     });
     return true;
   }
@@ -1040,11 +1041,11 @@ export class RenderGroupLifecycle {
         recordedAt: now,
       },
     });
-    if (!variant.exportVariantId && disposition === "permanent") await appendWorkflowEvent(tx, {
+    if (disposition === "permanent") await appendWorkflowEvent(tx, {
       projectId: parent.projectId, workflowRunId: parent.id, attemptId: attempt.token,
       stage: "clip_rendering", status: parent.status as "queued" | "running" | "waiting", progress: parent.progress,
       errorCode: null, transition: `child_failed:${id}`,
-      generationRenderResults: [{ renderId: id, status: "failed", errorCode }],
+      ...(variant.exportVariantId ? {} : { generationRenderResults: [{ renderId: id, status: "failed" as const, errorCode }] }),
     });
     return true;
   }

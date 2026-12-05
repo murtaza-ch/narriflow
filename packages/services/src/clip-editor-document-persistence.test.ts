@@ -21,6 +21,8 @@ import {
   encodeClipEditorDocumentForStorage,
   prismaClipEditorDocumentStore,
   type ClipEditorDocumentDiagnostics,
+  type ClipEditorDocumentSeed,
+  type ClipEditorDocumentStore,
   type ClipEditorDocumentStoredState,
 } from "./clip-editor-document-persistence";
 
@@ -59,7 +61,7 @@ function document(overrides: Partial<EditorDocument> = {}): EditorDocument {
   });
 }
 
-function stored(overrides: Partial<ClipEditorDocumentStoredState> = {}) {
+function stored(overrides: Partial<ClipEditorDocumentSeed> = {}) {
   return {
     workspaceId: "workspace-1",
     projectId: "project-1",
@@ -86,7 +88,7 @@ function stored(overrides: Partial<ClipEditorDocumentStoredState> = {}) {
     scores: { durationOptimality: 80, tiktok: 80, youtube: 70, instagram: 75 },
     mutableRenders: [{ id: "render-1", storageKey: "projects/project-1/renders/current.mp4" }],
     ...overrides,
-  } satisfies ClipEditorDocumentStoredState;
+  } satisfies ClipEditorDocumentSeed;
 }
 
 function actorScope(state: ClipEditorDocumentStoredState) {
@@ -1227,6 +1229,88 @@ describe("Apply to all clips: title", () => {
     const result = await persistence.mutateProjectSelection({ ...actorScope(stored()), projectId: "project-1",
       intent: { kind: "patch_studio_edits", patches: [{ transition: { type: "fade", durationSec: 0.4 } }] } });
     expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0 });
+  });
+});
+
+describe("The source transcript is read only for a boundary edit", () => {
+  /** Counts transcript reads, and refuses them while `refuse` is set. */
+  function counting(state = stored()) {
+    const inner = createInMemoryClipEditorDocumentStore([state]);
+    const reads = { count: 0, refuse: true };
+    const store: ClipEditorDocumentStore = {
+      ...inner,
+      async readSourceTranscript(scope) {
+        reads.count += 1;
+        if (reads.refuse) throw new Error("only a boundary edit reads the source transcript");
+        return inner.readSourceTranscript(scope);
+      },
+    };
+    const persistence = createClipEditorDocumentPersistence({ authorize: async () => BUSINESS, store });
+    const scope = { ...actorScope(state), projectId: state.projectId, clipId: state.clipId };
+    return { persistence, scope, reads, inner };
+  }
+
+  test("the stored state a read returns carries no transcript", async () => {
+    const { inner, scope } = counting();
+    expect(await inner.read(scope)).not.toHaveProperty("sourceTranscript");
+  });
+
+  test("Studio open, save, Reset, field edits and Apply to all never read it", async () => {
+    const { persistence, scope, reads } = counting(stored({ original: document() }));
+    await persistence.readDocument(scope);
+    const saved = await persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: document({ brollUrl: "https://cdn.example.com/a.mp4" }) } });
+    await persistence.mutateDocument({ ...scope, intent: { kind: "reset", baseRevision: saved.revision } });
+    await persistence.mutateDocument({ ...scope, intent: { kind: "set_transcript", transcriptSlice: [utterance("one two three")] } });
+    await persistence.mutateDocument({ ...scope, intent: { kind: "set_caption_preset", captionPreset: null } });
+    await persistence.mutateDocument({ ...scope, intent: { kind: "set_broll_url", brollUrl: null } });
+    await persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits: studioEditsSchema.parse(undefined) } });
+    await persistence.readProjectSelection(scope);
+    await persistence.mutateProjectSelection({ ...scope, intent: { kind: "patch_studio_edits", patches: [{ transition: { type: "fade", durationSec: 0.4 } }] } });
+    expect(reads.count).toBe(0);
+  });
+
+  test("a boundary edit takes its words from the real source transcript", async () => {
+    const { persistence, scope, reads } = counting();
+    reads.refuse = false;
+    // The stored slice ends at "four"; only the source transcript has "five six".
+    const result = await persistence.mutateDocument({ ...scope, intent: { kind: "set_boundaries", startSec: 10, endSec: 40 } });
+    expect(reads.count).toBe(1);
+    expect(result.document.transcriptSlice.flatMap((item) => item.words.map((word) => word.word))).toEqual(["one", "two", "three", "four", "five", "six"]);
+  });
+
+  test("the Prisma store reads the clip without the transcript and the transcript on its own", async () => {
+    const queries: Array<{ model: string; args: unknown }> = [];
+    const clipRow = {
+      ...encodeClipEditorDocumentForStorage(document(), { durationSec: 300, wholeSource: false }),
+      id: "clip-1", projectId: "project-1", editorRevision: 3, editorOriginal: null, title: "T", hookText: "H", viralityScore: 70, status: "detected",
+      llmModel: "caption-only", previewStorageKey: null, previewStartSec: null, previewDurationSec: null, layoutEvidence: null,
+      durationOptimalityScore: 80, tiktokScore: 80, youtubeScore: 70, instagramScore: 75, renders: [],
+      project: { workspaceId: "workspace-1", sourceDurationSeconds: 300, sourceProbe: null, sourceStorageKey: "source.mp4" },
+    };
+    const client = {
+      clip: { findFirst: async (args: unknown) => { queries.push({ model: "clip", args }); return clipRow; } },
+      transcript: { findFirst: async (args: unknown) => { queries.push({ model: "transcript", args }); return { utterancesJson: [utterance("one two")] }; } },
+    };
+    const database = createDatabaseScope({ createClient: () => ({ client: client as never, dispose: async () => {} }) });
+    const scope = { actorUserId: "u", workspaceId: "workspace-1", projectId: "project-1", clipId: "clip-1" };
+    const [state, transcript] = await withDatabaseScope(database, async () => [
+      await prismaClipEditorDocumentStore.read(scope),
+      await prismaClipEditorDocumentStore.readSourceTranscript(scope),
+    ] as const);
+    expect(state).not.toHaveProperty("sourceTranscript");
+    expect(JSON.stringify(queries[0]!.args)).not.toContain("transcript\"");
+    expect(transcript.map((item) => item.text)).toEqual(["one two"]);
+    expect(queries[1]).toMatchObject({ model: "transcript", args: { where: { projectId: "project-1", project: { workspaceId: "workspace-1" } }, select: { utterancesJson: true } } });
+  });
+
+  test("the Prisma store answers an empty list only when the Project has no transcript, and refuses a malformed one", async () => {
+    const run = (row: unknown) => {
+      const client = { transcript: { findFirst: async () => row } };
+      const database = createDatabaseScope({ createClient: () => ({ client: client as never, dispose: async () => {} }) });
+      return withDatabaseScope(database, () => prismaClipEditorDocumentStore.readSourceTranscript({ actorUserId: "u", workspaceId: "w", projectId: "p", clipId: "c" }));
+    };
+    expect(await run(null)).toEqual([]);
+    expect(run({ utterancesJson: null })).rejects.toMatchObject({ code: "corrupt_stored_document" });
   });
 });
 

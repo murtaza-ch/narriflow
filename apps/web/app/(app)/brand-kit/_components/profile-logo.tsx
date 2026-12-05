@@ -42,7 +42,7 @@ function withLogo(change: (logo: BrandLogo) => BrandLogo | null) {
  */
 export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAccess; canClear: boolean }) {
   const { mutations } = useBrandApi();
-  const { identity, logo, uploadingLogo, editIdentity, showLocalLogo } = useProfileEditor();
+  const { identity, logo, uploadingLogo, editIdentity, settleIdentity, showLocalLogo } = useProfileEditor();
   const [dragging, setDragging] = useState(false);
   const canEdit = access.mode === "edit";
   const settings = identity.logo;
@@ -192,16 +192,16 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
                 min={5}
                 max={40}
                 value={placement.scalePct}
-                onPreview={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { commit: false, key: "logo" })}
-                onCommit={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { key: "logo" })}
+                onPreview={(scalePct) => void editIdentity(withLogo((current) => ({ ...current, scalePct })), { commit: false, key: "logo-size" })}
+                onCommit={(scalePct, delayMs) => settleIdentity(withLogo((current) => ({ ...current, scalePct })), { key: "logo-size", delayMs })}
               />
               <LogoSlider
                 label="Opacity"
                 min={10}
                 max={100}
                 value={placement.opacity}
-                onPreview={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { commit: false, key: "logo" })}
-                onCommit={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { key: "logo" })}
+                onPreview={(opacity) => void editIdentity(withLogo((current) => ({ ...current, opacity })), { commit: false, key: "logo-opacity" })}
+                onCommit={(opacity, delayMs) => settleIdentity(withLogo((current) => ({ ...current, opacity })), { key: "logo-opacity", delayMs })}
               />
             </Stack>
           </>
@@ -215,7 +215,11 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
   );
 }
 
-function LogoSlider({ label, min, max, value, onPreview, onCommit }: { label: string; min: number; max: number; value: number; onPreview: (value: number) => void; onCommit: (value: number) => void }) {
+/** Zag ends a change on every arrow key, so key steps settle into one write; a pointer release writes at once. */
+const KEY_STEP_SETTLE_MS = 400;
+
+export function LogoSlider({ label, min, max, value, onPreview, onCommit }: { label: string; min: number; max: number; value: number; onPreview: (value: number) => void; onCommit: (value: number, delayMs: number) => void }) {
+  const fromKeyboard = useRef(false);
   return (
     <Slider
       label={label}
@@ -223,8 +227,14 @@ function LogoSlider({ label, min, max, value, onPreview, onCommit }: { label: st
       min={min}
       max={max}
       value={value}
+      onKeyDownCapture={() => {
+        fromKeyboard.current = true;
+      }}
+      onPointerDownCapture={() => {
+        fromKeyboard.current = false;
+      }}
       onValueChange={(next) => onPreview(next as number)}
-      onValueChangeEnd={(next) => onCommit(next as number)}
+      onValueChangeEnd={(next) => onCommit(next as number, fromKeyboard.current ? KEY_STEP_SETTLE_MS : 0)}
     />
   );
 }

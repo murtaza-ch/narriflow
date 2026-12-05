@@ -32,10 +32,11 @@ const INGEST_SNAPSHOT_POLL_MS = 5_000;
  * Subscriber for the pinned import pill + Configure-step CTA. It joins the
  * Project's shared progress stream (the same single connection the Project and
  * export pages use) and derives ingest stage words + terminal state from
- * `workflow.stage.updated` events. While the import is not terminal it also
- * polls the intake snapshot, so the pill and CTA still settle when the stream
- * is unavailable. It leaves both on the first terminal (ready/failed) state and
- * never joins while the current `initial.ingestStatus` is already terminal.
+ * `workflow.stage.updated` events. While the import is not terminal it reads
+ * the intake snapshot once, and polls it only while the stream is not open, so
+ * the pill and CTA still settle when the stream is unavailable. It leaves both
+ * on the first terminal (ready/failed) state and never joins while the
+ * current `initial.ingestStatus` is already terminal.
  *
  * `attempt` counts accepted retries. Every change of `initial` or `attempt`
  * resets local state to `initial` and joins again, even when the new `initial`
@@ -54,6 +55,7 @@ export function useIngestStream(
   const { userId, workspaceId } = scope;
   const [state, setState] = useState<IngestStreamState>(initial);
   const [done, setDone] = useState(isTerminal(initial.ingestStatus));
+  const [streamOpen, setStreamOpen] = useState(false);
   const cursor = useRef(0);
   const resetAt = useRef(0);
   const doneRef = useRef(done);
@@ -72,7 +74,8 @@ export function useIngestStream(
   const snapshot = useQuery({
     ...snapshotOptions,
     enabled: !done,
-    refetchInterval: pollMs,
+    // An open stream delivers every stage; the snapshot covers only a stream that is down.
+    refetchInterval: streamOpen ? false : pollMs,
   });
   const { data: snapshotData, dataUpdatedAt } = snapshot;
   useEffect(() => {
@@ -118,6 +121,7 @@ export function useIngestStream(
     enabled: !done,
     sinceSeq: cursor.current,
     onEvent,
+    onStatus: (status) => setStreamOpen(status.state === "open"),
     onRevoked: reread,
     onFatal: (error) => {
       if (error.code !== CLIENT_ERROR_CODES.scopeChanged) reread();

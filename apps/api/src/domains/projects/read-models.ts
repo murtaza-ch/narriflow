@@ -28,11 +28,10 @@ export interface ProjectReadDeps {
   projectService: Pick<
     typeof projectService,
     | "getProjectSnapshot"
-    | "getTranscriptSnapshot"
     | "getTranscriptStatusSnapshot"
     | "getLatestContentPack"
     | "getWorkflowHistory"
-    | "getUsageSummary"
+    | "getAuthorizedUsageSummary"
   >;
   workspaceLibraryService: Pick<typeof workspaceLibraryService, "listProjects" | "listRecentProjects" | "listFolders">;
   clipService: Pick<typeof clipService, "listClips">;
@@ -40,7 +39,7 @@ export interface ProjectReadDeps {
   socialOAuthService: Pick<typeof socialOAuthService, "listAccounts">;
   analyticsService: Pick<typeof analyticsService, "getProjectAnalytics">;
   dubbingService: Pick<typeof dubbingService, "listProjectDubs" | "getDubbingAllowance">;
-  brandProfileService: Pick<typeof brandProfileService, "list">;
+  brandProfileService: Pick<typeof brandProfileService, "listChoices">;
   reviewService: Pick<typeof reviewService, "internalRoom">;
   workspaceService: Pick<typeof workspaceService, "getWorkspace">;
   autopilotService: Pick<typeof autopilotService, "listRules">;
@@ -151,7 +150,7 @@ export async function readSourceGrant(deps: Pick<ProjectReadDeps, "presignDownlo
 
 /** The Brand Profile summaries the Project's picker draws, without the full aggregates. */
 async function readBrandChoices(deps: ProjectReadDeps, actor: BrowserActorScope) {
-  const profiles = await deps.brandProfileService.list(brandScopeOf(actor), { limit: BRAND_PICKER_LIMIT, includeDeleted: false });
+  const profiles = await deps.brandProfileService.listChoices(brandScopeOf(actor), BRAND_PICKER_LIMIT);
   return profiles.map((profile) => ({
     id: profile.id,
     name: profile.name,
@@ -163,9 +162,10 @@ async function readBrandChoices(deps: ProjectReadDeps, actor: BrowserActorScope)
 /**
  * `GET /api/projects/:id/detail?tab=`: what the Project screen needs on every
  * tab, plus the active tab's own data. Every read starts together, so the
- * browser makes one request, and a tab's data is read only when that tab is open
- * (the full transcript only on the transcript tab). Returns null when the
- * Project vanished between admission and the read.
+ * browser makes one request, and a tab's data is read only when that tab is open.
+ * The transcript is only its status; the transcript tab reads the full
+ * transcript on its own. Returns null when the Project vanished between
+ * admission and the read.
  */
 export async function readProjectDetail(
   deps: ProjectReadDeps,
@@ -174,7 +174,6 @@ export async function readProjectDetail(
   tab: ProjectTab,
 ) {
   const canManageReview = workspaceAllowsCapability({ role: actor.role, status: actor.status }, "review.manage");
-  const onTranscript = tab === "transcript";
   const needsAccounts = tab === "posts" || tab === "clips";
   const snapshotRead = deps.projectService.getProjectSnapshot(actor, projectId);
 
@@ -198,14 +197,15 @@ export async function readProjectDetail(
     sourceVideo,
   ] = await Promise.all([
     snapshotRead,
-    onTranscript
-      ? deps.projectService.getTranscriptSnapshot(actor, projectId)
-      : deps.projectService.getTranscriptStatusSnapshot(actor, projectId),
+    // Status only: the transcript tab reads the full transcript on its own, so
+    // progress refetches never move megabytes of words.
+    deps.projectService.getTranscriptStatusSnapshot(actor, projectId),
     deps.clipService.listClips(actor, projectId),
     deps.projectService.getLatestContentPack(actor, projectId),
     deps.socialService.listProjectPosts(actor, projectId),
     deps.projectService.getWorkflowHistory(actor, projectId),
-    deps.projectService.getUsageSummary(actor),
+    // Admission already read the membership and the plan; the snapshot read re-checks `content.view`.
+    deps.projectService.getAuthorizedUsageSummary({ workspaceId: actor.workspaceId, pricingTier: actor.pricingTier }),
     deps.getProjectFinishing({ workspaceId: actor.workspaceId, projectId }),
     // The period settlement checks, excluding this Project's own reservation.
     deps.getProcessingUsage().projectCreditUsage(projectId),
@@ -233,7 +233,7 @@ export async function readProjectDetail(
       isPersonalWorkspace: actor.isPersonalWorkspace,
     },
     snapshot,
-    transcript: { view: onTranscript ? ("full" as const) : ("status" as const), data: transcript },
+    transcript,
     clips,
     contentPack,
     socialPosts,

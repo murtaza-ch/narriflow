@@ -219,7 +219,7 @@ export function PublishingComposer({
 	useEffect(() => {
 		void session.checkSavedCovers(() => api.visualAssets());
 	}, [session, api]);
-	// Every export of the clips' present revisions, re-read while the drawer is open, faster while one renders.
+	// Every export of the clips' present revisions, read when the drawer opens and polled only while one renders.
 	const exportsClient = useMemo(
 		() => (scope ? createExportsClient(runtime.transport.scoped(scope)) : null),
 		[runtime.transport, scope],

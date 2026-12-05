@@ -155,6 +155,7 @@ export {
 	ClipEditorRevisionConflictError,
 	type ClipEditorDocumentMutationIntent,
 	type ClipEditorDocumentMutationResult,
+	type ClipEditorDocumentSeed,
 	type ClipEditorDocumentStore,
 	type ClipEditorDocumentStoredState,
 	type ClipEditorProjectSelectionIntent,

@@ -46,8 +46,8 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import type { ClipExportSnapshot } from "@narriflow/validators";
 import { downloadUrl, saveBlob } from "@/lib/download";
 import { formatDateTime, formatDuration, formatFileSize } from "@/lib/format";
+import { ACTIVE_EXPORT_STATUSES, exportFallbackPollMs } from "./export-delivery-poll";
 
-const ACTIVE_STATUSES = new Set(["queued", "rendering", "partial_ready"]);
 
 const TIMELINE_DOWNLOADS = [
 	{ format: "xmeml", label: "Premiere", hint: "XML timeline" },
@@ -59,9 +59,6 @@ type TimelineTarget = (typeof TIMELINE_DOWNLOADS)[number]["format"] | "source";
 
 /** Older than this, a snapshot's signed file URLs are close to their 15-minute expiry. */
 const SNAPSHOT_RESUME_AGE_MS = 10 * 60_000;
-/** The stream is the signal; this only covers a stream that is down or a change it does not publish. */
-const ACTIVE_FALLBACK_POLL_MS = 10_000;
-
 function statusCopy(status: ClipExportSnapshot["status"]) {
 	switch (status) {
 		case "ready":
@@ -141,6 +138,7 @@ export function ExportDeliveryClient({
 	const [timelineNote, setTimelineNote] = useState<string | null>(null);
 	const [subtitleFormat, setSubtitleFormat] = useState<"srt" | "vtt" | null>(null);
 	const lastSeqRef = useRef(initialSeq);
+	const [streamOpen, setStreamOpen] = useState(false);
 
 	// The export is the screen's cached read; this view only observes it, so a cache
 	// reset on lost access (below) swaps the page for the screen's own recovery
@@ -151,14 +149,13 @@ export function ExportDeliveryClient({
 		...detailOptions,
 		refetchOnMount: false,
 		refetchOnWindowFocus: false,
-		refetchInterval: (query) =>
-			query.state.data && ACTIVE_STATUSES.has(query.state.data.status) ? ACTIVE_FALLBACK_POLL_MS : false,
+		refetchInterval: (query) => exportFallbackPollMs({ status: query.state.data?.status, streamOpen }),
 	});
 	// The last good read; the screen unmounts this view in the render where the read is gone.
 	const lastRead = useRef<ClipExportDetailData>({ ...initialExport, lastSeq: initialSeq } as ClipExportDetailData);
 	if (detail.data) lastRead.current = detail.data;
 	const { lastSeq: _lastSeq, ...data } = lastRead.current;
-	const active = ACTIVE_STATUSES.has(data.status);
+	const active = ACTIVE_EXPORT_STATUSES.has(data.status);
 	const refetchDetail = detail.refetch;
 	const refresh = useCallback(async () => {
 		await refetchDetail();
@@ -198,6 +195,7 @@ export function ExportDeliveryClient({
 		onEvent: (event) => {
 			lastSeqRef.current = Math.max(lastSeqRef.current, event.seq);
 		},
+		onStatus: (status) => setStreamOpen(status.state === "open"),
 		// Events may have been missed while disconnected, and file URLs may have aged.
 		onOpen: ({ reconnected }) => {
 			if (reconnected) void refresh();

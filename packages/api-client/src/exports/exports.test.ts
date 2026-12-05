@@ -46,7 +46,7 @@ describe("exports reads", () => {
     expect(poll({ state: { data: undefined } })).toBe(false);
   });
 
-  test("render states read every status for the Project and poll faster while one is active", async () => {
+  test("render states read every status for the Project and poll only while one is active", async () => {
     const { client, calls } = clientWith(() => jsonResponse({ exports: [] }));
     const options = exportQueries.renderStates(client, scope, PROJECT);
     await options.queryFn?.({ signal: new AbortController().signal } as never);
@@ -56,8 +56,8 @@ describe("exports reads", () => {
     const states = (...statuses: string[]) => ({ state: { data: { exports: statuses.map((status) => ({ status })) } } });
     expect(poll(states("ready", "rendering"))).toBe(2_000);
     expect(poll(states("queued"))).toBe(2_000);
-    expect(poll(states("ready", "failed"))).toBe(5_000);
-    expect(poll({ state: { data: undefined } })).toBe(5_000);
+    expect(poll(states("ready", "failed"))).toBe(false);
+    expect(poll({ state: { data: undefined } })).toBe(false);
   });
 
   test("the detail read carries the workflow cursor", async () => {

@@ -5,25 +5,28 @@ import { Menu, Portal, Text } from "@chakra-ui/react";
 import { LayoutTemplate, X } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
-import type { BrandProfileMembership } from "@narriflow/api-client/brand";
+import type { BrandMutations, BrandProfileMembership } from "@narriflow/api-client/brand";
 import { failureMessage, useBrandApi } from "./brand-api";
 
+type MembershipResult = Awaited<ReturnType<BrandMutations["setProfileMembership"]>>;
+
 /**
- * Runs a membership change with a busy flag and an error toast. A confirmed
- * change refreshes the profile and everything that lists it. `put` is
- * `PUT /brand-profiles/:id/membership`; it throws the server's message on refusal.
+ * Runs a membership change with a busy flag and an error toast. The confirmed
+ * profile it returns becomes the studio's, and everything that lists it is
+ * marked stale. `put` is `PUT /brand-profiles/:id/membership`; it throws the
+ * server's message on refusal.
  */
 export function useMembershipChange(title: string) {
-  const { mutations, invalidate } = useBrandApi();
+  const { mutations, applyProfile } = useBrandApi();
   const change = useMutation({
-    mutationFn: (run: () => Promise<unknown>) => run(),
-    onSuccess: () => invalidate(),
+    mutationFn: (run: () => Promise<MembershipResult>) => run(),
+    onSuccess: (profile) => applyProfile(profile),
     onError: (error) => toaster.create({ type: "error", title, description: failureMessage(error) }),
   });
   const put = (profileId: string, body: BrandProfileMembership) => mutations.setProfileMembership(profileId, body);
   return {
     busy: change.isPending,
-    run: (run: () => Promise<unknown>) => change.mutateAsync(run).then(
+    run: (run: () => Promise<MembershipResult>) => change.mutateAsync(run).then(
       () => true,
       () => false,
     ),

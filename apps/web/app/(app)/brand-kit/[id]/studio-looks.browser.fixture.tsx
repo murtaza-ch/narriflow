@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act } from "react";
+import { act, createContext } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
 import { createIntent } from "@narriflow/api-client";
@@ -15,7 +15,7 @@ mock.module("@/app/(app)/_shared/caption-preset-preview", () => ({
   CaptionPresetPreview: () => <div />,
   CaptionSamplePreview: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
-mock.module("@/app/(app)/_shared/caption-card-clip", () => ({ CaptionCardClip: () => <div />, preloadCaptionCardFaces: () => {} }));
+mock.module("@/app/(app)/_shared/caption-card-clip", () => ({ CaptionCardClip: () => <div />, CardScrollRoot: createContext<Element | null>(null), preloadCaptionCardFaces: () => {} }));
 
 const WORKSPACE = "20000000-0000-4000-8000-000000000001";
 const PROFILE = "30000000-0000-4000-8000-000000000001";
@@ -80,6 +80,8 @@ function brandApi(): BrandApiValue {
     mutations: { createTemplate: command("create"), updateTemplate: command("update"), setProfileMembership: mock(), updateProfile: mock() },
     queryClient: new QueryClient(),
     invalidate: async () => {},
+    applyProfile: async () => {},
+    applyLook: async () => {},
     createIntent: () => createIntent(),
   } as unknown as BrandApiValue;
 }

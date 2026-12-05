@@ -24,11 +24,18 @@ function exportRow(id: string, status: string, overrides: Record<string, unknown
 }
 
 let rows: unknown[] = [];
-const findMany = mock(async (_query: Prisma.ClipExportFindManyArgs) => rows);
+// Honors the present-revision filter the render-states read sends, as Postgres would.
+const findMany = mock(async (query: Prisma.ClipExportFindManyArgs) => {
+  const current = (query.where as { OR?: Array<{ clipId: string; editorRevision: number }> } | undefined)?.OR;
+  return current ? rows.filter((row) => current.some((pair) => pair.clipId === (row as { clipId: string }).clipId && pair.editorRevision === (row as { editorRevision: number }).editorRevision)) : rows;
+});
 const findFirst = mock(async (_query: Prisma.ClipExportFindFirstArgs) => null as unknown);
 const fakePrisma = {
   clipExport: { findMany, findFirst },
-  project: { findUnique: async () => ({ expiresAt: null, purgeStartedAt: null }) },
+  project: {
+    findUnique: async () => ({ expiresAt: null, purgeStartedAt: null }),
+    findFirst: async () => ({ title: "A project", clips: [{ id: CLIP, title: "A clip", hookText: "A hook", editorRevision: 2 }] }),
+  },
 } as unknown as PrismaClient;
 
 const globals = createDatabaseTestContext();

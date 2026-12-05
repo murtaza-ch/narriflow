@@ -540,6 +540,28 @@ export class BrandProfileService {
   }
 
   /**
+   * The live profiles a picker draws, newest first: name, colours and a logo link. One query of
+   * three columns, where `list` reads every membership and signs every asset.
+   */
+  async listChoices(scope: BrandActorScope, limit: number) {
+    const rows = await this.requirePrisma().brandProfile.findMany({
+      where: { ...brandOwnerWhere(scope), deletedAt: null },
+      select: { id: true, name: true, visualIdentity: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit,
+    });
+    return Promise.all(rows.map(async (row) => {
+      const identity = brandVisualIdentitySchema.parse(row.visualIdentity);
+      return {
+        id: row.id,
+        name: row.name,
+        identity,
+        logoUrl: identity.logo ? await safeAccessUrl(identity.logo.storageKey) : null,
+      };
+    }));
+  }
+
+  /**
    * Every live profile, for aggregates that must not stop at the ordinary
    * page size (summaries, default choices, replacement pickers). Paged
    * internally and bounded, so a Workspace far over its plan still terminates.

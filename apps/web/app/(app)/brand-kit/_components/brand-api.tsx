@@ -1,7 +1,7 @@
 "use client";
 
 import { describeApiFailure, type Intent, type WorkspaceScope } from "@narriflow/api-client";
-import type { BrandMutations, BrandQueries } from "@narriflow/api-client/brand";
+import type { BrandLookView, BrandMutations, BrandProfileView, BrandQueries } from "@narriflow/api-client/brand";
 import { Stack, Text } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import type { InferDataFromTag, QueryClient } from "@tanstack/react-query";
@@ -21,6 +21,10 @@ export interface BrandApiValue {
   queryClient: QueryClient;
   /** Marks every Brand Kit read (and the aggregates that show brand data) stale after a confirmed change. */
   invalidate: () => Promise<void>;
+  /** A profile write's returned profile becomes the studio's; other Brand Kit reads are marked stale without a refetch. */
+  applyProfile: (profile: BrandProfileView) => Promise<void>;
+  /** A saved look: an update is written into the studio, a create reads that studio again; others are marked stale. */
+  applyLook: (profileId: string, look: BrandLookView, options: { created: boolean }) => Promise<void>;
   createIntent: <TInput>() => Intent<TInput>;
 }
 

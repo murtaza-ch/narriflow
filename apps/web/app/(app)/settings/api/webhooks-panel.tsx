@@ -3,8 +3,8 @@
 import { useMemo, useState } from "react";
 import { IconButton, Table, Text } from "@chakra-ui/react";
 import type { WorkspaceScope } from "@narriflow/api-client";
-import { deleteWebhookMutation, enableWebhookMutation, testWebhookMutation, webhookTestQuery } from "@narriflow/api-client/developer";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { deleteWebhookMutation, enableWebhookMutation, testWebhookMutation, webhookTestObserved, webhookTestQuery } from "@narriflow/api-client/developer";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Play, RotateCcw, Trash2, Webhook } from "lucide-react";
 import type { WebhookDisabledReason, WebhookView } from "@narriflow/validators";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
@@ -58,9 +58,12 @@ export function WebhooksPanel({ scope, webhooks }: { scope: WorkspaceScope; webh
   const [message, setMessage] = useState<{ text: string; tone: "info" | "error"; scopeKey: string } | null>(null);
   const [test,setTest]=useState<{deliveryId:string;webhookId:string;host:string;scopeKey:string}|null>(null);
   const currentTest=test?.scopeKey===scopeKey?test:null;
-  const testStatus=useQuery(webhookTestQuery(runtime.transport,scope,currentTest?.webhookId??null,currentTest?.deliveryId??null));
-  const waitingForTest=Boolean(currentTest&&(!testStatus.data||testStatus.data.state==="pending"));
-  const testText=currentTest?(testStatus.data?.status?`${currentTest.host} answered ${testStatus.data.status}.`:testStatus.data?.state==="unconfirmed"?"Delivery could not be confirmed.":testStatus.isError?"Delivery status is unavailable. Checking again.":"Test event queued. Waiting for delivery."):null;
+  const testQuery=webhookTestQuery(runtime.transport,scope,currentTest?.webhookId??null,currentTest?.deliveryId??null);
+  const testStatus=useQuery(testQuery);
+  // Observation ends after about a minute; then the row is usable again and the copy says so.
+  const observingTest=webhookTestObserved(useQueryClient().getQueryState(testQuery.queryKey));
+  const waitingForTest=Boolean(currentTest&&(!testStatus.data||testStatus.data.state==="pending")&&observingTest);
+  const testText=currentTest?(testStatus.data?.status?`${currentTest.host} answered ${testStatus.data.status}.`:testStatus.data?.state==="unconfirmed"?"Delivery could not be confirmed.":!observingTest?"No delivery result yet. Send another test, or check the endpoint's logs.":testStatus.isError?"Delivery status is unavailable. Checking again.":"Test event queued. Waiting for delivery."):null;
   const visibleMessage=testText?{text:testText,tone:"info" as const}:message?.scopeKey===scopeKey?message:null;
   const deleteWebhook = useMutation(useMemo(() => deleteWebhookMutation(runtime, scope), [runtime, scope]));
   const enableWebhook = useMutation(useMemo(() => enableWebhookMutation(runtime, scope), [runtime, scope]));

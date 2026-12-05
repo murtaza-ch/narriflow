@@ -780,7 +780,8 @@ export class ProjectService {
 	}
 
 	/** Status-only project-page read. Keeps the multi-thousand-word utterance
-	 * payload off routes whose selected tab does not render the transcript. */
+	 * payload off the Project page's refetches. `completedAt` changes whenever
+	 * the words do, so a client holding the full transcript knows when to re-read it. */
 	async getTranscriptStatusSnapshot(scope: ActorScope, projectId: string) {
 		await this.requireActor(scope, "content.view");
 		const prisma = this.requirePrisma();
@@ -792,7 +793,7 @@ export class ProjectService {
 					...accessibleProjectWhere(),
 				},
 			},
-			select: { status: true, errorCode: true },
+			select: { status: true, errorCode: true, completedAt: true },
 		});
 	}
 

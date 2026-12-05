@@ -39,8 +39,12 @@ export const EXPORT_RESOURCES = {
 /** Statuses of an export a worker is still rendering; `partial_ready` and `failed` are settled. */
 const ACTIVE_EXPORT_STATUSES: ReadonlySet<string> = new Set(["queued", "rendering"]);
 export const ACTIVE_EXPORT_POLL_MS = 5_000;
-/** While a render runs its state changes within seconds; otherwise only another surface can start one. */
-const RENDER_STATE_POLL_MS = { active: POLL_INTERVAL_MS.min, idle: POLL_INTERVAL_MS.max };
+/**
+ * While a render runs its state changes within seconds. With nothing rendering
+ * the read stops: a render this surface starts refetches it, and one started
+ * elsewhere shows on terminal progress, focus or the next open.
+ */
+const RENDER_STATE_POLL_MS = POLL_INTERVAL_MS.min;
 
 /** Exports Download Grants are never queries: they expire in minutes (a bundle's in one), so they are fetched on the click that uses them. */
 export const exportQueries = {
@@ -95,7 +99,7 @@ export const exportQueries = {
     });
   },
 
-  /** Every export of the clips' present revisions in any status, for a surface following renders. Polls until the query is disabled. */
+  /** Every export of the clips' present revisions in any status, for a surface following renders. Polls while one renders. */
   renderStates(client: ExportsClient, scope: WorkspaceScope, projectId: string) {
     return queryOptions({
       queryKey: scopedKey(scope, "exports", EXPORT_RESOURCES.renderStates, projectId),
@@ -103,9 +107,7 @@ export const exportQueries = {
       queryFn: async ({ signal }): Promise<ProjectRenderStatesData> =>
         (await client.projects[":id"].exports["render-states"].$get({ param: { id: projectId } }, withSignal(signal))).json(),
       refetchInterval: (query) =>
-        query.state.data?.exports.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status))
-          ? RENDER_STATE_POLL_MS.active
-          : RENDER_STATE_POLL_MS.idle,
+        query.state.data?.exports.some((item) => ACTIVE_EXPORT_STATUSES.has(item.status)) ? RENDER_STATE_POLL_MS : false,
     });
   },
 

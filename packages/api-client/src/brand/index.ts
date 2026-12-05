@@ -2,10 +2,15 @@ export { type BrandClient, type BrandRoutes, createBrandClient } from "./client"
 export {
   type AudioAssetsFilters,
   type BrandApi,
+  type BrandLookView,
+  type BrandProfileView,
   type BrandQueries,
+  applyBrandLook,
+  applyBrandProfile,
   brandClientFor,
   brandQueries,
   invalidateBrand,
+  markBrandStale,
 } from "./queries";
 export {
   type BrandMutations,

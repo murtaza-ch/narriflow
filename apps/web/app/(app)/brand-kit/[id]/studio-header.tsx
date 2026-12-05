@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Box, Flex, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, Check, CircleAlert, MoreHorizontal, Star, Trash2 } from "lucide-react";
@@ -15,6 +15,7 @@ import { BrandProfileDeleteDialog, type BrandProfileUsage } from "../_components
 import { BrandMark } from "../_components/brand-kit-ui";
 import { useProfileEditor } from "../_components/profile-editor";
 import type { SaveStatus } from "../_components/profile-write-queue";
+import { draftAfterSavedName, nameToSave } from "./brand-name";
 
 const NAME_MAX = 80;
 /** Below this width the name takes the row and "Make default" moves into the overflow menu. */
@@ -118,16 +119,30 @@ function useMakeDefaultProfile(profileId: string) {
 function BrandName({ name, editable }: { name: string; editable: boolean }) {
   const { patch } = useProfileEditor();
   const [draft, setDraft] = useState(name);
-  useEffect(() => setDraft(name), [name]);
+  /** The name last sent and not yet acknowledged: committing it again sends nothing. */
+  const saving = useRef<string | null>(null);
+  const savedName = useRef(name);
+  useEffect(() => {
+    const previous = savedName.current;
+    savedName.current = name;
+    setDraft((current) => draftAfterSavedName(current, previous, saving.current, name));
+  }, [name]);
 
   function commit() {
-    const next = draft.trim();
-    if (!next || next === name) {
-      setDraft(name);
+    const latest = saving.current ?? name;
+    const next = nameToSave(draft, latest);
+    if (next === null) {
+      setDraft(latest);
       return;
     }
+    saving.current = next;
     void patch({ name: next }).then((saved) => {
-      if (!saved) setDraft(name);
+      if (saving.current === next) saving.current = null;
+      if (!saved) {
+        // Refused: everything queued behind it was dropped too, so the field shows the brand's saved name.
+        saving.current = null;
+        setDraft(savedName.current);
+      }
     });
   }
 

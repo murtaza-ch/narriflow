@@ -10,7 +10,6 @@ import { projectQueries } from "@narriflow/api-client/projects";
 import { Button } from "@narriflow/ui/components/button";
 import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { Bone } from "@narriflow/ui/components/page-loading";
-import type { TranscriptSnapshot } from "@narriflow/validators";
 import type { SessionUser } from "@narriflow/validators/api/session";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Info } from "lucide-react";
@@ -40,7 +39,7 @@ const AnalyticsPanel = dynamic(() => import("./analytics-panel").then((m) => m.A
 const ContentSuitePanel = dynamic(() => import("./content-suite-panel").then((m) => m.ContentSuitePanel), { loading: () => <TabPending /> });
 const DubbingPanel = dynamic(() => import("./dubbing-panel").then((m) => m.DubbingPanel), { loading: () => <TabPending /> });
 const ReviewPanel = dynamic(() => import("./review-panel").then((m) => m.ReviewPanel), { loading: () => <TabPending /> });
-const TranscriptPanel = dynamic(() => import("./transcript-panel").then((m) => m.TranscriptPanel), { loading: () => <TabPending /> });
+const TranscriptTab = dynamic(() => import("./transcript-tab").then((m) => m.TranscriptTab), { loading: () => <TabPending /> });
 
 /** Accounts are read only for the Clips and Posts tabs; every other tab hands the drawer none. */
 const NO_ACCOUNTS: ProjectDetailData["tabData"]["socialAccounts"] = [];
@@ -99,6 +98,7 @@ function ProjectData({ api, projectId }: { api: ClipApi; projectId: string }) {
 
 	return (
 		<ProjectBody
+			api={api}
 			projectId={projectId}
 			workspaceId={api.scope.workspaceId}
 			activeTab={activeTab}
@@ -112,6 +112,7 @@ function ProjectData({ api, projectId }: { api: ClipApi; projectId: string }) {
 }
 
 function ProjectBody({
+	api,
 	projectId,
 	workspaceId,
 	activeTab,
@@ -121,6 +122,7 @@ function ProjectBody({
 	project,
 	user,
 }: {
+	api: ClipApi;
 	projectId: string;
 	workspaceId: string;
 	activeTab: ProjectTab;
@@ -156,14 +158,11 @@ function ProjectBody({
 		[user.firstName, user.lastName, user.email, user.imageUrl],
 	);
 
-	const transcript =
-		detail.transcript.view === "full" ? (detail.transcript.data as TranscriptSnapshot | null) : null;
-
 	return (
 		<Stack data-project-page data-project-view={clipView} gap={{ base: "4", md: "6" }} maxW="1400px" mx="auto" w="full">
 			<ProjectEventsProvider
 				projectId={projectId}
-				initialSeq={detail.snapshot.lastSeq}
+				snapshot={detail.snapshot}
 				initialEvents={detail.workflowHistory}
 				working={view.showProcessingPanel}
 			>
@@ -247,12 +246,9 @@ function ProjectBody({
 						</Tabs.Content>
 
 						<Tabs.Content value="transcript" pt="6">
+							{/* Every tab's detail carries the transcript's status, so the words load without waiting for this tab's detail. */}
 							{activeTab === "transcript" ? (
-								tabReady ? (
-									<TranscriptPanel projectId={projectId} transcript={transcript} />
-								) : (
-									<TabPending />
-								)
+								<TranscriptTab api={api} projectId={projectId} status={detail.transcript} fallback={<TabPending />} />
 							) : null}
 						</Tabs.Content>
 

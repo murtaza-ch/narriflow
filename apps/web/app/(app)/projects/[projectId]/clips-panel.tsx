@@ -27,6 +27,7 @@ import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import { Filter, LayoutGrid, PanelsTopLeft } from "lucide-react";
 import { computeClipRanks } from "@/lib/project-state";
 import { ClipRow } from "./clip-row";
+import { usePreviewReadinessRefresh } from "./preview-readiness";
 import {
 	CampaignCommandBar,
 	type CampaignUpgradePrompts,
@@ -144,6 +145,7 @@ export function ClipsPanel({
 		window.history.pushState(null, "", `${pathname}?${params}`);
 	}
 	const publishing = usePublishing();
+	usePreviewReadinessRefresh(projectId, clips);
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 	const [selectionRestored, setSelectionRestored] = useState(false);
 	const [activeRailId, setActiveRailId] = useState<string | null>(null);

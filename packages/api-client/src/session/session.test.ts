@@ -28,6 +28,12 @@ describe("session bootstrap", () => {
     expect(calls[0]?.headers.get("authorization")).toBe("Bearer token");
   });
 
+  // Every page mounts it and focus refetches stale reads; the mutations that change it invalidate it.
+  test("stays fresh for a minute, so a quick tab switch does not re-read it", () => {
+    const { api } = setup(() => jsonResponse({}));
+    expect(sessionBootstrapQuery(api.transport, { userId: USER }, WORKSPACE_A).staleTime).toBe(60_000);
+  });
+
   test("an invitation key carries a digest, never the token", () => {
     const { api } = setup(() => jsonResponse({}));
     const options = inviteQuery(api.transport, { userId: USER }, { token: "secret-token-value-123", digest: "a".repeat(64) });

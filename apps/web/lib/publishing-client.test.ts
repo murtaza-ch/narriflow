@@ -26,6 +26,10 @@ describe("publishing queries", () => {
 		expect(intervalFor([])).toBe(false);
 	});
 
+	test("the queue re-asks every two minutes for proposals Finishing, the API or assistants add", () => {
+		expect(publishingQueries.queue(runtime, scope).refetchInterval).toBe(120_000);
+	});
+
 	test("the guidance read uses the key the Workspace guidance setting invalidates", () => {
 		expect(publishingQueries.guidance(runtime, scope).queryKey).toEqual(["nf", "user_1", "workspace_1", "publishing", "guidance"]);
 	});

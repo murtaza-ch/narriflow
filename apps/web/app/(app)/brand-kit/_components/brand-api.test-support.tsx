@@ -12,6 +12,8 @@ export function StubBrandApi({ children }: { children: ReactNode }) {
     mutations: {},
     queryClient,
     invalidate: async () => {},
+    applyProfile: async () => {},
+    applyLook: async () => {},
     createIntent: () => ({ keyFor: () => "key", complete: () => {} }),
   } as unknown as BrandApiValue;
   return (

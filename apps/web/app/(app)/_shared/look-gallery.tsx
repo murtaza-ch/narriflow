@@ -6,7 +6,7 @@ import { Check, Search } from "lucide-react";
 import { CAPTION_PRESETS, type CaptionPresetId, type NamedCaptionPreset } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
 import { Input } from "@narriflow/ui/components/input";
-import { preloadCaptionCardFaces } from "./caption-card-clip";
+import { CardScrollRoot, preloadCaptionCardFaces } from "./caption-card-clip";
 import { hasRecordedCardClip } from "./caption-card-clips";
 import { CaptionPresetCardMedia } from "./caption-preset-card-media";
 import { ChoiceChip } from "./choice-chip";
@@ -38,6 +38,9 @@ export function LookGallery({
   const [query, setQuery] = useState("");
   const categories = useMemo(() => lookCategoriesWithLooks(CAPTION_PRESETS, filter), [filter]);
   const looks = useMemo(() => filterLooks(CAPTION_PRESETS, { category, query, filter }), [category, query, filter]);
+  // Tiles scrolling inside the gallery load their posters as they near its visible area, not all at once.
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const scrolls = fill || Boolean(maxH);
 
   return (
     <Stack gap="3" minW="0" flex={fill ? "1" : undefined} minH={fill ? "0" : undefined}>
@@ -70,20 +73,23 @@ export function LookGallery({
         </Stack>
       ) : (
         <Box
+          ref={scrolls ? setScroller : undefined}
           flex={fill ? "1" : undefined}
           minH={fill ? "0" : undefined}
           maxH={maxH}
-          overflowY={fill || maxH ? "auto" : undefined}
+          overflowY={scrolls ? "auto" : undefined}
           mx="-1"
           px="1"
           pt="1"
           pb="1"
         >
-          <Grid templateColumns="repeat(auto-fill, minmax(112px, 1fr))" gap="3" rowGap="4">
-            {looks.map((named) => (
-              <LookTile key={named.id} named={named} selected={value === named.id} disabled={disabled} onSelect={onChange} />
-            ))}
-          </Grid>
+          <CardScrollRoot.Provider value={scrolls ? scroller : null}>
+            <Grid templateColumns="repeat(auto-fill, minmax(112px, 1fr))" gap="3" rowGap="4">
+              {looks.map((named) => (
+                <LookTile key={named.id} named={named} selected={value === named.id} disabled={disabled} onSelect={onChange} />
+              ))}
+            </Grid>
+          </CardScrollRoot.Provider>
         </Box>
       )}
     </Stack>

@@ -766,3 +766,35 @@ describe("membership writes take the profile lock first", () => {
     expect(log).toEqual(["lock profile", "share asset"]);
   });
 });
+
+describe("Brand Profile choices", () => {
+  test("one query of the live profiles' name and identity; only a logo is signed", async () => {
+    const queries: unknown[] = [];
+    const rows = [
+      { id: "b1", name: "With logo", visualIdentity: identityWith(logo) },
+      { id: "b2", name: "Plain", visualIdentity: identityWith(null) },
+    ];
+    const { service } = serviceWith({ brandProfile: { findMany: async (args: unknown) => { queries.push(args); return rows; } } });
+    const head = spyOn(storage, "headObject").mockResolvedValue({} as never);
+    const sign = spyOn(storage, "presignDownloadUrl").mockResolvedValue("https://signed/logo.svg");
+    try {
+      const choices = await service.listChoices(scope, 100);
+      expect(choices).toEqual([
+        { id: "b1", name: "With logo", identity: identityWith(logo), logoUrl: "https://signed/logo.svg" },
+        { id: "b2", name: "Plain", identity: identityWith(null), logoUrl: null },
+      ]);
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).toMatchObject({
+        where: { deletedAt: null },
+        select: { id: true, name: true, visualIdentity: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 100,
+      });
+      expect(queries[0]).not.toHaveProperty("include");
+      expect(sign).toHaveBeenCalledTimes(1);
+    } finally {
+      head.mockRestore();
+      sign.mockRestore();
+    }
+  });
+});

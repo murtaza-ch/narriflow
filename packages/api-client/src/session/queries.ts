@@ -25,7 +25,8 @@ export function sessionBootstrapQuery(
       );
       return response.json();
     },
-    staleTime: STALE_TIME.default,
+    // Mounted on every page; a minute keeps tab switches from re-reading it. Its mutations invalidate it.
+    staleTime: STALE_TIME.config,
   });
 }
 

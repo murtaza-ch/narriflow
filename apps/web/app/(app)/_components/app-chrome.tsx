@@ -469,7 +469,8 @@ function ShellView({ children }: { children: ReactNode }) {
   const billing = useQuery({
     ...billingStateQueryOptions({ transport, scope: ready?.scope ?? NO_WORKSPACE }),
     enabled: ready !== null,
-    staleTime: STALE_TIME.default,
+    // The shell's read survives tab switches for a minute; billing mutations invalidate it.
+    staleTime: STALE_TIME.config,
     retry: false,
   });
   const data = useMemo(

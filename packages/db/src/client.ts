@@ -2,9 +2,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
+/** Connections one invocation may hold. Hyperdrive's origin limit is 30, and these
+ * share the Worker's outbound connection budget with R2, Durable Object and Modal calls. */
+export const DATABASE_POOL_MAX_PER_INVOCATION = 4;
+
 /** Hyperdrive owns the origin pool. This pool belongs to just one invocation. */
 export const DATABASE_POOL_DEFAULTS = {
-  max: 2,
+  max: DATABASE_POOL_MAX_PER_INVOCATION,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 10_000,
   query_timeout: 60_000,

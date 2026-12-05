@@ -29,7 +29,8 @@ export function workspaceBootstrapQuery(transport: ApiTransport, scope: Workspac
       queryClient.setQueryData(key(scope, "usage"), bootstrap.usage);
       return bootstrap;
     },
-    staleTime: STALE_TIME.default,
+    // Mounted on every page; a minute keeps tab switches from re-reading it. Its mutations invalidate it.
+    staleTime: STALE_TIME.config,
   });
 }
 

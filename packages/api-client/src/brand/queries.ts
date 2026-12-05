@@ -1,4 +1,10 @@
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  hashKey,
+  type InferDataFromTag,
+  type QueryClient,
+  type QueryKey,
+  queryOptions,
+} from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import type { BrandProfilesPageQuery } from "@narriflow/validators/api/brand";
 import { type ApiTransport, scopedKey, type WorkspaceScope } from "../core";
@@ -293,24 +299,175 @@ function stringified(filters: object): Record<string, string> {
   return query;
 }
 
+/** Brand reads, and the aggregates elsewhere that show brand data. */
+const BRAND_DEPENDENTS = [
+  ["brand"],
+  ["recipes"],
+  ["ingest", "configuration"],
+  ["automation", "standing-grants"],
+  ["studio", "editor-assets"],
+  ["studio", "brand-snapshot"],
+] as const satisfies readonly (readonly [Parameters<typeof scopedKey>[1], string?])[];
+
+function dependentKeys(scope: WorkspaceScope) {
+  return BRAND_DEPENDENTS.map(([domain, resource]) => scopedKey(scope, domain, resource) as unknown[]);
+}
+
 /**
  * Brand Kit changes reach the Brand Kit's own reads and the aggregates that
  * show brand data: Recipes (brand looks), intake configuration (default
  * profile, styles), Standing Grants (a Recipe whose brand changed pauses the
  * grants that use it) and the Studio's retained fonts/scenes/assets. Deleted
  * references stay resolvable on the server, so only reads are marked stale.
+ * Mounted reads refetch now; after a write whose response is the new state,
+ * use `applyBrandProfile`/`applyBrandLook` instead.
  */
 export function invalidateBrand(queryClient: QueryClient, scope: WorkspaceScope): Promise<void> {
-  const under = (domain: "brand" | "recipes" | "ingest" | "studio" | "automation", resource?: string) =>
-    queryClient.invalidateQueries({
-      queryKey: scopedKey(scope, domain, resource) as unknown[],
+  return Promise.all(
+    dependentKeys(scope).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  ).then(() => undefined);
+}
+
+/**
+ * Marks every brand read and dependent aggregate stale without refetching
+ * any: each refreshes when it is next shown. `current` names entries a write
+ * just set from its response, which stay fresh.
+ */
+export function markBrandStale(
+  queryClient: QueryClient,
+  scope: WorkspaceScope,
+  current: readonly QueryKey[] = [],
+): Promise<void> {
+  const kept = new Set(current.map((queryKey) => hashKey(queryKey)));
+  return Promise.all(
+    dependentKeys(scope).map((queryKey) =>
+      queryClient.invalidateQueries({
+        queryKey,
+        refetchType: "none",
+        predicate: (query) => !kept.has(query.queryHash),
+      }),
+    ),
+  ).then(() => undefined);
+}
+
+type BrandProfileDetail = InferDataFromTag<unknown, ReturnType<BrandQueries["profileDetail"]>["queryKey"]>;
+/** A profile as every profile write returns it (`GET /brand-profiles/:id` shape). */
+export type BrandProfileView = BrandProfileDetail["profile"];
+/** A look (caption style) as its create and update return it. */
+export type BrandLookView = BrandProfileDetail["styles"]["templates"]["mine"][number];
+
+/**
+ * A confirmed profile write (PATCH, membership PUT, default music) returns the
+ * whole profile: it replaces the profile in the mounted studio, with the
+ * looks no brand uses yet adjusted for templates it gained or lost (a look
+ * belongs to one brand at a time). Nothing else the studio shows depends on
+ * the profile's own fields, so nothing is refetched; every other brand read
+ * is marked stale. A response older than the cached revision is never
+ * adopted: the studio is read again instead.
+ */
+export function applyBrandProfile(
+  queryClient: QueryClient,
+  scope: WorkspaceScope,
+  profile: BrandProfileView,
+): Promise<void> {
+  const detailKey = scopedKey(scope, "brand", "profile-detail", profile.id) as unknown[];
+  const profileKey = scopedKey(scope, "brand", "profile", profile.id) as unknown[];
+  const current: QueryKey[] = [];
+  const readInFlight = readsInFlight(queryClient, [detailKey, profileKey]);
+  const detail = queryClient.getQueryData<BrandProfileDetail>(detailKey);
+  const reconcile = detail !== undefined && detail.profile.revision > profile.revision;
+  if (detail && !reconcile) {
+    queryClient.setQueryData<BrandProfileDetail>(detailKey, {
+      ...detail,
+      profile,
+      styles: { ...detail.styles, available: availableAfter(detail, profile) },
     });
+    current.push(detailKey);
+  }
+  const cached = queryClient.getQueryData<BrandProfileView>(profileKey);
+  if (cached && cached.revision <= profile.revision) {
+    queryClient.setQueryData(profileKey, profile);
+    current.push(profileKey);
+  }
   return Promise.all([
-    under("brand"),
-    under("recipes"),
-    under("ingest", "configuration"),
-    under("automation", "standing-grants"),
-    under("studio", "editor-assets"),
-    under("studio", "brand-snapshot"),
+    markBrandStale(queryClient, scope, current),
+    reconcile ? queryClient.invalidateQueries({ queryKey: detailKey, exact: true }) : undefined,
+    rereadInFlight(queryClient, readInFlight),
   ]).then(() => undefined);
+}
+
+/** The keys whose read is in flight now: it began before the write it would answer for, so its answer may predate it. */
+function readsInFlight(queryClient: QueryClient, keys: readonly QueryKey[]): QueryKey[] {
+  return keys.filter((queryKey) => queryClient.isFetching({ queryKey, exact: true }) > 0);
+}
+
+/**
+ * A read already in flight when a write's response is adopted can answer with the state before that write and
+ * would put it back on screen. Read those keys again: the new read cancels the old one, so its answer is never
+ * adopted. Only this rare overlap costs a read.
+ */
+function rereadInFlight(queryClient: QueryClient, keys: readonly QueryKey[]): Promise<void> {
+  return Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey, exact: true }))).then(() => undefined);
+}
+
+/** Looks no brand uses: the ones before, plus those this profile let go, minus those it took. */
+function availableAfter(detail: BrandProfileDetail, profile: BrandProfileView) {
+  const after = new Set(profile.templates.map(({ id }) => id));
+  const free = new Set(detail.styles.available.map(({ id }) => id));
+  for (const { id } of detail.profile.templates) if (!after.has(id)) free.add(id);
+  for (const id of after) free.delete(id);
+  return detail.styles.templates.mine.filter(({ id }) => free.has(id)).map(({ id, name }) => ({ id, name }));
+}
+
+/**
+ * A saved look. An update returns the canonical look: it replaces the look
+ * (and its name and colours on the profile's list) in the mounted studio. A
+ * create joins the brand, may become its default and changes the plan's room
+ * for more looks, none of which its response carries: that studio alone is
+ * read again. Every other brand read is marked stale.
+ */
+export function applyBrandLook(
+  queryClient: QueryClient,
+  scope: WorkspaceScope,
+  profileId: string,
+  look: BrandLookView,
+  { created }: { created: boolean },
+): Promise<void> {
+  const detailKey = scopedKey(scope, "brand", "profile-detail", profileId) as unknown[];
+  const templateKey = scopedKey(scope, "brand", "template", look.id) as unknown[];
+  if (created) {
+    return Promise.all([
+      markBrandStale(queryClient, scope, [detailKey]),
+      queryClient.invalidateQueries({ queryKey: detailKey, exact: true }),
+    ]).then(() => undefined);
+  }
+  const current: QueryKey[] = [];
+  const readInFlight = readsInFlight(queryClient, [detailKey, templateKey]);
+  const detail = queryClient.getQueryData<BrandProfileDetail>(detailKey);
+  if (detail) {
+    const listed = { name: look.name, primaryColor: look.primaryColor, secondaryColor: look.secondaryColor, accentColor: look.accentColor };
+    queryClient.setQueryData<BrandProfileDetail>(detailKey, {
+      ...detail,
+      profile: {
+        ...detail.profile,
+        templates: detail.profile.templates.map((member) => (member.id === look.id ? { ...member, ...listed } : member)),
+      },
+      styles: {
+        ...detail.styles,
+        templates: {
+          ...detail.styles.templates,
+          mine: detail.styles.templates.mine.map((item) => (item.id === look.id ? look : item)),
+        },
+        available: detail.styles.available.map((item) => (item.id === look.id ? { ...item, name: look.name } : item)),
+      },
+    });
+    current.push(detailKey);
+  }
+  if (queryClient.getQueryData(templateKey)) {
+    queryClient.setQueryData(templateKey, look);
+    current.push(templateKey);
+  }
+  return Promise.all([markBrandStale(queryClient, scope, current), rereadInFlight(queryClient, readInFlight)]).then(
+    () => undefined,
+  );
 }

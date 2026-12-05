@@ -1056,20 +1056,28 @@ export class ClipExportService {
     projectId: string,
   ): Promise<ClipExportSnapshot[]> {
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.view");
-    const rows = await requirePrisma().clipExport.findMany({
+    const prisma = requirePrisma();
+    // The clips' present revisions first, so the export read loads only those and never the
+    // history. The clip and project facts a snapshot shows come from this read too.
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+      select: { title: true, clips: { select: { id: true, title: true, hookText: true, editorRevision: true } } },
+    });
+    if (!project || project.clips.length === 0) return [];
+    const clips = new Map(project.clips.map((clip) => [clip.id, clip]));
+    const rows = await prisma.clipExport.findMany({
       where: {
         workspaceId: scope.workspaceId,
         dubId: null,
         projectId,
         project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
+        OR: project.clips.map((clip) => ({ clipId: clip.id, editorRevision: clip.editorRevision })),
       },
       orderBy: { createdAt: "desc" },
-      include: exportInclude,
+      include: { variants: exportInclude.variants },
     });
     return Promise.all(
-      rows
-        .filter((row) => row.editorRevision === row.clip.editorRevision)
-        .map((row) => toExportSnapshot(row, true)),
+      rows.map((row) => toExportSnapshot({ ...row, clip: clips.get(row.clipId)!, project: { title: project.title } }, true)),
     );
   }
 
