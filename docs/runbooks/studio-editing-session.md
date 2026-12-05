@@ -46,6 +46,44 @@ the network panel filtered to `/editor` for each check.
   emojis with AI in the read-only tab B. Confirm each refuses with `Unsaved
   changes in another tab. Take over here or save there.` and sends no `PUT`.
   After tab A saves (`Saved`), the same actions in tab B proceed.
+- **Project page beside a Studio tab**: with the project page open in tab B and
+  unsaved edits in the Studio in tab A, press Render, Render and share (when the
+  clip has no export yet), Duplicate, Rename title (AI), Generate dub, batch
+  render (selection or retry of failed renders) and Edit clip length for that
+  clip in tab B. Confirm each refuses with `This clip has unsaved edits in the
+  Studio. Open it and save, then try again.` and sends no request. After tab A
+  saves (`Saved`), the same actions proceed. With IndexedDB blocked in tab B and
+  the Studio still open in tab A, the refusal reads `This clip is being edited in
+  another tab. Save there first, then try again.`; with the Studio closed, the
+  actions proceed.
+- **Writer answers over the channel**: with the Studio open and an edit made in
+  tab A, press Duplicate on the project page in tab B; it refuses. Undo the edit
+  in tab A (or save), and Duplicate in tab B proceeds, even if a stale draft
+  lingers. With IndexedDB writes failing in tab A (quota), the refusal still
+  holds.
+- **Lingering draft, no Studio open**: leave a Device Draft that differs from its
+  base (close a Studio tab with IndexedDB writes failing, then restore storage).
+  On the project page Render refuses with `This clip may have unsaved edits in
+  the Studio. Open it to check, then try again.` before it shows its confirm.
+  Open the Studio, save, and the action proceeds.
+- **Degraded writer**: in a disposable profile with Web Locks and localStorage
+  blocked, edit in tab A and go offline; Duplicate in tab B must refuse as unsaved
+  even though tab A registers no lock or lease.
+- **Reader tab, draft unreadable**: block IndexedDB in the read-only tab B only,
+  with tab A writing. Export in tab B refuses with `This clip is being edited in
+  another tab. Take over here, or save there first.`
+- **Leave with no recovery copy**: in a disposable profile block IndexedDB, open
+  the Studio, go offline, make an edit and choose Back to project. Confirm the
+  dialog `Your edits aren't saved yet` appears and the page does not change.
+  `Stay` keeps editing (the header reads `Not saved`, tooltip `Not saved
+  anywhere yet. Keep this tab open until you're back online.`); `Leave without
+  saving` goes to the project. With a healthy Device Draft, or when the cloud is
+  current, Back to project never shows the dialog.
+- **Caption field then save**: type in a caption row, press ⌘S / Ctrl+S. Confirm
+  the playhead does not move to the row's start. Clicking into a row still seeks.
+- **Undo a trim during its save**: throttle the network, trim the window, press
+  Undo while the `PUT` is pending. Confirm a second `PUT` carrying the restored
+  window follows the first and the preview returns to the proxy.
 - **Offline server reads**: go offline with unsaved edits and press Duplicate.
   Confirm it stops with an error after about 6 s rather than waiting for the
   network to return.

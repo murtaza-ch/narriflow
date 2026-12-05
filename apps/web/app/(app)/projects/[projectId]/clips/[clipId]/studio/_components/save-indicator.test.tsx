@@ -3,7 +3,7 @@ import { ChakraProvider } from "@chakra-ui/react";
 import { system } from "@narriflow/ui/theme";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SaveIndicator, displayedSaveState } from "./top-bar";
-import { commitFocusedField, isSaveShortcut, takeSaveShortcut } from "./studio-shortcut-target";
+import { commitFocusedField, isSaveShortcut, seekOnFocus, takeSaveShortcut } from "./studio-shortcut-target";
 
 const render = (props: Partial<Parameters<typeof SaveIndicator>[0]> = {}) =>
   renderToStaticMarkup(
@@ -63,6 +63,32 @@ describe("save status without a Device Draft", () => {
     for (const state of ["idle", "local", "saving", "error"] as const) {
       expect(displayedSaveState(state, false)).toBe(state);
     }
+  });
+});
+
+describe("save status when no Device Draft holds the edits", () => {
+  test("offline, unsaved edits are not saved anywhere and must stay open", () => {
+    const html = render({ saveState: "offline", isDocDirty: true, deviceDegraded: true });
+    expect(html).toContain("Not saved");
+    expect(html).not.toContain("Saved offline");
+    expect(html).toContain("Not saved anywhere yet. Keep this tab open until you&#x27;re back online.");
+    expect(html).not.toContain(">Save</button>");
+  });
+
+  test("online, unsaved edits keep Save and say the cloud is the only copy", () => {
+    const html = render({ saveState: "local", isDocDirty: true, deviceDegraded: true });
+    expect(html).toContain("Unsaved changes");
+    expect(html).toContain(">Save</button>");
+    expect(html).toContain(
+      "Not saved anywhere yet. Narriflow saves to the cloud every few seconds; keep this tab open.",
+    );
+    expect(html).not.toContain("Kept on this device");
+  });
+
+  test("a healthy Device Draft keeps its wording", () => {
+    expect(render({ saveState: "offline", isDocDirty: true, deviceDegraded: false })).toContain("Saved offline");
+    expect(render({ saveState: "local", isDocDirty: true, deviceDegraded: false })).toContain("Kept on this device");
+    expect(render({ saveState: "offline", isDocDirty: true })).toContain("Saved offline");
   });
 });
 
@@ -162,5 +188,48 @@ describe("saving while a field is being typed in", () => {
     const field = { ...fakeField(log), isConnected: false };
     commitFocusedField(field as unknown as Element)();
     expect(log).toEqual(["blur: the field commits its draft"]);
+  });
+});
+
+describe("focus restored after a save", () => {
+  // A caption row's field seeks to its row when it takes focus; getting focus back after a save is not entering the row.
+  test("a normal focus seeks, the focus a save gives back does not", () => {
+    const seeks: string[] = [];
+    // The field's own focus handler, as the caption row wires it.
+    const onFocus = () => seekOnFocus(() => seeks.push("seek to row start"));
+    const field = {
+      tagName: "TEXTAREA",
+      isConnected: true,
+      selectionStart: 0,
+      selectionEnd: 0,
+      blur: () => undefined,
+      focus: () => onFocus(),
+      setSelectionRange: () => undefined,
+    };
+
+    onFocus();
+    expect(seeks).toEqual(["seek to row start"]);
+
+    const restore = commitFocusedField(field as unknown as Element);
+    restore();
+    expect(seeks).toEqual(["seek to row start"]);
+
+    onFocus();
+    expect(seeks).toEqual(["seek to row start", "seek to row start"]);
+  });
+
+  test("a restore that throws still lets later focus seek", () => {
+    const field = {
+      tagName: "INPUT",
+      isConnected: true,
+      blur: () => undefined,
+      focus: () => {
+        throw new Error("focus failed");
+      },
+    };
+    expect(() => commitFocusedField(field as unknown as Element)()).toThrow("focus failed");
+    const seeks: string[] = [];
+    seekOnFocus(() => seeks.push("seek"));
+    expect(seeks).toEqual(["seek"]);
   });
 });

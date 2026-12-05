@@ -43,6 +43,7 @@ import {
 } from "@narriflow/api-client/clips";
 import { intentIn, requireClipApi, useClipApi } from "@/lib/clip-media";
 import { clipActionErrorCopy } from "./clip-action-error-copy";
+import { StudioEditsPendingError, checkStudioEditsElsewhere } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
 
 /** Word gaps at or above this render as an inline silence chip, mirroring the
  *  transcript's real pauses so users can end a clip on a natural break. */
@@ -642,6 +643,14 @@ export function EditClipLengthDialog(props: {
     ...clipMutationOptions,
     mutationFn: async (window: { startSec: number; endSec: number }) => {
       const { runtime, studio, clips, scope, queryClient } = requireClipApi(api);
+      // The new window is applied to the clip's saved document (its scenes and text move with the footage),
+      // and a reframe renders it: both miss edits a Studio in another tab has not saved.
+      const studioEdits = await checkStudioEditsElsewhere({
+        userId: scope.userId,
+        projectId: props.projectId,
+        clipId: props.clipId,
+      });
+      if (!studioEdits.ok) throw new StudioEditsPendingError(studioEdits.message);
       // The boundary replacement is naturally idempotent, so it carries no key.
       await studio.projects[":id"].clips[":clipId"].$patch({
         param: { id: props.projectId, clipId: props.clipId },
@@ -689,7 +698,9 @@ export function EditClipLengthDialog(props: {
       props.onOpenChange(false);
     } catch (err) {
       console.warn(JSON.stringify({ level: "error", message: "clip_length_save_failed", errorName: err instanceof Error ? err.name : "UnknownError" }));
-      setSaveError(clipActionErrorCopy(err, "Could not save the new clip length."));
+      setSaveError(
+        err instanceof StudioEditsPendingError ? err.message : clipActionErrorCopy(err, "Could not save the new clip length."),
+      );
     } finally {
       setSaving(false);
     }

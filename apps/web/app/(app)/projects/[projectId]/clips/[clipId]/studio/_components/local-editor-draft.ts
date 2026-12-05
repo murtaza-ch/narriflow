@@ -56,6 +56,26 @@ export function editorLeaseKey(projectId: string, clipId: string): string {
   return `narriflow:studio-lease:${editorClipKey(projectId, clipId)}`;
 }
 
+export function editorSignalKey(projectId: string, clipId: string): string {
+  return `${editorLeaseKey(projectId, clipId)}:signal`;
+}
+
+/**
+ * Whether this browser lets a tab register as the writer of this clip: a write and removal of the coordinator's
+ * own probe key succeed. The coordinator and the project page's presence check both call this, so they cannot
+ * disagree, even under a storage quota where a short key would fit and the clip's longer one would not.
+ */
+export function canWriteEditorStorage(storage: StorageLike, projectId: string, clipId: string): boolean {
+  try {
+    const probe = `${editorSignalKey(projectId, clipId)}:probe`;
+    storage.setItem(probe, "1");
+    storage.removeItem(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function jsonEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }

@@ -51,6 +51,7 @@ import {
 } from "@/lib/clip-media";
 import { CaptionOmissionNoteButton } from "./caption-omission-note";
 import { ClipActionsMenu } from "./clip-actions-menu";
+import { checkStudioEditsElsewhere } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
 import { ClipVideo } from "./clip-video";
 import { clipTitleOverlayModel } from "./clip-title-overlay-model";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
@@ -264,6 +265,15 @@ export function ClipRow({
 	const router = useRouter();
 	const api = useClipApi();
 	const { confirm, dialog } = useConfirm();
+	// Render, Export and Duplicate read the clip's saved edits, and a Studio open in another tab may hold edits
+	// the cloud lacks, so each asks first.
+	const checkStudioEdits = useCallback(
+		() =>
+			api
+				? checkStudioEditsElsewhere({ userId: api.scope.userId, projectId: clip.projectId, clipId: clip.id })
+				: Promise.resolve({ ok: true as const }),
+		[api, clip.projectId, clip.id],
+	);
 	const [reasoningExpanded, setReasoningExpanded] = useState(false);
 	const [transcriptExpanded, setTranscriptExpanded] = useState(false);
 	const searchParams = useSearchParams();
@@ -443,6 +453,13 @@ export function ClipRow({
 	}
 
 	async function handleRenderWithConfirm(aspectRatio: ClipAspectRatio) {
+		// Before the confirm, like Share: do not ask someone to approve a render that cannot go ahead.
+		setActionError(null);
+		const studioEdits = await checkStudioEdits();
+		if (!studioEdits.ok) {
+			setActionError(studioEdits.message);
+			return;
+		}
 		const isRetry = renderVariantMap.get(aspectRatio)?.status === "failed";
 		const confirmed = await confirm({
 			title: isRetry
@@ -485,6 +502,11 @@ export function ClipRow({
 			}
 			if (!canEdit) {
 				setActionError("Nothing to share yet. An editor needs to render this clip first.");
+				return;
+			}
+			const studioEdits = await checkStudioEdits();
+			if (!studioEdits.ok) {
+				setActionError(studioEdits.message);
 				return;
 			}
 			const confirmed = await confirm({
@@ -846,6 +868,7 @@ export function ClipRow({
 								clipId={clip.id}
 								title={clip.title}
 								fallbackTitle={isCaptionOnly ? "Captioned video" : clip.hookText}
+								beforeServerRead={checkStudioEdits}
 							/>
 						) : null}
 					</Flex>

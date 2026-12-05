@@ -7,11 +7,17 @@ import {
   type EditorDocument,
 } from "@narriflow/validators";
 import { saveIssueFor } from "./save-issue";
+import { checkpointBeforeLeaving } from "./studio-leave";
+import { createBrowserStudioSessionLifecycle } from "./studio-editing-session-lifecycle-browser";
+import { pendingStudioEdits } from "./studio-pending-elsewhere";
+import type { OtherWriterProbe } from "./studio-pending-rule";
 import {
   CLOSE_CHECKPOINT_TIMEOUT_MS,
   createStudioEditingSession,
   type StudioCloudSaveOutcome,
   type StudioCloudResetOutcome,
+  type StudioCoordinationParticipant,
+  type StudioOperationResult,
   type StudioDraftRecord,
   type StudioSessionDependencies,
   type StudioSessionSnapshot,
@@ -102,7 +108,10 @@ class ControlledCloud {
     private document: EditorDocument,
   ) {}
 
+  headLoads = 0;
+
   loadHead = async () => {
+    this.headLoads += 1;
     const pending = this.nextHeadLoad;
     if (pending) {
       this.nextHeadLoad = null;
@@ -257,7 +266,14 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
   throw new Error("Condition did not become true");
 }
 
-async function makeSession(
+interface SessionHooks {
+  /** Receives the participant the session registers with coordination. */
+  capture?: (participant: StudioCoordinationParticipant) => void;
+  /** Holds coordination.start until it resolves, so the session stays "starting" with ownership pending. */
+  gateStart?: Promise<void>;
+}
+
+function startSession(
   cloud: ControlledCloud,
   runtime = new ManualRuntime(),
   ownership: "writer" | "reader" | "degraded" = "writer",
@@ -266,8 +282,10 @@ async function makeSession(
     write: async () => "written",
     remove: async () => "removed",
   },
+  probeOtherWriter?: () => Promise<OtherWriterProbe>,
+  hooks: SessionHooks = {},
 ) {
-  const session = createStudioEditingSession(
+  return createStudioEditingSession(
     {
       userId: "user",
       projectId: "project",
@@ -279,18 +297,27 @@ async function makeSession(
     {
       drafts,
       coordination: {
-        start: async () => ({ kind: ownership, generation: 1 }),
+        start: async (participant) => {
+          hooks.capture?.(participant);
+          await hooks.gateStart;
+          return { kind: ownership, generation: 1 };
+        },
         takeOver: async () => ({
           kind: "acquired",
           generation: 2,
           forced: false,
         }),
         close: () => undefined,
+        ...(probeOtherWriter ? { probeOtherWriter } : {}),
       },
       cloud,
       runtime,
     },
   );
+}
+
+async function makeSession(...args: Parameters<typeof startSession>) {
+  const session = startSession(...args);
   await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
   return session;
 }
@@ -2007,6 +2034,228 @@ test("a reader prepares when the stored draft equals the cloud document or none 
   expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({ kind: "cloud-current", revision: 3 });
 });
 
+const probe =
+  (presence: OtherWriterProbe["presence"], unsaved: boolean | null = null) =>
+  async (): Promise<OtherWriterProbe> => ({ presence, unsaved });
+
+test("a reader that cannot read the draft store blocks the barrier while another tab is writing", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", blockedStorage, probe("present"));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "editing-in-another-tab",
+  });
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "editing-in-another-tab",
+  });
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("a reader asks the live writer: dirty blocks as unsaved, whatever the stores hold", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, probe("present", true));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "unsaved-in-another-tab",
+  });
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("a reader trusts a writer that answers clean over a lingering draft", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const { held, drafts } = memoryDrafts();
+  held.record = recoveredDraft();
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", drafts, probe("present", false));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+});
+
+test("a reader cannot show a silent live writer clean: an empty readable draft store blocks", async () => {
+  // The writer's draft writes fail (quota) while reads work, so the store is readable and empty.
+  const cloud = new ControlledCloud(3, makeDocument());
+  const emptyReadable: StudioSessionDependencies["drafts"] = {
+    load: async () => null,
+    write: async () => {
+      throw new Error("QuotaExceededError");
+    },
+    remove: async () => "removed",
+  };
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", emptyReadable, probe("present"));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "editing-in-another-tab",
+  });
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "editing-in-another-tab",
+  });
+});
+
+test("a reader asks a writer it cannot detect, and a dirty answer blocks both barriers", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, probe("undetectable", true));
+  for (const type of ["prepare-cloud-revision", "checkpoint-cloud"] as const) {
+    expect(await session.perform({ type })).toEqual({ kind: "cloud-blocked", reason: "unsaved-in-another-tab" });
+  }
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("a reader whose undetectable writer stays silent, with no draft, still goes ahead", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, probe("undetectable"));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+});
+
+test("a reader with no writer present and no draft prepares", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, probe("absent"));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+});
+
+test("a reader that cannot read the draft store prepares when no other tab is writing", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", blockedStorage, probe("absent"));
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+  const noSeam = await makeSession(cloud, new ManualRuntime(), "reader", blockedStorage);
+  expect(await noSeam.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+});
+
+test("a reader whose writer check fails prepares", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", blockedStorage, async () => {
+    throw new Error("locks denied");
+  });
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+});
+
+/** A Device Draft store that keeps what was written, as IndexedDB does. */
+function memoryDrafts() {
+  const held: { record: StudioDraftRecord | null } = { record: null };
+  const drafts: StudioSessionDependencies["drafts"] = {
+    load: async () => (held.record ? structuredClone(held.record) : null),
+    write: async (record) => {
+      held.record = structuredClone(record);
+      return "written";
+    },
+    remove: async () => {
+      held.record = null;
+      return "removed";
+    },
+  };
+  return { held, drafts };
+}
+
+const projectCheck = (held: { record: StudioDraftRecord | null }) =>
+  pendingStudioEdits(
+    { userId: "user", projectId: "project", clipId: "clip" },
+    { loadDraft: async () => held.record, probeWriter: probe("absent") },
+  );
+
+test("an undo made during a save leaves a recovery draft against the acknowledged baseline", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const { held, drafts } = memoryDrafts();
+  const session = await makeSession(cloud, runtime, "writer", drafts);
+  session.dispatch(brollEdit("first"));
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  session.dispatch({ type: "history.undo" });
+  runtime.advance(100);
+  await waitUntil(() => held.record === null);
+  expect(await checkpoint).toEqual({ kind: "cloud-current", revision: 3 });
+
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4 && snapshot.cloud.dirty);
+  expect(session.getSnapshot().durability.device).toBe("pending");
+  runtime.advance(100);
+  await waitUntil(() => held.record !== null);
+  expect(held.record).toMatchObject({ baseRevision: 4, document: { brollUrl: null }, baseDocument: { brollUrl: "https://cdn.example.com/first.mp4" } });
+  expect(await projectCheck(held)).toBe("draft");
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "durable");
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+});
+
+test("an acknowledgement that leaves edits dirty with no draft storage arms the degraded commit, not a save of its own", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", blockedStorage);
+  session.dispatch(brollEdit("first"));
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  session.dispatch({ type: "history.undo" });
+  expect(await checkpoint).toEqual({ kind: "cloud-current", revision: 3 });
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4 && snapshot.cloud.dirty);
+  expect(cloud.saves).toHaveLength(1);
+  runtime.advance(5_000);
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({ baseRevision: 4, document: { brollUrl: null } });
+});
+
+test("a refresh that finds the lost-response save already committed clears the obsolete draft", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const { held, drafts } = memoryDrafts();
+  const session = await makeSession(cloud, runtime, "writer", drafts);
+  session.dispatch(brollEdit("lost"));
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  expect(held.record).not.toBeNull();
+  cloud.commitButLoseResponse(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "retrying");
+
+  expect(await session.perform({ type: "resume" })).toMatchObject({ kind: "cloud-refreshed", revision: 4, convergence: "current" });
+  expect(await checkpoint).toEqual({ kind: "cloud-current", revision: 4 });
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({ kind: "cloud-current", revision: 4 });
+  expect(held.record).toBeNull();
+  expect(await projectCheck(held)).toBeNull();
+  expect(session.getSnapshot().durability.device).toBe("durable");
+  expect(cloud.saves).toHaveLength(1);
+});
+
+test("Save clears an obsolete draft that still differs from its base", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const { held, drafts } = memoryDrafts();
+  const session = await makeSession(cloud, runtime, "writer", drafts);
+  // A draft left behind by an earlier lifecycle: its document is saved, its base is not.
+  held.record = { ...recoveredDraft(), document: makeDocument(), baseDocument: makeDocument("https://cdn.example.com/old.mp4") };
+  expect(await projectCheck(held)).toBe("draft");
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({ kind: "cloud-current", revision: 3 });
+  await waitUntil(() => held.record === null);
+  expect(await projectCheck(held)).toBeNull();
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("an edit undone back to the cloud document removes the Device Draft, so no stale draft claims unsaved edits", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const written: StudioDraftRecord[] = [];
+  const removed: string[] = [];
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async (record) => {
+      written.push(record);
+      return "written";
+    },
+    remove: async (key) => {
+      removed.push(key);
+      return "removed";
+    },
+  });
+  session.dispatch(brollEdit("a"));
+  runtime.advance(100);
+  await waitUntil(() => written.length === 1);
+  expect(editorDocumentsEqual(written[0]!.document, written[0]!.baseDocument)).toBe(false);
+  session.dispatch({ type: "history.undo" });
+  runtime.advance(100);
+  await waitUntil(() => removed.length === 1);
+  expect(written).toHaveLength(1);
+  expect(cloud.saves).toHaveLength(0);
+});
+
 test("undoing a window trim after it was saved commits the restored window", async () => {
   const runtime = new ManualRuntime();
   const cloud = new ControlledCloud(3, makeDocument());
@@ -2026,6 +2275,44 @@ test("undoing a window trim after it was saved commits the restored window", asy
   session.dispatch({ type: "history.redo" });
   await waitUntil(() => cloud.saves.length === 3);
   expect(cloud.saves[2]).toMatchObject({ baseRevision: 5, document: { clipStartSec: 12, clipEndSec: 38 } });
+});
+
+test("undoing a trim while its save is in flight commits the restored window once the save lands", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  // Back to the window the cloud still holds, while the trim's PUT is unanswered.
+  session.dispatch({ type: "history.undo" });
+  expect(session.getSnapshot().document).toMatchObject({ clipStartSec: 10, clipEndSec: 40 });
+  expect(cloud.saves).toHaveLength(1);
+
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({ baseRevision: 4, document: { clipStartSec: 10, clipEndSec: 40 } });
+  cloud.acknowledge(1, 5);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "current" && snapshot.cloud.revision === 5);
+  expect(session.getSnapshot().cloud.dirty).toBe(false);
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(2);
+});
+
+test("an ordinary edit made while a trim's save is in flight adds no save", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  session.dispatch(brollEdit("during"));
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4);
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
 });
 
 test("undoing an unsaved trim that kept the cloud's window does not commit", async () => {
@@ -2101,3 +2388,1177 @@ test("choosing this device's edits in a conflict without a Device Draft restarts
     document: { brollUrl: "https://cdn.example.com/local.mp4" },
   });
 });
+
+// ---- Round 4 ----
+
+test("a tab answers other tabs' unsaved query only once it is the ready writer", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const gate = deferred<void>();
+  let participant: StudioCoordinationParticipant | null = null;
+  const session = startSession(cloud, new ManualRuntime(), "writer", memoryDrafts().drafts, undefined, {
+    capture: (registered) => {
+      participant = registered;
+    },
+    gateStart: gate.promise,
+  });
+  await waitUntil(() => participant !== null);
+  // Ownership is still pending and the session is starting: its "clean" would be a guess.
+  expect(participant!.isCloudDirty()).toBeNull();
+  gate.resolve();
+  await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+  expect(participant!.isCloudDirty()).toBe(false);
+  session.dispatch(brollEdit("first"));
+  expect(participant!.isCloudDirty()).toBe(true);
+});
+
+test("a reader never answers the unsaved query", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  let participant: StudioCoordinationParticipant | null = null;
+  await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, undefined, {
+    capture: (registered) => {
+      participant = registered;
+    },
+  });
+  expect(participant!.isCloudDirty()).toBeNull();
+});
+
+test("a writer in an unresolved conflict answers dirty, and one refreshing with edits answers dirty", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  let participant: StudioCoordinationParticipant | null = null;
+  const session = await makeSession(cloud, new ManualRuntime(), "writer", memoryDrafts().drafts, undefined, {
+    capture: (registered) => {
+      participant = registered;
+    },
+  });
+  session.dispatch({ type: "document.edit", action: { type: "setDeletedRanges", ranges: [{ startSec: 12, endSec: 13 }] } });
+  const remote = makeDocument();
+  remote.deletedRanges = [{ startSec: 20, endSec: 21 }];
+  cloud.setHead(4, remote);
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  const head = cloud.deferHeadLoad();
+  cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+  await waitForSnapshot(session, (snapshot) => snapshot.status === "starting");
+  expect(participant!.isCloudDirty()).toBe(true);
+  head.resolve({ revision: 4, document: structuredClone(remote) });
+  expect(await checkpoint).toEqual({ kind: "cloud-blocked", reason: "unresolved-conflict" });
+  expect(session.getSnapshot().status).toBe("conflict");
+  expect(participant!.isCloudDirty()).toBe(true);
+});
+
+/** A draft store whose reads and removals hang until released, as a slow IndexedDB does. */
+function hangingDrafts() {
+  const release = deferred<void>();
+  const drafts: StudioSessionDependencies["drafts"] = {
+    load: async () => {
+      await release.promise;
+      return null;
+    },
+    write: async () => "written",
+    remove: async () => {
+      await release.promise;
+      return "removed";
+    },
+  };
+  return { drafts, release };
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type} on a clean writer does not wait for the Device Draft store`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const hanging = hangingDrafts();
+    // A store that answers at startup and hangs from then on: only the barrier touches it.
+    let startup = true;
+    const gatedDrafts: StudioSessionDependencies["drafts"] = {
+      load: async (key) => (startup ? null : hanging.drafts.load(key)),
+      write: async () => "written",
+      remove: async (key, generation) => (startup ? "removed" : hanging.drafts.remove(key, generation)),
+    };
+    const target = await makeSession(cloud, new ManualRuntime(), "writer", gatedDrafts);
+    startup = false;
+    let settled: StudioOperationResult | null = null;
+    void target.perform({ type }).then((result) => {
+      settled = result;
+    });
+    await waitUntil(() => settled !== null);
+    expect(settled).toEqual(
+      type === "prepare-cloud-revision"
+        ? { kind: "cloud-prepared", revision: 3 }
+        : { kind: "cloud-current", revision: 3 },
+    );
+    // An edit that lands while the store is still hanging is not covered by that answer.
+    target.dispatch(brollEdit("late"));
+    expect(target.getSnapshot().cloud).toMatchObject({ dirty: true, state: "pending" });
+    expect(cloud.saves).toHaveLength(0);
+    hanging.release.resolve();
+  });
+}
+
+test("an acknowledgement is current when the edits made while it was in flight end up equal to what it saved", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const { held, drafts } = memoryDrafts();
+  const session = await makeSession(cloud, runtime, "writer", drafts);
+  session.dispatch(brollEdit("first"));
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  session.dispatch(brollEdit("second"));
+  session.dispatch(brollEdit("first"));
+  cloud.acknowledge(0, 4);
+  expect(await checkpoint).toEqual({ kind: "cloud-current", revision: 4 });
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "current", revision: 4, dirty: false });
+  runtime.advance(100);
+  await waitUntil(() => held.record === null);
+  expect(await projectCheck(held)).toBeNull();
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+});
+
+const unsavedElsewhere: StudioOperationResult = { kind: "cloud-blocked", reason: "unsaved-in-another-tab" };
+const currentResult = (type: "checkpoint-cloud" | "prepare-cloud-revision", revision: number): StudioOperationResult =>
+  type === "prepare-cloud-revision" ? { kind: "cloud-prepared", revision } : { kind: "cloud-current", revision };
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type} on a clean degraded owner asks the other tabs, since degraded ownership is not exclusive`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const session = await makeSession(cloud, new ManualRuntime(), "degraded", memoryDrafts().drafts, probe("undetectable", true));
+    expect(await session.perform({ type })).toEqual(unsavedElsewhere);
+    expect(cloud.saves).toHaveLength(0);
+  });
+
+  test(`${type} on a degraded owner whose own save just landed is blocked while another degraded tab stays dirty`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const session = await makeSession(cloud, new ManualRuntime(), "degraded", memoryDrafts().drafts, probe("undetectable", true));
+    session.dispatch(brollEdit("own"));
+    const barrier = session.perform({ type });
+    await waitUntil(() => cloud.saves.length === 1);
+    cloud.acknowledge(0, 4);
+    expect(await barrier).toEqual(unsavedElsewhere);
+    expect(session.getSnapshot().cloud).toMatchObject({ state: "current", revision: 4, dirty: false });
+    expect(cloud.saves).toHaveLength(1);
+  });
+
+  test(`${type} on a degraded owner with no other tab answering goes ahead, before and after its own save`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const session = await makeSession(cloud, new ManualRuntime(), "degraded", memoryDrafts().drafts, probe("undetectable"));
+    expect(await session.perform({ type })).toEqual(currentResult(type, 3));
+    session.dispatch(brollEdit("own"));
+    const barrier = session.perform({ type });
+    await waitUntil(() => cloud.saves.length === 1);
+    cloud.acknowledge(0, 4);
+    expect(await barrier).toEqual(currentResult(type, 4));
+  });
+
+  test(`${type} that a reader's check answered clean is not returned once the tab took over and edited`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const gate = deferred<OtherWriterProbe>();
+    let asked = 0;
+    const session = await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, () => {
+      asked += 1;
+      return gate.promise;
+    });
+    const barrier = session.perform({ type });
+    await waitUntil(() => asked === 1);
+    expect(await session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    expect(session.dispatch(brollEdit("late"))).toMatchObject({ accepted: true });
+    gate.resolve({ presence: "absent", unsaved: null });
+    await waitUntil(() => cloud.saves.length === 1);
+    expect(cloud.saves[0]?.document.brollUrl).toBe("https://cdn.example.com/late.mp4");
+    expect(session.getSnapshot().cloud).toMatchObject({ state: expect.stringMatching(/pending|saving/), dirty: true });
+    cloud.acknowledge(0, 4);
+    expect(await barrier).toEqual(currentResult(type, 4));
+    expect(cloud.saves).toHaveLength(1);
+  });
+}
+
+/** The real lifecycle `beforeunload` listener over a session: how many times it would stop the page unloading. */
+function beforeUnloadProbe(session: ReturnType<typeof createStudioEditingSession>): () => number {
+  const listeners: Array<(event: Event) => void> = [];
+  createBrowserStudioSessionLifecycle(
+    { getSnapshot: () => session.getSnapshot(), perform: async () => ({ kind: "unavailable", reason: "invalid-state" }) },
+    {
+      addEventListener: (type, listener) => {
+        if (type === "beforeunload") listeners.push(listener);
+      },
+      removeEventListener: () => undefined,
+      setTimeout: () => 0,
+      clearTimeout: () => undefined,
+    },
+  ).mount();
+  return () => {
+    let count = 0;
+    const event = {
+      preventDefault: () => {
+        count += 1;
+      },
+      returnValue: undefined,
+    } as unknown as BeforeUnloadEvent;
+    for (const listener of listeners) listener(event);
+    return count;
+  };
+}
+
+test("a finished draft removal does not clear navigation protection for a newer document still being written", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const removals: Array<ReturnType<typeof deferred<"removed">>> = [];
+  const writes: Array<ReturnType<typeof deferred<"written">>> = [];
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: () => {
+      const held = deferred<"written">();
+      writes.push(held);
+      return held.promise;
+    },
+    remove: () => {
+      const held = deferred<"removed">();
+      removals.push(held);
+      return held.promise;
+    },
+  });
+  // Save on a clean writer answers current at once and starts the background draft removal.
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({ kind: "cloud-current", revision: 3 });
+  await waitUntil(() => removals.length === 1);
+  // A newer edit, offline, whose Device Draft write queues behind the removal.
+  session.dispatch(brollEdit("newer"));
+  runtime.setOnline(false);
+  runtime.advance(100);
+  expect(session.getSnapshot().durability.protectsNavigation).toBe(true);
+
+  const prevented = beforeUnloadProbe(session);
+
+  removals[0]!.resolve("removed");
+  await waitUntil(() => writes.length === 1);
+  // The removal is done and the newer document's write is still held: the edit has no copy anywhere.
+  expect(session.getSnapshot().durability).toMatchObject({ protectsNavigation: true });
+  expect(prevented()).toBe(1);
+
+  writes[0]!.resolve("written");
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "durable");
+  expect(session.getSnapshot().durability).toEqual({ device: "durable", protectsNavigation: false });
+});
+
+test("an acknowledgement's draft removal does not clear navigation protection for a newer edit still being written", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const removals: Array<ReturnType<typeof deferred<"removed">>> = [];
+  const writes: Array<ReturnType<typeof deferred<"written">>> = [];
+  let holdWrites = false;
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: () => {
+      // The first edit's Device Draft lands at once; once held, later ones wait.
+      if (!holdWrites) return Promise.resolve("written" as const);
+      const held = deferred<"written">();
+      writes.push(held);
+      return held.promise;
+    },
+    remove: () => {
+      const held = deferred<"removed">();
+      removals.push(held);
+      return held.promise;
+    },
+  });
+  session.dispatch(brollEdit("first"));
+  runtime.advance(100);
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  holdWrites = true;
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => removals.length === 1);
+  // A newer edit while the acknowledgement's removal is held; offline so no save races it.
+  session.dispatch(brollEdit("newer"));
+  runtime.setOnline(false);
+  runtime.advance(100);
+  const prevented = beforeUnloadProbe(session);
+  expect(prevented()).toBe(1);
+
+  removals[0]!.resolve("removed");
+  await waitUntil(() => writes.length === 1);
+  expect(session.getSnapshot().durability.protectsNavigation).toBe(true);
+  expect(prevented()).toBe(1);
+
+  writes[0]!.resolve("written");
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "durable");
+  expect(session.getSnapshot().durability).toEqual({ device: "durable", protectsNavigation: false });
+  void checkpoint;
+});
+
+test("an undo back to the cloud version whose removal is overtaken by the save's acknowledgement stays protected until its draft is written", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const removals: Array<ReturnType<typeof deferred<"removed">>> = [];
+  const writes: Array<ReturnType<typeof deferred<"written">>> = [];
+  let holdWrites = false;
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: () => {
+      if (!holdWrites) return Promise.resolve("written" as const);
+      const held = deferred<"written">();
+      writes.push(held);
+      return held.promise;
+    },
+    remove: () => {
+      const held = deferred<"removed">();
+      removals.push(held);
+      return held.promise;
+    },
+  });
+  session.dispatch(brollEdit("saved"));
+  runtime.advance(100);
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  holdWrites = true;
+  // Undo back to the cloud version while the save is in flight: the draft is redundant, so removal starts.
+  session.dispatch({ type: "history.undo" });
+  runtime.advance(100);
+  await waitUntil(() => removals.length === 1);
+  // The acknowledgement lands first: the cloud now holds the edit the undo reverted, so the document is dirty again.
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => session.getSnapshot().cloud.revision === 4);
+  expect(session.getSnapshot().cloud.dirty).toBe(true);
+  const prevented = beforeUnloadProbe(session);
+
+  removals[0]!.resolve("removed");
+  await waitUntil(() => removals.length >= 1 && session.getSnapshot().cloud.dirty);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(session.getSnapshot().durability.protectsNavigation).toBe(true);
+  expect(prevented()).toBe(1);
+  runtime.advance(100);
+  await waitUntil(() => writes.length === 1);
+  expect(session.getSnapshot().durability.protectsNavigation).toBe(true);
+
+  writes[0]!.resolve("written");
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "durable");
+  expect(session.getSnapshot().durability).toEqual({ device: "durable", protectsNavigation: false });
+  void checkpoint;
+});
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type} that a degraded owner is still checking another tab for resolves closed when the page hides, not when the read ends`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const release = deferred<void>();
+    let startup = true;
+    let heldReads = 0;
+    const session = await makeSession(
+      cloud,
+      new ManualRuntime(),
+      "degraded",
+      {
+        load: async () => {
+          if (startup) return null;
+          heldReads += 1;
+          await release.promise;
+          return null;
+        },
+        write: async () => "written",
+        remove: async () => "removed",
+      },
+      probe("undetectable"),
+    );
+    startup = false;
+    session.dispatch(brollEdit("own"));
+    const results: StudioOperationResult[] = [];
+    const barrier = session.perform({ type }).then((result) => {
+      results.push(result);
+      return result;
+    });
+    await waitUntil(() => cloud.saves.length === 1);
+    cloud.acknowledge(0, 4);
+    await waitUntil(() => heldReads === 1);
+    expect(await session.perform({ type: "close", reason: "pagehide" })).toEqual({ kind: "closed" });
+    await waitUntil(() => results.length === 1);
+    expect(results).toEqual([{ kind: "cloud-blocked", reason: "closed" }]);
+    release.resolve();
+    await barrier;
+    await Promise.resolve();
+    expect(results).toHaveLength(1);
+  });
+
+  test(`${type} on a reader whose other-tab check is held resolves closed when the page hides`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const gate = deferred<OtherWriterProbe>();
+    let asked = 0;
+    const session = await makeSession(cloud, new ManualRuntime(), "reader", memoryDrafts().drafts, () => {
+      asked += 1;
+      return gate.promise;
+    });
+    const results: StudioOperationResult[] = [];
+    const barrier = session.perform({ type }).then((result) => {
+      results.push(result);
+      return result;
+    });
+    await waitUntil(() => asked === 1);
+    await session.perform({ type: "close", reason: "pagehide" });
+    await waitUntil(() => results.length === 1);
+    expect(results).toEqual([{ kind: "cloud-blocked", reason: "closed" }]);
+    gate.resolve({ presence: "absent", unsaved: null });
+    await barrier;
+    await Promise.resolve();
+    expect(results).toHaveLength(1);
+  });
+}
+
+test("a draft removal that succeeds after the draft store degraded does not declare edits durable that no draft can hold", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  // Quota: writes throw while reads and removals still work.
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async () => {
+      throw new Error("QuotaExceededError");
+    },
+    remove: async () => "removed",
+  });
+  session.dispatch(brollEdit("first"));
+  runtime.advance(100);
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "degraded");
+  // The degraded commit saves, and its acknowledgement removes the (empty) draft successfully.
+  runtime.advance(60_000);
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "current" && snapshot.cloud.revision === 4);
+  await Promise.resolve();
+  await Promise.resolve();
+  // Offline edits after that have no draft and no cloud copy.
+  runtime.setOnline(false);
+  session.dispatch(brollEdit("later"));
+  runtime.advance(100);
+  expect(session.getSnapshot().cloud.dirty).toBe(true);
+  expect(session.getSnapshot().durability).toEqual({ device: "degraded", protectsNavigation: true });
+  expect(beforeUnloadProbe(session)()).toBe(1);
+  expect(await checkpointBeforeLeaving(session, 50, () => false)).toBe("confirm");
+});
+
+test("choosing the cloud version in a conflict on a session whose draft store degraded leaves it clean and still degraded for later edits", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async () => {
+      throw new Error("QuotaExceededError");
+    },
+    remove: async () => "removed",
+  });
+  session.dispatch(brollEdit("device"));
+  runtime.advance(100);
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "degraded");
+  cloud.setHead(4, makeDocument("https://cdn.example.com/cloud.mp4"));
+  runtime.advance(60_000);
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+  await waitForSnapshot(session, (snapshot) => snapshot.status === "conflict");
+  expect(await session.perform({ type: "resolve-conflict", choice: "cloud" })).toMatchObject({ kind: "conflict-resolved" });
+  const clean = session.getSnapshot();
+  expect(clean.cloud).toMatchObject({ state: "current", dirty: false, revision: 4 });
+  expect(clean.document.brollUrl).toBe("https://cdn.example.com/cloud.mp4");
+  // Clean, so nothing needs confirming; the store is still unusable, so the next edit is unprotected.
+  expect(await checkpointBeforeLeaving(session, 50, () => false)).toBe("leave");
+  runtime.setOnline(false);
+  session.dispatch(brollEdit("after"));
+  expect(await checkpointBeforeLeaving(session, 50, () => false)).toBe("confirm");
+});
+
+/**
+ * A clean degraded owner whose first Device Draft read after startup is held (the other-tab check of a barrier
+ * waits on it), with an optional hold on draft writes. Its probe answers "undetectable, nobody answered".
+ */
+async function heldReadSession() {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const runtime = new ManualRuntime();
+  const readGate = deferred<void>();
+  let startup = true;
+  let reads = 0;
+  let holdWrites = false;
+  const writes: Array<ReturnType<typeof deferred<"written">>> = [];
+  let participant: StudioCoordinationParticipant | null = null;
+  const session = await makeSession(
+    cloud,
+    runtime,
+    "degraded",
+    {
+      load: async () => {
+        if (startup) return null;
+        reads += 1;
+        if (reads === 1) await readGate.promise;
+        return null;
+      },
+      write: () => {
+        if (!holdWrites) return Promise.resolve("written" as const);
+        const held = deferred<"written">();
+        writes.push(held);
+        return held.promise;
+      },
+      remove: async () => "removed",
+    },
+    probe("undetectable"),
+    { capture: (registered) => (participant = registered) },
+  );
+  startup = false;
+  return {
+    cloud,
+    runtime,
+    session,
+    writes,
+    participant: () => participant!,
+    reads: () => reads,
+    holdWrites: () => {
+      holdWrites = true;
+    },
+    releaseRead: () => readGate.resolve(),
+  };
+}
+
+function collectResult(promise: Promise<StudioOperationResult>) {
+  const results: StudioOperationResult[] = [];
+  const settled = promise.then((result) => {
+    results.push(result);
+    return result;
+  });
+  return { results, settled };
+}
+
+const blockedClosed: StudioOperationResult = { kind: "cloud-blocked", reason: "closed" };
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: a cancelled confirmation does nothing when its late check ends, even after ownership returns and a new edit lands`, async () => {
+    const held = await heldReadSession();
+    const { results, settled } = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.reads() === 1);
+    held.session.dispatch(brollEdit("first"));
+    held.participant().onOwnershipLost();
+    await waitUntil(() => results.length === 1);
+    expect(results).toEqual([{ kind: "cloud-blocked", reason: "read-only" }]);
+    expect(await held.session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    // An ordinary edit: no boundary has asked for a save of it.
+    held.session.dispatch(brollEdit("later"));
+    expect(held.cloud.saves).toHaveLength(0);
+    held.releaseRead();
+    await settled;
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(held.cloud.saves).toHaveLength(0);
+    expect(results).toHaveLength(1);
+  });
+
+  test(`${type}: close settles a confirming barrier at once, while the draft read and the close-time draft write are both held`, async () => {
+    const held = await heldReadSession();
+    const { results, settled } = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.reads() === 1);
+    held.holdWrites();
+    held.session.dispatch(brollEdit("newer"));
+    held.runtime.advance(100);
+    await waitUntil(() => held.writes.length === 1);
+    const closing = held.session.perform({ type: "close", reason: "pagehide" });
+    await waitUntil(() => results.length === 1);
+    expect(results).toEqual([blockedClosed]);
+    expect(held.session.getSnapshot().status).toBe("closed");
+    held.releaseRead();
+    // Close queues its own checkpoint behind the held write; let every write through.
+    let released = 0;
+    for (let turn = 0; turn < 200; turn += 1) {
+      while (released < held.writes.length) held.writes[released++]!.resolve("written");
+      await Promise.resolve();
+    }
+    await closing;
+    await settled;
+    expect(results).toHaveLength(1);
+  });
+
+  for (const outcome of [
+    { kind: "rejected", code: "INVALID_EDIT" },
+    { kind: "authentication-lost" },
+    { kind: "missing" },
+    { kind: "revision-conflict", currentRevision: 4 },
+  ] as const) {
+    test(`${type}: a terminal reset failure (${outcome.kind}) settles an older confirming barrier while its read is held`, async () => {
+      const held = await heldReadSession();
+      const { results, settled } = collectResult(held.session.perform({ type }));
+      await waitUntil(() => held.reads() === 1);
+      const reset = held.session.perform({ type: "reset-to-original" });
+      await waitUntil(() => held.cloud.resets.length === 1);
+      held.cloud.resets[0]!.result.resolve(outcome);
+      const resetResult = await reset;
+      expect(resetResult.kind).toBe("cloud-blocked");
+      await waitUntil(() => results.length === 1);
+      expect(results[0]).toEqual(resetResult);
+      held.releaseRead();
+      await settled;
+      expect(results).toHaveLength(1);
+    });
+  }
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: an older confirming barrier survives a recoverable save-conflict refresh and succeeds with the merged save`, async () => {
+    const held = await heldReadSession();
+    const older = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.reads() === 1);
+    held.session.dispatch(brollEdit("local"));
+    const regular = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.cloud.saves.length === 1);
+    // The remote head moved on a disjoint field, so the refresh merges without a conflict.
+    const remote = makeDocument();
+    remote.deletedRanges = [{ startSec: 20, endSec: 21 }];
+    const head = held.cloud.deferHeadLoad();
+    held.cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    // Recoverable: the session is refreshing, not in a terminal revision conflict.
+    expect(held.session.getSnapshot().status).toBe("starting");
+    expect(older.results).toEqual([]);
+    head.resolve({ revision: 4, document: structuredClone(remote) });
+    await waitUntil(() => held.cloud.saves.length === 2);
+    held.cloud.acknowledge(1, 5);
+    await regular.settled;
+    const current = type === "prepare-cloud-revision"
+      ? { kind: "cloud-prepared", revision: 5 }
+      : { kind: "cloud-current", revision: 5 };
+    expect(regular.results).toEqual([current]);
+    held.releaseRead();
+    await older.settled;
+    expect(older.results).toEqual([current]);
+  });
+
+  for (const ownership of ["writer", "degraded"] as const) {
+    test(`${type}: a ${ownership} owner's close settles a save waiter at once, while the draft write is held`, async () => {
+      const cloud = new ControlledCloud(3, makeDocument());
+      const writes: Array<ReturnType<typeof deferred<"written">>> = [];
+      let holdWrites = false;
+      const session = await makeSession(cloud, new ManualRuntime(), ownership, {
+        load: async () => null,
+        write: () => {
+          if (!holdWrites) return Promise.resolve("written" as const);
+          const gate = deferred<"written">();
+          writes.push(gate);
+          return gate.promise;
+        },
+        remove: async () => "removed",
+      });
+      holdWrites = true;
+      session.dispatch(brollEdit("edit"));
+      const { results, settled } = collectResult(session.perform({ type }));
+      // The barrier's save waits behind the held draft write.
+      await waitUntil(() => writes.length === 1);
+      const closing = session.perform({ type: "close", reason: "pagehide" });
+      await waitUntil(() => results.length === 1);
+      expect(results).toEqual([blockedClosed]);
+      expect(session.getSnapshot().status).toBe("closed");
+      expect(cloud.saves).toHaveLength(0);
+      let released = 0;
+      for (let turn = 0; turn < 200; turn += 1) {
+        while (released < writes.length) writes[released++]!.resolve("written");
+        await Promise.resolve();
+      }
+      await closing;
+      await settled;
+      expect(results).toHaveLength(1);
+      expect(cloud.saves).toHaveLength(0);
+    });
+  }
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: an older confirmation whose read ends during the conflict refresh waits for the merged result`, async () => {
+    const held = await heldReadSession();
+    const older = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.reads() === 1);
+    held.session.dispatch(brollEdit("local"));
+    const regular = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.cloud.saves.length === 1);
+    const remote = makeDocument();
+    remote.deletedRanges = [{ startSec: 20, endSec: 21 }];
+    const head = held.cloud.deferHeadLoad();
+    held.cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    // The slow read finishes while the recovery head is still held.
+    held.releaseRead();
+    for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
+    expect(older.results).toEqual([]);
+    head.resolve({ revision: 4, document: structuredClone(remote) });
+    await waitUntil(() => held.cloud.saves.length === 2);
+    held.cloud.acknowledge(1, 5);
+    await regular.settled;
+    await older.settled;
+    const current = type === "prepare-cloud-revision"
+      ? { kind: "cloud-prepared", revision: 5 }
+      : { kind: "cloud-current", revision: 5 };
+    expect(regular.results).toEqual([current]);
+    expect(older.results).toEqual([current]);
+  });
+
+  for (const outcome of [
+    { kind: "rejected", code: "INVALID_EDIT" },
+    { kind: "authentication-lost" },
+    { kind: "missing" },
+  ] as const) {
+    test(`${type}: a terminal save response (${outcome.kind}) that lands while resume holds its head settles an older confirmation`, async () => {
+      const held = await heldReadSession();
+      const older = collectResult(held.session.perform({ type }));
+      await waitUntil(() => held.reads() === 1);
+      held.session.dispatch(brollEdit("local"));
+      const regular = collectResult(held.session.perform({ type }));
+      await waitUntil(() => held.cloud.saves.length === 1);
+      const head = held.cloud.deferHeadLoad();
+      const resume = held.session.perform({ type: "resume" });
+      await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+      held.cloud.respond(0, outcome);
+      await regular.settled;
+      await waitUntil(() => older.results.length === 1);
+      expect(older.results).toEqual(regular.results);
+      expect(older.results[0]?.kind).toBe("cloud-blocked");
+      head.resolve({ revision: 3, document: makeDocument() });
+      await resume;
+      held.releaseRead();
+      await older.settled;
+      expect(older.results).toHaveLength(1);
+    });
+  }
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: a take-over that ends in an unresolved conflict settles an older confirmation whose read is held`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const gate = deferred<void>();
+    let startup = true;
+    let reads = 0;
+    const session = await makeSession(
+      cloud,
+      new ManualRuntime(),
+      "reader",
+      {
+        load: async () => {
+          if (startup) return null;
+          reads += 1;
+          if (reads === 1) {
+            await gate.promise;
+            return null;
+          }
+          // The take-over's own read finds the other writer's retained draft.
+          return recoveredDraft();
+        },
+        write: async () => "written",
+        remove: async () => "removed",
+      },
+      probe("absent"),
+    );
+    startup = false;
+    const older = collectResult(session.perform({ type }));
+    await waitUntil(() => reads === 1);
+    cloud.setHead(4, makeDocument("https://cdn.example.com/cloud.mp4"));
+    expect(await session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    expect(session.getSnapshot().status).toBe("conflict");
+    await waitUntil(() => older.results.length === 1);
+    expect(older.results).toEqual([{ kind: "cloud-blocked", reason: "unresolved-conflict" }]);
+    gate.resolve();
+    await older.settled;
+    expect(older.results).toHaveLength(1);
+  });
+
+  test(`${type}: an older non-reset confirmation survives a recoverable conflict refresh inside a reset's checkpoint`, async () => {
+    const held = await heldReadSession();
+    const older = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.reads() === 1);
+    held.session.dispatch(brollEdit("local"));
+    const reset = held.session.perform({ type: "reset-to-original" });
+    await waitUntil(() => held.cloud.saves.length === 1);
+    const remote = makeDocument();
+    remote.deletedRanges = [{ startSec: 20, endSec: 21 }];
+    const head = held.cloud.deferHeadLoad();
+    held.cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    held.releaseRead();
+    for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
+    expect(older.results).toEqual([]);
+    head.resolve({ revision: 4, document: structuredClone(remote) });
+    await waitUntil(() => held.cloud.saves.length === 2);
+    held.cloud.acknowledge(1, 5);
+    await older.settled;
+    expect(older.results).toEqual([
+      type === "prepare-cloud-revision"
+        ? { kind: "cloud-prepared", revision: 5 }
+        : { kind: "cloud-current", revision: 5 },
+    ]);
+    await waitUntil(() => held.cloud.resets.length === 1);
+    held.cloud.resets[0]!.result.resolve({ kind: "reset", revision: 6, document: makeDocument() });
+    expect(await reset).toMatchObject({ kind: "reset-complete", revision: 6 });
+  });
+}
+
+/** A writer whose save hit a 409 and whose recovery head load is held, so the session sits in a head refresh. */
+async function heldRefreshSession() {
+  const cloud = new ControlledCloud(3, makeDocument());
+  let participant: StudioCoordinationParticipant | null = null;
+  const session = await makeSession(cloud, new ManualRuntime(), "writer", memoryDrafts().drafts, undefined, {
+    capture: (registered) => (participant = registered),
+  });
+  return { cloud, session, participant: () => participant! };
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  async function refreshInFlight() {
+    const held = await heldRefreshSession();
+    held.session.dispatch(brollEdit("local"));
+    const first = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.cloud.saves.length === 1);
+    const head = held.cloud.deferHeadLoad();
+    held.cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    return { ...held, head, first };
+  }
+
+  test(`${type}: a barrier that arrives during a head refresh resolves closed when the page hides, before the head is released`, async () => {
+    const held = await refreshInFlight();
+    const fresh = collectResult(held.session.perform({ type }));
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(fresh.results).toEqual([]);
+    await held.session.perform({ type: "close", reason: "pagehide" });
+    await waitUntil(() => fresh.results.length === 1);
+    expect(fresh.results).toEqual([blockedClosed]);
+    held.head.resolve({ revision: 4, document: makeDocument() });
+    await fresh.settled;
+    await held.first.settled;
+    expect(fresh.results).toHaveLength(1);
+    expect(held.first.results).toEqual([blockedClosed]);
+  });
+
+  test(`${type}: a barrier that arrives after close, while the refresh is still running, resolves closed`, async () => {
+    const held = await refreshInFlight();
+    await held.session.perform({ type: "close", reason: "pagehide" });
+    const late = collectResult(held.session.perform({ type }));
+    await waitUntil(() => late.results.length === 1);
+    expect(late.results).toEqual([blockedClosed]);
+    held.head.resolve({ revision: 4, document: makeDocument() });
+  });
+
+  test(`${type}: losing ownership mid-refresh with edits settles a barrier that arrived during it as read-only`, async () => {
+    const held = await refreshInFlight();
+    const fresh = collectResult(held.session.perform({ type }));
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(fresh.results).toEqual([]);
+    held.participant().onOwnershipLost();
+    await waitUntil(() => fresh.results.length === 1);
+    expect(fresh.results).toEqual([{ kind: "cloud-blocked", reason: "read-only" }]);
+    held.head.resolve({ revision: 4, document: makeDocument() });
+    await fresh.settled;
+    expect(fresh.results).toHaveLength(1);
+  });
+
+  test(`${type}: losing ownership mid-refresh with no edits releases a barrier that arrived during it`, async () => {
+    const held = await heldRefreshSession();
+    const head = held.cloud.deferHeadLoad();
+    const resume = held.session.perform({ type: "resume" });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    const fresh = collectResult(held.session.perform({ type }));
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(fresh.results).toEqual([]);
+    held.participant().onOwnershipLost();
+    await waitUntil(() => fresh.results.length === 1);
+    expect(fresh.results).toEqual([
+      type === "prepare-cloud-revision"
+        ? { kind: "cloud-prepared", revision: 3 }
+        : { kind: "cloud-current", revision: 3 },
+    ]);
+    head.resolve({ revision: 3, document: makeDocument() });
+    await resume;
+    expect(fresh.results).toHaveLength(1);
+  });
+}
+
+/** What a barrier resolves to once the cloud holds `revision`. */
+const currentAt = (type: "checkpoint-cloud" | "prepare-cloud-revision", revision: number): StudioOperationResult =>
+  type === "prepare-cloud-revision" ? { kind: "cloud-prepared", revision } : { kind: "cloud-current", revision };
+
+/** A remote head that differs from the base on a disjoint field, so a refresh merges it without a conflict. */
+function disjointRemote(): EditorDocument {
+  const remote = makeDocument();
+  remote.deletedRanges = [{ startSec: 20, endSec: 21 }];
+  return remote;
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: a refresh superseded by a newer one does not keep later barriers waiting on its held head load`, async () => {
+    const held = await heldRefreshSession();
+    // A save is in flight.
+    held.session.dispatch(brollEdit("local"));
+    const first = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.cloud.saves.length === 1);
+    // R1: a resume refresh whose head load is held for the whole test.
+    const r1Head = held.cloud.deferHeadLoad();
+    const resume = held.session.perform({ type: "resume" });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    // The save gets a 409; its refresh R2 supersedes R1 and completes by merging.
+    held.cloud.setHead(4, disjointRemote());
+    held.cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+    await waitUntil(() => held.cloud.saves.length === 2);
+    held.cloud.acknowledge(1, 5);
+    await first.settled;
+    expect(first.results).toEqual([currentAt(type, 5)]);
+    // A new barrier with a new edit must save and resolve; R1's load is still held.
+    held.session.dispatch(brollEdit("later"));
+    const next = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.cloud.saves.length === 3);
+    held.cloud.acknowledge(2, 6);
+    await waitUntil(() => next.results.length === 1);
+    expect(next.results).toEqual([currentAt(type, 6)]);
+    r1Head.resolve({ revision: 3, document: makeDocument() });
+    await resume;
+  });
+
+  test(`${type}: ownership lost mid-refresh, then a take-over and a completed 409 refresh, leaves barriers unblocked`, async () => {
+    const held = await heldRefreshSession();
+    const r1Head = held.cloud.deferHeadLoad();
+    const resume = held.session.perform({ type: "resume" });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    held.participant().onOwnershipLost();
+    expect(await held.session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    held.session.dispatch(brollEdit("local"));
+    const first = collectResult(held.session.perform({ type }));
+    await waitUntil(() => held.cloud.saves.length === 1);
+    held.cloud.setHead(4, disjointRemote());
+    held.cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+    await waitUntil(() => held.cloud.saves.length === 2);
+    held.cloud.acknowledge(1, 5);
+    await first.settled;
+    expect(first.results).toEqual([currentAt(type, 5)]);
+    const next = collectResult(held.session.perform({ type }));
+    await waitUntil(() => next.results.length === 1);
+    expect(next.results).toEqual([currentAt(type, 5)]);
+    r1Head.resolve({ revision: 3, document: makeDocument() });
+    await resume;
+  });
+
+  test(`${type}: after a take-over and a completed refresh, a dead refresh from the old generation blocks nothing (Sol's repro)`, async () => {
+    const held = await heldRefreshSession();
+    const oldHead = held.cloud.deferHeadLoad();
+    const oldResume = held.session.perform({ type: "resume" });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.status === "starting");
+    held.participant().onOwnershipLost();
+    expect(await held.session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    expect(await held.session.perform({ type: "resume" })).toMatchObject({ kind: "cloud-refreshed" });
+    expect(held.session.getSnapshot().cloud).toMatchObject({ state: "current", dirty: false, revision: 3 });
+    const barrier = collectResult(held.session.perform({ type }));
+    await waitUntil(() => barrier.results.length === 1);
+    expect(barrier.results).toEqual([currentAt(type, 3)]);
+    oldHead.resolve({ revision: 3, document: makeDocument() });
+    await oldResume;
+    expect(barrier.results).toHaveLength(1);
+  });
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  async function readerResuming() {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const session = await makeSession(cloud, new ManualRuntime(), "reader");
+    const oldHead = cloud.deferHeadLoad();
+    const oldResume = session.perform({ type: "resume" });
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "starting");
+    return { cloud, session, oldHead, oldResume };
+  }
+
+  test(`${type}: a take-over that supersedes a reader's held resume answers a barrier before the old head returns, and the late head publishes nothing (Sol re-review 11)`, async () => {
+    const held = await readerResuming();
+    expect(await held.session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    expect(held.session.getSnapshot()).toMatchObject({
+      status: "ready",
+      ownership: { kind: "writer", generation: 2 },
+      cloud: { state: "current", dirty: false },
+    });
+    const barrier = collectResult(held.session.perform({ type }));
+    await waitUntil(() => barrier.results.length === 1);
+    expect(barrier.results).toEqual([currentAt(type, 3)]);
+    expect(held.session.getSnapshot().ownership).toMatchObject({ kind: "writer", generation: 2 });
+    // The old refresh's head finally returns: it must be dropped.
+    const seen: string[] = [];
+    const unsubscribe = held.session.subscribe(() => {
+      const snapshot = held.session.getSnapshot();
+      seen.push(`${snapshot.status}/${snapshot.ownership.kind}/${snapshot.ownership.generation}`);
+    });
+    held.oldHead.resolve({ revision: 3, document: makeDocument() });
+    await held.oldResume;
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    unsubscribe();
+    expect(seen).toEqual([]);
+    expect(held.session.getSnapshot()).toMatchObject({
+      status: "ready",
+      ownership: { kind: "writer", generation: 2 },
+    });
+    expect(barrier.results).toHaveLength(1);
+    expect(held.cloud.saves).toHaveLength(0);
+  });
+
+  test(`${type}: a failed take-over leaves the reader's refresh live, and it still completes as a reader`, async () => {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const runtime = new ManualRuntime();
+    const session = createStudioEditingSession(
+      { userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: makeDocument(), segments: [] },
+      {
+        drafts: { load: async () => null, write: async () => "written", remove: async () => "removed" },
+        coordination: {
+          start: async () => ({ kind: "reader", generation: 1 }),
+          takeOver: async () => ({ kind: "failed" }),
+          close: () => undefined,
+        },
+        cloud,
+        runtime,
+      },
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    const oldHead = cloud.deferHeadLoad();
+    const resume = session.perform({ type: "resume" });
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "starting");
+    expect(await session.perform({ type: "take-over" })).toMatchObject({ kind: "unavailable" });
+    oldHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await resume).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
+    expect(session.getSnapshot().ownership).toMatchObject({ kind: "reader", generation: 1 });
+  });
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  /** A reader whose resume R1 and `coordination.takeOver` are both held. */
+  async function readerTakingOver() {
+    const cloud = new ControlledCloud(3, makeDocument());
+    const acquisition = deferred<{ kind: "acquired"; generation: number; forced: boolean }>();
+    const session = createStudioEditingSession(
+      { userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: makeDocument(), segments: [] },
+      {
+        drafts: { load: async () => null, write: async () => "written", remove: async () => "removed" },
+        coordination: {
+          start: async () => ({ kind: "reader", generation: 1 }),
+          takeOver: () => acquisition.promise,
+          close: () => undefined,
+        },
+        cloud,
+        runtime: new ManualRuntime(),
+      },
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    const r1Head = cloud.deferHeadLoad();
+    const r1 = session.perform({ type: "resume" });
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "starting");
+    const takeOver = session.perform({ type: "take-over" });
+    return { cloud, session, acquisition, r1Head, r1, takeOver };
+  }
+
+  async function acquireWithR1Done() {
+    const held = await readerTakingOver();
+    // R1 completes during the coordination await and restores its pre-refresh projection.
+    held.r1Head.resolve({ revision: 3, document: makeDocument() });
+    expect(await held.r1).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
+    const takeOverHead = held.cloud.deferHeadLoad();
+    held.acquisition.resolve({ kind: "acquired", generation: 2, forced: false });
+    // The pending generation-2 projection is internal (not published): let take-over reach its head load.
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+    return { ...held, takeOverHead };
+  }
+
+  test(`${type}: a resume admitted during take-over's head load does not outlive the take-over (Sol re-review 12)`, async () => {
+    const held = await acquireWithR1Done();
+    const r2Head = held.cloud.deferHeadLoad();
+    const r2 = held.session.perform({ type: "resume" });
+    held.takeOverHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await held.takeOver).toMatchObject({ kind: "ownership-acquired" });
+    expect(held.session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "writer", generation: 2 } });
+    const barrier = collectResult(held.session.perform({ type }));
+    await waitUntil(() => barrier.results.length === 1);
+    expect(barrier.results).toEqual([currentAt(type, 3)]);
+    r2Head.resolve({ revision: 3, document: makeDocument() });
+    await r2;
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    expect(held.session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "writer", generation: 2 } });
+    expect(barrier.results).toHaveLength(1);
+    expect(held.cloud.saves).toHaveLength(0);
+  });
+
+  test(`${type}: resume during take-over is a no-op and starts no head load`, async () => {
+    const held = await acquireWithR1Done();
+    const loadsBefore = held.cloud.headLoads;
+    expect(await held.session.perform({ type: "resume" })).toEqual({ kind: "unavailable", reason: "invalid-state" });
+    expect(held.cloud.headLoads).toBe(loadsBefore);
+    held.takeOverHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await held.takeOver).toMatchObject({ kind: "ownership-acquired" });
+    // Take-over is over: resume works again, as a writer.
+    expect(await held.session.perform({ type: "resume" })).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
+    expect(held.session.getSnapshot().ownership).toMatchObject({ kind: "writer", generation: 2 });
+  });
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  /** A reader whose take-over holds its head load (`oldHead`); each acquisition gets the next generation. */
+  async function readerTakeOverHoldingHead() {
+    const cloud = new ControlledCloud(3, makeDocument());
+    let participant: StudioCoordinationParticipant | null = null;
+    let generation = 1;
+    const session = createStudioEditingSession(
+      { userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: makeDocument(), segments: [] },
+      {
+        drafts: { load: async () => null, write: async () => "written", remove: async () => "removed" },
+        coordination: {
+          start: async (registered) => {
+            participant = registered;
+            return { kind: "reader", generation: 1 };
+          },
+          takeOver: async () => ({ kind: "acquired", generation: ++generation, forced: false }),
+          close: () => undefined,
+        },
+        cloud,
+        runtime: new ManualRuntime(),
+      },
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    const oldHead = cloud.deferHeadLoad();
+    const oldTakeOver = session.perform({ type: "take-over" });
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+    return { cloud, session, oldHead, oldTakeOver, participant: () => participant! };
+  }
+
+  test(`${type}: ownership lost during a take-over's held head read lets resume run at once (Sol re-review 13)`, async () => {
+    const held = await readerTakeOverHoldingHead();
+    held.participant().onOwnershipLost();
+    held.cloud.setHead(4, makeDocument());
+    const loadsBefore = held.cloud.headLoads;
+    expect(await held.session.perform({ type: "resume" })).toMatchObject({ kind: "cloud-refreshed", revision: 4 });
+    expect(held.cloud.headLoads).toBe(loadsBefore + 1);
+    expect(held.session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "reader" } });
+    const barrier = collectResult(held.session.perform({ type }));
+    await waitUntil(() => barrier.results.length === 1);
+    expect(barrier.results).toEqual([currentAt(type, 4)]);
+    // The obsolete head returns: its take-over publishes nothing.
+    const seen: string[] = [];
+    const unsubscribe = held.session.subscribe(() => seen.push(held.session.getSnapshot().ownership.kind));
+    held.oldHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await held.oldTakeOver).toEqual({ kind: "unavailable", reason: "invalid-state" });
+    unsubscribe();
+    expect(seen).toEqual([]);
+    expect(held.session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "reader" } });
+    expect(barrier.results).toHaveLength(1);
+  });
+
+  test(`${type}: after ownership loss a second take-over is admitted while the obsolete one is still reading`, async () => {
+    const held = await readerTakeOverHoldingHead();
+    held.participant().onOwnershipLost();
+    expect(await held.session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+    expect(held.session.getSnapshot().ownership).toMatchObject({ kind: "writer", generation: 3 });
+    held.oldHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await held.oldTakeOver).toEqual({ kind: "unavailable", reason: "invalid-state" });
+    expect(held.session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "writer", generation: 3 } });
+  });
+
+  test(`${type}: an obsolete take-over finishing late does not clear a newer take-over's exclusion`, async () => {
+    const held = await readerTakeOverHoldingHead();
+    held.participant().onOwnershipLost();
+    const newerHead = held.cloud.deferHeadLoad();
+    const newer = held.session.perform({ type: "take-over" });
+    for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
+    // The obsolete one finishes first.
+    held.oldHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await held.oldTakeOver).toEqual({ kind: "unavailable", reason: "invalid-state" });
+    const loads = held.cloud.headLoads;
+    expect(await held.session.perform({ type: "resume" })).toEqual({ kind: "unavailable", reason: "invalid-state" });
+    expect(held.cloud.headLoads).toBe(loads);
+    newerHead.resolve({ revision: 3, document: makeDocument() });
+    expect(await newer).toMatchObject({ kind: "ownership-acquired" });
+    expect(await held.session.perform({ type: "resume" })).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
+  });
+}

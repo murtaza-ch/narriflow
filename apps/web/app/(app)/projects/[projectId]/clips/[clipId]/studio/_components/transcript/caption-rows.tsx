@@ -4,6 +4,7 @@ import { memo, useCallback } from "react";
 import { Box, Flex, Text } from "@chakra-ui/react";
 import { Combine, Plus, Trash2 } from "lucide-react";
 import type { CaptionRow as CaptionRowSource } from "../subtitle-lines";
+import { seekOnFocus } from "../studio-shortcut-target";
 import { RowTextField, textAttributes } from "./row-text-field";
 import type { SearchMatchRef } from "./transcript-search";
 import { formatCaptionTime, type CaptionRowModel } from "./transcript-rows";
@@ -71,7 +72,7 @@ export const CaptionRow = memo(function CaptionRow({
 }) {
   const { seek, edit, addAfter, remove, mergeNext } = actions;
   const beginEdit = useCallback(() => {
-    seek(row.startSec);
+    seekOnFocus(() => seek(row.startSec));
     return edit(row.source);
   }, [edit, row.source, row.startSec, seek]);
   const direction = textAttributes(row.text, language).dir;

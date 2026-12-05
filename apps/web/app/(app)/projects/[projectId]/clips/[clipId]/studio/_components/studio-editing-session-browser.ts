@@ -1,9 +1,10 @@
 import { editorDocumentSchema } from "@narriflow/validators";
 import {
   claimEditorLease,
-  editorClipKey,
   editorDraftKey,
   editorLeaseKey,
+  editorSignalKey,
+  canWriteEditorStorage,
   loadEditorDraft,
   persistEditorDraft,
   releaseEditorLease,
@@ -12,6 +13,14 @@ import {
   EDITOR_LEASE_HEARTBEAT_MS,
 } from "./local-editor-draft";
 import type { StudioCloudHttp } from "./studio-cloud-http";
+import { browserEditorPresence, probeOtherWriter } from "./studio-pending-elsewhere";
+import type { OtherWriterProbe } from "./studio-pending-rule";
+import {
+  parseUnsavedEvent,
+  studioChannelName,
+  type UnsavedQueryEvent,
+  type UnsavedStatusEvent,
+} from "./studio-writer-query";
 import type {
   StudioCoordinationParticipant,
   StudioDraftRecord,
@@ -28,7 +37,9 @@ type CoordinationEvent =
       ownerId: string;
       targetId: string;
       requestId: string;
-    };
+    }
+  | UnsavedQueryEvent
+  | UnsavedStatusEvent;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -117,7 +128,7 @@ export function parseStudioCoordinationEvent(value: unknown): CoordinationEvent 
       requestId: value.requestId,
     };
   }
-  return null;
+  return parseUnsavedEvent(value);
 }
 
 type StudioCoordinationAdapter = StudioSessionDependencies["coordination"];
@@ -140,11 +151,16 @@ class BrowserStudioCoordinationAdapter implements StudioCoordinationAdapter {
   private handoffInFlight = false;
   private readonly handoffWaiters = new Map<string, () => void>();
 
+  private readonly projectId: string;
+  private readonly clipId: string;
+
   constructor(projectId: string, clipId: string) {
+    this.projectId = projectId;
+    this.clipId = clipId;
     this.leaseKey = editorLeaseKey(projectId, clipId);
     this.generationKey = `${this.leaseKey}:generation`;
-    this.signalKey = `${this.leaseKey}:signal`;
-    this.channelName = `narriflow:studio:${editorClipKey(projectId, clipId)}`;
+    this.signalKey = editorSignalKey(projectId, clipId);
+    this.channelName = studioChannelName(projectId, clipId);
   }
 
   async start(participant: StudioCoordinationParticipant) {
@@ -231,6 +247,15 @@ class BrowserStudioCoordinationAdapter implements StudioCoordinationAdapter {
     this.releaseOwnership();
   }
 
+  probeOtherWriter(): Promise<OtherWriterProbe> {
+    return probeOtherWriter({
+      environment: browserEditorPresence(),
+      projectId: this.projectId,
+      clipId: this.clipId,
+      ignoreOwnerId: this.ownerId,
+    });
+  }
+
   close(): void {
     this.closed = true;
     if (this.heartbeat !== null) window.clearInterval(this.heartbeat);
@@ -244,12 +269,10 @@ class BrowserStudioCoordinationAdapter implements StudioCoordinationAdapter {
 
   private openEventTransports(): void {
     try {
-      const probe = `${this.signalKey}:probe`;
-      localStorage.setItem(probe, "1");
-      localStorage.removeItem(probe);
-      this.storageAvailable = true;
-      window.addEventListener("storage", this.onStorage);
+      this.storageAvailable = canWriteEditorStorage(localStorage, this.projectId, this.clipId);
+      if (this.storageAvailable) window.addEventListener("storage", this.onStorage);
     } catch {
+      // The storage object itself is denied.
       this.storageAvailable = false;
     }
     if (typeof BroadcastChannel !== "undefined") {
@@ -297,6 +320,20 @@ class BrowserStudioCoordinationAdapter implements StudioCoordinationAdapter {
     }
     if (event.type === "takeover-request" && this.ownsWrites) {
       void this.handoff(event.ownerId, event.requestId);
+      return;
+    }
+    if (event.type === "unsaved-query" && this.ownsWrites && this.participant) {
+      // Only the writing tab answers, from memory; readers and the project page stay silent.
+      // A tab that cannot say yet (still starting, or in a state it cannot vouch for) says nothing.
+      const dirty = this.participant.isCloudDirty();
+      if (dirty === null) return;
+      this.channel?.postMessage({
+        type: "unsaved-status",
+        ownerId: this.ownerId,
+        targetId: event.ownerId,
+        requestId: event.requestId,
+        dirty,
+      } satisfies UnsavedStatusEvent);
     }
   }
 

@@ -120,6 +120,7 @@ export function SaveIndicator({
   isDocDirty,
   isMac,
   onSave,
+  deviceDegraded = false,
   saveIssue,
   issueActions,
 }: {
@@ -127,6 +128,8 @@ export function SaveIndicator({
   isDocDirty: boolean;
   isMac: boolean;
   onSave: () => void;
+  /** No Device Draft can hold the edits (browser storage unavailable), so unsaved edits exist only in this tab. */
+  deviceDegraded?: boolean;
   saveIssue?: SaveIssue | null;
   issueActions?: SaveIssueActions;
 }) {
@@ -145,12 +148,24 @@ export function SaveIndicator({
     <SaveStatus icon={<Cloud size={14} />} label="Cloud safety only" tone="accent" />
   ) : saveState === "readonly" ? (
     <SaveStatus icon={<Lock size={13} />} label="Read-only tab" />
+  ) : saveState === "offline" && deviceDegraded && isDocDirty ? (
+    <Flex align="center" title="Not saved anywhere yet. Keep this tab open until you're back online.">
+      <SaveStatus icon={<CircleAlert size={14} />} label="Not saved" tone="danger" />
+    </Flex>
   ) : saveState === "offline" ? (
     <SaveStatus icon={<CloudOff size={14} />} label="Saved offline" tone="accent" />
   ) : isError ? (
     <SaveStatus icon={<CircleAlert size={14} />} label="Save failed" tone="danger" />
   ) : unsaved ? (
-    <Flex align="center" gap="1.5" title={`Kept on this device. Saves when you leave, export, or press ${isMac ? "⌘S" : "Ctrl+S"}`}>
+    <Flex
+      align="center"
+      gap="1.5"
+      title={
+        deviceDegraded
+          ? "Not saved anywhere yet. Narriflow saves to the cloud every few seconds; keep this tab open."
+          : `Kept on this device. Saves when you leave, export, or press ${isMac ? "⌘S" : "Ctrl+S"}`
+      }
+    >
       <SaveStatus icon={<Box boxSize="6px" borderRadius="full" bg="currentColor" />} label="Unsaved changes" />
       <Flex
         as="button"
@@ -320,7 +335,8 @@ export function TopBar() {
     leaveStudio,
     leavingStudio,
     checkpointCloud,
-  } = useStudio("clipInfo", "canUndo", "canRedo", "showShortcuts", "setShowShortcuts", "handleUndo", "handleRedo", "handleReset", "resetState", "canReset", "saveState", "isDocDirty", "handleSave", "editingElsewhere", "handleTakeOverEditing", "saveIssue", "saveIssueActions", "leaveStudio", "leavingStudio", "checkpointCloud");
+    deviceDraftDegraded,
+  } = useStudio("clipInfo", "canUndo", "canRedo", "showShortcuts", "setShowShortcuts", "handleUndo", "handleRedo", "handleReset", "resetState", "canReset", "saveState", "isDocDirty", "handleSave", "editingElsewhere", "handleTakeOverEditing", "saveIssue", "saveIssueActions", "leaveStudio", "leavingStudio", "checkpointCloud", "deviceDraftDegraded");
   const isMac = useIsMac();
   const { openUpgrade } = useUpgrade();
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -423,6 +439,7 @@ export function TopBar() {
             isDocDirty={isDocDirty}
             isMac={isMac}
             onSave={handleSave}
+            deviceDegraded={deviceDraftDegraded}
             saveIssue={saveIssue}
             issueActions={{
               ...saveIssueActions,

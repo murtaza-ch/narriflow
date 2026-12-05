@@ -156,6 +156,7 @@ describe("browser Studio coordination adapter", () => {
       expect(await coordination.start({
         onTakeoverRequested: async () => "checkpointed",
         onOwnershipLost: () => { ownershipLosses += 1; },
+        isCloudDirty: () => false,
       })).toMatchObject({ kind: "writer" });
       if (!rejectHeldRequest) throw new Error("expected a held Web Lock request");
       rejectHeldRequest(new Error("Lock was stolen"));

@@ -11,6 +11,7 @@ import { useMutation } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { requireClipApi, useClipApi } from "@/lib/clip-media";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
+import { StudioEditsPendingError, checkStudioEditsForClips } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
 import {
 	type RenderStatus,
 	renderFailureHeadline,
@@ -42,6 +43,13 @@ export function RenderStatusNotice({
 		...clipMutationOptions,
 		mutationFn: async () => {
 			const { runtime, clips, scope, queryClient } = requireClipApi(api);
+			// Rendering again reads each failed clip's saved edits, which a Studio in another tab may be ahead of.
+			const studioEdits = await checkStudioEditsForClips({
+				userId: scope.userId,
+				projectId,
+				clipIds: status.groups.flatMap((group) => group.clipIds),
+			});
+			if (!studioEdits.ok) throw new StudioEditsPendingError(studioEdits.message);
 			try {
 				await retryFailedRenders({
 					clips,
@@ -56,6 +64,10 @@ export function RenderStatusNotice({
 			}
 		},
 		onError: (failure) => {
+			if (failure instanceof StudioEditsPendingError) {
+				setError(failure.message);
+				return;
+			}
 			setError(clipActionErrorCopy(failure, "Could not retry the renders. Please try again."));
 			if (api && failureNeedsStateRefetch(failure)) void invalidateProjectClips(api.queryClient, api.scope, projectId);
 		},

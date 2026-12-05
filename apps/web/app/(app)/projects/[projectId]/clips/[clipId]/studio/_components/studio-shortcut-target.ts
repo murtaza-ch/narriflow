@@ -69,6 +69,16 @@ export function takeSaveShortcut(
   return true;
 }
 
+let restoringFocus = false;
+
+/**
+ * What a field does when it takes focus on the person's own act (a click, Tab): a caption row seeks to its
+ * start. The focus a save gives back to the field is not that, so it must not move the playhead.
+ */
+export function seekOnFocus(seek: () => void): void {
+  if (!restoringFocus) seek();
+}
+
 /**
  * Hands the text field being typed in over to the Studio before an explicit save. Fields keep their draft
  * until they blur, and the blur is what commits it, so a save that ignored the focused field would save
@@ -89,7 +99,12 @@ export function commitFocusedField(active: Element | null): () => void {
   field.blur();
   return () => {
     if (field.isConnected === false) return;
-    field.focus?.({ preventScroll: true });
+    restoringFocus = true;
+    try {
+      field.focus?.({ preventScroll: true });
+    } finally {
+      restoringFocus = false;
+    }
     if (selection) field.setSelectionRange?.(selection[0], selection[1]);
   };
 }

@@ -38,6 +38,7 @@ import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { useUpgrade } from "../../_components/upgrade";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
+import { StudioEditsPendingError, checkStudioEditsForClips } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
 
 /** Preselects exactly the given aspect ratio (falling back to 9:16 when
  *  none is provided) — never a hardcoded 9:16 regardless of what the
@@ -258,6 +259,12 @@ export function RenderClipsButton({
     ...clipMutationOptions,
     mutationFn: async () => {
       const { runtime, clips, scope, queryClient } = requireClipApi(api);
+      // The render reads each clip's saved edits, which a Studio in another tab may be ahead of. Every caller
+      // names its clips; one with pending edits holds the batch.
+      if (clipIds && clipIds.length > 0) {
+        const studioEdits = await checkStudioEditsForClips({ userId: scope.userId, projectId, clipIds });
+        if (!studioEdits.ok) throw new StudioEditsPendingError(studioEdits.message);
+      }
       const input = {
         aspectRatios: selectedAspectRatios,
         resolution,
@@ -270,6 +277,7 @@ export function RenderClipsButton({
       await invalidateAfterClipChange(queryClient, scope, projectId);
     },
     onError: (failure) => {
+      if (failure instanceof StudioEditsPendingError) return;
       // An uncertain or conflicting answer: the domain state says whether the render queued.
       if (api && failureNeedsStateRefetch(failure)) void invalidateProjectClips(api.queryClient, api.scope, projectId);
     },
@@ -289,7 +297,11 @@ export function RenderClipsButton({
       setQueued(true);
     } catch (err) {
       console.warn(JSON.stringify({ level: "error", message: "render_clips_failed", errorName: err instanceof Error ? err.name : "UnknownError" }));
-      setError(clipActionErrorCopy(err, "Could not start rendering. Please try again."));
+      setError(
+        err instanceof StudioEditsPendingError
+          ? err.message
+          : clipActionErrorCopy(err, "Could not start rendering. Please try again."),
+      );
     } finally {
       setSubmitting(false);
     }

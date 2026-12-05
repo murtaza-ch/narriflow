@@ -24,6 +24,7 @@ import { formatDuration } from "@/lib/format";
 import { intentIn, playableMediaUrl, requireClipApi, useClipApi } from "@/lib/clip-media";
 import { browserFailureFromApiError } from "@/lib/publishing-client";
 import { clipActionErrorCopy, failureNeedsStateRefetch } from "./clip-action-error-copy";
+import { StudioEditsPendingError, checkStudioEditsElsewhere } from "./clips/[clipId]/studio/_components/studio-pending-elsewhere";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
@@ -260,6 +261,12 @@ export function DubbingPanel({
     retry: false,
     mutationFn: async (request: DubRequest) => {
       const { runtime, scope, queryClient, projects } = requireClipApi(api);
+      const studioEdits = await checkStudioEditsElsewhere({
+        userId: scope.userId,
+        projectId,
+        clipId: request.clipId,
+      });
+      if (!studioEdits.ok) throw new StudioEditsPendingError(studioEdits.message);
       const intent = intentIn(dubIntent, runtime);
       await projects.projects[":id"].dubs.$post(
         { param: { id: projectId }, json: request },
@@ -274,6 +281,10 @@ export function DubbingPanel({
       ]);
     },
     onError: (failure) => {
+      if (failure instanceof StudioEditsPendingError) {
+        setMessage(failure.message);
+        return;
+      }
       if (isApiError(failure) && failure.status === 402) {
         const prompt = upgradePromptFromFailure(browserFailureFromApiError(failure));
         if (prompt) openUpgrade(prompt);

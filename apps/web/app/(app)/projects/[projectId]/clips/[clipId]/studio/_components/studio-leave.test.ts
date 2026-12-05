@@ -1,9 +1,21 @@
 import { expect, test } from "bun:test";
-import type { StudioEditingSession } from "./studio-editing-session";
-import { checkpointBeforeLeaving } from "./studio-leave";
+import { checkpointBeforeLeaving, leaveNeedsConfirmation } from "./studio-leave";
 
-function sessionWith(perform: () => Promise<unknown>) {
-  return { perform } as unknown as Pick<StudioEditingSession, "perform">;
+type LeavingSession = Parameters<typeof checkpointBeforeLeaving>[0];
+
+interface State {
+  dirty: boolean;
+  device: "durable" | "pending" | "degraded";
+}
+
+function sessionWith(perform: () => Promise<unknown>, state: State | (() => State) = { dirty: false, device: "durable" }) {
+  return {
+    perform,
+    getSnapshot: () => {
+      const now = typeof state === "function" ? state() : state;
+      return { cloud: { dirty: now.dirty }, durability: { device: now.device } };
+    },
+  } as unknown as LeavingSession;
 }
 
 test("leaving waits for the cloud checkpoint", async () => {
@@ -16,7 +28,8 @@ test("leaving waits for the cloud checkpoint", async () => {
         release = () => resolve({ kind: "cloud-current", revision: 4 });
       });
     },
-  } as unknown as Pick<StudioEditingSession, "perform">;
+    getSnapshot: () => ({ cloud: { dirty: false }, durability: { device: "durable" } }),
+  } as unknown as LeavingSession;
   let left = false;
   const leaving = checkpointBeforeLeaving(session, 1_000).then(() => {
     left = true;
@@ -50,4 +63,32 @@ test("leaving offline does not wait for a save that cannot run", async () => {
   });
   await checkpointBeforeLeaving(session, 1_000, () => false);
   expect(performed).toEqual([]);
+});
+
+test("leaving with nothing held anywhere asks first: dirty, no Device Draft, and the cloud could not be reached", async () => {
+  const stuckOffline = sessionWith(() => new Promise(() => undefined), { dirty: true, device: "degraded" });
+  expect(await checkpointBeforeLeaving(stuckOffline, 1_000, () => false)).toBe("confirm");
+  expect(await checkpointBeforeLeaving(stuckOffline, 20)).toBe("confirm");
+});
+
+test("leaving stays fast whenever a Device Draft holds the edits or the cloud is current", async () => {
+  const blocked = async () => ({ kind: "cloud-blocked", reason: "transient" });
+  expect(await checkpointBeforeLeaving(sessionWith(blocked, { dirty: true, device: "durable" }), 1_000)).toBe("leave");
+  expect(await checkpointBeforeLeaving(sessionWith(blocked, { dirty: true, device: "pending" }), 1_000)).toBe("leave");
+  expect(await checkpointBeforeLeaving(sessionWith(blocked, { dirty: false, device: "degraded" }), 1_000)).toBe("leave");
+});
+
+test("a save that lands while leaving settles the question", async () => {
+  let state: State = { dirty: true, device: "degraded" };
+  const session = sessionWith(async () => {
+    state = { dirty: false, device: "degraded" };
+    return { kind: "cloud-current", revision: 4 };
+  }, () => state);
+  expect(await checkpointBeforeLeaving(session, 1_000)).toBe("leave");
+});
+
+test("leaveNeedsConfirmation is true only for dirty edits with no Device Draft", () => {
+  expect(leaveNeedsConfirmation({ cloud: { dirty: true }, durability: { device: "degraded" } })).toBe(true);
+  expect(leaveNeedsConfirmation({ cloud: { dirty: true }, durability: { device: "durable" } })).toBe(false);
+  expect(leaveNeedsConfirmation({ cloud: { dirty: false }, durability: { device: "degraded" } })).toBe(false);
 });

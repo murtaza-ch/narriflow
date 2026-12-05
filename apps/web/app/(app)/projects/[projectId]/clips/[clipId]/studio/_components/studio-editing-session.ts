@@ -30,6 +30,7 @@ import {
   type StoredEditorDraft,
 } from "./local-editor-draft";
 import { buildStudioCutPlan } from "./edited-timeline";
+import { decidePendingEdits, NO_OTHER_WRITER, type OtherWriterProbe } from "./studio-pending-rule";
 import { stepRipple } from "./ripple-playback";
 
 type Listener = () => void;
@@ -265,6 +266,7 @@ export type StudioOperationResult =
         | "revision-conflict"
         | "unresolved-conflict"
         | "unsaved-in-another-tab"
+        | "editing-in-another-tab"
         | "transient"
         | "closed";
       code?: string;
@@ -452,6 +454,12 @@ export type StudioDraftRecord = StoredEditorDraft;
 export interface StudioCoordinationParticipant {
   onTakeoverRequested(): Promise<"checkpointed" | "unavailable">;
   onOwnershipLost(): void;
+  /**
+   * Whether this tab's working document differs from the cloud's, answered to other tabs that ask. `null`
+   * when this tab cannot vouch for an answer (ownership or startup not settled, or a state it cannot
+   * describe): a "clean" it has not earned would let another tab's server read pass.
+   */
+  isCloudDirty(): boolean | null;
 }
 
 export type StudioCloudSaveOutcome =
@@ -502,6 +510,8 @@ export interface StudioSessionDependencies {
       | { kind: "failed" }
     >;
     relinquish?(): void;
+    /** Looks for another tab writing this clip and asks it whether it holds edits the cloud lacks. */
+    probeOtherWriter?(): Promise<OtherWriterProbe>;
     close(): void;
   };
   cloud: {
@@ -711,6 +721,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
    * the browser comes back online, or saves again after a merge; a plain edit never owes one.
    */
   private cloudCommitOwedVersion: number | null = null;
+  /** Set once the session has been "ready" with an owned document: a later "starting" is a refresh, not a startup. */
+  private hasBeenReady = false;
   /**
    * Only while the Device Draft is unavailable: the one timer that owes a commit without a boundary, since
    * nothing else holds unsaved edits. `degradedCommitFirstEditAt` is the first unsaved edit it covers.
@@ -723,8 +735,21 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private resetRetryTimer: number | null = null;
   private resetRetryWake: (() => void) | null = null;
   private readonly cloudWaiters: CloudWaiter[] = [];
+  /** Barriers that are asking another tab; each resolves itself exactly once and removes itself here. */
+  private readonly confirmingBarriers = new Set<(result: StudioOperationResult) => void>();
   private unsubscribeOnline: (() => void) | null = null;
   private resetInProgress = false;
+  /**
+   * The session generation a take-over started under. The exclusion (resume starts no refresh, no second
+   * take-over) is active only while it equals `sessionGeneration`: take-over itself never bumps that
+   * generation, while ownership loss and close do, which retires the exclusion of a transition they
+   * invalidated (its pending reads must not keep recovery out). Only the owner of the value clears it.
+   */
+  private takeOverGeneration: number | null = null;
+
+  private takeOverActive(): boolean {
+    return this.takeOverGeneration === this.sessionGeneration;
+  }
   private cloudRefreshGeneration = 0;
   private sourceUrl: string | null;
   private playbackRefreshGeneration = 0;
@@ -1036,6 +1061,11 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       }
       this.projection = { ...this.projection, status: "closed" };
       this.publish();
+      // Nothing below needs the owed commit or the waiters: the keepalive is sent above, the cloud timers are
+      // cleared, the generation moved so an in-flight save is ignored, and a checkpoint waiting on the draft
+      // queue sees the closed status and returns without saving. Waiters must not wait on draft I/O.
+      this.settleCloudWaiters();
+      this.invalidateHeadRefresh();
       if (
         this.projection.ownership.kind === "writer" ||
         this.projection.ownership.kind === "degraded"
@@ -1056,7 +1086,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         },
       };
       this.publish();
-      this.settleCloudWaiters();
       return { kind: "closed" };
     }
     if (operation.type === "take-over") {
@@ -1080,7 +1109,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       return { kind: "trimmed" };
     }
     if (operation.type === "resume") {
-      if (!this.dependencies || this.projection.status !== "ready") {
+      // Take-over loads the head itself: a resume during it is redundant, and one admitted there could
+      // outlive the ownership change.
+      if (
+        !this.dependencies ||
+        this.projection.status !== "ready" ||
+        this.takeOverActive()
+      ) {
         return { kind: "unavailable", reason: "invalid-state" };
       }
       const refreshed = await this.refreshCloudHeadAndConverge({ kind: "resume" });
@@ -1164,7 +1199,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const conflict = this.pendingConflict;
     let cloudResolutionDegraded = false;
     if (operation.choice === "cloud") {
-      const removal = await this.removeObsoleteDeviceDraft();
+      const removal = await this.removeObsoleteDeviceDraft(null);
       if (removal === "stale") {
         this.publish();
         return {
@@ -1213,6 +1248,9 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     };
     if (operation.choice === "device") {
       this.scheduleDeviceDraftWrite();
+    } else if (!cloudResolutionDegraded && this.projection.ownership.generation !== null) {
+      // The draft is gone and the working document is now the cloud's own.
+      this.declareDraftRemoved(this.projection.ownership.generation, this.unified.doc.present);
     }
     this.publish();
     this.settleCloudWaiters();
@@ -1356,6 +1394,19 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private waitForCloudCurrent(
     kind: CloudWaiter["kind"],
   ): Promise<StudioOperationResult> {
+    if (this.projection.status === "closed") {
+      return Promise.resolve({ kind: "cloud-blocked", reason: "closed" });
+    }
+    const liveRefresh = this.liveHeadRefresh;
+    if (liveRefresh) {
+      // A refresh in flight (also inside a reset's checkpoint) publishes transient states: answer after it.
+      // Tracked like a confirmation, so a close or another terminal event does not wait for the head load.
+      this.cloudRefreshRetryWake?.();
+      return this.trackBarrier(async (isLive) => {
+        await liveRefresh.ended;
+        return isLive() ? this.waitForCloudCurrent(kind) : null;
+      });
+    }
     if (this.projection.status === "starting" && !this.resetInProgress) {
       this.cloudRefreshRetryWake?.();
       return new Promise((resolve) => {
@@ -1369,19 +1420,16 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const terminal = this.cloudTerminalResult();
     if (terminal) return Promise.resolve(terminal);
     if (!this.projection.cloud.dirty && this.projection.cloud.state === "current") {
-      const current: StudioOperationResult =
-        kind === "prepare"
-          ? { kind: "cloud-prepared", revision: this.cloudRevision }
-          : { kind: "cloud-current", revision: this.cloudRevision };
-      if (this.projection.ownership.kind === "writer" || this.projection.ownership.kind === "degraded") {
-        return Promise.resolve(current);
+      if (this.projection.ownership.kind === "writer") {
+        // A draft that still differs from its base records edits the cloud now holds, and other tabs read that
+        // as unsaved work: clear it, but never make the barrier wait on the draft store.
+        this.dropObsoleteDraft();
+        return Promise.resolve(this.currentResult(kind));
       }
-      // A reader holds no edits of its own, but the tab that writes may hold edits the cloud lacks.
-      return this.unsavedInAnotherTab().then((unsaved) =>
-        unsaved
-          ? { kind: "cloud-blocked", reason: "unsaved-in-another-tab" }
-          : (this.cloudTerminalResult() ?? current),
-      );
+      if (this.projection.ownership.kind === "degraded") this.dropObsoleteDraft();
+      // A reader holds no edits of its own and a degraded owner is not exclusive, so another tab may hold edits
+      // the cloud lacks.
+      return this.confirmNoPendingElsewhere(kind);
     }
     return new Promise((resolve) => {
       this.cloudWaiters.push({ kind, resolve });
@@ -1389,17 +1437,105 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     });
   }
 
-  /** Whether the Device Draft the writing tab keeps holds a document the cloud does not. */
-  private async unsavedInAnotherTab(): Promise<boolean> {
-    const dependencies = this.dependencies;
-    if (!dependencies || !this.identity) return false;
-    try {
-      const draft = await dependencies.drafts.load(this.deviceDraftKey);
-      return draft !== null && !editorDocumentsEqual(draft.document, this.cloudDocument);
-    } catch {
-      // Storage the reader cannot read says nothing about the writer's edits; the revision check still guards export.
-      return false;
+  private currentResult(kind: CloudWaiter["kind"]): StudioOperationResult {
+    return kind === "prepare"
+      ? { kind: "cloud-prepared", revision: this.cloudRevision }
+      : { kind: "cloud-current", revision: this.cloudRevision };
+  }
+
+  /** What a barrier's answer depends on: if any of it moves while another tab is being asked, the answer is stale. */
+  private barrierBasis() {
+    return {
+      ownershipKind: this.projection.ownership.kind,
+      generation: this.projection.ownership.generation,
+      documentVersion: this.documentVersion,
+      cloudRevision: this.cloudRevision,
+      dirty: this.projection.cloud.dirty,
+      state: this.projection.cloud.state,
+    };
+  }
+
+  /**
+   * A tab that is not the exclusive writer (a reader, or a degraded owner) may report the cloud current only
+   * after asking the other tabs. The question is asynchronous: when this tab's own state moved meanwhile (a
+   * take-over, an edit, a save), the answer says nothing about it, so the barrier starts over from the state
+   * the tab is in now, including the save an edit now owes.
+   */
+  private confirmNoPendingElsewhere(kind: CloudWaiter["kind"]): Promise<StudioOperationResult> {
+    return this.trackBarrier((isLive) => this.runConfirmation(kind, isLive));
+  }
+
+  /**
+   * Runs a barrier that waits on something outside the session (another tab's answer, a head refresh) and
+   * keeps a handle to it until its answer, so a terminal event (`settleCloudWaiters`) resolves it without
+   * waiting for that. Once the handle is gone the work is cancelled: `start` is told through `isLive`, does
+   * nothing further, and returns `null`; only the handle's own resolution is ever delivered.
+   */
+  private trackBarrier(
+    start: (isLive: () => boolean) => Promise<StudioOperationResult | null>,
+  ): Promise<StudioOperationResult> {
+    return new Promise((resolve) => {
+      const finish = (result: StudioOperationResult) => {
+        if (!this.confirmingBarriers.delete(finish)) return;
+        resolve(result);
+      };
+      this.confirmingBarriers.add(finish);
+      void start(() => this.confirmingBarriers.has(finish)).then((result) => {
+        if (result) finish(result);
+      });
+    });
+  }
+
+  /** `null` means the confirmation was cancelled while it waited, and nothing may follow from it. */
+  private async runConfirmation(kind: CloudWaiter["kind"], isLive: () => boolean): Promise<StudioOperationResult | null> {
+    const before = this.barrierBasis();
+    const pending = await this.pendingInAnotherTab();
+    if (!isLive()) return null;
+    // A check that ends during a refresh must not read the refresh's transient projection (a recoverable
+    // revision conflict looks terminal): wait for it to end and answer from the state it leaves.
+    // `waitForCloudCurrent` waits out a refresh in flight, then answers from the state it leaves.
+    if (this.headRefreshInFlight()) return this.waitForCloudCurrent(kind);
+    const terminal = this.cloudTerminalResult();
+    if (terminal) return terminal;
+    const after = this.barrierBasis();
+    if ((Object.keys(before) as Array<keyof typeof before>).some((key) => before[key] !== after[key])) {
+      return this.waitForCloudCurrent(kind);
     }
+    if (pending === "unsaved") return { kind: "cloud-blocked", reason: "unsaved-in-another-tab" };
+    if (pending === "unknown") return { kind: "cloud-blocked", reason: "editing-in-another-tab" };
+    return this.currentResult(kind);
+  }
+
+  /**
+   * What the writing tab may hold that the cloud lacks, decided by `decidePendingEdits`. Its `"draft"`
+   * verdict (no writer answer, Device Draft differs from the cloud document) is reported here as
+   * `"unsaved"`, since this tab must not read the cloud as final either way. `"unknown"`: a live writer
+   * stays silent and no draft shows its edits. `null`: the writer says it is clean, or no writer is present
+   * and no draft differs.
+   */
+  private async pendingInAnotherTab(): Promise<"unsaved" | "unknown" | null> {
+    const dependencies = this.dependencies;
+    if (!dependencies) return null;
+    const verdict = await decidePendingEdits({
+      probeWriter: async () => (await dependencies.coordination.probeOtherWriter?.()) ?? NO_OTHER_WRITER,
+      draftDiffers: async () => {
+        const draft = await dependencies.drafts.load(this.deviceDraftKey);
+        return draft !== null && !editorDocumentsEqual(draft.document, this.cloudDocument);
+      },
+    });
+    // A lingering draft and the writer's own "unsaved" both mean this tab must not read the cloud as final.
+    return verdict === "draft" ? "unsaved" : verdict;
+  }
+
+  /** What this tab tells another tab that asks whether it holds edits the cloud lacks; `null` is "cannot say". */
+  private answerUnsavedQuery(): boolean | null {
+    const { ownership, status, cloud } = this.projection;
+    if (ownership.kind !== "writer" && ownership.kind !== "degraded") return null;
+    if (status === "conflict") return true;
+    if (status === "ready") return cloud.dirty;
+    // A refresh or a handoff holds the session in "starting": it still knows it has edits, not that it has none.
+    if (status === "starting" && this.hasBeenReady && cloud.dirty) return true;
+    return null;
   }
 
   private cloudTerminalResult(): StudioOperationResult | null {
@@ -1442,15 +1578,17 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const current =
       !this.projection.cloud.dirty && this.projection.cloud.state === "current";
     if (!terminal && !current) return;
+    // Barriers waiting on another tab or on a head refresh have no other owner: a terminal event settles them
+    // with the waiters.
+    if (terminal) {
+      for (const finish of [...this.confirmingBarriers]) finish(terminal);
+    }
     this.cloudCommitOwedVersion = null;
     const waiters = this.cloudWaiters.splice(0);
     for (const waiter of waiters) {
-      waiter.resolve(
-        terminal ??
-          (waiter.kind === "prepare"
-            ? { kind: "cloud-prepared", revision: this.cloudRevision }
-            : { kind: "cloud-current", revision: this.cloudRevision }),
-      );
+      if (terminal) waiter.resolve(terminal);
+      else if (this.projection.ownership.kind === "writer") waiter.resolve(this.currentResult(waiter.kind));
+      else void this.confirmNoPendingElsewhere(waiter.kind).then(waiter.resolve);
     }
   }
 
@@ -1594,7 +1732,11 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       );
       this.cloudDocument = ownDocument(outcome.document);
       this.payOwedCommit(attempt.documentVersion);
-      const isCurrent = this.documentVersion === attempt.documentVersion;
+      // Edits made while the save was in flight that end up equal to what it saved (an edit and its undo, or
+      // the same value typed again) leave nothing the cloud lacks: compare content, not versions.
+      const isCurrent =
+        this.documentVersion === attempt.documentVersion ||
+        editorDocumentsEqual(this.unified.doc.present, outcome.document);
       if (isCurrent) {
         this.unified = {
           ...this.unified,
@@ -1610,7 +1752,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           },
         };
         this.clearDegradedCommit();
-        if ((await this.removeObsoleteDeviceDraft()) === "stale") return;
+        if ((await this.removeObsoleteDeviceDraft(this.unified.doc.present)) === "stale") return;
       } else {
         this.projection = {
           ...this.projection,
@@ -1621,6 +1763,12 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
             rejectionCode: null,
           },
         };
+        // The working document was last recorded against the previous baseline (an undo back to it removed
+        // the draft while this save was in flight): record it against the one just acknowledged. No cloud save.
+        this.scheduleDeviceDraftWrite();
+        // The save may have moved the cloud to a window the person has since left (an undo back to the
+        // old window cleared the obligation while this save was in flight): that is boundary 4 again.
+        this.commitWindowChange();
       }
       this.publish();
       this.settleCloudWaiters();
@@ -1695,7 +1843,56 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.settleCloudWaiters();
   }
 
-  private async refreshCloudHeadAndConverge(
+  /**
+   * The one live cloud-head refresh (a save-conflict or resume refresh that loads and merges the head), if
+   * any. Its projection (`starting`, a revision-conflict or retrying cloud state) is transient and says
+   * nothing final, so a barrier that meets it waits for `ended`. A newer refresh, ownership loss and close
+   * end the token (they supersede or kill the refresh: its result is discarded), so a fetch that never
+   * settles cannot hold anyone.
+   */
+  private liveHeadRefresh: { ended: Promise<void>; end: () => void } | null = null;
+
+  private endLiveHeadRefresh(): void {
+    const live = this.liveHeadRefresh;
+    this.liveHeadRefresh = null;
+    live?.end();
+  }
+
+  /**
+   * A head refresh belongs to the ownership state it started in: any ownership transition (take-over acquired,
+   * ownership lost, close) calls this. A late result then fails `refreshIsCurrent` and publishes nothing, and
+   * barriers waiting on the token are released to re-evaluate against the new state.
+   */
+  private invalidateHeadRefresh(): void {
+    this.cloudRefreshGeneration += 1;
+    this.endLiveHeadRefresh();
+  }
+
+  private headRefreshInFlight(): boolean {
+    return this.liveHeadRefresh !== null;
+  }
+
+  private refreshCloudHeadAndConverge(
+    request:
+      | { kind: "resume" }
+      | { kind: "revision-conflict"; minimumRevision: number },
+  ): Promise<{
+    revision: number;
+    convergence: "current" | "merged" | "conflict";
+  } | null> {
+    this.endLiveHeadRefresh();
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    const token = { ended, end };
+    this.liveHeadRefresh = token;
+    return this.runCloudHeadRefresh(request).finally(() => {
+      if (this.liveHeadRefresh === token) this.endLiveHeadRefresh();
+    });
+  }
+
+  private async runCloudHeadRefresh(
     request:
       | { kind: "resume" }
       | { kind: "revision-conflict"; minimumRevision: number },
@@ -1809,6 +2006,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       ) {
         this.resumeCloudCheckpoint();
       }
+      if (!this.projection.cloud.dirty) this.dropObsoleteDraft();
       return {
         revision: this.cloudRevision,
         convergence: "current",
@@ -1877,6 +2075,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     // A boundary still owes the cloud a commit that the refresh interrupted: the merged document is
     // what it must now save. Inside a save, the save's own tail does it.
     if (dirty && this.cloudCommitOwedVersion !== null && !this.cloudSaveRunning) this.resumeCloudCheckpoint();
+    // The cloud now holds exactly the working document (a save whose response was lost): its draft is obsolete.
+    if (!dirty) this.dropObsoleteDraft();
     return {
       revision: this.cloudRevision,
       convergence: dirty ? "merged" : "current",
@@ -2048,6 +2248,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.projection = { ...this.projection, status: "ready" };
       this.projectTerminalCloudOutcome(outcome, this.projection.cloud.dirty);
       this.publish();
+      this.settleCloudWaiters();
       return (
         this.cloudTerminalResult() ?? {
           kind: "unavailable",
@@ -2084,6 +2285,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.resetInProgress = false;
     this.publish();
     this.settleCloudWaiters();
+    this.invalidateHeadRefresh();
     return {
       kind: "reset-complete",
       revision: this.cloudRevision,
@@ -2093,6 +2295,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   }
 
   private publish(): void {
+    if (this.projection.status === "ready") this.hasBeenReady = true;
     if (this.playbackDocument !== this.unified.doc.present) {
       this.reconcilePlaybackAfterDocumentChange();
     }
@@ -2939,6 +3142,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.dependencies.runtime.clearTimeout(this.draftWriteTimer);
       this.draftWriteTimer = null;
     }
+    // The refresh in flight (if any) is dead now; barriers waiting on it re-evaluate as a reader.
+    this.invalidateHeadRefresh();
     if (this.projection.status === "closed") return;
     this.projection = {
       ...this.projection,
@@ -2995,6 +3200,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       }
     }) ?? null;
     const participant: StudioCoordinationParticipant = {
+      isCloudDirty: () => this.answerUnsavedQuery(),
       onTakeoverRequested: async () => {
         const priorOwnership = this.projection.ownership;
         if (priorOwnership.kind !== "writer" && priorOwnership.kind !== "degraded") {
@@ -3199,6 +3405,17 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   }
 
   private async takeOver(): Promise<StudioOperationResult> {
+    if (this.takeOverActive()) return { kind: "unavailable", reason: "invalid-state" };
+    const generation = this.sessionGeneration;
+    this.takeOverGeneration = generation;
+    try {
+      return await this.runTakeOver();
+    } finally {
+      if (this.takeOverGeneration === generation) this.takeOverGeneration = null;
+    }
+  }
+
+  private async runTakeOver(): Promise<StudioOperationResult> {
     const dependencies = this.dependencies;
     if (!dependencies || this.projection.ownership.kind !== "reader") {
       return { kind: "unavailable", reason: "invalid-state" };
@@ -3230,8 +3447,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.publish();
       return { kind: "unavailable", reason: "invalid-state" };
     }
+    // Ownership changed: a resume or conflict refresh started as a reader is dead, and so are the barriers
+    // waiting on it (they re-evaluate against this state, then against the reconciled one).
+    this.invalidateHeadRefresh();
+    // Stay in "starting" through acquisition and reconciliation, even when a refresh that began before the
+    // take-over restored "ready" while coordination was awaited.
     this.projection = {
       ...this.projection,
+      status: "starting",
       ownership: { kind: "pending", generation: acquired.generation },
     };
 
@@ -3301,8 +3524,12 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     if (!projection || this.sessionGeneration !== expectedSessionGeneration) {
       return { kind: "unavailable", reason: "invalid-state" };
     }
+    // Local invariant: no refresh admitted at any point of the transition survives the final installation.
+    this.invalidateHeadRefresh();
     this.projection = projection;
     this.publish();
+    // The reconciled projection can be an unresolved conflict (terminal for a barrier that is waiting).
+    this.settleCloudWaiters();
     return {
       kind: "ownership-acquired",
       forced: acquired.forced,
@@ -3311,7 +3538,54 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     };
   }
 
-  private async removeObsoleteDeviceDraft(): Promise<DraftRemovalOutcome> {
+  /**
+   * The cloud holds the working document, so a Device Draft that differs from its base is obsolete, and other
+   * tabs read that difference as unsaved work. Through the draft queue, fire and forget: it compares the
+   * document with the cloud when it runs (removing with ownership fencing when equal, rewriting a draft that
+   * covers edits made meanwhile), and no barrier ever waits on the draft store.
+   */
+  private dropObsoleteDraft(): void {
+    if (
+      !this.dependencies ||
+      !this.deviceDraftAvailable ||
+      (this.projection.ownership.kind !== "writer" && this.projection.ownership.kind !== "degraded")
+    ) {
+      return;
+    }
+    void this.queueDeviceDraftCheckpoint();
+  }
+
+  /**
+   * The one rule for calling the Device Draft gone after a removal resolves: this tab still owns the
+   * generation, the working document is still the one that authorized the removal, and that document still
+   * equals the cloud's (content, not identity: an acknowledgement can move the cloud baseline under the same
+   * document object, which makes it differ from the cloud again and owes a new draft). Otherwise durability
+   * stays as it is, because the draft write queued for the newer state declares it when it lands. A session
+   * whose draft store has failed (`deviceDraftAvailable` false) never declares it.
+   */
+  private declareDraftRemoved(generation: number, authorizing: EditorDocument): void {
+    if (
+      // A store that failed a write stays unusable for this session: a removal that happened to succeed says
+      // nothing about edits made later, which no draft will hold.
+      !this.deviceDraftAvailable ||
+      !this.ownsGeneration(generation) ||
+      this.unified.doc.present !== authorizing ||
+      !editorDocumentsEqual(authorizing, this.cloudDocument)
+    ) {
+      return;
+    }
+    this.projection = {
+      ...this.projection,
+      durability: { device: "durable", protectsNavigation: false },
+    };
+  }
+
+  /**
+   * Removes the Device Draft because `authorizing`, the working document, has become the cloud's. Pass `null`
+   * when the caller is about to replace the working document with the cloud's itself (choosing the cloud
+   * version in a conflict) and will declare durability once it has.
+   */
+  private async removeObsoleteDeviceDraft(authorizing: EditorDocument | null): Promise<DraftRemovalOutcome> {
     const dependencies = this.dependencies;
     const generation = this.projection.ownership.generation;
     if (!dependencies || generation === null) {
@@ -3332,10 +3606,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         this.loseOwnership();
         return "stale";
       }
-      this.projection = {
-        ...this.projection,
-        durability: { device: "durable", protectsNavigation: false },
-      };
+      if (authorizing) this.declareDraftRemoved(generation, authorizing);
       return "removed";
     } catch (error) {
       this.deviceDraftAvailable = false;
@@ -3407,10 +3678,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           this.loseOwnership();
           return "stale";
         } else {
-          this.projection = {
-            ...this.projection,
-            durability: { device: "durable", protectsNavigation: false },
-          };
+          this.declareDraftRemoved(generation, document);
         }
         this.publish();
         return "checkpointed";

@@ -57,7 +57,7 @@ import {
   type EncodedQuietRanges,
 } from "@narriflow/validators";
 import { TopBar, displayedSaveState } from "./top-bar";
-import { UNSAVED_IN_ANOTHER_TAB_COPY, checkpointCloudWithin, saveFailureCopy, type CloudCheckpoint } from "./checkpoint-cloud";
+import { anotherTabCopy, checkpointCloudWithin, saveToastFor, type CloudCheckpoint } from "./checkpoint-cloud";
 import { saveIssueFor, type SaveIssue } from "./save-issue";
 import type { SaveIssueSessionActions } from "./save-issue-panel";
 import { TranscriptPanel } from "./transcript/transcript-panel";
@@ -90,7 +90,7 @@ import {
   useStudioEditingSession,
   useStudioSessionSelector,
 } from "./studio-editing-session-react";
-import { checkpointBeforeLeaving } from "./studio-leave";
+import { checkpointBeforeLeaving, leaveNeedsConfirmation } from "./studio-leave";
 import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
@@ -99,6 +99,7 @@ import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBas
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
 import { DraftRecoveryDialog } from "./draft-recovery-dialog";
+import { LeaveUnsavedDialog } from "./leave-unsaved-dialog";
 import {
   createStudioAccess,
   type StudioAccess,
@@ -699,6 +700,8 @@ interface StudioFields extends StudioState {
   replaceCaptionEmojis: (value: Record<string, CaptionEmojiRef>) => Readonly<Record<string, CaptionEmojiRef>> | undefined;
   /** Saves the document to the cloud now; true once the cloud holds the current revision. */
   checkpointCloud: () => Promise<CloudCheckpoint>;
+  /** No Device Draft can hold the edits (browser storage unavailable): unsaved edits live only in this tab. */
+  deviceDraftDegraded: boolean;
   setBrollUrl: (url: string | null, coalesceKey?: string) => void;
   setBrollPreviewAsset: (asset: StudioBrollPreviewAsset | null) => void;
   /** Breaks the document's coalesce chain without recording an undo step —
@@ -1871,9 +1874,16 @@ export function StudioShell({
     applyHistoryIntent("history.redo");
   }, [applyHistoryIntent]);
 
+  // A degraded owner is never blocked by Take over (it has no such control), so its copy must not offer it.
+  const canTakeOver = ownership.kind !== "degraded";
   const checkpointCloud = useCallback(
-    () => checkpointCloudWithin(() => studioSession.perform({ type: "checkpoint-cloud" })),
-    [studioSession],
+    () =>
+      checkpointCloudWithin(
+        () => studioSession.perform({ type: "checkpoint-cloud" }),
+        undefined,
+        canTakeOver,
+      ),
+    [studioSession, canTakeOver],
   );
   const deviceDraftDegraded = durability.device === "degraded";
 
@@ -1882,28 +1892,46 @@ export function StudioShell({
     if (result.kind === "cloud-current") return;
     toaster.create({
       type: "error",
-      title: "Save paused",
-      description: saveFailureCopy(result, deviceDraftDegraded),
+      ...saveToastFor(result, deviceDraftDegraded, canTakeOver),
     });
-  }, [studioSession, deviceDraftDegraded]);
+  }, [studioSession, deviceDraftDegraded, canTakeOver]);
 
   const leavingRef = useRef(false);
   const [leavingStudio, setLeavingStudio] = useState(false);
+  // Where the person asked to go while their edits are held nowhere (see `leaveNeedsConfirmation`).
+  const [confirmLeaveHref, setConfirmLeaveHref] = useState<string | null>(null);
+  // The retry may land while the dialog is open: nothing is at risk then, so the question goes away and the person stays.
+  const leaveStillRisky = leaveNeedsConfirmation({ cloud, durability });
+  useEffect(() => {
+    if (!leaveStillRisky) setConfirmLeaveHref(null);
+  }, [leaveStillRisky]);
+  const goTo = useCallback(
+    (href: string) => {
+      // The page stays pending until the route changes; the unmount close need not wait again.
+      markLeaving();
+      router.push(href);
+    },
+    [router, markLeaving],
+  );
   const leaveStudio = useCallback(
     async (href: string) => {
       if (leavingRef.current) return;
       leavingRef.current = true;
       setLeavingStudio(true);
+      let decision: "leave" | "confirm";
       try {
-        await checkpointBeforeLeaving(studioSession);
+        decision = await checkpointBeforeLeaving(studioSession);
       } finally {
         leavingRef.current = false;
       }
-      // The page stays pending until the route changes; the unmount close need not wait again.
-      markLeaving();
-      router.push(href);
+      if (decision === "confirm") {
+        setLeavingStudio(false);
+        setConfirmLeaveHref(href);
+        return;
+      }
+      goTo(href);
     },
-    [router, studioSession, markLeaving],
+    [studioSession, goTo],
   );
 
   const handleExport = useCallback(async (options: StudioExportOptions) => {
@@ -1921,7 +1949,10 @@ export function StudioShell({
         type: "prepare-cloud-revision",
       });
       if (prepared.kind === "cloud-blocked" && prepared.reason === "unsaved-in-another-tab") {
-        throw new StudioExportRequestError("export_refused", UNSAVED_IN_ANOTHER_TAB_COPY);
+        throw new StudioExportRequestError("export_refused", anotherTabCopy(prepared.reason, canTakeOver));
+      }
+      if (prepared.kind === "cloud-blocked" && prepared.reason === "editing-in-another-tab") {
+        throw new StudioExportRequestError("export_refused", anotherTabCopy(prepared.reason, canTakeOver));
       }
       if (prepared.kind !== "cloud-prepared") {
         throw new Error("save failed before export");
@@ -1985,6 +2016,7 @@ export function StudioShell({
     clipInfo.id,
     router,
     openUpgrade,
+    canTakeOver,
   ],
   );
 
@@ -2516,7 +2548,7 @@ export function StudioShell({
     setSelectedSegmentId: chooseSegment, setTranscriptSelectionRange, setCaptionPreset, selectCaption, deselectCaption,
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
     selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
-    setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, setBrollUrl, setBrollPreviewAsset, endCoalesce,
+    setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, deviceDraftDegraded, setBrollUrl, setBrollPreviewAsset, endCoalesce,
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,
     reportCompositionPlanStatus, reportCaptionLayers, compositionPlanQaFixture,
@@ -2589,6 +2621,15 @@ export function StudioShell({
       >
         <StudioEditorTree />
         {discardDialog}
+        <LeaveUnsavedDialog
+          open={confirmLeaveHref !== null}
+          onStay={() => setConfirmLeaveHref(null)}
+          onLeave={() => {
+            const href = confirmLeaveHref;
+            setConfirmLeaveHref(null);
+            if (href) goTo(href);
+          }}
+        />
 
         <DraftRecoveryDialog
           open={sessionDraftConflict}
