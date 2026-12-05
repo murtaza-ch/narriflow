@@ -90,10 +90,10 @@ describe("BackgroundPanel", () => {
     expect(isDisabled(button(resetOnly, "data-background-reset"))).toBe(false);
   });
 
-  test("shows the style's own row: Amount for Blur, Color for Color, a URL for Image, nothing for None", () => {
+  test("shows the style's own row: Amount for Blur, Select color for Color, a URL for Image, nothing for None", () => {
     expect(panel()).toContain("Amount");
     const color = panel({ look: { ...DEFAULT_BACKGROUND_LOOK, style: "color", color: "#112233" } });
-    expect(color).toContain(">Color<");
+    expect(color).toContain(">Select color<");
     expect(color).not.toContain("Amount");
     expect(panel({ look: { ...DEFAULT_BACKGROUND_LOOK, style: "image" }, imageUrl: null })).toContain("Background image URL");
     const none = panel({ look: { ...DEFAULT_BACKGROUND_LOOK, style: "none" } });

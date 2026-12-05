@@ -146,7 +146,9 @@ function edit(
   const others = background.scenes.filter((record) => record.aspectRatio !== aspect);
   const next = [...others, ...buildRecords(after, mine, aspect, newId)];
   if (next.length > SCENE_LAYOUT_EDITS_MAX) return "limit";
-  return { ...background, scenes: sortRecords(next) };
+  // The clip's image belongs to its Image scenes: once none is left, nothing shows it, so it goes too.
+  const imageUrl = next.some((record) => record.style === "image") ? background.imageUrl : null;
+  return { imageUrl, scenes: sortRecords(next) };
 }
 
 /** `looks` with `look` on every scene `target` accepts. */

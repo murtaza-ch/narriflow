@@ -1,0 +1,2 @@
+{"revision" : 150, "background" : {"scenes": [], "imageUrl": "https://narriflow-dev.vercel.app/landing/story-chef.webp"}, "layout" : {"scenes": [], "preferences": {"1:1": {"fitCrop": "original", "layouts": ["fill", "fit"]}, "4:5": {"fitCrop": "original", "layouts": ["fill", "fit"]}, "16:9": {"fitCrop": "original", "layouts": ["fill", "fit"]}, "9:16": {"fitCrop": "original", "layouts": ["fill", "fit", "split"]}}}}
+

@@ -1,0 +1,178 @@
+{
+  "name": "07-fill5-applied",
+  "panel": {
+    "texts": [
+      "Background style",
+      "Blur",
+      "Amount",
+      "Adjust settings",
+      "Corner",
+      "Padding",
+      "Apply to all same layout",
+      "Reset all same layout"
+    ],
+    "btns": [
+      {
+        "t": "Blur",
+        "dis": false
+      },
+      {
+        "t": "Apply to all same layout",
+        "dis": true
+      },
+      {
+        "t": "Reset all same layout",
+        "dis": true
+      }
+    ],
+    "sliders": [
+      {
+        "label": "Amount",
+        "v": "30"
+      },
+      {
+        "label": "Corner",
+        "v": "0"
+      },
+      {
+        "label": "Padding",
+        "v": "0"
+      }
+    ]
+  },
+  "display": {
+    "time": [
+      "00:38.60/00:39.32"
+    ],
+    "layout": "Layout: Fit. Change the layout for the selected scene",
+    "sliders": [
+      {
+        "label": "Amount",
+        "min": "0",
+        "max": "100"
+      },
+      {
+        "label": "Corner",
+        "min": "0",
+        "max": "50"
+      },
+      {
+        "label": "Padding",
+        "min": "0",
+        "max": "20"
+      }
+    ],
+    "video": [
+      {
+        "ready": 4,
+        "parents": [
+          {
+            "tag": "VIDEO",
+            "x": 805.8671875,
+            "y": 128,
+            "w": 201.375,
+            "h": 358,
+            "overflow": "clip",
+            "r": "0px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 805.8671875,
+            "y": 128,
+            "w": 201.375,
+            "h": 358,
+            "overflow": "visible",
+            "r": "0px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 805.8671875,
+            "y": 128,
+            "w": 201.375,
+            "h": 358,
+            "overflow": "hidden",
+            "r": "0px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 805.8671875,
+            "y": 128,
+            "w": 201.375,
+            "h": 358,
+            "overflow": "hidden",
+            "r": "2px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 409.1171875,
+            "y": 128,
+            "w": 994.8828125,
+            "h": 358,
+            "overflow": "hidden",
+            "r": "0px",
+            "filter": "none"
+          }
+        ]
+      },
+      {
+        "ready": 4,
+        "parents": [
+          {
+            "tag": "VIDEO",
+            "x": 805.6640625,
+            "y": 250.3125,
+            "w": 201.578125,
+            "h": 113.359375,
+            "overflow": "clip",
+            "r": "0px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 805.8671875,
+            "y": 250.3125,
+            "w": 201.375,
+            "h": 113.359375,
+            "overflow": "hidden",
+            "r": "0px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 805.8671875,
+            "y": 250.3125,
+            "w": 201.375,
+            "h": 113.359375,
+            "overflow": "visible",
+            "r": "0px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 805.8671875,
+            "y": 128,
+            "w": 201.375,
+            "h": 358,
+            "overflow": "hidden",
+            "r": "2px",
+            "filter": "none"
+          },
+          {
+            "tag": "DIV",
+            "x": 409.1171875,
+            "y": 128,
+            "w": 994.8828125,
+            "h": 358,
+            "overflow": "hidden",
+            "r": "0px",
+            "filter": "none"
+          }
+        ]
+      }
+    ]
+  }
+}

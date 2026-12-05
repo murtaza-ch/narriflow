@@ -71,6 +71,17 @@ describe("a scene's look", () => {
     expect(second.scenes.map((record) => record.id)).toEqual(first.scenes.map((record) => record.id));
   });
 
+  test("the clip's image goes once no scene uses Image, and stays while one does", () => {
+    const url = "https://example.com/back.webp";
+    const imageOnA = { ...ok(setLook(defaultStudioBackground(), A, { style: "image" })), imageUrl: url };
+    const both = ok(applyLookToSameLayout(imageOnA, ASPECT, TRACK, A, newId));
+    expect(both.imageUrl).toBe(url);
+    const aBlur = ok(setLook(both, A, { style: "blur" }));
+    expect(aBlur.imageUrl).toBe(url);
+    expect(ok(resetSameLayout(both, ASPECT, TRACK, A, newId))).toEqual({ imageUrl: null, scenes: [] });
+    expect(ok(setLook(imageOnA, A, { style: "blur", paddingPct: 3 })).imageUrl).toBeNull();
+  });
+
   test("a look back at the default drops its record, and the input is not mutated", () => {
     const start = ok(setLook(defaultStudioBackground(), A, { cornerPct: 5 }));
     const snapshot = structuredClone(start);

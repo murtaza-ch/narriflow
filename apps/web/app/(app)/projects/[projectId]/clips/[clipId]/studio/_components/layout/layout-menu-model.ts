@@ -87,6 +87,18 @@ export function layoutSceneAt(scenes: readonly LayoutTrackScene[], timeSec: numb
   return scenes[layoutSceneIndexAt(scenes, timeSec)] ?? null;
 }
 
+/**
+ * How far into a scene a lane click seeks. A paused seek settles on the video frame on screen at that instant, which
+ * starts at or before it, so seeking to a scene's exact start shows the frame before the cut: the previous scene, as
+ * the export draws it. One frame at 20 fps clears that for any proxy at 20 fps or faster.
+ */
+export const LANE_SEEK_INSET_SEC = 0.05;
+
+/** Where a click on a scene in the layout lane seeks: just inside its start, or its middle when it is shorter. */
+export function laneSeekTimeSec(scene: Pick<LayoutTrackScene, "startSec" | "endSec">): number {
+  return Math.min(scene.startSec + LANE_SEEK_INSET_SEC, (scene.startSec + scene.endSec) / 2);
+}
+
 /** Equal tracks draw the same lane and menu, so the Studio need not re-render. */
 export function layoutTrackEqual(left: LayoutTrack | null, right: LayoutTrack | null): boolean {
   if (left === right) return true;

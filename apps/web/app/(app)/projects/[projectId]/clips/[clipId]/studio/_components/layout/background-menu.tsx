@@ -143,7 +143,7 @@ export function BackgroundPanel({
         {look.style === "color" ? (
           <Flex align="center" gap="3" px="2.5" h="44px">
             <Text fontSize="14px" flex="1">
-              Color
+              Select color
             </Text>
             <ColorField
               compact
