@@ -84,8 +84,9 @@ function sharedDigest(read: ReadSource): string {
   return hash.digest("hex");
 }
 
-// One scan per process: 300 templates share it.
+// One scan per process (and per substituted reader): every template shares it.
 let cachedShared: string | null = null;
+const sharedByReader = new WeakMap<ReadSource, string>();
 
 /**
  * What a template's preview is rendered from, hashed: the template as the library adds it (family, variant, category,
@@ -97,7 +98,11 @@ export function motionGraphicPreviewSourceHash(template: GraphicTemplateSpec, re
   const family = findMotionGraphicFamily(template.family);
   if (!family) throw new Error(`${template.id}: family ${template.family} is not in the catalogue`);
   if (!read) cachedShared ??= sharedDigest(readSource);
-  const shared = read ? sharedDigest(read) : cachedShared!;
+  let shared = cachedShared;
+  if (read) {
+    shared = sharedByReader.get(read) ?? sharedDigest(read);
+    sharedByReader.set(read, shared);
+  }
   const hash = createHash("sha256");
   hash.update(JSON.stringify({ version: MOTION_GRAPHIC_PREVIEW_VERSION, template: { family: template.family, variant: template.variant, category: template.category, defaults: template.defaults }, family, shared }));
   hash.update((read ?? readSource)(`packages/motion-graphics/src/families/${template.family}.ts`));

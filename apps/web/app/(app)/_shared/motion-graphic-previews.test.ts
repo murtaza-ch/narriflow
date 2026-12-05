@@ -45,9 +45,13 @@ describe("motion graphic previews", () => {
 
 describe("what makes a preview stale", () => {
   const REPO = join(import.meta.dir, "../../../../..");
-  const read = (path: string) => readFileSync(join(REPO, path), "utf8");
-  /** Every template's hash with one file's contents changed. */
-  const hashesWith = (changed: string) => motionGraphicTemplates.map((template) => motionGraphicPreviewSourceHash(template, (path) => (path === changed ? `${read(path)}\n// changed` : read(path))));
+  const files = new Map<string, string>();
+  const read = (path: string) => files.get(path) ?? files.set(path, readFileSync(join(REPO, path), "utf8")).get(path)!;
+  /** Every template's hash with one file's contents changed. One reader per edit, so the shared scan runs once. */
+  const hashesWith = (changed: string) => {
+    const edited = (path: string) => (path === changed ? `${read(path)}\n// changed` : read(path));
+    return motionGraphicTemplates.map((template) => motionGraphicPreviewSourceHash(template, edited));
+  };
   const current = motionGraphicTemplates.map((template) => motionGraphicPreviewSourceHash(template));
 
   test("the shared sources hold the kit, the build, the scene evaluator, the painter and its measurement, and the framing", () => {
