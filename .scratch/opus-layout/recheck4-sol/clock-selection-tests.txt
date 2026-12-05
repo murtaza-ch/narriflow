@@ -1,9 +1,0 @@
-bun test v1.4.4 (38afee6c8)
-
-.scratch/opus-layout/recheck4-sol/clock-selection.test.tsx:
-(pass) paused input changes, cached objects, hysteresis, null clearing and clock replacement [39.29ms]
-
- 1 pass
- 0 fail
- 16 expect() calls
-Ran 1 test across 1 file. [129.00ms]

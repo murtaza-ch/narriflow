@@ -1,1 +1,0 @@
-import {esc} from './check';import {s,evaluate} from './ui';await esc();console.log(await evaluate(s,`[...document.querySelectorAll('button')].filter(e=>e.getBoundingClientRect().width>0).map(e=>({label:e.getAttribute('aria-label'),title:e.getAttribute('title'),text:e.textContent.slice(0,65)})).filter(e=>e.label||e.title)`));

@@ -1,2 +1,0 @@
-{"revision" : 143, "background" : {"scenes": [{"id": "890c0a18-7510-47f5-ae38-6a69ba2fa1dc", "blur": 30, "color": "#992E2E", "style": "color", "endSec": 38.61, "startSec": 34.873, "cornerPct": 0, "paddingPct": 0, "aspectRatio": "9:16"}], "imageUrl": null}, "layout" : {"scenes": [], "preferences": {"1:1": {"fitCrop": "original", "layouts": ["fill", "fit"]}, "4:5": {"fitCrop": "original", "layouts": ["fill", "fit"]}, "16:9": {"fitCrop": "original", "layouts": ["fill", "fit"]}, "9:16": {"fitCrop": "original", "layouts": ["fill", "fit", "split"]}}}}
-

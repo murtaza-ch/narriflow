@@ -1,1 +1,0 @@
-import {s,evaluate,text,sleep} from './ui';console.log(await evaluate(s,`[...document.querySelectorAll('button')].filter(e=>/Outline|Template|Shadow/.test((e.getAttribute('aria-label')||'')+e.textContent)).map(e=>({tag:e.tagName,text:e.textContent,aria:e.getAttribute('aria-label'),html:e.outerHTML.slice(0,900)}))`));
