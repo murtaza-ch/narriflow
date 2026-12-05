@@ -140,10 +140,10 @@ export function BRollPanel() {
     if (query.trim()) void runSearch(query);
   }, [query, runSearch]);
 
-  // Dispatches through the editor document reducer (undoable, autosaved in
-  // the background) instead of PATCHing directly — the applied URL is
-  // validated server-side (assertPublicHttpUrl) when the autosave PUT lands;
-  // a rejection surfaces via the shell's general autosave error toast.
+  // Dispatches through the editor document reducer (undoable, saved with the
+  // document) instead of PATCHing directly — the applied URL is validated
+  // server-side (assertPublicHttpUrl) when the save PUT lands (on leave,
+  // export or Save); a rejection surfaces via the shell's save error toast.
   const apply = useCallback(
     (result: BrollResult | null) => {
       setError(null);

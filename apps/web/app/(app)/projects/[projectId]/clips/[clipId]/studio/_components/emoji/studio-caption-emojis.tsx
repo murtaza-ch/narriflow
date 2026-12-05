@@ -17,9 +17,6 @@ import { useCaptionEmojiEditor, type CaptionEmojiEditor, type CaptionEmojiSource
 // `StudioCaptionEmojiLines`; the Emojis panel mounts from `tool-panels/emojis-panel.tsx`, so its
 // code stays in the panel's lazy chunk. The controls themselves take plain props.
 
-/** The suggest route tags the saved document: unsaved edits are saved first, waiting at most this long. */
-const SAVE_BEFORE_SUGGEST_MS = 6000;
-
 // The word model changes only with the transcript, cuts or censor masks; one entry serves every surface.
 let modelCache: { slice: unknown; censor: unknown; map: EditedTimeMap; model: CaptionEmojiWords } | null = null;
 
@@ -57,17 +54,7 @@ export function useStudioCaptionEmojiEditor(): CaptionEmojiEditor {
   const studioApi = useStudioApi();
   // The route tags the saved document, so its Word Keys must match the words on screen: a save that
   // cannot finish in time stops the run (the section says so and offers a retry).
-  const save = useCallback(async () => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), SAVE_BEFORE_SUGGEST_MS);
-    });
-    try {
-      return await Promise.race([checkpointCloud(), timedOut]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }, [checkpointCloud]);
+  const save = useCallback(async () => (await checkpointCloud()).ok, [checkpointCloud]);
   const suggest = useCallback(
     async (density: CaptionEmojiDensity) => {
       const api = requireStudioApi(studioApi);

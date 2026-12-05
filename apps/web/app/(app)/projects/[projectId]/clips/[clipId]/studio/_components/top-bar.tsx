@@ -9,7 +9,6 @@ import {
   Cloud,
   CloudOff,
   CircleAlert,
-  HardDrive,
   Keyboard,
   Lock,
   Redo2,
@@ -102,20 +101,32 @@ function SaveStatus({ icon, label, tone = "muted" }: { icon: React.ReactNode; la
 }
 
 /**
- * Ambient autosave indicator: an icon plus micro-copy. Failures additionally
- * surface as an error toast from the shell. 'blocked' is a distinct,
- * non-retryable state (a 409/422 that only clears on reload) — it gets its own
- * copy rather than falling back to the generic "Save failed" so the user knows
- * retrying won't help.
+ * Without a Device Draft the cloud is the only safety, and the header says so while nothing is unsaved.
+ * Unsaved edits are never masked: they keep "Unsaved changes" and the Save button, which is how they get safe.
  */
-function AutosaveIndicator({
+export function displayedSaveState(saveState: StudioSaveState, safetyDegraded: boolean): StudioSaveState {
+  return safetyDegraded && (saveState === "idle" || saveState === "readonly") ? "degraded" : saveState;
+}
+
+/**
+ * The save status: an icon plus micro-copy. Edits live on this device until a boundary commits them
+ * (leaving, exporting, a window trim, or Save), so unsaved edits say so and offer the Save button.
+ * Failures additionally surface as an error toast from the shell. 'blocked' is a distinct,
+ * non-retryable state (a 409/422 that only clears on reload) — it gets its own copy rather than
+ * falling back to the generic "Save failed" so the user knows retrying won't help.
+ */
+export function SaveIndicator({
   saveState,
   isDocDirty,
+  isMac,
+  onSave,
   saveIssue,
   issueActions,
 }: {
   saveState: StudioSaveState;
   isDocDirty: boolean;
+  isMac: boolean;
+  onSave: () => void;
   saveIssue?: SaveIssue | null;
   issueActions?: SaveIssueActions;
 }) {
@@ -123,14 +134,11 @@ function AutosaveIndicator({
     return <SaveStatus icon={<Spinner size="xs" />} label="Saving…" />;
   }
 
-  // Live-QA finding 2026-08-06: 'idle' alone is NOT proof the document is
-  // saved — a failed save times back to idle after 4s with the retry still
-  // pending, and the debounce window before the first PUT is also 'idle'.
-  // Claiming "Saved" while dirty is a silent-data-loss message; consult the
-  // dirty flag and say so honestly instead.
+  // 'idle' alone is NOT proof the document is saved: claiming "Saved" while dirty is a
+  // silent-data-loss message, so the dirty flag decides.
   const isBlocked = saveState === "blocked";
   const isError = saveState === "error" || isBlocked;
-  const idleButDirty = !isError && isDocDirty;
+  const unsaved = saveState === "local" || (!isError && isDocDirty);
   const status = isBlocked ? (
     <SaveStatus icon={<CircleAlert size={14} />} label="Save needs attention" tone="danger" />
   ) : saveState === "degraded" ? (
@@ -139,12 +147,31 @@ function AutosaveIndicator({
     <SaveStatus icon={<Lock size={13} />} label="Read-only tab" />
   ) : saveState === "offline" ? (
     <SaveStatus icon={<CloudOff size={14} />} label="Saved offline" tone="accent" />
-  ) : saveState === "local" ? (
-    <SaveStatus icon={<HardDrive size={14} />} label="Saved on this device" tone="accent" />
   ) : isError ? (
     <SaveStatus icon={<CircleAlert size={14} />} label="Save failed" tone="danger" />
-  ) : idleButDirty ? (
-    <SaveStatus icon={<Box boxSize="6px" borderRadius="full" bg="currentColor" />} label="Unsaved changes…" />
+  ) : unsaved ? (
+    <Flex align="center" gap="1.5" title={`Kept on this device. Saves when you leave, export, or press ${isMac ? "⌘S" : "Ctrl+S"}`}>
+      <SaveStatus icon={<Box boxSize="6px" borderRadius="full" bg="currentColor" />} label="Unsaved changes" />
+      <Flex
+        as="button"
+        align="center"
+        h="26px"
+        px="2.5"
+        borderRadius="8px"
+        bg="studio.subtle"
+        border="none"
+        color="studio.fg"
+        fontSize="12.5px"
+        fontWeight="500"
+        cursor="pointer"
+        transition="background 120ms ease"
+        _hover={{ bg: "studio.raised" }}
+        _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
+        onClick={onSave}
+      >
+        Save
+      </Flex>
+    </Flex>
   ) : (
     <SaveStatus icon={<Check size={14} strokeWidth={2.5} />} label="Saved" />
   );
@@ -285,13 +312,15 @@ export function TopBar() {
     canReset,
     saveState,
     isDocDirty,
+    handleSave,
     editingElsewhere,
     handleTakeOverEditing,
     saveIssue,
     saveIssueActions,
     leaveStudio,
     leavingStudio,
-  } = useStudio("clipInfo", "canUndo", "canRedo", "showShortcuts", "setShowShortcuts", "handleUndo", "handleRedo", "handleReset", "resetState", "canReset", "saveState", "isDocDirty", "editingElsewhere", "handleTakeOverEditing", "saveIssue", "saveIssueActions", "leaveStudio", "leavingStudio");
+    checkpointCloud,
+  } = useStudio("clipInfo", "canUndo", "canRedo", "showShortcuts", "setShowShortcuts", "handleUndo", "handleRedo", "handleReset", "resetState", "canReset", "saveState", "isDocDirty", "handleSave", "editingElsewhere", "handleTakeOverEditing", "saveIssue", "saveIssueActions", "leaveStudio", "leavingStudio", "checkpointCloud");
   const isMac = useIsMac();
   const { openUpgrade } = useUpgrade();
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -355,6 +384,7 @@ export function TopBar() {
           title={clipInfo.clipTitle}
           fallbackTitle={clipInfo.title}
           surface="studio"
+          beforeServerRead={checkpointCloud}
           onDuplicated={(clip) =>
             leaveStudio(`/projects/${clip.projectId}/clips/${clip.id}/studio`)
           }
@@ -388,9 +418,11 @@ export function TopBar() {
         {editingElsewhere ? (
           <EditingElsewhereNotice onTakeOver={handleTakeOverEditing} />
         ) : (
-          <AutosaveIndicator
+          <SaveIndicator
             saveState={saveState}
             isDocDirty={isDocDirty}
+            isMac={isMac}
+            onSave={handleSave}
             saveIssue={saveIssue}
             issueActions={{
               ...saveIssueActions,

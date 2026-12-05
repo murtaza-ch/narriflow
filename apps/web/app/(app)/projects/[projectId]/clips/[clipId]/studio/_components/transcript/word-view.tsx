@@ -140,7 +140,8 @@ export function WordView({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | 
     captionPreset,
     editorDocument,
     leaveStudio,
-  } = useStudio("utterances", "seekTo", "clipStartSec", "editedTimeMap", "playbackClock", "deletedRanges", "deleteSourceRange", "revertDeletedRange", "clipInfo", "setTranscriptSelectionRange", "insertSceneBlock", "baseEditedToComposite", "compositeToBaseEdited", "sceneWriteCapabilities", "sceneFonts", "upgradePrompts", "captionPreset", "editorDocument", "leaveStudio");
+    checkpointCloud,
+  } = useStudio("utterances", "seekTo", "clipStartSec", "editedTimeMap", "playbackClock", "deletedRanges", "deleteSourceRange", "revertDeletedRange", "clipInfo", "setTranscriptSelectionRange", "insertSceneBlock", "baseEditedToComposite", "compositeToBaseEdited", "sceneWriteCapabilities", "sceneFonts", "upgradePrompts", "captionPreset", "editorDocument", "leaveStudio", "checkpointCloud");
   // The spoken word follows the clip's caption style, so it reads like the captions on the video.
   const highlight = useMemo(() => transcriptHighlight(captionPreset), [captionPreset]);
   const { openUpgrade } = useUpgrade();
@@ -378,6 +379,19 @@ export function WordView({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | 
     try {
       const api = requireStudioApi(studioApi);
       if (!selectionClipIntent) throw new Error("Select a Workspace to continue.");
+      // The server builds the new clip's look (captions, edits, B-roll) from this clip's saved document,
+      // and edits otherwise wait on this device until a boundary saves them.
+      const saved = await checkpointCloud();
+      if (!saved.ok) {
+        toaster.create({
+          type: "error",
+          title: "Could not create clip",
+          description:
+            saved.message ??
+            "Your latest edits could not be saved yet, so the new clip would miss them. Try again in a moment.",
+        });
+        return;
+      }
       let payload: unknown;
       try {
         payload = await createClipFromStudioSelection(api, selectionClipIntent, {
@@ -420,7 +434,7 @@ export function WordView({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | 
       creatingClipRef.current = false;
       setCreatingClip(false);
     }
-  }, [clipInfo.projectId, clipInfo.id, dismissSelection, leaveStudio, studioApi, selectionClipIntent]);
+  }, [clipInfo.projectId, clipInfo.id, dismissSelection, leaveStudio, studioApi, selectionClipIntent, checkpointCloud]);
 
   // ⌫ deletes the transcript selection, and ⇧⌘C (⇧Ctrl+C on Windows/Linux)
   // creates a clip from it, ONLY when a selection is active — otherwise

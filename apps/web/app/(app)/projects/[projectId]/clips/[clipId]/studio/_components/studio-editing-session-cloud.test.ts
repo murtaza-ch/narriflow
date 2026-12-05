@@ -913,7 +913,7 @@ test("retry-cloud-save after a rejection makes one attempt per call", async () =
   await waitForSnapshot(session, (next) => next.cloud.state === "current");
 });
 
-test("removing dangling B-roll placements lets the next autosave succeed", async () => {
+test("removing dangling B-roll placements lets the next explicit save succeed", async () => {
   const runtime = new ManualRuntime();
   const cloud = new ControlledCloud(3, makeDocument());
   const session = await makeSession(cloud, runtime);
@@ -939,7 +939,7 @@ test("removing dangling B-roll placements lets the next autosave succeed", async
     action: { type: "setBrollUrl", brollUrl: "https://cdn.example.com/a.mp4" },
   });
   session.dispatch({ type: "document.edit", action: withBroll([placement]) });
-  runtime.advance(5_000);
+  void session.perform({ type: "checkpoint-cloud" });
   await waitUntil(() => cloud.saves.length === 1);
   cloud.respond(0, {
     kind: "rejected",
@@ -952,10 +952,14 @@ test("removing dangling B-roll placements lets the next autosave succeed", async
     placementIds: [placementId],
   });
 
-  // What the "Remove it" action dispatches: an ordinary edit, so autosave resumes.
+  // What the "Remove it" action dispatches: an ordinary edit. It clears the stopped state and waits
+  // on this device until a boundary (here an explicit save) commits it.
   session.dispatch({ type: "document.edit", action: withBroll([]) });
   expect(session.getSnapshot().cloud.state).toBe("pending");
-  runtime.advance(5_000);
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  void session.perform({ type: "checkpoint-cloud" });
   await waitUntil(() => cloud.saves.length === 2);
   expect(cloud.saves[1]?.document.studioEdits.visualBroll).toEqual([]);
   cloud.acknowledge(1, 4);
@@ -1087,7 +1091,12 @@ test("refreshes and converges a newer cloud head before bfcache editing resumes"
     history: { canUndo: false, canRedo: false },
     cloud: { revision: 4, dirty: true },
   });
-  runtime.advance(1_500);
+  // A merge that leaves the document dirty starts no save on its own.
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
+  void session.perform({ type: "checkpoint-cloud" });
   await waitUntil(() => cloud.saves.length === 1);
   expect(cloud.saves[0]).toMatchObject({
     baseRevision: 4,
@@ -1396,49 +1405,699 @@ test("uses jittered exponential retry delays capped at thirty seconds", async ()
   await waitUntil(() => cloud.saves.length === delays.length + 1);
 });
 
-test("autosaves the latest document after a quiet debounce", async () => {
+const brollEdit = (name: string) =>
+  ({
+    type: "document.edit",
+    action: { type: "setBrollUrl", brollUrl: `https://cdn.example.com/${name}.mp4` },
+  }) as const;
+
+test("ordinary edits, undo and redo never save: ten idle minutes make no request", async () => {
   const runtime = new ManualRuntime();
   const cloud = new ControlledCloud(3, makeDocument());
   const session = await makeSession(cloud, runtime);
-  session.dispatch({
-    type: "document.edit",
-    action: { type: "setBrollUrl", brollUrl: "https://cdn.example.com/a.mp4" },
-  });
-  runtime.advance(1_000);
-  session.dispatch({
-    type: "document.edit",
-    action: { type: "setBrollUrl", brollUrl: "https://cdn.example.com/b.mp4" },
-  });
-  runtime.advance(1_499);
+  for (let index = 0; index < 20; index += 1) {
+    session.dispatch(brollEdit(`edit-${index}`));
+    runtime.advance(1_000);
+  }
+  session.dispatch({ type: "history.undo" });
+  session.dispatch({ type: "history.redo" });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
   await Promise.resolve();
   expect(cloud.saves).toHaveLength(0);
-  runtime.advance(1);
-  await waitUntil(() => cloud.saves.length === 1);
-  expect(cloud.saves[0]?.document.brollUrl).toBe(
-    "https://cdn.example.com/b.mp4",
-  );
+  expect(cloud.keepalives).toHaveLength(0);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
+  expect(session.getSnapshot().document.brollUrl).toBe("https://cdn.example.com/edit-19.mp4");
 });
 
-test("forces a cloud checkpoint after five seconds of continuous edits", async () => {
+test("checkpoint-cloud saves exactly once and reports the cloud current", async () => {
   const runtime = new ManualRuntime();
   const cloud = new ControlledCloud(3, makeDocument());
   const session = await makeSession(cloud, runtime);
-  for (const suffix of ["a", "b", "c", "d", "e"]) {
-    session.dispatch({
-      type: "document.edit",
-      action: {
-        type: "setBrollUrl",
-        brollUrl: `https://cdn.example.com/${suffix}.mp4`,
-      },
-    });
-    if (suffix !== "e") runtime.advance(1_000);
-  }
-  runtime.advance(999);
+  for (let index = 0; index < 5; index += 1) session.dispatch(brollEdit(`edit-${index}`));
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  expect(cloud.saves[0]).toMatchObject({
+    baseRevision: 3,
+    document: { brollUrl: "https://cdn.example.com/edit-4.mp4" },
+  });
+  cloud.acknowledge(0, 4);
+  expect(await checkpoint).toEqual({ kind: "cloud-current", revision: 4 });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "current", dirty: false });
+});
+
+test("prepare-cloud-revision on a dirty document saves exactly once", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud);
+  session.dispatch(brollEdit("a"));
+  const prepared = session.perform({ type: "prepare-cloud-revision" });
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.acknowledge(0, 4);
+  expect(await prepared).toEqual({ kind: "cloud-prepared", revision: 4 });
+  expect(cloud.saves).toHaveLength(1);
+});
+
+test("an edit during a commit a boundary is waiting on saves again: two saves, then current", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud);
+  session.dispatch(brollEdit("a"));
+  const waiter = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  session.dispatch(brollEdit("b"));
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({
+    baseRevision: 4,
+    document: { brollUrl: "https://cdn.example.com/b.mp4" },
+  });
+  cloud.acknowledge(1, 5);
+  expect(await waiter).toEqual({ kind: "cloud-current", revision: 5 });
+  expect(cloud.saves).toHaveLength(2);
+});
+
+const trimTo = (startSec: number, endSec: number) =>
+  ({ type: "trim", startSec, endSec, transcriptSlice: [], segments: [] }) as const;
+
+test("a trim that changes the window commits at once; an edit during that commit does not chain another save", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  expect(await session.perform(trimTo(12, 38))).toEqual({ kind: "trimmed" });
+  await waitUntil(() => cloud.saves.length === 1);
+  expect(cloud.saves[0]).toMatchObject({ baseRevision: 3, document: { clipStartSec: 12, clipEndSec: 38 } });
+
+  // No waiter is left on this commit, so a later edit only makes the document dirty again.
+  session.dispatch(brollEdit("during"));
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4);
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true, revision: 4 });
+});
+
+test("a trim that keeps the window the cloud holds does not commit", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  // 10.0004 and 40 rounds to the cloud's 10.000:40.000 window, yet it is a different document.
+  expect(await session.perform(trimTo(10.0004, 40))).toEqual({ kind: "trimmed" });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(session.getSnapshot().document.clipStartSec).toBe(10.0004);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("a commit a window trim owes survives a revision conflict that merges cleanly", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  const remote = makeDocument();
+  remote.captionPreset = { ...remote.captionPreset, fontSize: 48 };
+  cloud.setHead(4, remote);
+  cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({
+    baseRevision: 4,
+    document: { clipStartSec: 12, clipEndSec: 38, captionPreset: { fontSize: 48 } },
+  });
+});
+
+test("unmount while dirty saves once; page hide while dirty sends one keepalive and no save", async () => {
+  const unmounting = new ControlledCloud(3, makeDocument());
+  const unmounted = await makeSession(unmounting);
+  unmounted.dispatch(brollEdit("a"));
+  const closing = unmounted.perform({ type: "close", reason: "unmount" });
+  await waitUntil(() => unmounting.saves.length === 1);
+  unmounting.acknowledge(0, 4);
+  await closing;
+  expect(unmounting.saves).toHaveLength(1);
+  expect(unmounting.keepalives).toHaveLength(0);
+
+  const hiding = new ControlledCloud(3, makeDocument());
+  const hidden = await makeSession(hiding);
+  hidden.dispatch(brollEdit("a"));
+  await hidden.perform({ type: "close", reason: "pagehide" });
+  expect(hiding.keepalives).toHaveLength(1);
+  expect(hiding.saves).toHaveLength(0);
+});
+
+test("a recovered dirty Device Draft waits on this device at session start", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => recoveredDraft(),
+    write: async () => "written",
+    remove: async () => "removed",
+  });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(session.getSnapshot().document.brollUrl).toBe("https://cdn.example.com/recovered.mp4");
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("taking over with a dirty Device Draft does not save by itself", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "reader", {
+    load: async () => recoveredDraft(),
+    write: async () => "written",
+    remove: async () => "removed",
+  });
+  expect(session.getSnapshot().ownership.kind).toBe("reader");
+  expect(await session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("choosing the device version after a conflict does not save by itself", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  session.dispatch(brollEdit("device"));
+  cloud.setHead(4, makeDocument("https://cdn.example.com/cloud.mp4"));
+  const blocked = session.perform({ type: "checkpoint-cloud" });
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+  expect(await blocked).toEqual({ kind: "cloud-blocked", reason: "unresolved-conflict" });
+  await session.perform({ type: "resolve-conflict", choice: "device" });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true, revision: 4 });
+});
+
+test("coming back online with edits no boundary asked to save does not save them", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  session.dispatch(brollEdit("a"));
+  runtime.setOnline(false);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "offline", dirty: true });
+  runtime.setOnline(true);
+  runtime.advance(10 * 60_000);
   await Promise.resolve();
   expect(cloud.saves).toHaveLength(0);
-  runtime.advance(2);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true });
+});
+
+test("a requested commit that failed transiently still retries after going offline and back online", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  session.dispatch(brollEdit("a"));
+  const checkpoint = session.perform({ type: "checkpoint-cloud" });
   await waitUntil(() => cloud.saves.length === 1);
-  expect(cloud.saves[0]?.document.brollUrl).toBe(
-    "https://cdn.example.com/e.mp4",
-  );
+  cloud.respond(0, { kind: "transient", reason: "server" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "retrying");
+  runtime.setOnline(false);
+  expect(session.getSnapshot().cloud.state).toBe("offline");
+  runtime.setOnline(true);
+  await waitUntil(() => cloud.saves.length === 2);
+  cloud.acknowledge(1, 4);
+  expect(await checkpoint).toEqual({ kind: "cloud-current", revision: 4 });
+});
+
+function recoveredDraft(): StudioDraftRecord {
+  return {
+    formatVersion: 1,
+    key: "user:project:clip",
+    userId: "user",
+    projectId: "project",
+    clipId: "clip",
+    baseRevision: 3,
+    baseDocument: makeDocument(),
+    document: makeDocument("https://cdn.example.com/recovered.mp4"),
+    updatedAt: 90,
+    writerId: "prior-writer",
+    ownershipGeneration: 1,
+  };
+}
+
+test("a newer window trim made while an older trim's save retries is still committed", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.respond(0, { kind: "transient", reason: "server" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "retrying");
+
+  // The newer trim wakes the retry, which still carries the older window it was built with.
+  await session.perform(trimTo(14, 36));
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({ document: { clipStartSec: 12, clipEndSec: 38 } });
+  cloud.acknowledge(1, 4);
+
+  // That save paid only the older trim, so the newer window is committed next.
+  await waitUntil(() => cloud.saves.length === 3);
+  expect(cloud.saves[2]).toMatchObject({ baseRevision: 4, document: { clipStartSec: 14, clipEndSec: 36 } });
+  cloud.acknowledge(2, 5);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "current");
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(3);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "current", dirty: false, revision: 5 });
+});
+
+test("an ordinary edit while a trim commit's Device Draft cleanup runs does not save", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  let releaseRemove: (() => void) | undefined;
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async () => "written",
+    remove: () =>
+      new Promise((resolve) => {
+        releaseRemove = () => resolve("removed");
+      }),
+  });
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => releaseRemove !== undefined);
+
+  session.dispatch(brollEdit("ordinary"));
+  releaseRemove?.();
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4 && snapshot.cloud.state === "pending");
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true, revision: 4 });
+});
+
+test("coming back online resumes an owed trim commit without owing an ordinary edit made since", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.respond(0, { kind: "transient", reason: "server" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "retrying");
+  session.dispatch(brollEdit("ordinary"));
+  runtime.setOnline(false);
+  runtime.setOnline(true);
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({ document: { clipStartSec: 12, clipEndSec: 38, brollUrl: null } });
+  cloud.acknowledge(1, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4);
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(2);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true, revision: 4 });
+});
+
+test("a boundary queued during a save does not save past a blocked outcome", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  await session.perform(trimTo(14, 36));
+  cloud.respond(0, { kind: "authentication-lost" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "authentication-lost");
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud.state).toBe("authentication-lost");
+});
+
+test("a boundary queued during a save that the save already paid does not save a later ordinary edit", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  let releaseRemove: (() => void) | undefined;
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async () => "written",
+    remove: () =>
+      new Promise((resolve) => {
+        releaseRemove = () => resolve("removed");
+      }),
+  });
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  // The same trim again while the first is saving queues a boundary for a document the save already carries.
+  await session.perform(trimTo(12, 38));
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => releaseRemove !== undefined || cloud.saves.length > 1);
+  expect(cloud.saves).toHaveLength(1);
+  expect(releaseRemove).toBeDefined();
+  session.dispatch(brollEdit("ordinary"));
+  releaseRemove?.();
+  runtime.advance(10 * 60_000);
+  // Let any save the cleanup could start reach the transport before counting.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const saves = cloud.saves.map((save) => save.document.brollUrl);
+  expect(saves).not.toContain("https://cdn.example.com/ordinary.mp4");
+  expect(session.getSnapshot().cloud).toMatchObject({ dirty: true });
+});
+
+test("a late transient failure after undo back to the saved version does not retry with later ordinary edits", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  // Undo returns to the saved document, which pays nothing and owes nothing; then an ordinary edit.
+  session.dispatch({ type: "history.undo" });
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "current", dirty: false });
+  session.dispatch(brollEdit("ordinary"));
+  cloud.respond(0, { kind: "transient", reason: "server" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "pending");
+  runtime.advance(10 * 60_000);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(cloud.saves).toHaveLength(1);
+  expect(session.getSnapshot().cloud).toMatchObject({ state: "pending", dirty: true, revision: 3 });
+});
+
+test("an owed commit whose retry fired during an unchanged resume refresh still completes", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  session.dispatch(brollEdit("a"));
+  const prepared = session.perform({ type: "prepare-cloud-revision" });
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.respond(0, { kind: "transient", reason: "server" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "retrying");
+
+  const head = cloud.deferHeadLoad();
+  const resume = session.perform({ type: "resume" });
+  // The retry fires while the refresh holds the session in "starting", so it cannot save yet.
+  runtime.advance(60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+  head.resolve({ revision: 3, document: makeDocument() });
+  await resume;
+
+  await waitUntil(() => cloud.saves.length === 2);
+  cloud.acknowledge(1, 4);
+  expect(await prepared).toEqual({ kind: "cloud-prepared", revision: 4 });
+});
+
+test("an owed commit retried after a changed-head resume saves the merged document on the new revision", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  session.dispatch(brollEdit("a"));
+  const prepared = session.perform({ type: "prepare-cloud-revision" });
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.respond(0, { kind: "transient", reason: "server" });
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "retrying");
+
+  // Another writer changes a disjoint field before the retry fires.
+  const remote = makeDocument();
+  remote.captionPreset = { ...remote.captionPreset, fontSize: 42 };
+  cloud.setHead(4, remote);
+  await session.perform({ type: "resume" });
+
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({
+    baseRevision: 4,
+    document: { captionPreset: { fontSize: 42 } },
+  });
+  expect(cloud.saves[1]?.document).toEqual({
+    ...cloud.saves[0]!.document,
+    captionPreset: remote.captionPreset,
+  });
+  cloud.acknowledge(1, 5);
+  expect(await prepared).toEqual({ kind: "cloud-prepared", revision: 5 });
+  runtime.advance(15 * 60_000);
+  expect(cloud.saves).toHaveLength(2);
+});
+
+test("a revision conflict for a save that a resume already overtook converges on the adopted head", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  session.dispatch(brollEdit("a"));
+  const prepared = session.perform({ type: "prepare-cloud-revision" });
+  await waitUntil(() => cloud.saves.length === 1);
+
+  // While the base-3 save is in flight, another writer reaches revision 4 and a resume adopts it.
+  const remote = makeDocument();
+  remote.captionPreset = { ...remote.captionPreset, fontSize: 42 };
+  cloud.setHead(4, remote);
+  await session.perform({ type: "resume" });
+  expect(cloud.saves).toHaveLength(1);
+
+  cloud.respond(0, { kind: "revision-conflict", currentRevision: 4 });
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({
+    baseRevision: 4,
+    document: { captionPreset: { fontSize: 42 } },
+  });
+  expect(cloud.saves[1]?.document).toEqual({
+    ...cloud.saves[0]!.document,
+    captionPreset: remote.captionPreset,
+  });
+  cloud.acknowledge(1, 5);
+  expect(await prepared).toEqual({ kind: "cloud-prepared", revision: 5 });
+  runtime.advance(15 * 60_000);
+  expect(cloud.saves).toHaveLength(2);
+});
+
+// Fable fixes (2026-12-05)
+
+const blockedStorage: StudioSessionDependencies["drafts"] = {
+  load: async () => {
+    throw new Error("storage blocked");
+  },
+  write: async () => "written",
+  remove: async () => "removed",
+};
+
+test("without a Device Draft, edits owe a cloud commit 5 s after the last one", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", blockedStorage);
+  expect(session.getSnapshot().durability.device).toBe("degraded");
+  for (let index = 0; index < 20; index += 1) {
+    session.dispatch(brollEdit(`edit-${index}`));
+    runtime.advance(500);
+  }
+  // 10 s of edits: the trailing window keeps sliding, so nothing is saved yet.
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+  runtime.advance(4_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+  runtime.advance(1_000);
+  await waitUntil(() => cloud.saves.length === 1);
+  expect(cloud.saves[0]?.document.brollUrl).toBe("https://cdn.example.com/edit-19.mp4");
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "current");
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+});
+
+test("without a Device Draft, nonstop editing is still saved within 30 s of the first unsaved edit", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", blockedStorage);
+  for (let second = 0; second < 29; second += 1) {
+    session.dispatch(brollEdit(`edit-${second}`));
+    runtime.advance(1_000);
+  }
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+  session.dispatch(brollEdit("edit-29"));
+  runtime.advance(1_000);
+  await waitUntil(() => cloud.saves.length === 1);
+  expect(cloud.saves[0]?.document.brollUrl).toMatch(/edit-(29|30)\.mp4$/);
+  // Edits keep coming during the save: the next window starts from the first one after it.
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 4);
+  expect(cloud.saves).toHaveLength(1);
+});
+
+test("a Device Draft that fails while editing starts the same cloud commit timer", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async () => {
+      throw new Error("quota exceeded");
+    },
+    remove: async () => "removed",
+  });
+  session.dispatch(brollEdit("a"));
+  runtime.advance(100);
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "degraded");
+  expect(cloud.saves).toHaveLength(0);
+  runtime.advance(5_000);
+  await waitUntil(() => cloud.saves.length === 1);
+});
+
+test("the degraded-draft timer stops when the edits are undone, and on page hide", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", blockedStorage);
+  session.dispatch(brollEdit("a"));
+  session.dispatch({ type: "history.undo" });
+  runtime.advance(60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+
+  session.dispatch(brollEdit("b"));
+  await session.perform({ type: "close", reason: "pagehide" });
+  runtime.advance(60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+  expect(cloud.keepalives).toHaveLength(1);
+});
+
+test("with a healthy Device Draft no timer commits, however long the edits wait", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  for (let index = 0; index < 20; index += 1) {
+    session.dispatch(brollEdit(`edit-${index}`));
+    runtime.advance(500);
+  }
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("a reader whose writer tab holds unsaved edits blocks the barrier", async () => {
+  let stored: StudioDraftRecord | null = null;
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", {
+    load: async () => stored,
+    write: async () => "written",
+    remove: async () => "removed",
+  });
+  // The writer tab saves a draft after this tab opened.
+  stored = recoveredDraft();
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "unsaved-in-another-tab",
+  });
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({
+    kind: "cloud-blocked",
+    reason: "unsaved-in-another-tab",
+  });
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("a reader prepares when the stored draft equals the cloud document or none exists", async () => {
+  let stored: StudioDraftRecord | null = null;
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, new ManualRuntime(), "reader", {
+    load: async () => stored,
+    write: async () => "written",
+    remove: async () => "removed",
+  });
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+  stored = { ...recoveredDraft(), document: makeDocument() };
+  expect(await session.perform({ type: "prepare-cloud-revision" })).toEqual({ kind: "cloud-prepared", revision: 3 });
+  expect(await session.perform({ type: "checkpoint-cloud" })).toEqual({ kind: "cloud-current", revision: 3 });
+});
+
+test("undoing a window trim after it was saved commits the restored window", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "current" && snapshot.cloud.revision === 4);
+
+  session.dispatch({ type: "history.undo" });
+  expect(session.getSnapshot().document).toMatchObject({ clipStartSec: 10, clipEndSec: 40 });
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]).toMatchObject({ baseRevision: 4, document: { clipStartSec: 10, clipEndSec: 40 } });
+  cloud.acknowledge(1, 5);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.revision === 5);
+
+  session.dispatch({ type: "history.redo" });
+  await waitUntil(() => cloud.saves.length === 3);
+  expect(cloud.saves[2]).toMatchObject({ baseRevision: 5, document: { clipStartSec: 12, clipEndSec: 38 } });
+});
+
+test("undoing an unsaved trim that kept the cloud's window does not commit", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(10.0004, 40));
+  session.dispatch({ type: "history.undo" });
+  session.dispatch({ type: "history.redo" });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+});
+
+test("undoing an ordinary edit after a trim was saved does not commit", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime);
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.acknowledge(0, 4);
+  await waitForSnapshot(session, (snapshot) => snapshot.cloud.state === "current" && snapshot.cloud.revision === 4);
+  session.dispatch(brollEdit("a"));
+  session.dispatch({ type: "history.undo" });
+  runtime.advance(10 * 60_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(1);
+});
+
+test("a draft cleanup that fails after a save leaves later edits on the degraded-draft timer", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  let rejectRemove: ((error: Error) => void) | undefined;
+  const session = await makeSession(cloud, runtime, "writer", {
+    load: async () => null,
+    write: async () => "written",
+    remove: () =>
+      new Promise((_, reject) => {
+        rejectRemove = reject;
+      }),
+  });
+  await session.perform(trimTo(12, 38));
+  await waitUntil(() => cloud.saves.length === 1);
+  cloud.acknowledge(0, 4);
+  await waitUntil(() => rejectRemove !== undefined);
+  // An edit lands while the obsolete draft is being removed, then removal fails.
+  session.dispatch(brollEdit("later"));
+  rejectRemove?.(new Error("storage gone"));
+  await waitForSnapshot(session, (snapshot) => snapshot.durability.device === "degraded");
+  runtime.advance(60_000);
+  await waitUntil(() => cloud.saves.length === 2);
+  expect(cloud.saves[1]?.document.brollUrl).toBe("https://cdn.example.com/later.mp4");
+});
+
+test("choosing this device's edits in a conflict without a Device Draft restarts the degraded-draft timer", async () => {
+  const runtime = new ManualRuntime();
+  const cloud = new ControlledCloud(3, makeDocument());
+  const session = await makeSession(cloud, runtime, "writer", blockedStorage);
+  session.dispatch(brollEdit("local"));
+  cloud.setHead(4, makeDocument("https://cdn.example.com/remote.mp4"));
+  await session.perform({ type: "resume" });
+  expect(session.getSnapshot().status).toBe("conflict");
+  // The timer fires while the conflict is open and cannot save.
+  runtime.advance(6_000);
+  await Promise.resolve();
+  expect(cloud.saves).toHaveLength(0);
+  await session.perform({ type: "resolve-conflict", choice: "device" });
+  runtime.advance(60_000);
+  await waitUntil(() => cloud.saves.length === 1);
+  expect(cloud.saves[0]).toMatchObject({
+    baseRevision: 4,
+    document: { brollUrl: "https://cdn.example.com/local.mp4" },
+  });
 });

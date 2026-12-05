@@ -43,3 +43,53 @@ export function keyBelongsToTarget(event: { key: string; defaultPrevented: boole
   if (NAVIGATION_KEYS.has(event.key)) return isRangeControl(target);
   return false;
 }
+
+/**
+ * ⌘S / Ctrl+S: the explicit save. The Studio always takes it, so the browser's "Save page" dialog never
+ * opens, in a text field, a read-only tab or with nothing to save. ⇧ and ⌥ variants stay the browser's.
+ */
+export function isSaveShortcut(event: {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}): boolean {
+  return (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s";
+}
+
+/** Takes a ⌘S / Ctrl+S press: stops the browser's dialog and saves (a held key saves once). False for any other key. */
+export function takeSaveShortcut(
+  event: Parameters<typeof isSaveShortcut>[0] & { repeat: boolean; preventDefault(): void },
+  save: () => void,
+): boolean {
+  if (!isSaveShortcut(event)) return false;
+  event.preventDefault();
+  if (!event.repeat) save();
+  return true;
+}
+
+/**
+ * Hands the text field being typed in over to the Studio before an explicit save. Fields keep their draft
+ * until they blur, and the blur is what commits it, so a save that ignored the focused field would save
+ * the document without the typed text and report it saved. Returns the step that puts focus (and the
+ * caret) back, to run once the save has started.
+ */
+export function commitFocusedField(active: Element | null): () => void {
+  const field = active as (TargetLike & Partial<HTMLInputElement> & { isConnected?: boolean }) | null;
+  if (!field || !isTextEntry(field) || typeof field.blur !== "function") return () => undefined;
+  let selection: [number, number] | null = null;
+  try {
+    if (typeof field.selectionStart === "number" && typeof field.selectionEnd === "number") {
+      selection = [field.selectionStart, field.selectionEnd];
+    }
+  } catch {
+    // Input types without a caret throw on read in some engines; they have none to put back.
+  }
+  field.blur();
+  return () => {
+    if (field.isConnected === false) return;
+    field.focus?.({ preventScroll: true });
+    if (selection) field.setSelectionRange?.(selection[0], selection[1]);
+  };
+}

@@ -249,9 +249,9 @@ export function CaptionsPanel() {
       const api = requireStudioApi(studioApi);
       // excludeClipId: this session's own clip already has the preset
       // applied locally (it's already `captionPreset` in the open
-      // document) and will persist it through the normal
-      // revision-guarded autosave — including it here would bump its
-      // editorRevision server-side and 409 that autosave.
+      // document) and will persist it through the normal revision-guarded
+      // boundary commit — including it here would bump its editorRevision
+      // server-side and 409 that commit.
       const response = await createClipsClient(api.runtime.transport.scoped(api.scope)).projects[":id"].clips[
         "apply-caption-preset"
       ].$post({

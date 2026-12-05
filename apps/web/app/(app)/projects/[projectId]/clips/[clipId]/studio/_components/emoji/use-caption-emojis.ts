@@ -35,7 +35,7 @@ export interface CaptionEmojiSource {
   readonly model: CaptionEmojiWords;
   /** Another tab holds the write lease. */
   readonly readOnly: boolean;
-  /** Writes preset fields through the caption preset path (undo, autosave, Apply to all, brand templates). */
+  /** Writes preset fields through the caption preset path (undo, saving, Apply to all, brand templates). */
   readonly updatePreset: (patch: Partial<CaptionPreset>) => void;
   /** `setCaptionEmojis`: one undo step; a null entry removes that emoji. */
   readonly setEmojis: (entries: Record<string, CaptionEmojiRef | null>) => void;

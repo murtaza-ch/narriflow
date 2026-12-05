@@ -172,7 +172,7 @@ The list Auto-censor scans for: one per Workspace (the built-in defaults until e
 _Avoid_: Profanity filter, blocklist
 
 **Device Draft**:
-The latest Clip Editor Document durably retained in the current browser but not necessarily confirmed by Narriflow.
+The latest Clip Editor Document durably retained in the current browser but not necessarily confirmed by Narriflow. An edit stays there until a boundary commit (leaving, exporting or another action that reads the saved document, a window-changing trim, or an explicit Save) gives the cloud one revision; the Studio does not autosave on a timer.
 _Avoid_: Cache, local copy, backup
 
 **Studio Write Ownership**:

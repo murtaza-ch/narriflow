@@ -1489,7 +1489,7 @@ const TrimHandle = memo(function TrimHandle({
     // transcript fetch before dispatching — a rejection there (offline, a
     // transient network error) used to be an unhandled promise rejection
     // that silently dropped the trim with no feedback and no re-enabled
-    // handles. `trimHandlesDisabled` only reflects an in-flight AUTOSAVE, not
+    // handles. `trimHandlesDisabled` only reflects an in-flight save, not
     // this fetch, so nothing else surfaces the failure either.
     commitTrim(newStartSec, newEndSec).catch(() => {
       toaster.create({

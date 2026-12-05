@@ -53,6 +53,10 @@ export interface ClipActionsMenuProps {
   /** Called with the duplicate's snapshot instead of just refreshing the list.
    *  The studio uses this to navigate into the copy. */
   onDuplicated?: (clip: ClipSnapshot) => void;
+  /** Runs before an action the server answers from the clip's saved edits (Duplicate, title ideas); `ok: false`
+   *  (the studio could not save its own edits yet) stops it, since it would otherwise miss them. A `message`
+   *  names the cause when it has copy of its own. */
+  beforeServerRead?: () => Promise<{ ok: true } | { ok: false; message?: string }>;
   /** Called after a successful delete instead of just refreshing. The studio
    *  uses this to leave a page whose clip no longer exists. */
   onDeleted?: () => void;
@@ -76,6 +80,7 @@ export function ClipActionsMenu({
   fallbackTitle,
   surface = "row",
   onDuplicated,
+  beforeServerRead,
   onDeleted,
 }: ClipActionsMenuProps) {
   const api = useClipApi();
@@ -189,6 +194,13 @@ export function ClipActionsMenu({
     setSuggestError(null);
     setSuggestions([]);
     try {
+      // Title ideas are written from the saved transcript, so the studio's caption fixes must be saved first.
+      const saved = beforeServerRead ? await beforeServerRead() : null;
+      if (saved && !saved.ok) {
+        if (isCurrent()) setSuggestError(saved.message ?? "Your latest edits could not be saved yet, so title ideas would miss them.");
+        return;
+      }
+      if (!isCurrent()) return;
       const { clips } = requireClipApi(api);
       const payload: unknown = await clips.projects[":id"].clips[":clipId"]["title-suggestions"]
         .$post({ param: { id: projectId, clipId } }, { init: { signal: controller.signal } })
@@ -267,6 +279,17 @@ export function ClipActionsMenu({
     if (duplicating) return;
     setDuplicating(true);
     try {
+      const saved = beforeServerRead ? await beforeServerRead() : null;
+      if (saved && !saved.ok) {
+        toaster.create({
+          type: "error",
+          title: "Could not duplicate clip",
+          description:
+            saved.message ??
+            "Your latest edits could not be saved yet, so the copy would miss them. Try again in a moment.",
+        });
+        return;
+      }
       const copy = await duplicateClip.mutateAsync();
       toaster.create({
         type: "success",

@@ -56,7 +56,8 @@ import {
   decodeQuietRanges,
   type EncodedQuietRanges,
 } from "@narriflow/validators";
-import { TopBar } from "./top-bar";
+import { TopBar, displayedSaveState } from "./top-bar";
+import { UNSAVED_IN_ANOTHER_TAB_COPY, checkpointCloudWithin, saveFailureCopy, type CloudCheckpoint } from "./checkpoint-cloud";
 import { saveIssueFor, type SaveIssue } from "./save-issue";
 import type { SaveIssueSessionActions } from "./save-issue-panel";
 import { TranscriptPanel } from "./transcript/transcript-panel";
@@ -93,7 +94,7 @@ import { checkpointBeforeLeaving } from "./studio-leave";
 import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
-import { keyBelongsToTarget } from "./studio-shortcut-target";
+import { commitFocusedField, keyBelongsToTarget, takeSaveShortcut } from "./studio-shortcut-target";
 import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioLayoutRead, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
@@ -454,7 +455,7 @@ interface StudioState {
   segments: readonly TimelineSegment[];
   studioEdits: StudioEdits;
   /** Current B-roll cutaway URL — lives in the editor document (undoable,
-   *  autosaved), not a locally-PATCHed side channel. */
+   *  saved with the document), not a locally-PATCHed side channel. */
   brollUrl: string | null;
   /** Session metadata for the applied B-roll URL. The URL itself remains in
    *  the editor document; this lightweight companion lets preview/timeline
@@ -475,7 +476,7 @@ interface StudioState {
   autoCensorPolicy: StudioAutoCensorPolicy;
   /** Upgrade dialog content for each plan-locked tool (null = not locked). */
   upgradePrompts: StudioUpgradePrompts;
-  /** 'blocked' is a distinct terminal state from 'error': it means autosave
+  /** 'blocked' is a distinct terminal state from 'error': it means saving
    *  has permanently stopped (a 409/422 that a reload is needed to clear),
    *  as opposed to 'error''s transient/retryable failure. */
   saveState: StudioSaveState;
@@ -506,7 +507,7 @@ interface StudioFields extends StudioState {
   /** Another tab holds the write lease, so this tab is read-only. */
   editingElsewhere: boolean;
   handleTakeOverEditing: () => void;
-  /** Why autosave is stopped (null unless the save status is blocked). */
+  /** Why saving is stopped (null unless the save status is blocked). */
   saveIssue: SaveIssue | null;
   saveIssueActions: SaveIssueSessionActions;
   /** Current immutable Clip Editor Document projection owned by the session. */
@@ -608,7 +609,7 @@ interface StudioFields extends StudioState {
   /** Clip Preparation's layout evidence (or its typed failure). It is
    *  server-seeded, then polled while the clip has none and read again
    *  when a render of the Project settles. This read-only measurement never enters the editor document,
-   *  undo/redo history, or autosave body; the composition plan checks its
+   *  undo/redo history, or saved body; the composition plan checks its
    *  source and window before choosing layouts from it. */
   layoutEvidence: ClipLayoutEvidenceOutcome | null;
   /** Whether a render or export of this clip is queued or running: the only thing that can write layout evidence. */
@@ -697,7 +698,7 @@ interface StudioFields extends StudioState {
   /** Every Caption Emoji at once as one undo step (`replaceCaptionEmojis`); returns the emojis the document holds afterwards. */
   replaceCaptionEmojis: (value: Record<string, CaptionEmojiRef>) => Readonly<Record<string, CaptionEmojiRef>> | undefined;
   /** Saves the document to the cloud now; true once the cloud holds the current revision. */
-  checkpointCloud: () => Promise<boolean>;
+  checkpointCloud: () => Promise<CloudCheckpoint>;
   setBrollUrl: (url: string | null, coalesceKey?: string) => void;
   setBrollPreviewAsset: (asset: StudioBrollPreviewAsset | null) => void;
   /** Breaks the document's coalesce chain without recording an undo step —
@@ -1286,13 +1287,6 @@ export function StudioShell({
             ? "Your device draft was safely combined with newer cloud changes."
             : "Unsynced edits from this device are ready to continue.",
       };
-    } else if (durability.device === "degraded") {
-      notice = {
-        type: "warning",
-        title: "Local recovery is unavailable",
-        description:
-          "Cloud autosave still works, but this browser could not open its recovery storage.",
-      };
     }
     if (!notice) return;
 
@@ -1301,11 +1295,28 @@ export function StudioShell({
     // flushSync from inside a lifecycle method.
     const timeoutId = window.setTimeout(() => toaster.create(notice), 0);
     return () => window.clearTimeout(timeoutId);
-  }, [durability.device, recovery.kind]);
+  }, [recovery.kind]);
+
+  // Without recovery storage the cloud is the only copy, so the Studio saves on a short timer instead:
+  // say so once. (The notice above runs only when the recovery kind changes, and losing storage does not.)
+  const degradedNoticeShownRef = useRef(false);
+  useEffect(() => {
+    if (durability.device !== "degraded" || degradedNoticeShownRef.current) return;
+    const timeoutId = window.setTimeout(() => {
+      degradedNoticeShownRef.current = true;
+      toaster.create({
+        type: "warning",
+        title: "Local recovery is unavailable",
+        description:
+          "This browser could not open its recovery storage, so Narriflow saves your edits to the cloud every few seconds instead.",
+      });
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [durability.device]);
 
   // Fix 4: canReset used to be `revision > 0 || isDocDirty`, which offered
   // Reset even when nothing would actually change (e.g. right after a fresh
-  // autosave with the document still equal to the original). Derive it
+  // save with the document still equal to the original). Derive it
   // instead from an actual difference against the immutable revision-zero
   // snapshot: either the LIVE local document already differs from it, or the
   // document the server was already holding differed from it AT LOAD time
@@ -1602,7 +1613,7 @@ export function StudioShell({
   ]);
 
   // Vizard-parity Phase B step 9: Backspace/Delete on a selected segment
-  // persists the cut through `doc.deletedRanges` (undoable, autosaved,
+  // persists the cut through `doc.deletedRanges` (undoable, saved with the document,
   // renders invalidated — see clip.service.ts) instead of the old
   // cosmetic-only array splice. The `segments` array itself is left
   // untouched: once `deletedRanges` covers a segment's whole source range,
@@ -1860,7 +1871,11 @@ export function StudioShell({
     applyHistoryIntent("history.redo");
   }, [applyHistoryIntent]);
 
-  const checkpointCloud = useCallback(async () => (await studioSession.perform({ type: "checkpoint-cloud" })).kind === "cloud-current", [studioSession]);
+  const checkpointCloud = useCallback(
+    () => checkpointCloudWithin(() => studioSession.perform({ type: "checkpoint-cloud" })),
+    [studioSession],
+  );
+  const deviceDraftDegraded = durability.device === "degraded";
 
   const handleSave = useCallback(async () => {
     const result = await studioSession.perform({ type: "checkpoint-cloud" });
@@ -1868,12 +1883,9 @@ export function StudioShell({
     toaster.create({
       type: "error",
       title: "Save paused",
-      description:
-        result.kind === "cloud-blocked" && result.reason === "semantic-rejection"
-          ? "Correct the rejected edit and save again. Your device draft is safe."
-          : "Narriflow could not make this revision current yet. Your device draft is safe.",
+      description: saveFailureCopy(result, deviceDraftDegraded),
     });
-  }, [studioSession]);
+  }, [studioSession, deviceDraftDegraded]);
 
   const leavingRef = useRef(false);
   const [leavingStudio, setLeavingStudio] = useState(false);
@@ -1908,6 +1920,9 @@ export function StudioShell({
       const prepared = await studioSession.perform({
         type: "prepare-cloud-revision",
       });
+      if (prepared.kind === "cloud-blocked" && prepared.reason === "unsaved-in-another-tab") {
+        throw new StudioExportRequestError("export_refused", UNSAVED_IN_ANOTHER_TAB_COPY);
+      }
       if (prepared.kind !== "cloud-prepared") {
         throw new Error("save failed before export");
       }
@@ -2076,7 +2091,8 @@ export function StudioShell({
             },
           },
         });
-        // Editing marks the document dirty, so autosave retries on its own.
+        // Removing the cause answers a stopped save, so commit now, as Retry does.
+        void studioSession.perform({ type: "checkpoint-cloud" });
       },
       resolveConflict: (choice) => {
         void (async () => {
@@ -2273,6 +2289,21 @@ export function StudioShell({
     };
   }, [nudgeBurst]);
 
+  // Save is the one shortcut text entry does not own: the browser's "Save page" must never open. It
+  // listens in the capture phase because caption and search fields stop their keys from bubbling.
+  useEffect(() => {
+    function onSaveKey(e: KeyboardEvent) {
+      takeSaveShortcut(e, () => {
+        // The field being typed in commits on blur; save what it holds, then let typing go on.
+        const restoreFocus = commitFocusedField(document.activeElement);
+        void handleSave();
+        restoreFocus();
+      });
+    }
+    window.addEventListener("keydown", onSaveKey, { capture: true });
+    return () => window.removeEventListener("keydown", onSaveKey, { capture: true });
+  }, [handleSave]);
+
   // Keyboard shortcuts
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -2426,11 +2457,7 @@ export function StudioShell({
     };
   }, []);
 
-  const displayedSaveState: StudioSaveState =
-    sessionSafetyDegraded &&
-    (saveState === "idle" || saveState === "local" || saveState === "readonly")
-      ? "degraded"
-      : saveState;
+  const shownSaveState = displayedSaveState(saveState, sessionSafetyDegraded);
 
   const mapBaseEditedToComposite = useCallback(
     (timeSec: number) => baseEditedToComposite(getStudioDocument(), timeSec),
@@ -2461,7 +2488,7 @@ export function StudioShell({
     captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
-    saveState: displayedSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers, captionSceneCuts,
+    saveState: shownSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers, captionSceneCuts,
     resetState, canUndo, canRedo, canReset,
     editingElsewhere: draftRecoveryReady && writeOwnershipReady && !hasWriteOwnership,
     handleTakeOverEditing,

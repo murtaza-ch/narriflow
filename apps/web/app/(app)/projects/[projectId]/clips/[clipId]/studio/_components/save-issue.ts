@@ -4,7 +4,7 @@ import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { StudioSessionSnapshot } from "./studio-editing-session";
 
 /**
- * Why autosave is stopped, in the terms the save-status popover speaks. Every
+ * Why saving is stopped, in the terms the save-status popover speaks. Every
  * cause keeps the local edits; the popover only offers ways to continue.
  */
 export type SaveIssue =

@@ -15,7 +15,7 @@ const actionProps = {
 /**
  * Confirmation for Reset-to-original (vizard-parity.md Phase A step 4) — a
  * destructive, unrecoverable-once-confirmed action (it discards every studio
- * edit, including anything not yet autosaved), so it gets an explicit
+ * edit, including anything not yet saved), so it gets an explicit
  * confirm step rather than firing straight off the top-bar icon button.
  * Studio tokens only (the dialog renders in a portal, outside the always-dark
  * editor): a quiet cancel beside one danger-filled action.

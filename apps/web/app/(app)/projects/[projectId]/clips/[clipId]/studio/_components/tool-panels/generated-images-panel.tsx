@@ -145,7 +145,8 @@ export function GeneratedImagesPanel() {
     generatedImagesCapability,
     sceneWriteCapabilities,
     upgradePrompts,
-  } = useStudio("aspectRatio", "brandProfileId", "clipInfo", "compositeToBaseEdited", "duration", "editedTimeMap", "editorDocument", "insertSceneBlock", "playbackClock", "registerVisualAsset", "setBrollUrl", "setStudioEdits", "transcriptSelectionRange", "unregisterVisualAsset", "utterances", "generatedImagesCapability", "sceneWriteCapabilities", "upgradePrompts");
+    checkpointCloud,
+  } = useStudio("aspectRatio", "brandProfileId", "clipInfo", "compositeToBaseEdited", "duration", "editedTimeMap", "editorDocument", "insertSceneBlock", "playbackClock", "registerVisualAsset", "setBrollUrl", "setStudioEdits", "transcriptSelectionRange", "unregisterVisualAsset", "utterances", "generatedImagesCapability", "sceneWriteCapabilities", "upgradePrompts", "checkpointCloud");
   const { currentTier, openUpgrade } = useUpgrade();
   const [cueIndex, setCueIndex] = useState(0);
   const cue = clipInfo.brollCues[cueIndex] ?? null;
@@ -246,6 +247,14 @@ export function GeneratedImagesPanel() {
         .filter(Boolean)
         .join("\n\n");
       if (!browserApi) throw new Error("Image generation could not start");
+      // A selection or B-roll cue request is checked against this clip's saved window, which a trim
+      // changes only once it is saved; a request without either does not read it.
+      if (origin !== "manual") {
+        const saved = await checkpointCloud();
+        if (!saved.ok) {
+          throw new Error(saved.message ?? "Your latest edits could not be saved yet. Try again in a moment.");
+        }
+      }
       const response = await browserApi.create({
           projectId: clipInfo.projectId,
           clipId: clipInfo.id,

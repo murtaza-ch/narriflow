@@ -5,9 +5,58 @@ generated proxy. Record the clip URL, browser version, date, and outcome for
 every release candidate. These checks complement the deterministic session and
 adapter tests; they do not replace them.
 
+## Boundary commits (no timed autosave)
+
+Edits live in memory and the Device Draft; the cloud copy
+(`PUT /api/projects/:id/clips/:clipId/editor`) changes only at a boundary. Watch
+the network panel filtered to `/editor` for each check.
+
+- **Idle**: make several edits, then wait 15 seconds. Confirm no `PUT` is sent,
+  the header reads `Unsaved changes` with a `Save` button, and its tooltip says
+  `Kept on this device. Saves when you leave, export, or press ⌘S` (`Ctrl+S` on
+  Windows).
+- **Explicit save**: press ⌘S / Ctrl+S, including with a text field focused.
+  Confirm the browser's Save page dialog never opens, exactly one `PUT` is sent,
+  and the header returns to `Saved`. Press it again with nothing to save and
+  confirm no `PUT` and no dialog. The `Save` button does the same.
+- **Leave**: make an edit, choose Back to project. Confirm one `PUT` finishes
+  before the project page shows, and the project page shows the new revision.
+- **Export**: make an edit, press Export. Confirm exactly one `PUT` is sent
+  first and the export request carries that revision.
+- **Window trim**: trim the clip window. Confirm one `PUT` is sent at once, the
+  preview switches to source media, and the proxy returns when the replacement
+  is ready. A trim that leaves the saved window unchanged sends nothing.
+- **Server reads**: with unsaved edits, run Add emojis with AI, Create clip from
+  selection, Duplicate (clip menu) and Generate image from a transcript
+  selection or B-roll cue. Confirm each sends one `PUT` before its own request.
+- **Typing then saving**: click into a caption row, type a change without
+  leaving the field, press ⌘S / Ctrl+S. Confirm one `PUT` carries the typed text,
+  the header reads `Saved`, and the caret is still in the field.
+- **Undo a trim**: trim the clip window, wait for `Saved`, press Undo. Confirm one
+  `PUT` with the restored window. Undoing an edit inside the same window sends
+  nothing.
+- **No Device Draft**: in a disposable profile block IndexedDB for the site, open
+  the Studio. Confirm the toast says the browser could not open its recovery
+  storage and edits are saved to the cloud every few seconds. Edit and wait:
+  one `PUT` about 5 s after the last edit (never more than 30 s after the first
+  unsaved edit while editing nonstop). While edits are unsaved the header reads
+  `Unsaved changes` with `Save`, not `Cloud safety only`; when clean it reads
+  `Cloud safety only`. A healthy profile sends no `PUT` while idle.
+- **Reader tab**: with unsaved edits in tab A, press Export, Duplicate or Add
+  emojis with AI in the read-only tab B. Confirm each refuses with `Unsaved
+  changes in another tab. Take over here or save there.` and sends no `PUT`.
+  After tab A saves (`Saved`), the same actions in tab B proceed.
+- **Offline server reads**: go offline with unsaved edits and press Duplicate.
+  Confirm it stops with an error after about 6 s rather than waiting for the
+  network to return.
+- **Reload with keepalive blocked**: make an edit, block `keepalive` requests
+  (or go offline), reload the tab. Confirm the Device Draft is recovered and the
+  recovery notice appears.
+
 ## Device Draft recovery
 
-- Make a visible edit and wait for the save indicator to leave `Saving`.
+- Make a visible edit and press ⌘S / Ctrl+S; wait for the save indicator to
+  leave `Saving`.
 - Disable the network, make a second visible edit, then close the tab without
   restoring connectivity.
 - Reopen the same Studio URL in the same browser profile.
@@ -46,12 +95,16 @@ adapter tests; they do not replace them.
 - With Studio writable and initially current, switch the browser network to
   Offline and make several edits.
 - Confirm the Device Draft becomes durable and the UI reports offline state.
-- Restore the network and confirm exactly the latest Clip Editor Document is
-  checkpointed without overlapping or out-of-order visible saves.
+- Restore the network and confirm no `PUT` is sent by itself and the header
+  returns to `Unsaved changes`.
+- Press ⌘S / Ctrl+S offline: confirm the header reports offline, then restore the
+  network and confirm exactly the latest Clip Editor Document is checkpointed
+  without overlapping or out-of-order visible saves.
 
 ## Proxy replacement
 
-- Start from a clip with an eligible proxy, then commit a boundary trim.
+- Start from a clip with an eligible proxy, then commit a boundary trim that
+  changes the window. It saves at once, with no other action.
 - Confirm the proxy is rejected immediately, source media becomes active, and
   playback remains usable while a replacement is pending.
 - When the matching replacement arrives, confirm Studio adopts it without

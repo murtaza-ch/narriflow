@@ -44,6 +44,9 @@ const LAYOUT_EVIDENCE_POLL_SLOW_AFTER_MS = 6 * 60_000;
 const LAYOUT_EVIDENCE_POLL_SLOW_MS = 30_000;
 /** How long leaving the Studio waits for the last edits to reach the cloud before the Device Draft carries them. */
 export const CLOSE_CHECKPOINT_TIMEOUT_MS = 5_000;
+/** Without a Device Draft, unsaved edits are committed this long after the last edit, and at most this long after the first. */
+const DEGRADED_COMMIT_TRAILING_MS = 5_000;
+const DEGRADED_COMMIT_MAX_WAIT_MS = 30_000;
 
 function insertedSceneTimeline(document: EditorDocument) {
   let insertedBeforeSec = 0;
@@ -261,6 +264,7 @@ export type StudioOperationResult =
         | "missing"
         | "revision-conflict"
         | "unresolved-conflict"
+        | "unsaved-in-another-tab"
         | "transient"
         | "closed";
       code?: string;
@@ -700,13 +704,24 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private cloudAttempt: CloudAttempt | null = null;
   private cloudSaveRunning = false;
   private cloudWakeRequested = false;
-  private cloudAutosaveTimer: number | null = null;
+  /**
+   * The newest document version a boundary (leave, export, window trim, explicit save...) asked the cloud
+   * to hold, or null when nothing is owed. A save of an older version leaves it owed; a save of this version
+   * or newer pays it unless a waiter still wants the cloud current. Only an owed commit retries, resumes when
+   * the browser comes back online, or saves again after a merge; a plain edit never owes one.
+   */
+  private cloudCommitOwedVersion: number | null = null;
+  /**
+   * Only while the Device Draft is unavailable: the one timer that owes a commit without a boundary, since
+   * nothing else holds unsaved edits. `degradedCommitFirstEditAt` is the first unsaved edit it covers.
+   */
+  private degradedCommitTimer: number | null = null;
+  private degradedCommitFirstEditAt: number | null = null;
   private cloudRetryTimer: number | null = null;
   private cloudRefreshRetryTimer: number | null = null;
   private cloudRefreshRetryWake: (() => void) | null = null;
   private resetRetryTimer: number | null = null;
   private resetRetryWake: (() => void) | null = null;
-  private cloudDirtySince: number | null = null;
   private readonly cloudWaiters: CloudWaiter[] = [];
   private unsubscribeOnline: (() => void) | null = null;
   private resetInProgress = false;
@@ -966,6 +981,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.reconcilePlaybackAfterDocumentChange();
       this.scheduleDeviceDraftWrite();
       this.markCloudDirty();
+      // Undoing or redoing a window trim moves the window as a trim does, so it commits by the same rule.
+      if (
+        (intent.type === "history.undo" || intent.type === "history.redo") &&
+        this.fingerprintOf(documentBefore) !== this.fingerprintOf(this.unified.doc.present)
+      ) {
+        this.commitWindowChange();
+      }
     }
     this.publish();
     return { accepted: true };
@@ -995,6 +1017,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       }
       this.sessionGeneration += 1;
       this.clearCloudTimers();
+      this.clearDegradedCommit();
       this.clearDerivedPolling();
       this.unsubscribeOnline?.();
       this.unsubscribeOnline = null;
@@ -1053,6 +1076,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         },
         segments: operation.segments,
       });
+      this.commitWindowChange();
       return { kind: "trimmed" };
     }
     if (operation.type === "resume") {
@@ -1161,7 +1185,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     );
     this.documentVersion += 1;
     this.cloudAttempt = null;
-    this.cloudDirtySince = null;
     this.clearCloudTimers();
     this.pendingConflict = null;
     this.projection = {
@@ -1189,9 +1212,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
             },
     };
     if (operation.choice === "device") {
-      this.cloudDirtySince = this.dependencies?.runtime.now() ?? Date.now();
       this.scheduleDeviceDraftWrite();
-      this.scheduleCloudAutosave();
     }
     this.publish();
     this.settleCloudWaiters();
@@ -1227,12 +1248,23 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.publish();
   }
 
+  /**
+   * A proxy is cut for one window and the preview only adopts it while the working window equals the
+   * cloud's, so a change of window (a trim, or undoing or redoing one) commits at once. An edit inside the
+   * same window waits for a boundary.
+   */
+  private commitWindowChange(): void {
+    if (this.fingerprintOf(this.unified.doc.present) !== this.fingerprintOf(this.cloudDocument)) {
+      this.wakeCloudCheckpoint();
+    }
+  }
+
   private markCloudDirty(): void {
     this.documentVersion += 1;
     if (editorDocumentsEqual(this.unified.doc.present, this.cloudDocument)) {
       this.cloudAttempt = null;
+      this.clearDegradedCommit();
       this.clearCloudTimers();
-      this.cloudDirtySince = null;
       this.projection = {
         ...this.projection,
         cloud: {
@@ -1245,9 +1277,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.settleCloudWaiters();
       return;
     }
-    if (this.cloudDirtySince === null) {
-      this.cloudDirtySince = this.dependencies?.runtime.now() ?? Date.now();
-    }
     const online = this.dependencies?.runtime.isOnline?.() ?? true;
     this.projection = {
       ...this.projection,
@@ -1258,38 +1287,48 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         rejectionCode: null,
       },
     };
-    if (!this.cloudAttempt) {
-      if (this.cloudAutosaveTimer !== null && this.dependencies) {
-        this.dependencies.runtime.clearTimeout(this.cloudAutosaveTimer);
-        this.cloudAutosaveTimer = null;
-      }
-      this.scheduleCloudAutosave();
-    }
+    this.armDegradedCommit();
   }
 
-  private scheduleCloudAutosave(): void {
+  /**
+   * Without a Device Draft the only copy of unsaved edits is in memory, so an edit owes a commit: 5 s after
+   * the last edit, and at the latest 30 s after the first one. It is the one commit no boundary asks for;
+   * with a Device Draft nothing here runs. The commit goes through `wakeCloudCheckpoint` like every other.
+   */
+  private armDegradedCommit(): void {
     const dependencies = this.dependencies;
-    if (
-      !dependencies?.cloud.save ||
-      this.cloudSaveRunning ||
-      this.cloudAttempt ||
-      this.cloudAutosaveTimer !== null ||
-      this.projection.status !== "ready" ||
-      this.resetInProgress ||
-      (this.projection.ownership.kind !== "writer" &&
-        this.projection.ownership.kind !== "degraded")
-    ) {
-      return;
-    }
-    const dirtyFor = Math.max(
+    if (!dependencies?.cloud.save || this.deviceDraftAvailable) return;
+    if (this.projection.status === "closed") return;
+    if (this.degradedCommitTimer !== null) dependencies.runtime.clearTimeout(this.degradedCommitTimer);
+    const now = dependencies.runtime.now();
+    this.degradedCommitFirstEditAt ??= now;
+    const delay = Math.max(
       0,
-      dependencies.runtime.now() - (this.cloudDirtySince ?? dependencies.runtime.now()),
+      Math.min(
+        DEGRADED_COMMIT_TRAILING_MS,
+        this.degradedCommitFirstEditAt + DEGRADED_COMMIT_MAX_WAIT_MS - now,
+      ),
     );
-    const delayMs = Math.min(1_500, Math.max(0, 5_000 - dirtyFor));
-    this.cloudAutosaveTimer = dependencies.runtime.setTimeout(() => {
-      this.cloudAutosaveTimer = null;
-      void this.startCloudCheckpoint();
-    }, delayMs);
+    this.degradedCommitTimer = dependencies.runtime.setTimeout(() => {
+      this.degradedCommitTimer = null;
+      this.degradedCommitFirstEditAt = null;
+      if (
+        this.projection.status === "closed" ||
+        !this.projection.cloud.dirty ||
+        this.cloudTerminalResult() !== null
+      ) {
+        return;
+      }
+      this.wakeCloudCheckpoint();
+    }, delay);
+  }
+
+  private clearDegradedCommit(): void {
+    if (this.degradedCommitTimer !== null && this.dependencies) {
+      this.dependencies.runtime.clearTimeout(this.degradedCommitTimer);
+    }
+    this.degradedCommitTimer = null;
+    this.degradedCommitFirstEditAt = null;
   }
 
   private canCheckpointBeforeClose(): boolean {
@@ -1330,16 +1369,37 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const terminal = this.cloudTerminalResult();
     if (terminal) return Promise.resolve(terminal);
     if (!this.projection.cloud.dirty && this.projection.cloud.state === "current") {
-      return Promise.resolve(
+      const current: StudioOperationResult =
         kind === "prepare"
           ? { kind: "cloud-prepared", revision: this.cloudRevision }
-          : { kind: "cloud-current", revision: this.cloudRevision },
+          : { kind: "cloud-current", revision: this.cloudRevision };
+      if (this.projection.ownership.kind === "writer" || this.projection.ownership.kind === "degraded") {
+        return Promise.resolve(current);
+      }
+      // A reader holds no edits of its own, but the tab that writes may hold edits the cloud lacks.
+      return this.unsavedInAnotherTab().then((unsaved) =>
+        unsaved
+          ? { kind: "cloud-blocked", reason: "unsaved-in-another-tab" }
+          : (this.cloudTerminalResult() ?? current),
       );
     }
     return new Promise((resolve) => {
       this.cloudWaiters.push({ kind, resolve });
       this.wakeCloudCheckpoint();
     });
+  }
+
+  /** Whether the Device Draft the writing tab keeps holds a document the cloud does not. */
+  private async unsavedInAnotherTab(): Promise<boolean> {
+    const dependencies = this.dependencies;
+    if (!dependencies || !this.identity) return false;
+    try {
+      const draft = await dependencies.drafts.load(this.deviceDraftKey);
+      return draft !== null && !editorDocumentsEqual(draft.document, this.cloudDocument);
+    } catch {
+      // Storage the reader cannot read says nothing about the writer's edits; the revision check still guards export.
+      return false;
+    }
   }
 
   private cloudTerminalResult(): StudioOperationResult | null {
@@ -1382,6 +1442,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const current =
       !this.projection.cloud.dirty && this.projection.cloud.state === "current";
     if (!terminal && !current) return;
+    this.cloudCommitOwedVersion = null;
     const waiters = this.cloudWaiters.splice(0);
     for (const waiter of waiters) {
       waiter.resolve(
@@ -1393,13 +1454,17 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     }
   }
 
+  /** A boundary asks the cloud to hold the document as it is now: owe that version, then save. */
   private wakeCloudCheckpoint(): void {
+    if (!this.dependencies?.cloud.save) return;
+    this.cloudCommitOwedVersion = this.documentVersion;
+    this.resumeCloudCheckpoint();
+  }
+
+  /** Transport recovery (back online, a merge after a conflict): continue the commit already owed now, without owing a newer version. */
+  private resumeCloudCheckpoint(): void {
     const dependencies = this.dependencies;
-    if (!dependencies?.cloud.save) return;
-    if (this.cloudAutosaveTimer !== null) {
-      dependencies.runtime.clearTimeout(this.cloudAutosaveTimer);
-      this.cloudAutosaveTimer = null;
-    }
+    if (!dependencies?.cloud.save || this.cloudCommitOwedVersion === null) return;
     if (this.cloudRetryTimer !== null) {
       dependencies.runtime.clearTimeout(this.cloudRetryTimer);
       this.cloudRetryTimer = null;
@@ -1416,6 +1481,9 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     if (
       !dependencies?.cloud.save ||
       this.cloudSaveRunning ||
+      // Every save answers a boundary. A retry or wake whose obligation was paid or dropped meanwhile
+      // (an undo back to the saved version) must not carry later ordinary edits to the cloud.
+      this.cloudCommitOwedVersion === null ||
       !this.projection.cloud.dirty ||
       (this.projection.status !== "ready" && !this.resetInProgress) ||
       (this.projection.ownership.kind !== "writer" &&
@@ -1424,8 +1492,12 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       return;
     }
     const expectedSessionGeneration = this.sessionGeneration;
+    // A retained retry envelope is only valid on the revision it was built against. Adopting a newer
+    // head (a resume that merged another writer's change) makes it obsolete: save the merged document.
+    const retained =
+      this.cloudAttempt?.baseRevision === this.cloudRevision ? this.cloudAttempt : null;
     const attempt =
-      this.cloudAttempt ??
+      retained ??
       ({
         baseRevision: this.cloudRevision,
         document: ownDocument(this.unified.doc.present),
@@ -1472,17 +1544,40 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     }
     await this.handleCloudOutcome(attempt, outcome);
     this.cloudSaveRunning = false;
-    if (this.cloudWakeRequested) {
-      this.cloudWakeRequested = false;
+    const wakeQueued = this.cloudWakeRequested;
+    this.cloudWakeRequested = false;
+    // Continue only while a commit is still owed and nothing stopped saving: a paid obligation leaves
+    // later edits dirty on this device, and a blocked save waits for the person.
+    if (
+      this.cloudCommitOwedVersion === null ||
+      !this.projection.cloud.dirty ||
+      this.cloudTerminalResult() !== null
+    ) {
+      return;
+    }
+    // A boundary that arrived during this save skips the retry backoff, as it would have outside one.
+    if (wakeQueued && this.cloudAttempt) {
+      if (this.cloudRetryTimer !== null) {
+        dependencies.runtime.clearTimeout(this.cloudRetryTimer);
+        this.cloudRetryTimer = null;
+      }
       void this.startCloudCheckpoint();
       return;
     }
-    if (
-      this.projection.cloud.dirty &&
-      this.projection.cloud.state === "pending" &&
-      !this.cloudAttempt
-    ) {
+    // The document changed while the owed commit was in flight: save the newer version.
+    if (this.projection.cloud.state === "pending" && !this.cloudAttempt) {
       void this.startCloudCheckpoint();
+    }
+  }
+
+  /** A save of `settledVersion` answered the boundary that asked for it, unless a newer one asked since or a waiter still wants the cloud current. */
+  private payOwedCommit(settledVersion: number): void {
+    if (
+      this.cloudCommitOwedVersion !== null &&
+      this.cloudCommitOwedVersion <= settledVersion &&
+      this.cloudWaiters.length === 0
+    ) {
+      this.cloudCommitOwedVersion = null;
     }
   }
 
@@ -1498,13 +1593,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         outcome.document,
       );
       this.cloudDocument = ownDocument(outcome.document);
+      this.payOwedCommit(attempt.documentVersion);
       const isCurrent = this.documentVersion === attempt.documentVersion;
       if (isCurrent) {
         this.unified = {
           ...this.unified,
           doc: { ...this.unified.doc, present: ownDocument(outcome.document) },
         };
-        this.cloudDirtySince = null;
         this.projection = {
           ...this.projection,
           cloud: {
@@ -1514,6 +1609,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
             rejectionCode: null,
           },
         };
+        this.clearDegradedCommit();
         if ((await this.removeObsoleteDeviceDraft()) === "stale") return;
       } else {
         this.projection = {
@@ -1528,6 +1624,23 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       }
       this.publish();
       this.settleCloudWaiters();
+      return;
+    }
+
+    if (outcome.kind === "transient" && this.cloudCommitOwedVersion === null) {
+      // The boundary this save answered is gone (an undo back to the saved version cleared it): nothing
+      // to retry. Later edits stay dirty on this device until the next boundary.
+      this.cloudAttempt = null;
+      this.projection = {
+        ...this.projection,
+        cloud: {
+          state: this.projection.cloud.dirty ? "pending" : "current",
+          revision: this.cloudRevision,
+          dirty: this.projection.cloud.dirty,
+          rejectionCode: null,
+        },
+      };
+      this.publish();
       return;
     }
 
@@ -1549,12 +1662,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
 
     if (outcome.kind === "revision-conflict") {
       this.cloudAttempt = null;
+      // The conflict is relative to the base this save carried. A resume during the save may already
+      // have adopted the head it conflicted with; asking for a revision past that would never succeed.
       await this.refreshCloudHeadAndConverge({
         kind: "revision-conflict",
         minimumRevision:
           outcome.currentRevision === undefined
-            ? this.cloudRevision + 1
-            : Math.max(this.cloudRevision + 1, outcome.currentRevision),
+            ? attempt.baseRevision + 1
+            : Math.max(attempt.baseRevision + 1, outcome.currentRevision),
       });
       return;
     }
@@ -1562,6 +1677,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.cloudAttempt = null;
     const newerDocumentExists = this.documentVersion !== attempt.documentVersion;
     if (outcome.kind === "rejected" && newerDocumentExists) {
+      this.payOwedCommit(attempt.documentVersion);
       this.projection = {
         ...this.projection,
         cloud: {
@@ -1599,12 +1715,10 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         ? {
             minimumRevision: baselineRevision,
             enteringCloudState: this.projection.cloud.state,
-            autosaveMergedDocument: true,
           }
         : {
             minimumRevision: request.minimumRevision,
             enteringCloudState: "revision-conflict" as const,
-            autosaveMergedDocument: false,
           };
     this.projection = {
       ...this.projection,
@@ -1669,8 +1783,32 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       head.revision === baselineRevision &&
       editorDocumentsEqual(head.document, this.cloudDocument)
     ) {
-      this.projection = { ...projectionBeforeRefresh, status: "ready" };
+      this.projection =
+        request.kind === "revision-conflict"
+          ? {
+              // The conflicting save was overtaken by a head this session already holds: drop its
+              // "saving" state so the save's tail rebuilds the commit on that head.
+              ...projectionBeforeRefresh,
+              status: "ready",
+              cloud: {
+                state: projectionBeforeRefresh.cloud.dirty ? "pending" : "current",
+                revision: this.cloudRevision,
+                dirty: projectionBeforeRefresh.cloud.dirty,
+                rejectionCode: null,
+              },
+            }
+          : { ...projectionBeforeRefresh, status: "ready" };
       this.publish();
+      if (request.kind === "revision-conflict") this.settleCloudWaiters();
+      // A retry that fired while the refresh held the session in "starting" was refused, and an owed
+      // commit would otherwise wait forever (an export kept pending). Continue it now.
+      if (
+        this.projection.cloud.dirty &&
+        this.cloudRetryTimer === null &&
+        !this.cloudSaveRunning
+      ) {
+        this.resumeCloudCheckpoint();
+      }
       return {
         revision: this.cloudRevision,
         convergence: "current",
@@ -1689,7 +1827,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       head.document,
     );
     this.cloudDocument = ownDocument(head.document);
-    this.cloudDirtySince = null;
     this.clearCloudTimers();
 
     if (merged.conflicts.length > 0) {
@@ -1734,13 +1871,12 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         rejectionCode: null,
       },
     };
-    if (dirty) {
-      this.cloudDirtySince = dependencies.runtime.now();
-      this.scheduleDeviceDraftWrite();
-      if (refreshPolicy.autosaveMergedDocument) this.scheduleCloudAutosave();
-    }
+    if (dirty) this.scheduleDeviceDraftWrite();
     this.publish();
     this.settleCloudWaiters();
+    // A boundary still owes the cloud a commit that the refresh interrupted: the merged document is
+    // what it must now save. Inside a save, the save's own tail does it.
+    if (dirty && this.cloudCommitOwedVersion !== null && !this.cloudSaveRunning) this.resumeCloudCheckpoint();
     return {
       revision: this.cloudRevision,
       convergence: dirty ? "merged" : "current",
@@ -1761,10 +1897,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const dependencies = this.dependencies;
     if (!dependencies) return;
     this.cloudWakeRequested = false;
-    if (this.cloudAutosaveTimer !== null) {
-      dependencies.runtime.clearTimeout(this.cloudAutosaveTimer);
-      this.cloudAutosaveTimer = null;
-    }
     if (this.cloudRetryTimer !== null) {
       dependencies.runtime.clearTimeout(this.cloudRetryTimer);
       this.cloudRetryTimer = null;
@@ -1931,7 +2063,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       ownSegments(this.seed.segments),
     );
     this.documentVersion += 1;
-    this.cloudDirtySince = null;
     this.clearCloudTimers();
     this.unsubscribeOnline?.();
     this.unsubscribeOnline = null;
@@ -2802,6 +2933,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private loseOwnership(): void {
     this.sessionGeneration += 1;
     this.clearCloudTimers();
+    this.clearDegradedCommit();
     this.clearDerivedPolling();
     if (this.draftWriteTimer !== null && this.dependencies) {
       this.dependencies.runtime.clearTimeout(this.draftWriteTimer);
@@ -2845,12 +2977,21 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       }
       this.cloudRefreshRetryWake?.();
       this.resetRetryWake?.();
-      if (
-        this.projection.cloud.dirty &&
-        (this.projection.cloud.state === "offline" ||
-          this.projection.cloud.state === "retrying")
-      ) {
-        this.wakeCloudCheckpoint();
+      if (!this.projection.cloud.dirty) return;
+      if (this.cloudCommitOwedVersion !== null) {
+        if (
+          this.projection.cloud.state === "offline" ||
+          this.projection.cloud.state === "retrying"
+        ) {
+          this.resumeCloudCheckpoint();
+        }
+      } else if (this.projection.cloud.state === "offline") {
+        // Back online with edits no boundary has asked to save: they wait on this device.
+        this.projection = {
+          ...this.projection,
+          cloud: { ...this.projection.cloud, state: "pending" },
+        };
+        this.publish();
       }
     }) ?? null;
     const participant: StudioCoordinationParticipant = {
@@ -2946,7 +3087,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     if (!projection || this.sessionGeneration !== expectedSessionGeneration) return;
     this.projection = projection;
     this.publish();
-    if (this.projection.cloud.dirty) this.scheduleCloudAutosave();
   }
 
   private async reconcileOwnedDraft(input: {
@@ -3163,7 +3303,6 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     }
     this.projection = projection;
     this.publish();
-    if (this.projection.cloud.dirty) this.scheduleCloudAutosave();
     return {
       kind: "ownership-acquired",
       forced: acquired.forced,
@@ -3209,13 +3348,21 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         "degraded",
         error,
       );
+      // Edits made while the removal was pending have no draft now and no boundary owes them a commit.
+      if (this.projection.cloud.dirty) this.armDegradedCommit();
       return "unavailable";
     }
   }
 
   private scheduleDeviceDraftWrite(): void {
     const dependencies = this.dependencies;
-    if (!dependencies || !this.deviceDraftAvailable) return;
+    if (!dependencies) return;
+    if (!this.deviceDraftAvailable) {
+      // No draft can hold these edits (a conflict resolved to this device, a merge left them dirty):
+      // the degraded-draft commit protects them instead.
+      if (this.projection.cloud.dirty) this.armDegradedCommit();
+      return;
+    }
     if (this.draftWriteTimer !== null) {
       dependencies.runtime.clearTimeout(this.draftWriteTimer);
     }
@@ -3301,6 +3448,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         durability: { device: "degraded", protectsNavigation: true },
       };
       this.diagnose("studio_device_draft_checkpoint_failed", "degraded", error);
+      // The edits so far exist only in memory now.
+      if (this.projection.cloud.dirty) this.armDegradedCommit();
       this.publish();
       return "unavailable";
     }
