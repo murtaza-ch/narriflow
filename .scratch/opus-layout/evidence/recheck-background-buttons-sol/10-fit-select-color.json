@@ -1,0 +1,56 @@
+{
+  "name": "10-fit-select-color",
+  "panel": {
+    "texts": [
+      "Background style",
+      "Color",
+      "Select color",
+      "Adjust settings",
+      "Corner",
+      "Padding",
+      "Apply to all same layout",
+      "Reset all same layout"
+    ],
+    "btns": [
+      {
+        "t": "Color",
+        "dis": false
+      },
+      {
+        "t": "",
+        "dis": false
+      },
+      {
+        "t": "Apply to all same layout",
+        "dis": true
+      },
+      {
+        "t": "Reset all same layout",
+        "dis": false
+      }
+    ],
+    "sliders": [
+      {
+        "label": "Corner",
+        "v": "0"
+      },
+      {
+        "label": "Padding",
+        "v": "0"
+      }
+    ]
+  },
+  "display": {
+    "time": [
+      "00:34.90/00:39.32"
+    ],
+    "layout": "Layout: Fit. Change the layout for the selected scene",
+    "videos": [
+      {
+        "time": 39.393,
+        "ready": 4
+      }
+    ],
+    "urlPresent": false
+  }
+}

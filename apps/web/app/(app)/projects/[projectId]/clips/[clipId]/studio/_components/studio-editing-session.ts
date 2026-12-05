@@ -2327,7 +2327,8 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         break;
       case "ended":
         if (this.insertedSceneId) return;
-        this.projectMediaTime(this.playbackMap.clipEndSec - this.mediaOffsetSec);
+        // The element reports "pause" just before "ended"; the end still parks the playhead.
+        this.projectMediaTime(this.playbackMap.clipEndSec - this.mediaOffsetSec, true);
         return;
       case "seeked":
         this.pendingMediaSeekSourceSec = null;
@@ -2340,12 +2341,15 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.publish();
   }
 
-  private projectMediaTime(mediaTimeSec: number): void {
+  private projectMediaTime(mediaTimeSec: number, ended = false): void {
     if (this.insertedSceneId) return;
-    // Every instant inside an inserted Scene shares one source anchor. A
-    // paused composite seek remains authoritative after media acknowledgments;
-    // projecting that anchor would jump directly to the end of the insertion.
-    if (this.playback.state === "paused" && this.insertedSceneAt(this.playback.editedTimeSec)) {
+    // A paused playhead stays where it was put; media acknowledgments never
+    // move it. The video shows the frame covering that instant, which starts
+    // at or before it, so projecting the frame's time back would move a seek
+    // to a scene's first instant into the scene before it. Inside an inserted
+    // Scene every instant shares one source anchor, and projecting it would
+    // jump to the end of the insertion.
+    if (this.playback.state === "paused" && !ended) {
       this.pendingCompositeSeekTimeSec = null;
       return;
     }

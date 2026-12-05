@@ -1,0 +1,5 @@
+import {lane,state,saved} from './check';import {s,clickText,evaluate,clickAt,cdp,setSlider,sleep} from './ui';
+await lane(1);await clickText('button','Background style:');await clickText('[role=menuitemradio]','^\\s*Image\\s*$');
+const b=await evaluate(s,`(()=>{const r=document.querySelector('input[aria-label="Background image URL"]').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);await clickAt(s,b.x,b.y);await cdp('Input.insertText',{text:'https://narriflow-dev.vercel.app/landing/story-chef.webp'},s);await clickText('button','^\\s*Apply\\s*$');await setSlider('Padding',.6);await state('07-image-current');
+await clickText('button','Apply to all same layout');await state('08-image-applied');await lane(3);await state('09-image-fill3');await lane(4);await clickText('button','Background style:');await clickText('[role=menuitemradio]','^\\s*Color\\s*$');await state('10-fit-select-color');
+await lane(1);await clickText('button','Reset all same layout');await state('11-image-reset');await lane(4);await clickText('button','Reset all same layout');await saved();await state('12-all-reset-saved');

@@ -1,0 +1,15 @@
+import {cdp,sleep,evaluate} from './lib';
+const targets = await cdp('Target.getTargets');
+const t = targets.targetInfos.find((t:any)=>t.type==='page'&&t.url.startsWith('https://narriflow-dev.vercel.app'));
+console.log({target:t?.targetId,url:t?.url});
+if(!t) throw Error('No owner tab');
+const {sessionId:s}=await cdp('Target.attachToTarget',{targetId:t.targetId,flatten:true});
+await Bun.write(import.meta.dir+'/session.txt',s);
+await Bun.write(import.meta.dir+'/target.txt',t.targetId);
+await cdp('Target.activateTarget',{targetId:t.targetId});
+for(const method of ['Runtime.enable','Log.enable','Page.enable']) await cdp(method,{},s);
+await cdp('Page.navigate',{url:'https://narriflow-dev.vercel.app/projects/e1fb3684-1e8a-49f3-bfa3-9c2dd95c3fbc/clips/3f4f41fc-7261-4d4b-a469-5161cb3ac532/studio'},s);
+await sleep(2000);
+await cdp('Page.reload',{ignoreCache:true},s);
+await sleep(3000);
+console.log(await evaluate(s,'({title:document.title,text:document.body.innerText.slice(-4500),w:innerWidth,h:innerHeight})'));

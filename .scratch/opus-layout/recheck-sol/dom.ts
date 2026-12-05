@@ -1,0 +1,1 @@
+import {s,evaluate} from './ui';console.log(await evaluate(s,`[...document.querySelectorAll('button')].filter(e=>e.getBoundingClientRect().width>0).map(e=>({label:e.getAttribute('aria-label'),title:e.getAttribute('title'),text:e.textContent.slice(0,55)})).filter(e=>/scene|next|prev|skip|layout|start|end/i.test((e.label||'')+' '+(e.title||'')+' '+e.text))`));

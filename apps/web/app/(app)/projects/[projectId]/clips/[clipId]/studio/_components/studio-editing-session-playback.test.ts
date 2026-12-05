@@ -449,6 +449,38 @@ describe("StudioEditingSession playback seam", () => {
     });
   });
 
+  test("a paused seek keeps its instant when the frame on screen starts before it", async () => {
+    // Live check 2026-12-05: seeking a scene's first instant settled on the frame before it, so the
+    // Studio showed the previous scene's layout and Background look.
+    const media = new InMemoryMediaAdapter();
+    const session = makeSession(media);
+    while (session.getSnapshot().status !== "ready") await Promise.resolve();
+    const binding = session.getSnapshot().playback.mediaBinding;
+    session.dispatch({ type: "playback.seek", editedTimeSec: 7.049 });
+    const seek = media.commands.at(-1);
+    if (seek?.type !== "seek") throw new Error("expected a seek command");
+    media.emit({ type: "seeked", binding, mediaTimeSec: seek.mediaTimeSec });
+    media.emit({ type: "time", binding, mediaTimeSec: seek.mediaTimeSec - 0.0157 });
+    expect(session.getSnapshot().playback).toMatchObject({ editedTimeSec: 7.049, state: "paused" });
+
+    session.dispatch({ type: "playback.play" });
+    media.emit({ type: "time", binding, mediaTimeSec: seek.mediaTimeSec + 0.5 });
+    expect(session.getSnapshot().playback.editedTimeSec).toBeCloseTo(7.549, 6);
+  });
+
+  test("playing to the end parks the playhead there, though the element reports pause first", async () => {
+    const media = new InMemoryMediaAdapter();
+    const session = makeSession(media);
+    while (session.getSnapshot().status !== "ready") await Promise.resolve();
+    const binding = session.getSnapshot().playback.mediaBinding;
+    session.dispatch({ type: "playback.play" });
+    media.emit({ type: "paused", binding });
+    media.emit({ type: "ended", binding });
+    const playback = session.getSnapshot().playback;
+    expect(playback.editedTimeSec).toBe(playback.durationSec);
+    expect(playback.state).toBe("paused");
+  });
+
   test("continuous playback skips a deleted range exactly once", async () => {
     const media = new InMemoryMediaAdapter();
     const session = makeSession(media);

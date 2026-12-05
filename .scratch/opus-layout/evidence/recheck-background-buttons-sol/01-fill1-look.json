@@ -1,0 +1,60 @@
+{
+  "name": "01-fill1-look",
+  "panel": {
+    "texts": [
+      "Background style",
+      "Blur",
+      "Amount",
+      "Adjust settings",
+      "Corner",
+      "Padding",
+      "Apply to all same layout",
+      "Reset all same layout"
+    ],
+    "btns": [
+      {
+        "t": "Blur",
+        "dis": false
+      },
+      {
+        "t": "Apply to all same layout",
+        "dis": false
+      },
+      {
+        "t": "Reset all same layout",
+        "dis": false
+      }
+    ],
+    "sliders": [
+      {
+        "label": "Amount",
+        "v": "81"
+      },
+      {
+        "label": "Corner",
+        "v": "19"
+      },
+      {
+        "label": "Padding",
+        "v": "7"
+      }
+    ]
+  },
+  "display": {
+    "time": [
+      "00:00.03/00:39.32"
+    ],
+    "layout": "Layout: Fill. Change the layout for the selected scene",
+    "videos": [
+      {
+        "time": 4.504,
+        "ready": 4
+      },
+      {
+        "time": 4.52,
+        "ready": 4
+      }
+    ],
+    "urlPresent": false
+  }
+}

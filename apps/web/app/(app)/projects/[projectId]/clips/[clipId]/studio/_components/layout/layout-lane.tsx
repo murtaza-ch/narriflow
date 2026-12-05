@@ -4,7 +4,7 @@ import { memo, useSyncExternalStore } from "react";
 import { Box, chakra, Text } from "@chakra-ui/react";
 import { LAYOUT_KIND_LABELS } from "@narriflow/validators";
 import { useStudio } from "../studio-shell";
-import { LAYOUT_STATE_COPY, laneSeekTimeSec, layoutSceneIndexAt, type LayoutTrack, type LayoutTrackScene } from "./layout-menu-model";
+import { LAYOUT_STATE_COPY, layoutSceneIndexAt, type LayoutTrack, type LayoutTrackScene } from "./layout-menu-model";
 
 /**
  * The timeline's layout lane, as OpusClip's: one label per scene right above the video strip, naming the
@@ -103,7 +103,7 @@ function LayoutLabel({
       title={text}
       onClick={(event) => {
         event.stopPropagation();
-        onSeek(laneSeekTimeSec(scene));
+        onSeek(scene.startSec);
       }}
       data-layout-kind={scene.layout?.kind}
     >

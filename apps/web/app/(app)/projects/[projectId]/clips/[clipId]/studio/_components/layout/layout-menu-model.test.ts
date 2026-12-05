@@ -13,8 +13,6 @@ import {
   canChangeSceneLayout,
   canSelectSceneTiles,
   currentLayoutNote,
-  LANE_SEEK_INSET_SEC,
-  laneSeekTimeSec,
   LAYOUT_STATE_COPY,
   layoutEvidenceStatusFromNotices,
   layoutSceneAt,
@@ -177,18 +175,6 @@ describe("scene at the playhead", () => {
     expect(layoutSceneIndexAt(scenes, 9)).toBe(1);
     expect(layoutSceneIndexAt(scenes, 12)).toBe(1);
     expect(layoutSceneIndexAt(scenes, -1)).toBe(-1);
-  });
-
-  test("a lane click seeks just inside its scene, so the frame it settles on belongs to that scene", () => {
-    // Live check 2026-12-05: seeking a Split scene's exact start (11.049 s) settled on the frame at 11.04 s, still Fill.
-    const split = trackScene(11.049, 13.385, "split");
-    const frameStartAtOrBefore = (timeSec: number, fps: number) => Math.floor(timeSec * fps) / fps;
-    for (const fps of [20, 24, 25, 30, 60]) {
-      const settled = frameStartAtOrBefore(laneSeekTimeSec(split), fps);
-      expect(layoutSceneAt([trackScene(0, 11.049), split], settled)?.layout?.kind).toBe("split");
-    }
-    expect(laneSeekTimeSec(split)).toBeCloseTo(11.049 + LANE_SEEK_INSET_SEC, 9);
-    expect(laneSeekTimeSec(trackScene(2, 2.04))).toBeCloseTo(2.02, 9);
   });
 
   test("trigger reads the scene's layout, or Analyzing while evidence is pending", () => {
