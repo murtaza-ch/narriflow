@@ -1,0 +1,60 @@
+{
+  "name": "15-reset-saved",
+  "panel": {
+    "texts": [
+      "Background style",
+      "Blur",
+      "Amount",
+      "Adjust settings",
+      "Corner",
+      "Padding",
+      "Apply to all same layout",
+      "Reset all same layout"
+    ],
+    "btns": [
+      {
+        "t": "Blur",
+        "dis": false
+      },
+      {
+        "t": "Apply to all same layout",
+        "dis": false
+      },
+      {
+        "t": "Reset all same layout",
+        "dis": false
+      }
+    ],
+    "sliders": [
+      {
+        "label": "Amount",
+        "v": "38"
+      },
+      {
+        "label": "Corner",
+        "v": "19"
+      },
+      {
+        "label": "Padding",
+        "v": "7"
+      }
+    ]
+  },
+  "display": {
+    "time": [
+      "00:01.09/00:39.32"
+    ],
+    "layout": "Layout: Fill. Change the layout for the selected scene",
+    "videos": [
+      {
+        "time": 5.56,
+        "ready": 1
+      },
+      {
+        "time": 5.56,
+        "ready": 1
+      }
+    ],
+    "urlPresent": false
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "favorite": {
+    "expect": {
+      "sourceStart": 53.34,
+      "map": {
+        "clipStartSec": 51.16,
+        "clipEndSec": 90.95,
+        "segments": [
+          {
+            "sourceStartSec": 51.63,
+            "sourceEndSec": 90.95,
+            "editedStartSec": 0
+          }
+        ],
+        "editedDurationSec": 39.32
+      }
+    },
+    "a": {
+      "display": "00:01.71/00:39.32",
+      "clock": 1.71,
+      "videos": [
+        {
+          "time": 6.18,
+          "paused": true,
+          "ready": 4
+        }
+      ],
+      "isPlaying": false
+    },
+    "b": {
+      "display": "00:01.71/00:39.32",
+      "clock": 1.71,
+      "videos": [
+        {
+          "time": 6.18,
+          "paused": true,
+          "ready": 4
+        }
+      ],
+      "isPlaying": false
+    }
+  },
+  "technically,": {
+    "expect": {
+      "sourceStart": 56.62,
+      "map": {
+        "clipStartSec": 51.16,
+        "clipEndSec": 90.95,
+        "segments": [
+          {
+            "sourceStartSec": 51.63,
+            "sourceEndSec": 90.95,
+            "editedStartSec": 0
+          }
+        ],
+        "editedDurationSec": 39.32
+      }
+    },
+    "a": {
+      "display": "00:04.99/00:39.32",
+      "clock": 4.99,
+      "videos": [
+        {
+          "time": 9.46,
+          "paused": true,
+          "ready": 4
+        }
+      ],
+      "isPlaying": false
+    },
+    "b": {
+      "display": "00:04.99/00:39.32",
+      "clock": 4.99,
+      "videos": [
+        {
+          "time": 9.46,
+          "paused": true,
+          "ready": 4
+        }
+      ],
+      "isPlaying": false
+    }
+  },
+  "playing": {
+    "display": "00:06.04/00:39.32",
+    "clock": 6.04,
+    "videos": [
+      {
+        "time": 10.510382,
+        "paused": false,
+        "ready": 4
+      }
+    ],
+    "isPlaying": true
+  },
+  "paused": {
+    "display": "00:06.04/00:39.32",
+    "clock": 6.04,
+    "videos": [
+      {
+        "time": 10.512503,
+        "paused": true,
+        "ready": 4
+      }
+    ],
+    "isPlaying": false
+  },
+  "pausedLater": {
+    "display": "00:06.04/00:39.32",
+    "clock": 6.04,
+    "videos": [
+      {
+        "time": 10.512503,
+        "paused": true,
+        "ready": 4
+      }
+    ],
+    "isPlaying": false
+  },
+  "resumed": {
+    "display": "00:07.17/00:39.32",
+    "clock": 7.175,
+    "videos": [
+      {
+        "time": 11.660237,
+        "paused": false,
+        "ready": 4
+      }
+    ],
+    "isPlaying": true
+  },
+  "lastFill": {
+    "display": "00:38.60/00:39.32",
+    "clock": 38.609782999999986,
+    "videos": [
+      {
+        "time": 43.08,
+        "paused": true,
+        "ready": 4
+      }
+    ],
+    "isPlaying": false
+  },
+  "ended": {
+    "display": "00:39.32/00:39.32",
+    "clock": 39.32,
+    "videos": [
+      {
+        "time": 43.789,
+        "paused": true,
+        "ready": 4
+      }
+    ],
+    "isPlaying": false
+  }
+}

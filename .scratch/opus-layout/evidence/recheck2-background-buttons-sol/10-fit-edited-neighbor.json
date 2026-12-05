@@ -1,0 +1,60 @@
+{
+  "name": "10-fit-edited-neighbor",
+  "panel": {
+    "texts": [
+      "Background style",
+      "Blur",
+      "Amount",
+      "Adjust settings",
+      "Corner",
+      "Padding",
+      "Apply to all same layout",
+      "Reset all same layout"
+    ],
+    "btns": [
+      {
+        "t": "Blur",
+        "dis": false
+      },
+      {
+        "t": "Apply to all same layout",
+        "dis": true
+      },
+      {
+        "t": "Reset all same layout",
+        "dis": true
+      }
+    ],
+    "sliders": [
+      {
+        "label": "Amount",
+        "v": "30"
+      },
+      {
+        "label": "Corner",
+        "v": "0"
+      },
+      {
+        "label": "Padding",
+        "v": "0"
+      }
+    ]
+  },
+  "display": {
+    "time": [
+      "00:34.87/00:39.32"
+    ],
+    "layout": "Layout: Fit. Change the layout for the selected scene",
+    "videos": [
+      {
+        "time": 39.343,
+        "ready": 4
+      },
+      {
+        "time": 39.343,
+        "ready": 4
+      }
+    ],
+    "urlPresent": false
+  }
+}

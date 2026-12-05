@@ -21,6 +21,7 @@ import { useAuth } from "@clerk/nextjs";
 import type { StudioBootstrap } from "@narriflow/api-client/studio";
 import { type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { layoutTrackEqual, type LayoutTrack } from "./layout/layout-menu-model";
+import { plainDataEqual, useReportedState } from "./reported-state";
 import {
   getEffectiveClipTiming,
   editedToSource,
@@ -766,6 +767,13 @@ interface StudioFields extends StudioState {
 
 const StudioContext = createContext<StudioAccess<StudioFields> | null>(null);
 
+/** The caption layers and Scene Style cuts the preview reports from its composition plan, kept as one value. */
+type ReportedCaptions = {
+  readonly layers: readonly CompositionCaptionVisualLayer[];
+  readonly sceneCuts: readonly { readonly startSec: number; readonly endSec: number }[];
+};
+const NO_CAPTIONS: ReportedCaptions = { layers: [], sceneCuts: [] };
+
 export type { StudioFields };
 
 /** Mounts Studio components over fields a harness supplies (the subtitle panel prototype); the Studio itself uses `StudioShell`. */
@@ -1218,10 +1226,7 @@ export function StudioShell({
   const { openUpgrade } = useUpgrade();
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>(clipInfo.aspectRatio,
   );
-  const [layoutTrack, setLayoutTrack] = useState<LayoutTrack | null>(null);
-  const reportLayoutTrack = useCallback((track: LayoutTrack | null) => {
-    setLayoutTrack((current) => (layoutTrackEqual(current, track) ? current : track));
-  }, []);
+  const [layoutTrack, reportLayoutTrack] = useReportedState<LayoutTrack | null>(null, layoutTrackEqual);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
   const [selectedSegmentId, setSelectedSegmentId] = useState<string | null>(null,
@@ -1249,14 +1254,10 @@ export function StudioShell({
     (status: StudioCompositionPlanStatus) => setCompositionPlanStatus(status),
     [],
   );
-  const [captionLayers, setCaptionLayers] = useState<readonly CompositionCaptionVisualLayer[]>([]);
-  const [captionSceneCuts, setCaptionSceneCuts] = useState<readonly { readonly startSec: number; readonly endSec: number }[]>([]);
+  const [{ layers: captionLayers, sceneCuts: captionSceneCuts }, reportCaptions] = useReportedState<ReportedCaptions>(NO_CAPTIONS, plainDataEqual);
   const reportCaptionLayers = useCallback(
-    (layers: readonly CompositionCaptionVisualLayer[], sceneCuts: readonly { readonly startSec: number; readonly endSec: number }[] = []) => {
-      setCaptionLayers(layers);
-      setCaptionSceneCuts(sceneCuts);
-    },
-    [],
+    (layers: readonly CompositionCaptionVisualLayer[], sceneCuts: ReportedCaptions["sceneCuts"] = []) => reportCaptions({ layers, sceneCuts }),
+    [reportCaptions],
   );
   const [resetState, setResetState] = useState<"idle" | "resetting">("idle");
   const revision = cloud.revision;

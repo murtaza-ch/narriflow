@@ -1,0 +1,186 @@
+{
+  "favorite": {
+    "a": {
+      "display": [
+        "00:01.71/00:39.32"
+      ],
+      "video": [
+        {
+          "time": 6.18,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        },
+        {
+          "time": 6.18,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        }
+      ],
+      "control": false
+    },
+    "b": {
+      "display": [
+        "00:01.71/00:39.32"
+      ],
+      "video": [
+        {
+          "time": 6.18,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        },
+        {
+          "time": 6.18,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        }
+      ],
+      "control": false
+    }
+  },
+  "technically": {
+    "a": {
+      "display": [
+        "00:04.99/00:39.32"
+      ],
+      "video": [
+        {
+          "time": 9.46,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        },
+        {
+          "time": 9.46,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        }
+      ],
+      "control": false
+    },
+    "b": {
+      "display": [
+        "00:04.99/00:39.32"
+      ],
+      "video": [
+        {
+          "time": 9.46,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        },
+        {
+          "time": 9.46,
+          "paused": true,
+          "seeking": false,
+          "ready": 4
+        }
+      ],
+      "control": false
+    }
+  },
+  "playing": {
+    "display": [
+      "00:04.99/00:39.32"
+    ],
+    "video": [
+      {
+        "time": 11.229907,
+        "paused": false,
+        "seeking": false,
+        "ready": 4
+      },
+      {
+        "time": 11.215881,
+        "paused": false,
+        "seeking": false,
+        "ready": 4
+      }
+    ],
+    "control": true
+  },
+  "paused": {
+    "display": [
+      "00:04.99/00:39.32"
+    ],
+    "video": [
+      {
+        "time": 15.196837,
+        "paused": true,
+        "seeking": false,
+        "ready": 4
+      },
+      {
+        "time": 16.230442,
+        "paused": true,
+        "seeking": false,
+        "ready": 4
+      }
+    ],
+    "control": false
+  },
+  "pausedLater": {
+    "display": [
+      "00:04.99/00:39.32"
+    ],
+    "video": [
+      {
+        "time": 15.196837,
+        "paused": true,
+        "seeking": false,
+        "ready": 4
+      },
+      {
+        "time": 16.230442,
+        "paused": true,
+        "seeking": false,
+        "ready": 4
+      }
+    ],
+    "control": false
+  },
+  "resumed": {
+    "display": [
+      "00:04.99/00:39.32"
+    ],
+    "video": [
+      {
+        "time": 17.005253,
+        "paused": false,
+        "seeking": false,
+        "ready": 4
+      },
+      {
+        "time": 18.077756,
+        "paused": false,
+        "seeking": false,
+        "ready": 4
+      }
+    ],
+    "control": true
+  },
+  "pausedAgain": {
+    "display": [
+      "00:04.99/00:39.32"
+    ],
+    "video": [
+      {
+        "time": 17.720198,
+        "paused": true,
+        "seeking": false,
+        "ready": 4
+      },
+      {
+        "time": 23.089229,
+        "paused": true,
+        "seeking": false,
+        "ready": 4
+      }
+    ],
+    "control": false
+  }
+}

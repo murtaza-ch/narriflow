@@ -1,0 +1,56 @@
+{
+  "name": "11-fill5-edited-neighbor",
+  "panel": {
+    "texts": [
+      "Background style",
+      "Blur",
+      "Amount",
+      "Adjust settings",
+      "Corner",
+      "Padding",
+      "Apply to all same layout",
+      "Reset all same layout"
+    ],
+    "btns": [
+      {
+        "t": "Blur",
+        "dis": false
+      },
+      {
+        "t": "Apply to all same layout",
+        "dis": false
+      },
+      {
+        "t": "Reset all same layout",
+        "dis": false
+      }
+    ],
+    "sliders": [
+      {
+        "label": "Amount",
+        "v": "30"
+      },
+      {
+        "label": "Corner",
+        "v": "0"
+      },
+      {
+        "label": "Padding",
+        "v": "0"
+      }
+    ]
+  },
+  "display": {
+    "time": [
+      "00:38.60/00:39.32"
+    ],
+    "layout": "Layout: Fill. Change the layout for the selected scene",
+    "videos": [
+      {
+        "time": 43.08,
+        "ready": 4
+      }
+    ],
+    "urlPresent": false
+  }
+}
