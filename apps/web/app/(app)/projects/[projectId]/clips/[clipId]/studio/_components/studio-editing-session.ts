@@ -45,6 +45,8 @@ const LAYOUT_EVIDENCE_POLL_SLOW_AFTER_MS = 6 * 60_000;
 const LAYOUT_EVIDENCE_POLL_SLOW_MS = 30_000;
 /** How long leaving the Studio waits for the last edits to reach the cloud before the Device Draft carries them. */
 export const CLOSE_CHECKPOINT_TIMEOUT_MS = 5_000;
+/** How long a take-over waits for the cloud head and the Device Draft before it gives up and stays a reader. */
+export const TAKEOVER_READ_TIMEOUT_MS = 10_000;
 /** Without a Device Draft, unsaved edits are committed this long after the last edit, and at most this long after the first. */
 const DEGRADED_COMMIT_TRAILING_MS = 5_000;
 const DEGRADED_COMMIT_MAX_WAIT_MS = 30_000;
@@ -547,6 +549,15 @@ interface SessionProjection {
   ownership: StudioSessionSnapshot["ownership"];
   cloud: StudioSessionSnapshot["cloud"];
 }
+
+/** Cloud states that describe a save or head refresh still in progress, not something the server said. */
+const TRANSIENT_CLOUD_STATES: ReadonlySet<StudioSessionSnapshot["cloud"]["state"]> = new Set([
+  "pending",
+  "saving",
+  "offline",
+  "retrying",
+  "revision-conflict",
+]);
 
 type DeviceDraftCheckpointOutcome = "checkpointed" | "stale" | "unavailable";
 type DraftFenceOutcome = "fenced" | "stale" | "unavailable";
@@ -1547,12 +1558,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     }
     if (
       this.projection.ownership.kind !== "writer" &&
-      this.projection.ownership.kind !== "degraded"
+      this.projection.ownership.kind !== "degraded" &&
+      this.projection.cloud.dirty
     ) {
-      return this.projection.cloud.dirty
-        ? { kind: "cloud-blocked", reason: "read-only" }
-        : null;
+      return { kind: "cloud-blocked", reason: "read-only" };
     }
+    // What the server said (a rejection, a lost sign-in, a missing clip) answers a clean reader too: it cannot
+    // save, so waiting for the state to change would park its barrier.
     switch (this.projection.cloud.state) {
       case "rejected":
         return {
@@ -1980,6 +1992,11 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       head.revision === baselineRevision &&
       editorDocumentsEqual(head.document, this.cloudDocument)
     ) {
+      // Ownership is not the refresh's to restore: a take-over that began while this refresh ran keeps its
+      // "starting" and pending ownership, or the snapshot would offer a take-over that the session refuses.
+      const takeOverState = this.takeOverActive()
+        ? { status: this.projection.status, ownership: this.projection.ownership }
+        : null;
       this.projection =
         request.kind === "revision-conflict"
           ? {
@@ -1995,6 +2012,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
               },
             }
           : { ...projectionBeforeRefresh, status: "ready" };
+      if (takeOverState) this.projection = { ...this.projection, ...takeOverState };
       this.publish();
       if (request.kind === "revision-conflict") this.settleCloudWaiters();
       // A retry that fired while the refresh held the session in "starting" was refused, and an owed
@@ -3145,6 +3163,7 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     // The refresh in flight (if any) is dead now; barriers waiting on it re-evaluate as a reader.
     this.invalidateHeadRefresh();
     if (this.projection.status === "closed") return;
+    const cloud = this.projection.cloud;
     this.projection = {
       ...this.projection,
       status: "ready",
@@ -3152,6 +3171,12 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
         kind: "reader",
         generation: this.projection.ownership.generation,
       },
+      // A reader saves nothing, so a clean tab's save or refresh in progress (retrying, offline) ended with its
+      // ownership: left as it was, every barrier on the reader would wait for a save that never comes.
+      cloud:
+        !cloud.dirty && TRANSIENT_CLOUD_STATES.has(cloud.state)
+          ? { ...cloud, state: "current", rejectionCode: null }
+          : cloud,
     };
     this.publish();
     this.settleCloudWaiters();
@@ -3457,8 +3482,13 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       status: "starting",
       ownership: { kind: "pending", generation: acquired.generation },
     };
+    this.publish();
 
-    const [cloudResult, draftResult] = await Promise.all([
+    let readDeadline: number | null = null;
+    const readTimedOut = new Promise<null>((resolve) => {
+      readDeadline = dependencies.runtime.setTimeout(() => resolve(null), TAKEOVER_READ_TIMEOUT_MS);
+    });
+    const reads = await Promise.race([Promise.all([
       dependencies.cloud.loadHead().then(
         (head) => ({ kind: "loaded" as const, head }),
         (error: unknown) => ({
@@ -3478,10 +3508,20 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
           error: error instanceof Error ? error.message : String(error),
         }),
       ),
-    ]);
+    ]), readTimedOut]);
+    if (readDeadline !== null) dependencies.runtime.clearTimeout(readDeadline);
     if (this.sessionGeneration !== expectedSessionGeneration) {
       return { kind: "unavailable", reason: "invalid-state" };
     }
+    if (!reads) {
+      // A read that never answers must not hold the tab in "starting": give the lock back and stay a reader,
+      // so the take-over can be tried again. A late answer finds a new session generation and changes nothing.
+      this.diagnose("studio_takeover_read_timed_out", "unavailable");
+      dependencies.coordination.relinquish?.();
+      this.loseOwnership();
+      return { kind: "unavailable", reason: "invalid-state" };
+    }
+    const [cloudResult, draftResult] = reads;
     if (cloudResult.kind === "failed") {
       this.projection = {
         ...this.projection,

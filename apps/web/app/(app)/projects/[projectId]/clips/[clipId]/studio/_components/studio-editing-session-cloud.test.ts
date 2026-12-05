@@ -13,6 +13,7 @@ import { pendingStudioEdits } from "./studio-pending-elsewhere";
 import type { OtherWriterProbe } from "./studio-pending-rule";
 import {
   CLOSE_CHECKPOINT_TIMEOUT_MS,
+  TAKEOVER_READ_TIMEOUT_MS,
   createStudioEditingSession,
   type StudioCloudSaveOutcome,
   type StudioCloudResetOutcome,
@@ -3448,7 +3449,7 @@ for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
     expect(await held.r1).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
     const takeOverHead = held.cloud.deferHeadLoad();
     held.acquisition.resolve({ kind: "acquired", generation: 2, forced: false });
-    // The pending generation-2 projection is internal (not published): let take-over reach its head load.
+    // Let take-over reach its head load.
     for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
     return { ...held, takeOverHead };
   }
@@ -3560,5 +3561,128 @@ for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
     newerHead.resolve({ revision: 3, document: makeDocument() });
     expect(await newer).toMatchObject({ kind: "ownership-acquired" });
     expect(await held.session.perform({ type: "resume" })).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
+  });
+}
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: a clean owner that loses ownership while its refresh retries answers as a clean reader, not a parked one`, async () => {
+    const held = await heldRefreshSession();
+    const loadHead = held.cloud.loadHead;
+    held.cloud.loadHead = async () => {
+      throw new Error("network");
+    };
+    const resume = held.session.perform({ type: "resume" });
+    await waitForSnapshot(held.session, (snapshot) => snapshot.cloud.state === "retrying");
+    held.participant().onOwnershipLost();
+    expect(held.session.getSnapshot()).toMatchObject({
+      status: "ready",
+      ownership: { kind: "reader" },
+      cloud: { state: "current", dirty: false },
+    });
+    const barrier = collectResult(held.session.perform({ type }));
+    await waitUntil(() => barrier.results.length === 1);
+    expect(barrier.results).toEqual([currentAt(type, 3)]);
+    held.cloud.loadHead = loadHead;
+    await resume;
+  });
+}
+
+test("take-over is not offered while a take-over runs, even after a reader's refresh ends during it", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const acquisition = deferred<{ kind: "acquired"; generation: number; forced: boolean }>();
+  const session = createStudioEditingSession(
+    { userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: makeDocument(), segments: [] },
+    {
+      drafts: { load: async () => null, write: async () => "written", remove: async () => "removed" },
+      coordination: {
+        start: async () => ({ kind: "reader", generation: 1 }),
+        takeOver: () => acquisition.promise,
+        close: () => undefined,
+      },
+      cloud,
+      runtime: new ManualRuntime(),
+    },
+  );
+  await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+  const r1Head = cloud.deferHeadLoad();
+  const r1 = session.perform({ type: "resume" });
+  await waitForSnapshot(session, (snapshot) => snapshot.status === "starting");
+  const takeOver = session.perform({ type: "take-over" });
+  expect(session.getSnapshot().capabilities.takeOver).toBe(false);
+  // The reader's refresh ends while coordination is still deciding.
+  r1Head.resolve({ revision: 3, document: makeDocument() });
+  expect(await r1).toMatchObject({ kind: "cloud-refreshed", revision: 3 });
+  expect(session.getSnapshot()).toMatchObject({ status: "starting", ownership: { kind: "pending" } });
+  expect(session.getSnapshot().capabilities.takeOver).toBe(false);
+  // Acquired, with the head read still held: the snapshot already says so.
+  const takeOverHead = cloud.deferHeadLoad();
+  acquisition.resolve({ kind: "acquired", generation: 2, forced: false });
+  await waitUntil(() => session.getSnapshot().ownership.generation === 2);
+  expect(session.getSnapshot()).toMatchObject({ status: "starting", ownership: { kind: "pending", generation: 2 } });
+  expect(session.getSnapshot().capabilities.takeOver).toBe(false);
+  takeOverHead.resolve({ revision: 3, document: makeDocument() });
+  expect(await takeOver).toMatchObject({ kind: "ownership-acquired" });
+  expect(session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "writer", generation: 2 } });
+});
+
+test("a take-over whose reads never answer gives up at its deadline, stays a reader, and can be tried again", async () => {
+  const cloud = new ControlledCloud(3, makeDocument());
+  const runtime = new ManualRuntime();
+  const relinquished: number[] = [];
+  let generation = 1;
+  const session = createStudioEditingSession(
+    { userId: "user", projectId: "project", clipId: "clip", cloudRevision: 3, document: makeDocument(), segments: [] },
+    {
+      drafts: { load: async () => null, write: async () => "written", remove: async () => "removed" },
+      coordination: {
+        start: async () => ({ kind: "reader", generation: 1 }),
+        takeOver: async () => ({ kind: "acquired", generation: ++generation, forced: false }),
+        relinquish: () => relinquished.push(generation),
+        close: () => undefined,
+      },
+      cloud,
+      runtime,
+    },
+  );
+  await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+  const hungHead = cloud.deferHeadLoad();
+  const first = collectResult(session.perform({ type: "take-over" }));
+  await waitUntil(() => cloud.headLoads === 1);
+  const barrier = collectResult(session.perform({ type: "checkpoint-cloud" }));
+  runtime.advance(TAKEOVER_READ_TIMEOUT_MS - 1);
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(first.results).toEqual([]);
+  runtime.advance(1);
+  await waitUntil(() => first.results.length === 1);
+  expect(first.results).toEqual([{ kind: "unavailable", reason: "invalid-state" }]);
+  expect(relinquished).toEqual([2]);
+  expect(session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "reader" } });
+  expect(session.getSnapshot().capabilities.takeOver).toBe(true);
+  await waitUntil(() => barrier.results.length === 1);
+  expect(barrier.results).toEqual([{ kind: "cloud-current", revision: 3 }]);
+  // Trying again works, and the late head from the abandoned attempt changes nothing.
+  expect(await session.perform({ type: "take-over" })).toMatchObject({ kind: "ownership-acquired" });
+  const seen: string[] = [];
+  const unsubscribe = session.subscribe(() => seen.push(session.getSnapshot().ownership.kind));
+  hungHead.resolve({ revision: 2, document: makeDocument() });
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  unsubscribe();
+  expect(seen).toEqual([]);
+  expect(session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "writer", generation: 3 } });
+});
+
+for (const type of ["checkpoint-cloud", "prepare-cloud-revision"] as const) {
+  test(`${type}: a clean reader holding a server-rejected reset answers as the writer would, not parked (Sol follow-up review 1)`, async () => {
+    const held = await heldRefreshSession();
+    const reset = held.session.perform({ type: "reset-to-original" });
+    await waitUntil(() => held.cloud.resets.length === 1);
+    held.cloud.resets[0]?.result.resolve({ kind: "rejected", code: "test" });
+    await reset;
+    expect(held.session.getSnapshot().cloud).toMatchObject({ state: "rejected", dirty: false });
+    held.participant().onOwnershipLost();
+    expect(held.session.getSnapshot()).toMatchObject({ status: "ready", ownership: { kind: "reader" } });
+    const barrier = collectResult(held.session.perform({ type }));
+    await waitUntil(() => barrier.results.length === 1);
+    expect(barrier.results).toEqual([{ kind: "cloud-blocked", reason: "semantic-rejection", code: "test" }]);
   });
 }

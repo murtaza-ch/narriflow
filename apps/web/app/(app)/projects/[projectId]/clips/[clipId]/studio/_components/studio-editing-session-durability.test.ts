@@ -699,6 +699,8 @@ test("fences a late outgoing checkpoint after a two-second forced takeover", asy
   const coordination = new ForcedCoordinationHub();
   let writerNumber = 0;
   const incomingTimers: Array<() => void> = [];
+  let nextTimerId = 0;
+  const timerCallbacks = new Map<number, () => void>();
   const makeDependencies = (timers: Array<() => void>): StudioSessionDependencies => ({
     drafts,
     coordination: coordination.createEndpoint(),
@@ -707,10 +709,18 @@ test("fences a late outgoing checkpoint after a two-second forced takeover", asy
       now: () => 750,
       createId: () => `writer-${++writerNumber}`,
       setTimeout: (callback) => {
+        nextTimerId += 1;
+        timerCallbacks.set(nextTimerId, callback);
         timers.push(callback);
-        return timers.length;
+        return nextTimerId;
       },
-      clearTimeout: () => undefined,
+      // A cleared timer (the take-over's read deadline) leaves the queue, so the next one fired is the draft write.
+      clearTimeout: (id) => {
+        const callback = timerCallbacks.get(id);
+        timerCallbacks.delete(id);
+        const at = callback ? timers.indexOf(callback) : -1;
+        if (at >= 0) timers.splice(at, 1);
+      },
     },
   });
   const seed = {

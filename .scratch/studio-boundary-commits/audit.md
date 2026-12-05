@@ -295,3 +295,13 @@ Invariants held: one regular `cloud.save(` call; boundaries only through `wakeCl
 3. **The subscribe-until-not-starting wait is the one barrier wait outside `trackBarrier`.** It is safe because every exit from `starting` publishes.
 4. **`headRefreshInFlight()` has a single caller** and could be inlined.
 5. **The second `invalidateHeadRefresh()` before take-over installs its projection is redundant** (kept deliberately).
+
+## Follow-up fixes (2026-12-06, after sign-off)
+
+Owner asked to fix the follow-ups that matter. Each was fixed test-first; every test below failed before its fix.
+
+- **Clean owner losing ownership mid-retry (Fable item 1; also the "take-over head read" note above).** `loseOwnership` now sets a clean tab's transient cloud state (`pending`, `saving`, `offline`, `retrying`, `revision-conflict`) to `current`, so barriers on the new reader answer instead of parking. Test: "a clean owner that loses ownership while its refresh retries answers as a clean reader, not a parked one".
+- **Take-over offered while one runs (Fable item 2).** Two windows, both fixed. A reader refresh that ends during a take-over no longer restores its captured `ready`/`reader`, because the live take-over keeps `starting` and its pending ownership. The post-acquisition `starting` write is now published. Test: "take-over is not offered while a take-over runs, even after a reader's refresh ends during it".
+- **Take-over reads without a deadline (round 13b note).** The head read and the Device Draft read share `TAKEOVER_READ_TIMEOUT_MS` (10 s). At the deadline, the take-over relinquishes, the tab stays a reader, and a late answer changes nothing. Test: "a take-over whose reads never answer gives up at its deadline, stays a reader, and can be tried again". The durability test's fake runtime now honours `clearTimeout`, so its positional timer firing still reaches the draft write.
+- **Not changed:** resume admitted during a reset after a merged conflict refresh. The reset's final result is correct, so this is cosmetic.
+- **Clean reader holding a server outcome (Sol follow-up review 1, P2, pre-existing).** A reset rejected by the server, followed by ownership loss, left a clean reader in `rejected`. `cloudTerminalResult` returned null for every clean reader, so its barriers parked. Now only a dirty non-owner short-circuits to `read-only`; a clean reader falls through to the same switch a writer uses (`semantic-rejection`, `authentication-lost`, `missing`, `revision-conflict`). Test: "a clean reader holding a server-rejected reset answers as the writer would, not parked". Sol follow-up reviews 1 (the three fixes above) and 2 (this fix): correct and valid, every test confirmed failing without its fix.
