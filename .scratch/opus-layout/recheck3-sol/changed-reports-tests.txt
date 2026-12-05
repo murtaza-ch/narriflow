@@ -1,0 +1,13 @@
+bun test v1.4.4 (38afee6c8)
+
+.scratch/opus-layout/recheck3-sol/changed-reports.test.tsx:
+(pass) a reported value that has not changed > a plain state set from the effect overflows React's nested-update limit (the harness reproduces the bug) [48.12ms]
+(pass) a reported value that has not changed > useReportedState schedules nothing, so sixty synchronous steps commit cleanly [23.75ms]
+(pass) plainDataEqual > compares primitives, arrays and plain objects all the way down [0.32ms]
+(pass) plainDataEqual > anything that is not plain data compares by identity [0.08ms]
+(pass) changed caption reports still overflow synchronous steps [23.08ms]
+
+ 5 pass
+ 0 fail
+ 14 expect() calls
+Ran 5 tests across 1 file. [208.00ms]

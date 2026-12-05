@@ -846,7 +846,8 @@ export function VideoPreview() {
 		? false
 		: compositionPlanResult?.plan.notices.some((notice) => ["scene_asset_pending", "scene_asset_unavailable", "scene_font_pending", "scene_font_unavailable"].includes(notice.code)) ?? false;
   const compositionPlanStatus = blockingSceneNotice ? "blocked" : compositionPlanResult?.status ?? "unresolved";
-  useEffect(() => {
+  // Reports to the shell run in layout effects: see `useReportedState`.
+  useLayoutEffect(() => {
     reportCompositionPlanStatus(compositionPlanStatus);
   }, [compositionPlanStatus, reportCompositionPlanStatus]);
   // The Captions panel preview reads the same caption layers the overlay draws.
@@ -883,7 +884,7 @@ export function VideoPreview() {
     return ranges.length > 0 ? ranges : NO_INSERTED_SCENES;
   }, [aspectRatio, compositionPlanResult]);
   // The Captions panel preview and a new motion graphic's placement read the same caption layers the overlay draws.
-  useEffect(() => {
+  useLayoutEffect(() => {
     reportCaptionLayers(plannedCaptionLayers, plannedCaptionSceneCuts);
   }, [plannedCaptionLayers, plannedCaptionSceneCuts, reportCaptionLayers]);
   // Motion Graphics are one scene of the target's graphics, cut at the inserted scenes only (spec 2.4).
@@ -956,7 +957,7 @@ export function VideoPreview() {
       layoutSceneTrack ? { aspect: aspectRatio, evidenceStatus: layoutEvidenceState, scenes: layoutSceneTrack } : null,
     [aspectRatio, layoutEvidenceState, layoutSceneTrack],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     reportLayoutTrack(layoutTrack);
   }, [layoutTrack, reportLayoutTrack]);
   const insertedSceneAssetReference = (() => {

@@ -4,10 +4,12 @@ import { useCallback, useRef, useState } from "react";
  * State a child reports from an effect, such as the preview reporting what its composition plan derived. A report
  * equal to the last one changes nothing and schedules nothing.
  *
- * Every edit rebuilds the plan, so a derived value arrives as a new object even when it is unchanged. Setting it
- * anyway, even through an updater that returns the current state, queues a render from the effect. While that render
- * is queued React counts each commit of a fast slider (keyboard steps or a drag, each flushed synchronously) as a
- * nested update, and after 50 it throws "Maximum update depth exceeded" (React #185).
+ * Report from a layout effect, never a passive one. A fast slider commits every step synchronously (keyboard steps or a
+ * drag), and every edit rebuilds the plan. A state update from a passive effect waits at Default priority, and while
+ * one waits React counts each following step as a nested update and throws "Maximum update depth exceeded" after 50
+ * (React #185). An update from a layout effect is rendered at once in the same flush, so nothing is left waiting.
+ * Skipping equal reports also spares the shell a render on every edit, since the rebuilt plan hands over new objects
+ * even when nothing in them changed.
  *
  * `equal` must be a stable function, such as a module-level one.
  */
