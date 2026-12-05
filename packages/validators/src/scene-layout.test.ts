@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  backgroundLookAt,
+  DEFAULT_BACKGROUND_LOOK,
   DEFAULT_LAYOUT_PREFERENCES,
+  defaultStudioBackground,
   fitCropRatiosForAspect,
   type LayoutPreferences,
   layoutKindsForAspect,
@@ -10,6 +13,7 @@ import {
   sceneLayoutEditSchema,
   sceneLayoutEditsIssue,
   sceneLayoutEditsSchema,
+  studioBackgroundEqual,
   studioBackgroundSchema,
   studioLayoutSchema,
   toggleAllowedLayout,
@@ -207,39 +211,103 @@ describe("studioLayoutSchema", () => {
 });
 
 describe("studioBackgroundSchema", () => {
-  test("defaults to a 30 blur with no corner or padding", () => {
-    expect(studioBackgroundSchema.parse({})).toEqual({
-      style: "blur",
-      blur: 30,
-      color: null,
-      imageUrl: null,
-      tiles: {},
+  const record = (id: string, startSec: number, endSec: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    aspectRatio: "9:16",
+    startSec,
+    endSec,
+    ...DEFAULT_BACKGROUND_LOOK,
+    ...extra,
+  });
+
+  test("defaults to no image and no scene records", () => {
+    expect(studioBackgroundSchema.parse({})).toEqual({ imageUrl: null, scenes: [] });
+    expect(defaultStudioBackground()).toEqual({ imageUrl: null, scenes: [] });
+  });
+
+  test("the default look is Blur 30 with no colour, corner or padding", () => {
+    expect(DEFAULT_BACKGROUND_LOOK).toEqual({ style: "blur", blur: 30, color: null, cornerPct: 0, paddingPct: 0 });
+  });
+
+  test("accepts a look per scene and keeps its bounds", () => {
+    const parsed = studioBackgroundSchema.parse({
+      scenes: [record("a", 0, 4, { style: "color", color: "#112233", cornerPct: 12, paddingPct: 5 }), record("b", 4, 9, { blur: 80 })],
     });
+    expect(parsed.scenes.map((scene) => scene.style)).toEqual(["color", "blur"]);
+    for (const bad of [{ cornerPct: 60 }, { paddingPct: 25 }, { blur: 101 }, { blur: 1.5 }, { style: "solid" }, { color: "green" }]) {
+      expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 0, 4, bad)] }).success).toBe(false);
+    }
   });
 
-  test("keeps corner and padding per layout kind within bounds", () => {
+  test("rejects overlap within a ratio, duplicate ids and bad ranges, and allows the same range in another ratio", () => {
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 0, 4), record("b", 3, 6)] }).success).toBe(false);
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 0, 4), record("a", 4, 6)] }).success).toBe(false);
+    // The only minimum is one millisecond, the timeline's grid: a very short scene holds its own record.
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 4, 4.01)] }).success).toBe(true);
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 3.994, 3.995)] }).success).toBe(true);
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 2, 2.0004)] }).success).toBe(false);
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 4, 4)] }).success).toBe(false);
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 4, 3)] }).success).toBe(false);
+    expect(studioBackgroundSchema.safeParse({ scenes: [record("a", 0, 4), record("b", 0, 4, { aspectRatio: "1:1" })] }).success).toBe(true);
     expect(
-      studioBackgroundSchema.safeParse({ tiles: { split: { cornerPct: 10, paddingPct: 4 } } })
-        .success,
-    ).toBe(true);
-    expect(
-      studioBackgroundSchema.safeParse({ tiles: { split: { cornerPct: 60, paddingPct: 4 } } })
-        .success,
-    ).toBe(false);
-    expect(
-      studioBackgroundSchema.safeParse({ tiles: { pip: { cornerPct: 0, paddingPct: 0 } } })
-        .success,
+      studioBackgroundSchema.safeParse({ scenes: Array.from({ length: 129 }, (_, at) => record(`s${at}`, at, at + 1)) }).success,
     ).toBe(false);
   });
 
-  test("accepts only http(s) image URLs and hex colors", () => {
+  test("rejects the old clip-wide shape", () => {
     expect(
-      studioBackgroundSchema.safeParse({ imageUrl: "https://cdn.example/bg.png" }).success,
-    ).toBe(true);
-    expect(
-      studioBackgroundSchema.safeParse({ imageUrl: "javascript:alert(1)" }).success,
+      studioBackgroundSchema.safeParse({
+        style: "color",
+        blur: 12,
+        color: "#112233",
+        tiles: { split: { cornerPct: 10, paddingPct: 4 } },
+      }).success,
     ).toBe(false);
-    expect(studioBackgroundSchema.safeParse({ color: "#00ff00" }).success).toBe(true);
-    expect(studioBackgroundSchema.safeParse({ color: "green" }).success).toBe(false);
+  });
+
+  test("accepts only http(s) image URLs", () => {
+    expect(studioBackgroundSchema.safeParse({ imageUrl: "https://cdn.example/bg.png" }).success).toBe(true);
+    expect(studioBackgroundSchema.safeParse({ imageUrl: "javascript:alert(1)" }).success).toBe(false);
+  });
+});
+
+describe("backgroundLookAt", () => {
+  const green = { ...DEFAULT_BACKGROUND_LOOK, style: "color" as const, color: "#00FF00", cornerPct: 8 };
+  const background = studioBackgroundSchema.parse({
+    scenes: [{ id: "a", aspectRatio: "9:16", startSec: 2, endSec: 6, ...green }],
+  });
+
+  test("uses the record that covers the scene's midpoint", () => {
+    expect(backgroundLookAt(background, "9:16", 3, 5)).toEqual(green);
+    // Midpoint 6 is the record's end, which is outside it.
+    expect(backgroundLookAt(background, "9:16", 5, 7)).toEqual(DEFAULT_BACKGROUND_LOOK);
+    // A scene starting inside the record but centred beyond it takes the default; one centred inside takes the record.
+    expect(backgroundLookAt(background, "9:16", 5.5, 9)).toEqual(DEFAULT_BACKGROUND_LOOK);
+    expect(backgroundLookAt(background, "9:16", 1, 5)).toEqual(green);
+    expect(backgroundLookAt(background, "9:16", 3, 8.5)).toEqual(green);
+  });
+
+  test("falls back to the default with no covering record or another ratio", () => {
+    expect(backgroundLookAt(background, "9:16", 6, 10)).toEqual(DEFAULT_BACKGROUND_LOOK);
+    expect(backgroundLookAt(background, "1:1", 3, 5)).toEqual(DEFAULT_BACKGROUND_LOOK);
+    expect(backgroundLookAt(defaultStudioBackground(), "9:16", 0, 10)).toEqual(DEFAULT_BACKGROUND_LOOK);
+  });
+
+  test("returns the look only, without the record's id and range", () => {
+    expect(Object.keys(backgroundLookAt(background, "9:16", 3, 5)).sort()).toEqual(["blur", "color", "cornerPct", "paddingPct", "style"]);
+  });
+});
+
+describe("studioBackgroundEqual", () => {
+  const look = { ...DEFAULT_BACKGROUND_LOOK, paddingPct: 4 };
+  const one = studioBackgroundSchema.parse({ scenes: [{ id: "a", aspectRatio: "9:16", startSec: 0, endSec: 4, ...look }] });
+
+  test("compares every field of every record", () => {
+    expect(studioBackgroundEqual(one, structuredClone(one))).toBe(true);
+    expect(studioBackgroundEqual(one, defaultStudioBackground())).toBe(false);
+    expect(studioBackgroundEqual(one, { ...one, imageUrl: "https://cdn.example/bg.png" })).toBe(false);
+    for (const change of [{ blur: 31 }, { paddingPct: 5 }, { cornerPct: 1 }, { color: "#000000" }, { style: "none" as const }, { endSec: 5 }]) {
+      expect(studioBackgroundEqual(one, { ...one, scenes: [{ ...one.scenes[0]!, ...change }] })).toBe(false);
+    }
   });
 });

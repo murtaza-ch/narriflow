@@ -39,7 +39,6 @@ import type { StudioTextLayer } from "./text-layer";
 import { MOTION_GRAPHIC_MIN_SEC, type StudioMotionGraphic } from "./motion-graphic";
 import {
   SCENE_LAYOUT_EDIT_MIN_DURATION_SEC,
-  type SceneLayoutEdit,
 } from "./scene-layout";
 import {
   transcriptSlicesEqual,
@@ -652,17 +651,18 @@ function rebaseMusicBlocks(
   return changed ? rebased : blocks;
 }
 
-/** Keeps scene layout edits on the same source footage when cuts or clip
- * boundaries move the edited timeline. Edits whose footage is fully removed
- * (or left shorter than an edit may be) are dropped. */
-function rebaseSceneLayouts(
-  selections: SceneLayoutEdit[],
+/** Keeps scene layout edits and scene background looks (any record with a range in edited time) on the same
+ * source footage when cuts or clip boundaries move the edited timeline. Records whose footage is fully removed
+ * (or left shorter than `minDurationSec`, 0 for backgrounds, which are dropped only when empty) are dropped. */
+function rebaseSceneRanges<T extends { startSec: number; endSec: number }>(
+  selections: T[],
   oldMap: EditedTimeMap,
   newMap: EditedTimeMap,
-): SceneLayoutEdit[] {
+  minDurationSec: number,
+): T[] {
   if (selections.length === 0) return selections;
   let changed = false;
-  const rebased: SceneLayoutEdit[] = [];
+  const rebased: T[] = [];
   for (const selection of selections) {
     // Half-open: the start maps forward onto the footage that plays at it,
     // the end back onto the last footage the edit covered, so an edit ending
@@ -673,7 +673,7 @@ function rebaseSceneLayouts(
       startSec: Math.max(newMap.clipStartSec, sourceStartSec),
       endSec: Math.min(newMap.clipEndSec, sourceEndSec),
     });
-    if (!edited || edited.endSec - edited.startSec < SCENE_LAYOUT_EDIT_MIN_DURATION_SEC) {
+    if (!edited || edited.endSec <= edited.startSec || edited.endSec - edited.startSec < minDurationSec) {
       changed = true;
       continue;
     }
@@ -694,7 +694,7 @@ function rebaseSceneLayouts(
   return changed ? rebased : selections;
 }
 
-/** Applies the timed-overlay rebases (text, SFX, Motion Graphics, music, layouts) to `doc.studioEdits` and
+/** Applies the timed-overlay rebases (text, SFX, Motion Graphics, music, layouts, backgrounds) to `doc.studioEdits` and
  *  folds the result back into a (possibly-unchanged-reference)
  *  `studioEdits`, so callers can spread it into the next document without an
  *  extra branch. */
@@ -707,13 +707,15 @@ function rebaseStudioEdits(
   const sfx = rebaseSfxPlacements(doc.studioEdits.sfx, oldMap, newMap);
   const motionGraphics = rebaseMotionGraphics(doc.studioEdits.motionGraphics, oldMap, newMap);
   const musicBlocks = rebaseMusicBlocks(doc.studioEdits.music.blocks, oldMap, newMap);
-  const layoutScenes = rebaseSceneLayouts(doc.studioEdits.layout.scenes, oldMap, newMap);
+  const layoutScenes = rebaseSceneRanges(doc.studioEdits.layout.scenes, oldMap, newMap, SCENE_LAYOUT_EDIT_MIN_DURATION_SEC);
+  const backgroundScenes = rebaseSceneRanges(doc.studioEdits.background.scenes, oldMap, newMap, 0);
   if (
     textLayers === doc.studioEdits.textLayers &&
     sfx === doc.studioEdits.sfx &&
     motionGraphics === doc.studioEdits.motionGraphics &&
     musicBlocks === doc.studioEdits.music.blocks &&
-    layoutScenes === doc.studioEdits.layout.scenes
+    layoutScenes === doc.studioEdits.layout.scenes &&
+    backgroundScenes === doc.studioEdits.background.scenes
   ) {
     return doc.studioEdits;
   }
@@ -730,6 +732,10 @@ function rebaseStudioEdits(
       layoutScenes === doc.studioEdits.layout.scenes
         ? doc.studioEdits.layout
         : { ...doc.studioEdits.layout, scenes: layoutScenes },
+    background:
+      backgroundScenes === doc.studioEdits.background.scenes
+        ? doc.studioEdits.background
+        : { ...doc.studioEdits.background, scenes: backgroundScenes },
   };
 }
 

@@ -578,7 +578,7 @@ async function planCase(context: CaseContext, id: string, definition: CaseDefini
   let backgroundImage: Dict = { state: "missing" };
   if (assetDefs.background) {
     background = { mode: "image", color: assetDefs.background.color, imagePath: fixturePath(assetDefs.background.fixture) };
-    if (studio.background.style === "image" && studio.background.imageUrl) backgroundImage = { state: "available", ref: compositionAssetRef("background", studio.background.imageUrl) };
+    if (studio.background.scenes.some((scene) => scene.style === "image") && studio.background.imageUrl) backgroundImage = { state: "available", ref: compositionAssetRef("background", studio.background.imageUrl) };
   }
 
   const result = planClipComposition({

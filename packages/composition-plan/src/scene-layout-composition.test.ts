@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   captionedVideoFramingEdits,
   captionPresetSchema,
+  DEFAULT_BACKGROUND_LOOK,
   DEFAULT_LAYOUT_PREFERENCES,
   editorDocumentSchema,
   studioEditsSchema,
@@ -12,6 +13,7 @@ import {
   type CompositionSourceVideoLayer,
   type CompositionTargetPlan,
 } from "./clip-composition-plan";
+import { compositionBackgroundBlurSigmaPx } from "./background-blur";
 import { layoutEvidenceFixture } from "./layout-evidence.fixtures";
 
 /** Scene layouts in the plan: AI choice, pinned edits, tiles, background and stale evidence. */
@@ -44,6 +46,11 @@ function evidenceFor(document: ReturnType<typeof makeDocument>) {
       { startSec: 4, endSec: 6, subjects: [{ cx: 0.2 }, { cx: 0.4 }, { cx: 0.6 }, { cx: 0.8 }] },
     ],
   });
+}
+
+/** A scene background record for the 9:16 ratio; the rest of the look is the default. */
+function look(id: string, startSec: number, endSec: number, extra: Record<string, unknown> = {}) {
+  return { id, aspectRatio: "9:16", startSec, endSec, ...DEFAULT_BACKGROUND_LOOK, ...extra };
 }
 
 function plan(
@@ -144,7 +151,7 @@ describe("scene layouts in the composition plan", () => {
 
   test("background None is black and Fill needs no background", () => {
     const document = makeDocument({
-      background: { style: "none" },
+      background: { scenes: [look("none-all", 0, 6, { style: "none" })] },
       layout: { preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["fit", "fill"], fitCrop: "original" } }, scenes: [] },
     });
     const vertical = plan(document).plan.targets[0]!;
@@ -157,7 +164,7 @@ describe("scene layouts in the composition plan", () => {
 
   test("padding and corners inset rounded tiles over the background", () => {
     const document = makeDocument({
-      background: { style: "color", color: "#112233", tiles: { fill: { cornerPct: 10, paddingPct: 5 } } },
+      background: { scenes: [look("rounded", 0, 6, { style: "color", color: "#112233", cornerPct: 10, paddingPct: 5 })] },
     });
     const vertical = plan(document).plan.targets[0]!;
     expect(vertical.scenes[0]?.layout?.kind).toBe("fill");
@@ -166,6 +173,70 @@ describe("scene layouts in the composition plan", () => {
     expect(tile?.mask?.kind).toBe("rounded");
     expect(tile!.destination.x).toBeGreaterThan(0);
     expect(tile!.destination.width).toBeLessThan(1080);
+  });
+
+  describe("each scene has its own background look", () => {
+    const fillOnly = { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["fill" as const], fitCrop: "original" as const } };
+    const withBackground = (scenes: readonly Record<string, unknown>[], imageUrl: string | null = null) =>
+      makeDocument({ layout: { preferences: fillOnly, scenes: [] }, background: { imageUrl, scenes } });
+
+    test("two Fill scenes with different looks get different fills, corners and padding, and a third keeps none", () => {
+      const document = withBackground([
+        look("a", 0, 2, { style: "color", color: "#112233", cornerPct: 10, paddingPct: 5 }),
+        look("b", 2, 4, { style: "blur", blur: 80, cornerPct: 0, paddingPct: 3 }),
+      ]);
+      const vertical = plan(document).plan.targets[0]!;
+      expect(vertical.scenes.map((scene) => scene.layout?.kind)).toEqual(["fill", "fill", "fill"]);
+      expect(backgroundLayer(vertical, 0)?.fill).toEqual({ kind: "color", color: "#112233" });
+      expect(backgroundLayer(vertical, 1)?.fill).toEqual({ kind: "blur", sigmaPx: compositionBackgroundBlurSigmaPx(80, VERTICAL) });
+      expect(backgroundLayer(vertical, 2)).toBeUndefined();
+      const [first] = sourceLayers(vertical, 0);
+      const [second] = sourceLayers(vertical, 1);
+      const [third] = sourceLayers(vertical, 2);
+      expect(first?.mask?.kind).toBe("rounded");
+      expect(second?.mask).toBeUndefined();
+      expect(third?.destination).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+      expect(first!.destination.width).toBeLessThan(second!.destination.width);
+      expect(second!.destination.width).toBeLessThan(third!.destination.width);
+    });
+
+    test("a record of another ratio does not reach this one", () => {
+      const document = withBackground([{ ...look("wide", 0, 6, { style: "color", color: "#112233", paddingPct: 5 }), aspectRatio: "16:9" }]);
+      expect(backgroundLayer(plan(document).plan.targets[0]!, 0)).toBeUndefined();
+    });
+
+    test("a Fit scene with no record is Blur 30", () => {
+      const document = makeDocument({ layout: { preferences: { ...DEFAULT_LAYOUT_PREFERENCES, "9:16": { layouts: ["fit"], fitCrop: "original" } }, scenes: [] } });
+      const vertical = plan(document).plan.targets[0]!;
+      expect(backgroundLayer(vertical, 1)?.fill).toEqual({ kind: "blur", sigmaPx: compositionBackgroundBlurSigmaPx(30, VERTICAL) });
+    });
+
+    test("the Image style in two scenes draws the clip's one image", () => {
+      const document = withBackground(
+        [look("a", 0, 2, { style: "image", paddingPct: 4 }), look("b", 2, 4, { style: "image", color: "#223344", cornerPct: 6 })],
+        "https://cdn.example/bg.png",
+      );
+      const result = planClipComposition({
+        document,
+        source: SOURCE,
+        evidence: { layout: evidenceFor(document) },
+        assets: { backgroundImage: { state: "available", ref: "background:bg" } },
+        targets: [VERTICAL],
+      });
+      if (result.status === "invalid") throw new Error(result.error.code);
+      const vertical = result.plan.targets[0]!;
+      expect(backgroundLayer(vertical, 0)?.fill).toEqual({ kind: "image", ref: "background:bg", fallbackColor: "#000000" });
+      expect(backgroundLayer(vertical, 1)?.fill).toEqual({ kind: "image", ref: "background:bg", fallbackColor: "#223344" });
+      expect(result.plan.notices.some((notice) => notice.code.startsWith("background_image"))).toBe(false);
+    });
+
+    test("an Image scene without its image says so, and a clip with no Image scene does not", () => {
+      const withImage = plan(withBackground([look("a", 0, 2, { style: "image", paddingPct: 4 })], "https://cdn.example/bg.png"));
+      expect(withImage.plan.notices).toContainEqual(expect.objectContaining({ code: "background_image_unavailable" }));
+      expect(backgroundLayer(withImage.plan.targets[0]!, 0)?.fill).toEqual({ kind: "color", color: "#000000" });
+      const without = plan(withBackground([look("a", 0, 2, { style: "color", color: "#112233", paddingPct: 4 })], "https://cdn.example/bg.png"));
+      expect(without.plan.notices.some((notice) => notice.code.startsWith("background_image"))).toBe(false);
+    });
   });
 
   test("evidence for another part of the source plans one pending Fill scene", () => {

@@ -46,7 +46,8 @@ export const EDIT_RANGE_EPSILON_SEC = 0.001;
 // representability problem (10.1 - 10 < 0.1 in IEEE 754 double).
 export const FLOAT_SLACK = 1e-9;
 
-function roundMs(value: number) {
+/** A time on the timeline's millisecond grid, the precision every edited-time range is kept at. */
+export function roundMs(value: number) {
   return Math.round(value * 1000) / 1000;
 }
 

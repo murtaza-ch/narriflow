@@ -485,7 +485,7 @@ describe("Clip Editor Document Persistence", () => {
 
   test("project selection applies one grouped layout intent atomically and excludes the open clip", async () => {
     const targetStudioEdits = studioEditsSchema.parse({
-      background: { style: "none" },
+      transition: { type: "fade", durationSec: 0.4 },
     });
     const open = stored({ clipId: "clip-open" });
     const matching = stored({
@@ -495,7 +495,7 @@ describe("Clip Editor Document Persistence", () => {
     const changedDocument = document({
       brollUrl: "https://cdn.example.com/keep.mp4",
       studioEdits: studioEditsSchema.parse({
-        background: { style: "color", color: "#112233" },
+        transition: { type: "fade-black", durationSec: 0.5 },
         sourceAudio: { volume: 61, muted: false },
       }),
     });
@@ -510,7 +510,7 @@ describe("Clip Editor Document Persistence", () => {
       intent: {
         kind: "patch_studio_edits",
         patches: [
-          { background: targetStudioEdits.background },
+          { transition: targetStudioEdits.transition },
         ],
       },
     });
@@ -531,7 +531,7 @@ describe("Clip Editor Document Persistence", () => {
           captionPreset: changedDocument.captionPreset,
           transcriptSlice: changedDocument.transcriptSlice,
           studioEdits: {
-            background: targetStudioEdits.background,
+            transition: targetStudioEdits.transition,
             sourceAudio: changedDocument.studioEdits.sourceAudio,
           },
         },
@@ -706,7 +706,6 @@ describe("Clip Editor Document Persistence", () => {
     }),
     studioEditsSchema.parse({
       background: {
-        style: "image",
         imageUrl: "http://127.0.0.1/background.png",
       },
     }),
@@ -770,7 +769,9 @@ describe("Clip Editor Document Persistence", () => {
       name: "Studio visual",
       intent: {
         kind: "set_studio_edits" as const,
-        studioEdits: studioEditsSchema.parse({ background: { style: "color", color: "#123456" } }),
+        studioEdits: studioEditsSchema.parse({
+          background: { scenes: [{ id: "look", aspectRatio: "9:16", startSec: 0, endSec: 2, style: "color", blur: 30, color: "#123456", cornerPct: 0, paddingPct: 0 }] },
+        }),
       },
     },
     {
@@ -1293,10 +1294,10 @@ describe("Apply to all clips: title timing and counts", () => {
     expect(result).toEqual({ updated: 0, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
   });
 
-  test("a background change beside an unchanged title is not counted as restyled", async () => {
+  test("a transition change beside an unchanged title is not counted as restyled", async () => {
     const matching = studioTextLayerSchema.parse({ id: "title", role: "title", text: "Mine", style, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 });
     const clip = stored({ clipId: "a", document: document({ studioEdits: studioEditsSchema.parse({ textLayers: [matching] }) }) });
-    const { result } = await run([clip], { kind: "patch_studio_edits", patches: [{ title: patch(0, 5) }, { background: { style: "color", color: "#112233" } }] });
+    const { result } = await run([clip], { kind: "patch_studio_edits", patches: [{ title: patch(0, 5) }, { transition: { type: "fade", durationSec: 0.4 } }] });
     expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
   });
 });

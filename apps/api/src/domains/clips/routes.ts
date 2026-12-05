@@ -476,10 +476,8 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
         if (input.patches.some((patch) => patch.title !== undefined)) {
           return c.json({ updated: result.updated, field: "title" as const, title: result.title ?? { restyled: 0, created: 0, skipped: 0 } }, 200);
         }
-        const firstPatch = input.patches[0]!;
-        const field = firstPatch.transition !== undefined ? "transition" : "background";
         // Clips whose stored document cannot be read are left as they are and counted, never silently.
-        return c.json({ updated: result.updated, field, ...(result.unreadable ? { unreadable: result.unreadable } : {}) }, 200);
+        return c.json({ updated: result.updated, field: "transition" as const, ...(result.unreadable ? { unreadable: result.unreadable } : {}) }, 200);
       },
     )
 

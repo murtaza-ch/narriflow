@@ -1234,9 +1234,10 @@ describe("Clip Composition Plan", () => {
       transcriptSlice: [],
       studioEdits: studioEditsSchema.parse({
         background: {
-          style: "image",
-          color: "#123456",
           imageUrl: "https://example.com/background.jpg",
+          scenes: [
+            { id: "image-look", aspectRatio: "9:16", startSec: 0, endSec: 12, style: "image", blur: 30, color: "#123456", cornerPct: 0, paddingPct: 0 },
+          ],
         },
       }),
       brollUrl: null,

@@ -101,24 +101,29 @@ describe("studioEditsSchema (source audio + music fades)", () => {
   });
 
 
-  test("parse({}) defaults background to a blur of 30 and layout to the default preferences", () => {
+  test("parse({}) defaults background to no scene records and layout to the default preferences", () => {
     const parsed = studioEditsSchema.parse({});
-    expect(parsed.background).toEqual({ style: "blur", blur: 30, color: null, imageUrl: null, tiles: {} });
+    expect(parsed.background).toEqual({ imageUrl: null, scenes: [] });
     expect(parsed.layout).toEqual({ preferences: DEFAULT_LAYOUT_PREFERENCES, scenes: [] });
   });
 
-  test("accepts explicit color/image backgrounds and rejects bad values", () => {
-    expect(studioEditsSchema.parse({ background: { style: "color", color: "#112233" } }).background.color).toBe("#112233");
-    expect(studioEditsSchema.parse({ background: { style: "image", imageUrl: "https://cdn.example/bg.png" } }).background.imageUrl).toBe("https://cdn.example/bg.png");
+  test("accepts a look per scene and an image URL, and rejects bad values", () => {
+    const look = { id: "a", aspectRatio: "9:16", startSec: 0, endSec: 4, style: "color", blur: 30, color: "#112233", cornerPct: 0, paddingPct: 0 };
+    expect(studioEditsSchema.parse({ background: { scenes: [look] } }).background.scenes[0]?.color).toBe("#112233");
+    expect(studioEditsSchema.parse({ background: { imageUrl: "https://cdn.example/bg.png" } }).background.imageUrl).toBe("https://cdn.example/bg.png");
     for (const background of [
-      { style: "solid" },
-      { mode: "color" },
-      { style: "color", color: "112233" },
-      { style: "image", imageUrl: "file:///etc/passwd" },
-      { style: "image", imageUrl: "javascript:alert(1)" },
+      { scenes: [{ ...look, style: "solid" }] },
+      { scenes: [{ ...look, color: "112233" }] },
+      { imageUrl: "file:///etc/passwd" },
+      { imageUrl: "javascript:alert(1)" },
     ]) {
       expect(studioEditsSchema.safeParse({ background }).success).toBe(false);
     }
+  });
+
+  test("rejects the old clip-wide background", () => {
+    const old = { style: "color", blur: 12, color: "#112233", imageUrl: null, tiles: { fit: { cornerPct: 10, paddingPct: 4 } } };
+    expect(studioEditsSchema.safeParse({ background: old }).success).toBe(false);
   });
 
   test("drops removed and unknown top-level fields", () => {
@@ -256,13 +261,10 @@ describe("applyStudioEditsPatchSchema (vizard-parity Phase C — apply-to-all)",
       transition: { type: "fade-black", durationSec: 0.5 },
     });
     expect(parsed.transition).toEqual({ type: "fade-black", durationSec: 0.5 });
-    expect(parsed.background).toBeUndefined();
   });
 
-  test("accepts a background-only patch", () => {
-    const parsed = applyStudioEditsPatchSchema.parse({ background: { style: "color", color: "#112233" } });
-    expect(parsed.background).toEqual({ style: "color", blur: 30, color: "#112233", imageUrl: null, tiles: {} });
-    expect(parsed.transition).toBeUndefined();
+  test("rejects a background patch: scene ranges do not carry across clips", () => {
+    expect(() => applyStudioEditsPatchSchema.parse({ background: { imageUrl: null, scenes: [] } })).toThrow();
   });
 
   test("rejects a framing patch and a patch with two fields", () => {
@@ -270,7 +272,7 @@ describe("applyStudioEditsPatchSchema (vizard-parity Phase C — apply-to-all)",
     expect(() =>
       applyStudioEditsPatchSchema.parse({
         transition: { type: "fade", durationSec: 0.4 },
-        background: { style: "none" },
+        title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 },
       }),
     ).toThrow();
   });
@@ -778,7 +780,7 @@ describe("applyStudioEditsToAllSchema (bulk apply request body)", () => {
   test("accepts one coherent grouped layout request", () => {
     const parsed = applyStudioEditsToAllSchema.parse({
       patches: [
-        { background: { style: "none" } },
+        { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } },
         { transition: { type: "fade", durationSec: 0.4 } },
       ],
     });
@@ -789,22 +791,22 @@ describe("applyStudioEditsToAllSchema (bulk apply request body)", () => {
     expect(() =>
       applyStudioEditsToAllSchema.parse({
         patches: [
-          { background: { style: "none" } },
-          { background: { style: "blur" } },
+          { transition: { type: "fade", durationSec: 0.4 } },
+          { transition: { type: "none", durationSec: 0.4 } },
         ],
       }),
     ).toThrow();
     expect(() =>
       applyStudioEditsToAllSchema.parse({
-        patch: { background: { style: "none" } },
-        patches: [{ background: { style: "none" } }],
+        patch: { transition: { type: "fade", durationSec: 0.4 } },
+        patches: [{ transition: { type: "fade", durationSec: 0.4 } }],
       }),
     ).toThrow();
   });
 
   test("accepts a well-formed excludeClipId", () => {
     const parsed = applyStudioEditsToAllSchema.parse({
-      patch: { background: { style: "none" } },
+      patch: { transition: { type: "none", durationSec: 0.4 } },
       excludeClipId: "3f3e3d3c-3b3a-4939-8837-363534333231",
     });
     expect(parsed.excludeClipId).toBe("3f3e3d3c-3b3a-4939-8837-363534333231");

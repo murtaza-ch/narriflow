@@ -478,7 +478,7 @@ describe("composition preview adapter", () => {
         captionPreset: captionPresetSchema.parse({}),
         transcriptSlice: [],
         studioEdits: studioEditsSchema.parse({
-          background: { style: "color", color: "#123456" },
+          background: { scenes: [{ id: "look", aspectRatio: "9:16", startSec: 0, endSec: 6, style: "color", blur: 30, color: "#123456", cornerPct: 0, paddingPct: 0 }] },
         }),
         brollUrl: null,
         deletedRanges: [],

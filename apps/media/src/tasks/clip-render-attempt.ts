@@ -3402,9 +3402,11 @@ async function renderClipGroup(input: {
 		: null;
 
 	// Only an image background needs work before planning: the plan reads its
-	// availability, and the adapter draws blur and colour itself.
+	// availability, and the adapter draws blur and colour itself. Every scene
+	// with the Image style draws the clip's one image.
+	const imageScene = studioEdits.background.scenes.find((scene) => scene.style === "image");
 	const backgroundImageUrl =
-		probe.hasVideo && studioEdits.background.style === "image"
+		probe.hasVideo && imageScene
 			? studioEdits.background.imageUrl
 			: null;
 
@@ -3414,7 +3416,7 @@ async function renderClipGroup(input: {
 	// fallback rather than failing the render, like music and B-roll.
 	let backgroundPlan: BackgroundPlan | null = null;
 	if (backgroundImageUrl) {
-		const fallbackColor = studioEdits.background.color ?? "#000000";
+		const fallbackColor = imageScene?.color ?? "#000000";
 		backgroundPlan = {
 			mode: "color",
 			color: fallbackColor,

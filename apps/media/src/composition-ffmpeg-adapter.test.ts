@@ -17,6 +17,7 @@ import {
 	captionPresetSchema,
 	type ClipAspectRatio,
 	clipLayoutEvidenceSchema,
+	DEFAULT_BACKGROUND_LOOK,
 	DEFAULT_LAYOUT_PREFERENCES,
 	editorDocumentSchema,
 	insertDefaultSceneBlocks,
@@ -383,9 +384,18 @@ function planFit(imageAvailable: boolean) {
 			studioEdits: studioEditsSchema.parse({
 				layout: { preferences: layoutPreferences("9:16", ["fit"]) },
 				background: {
-					style: "image",
-					color: "#123456",
 					imageUrl: "https://example.com/background.jpg",
+					scenes: [
+						{
+							id: "image-look",
+							aspectRatio: "9:16",
+							startSec: 0,
+							endSec: 5,
+							...DEFAULT_BACKGROUND_LOOK,
+							style: "image",
+							color: "#123456",
+						},
+					],
 				},
 			}),
 			brollUrl: null,
@@ -517,7 +527,10 @@ function planSceneLayout(
 	background: "none" | "color" | "image" | "blur" = "none",
 	options: {
 		layouts?: LayoutKind[];
-		tiles?: Partial<Record<LayoutKind, { cornerPct: number; paddingPct: number }>>;
+		/** Corner and padding of the scene the look covers. */
+		tile?: { cornerPct: number; paddingPct: number };
+		/** Background records of the whole clip, in place of the one look. */
+		looks?: Array<Partial<typeof DEFAULT_BACKGROUND_LOOK> & { startSec: number; endSec: number }>;
 	} = {},
 ) {
 	const sourceIdentity = "source:scene-layout";
@@ -536,11 +549,25 @@ function planSceneLayout(
 		transcriptSlice: [],
 		studioEdits: studioEditsSchema.parse({
 			background: {
-				style: background,
-				color: background === "none" ? null : "#123456",
 				imageUrl:
 					background === "image" ? "https://example.com/background.jpg" : null,
-				tiles: options.tiles ?? {},
+				scenes: (
+					options.looks ?? [
+						{
+							// The pinned scene, or the whole clip when nothing is pinned.
+							startSec: kind ? 0.25 : 0,
+							endSec: kind ? 0.75 : 1,
+							style: background,
+							color: background === "none" ? null : "#123456",
+							...options.tile,
+						},
+					]
+				).map((look, index) => ({
+					id: `scene-look-${index}`,
+					aspectRatio: "9:16",
+					...DEFAULT_BACKGROUND_LOOK,
+					...look,
+				})),
 			},
 			layout: {
 				preferences: layoutPreferences("9:16", options.layouts ?? ["fill"]),
@@ -1726,9 +1753,21 @@ describe("composition FFmpeg adapter", () => {
 			{
 				label: "padded four",
 				plan: planSceneLayout("four", "color", {
-					tiles: { four: { cornerPct: 0, paddingPct: 5 } },
+					tile: { cornerPct: 0, paddingPct: 5 },
 				}),
 				image: false,
+			},
+			{
+				// Three Fill scenes of one target: a colour, an image and a blur behind padded tiles.
+				label: "one fill per scene",
+				plan: planSceneLayout(null, "image", {
+					looks: [
+						{ startSec: 0, endSec: 0.25, style: "color", color: "#112233", paddingPct: 5 },
+						{ startSec: 0.25, endSec: 0.75, style: "image", color: "#445566", paddingPct: 5, cornerPct: 10 },
+						{ startSec: 0.75, endSec: 1, style: "blur", blur: 60, paddingPct: 5 },
+					],
+				}),
+				image: true,
 			},
 		];
 
@@ -1751,6 +1790,10 @@ describe("composition FFmpeg adapter", () => {
 				expect(graph).toContain(
 					"[1:v]loop=loop=-1:size=1:start=0,trim=duration=0.500",
 				);
+			} else if (renderCase.label === "one fill per scene") {
+				expect(graph).toContain("color=0x112233");
+				expect(graph).toContain("[1:v]loop=loop=-1:size=1:start=0,trim=duration=0.500");
+				expect(graph).toContain("gblur=sigma=");
 			} else {
 				expect(graph).toContain("overlay=");
 			}
@@ -1884,9 +1927,9 @@ describe("composition FFmpeg adapter", () => {
 
 		for (const renderCase of cases) {
 			const plan = planSceneLayout(renderCase.kind, "color", {
-				tiles: renderCase.inspectRounded
-					? { four: { cornerPct: 30, paddingPct: 4 } }
-					: {},
+				tile: renderCase.inspectRounded
+					? { cornerPct: 30, paddingPct: 4 }
+					: undefined,
 			});
 			const target = plan.targets[0]!;
 			const selectedScene = target.scenes.find(

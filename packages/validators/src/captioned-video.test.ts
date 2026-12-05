@@ -83,7 +83,7 @@ describe("captioned video settings", () => {
       expect(fit.layout.preferences[aspect]).toEqual({ layouts: ["fit"], fitCrop: "original" });
       expect(fill.layout.preferences[aspect]).toEqual({ layouts: ["fill"], fitCrop: "original" });
     }
-    expect(fit.background.style).toBe("blur");
+    expect(fit.background.scenes).toEqual([]);
     expect(fit.layout.scenes).toEqual([]);
   });
 });

@@ -138,7 +138,7 @@ describe("StudioEditingSession document and history seam", () => {
     // A newer, unrelated edit lands before the toast's Undo is pressed.
     session.dispatch({
       type: "document.edit",
-      action: { type: "setStudioEdits", studioEdits: { ...session.getSnapshot().document.studioEdits, background: { ...session.getSnapshot().document.studioEdits.background, blur: 7 } } as never },
+      action: { type: "setStudioEdits", studioEdits: { ...session.getSnapshot().document.studioEdits, background: { ...session.getSnapshot().document.studioEdits.background, imageUrl: "https://cdn.example/bg.png" } } as never },
     });
     const withBackground = session.getSnapshot().document;
     session.dispatch({ type: "history.undo", onlyStep: resetStep });

@@ -1,6 +1,7 @@
 import {
   applyCaptionTextTransform,
   assignCaptionRoles,
+  backgroundLookAt,
   captionBlockRows,
   captionBlockSeed,
   captionBlockWordsPerCue,
@@ -29,6 +30,7 @@ import {
   resolveMusicFadeWindows,
   sourceRangeToEdited,
   sourceWordToEdited,
+  type BackgroundLook,
   type CaptionBlock,
   type CaptionCueRoles,
   type CaptionEmojiRef,
@@ -1003,22 +1005,22 @@ function usableLayoutEvidence(
   };
 }
 
-/** The canvas fill behind a scene's tiles for one target. */
+/** The canvas fill behind one scene's tiles, from the scene's Background Look and the clip's one image. */
 function backgroundFill(
   input: ClipCompositionPlanInput,
   target: CompositionTarget,
+  look: BackgroundLook,
 ): CompositionBackgroundFill {
-  const background = input.document.studioEdits.background;
-  const color = background.color ?? "#000000";
-  switch (background.style) {
+  const color = look.color ?? "#000000";
+  switch (look.style) {
     case "blur":
-      return { kind: "blur", sigmaPx: compositionBackgroundBlurSigmaPx(background.blur, target) };
+      return { kind: "blur", sigmaPx: compositionBackgroundBlurSigmaPx(look.blur, target) };
     case "none":
       return { kind: "color", color: "#000000" };
     case "color":
       return { kind: "color", color };
     case "image":
-      return background.imageUrl && input.assets.backgroundImage.state === "available"
+      return input.document.studioEdits.background.imageUrl && input.assets.backgroundImage.state === "available"
         ? { kind: "image", ref: input.assets.backgroundImage.ref, fallbackColor: color }
         : { kind: "color", color };
   }
@@ -1048,7 +1050,6 @@ function layoutScenesForTarget(input: {
     (edit) => edit.aspectRatio === aspect && offered.includes(edit.layout),
   );
   const background = document.studioEdits.background;
-  const fill = backgroundFill(input.input, target);
   const planned: readonly (Omit<ProjectedLayoutScene, "scene" | "gap"> & { readonly scene?: LayoutEvidenceScene; readonly gap?: boolean })[] =
     input.projection?.scenes ?? [
       { index: 0, startSec: 0, endSec: input.editedDurationSec, slices: [{ startSec: 0, endSec: input.editedDurationSec, tracks: new Map() }] },
@@ -1066,8 +1067,9 @@ function layoutScenesForTarget(input: {
     const kind: LayoutKind = measured
       ? edit?.layout ?? chooseSceneLayout(scene!, evidence!, preferences.layouts, aspect)
       : edit?.layout ?? (preferences.layouts.includes("fill") ? "fill" : "fit");
-    const style = background.tiles[kind];
-    const showsBackground = kind === "fit" || (style?.paddingPct ?? 0) > 0 || (style?.cornerPct ?? 0) > 0;
+    const look = backgroundLookAt(background, aspect, projected.startSec, projected.endSec);
+    const fill = backgroundFill(input.input, target, look);
+    const showsBackground = kind === "fit" || look.paddingPct > 0 || look.cornerPct > 0;
     return projected.slices.map((slice, sliceIndex): CompositionScene => {
       const key = projected.slices.length === 1 ? `${projected.index}` : `${projected.index}.${sliceIndex}`;
       const tiles = sceneLayoutTiles({
@@ -1076,8 +1078,8 @@ function layoutScenesForTarget(input: {
         canvas: target,
         source,
         fitCrop: preferences.fitCrop,
-        paddingPct: style?.paddingPct ?? 0,
-        cornerPct: style?.cornerPct ?? 0,
+        paddingPct: look.paddingPct,
+        cornerPct: look.cornerPct,
         scene: scene ? layoutSceneForSlice(scene, slice) : null,
         facecam: evidence?.facecam ?? null,
         ...(edit?.crops && measured ? { crops: edit.crops } : {}),
@@ -3669,25 +3671,33 @@ export function planClipComposition(
   });
 
   const background = input.document.studioEdits.background;
-  if (
-    input.source.kind === "audio" &&
-    (background.style === "color" || background.style === "image")
-  ) {
+  if (input.source.kind === "audio") {
     notices.push(
-      ...input.targets.map((target) => ({
-        code: "audio_only_background_unsupported",
-        fidelity: "degraded" as const,
-        targetId: target.id,
-        sceneId: null,
-        userActionPossible: true,
-      })),
+      ...input.targets
+        .filter((target) =>
+          background.scenes.some(
+            (record) =>
+              record.aspectRatio === target.aspectRatio && (record.style === "color" || record.style === "image"),
+          ),
+        )
+        .map((target) => ({
+          code: "audio_only_background_unsupported",
+          fidelity: "degraded" as const,
+          targetId: target.id,
+          sceneId: null,
+          userActionPossible: true,
+        })),
     );
   }
-  const imageBackgroundShown =
-    background.style === "image" &&
-    baseTargets.some((target) =>
-      target.scenes.some((scene) => scene.layers.some((layer) => layer.kind === "background")),
-    );
+  const imageBackgroundShown = baseTargets.some((target) =>
+    target.scenes.some(
+      (scene) =>
+        scene.layout !== undefined &&
+        scene.layers.some((layer) => layer.kind === "background") &&
+        backgroundLookAt(background, target.aspectRatio, scene.layout.range.startSec, scene.layout.range.endSec).style ===
+          "image",
+    ),
+  );
   if (
     imageBackgroundShown &&
     (input.assets.backgroundImage.state === "pending" ||

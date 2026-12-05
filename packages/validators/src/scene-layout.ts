@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type ClipAspectRatio, clipAspectRatioSchema } from "./aspect-ratio";
+import { EDIT_RANGE_EPSILON_SEC, FLOAT_SLACK } from "./edit-ranges";
 
 /**
  * Layout vocabulary for OpusClip-style layouts (`.scratch/opus-layout/spec.md`).
@@ -253,31 +254,103 @@ const httpUrlSchema = z.url({ protocol: /^https?$/ });
 
 export const STUDIO_BACKGROUND_STYLES = ["blur", "none", "color", "image"] as const;
 
+/** The look of one scene's background: what is drawn behind its tiles, and how the tiles sit on it. */
+const backgroundLookFields = {
+  style: z.enum(STUDIO_BACKGROUND_STYLES),
+  /** Blur amount, 0..100. */
+  blur: z.number().int().min(0).max(100),
+  color: hexColorSchema.nullable(),
+  cornerPct: z.number().finite().min(0).max(50),
+  paddingPct: z.number().finite().min(0).max(20),
+};
+const backgroundLookSchema = z.strictObject(backgroundLookFields);
+export type BackgroundLook = z.infer<typeof backgroundLookSchema>;
+
+/** Blur 30, no colour, square tiles with no padding: what a scene shows without a record, and what Reset returns to. */
+export const DEFAULT_BACKGROUND_LOOK: BackgroundLook = {
+  style: "blur",
+  blur: 30,
+  color: null,
+  cornerPct: 0,
+  paddingPct: 0,
+};
+
 /**
- * Clip-wide background behind every tile. "none" is black. Corner and padding
- * are kept per layout kind (absent = 0 / 0), which gives OpusClip's
- * "Apply to all same layout" result without per-scene state.
+ * A scene's Background Look, attached like a scene layout edit: by edited time, to the scene that covers its midpoint.
+ * "none" is black. The Studio never writes a record equal to the default, and merges touching scenes with an equal
+ * look into one record. Unlike a layout edit its only minimum is one step of the timeline's millisecond grid, so a short scene holds its own record.
+ */
+export const sceneBackgroundSchema = z
+  .strictObject({
+    id: z.string().min(1).max(100),
+    aspectRatio: clipAspectRatioSchema,
+    startSec: z.number().finite().min(0),
+    endSec: z.number().finite(),
+    ...backgroundLookFields,
+  })
+  .superRefine((record, ctx) => {
+    // One step of the timeline's millisecond grid: the shortest range rebasing through cuts keeps.
+    if (!(record.endSec - record.startSec >= EDIT_RANGE_EPSILON_SEC - FLOAT_SLACK)) {
+      ctx.addIssue({ code: "custom", message: "a scene background lasts at least 1 ms", path: ["endSec"] });
+    }
+  });
+export type SceneBackground = z.infer<typeof sceneBackgroundSchema>;
+
+/**
+ * Backgrounds per scene (ADR 0027). `imageUrl` is the one image every scene with the Image style draws.
  */
 export const studioBackgroundSchema = z.strictObject({
-  style: z.enum(STUDIO_BACKGROUND_STYLES).default("blur"),
-  /** Blur amount, 0..100. */
-  blur: z.number().int().min(0).max(100).default(30),
-  color: hexColorSchema.nullable().default(null),
   imageUrl: httpUrlSchema.nullable().default(null),
-  tiles: z
-    .partialRecord(
-      layoutKindSchema,
-      z.strictObject({
-        cornerPct: z.number().finite().min(0).max(50),
-        paddingPct: z.number().finite().min(0).max(20),
-      }),
-    )
-    .default({}),
+  scenes: z
+    .array(sceneBackgroundSchema)
+    .max(SCENE_LAYOUT_EDITS_MAX)
+    .superRefine((records, ctx) => {
+      const issue = sceneLayoutEditsIssue(records);
+      if (issue) ctx.addIssue({ code: "custom", message: issue });
+    })
+    .default(() => []),
 });
 export type StudioBackground = z.infer<typeof studioBackgroundSchema>;
 
 export function defaultStudioBackground(): StudioBackground {
-  return { style: "blur", blur: 30, color: null, imageUrl: null, tiles: {} };
+  return { imageUrl: null, scenes: [] };
+}
+
+/**
+ * The look of the scene covering `startSec`..`endSec` in `aspect`: the record that covers its midpoint, else the
+ * default. The plan and the Studio both read a scene's look here.
+ */
+export function backgroundLookAt(
+  background: StudioBackground,
+  aspect: ClipAspectRatio,
+  startSec: number,
+  endSec: number,
+): BackgroundLook {
+  const midSec = (startSec + endSec) / 2;
+  const record = background.scenes.find(
+    (candidate) => candidate.aspectRatio === aspect && candidate.startSec <= midSec && midSec < candidate.endSec,
+  );
+  return record ? backgroundLookOf(record) : DEFAULT_BACKGROUND_LOOK;
+}
+
+export function backgroundLookOf(look: BackgroundLook): BackgroundLook {
+  return {
+    style: look.style,
+    blur: look.blur,
+    color: look.color,
+    cornerPct: look.cornerPct,
+    paddingPct: look.paddingPct,
+  };
+}
+
+export function backgroundLookEqual(left: BackgroundLook, right: BackgroundLook): boolean {
+  return (
+    left.style === right.style &&
+    left.blur === right.blur &&
+    left.color === right.color &&
+    left.cornerPct === right.cornerPct &&
+    left.paddingPct === right.paddingPct
+  );
 }
 
 export function defaultStudioLayout(): StudioLayout {
@@ -322,14 +395,17 @@ function sceneLayoutEditEqual(left: SceneLayoutEdit, right: SceneLayoutEdit): bo
 export function studioBackgroundEqual(left: StudioBackground, right: StudioBackground): boolean {
   if (left === right) return true;
   return (
-    left.style === right.style &&
-    left.blur === right.blur &&
-    left.color === right.color &&
     left.imageUrl === right.imageUrl &&
-    LAYOUT_KINDS.every(
-      (kind) =>
-        left.tiles[kind]?.cornerPct === right.tiles[kind]?.cornerPct &&
-        left.tiles[kind]?.paddingPct === right.tiles[kind]?.paddingPct,
-    )
+    left.scenes.length === right.scenes.length &&
+    left.scenes.every((record, index) => {
+      const other = right.scenes[index]!;
+      return (
+        record.id === other.id &&
+        record.aspectRatio === other.aspectRatio &&
+        record.startSec === other.startSec &&
+        record.endSec === other.endSec &&
+        backgroundLookEqual(record, other)
+      );
+    })
   );
 }

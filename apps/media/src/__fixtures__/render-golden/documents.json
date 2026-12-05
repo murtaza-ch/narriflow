@@ -2727,9 +2727,20 @@
         ],
         "studioEdits": {
           "background": {
-            "style": "image",
-            "color": "#102030",
-            "imageUrl": "https://example.com/background.png"
+            "imageUrl": "https://example.com/background.png",
+            "scenes": [
+              {
+                "id": "whole-clip",
+                "aspectRatio": "9:16",
+                "startSec": 0,
+                "endSec": 4,
+                "style": "image",
+                "blur": 30,
+                "color": "#102030",
+                "cornerPct": 0,
+                "paddingPct": 0
+              }
+            ]
           },
           "layout": {
             "preferences": {

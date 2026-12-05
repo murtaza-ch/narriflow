@@ -563,11 +563,12 @@ export function VideoPreview() {
     }, [activeBrollAsset, brollUrl, setBrollPreviewAsset],
   );
 
-  // The persisted composition plan owns every source frame. Background
-  // settings remain clip-wide and sit behind any letterboxed source layers.
+  // The persisted composition plan owns every source frame. Each scene's background look sits behind its
+  // letterboxed source layers; every scene with the Image style draws the clip's one image.
   const background = studioEdits.background;
+  const backgroundUsesImage = background.scenes.some((scene) => scene.style === "image");
   useEffect(() => {
-    if (background.style !== "image" || !background.imageUrl) {
+    if (!backgroundUsesImage || !background.imageUrl) {
       setBackgroundImageAvailability({ state: "missing" });
       return;
     }
@@ -591,7 +592,7 @@ export function VideoPreview() {
       image.onload = null;
       image.onerror = null;
     };
-  }, [background.imageUrl, background.style]);
+  }, [background.imageUrl, backgroundUsesImage]);
   const compositionSourceIdentity = compositionAssetRef(
     "source",
     clipInfo.projectId,
@@ -1405,7 +1406,7 @@ export function VideoPreview() {
         flexShrink={0}
         position="relative"
       >
-        <BackgroundMenu track={layoutTrack} timeSec={currentTime} backgroundVisible={backgroundActive} />
+        <BackgroundMenu track={layoutTrack} timeSec={currentTime} />
 
         {/* Aspect ratio menu */}
         <Menu.Root

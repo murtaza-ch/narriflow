@@ -139,6 +139,58 @@ describe("renderable edited timing", () => {
     expect(recut.studioEdits.layout.scenes).toEqual(document.studioEdits.layout.scenes);
   });
 
+  describe("scene background looks follow their footage", () => {
+    const pink = { style: "color" as const, blur: 30, color: "#FF00AA", cornerPct: 0, paddingPct: 4 };
+    const record = (id: string, startSec: number, endSec: number) => ({ id, aspectRatio: "9:16" as const, startSec, endSec, ...pink });
+    /** A six-second clip at source 0-6 with scenes A 0-2, B 2-4, C 4-6, where only B has a look. */
+    const withLook = (records = [record("b", 2, 4)], deletedRanges: { startSec: number; endSec: number }[] = []) => {
+      const base = editorDocumentSchema.parse({ ...makeDocument(), clipStartSec: 0, clipEndSec: 6, transcriptSlice: [], deletedRanges });
+      return { ...base, studioEdits: { ...base.studioEdits, background: { imageUrl: null, scenes: records } } };
+    };
+    const scenes = (doc: EditorDocument) => doc.studioEdits.background.scenes.map(({ id, startSec, endSec }) => [id, startSec, endSec]);
+
+    test("cutting the footage before B moves B's look onto B, not onto C", () => {
+      const next = applyEditorAction(withLook(), { type: "deleteRange", range: { startSec: 0, endSec: 2 } });
+      expect(scenes(next)).toEqual([["b", 0, 2]]);
+    });
+
+    test("trimming the clip start to 2 does the same", () => {
+      const next = applyEditorAction(withLook(), { type: "setClipBoundaries", startSec: 2, endSec: 6 });
+      expect(scenes(next)).toEqual([["b", 0, 2]]);
+    });
+
+    test("a one-millisecond look survives a cut of footage elsewhere", () => {
+      const next = applyEditorAction(withLook([record("tiny", 2, 2.001)]), { type: "deleteRange", range: { startSec: 4, endSec: 5 } });
+      expect(scenes(next)).toEqual([["tiny", 2, 2.001]]);
+    });
+
+    test("a look whose footage is cut disappears, and one left with a sliver keeps the sliver", () => {
+      expect(scenes(applyEditorAction(withLook(), { type: "deleteRange", range: { startSec: 2, endSec: 4 } }))).toEqual([]);
+      expect(scenes(applyEditorAction(withLook(), { type: "setClipBoundaries", startSec: 0, endSec: 2 }))).toEqual([]);
+      // Backgrounds have no minimum duration, unlike layout pins: only an empty record is dropped.
+      const sliver = scenes(applyEditorAction(withLook(), { type: "setClipBoundaries", startSec: 3.95, endSec: 6 }));
+      expect(sliver).toHaveLength(1);
+      expect(sliver[0]![0]).toBe("b");
+      expect(sliver[0]![1]).toBe(0);
+      expect(sliver[0]![2] as number).toBeCloseTo(0.05, 6);
+    });
+
+    test("restoring a cut keeps B's look on B and cutting it again maps it back", () => {
+      const cut = withLook([record("b", 0, 2)], [{ startSec: 0, endSec: 2 }]);
+      const restored = applyEditorAction(cut, { type: "revertRange", range: { startSec: 0, endSec: 2 } });
+      expect(scenes(restored)).toEqual([["b", 2, 4]]);
+      const recut = applyEditorAction(restored, { type: "deleteRange", range: { startSec: 0, endSec: 2 } });
+      expect(scenes(recut)).toEqual([["b", 0, 2]]);
+    });
+
+    test("a look keeps its ratio, and a document with no looks keeps its background reference", () => {
+      const wide = { ...record("w", 2, 4), aspectRatio: "16:9" as const };
+      expect(applyEditorAction(withLook([wide]), { type: "deleteRange", range: { startSec: 0, endSec: 2 } }).studioEdits.background.scenes[0]).toMatchObject({ aspectRatio: "16:9", startSec: 0, endSec: 2 });
+      const none = withLook([]);
+      expect(applyEditorAction(none, { type: "deleteRange", range: { startSec: 0, endSec: 2 } }).studioEdits.background).toBe(none.studioEdits.background);
+    });
+  });
+
   test("a Scene Block cannot be anchored past the retained footage", () => {
     const parsed = editorDocumentSchema.safeParse({
       ...makeDocument(), clipStartSec: 0, clipEndSec: 3.2, transcriptSlice: [],

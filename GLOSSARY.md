@@ -51,6 +51,10 @@ _Avoid_: Framing mode, layout preset, reframe, Center (now Fill)
 One scene of a clip's edited timeline with one Layout, as the Clip Composition Plan resolves it for one output ratio. The scenes come from Layout Evidence. A user edit (`studioEdits.layout.scenes`) pins a ratio and time range to a Layout, with optional per-Tile crops; it attaches to the scene whose midpoint it covers, so it survives re-preparation. Edits are sparse: a scene nobody pinned has no stored record. Changing a ratio's Layout Preferences clears that ratio's edits.
 _Avoid_: Shot (a detector term), speaker layout override, segment
 
+**Background Look**:
+What a Layout Scene draws behind its tiles and how the tiles sit on it: a style (Blur, None, Color or Image), its amount or colour, Corner and Padding. The default is Blur 30 with no corner or padding. A look belongs to one scene of one ratio, attached by the scene's midpoint like a Layout Scene edit (`studioEdits.background.scenes`); a scene nobody changed has no record. The Studio's "Apply to all same layout" and "Reset all same layout" write or drop the records of every scene with the same Layout. The Image style uses the clip's one `imageUrl` (ADR 0027).
+_Avoid_: Clip background, tile style
+
 **Layout Preferences**:
 For each output ratio, the Layouts AI may choose from (at least one) and the Fit crop ratio. A Brand Profile stores them (null reads as the defaults: 9:16 Fill, Fit, Split; other ratios Fill, Fit; crop Original), and a new clip copies them from the Project's frozen brand snapshot into `studioEdits.layout.preferences`. Later kit changes do not reach existing clips.
 _Avoid_: Allowed layouts setting, layout mode, framing

@@ -502,7 +502,7 @@ export const studioEditsSchema = z
     music: studioMusicSchema.default(STUDIO_MUSIC_DEFAULT),
     sourceAudio: studioSourceAudioSchema.default({ volume: 100, muted: false }),
     logo: studioLogoSchema.default(STUDIO_LOGO_DEFAULT),
-    /** Clip-wide background behind every tile (`scene-layout.ts`). */
+    /** Each scene's background behind its tiles (`scene-layout.ts`). */
     background: studioBackgroundSchema.default(defaultStudioBackground),
     /** Layouts AI may use per ratio plus the scenes the user pinned (`scene-layout.ts`). */
     layout: studioLayoutSchema.default(defaultStudioLayout),
@@ -798,17 +798,14 @@ export function studioEditsEqual(
 export const applyStudioEditsPatchSchema = z
   .object({
     transition: studioTransitionSchema.optional(),
-    background: studioBackgroundSchema.optional(),
     /** Every clip's title gets this style, placement, width and timing (not a `studioEdits` key). */
     title: textLayerTitlePatchSchema.optional(),
   })
   .strict()
   .refine(
     (patch) =>
-      [patch.transition, patch.background, patch.title].filter(
-        (value) => value !== undefined,
-      ).length === 1,
-    { message: "patch must contain exactly one of: transition, background, title" },
+      [patch.transition, patch.title].filter((value) => value !== undefined).length === 1,
+    { message: "patch must contain exactly one of: transition, title" },
   );
 
 export type ApplyStudioEditsPatch = z.infer<typeof applyStudioEditsPatchSchema>;
