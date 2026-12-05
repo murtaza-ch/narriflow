@@ -1,0 +1,2 @@
+import {s,cdp,evaluate,sleep,events} from './ui';
+await cdp('Page.navigate',{url:'https://narriflow-dev.vercel.app/home'},s);await sleep(1000);const path=await evaluate(s,'location.pathname');const result={path,...await events()};await cdp('Target.detachFromTarget',{sessionId:s});await Bun.write(import.meta.dir+'/finish.json',JSON.stringify({...result,detached:true},null,2));console.log({...result,detached:true});

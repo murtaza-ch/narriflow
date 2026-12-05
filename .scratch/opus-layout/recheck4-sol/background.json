@@ -1,0 +1,14 @@
+{
+  "initial": {
+    "amount": "100",
+    "corner": "0",
+    "padding": "0"
+  },
+  "paced": "60",
+  "left": "0",
+  "right": "100",
+  "corner": "19",
+  "padding": "7",
+  "exceptions": [],
+  "consoleErrors": []
+}
