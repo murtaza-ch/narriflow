@@ -1,0 +1,189 @@
+/* Caption styles gallery (sections/styles-gallery.tsx): a tilted plane of clip rows that drift sideways. */
+
+.sg {
+  --sg-h: clamp(170px, 13.4vw, 250px);
+  --sg-gap: 16px;
+  /* How much of each filler row shows above and below the three main rows. */
+  --sg-edge: calc(var(--sg-h) * 0.35);
+  position: relative;
+  height: calc(var(--sg-h) * 3 + var(--sg-gap) * 2 + var(--sg-edge) * 2);
+  overflow: hidden;
+  touch-action: pan-y;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.sg[data-dragging] {
+  cursor: grabbing;
+}
+
+/* Wider than the window by a row on each side, so no corner shows once it is rotated. */
+.sg__plane {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sg-gap);
+  width: calc(100% + var(--sg-h) * 2);
+  transform: translate(-50%, -50%) rotate(-7deg);
+}
+
+/* Each row is as tall as its tiles and clips whatever its copies hold beyond it. */
+.sg__row {
+  position: relative;
+  height: var(--sg-h);
+  overflow: clip;
+}
+
+/* Without the script (and before it runs) the posters sit in a line; the script stacks the copies. */
+.sg__track {
+  display: flex;
+  width: max-content;
+}
+
+.sg[data-live] .sg__track {
+  display: grid;
+  width: 100%;
+}
+
+.sg__set {
+  display: flex;
+  flex: none;
+  gap: var(--sg-gap);
+  padding-right: var(--sg-gap);
+  margin: 0;
+  list-style: none;
+}
+
+.sg[data-live] .sg__set {
+  grid-area: 1 / 1;
+  justify-self: start;
+  will-change: transform;
+}
+
+.sg__set > li {
+  flex: none;
+}
+
+.sg__tile {
+  position: relative;
+  height: var(--sg-h);
+  aspect-ratio: var(--sg-ratio);
+  margin: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--lp-panel-2);
+  /* Rounded corners clip the video in Safari too; the label reads its tile's width. */
+  isolation: isolate;
+  container-type: inline-size;
+}
+
+.sg__poster,
+.sg__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+/* Both are frame 0 of the same file, so the video replaces its poster without a change. */
+.sg__video {
+  opacity: 0;
+}
+
+.sg__video[data-ready] {
+  opacity: 1;
+}
+
+/* The style's name, on every main-row tile and every device (the filler rows carry none). */
+.sg__label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  color: var(--lp-text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* A pointer device: the label steps back a little (still 14 px, at least 4.5:1 on a white frame). */
+@media (hover: hover) and (pointer: fine) {
+  .sg__label {
+    background: rgb(0 0 0 / 0.58);
+    color: #f4f4f4;
+  }
+}
+
+/* Narrow tiles (a phone's vertical clips): a smaller inset and padding, the same 14 px type. */
+@container (max-width: 120px) {
+  .sg__label {
+    top: 6px;
+    left: 5px;
+    max-width: calc(100% - 10px);
+    padding: 0 5px;
+  }
+}
+
+/* The plane's edges melt into the section. */
+.sg__fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, var(--lp-bg) 0%, transparent 12%, transparent 88%, var(--lp-bg) 100%),
+    linear-gradient(
+      180deg,
+      var(--lp-bg) 0%,
+      transparent calc(var(--sg-edge) * 0.6),
+      transparent calc(100% - var(--sg-edge) * 0.6),
+      var(--lp-bg) 100%
+    );
+}
+
+/* One pointer-following overlay dims everything away from the pointer: no per-tile filters. */
+.sg__spot {
+  --sg-x: 50%;
+  --sg-y: 50%;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle 360px at var(--sg-x) var(--sg-y), transparent 0%, rgb(0 0 0 / 0.5) 100%);
+  transition: opacity 400ms linear;
+}
+
+.sg__spot[data-on] {
+  opacity: 1;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .sg__spot {
+    display: none;
+  }
+}
+
+/* Phones: the three main rows only, a little taller so the labels fit. */
+@media (max-width: 700px) {
+  .sg {
+    --sg-h: 168px;
+    --sg-gap: 12px;
+    --sg-edge: calc(var(--sg-h) * 0.35);
+  }
+
+  .sg__row[data-edge] {
+    display: none;
+  }
+}

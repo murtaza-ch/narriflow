@@ -22,7 +22,6 @@ export const ROUTES = {
   /** The full pricing page (plan comparison). */
   pricingPage: "/pricing",
   docs: "/docs",
-  docsCaptionStyles: "/docs/caption-styles",
   docsAi: "/docs/ai/overview",
   docsApi: "/docs/api/introduction",
   docsCallbacks: "/docs/api/callbacks",
