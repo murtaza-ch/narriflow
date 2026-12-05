@@ -1,13 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { Link2, Unlink2 } from "lucide-react";
 import { toaster } from "@narriflow/ui/components/toaster";
-import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { useStudio } from "../studio-shell";
-import { captionActiveWordIndex, captionLayerAt } from "../caption-cue-at";
-import type { PlaybackClock } from "../playback-clock";
+import { useLiveCaptionLayer } from "../live-caption-layer";
 import { panelSectionAttribute } from "../tool-target";
 import { PanelSegmented, SectionLabel, chipProps } from "./panel-ui";
 import {
@@ -17,30 +14,6 @@ import {
   type CaptionEmphasisChip,
   type CaptionEmphasisIntent,
 } from "./captions-panel-model";
-
-/**
- * The plan's caption layer under the playhead and its active word. State
- * changes only when the cue or (for a classic line) the active word changes;
- * a block cue's poses are painted from the clock by the block painter.
- */
-function readLiveCaptionLayer(clock: PlaybackClock, layers: readonly CompositionCaptionVisualLayer[]) {
-  const timeSec = clock.getSnapshot();
-  const layer = captionLayerAt(layers, timeSec);
-  return { layer, activeIndex: layer && !layer.block ? captionActiveWordIndex(layer, timeSec) : -1 };
-}
-
-export function useLiveCaptionLayer(clock: PlaybackClock, layers: readonly CompositionCaptionVisualLayer[]) {
-  const [live, setLive] = useState(() => readLiveCaptionLayer(clock, layers));
-  useEffect(() => {
-    const update = () => {
-      const next = readLiveCaptionLayer(clock, layers);
-      setLive((previous) => (previous.layer === next.layer && previous.activeIndex === next.activeIndex ? previous : next));
-    };
-    update();
-    return clock.subscribe(update);
-  }, [clock, layers]);
-  return live;
-}
 
 // ─── Emphasis row ────────────────────────────────────────────────────────────
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { X } from "lucide-react";
 import { formatDuration } from "@/lib/format";
@@ -11,6 +11,7 @@ import { EmojiGlyph, type CaptionEmojiLook } from "./emoji-glyph";
 import { useEmojiPickerOpenFor } from "./emoji-picker-host";
 import type { CaptionEmojiEditor } from "./use-caption-emojis";
 import { captionEmojiName, useCaptionEmojiIndex } from "./use-caption-emoji-index";
+import { useClockSelection } from "../clock-selection";
 
 /** The playhead and seeking on the composite (preview) clock; rows hold base edited seconds. */
 export interface EmojiListTimeline {
@@ -23,15 +24,8 @@ export interface EmojiListTimeline {
 /** The row under the playhead; state changes only when it does. */
 function useCurrentRow(rows: readonly CaptionEmojiListRow[], timeline: EmojiListTimeline): number {
   const { clock, toBaseEdited } = timeline;
-  const read = () => currentCaptionEmojiRow(rows, toBaseEdited(clock.getSnapshot()));
-  const [current, setCurrent] = useState(read);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `read` closes over exactly these.
-  useEffect(() => {
-    const update = () => setCurrent(read());
-    update();
-    return clock.subscribe(update);
-  }, [rows, clock, toBaseEdited]);
-  return current;
+  const select = useCallback((timeSec: number) => currentCaptionEmojiRow(rows, toBaseEdited(timeSec)), [rows, toBaseEdited]);
+  return useClockSelection(clock, select);
 }
 
 function EmojiListRow({

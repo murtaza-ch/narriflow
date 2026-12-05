@@ -1,12 +1,12 @@
 "use client";
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Box, Flex, Text } from "@chakra-ui/react";
 import { SmilePlus, X } from "lucide-react";
 import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import type { CaptionEmojiPalette, CaptionEmojiRef } from "@narriflow/validators";
-import { captionLayerAt } from "../caption-cue-at";
 import type { CaptionTimeSource } from "../caption-block-painter";
+import { useLiveCaptionLayer } from "../live-caption-layer";
 import { chipProps } from "../tool-panels/panel-ui";
 import { useCaptionEmojiLine, type CaptionEmojiLines, type LineEmojiChipView } from "./caption-emoji-lines";
 import { EmojiGlyph } from "./emoji-glyph";
@@ -74,17 +74,6 @@ function useChipLabel(target: CaptionEmojiTarget) {
 
 // ─── On screen now ─────────────────────────────────────────────────────────
 
-/** The caption layer under the playhead; state changes only when the cue does. */
-function useLiveCaptionLayer(clock: CaptionTimeSource, layers: readonly CompositionCaptionVisualLayer[]) {
-  const [layer, setLayer] = useState(() => captionLayerAt(layers, clock.getSnapshot()));
-  useEffect(() => {
-    const update = () => setLayer(captionLayerAt(layers, clock.getSnapshot()));
-    update();
-    return clock.subscribe(update);
-  }, [clock, layers]);
-  return layer;
-}
-
 export interface LiveCueSource {
   readonly clock: CaptionTimeSource;
   readonly layers: readonly CompositionCaptionVisualLayer[];
@@ -127,7 +116,7 @@ function LiveWordChip({ editor, text, target, typedEmoji }: { editor: CaptionEmo
 
 /** "On screen now": the live cue's words, left to right as drawn; tapping one adds, replaces or removes its emoji. */
 export function LiveCueEmojiChips({ editor, live }: { editor: CaptionEmojiEditor; live: LiveCueSource }) {
-  const layer = useLiveCaptionLayer(live.clock, live.layers);
+  const { layer } = useLiveCaptionLayer(live.clock, live.layers);
   const row = useMemo(() => (layer ? liveCueEmojiChips(layer, editor.model, editor.placement, live.toBaseEdited) : null), [layer, editor.model, editor.placement, live.toBaseEdited]);
   if (!row) {
     return (

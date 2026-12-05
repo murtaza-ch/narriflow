@@ -10,6 +10,7 @@ import { PREVIEW_Z } from "./preview-stacking";
 import { CaptionSceneLayers, captionSceneBoundsAt, useCaptionScene } from "./caption-scene-painter";
 import { DragResizeHandles, SelectionFrame, SnapGuideLines } from "./interactive-caption-overlay";
 import { SceneCaptionEmojis } from "./emoji/scene-caption-emojis";
+import { useClockSelection } from "./clock-selection";
 
 /**
  * The on-video caption of a Scene Style (ADR 0021). A scene draws all the cues of the target at once
@@ -18,6 +19,14 @@ import { SceneCaptionEmojis } from "./emoji/scene-caption-emojis";
  * area are the bounds of what the scene draws at the playhead. A drag moves the preset's anchor by the
  * distance dragged, a resize scales the body size, as Caption Blocks do.
  */
+
+type SceneBounds = { readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number };
+
+/** A box that moved under 2 canvas px in all keeps its place, so the overlay does not re-render every frame. */
+function boundsBarelyMoved(previous: SceneBounds | null, next: SceneBounds | null): boolean {
+  if (!previous || !next) return previous === next;
+  return Math.abs(next.x1 - previous.x1) + Math.abs(next.y1 - previous.y1) + Math.abs(next.x2 - previous.x2) + Math.abs(next.y2 - previous.y2) <= 2;
+}
 export function InteractiveSceneOverlay({
   videoContainerRef,
   layers,
@@ -60,21 +69,9 @@ export function InteractiveSceneOverlay({
   // Display px per canvas px.
   const scale = containerWidth > 0 ? containerWidth / canvas.width : 0.35;
 
-  // The box the scene draws now. Written to state only when it moves, not every frame.
-  const [bounds, setBounds] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
-  useEffect(() => {
-    if (!built) return;
-    const update = () => {
-      const next = captionSceneBoundsAt(built, playbackClock.getSnapshot() * 1000);
-      setBounds((previous) => {
-        if (!next || !previous) return next;
-        const moved = Math.abs(next.x1 - previous.x1) + Math.abs(next.y1 - previous.y1) + Math.abs(next.x2 - previous.x2) + Math.abs(next.y2 - previous.y2);
-        return moved > 2 ? next : previous;
-      });
-    };
-    update();
-    return playbackClock.subscribe(update);
-  }, [built, playbackClock]);
+  // The box the scene draws now. It changes only when the box moves, not every frame.
+  const selectBounds = useCallback((timeSec: number) => (built ? captionSceneBoundsAt(built, timeSec * 1000) : null), [built]);
+  const bounds = useClockSelection(playbackClock, selectBounds, boundsBarelyMoved);
 
   const [hovered, setHovered] = useState(false);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);

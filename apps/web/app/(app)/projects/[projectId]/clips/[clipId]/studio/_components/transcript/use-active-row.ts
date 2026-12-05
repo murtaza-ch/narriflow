@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useClockSelection } from "../clock-selection";
 import type { PlaybackClock } from "../playback-clock";
 
 /**
@@ -26,13 +27,8 @@ export function activeRowAt(rows: readonly { readonly startSec: number; readonly
 
 /** The active row's index; React state changes only when the active row does, never per frame. */
 export function useActiveRow(clock: PlaybackClock, rows: readonly { readonly startSec: number; readonly endSec: number }[], holdSec = 0): number {
-  const [active, setActive] = useState(() => activeRowAt(rows, clock.getSnapshot(), holdSec));
-  useEffect(() => {
-    const update = () => setActive(activeRowAt(rows, clock.getSnapshot(), holdSec));
-    update();
-    return clock.subscribe(update);
-  }, [clock, rows, holdSec]);
-  return active;
+  const select = useCallback((timeSec: number) => activeRowAt(rows, timeSec, holdSec), [rows, holdSec]);
+  return useClockSelection(clock, select);
 }
 
 /** After the owner scrolls the list, the playhead leaves it alone this long. */

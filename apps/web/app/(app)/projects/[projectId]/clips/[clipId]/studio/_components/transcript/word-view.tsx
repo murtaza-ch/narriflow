@@ -24,6 +24,7 @@ import { apiFailureBody, createClipFromStudioSelection, requireStudioApi, type S
 import { useStudioApi } from "../use-studio-api";
 import { SelectionToolbar } from "./selection-toolbar";
 import { activeRowAt, useFollowActiveRow } from "./use-active-row";
+import { useClockSelection } from "../clock-selection";
 import { EditableUtterance, getWordsForUtterance, PAUSE_THRESHOLD } from "./word-utterance";
 
 // The Word view: the transcript as running text. Select words to cut, restore, copy, insert a
@@ -98,6 +99,9 @@ interface TranscriptSelectionState {
   top: number;
   left: number;
 }
+
+const sameActiveWord = (previous: { utteranceIndex: number; wordIndex: number }, next: { utteranceIndex: number; wordIndex: number }) =>
+  previous.utteranceIndex === next.utteranceIndex && previous.wordIndex === next.wordIndex;
 
 /** The utterance and word under the playhead (composite seconds), found by binary search. */
 function activeWordAt(
@@ -174,19 +178,11 @@ export function WordView({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | 
     () => utterances.map((u, i) => ({ utteranceIndex: i, words: getWordsForUtterance(u) })),
     [utterances],
   );
-  const [activeState, setActiveState] = useState(() =>
-    activeWordAt(playbackClock.getSnapshot(), utterances, utteranceWordSources, editedTimeMap, compositeToBaseEdited),
+  const selectActiveWord = useCallback(
+    (timeSec: number) => activeWordAt(timeSec, utterances, utteranceWordSources, editedTimeMap, compositeToBaseEdited),
+    [utterances, utteranceWordSources, editedTimeMap, compositeToBaseEdited],
   );
-  useEffect(() => {
-    const update = () => {
-      const next = activeWordAt(playbackClock.getSnapshot(), utterances, utteranceWordSources, editedTimeMap, compositeToBaseEdited);
-      setActiveState((prev) =>
-        prev.utteranceIndex === next.utteranceIndex && prev.wordIndex === next.wordIndex ? prev : next,
-      );
-    };
-    update();
-    return playbackClock.subscribe(update);
-  }, [editedTimeMap, playbackClock, utterances, utteranceWordSources, compositeToBaseEdited]);
+  const activeState = useClockSelection(playbackClock, selectActiveWord, sameActiveWord);
   useFollowActiveRow(scrollRef, activeState.utteranceIndex < 0 ? null : String(activeState.utteranceIndex));
 
   // Detect pauses between utterances

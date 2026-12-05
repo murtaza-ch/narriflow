@@ -20,7 +20,7 @@ import { PANEL_PX, PanelTabs, SectionLabel } from "./panel-ui";
 import { PresetCard } from "./preset-card";
 import { StudioCaptionOmissionNote } from "./caption-omission-note";
 import { CustomizeControls, CustomizeHeader } from "./caption-customize";
-import { useLiveCaptionLayer } from "./caption-emphasis";
+import { useLiveCaptionLayer } from "../live-caption-layer";
 import { captionSelectedPresetId } from "./captions-panel-model";
 
 // ─── Live cue preview ────────────────────────────────────────────────────────
