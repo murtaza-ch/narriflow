@@ -7,6 +7,7 @@ import type { Prisma, WorkspaceRole } from "@prisma/client";
 import { getPrismaClient } from "@narriflow/db/client";
 
 import { requirePlanFeature } from "./plan-features";
+import { lockWorkspaceUsage } from "./processing-usage";
 import { pauseGrantsOfGranter } from "./standing-grant";
 import {
   WorkspaceOperationError,
@@ -178,6 +179,8 @@ export class WorkspaceMembershipService {
 
     const member = await prisma.$transaction(async (tx) => {
       await readExecutionAdmission(tx);
+      // The status check below runs under the usage lock closure holds while it sets `closed` and deletes memberships.
+      await lockWorkspaceUsage(tx, invite.workspaceId);
       const fresh = await tx.workspaceInvite.findFirst({
         where: {
           id: invite.id,

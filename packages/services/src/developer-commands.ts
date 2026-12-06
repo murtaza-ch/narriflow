@@ -9,6 +9,7 @@ import { requirePlanFeature } from "./plan-features";
 import { canonicalWebhookTypes, type WebhookSubscriptions, type WebhookCredential } from "./webhook-subscription";
 import { normalizeWorkspaceApiKeyInput, type WorkspaceService } from "./workspace.service";
 import { DEVELOPER_RECEIPT_COMMANDS } from "./developer-receipt-commands";
+import { requireActiveCredentialActor } from "./credential-write-guard";
 
 /** Transport facts the developer commands need: the caller's key and the new-mutation limiter. */
 export type DeveloperMutation = Pick<IntegrationMutation, "clientIdempotencyKey" | "beforeAccept">;
@@ -116,6 +117,9 @@ export function createDeveloperCommands(deps: DeveloperCommandDependencies) {
         beforeAccept: mutation.beforeAccept,
         mutate: async (tx: Prisma.TransactionClient) => {
           const current = await requireApiAccess(actor);
+          // A key is a credential: recheck under closure's row lock in the writing transaction, so a key issued while
+          // closure commits is refused instead of landing unrevoked in a closed Workspace.
+          await requireActiveCredentialActor(tx, { workspaceId: actor.workspaceId, actorUserId: actor.actorUserId, capability: "api.manage" });
           const normalized = normalizeWorkspaceApiKeyInput(current.pricingTier, input);
           const { secret, ...key } = await workspaces.issueApiKey(tx, actor.actorUserId, actor.workspaceId, normalized);
           issuedSecret = secret;

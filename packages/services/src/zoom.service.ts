@@ -5,6 +5,7 @@ import { operationFingerprint } from "./operation-receipt";
 import { deliverExecutionDispatches } from "./execution-dispatch-runtime";
 import { queueZoomNotification, ZOOM_NOTIFICATION_DEADLINE_MS } from "./zoom-execution";
 import { randomBytes } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { workspaceAllowsCapability, type ZoomConnectionSnapshot } from "@narriflow/validators";
 import type { ActorScope } from "./actor-scope";
 import { workspaceService, WorkspaceOperationError } from "./workspace.service";
@@ -15,6 +16,16 @@ import { pauseGrantsWhoseRuleChanged } from "./standing-grant";
 import { flushWorkspaceEvents } from "./workspace-event";
 import { requirePlanFeature } from "./plan-features";
 import { requirePrisma } from "./require-prisma";
+import { requireActiveCredentialActor } from "./credential-write-guard";
+import { collectPostCommitTask } from "./post-commit";
+
+/** The connection write of the OAuth callback. The `requireActor` checks ran before provider HTTP; under a row lock
+ * the Workspace must still be open and the member still active with `content.edit`, or nothing is written. */
+export async function saveZoomConnectionWithin(tx: Prisma.TransactionClient, input: { workspaceId: string; userId: string; zoomUserId: string; data: Omit<Prisma.ZoomConnectionUncheckedCreateInput, "workspaceId" | "userId" | "zoomUserId"> }) {
+  await requireActiveCredentialActor(tx, { workspaceId: input.workspaceId, actorUserId: input.userId, capability: "content.edit" });
+  const { workspaceId, userId, zoomUserId, data } = input;
+  return tx.zoomConnection.upsert({ where: { workspaceId_userId_zoomUserId: { workspaceId, userId, zoomUserId } }, create: { workspaceId, userId, zoomUserId, ...data }, update: data });
+}
 
 export class ZoomService {
   constructor(private readonly deps: { api?: ZoomApi; config?: typeof zoomConfig; now?: () => Date; register?: (ids: readonly string[]) => Promise<void> } = {}) {}
@@ -81,7 +92,7 @@ export class ZoomService {
     // Recheck after network work; the member may have been removed meanwhile.
     await workspaceService.requireActor(state.userId, state.workspaceId, "content.edit");
     const data = { zoomAccountId: identity.account_id, displayName: identity.displayName, accessTokenEncrypted: this.cipher().seal(tokens.access_token), refreshTokenEncrypted: this.cipher().seal(tokens.refresh_token), expiresAt: new Date(this.now().getTime() + tokens.expires_in * 1000), scopes: tokens.scope.split(" "), revokedAt: null, authorizedAt:this.now(),refreshClaimId:null,refreshLeaseExpiresAt:null,refreshStartedAt:null,refreshOutcomeUnknown:false };
-    await requirePrisma().zoomConnection.upsert({ where: { workspaceId_userId_zoomUserId: { workspaceId: state.workspaceId, userId: state.userId, zoomUserId: identity.id } }, create: { workspaceId: state.workspaceId, userId: state.userId, zoomUserId: identity.id, ...data }, update: data });
+    await requirePrisma().$transaction((tx) => saveZoomConnectionWithin(tx, { workspaceId: state.workspaceId, userId: state.userId, zoomUserId: identity.id, data }));
     // Reconnecting never resumes rules or grants without a person's choice.
   }
 
@@ -92,34 +103,56 @@ export class ZoomService {
     if (row.userId !== scope.actorUserId && !workspaceAllowsCapability(actor, "workspace.manage")) throw new ZoomError("zoom_connection_forbidden");
     const revoked = await this.revokeConnection(id);
     if(revoked?.dispatchIds.length)await (this.deps.register??deliverExecutionDispatches)(revoked.dispatchIds);
-    if (revoked?.sealed) {
-      try { await this.api().revoke(this.cipher().open(revoked.sealed)); }
-      catch { console.warn(JSON.stringify({ level: "warn", message: "zoom_provider_revoke_failed", connectionId: id })); }
-    }
+    if (revoked?.sealed) await this.revokeAtProvider(revoked.sealed, id);
+  }
+
+  /** Best effort: asks Zoom to revoke the access token. A failure is logged and never thrown, so it cannot block
+   * a disconnect or an erasure that has already destroyed the stored tokens. */
+  async revokeAtProvider(sealed: string, connectionId: string): Promise<void> {
+    try { await this.api().revoke(this.cipher().open(sealed)); }
+    catch { console.warn(JSON.stringify({ level: "warn", message: "zoom_provider_revoke_failed", connectionId })); }
   }
 
   private async revokeConnection(id: string, before?: Date, onlyUnknown=false) {
-    return requirePrisma().$transaction(async (tx) => {
-      await readExecutionAdmission(tx);
-      // A connection belongs to one Workspace, whose hard rule budget is10.
-      // Match the rule-then-connection order used by intake and rule saves.
-      await tx.$queryRaw`SELECT "id" FROM "AutopilotRule" WHERE "zoomConnectionId" = ${id}::uuid ORDER BY "id" FOR UPDATE`;
-      await tx.$queryRaw`SELECT "id" FROM "ZoomConnection" WHERE "id" = ${id}::uuid FOR UPDATE`;
-      const connection = await tx.zoomConnection.findUnique({ where: { id } });
-      if (!connection || (onlyUnknown&&!connection.refreshOutcomeUnknown) || (before && connection.authorizedAt > before)) return null;
-      const rules = await tx.autopilotRule.findMany({ where: { zoomConnectionId: id }, select: { id: true } });
-      if(connection.revokedAt){
-        const dispatchIds:string[]=[];
-        for(const rule of rules){const wave=await appendZoomRuleWake(tx,rule.id,{repairOnly:true});if(wave)dispatchIds.push(wave.dispatchId);}
-        return {sealed:null,dispatchIds};
-      }
-      await tx.zoomConnection.update({ where: { id }, data: { revokedAt: this.now(), accessTokenEncrypted: null, refreshTokenEncrypted: null, expiresAt: null, refreshClaimId:null,refreshLeaseExpiresAt:null,refreshStartedAt:null } });
-      await tx.autopilotRule.updateMany({ where: { zoomConnectionId: id }, data: { generation:{increment:1},status: "paused", pauseKind: "zoom_connection", claimToken: null, leaseExpiresAt: null, lastError: "Zoom access was revoked. Reconnect Zoom, then resume this rule." } });
+    return requirePrisma().$transaction((tx) => this.revokeWithin(tx, id, before, onlyUnknown));
+  }
+
+  /**
+   * Account deletion and Workspace closure: destroys both tokens and pauses the rules that used the connection
+   * with a reason (the existing revoke), then deletes the row, which removes the Zoom IDs and display name.
+   * The transaction is database work only. The provider revoke is queued to run after it commits
+   * (`collectPostCommitTask`), with the sealed access token this call read before destroying it, so the person's
+   * Zoom account stops listing the app. A failed revoke is a logged warning; the tokens are gone either way.
+   * Returns dispatch ids.
+   */
+  async eraseWithin(tx: Prisma.TransactionClient, id: string): Promise<string[]> {
+    const revoked = await this.revokeWithin(tx, id);
+    await tx.zoomConnection.deleteMany({ where: { id } });
+    const sealed = revoked?.sealed;
+    if (sealed) collectPostCommitTask(tx, () => this.revokeAtProvider(sealed, id));
+    return revoked?.dispatchIds ?? [];
+  }
+
+  private async revokeWithin(tx: Prisma.TransactionClient, id: string, before?: Date, onlyUnknown=false) {
+    await readExecutionAdmission(tx);
+    // A connection belongs to one Workspace, whose hard rule budget is10.
+    // Match the rule-then-connection order used by intake and rule saves.
+    await tx.$queryRaw`SELECT "id" FROM "AutopilotRule" WHERE "zoomConnectionId" = ${id}::uuid ORDER BY "id" FOR UPDATE`;
+    await tx.$queryRaw`SELECT "id" FROM "ZoomConnection" WHERE "id" = ${id}::uuid FOR UPDATE`;
+    const connection = await tx.zoomConnection.findUnique({ where: { id } });
+    if (!connection || (onlyUnknown&&!connection.refreshOutcomeUnknown) || (before && connection.authorizedAt > before)) return null;
+    const rules = await tx.autopilotRule.findMany({ where: { zoomConnectionId: id }, select: { id: true } });
+    if(connection.revokedAt){
       const dispatchIds:string[]=[];
-      for (const rule of rules){await pauseGrantsWhoseRuleChanged(tx,rule.id);const wave=await appendZoomRuleWake(tx,rule.id);if(wave)dispatchIds.push(wave.dispatchId);}
-      await flushWorkspaceEvents(tx);
-      return {sealed:connection.accessTokenEncrypted,dispatchIds};
-    });
+      for(const rule of rules){const wave=await appendZoomRuleWake(tx,rule.id,{repairOnly:true});if(wave)dispatchIds.push(wave.dispatchId);}
+      return {sealed:null,dispatchIds};
+    }
+    await tx.zoomConnection.update({ where: { id }, data: { revokedAt: this.now(), accessTokenEncrypted: null, refreshTokenEncrypted: null, expiresAt: null, refreshClaimId:null,refreshLeaseExpiresAt:null,refreshStartedAt:null } });
+    await tx.autopilotRule.updateMany({ where: { zoomConnectionId: id }, data: { generation:{increment:1},status: "paused", pauseKind: "zoom_connection", claimToken: null, leaseExpiresAt: null, lastError: "Zoom access was revoked. Reconnect Zoom, then resume this rule." } });
+    const dispatchIds:string[]=[];
+    for (const rule of rules){await pauseGrantsWhoseRuleChanged(tx,rule.id);const wave=await appendZoomRuleWake(tx,rule.id);if(wave)dispatchIds.push(wave.dispatchId);}
+    await flushWorkspaceEvents(tx);
+    return {sealed:connection.accessTokenEncrypted,dispatchIds};
   }
 
   async revokeNotifiedConnection(id:string,before:Date):Promise<void>{

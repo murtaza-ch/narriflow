@@ -156,6 +156,9 @@ enum WorkspaceStatus {
   active
   pending_payment
   restricted
+  /// The owner's account was deleted and no admin could take the Workspace over.
+  /// Terminal: no capability is allowed for any role and billing never changes it.
+  closed
 }
 
 enum WebhookProvider {
@@ -1118,6 +1121,8 @@ model Workspace {
   ownerUserId            String          @db.Uuid
   personalOwnerUserId    String?         @unique @db.Uuid
   status                 WorkspaceStatus @default(active)
+  /// When the daily closure page set `closed`. Null for every other status.
+  closedAt               DateTime?
   timezone               String          @default("UTC")
   pricingTier            PricingTier     @default(free)
   defaultBrandTemplateId String?         @db.Uuid
@@ -3197,6 +3202,7 @@ model ProgramAnalyticsEvent {
   @@index([workspaceId, createdAt])
   @@index([projectId, createdAt])
   @@index([type, createdAt])
+  @@index([actorUserId])
   @@index([createdAt, id])
 }
 

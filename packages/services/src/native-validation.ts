@@ -43,6 +43,37 @@ function publicJob(row: NativeValidationJob) {
     result: row.status === "completed" ? row.result : null, errorCode: row.errorCode, replayed: false };
 }
 
+/** Workspace row, then the brand owner's lock: the order `lockExecution` takes before a job row. */
+async function lockNativeValidationOwner(tx: Tx, job: Pick<NativeValidationJob, "workspaceId" | "ownerWorkspaceId" | "ownerUserId">) {
+  await tx.$queryRaw`SELECT "id" FROM "Workspace" WHERE "id"=${job.workspaceId}::uuid FOR SHARE`;
+  const ownerKey = `native-validation-owner:${job.ownerWorkspaceId ?? job.ownerUserId}`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ownerKey},0)) IS NULL AS "locked"`;
+}
+
+/** Workspace closure: cancels every validation job of the Workspace that is not finished, in the lock
+ * order `lockExecution` uses (Workspace row, owner lock, job row), so an executor's next command sees a
+ * cancelled job. An executor may still be writing its output; the cleanup hold waits for the grant and the
+ * operation deadline plus 120 seconds before anything is deleted. The job row stays: it names the keys.
+ * Returns how many jobs were cancelled. */
+export async function cancelNativeValidationJobsForClosure(tx: Tx, workspaceId: string, at: Date): Promise<number> {
+  const open = await tx.nativeValidationJob.findMany({
+    where: { workspaceId, status: { notIn: ["completed", "failed", "cancelled"] } },
+    select: { id: true, workspaceId: true, ownerWorkspaceId: true, ownerUserId: true },
+    orderBy: { id: "asc" },
+  });
+  let cancelled = 0;
+  for (const found of open) {
+    await lockNativeValidationOwner(tx, found);
+    await tx.$queryRaw`SELECT "id" FROM "NativeValidationJob" WHERE "id"=${found.id}::uuid FOR UPDATE`;
+    const result = await tx.nativeValidationJob.updateMany({
+      where: { id: found.id, status: { notIn: ["completed", "failed", "cancelled"] } },
+      data: { status: "cancelled", completedAt: at, executorOwner: null, leaseExpiresAt: null },
+    });
+    cancelled += result.count;
+  }
+  return cancelled;
+}
+
 /** The job is pending until the native executor commits both sealed outputs.
  * Uploaded source bytes never become an insertable asset directly. */
 export class NativeValidationService implements ExecutorDomainControl<NativeValidationReference, NativeValidationCommit> {
@@ -73,6 +104,10 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`native-validation:${scope.workspaceId}:${kind}:${requestFingerprint}`},0)) IS NULL AS "locked"`;
       const replay = await tx.nativeValidationJob.findUnique({ where: { workspaceId_kind_requestFingerprint: { workspaceId: scope.workspaceId, kind, requestFingerprint } } });
       if (replay) return { row: replay, ids: await this.registerJob(tx, replay), replayed: true };
+      // Recheck after the storage HEAD: closure may have committed meanwhile, and its cancel sweep has already run.
+      // `FOR KEY SHARE` waits for closure's row lock; the job insert's foreign key takes the same lock anyway.
+      const [workspace] = await tx.$queryRaw<Array<{ status: string }>>`SELECT status::text AS status FROM "Workspace" WHERE id = ${scope.workspaceId}::uuid FOR KEY SHARE`;
+      if (!workspace || workspace.status === "closed") throw new NativeValidationError("native_validation_unavailable");
       assertExecutionAdmissionOpen(epoch);
       const clock = await now(tx); const owner = resolveBrandOwner(scope); const id = randomUUID();
       const row = await tx.nativeValidationJob.create({ data: { id, workspaceId: scope.workspaceId, createdByUserId: scope.actorUserId,
@@ -125,9 +160,7 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
   }
 
   private async lockOwner(tx: Tx, job: NativeValidationJob) {
-    await tx.$queryRaw`SELECT "id" FROM "Workspace" WHERE "id"=${job.workspaceId}::uuid FOR SHARE`;
-    const ownerKey = `native-validation-owner:${job.ownerWorkspaceId ?? job.ownerUserId}`;
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${ownerKey},0)) IS NULL AS "locked"`;
+    await lockNativeValidationOwner(tx, job);
   }
 
   async lockExecution(tx: Tx, reference: ExecutionDispatchReference, attemptToken: string) {

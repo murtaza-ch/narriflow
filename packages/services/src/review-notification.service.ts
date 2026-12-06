@@ -3,7 +3,7 @@ import { retryNotificationDeliveryWithinTransaction } from "./notification-execu
 import type { Prisma } from "@prisma/client";
 
 
-import { accessibleProjectWhere } from "./project-access";
+import { guestAccessibleProjectWhere } from "./project-access";
 
 import { signReviewOptOutToken } from "./review-opt-out";
 
@@ -52,7 +52,7 @@ export function createReviewNotificationStore(transaction?: Prisma.TransactionCl
     return {
         async getContext(id) {
             const ledger = await (transaction ?? requirePrisma()).reviewNotificationLedger.findUnique({
-                where: { id, reviewRound: { project: accessibleProjectWhere() } },
+                where: { id, reviewRound: { project: guestAccessibleProjectWhere() } },
                 include: { reviewRound: { select: {
                             id: true,
                             title: true,

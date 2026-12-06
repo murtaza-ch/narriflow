@@ -3,6 +3,8 @@ import type { Prisma,UploadSession } from "@prisma/client";
 import { appendExecutionDispatch } from "./execution-dispatch";
 import { readExecutionAdmission } from "./execution-admission";
 import { collectExecutionDispatch } from "./execution-dispatch-runtime";
+/** The failure code of a session whose Workspace closed: before its hand-off created a Project, or while it was open. */
+export const UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE="workspace_closed";
 export function uploadSessionExecutionInputHash(row:Pick<UploadSession,"id"|"immutableInputFingerprint"|"storageKey"|"hardExpiresAt">,epoch:number){return createHash("sha256").update(JSON.stringify(["upload-session-execution-v1",row.id,row.immutableInputFingerprint,row.storageKey,row.hardExpiresAt.toISOString(),epoch])).digest("hex");}
 export function uploadSessionNextDue(row:Pick<UploadSession,"status"|"reconciliationLeaseExpiresAt"|"admissionClaimExpiresAt"|"reconcileAt"|"cleanupRetryAt"|"expiresAt"|"hardExpiresAt">,now:Date){
  if(row.reconciliationLeaseExpiresAt&&row.reconciliationLeaseExpiresAt>now)return row.reconciliationLeaseExpiresAt;

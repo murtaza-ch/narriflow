@@ -36,7 +36,7 @@ export { deriveClipExportAggregate } from "./clip-export-aggregate";
 import { hasFeature, requirePlanFeature } from "./plan-features";
 import { brandOwnerForWorkspace, brandOwnerWhereFor } from "./brand-ownership";
 import { analyticsService } from "./analytics.service";
-import { accessibleProjectWhere } from "./project-access";
+import { accessibleProjectWhere, guestAccessibleProjectWhere } from "./project-access";
 import { headObject, presignDownloadUrl } from "./r2-storage";
 import { clipExportSubtitleFiles, effectiveCaptionLanguage } from "./clip-export-subtitles";
 import { workspaceService } from "./workspace.service";
@@ -1234,7 +1234,7 @@ export class ClipExportService {
       where: {
         tokenHash: hashClipShareToken(token),
         revokedAt: null,
-        export: { dubId: null, project: accessibleProjectWhere(now) },
+        export: { dubId: null, project: guestAccessibleProjectWhere(now) },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
       include: { export: { include: exportInclude } },

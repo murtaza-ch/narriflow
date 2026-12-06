@@ -14,7 +14,7 @@ import { Box, Flex, Image, Menu, Portal, Stack, Text } from "@chakra-ui/react";
 import { Building2, Check, ChevronDown, Plus, Settings, Users, Share2, Braces, Gem } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { Bone, LineBone } from "@narriflow/ui/components/page-loading";
-import { PLAN_CATALOG, resolvePricingTier } from "@narriflow/validators";
+import { PLAN_CATALOG, resolvePricingTier, type WorkspaceAccessStatus } from "@narriflow/validators";
 import { apiErrorMessage } from "@/app/_components/query-mutation-form";
 import { useWorkspaceSwitch } from "@/app/_components/workspace-query-gate";
 
@@ -31,7 +31,7 @@ export interface WorkspaceSwitcherItem {
   role: "owner" | "admin" | "editor" | "viewer";
   isPersonal: boolean;
   avatarUrl: string | null;
-  status: "active" | "pending_payment" | "restricted";
+  status: WorkspaceAccessStatus;
 }
 
 export function WorkspaceSwitcher({

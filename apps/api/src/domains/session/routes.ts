@@ -8,7 +8,7 @@ import { type projectService } from "@narriflow/services/project.service";
 import { type workspaceMembershipService } from "@narriflow/services/workspace-membership.service";
 import { type workspaceService } from "@narriflow/services/workspace.service";
 import { WorkspaceOperationError } from "@narriflow/services/workspace.service";
-import { resolvePricingTier } from "@narriflow/validators";
+import { resolvePricingTier, type WorkspaceAccessStatus } from "@narriflow/validators";
 import {
   type AuthContinuationConfig,
   type InviteAcceptance,
@@ -45,7 +45,7 @@ export function createSessionRoutes(deps: SessionRouteDeps) {
 
   async function selectionOf(
     userId: string,
-    context: { workspaceId: string; workspaceName: string; role: "owner" | "admin" | "editor" | "viewer"; status: "active" | "pending_payment" | "restricted"; pricingTier: string; isPersonal: boolean },
+    context: { workspaceId: string; workspaceName: string; role: "owner" | "admin" | "editor" | "viewer"; status: WorkspaceAccessStatus; pricingTier: string; isPersonal: boolean },
   ): Promise<WorkspaceSelection> {
     const avatarUrls = await workspaceService.getAvatarUrls(userId, [context.workspaceId]);
     return {

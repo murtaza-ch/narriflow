@@ -5,6 +5,7 @@ import { executionInputRetainUntil } from "./execution-input-retention";
 import { isSelectionExecutionObjectKey, selectionExecutionObjectRetainUntil } from "./execution-object-cleanup";
 import { MediaCleanupControlError, type MediaCleanupHold } from "./media-cleanup-control";
 import { PROJECT_HELD_REVISIT_MS } from "./media-cleanup-contract";
+import { notificationBodyRetainUntil } from "./delivery-body-cleanup";
 import { tryDerivePeaksStorageKey } from "./clip-preview-storage";
 
 type Tx = Prisma.TransactionClient;
@@ -115,7 +116,7 @@ export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent
   if(intent.cleanupClass==="retention_receipt"){const match=/^retention-receipts\/v1\/([a-f0-9]{64})\.json$/.exec(intent.objectKey);if(!match)throw new MediaCleanupControlError("cleanup_intent_invalid");const row=await tx.projectDeletionReceipt.findUnique({where:{projectIdHash:match[1]!},select:{tombstoneStorageKey:true,deleteAfter:true}});if(row&&row.tombstoneStorageKey!==intent.objectKey)throw new MediaCleanupControlError("cleanup_intent_invalid");return row&&row.deleteAfter>now?row.deleteAfter:null;}
   if (intent.cleanupClass === "notification_body") {
     const delivery = await tx.outboundDelivery.findFirst({ where: { bodyStorageKey: intent.objectKey }, select: { expiresAt: true } });
-    return delivery && delivery.expiresAt > now ? new Date(delivery.expiresAt.getTime() + 120_000) : null;
+    return delivery ? notificationBodyRetainUntil(delivery.expiresAt, now) : null;
   }
   if (intent.cleanupClass === "execution_input") return isSelectionExecutionObjectKey(intent.objectKey) ? selectionExecutionObjectRetainUntil(tx, intent.objectKey) : executionInputRetainUntil(tx, intent.objectKey);
   if (intent.cleanupClass === "publication_private" && await publicationObjectIsHeld(tx, intent.objectKey)) return holdRevisitAt("other", now);

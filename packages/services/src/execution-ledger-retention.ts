@@ -56,6 +56,12 @@ export const expireZoomWebhookJobPage = retained("ZoomWebhookJob", "availableAt"
 export const expireOperationReceiptPage = retained("OperationReceipt", "createdAt", EXECUTION_LEDGER_RETENTION_DAYS.operationReceipts, () => Prisma.sql`TRUE`);
 export const expireCompletionCallbackPage = retained("CompletionCallback", "updatedAt", EXECUTION_LEDGER_RETENTION_DAYS.completionCallbacks,
   () => Prisma.sql`state IN ('delivered','failed','cancelled')`);
+/** Account deletion: a deleted person's events in every Workspace (it needs the `actorUserId` index), and every event of
+ * a closed Workspace. Not tied to any completion: two writers can still add a row for a deleted actor after a pass (an
+ * upload handing off after its creator was removed, a generated image finishing later), so it repeats on every run and a
+ * late row lives one day at most. Both selections are "User is deleted" or "Workspace is closed", so a restore replays them. */
+export const expireDeletedPersonAnalyticsPage = retained("ProgramAnalyticsEvent", "createdAt", 0,
+  () => Prisma.sql`("actorUserId" IN (SELECT id FROM "User" WHERE "deletedAt" IS NOT NULL) OR "workspaceId" IN (SELECT id FROM "Workspace" WHERE status = 'closed'))`);
 export const expireProgramAnalyticsEventPage = retained("ProgramAnalyticsEvent", "createdAt", EXECUTION_LEDGER_RETENTION_DAYS.analyticsEvents, () => Prisma.sql`TRUE`);
 export const expireUploadSessionPage = retained("UploadSession", "expiresAt", EXECUTION_LEDGER_RETENTION_DAYS.uploadSessions,
   bound => Prisma.sql`status IN ('queued_for_ingest','aborted','expired','failed') AND "cleanupRetryAt" IS NULL AND "hardExpiresAt" <= (${bound}::timestamp)`);

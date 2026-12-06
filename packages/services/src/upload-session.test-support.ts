@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   defaultUploadSessionConfig,
+  UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE,
   UploadSessionAdmissionClaimLostError,
   UploadSessionInvalidStateError,
   UploadSessionNotFoundError,
@@ -56,6 +57,7 @@ export function createInMemoryUploadSessionHarness() {
   let providerCompletionFailure: { error: Error; afterObjectCreation: boolean } | null =
     null;
   let handoffFailure: Error | null = null;
+  const closedWorkspaces = new Set<string>();
   let nextProviderIdentity: string | null = null;
   let providerAbortFailure: Error | null = null;
   let objectProbeFailure:
@@ -309,6 +311,14 @@ export function createInMemoryUploadSessionHarness() {
         const error = handoffFailure;
         handoffFailure = null;
         throw error;
+      }
+      // Closure sets `closed` under the usage lock this hand-off takes: nothing is created, and the
+      // session moves to compensating with its attempt kept, as the real transaction does.
+      if (closedWorkspaces.has(session.workspaceId)) {
+        session.status = "compensating";
+        session.failureCode = UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE;
+        session.updatedAt = updatedAt;
+        return session;
       }
       const generation = session.generation as {
         languageCode: string;
@@ -800,6 +810,9 @@ export function createInMemoryUploadSessionHarness() {
     },
     failNextHandoff(error: Error) {
       handoffFailure = error;
+    },
+    closeWorkspace(workspaceId: string) {
+      closedWorkspaces.add(workspaceId);
     },
     returnNextProviderIdentity(providerUploadId: string) {
       nextProviderIdentity = providerUploadId;

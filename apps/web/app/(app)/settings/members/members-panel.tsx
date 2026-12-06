@@ -26,6 +26,7 @@ import {
   lowestTierWithFeature,
   planUpgradeHighlight,
   workspaceAllowsCapability,
+  type WorkspaceAccessStatus,
   type WorkspaceBillingView,
 } from "@narriflow/validators";
 import Link from "next/link";
@@ -106,7 +107,7 @@ export function MembersPanel({
   }>;
   actorRole: Role;
   isBusiness: boolean;
-  workspaceStatus: "active" | "pending_payment" | "restricted";
+  workspaceStatus: WorkspaceAccessStatus;
   billingView: WorkspaceBillingView;
 }) {
   const runtime = useApiRuntime();

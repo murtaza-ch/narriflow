@@ -7,6 +7,7 @@ import { workspaceService } from "./workspace.service";
 import { parsePostingSchedule } from "./posting-schedule";
 import { revokeGrantsInTransaction } from "./standing-grant";
 import type { ActorScope } from "./actor-scope";
+import { requireActiveCredentialActor } from "./credential-write-guard";
 import { createHash, randomBytes } from "node:crypto";
 import { createSealedValueCipher } from "./sealed-value-cipher";
 import { Prisma } from "@prisma/client";
@@ -507,12 +508,17 @@ export class SocialOAuthService {
 
 			);
 			if (facebook.selection) {
-				await prisma.socialOAuthState.update({
-					where: { id: savedState.id },
-					data: {
-						codeVerifier: encryptToken(JSON.stringify(facebook.selection)),
-						expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
-					},
+				// The pending Page selection holds live Page tokens: the same closure guard as `saveAccounts`.
+				const selection = facebook.selection;
+				await prisma.$transaction(async (tx) => {
+					await requireActiveCredentialActor(tx, { workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, capability: "social.manage" });
+					await tx.socialOAuthState.update({
+						where: { id: savedState.id },
+						data: {
+							codeVerifier: encryptToken(JSON.stringify(selection)),
+							expiresAt: new Date(Date.now() + OAUTH_STATE_TTL_MS),
+						},
+					});
 				});
 				return {
 					accounts: [],
@@ -737,6 +743,9 @@ export class SocialOAuthService {
 		client?: Prisma.TransactionClient,
 	): Promise<SocialAccountSnapshot[]> {
 		const run = async (tx: Prisma.TransactionClient) => {
+			// The callback's `requireActor` ran before provider HTTP. A closed Workspace or a removed member
+			// gets no token write: checked under a row lock, first, before the account lock.
+			await requireActiveCredentialActor(tx, { workspaceId: scope.workspaceId, actorUserId: scope.actorUserId, capability: "social.manage" });
 			await lockWorkspaceSocialAccounts(tx, scope.workspaceId);
 			const workspace = await tx.workspace.findUnique({ where: { id: scope.workspaceId }, select: { pricingTier: true } });
 			const tier = workspace?.pricingTier ?? null;
@@ -1568,3 +1577,58 @@ export class SocialOAuthService {
 }
 
 export const socialOAuthService = new SocialOAuthService();
+
+/** The display name left on a disconnected account of a closed Workspace. */
+export const CLOSED_SOCIAL_ACCOUNT_NAME = "Disconnected account";
+
+/**
+ * Workspace closure, step 4. Applies the disconnect update to every account of the Workspace, which
+ * destroys our copy of the tokens (the platform's own revoke endpoint is not called, so the person may still
+ * see the app listed there), and clears the display name, handle and avatar. Grants for each account end,
+ * kept as the audit trail. Idempotent: an account already left as a placeholder is skipped.
+ * The row itself stays until `deleteClosedWorkspaceSocialAccounts` finds the Workspace without Projects.
+ */
+export async function disconnectSocialAccountsForClosure(tx: Prisma.TransactionClient, workspaceId: string): Promise<number> {
+	// Pending connects go too: a Facebook Page selection holds live Page tokens in its state row.
+	await tx.socialOAuthState.deleteMany({ where: { workspaceId } });
+	// An account already left as a placeholder is not rewritten on every daily run.
+	const accounts = await tx.socialAccount.findMany({
+		where: { workspaceId, NOT: { status: "revoked", displayName: CLOSED_SOCIAL_ACCOUNT_NAME } },
+		select: { id: true },
+		orderBy: { id: "asc" },
+	});
+	for (const account of accounts) {
+		await tx.socialAccount.update({
+			where: { id: account.id },
+			data: {
+				status: "revoked",
+				tokenRefreshOwner: null,
+				tokenRefreshLeaseExpiresAt: null,
+				tokenRefreshStartedAt: null,
+				refreshTokenEncrypted: null,
+				accessTokenEncrypted: encryptToken(`revoked:${randomBase64Url(16)}`),
+				displayName: CLOSED_SOCIAL_ACCOUNT_NAME,
+				handle: null,
+				avatarUrl: null,
+			},
+		});
+		await revokeGrantsInTransaction(tx, { socialAccountId: account.id }, "account_disconnected");
+	}
+	return accounts.length;
+}
+
+/**
+ * Deletes a closed Workspace's social account rows once it has no Projects: posts and frozen publication
+ * states go with their Projects, so nothing references an account any more. Returns how many were deleted.
+ * Does nothing while a Project (or a frozen state, whose foreign key restricts the delete) remains.
+ */
+export async function deleteClosedWorkspaceSocialAccounts(tx: Prisma.TransactionClient, workspaceId: string): Promise<number> {
+	if ((await tx.project.count({ where: { workspaceId } })) > 0) return 0;
+	const accounts = await tx.socialAccount.findMany({
+		where: { workspaceId, status: "revoked", frozenPublicationStates: { none: {} } },
+		select: { id: true },
+	});
+	if (!accounts.length) return 0;
+	return (await tx.socialAccount.deleteMany({ where: { id: { in: accounts.map((account) => account.id) } } })).count;
+}
+

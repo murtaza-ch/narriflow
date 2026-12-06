@@ -1,5 +1,6 @@
 import {appendWebhookDisabledNotificationIntent} from "./notification-execution";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
+import { wakeDeliveryBodyCleanups } from "./delivery-body-cleanup";
 import { lockPlannedMediaCleanupObject } from "./execution-object-cleanup";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import {
@@ -251,6 +252,13 @@ export class OutboundDeliveryService
 		>`SELECT "epoch" FROM "ExecutionEpoch" WHERE "id"=1 FOR SHARE`;
 		if (!epoch)
 			throw new OutboundDeliveryError("outbound_delivery_unavailable");
+		// Every producer holds the Workspace row FOR SHARE through `lockParent` before it
+		// calls this, and closure needs that row to set `closed`. So a create either commits
+		// first, and closure's sweep expires it, or it sees `closed` here and writes nothing.
+		const [workspace] = await tx.$queryRaw<
+			Array<{ status: string }>
+		>`SELECT "status"::text AS "status" FROM "Workspace" WHERE "id"=${input.workspaceId}::uuid`;
+		if (!workspace || workspace.status === "closed") return null;
 		const id = input.id ?? randomUUID(),
 			bodySha256 = createHash("sha256").update(bytes).digest("hex");
 		const expiresAt = new Date(
@@ -446,7 +454,7 @@ export class OutboundDeliveryService
 				where: { id: sub.id },
 				data: { lastTestedAt: at },
 			});
-			return this.create(tx, {
+			const created = await this.create(tx, {
 				id,
 				workspaceId: scope.workspaceId,
 				targetKind: "webhook_test",
@@ -469,6 +477,8 @@ export class OutboundDeliveryService
 				at,
 				maxAttempts: 1,
 			});
+			if (!created) throw new OutboundDeliveryError("outbound_delivery_missing");
+			return created;
 		});
 		return this.seal(admitted.row, admitted.bytes);
 	}
@@ -565,18 +575,20 @@ export class OutboundDeliveryService
 					},
 				});
 			}
-			return this.create(tx, {
-				workspaceId: callback.workspaceId,
-				targetKind: "completion_callback",
-				targetId: callback.id,
-				eventId: callback.eventId,
-				registration: callback,
-				payload: callback.payload,
-				at,
-				maxAttempts: 10,
-			});
+			return (
+				(await this.create(tx, {
+					workspaceId: callback.workspaceId,
+					targetKind: "completion_callback",
+					targetId: callback.id,
+					eventId: callback.eventId,
+					registration: callback,
+					payload: callback.payload,
+					at,
+					maxAttempts: 10,
+				})) ?? { closedWorkspace: true as const }
+			);
 		});
-		if (admitted && "invalidReference" in admitted) return { kind: "terminal" as const };
+		if (admitted && ("invalidReference" in admitted || "closedWorkspace" in admitted)) return { kind: "terminal" as const };
 		if (!admitted)
 			return {
 				kind:
@@ -633,6 +645,8 @@ export class OutboundDeliveryService
 							: new Uint8Array(),
 				};
 			if (!(await this.entitled(tx, sub.workspaceId))) {
+				// A closed Workspace never becomes entitled again, so it must not hold a 15-minute wake.
+				if (await this.workspaceClosed(tx, sub.workspaceId)) return { kind: "terminal" as const };
 				const dueAt = new Date(at.getTime() + holdMs);
 				await tx.webhookSubscription.update({
 					where: { id },
@@ -708,11 +722,47 @@ export class OutboundDeliveryService
 				expiresAt: new Date(event.createdAt.getTime() + expiryMs),
 				maxAttempts: 20,
 			});
+			if (!created) return { kind: "terminal" as const };
 			return { kind: "body" as const, ...created };
 		});
 		if (result.kind !== "body") return result;
 		const accepted = await this.seal(result.row, result.bytes);
 		return { kind: "accepted", deliveryId: accepted.deliveryId };
+	}
+	private async workspaceClosed(tx: Tx, id: string) {
+		const w = await tx.workspace.findUnique({ where: { id }, select: { status: true } });
+		return w?.status === "closed";
+	}
+	/**
+	 * Workspace closure: ends every delivery of the Workspace, under the locks the state machine
+	 * already takes (the Workspace row, the parent, then the delivery row). Each row's `expiresAt`
+	 * moves to `at` (never later), a row that was still in flight is cancelled by the existing policy
+	 * transition (an expired row is cancelled: executor cleared, callback cancelled), and the row's
+	 * body cleanup obligation is moved to the new expiry plus the 120-second write drain in the same
+	 * transaction. Nothing here deletes a row or an object. Returns the dispatch ids to register.
+	 */
+	async expireForClosure(tx: Tx, workspaceId: string, at: Date): Promise<string[]> {
+		const dispatchIds: string[] = [];
+		const bodies: Array<{ bodyStorageKey: string; expiresAt: Date }> = [];
+		const rows = await tx.outboundDelivery.findMany({
+			where: { workspaceId },
+			select: { id: true, targetKind: true, targetId: true, workspaceId: true },
+			orderBy: { id: "asc" },
+		});
+		for (const found of rows) {
+			await this.lockParent(tx, found);
+			await tx.$queryRaw`SELECT "id" FROM "OutboundDelivery" WHERE "id"=${found.id}::uuid FOR UPDATE`;
+			let row = await tx.outboundDelivery.findUniqueOrThrow({ where: { id: found.id } });
+			if (row.expiresAt > at) row = await tx.outboundDelivery.update({ where: { id: row.id }, data: { expiresAt: at } });
+			if (active.includes(row.status)) {
+				const changed = await this.transitionPolicy(tx, row, at);
+				if (changed?.dispatchIds) dispatchIds.push(...changed.dispatchIds);
+			}
+			bodies.push({ bodyStorageKey: row.bodyStorageKey, expiresAt: row.expiresAt });
+		}
+		// One locked pass at the end, in the cleanup batch's key order, never one lock per delivery.
+		dispatchIds.push(...(await wakeDeliveryBodyCleanups(tx, bodies)));
+		return dispatchIds;
 	}
 	private async entitled(tx: Tx, id: string) {
 		const w = await tx.workspace.findUnique({
@@ -1616,4 +1666,18 @@ export class OutboundDeliveryService
 			],
 		};
 	}
+}
+
+/** The closure page runs inside a maintenance transaction with no body store or database handle of its own.
+ * `expireForClosure` reads and writes only through that transaction, so the service is built with ports that
+ * refuse any other use. */
+export function expireWorkspaceDeliveriesForClosure(tx: Tx, workspaceId: string, at: Date): Promise<string[]> {
+	const unavailable = () => {
+		throw new Error("outbound_delivery_closure_port_unavailable");
+	};
+	const service = new OutboundDeliveryService(
+		new Proxy({}, { get: unavailable }) as unknown as PrismaClient,
+		{ body: { put: unavailable, head: unavailable, read: unavailable }, register: unavailable },
+	);
+	return service.expireForClosure(tx, workspaceId, at);
 }

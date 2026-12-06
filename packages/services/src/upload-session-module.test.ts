@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createInMemoryUploadSessionHarness } from "./upload-session.test-support";
 import { ProcessingUsageError } from "./processing-usage";
 import { MAX_UPLOAD_SIZE_BYTES } from "@narriflow/validators";
+import type { Prisma } from "@prisma/client";
+import { CLOSURE_UPLOAD_DRAIN_MS, expireOpenUploads } from "./workspace-closure";
 import {
   createUploadSessionModule,
   defaultUploadSessionConfig,
@@ -1543,6 +1545,41 @@ describe("Upload Session", () => {
     expect(harness.facts.sessions[0]?.status).toBe("queued_for_ingest");
   });
 
+  test("a Workspace closed before the hand-off creates no Project, deletes the object and settles workspace_closed", async () => {
+    const harness = createInMemoryUploadSessionHarness();
+    const module = createUploadSessionModule({ ...harness.adapters });
+    const opened = await module.open({
+      ...ACTOR,
+      clientIdempotencyKey: "50000000-0000-4000-8000-000000000021",
+      title: "Closed handoff",
+      source: {
+        fileName: "closed.mp4",
+        sizeBytes: 100,
+        contentType: "video/mp4",
+        browserFingerprint: '["closed.mp4",100,"video/mp4",21]',
+      },
+      brandTemplateId: null,
+      generation: { languageCode: "en", contentPack: CONTENT_PACK },
+    });
+    harness.putSingleObject(opened.sessionId, { sizeBytes: 100, contentType: "video/mp4" });
+    harness.closeWorkspace(ACTOR.workspaceId);
+
+    await expect(
+      module.finalize({
+        actorUserId: ACTOR.actorUserId,
+        workspaceId: ACTOR.workspaceId,
+        sessionId: opened.sessionId,
+        parts: [],
+      }),
+    ).rejects.toBeInstanceOf(UploadSessionIntegrityError);
+
+    expect(harness.facts.projects).toHaveLength(0);
+    expect(harness.facts.ingestJobs).toHaveLength(0);
+    expect(harness.facts.objectDeletes).toBe(1);
+    expect(harness.facts.sessions[0]?.failureCode).toBe("workspace_closed");
+    expect(harness.facts.sessions[0]?.status).toBe("failed");
+  });
+
   test("an exact NoSuchUpload response adopts the completed object", async () => {
     const harness = createInMemoryUploadSessionHarness();
     const module = createUploadSessionModule({
@@ -2472,6 +2509,90 @@ describe("Upload Session", () => {
       }),
     ).rejects.toBeInstanceOf(UploadSessionReconciliationClaimLostError);
     expect(session.reconciliationAttemptId).toBe("takeover-attempt");
+  });
+
+  test("closure clears a held reconciliation claim: the old holder's renew and release are refused and the drain stays", async () => {
+    const harness = createInMemoryUploadSessionHarness();
+    const module = createUploadSessionModule(harness.adapters);
+    const opened = await module.open({
+      ...ACTOR,
+      clientIdempotencyKey: "60000000-0000-4000-8000-000000000047",
+      title: "Closure fences the claim",
+      source: {
+        fileName: "fence.mp4",
+        sizeBytes: 100,
+        contentType: "video/mp4",
+        browserFingerprint: '["fence.mp4",100,"video/mp4",47]',
+      },
+      brandTemplateId: null,
+      generation: { languageCode: "en", contentPack: CONTENT_PACK },
+    });
+    const session = harness.facts.sessions[0]!;
+    const persistence = harness.adapters.persistence;
+    const startedAt = new Date("2026-08-27T00:00:00.000Z");
+    // An expired upload is claimed by a reconciler (duplicate multipart cleanup in the review's case).
+    session.status = "uploading";
+    session.expiresAt = startedAt;
+    const claim = await persistence.claimReconciliation({
+      sessionId: opened.sessionId,
+      reconciliationAttemptId: "old-holder",
+      leaseExpiresAt: new Date("2026-08-27T00:01:00.000Z"),
+      updatedAt: startedAt,
+    });
+    expect(claim.claimed).toBe(true);
+
+    // Closure's statement runs against the in-memory row: the assignments it names are the ones applied.
+    const closedAt = new Date("2026-08-27T00:00:30.000Z");
+    const drainAt = new Date(closedAt.getTime() + CLOSURE_UPLOAD_DRAIN_MS);
+    const tx = {
+      $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        const dates = values.filter((value): value is Date => value instanceof Date);
+        if (!/status IN \('initiating', 'uploading'\)/.test(sql) || !["initiating", "uploading"].includes(session.status)) return [];
+        session.status = "compensating";
+        session.failureCode = "workspace_closed";
+        session.reconcileAt = dates[0]!;
+        if (/"reconciliationAttemptId" = NULL/.test(sql)) session.reconciliationAttemptId = null;
+        if (/"reconciliationLeaseExpiresAt" = NULL/.test(sql)) session.reconciliationLeaseExpiresAt = null;
+        return [{ id: session.id }];
+      },
+      uploadSession: { findUniqueOrThrow: async () => session },
+    } as unknown as Prisma.TransactionClient;
+    await expireOpenUploads(tx, ACTOR.workspaceId, closedAt, async () => []);
+
+    expect(session.status).toBe("compensating");
+    expect(session.reconciliationAttemptId).toBeNull();
+    await expect(
+      persistence.renewReconciliationClaim({
+        sessionId: opened.sessionId,
+        reconciliationAttemptId: "old-holder",
+        leaseExpiresAt: new Date("2026-08-27T00:02:00.000Z"),
+        updatedAt: new Date("2026-08-27T00:00:40.000Z"),
+      }),
+    ).rejects.toBeInstanceOf(UploadSessionReconciliationClaimLostError);
+    await expect(
+      persistence.releaseReconciliation({
+        sessionId: opened.sessionId,
+        reconciliationAttemptId: "old-holder",
+        updatedAt: new Date("2026-08-27T00:00:41.000Z"),
+      }),
+    ).rejects.toBeInstanceOf(UploadSessionReconciliationClaimLostError);
+    // The refused release did not clear the drain, so nothing is cleaned up before it passes.
+    expect(session.reconcileAt?.getTime()).toBe(drainAt.getTime());
+    const early = await persistence.claimReconciliation({
+      sessionId: opened.sessionId,
+      reconciliationAttemptId: "early",
+      leaseExpiresAt: new Date("2026-08-27T00:02:00.000Z"),
+      updatedAt: new Date(drainAt.getTime() - 1000),
+    });
+    expect(early.claimed).toBe(false);
+    const after = await persistence.claimReconciliation({
+      sessionId: opened.sessionId,
+      reconciliationAttemptId: "after-drain",
+      leaseExpiresAt: new Date(drainAt.getTime() + 60_000),
+      updatedAt: drainAt,
+    });
+    expect(after.claimed).toBe(true);
   });
 
   test("refuses unsupported media before provider work and records a terminal session", async () => {

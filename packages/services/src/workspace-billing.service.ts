@@ -14,9 +14,10 @@ import {
   type PaidPricingTier,
   type PricingTier,
   type BillingPlanChange,
+  type WorkspaceAccessStatus,
 } from "@narriflow/validators";
 import { getPrismaClient } from "@narriflow/db/client";
-import { Prisma, type WorkspaceBillingAccount } from "@prisma/client";
+import { Prisma, type WorkspaceBillingAccount, type WorkspaceStatus } from "@prisma/client";
 import { lockWorkspaceUsage } from "./processing-usage";
 import { projectRetentionService } from "./project-retention.service";
 import { clearWatermarksAfterBillingCommit } from "./watermark-clearance-trigger";
@@ -85,7 +86,10 @@ export function projectWorkspaceAccessStatus(input: {
   tier: PricingTier;
   hasNonOwnerMembers: boolean;
   awaitingFirstPayment: boolean;
-}): "active" | "pending_payment" | "restricted" {
+  /** The Workspace's stored status. `closed` is terminal: billing never overwrites it. */
+  currentStatus?: WorkspaceStatus;
+}): "active" | "pending_payment" | "restricted" | "closed" {
+  if (input.currentStatus === "closed") return "closed";
   if (input.awaitingFirstPayment) return "pending_payment";
   if (input.hasNonOwnerMembers && !hasFeature(input.tier, "workspace.members")) {
     return "restricted";
@@ -340,7 +344,7 @@ export interface WorkspaceBillingProjection {
   personal: boolean;
   hasNonOwnerMembers: boolean;
   pricingTier: PricingTier;
-  status: "active" | "pending_payment" | "restricted";
+  status: WorkspaceAccessStatus;
   providerCustomerId: string | null;
   canonicalSubscriptionId: string | null;
   interval: BillingInterval | null;
@@ -410,7 +414,7 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
     subscription: ProviderSubscription;
     tier: PricingTier;
     interval: BillingInterval | null;
-    workspaceStatus: "active" | "pending_payment" | "restricted";
+    workspaceStatus: WorkspaceAccessStatus;
     health: WorkspaceBillingHealth;
     attentionReason: string | null;
     firstPastDueAt: Date | null;
@@ -430,7 +434,7 @@ export interface WorkspaceBillingStore extends WorkspacePlanChangeStore {
   commitNoSubscriptionState(input: {
     workspaceId: string;
     attemptId: string;
-    workspaceStatus: "active" | "pending_payment" | "restricted";
+    workspaceStatus: WorkspaceAccessStatus;
     health: "current" | "activating";
     /** Unbinds the customer and its seat item and frees the Checkout slot. */
     customerDeleted?: boolean;
@@ -1374,6 +1378,7 @@ export function createPrismaWorkspaceBillingStore(options: {
           tier: "free",
           hasNonOwnerMembers: row.members.length > 0,
           awaitingFirstPayment: input.workspaceStatus === "pending_payment",
+          currentStatus: row.status,
         });
         const stateChanged =
           Boolean(input.customerDeleted) ||
@@ -1506,6 +1511,7 @@ export function createPrismaWorkspaceBillingStore(options: {
           tier: input.tier,
           hasNonOwnerMembers: row.members.length > 0,
           awaitingFirstPayment: input.workspaceStatus === "pending_payment",
+          currentStatus: row.status,
         });
 
         const currentDesiredSeats = input.seat
@@ -1705,7 +1711,9 @@ function billingView(row: WorkspaceBillingProjection): WorkspaceBillingView {
     plan: row.pricingTier,
     interval: row.interval,
     status: productStatus(),
-    workspaceAccessStatus: row.status,
+    // The billing screens know three states. A closed Workspace has no member who can open them, and
+    // "restricted" is the nearest true answer: nothing can be done there but wait.
+    workspaceAccessStatus: row.status === "closed" ? "restricted" : row.status,
     health: row.health,
     renewalOrEndAt: (row.trialEnd ?? row.currentPeriodEnd)?.toISOString() ?? null,
     cancelAtPeriodEnd: row.cancelAtPeriodEnd,
@@ -1797,6 +1805,7 @@ export function createWorkspaceBillingModule(dependencies: {
         tier: "free",
         hasNonOwnerMembers: current.hasNonOwnerMembers,
         awaitingFirstPayment: current.status === "pending_payment",
+        currentStatus: current.status,
       });
       const settled = await dependencies.store.commitNoSubscriptionState({
         workspaceId,
@@ -2086,6 +2095,7 @@ export function createWorkspaceBillingModule(dependencies: {
       tier,
       hasNonOwnerMembers: current.hasNonOwnerMembers,
       awaitingFirstPayment,
+      currentStatus: current.status,
     });
     // Seats converge only on a subscription that can still bill, and a seat
     // failure never blocks committing the verified projection: otherwise an

@@ -288,7 +288,8 @@ async function ensureFirstUseBrandTemplate(userId: string): Promise<void> {
 /**
  * Records Clerk's deletion of an identity and closes everything it could still
  * reach: the tombstone (terminal, see `ClerkDeletedIdentity`), identities, API
- * keys and standing grants the user made. MCP task handles are immutable and
+ * keys and standing grants the user made, and the person's name, avatar and email.
+ * A Workspace left without an owner is closed later by the daily closure page. MCP task handles are immutable and
  * only readable through admission, which now refuses their owner. Runs under the
  * identity lock, so a concurrent create/update either finishes first (and is
  * then deleted here) or sees the tombstone and writes nothing.
@@ -332,7 +333,8 @@ export async function markUserDeletedByClerkId(clerkId: string) {
     await removeDeletedUserMemberships(tx, user.id, now);
     return tx.user.updateMany({
       where: { clerkId },
-      data: { deletedAt: user.deletedAt ?? now, primaryEmail: null, emailVerifiedAt: null },
+      // Name and avatar go with the email: nothing about the person stays on the row.
+      data: { deletedAt: user.deletedAt ?? now, primaryEmail: null, emailVerifiedAt: null, firstName: null, lastName: null, imageUrl: null },
     });
   });
   // The ownership change is the audit record: there is no role-change table,

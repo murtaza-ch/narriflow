@@ -182,7 +182,11 @@ const prisma = {
   },
   $transaction: mock(async (operations: Array<Promise<unknown>> | ((tx: unknown) => Promise<unknown>)) =>
     typeof operations === "function" ? operations(prisma) : Promise.all(operations)),
-  $queryRaw: mock(async () => []),
+  // The personal membership repair rechecks the Workspace and the User under the Workspace row lock first.
+  $queryRaw: mock(async (strings: TemplateStringsArray) =>
+    strings.join("").includes("FOR KEY SHARE OF w")
+      ? [{ status: currentWorkspace?.status ?? "active", deletedAt: (storedUser ?? user).deletedAt ?? null }]
+      : []),
   $executeRaw: mock(async () => {
     calls.push("identity-lock");
     return 0;

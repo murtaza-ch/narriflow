@@ -21,7 +21,7 @@ export { encodeReviewSelection, decodeReviewSelection } from "@narriflow/validat
 import { executeGuestReviewCommand, type GuestReviewMutation } from "./reviews-commands";
 import { requirePlanFeature } from "./plan-features";
 import type { ActorScope } from "./actor-scope";
-import { accessibleProjectWhere } from "./project-access";
+import { accessibleProjectWhere, guestAccessibleProjectWhere } from "./project-access";
 import { workspaceService } from "./workspace.service";
 import { checkRateLimit, readRateLimit, requireNewMutationAllowed } from "./rate-limit";
 import { presignDownloadUrl } from "./r2-storage";
@@ -213,7 +213,7 @@ async function assertReviewRoundWritable(tx: Prisma.TransactionClient, roundId: 
       id: roundId,
       status: "open",
       revokedAt: null,
-      project: accessibleProjectWhere(now),
+      project: guestAccessibleProjectWhere(now),
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
     data: { updatedAt: now },
@@ -631,7 +631,7 @@ export class ReviewService {
       await enforceReviewRateLimit(`review-access-token:${tokenHash}`, REVIEW_ACCESS_LIMIT, REVIEW_ACCESS_WINDOW_MS);
       throw new ReviewServiceError("review_access_invalid", "Review access is invalid or expired");
     };
-    const round = await requirePrisma().reviewRound.findUnique({ where: { accessTokenHash: tokenHash, project: accessibleProjectWhere() }, select: { id: true, projectId: true, accessTokenHash: true, passcodeHash: true, status: true, expiresAt: true, revokedAt: true } });
+    const round = await requirePrisma().reviewRound.findUnique({ where: { accessTokenHash: tokenHash, project: guestAccessibleProjectWhere() }, select: { id: true, projectId: true, accessTokenHash: true, passcodeHash: true, status: true, expiresAt: true, revokedAt: true } });
     if (round?.expiresAt && round.expiresAt <= new Date()) {
       await recordReviewExpiry(round.id);
     }
@@ -682,7 +682,7 @@ export class ReviewService {
     const now = new Date();
     const round = await (transaction ?? requirePrisma()).reviewRound.findUnique({
       where: { id: claims.roundId, accessTokenHash: claims.grant, status: "open", revokedAt: null,
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], project: accessibleProjectWhere(now),
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], project: guestAccessibleProjectWhere(now),
         guests: { some: { id: claims.guestId, sessionGrantHash: reviewGrantHash(claims.subject) } },
       }, select: { id: true },
     });
@@ -692,7 +692,7 @@ export class ReviewService {
   async readRound(session: string, secret: string, transaction?: Prisma.TransactionClient) {
     const claims = verifyReviewSession(session, secret);
     const round = await (transaction ?? requirePrisma()).reviewRound.findUnique({
-      where: { id: claims.roundId, project: accessibleProjectWhere() },
+      where: { id: claims.roundId, project: guestAccessibleProjectWhere() },
       include: {
         project: { select: { title: true } },
         workspace: { select: { name: true } },

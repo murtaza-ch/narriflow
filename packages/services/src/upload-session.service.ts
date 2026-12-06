@@ -1,5 +1,5 @@
 import { saveUploadThumbnail, uploadThumbnailKey } from "./upload-thumbnail";
-import { appendUploadSessionDispatch } from "./upload-session-dispatch";
+import { appendUploadSessionDispatch, UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE } from "./upload-session-dispatch";
 import { readServiceEnvironment, type ServiceEnvironment } from "./runtime-environment";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import type { ActorScope } from "./actor-scope";
@@ -657,6 +657,12 @@ export type FinalizeUploadSessionOutcome =
       retryAfterSeconds: number;
     };
 
+export { UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE };
+/** The hand-off's one status test: a closed Workspace gets no Project. */
+export function isClosedWorkspaceHandoff(workspace: { status: string }): boolean {
+  return workspace.status === "closed";
+}
+
 const uploadSessionFailureCatalog = {
   upload_session_idempotency_conflict: "conflict",
   upload_session_not_found: "missing",
@@ -1195,17 +1201,18 @@ export function createUploadSessionModule(
     ) => Promise<Result>,
     onIntegrityCleanup?: () => void,
   ): Promise<QueuedUploadHandoffOutcome> {
-    const compensateIntegrityFailure = async (failureCode: string) => {
+    const compensateIntegrityFailure = async (failureCode: string, alreadyCompensating = false) => {
       if (!reconciliationAttemptId) {
         await compensateObject(session, failureCode, runProviderOperation);
         return;
       }
-      await dependencies.persistence.beginCompensation({
-        sessionId: session.id,
-        reconciliationAttemptId,
-        failureCode,
-        updatedAt: dependencies.now(),
-      });
+      if (!alreadyCompensating)
+        await dependencies.persistence.beginCompensation({
+          sessionId: session.id,
+          reconciliationAttemptId,
+          failureCode,
+          updatedAt: dependencies.now(),
+        });
       onIntegrityCleanup?.();
       if (runProviderOperation) {
         await runProviderOperation((signal) =>
@@ -1249,6 +1256,12 @@ export function createUploadSessionModule(
       reconciliationAttemptId,
       updatedAt: dependencies.now(),
     });
+    if (queued.status === "compensating" && queued.failureCode === UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE) {
+      // The Workspace closed before this hand-off: no Project exists. Delete the object now, as the
+      // reconciler would, and settle the session. A failed delete leaves it compensating for the reconciler.
+      await compensateIntegrityFailure(UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE, true);
+      throw new UploadSessionIntegrityError("This Workspace is closed.");
+    }
     return {
       outcome: "queued_for_ingest",
       sessionId: queued.id,
@@ -3686,8 +3699,21 @@ export const prismaUploadSessionPersistence: UploadSessionPersistence = {
         // because a session can sit open for days before its Project exists.
         const workspace = await tx.workspace.findUniqueOrThrow({
           where: { id: current.workspaceId },
-          select: { pricingTier: true },
+          select: { pricingTier: true, status: true },
         });
+        // Closure sets `closed` under this same usage lock. A session admitted before it must not
+        // create a Project after it: nothing is created, and the session moves to compensating so the
+        // reconciler deletes the object and settles it (its reservation is returned on settlement).
+        if (isClosedWorkspaceHandoff(workspace)) {
+          const compensating = await tx.uploadSession.updateMany({
+            where: { id: current.id, status: current.status, reconciliationAttemptId: reconciliationAttemptId ?? null },
+            data: { status: "compensating", failureCode: UPLOAD_WORKSPACE_CLOSED_FAILURE_CODE, updatedAt },
+          });
+          if (compensating.count !== 1) throw new UploadSessionReconciliationClaimLostError();
+          const moved = await tx.uploadSession.findUniqueOrThrow({ where: { id: current.id } });
+          await appendUploadSessionDispatch(tx, moved);
+          return moved;
+        }
         const retention = retentionAssignmentForNewProject({ tier: workspace.pricingTier, createdAt: updatedAt });
         await tx.project.create({
           data: {

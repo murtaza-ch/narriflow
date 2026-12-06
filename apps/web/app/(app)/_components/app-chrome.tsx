@@ -13,6 +13,7 @@ import {
   planUpgradeHighlight,
   type PricingTier,
   resolvePricingTier,
+  type WorkspaceAccessStatus,
 } from "@narriflow/validators";
 import type { WorkspaceBootstrap } from "@narriflow/validators/api/workspace";
 import { useQuery } from "@tanstack/react-query";
@@ -55,7 +56,7 @@ interface ShellData {
   creditsRenewAt: string;
   workspaceId: string;
   workspaceRole: "owner" | "admin" | "editor" | "viewer";
-  workspaceStatus: "active" | "pending_payment" | "restricted";
+  workspaceStatus: WorkspaceAccessStatus;
   workspaceTier: PricingTier;
   workspaces: WorkspaceSwitcherItem[];
   workspaceMenu: WorkspaceMenuPresentation;

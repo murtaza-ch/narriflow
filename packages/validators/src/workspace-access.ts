@@ -1,5 +1,5 @@
 export type WorkspaceAccessRole = "owner" | "admin" | "editor" | "viewer";
-export type WorkspaceAccessStatus = "active" | "pending_payment" | "restricted";
+export type WorkspaceAccessStatus = "active" | "pending_payment" | "restricted" | "closed";
 
 export type WorkspaceCapability =
   | "content.view"
@@ -67,6 +67,8 @@ export function workspaceAllowsCapability(
   capability: WorkspaceCapability,
 ): boolean {
   if (!roleHasWorkspaceCapability(context.role, capability)) return false;
+  // A closed Workspace's owner is deleted. Nobody acts in it, whatever their role.
+  if (context.status === "closed") return false;
   if (context.status === "active") return true;
   if (context.role !== "owner") return false;
   return context.status === "pending_payment"

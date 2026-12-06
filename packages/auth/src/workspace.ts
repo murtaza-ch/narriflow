@@ -88,12 +88,21 @@ export async function ensurePersonalWorkspace(userId: string) {
     );
   }
 
-  await prisma.workspaceMember.upsert({
-    where: {
-      workspaceId_userId: { workspaceId: workspace.id, userId: user.id },
-    },
-    create: { workspaceId: workspace.id, userId: user.id, role: "owner" },
-    update: { role: "owner" },
+  const target = workspace;
+  await prisma.$transaction(async (tx) => {
+    // A closed Workspace gets no member back, and neither does a deleted User. `FOR KEY SHARE` waits for closure's
+    // row lock (the same lock the membership insert's foreign key takes), so this either commits before closure,
+    // which then deletes the row, or sees `closed`.
+    const [row] = await tx.$queryRaw<Array<{ status: string; deletedAt: Date | null }>>`SELECT w.status::text AS status, u."deletedAt"
+      FROM "Workspace" w JOIN "User" u ON u.id = ${user.id}::uuid WHERE w.id = ${target.id}::uuid FOR KEY SHARE OF w`;
+    if (!row || row.status === "closed" || row.deletedAt) return;
+    await tx.workspaceMember.upsert({
+      where: {
+        workspaceId_userId: { workspaceId: target.id, userId: user.id },
+      },
+      create: { workspaceId: target.id, userId: user.id, role: "owner" },
+      update: { role: "owner" },
+    });
   });
 
   return workspace;

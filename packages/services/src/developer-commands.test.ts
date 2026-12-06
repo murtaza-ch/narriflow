@@ -30,7 +30,10 @@ function receiptHarness(options: { loseCommitResponse?: boolean } = {}) {
       });
       await previous;
       try {
-        const result = await run({ id: ++transactions });
+        // Answers the credential guard's two reads: an open Workspace, then an active owner membership.
+        const $queryRaw = async (strings: TemplateStringsArray) =>
+          strings.join("").includes("WorkspaceMember") ? [{ role: "owner" }] : [{ status: "active" }];
+        const result = await run({ id: ++transactions, $queryRaw } as never);
         if (losses > 0) {
           losses -= 1;
           throw new Error("Commit response lost");
