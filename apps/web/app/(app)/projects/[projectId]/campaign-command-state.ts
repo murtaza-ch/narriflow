@@ -8,7 +8,7 @@ import {
   type ApplySceneTemplateInput,
   type ApplyStyleSelectedInput,
   type ClipAspectRatio,
-  type ClipSnapshot,
+  type ProjectPageClip,
   type PricingTier,
 } from "@narriflow/validators";
 import { type ClipsClient, clipCommands } from "@narriflow/api-client/clips";
@@ -123,12 +123,12 @@ export function deriveCampaignActionPlan(input: {
 }
 
 type CampaignClip = Pick<
-  ClipSnapshot,
+  ProjectPageClip,
   "id" | "editorRevision" | "brollUrl"
 > & {
   renderVariants: Array<
     Pick<
-      ClipSnapshot["renderVariants"][number],
+      ProjectPageClip["renderVariants"][number],
       "aspectRatio" | "status" | "hasAsset" | "resolution"
     >
   >;

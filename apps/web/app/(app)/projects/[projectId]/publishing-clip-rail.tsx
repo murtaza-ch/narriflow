@@ -3,7 +3,7 @@ import { Box, chakra, Flex, Stack, Text } from "@chakra-ui/react";
 import { AlertCircle, CheckCircle2, Film } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
-import type { ClipExportSnapshot, ClipSnapshot } from "@narriflow/validators";
+import type { ClipExportSnapshot, ProjectPageClip } from "@narriflow/validators";
 import { formatDuration } from "@/lib/format";
 import { PublishingPreview } from "./publishing-preview";
 import { CLIP_RENDER_STATE_LABELS, clipRenderInFlight, type ClipRenderState } from "./publishing-render-state";
@@ -62,7 +62,7 @@ export function RenderSummary({ summary, states }: { summary: string; states: Cl
 const posterSource = (url: string) => `${url}#t=1`;
 
 export type ClipRailItem = {
-	clip: ClipSnapshot;
+	clip: ProjectPageClip;
 	render: ClipRenderState;
 	needsReview: boolean;
 	preview: ClipExportSnapshot["variants"][number] | undefined;

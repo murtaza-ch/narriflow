@@ -27,7 +27,7 @@ import { toaster } from "@narriflow/ui/components/toaster";
 import {
 	clipAspectRatioOptions,
 	type ClipAspectRatio,
-	type ClipSnapshot,
+	type ProjectPageClip,
 } from "@narriflow/validators";
 import { Box, Flex, SimpleGrid, Stack, Text } from "@chakra-ui/react";
 import {
@@ -81,7 +81,7 @@ const PLATFORMS = [
 ] as const;
 
 /** Consecutive lines from one speaker read as one turn, not sentence fragments. */
-function speakerTurns(slice: ClipSnapshot["transcriptSlice"]) {
+function speakerTurns(slice: ProjectPageClip["transcriptSlice"]) {
 	const turns: { key: string; speakerLabel: string; startSec: number; text: string }[] = [];
 	for (const utterance of slice) {
 		const last = turns.at(-1);
@@ -99,7 +99,7 @@ function speakerTurns(slice: ClipSnapshot["transcriptSlice"]) {
 	return turns;
 }
 
-function getInitialAspectRatio(clip: ClipSnapshot): ClipAspectRatio {
+function getInitialAspectRatio(clip: ProjectPageClip): ClipAspectRatio {
 	const preferred = clip.renderVariants.find(
 		(render) => render.aspectRatio === "9:16" && render.hasAsset,
 	);
@@ -236,7 +236,7 @@ function WellPlaceholder({
  * so the tooltip still opens on hover/focus.
  */
 export interface ClipRowProps {
-	clip: ClipSnapshot;
+	clip: ProjectPageClip;
 	projectId: string;
 	/** Immutable virality rank (1-based), or null for the caption-only
 	 *  pseudo-clip row (no rank/score/why-this-clip framing). */

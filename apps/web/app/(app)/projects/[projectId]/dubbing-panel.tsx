@@ -13,7 +13,7 @@ import { PanelHeader } from "./panel-header";
 import type {
   ClipAspectRatio,
   ClipDubSnapshot,
-  ClipSnapshot,
+  ProjectPageClip,
 } from "@narriflow/validators";
 import { clipAspectRatioOptions, userErrorMessage } from "@narriflow/validators";
 import { IDEMPOTENCY_KEY_HEADER, invalidateScoped, isApiError, type Intent } from "@narriflow/api-client";
@@ -97,7 +97,7 @@ function voiceLabel(value: string) {
 }
 
 /** "05 · Big screen, big drain"; a clip without a title is just "Clip 05". */
-function clipLabel(clip: ClipSnapshot) {
+function clipLabel(clip: ProjectPageClip) {
   const number = String(clip.index + 1).padStart(2, "0");
   return clip.title ? `${number} · ${clip.title}` : `Clip ${number}`;
 }
@@ -223,7 +223,7 @@ export function DubbingPanel({
   canEdit,
 }: {
   projectId: string;
-  clips: ClipSnapshot[];
+  clips: ProjectPageClip[];
   dubs: ClipDubSnapshot[];
   /** This month's dub allowance; `null` while unavailable. */
   allowance: DubUsageSummary | null;

@@ -8,6 +8,7 @@ import {
   workspaceAllowsCapability,
 } from "@narriflow/validators";
 import type { ProjectListQuery, ProjectTab } from "@narriflow/validators/api/projects";
+import type { ClipSnapshot, ProjectPageClip } from "@narriflow/validators";
 import { type analyticsService } from "@narriflow/services/analytics.service";
 import { type autopilotService } from "@narriflow/services/autopilot.service";
 import { type brandProfileService } from "@narriflow/services/brand-profile.service";
@@ -159,6 +160,11 @@ async function readBrandChoices(deps: ProjectReadDeps, actor: BrowserActorScope)
   }));
 }
 
+/** A clip without per-word timings in its transcript lines. */
+export function toProjectPageClip(clip: ClipSnapshot): ProjectPageClip {
+  return { ...clip, transcriptSlice: clip.transcriptSlice.map(({ words: _words, ...line }) => line) };
+}
+
 /**
  * `GET /api/projects/:id/detail?tab=`: what the Project screen needs on every
  * tab, plus the active tab's own data. Every read starts together, so the
@@ -234,7 +240,8 @@ export async function readProjectDetail(
     },
     snapshot,
     transcript,
-    clips,
+    // Word timings are most of each clip's bytes, and this response is refetched on every progress change.
+    clips: clips.map(toProjectPageClip),
     contentPack,
     socialPosts,
     workflowHistory,

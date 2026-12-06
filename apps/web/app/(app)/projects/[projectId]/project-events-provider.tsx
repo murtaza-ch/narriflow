@@ -71,24 +71,33 @@ export function progressFingerprint(snapshot: ProgressSnapshot): string {
 
 /**
  * One tick of the streamless fallback: read the cheap snapshot and refresh the
- * Project's reads only when it changed since the last read. A failed read
- * refreshes anyway, so the server's own answer (gone, restricted) reaches the page.
+ * Project's reads while it differs from what the page shows. `seen` moves only
+ * when the page renders the newer detail, so a refresh that failed is retried on
+ * the next tick. A failed read refreshes anyway, so the server's own answer
+ * (gone, restricted) reaches the page. A tick that finds the previous one still
+ * running skips: a new refresh would cancel a slow detail read in flight.
  */
 export async function refreshFromSnapshot(deps: {
   read: () => Promise<ProgressSnapshot>;
   seen: { current: string };
   refresh: () => Promise<void>;
+  running: { current: boolean };
 }): Promise<void> {
-  let fingerprint: string;
+  if (deps.running.current) return;
+  deps.running.current = true;
   try {
-    fingerprint = progressFingerprint(await deps.read());
-  } catch {
+    let fingerprint: string;
+    try {
+      fingerprint = progressFingerprint(await deps.read());
+    } catch {
+      await deps.refresh();
+      return;
+    }
+    if (fingerprint === deps.seen.current) return;
     await deps.refresh();
-    return;
+  } finally {
+    deps.running.current = false;
   }
-  if (fingerprint === deps.seen.current) return;
-  deps.seen.current = fingerprint;
-  await deps.refresh();
 }
 
 function sortAndCapEvents(
@@ -251,6 +260,8 @@ function ProjectEventsState({
     seenProgress.current = renderedProgress;
   }, [renderedProgress]);
 
+  // Outlives the interval: a stream or visibility flip re-creates it while a tick may still be refreshing.
+  const refreshRunning = useRef(false);
   useEffect(() => {
     if (!scope || !shouldRefreshWithoutStream({ working, visible, streamOpen })) return;
     const projects = createProjectsClient(runtime.transport.scoped(scope));
@@ -259,6 +270,7 @@ function ProjectEventsState({
         read: () => runtime.queryClient.fetchQuery(projectQueries.snapshot(projects, scope, projectId)),
         seen: seenProgress,
         refresh: () => invalidateAfterProgress(runtime.queryClient, scope, projectId),
+        running: refreshRunning,
       });
     }, REFRESH_WITHOUT_STREAM_MS);
     return () => clearInterval(timer);

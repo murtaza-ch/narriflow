@@ -98,7 +98,8 @@ export function useIngestStream(
       } else if (event.stage === "ingest_ready" && event.status === "completed") {
         setState({ ingestStatus: "ready", errorCode: null });
         setDone(true);
-      } else if (event.stage === "ingest_queued") {
+      } else if (event.stage === "ingest_queued" || event.stage === "ingest_retrying") {
+        // A retry waits its backoff in the queue; the server writes the import back to queued.
         setState({ ingestStatus: "queued", errorCode: null });
         setDone(false);
       } else if (event.stage === "ingest_downloading") {

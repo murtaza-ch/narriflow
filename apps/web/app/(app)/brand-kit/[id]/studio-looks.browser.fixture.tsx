@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act, createContext } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
 import { createIntent } from "@narriflow/api-client";
@@ -15,7 +15,7 @@ mock.module("@/app/(app)/_shared/caption-preset-preview", () => ({
   CaptionPresetPreview: () => <div />,
   CaptionSamplePreview: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
-mock.module("@/app/(app)/_shared/caption-card-clip", () => ({ CaptionCardClip: () => <div />, CardScrollRoot: createContext<Element | null>(null), preloadCaptionCardFaces: () => {} }));
+mock.module("@/app/(app)/_shared/caption-card-clip", () => ({ CaptionCardClip: () => <div />, preloadCaptionCardFaces: () => {} }));
 
 const WORKSPACE = "20000000-0000-4000-8000-000000000001";
 const PROFILE = "30000000-0000-4000-8000-000000000001";

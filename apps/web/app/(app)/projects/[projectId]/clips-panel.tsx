@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import type {
 	ClipAspectRatio,
 	ClipPlatformTarget,
-	ClipSnapshot,
+	ProjectPageClip,
 } from "@narriflow/validators";
 import {
 	Box,
@@ -71,7 +71,7 @@ const sortItems = [
 
 type SortKey = "virality" | "hook" | "duration" | "timeline";
 
-function sortClips(clips: ClipSnapshot[], sort: SortKey): ClipSnapshot[] {
+function sortClips(clips: ProjectPageClip[], sort: SortKey): ProjectPageClip[] {
 	const sorted = [...clips];
 	switch (sort) {
 		case "hook":
@@ -106,7 +106,7 @@ export function ClipsPanel({
 	upgradePrompts,
 	canEdit,
 }: {
-	clips: ClipSnapshot[];
+	clips: ProjectPageClip[];
 	projectId: string;
 	/** Presigned source video for the Trim/Extend preview pane; null once the
 	 *  source is purged (the dialog degrades to transcript-only). */

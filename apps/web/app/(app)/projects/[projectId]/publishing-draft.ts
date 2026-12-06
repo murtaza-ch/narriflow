@@ -1,6 +1,6 @@
 import {
 	type PublishingDraft,
-	type ClipSnapshot,
+	type ProjectPageClip,
 	type ClipExportSnapshot,
 	type PricingTier,
 	type SocialPlatform,
@@ -18,7 +18,7 @@ export function publishingDraftKey(clipId: string, accountId: string) {
 	return `${clipId}:${accountId}`;
 }
 export function blankPublishingDraft(
-	clip: ClipSnapshot,
+	clip: ProjectPageClip,
 	platform: SocialPlatform,
 ): PublishingDraft {
 	return {
@@ -76,7 +76,7 @@ export function postableExports(
 		: exports;
 }
 export function currentPublicationExport(
-	clip: ClipSnapshot,
+	clip: ProjectPageClip,
 	platform: SocialPlatform,
 	exports: ClipExportSnapshot[],
 	preferredExportId?: string,

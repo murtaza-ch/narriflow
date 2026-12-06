@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import {
@@ -19,6 +19,7 @@ import {
   Smile,
   WandSparkles,
 } from "lucide-react";
+import { CardScrollRoot } from "@/app/(app)/_shared/card-scroll-root";
 import { useStudio } from "./studio-shell";
 import type { ToolId } from "./studio-shell";
 import { PANEL_SCROLL_ATTRIBUTE } from "./tool-target";
@@ -118,6 +119,8 @@ export function ReadOnlyPanelNotice({ onTakeOver }: { onTakeOver: () => void }) 
  */
 export function ToolSidebar() {
   const { activeTool, setActiveTool, openTool, editingElsewhere, handleTakeOverEditing, selectedMotionGraphicId } = useStudio("activeTool", "setActiveTool", "openTool", "editingElsewhere", "handleTakeOverEditing", "selectedMotionGraphicId");
+  // Panel cards (caption previews) load as they near this scroller's edge, not the window's.
+  const [panelScroller, setPanelScroller] = useState<HTMLDivElement | null>(null);
 
   // The library list is prefetched with the Studio; warm the Music panel's code
   // too once the page is idle, so the first open paints rows, not a spinner.
@@ -211,6 +214,7 @@ export function ToolSidebar() {
           </Flex>
           {editingElsewhere ? <ReadOnlyPanelNotice onTakeOver={handleTakeOverEditing} /> : null}
           <Box
+            ref={setPanelScroller}
             {...{ [PANEL_SCROLL_ATTRIBUTE]: "" }}
             flex="1"
             overflowY="auto"
@@ -222,7 +226,7 @@ export function ToolSidebar() {
               },
             }}
           >
-            {PANEL_MAP[activeTool]}
+            <CardScrollRoot.Provider value={panelScroller}>{PANEL_MAP[activeTool]}</CardScrollRoot.Provider>
           </Box>
         </Flex>
       ) : null}

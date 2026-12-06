@@ -420,6 +420,13 @@ export type ClipAspectRatioDb = z.infer<typeof clipAspectRatioDbSchema>;
 export type ClipRenderVariant = z.infer<typeof clipRenderVariantSchema>;
 export type ClipRenderResolution = z.infer<typeof clipRenderResolutionSchema>;
 export type ClipSnapshot = z.infer<typeof clipSnapshotSchema>;
+/**
+ * A clip as the Project page lists it: its transcript lines without per-word timings. The page shows each line's
+ * text, speaker and start; the Studio and Trim read word timings on their own.
+ */
+export type ProjectPageClip = Omit<ClipSnapshot, "transcriptSlice"> & {
+  transcriptSlice: Array<Omit<ClipSnapshot["transcriptSlice"][number], "words">>;
+};
 export type UpdateClipBoundaries = z.infer<typeof updateClipBoundariesSchema>;
 export type TriggerClipRender = z.infer<typeof triggerClipRenderSchema>;
 export type ClipDownloadQuery = z.infer<typeof clipDownloadQuerySchema>;

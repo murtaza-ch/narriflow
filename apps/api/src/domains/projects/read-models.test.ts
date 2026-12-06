@@ -166,6 +166,16 @@ describe("project detail aggregate", () => {
     expect(deps.projectService.getAuthorizedUsageSummary).toHaveBeenCalledWith({ workspaceId: admitted.workspaceId, pricingTier: "pro" });
   });
 
+  test("clips list their transcript lines without per-word timings (Fable review 2)", async () => {
+    const word = { word: "Hello", startSec: 1, endSec: 1.4, confidence: 0.9 };
+    const line = { index: 0, speakerLabel: "A", text: "Hello there", startSec: 1, endSec: 2, words: [word] };
+    const clip = { id: "c1", title: "Clip", transcriptSlice: [line] };
+    const { deps } = fakes({ clipService: { listClips: mock(async () => [clip]) } });
+    const detail = await readProjectDetail(deps, actor(), "p1", "clips");
+    expect(detail?.clips).toEqual([{ id: "c1", title: "Clip", transcriptSlice: [{ index: 0, speakerLabel: "A", text: "Hello there", startSec: 1, endSec: 2 }] }] as never);
+    expect(clip.transcriptSlice[0]?.words).toEqual([word]);
+  });
+
   test("no tab embeds the full transcript; the transcript tab reads it on its own", async () => {
     const { deps, calls } = fakes();
     const detail = await readProjectDetail(deps, actor(), "p1", "transcript");

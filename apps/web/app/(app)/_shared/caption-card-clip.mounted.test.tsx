@@ -75,7 +75,8 @@ afterAll(async () => {
 async function mount(withScrollRoot: boolean) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { CaptionCardClip, CardScrollRoot } = await import("./caption-card-clip");
+  const { CaptionCardClip } = await import("./caption-card-clip");
+  const { CardScrollRoot } = await import("./card-scroll-root");
   const { CAPTION_CARD_CLIPS } = await import("./caption-card-clips");
   const presetId = Object.keys(CAPTION_CARD_CLIPS)[0]!;
   const scroller = win.document.createElement("div") as unknown as HTMLElement;

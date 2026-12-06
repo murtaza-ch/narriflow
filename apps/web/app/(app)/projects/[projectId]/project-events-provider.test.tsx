@@ -69,9 +69,12 @@ describe("Refreshing without a live stream", () => {
 });
 
 describe("The fallback poll reads the cheap snapshot and refreshes only on change", () => {
-  function poll(next: Snapshot | Error) {
+  /** `refreshLands` stands in for the page rendering the refetched detail, which moves `seen`. */
+  function poll(next: Snapshot | Error, refreshLands = true) {
     const seen = { current: progressFingerprint(snapshot()) };
+    const running = { current: false };
     let refreshes = 0;
+    let hold: Promise<void> | null = null;
     const tick = () =>
       refreshFromSnapshot({
         read: async () => {
@@ -81,9 +84,18 @@ describe("The fallback poll reads the cheap snapshot and refreshes only on chang
         seen,
         refresh: async () => {
           refreshes += 1;
+          if (hold) await hold;
+          if (refreshLands && !(next instanceof Error)) seen.current = progressFingerprint(next);
         },
+        running,
       });
-    return { tick, refreshes: () => refreshes };
+    /** Keeps each refresh pending until the returned function is called, like a slow detail read. */
+    const slow = () => {
+      let release = () => {};
+      hold = new Promise<void>((resolve) => { release = resolve; });
+      return () => { hold = null; release(); };
+    };
+    return { tick, refreshes: () => refreshes, slow };
   }
 
   test("nothing new since the last read refreshes nothing", async () => {
@@ -106,6 +118,26 @@ describe("The fallback poll reads the cheap snapshot and refreshes only on chang
       await tick();
       expect(refreshes()).toBe(1);
     }
+  });
+
+  test("a refresh that never reached the page is retried on the next tick (Fable review 2)", async () => {
+    const { tick, refreshes } = poll(snapshot({ lastSeq: 5 }), false);
+    await tick();
+    await tick();
+    expect(refreshes()).toBe(2);
+  });
+
+  test("a tick while a slow refresh is still running skips, so it never cancels that read (Sol review)", async () => {
+    const { tick, refreshes, slow } = poll(snapshot({ lastSeq: 5 }));
+    const release = slow();
+    const first = tick();
+    await tick();
+    await tick();
+    expect(refreshes()).toBe(1);
+    release();
+    await first;
+    await tick();
+    expect(refreshes()).toBe(1);
   });
 
   test("a failed read falls back to refreshing, so the page still learns what the server says", async () => {

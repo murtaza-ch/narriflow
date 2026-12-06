@@ -36,7 +36,7 @@ import { Select } from "@narriflow/ui/components/select";
 import type {
 	SocialPlatform,
 	SocialPostSnapshot,
-	ClipSnapshot,
+	ProjectPageClip,
 } from "@narriflow/validators";
 import {
 	describeSocialPost,
@@ -126,7 +126,7 @@ export function PublishingPosts({
 	api: Pick<ProjectPublishingApi, "cancelPost" | "refreshInbox" | "recheck" | "confirm" | "publishAgain" | "retry">;
 	projectId: string;
 	posts: SocialPostSnapshot[];
-	clips: ClipSnapshot[];
+	clips: ProjectPageClip[];
 	refresh(): Promise<void>;
 	loadOlderPosts(): Promise<void>;
 	nextCursor: string | null;

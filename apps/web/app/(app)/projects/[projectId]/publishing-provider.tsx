@@ -20,7 +20,7 @@ import { Spinner } from "@narriflow/ui/components/spinner";
 import {
 	socialPostSnapshotSchema,
 	type BulkSocialScheduleOutcome,
-	type ClipSnapshot,
+	type ProjectPageClip,
 	type SocialAccountSnapshot,
 	type SocialPostSnapshot,
 } from "@narriflow/validators";
@@ -41,7 +41,7 @@ export type Config = {
 	actorId: string;
 	workspaceId: string;
 	workspaceTimezone: string;
-	clips: ClipSnapshot[];
+	clips: ProjectPageClip[];
 	accounts: SocialAccountSnapshot[];
 	initialPosts: SocialPostSnapshot[];
 	initialPostsCursor: string | null;

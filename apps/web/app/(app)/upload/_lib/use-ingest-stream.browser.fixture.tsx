@@ -188,3 +188,11 @@ test("an open stream carries the import, so the snapshot is read once and polled
   await settle();
   expect(snapshotReads).toBeGreaterThan(reads);
 });
+
+test("a download that the server retries shows as queued again while the open stream carries it (Fable review 2)", async () => {
+  await render({ ingestStatus: "queued", errorCode: null }, 0);
+  await emit(stage(3, "ingest_downloading", "running"));
+  expect(seen.current.ingestStatus).toBe("downloading");
+  await emit(stage(4, "ingest_retrying", "queued"));
+  expect(seen.current).toEqual({ ingestStatus: "queued", errorCode: null });
+});

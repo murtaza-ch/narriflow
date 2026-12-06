@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
-import { act, createContext } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
 import { type BrandTemplateInput, type BrandTemplateSummary, type BrandTitle, CAPTION_PRESETS, DEFAULT_BRAND_TITLE, DEFAULT_CAPTION_PRESET, matchCaptionPreset, type StudioTextLayer } from "@narriflow/validators";
@@ -21,7 +21,6 @@ mock.module("@/app/(app)/_shared/caption-preset-preview", () => ({
 }));
 mock.module("@/app/(app)/_shared/caption-card-clip", () => ({
   CaptionCardClip: () => <div />,
-  CardScrollRoot: createContext<Element | null>(null),
   preloadCaptionCardFaces: () => {},
 }));
 

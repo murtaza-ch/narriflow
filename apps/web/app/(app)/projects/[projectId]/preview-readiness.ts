@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { invalidateScoped } from "@narriflow/api-client";
-import type { ClipSnapshot } from "@narriflow/validators";
+import type { ProjectPageClip } from "@narriflow/validators";
 import { useClipApi } from "@/lib/clip-media";
 
 /** What decides which preview grant a clip gets: its proxy and each format's render. */
-function readinessSignature(clips: readonly ClipSnapshot[]): string {
+function readinessSignature(clips: readonly ProjectPageClip[]): string {
   return JSON.stringify(clips.map((clip) => [
     clip.id,
     clip.hasPreview,
@@ -15,7 +15,7 @@ function readinessSignature(clips: readonly ClipSnapshot[]): string {
 /** Calls `refresh` once per read whose readiness differs from the last one; the first read is the baseline. */
 export function createPreviewReadinessWatcher(refresh: () => void) {
   let seen: string | null = null;
-  return (clips: readonly ClipSnapshot[]) => {
+  return (clips: readonly ProjectPageClip[]) => {
     const next = readinessSignature(clips);
     if (seen !== null && seen !== next) refresh();
     seen = next;
@@ -28,7 +28,7 @@ export function createPreviewReadinessWatcher(refresh: () => void) {
  * the Project's grants. One watcher per list: many clips changing in one read is
  * one refetch. Progress events already refresh previews through the hub.
  */
-export function usePreviewReadinessRefresh(projectId: string, clips: readonly ClipSnapshot[]): void {
+export function usePreviewReadinessRefresh(projectId: string, clips: readonly ProjectPageClip[]): void {
   const api = useClipApi();
   const target = useRef({ api, projectId });
   target.current = { api, projectId };

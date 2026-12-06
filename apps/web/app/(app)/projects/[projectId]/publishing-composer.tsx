@@ -53,7 +53,7 @@ import {
 	planFeatureRequirement,
 	type BulkSocialScheduleOutcome,
 	type PublishingDraft,
-	type ClipSnapshot,
+	type ProjectPageClip,
 	type ClipExportSnapshot,
 } from "@narriflow/validators";
 import { formatDuration } from "@/lib/format";
@@ -142,7 +142,7 @@ export function PublishingComposer({
 	api: ProjectPublishingApi;
 	config: Config;
 	session: PublishingCompositionSession;
-	clips: ClipSnapshot[];
+	clips: ProjectPageClip[];
 	preferredExportId?: string;
 	open: boolean;
 	onSubmitted(outcome: BulkResult): Promise<void>;
@@ -377,7 +377,7 @@ export function PublishingComposer({
 			}));
 		}
 	}
-	function generate(clip: ClipSnapshot, targets: typeof pairs, force = false) {
+	function generate(clip: ProjectPageClip, targets: typeof pairs, force = false) {
 		return session.generate({ clipId: clip.id, accountIds: targets.map((target) => target.account.id), force, instruction, lockedPhrases: lockedPhrases.split(",").map((value) => value.trim()).filter(Boolean), lockedHashtags: lockedHashtags.match(/#[^\s#]+/gu) ?? [] }, (input) => api.assistedCopy(config.projectId, input));
 	}
 	const generateInBackground = useEffectEvent(() => session.generateMissing({ instruction, lockedPhrases: lockedPhrases.split(",").map((value) => value.trim()).filter(Boolean), lockedHashtags: lockedHashtags.match(/#[^\s#]+/gu) ?? [] }, (input) => api.assistedCopy(config.projectId, input)));
@@ -412,7 +412,7 @@ export function PublishingComposer({
 	function issues(pair: (typeof pairs)[number]) {
 		return session.issues(pair.key, { exports, options, optionErrors, preferredExportId });
 	}
-	async function prepare(clip: ClipSnapshot, state: ClipRenderState) {
+	async function prepare(clip: ProjectPageClip, state: ClipRenderState) {
 		// A second press can land before the disabled button renders.
 		if (renderRequests.current.has(clip.id)) return;
 		renderRequests.current.add(clip.id);
@@ -468,7 +468,7 @@ export function PublishingComposer({
 				: { kind: "checking" },
 		]),
 	);
-	const renderStateOf = (clip: ClipSnapshot): ClipRenderState => renderStates.get(clip.id) ?? { kind: "checking" };
+	const renderStateOf = (clip: ProjectPageClip): ClipRenderState => renderStates.get(clip.id) ?? { kind: "checking" };
 	const activeRender = renderStateOf(active);
 	const selectionSummary = renderSummary([...renderStates.values()]);
 	const disabled = busy || !!pending;

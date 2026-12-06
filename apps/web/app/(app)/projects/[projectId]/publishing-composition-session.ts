@@ -10,7 +10,7 @@ import {
 	type BulkSocialScheduleRequest,
 	type BulkSocialScheduleOutcome,
 	type ClipExportSnapshot,
-	type ClipSnapshot,
+	type ProjectPageClip,
 	type GenerateAssistedCopyRequest,
 	type PublishingDraft,
 	type PublishingGeneratedCopy,
@@ -38,7 +38,7 @@ import {
 export const VIDEO_REQUIRED_ISSUE = "Prepare a compatible video.";
 
 export type PublishingCompositionFacts = {
-	clips: ClipSnapshot[];
+	clips: ProjectPageClip[];
 	accounts: SocialAccountSnapshot[];
 	workspaceTimezone: string;
 

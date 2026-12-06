@@ -1,4 +1,4 @@
-import { SOCIAL_PROVIDER_CAPABILITIES, type ClipExportSnapshot, type ClipSnapshot, type SocialPlatform } from "@narriflow/validators";
+import { SOCIAL_PROVIDER_CAPABILITIES, type ClipExportSnapshot, type ProjectPageClip, type SocialPlatform } from "@narriflow/validators";
 import { currentPublicationExport } from "./publishing-draft";
 
 /** What a clip's video is doing right now. Only `failed` carries an export, the one Retry video requeues. */
@@ -36,7 +36,7 @@ export function clipRenderInFlight(state: ClipRenderState) {
  * queued. It never hides a video that already exists.
  */
 export function clipRenderState(
-	clip: ClipSnapshot,
+	clip: ProjectPageClip,
 	exports: ClipExportSnapshot[],
 	platforms: SocialPlatform[],
 	options: { requested?: boolean; preferredExportId?: string } = {},

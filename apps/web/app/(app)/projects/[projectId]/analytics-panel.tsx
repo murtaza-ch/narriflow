@@ -6,7 +6,7 @@ import { BarChart3, Download, Film, Flame, Languages, Send } from "lucide-react"
 import {
 	performanceSyncAvailable,
 	type AnalyticsSnapshot,
-	type ClipSnapshot,
+	type ProjectPageClip,
 } from "@narriflow/validators";
 import { describeCounts, formatCount } from "@/lib/performance-format";
 import { SOCIAL_PLATFORM_LABELS } from "@/lib/social-post-status";
@@ -267,7 +267,7 @@ export function AnalyticsPanel({
 	clips,
 }: {
 	analytics: AnalyticsSnapshot;
-	clips: ClipSnapshot[];
+	clips: ProjectPageClip[];
 }) {
 	const { totals } = analytics;
 	const allZero =

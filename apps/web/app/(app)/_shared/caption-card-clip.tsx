@@ -1,8 +1,9 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { loadFaces, wordFace } from "../projects/[projectId]/clips/[clipId]/studio/_components/caption-block-painter";
+import { CardScrollRoot } from "./card-scroll-root";
 import { CAPTION_CARD_CLIPS, PRESET_CARD_FRAME } from "./caption-card-clips";
 
 function clipUrls(presetId: string) {
@@ -14,11 +15,6 @@ function clipUrls(presetId: string) {
 /** How far outside the visible area a card starts loading its poster: about two rows of tiles ahead of a scroll. */
 const NEAR_MARGIN = "400px 0px";
 
-/**
- * The element a gallery's cards scroll inside (a dialog or panel body), so "near" is measured against it; without one,
- * the viewport.
- */
-export const CardScrollRoot = createContext<Element | null>(null);
 
 /**
  * A preset's sample as its pre-rendered clip: the poster loads once the card is near the visible area and shows from
