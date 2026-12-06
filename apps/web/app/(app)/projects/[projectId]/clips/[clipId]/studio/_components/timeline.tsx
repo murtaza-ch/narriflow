@@ -323,6 +323,13 @@ const SegmentThumbnails = memo(function SegmentThumbnails({
 // band. 16,384 stays within conservative canvas limits while keeping the
 // high-zoom waveform readable and the draw loop inexpensive.
 const MAX_WAVEFORM_CANVAS_WIDTH = 16_384;
+/** Quiet bars: 2px mirrored bars every 4px, inset 6px top and bottom; a pause draws as a 2px dot. */
+const WAVE_BAR_WIDTH = 2;
+const WAVE_BAR_STEP = 4;
+const WAVE_BAR_PAD_Y = 6;
+/** Unplayed audio is grey; what has played is accent. Pause dots draw at half their bars' strength. */
+const WAVE_UNPLAYED_ALPHA = { bar: 0.24, dot: 0.12 } as const;
+const WAVE_PLAYED_ALPHA = { bar: 1, dot: 0.5 } as const;
 
 const WaveformCanvas = memo(function WaveformCanvas({
   utterances,
@@ -333,6 +340,7 @@ const WaveformCanvas = memo(function WaveformCanvas({
   waveformPeaksUrl,
   compositeToBaseEdited,
   isInsertedSceneTime,
+  playedRef,
 }: {
   utterances: TranscriptUtterance[];
   /** Vizard-parity Phase B step 8: pixel positions on this canvas are
@@ -349,12 +357,17 @@ const WaveformCanvas = memo(function WaveformCanvas({
   waveformPeaksUrl: string | null;
   compositeToBaseEdited: (timeSec: number) => number;
   isInsertedSceneTime: (timeSec: number) => boolean;
+  /** The played layer's clip box. TimelinePlayhead slides it (and counter-slides its canvas) by
+   *  transform, so the played/unplayed split moves every frame without a redraw. */
+  playedRef: RefObject<HTMLDivElement | null>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const canvasWidth = Math.max(
-    1,
-    Math.min(MAX_WAVEFORM_CANVAS_WIDTH, Math.ceil(width)),
-  );
+  const playedCanvasRef = useRef<HTMLCanvasElement>(null);
+  // Drawn in CSS pixels, stored at up to 2x device pixels so 2px bars stay crisp on retina.
+  const logicalWidth = Math.max(1, Math.ceil(width));
+  const pixelRatio = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
+  const canvasWidth = Math.max(1, Math.min(MAX_WAVEFORM_CANVAS_WIDTH, Math.ceil(width * pixelRatio)));
+  const canvasHeight = Math.max(1, Math.round(height * pixelRatio));
   const timingIndex = useMemo(() => {
     const speechRanges = utterances
       .map((u) => ({ startSec: u.startSec, endSec: u.endSec }))
@@ -370,8 +383,8 @@ const WaveformCanvas = memo(function WaveformCanvas({
 
   // Stable seed for consistent random-looking waveform
   const seedRef = useRef<number[]>([]);
-  if (seedRef.current.length !== canvasWidth) {
-    seedRef.current = Array.from({ length: canvasWidth }, () =>
+  if (seedRef.current.length !== logicalWidth) {
+    seedRef.current = Array.from({ length: logicalWidth }, () =>
       Math.random(),
     );
   }
@@ -393,33 +406,19 @@ const WaveformCanvas = memo(function WaveformCanvas({
   }, [waveformPeaksUrl, reads]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || canvasWidth <= 0 || duration <= 0) return;
+    const unplayed = canvasRef.current;
+    const played = playedCanvasRef.current;
+    if (!unplayed || !played || duration <= 0) return;
 
-    canvas.width = canvasWidth;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    const secPerPx = duration / canvas.width;
-    const midY = canvas.height / 2;
+    const secPerPx = duration / logicalWidth;
     const seeds = seedRef.current;
     const speechRanges = timingIndex.speechRanges;
     const wordRanges = timingIndex.wordRanges;
     let speechIndex = 0;
     let wordIndex = 0;
-    ctx.fillStyle = getComputedStyle(canvas).color;
-
     const hasRealPeaks = peaksData !== null && peaksData.peaks.length > 0;
-    // Drawn as rounded bars with a gap between them (each bar takes the
-    // loudest sample in its step), which reads as audio rather than a fill.
-    const BAR = 2;
-    const STEP = 3;
-    let bucketPeak = 0;
-
-    for (let px = 0; px < canvas.width; px++) {
+    const amplitudes = new Float32Array(logicalWidth);
+    for (let px = 0; px < logicalWidth; px++) {
       // px is an EDITED-timeline position; editedToSource is monotonic
       // non-decreasing (segments stay in source order), so the speechIndex/
       // wordIndex cursors below can keep advancing left-to-right exactly as
@@ -458,29 +457,84 @@ const WaveformCanvas = memo(function WaveformCanvas({
         }
       }
 
-      bucketPeak = Math.max(bucketPeak, amplitude);
-      if (px % STEP !== STEP - 1 && px !== canvas.width - 1) continue;
-      const barH = Math.max(1, bucketPeak * (midY - 2));
-      const barX = px - (px % STEP);
-      ctx.beginPath();
-      if (typeof ctx.roundRect === "function") ctx.roundRect(barX, midY - barH, BAR, barH * 2, 1);
-      else ctx.rect(barX, midY - barH, BAR, barH * 2);
-      ctx.fill();
-      bucketPeak = 0;
+      amplitudes[px] = amplitude;
     }
-  }, [timingIndex, editedTimeMap, duration, canvasWidth, height, peaksData, compositeToBaseEdited, isInsertedSceneTime]);
+
+    // Bars take the loudest pixel in their step, scaled to the clip's 95th-percentile bar and shaped
+    // with a 1.4 power, so loud speech keeps its height range instead of pinning to the top.
+    const peaks: number[] = [];
+    for (let x = 0; x < logicalWidth; x += WAVE_BAR_STEP) {
+      let peak = 0;
+      for (let px = x; px < Math.min(logicalWidth, x + WAVE_BAR_STEP); px++) peak = Math.max(peak, amplitudes[px]!);
+      peaks.push(peak);
+    }
+    const loud = peaks.filter((peak) => peak > 0.05).sort((a, b) => a - b);
+    const reference = loud[Math.floor((loud.length - 1) * 0.95)] ?? 1;
+    // A step that is mostly below this is a pause: it draws as a dot, so pauses still read when zoomed out.
+    const quietBelow = reference * 0.15;
+    const midY = height / 2;
+    const reach = midY - WAVE_BAR_PAD_Y;
+    const dots = new Path2D();
+    const bars = new Path2D();
+    peaks.forEach((peak, index) => {
+      const x = index * WAVE_BAR_STEP;
+      const end = Math.min(logicalWidth, x + WAVE_BAR_STEP);
+      let quiet = 0;
+      for (let px = x; px < end; px++) if (amplitudes[px]! < quietBelow) quiet += 1;
+      if (quiet * 2 >= end - x) {
+        dots.roundRect(x, midY - 1, WAVE_BAR_WIDTH, 2, 1);
+        return;
+      }
+      const half = Math.max(1, Math.min(1, peak / reference) ** 1.4 * reach);
+      bars.roundRect(x, midY - half, WAVE_BAR_WIDTH, half * 2, 1);
+    });
+
+    // The same shapes twice: grey for what is still to play, accent for what has played.
+    for (const [canvas, alpha] of [[unplayed, WAVE_UNPLAYED_ALPHA], [played, WAVE_PLAYED_ALPHA]] as const) {
+      canvas.width = canvasWidth;
+      canvas.height = canvasHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) continue;
+      ctx.setTransform(canvasWidth / logicalWidth, 0, 0, canvasHeight / height, 0, 0);
+      ctx.clearRect(0, 0, logicalWidth, height);
+      ctx.fillStyle = getComputedStyle(canvas).color;
+      ctx.globalAlpha = alpha.dot;
+      ctx.fill(dots);
+      ctx.globalAlpha = alpha.bar;
+      ctx.fill(bars);
+    }
+  }, [timingIndex, editedTimeMap, duration, logicalWidth, canvasWidth, canvasHeight, height, peaksData, compositeToBaseEdited, isInsertedSceneTime]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{
-        width: `${width}px`,
-        height: `${height}px`,
-        display: "block",
-        color: "var(--chakra-colors-studio-accent)",
-        opacity: 0.9,
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        style={{ width: `${width}px`, height: `${height}px`, display: "block", color: "var(--chakra-colors-studio-fg)" }}
+      />
+      {/* What has played, in accent: starts fully off-lane until the playhead places it. */}
+      <Box
+        ref={playedRef}
+        position="absolute"
+        top="0"
+        left="0"
+        overflow="hidden"
+        pointerEvents="none"
+        style={{ width: `${width}px`, height: `${height}px`, transform: "translate3d(-100%, 0, 0)", willChange: "transform" }}
+        aria-hidden="true"
+      >
+        <canvas
+          ref={playedCanvasRef}
+          style={{
+            width: `${width}px`,
+            height: `${height}px`,
+            display: "block",
+            color: "var(--chakra-colors-studio-accent)",
+            transform: "translate3d(100%, 0, 0)",
+            willChange: "transform",
+          }}
+        />
+      </Box>
+    </>
   );
 });
 
@@ -1100,7 +1154,7 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
   timeToX,
   scrollRootRef,
   scrub,
-  aheadRef,
+  playedWaveRef,
 }: {
   duration: number;
   isPlaying: boolean;
@@ -1108,11 +1162,10 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
   scrollRootRef: RefObject<HTMLDivElement | null>;
   /** Pointer handlers that drag the playhead (the Timeline's scrub gesture), bound to the head. */
   scrub: ScrubHandlers;
-  /** The waveform lane's dimmed layer: everything right of the playhead is dimmed, so what has
-   *  played reads brighter. It lives inside the waveform lane, which clips it (as a child of the
-   *  playhead it stretched the strip's scroll width as the playhead moved right), and moves by
-   *  the same transform write as the playhead. */
-  aheadRef: RefObject<HTMLDivElement | null>;
+  /** The waveform's played layer (WaveformCanvas): its clip box slides so its right edge sits at the
+   *  playhead while its canvas slides back the other way, so what has played shows in accent. Both
+   *  are transform writes, the same as the playhead's own. */
+  playedWaveRef: RefObject<HTMLDivElement | null>;
 }) {
   const { playbackClock } = useStudio("playbackClock");
   const playheadRef = useRef<HTMLDivElement>(null);
@@ -1126,9 +1179,15 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
     if (el) {
       el.style.transform = `translate3d(${playheadX}px, 0, 0)`;
     }
-    // The waveform lane starts at LEFT_GUTTER; the dim begins just right of the 2px line.
-    if (aheadRef.current) {
-      aheadRef.current.style.transform = `translate3d(${playheadX - LEFT_GUTTER + 1}px, 0, 0)`;
+    // The waveform lane starts at LEFT_GUTTER.
+    const playedWave = playedWaveRef.current;
+    if (playedWave) {
+      const laneX = playheadX - LEFT_GUTTER;
+      playedWave.style.transform = `translate3d(-100%, 0, 0) translate3d(${laneX}px, 0, 0)`;
+      const playedCanvas = playedWave.firstElementChild;
+      if (playedCanvas instanceof HTMLElement) {
+        playedCanvas.style.transform = `translate3d(100%, 0, 0) translate3d(${-laneX}px, 0, 0)`;
+      }
     }
 
     const scrollRoot = scrollRootRef.current;
@@ -1145,7 +1204,7 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       scrollRoot.scrollLeft = playheadX - clientWidth / 2;
       lastAutoScrollAtRef.current = now;
     }
-  }, [aheadRef, duration, isPlaying, playbackClock, scrollRootRef, timeToX]);
+  }, [playedWaveRef, duration, isPlaying, playbackClock, scrollRootRef, timeToX]);
 
   useEffect(() => {
     updatePlayhead();
@@ -2155,7 +2214,7 @@ export function Timeline() {
   // The scrolled content: its left edge is time 0 minus LEFT_GUTTER, wherever the strip is scrolled.
   const contentRef = useRef<HTMLDivElement>(null);
   // The waveform lane's dimmed layer right of the playhead; TimelinePlayhead moves it.
-  const aheadRef = useRef<HTMLDivElement>(null);
+  const playedWaveRef = useRef<HTMLDivElement>(null);
   // Where a dragged scene will land; SceneLaneBlock moves it.
   const insertLineRef = useRef<HTMLDivElement>(null);
   // The hover line follows the pointer by direct DOM writes, like the playhead.
@@ -3148,31 +3207,19 @@ export function Timeline() {
                 waveformPeaksUrl={waveformPeaksUrl}
                 compositeToBaseEdited={compositeToBaseEdited}
                 isInsertedSceneTime={isInsertedSceneTime}
-              />
-              <Box
-                position="absolute"
-                left="0"
-                right="0"
-                top="50%"
-                h="1px"
-                bg="studio.borderStrong"
-                opacity={0.7}
-                pointerEvents="none"
-                aria-hidden="true"
+                playedRef={playedWaveRef}
               />
               <SceneGapMasks scenes={sceneBlocks} pxPerSec={TIMELINE_PX_PER_SEC} />
 							{transcriptSelectionCompositeRanges.map((selection, index) => (
                 <Box
 								key={`waveform-selection:${index}`}
                   position="absolute"
-                  top="0"
-                  bottom="0"
+                  top="3px"
+                  bottom="3px"
                   pointerEvents="none"
                   zIndex={12}
-                  bg="studio.accent/12"
-                  borderLeftWidth="1px"
-                  borderRightWidth="1px"
-                  borderColor="studio.accent"
+                  bg="studio.accent/16"
+                  borderRadius="4px"
                   style={{
 									left: `${selection.startSec * TIMELINE_PX_PER_SEC}px`,
                     width: `${Math.max(
@@ -3184,20 +3231,6 @@ export function Timeline() {
                   aria-hidden="true"
                 />
 							))}
-              {/* What is still to play reads dimmer; starts off-lane until the playhead places it. */}
-              <Box
-                ref={aheadRef}
-                position="absolute"
-                top="0"
-                bottom="0"
-                left="0"
-                w="100%"
-                bg="studio.canvas/55"
-                pointerEvents="none"
-                zIndex={13}
-                style={{ transform: "translate3d(100%, 0, 0)", willChange: "transform" }}
-                aria-hidden="true"
-              />
             </Box>
 
             {/* ── Music lane: Music Blocks (move, trim, split, fades) ── */}
@@ -3268,7 +3301,7 @@ export function Timeline() {
               timeToX={timeToX}
               scrollRootRef={stripRef}
               scrub={scrubHandlers}
-              aheadRef={aheadRef}
+              playedWaveRef={playedWaveRef}
             />
 
             </Box>
