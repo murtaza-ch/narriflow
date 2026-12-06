@@ -1256,9 +1256,9 @@ interface TrimDragState {
 /** Two short bars, the grip mark OpusClip draws inside a selected piece's ends. */
 function GripBars() {
   return (
-    <Flex gap="2px" pointerEvents="none" aria-hidden>
-      <Box w="2px" h="14px" borderRadius="full" bg="studio.fg" />
-      <Box w="2px" h="14px" borderRadius="full" bg="studio.fg" />
+    <Flex className="trim-grip-bars" gap="2px" pointerEvents="none" aria-hidden>
+      <Box w="1.5px" h="12px" borderRadius="full" bg="currentColor" />
+      <Box w="1.5px" h="12px" borderRadius="full" bg="currentColor" />
     </Flex>
   );
 }
@@ -1502,10 +1502,16 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
         style={{ left: 0, right: 0 }}
         // The frame shows while the track is hovered, a grip has keyboard focus, or a trim is under way.
         css={{
-          boxShadow: "inset 0 0 0 2px var(--chakra-colors-studio-fg)",
+          // Subtle on hover (a thin, faint outline and soft grips); clearer while a trim is under way.
+          boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--chakra-colors-studio-fg) 32%, transparent)",
+          color: "color-mix(in srgb, var(--chakra-colors-studio-fg) 55%, transparent)",
           opacity: 0,
-          transition: "opacity 120ms ease",
+          transition: "opacity 120ms ease, box-shadow 120ms ease, color 120ms ease",
           "[data-trim-track]:hover > &, &.trimming, &:has(:focus-visible)": { opacity: 1 },
+          "&.trimming": {
+            boxShadow: "inset 0 0 0 1.5px color-mix(in srgb, var(--chakra-colors-studio-fg) 70%, transparent)",
+            color: "var(--chakra-colors-studio-fg)",
+          },
         }}
       >
         {grip("start")}
