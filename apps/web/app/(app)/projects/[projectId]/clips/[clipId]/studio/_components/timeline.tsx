@@ -1128,7 +1128,7 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
     }
     // The waveform lane starts at LEFT_GUTTER; the dim begins just right of the 2px line.
     if (aheadRef.current) {
-      aheadRef.current.style.transform = `translate3d(${playheadX - LEFT_GUTTER + 2}px, 0, 0)`;
+      aheadRef.current.style.transform = `translate3d(${playheadX - LEFT_GUTTER + 1}px, 0, 0)`;
     }
 
     const scrollRoot = scrollRootRef.current;
@@ -1158,8 +1158,10 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       position="absolute"
       top="0"
       bottom="0"
-      w="2px"
+      w="1px"
       bg="studio.accent"
+      // A dark keyline keeps the hairline readable over light frames and the waveform.
+      boxShadow="0 0 0 1px rgba(8, 8, 8, 0.45)"
       style={{
         left: 0,
         transform: `translate3d(${timeToX(Math.min(duration, Math.max(0, playbackClock.getSnapshot())))}px, 0, 0)`,
@@ -1168,6 +1170,15 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       }}
       // Above the trim frame and the dim layer, below the lane-icon rail (15) so it never crosses the icons.
       zIndex={14}
+      css={{
+        "& [data-playhead-head]:hover + .playhead-thumb": {
+          boxShadow: "0 0 0 2px var(--chakra-colors-studio-canvas), 0 0 0 3px var(--chakra-colors-studio-accent)",
+        },
+        "& [data-playhead-head]:active + .playhead-thumb": {
+          width: "6px",
+          boxShadow: "0 0 0 2px var(--chakra-colors-studio-canvas), 0 0 0 4px var(--chakra-colors-studio-accent)",
+        },
+      }}
     >
       {/* The head's hit area: grabbing it drags the playhead, as in OpusClip. */}
       <Box
@@ -1183,36 +1194,20 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
         aria-hidden="true"
         {...scrub}
       />
-      {/* Grip at the ruler: a rounded head with a point */}
+      {/* The thumb: a slim upright white pill in the ruler, ringed in canvas and a soft accent. */}
       <Box
+        className="playhead-thumb"
         position="absolute"
-        top="2px"
-        left="50%"
-        transform="translateX(-50%)"
-        w="13px"
-        h="14px"
-        borderRadius="4px 4px 2px 2px"
-        bg="studio.accent"
-      />
-      <Box
-        position="absolute"
-        top="12px"
-        left="50%"
-        w="9px"
-        h="9px"
-        bg="studio.accent"
-        borderRadius="1px"
-        style={{ transform: "translateX(-50%) rotate(45deg)" }}
-      />
-      <Box
-        position="absolute"
-        bottom="-1px"
+        top="3px"
         left="50%"
         transform="translateX(-50%)"
         w="5px"
-        h="5px"
-        borderRadius="full"
+        h="18px"
+        borderRadius="3px"
         bg="studio.fg"
+        boxShadow="0 0 0 2px var(--chakra-colors-studio-canvas), 0 0 0 3px color-mix(in srgb, var(--chakra-colors-studio-accent) 50%, transparent)"
+        transition="width 100ms ease, box-shadow 100ms ease"
+        pointerEvents="none"
       />
     </Box>
   );
