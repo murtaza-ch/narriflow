@@ -7,6 +7,7 @@ import {
   TIMELINE_ZOOM_MIN,
   zoomForFitToSentence,
   zoomForFitToWord,
+  zoomForWheel,
 } from "./timeline-zoom";
 
 function utterance(
@@ -41,5 +42,21 @@ describe("zoomForFitToWord / zoomForFitToSentence", () => {
     expect(zoomForFitToSentence(60, 800)).toBeCloseTo(800 / (80 * 60));
     expect(zoomForFitToSentence(1, 10_000)).toBe(TIMELINE_ZOOM_MAX);
     expect(zoomForFitToSentence(0, 800)).toBe(1);
+  });
+});
+
+describe("zoomForWheel", () => {
+  test("small pinch deltas zoom gently and reverse without drift", () => {
+    const zoomed = zoomForWheel(1, -10);
+    expect(zoomed).toBeGreaterThan(1);
+    expect(zoomed).toBeLessThan(1.02);
+    expect(zoomForWheel(zoomed, 10)).toBeCloseTo(1);
+    expect(zoomForWheel(1, 0)).toBe(1);
+  });
+
+  test("coarse wheel deltas stay gentle and respect the slider limits", () => {
+    expect(zoomForWheel(1, -2000)).toBeLessThan(1.11);
+    expect(zoomForWheel(TIMELINE_ZOOM_MAX, -100)).toBe(TIMELINE_ZOOM_MAX);
+    expect(zoomForWheel(TIMELINE_ZOOM_MIN, 100)).toBe(TIMELINE_ZOOM_MIN);
   });
 });

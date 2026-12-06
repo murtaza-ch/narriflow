@@ -32,3 +32,8 @@ export function zoomForFitToSentence(durationSec: number, viewportPx: number): n
   if (durationSec <= 0 || viewportPx <= 0) return clampZoom(1);
   return clampZoom(viewportPx / (TIMELINE_BASE_PX_PER_SEC * durationSec));
 }
+
+/** Gentle, proportional pinch/Ctrl-wheel zoom, bounded even for a coarse mouse wheel. */
+export function zoomForWheel(current: number, deltaPixels: number): number {
+  return clampZoom(current * Math.exp(-Math.max(-100, Math.min(100, deltaPixels)) * 0.001));
+}

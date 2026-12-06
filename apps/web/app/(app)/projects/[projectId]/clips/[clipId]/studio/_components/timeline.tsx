@@ -34,7 +34,8 @@ import {
   planBrollCutaways,
   silenceLeadInSec,
 } from "@narriflow/validators";
-import type { EditedTimeMap, SourceRange, TranscriptUtterance } from "@narriflow/validators";
+import type { EditedTimeMap, SceneBlock, SourceRange, TranscriptUtterance } from "@narriflow/validators";
+import { canWriteSceneBlock, nearestSceneDropSec, sceneDurationRange, sceneMoveAnchor } from "./timeline-scene-edits";
 import type { ClipPreviewPeaks } from "@narriflow/validators/clip-preview-peaks";
 import { useStudio } from "./studio-shell";
 import { REMOVE_SILENCE_DEFAULTS, silenceCuts } from "./cleanup-cuts";
@@ -58,6 +59,7 @@ import {
   TIMELINE_ZOOM_MIN,
   zoomForFitToSentence,
   zoomForFitToWord,
+  zoomForWheel,
 } from "./timeline-zoom";
 import { labelForTimelineSegment } from "./subtitle-lines";
 import { manualBrollPreviewWindow } from "./broll-preview";
@@ -1214,33 +1216,35 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
   );
 });
 
-// ─── Trim handles (vizard-parity.md Phase B step 13, in-studio trim) ─────────
+// ─── Clip trim frame (in-studio trim, OpusClip-style) ──────────────────────
 //
-// Draggable edge grips at the far left/right of the track area. Dragging
+// Hovering the video track frames the clip in a white rounded outline with a
+// grip inside each end; there are no standing edge lines. Dragging a grip
 // moves the clip's own [clipStartSec, clipEndSec) window in absolute SOURCE
-// seconds — NOT a position on the edited-timeline ruler, which always starts
-// at edited-time 0 by definition (the window's own start), so there's no
-// pixel space "before" it to drag into. Instead this reads raw POINTER pixel
-// delta (independent of where edited-time-0 happens to be drawn) and applies
-// it directly to the grabbed boundary: dragging the start handle left
-// (negative delta) decreases clipStartSec (extends earlier); dragging the
-// end handle right (positive delta) increases clipEndSec (extends later).
+// seconds by the raw POINTER delta (edited time 0 is always the window's own
+// start, so there is no ruler space "before" it to drag into): dragging the
+// start grip left extends earlier, dragging the end grip right extends later.
 //
-// PERFORMANCE CONTRACT (matches the Trim/Extend dialog's own drag): the
-// candidate boundary and its floating delta label are painted IMPERATIVELY
-// via direct DOM mutation on every pointermove — no React state, no segment
-// rebuild — because a full re-render (let alone a segment rebuild) per
-// mousemove is exactly what this file's constraints forbid. React state
-// updates only once, on commit (pointerup), via `commitTrim`.
+// The grabbed edge follows the pointer (snapped to words), a bubble shows the
+// edge's ruler time, footage being trimmed away dims and an extension shows as
+// a dashed box. PERFORMANCE CONTRACT (matches the Trim/Extend dialog's own
+// drag): all of that is painted IMPERATIVELY on pointermove — no React state,
+// no segment rebuild. React state changes once, on commit (pointerup), via
+// `commitTrim`.
 const TRIM_COMMIT_EPSILON_SEC = 0.05;
+const TRIM_GRIP_WIDTH = 14;
 
-function formatTrimDelta(deltaSec: number): string {
-  if (Math.abs(deltaSec) < 0.05) return "0.0s";
-  const sign = deltaSec > 0 ? "+" : "−";
-  return `${sign}${Math.abs(deltaSec).toFixed(1)}s`;
+/** A ruler position as OpusClip writes it on a dragged edge: `01:04.0`; before 0:00 it is signed. */
+function formatEdgeTime(sec: number): string {
+  const tenths = Math.round(Math.abs(sec) * 10);
+  const minutes = Math.floor(tenths / 600);
+  const seconds = (tenths % 600) / 10;
+  const sign = sec < 0 && tenths > 0 ? "−" : "";
+  return `${sign}${String(minutes).padStart(2, "0")}:${seconds.toFixed(1).padStart(4, "0")}`;
 }
 
 interface TrimDragState {
+  side: "start" | "end";
   startClientX: number;
   grabStartSec: number;
   grabEndSec: number;
@@ -1249,22 +1253,17 @@ interface TrimDragState {
   candidateSec: number;
 }
 
-const TrimHandle = memo(function TrimHandle({
-  side,
-  anchorPx,
-  pxPerSec,
-  trackHeight,
-}: {
-  side: "start" | "end";
-  /** The handle's fixed anchor in track-area-local pixels — `LEFT_GUTTER`
-   *  for the start handle (edited-time 0), `LEFT_GUTTER + totalWidth` for
-   *  the end handle (edited-time `duration`). The grip itself is centered
-   *  on this via `translateX(-50%)` and never moves during a drag (see the
-   *  module doc comment above) — only the floating delta label slides. */
-  anchorPx: number;
-  pxPerSec: number;
-  trackHeight: number;
-}) {
+/** Two short bars, the grip mark OpusClip draws inside a selected piece's ends. */
+function GripBars() {
+  return (
+    <Flex gap="2px" pointerEvents="none" aria-hidden>
+      <Box w="2px" h="14px" borderRadius="full" bg="studio.fg" />
+      <Box w="2px" h="14px" borderRadius="full" bg="studio.fg" />
+    </Flex>
+  );
+}
+
+const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: number; pxPerSec: number }) {
   const { clipInfo, clipStartSec, clipEndSec, commitTrim, trimHandlesDisabled, reads } = useStudio("clipInfo", "clipStartSec", "clipEndSec", "commitTrim", "trimHandlesDisabled", "reads");
   // Stable between renders: the pointer handler's deps must not churn with clipInfo.
   const trimClip = useMemo(
@@ -1274,17 +1273,45 @@ const TrimHandle = memo(function TrimHandle({
 
   const dragRef = useRef<TrimDragState | null>(null);
   const transcriptRef = useRef<TrimTranscript | null>(null);
-  const gripRef = useRef<HTMLDivElement>(null);
-  const labelRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const changeRef = useRef<HTMLDivElement>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
 
-  // Warm the full-project transcript on grab (not on hover/mount) — a trim
-  // handle is grabbed far less often than the Trim/Extend dialog is opened, and
-  // fetching ~1-2MB of transcript for every studio session regardless of
-  // whether trim is ever used would be wasteful. Session-cached (see
-  // trim-transcript-cache.ts), so a second grab in the same tab is instant.
+  const paint = useCallback((drag: TrimDragState | null) => {
+    const frame = frameRef.current;
+    const change = changeRef.current;
+    const bubble = bubbleRef.current;
+    if (!frame || !change || !bubble) return;
+    if (!drag) {
+      frame.classList.remove("trimming");
+      frame.style.left = "0px";
+      frame.style.right = "0px";
+      change.style.display = "none";
+      bubble.style.display = "none";
+      return;
+    }
+    const offsetPx = (drag.candidateSec - (drag.side === "start" ? drag.grabStartSec : drag.grabEndSec)) * pxPerSec;
+    const edgePx = drag.side === "start" ? offsetPx : width + offsetPx;
+    frame.classList.add("trimming");
+    if (drag.side === "start") frame.style.left = `${offsetPx}px`;
+    else frame.style.right = `${-offsetPx}px`;
+    // Trimming in dims the footage leaving the clip; extending out shows the new span as a dashed box.
+    const trimsIn = drag.side === "start" ? offsetPx > 0 : offsetPx < 0;
+    change.style.display = Math.abs(offsetPx) < 1 ? "none" : "block";
+    change.style.left = `${Math.min(edgePx, drag.side === "start" ? 0 : width)}px`;
+    change.style.width = `${Math.abs(offsetPx)}px`;
+    change.dataset.kind = trimsIn ? "trim" : "extend";
+    bubble.style.display = "block";
+    bubble.style.left = `${edgePx}px`;
+    bubble.textContent = formatEdgeTime(drag.candidateSec);
+  }, [pxPerSec, width]);
+
+  // Warm the full-project transcript on grab (not on hover/mount): it is session-cached
+  // (trim-transcript-cache.ts), so a second grab in the same tab is instant.
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (trimHandlesDisabled) return;
+      if (trimHandlesDisabled || e.button !== 0) return;
+      const side = e.currentTarget.dataset.side === "start" ? "start" : "end";
       e.preventDefault();
       e.stopPropagation();
       try {
@@ -1304,67 +1331,49 @@ const TrimHandle = memo(function TrimHandle({
         });
 
       dragRef.current = {
+        side,
         startClientX: e.clientX,
         grabStartSec: clipStartSec,
         grabEndSec: clipEndSec,
         candidateSec: side === "start" ? clipStartSec : clipEndSec,
       };
-      gripRef.current?.classList.add("trimming");
-      if (labelRef.current) labelRef.current.style.opacity = "1";
+      paint(dragRef.current);
     },
-    [trimHandlesDisabled, clipInfo.projectId, clipStartSec, clipEndSec, side, reads],
+    [trimHandlesDisabled, clipInfo.projectId, clipStartSec, clipEndSec, reads, paint],
   );
-
-  const paintDrag = useCallback((dxPx: number, drag: TrimDragState) => {
-    if (labelRef.current) {
-      const deltaSec = drag.candidateSec - (side === "start" ? drag.grabStartSec : drag.grabEndSec);
-      labelRef.current.textContent = formatTrimDelta(deltaSec);
-      labelRef.current.style.transform = `translate3d(${dxPx}px, 0, 0)`;
-    }
-  }, [side]);
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const drag = dragRef.current;
       if (!drag) return;
-      const dxPx = e.clientX - drag.startClientX;
-      const deltaSec = dxPx / pxPerSec;
+      const deltaSec = (e.clientX - drag.startClientX) / pxPerSec;
       const transcript = transcriptRef.current;
       const sourceCeilingSec = trimSourceCeilingSec(trimClip, transcript ? transcript.sourceDurationSec : Number.POSITIVE_INFINITY);
 
       drag.candidateSec = resolveTrimPosition({
-        side, startSec: drag.grabStartSec, endSec: drag.grabEndSec,
-        candidateSec: (side === "start" ? drag.grabStartSec : drag.grabEndSec) + deltaSec,
+        side: drag.side, startSec: drag.grabStartSec, endSec: drag.grabEndSec,
+        candidateSec: (drag.side === "start" ? drag.grabStartSec : drag.grabEndSec) + deltaSec,
         sourceDurationSec: sourceCeilingSec, wholeSource: clipInfo.wholeSource, words: transcript?.words,
       });
-
-      paintDrag(dxPx, drag);
+      paint(drag);
     },
-    [pxPerSec, side, paintDrag, clipInfo.wholeSource, trimClip],
+    [pxPerSec, paint, clipInfo.wholeSource, trimClip],
   );
 
   const endDrag = useCallback(() => {
     const drag = dragRef.current;
     dragRef.current = null;
-    gripRef.current?.classList.remove("trimming");
-    if (labelRef.current) {
-      labelRef.current.style.opacity = "0";
-      labelRef.current.style.transform = "translate3d(0, 0, 0)";
-    }
+    paint(null);
     if (!drag) return;
 
-    const newStartSec = side === "start" ? drag.candidateSec : drag.grabStartSec;
-    const newEndSec = side === "end" ? drag.candidateSec : drag.grabEndSec;
+    const newStartSec = drag.side === "start" ? drag.candidateSec : drag.grabStartSec;
+    const newEndSec = drag.side === "end" ? drag.candidateSec : drag.grabEndSec;
     const changed =
       Math.abs(newStartSec - drag.grabStartSec) > TRIM_COMMIT_EPSILON_SEC / 2 ||
       Math.abs(newEndSec - drag.grabEndSec) > TRIM_COMMIT_EPSILON_SEC / 2;
     if (!changed) return;
-    // Finding 6 (Phase B closing review): commitTrim awaits the full-project
-    // transcript fetch before dispatching — a rejection there (offline, a
-    // transient network error) used to be an unhandled promise rejection
-    // that silently dropped the trim with no feedback and no re-enabled
-    // handles. `trimHandlesDisabled` only reflects an in-flight save, not
-    // this fetch, so nothing else surfaces the failure either.
+    // commitTrim awaits the full-project transcript fetch before dispatching; a rejection
+    // there (offline, a transient network error) would otherwise drop the trim silently.
     commitTrim(newStartSec, newEndSec).catch(() => {
       toaster.create({
         type: "error",
@@ -1372,26 +1381,28 @@ const TrimHandle = memo(function TrimHandle({
         description: "Couldn't load the transcript for this trim. Try again.",
       });
     });
-  }, [side, commitTrim]);
+  }, [commitTrim, paint]);
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      endDrag();
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         // already released
       }
-      endDrag();
     },
     [endDrag],
   );
 
-  const handlePointerCancel = useCallback(() => {
-    endDrag();
-  }, [endDrag]);
+  const cancelDrag = useCallback(() => {
+    dragRef.current = null;
+    paint(null);
+  }, [paint]);
 
   const keyboardTrimPending = useRef(false);
   const handleKeyDown = async (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const side = event.currentTarget.dataset.side === "start" ? "start" : "end";
     const direction = event.key === "ArrowRight" || event.key === "ArrowUp" ? 1
       : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -1 : 0;
     if (!direction || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -1417,82 +1428,363 @@ const TrimHandle = memo(function TrimHandle({
     }
   };
 
-  const ariaLimits = trimLimits({
-    side, startSec: clipStartSec, endSec: clipEndSec, wholeSource: clipInfo.wholeSource,
-    sourceDurationSec: trimSourceCeilingSec(trimClip, transcriptRef.current?.sourceDurationSec ?? Number.POSITIVE_INFINITY),
-  });
-
-  return (
-    <Box
-      ref={gripRef}
-      role="slider"
-      tabIndex={trimHandlesDisabled ? -1 : 0}
-      aria-label={side === "start" ? "Trim clip start" : "Trim clip end"}
-      aria-disabled={trimHandlesDisabled}
-      aria-orientation="horizontal"
-      aria-valuemin={ariaLimits.minimum}
-      aria-valuemax={ariaLimits.maximum}
-      aria-valuenow={side === "start" ? clipStartSec : clipEndSec}
-      aria-valuetext={`${(side === "start" ? clipStartSec : clipEndSec).toFixed(2)} seconds`}
-      title="Arrow keys trim by 0.1 seconds; Shift + arrow trims by 1 second"
-      onKeyDown={handleKeyDown}
-      _focusVisible={{ outline: "2px solid", outlineColor: "studio.accent", outlineOffset: "2px" }}
-      position="absolute"
-      style={{
-        // Below the ruler, which belongs to the playhead: at 0:00 the start handle sat under the
-        // playhead's head, so grabbing the playhead trimmed the clip.
-        top: `${RULER_HEIGHT}px`,
-        left: `${anchorPx}px`,
-        transform: "translateX(-50%)",
-        height: `${trackHeight - RULER_HEIGHT}px`,
-        width: "10px",
-        cursor: trimHandlesDisabled ? "default" : "col-resize",
-        opacity: trimHandlesDisabled ? 0.4 : 1,
-        touchAction: "none",
-      }}
-      zIndex={15}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      css={{
-        "&.trimming": { "& > .trim-grip-stripe": { background: "var(--chakra-colors-accent-solid)" } },
-      }}
-    >
-      <Box
-        className="trim-grip-stripe"
+  const grip = (side: "start" | "end") => {
+    const limits = trimLimits({
+      side, startSec: clipStartSec, endSec: clipEndSec, wholeSource: clipInfo.wholeSource,
+      sourceDurationSec: trimSourceCeilingSec(trimClip, transcriptRef.current?.sourceDurationSec ?? Number.POSITIVE_INFINITY),
+    });
+    const valueSec = side === "start" ? clipStartSec : clipEndSec;
+    return (
+      <Flex
+        data-side={side}
+        role="slider"
+        tabIndex={trimHandlesDisabled ? -1 : 0}
+        aria-label={side === "start" ? "Trim clip start" : "Trim clip end"}
+        aria-disabled={trimHandlesDisabled}
+        aria-orientation="horizontal"
+        aria-valuemin={limits.minimum}
+        aria-valuemax={limits.maximum}
+        aria-valuenow={valueSec}
+        aria-valuetext={`${valueSec.toFixed(2)} seconds`}
+        title="Drag to trim. Arrow keys trim by 0.1 seconds; Shift + arrow by 1 second"
         position="absolute"
         top="0"
         bottom="0"
-        left="50%"
-        transform="translateX(-50%)"
-        w="3px"
-        borderRadius="full"
-        bg="studio.borderStrong"
-        transition="background 100ms ease"
+        align="center"
+        justify="center"
+        style={{
+          [side === "start" ? "left" : "right"]: 0,
+          width: `${TRIM_GRIP_WIDTH}px`,
+          pointerEvents: "auto",
+          touchAction: "none",
+          cursor: trimHandlesDisabled ? "default" : "ew-resize",
+          opacity: trimHandlesDisabled ? 0.4 : 1,
+        }}
+        _focusVisible={{ outline: "none" }}
+        onKeyDown={handleKeyDown}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={cancelDrag}
+        onLostPointerCapture={cancelDrag}
+        // The track's own click seeks; a grab of the grip is not a seek.
+        onClick={(event) => event.stopPropagation()}
+      >
+        <GripBars />
+      </Flex>
+    );
+  };
+
+  return (
+    <>
+      <Box
+        ref={changeRef}
+        position="absolute"
+        top="0"
+        bottom="0"
+        borderRadius="8px"
+        pointerEvents="none"
+        zIndex={9}
+        style={{ display: "none" }}
+        css={{
+          "&[data-kind=trim]": { background: "color-mix(in srgb, var(--chakra-colors-studio-canvas) 72%, transparent)" },
+          "&[data-kind=extend]": { border: "1.5px dashed var(--chakra-colors-studio-fg-muted)", background: "var(--chakra-colors-studio-subtle)" },
+        }}
       />
       <Box
-        ref={labelRef}
+        ref={frameRef}
         position="absolute"
-        top="-22px"
-        left="50%"
-        style={{ transform: "translate3d(0, 0, 0)", opacity: 0 }}
-        transformOrigin="center"
+        top="0"
+        bottom="0"
+        borderRadius="8px"
+        pointerEvents="none"
+        zIndex={10}
+        style={{ left: 0, right: 0 }}
+        // The frame shows while the track is hovered, a grip has keyboard focus, or a trim is under way.
+        css={{
+          boxShadow: "inset 0 0 0 2px var(--chakra-colors-studio-fg)",
+          opacity: 0,
+          transition: "opacity 120ms ease",
+          "[data-trim-track]:hover > &, &.trimming, &:has(:focus-visible)": { opacity: 1 },
+        }}
+      >
+        {grip("start")}
+        {grip("end")}
+      </Box>
+      <Box
+        ref={bubbleRef}
+        position="absolute"
+        top="-26px"
+        transform="translateX(-50%)"
         whiteSpace="nowrap"
         px="6px"
         py="2px"
-        borderRadius="l1"
+        borderRadius="6px"
         bg="studio.raised"
-        borderWidth="1px"
-        borderColor="studio.borderStrong"
         textStyle="data"
-        fontSize="10px"
-        color="fg.timecode"
+        fontSize="11px"
+        color="studio.fg"
         pointerEvents="none"
-        willChange="transform"
-        css={{ marginLeft: "-16px" }}
+        zIndex={17}
+        style={{ display: "none" }}
+      />
+    </>
+  );
+});
+
+// ─── Scene lane blocks (OpusClip-style move and trim) ──────────────────────
+//
+// A click seeks to the scene. Dragging the block moves it: a dashed slot holds
+// its place and the insert line marks where it lands (a clip, segment or scene
+// edge). Dragging its right edge sets its length. Both paint imperatively
+// while the pointer moves and dispatch one document edit on release.
+const SCENE_DRAG_THRESHOLD_PX = 4;
+
+interface SceneDragState {
+  mode: "move" | "trim";
+  startClientX: number;
+  moved: boolean;
+  targetSec: number | null;
+  durationSec: number;
+}
+
+const SceneLaneBlock = memo(function SceneLaneBlock({
+  scene,
+  pxPerSec,
+  editable,
+  dropBoundaries,
+  scenes,
+  insertLineRef,
+  seekTo,
+  moveSceneBlock,
+  trimSceneBlock,
+}: {
+  scene: SceneBlock;
+  pxPerSec: number;
+  /** False when the plan cannot edit this scene: it still seeks, but does not move or trim. */
+  editable: boolean;
+  dropBoundaries: readonly number[];
+  scenes: readonly SceneBlock[];
+  insertLineRef: RefObject<HTMLDivElement | null>;
+  seekTo: (time: number) => void;
+  moveSceneBlock: (id: string, anchorSec: number) => void;
+  trimSceneBlock: (id: string, durationSec: number) => void;
+}) {
+  const blockRef = useRef<HTMLDivElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
+  const lengthRef = useRef<HTMLParagraphElement>(null);
+  const dragRef = useRef<SceneDragState | null>(null);
+  const suppressClickRef = useRef(false);
+  const label = scene.content.kind === "text" ? scene.content.text : `${scene.content.kind} scene`;
+
+  const showInsertLine = useCallback((sec: number | null) => {
+    const line = insertLineRef.current;
+    if (!line) return;
+    line.style.display = sec === null ? "none" : "block";
+    if (sec !== null) line.style.transform = `translate3d(${LEFT_GUTTER + sec * pxPerSec - 1}px, 0, 0)`;
+  }, [insertLineRef, pxPerSec]);
+
+  const reset = useCallback(() => {
+    const block = blockRef.current;
+    if (block) {
+      block.style.transform = "";
+      block.style.width = "";
+      block.classList.remove("dragging", "trimming");
+    }
+    if (slotRef.current) slotRef.current.style.display = "none";
+    if (lengthRef.current) lengthRef.current.style.display = "none";
+    showInsertLine(null);
+  }, [showInsertLine]);
+
+  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    suppressClickRef.current = false;
+    if (event.button !== 0 || !editable) return;
+    const mode = (event.target as HTMLElement).closest("[data-scene-trim]") ? "trim" : "move";
+    event.stopPropagation();
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // non-capturable pointer; bubbling still delivers move/up
+    }
+    dragRef.current = { mode, startClientX: event.clientX, moved: false, targetSec: null, durationSec: scene.durationSec };
+  }, [editable, scene.durationSec]);
+
+  const handlePointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    const block = blockRef.current;
+    if (!drag || !block) return;
+    const dx = event.clientX - drag.startClientX;
+    if (!drag.moved && Math.abs(dx) < SCENE_DRAG_THRESHOLD_PX) return;
+    drag.moved = true;
+    if (drag.mode === "move") {
+      block.classList.add("dragging");
+      block.style.transform = `translate3d(${dx}px, 0, 0)`;
+      if (slotRef.current) slotRef.current.style.display = "block";
+      drag.targetSec = nearestSceneDropSec(dropBoundaries, scenes, scene.id, scene.anchorSec + dx / pxPerSec);
+      showInsertLine(drag.targetSec !== null && sceneMoveAnchor(scene, drag.targetSec) !== null ? drag.targetSec : null);
+      return;
+    }
+    const { min, max } = sceneDurationRange(scene.content);
+    drag.durationSec = Math.min(max, Math.max(min, Math.round((scene.durationSec + dx / pxPerSec) * 10) / 10));
+    block.classList.add("trimming");
+    block.style.width = `${Math.max(3, drag.durationSec * pxPerSec)}px`;
+    if (lengthRef.current) {
+      lengthRef.current.style.display = "inline";
+      lengthRef.current.textContent = `${drag.durationSec.toFixed(1)}s`;
+    }
+  }, [dropBoundaries, pxPerSec, scene, scenes, showInsertLine]);
+
+  const handlePointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // already released
+    }
+    reset();
+    if (!drag?.moved) return;
+    // The click that follows this release is the end of a drag, not a seek.
+    suppressClickRef.current = true;
+    if (drag.mode === "move") {
+      const anchorSec = drag.targetSec === null ? null : sceneMoveAnchor(scene, drag.targetSec);
+      if (anchorSec !== null) moveSceneBlock(scene.id, anchorSec);
+    } else if (Math.abs(drag.durationSec - scene.durationSec) >= 0.05) {
+      trimSceneBlock(scene.id, drag.durationSec);
+    }
+  }, [moveSceneBlock, reset, scene, trimSceneBlock]);
+
+  const handlePointerCancel = useCallback(() => {
+    dragRef.current = null;
+    reset();
+  }, [reset]);
+
+  return (
+    <Box
+      position="absolute"
+      top="2px"
+      bottom="2px"
+      style={{
+        left: `${scene.anchorSec * pxPerSec}px`,
+        width: `${Math.max(3, scene.durationSec * pxPerSec)}px`,
+      }}
+    >
+      {/* The scene's place while it is dragged elsewhere. */}
+      <Box
+        ref={slotRef}
+        position="absolute"
+        inset="0"
+        borderRadius="6px"
+        border="1.5px dashed"
+        borderColor="studio.fgSubtle"
+        pointerEvents="none"
+        style={{ display: "none" }}
+      />
+      <Box
+        ref={blockRef}
+        position="absolute"
+        top="0"
+        bottom="0"
+        left="0"
+        w="100%"
+        bg="studio.raised"
+        borderRadius="6px"
+        px="2"
+        cursor={editable ? "grab" : "pointer"}
+        style={{ touchAction: editable ? "none" : undefined }}
+        userSelect="none"
+        css={{
+          transition: "background 100ms ease, box-shadow 100ms ease",
+          "&:hover, &.dragging, &.trimming": { boxShadow: "inset 0 0 0 2px var(--chakra-colors-studio-fg)" },
+          "&:hover": { background: "var(--chakra-colors-studio-border-strong)" },
+          "&.dragging": { cursor: "grabbing", zIndex: 2, opacity: 0.92 },
+          "&:hover [data-scene-trim], &.trimming [data-scene-trim]": { opacity: 1 },
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handlePointerCancel}
+        role="button"
+        tabIndex={0}
+        aria-label={`${label}, ${scene.durationSec.toFixed(1)} seconds. ${editable ? "Use left and right arrows to move between clip boundaries." : "Press Enter to preview."}`}
+        _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
+        onKeyDown={(event) => {
+          if ((event.target as Element).closest("[data-scene-trim]")) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            seekTo(scene.anchorSec);
+          } else if (editable && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+            event.preventDefault();
+            event.stopPropagation();
+            const edge = event.key === "ArrowLeft" ? scene.anchorSec : scene.anchorSec + scene.durationSec;
+            const targets = dropBoundaries.filter((sec) => event.key === "ArrowLeft" ? sec < edge : sec > edge);
+            const target = event.key === "ArrowLeft" ? targets.at(-1) : targets[0];
+            if (target === undefined) return;
+            const drop = nearestSceneDropSec([target], scenes, scene.id, target);
+            const anchor = drop === null ? null : sceneMoveAnchor(scene, drop);
+            if (anchor !== null) moveSceneBlock(scene.id, anchor);
+          }
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          seekTo(scene.anchorSec);
+        }}
+        title={`${scene.content.kind} scene · ${scene.durationSec.toFixed(1)}s${editable ? " · drag to move, drag its right edge to trim" : ""}`}
       >
-        0.0s
+        <Flex align="center" gap="1.5" h="22px" minW="0" pr={editable ? "10px" : undefined}>
+          <Flex flexShrink={0} color="studio.fgMuted" aria-hidden>
+            <Clapperboard size={11} />
+          </Flex>
+          <Text fontSize="11px" fontWeight="500" color="studio.fg" truncate>
+            {label}
+          </Text>
+          <Text ref={lengthRef} textStyle="data" fontSize="10px" color="studio.timecode" flexShrink={0} style={{ display: "none" }} />
+        </Flex>
+        {editable ? (
+          <Flex
+            data-scene-trim=""
+            position="absolute"
+            top="0"
+            bottom="0"
+            right="0"
+            w="12px"
+            align="center"
+            justify="center"
+            cursor="ew-resize"
+            opacity={0}
+            transition="opacity 100ms ease"
+            role="slider"
+            tabIndex={0}
+            aria-label={`Trim ${label} duration`}
+            aria-orientation="horizontal"
+            aria-valuemin={sceneDurationRange(scene.content).min}
+            aria-valuemax={sceneDurationRange(scene.content).max}
+            aria-valuenow={scene.durationSec}
+            aria-valuetext={`${scene.durationSec.toFixed(1)} seconds`}
+            _focusVisible={{ opacity: 1, outline: "2px solid", outlineColor: "studio.ring" }}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              event.preventDefault();
+              event.stopPropagation();
+              const { min, max } = sceneDurationRange(scene.content);
+              const step = (event.shiftKey ? 1 : 0.1) * (event.key === "ArrowRight" ? 1 : -1);
+              const next = Math.min(max, Math.max(min, Math.round((scene.durationSec + step) * 10) / 10));
+              if (next !== scene.durationSec) trimSceneBlock(scene.id, next);
+            }}
+          >
+            <Flex gap="2px" pointerEvents="none">
+              <Box w="2px" h="10px" borderRadius="full" bg="studio.fg" />
+              <Box w="2px" h="10px" borderRadius="full" bg="studio.fg" />
+            </Flex>
+          </Flex>
+        ) : null}
       </Box>
     </Box>
   );
@@ -1504,7 +1796,7 @@ const TrimHandle = memo(function TrimHandle({
 // startSec/endSec on the EDITED timeline (same convention the video/
 // waveform tracks already draw in — see the module doc comment on
 // StudioContextValue.editedTimeMap — so no source<->edited mapping is
-// needed here). A plain React-state drag (not TrimHandle's imperative paint)
+// needed here). A plain React-state drag (not ClipTrimFrame's imperative paint)
 // is fine here: a handful of small chips, not a filmstrip.
 interface TextLayerDragState {
   startClientX: number;
@@ -1650,7 +1942,7 @@ export const TextLayerChip = memo(function TextLayerChip({
     [chooseAndShow, endCoalesce],
   );
 
-  // Mirrors TrimHandle's onPointerCancel: without it, a canceled pointer
+  // Mirrors ClipTrimFrame's onPointerCancel: without it, a canceled pointer
   // (e.g. the OS interrupts the gesture) leaves dragRef set and the
   // per-layer coalesce chain open — the next drag would merge into the
   // stale undo frame, and a stray hover/move could resume a "dead" drag.
@@ -1801,13 +2093,18 @@ export function Timeline() {
     compositeToBaseEdited,
     isInsertedSceneTime,
     layoutTrack,
-  } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "clipInfo", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "layoutTrack");
+    moveSceneBlock,
+    trimSceneBlock,
+    sceneWriteCapabilities,
+  } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "clipInfo", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "layoutTrack", "moveSceneBlock", "trimSceneBlock", "sceneWriteCapabilities");
 
   const stripRef = useRef<HTMLDivElement>(null);
   // The scrolled content: its left edge is time 0 minus LEFT_GUTTER, wherever the strip is scrolled.
   const contentRef = useRef<HTMLDivElement>(null);
   // The waveform lane's dimmed layer right of the playhead; TimelinePlayhead moves it.
   const aheadRef = useRef<HTMLDivElement>(null);
+  // Where a dragged scene will land; SceneLaneBlock moves it.
+  const insertLineRef = useRef<HTMLDivElement>(null);
   // The hover line follows the pointer by direct DOM writes, like the playhead.
   const hoverLineRef = useRef<HTMLDivElement>(null);
   const hoverLabelRef = useRef<HTMLDivElement>(null);
@@ -1931,6 +2228,17 @@ export function Timeline() {
 			}));
     });
 	}, [baseEditedRangeToComposite, segments, clipStartSec, editedTimeMap, utterances]);
+
+  // Where a dragged scene may land: the clip's ends, segment edges and scene edges.
+  const sceneDropBoundaries = useMemo(
+    () => [...new Set([
+      0,
+      safeDuration,
+      ...projectedSegments.flatMap((seg) => [seg.editedStartSec, seg.editedEndSec]),
+      ...sceneBlocks.flatMap((scene) => [scene.anchorSec, scene.anchorSec + scene.durationSec]),
+    ].map((sec) => Math.round(sec * 1000) / 1000))].sort((a, b) => a - b),
+    [projectedSegments, safeDuration, sceneBlocks],
+  );
 
   const transcriptSelectionEdited = useMemo(
     () =>
@@ -2077,6 +2385,37 @@ export function Timeline() {
     },
     [safeDuration, xToTime],
   );
+
+  const zoomAnchorRef = useRef<{ time: number; viewportX: number } | null>(null);
+  useEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    const strip = stripRef.current;
+    if (anchor && strip) {
+      strip.scrollLeft = LEFT_GUTTER + anchor.time * TIMELINE_PX_PER_SEC - anchor.viewportX;
+      zoomAnchorRef.current = null;
+    }
+  }, [TIMELINE_PX_PER_SEC]);
+
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!showTimeline || !strip) return;
+    const wheel = (event: WheelEvent) => {
+      // Trackpad scrolling stays native. Browsers expose pinch as Ctrl-wheel.
+      if (!event.ctrlKey || (event.target instanceof Element && event.target.closest(".trimming, .dragging"))) return;
+      event.preventDefault();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientHeight : 1);
+      const next = zoomForWheel(timelineZoom, delta);
+      if (next === timelineZoom) return;
+      zoomAnchorRef.current = {
+        time: timeAtClientX(event.clientX),
+        viewportX: event.clientX - strip.getBoundingClientRect().left,
+      };
+      setTimelineZoom(next);
+    };
+    // React's wheel listener is passive, which cannot prevent browser page zoom.
+    strip.addEventListener("wheel", wheel, { passive: false });
+    return () => strip.removeEventListener("wheel", wheel);
+  }, [setTimelineZoom, showTimeline, timeAtClientX, timelineZoom]);
 
   const handleStripClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -2408,7 +2747,7 @@ export function Timeline() {
             position="relative"
             onScroll={onScroll}
             css={{
-              // A two-finger swipe scrolls the timeline; it never zooms (the slider does), and at
+              // A two-finger swipe scrolls; pinch/Ctrl-wheel zooms. At
               // either end it never turns into the browser's back/forward swipe.
               overscrollBehaviorX: "contain",
               "&::-webkit-scrollbar": { height: "7px" },
@@ -2430,6 +2769,11 @@ export function Timeline() {
               onPointerMove={(event) => {
                 const line = hoverLineRef.current;
                 if (!line || scrubRef.current || event.pointerType === "touch" || !isOwnDomEvent(event)) return;
+                // A trim or scene drag shows its own edge time; the hover line would sit on top of it.
+                if ((event.target as Element).closest?.(".trimming, .dragging")) {
+                  line.style.opacity = "0";
+                  return;
+                }
                 const x = Math.min(LEFT_GUTTER + totalWidth, Math.max(LEFT_GUTTER, event.clientX - event.currentTarget.getBoundingClientRect().left));
                 line.style.opacity = "1";
                 line.style.transform = `translate3d(${x}px, 0, 0)`;
@@ -2439,6 +2783,20 @@ export function Timeline() {
                 if (hoverLineRef.current) hoverLineRef.current.style.opacity = "0";
               }}
             >
+            <Box
+              ref={insertLineRef}
+              position="absolute"
+              top={`${RULER_HEIGHT}px`}
+              bottom="0"
+              left="0"
+              w="2px"
+              borderRadius="full"
+              bg="studio.accent"
+              pointerEvents="none"
+              zIndex={14}
+              style={{ display: "none" }}
+              aria-hidden="true"
+            />
             {/* Where a click lands: a faint line with its time at the ruler */}
             <Box
               ref={hoverLineRef}
@@ -2495,8 +2853,7 @@ export function Timeline() {
                         fontSize="10px"
                         textStyle="data"
                         color="studio.timecode"
-                        // 0:00 sits right of the start trim grip instead of under it.
-                        style={{ transform: time === 0 ? "translateX(8px)" : "translateX(-50%)" }}
+                        style={{ transform: "translateX(-50%)" }}
                         whiteSpace="nowrap"
                         userSelect="none"
                       >
@@ -2539,6 +2896,7 @@ export function Timeline() {
               }}
               onClick={handleStripClick}
               cursor="pointer"
+              data-trim-track=""
             >
 
               {visibleSegments.map((seg) => (
@@ -2608,6 +2966,7 @@ export function Timeline() {
 
               <SceneGapMasks scenes={sceneBlocks} pxPerSec={TIMELINE_PX_PER_SEC} />
 
+              <ClipTrimFrame width={totalWidth} pxPerSec={TIMELINE_PX_PER_SEC} />
             </Box>
 
             {hasSceneBlocks ? (
@@ -2622,36 +2981,18 @@ export function Timeline() {
                 onClick={handleStripClick}
               >
                 {sceneBlocks.map((scene) => (
-                  <Box
+                  <SceneLaneBlock
                     key={scene.id}
-                    position="absolute"
-                    top="2px"
-                    bottom="2px"
-                    style={{
-                      left: `${scene.anchorSec * TIMELINE_PX_PER_SEC}px`,
-                      width: `${Math.max(3, scene.durationSec * TIMELINE_PX_PER_SEC)}px`,
-                    }}
-                    bg="studio.raised"
-                    borderRadius="6px"
-                    px="2"
-                    cursor="pointer"
-                    transition="background 100ms ease"
-                    _hover={{ bg: "studio.borderStrong" }}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      seekTo(scene.anchorSec);
-                    }}
-                    title={`${scene.content.kind} scene · ${scene.durationSec.toFixed(1)}s`}
-                  >
-                    <Flex align="center" gap="1.5" h="22px" minW="0">
-                      <Flex flexShrink={0} color="studio.fgMuted" aria-hidden>
-                        <Clapperboard size={11} />
-                      </Flex>
-                      <Text fontSize="11px" fontWeight="500" color="studio.fg" truncate>
-                        {scene.content.kind === "text" ? scene.content.text : `${scene.content.kind} scene`}
-                      </Text>
-                    </Flex>
-                  </Box>
+                    scene={scene}
+                    pxPerSec={TIMELINE_PX_PER_SEC}
+                    editable={canWriteSceneBlock(scene, sceneWriteCapabilities)}
+                    dropBoundaries={sceneDropBoundaries}
+                    scenes={sceneBlocks}
+                    insertLineRef={insertLineRef}
+                    seekTo={seekTo}
+                    moveSceneBlock={moveSceneBlock}
+                    trimSceneBlock={trimSceneBlock}
+                  />
                 ))}
               </Box>
             ) : null}
@@ -2868,19 +3209,6 @@ export function Timeline() {
               aheadRef={aheadRef}
             />
 
-            {/* ── Trim handles (vizard-parity.md Phase B step 13) ─ */}
-            <TrimHandle
-              side="start"
-              anchorPx={LEFT_GUTTER}
-              pxPerSec={TIMELINE_PX_PER_SEC}
-              trackHeight={trackAreaHeight}
-            />
-            <TrimHandle
-              side="end"
-              anchorPx={LEFT_GUTTER + totalWidth}
-              pxPerSec={TIMELINE_PX_PER_SEC}
-              trackHeight={trackAreaHeight}
-            />
             </Box>
           </Box>
       )}

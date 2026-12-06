@@ -12,6 +12,7 @@ import { useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "../studio-shell";
 import { StudioLockGem } from "../studio-lock-gem";
 import { copyAddsUpload, isUploadedAsset, pickableAssets, pickableFonts } from "@/lib/brand-uploads";
+import { canWriteSceneBlock, sceneDurationRange } from "../timeline-scene-edits";
 
 function sceneLabel(content: SceneContent) {
   if (content.kind === "text") return content.text;
@@ -89,13 +90,7 @@ export function ScenesPanel() {
 	const insertableFonts = pickableFonts(usableSceneFonts, uploadsAllowed);
 	// A scene already using a font keeps it in its own menu, whatever the plan.
 	const fontChoicesFor = (fontAsset: { id: string } | null) => pickableFonts(usableSceneFonts, uploadsAllowed, fontAsset ? [fontAsset.id] : []);
-  const canWriteScene = (scene: SceneBlock) =>
-    (scene.templateSnapshot ? studio.sceneWriteCapabilities.templates : true) &&
-    (scene.content.kind === "text" || scene.content.kind === "color"
-      ? studio.sceneWriteCapabilities.cards
-      : scene.content.kind === "image"
-        ? studio.sceneWriteCapabilities.images
-        : studio.sceneWriteCapabilities.videos);
+  const canWriteScene = (scene: SceneBlock) => canWriteSceneBlock(scene, studio.sceneWriteCapabilities);
   // Duplicating a scene that holds an upload adds another use of it, which a plan without uploads refuses:
   // that Duplicate opens the uploads upgrade. Moving and editing what the scene already holds stay open.
   const duplicateNeedsUploads = (scene: SceneBlock) =>
@@ -282,7 +277,7 @@ export function ScenesPanel() {
                     <Button {...sceneActionProps} disabled={editLocked} aria-haspopup={duplicateNeedsUploads(scene) ? "dialog" : lockPopup} aria-label="Duplicate scene" onClick={duplicateScene(scene)}><Copy size={14} /></Button>
                     <Button {...sceneActionProps} color="studio.danger" aria-label="Delete scene" onClick={() => { studio.deleteSceneBlock(scene.id); setSelectedSceneId(null); }}><Trash2 size={14} /></Button>
                     <Flex ml="auto" align="center" gap="1.5">
-                      <Input w="60px" px="2" textAlign="right" {...wellFieldProps} bg="studio.canvas" disabled={!canWriteScene(scene)} type="number" min={content.kind === "video" ? 0.1 : 1} max={content.kind === "video" ? content.sourceEndSec - content.sourceStartSec : 30} step="0.1" aria-label={`Duration for scene ${index + 1}`} value={scene.durationSec} onChange={(event) => { const min = content.kind === "video" ? 0.1 : 1; const max = content.kind === "video" ? content.sourceEndSec - content.sourceStartSec : 30; studio.trimSceneBlock(scene.id, Math.min(max, Math.max(min, Number(event.target.value) || min))); }} />
+                      <Input w="60px" px="2" textAlign="right" {...wellFieldProps} bg="studio.canvas" disabled={!canWriteScene(scene)} type="number" min={sceneDurationRange(content).min} max={sceneDurationRange(content).max} step="0.1" aria-label={`Duration for scene ${index + 1}`} value={scene.durationSec} onChange={(event) => { const { min, max } = sceneDurationRange(content); studio.trimSceneBlock(scene.id, Math.min(max, Math.max(min, Number(event.target.value) || min))); }} />
                       <Text fontSize="12px" color="studio.fgSubtle" aria-hidden>s</Text>
                     </Flex>
                   </Flex>
