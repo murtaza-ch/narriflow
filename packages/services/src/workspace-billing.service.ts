@@ -1420,7 +1420,6 @@ export function createPrismaWorkspaceBillingStore(options: {
             previousTier: row.pricingTier,
             nextTier: "free",
             effectiveAt: input.now,
-            observedAt: input.now,
           });
         }
         if (workspaceStatus !== "active" && row.status !== workspaceStatus) {
@@ -1549,7 +1548,6 @@ export function createPrismaWorkspaceBillingStore(options: {
             previousTier: row.pricingTier,
             nextTier: input.tier,
             effectiveAt: input.effectiveAt,
-            observedAt: input.now,
           });
         }
 

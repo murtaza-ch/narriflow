@@ -8,6 +8,7 @@ import {
   retentionAssignmentForNewProject,
   retentionTransitionForTierChange,
 } from "./project-retention.service";
+import { purgeAdmissionDue } from "./project-retention-execution";
 
 describe("project retention policy", () => {
   test("a new Free project gets the catalog's 72-hour deadline without any configuration", bindServiceTestEnvironment(() => {
@@ -95,41 +96,15 @@ describe("project retention policy", () => {
     );
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
+    expect(calls[0]).toEqual({
       where: {
-        expiresAt: { gt: effectiveAt },
-        purgeDeletedObjectCount: 0,
-        purgeStorageVerifiedAt: null,
-      },
-    });
-  }));
-
-  test("Workspace recovery cannot clear a deadline that passed before verification", bindServiceTestEnvironment(async () => {
-    const calls: Array<Record<string, unknown>> = [];
-    const service = new ProjectRetentionService();
-    const effectiveAt = new Date("2026-08-25T10:00:00.000Z");
-    const observedAt = new Date("2026-08-26T10:00:00.000Z");
-    await service.applyWorkspaceTierTransition(
-      {
-        project: {
-          updateMany: async (input: Record<string, unknown>) => {
-            calls.push(input);
-            return { count: 1 };
-          },
-        },
-      } as never,
-      {
         workspaceId: "workspace-1",
-        previousTier: "free",
-        nextTier: "pro",
-        effectiveAt,
-        observedAt,
+        expiresAt: { gt: effectiveAt },
+        purgeStartedAt: null,
+        retentionPolicyKey: { not: "user_deleted_v1" },
       },
-    );
-
-    expect(
-      ((calls[0]?.where as { expiresAt: { gt: Date } }).expiresAt.gt),
-    ).toEqual(observedAt);
+      data: { retentionPolicyKey: null, expiresAt: null },
+    });
   }));
 
   test("the paid-to-Free grace is the catalog's 28 days", bindServiceTestEnvironment(() => {
@@ -167,4 +142,135 @@ describe("project retention policy", () => {
     ).toBe(false);
   }));
 
+});
+
+const deadline = new Date("2026-12-01T00:00:00.000Z");
+const at = (offsetMs: number) => new Date(deadline.getTime() + offsetMs);
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+
+type Row = { workspaceId: string; expiresAt: Date | null; purgeStartedAt: Date | null; retentionPolicyKey: string | null };
+
+/** Evaluates only the where clause shapes the rescue uses, so the filter is tested against rows. */
+function matches(row: Row, where: Record<string, unknown>): boolean {
+  const gt = (where.expiresAt as { gt: Date }).gt;
+  const not = (where.retentionPolicyKey as { not: string }).not;
+  return (
+    row.workspaceId === where.workspaceId &&
+    row.expiresAt !== null &&
+    row.expiresAt.getTime() > gt.getTime() &&
+    row.purgeStartedAt === (where.purgeStartedAt as null) &&
+    row.retentionPolicyKey !== null &&
+    row.retentionPolicyKey !== not
+  );
+}
+
+async function rescue(rows: Row[], effectiveAt: Date) {
+  const calls: Array<{ where: Record<string, unknown>; data: Record<string, unknown> }> = [];
+  await new ProjectRetentionService().applyWorkspaceTierTransition(
+    {
+      project: {
+        updateMany: async (input: (typeof calls)[number]) => {
+          calls.push(input);
+          let count = 0;
+          for (const row of rows) {
+            if (!matches(row, input.where)) continue;
+            Object.assign(row, input.data);
+            count++;
+          }
+          return { count };
+        },
+      },
+    } as never,
+    { workspaceId: "w1", previousTier: "free", nextTier: "creator", effectiveAt },
+  );
+  return calls;
+}
+
+const project = (overrides: Partial<Row> = {}): Row => ({
+  workspaceId: "w1",
+  expiresAt: deadline,
+  purgeStartedAt: null,
+  retentionPolicyKey: "free_project_v1",
+  ...overrides,
+});
+
+describe("rescue on upgrade by payment time", () => {
+  test("the filter and data are exactly the rescue contract", bindServiceTestEnvironment(async () => {
+    const calls = await rescue([], at(-HOUR));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.where).toEqual({
+      workspaceId: "w1",
+      expiresAt: { gt: at(-HOUR) },
+      purgeStartedAt: null,
+      retentionPolicyKey: { not: "user_deleted_v1" },
+    });
+    expect(calls[0]!.data).toEqual({ retentionPolicyKey: null, expiresAt: null });
+  }));
+
+  test("paid before the deadline with the purge not started is rescued", bindServiceTestEnvironment(async () => {
+    const row = project();
+    await rescue([row], at(-MINUTE));
+    expect(row).toMatchObject({ expiresAt: null, retentionPolicyKey: null });
+  }));
+
+  test("paid before the deadline but verified after it is still rescued", bindServiceTestEnvironment(async () => {
+    // effectiveAt is the provider time; the verification clock no longer matters.
+    const row = project();
+    await rescue([row], at(-SECOND));
+    expect(row.expiresAt).toBeNull();
+  }));
+
+  test("a purge that has started is never restored", bindServiceTestEnvironment(async () => {
+    const row = project({ purgeStartedAt: at(HOUR) });
+    await rescue([row], at(-MINUTE));
+    expect(row.expiresAt).toEqual(deadline);
+    expect(row.retentionPolicyKey).toBe("free_project_v1");
+  }));
+
+  test("paid after the deadline is not rescued", bindServiceTestEnvironment(async () => {
+    const row = project();
+    await rescue([row], at(SECOND));
+    expect(row.expiresAt).toEqual(deadline);
+  }));
+
+  test("paid exactly at the deadline is not rescued", bindServiceTestEnvironment(async () => {
+    const row = project();
+    await rescue([row], deadline);
+    expect(row.expiresAt).toEqual(deadline);
+  }));
+
+  test("a user's delete is never rescued", bindServiceTestEnvironment(async () => {
+    const row = project({ retentionPolicyKey: "user_deleted_v1", purgeStartedAt: at(-2 * HOUR) });
+    const fresh = project({ retentionPolicyKey: "user_deleted_v1" });
+    await rescue([row, fresh], at(-HOUR));
+    expect(row.expiresAt).toEqual(deadline);
+    expect(fresh.expiresAt).toEqual(deadline);
+  }));
+});
+
+describe("both orders of billing and the planner, payment before the deadline", () => {
+  const paidAt = at(-MINUTE);
+  // Billing verifies after the deadline, inside the planner's one-hour wait.
+  const plannerClock = at(30 * MINUTE);
+
+  test("billing first: the deadline is cleared, so the planner's re-read skips the Project", bindServiceTestEnvironment(async () => {
+    const row = project();
+    expect(purgeAdmissionDue(row, plannerClock)).toBe(false);
+    await rescue([row], paidAt);
+    expect(row.expiresAt).toBeNull();
+    // Even a much later cutoff never admits it.
+    expect(purgeAdmissionDue(row, at(100 * HOUR))).toBe(false);
+  }));
+
+  test("planner first: it admits the purge only after the hour, and a started purge blocks the rescue", bindServiceTestEnvironment(async () => {
+    const row = project();
+    const plannerRuns = at(HOUR + SECOND);
+    expect(purgeAdmissionDue(row, plannerRuns)).toBe(true);
+    row.purgeStartedAt = plannerRuns;
+    await rescue([row], paidAt);
+    expect(row.expiresAt).toEqual(deadline);
+    expect(row.purgeStartedAt).toEqual(plannerRuns);
+  }));
 });

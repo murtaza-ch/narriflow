@@ -138,21 +138,36 @@ export async function beginUserProjectPurge(tx: Tx, projectId: string, epoch: nu
   });
   collectExecutionDispatch(tx, (await append(tx, epoch, projectId, at, at, "permissions", null)).dispatchId);
 }
+/** A Project that expired without a purge waits this long past its deadline before
+ * the planner admits its purge, so an upgrade paid before the deadline can still rescue it. */
+export const PURGE_ADMISSION_DELAY_MS = 60 * 60 * 1000;
+/** A Project whose purge already started is re-driven after this short wait. */
+export const PURGE_REDRIVE_DELAY_MS = 60 * 1000;
+/** The one purge-admission rule, shared by the SQL selection and the locked re-check. */
+export function purgeAdmissionDue(
+  project: { expiresAt: Date | null; purgeStartedAt: Date | null },
+  cutoff: Date,
+): boolean {
+  if (!project.expiresAt) return false;
+  const delay = project.purgeStartedAt ? PURGE_REDRIVE_DELAY_MS : PURGE_ADMISSION_DELAY_MS;
+  return project.expiresAt.getTime() <= cutoff.getTime() - delay;
+}
 export const planProjectRetentionPage: MaintenancePhaseHandler = async (tx, page) => {
-  const before = new Date(page.cutoff.getTime() - 60000),
+  const redriveBefore = new Date(page.cutoff.getTime() - PURGE_REDRIVE_DELAY_MS),
+    admitBefore = new Date(page.cutoff.getTime() - PURGE_ADMISSION_DELAY_MS),
     after = page.after
       ? Prisma.sql`AND ("expiresAt",id)>((${page.after.at}::timestamp),${page.after.id}::uuid)`
       : Prisma.empty;
   const rows = await tx.$queryRaw<
       Array<Position & { workspaceId: string; projectId: string }>
-    >`SELECT id,id AS "projectId","expiresAt" AS at,"workspaceId" FROM "Project" WHERE "expiresAt"<=(${before}::timestamp) AND "retentionPolicyKey" IS NOT NULL ${after} ORDER BY "expiresAt",id LIMIT ${page.limit + 1}`,
+    >`SELECT id,id AS "projectId","expiresAt" AS at,"workspaceId" FROM "Project" WHERE "expiresAt"<=(${redriveBefore}::timestamp) AND ("purgeStartedAt" IS NOT NULL OR "expiresAt"<=(${admitBefore}::timestamp)) AND "retentionPolicyKey" IS NOT NULL ${after} ORDER BY "expiresAt",id LIMIT ${page.limit + 1}`,
     selected = rows.slice(0, page.limit);
   await lockExecutionRecoveryParents(tx, selected);
   const dispatchIds: string[] = [];
   const [clock] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   for (const row of selected) {
     const project = await tx.project.findUniqueOrThrow({ where: { id: row.id } });
-    if (!project.expiresAt || project.expiresAt > before) continue;
+    if (!purgeAdmissionDue(project, page.cutoff)) continue;
     const at = project.purgeStartedAt ?? clock!.now;
     if (!project.purgeStartedAt)
       await tx.project.update({

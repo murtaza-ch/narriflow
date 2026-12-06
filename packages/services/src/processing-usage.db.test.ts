@@ -1095,7 +1095,7 @@ dbDescribe("Processing Usage PostgreSQL interface", () => {
     expect(before.sourceCredential).not.toBeNull();
     await prisma.project.update({
       where: { id: drive.project.id },
-      data: { retentionPolicyKey: "free_project_v1", expiresAt: new Date(Date.now() - 60 * 60_000) },
+      data: { retentionPolicyKey: "free_project_v1", expiresAt: new Date(Date.now() - 2 * 60 * 60_000) },
     });
 
     const epoch = (await prisma.executionEpoch.findUniqueOrThrow({ where: { id: 1 } })).epoch;

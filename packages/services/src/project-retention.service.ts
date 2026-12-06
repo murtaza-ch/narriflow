@@ -107,33 +107,21 @@ export class ProjectRetentionService {
 			previousTier: PricingTier;
 			nextTier: PricingTier;
 			effectiveAt: Date;
-			observedAt?: Date;
 		},
 	): Promise<void> {
 		const transition = retentionTransitionForTierChange(input);
 		if (transition.kind === "clear_unexpired") {
-			const rescueCutoff =
-				input.observedAt &&
-				input.observedAt.getTime() > input.effectiveAt.getTime()
-					? input.observedAt
-					: input.effectiveAt;
+			// Rescue by payment time: a Project the customer paid for before its deadline
+			// stays, as long as its purge has not started. Once purgeStartedAt is set,
+			// nothing is restored. The purge fields are untouched while it is null.
 			await tx.project.updateMany({
 				where: {
 					workspaceId: input.workspaceId,
-					expiresAt: { gt: rescueCutoff },
-					retentionPolicyKey: { not: USER_DELETED_RETENTION_POLICY },
-					purgeDeletedObjectCount: 0,
-					purgeStorageVerifiedAt: null,
-				},
-				data: {
-					retentionPolicyKey: null,
-					expiresAt: null,
+					expiresAt: { gt: input.effectiveAt },
 					purgeStartedAt: null,
-					purgeLeaseExpiresAt: null,
-					purgeRetryAt: null,
-					purgeStorageVerifiedAt: null,
-					purgeLastError: null,
+					retentionPolicyKey: { not: USER_DELETED_RETENTION_POLICY },
 				},
+				data: { retentionPolicyKey: null, expiresAt: null },
 			});
 			return;
 		}
