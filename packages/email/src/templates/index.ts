@@ -3,6 +3,7 @@ export { finishingReady } from "./finishing-ready";
 export { generationFailed } from "./generation-failed";
 export { noClipsFound } from "./no-clips-found";
 export { projectExpiring } from "./project-expiring";
+export { retentionNotice, type RetentionNoticeMilestone } from "./retention-notice";
 export { reviewNotification } from "./review-notification";
 export { standingGrantPaused } from "./standing-grant-paused";
 export { webhookDisabled } from "./webhook-disabled";

@@ -1,4 +1,8 @@
-import { appendProjectNotificationIntent } from "./notification-execution";
+import { appendProjectNotificationIntent, appendRetentionNoticeIntent, recordSkippedRetentionNotice } from "./notification-execution";
+import { retentionCohortWhere } from "./retention-notice-context";
+import { retentionNoticeThresholds, selectRetentionNotices } from "./retention-notice";
+import { PAID_ACCESS_ENDED_GRACE_DAYS } from "@narriflow/validators";
+import { databaseNow } from "./execution-clock";
 import { takeExecutionDispatchIds } from "./execution-dispatch-runtime";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
@@ -85,9 +89,46 @@ export const retireSourceMediaPage:MaintenancePhaseHandler=async(tx,page)=>{
  return result(selected,all,page,dispatchIds);
 };
 
+/** Hourly, so the Free email leaves 23 to 24 hours ahead. Only Free Projects:
+ * a paid-access-ended cohort is warned once per Workspace by
+ * planRetentionNoticePage, never once per Project. A Project that already has
+ * its ledger row is left alone, so the 24 passes inside the window do no work. */
 export const planProjectExpiryWarningPage:MaintenancePhaseHandler=async(tx,page)=>{
  const at=Prisma.sql`p."expiresAt"-INTERVAL '24 hours'`,after=page.after?Prisma.sql`AND (${at},p.id)>((${page.after.at}::timestamp),${page.after.id}::uuid)`:Prisma.empty;
- const rows=await tx.$queryRaw<Array<{id:string;at:Date;projectId:string;workspaceId:string}>>`SELECT p.id,p.id AS "projectId",${at} AS at,p."workspaceId" FROM "Project" p WHERE p."expiresAt">(${page.cutoff}::timestamp) AND ${at}<=(${page.cutoff}::timestamp) AND p."purgeStartedAt" IS NULL ${after} ORDER BY ${at},p.id LIMIT ${page.limit+1}`,selected=rows.slice(0,page.limit);await lockExecutionRecoveryParents(tx,selected);
- for(const row of selected){const project=await tx.project.findUniqueOrThrow({where:{id:row.id},select:{expiresAt:true,purgeStartedAt:true}});if(project.expiresAt&&project.expiresAt>page.cutoff&&project.expiresAt.getTime()-86400000<=page.cutoff.getTime()&&!project.purgeStartedAt)await appendProjectNotificationIntent(tx,{projectId:row.id,sourceId:row.id,outcome:"project_expiring"});}
+ const rows=await tx.$queryRaw<Array<{id:string;at:Date;projectId:string;workspaceId:string}>>`SELECT p.id,p.id AS "projectId",${at} AS at,p."workspaceId" FROM "Project" p WHERE p."expiresAt">(${page.cutoff}::timestamp) AND ${at}<=(${page.cutoff}::timestamp) AND p."purgeStartedAt" IS NULL AND p."retentionPolicyKey"='free_project_v1'
+  AND NOT EXISTS(SELECT 1 FROM "NotificationLedger" n WHERE n."projectId"=p.id AND n."sourceId"=p.id AND n.outcome='project_expiring') ${after} ORDER BY ${at},p.id LIMIT ${page.limit+1}`,selected=rows.slice(0,page.limit);await lockExecutionRecoveryParents(tx,selected);
+ for(const row of selected){const project=await tx.project.findUniqueOrThrow({where:{id:row.id},select:{expiresAt:true,purgeStartedAt:true,retentionPolicyKey:true}});if(project.retentionPolicyKey==="free_project_v1"&&project.expiresAt&&project.expiresAt>page.cutoff&&project.expiresAt.getTime()-86400000<=page.cutoff.getTime()&&!project.purgeStartedAt)await appendProjectNotificationIntent(tx,{projectId:row.id,sourceId:row.id,outcome:"project_expiring"});}
  return {processed:selected.length,next:rows.length>page.limit?selected.at(-1)!:null,dispatchIds:takeExecutionDispatchIds(tx)};
 };
+
+/** Paid access ended: one notice per Workspace and shared deadline, at 28 days,
+ * 7 days and 1 day before it. The page selects only cohorts whose latest due
+ * milestone is missing from the ledger, so a finished cohort costs nothing.
+ *
+ * The page position is the cohort's `start` due time (deadline minus the grace
+ * period), not the deadline: a continuation position may never pass the sweep's
+ * cutoff, and a selected cohort has reached `start`. Cursor: (start due time,
+ * Workspace). The milestone is chosen with the database clock read under the
+ * lock, not the sweep's cutoff, because the delivery budget starts now: a sweep
+ * that ran late must not mint a milestone that is already obsolete. */
+export function createRetentionNoticePage(sink:{record:typeof recordSkippedRetentionNotice;append:typeof appendRetentionNoticeIntent}):MaintenancePhaseHandler{return async(tx,page)=>{
+ if(page.after?.tie)throw Error("maintenance_cursor_invalid");
+ const due=retentionNoticeThresholds(page.cutoff),grace=Prisma.sql`(${PAID_ACCESS_ENDED_GRACE_DAYS}::int*INTERVAL '1 day')`,position=Prisma.sql`p."expiresAt"-${grace}`;
+ const after=page.after?Prisma.sql`AND (${position},p."workspaceId")>((${page.after.at}::timestamp),${page.after.id}::uuid)`:Prisma.empty;
+ const rows=await tx.$queryRaw<Array<{id:string;at:Date;deadline:Date;workspaceId:string}>>`SELECT p."workspaceId" AS id,${position} AS at,p."expiresAt" AS deadline,p."workspaceId" FROM "Project" p
+  WHERE p."retentionPolicyKey"='downgrade_to_free_v1' AND p."purgeStartedAt" IS NULL AND p."expiresAt">(${page.cutoff}::timestamp) AND p."expiresAt"<=(${due.start}::timestamp)
+  AND NOT EXISTS(SELECT 1 FROM "RetentionNoticeLedger" n WHERE n."workspaceId"=p."workspaceId" AND n.deadline=p."expiresAt"
+   AND n.milestone=CASE WHEN p."expiresAt"<=(${due.days_1}::timestamp) THEN 'days_1' WHEN p."expiresAt"<=(${due.days_7}::timestamp) THEN 'days_7' ELSE 'start' END)
+  ${after} GROUP BY p."workspaceId",p."expiresAt" ORDER BY ${position},p."workspaceId" LIMIT ${page.limit+1}`,selected=rows.slice(0,page.limit);
+ await lockExecutionRecoveryParents(tx,selected);
+ const now=selected.length?await databaseNow(tx):page.cutoff;
+ for(const row of selected){
+  if(!await tx.project.count({where:retentionCohortWhere(row.workspaceId,row.deadline,now)}))continue;
+  const existing=(await tx.retentionNoticeLedger.findMany({where:{workspaceId:row.workspaceId,deadline:row.deadline},select:{milestone:true}})).map(entry=>entry.milestone);
+  const plan=selectRetentionNotices({deadline:row.deadline,cutoff:now,existing});
+  for(const milestone of plan.skipped)await sink.record(tx,{workspaceId:row.workspaceId,deadline:row.deadline,milestone});
+  if(plan.pending)await sink.append(tx,{workspaceId:row.workspaceId,deadline:row.deadline,milestone:plan.pending});
+ }
+ return {processed:selected.length,next:rows.length>page.limit?selected.at(-1)!:null,dispatchIds:takeExecutionDispatchIds(tx)};
+};}
+export const planRetentionNoticePage=createRetentionNoticePage({record:recordSkippedRetentionNotice,append:appendRetentionNoticeIntent});

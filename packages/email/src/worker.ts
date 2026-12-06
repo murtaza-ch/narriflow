@@ -5,6 +5,7 @@ export {
   generationFailed,
   noClipsFound,
   projectExpiring,
+  retentionNotice,
   reviewNotification,
   standingGrantPaused,
   webhookDisabled,

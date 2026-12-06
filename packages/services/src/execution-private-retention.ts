@@ -34,3 +34,12 @@ export const expireWebhookNotificationRowsPage:MaintenancePhaseHandler=async(tx,
  if(selected.length)await tx.webhookDisabledNotificationLedger.deleteMany({where:{id:{in:selected.map(row=>row.id)},status:{in:["sent","failed","skipped"]},createdAt:{lte:cutoff}}});
  return {processed:selected.length,next:rows.length>page.limit?selected.at(-1)!:null,dispatchIds:[]};
 };
+
+export const expireRetentionNoticeRowsPage:MaintenancePhaseHandler=async(tx,page)=>{
+ if(page.after?.tie||!Number.isSafeInteger(page.limit)||page.limit<1||page.limit>32)throw Error("maintenance_cursor_invalid");
+ const cutoff=new Date(page.cutoff.getTime()-30*86400000),after=page.after?Prisma.sql`AND ("createdAt",id)>((${page.after.at}::timestamp),${page.after.id}::uuid)`:Prisma.empty;
+ const rows=await tx.$queryRaw<Array<{id:string;at:Date}>>(Prisma.sql`SELECT id,"createdAt" AS at FROM "RetentionNoticeLedger" WHERE status IN ('sent','failed','skipped')
+  AND "createdAt"<=(${cutoff}::timestamp) ${after} ORDER BY "createdAt",id LIMIT ${page.limit+1}`),selected=rows.slice(0,page.limit);
+ if(selected.length)await tx.retentionNoticeLedger.deleteMany({where:{id:{in:selected.map(row=>row.id)},status:{in:["sent","failed","skipped"]},createdAt:{lte:cutoff}}});
+ return {processed:selected.length,next:rows.length>page.limit?selected.at(-1)!:null,dispatchIds:[]};
+};

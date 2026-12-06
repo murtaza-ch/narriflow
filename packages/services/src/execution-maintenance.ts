@@ -5,8 +5,8 @@ import { appendExecutionDispatch, readExecutionDispatch } from "./execution-disp
 import { readExecutionAdmission } from "./execution-admission";
 import { sha256Hex } from "./execution-hash";
 
-export const HOURLY_MAINTENANCE_PHASES = ["dispatches", "deadlines", "provider_waits", "domain_wakes", "workflow_wakes", "render_wakes", "selection_wakes", "preparation_wakes", "native_validation_wakes", "thumbnail_wakes", "generated_media_wakes", "outbound_probe_wakes", "outbound_delivery_wakes", "cleanup_wakes", "callback_wakes", "subscription_wakes", "upload_wakes", "billing_wakes", "usage_reservations", "generation_reservations", "library_wakes", "finishing_wakes", "publication_wakes", "publication_receipts", "publication_captures", "bundle_wakes", "dubbing_wakes", "autopilot_wakes", "zoom_notification_wakes", "notification_wakes", "review_notification_wakes", "grant_notification_wakes", "webhook_notification_wakes"] as const;
-export const DAILY_MAINTENANCE_PHASES = ["tasks", "receipts", "events", "workspace_events", "webhook_logs", "generated_prompts", "validation_rows", "probe_rows", "grant_notification_rows", "webhook_notification_rows", "deletion_receipts", "grants", "grant_authority", "bundle_expiry", "project_warnings", "retention", "sources", "pending_workspaces", "cleanup", "retention_deliveries", "retention_zoom_jobs", "retention_operation_receipts", "retention_callbacks", "retention_analytics", "retention_uploads", "retention_oauth_states", "retention_artifacts", "retention_cleanup_obligations", "retention_attempts", "retention_dispatches"] as const;
+export const HOURLY_MAINTENANCE_PHASES = ["dispatches", "deadlines", "provider_waits", "domain_wakes", "workflow_wakes", "render_wakes", "selection_wakes", "preparation_wakes", "native_validation_wakes", "thumbnail_wakes", "generated_media_wakes", "outbound_probe_wakes", "outbound_delivery_wakes", "cleanup_wakes", "callback_wakes", "subscription_wakes", "upload_wakes", "billing_wakes", "usage_reservations", "generation_reservations", "library_wakes", "finishing_wakes", "publication_wakes", "publication_receipts", "publication_captures", "bundle_wakes", "dubbing_wakes", "autopilot_wakes", "zoom_notification_wakes", "notification_wakes", "review_notification_wakes", "grant_notification_wakes", "webhook_notification_wakes", "retention_notice_wakes", "project_warnings", "retention_notice_plans"] as const;
+export const DAILY_MAINTENANCE_PHASES = ["tasks", "receipts", "events", "workspace_events", "webhook_logs", "generated_prompts", "validation_rows", "probe_rows", "grant_notification_rows", "webhook_notification_rows", "retention_notice_rows", "deletion_receipts", "grants", "grant_authority", "bundle_expiry", "retention", "sources", "pending_workspaces", "cleanup", "retention_deliveries", "retention_zoom_jobs", "retention_operation_receipts", "retention_callbacks", "retention_analytics", "retention_uploads", "retention_oauth_states", "retention_artifacts", "retention_cleanup_obligations", "retention_attempts", "retention_dispatches"] as const;
 export type MaintenancePhase = typeof HOURLY_MAINTENANCE_PHASES[number] | typeof DAILY_MAINTENANCE_PHASES[number];
 export type MaintenanceCadence = "hourly" | "daily";
 export const MAINTENANCE_RECEIPT_AUDIENCES = ["modal-bridge", "executor-control", "dev-device", "watchdog", "maintenance-page", "restore-page"] as const;
@@ -42,6 +42,11 @@ function parse(id: string) {
     ...(match[6] ? { tie: match[6] as MaintenancePosition["tie"] } : {}) } : null;
   if (identity(cadence, cutoff, phase, after) !== id) throw invalid();
   return { cadence, cutoff, phase, after };
+}
+/** A continuation position never passes the sweep's cutoff and always moves forward. */
+export function assertMaintenanceNext(next: MaintenancePosition, after: MaintenancePosition | null, cutoff: Date) {
+  position(next);
+  if (next.at > cutoff || (after && (next.at < after.at || (next.at.getTime() === after.at.getTime() && (next.id < after.id || (next.id === after.id && (next.tie ?? "") <= (after.tie ?? ""))))))) throw new ExecutionMaintenanceError("maintenance_page_invalid");
 }
 async function hash(epoch: number, id: string) {
   return await sha256Hex(JSON.stringify(["maintenance-page-v1", epoch, id]));
@@ -91,8 +96,7 @@ export class ExecutionMaintenanceService {
         const ids = [...new Set(outcome.dispatchIds ?? [])];
         if (ids.length > 127) throw new ExecutionMaintenanceError("maintenance_page_invalid");
         if (outcome.next) {
-          position(outcome.next);
-          if (outcome.next.at > page.cutoff || (after && (outcome.next.at < after.at || (outcome.next.at.getTime() === after.at.getTime() && (outcome.next.id < after.id || (outcome.next.id === after.id && (outcome.next.tie ?? "") <= (after.tie ?? ""))))))) throw new ExecutionMaintenanceError("maintenance_page_invalid");
+          assertMaintenanceNext(outcome.next, after, page.cutoff);
         }
         const nextPhase = outcome.next ? phase : sequence[index + 1];
         if (outcome.processed > 0) {

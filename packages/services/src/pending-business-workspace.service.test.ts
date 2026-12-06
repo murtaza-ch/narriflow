@@ -51,8 +51,8 @@ describe("pending Business workspace removal policy", () => {
     }
   });
 
-  test("accepted grant and webhook notices prevent Cancel from deleting their sealed facts", async () => {
-    for (const relation of ["grantPauseNotifications", "webhookDisabledNotifications"] as const) {
+  test("accepted grant, webhook and retention notices prevent Cancel from deleting their sealed facts", async () => {
+    for (const relation of ["grantPauseNotifications", "webhookDisabledNotifications", "retentionNotices"] as const) {
       const row = empty(); row._count[relation] = 1;
       const service = createPendingBusinessWorkspaceService({ prisma: { workspace: { findUnique: async () => row } } as unknown as PrismaClient,
         provider: { retrieveCurrentState: async () => { throw new Error("Protected notice must stop before provider IO"); } }, expireSession: async () => { throw new Error("Protected notice must not expire Checkout"); } });

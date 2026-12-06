@@ -180,5 +180,7 @@
   "20261204120000_brand_profile_layout_preferences",
   "20261204130000_layout_evidence_cutover",
   "20261204140000_captioned_video_fill",
-  "20261205000000_clip_preparation_window_binding"
+  "20261205000000_clip_preparation_window_binding",
+  "20261206010000_drop_duplicate_dispatch_index",
+  "20261206020000_retention_notice_ledger"
 ]

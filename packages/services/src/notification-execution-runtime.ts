@@ -1,5 +1,7 @@
 import {readWebhookNotificationContext,WEBHOOK_DISABLED_REASON_TEXT} from "./webhook-notification-context";
 import {readGrantNotificationContext} from "./grant-notification-context";
+import {readRetentionNoticeContext} from "./retention-notice-context";
+import {projectExpiringMailAllowed} from "./retention-notice";
 import {standingGrantPauseMessage} from "@narriflow/validators";
 import {createHash} from "node:crypto";
 import {getPrismaClient} from "@narriflow/db/client";
@@ -32,6 +34,11 @@ async function currentMail(target:NotificationTarget){
   const email=await import('@narriflow/email/worker');const template=email.standingGrantPaused({ruleName:current.ruleName,destination:current.destination,reason:standingGrantPauseMessage(current.reason)??'The grant paused.',settingsLink:new URL('/settings/automation-grants',origin).toString()});
   return{input:{...template,to:current.to,from,idempotencyKey:''},contextFingerprint:current.contextFingerprint};
  }
+ if(target.kind==='retention'){
+  const current=await database().$transaction(async tx=>{const at=(await tx.$queryRaw<Array<{now:Date}>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`)[0]!.now;return readRetentionNoticeContext(tx,target.id,at);});if(!current)return null;
+  const email=await import('@narriflow/email/worker');const template=email.retentionNotice({milestone:current.milestone,planName:current.planName,workspaceName:current.workspaceName,projectCount:current.projectCount,deadline:current.deadline.toISOString(),postCount:current.postCount,billingLink:new URL('/settings/billing',origin).toString()});
+  return{input:{...template,to:current.to,from,idempotencyKey:''},contextFingerprint:current.contextFingerprint};
+ }
  if(target.kind==='review'){
   const context=await createReviewNotificationStore().getContext(target.id);if(!context)return null;
   const payload=await buildReviewNotificationMail({to:context.recipient,kind:context.kind,projectTitle:context.projectTitle,roundTitle:context.roundTitle,
@@ -45,6 +52,7 @@ async function currentMail(target:NotificationTarget){
  const delivery=ledger.outcome==='finishing_ready'?await store.getFinishingDelivery?.(ledger.sourceId):null;
  const recipient=ledger.outcome==='finishing_ready'?delivery?.primaryEmail:project.primaryEmail;
  if(!recipient||(ledger.outcome==='project_expiring'&&(!project.emailVerifiedAt||!project.expiresAt)))return null;
+ if(ledger.outcome==='project_expiring'&&!projectExpiringMailAllowed((await database().project.findUnique({where:{id:ledger.projectId},select:{retentionPolicyKey:true}}))?.retentionPolicyKey))return null;
  const facts=notificationDeliveryFactsSchema.safeParse(ledger.facts);
  const payload=await buildNotificationMail({to:recipient,outcome:ledger.outcome as NotificationOutcome,projectTitle:project.title,
   clipCount:facts.success&&facts.data.clipCount!==null?facts.data.clipCount:delivery?.clipCount??project.clipCount,

@@ -1,5 +1,7 @@
 import {readWebhookNotificationContext} from "./webhook-notification-context";
 import {readGrantNotificationContext} from "./grant-notification-context";
+import {readRetentionNoticeContext} from "./retention-notice-context";
+import {projectExpiringMailAllowed,retentionNoticeProviderKey,type RetentionNoticeMilestone} from "./retention-notice";
 import {createHash,randomUUID} from "node:crypto";
 import {Prisma,type PrismaClient} from "@prisma/client";
 import {executionDispatchReferenceSchema,type ExecutionDispatchReference} from "@narriflow/validators/execution";
@@ -11,19 +13,23 @@ import {accessibleProjectWhere} from "./project-access";
 import { databaseNow } from "./execution-clock";
 
 type Tx=Prisma.TransactionClient;
-export type NotificationTarget={kind:'project'|'review'|'grant'|'webhook';id:string};
+export type NotificationTarget={kind:'project'|'review'|'grant'|'webhook'|'retention';id:string};
+/** Workspace-keyed notices read a context under Workspace authority and freeze its fingerprint. */
+const contextual=(kind:NotificationTarget['kind'])=>kind==='grant'||kind==='webhook'||kind==='retention';
+const LETTER={project:'p',review:'r',grant:'g',webhook:'w',retention:'t'} as const;
 export interface SealedNotification {encrypted:string;hash:string;contextFingerprint?:string}
 export interface NotificationSendResult {sent:boolean;providerMessageId?:string;retryable?:boolean}
 const MAX_ATTEMPTS=3,LEASE_MS=5*60_000;
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
-function identity(target:NotificationTarget){if(!uuid.test(target.id))throw Error('notification_target_invalid');return `em1.${target.kind==='project'?'p':target.kind==='review'?'r':target.kind==='grant'?'g':'w'}.${target.id}`;}
+function identity(target:NotificationTarget){if(!uuid.test(target.id))throw Error('notification_target_invalid');return `em1.${LETTER[target.kind]}.${target.id}`;}
 export function notificationTarget(reference:ExecutionDispatchReference):NotificationTarget|null{
  if(reference.kind!=='operation_driver'||reference.subject.kind!=='notification')return null;
- const match=/^em1\.([prgw])\.([a-f0-9-]{36})$/.exec(reference.subject.id);
- if(!match||!uuid.test(match[2]!))return null;return{kind:match[1]==='p'?'project':match[1]==='r'?'review':match[1]==='g'?'grant':'webhook',id:match[2]!};
+ const match=/^em1\.([prgwt])\.([a-f0-9-]{36})$/.exec(reference.subject.id);
+ if(!match||!uuid.test(match[2]!))return null;return{kind:match[1]==='p'?'project':match[1]==='r'?'review':match[1]==='g'?'grant':match[1]==='t'?'retention':'webhook',id:match[2]!};
 }
 async function view(tx:Tx,target:NotificationTarget){
  if(target.kind==='webhook'){const row=await tx.webhookDisabledNotificationLedger.findUnique({where:{id:target.id}});return row?{row,projectId:null,workspaceId:row.workspaceId,identity:[row.workspaceId,row.webhookId,row.disableRevision,row.reason,row.urlHost]}:null;}
+ if(target.kind==='retention'){const row=await tx.retentionNoticeLedger.findUnique({where:{id:target.id}});return row?{row,projectId:null,workspaceId:row.workspaceId,identity:[row.workspaceId,row.deadline.toISOString(),row.milestone]}:null;}
  if(target.kind==='grant'){const row=await tx.grantPauseNotificationLedger.findUnique({where:{id:target.id}});return row?{row,projectId:null,workspaceId:row.workspaceId,identity:[row.workspaceId,row.grantId,row.pauseEventId,row.grantRevision,row.reason]}:null;}
  if(target.kind==='project'){
   const row=await tx.notificationLedger.findUnique({where:{id:target.id},include:{project:{select:{workspaceId:true}}}});
@@ -38,6 +44,7 @@ async function update(tx:Tx,target:NotificationTarget,data:Update){
  if(target.kind==='project')await tx.notificationLedger.update({where:{id:target.id},data});
  else if(target.kind==='review') await tx.reviewNotificationLedger.update({where:{id:target.id},data});
  else if(target.kind==='grant')await tx.grantPauseNotificationLedger.update({where:{id:target.id},data});
+ else if(target.kind==='retention')await tx.retentionNoticeLedger.update({where:{id:target.id},data});
  else await tx.webhookDisabledNotificationLedger.update({where:{id:target.id},data});
 }
 function hash(target:NotificationTarget,value:View){return createHash('sha256').update(JSON.stringify(['notification-delivery-v1',identity(target),value.row.deploymentEpoch,value.row.generation,value.identity,value.row.operationDeadlineAt.toISOString()])).digest('hex');}
@@ -45,12 +52,14 @@ async function lockLeaf(tx:Tx,target:NotificationTarget){
  if(target.kind==='project')await tx.$queryRaw`SELECT id FROM "NotificationLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
  else if(target.kind==='review') await tx.$queryRaw`SELECT id FROM "ReviewNotificationLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
  else if(target.kind==='grant')await tx.$queryRaw`SELECT id FROM "GrantPauseNotificationLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
+ else if(target.kind==='retention')await tx.$queryRaw`SELECT id FROM "RetentionNoticeLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
  else await tx.$queryRaw`SELECT id FROM "WebhookDisabledNotificationLedger" WHERE id=${target.id}::uuid FOR UPDATE`;
 }
 async function lock(tx:Tx,target:NotificationTarget,initial:View){
  await lockWorkspaceUsage(tx,initial.workspaceId);
- if(target.kind==='grant'||target.kind==='webhook'){
+ if(contextual(target.kind)){
   await tx.$queryRaw`SELECT id FROM "Workspace" WHERE id=${initial.workspaceId}::uuid FOR SHARE`;
+  if(target.kind==='retention'){await lockLeaf(tx,target);return;}
   if(target.kind==='grant'){const row=initial.row as {grantId:string};await tx.$queryRaw`SELECT id FROM "StandingGrant" WHERE id=${row.grantId}::uuid FOR SHARE`;}
   else{const row=initial.row as {webhookId:string};await tx.$queryRaw`SELECT id FROM "WebhookSubscription" WHERE id=${row.webhookId}::uuid FOR SHARE`;}
   await lockLeaf(tx,target);return;
@@ -79,9 +88,9 @@ async function current(tx:Tx,reference:ExecutionDispatchReference,owner?:string)
  const initial=await view(tx,target);if(!initial)return null;await lock(tx,target,initial);
  const value=(await view(tx,target))!,now=await databaseNow(tx),row=value.row;
  if(row.deploymentEpoch!==reference.deploymentEpoch||row.generation!==reference.generation||hash(target,value)!==reference.inputHash)return null;
- const context=target.kind==='grant'?await readGrantNotificationContext(tx,target.id,now):target.kind==='webhook'?await readWebhookNotificationContext(tx,target.id):null;
- const available=(target.kind==='grant'||target.kind==='webhook')?context!==null&&(!row.deliveryInputHash||(row as {deliveryContextFingerprint:string}).deliveryContextFingerprint===context.contextFingerprint):Boolean(await tx.project.findFirst({where:{id:value.projectId!,workspaceId:value.workspaceId,...accessibleProjectWhere(now),workspace:{status:'active'}},select:{id:true}}));
- if(owner&&(target.kind==='grant'||target.kind==='webhook')&&value.row.deliveryInputHash&&(value.row as {deliveryContextFingerprint:string}).deliveryContextFingerprint!==context?.contextFingerprint)return null;
+ const context=target.kind==='grant'?await readGrantNotificationContext(tx,target.id,now):target.kind==='webhook'?await readWebhookNotificationContext(tx,target.id):target.kind==='retention'?await readRetentionNoticeContext(tx,target.id,now):null;
+ const available=contextual(target.kind)?context!==null&&(!row.deliveryInputHash||(row as {deliveryContextFingerprint:string}).deliveryContextFingerprint===context.contextFingerprint):await (async()=>{const project=await tx.project.findFirst({where:{id:value.projectId!,workspaceId:value.workspaceId,...accessibleProjectWhere(now),workspace:{status:'active'}},select:{id:true,retentionPolicyKey:true}});return Boolean(project)&&((row as {outcome?:string}).outcome!=='project_expiring'||projectExpiringMailAllowed(project!.retentionPolicyKey));})();
+ if(owner&&contextual(target.kind)&&value.row.deliveryInputHash&&(value.row as {deliveryContextFingerprint:string}).deliveryContextFingerprint!==context?.contextFingerprint)return null;
  if(owner&&(!available||row.status!=='claimed'||row.claimToken!==owner||!row.leaseExpiresAt||row.leaseExpiresAt<=now||row.operationDeadlineAt<=now))return null;
  return{target,value,now,record,available,context};
 }
@@ -112,7 +121,7 @@ export function createNotificationExecution(options:{database:PrismaClient;regis
    if(row.nextAttemptAt>now)return{kind:'sleep' as const,dueAt:new Date(Math.min(row.nextAttemptAt.getTime(),row.operationDeadlineAt.getTime()))};
    const owner=randomUUID(),lease=new Date(Math.min(now.getTime()+LEASE_MS,row.operationDeadlineAt.getTime()));
    await update(tx,target,{status:'claimed',claimToken:owner,leaseExpiresAt:lease,submissionStartedAt:null});
-   return{kind:'claimed' as const,target,owner,providerKey:target.kind==='webhook'?`webhook-disabled:${(row as {webhookId:string}).webhookId}:${(row as {disableRevision:number}).disableRevision}`:target.kind==='grant'?`standing-grant-paused:${(row as {grantId:string}).grantId}:${(row as {grantRevision:number}).grantRevision}`:`${target.kind==='project'?'notification-ledger':'review-notification'}-${target.id}`,sealed:row.deliveryInputEncrypted&&row.deliveryInputHash?{encrypted:row.deliveryInputEncrypted,hash:row.deliveryInputHash,...((target.kind==='grant'||target.kind==='webhook')?{contextFingerprint:(row as {deliveryContextFingerprint:string}).deliveryContextFingerprint}:{})}:null,watchdog:(await append(tx,target,(await view(tx,target))!,lease)).dispatchId};
+   return{kind:'claimed' as const,target,owner,providerKey:target.kind==='retention'?retentionNoticeProviderKey({workspaceId:value.workspaceId,deadline:(row as {deadline:Date}).deadline,milestone:(row as {milestone:RetentionNoticeMilestone}).milestone}):target.kind==='webhook'?`webhook-disabled:${(row as {webhookId:string}).webhookId}:${(row as {disableRevision:number}).disableRevision}`:target.kind==='grant'?`standing-grant-paused:${(row as {grantId:string}).grantId}:${(row as {grantRevision:number}).grantRevision}`:`${target.kind==='project'?'notification-ledger':'review-notification'}-${target.id}`,sealed:row.deliveryInputEncrypted&&row.deliveryInputHash?{encrypted:row.deliveryInputEncrypted,hash:row.deliveryInputHash,...(contextual(target.kind)?{contextFingerprint:(row as {deliveryContextFingerprint:string}).deliveryContextFingerprint}:{})}:null,watchdog:(await append(tx,target,(await view(tx,target))!,lease)).dispatchId};
   });
   if(prepared.kind==='advanced'){await register([prepared.id]);return{kind:'complete'};}
   if(prepared.kind!=='claimed'){if(prepared.kind==='superseded')await repair(reference);return prepared;}
@@ -130,10 +139,10 @@ export function createNotificationExecution(options:{database:PrismaClient;regis
   const admitted=await database.$transaction(async tx=>{
    const state=await current(tx,reference,prepared.owner);if(!state)return false;
    if(!sealed){await update(tx,state.target,{status:'skipped',claimToken:null,leaseExpiresAt:null,failureCode:'context_unavailable'});return false;}
-   if((state.target.kind==='grant'||state.target.kind==='webhook')&&(!sealed.contextFingerprint||state.context?.contextFingerprint!==sealed.contextFingerprint)){await update(tx,state.target,{status:'skipped',claimToken:null,leaseExpiresAt:null,failureCode:'recipient_changed'});return false;}
+   if(contextual(state.target.kind)&&(!sealed.contextFingerprint||state.context?.contextFingerprint!==sealed.contextFingerprint)){await update(tx,state.target,{status:'skipped',claimToken:null,leaseExpiresAt:null,failureCode:'recipient_changed'});return false;}
    const row=state.value.row;
    if(row.deliveryInputHash&&row.deliveryInputHash!==sealed.hash)throw Error('notification_sealed_input_changed');
-   await update(tx,state.target,{deliveryInputEncrypted:sealed.encrypted,deliveryInputHash:sealed.hash,...((state.target.kind==='grant'||state.target.kind==='webhook')?{deliveryContextFingerprint:sealed.contextFingerprint}:{}),submissionStartedAt:state.now,attemptCount:row.attemptCount+1});return true;
+   await update(tx,state.target,{deliveryInputEncrypted:sealed.encrypted,deliveryInputHash:sealed.hash,...(contextual(state.target.kind)?{deliveryContextFingerprint:sealed.contextFingerprint}:{}),submissionStartedAt:state.now,attemptCount:row.attemptCount+1});return true;
   });
   if(!admitted)return{kind:sealed?'superseded':'complete'};
   const key=prepared.providerKey;
@@ -168,7 +177,7 @@ export async function recoverNotificationDispatchIds(tx:Tx,value:unknown){
  if(!Array.isArray(value)||value.length>128||value.some(id=>typeof id!=="string"||!uuid.test(id)))throw Error("notification_receipt_dispatch_invalid");
  const admission=await readExecutionAdmission(tx);
  const rows=await tx.executionDispatch.findMany({where:{id:{in:value},deploymentEpoch:admission.epoch,kind:"operation_driver",subjectKind:"notification"},select:{id:true,subjectId:true}});
- for(const row of rows)if(/^em1\.[prgw]\.[a-f0-9-]{36}$/.test(row.subjectId))collectExecutionDispatch(tx,row.id);
+ for(const row of rows)if(/^em1\.[prgwt]\.[a-f0-9-]{36}$/.test(row.subjectId))collectExecutionDispatch(tx,row.id);
 }
 
 /** A fresh human retry may use another bounded attempt cycle while retaining
@@ -209,4 +218,19 @@ export async function appendWebhookDisabledNotificationIntent(tx:Tx,sub:{id:stri
  const row=await tx.webhookDisabledNotificationLedger.upsert({where:{webhookId_disableRevision:{webhookId:sub.id,disableRevision:sub.disableRevision}},update:{},create:{workspaceId:sub.workspaceId,webhookId:sub.id,disableRevision:sub.disableRevision,reason:sub.disabledReason,urlHost:sub.urlHost,deploymentEpoch:epoch,createdAt:at,nextAttemptAt:at,operationDeadlineAt:new Date(at.getTime()+23*3600_000)}});
  if(row.workspaceId!==sub.workspaceId||row.reason!==sub.disabledReason||row.urlHost!==sub.urlHost)throw Error('webhook_notification_intent_conflict');
  await appendNotificationDelivery(tx,{kind:'webhook',id:row.id});return row;
+}
+
+/** The hourly retention planner records one notice for a Workspace cohort in
+ * the same transaction as its skipped predecessors. Replays keep the accepted
+ * deadline and provider key; a conflicting replay is a bug, not a new notice. */
+export async function appendRetentionNoticeIntent(tx:Tx,input:{workspaceId:string;deadline:Date;milestone:RetentionNoticeMilestone}){
+ const {epoch}=await readExecutionAdmission(tx),at=await databaseNow(tx);
+ const row=await tx.retentionNoticeLedger.upsert({where:{workspaceId_deadline_milestone:input},update:{},create:{...input,deploymentEpoch:epoch,createdAt:at,nextAttemptAt:at,operationDeadlineAt:new Date(at.getTime()+23*3600_000)}});
+ await appendNotificationDelivery(tx,{kind:'retention',id:row.id});return row;
+}
+/** An earlier milestone the latest due one supersedes. Terminal at birth: it
+ * is never delivered and, being in the ledger, never planned again. */
+export async function recordSkippedRetentionNotice(tx:Tx,input:{workspaceId:string;deadline:Date;milestone:RetentionNoticeMilestone}){
+ const {epoch}=await readExecutionAdmission(tx),at=await databaseNow(tx);
+ await tx.retentionNoticeLedger.upsert({where:{workspaceId_deadline_milestone:input},update:{},create:{...input,status:'skipped',failureCode:'superseded',deploymentEpoch:epoch,createdAt:at,nextAttemptAt:at,operationDeadlineAt:new Date(at.getTime()+23*3600_000)}});
 }
