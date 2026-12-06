@@ -184,5 +184,6 @@
   "20261206010000_drop_duplicate_dispatch_index",
   "20261206020000_retention_notice_ledger",
   "20261206030000_brand_profile_edited_at",
-  "20261206040000_workspace_closure"
+  "20261206040000_workspace_closure",
+  "20261207010000_workspace_closure_completion"
 ]

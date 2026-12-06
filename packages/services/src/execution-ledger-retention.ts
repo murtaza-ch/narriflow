@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { MaintenancePage, MaintenancePhaseHandler, MaintenancePosition } from "./execution-maintenance";
+import { ownerNotDeleted, retirableAfterOwnerLock, type RetirementGuardTable } from "./retirement-owner-guard";
 
 const DAY = 86_400_000;
 const FINISHED_ATTEMPT = Prisma.sql`('completed','failed','released','cancelled','expired','superseded')`;
@@ -37,20 +38,24 @@ function cursor(page: MaintenancePage, clock: Prisma.Sql, id: Prisma.Sql) {
   return page.after ? Prisma.sql`AND (${clock}, ${id}) > ((${page.after.at}::timestamp), ${page.after.id}::uuid)` : Prisma.empty;
 }
 
-/** Table, clock and predicate are fixed by this module, never request input. */
-function retained(table: string, clock: string, days: number, where: (bound: Date) => Prisma.Sql, key = "id"): MaintenancePhaseHandler {
+/** Table, clock and predicate are fixed by this module, never request input. A `guard` table keeps the rows of a
+ * Workspace whose owner is deleted: the selection carries the shared condition, and the owner lock statement runs
+ * after the selection and before the delete. The cursor still moves past the whole selected page. */
+function retained(table: string, clock: string, days: number, where: (bound: Date) => Prisma.Sql, key = "id", guard?: RetirementGuardTable): MaintenancePhaseHandler {
   return async (tx, page) => {
     const name = quoted(table), field = quoted(clock), id = quoted(key), batch = page.limit * ROWS_PER_PAGE, bound = before(page, days);
+    const owner = guard ? Prisma.sql`AND ${ownerNotDeleted(Prisma.raw(`"${table}"."workspaceId"`))}` : Prisma.empty;
     const all = await tx.$queryRaw<MaintenancePosition[]>(Prisma.sql`SELECT ${id} AS id, ${field} AS at FROM ${name} WHERE ${where(bound)}
-      AND ${field} <= (${bound}::timestamp) ${cursor(page, field, id)} ORDER BY ${field}, ${id} LIMIT ${batch + 1}`);
+      AND ${field} <= (${bound}::timestamp) ${owner} ${cursor(page, field, id)} ORDER BY ${field}, ${id} LIMIT ${batch + 1}`);
     const selected = all.slice(0, batch);
-    if (selected.length) await tx.$executeRaw(Prisma.sql`DELETE FROM ${name} WHERE ${id} IN (${Prisma.join(selected.map(row => Prisma.sql`${row.id}::uuid`))})`);
+    const ids = guard ? await retirableAfterOwnerLock(tx, guard, selected.map(row => row.id)) : selected.map(row => row.id);
+    if (ids.length) await tx.$executeRaw(Prisma.sql`DELETE FROM ${name} WHERE ${id} IN (${Prisma.join(ids.map(value => Prisma.sql`${value}::uuid`))})`);
     return outcome(selected, all, page, batch);
   };
 }
 
-/** Terminal only, and past the delivery's own expiry. */
-export const expireOutboundDeliveryPage = retained("OutboundDelivery", "expiresAt", EXECUTION_LEDGER_RETENTION_DAYS.outboundDeliveries, () => Prisma.sql`status IN ('completed','failed','cancelled')`);
+/** Terminal only, and past the delivery's own expiry. A closing Workspace's deliveries stay for its inventory. */
+export const expireOutboundDeliveryPage = retained("OutboundDelivery", "expiresAt", EXECUTION_LEDGER_RETENTION_DAYS.outboundDeliveries, () => Prisma.sql`status IN ('completed','failed','cancelled')`, "id", "OutboundDelivery");
 export const expireZoomWebhookJobPage = retained("ZoomWebhookJob", "availableAt", EXECUTION_LEDGER_RETENTION_DAYS.zoomJobs,
   bound => Prisma.sql`status IN ('completed','failed') AND "completedAt" <= (${bound}::timestamp)`);
 export const expireOperationReceiptPage = retained("OperationReceipt", "createdAt", EXECUTION_LEDGER_RETENTION_DAYS.operationReceipts, () => Prisma.sql`TRUE`);
@@ -63,8 +68,10 @@ export const expireCompletionCallbackPage = retained("CompletionCallback", "upda
 export const expireDeletedPersonAnalyticsPage = retained("ProgramAnalyticsEvent", "createdAt", 0,
   () => Prisma.sql`("actorUserId" IN (SELECT id FROM "User" WHERE "deletedAt" IS NOT NULL) OR "workspaceId" IN (SELECT id FROM "Workspace" WHERE status = 'closed'))`);
 export const expireProgramAnalyticsEventPage = retained("ProgramAnalyticsEvent", "createdAt", EXECUTION_LEDGER_RETENTION_DAYS.analyticsEvents, () => Prisma.sql`TRUE`);
+/** A closing Workspace's sessions stay for its inventory: `cleanupRetryAt IS NULL` does not say the source and
+ * thumbnail deletes completed. */
 export const expireUploadSessionPage = retained("UploadSession", "expiresAt", EXECUTION_LEDGER_RETENTION_DAYS.uploadSessions,
-  bound => Prisma.sql`status IN ('queued_for_ingest','aborted','expired','failed') AND "cleanupRetryAt" IS NULL AND "hardExpiresAt" <= (${bound}::timestamp)`);
+  bound => Prisma.sql`status IN ('queued_for_ingest','aborted','expired','failed') AND "cleanupRetryAt" IS NULL AND "hardExpiresAt" <= (${bound}::timestamp)`, "id", "UploadSession");
 export const expireSocialOAuthStatePage = retained("SocialOAuthState", "expiresAt", EXECUTION_LEDGER_RETENTION_DAYS.oauthStates, () => Prisma.sql`TRUE`);
 
 /** FK order is artifact, attempt, dispatch. An artifact proves who owned its

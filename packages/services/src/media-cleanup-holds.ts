@@ -7,6 +7,7 @@ import { MediaCleanupControlError, type MediaCleanupHold } from "./media-cleanup
 import { PROJECT_HELD_REVISIT_MS } from "./media-cleanup-contract";
 import { notificationBodyRetainUntil } from "./delivery-body-cleanup";
 import { tryDerivePeaksStorageKey } from "./clip-preview-storage";
+import { brandRowOwnerWorkspaceWhere } from "./brand-ownership";
 
 type Tx = Prisma.TransactionClient;
 /** Which kind of reference holds a row, and so how long until it is asked again.
@@ -23,6 +24,21 @@ async function projectHeld(tx: Tx, id: string) {
   return Boolean(project && !project.purgeStartedAt);
 }
 const byProject = (held: boolean): HoldKind | null => held ? "project" : null;
+/** A closed Workspace's rows hold nothing: its closure inventory deletes them only after every key they name is
+ * confirmed deleted, so the row stays the link to the key while the hold lets the delete run. */
+async function workspaceClosed(tx: Tx, id: string) {
+  return (await tx.workspace.findUnique({ where: { id }, select: { status: true } }))?.status === "closed";
+}
+/** A live VisualAsset or any BrandFont row holds its key, unless the row's owner Workspace is closed. The owner is
+ * the row's `workspaceId`, or for a user-owned row that user's personal Workspace (`brandRowOwnerWorkspaceWhere`),
+ * so a closed personal Workspace releases its owner's library the same way a team does. */
+async function libraryRowHolds(tx: Tx, key: string) {
+  const asset = await tx.visualAsset.findUnique({ where: { storageKey: key }, select: { deletedAt: true, userId: true, workspaceId: true } });
+  const row = asset?.deletedAt === null ? asset : await tx.brandFont.findUnique({ where: { storageKey: key }, select: { userId: true, workspaceId: true } });
+  if (!row) return false;
+  const owner = brandRowOwnerWorkspaceWhere({ userId: row.userId ?? null, workspaceId: row.workspaceId ?? null });
+  return !owner || !(await tx.workspace.findFirst({ where: { ...owner, status: "closed" }, select: { id: true } }));
+}
 const byOther = (held: boolean): HoldKind | null => held ? "other" : null;
 async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: Date): Promise<HoldKind | null> {
   const attempt = await tx.executionAttempt.findUniqueOrThrow({ where: { attemptToken: artifact.attemptToken }, select: { dispatch: { select: { subjectKind: true, subjectId: true } } } });
@@ -62,8 +78,15 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
       const job = await tx.thumbnailFrameOperation.findUnique({ where: { id }, select: { projectId: true } });
       return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
     }
-    case "native_validation": return byOther(Boolean(await tx.nativeValidationJob.findUnique({ where: { id }, select: { id: true } })));
-    case "outbound_probe": return byOther(Boolean(await tx.outboundProbe.findFirst({ where: { id, resultStorageKey: artifact.storageKey }, select: { id: true } })));
+    // The job or probe row holds its outputs while it exists, except in a closed Workspace (one status read each).
+    case "native_validation": {
+      const job = await tx.nativeValidationJob.findUnique({ where: { id }, select: { workspaceId: true } });
+      return byOther(Boolean(job && !await workspaceClosed(tx, job.workspaceId)));
+    }
+    case "outbound_probe": {
+      const probe = await tx.outboundProbe.findFirst({ where: { id, resultStorageKey: artifact.storageKey }, select: { workspaceId: true } });
+      return byOther(Boolean(probe && !await workspaceClosed(tx, probe.workspaceId)));
+    }
     case "outbound_delivery": return byOther(Boolean(await tx.outboundDelivery.findFirst({ where: { id, lastReceiptArtifactId: artifact.id, expiresAt: { gt: now } }, select: { id: true } })));
     case "social_publication": return byOther(await publicationObjectIsHeld(tx, artifact.storageKey));
     case "clip_selection_window": {const row=await tx.clipSelectionWindow.findFirst({where:{id,resultStorageKey:artifact.storageKey},select:{projectId:true}});return byProject(Boolean(row&&await projectHeld(tx,row.projectId)));}
@@ -79,7 +102,7 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
   const key = intent.objectKey;
   if(intent.projectId){const project=await tx.project.findUnique({where:{id:intent.projectId},select:{purgeStartedAt:true}});if(project?.purgeStartedAt)return null;}
   if (intent.cleanupClass === "generated_asset" || intent.cleanupClass === "thumbnail_asset") {
-    if (await tx.visualAsset.findUnique({ where: { storageKey: key }, select: { deletedAt: true } }).then(row => row?.deletedAt === null)) return "other";
+    if (await libraryRowHolds(tx, key)) return "other";
     // An unfinished generation job, not a Project, holds this object. Nothing wakes it.
     if (intent.cleanupClass === "generated_asset" && await generatedMediaObjectIsHeld(tx, key)) return "other";
   }
@@ -100,13 +123,12 @@ async function retiredReferenceHeld(tx: Tx, intent: Readonly<MediaCleanupObligat
  * Project-backed committed evidence is retained through its Project lifetime.
  * Private validation/probe evidence remains held until its owning row is purged. */
 export const mediaCleanupObjectRetainUntil: MediaCleanupHold = async (tx, intent, now) => {
-  if(await tx.visualAsset.findUnique({where:{storageKey:intent.objectKey},select:{deletedAt:true}}).then(row=>row?.deletedAt===null)||await tx.brandFont.findUnique({where:{storageKey:intent.objectKey},select:{id:true}}))return holdRevisitAt("other", now);
+  if (await libraryRowHolds(tx, intent.objectKey)) return holdRevisitAt("other", now);
   const artifact = await tx.executionArtifact.findUnique({ where: { storageKey: intent.objectKey }, include: { attempt: { select: { operationDeadlineAt: true } } } });
   if (artifact) {
     const until = new Date(Math.max(artifact.grantExpiresAt.getTime(), artifact.attempt.operationDeadlineAt.getTime()) + 120_000);
     if (until > now) return until;
-    if (await tx.visualAsset.findUnique({ where: { storageKey: intent.objectKey }, select: { deletedAt: true } }).then(row => row?.deletedAt === null) ||
-      await tx.brandFont.findUnique({ where: { storageKey: intent.objectKey }, select: { id: true } })) return holdRevisitAt("other", now);
+    if (await libraryRowHolds(tx, intent.objectKey)) return holdRevisitAt("other", now);
     const assigned = artifact.committedAt ? await assignedReferenceHeld(tx, artifact, now) : null;
     if (assigned) return holdRevisitAt(assigned, now);
   } else if (intent.cleanupClass === "assigned_artifact") {

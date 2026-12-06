@@ -41,6 +41,7 @@ import { createPublicationDriver } from "./publication-driver";
 import { createRenderRunDriver } from "./render-run-driver";
 import { createZoomRuleWakes, isZoomRuleWakeReference } from "@narriflow/services/zoom-rule-wakes";
 import { getWorkerMaintenanceRuntime } from "./maintenance-runtime";
+import { isMaintenanceRuntimeSubject } from "./maintenance-subjects";
 import { isAcquisitionCheck } from "@narriflow/services/modal-dispatch";
 
 async function nativeDomain(reference: ExecutionDispatchReference, bindings: ApiWorkerBindings) {
@@ -272,7 +273,7 @@ export function workflowDomainRegistry(bindings: ApiWorkerBindings): WorkflowHan
       const result = await createZoomRuleWakes({ database, register: deliverExecutionDispatches }).dispatch(reference);
       return { type: "complete", disposition: result.kind === "superseded" ? "superseded" : "terminal" };
     }
-    if (/^(?:mt1|rs2|pr1|pw1)\./.test(reference.subject.id)) return maintenancePage({ reference, wake: { type: "start" } });
+    if (isMaintenanceRuntimeSubject(reference.subject.id)) return maintenancePage({ reference, wake: { type: "start" } });
     if (isFinishingProducerReference(reference)) {
       const database = getPrismaClient();
       if (!database) throw Error("Finishing producer requires a database scope");

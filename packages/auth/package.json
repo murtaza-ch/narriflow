@@ -15,6 +15,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "bun test",
+    "clerk:replay-deletions": "bun scripts/replay-clerk-deletions.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {

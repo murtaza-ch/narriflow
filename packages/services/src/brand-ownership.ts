@@ -79,6 +79,30 @@ export function brandOwnerWhereFor(owner: BrandOwner): { workspaceId: string } |
   return owner.workspaceId ? { workspaceId: owner.workspaceId } : { userId: owner.userId! };
 }
 
+/**
+ * The rows a Workspace closure selects for an owner. The user branch also requires no Workspace, so a row that
+ * carries a Workspace (a template, which writes both columns) can never match a person.
+ */
+export function brandOwnerRowsWhere(
+  owner: BrandOwner,
+): { workspaceId: string } | { userId: string; workspaceId: null } {
+  return owner.workspaceId ? { workspaceId: owner.workspaceId } : { userId: owner.userId!, workspaceId: null };
+}
+
+/**
+ * The inverse of `brandOwnerForWorkspace`: the Workspace that owns a font, visual asset or profile row. A row with
+ * a `workspaceId` belongs to that Workspace; a user-owned row belongs to the user's personal Workspace
+ * (`personalOwnerUserId` is unique). Null for a row with no owner. The cleanup hold, the closure inventory and its
+ * completion check all use this pair, so a closed personal Workspace's rows are found the same way everywhere.
+ */
+export function brandRowOwnerWorkspaceWhere(row: {
+  userId: string | null;
+  workspaceId: string | null;
+}): { id: string } | { personalOwnerUserId: string } | null {
+  if (row.workspaceId) return { id: row.workspaceId };
+  return row.userId ? { personalOwnerUserId: row.userId } : null;
+}
+
 export function brandOwnerWhere(
   scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
 ) {

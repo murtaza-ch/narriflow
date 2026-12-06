@@ -1123,6 +1123,9 @@ model Workspace {
   status                 WorkspaceStatus @default(active)
   /// When the daily closure page set `closed`. Null for every other status.
   closedAt               DateTime?
+  /// When the closure inventory confirmed every key deleted, removed the rows that named them, listed every owner
+  /// prefix empty and saw the subscription set not to renew. Null until then. An erasure is done from this field.
+  closureCompletedAt     DateTime?
   timezone               String          @default("UTC")
   pricingTier            PricingTier     @default(free)
   defaultBrandTemplateId String?         @db.Uuid
@@ -1195,6 +1198,25 @@ model Workspace {
 
   @@index([ownerUserId])
   @@index([status, pricingTier])
+}
+
+/// Where a closed Workspace's owner-prefix listing stands (retention policy T5b). Each maintenance step lists one page,
+/// then moves this row forward under the Workspace row lock, so no step walks more than one page. Each daily run
+/// starts it again from the first page of the first prefix. Driver state keyed by the Workspace ID without a relation,
+/// like a dispatch's subject: a closed Workspace row is never deleted.
+model WorkspaceClosureListing {
+  workspaceId       String    @id @db.Uuid
+  /// The daily sweep the progress belongs to. A step of an older run finds another value and stops.
+  runCutoff         DateTime
+  /// The step number the run's next listing dispatch carries.
+  step              Int
+  /// False while walking the prefixes; true during the separate empty check of each prefix that follows.
+  checking          Boolean
+  prefixIndex       Int
+  continuationToken String?
+  /// False once the walk listed a key whose delete was already confirmed. That run cannot finish the Workspace.
+  clean             Boolean
+  updatedAt         DateTime  @updatedAt
 }
 
 /// One admitted content-suite call, counted against the Workspace's UTC

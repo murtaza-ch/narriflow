@@ -6,6 +6,7 @@ import { readServiceEnvironment } from "@narriflow/services/runtime-environment"
 import { createPrivateJsonStorage } from "@narriflow/services/private-json-storage";
 import { createClipSelectionStorage } from "@narriflow/services/clip-selection-storage";
 import { createProjectDeletionReceiptStorage } from "@narriflow/services/project-retention-storage";
+import { createClosureListingStorage } from "@narriflow/services/workspace-closure-storage";
 import { getProcessingUsage } from "@narriflow/services/processing-usage-runtime";
 import { uploadSessionService } from "@narriflow/services/upload-session.service";
 import { billingService } from "@narriflow/services/billing.service";
@@ -72,5 +73,6 @@ export async function getWorkerMaintenanceRuntime() {
     retention: { ...createProjectDeletionReceiptStorage(config),
       releaseUsage: async (tx, projectId) => { await getProcessingUsage().release(tx, { projectId, reason: "project_retention_purged" }); },
     },
+    closure: { listing: createClosureListingStorage(config) },
   });
 }

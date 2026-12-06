@@ -17,6 +17,9 @@ export const MEDIA_CLEANUP_ORIGINS = [
   "outbound_delivery",
   "project_retention",
   "native_validation_input",
+  // A closed Workspace's inventory: a key its rows name that no producer admitted, or a key found under its owner
+  // prefixes (`workspace-closure-inventory.ts`).
+  "workspace_closure",
 ] as const;
 export type MediaCleanupOrigin = (typeof MEDIA_CLEANUP_ORIGINS)[number];
 
@@ -40,6 +43,8 @@ export const MEDIA_CLEANUP_CLASSES = [
   "assigned_artifact",
   "notification_body",
   "retention_receipt",
+  // A library file, a Workspace avatar, uploaded audio, or an object found by listing a closed owner's prefix.
+  "owner_object",
 ] as const;
 export type MediaCleanupClass = (typeof MEDIA_CLEANUP_CLASSES)[number];
 

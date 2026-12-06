@@ -62,7 +62,7 @@ describe("hold kinds", () => {
   });
 
   test("validation, probe and library holds keep the one-day check", async () => {
-    const validation = assignedTx("native_validation", { nativeValidationJob: { findUnique: async () => ({ id: OTHER_ID }) } });
+    const validation = assignedTx("native_validation", { nativeValidationJob: { findUnique: async () => ({ workspaceId: OTHER_ID }) }, workspace: { findUnique: async () => ({ status: "active" }) } });
     expect(await mediaCleanupObjectRetainUntil(validation, intent(), now)).toEqual(new Date(now.getTime() + DAY));
     const library = assignedTx("ingest_job", { visualAsset: { findUnique: async () => ({ deletedAt: null }) } });
     expect(await mediaCleanupObjectRetainUntil(library, intent(), now)).toEqual(new Date(now.getTime() + DAY));
