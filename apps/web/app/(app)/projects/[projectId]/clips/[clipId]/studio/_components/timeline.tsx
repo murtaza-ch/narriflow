@@ -2802,7 +2802,8 @@ export function Timeline() {
               ref={hoverLineRef}
               position="absolute"
               top="0"
-              bottom="0"
+              // Only in the ruler band, above the first lane: it marks the time without crossing the tracks.
+              style={{ height: `${RULER_HEIGHT}px` }}
               left="0"
               w="1px"
               bg="studio.fg/25"
