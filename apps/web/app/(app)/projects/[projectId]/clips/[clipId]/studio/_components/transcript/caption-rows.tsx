@@ -105,7 +105,7 @@ export const CaptionRow = memo(function CaptionRow({
         <Flex align="center" gap="6px" h="24px">
           <Text
             as="span"
-            fontSize="12px"
+            fontSize="10.5px"
             color={active ? "studio.accentFg" : "studio.fgSubtle"}
             fontVariantNumeric="tabular-nums"
             whiteSpace="nowrap"
