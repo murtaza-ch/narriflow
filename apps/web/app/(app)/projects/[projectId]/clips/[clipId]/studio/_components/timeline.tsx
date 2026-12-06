@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import {
   editedToSource,
+  sourceToEdited,
   sourceRangeToEdited,
   brollQueryForClip,
   planBrollCutaways,
@@ -1235,6 +1236,8 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
 const TRIM_COMMIT_EPSILON_SEC = 0.05;
 const TRIM_GRIP_WIDTH = 14;
 const TRIM_DRAG_THRESHOLD_PX = 4;
+/** Half the time bubble plus the strip gutter the track rail leaves visible. */
+const TRIM_BUBBLE_MIN_LEFT_PX = 20;
 
 /** A ruler position as OpusClip writes it on a dragged edge: `01:04.0`; before 0:00 it is signed. */
 function formatEdgeTime(sec: number): string {
@@ -1267,7 +1270,24 @@ function GripBars() {
 }
 
 const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: number; pxPerSec: number }) {
-  const { clipInfo, clipStartSec, clipEndSec, commitTrim, trimHandlesDisabled, reads } = useStudio("clipInfo", "clipStartSec", "clipEndSec", "commitTrim", "trimHandlesDisabled", "reads");
+  const { clipInfo, clipStartSec, clipEndSec, commitTrim, trimHandlesDisabled, reads, editedTimeMap, baseEditedToComposite, compositeToBaseEdited } = useStudio("clipInfo", "clipStartSec", "clipEndSec", "commitTrim", "trimHandlesDisabled", "reads", "editedTimeMap", "baseEditedToComposite", "compositeToBaseEdited");
+  // The track shows edited time with cuts closed and scenes inserted, so a source edge is placed (and the
+  // pointer read) through the edit map; beyond the clip's ends the footage is uncut and maps one to one.
+  const trackSec = width / pxPerSec;
+  const sourceToTrackSec = useCallback(
+    (sec: number, drag: TrimDragState) =>
+      sec < drag.grabStartSec ? sec - drag.grabStartSec
+        : sec > drag.grabEndSec ? trackSec + (sec - drag.grabEndSec)
+          : baseEditedToComposite(sourceToEdited(editedTimeMap, sec)),
+    [baseEditedToComposite, editedTimeMap, trackSec],
+  );
+  const trackToSourceSec = useCallback(
+    (sec: number, drag: TrimDragState) =>
+      sec <= 0 ? drag.grabStartSec + sec
+        : sec >= trackSec ? drag.grabEndSec + (sec - trackSec)
+          : editedToSource(editedTimeMap, compositeToBaseEdited(sec)),
+    [compositeToBaseEdited, editedTimeMap, trackSec],
+  );
   // Stable between renders: the pointer handler's deps must not churn with clipInfo.
   const trimClip = useMemo(
     () => ({ wholeSource: clipInfo.wholeSource, sourceEdgeSec: clipInfo.sourceEdgeSec }),
@@ -1295,21 +1315,22 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
       bubble.style.display = "none";
       return;
     }
-    const offsetPx = (drag.candidateSec - (drag.side === "start" ? drag.grabStartSec : drag.grabEndSec)) * pxPerSec;
-    const edgePx = drag.side === "start" ? offsetPx : width + offsetPx;
+    const edgePx = sourceToTrackSec(drag.candidateSec, drag) * pxPerSec;
+    const restPx = drag.side === "start" ? 0 : width;
     frame.classList.add("trimming");
-    if (drag.side === "start") frame.style.left = `${offsetPx}px`;
-    else frame.style.right = `${-offsetPx}px`;
+    if (drag.side === "start") frame.style.left = `${edgePx}px`;
+    else frame.style.right = `${width - edgePx}px`;
     // Trimming in dims the footage leaving the clip; extending out shows the new span as a dashed box.
-    const trimsIn = drag.side === "start" ? offsetPx > 0 : offsetPx < 0;
-    change.style.display = Math.abs(offsetPx) < 1 ? "none" : "block";
-    change.style.left = `${Math.min(edgePx, drag.side === "start" ? 0 : width)}px`;
-    change.style.width = `${Math.abs(offsetPx)}px`;
+    const trimsIn = drag.side === "start" ? edgePx > restPx : edgePx < restPx;
+    change.style.display = Math.abs(edgePx - restPx) < 1 ? "none" : "block";
+    change.style.left = `${Math.min(edgePx, restPx)}px`;
+    change.style.width = `${Math.abs(edgePx - restPx)}px`;
     change.dataset.kind = trimsIn ? "trim" : "extend";
     bubble.style.display = "block";
-    bubble.style.left = `${edgePx}px`;
+    // An extension past the start runs under the track rail; the time bubble stays in view.
+    bubble.style.left = `${Math.max(edgePx, TRIM_BUBBLE_MIN_LEFT_PX)}px`;
     bubble.textContent = formatEdgeTime(drag.candidateSec);
-  }, [pxPerSec, width]);
+  }, [pxPerSec, width, sourceToTrackSec]);
 
   // Warm the full-project transcript on grab (not on hover/mount): it is session-cached
   // (trim-transcript-cache.ts), so a second grab in the same tab is instant.
@@ -1355,18 +1376,18 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
       if (!drag.moved && Math.abs(e.clientX - drag.startClientX) < TRIM_DRAG_THRESHOLD_PX) return;
       drag.moved = true;
       gripDraggedRef.current = true;
-      const deltaSec = (e.clientX - drag.startClientX) / pxPerSec;
+      const pointerTrackSec = (drag.side === "start" ? 0 : trackSec) + (e.clientX - drag.startClientX) / pxPerSec;
       const transcript = transcriptRef.current;
       const sourceCeilingSec = trimSourceCeilingSec(trimClip, transcript ? transcript.sourceDurationSec : Number.POSITIVE_INFINITY);
 
       drag.candidateSec = resolveTrimPosition({
         side: drag.side, startSec: drag.grabStartSec, endSec: drag.grabEndSec,
-        candidateSec: (drag.side === "start" ? drag.grabStartSec : drag.grabEndSec) + deltaSec,
+        candidateSec: trackToSourceSec(pointerTrackSec, drag),
         sourceDurationSec: sourceCeilingSec, wholeSource: clipInfo.wholeSource, words: transcript?.words,
       });
       paint(drag);
     },
-    [pxPerSec, paint, clipInfo.wholeSource, trimClip],
+    [pxPerSec, paint, clipInfo.wholeSource, trimClip, trackSec, trackToSourceSec],
   );
 
   const endDrag = useCallback(() => {
@@ -1533,7 +1554,7 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
       <Box
         ref={bubbleRef}
         position="absolute"
-        top="-26px"
+        top="-24px"
         transform="translateX(-50%)"
         whiteSpace="nowrap"
         px="6px"
@@ -1731,6 +1752,7 @@ const SceneLaneBlock = memo(function SceneLaneBlock({
         _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "2px" }}
         onKeyDown={(event) => {
           if ((event.target as Element).closest("[data-scene-trim]")) return;
+          if (event.altKey || event.ctrlKey || event.metaKey) return;
           if (event.key === "Enter") {
             event.preventDefault();
             event.stopPropagation();
@@ -1790,6 +1812,7 @@ const SceneLaneBlock = memo(function SceneLaneBlock({
             _focusVisible={{ opacity: 1, outline: "2px solid", outlineColor: "studio.ring" }}
             onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+              if (event.altKey || event.ctrlKey || event.metaKey) return;
               event.preventDefault();
               event.stopPropagation();
               const { min, max } = sceneDurationRange(scene.content);
@@ -2422,7 +2445,7 @@ export function Timeline() {
       if (!event.ctrlKey) return;
       event.preventDefault();
       // Mid-drag the scale stays put, so the dragged edge keeps its place under the pointer.
-      if (event.target instanceof Element && event.target.closest(".trimming, .dragging")) return;
+      if (strip.querySelector(".trimming, .dragging")) return;
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientHeight : 1);
       const next = zoomForWheel(timelineZoom, delta);
       if (next === timelineZoom) return;
@@ -2508,12 +2531,13 @@ export function Timeline() {
     }),
     [cancelScrub, endScrub, flushScrub, isPlaying, togglePlay],
   );
-  // A scrub still running when the timeline unmounts leaves no frame behind.
+  // A scrub still running when the timeline hides or unmounts leaves no frame behind and no stuck scrub.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hiding the timeline unmounts the ruler mid-scrub.
   useEffect(() => () => {
     const frame = scrubRef.current?.frame;
     if (frame != null) cancelAnimationFrame(frame);
     scrubRef.current = null;
-  }, []);
+  }, [showTimeline]);
 
   const cyclePlaybackRate = useCallback(() => {
     const rates: readonly number[] = [1, 1.25, 1.5, 2, 0.5, 0.75];
@@ -3005,7 +3029,6 @@ export function Timeline() {
                 style={{ width: `${totalWidth}px`, height: `${SCENE_TRACK_HEIGHT}px` }}
                 bg="studio.subtle"
                 borderRadius="8px"
-                overflow="hidden"
                 onClick={handleStripClick}
               >
                 {sceneBlocks.map((scene) => (

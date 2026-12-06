@@ -1,4 +1,4 @@
-import type { SceneBlock } from "@narriflow/validators";
+import { SCENE_BLOCK_MAX_DURATION_SEC, type SceneBlock } from "@narriflow/validators";
 
 type SceneWriteCapabilities = Readonly<{ cards: boolean; images: boolean; videos: boolean; templates: boolean }>;
 type ScenePlacement = Pick<SceneBlock, "id" | "anchorSec" | "durationSec">;
@@ -11,10 +11,10 @@ export function canWriteSceneBlock(scene: Pick<SceneBlock, "content" | "template
   return kind === "image" ? capabilities.images : capabilities.videos;
 }
 
-/** The lengths a scene can take: a video scene up to its source span, a card or image 1–30 seconds. */
+/** The lengths a scene can take: a video scene up to its source span (and the scene cap), a card or image 1–30 seconds. */
 export function sceneDurationRange(content: SceneBlock["content"]): { min: number; max: number } {
   return content.kind === "video"
-    ? { min: 0.1, max: content.sourceEndSec - content.sourceStartSec }
+    ? { min: 0.1, max: Math.min(SCENE_BLOCK_MAX_DURATION_SEC, content.sourceEndSec - content.sourceStartSec) }
     : { min: 1, max: 30 };
 }
 

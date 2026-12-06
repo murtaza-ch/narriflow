@@ -113,11 +113,14 @@ export function sceneDurationIssue(content: z.infer<typeof sceneContentSchema>, 
     : null;
 }
 
+/** The longest a scene block may run. */
+export const SCENE_BLOCK_MAX_DURATION_SEC = 120;
+
 export const sceneBlockSchema = z.strictObject({
   schemaVersion: z.literal(1),
   id: z.string().uuid(),
   anchorSec: boundedTimeSchema,
-  durationSec: z.number().finite().min(0.1).max(120),
+  durationSec: z.number().finite().min(0.1).max(SCENE_BLOCK_MAX_DURATION_SEC),
   content: sceneContentSchema,
   motion: sceneMotionSchema,
   templateSnapshot: sceneTemplateSnapshotSchema,
