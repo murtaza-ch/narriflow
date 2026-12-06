@@ -1218,9 +1218,6 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       top="0"
       bottom="0"
       w="1px"
-      bg="studio.accent"
-      // A dark keyline keeps the hairline readable over light frames and the waveform.
-      boxShadow="0 0 0 1px rgba(8, 8, 8, 0.45)"
       style={{
         left: 0,
         transform: `translate3d(${timeToX(Math.min(duration, Math.max(0, playbackClock.getSnapshot())))}px, 0, 0)`,
@@ -1267,6 +1264,18 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
         data-playhead-grab
         aria-hidden="true"
         {...scrub}
+      />
+      {/* The line starts under the thumb, so nothing pokes out above it. A dark keyline keeps the
+          hairline readable over light frames and the waveform. */}
+      <Box
+        position="absolute"
+        top="21px"
+        bottom="0"
+        left="0"
+        w="1px"
+        bg="studio.accent"
+        boxShadow="0 0 0 1px rgba(8, 8, 8, 0.45)"
+        pointerEvents="none"
       />
       {/* The thumb: a slim upright white pill in the ruler, ringed in canvas and a soft accent. */}
       <Box
