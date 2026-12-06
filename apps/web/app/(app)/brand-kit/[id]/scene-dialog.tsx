@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Box, Flex, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
-import { Check, Plus, Trash2 } from "lucide-react";
+import { Check, Gem, Plus, Trash2 } from "lucide-react";
 import type { SceneTemplateDefinition, SceneTemplateRole } from "@narriflow/validators";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Checkbox } from "@narriflow/ui/components/checkbox";
@@ -17,8 +17,10 @@ import { Switch } from "@narriflow/ui/components/switch";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
-import type { UpgradePrompt } from "../../_components/upgrade";
-import { useBrandApi, useIntent } from "../_components/brand-api";
+import { useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
+import { pickableAssets } from "@/lib/brand-uploads";
+import type { UploadLock } from "../_components/upload-lock";
+import { isKitLockedFailure, useBrandApi, useIntent } from "../_components/brand-api";
 import { SWATCH_RING, type BrandColors } from "../_components/brand-kit-ui";
 import {
   SCENE_MEDIA_ACCEPT,
@@ -32,6 +34,7 @@ import {
   sceneDraftReady,
   sceneDurationRange,
   pickedSceneAsset,
+  reportSceneFailure,
   sceneAssetProblem,
   sceneDefaultUpdate,
   sceneFailureMessage,
@@ -68,6 +71,8 @@ export interface SceneDialogContext {
   canManageDefaults: boolean;
   /** Why the plan can't set defaults, with the upgrade that can. */
   defaultsNotice: { message: string; upgrade: UpgradePrompt } | null;
+  /** Set when the plan has no upload entitlement: uploaded files leave the picker and Upload opens the upgrade. */
+  uploadLock?: UploadLock | null;
 }
 
 const KIND_ITEMS = [
@@ -133,7 +138,7 @@ export function SceneDialog({ target, context, onClosed }: { target: SceneDialog
       setOpen(false);
       await invalidate();
     },
-    onError: (error) => toaster.create({ type: "error", title: "Scene not saved", description: sceneFailureMessage(error) }),
+    onError: (error) => reportSceneFailure(error, "Scene not saved", () => void invalidate()),
   });
 
   async function choose(scene: StudioScene) {
@@ -144,7 +149,7 @@ export function SceneDialog({ target, context, onClosed }: { target: SceneDialog
       setOpen(false);
       await invalidate();
     } catch (error) {
-      toaster.create({ type: "error", title: "Couldn't change the scene", description: sceneFailureMessage(error) });
+      reportSceneFailure(error, "Couldn't change the scene", () => void invalidate());
     } finally {
       setBusyChoice(null);
     }
@@ -407,7 +412,10 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
     shownKind.current = kind;
     choices.choose();
   }
-  const assets = context.assets.filter((asset) => asset.kind === kind && !asset.missing);
+  const lock = context.uploadLock ?? null;
+  const { openUpgrade } = useUpgrade();
+  // Uploads leave the picker without the entitlement; the file the scene already shows stays so it keeps showing.
+  const assets = pickableAssets(context.assets.filter((asset) => asset.kind === kind && !asset.missing), lock === null, selectedId ? [selectedId] : []);
   const word = kind === "image" ? "image" : "video";
 
   useEffect(() => () => stop.current?.abort(), []);
@@ -449,7 +457,8 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
       setAwaiting({ id: validated.assetId, choice });
       await invalidate();
     } catch (error) {
-      if (!controller.signal.aborted) setProblem(sceneFailureMessage(error, "The file could not be added."));
+      if (isKitLockedFailure(error)) reportSceneFailure(error, "The file could not be added.", () => void invalidate());
+      else if (!controller.signal.aborted) setProblem(sceneFailureMessage(error, "The file could not be added."));
     } finally {
       if (!controller.signal.aborted) setUpload(null);
     }
@@ -480,6 +489,36 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
   return (
     <Stack gap="2">
       <Grid templateColumns="repeat(auto-fill, minmax(72px, 1fr))" gap="2.5">
+        {lock ? (
+          lock.upgrade ? (
+            <chakra.button
+              type="button"
+              aria-label={`Upload ${kind === "image" ? "an image" : "a video"} (plan upgrade needed)`}
+              aria-haspopup="dialog"
+              onClick={() => openUpgrade(lock.upgrade!)}
+              display="flex"
+              flexDirection="column"
+              alignItems="center"
+              justifyContent="center"
+              gap="1"
+              aspectRatio={9 / 16}
+              borderRadius="l2"
+              bg="bg.soft"
+              color="fg.muted"
+              fontSize="12px"
+              fontWeight="500"
+              cursor="pointer"
+              transition="background 120ms ease"
+              _hover={{ bg: "bg.softHover" }}
+              _focusVisible={{ outline: "2px solid", outlineColor: "accent.solid", outlineOffset: "2px" }}
+            >
+              <Box color="upgrade.fg" display="inline-flex">
+                <Gem size={16} aria-hidden />
+              </Box>
+              Upload
+            </chakra.button>
+          ) : null
+        ) : (
         <chakra.label
           aria-label={`Upload ${kind === "image" ? "an image" : "a video"}`}
           position="relative"
@@ -515,6 +554,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
             }}
           />
         </chakra.label>
+        )}
         {assets.map((asset) => {
           const selected = asset.id === selectedId;
           return (
@@ -575,6 +615,8 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
         <Text fontSize="13px" color="danger.fg" role="alert">
           {problem}
         </Text>
+      ) : lock && assets.length === 0 ? (
+        <PlanLimitNotice message={lock.message} upgrade={lock.upgrade} />
       ) : assets.length === 0 && !upload ? (
         <Text fontSize="12.5px" color="fg.muted">
           {kind === "image" ? "PNG, JPEG or WebP." : "MP4 or MOV. A scene plays up to its first 30 s."} The {word} is checked before it can be used.

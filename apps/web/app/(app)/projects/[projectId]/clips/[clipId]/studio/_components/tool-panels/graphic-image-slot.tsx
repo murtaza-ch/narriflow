@@ -12,12 +12,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Box, Button, Flex, Text, chakra } from "@chakra-ui/react";
 import { brandMutations, brandQueries } from "@narriflow/api-client/brand";
-import type { GraphicFieldSpec, VisualAssetReference } from "@narriflow/validators";
+import { PLAN_CATALOG, type GraphicFieldSpec, type VisualAssetReference } from "@narriflow/validators";
 import { ImageIcon, Trash2, Upload } from "lucide-react";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { useApiRuntime } from "@/app/_components/api-provider";
 import { awaitValidatedAsset, SCENE_MEDIA_ACCEPT, sceneFailureMessage, uploadSceneMedia } from "@/app/(app)/brand-kit/_components/scene-media";
+import { useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "../studio-shell";
+import { StudioLockGem } from "../studio-lock-gem";
 import { useAudioApi } from "./audio-library";
 import { softButtonProps } from "./panel-ui";
 
@@ -35,7 +37,10 @@ export interface GraphicImageSlotProps {
 export function GraphicImageSlot({ label, shape, initials, value, onChange }: GraphicImageSlotProps) {
   const api = useAudioApi();
   const { queryClient } = useApiRuntime();
-  const { visualAssets, registerVisualAsset } = useStudio("visualAssets", "registerVisualAsset");
+  const { visualAssets, registerVisualAsset, upgradePrompts } = useStudio("visualAssets", "registerVisualAsset", "upgradePrompts");
+  const { openUpgrade } = useUpgrade();
+  // Without the upload entitlement a new picture can't be added; the one in the slot keeps drawing, and can be removed.
+  const uploadLock = upgradePrompts.uploads;
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const input = useRef<HTMLInputElement>(null);
   const stop = useRef<AbortController | null>(null);
@@ -59,7 +64,7 @@ export function GraphicImageSlot({ label, shape, initials, value, onChange }: Gr
       const library = await queryClient.fetchQuery({ ...queries.visualAssets(), staleTime: 0 });
       const row = library.assets.find((asset) => asset.id === validated.assetId);
       if (controller.signal.aborted) return;
-      if (row) registerVisualAsset({ id: row.id, title: row.title, kind: row.kind, fingerprint: row.fingerprint, durationSec: row.durationSec, accessUrl: row.accessUrl, missing: row.accessUrl === null, insertable: true });
+      if (row) registerVisualAsset({ id: row.id, title: row.title, kind: row.kind, fingerprint: row.fingerprint, durationSec: row.durationSec, accessUrl: row.accessUrl, missing: row.accessUrl === null, insertable: true, provenance: row.provenance });
       onChange({ kind: "visual_asset", id: validated.assetId, fingerprint: validated.fingerprint });
       setPhase({ kind: "idle" });
     } catch (error) {
@@ -82,10 +87,18 @@ export function GraphicImageSlot({ label, shape, initials, value, onChange }: Gr
               <Trash2 size={14} />
             </Button>
           ) : null}
-          <Button size="sm" h="32px" fontSize="13px" {...softButtonProps} disabled={busy || !api} onClick={() => input.current?.click()}>
-            <Upload size={14} />
-            {value ? "Replace" : "Upload"}
-          </Button>
+          {uploadLock?.tier ? (
+            <Button size="sm" h="32px" fontSize="13px" {...softButtonProps} aria-haspopup="dialog" aria-label={`${value ? "Replace" : "Upload"} ${label} (plan upgrade needed)`} onClick={() => openUpgrade(uploadLock)}>
+              <Upload size={14} />
+              {value ? "Replace" : "Upload"}
+              <StudioLockGem tier={uploadLock.tier} />
+            </Button>
+          ) : (
+            <Button size="sm" h="32px" fontSize="13px" {...softButtonProps} disabled={busy || !api} onClick={() => input.current?.click()}>
+              <Upload size={14} />
+              {value ? "Replace" : "Upload"}
+            </Button>
+          )}
         </Flex>
         <input
           ref={input}
@@ -114,7 +127,7 @@ export function GraphicImageSlot({ label, shape, initials, value, onChange }: Gr
         </Text>
       ) : (
         <Text mt="1.5" fontSize="12px" color="studio.fgSubtle">
-          PNG, JPEG or WebP.
+          {uploadLock?.tier ? `Uploading images needs ${PLAN_CATALOG[uploadLock.tier].name}.` : "PNG, JPEG or WebP."}
         </Text>
       )}
     </Box>

@@ -26,7 +26,9 @@ import {
 } from "@narriflow/validators";
 import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { captionSceneCapabilities, sceneLocked } from "@narriflow/caption-scene";
+import type { UpgradePrompt } from "@/app/(app)/_components/upgrade";
 import type { BrandFontChoice } from "@/app/(app)/brand-kit/_components/brand-fonts";
+import { type BrowserRequestFailure, upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { CaptionEmphasisChange } from "../studio-shell";
 
 // Pure decisions behind the Captions panel's Customize tab (spec section 7):
@@ -595,4 +597,17 @@ export function sceneShadowPatch(preset: CaptionPreset, layout: Pick<CaptionCust
   if (state !== "template") return { sceneShadow: state };
   const origin = captionLookOrigin(preset)?.preset;
   return { sceneShadow: undefined, ...(origin && captionEffectSwatch(layout, "shadowColor") ? { shadowColor: origin.shadowColor } : {}) };
+}
+
+/**
+ * What "Apply to all clips" says when the server refuses. A plan refusal (an uploaded caption font another clip
+ * would newly select, on a plan without uploads) opens the upgrade it names and says why nothing changed; any other
+ * failure keeps the generic retry.
+ */
+export function applyAllFailureNotice(failure: BrowserRequestFailure): { upgrade: UpgradePrompt | null; title: string; description: string } {
+  const upgrade = upgradePromptFromFailure(failure);
+  if (upgrade) {
+    return { upgrade, title: "Your plan can't apply this to every clip", description: `${upgrade.headline} No other clip was changed.` };
+  }
+  return { upgrade: null, title: "Couldn't apply to all clips", description: "The caption style wasn't applied. Try again." };
 }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CAPTION_DYNAMIC_STYLES, applyEditorAction, editorDocumentSchema, DEFAULT_CAPTION_PRESET, studioEditsSchema, EDITOR_DOCUMENT_VERSION } from "@narriflow/validators";
 import type { CaptionBlock, CaptionWordRole } from "@narriflow/validators";
 import {
+  applyAllFailureNotice,
   captionPanelColors,
   captionEmphasisChanges,
   captionEmphasisFits,
@@ -128,5 +129,22 @@ describe("captionEmphasisChanges", () => {
     expect(captionEmphasisFits(full, captionEmphasisChanges(heroThird, { kind: "hero", index: 0 }))).toBe(false);
     expect(captionEmphasisFits(full, captionEmphasisChanges(heroThird, { kind: "auto" }))).toBe(true);
     expect(captionEmphasisFits({}, captionEmphasisChanges(heroThird, { kind: "none" }))).toBe(true);
+  });
+});
+
+describe("Apply to all clips refusals", () => {
+  test("an uploads refusal opens the upgrade it names and says nothing changed", () => {
+    const notice = applyAllFailureNotice({
+      error: "plan_feature_required",
+      message: "Custom fonts and uploads need the Pro plan.",
+      details: { currentTier: "creator", requiredTier: "pro", feature: "brand.customFonts" },
+    });
+    expect(notice.upgrade).toMatchObject({ tier: "pro", headline: "Custom fonts and uploads need the Pro plan." });
+    expect(notice.description).toContain("No other clip was changed.");
+  });
+
+  test("any other failure keeps the generic retry and opens nothing", () => {
+    expect(applyAllFailureNotice({})).toEqual({ upgrade: null, title: "Couldn't apply to all clips", description: "The caption style wasn't applied. Try again." });
+    expect(applyAllFailureNotice({ error: "temporarily_unavailable" }).upgrade).toBeNull();
   });
 });

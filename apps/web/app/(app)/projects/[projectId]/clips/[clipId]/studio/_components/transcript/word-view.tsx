@@ -17,6 +17,7 @@ import {
   type SelectionEndpoint,
   type UtteranceWordSource,
 } from "../transcript-selection";
+import { pickableFonts } from "@/lib/brand-uploads";
 import { sceneTextContent } from "../scene-fonts";
 import { censorMarkersByWordId } from "../auto-censor-review-model";
 import { transcriptHighlight } from "../transcript-highlight";
@@ -349,12 +350,12 @@ export function WordView({ scrollRef }: { scrollRef: RefObject<HTMLDivElement | 
       schemaVersion: 1,
       anchorSec,
       durationSec: 3,
-      content: sceneTextContent("New chapter", sceneFonts),
+      content: sceneTextContent("New chapter", pickableFonts(sceneFonts, upgradePrompts.uploads === null)),
       motion: { entrance: "fade", exit: "fade", durationSec: 0.5 },
       templateSnapshot: null,
     });
     dismissSelection();
-  }, [baseEditedToComposite, dismissSelection, editedTimeMap, insertSceneBlock, sceneFonts, sceneWriteCapabilities.cards]);
+  }, [baseEditedToComposite, dismissSelection, editedTimeMap, insertSceneBlock, sceneFonts, sceneWriteCapabilities.cards, upgradePrompts.uploads]);
 
   // ─── Create clip from selection (Vizard-parity Phase B step 14) ─────────
   //

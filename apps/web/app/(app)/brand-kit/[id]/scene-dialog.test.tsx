@@ -67,6 +67,38 @@ describe("the scene editor", () => {
     expect(html).toContain('src="https://assets.test/sting.png"');
   });
 
+  describe("on a plan without the upload entitlement", () => {
+    const uploaded = { ...image, id: "33333333-3333-4333-8333-333333333333", title: "My photo", provenance: "uploaded" };
+    const generated = { ...image, id: "55555555-5555-4555-8555-555555555555", title: "AI frame", provenance: "generated" };
+    const uploadLock = { message: "Uploads are on Pro.", upgrade: { tier: "pro" as const, headline: "Upgrade to upload images and video" } };
+    const imageDraft = (media: ReturnType<typeof mediaContent> | null) => ({ name: "Intro", role: "intro" as const, durationSec: 3, makeDefault: true, kind: "image" as const, text: textContent(colors, null), media });
+
+    test("a new pick leaves uploads out, keeps generated images, and Upload opens the upgrade instead of a file picker", () => {
+      const html = render({ draft: imageDraft(null), context: context({ assets: [uploaded, generated], uploadLock }) });
+      expect(html).not.toContain('aria-label="Use My photo"');
+      expect(html).toContain('aria-label="Use AI frame"');
+      expect(html).toContain('aria-label="Upload an image (plan upgrade needed)"');
+      expect(html).not.toContain('type="file"');
+    });
+
+    test("the upload the scene already shows stays in the picker and keeps displaying", () => {
+      const html = render({ draft: imageDraft(mediaContent(uploaded, "#000000")), context: context({ assets: [uploaded, generated], uploadLock }) });
+      expect(html).toContain('aria-label="Use My photo"');
+      expect(html).toContain('aria-pressed="true"');
+    });
+
+    test("with nothing left to pick the plan's own message says why", () => {
+      const html = render({ draft: imageDraft(null), context: context({ assets: [uploaded], uploadLock }) });
+      expect(html).toContain("Uploads are on Pro.");
+    });
+
+    test("with the entitlement the picker offers every file and a real upload", () => {
+      const html = render({ draft: imageDraft(null), context: context({ assets: [uploaded, generated] }) });
+      expect(html).toContain('aria-label="Use My photo"');
+      expect(html).toContain('type="file"');
+    });
+  });
+
   test("Image with nothing picked asks for one; a video scene plays its first seconds with its sound kept", () => {
     expect(render({ draft: { name: "Intro", role: "intro", durationSec: 3, makeDefault: true, kind: "image", text: textContent(colors, null), media: null } })).toContain("Pick or upload an image");
     const html = render({ draft: { name: "Outro", role: "outro", durationSec: 5, makeDefault: false, kind: "video", text: textContent(colors, null), media: mediaContent(video, "#000000") } });

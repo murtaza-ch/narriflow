@@ -7,11 +7,10 @@ import { describeApiFailure } from "@narriflow/api-client";
 import type { BrandLogo, BrandVisualIdentity } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
 import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
-import { toaster } from "@narriflow/ui/components/toaster";
 import { contrastRatio } from "@/lib/color-contrast";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
-import { failureMessage, useBrandApi } from "./brand-api";
+import { notifyBrandFailure, useBrandApi } from "./brand-api";
 import { Panel, type BrandColors } from "./brand-kit-ui";
 import { BrandColorPreview, BrandColorTiles, EMPTY_VOICE, VoiceFields, type VoiceDraft } from "./profile-fields";
 import { ProfileWriteQueue, type IdentityChange, type ProfilePatch, type SaveStatus } from "./profile-write-queue";
@@ -88,7 +87,7 @@ export function ProfileEditorProvider({
           onFailure: (error) => {
             // Changed elsewhere: load the latest revision so the next save can succeed.
             if (describeApiFailure(error).kind === "conflict") void latest.current.invalidate();
-            toaster.create({ type: "error", title: "Could not save the brand", description: failureMessage(error) });
+            notifyBrandFailure(error, "Could not save the brand", () => void latest.current.invalidate());
           },
         },
       ),

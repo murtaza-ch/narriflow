@@ -12,7 +12,8 @@ import { captionCueWordsAt } from "../caption-cue-at";
 import { CAPTION_SAMPLE_LOOP_SEC, CAPTION_SAMPLE_WORDS, captionSampleBlockCue } from "../../../../../../../_shared/caption-sample-cue";
 import { SceneSample } from "../../../../../../../_shared/caption-preset-preview";
 import { createClipsClient, invalidateAfterClipChange } from "@narriflow/api-client/clips";
-import { requireStudioApi } from "../studio-api";
+import { apiFailureBody, requireStudioApi } from "../studio-api";
+import { useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudioApi } from "../use-studio-api";
 import { studioCaptionOmissionNote } from "@/lib/caption-omissions";
 import { PANEL_SCROLL_ATTRIBUTE, captionsPanelTab, revealPanelSection } from "../tool-target";
@@ -21,7 +22,7 @@ import { PresetCard } from "./preset-card";
 import { StudioCaptionOmissionNote } from "./caption-omission-note";
 import { CustomizeControls, CustomizeHeader } from "./caption-customize";
 import { useLiveCaptionLayer } from "../live-caption-layer";
-import { captionSelectedPresetId } from "./captions-panel-model";
+import { applyAllFailureNotice, captionSelectedPresetId } from "./captions-panel-model";
 
 // ─── Live cue preview ────────────────────────────────────────────────────────
 //
@@ -241,6 +242,7 @@ export function CaptionsPanel() {
     "idle" | "applying" | "applied" | "error"
   >("idle");
   const studioApi = useStudioApi();
+  const { openUpgrade } = useUpgrade();
 
   async function handleApplyToAll() {
     if (applyState === "applying") return;
@@ -273,12 +275,14 @@ export function CaptionsPanel() {
             : undefined,
       });
       setTimeout(() => setApplyState("idle"), 2000);
-    } catch {
+    } catch (error) {
       setApplyState("error");
+      const notice = applyAllFailureNotice(apiFailureBody(error));
+      if (notice.upgrade) openUpgrade(notice.upgrade);
       toaster.create({
-        type: "error",
-        title: "Couldn't apply to all clips",
-        description: "The caption style wasn't applied. Try again.",
+        type: notice.upgrade ? "info" : "error",
+        title: notice.title,
+        description: notice.description,
       });
       setTimeout(() => setApplyState("idle"), 3000);
     }

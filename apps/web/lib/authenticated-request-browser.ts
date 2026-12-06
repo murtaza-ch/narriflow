@@ -122,6 +122,8 @@ function safeReturnDestination(value: string): string {
 const UPGRADE_FAILURE_CODES: ReadonlySet<string> = new Set([
   "plan_feature_required",
   "plan_limit_reached",
+  // A kit over the plan's editable count: the upgrade is one of three ways out (the others are on the page).
+  "brand_kit_locked",
   "credits_exhausted",
   "upload_too_long",
 ]);
@@ -225,7 +227,7 @@ export function upgradePromptFromFailure(
   const details = failureDetails(failure);
   if (!code || !details) return null;
 
-  if (code === "plan_feature_required" || code === "plan_limit_reached") {
+  if (code === "plan_feature_required" || code === "plan_limit_reached" || code === "brand_kit_locked") {
     const current = tierOf(details.currentTier);
     const required = tierOf(details.requiredTier);
     if (!current || !purchasableAbove(current, required)) return null;

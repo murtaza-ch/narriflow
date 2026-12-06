@@ -21,6 +21,7 @@ const studio = {
   editedTimeMap: { editedDurationSec: 30 },
   clipInfo: { canUseMotionGraphics: true, renderFrameRate: { numerator: 30, denominator: 1 } },
   upgradePrompts: { motionGraphics: null as typeof creatorPrompt | null },
+  visualAssets: [],
   seekTo: mock((_t: number) => {}),
   captionLayers: [],
   captionSceneCuts: [],
@@ -34,36 +35,24 @@ let GraphicsPanel: typeof import("./graphics-panel").GraphicsPanel;
 let ColorField: typeof import("./color-field").ColorField;
 let showGraphicsPanelView: typeof import("../graphics-panel-view").showGraphicsPanelView;
 let keyBelongsToTarget: typeof import("../studio-shortcut-target").keyBelongsToTarget;
-let isPlaybackSpace: typeof import("../studio-shortcut-target").isPlaybackSpace;
 let ChakraProvider: typeof import("@chakra-ui/react").ChakraProvider;
 let Box: typeof import("@chakra-ui/react").Box;
 let system: typeof import("@narriflow/ui/theme").system;
 let createRoot: typeof import("react-dom/client").createRoot;
 let root: Root | null = null;
 
-/** The shell's playback and seeking shortcuts (studio-shell.tsx), behind the same gates the shell uses. */
+/** The shell's playback and seeking shortcuts (studio-shell.tsx), behind the same gate the shell uses. */
 const togglePlay = mock(() => {});
-let spaceTaken = false;
-/** Space plays from the capture phase, before a focused control can take it; its key up is swallowed too. */
-function shellSpaceDown(event: KeyboardEvent) {
-  if (!isPlaybackSpace(event)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  spaceTaken = true;
-  if (!event.repeat) togglePlay();
-}
-function shellSpaceUp(event: KeyboardEvent) {
-  if (event.key !== " " || !spaceTaken) return;
-  spaceTaken = false;
-  event.preventDefault();
-  event.stopPropagation();
-}
 const shellSeek = mock((_to: number) => {});
 const PLAYHEAD = 10;
 const DURATION = 60;
 function shellKeys(event: KeyboardEvent) {
   if (keyBelongsToTarget(event)) return;
   switch (event.key) {
+    case " ":
+      event.preventDefault();
+      togglePlay();
+      break;
     case "ArrowRight":
       event.preventDefault();
       shellSeek(PLAYHEAD + (event.shiftKey ? 5 : 1 / 30));
@@ -123,9 +112,7 @@ beforeAll(async () => {
   ({ GraphicsPanel } = await import("./graphics-panel"));
   ({ ColorField } = await import("./color-field"));
   ({ showGraphicsPanelView } = await import("../graphics-panel-view"));
-  ({ keyBelongsToTarget, isPlaybackSpace } = await import("../studio-shortcut-target"));
-  browser.addEventListener("keydown", shellSpaceDown as unknown as EventListener, { capture: true });
-  browser.addEventListener("keyup", shellSpaceUp as unknown as EventListener, { capture: true });
+  ({ keyBelongsToTarget } = await import("../studio-shortcut-target"));
   browser.addEventListener("keydown", shellKeys as unknown as EventListener);
 });
 
@@ -157,35 +144,31 @@ const button = (label: string) => {
 
 /**
  * A key pressed on a focused button, with the browser's default action (happy-dom has none): Enter
- * activates on keydown, Space on keyup; either only when that key event's default was not prevented.
+ * activates on keydown, Space on keyup; either only when the keydown's default was not prevented.
  */
 async function press(target: HTMLButtonElement, key: " " | "Enter") {
   await act(async () => target.focus());
   await act(async () => {
     const down = new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
     target.dispatchEvent(down as unknown as Event);
-    if (key === "Enter") {
-      if (!down.defaultPrevented) target.click();
-      return;
-    }
-    const up = new browser.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true });
-    target.dispatchEvent(up as unknown as Event);
-    if (!down.defaultPrevented && !up.defaultPrevented) target.click();
+    if (key === " ") target.dispatchEvent(new browser.KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }) as unknown as Event);
+    if (!down.defaultPrevented) target.click();
   });
 }
 
-test("Enter on an entitled tile adds the template; Space on it plays the video and adds nothing", async () => {
+test("Space and Enter on an entitled tile add the template; Space never plays the graphic", async () => {
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
   const tile = button(`Add ${template.name}`);
   await press(tile, " ");
-  expect(togglePlay).toHaveBeenCalledTimes(1);
-  expect(studio.setStudioEdits).not.toHaveBeenCalled();
-  await press(tile, "Enter");
   await until(() => studio.setStudioEdits.mock.calls.length === 1);
   expect(studio.setStudioEdits).toHaveBeenCalledTimes(1);
   expect(studio.selectMotionGraphic).toHaveBeenCalledTimes(1);
-  expect(togglePlay).toHaveBeenCalledTimes(1);
+  expect(togglePlay).not.toHaveBeenCalled();
+  await press(tile, "Enter");
+  await until(() => studio.setStudioEdits.mock.calls.length === 2);
+  expect(studio.setStudioEdits).toHaveBeenCalledTimes(2);
+  expect(togglePlay).not.toHaveBeenCalled();
   expect(openUpgrade).not.toHaveBeenCalled();
 });
 
@@ -250,7 +233,7 @@ test("turning reduced motion on stops the playing graphic at once, and it stays 
   expect(liveCount()).toBe(1);
 });
 
-test("Enter on a locked tile opens the upgrade dialog and adds nothing; Space plays", async () => {
+test("Space and Enter on a locked tile open the upgrade dialog and add nothing", async () => {
   studio.clipInfo = { canUseMotionGraphics: false, renderFrameRate: { numerator: 30, denominator: 1 } };
   studio.upgradePrompts = { motionGraphics: creatorPrompt };
   showGraphicsPanelView("library");
@@ -259,10 +242,10 @@ test("Enter on a locked tile opens the upgrade dialog and adds nothing; Space pl
   expect(tile.getAttribute("aria-haspopup")).toBe("dialog");
   await press(tile, " ");
   await press(tile, "Enter");
-  expect(openUpgrade).toHaveBeenCalledTimes(1);
+  expect(openUpgrade).toHaveBeenCalledTimes(2);
   expect(openUpgrade.mock.calls[0]![0]).toEqual(creatorPrompt);
   expect(studio.setStudioEdits).not.toHaveBeenCalled();
-  expect(togglePlay).toHaveBeenCalledTimes(1);
+  expect(togglePlay).not.toHaveBeenCalled();
 });
 
 test("Space on the page itself still plays", async () => {
@@ -358,14 +341,14 @@ const byLabel = (label: string) => {
   return found as unknown as Element;
 };
 
-test("a focused timeline chip keeps Enter, Space plays, and arrows, Shift+arrows and Home/End still seek", async () => {
+test("a focused timeline chip keeps its Enter/Space, and arrows, Shift+arrows and Home/End still seek", async () => {
   const onChip = mock(() => {});
   await mount(<ExistingFocusables onChip={onChip} onWord={() => {}} />);
   const chip = byLabel("Text chip");
   await key(chip, "Enter");
   await key(chip, " ");
-  expect(onChip).toHaveBeenCalledTimes(1);
-  expect(togglePlay).toHaveBeenCalledTimes(1);
+  expect(onChip).toHaveBeenCalledTimes(2);
+  expect(togglePlay).not.toHaveBeenCalled();
   await key(chip, "ArrowRight");
   await key(chip, "ArrowLeft", { shiftKey: true });
   await key(chip, "Home");
@@ -373,20 +356,20 @@ test("a focused timeline chip keeps Enter, Space plays, and arrows, Shift+arrows
   expect(shellSeek.mock.calls.map(([to]) => to)).toEqual([PLAYHEAD + 1 / 30, PLAYHEAD - 5, 0, DURATION]);
 });
 
-test("a focused transcript word keeps Enter, Space plays, and arrows and Home/End still seek", async () => {
+test("a focused transcript word keeps Enter and Space, and arrows and Home/End still seek", async () => {
   const onWord = mock((_key: string) => {});
   await mount(<ExistingFocusables onChip={() => {}} onWord={onWord} />);
   const word = byLabel("Transcript word");
   await key(word, "Enter");
   await key(word, " ");
-  expect(onWord.mock.calls.map(([name]) => name)).toEqual(["Enter"]);
+  expect(onWord.mock.calls.map(([name]) => name)).toEqual(["Enter", " "]);
   await key(word, "ArrowLeft");
   await key(word, "End");
   expect(shellSeek.mock.calls.map(([to]) => to)).toEqual([PLAYHEAD - 1 / 30, DURATION]);
-  expect(togglePlay).toHaveBeenCalledTimes(1);
+  expect(togglePlay).not.toHaveBeenCalled();
 });
 
-test("Space on a focused tile plays instead of pressing it, and its arrows and Home/End still seek", async () => {
+test("a focused tile takes Space and Enter, but its arrows and Home/End still seek", async () => {
   showGraphicsPanelView("library");
   await mount(<GraphicsPanel />);
   const tile = button(`Add ${template.name}`);
@@ -394,8 +377,8 @@ test("Space on a focused tile plays instead of pressing it, and its arrows and H
   await key(tile, "Home");
   expect(shellSeek.mock.calls.map(([to]) => to)).toEqual([PLAYHEAD + 1 / 30, 0]);
   const space = await key(tile, " ");
-  expect(space.defaultPrevented).toBe(true);
-  expect(togglePlay).toHaveBeenCalledTimes(1);
+  expect(space.defaultPrevented).toBe(false);
+  expect(togglePlay).not.toHaveBeenCalled();
 });
 
 test("a focused slider keeps its arrows and Home/End: no seeking", async () => {

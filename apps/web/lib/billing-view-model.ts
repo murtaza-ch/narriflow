@@ -125,7 +125,7 @@ export function cancelConsequences(view: WorkspaceBillingView): string | null {
   }
   const endDate = `${formatBillingChangeDate(view.renewalOrEndAt)} UTC`;
   const deadline = `${projectsExpireOn(view.renewalOrEndAt)} UTC`;
-  return `Your ${planDefinition(view.plan).name} plan stays active until ${endDate}. After that your workspace moves to Free. Projects from this plan stay until ${deadline}, then expire. Your brand kits, fonts, audio and connected accounts are kept, and features the Free plan doesn't include stop working until you subscribe again. Posts scheduled after ${endDate} won't be sent. Subscribe again before ${deadline} to keep these projects.`;
+  return `Your ${planDefinition(view.plan).name} plan stays active until ${endDate}. After that your workspace moves to Free. Projects from this plan stay until ${deadline}, then expire. Your brand kits, fonts, audio and connected accounts are kept. The Free plan can't edit or apply brand kits, so they stay locked, and features it doesn't include stop working, until you subscribe again. Posts scheduled after ${endDate} won't be sent. Subscribe again before ${deadline} to keep these projects.`;
 }
 
 export function billingStatusPresentation(

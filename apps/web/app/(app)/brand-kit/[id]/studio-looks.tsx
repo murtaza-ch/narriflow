@@ -22,7 +22,8 @@ import { toaster } from "@narriflow/ui/components/toaster";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { LookGallery } from "../../_shared/look-gallery";
 import { StyleThumb } from "../../_shared/style-thumb";
-import { type BrandData, failureMessage, useBrandApi, useIntent } from "../_components/brand-api";
+import { type BrandData, notifyBrandFailure, useBrandApi, useIntent } from "../_components/brand-api";
+import { styleFontIds } from "../_components/upload-lock";
 import { BrandFontsProvider } from "../_components/brand-fonts";
 import { CoverChip, Panel } from "../_components/brand-kit-ui";
 import type { PreviewLook } from "../_components/brand-look-preview";
@@ -80,6 +81,8 @@ export interface StudioLooks {
   canManage: boolean;
   /** Null when another look may be saved; otherwise why not, with the upgrade when one lifts it. */
   createBlocked: { message: string; upgrade: UpgradePrompt | null } | null;
+  /** On a plan without the upload entitlement: "Save as new look" can't copy a look in an uploaded font, so it opens this upgrade. */
+  uploadsBlocked: { upgrade: UpgradePrompt | null } | null;
   open: (look: Look) => void;
   openEditor: () => void;
   edit: (change: (input: LookInput) => LookInput) => void;
@@ -119,6 +122,12 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   /** The first create sent for the current draft: a retry sends the same body under the same key, also after a reload. */
   const [pendingCreate, setPendingCreate] = useState<PendingLookCreate | null>(restoredLook?.pendingCreate ?? null);
   const savingRef = useRef(false);
+  /** The page opened on a locked kit, so the stored draft was not read; an unlock reads it before anything can clear it. */
+  const restorePendingRef = useRef(!canEdit);
+  const looksRef = useRef(looks);
+  looksRef.current = looks;
+  const requestedIdRef = useRef(requested?.id ?? null);
+  requestedIdRef.current = requested?.id ?? null;
 
   const selected = looks.find((look) => look.id === selectedId) ?? looks.find((look) => look.id === profile.defaultTemplateId) ?? null;
   const current = draft?.input ?? (selected ? lookInputOf(selected) : null);
@@ -135,6 +144,15 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
         message: requirement.message,
         upgrade: requirement.requiredTier
           ? { tier: requirement.requiredTier, headline: "Upgrade to save more looks", highlight: planUpgradeHighlight(requirement.requiredTier, "brandTemplates"), canManageBilling: access.canManageBilling }
+          : null,
+      }
+    : null;
+
+  const fontRequirement = detail.plan.customFonts;
+  const uploadsBlocked = fontRequirement
+    ? {
+        upgrade: fontRequirement.requiredTier
+          ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", highlight: planUpgradeHighlight(fontRequirement.requiredTier, "brand.customFonts"), canManageBilling: access.canManageBilling }
           : null,
       }
     : null;
@@ -246,7 +264,7 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
       await applyLook(profile.id, look, { created });
     },
     onError: (error, request) => {
-      toaster.create({ type: "error", title: "Could not save the look", description: failureMessage(error) });
+      notifyBrandFailure(error, "Could not save the look", () => void invalidate());
       if (request.kind === "update" && describeApiFailure(error).kind === "conflict") void rebaseOnLatest(request.templateId);
     },
     onSettled: () => {
@@ -255,7 +273,8 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   });
   const saving = saveMutation.isPending;
   function save(asNew: boolean) {
-    if (!draft || savingRef.current) return;
+    // A kit that locked after the draft opened (its refusal re-reads the detail) takes no more writes.
+    if (!canEdit || !draft || savingRef.current) return;
     if (draft.templateId && !asNew) {
       savingRef.current = true;
       saveMutation.mutate({ kind: "update", templateId: draft.templateId, input: lookUpdateOf(draft) });
@@ -281,6 +300,19 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
   // It keeps the save it was made on and the create it already sent; a refetch changes neither.
   useEffect(() => {
     if (!canEdit) return;
+    if (restorePendingRef.current) {
+      restorePendingRef.current = false;
+      const stored = draft ? null : readLookDraft(draftKey, looksRef.current);
+      // The same rule as the first read: a page opened on another look does not bring this draft back.
+      if (stored && (!requestedIdRef.current || stored.draft.templateId === requestedIdRef.current)) {
+        setDraft(stored.draft);
+        setPendingCreate(stored.pendingCreate);
+        setSelectedId((current) => stored.draft.templateId ?? current);
+        setRestored(true);
+        setEditorOpen(true);
+        return;
+      }
+    }
     if (draft && dirty) writeLookDraft(draftKey, draft, pendingCreate);
     else clearLookDraft(draftKey);
   }, [canEdit, draft, dirty, draftKey, pendingCreate]);
@@ -299,7 +331,7 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [dirty]);
-  useLeaveGuard(dirty);
+  useLeaveGuard(dirty && canEdit);
 
   const switchValue = draft ? (matchCaptionPreset(draft.input.captionPreset)?.id ?? null) : null;
   const dialogs = (
@@ -337,13 +369,15 @@ export function useStudioLooks(detail: Detail, highlightId: string | undefined):
     preview,
     draft,
     dirty,
-    editorOpen: editorOpen && draft !== null,
+    // A kit that locks while a look is open closes the editor; the unsaved draft stays in this tab's storage.
+    editorOpen: canEdit && editorOpen && draft !== null,
     saving,
     restored: restored && dirty,
     replayPending,
     canEdit,
     canManage: access.canManageBrand,
     createBlocked,
+    uploadsBlocked,
     open: (look) => void open(look),
     openEditor: () => setEditorOpen(true),
     edit,
@@ -485,7 +519,7 @@ function LookTile({ ctl, look, profileId }: { ctl: StudioLooks; look: Look; prof
       toaster.create({ type: "success", title: `${look.name} deleted` });
       await invalidate();
     },
-    onError: (error) => toaster.create({ type: "error", title: "Could not delete the look", description: failureMessage(error) }),
+    onError: (error) => notifyBrandFailure(error, "Could not delete the look", () => void invalidate()),
   });
   async function confirmDelete() {
     const confirmed = await confirm({
@@ -715,12 +749,16 @@ export function TitleSection({ ctl }: { ctl: StudioLooks }) {
 /** While a look has unsaved changes: its name, Reset, Save as new look and Save look, kept in view. */
 export function LookSaveBar({ ctl }: { ctl: StudioLooks }) {
   const draft = ctl.draft;
-  if (!draft || !ctl.dirty) return null;
+  if (!draft || !ctl.dirty || !ctl.canEdit) return null;
   const isNew = draft.templateId === null;
   // A create that already went out once replays; the plan limit can't block it.
   const blocked = ctl.replayPending ? null : ctl.createBlocked;
+  // A look in an uploaded font stays as it is, but a copy of it is refused on a plan without uploads.
+  const copyUpgrade = ctl.uploadsBlocked && styleFontIds(draft.input).length > 0 ? ctl.uploadsBlocked.upgrade : null;
   const saveAsNew = isNew ? null : blocked ? (
     blocked.upgrade ? <LockedButton size="sm" variant="subtle" prompt={blocked.upgrade}>Save as new look</LockedButton> : null
+  ) : copyUpgrade ? (
+    <LockedButton size="sm" variant="subtle" prompt={copyUpgrade}>Save as new look</LockedButton>
   ) : (
     <Button size="sm" variant="subtle" disabled={ctl.saving} onClick={() => ctl.save(true)}>
       Save as new look

@@ -15,8 +15,10 @@ import { CAPTION_PRESETS, type BrandTemplateSummary } from "@narriflow/validator
 import { CoverChip } from "./brand-kit-ui";
 import { CatalogLooks, type CatalogBrand, type CatalogLooksAccess } from "./catalog-looks";
 import { StyleThumb } from "../../_shared/style-thumb";
-import { failureMessage, useBrandApi, useIntent } from "./brand-api";
+import { notifyBrandFailure, useBrandApi, useIntent } from "./brand-api";
 import { useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
+import { copyAddsUpload } from "@/lib/brand-uploads";
+import { styleFontIds } from "./upload-lock";
 
 /**
  * What this member may do with styles, mirroring brand-template.service.ts:
@@ -30,6 +32,8 @@ export interface TemplateGalleryAccess {
   customUpgrade: UpgradePrompt | null;
   /** Why another style can't be saved: an upgrade when a plan lifts it, else `null` (the page explains). */
   duplicateBlocked: { upgrade: UpgradePrompt | null } | null;
+  /** Set on a plan without the upload entitlement: duplicating a style in an uploaded font would add another use of it, so it opens this upgrade instead. */
+  uploadsBlocked?: { upgrade: UpgradePrompt | null } | null;
 }
 
 interface TemplateGalleryProps {
@@ -137,7 +141,10 @@ function TemplateCard({ template, isDefault, profileName, access }: TemplateCard
   const { openUpgrade } = useUpgrade();
   // A kept custom style on a plan without custom styles: editing and choosing it open the upgrade.
   const lockedCustom = access.customUpgrade;
-  const canDuplicate = access.canManage && !(access.duplicateBlocked && !access.duplicateBlocked.upgrade);
+  // A style in an uploaded font stays as it is, but a copy of it is refused on a plan without uploads.
+  const copyNeedsUploads = copyAddsUpload({ fontIds: styleFontIds(template) }, [], !access.uploadsBlocked);
+  const duplicateUpgrade = access.duplicateBlocked?.upgrade ?? (copyNeedsUploads ? access.uploadsBlocked?.upgrade ?? null : null);
+  const canDuplicate = access.canManage && !(access.duplicateBlocked && !access.duplicateBlocked.upgrade) && !(copyNeedsUploads && !access.uploadsBlocked?.upgrade);
   const router = useRouter();
   const { mutations, invalidate } = useBrandApi();
   const duplicateIntent = useIntent<{ id: string }>();
@@ -155,8 +162,7 @@ function TemplateCard({ template, isDefault, profileName, access }: TemplateCard
       });
       await invalidate();
     },
-    onError: (error) =>
-      toaster.create({ type: "error", title: "Could not set default", description: failureMessage(error, "The default style could not be changed.") }),
+    onError: (error) => notifyBrandFailure(error, "Could not set default", () => void invalidate()),
   });
   const duplicate = useMutation({
     mutationFn: () => mutations.duplicateTemplate(template.id, {}, duplicateIntent.keyFor({ id: template.id })),
@@ -166,8 +172,7 @@ function TemplateCard({ template, isDefault, profileName, access }: TemplateCard
       router.push(`/brand-kit/styles/${created.id}`);
       void invalidate();
     },
-    onError: (error) =>
-      toaster.create({ type: "error", title: "Could not duplicate style", description: failureMessage(error, "The style could not be duplicated.") }),
+    onError: (error) => notifyBrandFailure(error, "Could not duplicate style", () => void invalidate()),
   });
   const remove = useMutation({
     mutationFn: () => mutations.deleteTemplate(template.id),
@@ -175,8 +180,7 @@ function TemplateCard({ template, isDefault, profileName, access }: TemplateCard
       toaster.create({ type: "success", title: "Style deleted" });
       await invalidate();
     },
-    onError: (error) =>
-      toaster.create({ type: "error", title: "Could not delete style", description: failureMessage(error, "The style could not be deleted.") }),
+    onError: (error) => notifyBrandFailure(error, "Could not delete style", () => void invalidate()),
   });
   const pending = setDefault.isPending || duplicate.isPending || remove.isPending || opening;
   const pendingAction = setDefault.isPending ? "default" : duplicate.isPending || opening ? "duplicate" : remove.isPending ? "delete" : null;
@@ -315,7 +319,7 @@ function TemplateCard({ template, isDefault, profileName, access }: TemplateCard
                   <Menu.Item
                     value="duplicate"
                     disabled={!canDuplicate}
-                    onClick={() => (access.duplicateBlocked?.upgrade ? openUpgrade(access.duplicateBlocked.upgrade) : handleDuplicate())}
+                    onClick={() => (duplicateUpgrade ? openUpgrade(duplicateUpgrade) : handleDuplicate())}
                   >
                     {pendingAction === "duplicate" ? (
                       <Spinner size="xs" />
@@ -323,7 +327,7 @@ function TemplateCard({ template, isDefault, profileName, access }: TemplateCard
                       <Copy size={13} />
                     )}
                     Duplicate
-                    {access.duplicateBlocked?.upgrade ? <UpgradeMark /> : null}
+                    {duplicateUpgrade ? <UpgradeMark /> : null}
                   </Menu.Item>
                 ) : null}
                 {access.canManage ? (

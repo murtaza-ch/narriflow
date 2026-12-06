@@ -18,6 +18,7 @@ import { clipQueries, createClipsClient, invalidateAfterClipChange } from "@narr
 import { useQuery } from "@tanstack/react-query";
 import { upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import { useUpgrade } from "@/app/(app)/_components/upgrade";
+import { copyAddsUpload } from "@/lib/brand-uploads";
 import { useStudio } from "./studio-shell";
 import { type StudioApi, apiFailureBody, requireStudioApi } from "./studio-api";
 import { useStudioApi } from "./use-studio-api";
@@ -89,9 +90,11 @@ export function requestApplyTitleToAll(layerId: string) {
  * project's brand title settings (`useProjectBrandTitle`: the built-in default until they load).
  */
 export function useTextLayerCommands() {
-  const { studioEdits, setStudioEdits, endCoalesce, selectedTextLayerId, selectTextLayer, deselectTextLayer, setActiveTool, playbackClock, compositeToBaseEdited, baseEditedRangeToComposite, editedTimeMap, clipInfo, seekTo } = useStudio(
-    "studioEdits", "setStudioEdits", "endCoalesce", "selectedTextLayerId", "selectTextLayer", "deselectTextLayer", "setActiveTool", "playbackClock", "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "seekTo",
+  const { studioEdits, setStudioEdits, endCoalesce, selectedTextLayerId, selectTextLayer, deselectTextLayer, setActiveTool, playbackClock, compositeToBaseEdited, baseEditedRangeToComposite, editedTimeMap, clipInfo, seekTo, upgradePrompts } = useStudio(
+    "studioEdits", "setStudioEdits", "endCoalesce", "selectedTextLayerId", "selectTextLayer", "deselectTextLayer", "setActiveTool", "playbackClock", "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "seekTo", "upgradePrompts",
   );
+  const { openUpgrade: openUploadsUpgrade } = useUpgrade();
+  const uploadsLock = upgradePrompts.uploads;
   const brandTitle = useProjectBrandTitle(clipInfo.projectId);
   const layers = studioEdits.textLayers;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -154,9 +157,9 @@ export function useTextLayerCommands() {
         return;
       }
       if (atLayerCap) return;
-      insert(newTitleLayer({ id: crypto.randomUUID(), clipTitle: clipInfo.clipTitle, hookText: clipInfo.title, clipDurationSec, settings: brandTitle, ...(style ? { style } : {}) }));
+      insert(newTitleLayer({ id: crypto.randomUUID(), clipTitle: clipInfo.clipTitle, hookText: clipInfo.title, clipDurationSec, settings: brandTitle, uploadsAllowed: uploadsLock === null, ...(style ? { style } : {}) }));
     },
-    [title, atLayerCap, select, insert, clipInfo.clipTitle, clipInfo.title, clipDurationSec, brandTitle],
+    [title, atLayerCap, select, insert, clipInfo.clipTitle, clipInfo.title, clipDurationSec, brandTitle, uploadsLock],
   );
 
   const addBody = useCallback(() => {
@@ -188,9 +191,14 @@ export function useTextLayerCommands() {
         toaster.create({ type: "info", title: `A clip holds up to ${MAX_TEXT_LAYERS} text layers`, description: "Delete one to add another." });
         return;
       }
+      // A layer in an uploaded font stays as it is, but a copy would be another use of it, which a plan without uploads refuses.
+      if (copyAddsUpload({ fontIds: layer.style.fontAsset ? [layer.style.fontAsset.id] : [] }, [], uploadsLock === null)) {
+        if (uploadsLock?.tier) openUploadsUpgrade(uploadsLock);
+        return;
+      }
       insert(duplicateTextLayer(layer, crypto.randomUUID()));
     },
-    [layers, atLayerCap, insert],
+    [layers, atLayerCap, insert, uploadsLock, openUploadsUpgrade],
   );
 
   /** Deletes a layer and returns to Text → Presets. */

@@ -303,10 +303,24 @@ describe("writing a confirmed response into the cache", () => {
     expect(detail.isDefault).toBe(true);
     expect(detail.usage).toEqual({ isDefault: true, recipes: [] });
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(false);
-    expect(stale(queryClient, "brand", "kit")).toBe(true);
     expect(stale(queryClient, "recipes", "list")).toBe(true);
     expect(stale(queryClient, "studio", "brand-snapshot")).toBe(true);
-    expect(fetches).toEqual([]);
+    // The studio is not read again, but the mounted kit list is: the write moved which kits are editable.
+    expect(fetches).toEqual(["kit"]);
+  });
+
+  test("a profile write reads the owner's kit read and every page of profiles again, so `editable` refreshes", async () => {
+    const { queryClient, queries, fetches, observe } = setup();
+    for (const [resource, queryKey] of [
+      ["kit", queries.kit().queryKey],
+      ["profiles", queries.profiles({ limit: 24 }).queryKey],
+      ["profiles-search", queries.profiles({ query: "acme" }).queryKey],
+    ] as const) {
+      queryClient.setQueryData(queryKey as unknown[], { seeded: true });
+      observe(queryKey, resource);
+    }
+    await applyBrandProfile(queryClient, scope, profileAt(2) as never);
+    expect([...fetches].sort()).toEqual(["kit", "profiles", "profiles-search"]);
   });
 
   test("a response older than the cached revision is never adopted; the studio is read again", async () => {
@@ -398,19 +412,66 @@ describe("writing a confirmed response into the cache", () => {
     const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
     expect(detail.styles.templates.mine[2]).toEqual(saved as never);
     expect(detail.profile.templates[0]).toMatchObject({ id: "t1", name: "Renamed", primaryColor: "#FF0000", position: 0 });
-    expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(false);
-    expect(fetches).toEqual([]);
+    // The look's response carries no profile fields, so the studio is read again rather than marked current.
+    expect(fetches).toEqual(["detail"]);
   });
 
-  test("a created look reads that studio again (membership, default and plan room are not in its response), and nothing else", async () => {
+  test("a saved look never hides a changed `editable` or revision: the studio and the kit lists are read again", async () => {
+    const { queryClient, detailKey, queries } = setup();
+    const kitKey = queries.kit().queryKey as unknown[];
+    queryClient.setQueryData(detailKey, detailOf(profileAt(3, { editable: true })) as never);
+    queryClient.setQueryData(kitKey, { profiles: [{ id: ID, editable: true }] });
+    // What the server holds after the save: the look made another kit the default, so this one is locked and its revision moved.
+    const server = detailOf(profileAt(4, { editable: false }));
+    const reads: string[] = [];
+    for (const [name, queryKey, answer] of [
+      ["detail", detailKey, server],
+      ["kit", kitKey, { profiles: [{ id: ID, editable: false }] }],
+    ] as const) {
+      new QueryObserver(queryClient, {
+        queryKey: queryKey as unknown[],
+        staleTime: 60_000,
+        queryFn: async () => {
+          reads.push(name);
+          return answer;
+        },
+      }).subscribe(() => {});
+    }
+    await applyBrandLook(queryClient, scope, ID, look("t1", "Renamed") as never, { created: false });
+    const detail = queryClient.getQueryData(detailKey) as unknown as ReturnType<typeof detailOf>;
+    expect(detail.profile).toMatchObject({ revision: 4, editable: false });
+    expect(queryClient.getQueryData(kitKey)).toEqual({ profiles: [{ id: ID, editable: false }] });
+    expect([...reads].sort()).toEqual(["detail", "kit"]);
+  });
+
+  test("a created or updated look also marks the profile's own read stale", async () => {
+    const { queryClient } = setup();
+    const profileKey = scopedKey(scope, "brand", "profile", ID) as unknown[];
+    queryClient.setQueryData(profileKey, { seeded: true });
+    await applyBrandLook(queryClient, scope, ID, look("t9", "New") as never, { created: true });
+    expect(queryClient.getQueryState(profileKey)?.isInvalidated).toBe(true);
+    queryClient.setQueryData(profileKey, { seeded: true });
+    await applyBrandLook(queryClient, scope, ID, look("t1", "Same") as never, { created: false });
+    expect(queryClient.getQueryState(profileKey)?.isInvalidated).toBe(true);
+  });
+
+  test("switching the default or deleting a kit (invalidateBrand) reads the owner's kit list again", async () => {
+    const { queryClient, queries, fetches, observe } = setup();
+    queryClient.setQueryData(queries.kit().queryKey as unknown[], { seeded: true });
+    observe(queries.kit().queryKey, "kit");
+    await invalidateBrand(queryClient, scope);
+    expect(fetches).toEqual(["kit"]);
+  });
+
+  test("a created look reads that studio and the kit list again (membership, default, plan room and `editable` are not in its response), and nothing else", async () => {
     const { queryClient, detailKey, fetches, observe } = setup();
     queryClient.setQueryData(detailKey, detailOf(profileAt(3)) as never);
     queryClient.setQueryData(scopedKey(scope, "brand", "kit") as unknown[], { seeded: true });
     observe(detailKey, "detail");
     observe(scopedKey(scope, "brand", "kit"), "kit");
     await applyBrandLook(queryClient, scope, ID, look("t9", "New") as never, { created: true });
-    expect(fetches).toEqual(["detail"]);
-    expect(stale(queryClient, "brand", "kit")).toBe(true);
+    // The studio (membership, default, plan room) and the kit list (`editable`) are read again; nothing else is.
+    expect([...fetches].sort()).toEqual(["detail", "kit"]);
   });
 
   test("marking stale keeps named entries fresh and stays inside the Workspace", async () => {

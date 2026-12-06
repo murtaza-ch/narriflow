@@ -6,6 +6,7 @@ import { Flex, Grid, Stack } from "@chakra-ui/react";
 import { ArrowUpRight, Plus } from "lucide-react";
 import { DEFAULT_CAPTION_PRESET, type BrandTemplateSummary } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
+import { kitIsLocked } from "@/lib/brand-uploads";
 import { docsUrl } from "@/lib/docs-url";
 import { FeatureHero } from "../../_components/feature-hero";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
@@ -20,7 +21,7 @@ import { DEFAULT_LOGO_PLACEMENT } from "./profile-editor";
 type KitProfile = BrandData<"kit">["profiles"][number];
 
 /** A brand's gallery card, from the Brand kit read and the workspace's saved looks. */
-export function brandCardOf(profile: KitProfile, looks: readonly BrandTemplateSummary[], defaultProfileId: string | null): BrandCardProps {
+export function brandCardOf(profile: KitProfile, looks: readonly BrandTemplateSummary[], defaultProfileId: string | null, planHasKits = false): BrandCardProps {
   const defaultLook = looks.find((look) => look.id === profile.defaultTemplateId) ?? null;
   const logo = profile.identity.logo;
   return {
@@ -32,6 +33,8 @@ export function brandCardOf(profile: KitProfile, looks: readonly BrandTemplateSu
     preset: defaultLook?.captionPreset ?? DEFAULT_CAPTION_PRESET,
     isDefault: profile.id === defaultProfileId,
     approvalRequired: profile.approvalRule === "approval_required",
+    // Over the plan's editable count: it can still be applied, made the default or deleted.
+    locked: kitIsLocked(profile, planHasKits),
     summary: studioSetSummary({
       hasLogo: logo !== null,
       defaultLook: defaultLook ? { title: defaultLook.title ?? null } : null,
@@ -136,7 +139,7 @@ export function BrandsGallery({
       {newBrand.kind === "limit" ? <PlanLimitNotice message={newBrand.message} upgrade={null} /> : null}
       <Grid templateColumns={{ base: "1fr", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" }} gap="4">
         {profiles.map((profile) => (
-          <BrandCard key={profile.id} {...brandCardOf(profile, looks, defaultProfileId)} />
+          <BrandCard key={profile.id} {...brandCardOf(profile, looks, defaultProfileId, !planUpgrade)} />
         ))}
         {newBrand.kind === "create" ? <NewBrandCard onClick={() => setCreating(true)} /> : null}
         {newBrand.kind === "upgrade" ? <NewBrandCard locked onClick={() => openUpgrade(newBrand.prompt)} /> : null}

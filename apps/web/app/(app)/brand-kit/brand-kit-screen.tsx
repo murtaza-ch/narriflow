@@ -1,12 +1,13 @@
 "use client";
 
-import { Box, Stack } from "@chakra-ui/react";
+import { Box, Stack, Text } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { planUpgradeHighlight } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
 import { PageHeader } from "@narriflow/ui/components/page-header";
+import { fontCapNote, kitLockedMessage } from "@/lib/brand-uploads";
 import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { PlanLimitNotice } from "../_components/plan-limit-notice";
 import { LockedButton, type UpgradePrompt } from "../_components/upgrade";
@@ -16,7 +17,7 @@ import { BrandLoadFailure, useBrandApi } from "./_components/brand-api";
 import { BrandApiProvider, useBrandScope } from "./_components/brand-api-provider";
 import { BrandTabs } from "./_components/brand-kit-ui";
 import { BrandsGallery, type NewBrandState } from "./_components/brands-gallery";
-import type { CatalogBrand } from "./_components/catalog-looks";
+import { catalogBrandsOf } from "./_components/catalog-looks";
 import { FontLibrary, FontUploadButton } from "./_components/font-manager";
 import { TemplateGallery } from "./_components/template-gallery";
 import { BrandKitListLoading } from "./_components/brand-kit-list-loading";
@@ -114,21 +115,13 @@ function BrandKitContent() {
     ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", highlight: planUpgradeHighlight(fontRequirement.requiredTier, "brand.customFonts"), canManageBilling }
     : null;
   const uploadFontAction = !mayManageBrand ? null : fontRequirement === null ? (
-    <FontUploadButton />
+    <FontUploadButton capNote={fontCapNote(workspace.pricingTier)} />
   ) : fontUpgrade ? (
     <LockedButton prompt={fontUpgrade}>Upload font</LockedButton>
   ) : null;
 
   const profileByStyle = Object.fromEntries(profiles.flatMap((profile) => profile.templates.map((style) => [style.id, profile.name] as const)));
-  const lookNames = new Map(templates.mine.map((template) => [template.id, template.name]));
-  const catalogBrands: CatalogBrand[] = profiles.map((profile) => ({
-    id: profile.id,
-    name: profile.name,
-    colors: profile.identity,
-    logoUrl: profile.logoUrl,
-    defaultTemplateId: profile.defaultTemplateId,
-    lookNames: profile.templates.flatMap((look) => lookNames.get(look.id) ?? []),
-  }));
+  const catalogBrands = catalogBrandsOf(profiles, templates.mine, !brandsRequirement);
   // The Brands tab ends with its own "New brand" card; the other tabs keep their one action in the header.
   const actions = { profiles: undefined, styles: newStyleAction ?? undefined, fonts: uploadFontAction ?? undefined }[tab];
 
@@ -166,10 +159,11 @@ function BrandKitContent() {
                 canSetDefault: capabilities["workspace.manage"],
                 customUpgrade: customStylesUpgrade ? { ...customStylesUpgrade, canManageBilling } : null,
                 duplicateBlocked: styleRequirement ? { upgrade: styleUpgrade } : null,
+                uploadsBlocked: fontRequirement ? { upgrade: fontUpgrade } : null,
               }}
               catalog={{
                 brands: catalogBrands,
-                access: { canManage: mayManageBrand, createBlocked: styleRequirement ? { upgrade: styleUpgrade } : null, brandUseBlocked },
+                access: { canManage: mayManageBrand, createBlocked: styleRequirement ? { upgrade: styleUpgrade } : null, brandUseBlocked, lockedMessage: kitLockedMessage(workspace.pricingTier) },
               }}
             />
           </Stack>
@@ -178,6 +172,11 @@ function BrandKitContent() {
         {tab === "fonts" ? (
           <Stack gap="5">
             {fontRequirement ? <PlanLimitNotice message={fontRequirement.message} upgrade={fontUpgrade} /> : null}
+            {!fontRequirement && mayManageBrand && fontCapNote(workspace.pricingTier) ? (
+              <Text fontSize="13px" color="fg.muted">
+                {fontCapNote(workspace.pricingTier)}
+              </Text>
+            ) : null}
             <FontLibrary fonts={fonts} canManage={mayManageBrand} />
           </Stack>
         ) : null}

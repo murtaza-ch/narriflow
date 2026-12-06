@@ -22,6 +22,8 @@ export interface StudioUpgradePrompts {
   motionGraphics: UpgradePrompt | null;
   scenes: UpgradePrompt | null;
   censoring: UpgradePrompt | null;
+  /** Adding your own uploads (images, video, fonts); what is already in a clip keeps showing and exporting. */
+  uploads: UpgradePrompt | null;
 }
 
 export const NO_STUDIO_UPGRADE_PROMPTS: StudioUpgradePrompts = {
@@ -31,6 +33,7 @@ export const NO_STUDIO_UPGRADE_PROMPTS: StudioUpgradePrompts = {
   motionGraphics: null,
   scenes: null,
   censoring: null,
+  uploads: null,
 };
 
 function featurePrompt(
@@ -66,12 +69,14 @@ export function generatedImagesUpgradePrompt(tier: string | null | undefined, us
 }
 
 /**
- * `scenesRequirement` comes from the brand scope policy (a shared Workspace
- * needs more than the feature alone), so the offered tier always unlocks it.
+ * `scenesRequirement` and `uploadsRequirement` (the upload entitlement,
+ * `brand.customFonts`) come from the brand scope policy (a shared Workspace
+ * needs more than the feature alone), so the offered tier always unlocks them.
  */
 export function studioUpgradePrompts(
   tier: string | null | undefined,
   scenesRequirement: { requiredTier: PricingTier | null } | null,
+  uploadsRequirement: { requiredTier: PricingTier | null } | null = null,
 ): StudioUpgradePrompts {
   return {
     export1080p: featurePrompt(planFeatureRequirement(tier, "export.1080p"), "export.1080p", "Upgrade to export in 1080p"),
@@ -84,6 +89,7 @@ export function studioUpgradePrompts(
     ),
     scenes: featurePrompt(scenesRequirement, "brand.scenes", "Upgrade to add scenes"),
     censoring: featurePrompt(planFeatureRequirement(tier, "editor.censoring"), "editor.censoring", "Upgrade to apply Auto Censor"),
+    uploads: featurePrompt(uploadsRequirement, "brand.customFonts", "Upgrade to add your own uploads"),
   };
 }
 

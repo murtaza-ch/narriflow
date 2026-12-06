@@ -4,9 +4,8 @@ import { useMutation } from "@tanstack/react-query";
 import { Menu, Portal, Text } from "@chakra-ui/react";
 import { LayoutTemplate, X } from "lucide-react";
 import { Button } from "@narriflow/ui/components/button";
-import { toaster } from "@narriflow/ui/components/toaster";
 import type { BrandMutations, BrandProfileMembership } from "@narriflow/api-client/brand";
-import { failureMessage, useBrandApi } from "./brand-api";
+import { notifyBrandFailure, useBrandApi } from "./brand-api";
 
 type MembershipResult = Awaited<ReturnType<BrandMutations["setProfileMembership"]>>;
 
@@ -17,11 +16,11 @@ type MembershipResult = Awaited<ReturnType<BrandMutations["setProfileMembership"
  * server's message on refusal.
  */
 export function useMembershipChange(title: string) {
-  const { mutations, applyProfile } = useBrandApi();
+  const { mutations, applyProfile, invalidate } = useBrandApi();
   const change = useMutation({
     mutationFn: (run: () => Promise<MembershipResult>) => run(),
     onSuccess: (profile) => applyProfile(profile),
-    onError: (error) => toaster.create({ type: "error", title, description: failureMessage(error) }),
+    onError: (error) => notifyBrandFailure(error, title, () => void invalidate()),
   });
   const put = (profileId: string, body: BrandProfileMembership) => mutations.setProfileMembership(profileId, body);
   return {

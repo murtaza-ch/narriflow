@@ -18,7 +18,7 @@ const body = studioTextLayerSchema.parse({ id: "b", role: "body", text: "Body", 
 let playhead = 2;
 
 /** The Studio as the commands see it, recording every document change, coalesce key and coalesce end. */
-function studio(selectedTextLayerId: string | null = null, textLayers = [title, body]) {
+function studio(selectedTextLayerId: string | null = null, textLayers = [title, body], uploadsLocked = false) {
   showTextPanelTab("presets");
   let edits: StudioEdits = { ...studioEditsSchema.parse({}), textLayers };
   const log: string[] = [];
@@ -51,6 +51,7 @@ function studio(selectedTextLayerId: string | null = null, textLayers = [title, 
     editedTimeMap: { editedDurationSec: 30 },
     clipInfo: { projectId: "p", clipTitle: "Clip title", title: "hook" },
     seekTo: (time: number) => log.push(`seek:${time}`),
+    upgradePrompts: { uploads: uploadsLocked ? { tier: "pro", headline: "Upgrade to use uploads" } : null },
   };
   let commands: ReturnType<typeof useTextLayerCommands> | null = null;
   function Probe() {
@@ -104,10 +105,41 @@ describe("Text Layer commands in the Studio", () => {
     }
   });
 
+  test("Add a title takes the built-in face when the brand's title font is an upload the plan can't newly select", () => {
+    const font = { kind: "brand_font", id: "33333333-3333-4333-8333-333333333333", fingerprint: "a".repeat(64) };
+    const style = { ...DEFAULT_BRAND_TITLE.style, color: "#FFD400", fontAsset: font };
+    brandTitle = { ...DEFAULT_BRAND_TITLE, style };
+    try {
+      const locked = studio(null, [body], true);
+      locked.commands.addTitle();
+      expect(locked.edits().textLayers[1]).toMatchObject({ role: "title", style: { color: "#FFD400", fontAsset: null, font: DEFAULT_BRAND_TITLE.style.font } });
+      const allowed = studio(null, [body], false);
+      allowed.commands.addTitle();
+      expect(allowed.edits().textLayers[1]!.style.fontAsset).toEqual(font);
+    } finally {
+      brandTitle = DEFAULT_BRAND_TITLE;
+    }
+  });
+
   test("without brand title settings (loading, failed, none) Add a title uses the built-in default", () => {
     const { commands, edits } = studio(null, [body]);
     commands.addTitle();
     expect(edits().textLayers[1]).toMatchObject({ role: "title", endSec: DEFAULT_BRAND_TITLE.durationSec, positionY: DEFAULT_BRAND_TITLE.positionY, style: DEFAULT_BRAND_TITLE.style });
+  });
+
+  test("Duplicate copies a layer, except one in an uploaded font on a plan without uploads", () => {
+    const font = { kind: "brand_font", id: "33333333-3333-4333-8333-333333333333", fingerprint: "a".repeat(64) };
+    const inFont = studioTextLayerSchema.parse({ id: "f", role: "body", text: "Custom", startSec: 1, endSec: 4, style: { fontAsset: font } });
+    const locked = studio("f", [title, inFont], true);
+    locked.commands.duplicate("f");
+    expect(locked.edits().textLayers).toHaveLength(2);
+    // A layer in a built-in font still copies on that plan, and the same layer copies where uploads are allowed.
+    const plain = studio("b", [title, body, inFont], true);
+    plain.commands.duplicate("b");
+    expect(plain.edits().textLayers).toHaveLength(4);
+    const allowed = studio("f", [title, inFont], false);
+    allowed.commands.duplicate("f");
+    expect(allowed.edits().textLayers).toHaveLength(3);
   });
 
   test("a row whose layer is not on screen seeks to its start", () => {

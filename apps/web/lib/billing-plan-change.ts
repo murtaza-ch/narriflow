@@ -1,5 +1,6 @@
 import {
   formatUsdCents,
+  hasFeature,
   PLAN_CATALOG,
   PRICING_TIER_ORDER,
   type PlanChangeQuote,
@@ -41,9 +42,16 @@ export function planChangeQuotePresentation(
     PRICING_TIER_ORDER.indexOf(quote.tier) < PRICING_TIER_ORDER.indexOf(currentPlan);
   if (quote.kind === "scheduled" && lowerPaidPlan) {
     const publishing = PLAN_CATALOG[quote.tier].limits.socialDestinations;
+    // Only what the move actually takes away: kits over the new count lock for editing, and uploads stop being addable.
+    const kitsLocked = PLAN_CATALOG[quote.tier].limits.brandProfiles < PLAN_CATALOG[currentPlan].limits.brandProfiles
+      ? " Brand kits over the new plan's count are locked for editing; you can still use or delete them."
+      : "";
+    const uploadsStopped = hasFeature(currentPlan, "brand.customFonts") && !hasFeature(quote.tier, "brand.customFonts")
+      ? " Uploaded fonts, logos and media stay in clips that use them but can't be added to new ones."
+      : "";
     return {
       title: `Switch to ${name}`,
-      body: `Your plan changes to ${name} on ${formatBillingChangeDate(quote.effectiveAt)} UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. ${publishing === 1 ? "Only your oldest connected account can publish." : `Only your ${publishing} oldest connected accounts can publish.`} No payment is collected today.${replaces}`,
+      body: `Your plan changes to ${name} on ${formatBillingChangeDate(quote.effectiveAt)} UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit.${kitsLocked}${uploadsStopped} ${publishing === 1 ? "Only your oldest connected account can publish." : `Only your ${publishing} oldest connected accounts can publish.`} No payment is collected today.${replaces}`,
       action: "Schedule plan change",
       due: formatUsdCents(0),
     };

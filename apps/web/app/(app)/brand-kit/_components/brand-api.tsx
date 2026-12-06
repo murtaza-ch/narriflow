@@ -1,9 +1,10 @@
 "use client";
 
-import { describeApiFailure, type Intent, type WorkspaceScope } from "@narriflow/api-client";
+import { describeApiFailure, isApiErrorCode, type Intent, type WorkspaceScope } from "@narriflow/api-client";
 import type { BrandLookView, BrandMutations, BrandProfileView, BrandQueries } from "@narriflow/api-client/brand";
 import { Stack, Text } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
+import { toaster } from "@narriflow/ui/components/toaster";
 import type { InferDataFromTag, QueryClient } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 import { createContext, useContext, useState } from "react";
@@ -46,6 +47,25 @@ export function useIntent<TInput>(): Intent<TInput> {
 /** The server's own message for a refused or failed command, with the screen's copy as the fallback. */
 export function failureMessage(error: unknown, fallback = "Please try again."): string {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+/** A write the plan refused because the kit is over the plan's editable count (another tab or client changed the default). */
+export function isKitLockedFailure(error: unknown): boolean {
+  return isApiErrorCode(error, "brand_kit_locked");
+}
+
+/**
+ * Tells the person a brand write was refused. A locked kit is not a failure to retry: it says so in the lock's own
+ * words (make it the default or delete another) and `onLocked` reads the kit again, so the screen shows the lock
+ * and its edit controls step aside. Anything else is the screen's own error toast.
+ */
+export function notifyBrandFailure(error: unknown, title: string, onLocked?: () => void) {
+  if (isKitLockedFailure(error)) {
+    onLocked?.();
+    toaster.create({ type: "info", title: "This brand kit is locked", description: failureMessage(error) });
+    return;
+  }
+  toaster.create({ type: "error", title, description: failureMessage(error) });
 }
 
 /**

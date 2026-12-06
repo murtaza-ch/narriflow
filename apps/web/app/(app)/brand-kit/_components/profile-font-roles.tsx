@@ -2,6 +2,7 @@
 
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { Select } from "@narriflow/ui/components/select";
+import { pickableFonts } from "@/lib/brand-uploads";
 import {
   BrandFontsProvider,
   brandFontStyle,
@@ -45,6 +46,7 @@ export function ProfileFontRoles({
   canManage,
   requirement,
   upgrade,
+  capNote = null,
 }: {
   profileId: string;
   memberships: Membership[];
@@ -52,6 +54,8 @@ export function ProfileFontRoles({
   canManage: boolean;
   requirement: string | null;
   upgrade: UpgradePrompt | null;
+  /** The plan's font cap where fonts are uploaded ("Your plan includes up to 2 custom fonts."); null without one. */
+  capNote?: string | null;
 }) {
   const { busy, run, put } = useMembershipChange("Font role could not be saved");
   async function assign(role: Role, id: string) {
@@ -71,12 +75,18 @@ export function ProfileFontRoles({
   }
   return (
     <BrandFontsProvider fonts={fonts}>
-      <Panel title="Fonts" action={canManage && !requirement ? <Flex align="center" gap="3" wrap="wrap" justify="flex-end"><FontUploadButton panel /></Flex> : null}>
+      <Panel title="Fonts" action={canManage && !requirement ? <Flex align="center" gap="3" wrap="wrap" justify="flex-end"><FontUploadButton panel capNote={capNote} /></Flex> : null}>
         {requirement ? <PlanLimitNotice message={requirement} upgrade={upgrade} /> : null}
+        {capNote && canManage && !requirement ? (
+          <Text fontSize="12.5px" color="fg.muted">
+            {capNote}
+          </Text>
+        ) : null}
         <Stack gap="1.5">
           {ROLES.map(({ role, label, sample }) => {
             const current = memberships.find((font) => font.role === role);
-            const options = fonts.filter((font) => (font.accessUrl && !requirement) || font.id === current?.id);
+            // Uploads leave the picker without the entitlement; the font already in the role stays so it keeps showing.
+            const options = pickableFonts(fonts.filter((font) => font.accessUrl || font.id === current?.id), !requirement, current ? [current.id] : []);
             return (
               <Flex key={role} align="center" gap="4" minW="0" ps="4" pe="2" py="2" minH="16" borderRadius="l2" bg="bg.soft">
                 <Text w="16" flexShrink={0} fontSize="12px" fontWeight="500" color="fg.muted">

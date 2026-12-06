@@ -51,6 +51,7 @@ function textPanelFields(layers: readonly ReturnType<typeof textLayer>[], select
     editedTimeMap: { editedDurationSec: 30 },
     clipInfo: { clipTitle: "A clip", title: "hook" },
     seekTo: noop,
+    upgradePrompts: { uploads: null },
   };
 }
 
@@ -137,6 +138,105 @@ describe("Scenes after a downgrade", () => {
     expect(moves.every((button) => !button.includes("disabled") && button.includes('aria-haspopup="dialog"'))).toBe(true);
     expect(markup).toContain("Editing scenes needs Creator");
     expect(markup).toContain("Upgrade to edit scenes");
+  });
+});
+
+describe("Scenes on a plan without the upload entitlement", () => {
+  const upload = (id: string, title: string, provenance: "uploaded" | "generated") => ({ id, title, kind: "image", fingerprint: "a".repeat(64), durationSec: null, accessUrl: `https://assets.test/${id}.png`, missing: false, insertable: true, provenance });
+  const uploaded = upload("11111111-1111-4111-8111-111111111111", "My photo", "uploaded");
+  const generated = upload("22222222-2222-4222-8222-222222222222", "AI frame", "generated");
+  const brandScene = {
+    id: "template-1",
+    name: "Photo sting",
+    revision: 1,
+    fingerprint: "f".repeat(64),
+    role: "outro",
+    definition: { schemaVersion: 1, durationSec: 4, content: { kind: "image", asset: { kind: "visual_asset", id: uploaded.id, fingerprint: uploaded.fingerprint }, fit: "cover", backgroundColor: "#000000" }, motion: { entrance: "fade", exit: "fade", durationSec: 0.5 } },
+  };
+
+  function renderScenes(tier: "creator" | "pro") {
+    fields = {
+      deleteSceneBlock: noop,
+      duplicateSceneBlock: noop,
+      duration: 30,
+      editedTimeMap: {},
+      editorDocument: { transcriptSlice: [] },
+      insertSceneBlock: noop,
+      moveSceneBlock: noop,
+      playbackClock: clock,
+      replaceSceneBlock: noop,
+      sceneBlocks: [],
+      sceneFonts: [],
+      sceneTemplates: [brandScene],
+      sceneWriteCapabilities: { cards: true, images: true, videos: true, templates: true },
+      seekTo: noop,
+      trimSceneBlock: noop,
+      updateSceneMotion: noop,
+      upgradePrompts: studioUpgradePrompts(tier, null, tier === "creator" ? { requiredTier: "pro" } : null),
+      visualAssets: [uploaded, generated],
+    };
+    return render(<ScenesPanel />);
+  }
+
+  test("Creator can't newly pick an upload: it leaves the list, generated media stays, and the upgrade is offered", () => {
+    const markup = renderScenes("creator");
+    expect(markup).toContain("AI frame");
+    expect(markup).not.toContain("My photo");
+    expect(markup).toContain("need Pro to add to new scenes");
+    expect(markup).toContain("Upgrade to use uploads");
+  });
+
+  test("a brand scene built on an upload says the plan is what's missing, not the file", () => {
+    const markup = renderScenes("creator");
+    expect(markup).toContain("Photo sting");
+    expect(markup).toContain("Needs Pro");
+    expect(markup).not.toContain("Asset missing");
+  });
+
+  describe("Duplicate scene", () => {
+    const font = { kind: "brand_font", id: "33333333-3333-4333-8333-333333333333", fingerprint: "b".repeat(64) };
+    const image = (id: string, assetId: string) => ({
+      ...scene(id, 0),
+      content: { kind: "image", asset: { kind: "visual_asset", id: assetId, fingerprint: "a".repeat(64) }, fit: "cover", backgroundColor: "#000000" },
+    });
+    const withFont = { ...scene("00000000-0000-4000-8000-0000000000f1", 0), content: { kind: "text", text: "Hello", fontAsset: font } };
+    const sceneIds = {
+      uploadedImage: "00000000-0000-4000-8000-0000000000a1",
+      generatedImage: "00000000-0000-4000-8000-0000000000a2",
+      colour: "00000000-0000-4000-8000-0000000000a3",
+    };
+
+    function duplicates(tier: "creator" | "pro") {
+      renderScenes(tier);
+      fields = {
+        ...fields,
+        sceneBlocks: [image(sceneIds.uploadedImage, uploaded.id), image(sceneIds.generatedImage, generated.id), scene(sceneIds.colour, 5), withFont],
+      };
+      const markup = render(<ScenesPanel />);
+      const button = (label: string) => [...markup.matchAll(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`, "g"))].map((match) => match[0]);
+      return { duplicate: button("Duplicate scene"), move: button("Move scene to start") };
+    }
+
+    test("on Creator a scene holding an upload or an uploaded font opens the uploads upgrade; the rest duplicate", () => {
+      const { duplicate, move } = duplicates("creator");
+      expect(duplicate).toHaveLength(4);
+      const popups = duplicate.map((button) => button.includes('aria-haspopup="dialog"'));
+      expect(popups).toEqual([true, false, false, true]);
+      // Moving what a scene already holds stays a normal action.
+      expect(move.every((button) => !button.includes("aria-haspopup") && !button.includes("disabled"))).toBe(true);
+    });
+
+    test("Pro duplicates every scene", () => {
+      expect(duplicates("pro").duplicate.every((button) => !button.includes("aria-haspopup"))).toBe(true);
+    });
+  });
+
+  test("Pro lists every upload and its brand scenes", () => {
+    const markup = renderScenes("pro");
+    expect(markup).toContain("My photo");
+    expect(markup).toContain("AI frame");
+    expect(markup).not.toContain("Needs Pro");
+    expect(markup).not.toContain("Upgrade to use uploads");
   });
 });
 

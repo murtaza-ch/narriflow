@@ -48,6 +48,7 @@ function detail({ looks = [] as BrandTemplateSummary[], full = false } = {}): De
       templates: looks.map((look, position) => ({ id: look.id, name: look.name, position })),
     },
     access: { canManageBrand: true, canManageBilling: true, canAttach: true },
+    plan: { customFonts: null },
     styles: {
       templates: { builtIns: [], mine: looks, defaultId: null },
       available: [],

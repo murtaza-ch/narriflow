@@ -27,7 +27,7 @@ import { CaptionSamplePreview } from "../../_shared/caption-preset-preview";
 import { CAPTION_BACKDROPS, captionBackdropSrc, captionStyleBackdrop, type CaptionBackdrop } from "../../_shared/caption-preset-backdrops";
 import { LookGallery } from "../../_shared/look-gallery";
 import { Panel } from "./brand-kit-ui";
-import { failureMessage, useBrandApi, useIntent } from "./brand-api";
+import { notifyBrandFailure, useBrandApi, useIntent } from "./brand-api";
 import { LookControls } from "./look-controls";
 import { lookInputOf, withCatalogLook, type LookInput } from "./look-draft";
 import { TitlePreviewLayer, TitleSettingsPanel, titlePreviewLayer } from "./title-settings";
@@ -105,7 +105,7 @@ export function TemplateForm({ mode, initialTemplate, cancelHref }: TemplateForm
       return invalidate();
     },
     onError: async (submitError) => {
-      toaster.create({ type: "error", title: "Save failed", description: failureMessage(submitError) });
+      notifyBrandFailure(submitError, "Save failed", () => void invalidate());
       // Changed elsewhere: the form keeps its edits, and saving again replaces the newer style.
       if (mode === "edit" && initialTemplate && describeApiFailure(submitError).kind === "conflict") {
         const latest = await queryClient.fetchQuery({ ...queries.template(initialTemplate.id), staleTime: 0 }).catch(() => null);

@@ -8,7 +8,7 @@ import { Button } from "@narriflow/ui/components/button";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { formatDuration } from "@/lib/format";
-import { failureMessage, useBrandApi } from "./brand-api";
+import { failureMessage, notifyBrandFailure, useBrandApi } from "./brand-api";
 import { MembershipRemoveButton } from "./profile-membership";
 
 /** One shared <audio> per list: starting a track stops the one before it. */
@@ -138,12 +138,12 @@ export function ProfileAudioList({
   canMakeDefault: boolean;
 }) {
   const preview = useAudioPreview();
-  const { mutations, applyProfile } = useBrandApi();
+  const { mutations, applyProfile, invalidate } = useBrandApi();
   const defaultId = defaultMusicId(audio);
   const promote = useMutation({
     mutationFn: (audioId: string) => mutations.makeDefaultMusic(profileId, audioId),
     onSuccess: (profile) => applyProfile(profile),
-    onError: (error) => toaster.create({ type: "error", title: "Couldn't change the default track", description: failureMessage(error) }),
+    onError: (error) => notifyBrandFailure(error, "Couldn't change the default track", () => void invalidate()),
   });
   return (
     <Stack gap="1.5">

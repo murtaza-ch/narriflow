@@ -33,10 +33,20 @@ describe("plan change review", () => {
   test("a move to a lower paid plan says projects are kept and which accounts can publish", () => {
     const lower = { ...quote, tier: "creator" as const, kind: "scheduled" as const, amountDue: 0 };
     expect(planChangeQuotePresentation(lower, null, "pro").body).toBe(
-      "Your plan changes to Creator on Oct 27, 2026 UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. Only your 3 oldest connected accounts can publish. No payment is collected today.",
+      "Your plan changes to Creator on Oct 27, 2026 UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. Brand kits over the new plan's count are locked for editing; you can still use or delete them. Uploaded fonts, logos and media stay in clips that use them but can't be added to new ones. Only your 3 oldest connected accounts can publish. No payment is collected today.",
     );
     // The same tier on another interval is not a lower plan.
     expect(planChangeQuotePresentation({ ...quote, kind: "scheduled", amountDue: 0 }, null, "pro").body).not.toContain("projects are kept");
+  });
+
+  test("the brand sentences appear only for what the move takes away", () => {
+    const scheduled = { ...quote, kind: "scheduled" as const, amountDue: 0 };
+    // Business to Pro: 10 kits become 2 (locked), but Pro keeps uploads.
+    const toPro = planChangeQuotePresentation({ ...scheduled, tier: "pro" }, null, "business").body;
+    expect(toPro).toContain("Brand kits over the new plan's count are locked for editing");
+    expect(toPro).not.toContain("Uploaded fonts");
+    // Pro to Creator drops uploads as well as a kit.
+    expect(planChangeQuotePresentation({ ...scheduled, tier: "creator" }, null, "pro").body).toContain("Uploaded fonts, logos and media stay in clips");
   });
 
   test("a change covered by unused time asks for nothing today", () => {

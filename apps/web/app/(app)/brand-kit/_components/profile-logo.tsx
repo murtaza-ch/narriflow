@@ -10,6 +10,8 @@ import { Slider } from "@narriflow/ui/components/slider";
 import { Spinner } from "@narriflow/ui/components/spinner";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { LOGO_GRID } from "@/lib/brand-preview-collisions";
+import { PlanLimitNotice } from "../../_components/plan-limit-notice";
+import type { UploadLock } from "./upload-lock";
 import { useBrandApi } from "./brand-api";
 import { createLogoUploader, type LogoUploadDeps } from "./logo-upload";
 import { Panel } from "./brand-kit-ui";
@@ -40,11 +42,13 @@ function withLogo(change: (logo: BrandLogo) => BrandLogo | null) {
  * once (sliders save on release). Upload, replace and moving need the plan;
  * removing is cleanup any manager can do.
  */
-export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAccess; canClear: boolean }) {
+export function ProfileLogoPanel({ access, canClear, uploadLock = null }: { access: ProfileEditAccess; canClear: boolean; uploadLock?: UploadLock | null }) {
   const { mutations } = useBrandApi();
   const { identity, logo, uploadingLogo, editIdentity, settleIdentity, showLocalLogo } = useProfileEditor();
   const [dragging, setDragging] = useState(false);
   const canEdit = access.mode === "edit";
+  // Without the upload entitlement a new logo can't be added or swapped; the one on the brand keeps its place settings.
+  const canUpload = canEdit && uploadLock === null;
   const settings = identity.logo;
 
   const deps = useRef<LogoUploadDeps | null>(null);
@@ -64,7 +68,7 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
     void editIdentity((current) => ({ ...current, logo: null }));
   }
 
-  const dropProps = canEdit
+  const dropProps = canUpload
     ? {
         onDragOver: (event: DragEvent) => {
           event.preventDefault();
@@ -99,7 +103,9 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
   if (!logo && !settings) {
     return (
       <Panel title="Logo" action={<LockedEdit access={access} label="Upload" />}>
-        {canEdit ? (
+        {canEdit && uploadLock ? (
+          <PlanLimitNotice message={uploadLock.message} upgrade={uploadLock.upgrade} />
+        ) : canEdit ? (
           <Flex
             as="label"
             direction="column"
@@ -136,7 +142,7 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
 
   const placement = settings ?? { ...DEFAULT_LOGO_PLACEMENT, storageKey: "" };
   const menuItems: ActionMenuItem[] = [
-    ...(canEdit ? [{ value: "replace", label: "Replace", icon: <UploadIcon size={14} />, disabled: uploadingLogo, onSelect: () => fileInput.current?.click() }] : []),
+    ...(canUpload ? [{ value: "replace", label: "Replace", icon: <UploadIcon size={14} />, disabled: uploadingLogo, onSelect: () => fileInput.current?.click() }] : []),
     ...(canClear ? [{ value: "remove", label: "Remove", icon: <X size={14} />, destructive: true, disabled: uploadingLogo, onSelect: remove }] : []),
   ];
   return (
@@ -156,7 +162,7 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
           style={{ background: identity.secondaryColor }}
           {...dropProps}
         >
-          {canEdit ? picker : null}
+          {canUpload ? picker : null}
           {logo ? <Image src={logo.url} alt="Brand logo" maxW="64%" maxH="64%" objectFit="contain" /> : <ImageOff size={20} color="var(--chakra-colors-fg-subtle)" aria-label="Logo file unavailable" />}
           {uploadingLogo ? (
             <Flex position="absolute" inset="0" align="center" justify="center" bg="studio.scrim">
@@ -211,6 +217,12 @@ export function ProfileLogoPanel({ access, canClear }: { access: ProfileEditAcce
           </Text>
         )}
       </Flex>
+      {/* Replace needs the upload entitlement: the logo in place keeps showing and rendering, and the menu says why it has no Replace. */}
+      {canEdit && uploadLock ? (
+        <Box pt="4">
+          <PlanLimitNotice message={`${uploadLock.message} Your current logo stays on this brand.`} upgrade={uploadLock.upgrade} />
+        </Box>
+      ) : null}
     </Panel>
   );
 }

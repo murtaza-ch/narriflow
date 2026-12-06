@@ -75,6 +75,11 @@ describe("userErrorMessage", () => {
     );
   });
 
+  test("returns friendly copy for the Brand kit lock and font cap", () => {
+    expect(userErrorMessage("brand_kit_locked")).toContain("default");
+    expect(userErrorMessage("brand_font_cap_reached")).toContain("font limit");
+  });
+
   test("returns friendly copy for the social OAuth codes", () => {
     expect(userErrorMessage("social_oauth_env_missing")).toBe(
       USER_ERROR_MESSAGES.social_oauth_env_missing,

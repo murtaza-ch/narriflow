@@ -191,6 +191,18 @@ describe("upgradePromptFromFailure", () => {
     ).toMatchObject({ tier: "pro", highlight: "Up to 2 Brand Profiles" });
   });
 
+  test("a locked Brand Profile offers the plan that has room for every kit, and is classified as an upgrade", () => {
+    const failure = {
+      error: "brand_kit_locked",
+      message: "This plan includes 1 editable Brand Profile. Make this one the default, or delete another, to edit it.",
+      details: { profileId: "p2", limit: "brandProfiles", max: 1, currentTier: "creator", requiredTier: "pro" },
+    };
+    expect(upgradePromptFromFailure(failure)).toMatchObject({ tier: "pro", highlight: "Up to 2 Brand Profiles" });
+    expect(classifyAuthenticatedRequestFailure(failure, "/brand-kit/p2")).toMatchObject({ kind: "upgrade" });
+    // No plan above the top tier has more room: nothing to offer, the page's other two ways out remain.
+    expect(upgradePromptFromFailure({ ...failure, details: { ...failure.details, currentTier: "business", requiredTier: null } })).toBeNull();
+  });
+
   test("offers the next tier for a full audio library and a spent monthly content allowance", () => {
     expect(
       upgradePromptFromFailure({

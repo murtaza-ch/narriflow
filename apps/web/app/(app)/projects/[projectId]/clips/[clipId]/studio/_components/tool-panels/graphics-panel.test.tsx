@@ -53,6 +53,7 @@ const { useMotionGraphicCommands } = await import("../use-motion-graphic-command
 const { GraphicsPanel, GraphicsLibrary } = await import("./graphics-panel");
 const { showGraphicsPanelView } = await import("../graphics-panel-view");
 
+const proUploadsPrompt = { tier: "pro" as const, headline: "Upgrade to use uploads", highlight: "Uploads" };
 const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use motion graphics", highlight: "Motion graphics" };
 
 /**
@@ -60,7 +61,7 @@ const creatorPrompt = { tier: "creator" as const, headline: "Upgrade to use moti
  * (`applyUnifiedEditorAction`, which refuses a document the schema rejects), and every write,
  * coalesce end and selection is logged.
  */
-function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number; captionLayers?: unknown[] } = {}) {
+function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string | null; canUseMotionGraphics?: boolean; playhead?: number; captionLayers?: unknown[]; uploadsLocked?: boolean; visualAssets?: unknown[] } = {}) {
   let history = createUnifiedEditorHistory(
     editorDocumentSchema.parse({
       version: 1,
@@ -100,7 +101,8 @@ function studio(options: { graphics?: StudioMotionGraphic[]; selected?: string |
     baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
     editedTimeMap: { editedDurationSec: 30 },
     clipInfo: { canUseMotionGraphics: options.canUseMotionGraphics ?? true, renderFrameRate: { numerator: 30, denominator: 1 } },
-    upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null },
+    upgradePrompts: { motionGraphics: options.canUseMotionGraphics === false ? creatorPrompt : null, uploads: options.uploadsLocked ? proUploadsPrompt : null },
+    visualAssets: options.visualAssets ?? [],
     seekTo: (time: number) => log.push(`seek:${time}`),
     captionLayers: options.captionLayers ?? [],
     captionSceneCuts: [{ startSec: 20, endSec: 21 }],
@@ -144,6 +146,20 @@ describe("Motion Graphic commands in the Studio", () => {
     expect(await commands.insert(template.id)).toEqual({ kind: "upgrade", prompt: creatorPrompt });
     expect(edits().motionGraphics).toEqual([]);
     expect(log).toEqual([]);
+  });
+
+  test("Duplicate of a graphic holding an uploaded image opens the uploads upgrade on a plan without uploads", async () => {
+    const asset = { kind: "visual_asset" as const, id: "11111111-1111-4111-8111-111111111111", fingerprint: "a".repeat(64) };
+    const holding = placed(template.id, { images: { photo: asset } });
+    const library = (provenance: string) => [{ id: asset.id, provenance }];
+    const locked = studio({ graphics: [holding], selected: "g1", uploadsLocked: true, visualAssets: library("uploaded") });
+    expect(await locked.commands.duplicate("g1")).toEqual({ kind: "upgrade", prompt: proUploadsPrompt });
+    expect(locked.edits().motionGraphics).toHaveLength(1);
+    // A generated image, or a plan with uploads, copies as before.
+    const generated = studio({ graphics: [holding], selected: "g1", uploadsLocked: true, visualAssets: library("generated") });
+    expect((await generated.commands.duplicate("g1")).kind).toBe("added");
+    const allowed = studio({ graphics: [holding], selected: "g1", visualAssets: library("uploaded") });
+    expect((await allowed.commands.duplicate("g1")).kind).toBe("added");
   });
 
   test("after a downgrade Duplicate adds nothing either, while existing graphics stay editable and deletable", async () => {

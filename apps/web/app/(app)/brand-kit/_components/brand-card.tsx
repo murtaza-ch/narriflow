@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Box, Flex, Stack, Text, chakra } from "@chakra-ui/react";
-import { Check, Gem, Plus, ShieldCheck } from "lucide-react";
+import { Check, Gem, Lock, Plus, ShieldCheck } from "lucide-react";
 import type { CaptionPreset } from "@narriflow/validators";
 import { StyleThumb } from "../../_shared/style-thumb";
 import { BrandMark, CoverChip, PaletteDots, type BrandColors } from "./brand-kit-ui";
@@ -24,6 +24,8 @@ export interface BrandCardProps {
   preset: CaptionPreset;
   isDefault: boolean;
   approvalRequired: boolean;
+  /** Over the plan's editable count: still usable, not editable until it is the default or another kit is deleted. */
+  locked?: boolean;
   /** What the brand has set, e.g. "Logo · 2 looks · Intro · Music". */
   summary: string;
 }
@@ -33,7 +35,7 @@ export interface BrandCardProps {
  * logo in place (the light thumb, paused off screen), then its mark, name,
  * palette and what it has set. The whole card opens the studio.
  */
-export function BrandCard({ href, name, colors, logo, preset, isDefault, approvalRequired, summary }: BrandCardProps) {
+export function BrandCard({ href, name, colors, logo, preset, isDefault, approvalRequired, locked = false, summary }: BrandCardProps) {
   return (
     <Box
       asChild
@@ -53,7 +55,10 @@ export function BrandCard({ href, name, colors, logo, preset, isDefault, approva
           </Box>
           <Flex position="absolute" top="3" left="3" right="3" justify="space-between" gap="2" pointerEvents="none">
             {isDefault ? <CoverChip icon={<Check size={12} />}>Default</CoverChip> : <span />}
-            {approvalRequired ? <CoverChip icon={<ShieldCheck size={12} />}>Approval required</CoverChip> : null}
+            <Flex gap="2">
+              {locked ? <CoverChip icon={<Lock size={12} />}>Locked</CoverChip> : null}
+              {approvalRequired ? <CoverChip icon={<ShieldCheck size={12} />}>Approval required</CoverChip> : null}
+            </Flex>
           </Flex>
         </Box>
         <Flex align="center" gap="3" minW="0" p="4">

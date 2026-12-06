@@ -7,7 +7,8 @@ import {
   type SceneTemplateDefinition,
   type SceneTemplateRole,
 } from "@narriflow/validators";
-import { failureMessage } from "./brand-api";
+import { toaster } from "@narriflow/ui/components/toaster";
+import { failureMessage, isKitLockedFailure, notifyBrandFailure } from "./brand-api";
 
 export type SceneMediaKind = "image" | "video";
 type SceneContent = SceneTemplateDefinition["content"];
@@ -56,6 +57,8 @@ export interface SceneAsset {
   accessUrl: string | null;
   durationSec: number | null;
   missing: boolean;
+  /** "uploaded" is a person's own file (needs the upload entitlement to be newly picked); generated media does not. */
+  provenance?: string | null;
 }
 
 type TextSceneContent = Extract<SceneContent, { kind: "text" }>;
@@ -268,6 +271,15 @@ export function sceneFailureMessage(error: unknown, fallback = "Please try again
     }
   }
   return failureMessage(error, fallback);
+}
+
+/**
+ * A scene write's refusal as a toast. A kit that became locked since the page loaded is the lock's own message and a
+ * fresh read (`onLocked`); anything else says what the scene write was refused for.
+ */
+export function reportSceneFailure(error: unknown, title: string, onLocked: () => void, fallback?: string) {
+  if (isKitLockedFailure(error)) notifyBrandFailure(error, title, onLocked);
+  else toaster.create({ type: "error", title, description: sceneFailureMessage(error, fallback) });
 }
 
 async function sha256(file: Blob): Promise<string> {

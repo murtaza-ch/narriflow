@@ -100,6 +100,7 @@ function generatedAssetForStudio(asset: NonNullable<GeneratedJob["resultAsset"]>
     accessUrl: asset.accessUrl,
     missing: !asset.accessUrl,
     insertable: Boolean(asset.accessUrl),
+    provenance: "generated",
   };
 }
 
@@ -121,6 +122,7 @@ function generatedMediaErrorCopy(code: string | null | undefined, fallback: stri
     generated_media_concurrency_limit_reached: "Too many images are already being generated. Try again when one finishes.",
     generated_media_retry_exhausted: "The image service could not complete this frame after several attempts.",
     generated_media_rejected: "This prompt could not be generated. Edit it and try again.",
+    brand_kit_locked: "This brand kit is locked on your plan, so nothing can be saved to it. Make it the default in Brand kit, or delete another kit, to edit it.",
   };
   return code ? copy[code] ?? fallback : fallback;
 }
@@ -377,6 +379,12 @@ export function GeneratedImagesPanel() {
       const payload = await response.json().catch(() => ({})) as BrowserRequestFailure & { error?: string };
       const upgrade = upgradePromptFromFailure(payload);
       if (upgrade) openUpgrade(upgrade);
+      // A kit that became locked since the Studio opened is not an error to retry: the lock's own words, not a failure.
+      if (payload.error === "brand_kit_locked") {
+        setError(null);
+        toaster.create({ type: "info", title: "This brand kit is locked", description: generatedMediaErrorCopy(payload.error, payload.message ?? "") });
+        return;
+      }
       setError(generatedMediaErrorCopy(payload.error, payload.message ?? "Could not save this frame to the Brand Profile"));
       return;
     }

@@ -11,6 +11,7 @@ import { sceneTextContent } from "../scene-fonts";
 import { useUpgrade } from "@/app/(app)/_components/upgrade";
 import { useStudio } from "../studio-shell";
 import { StudioLockGem } from "../studio-lock-gem";
+import { copyAddsUpload, isUploadedAsset, pickableAssets, pickableFonts } from "@/lib/brand-uploads";
 
 function sceneLabel(content: SceneContent) {
   if (content.kind === "text") return content.text;
@@ -81,7 +82,13 @@ export function ScenesPanel() {
   const [text, setText] = useState("New chapter");
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
   const totalDuration = studio.duration;
-	const insertableFonts = studio.sceneFonts.filter((font) => font.insertable && !font.missing);
+	// Uploads (the brand's fonts, a person's own images and video) can't be newly picked without the upload entitlement.
+	const uploadsLock = studio.upgradePrompts.uploads;
+	const uploadsAllowed = uploadsLock === null;
+	const usableSceneFonts = studio.sceneFonts.filter((font) => font.insertable && !font.missing);
+	const insertableFonts = pickableFonts(usableSceneFonts, uploadsAllowed);
+	// A scene already using a font keeps it in its own menu, whatever the plan.
+	const fontChoicesFor = (fontAsset: { id: string } | null) => pickableFonts(usableSceneFonts, uploadsAllowed, fontAsset ? [fontAsset.id] : []);
   const canWriteScene = (scene: SceneBlock) =>
     (scene.templateSnapshot ? studio.sceneWriteCapabilities.templates : true) &&
     (scene.content.kind === "text" || scene.content.kind === "color"
@@ -89,6 +96,24 @@ export function ScenesPanel() {
       : scene.content.kind === "image"
         ? studio.sceneWriteCapabilities.images
         : studio.sceneWriteCapabilities.videos);
+  // Duplicating a scene that holds an upload adds another use of it, which a plan without uploads refuses:
+  // that Duplicate opens the uploads upgrade. Moving and editing what the scene already holds stay open.
+  const duplicateNeedsUploads = (scene: SceneBlock) =>
+    copyAddsUpload(
+      {
+        assetIds: scene.content.kind === "image" || scene.content.kind === "video" ? [scene.content.asset.id] : [],
+        fontIds: scene.content.kind === "text" && scene.content.fontAsset ? [scene.content.fontAsset.id] : [],
+      },
+      studio.visualAssets,
+      uploadsAllowed,
+    );
+  const duplicateScene = (scene: SceneBlock) => () => {
+    if (duplicateNeedsUploads(scene)) {
+      if (uploadsLock?.tier) openUpgrade(uploadsLock);
+      return;
+    }
+    lockedEdit(scene, () => studio.duplicateSceneBlock(scene.id))();
+  };
   // A locked plan's edit controls open the upgrade instead of doing nothing.
   const lockedEdit = (scene: SceneBlock, edit: () => void) => () => {
     if (canWriteScene(scene)) edit();
@@ -130,7 +155,8 @@ export function ScenesPanel() {
     </WellField>
   );
   const lock = scenesLock?.tier ? scenesLock : null;
-  const insertableAssets = studio.visualAssets.filter((asset) => asset.insertable && (asset.kind === "video" ? studio.sceneWriteCapabilities.videos : studio.sceneWriteCapabilities.images));
+  const insertableAssets = pickableAssets(studio.visualAssets.filter((asset) => asset.insertable && (asset.kind === "video" ? studio.sceneWriteCapabilities.videos : studio.sceneWriteCapabilities.images)), uploadsAllowed);
+  const hiddenUploads = !uploadsAllowed && studio.visualAssets.some((asset) => asset.insertable && isUploadedAsset(asset));
 
   return (
     <Stack gap="5" px="5" pt="4" pb="5">
@@ -158,7 +184,7 @@ export function ScenesPanel() {
               aria-label={lock ? "Add text scene (plan upgrade needed)" : selectedSceneId ? "Replace with text scene" : "Add text scene"}
               aria-haspopup={lock ? "dialog" : undefined}
               disabled={!lock && !text.trim()}
-              onClick={() => (lock ? openUpgrade(lock) : insertOrReplace(sceneTextContent(text.trim(), studio.sceneFonts)))}
+              onClick={() => (lock ? openUpgrade(lock) : insertOrReplace(sceneTextContent(text.trim(), pickableFonts(studio.sceneFonts, uploadsAllowed))))}
             >
               <Type size={15} />{selectedSceneId && !lock ? "Replace with text" : "Add text"}{lock ? <StudioLockGem tier={lock.tier!} /> : null}
             </Button>
@@ -174,6 +200,17 @@ export function ScenesPanel() {
         </Stack>
         {lock ? <Text mt="2" fontSize="12px" color="studio.fgSubtle">Scenes need {PLAN_CATALOG[lock.tier!].name}.</Text> : null}
       </Box>}
+
+      {hiddenUploads && uploadsLock?.tier && canCreateScenes && (
+        <Box bg="studio.subtle" borderRadius="12px" p="4">
+          <Text fontSize="13px" color="studio.fgMuted" lineHeight="1.5">
+            Your uploaded images and videos need {PLAN_CATALOG[uploadsLock.tier].name} to add to new scenes. Scenes that already use them keep them.
+          </Text>
+          <Button mt="3" size="xs" {...softButtonProps} aria-haspopup="dialog" onClick={() => openUpgrade(uploadsLock)}>
+            Upgrade to use uploads<StudioLockGem tier={uploadsLock.tier} />
+          </Button>
+        </Box>
+      )}
 
       {insertableAssets.length > 0 && (
         <Box>
@@ -200,10 +237,14 @@ export function ScenesPanel() {
               const visualAsset = template.definition.content.kind === "image" || template.definition.content.kind === "video"
                 ? template.definition.content.asset
                 : null;
-              const unavailableVisual = visualAsset && !studio.visualAssets.some((asset) => asset.insertable && asset.id === visualAsset.id && asset.fingerprint === visualAsset.fingerprint);
+              const unavailableVisual = visualAsset && !pickableAssets(studio.visualAssets, uploadsAllowed).some((asset) => asset.insertable && asset.id === visualAsset.id && asset.fingerprint === visualAsset.fingerprint);
               const unavailable = Boolean(unavailableFont || unavailableVisual);
+              // A font or file that is there but is an upload: the plan, not the file, is what is missing.
+              const needsUploads = uploadsLock?.tier && unavailable && Boolean(
+                (fontAsset && usableSceneFonts.some((font) => font.id === fontAsset.id && font.fingerprint === fontAsset.fingerprint)) ||
+                (visualAsset && studio.visualAssets.some((asset) => asset.id === visualAsset.id && asset.fingerprint === visualAsset.fingerprint && isUploadedAsset(asset))));
               return <Button key={template.id} {...softButtonProps} h="40px" px="3" justifyContent="space-between" fontSize="13px" fontWeight="500" disabled={unavailable} onClick={() => insert(template.definition.content, template.definition.durationSec, { templateId: template.id, templateRevision: template.revision, fingerprint: template.fingerprint, name: template.name }, template.definition.motion)}>
-                <Text truncate>{template.name}</Text><Text textStyle="data" fontSize="12px" color="studio.fgMuted" flexShrink={0}>{unavailable ? (unavailableFont ? "Font missing" : "Asset missing") : `${template.definition.durationSec}s`}</Text>
+                <Text truncate>{template.name}</Text><Text textStyle="data" fontSize="12px" color="studio.fgMuted" flexShrink={0}>{unavailable ? (needsUploads && uploadsLock?.tier ? `Needs ${PLAN_CATALOG[uploadsLock.tier].name}` : unavailableFont ? "Font missing" : "Asset missing") : `${template.definition.durationSec}s`}</Text>
               </Button>;
             })}
           </Stack>
@@ -238,7 +279,7 @@ export function ScenesPanel() {
                     <Button {...sceneActionProps} disabled={editLocked} aria-haspopup={lockPopup} aria-label="Move scene to start" onClick={lockedEdit(scene, () => studio.moveSceneBlock(scene.id, 0))}><MoveLeft size={14} /></Button>
                     <Button {...sceneActionProps} disabled={editLocked} aria-haspopup={lockPopup} aria-label="Move scene to end" onClick={lockedEdit(scene, () => studio.moveSceneBlock(scene.id, Math.max(0, totalDuration - scene.durationSec)))}><MoveRight size={14} /></Button>
                     <Button {...sceneActionProps} aria-label="Preview scene" onClick={() => studio.seekTo(scene.anchorSec)}><Play size={14} /></Button>
-                    <Button {...sceneActionProps} disabled={editLocked} aria-haspopup={lockPopup} aria-label="Duplicate scene" onClick={lockedEdit(scene, () => studio.duplicateSceneBlock(scene.id))}><Copy size={14} /></Button>
+                    <Button {...sceneActionProps} disabled={editLocked} aria-haspopup={duplicateNeedsUploads(scene) ? "dialog" : lockPopup} aria-label="Duplicate scene" onClick={duplicateScene(scene)}><Copy size={14} /></Button>
                     <Button {...sceneActionProps} color="studio.danger" aria-label="Delete scene" onClick={() => { studio.deleteSceneBlock(scene.id); setSelectedSceneId(null); }}><Trash2 size={14} /></Button>
                     <Flex ml="auto" align="center" gap="1.5">
                       <Input w="60px" px="2" textAlign="right" {...wellFieldProps} bg="studio.canvas" disabled={!canWriteScene(scene)} type="number" min={content.kind === "video" ? 0.1 : 1} max={content.kind === "video" ? content.sourceEndSec - content.sourceStartSec : 30} step="0.1" aria-label={`Duration for scene ${index + 1}`} value={scene.durationSec} onChange={(event) => { const min = content.kind === "video" ? 0.1 : 1; const max = content.kind === "video" ? content.sourceEndSec - content.sourceStartSec : 30; studio.trimSceneBlock(scene.id, Math.min(max, Math.max(min, Number(event.target.value) || min))); }} />
@@ -249,7 +290,7 @@ export function ScenesPanel() {
                     <Stack mt="3" p="3" gap="3" bg="studio.canvas" borderRadius="10px">
                       {content.kind === "text" && <>
                         <WellField label="Copy"><Input aria-label="Scene copy" {...wellFieldProps} value={content.text} onChange={(event) => studio.replaceSceneBlock(scene.id, { ...content, text: event.currentTarget.value || " " })} /></WellField>
-                        <WellField label="Brand font family"><NativeSelect.Root size="xs"><NativeSelect.Field {...wellFieldProps} aria-label="Brand font family" value={content.fontAsset?.id ?? `system:${content.fontFamily}`} onChange={(event) => { const value = event.currentTarget.value; const font = insertableFonts.find((candidate) => candidate.id === value); studio.replaceSceneBlock(scene.id, { ...content, fontFamily: font?.family ?? value.replace(/^system:/, ""), fontAsset: font ? { kind: "brand_font", id: font.id, fingerprint: font.fingerprint } : null }); }}>{SYSTEM_SCENE_FONT_FAMILIES.map((family) => <option key={family} value={`system:${family}`}>{family} · system</option>)}{insertableFonts.map((font) => <option key={font.id} value={font.id}>{font.family} · brand</option>)}</NativeSelect.Field><NativeSelect.Indicator /></NativeSelect.Root></WellField>
+                        <WellField label="Brand font family"><NativeSelect.Root size="xs"><NativeSelect.Field {...wellFieldProps} aria-label="Brand font family" value={content.fontAsset?.id ?? `system:${content.fontFamily}`} onChange={(event) => { const value = event.currentTarget.value; const font = fontChoicesFor(content.fontAsset).find((candidate) => candidate.id === value); studio.replaceSceneBlock(scene.id, { ...content, fontFamily: font?.family ?? value.replace(/^system:/, ""), fontAsset: font ? { kind: "brand_font", id: font.id, fingerprint: font.fingerprint } : null }); }}>{SYSTEM_SCENE_FONT_FAMILIES.map((family) => <option key={family} value={`system:${family}`}>{family} · system</option>)}{fontChoicesFor(content.fontAsset).map((font) => <option key={font.id} value={font.id}>{font.family} · brand</option>)}</NativeSelect.Field><NativeSelect.Indicator /></NativeSelect.Root></WellField>
                         <Flex gap="3">
                           <WellField label="Text"><Input type="color" aria-label="Scene text color" {...wellFieldProps} p="1" value={content.color} onChange={(event) => studio.replaceSceneBlock(scene.id, { ...content, color: event.currentTarget.value.toUpperCase() })} /></WellField>
                           <WellField label="Background"><Input type="color" aria-label="Scene background color" {...wellFieldProps} p="1" value={content.backgroundColor} onChange={(event) => studio.replaceSceneBlock(scene.id, { ...content, backgroundColor: event.currentTarget.value.toUpperCase() })} /></WellField>

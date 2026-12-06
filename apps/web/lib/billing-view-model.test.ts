@@ -208,7 +208,7 @@ describe("billingViewChangesEntitlements", () => {
 describe("cancel consequences", () => {
   test("names the end date and the project deadline for a healthy paid plan", () => {
     expect(cancelConsequences(base)).toBe(
-      "Your Pro plan stays active until Sep 28, 2026 UTC. After that your workspace moves to Free. Projects from this plan stay until Oct 26, 2026 UTC, then expire. Your brand kits, fonts, audio and connected accounts are kept, and features the Free plan doesn't include stop working until you subscribe again. Posts scheduled after Sep 28, 2026 UTC won't be sent. Subscribe again before Oct 26, 2026 UTC to keep these projects.",
+      "Your Pro plan stays active until Sep 28, 2026 UTC. After that your workspace moves to Free. Projects from this plan stay until Oct 26, 2026 UTC, then expire. Your brand kits, fonts, audio and connected accounts are kept. The Free plan can't edit or apply brand kits, so they stay locked, and features it doesn't include stop working, until you subscribe again. Posts scheduled after Sep 28, 2026 UTC won't be sent. Subscribe again before Oct 26, 2026 UTC to keep these projects.",
     );
   });
 

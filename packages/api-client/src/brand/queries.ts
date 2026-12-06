@@ -361,9 +361,10 @@ export type BrandLookView = BrandProfileDetail["styles"]["templates"]["mine"][nu
  * whole profile: it replaces the profile in the mounted studio, with the
  * looks no brand uses yet adjusted for templates it gained or lost (a look
  * belongs to one brand at a time). Nothing else the studio shows depends on
- * the profile's own fields, so nothing is refetched; every other brand read
- * is marked stale. A response older than the cached revision is never
- * adopted: the studio is read again instead.
+ * the profile's own fields, so the studio is not refetched; every other brand
+ * read is marked stale, and the owner's kit lists are read again because the
+ * write moved which kits are editable. A response older than the cached
+ * revision is never adopted: the studio is read again instead.
  */
 export function applyBrandProfile(
   queryClient: QueryClient,
@@ -393,6 +394,8 @@ export function applyBrandProfile(
     markBrandStale(queryClient, scope, current),
     reconcile ? queryClient.invalidateQueries({ queryKey: detailKey, exact: true }) : undefined,
     rereadInFlight(queryClient, readInFlight),
+    // Editing a kit makes it the most recent, which can lock another one.
+    invalidateKitLists(queryClient, scope),
   ]).then(() => undefined);
 }
 
@@ -410,6 +413,18 @@ function rereadInFlight(queryClient: QueryClient, keys: readonly QueryKey[]): Pr
   return Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey, exact: true }))).then(() => undefined);
 }
 
+/**
+ * Whether a kit is editable (`editable`) is computed from the owner's whole set of kits (the default, then
+ * the most recently edited), so a write that can move it reads the owner's lists again: the kit read and
+ * every page of profiles. Mounted lists refetch now; the rest are marked stale.
+ */
+function invalidateKitLists(queryClient: QueryClient, scope: WorkspaceScope): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: scopedKey(scope, "brand", "kit") as unknown[], exact: true }),
+    queryClient.invalidateQueries({ queryKey: scopedKey(scope, "brand", "profiles") as unknown[] }),
+  ]).then(() => undefined);
+}
+
 /** Looks no brand uses: the ones before, plus those this profile let go, minus those it took. */
 function availableAfter(detail: BrandProfileDetail, profile: BrandProfileView) {
   const after = new Set(profile.templates.map(({ id }) => id));
@@ -421,10 +436,13 @@ function availableAfter(detail: BrandProfileDetail, profile: BrandProfileView) {
 
 /**
  * A saved look. An update returns the canonical look: it replaces the look
- * (and its name and colours on the profile's list) in the mounted studio. A
- * create joins the brand, may become its default and changes the plan's room
- * for more looks, none of which its response carries: that studio alone is
- * read again. Every other brand read is marked stale.
+ * (and its name and colours on the profile's list) in the mounted studio at
+ * once. Either way the write made the brand the most recently edited and may
+ * have changed its revision (a default look), neither of which the look's
+ * response carries: that studio and the owner's kit lists are read again, so
+ * `editable` and the revision never stay behind. A create also joins the brand
+ * and changes the plan's room for more looks. Every other brand read is
+ * marked stale.
  */
 export function applyBrandLook(
   queryClient: QueryClient,
@@ -435,14 +453,18 @@ export function applyBrandLook(
 ): Promise<void> {
   const detailKey = scopedKey(scope, "brand", "profile-detail", profileId) as unknown[];
   const templateKey = scopedKey(scope, "brand", "template", look.id) as unknown[];
-  if (created) {
-    return Promise.all([
-      markBrandStale(queryClient, scope, [detailKey]),
+  const profileKey = scopedKey(scope, "brand", "profile", profileId) as unknown[];
+  const reread = () =>
+    Promise.all([
       queryClient.invalidateQueries({ queryKey: detailKey, exact: true }),
-    ]).then(() => undefined);
+      queryClient.invalidateQueries({ queryKey: profileKey, exact: true }),
+      invalidateKitLists(queryClient, scope),
+    ]);
+  if (created) {
+    return Promise.all([markBrandStale(queryClient, scope, [detailKey]), reread()]).then(() => undefined);
   }
   const current: QueryKey[] = [];
-  const readInFlight = readsInFlight(queryClient, [detailKey, templateKey]);
+  const readInFlight = readsInFlight(queryClient, [templateKey]);
   const detail = queryClient.getQueryData<BrandProfileDetail>(detailKey);
   if (detail) {
     const listed = { name: look.name, primaryColor: look.primaryColor, secondaryColor: look.secondaryColor, accentColor: look.accentColor };
@@ -461,13 +483,13 @@ export function applyBrandLook(
         available: detail.styles.available.map((item) => (item.id === look.id ? { ...item, name: look.name } : item)),
       },
     });
-    current.push(detailKey);
   }
   if (queryClient.getQueryData(templateKey)) {
     queryClient.setQueryData(templateKey, look);
     current.push(templateKey);
   }
-  return Promise.all([markBrandStale(queryClient, scope, current), rereadInFlight(queryClient, readInFlight)]).then(
+  // The detail is not marked current: its profile fields (`editable`, revision) are not in the look's response.
+  return Promise.all([markBrandStale(queryClient, scope, current), rereadInFlight(queryClient, readInFlight), reread()]).then(
     () => undefined,
   );
 }

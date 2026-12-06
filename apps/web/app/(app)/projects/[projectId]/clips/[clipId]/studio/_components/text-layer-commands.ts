@@ -43,8 +43,11 @@ export function titleWords(clipTitle: string | null | undefined, hookText: strin
 }
 
 /** A new title layer from the clip's words in the brand title settings (start 0, the settings' duration). */
-export function newTitleLayer(input: { id: string; clipTitle: string | null; hookText: string | null; clipDurationSec: number; settings?: BrandTitle; style?: TextLayerStyle }): StudioTextLayer {
-  const settings = { ...(input.settings ?? DEFAULT_BRAND_TITLE), ...(input.style ? { style: input.style } : {}) };
+export function newTitleLayer(input: { id: string; clipTitle: string | null; hookText: string | null; clipDurationSec: number; settings?: BrandTitle; style?: TextLayerStyle; uploadsAllowed?: boolean }): StudioTextLayer {
+  const chosen = { ...(input.settings ?? DEFAULT_BRAND_TITLE), ...(input.style ? { style: input.style } : {}) };
+  // The brand's title may name an uploaded font. A plan without uploads can't newly select one (the clip would then refuse to
+  // save), so the title takes the style's built-in face instead and the rest of the style stays.
+  const settings = input.uploadsAllowed === false && chosen.style.fontAsset ? { ...chosen, style: { ...chosen.style, fontAsset: null } } : chosen;
   const layer = titleTextLayer({ id: input.id, text: titleWords(input.clipTitle, input.hookText), settings, editedDurationSec: Math.max(input.clipDurationSec, 0.001) });
   // `titleTextLayer` is null only without words or duration, which `titleWords` and the floor rule out.
   return layer ?? { id: input.id, role: "title", text: "Your title", startSec: 0, endSec: null, positionX: settings.positionX, positionY: settings.positionY, widthPct: settings.widthPct, style: settings.style };

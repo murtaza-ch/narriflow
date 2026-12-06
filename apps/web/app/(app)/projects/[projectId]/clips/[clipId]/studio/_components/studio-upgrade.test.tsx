@@ -32,7 +32,17 @@ describe("Studio upgrade prompts", () => {
       motionGraphics: null,
       scenes: null,
       censoring: null,
+      uploads: null,
     });
+  });
+
+  test("uploads follow the upload entitlement the server reports, and none means nothing is locked", () => {
+    const locked = studioUpgradePrompts("creator", null, { requiredTier: "pro" }).uploads;
+    expect(locked?.tier).toBe("pro");
+    expect(locked?.headline).toBe("Upgrade to add your own uploads");
+    expect(locked?.highlight).toBeTruthy();
+    expect(studioUpgradePrompts("pro", null, null).uploads).toBeNull();
+    expect(studioUpgradePrompts("creator", null).uploads).toBeNull();
   });
 
   test("Free is asked to upgrade to use motion graphics", () => {

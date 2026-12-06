@@ -41,6 +41,7 @@ function brand(id: string, name: string, overrides: Partial<KitProfile> = {}): K
     name,
     slug: id,
     revision: 1,
+    editable: true,
     identity: { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: "#2438E8", logo: null },
     logoUrl: null,
     voice: { audience: "", tone: [], preferredTerms: [], blockedTerms: [], hashtagGuidance: "" },
@@ -143,5 +144,26 @@ describe("the Brands tab", () => {
     const html = render({ profiles: [], newBrand: { kind: "none" }, planUpgrade: { tier: "pro", headline: "Upgrade to build your brand kit" } });
     expect(html).toContain("Keep every clip on brand");
     expect(html).not.toContain("Create your first brand");
+  });
+});
+
+describe("locked kits in the gallery", () => {
+  const locked = brand("p3", "Old campaign", { editable: false });
+
+  test("a kit over the plan's editable count carries a Locked chip; editable kits do not", () => {
+    const html = render({ profiles: [acme, locked] });
+    expect(html.split("Locked")).toHaveLength(2);
+    expect(brandCardOf(locked, [look], "p1", true).locked).toBe(true);
+    expect(brandCardOf(acme, [look], "p1", true).locked).toBe(false);
+  });
+
+  test("it still opens: the card links to the studio, where it can be made the default or deleted", () => {
+    expect(render({ profiles: [locked] })).toContain('href="/brand-kit/p3"');
+  });
+
+  test("on a plan without kits the upgrade explains it, and no card repeats it per kit", () => {
+    const html = render({ profiles: [locked], planUpgrade: { tier: "creator", headline: "Upgrade to build your brand kit" } });
+    expect(html).not.toContain(">Locked<");
+    expect(brandCardOf(locked, [look], null, false).locked).toBe(false);
   });
 });

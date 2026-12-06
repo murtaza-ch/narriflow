@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Box, Flex, Grid, Menu, Portal, Stack, Text, chakra } from "@chakra-ui/react";
 import { useMutation } from "@tanstack/react-query";
 import { Gem, MoreVertical, Pencil, Plus, Star, Trash2 } from "lucide-react";
@@ -11,8 +11,9 @@ import { Switch } from "@narriflow/ui/components/switch";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { LockedButton, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
-import { type BrandData, useBrandApi } from "../_components/brand-api";
+import { type BrandData, isKitLockedFailure, notifyBrandFailure, useBrandApi } from "../_components/brand-api";
 import { Panel } from "../_components/brand-kit-ui";
+import { uploadLockOf } from "../_components/upload-lock";
 import { SCENE_ROLE_LABEL, formatSeconds, sceneFailureMessage, sceneSummary, type SceneAsset } from "../_components/scene-media";
 import { SceneThumb } from "../_components/scene-thumb";
 import { SceneDialog, mediaUrlOf, type SceneDialogContext, type SceneDialogTarget, type StudioScene } from "./scene-dialog";
@@ -50,6 +51,7 @@ export function sceneAssets(detail: Detail): SceneAsset[] {
     accessUrl: asset.accessUrl,
     durationSec: asset.durationSec ?? null,
     missing: asset.missing,
+    provenance: asset.provenance,
   }));
 }
 
@@ -63,6 +65,8 @@ interface SceneAccess {
   canManageDefaults: boolean;
   defaultsUpgrade: UpgradePrompt | null;
   defaultsRequirement: string | null;
+  /** The kit is over the plan's editable count: scenes can be deleted, but nothing is created, edited or switched. */
+  locked: boolean;
 }
 
 /**
@@ -70,7 +74,7 @@ interface SceneAccess {
  * that role (playing) or an empty slot to add one, and "Use on every new clip"
  * beneath. Every other scene stays listed under More scenes.
  */
-export function IntroOutroSection({ detail }: { detail: Detail }) {
+export function IntroOutroSection({ detail, kitLocked = false }: { detail: Detail; kitLocked?: boolean }) {
   const { profile, plan, access: detailAccess } = detail;
   const scenes = studioScenes(detail);
   const assets = sceneAssets(detail);
@@ -79,14 +83,17 @@ export function IntroOutroSection({ detail }: { detail: Detail }) {
 
   const access: SceneAccess = {
     canManage: detailAccess.canManageBrand,
-    canCreate: plan.scenes === null,
+    locked: kitLocked,
+    canCreate: plan.scenes === null && !kitLocked,
     createRequirement: plan.scenes?.message ?? null,
-    createUpgrade: plan.scenes?.requiredTier ? { tier: plan.scenes.requiredTier, headline: "Upgrade to save reusable scenes", highlight: planUpgradeHighlight(plan.scenes.requiredTier, "brand.scenes"), canManageBilling: detailAccess.canManageBilling } : null,
+    createUpgrade: !kitLocked && plan.scenes?.requiredTier ? { tier: plan.scenes.requiredTier, headline: "Upgrade to save reusable scenes", highlight: planUpgradeHighlight(plan.scenes.requiredTier, "brand.scenes"), canManageBilling: detailAccess.canManageBilling } : null,
     canManageDefaults: plan.defaultScenes === null,
     defaultsRequirement: plan.defaultScenes?.message ?? null,
     defaultsUpgrade: plan.defaultScenes?.requiredTier ? { tier: plan.defaultScenes.requiredTier, headline: "Upgrade to set default intros and outros", highlight: planUpgradeHighlight(plan.defaultScenes.requiredTier, "brand.defaultScenes"), canManageBilling: detailAccess.canManageBilling } : null,
   };
-  const activeFont = profile.fonts.find((font) => !font.missing) ?? null;
+  const uploadLock = uploadLockOf(plan.customFonts, "Upgrade to upload images and video", detailAccess.canManageBilling);
+  // A new text card starts in the brand font; a font is an upload, so without the entitlement it starts in the system face.
+  const activeFont = uploadLock ? null : (profile.fonts.find((font) => !font.missing) ?? null);
   const context: SceneDialogContext = {
     profileId: profile.id,
     scenes,
@@ -95,7 +102,12 @@ export function IntroOutroSection({ detail }: { detail: Detail }) {
     font: activeFont ? { id: activeFont.id, family: activeFont.family, fingerprint: activeFont.fingerprint } : null,
     canManageDefaults: access.canManageDefaults,
     defaultsNotice: access.defaultsRequirement && access.defaultsUpgrade ? { message: access.defaultsRequirement, upgrade: access.defaultsUpgrade } : null,
+    uploadLock,
   };
+  // A kit that locks while the editor is open closes it for good, so it can't reopen by itself on a later unlock.
+  useEffect(() => {
+    if (access.locked) setTarget(null);
+  }, [access.locked]);
   const open = (next: SceneDialogTarget) => {
     setOpened((count) => count + 1);
     setTarget(next);
@@ -130,7 +142,8 @@ export function IntroOutroSection({ detail }: { detail: Detail }) {
           </Grid>
         </Stack>
       ) : null}
-      {target ? <SceneDialog key={opened} target={target} context={context} onClosed={() => setTarget(null)} /> : null}
+      {/* A kit that locks while the editor is open (its refusal re-reads the detail) closes the editor; the toast says why. */}
+      {target && !access.locked ? <SceneDialog key={opened} target={target} context={context} onClosed={() => setTarget(null)} /> : null}
     </Panel>
   );
 }
@@ -141,7 +154,10 @@ function useSceneWrite() {
   const write = useMutation({
     mutationFn: (run: () => Promise<unknown>) => run(),
     onSuccess: () => invalidate(),
-    onError: (error) => toaster.create({ type: "error", title: "Couldn't change the scene", description: sceneFailureMessage(error) }),
+    onError: (error) =>
+      isKitLockedFailure(error)
+        ? notifyBrandFailure(error, "Couldn't change the scene", () => void invalidate())
+        : toaster.create({ type: "error", title: "Couldn't change the scene", description: sceneFailureMessage(error) }),
   });
   async function remove(profileId: string, scene: StudioScene) {
     const confirmed = await confirm({ title: `Delete ${scene.name}?`, description: "Clips that already use it keep their copy.", confirmLabel: "Delete", destructive: true });
@@ -157,7 +173,7 @@ function SceneSlot({ role, scene, scenes, assets, profileId, access, onOpen }: {
   const { openUpgrade } = useUpgrade();
 
   if (!scene) {
-    if (!access.canManage) {
+    if (!access.canManage || access.locked) {
       return (
         <Flex align="center" gap="3" p="3" borderRadius="l2" bg="bg.soft" minH="20">
           <Text fontSize="13px" color="fg.muted">
@@ -264,7 +280,7 @@ function SceneSlot({ role, scene, scenes, assets, profileId, access, onOpen }: {
       {access.canManage ? (
         <Stack gap="0">
           {/* Turning a default off is cleanup, allowed on every plan. */}
-          <Switch checked={scene.isDefault} disabled={busy} onCheckedChange={(on) => setDefault(profileId, scene, on)}>
+          <Switch checked={scene.isDefault} disabled={busy || access.locked} onCheckedChange={(on) => setDefault(profileId, scene, on)}>
             Use on every new clip
           </Switch>
           {/* A default kept from a higher plan: new clips don't get it on this one. */}
@@ -291,7 +307,7 @@ function MoreSceneTile({ scene, assets, profileId, access, onOpen }: { scene: St
             <Pencil size={14} /> Edit
           </Menu.Item>
         ) : null,
-        slotRole && access.canManageDefaults ? (
+        slotRole && access.locked ? null : slotRole && access.canManageDefaults ? (
           <Menu.Item key="default" value="default" onClick={() => setDefault(profileId, scene, true)}>
             <Star size={14} /> Use as the {slotRole}
           </Menu.Item>

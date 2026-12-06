@@ -112,7 +112,7 @@ function StudioData({
   if (!seed || !clipInfo) return <StudioLoading />;
 
   const { plan } = seed;
-  const upgradePrompts = studioUpgradePrompts(plan.pricingTier, plan.scenesRequirement);
+  const upgradePrompts = studioUpgradePrompts(plan.pricingTier, plan.scenesRequirement, plan.fontRequirement);
   const fontRequirement = plan.fontRequirement;
   const compositionPlanQaFixture = resolveCompositionPlanQaFixture(qaCompositionPlan, process.env.NODE_ENV);
 

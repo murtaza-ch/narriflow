@@ -57,9 +57,13 @@ type Overrides = {
   audio?: { id: string; title: string; kind: string; position: number; durationSec: number }[];
   assets?: unknown[];
   layout?: LayoutPreferences;
+  /** The plan lets this kit be edited (the default); false is a locked kit. */
+  editable?: boolean;
+  /** Why the plan has no upload entitlement (Free, Creator); null has it. */
+  customFonts?: Requirement | null;
 };
 
-function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null, scenes = [], defaultIntro = null, defaultScenes = null, audio = [], assets = [], layout = DEFAULT_LAYOUT_PREFERENCES }: Overrides = {}): StudioProps["detail"] {
+function detail(role: "editor" | "viewer", { looks = true, isDefault = true, createRequirement = null, scenes = [], defaultIntro = null, defaultScenes = null, audio = [], assets = [], layout = DEFAULT_LAYOUT_PREFERENCES, editable = true, customFonts = null }: Overrides = {}): StudioProps["detail"] {
   const editor = role === "editor";
   return {
     profile: {
@@ -67,6 +71,7 @@ function detail(role: "editor" | "viewer", { looks = true, isDefault = true, cre
       name: "Acme",
       slug: "acme",
       revision: 3,
+      editable,
       identity,
       logoUrl: "https://assets.test/logo.png",
       voice: { audience: "", tone: ["warm"], preferredTerms: [], blockedTerms: [], hashtagGuidance: "" },
@@ -85,7 +90,7 @@ function detail(role: "editor" | "viewer", { looks = true, isDefault = true, cre
     defaultProfileId: isDefault ? "p1" : "p2",
     isDefault,
     access: { canManageBrand: editor, canManageBilling: editor, canAttach: editor },
-    plan: { profiles: null, customFonts: null, governance: null, scenes: null, defaultScenes },
+    plan: { profiles: null, customFonts, governance: null, scenes: null, defaultScenes },
     usage: editor ? { isDefault, recipes: [] } : null,
     replacements: [],
     fonts: [],
@@ -469,5 +474,69 @@ describe("the Layout section", () => {
     expect(next["9:16"]).toEqual({ layouts: ["fill", "fit", "split"], fitCrop: "1:1" });
     expect(next["16:9"]).toBe(DEFAULT_LAYOUT_PREFERENCES["16:9"]);
     expect(withFitCrop(next, "9:16", "1:1")).toBe(next);
+  });
+});
+
+describe("a locked kit", () => {
+  const LOCK_LINE = "Your plan lets you edit";
+
+  test("says Locked in one quiet line with the plan's editable count, and an editable kit says nothing", () => {
+    const locked = render("editor", { editable: false });
+    expect(locked).toContain("Locked.");
+    expect(locked).toContain(LOCK_LINE);
+    expect(locked).toContain("Make this kit the default or delete another to edit it.");
+    expect(locked.split(LOCK_LINE)).toHaveLength(2);
+    expect(render("editor")).not.toContain(LOCK_LINE);
+  });
+
+  test("edit controls step aside: no rename, logo drop, looks, scene or font controls", () => {
+    const html = render("editor", { editable: false, scenes: [textScene("s1", "Opener", "intro")], defaultIntro: "s1" });
+    expect(html).not.toContain('aria-label="Brand name"');
+    expect(html).not.toContain('aria-label="Logo position"');
+    expect(html).not.toContain("New look");
+    expect(html).not.toContain("Add outro");
+    expect(html).not.toContain("New scene");
+    expect(html).not.toContain('aria-label="Edit Opener"');
+    expect(html).not.toContain("Upload font");
+    expect(html).not.toContain('type="file"');
+  });
+
+  test("a switch on a scene's default is disabled, but deleting the scene and the kit stay available", () => {
+    const html = render("editor", { editable: false, scenes: [textScene("s1", "Opener", "intro")], defaultIntro: "s1" });
+    const section = html.slice(html.indexOf('id="brand-intro-outro"'), html.indexOf('id="brand-music"'));
+    expect(section).toContain("Use on every new clip");
+    expect(section).toMatch(/<input[^>]*type="checkbox"[^>]*disabled/);
+    expect(section).toContain('aria-label="Delete Opener"');
+    // The brand menu still carries Delete brand, and Make default stays open to the editor.
+    expect(html).toContain('aria-label="More brand actions"');
+    expect(render("editor", { editable: false, isDefault: false })).toContain('aria-label="More brand actions"');
+  });
+
+  test("a viewer is never shown the lock: they could not edit it anyway", () => {
+    expect(render("viewer", { editable: false })).not.toContain(LOCK_LINE);
+  });
+});
+
+describe("the logo on a plan without the upload entitlement", () => {
+  const logoOf = (html: string) => html.slice(html.indexOf('id="brand-logo"'), html.indexOf('id="brand-colors"'));
+  const noUploads = { customFonts: { message: "Uploads are on Pro.", requiredTier: "pro" } };
+
+  test("the logo already on the brand keeps its place controls but offers no file to pick", () => {
+    const section = logoOf(render("editor", noUploads));
+    expect(section).toContain('aria-label="Logo position"');
+    expect(section).not.toContain('type="file"');
+  });
+
+  test("the populated logo panel explains the missing Replace and offers the upgrade", () => {
+    const section = logoOf(render("editor", noUploads));
+    expect(section).toContain("Uploads are on Pro.");
+    expect(section).toContain("Your current logo stays on this brand.");
+    expect(section).toContain("Pro");
+    expect(logoOf(render("editor"))).not.toContain("Your current logo stays on this brand.");
+    expect(logoOf(render("viewer", noUploads))).not.toContain("Your current logo stays on this brand.");
+  });
+
+  test("with the entitlement the logo can be replaced", () => {
+    expect(logoOf(render("editor"))).toContain('type="file"');
   });
 });

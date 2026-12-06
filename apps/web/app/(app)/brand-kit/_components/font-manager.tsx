@@ -10,7 +10,7 @@ import { Dialog, Portal } from "@narriflow/ui/components/dialog";
 import { EmptyState } from "@narriflow/ui/components/empty-state";
 import { useConfirm } from "@narriflow/ui/components/confirm-dialog";
 import { toaster } from "@narriflow/ui/components/toaster";
-import { brandFontUploadSchema } from "@narriflow/validators";
+import { brandFontUploadSchema, userErrorMessage } from "@narriflow/validators";
 import { failureMessage, useBrandApi } from "./brand-api";
 import {
   BrandFontsProvider,
@@ -21,6 +21,16 @@ import {
 
 const SPECIMEN = "The quick brown fox jumps over the lazy dog";
 const MAX_FONT_MB = 20;
+
+/**
+ * What a failed font validation tells the person. The job's own code wins: a font refused for the plan's font cap says
+ * so (and what to do), anything else is the generic "choose a valid file".
+ */
+export function fontValidationFailureMessage(errorCode: string | null | undefined): string {
+  return errorCode === "brand_font_cap_reached"
+    ? (userErrorMessage(errorCode) ?? "Your plan's custom font limit is reached.")
+    : "Choose a valid TTF, OTF or WOFF2 file and upload it again.";
+}
 
 function fontContentType(file: File) {
   const extension = file.name.split(".").pop()?.toLowerCase();
@@ -133,7 +143,7 @@ type Draft = { file: File; bytes: ArrayBuffer; family: string } | { file: File; 
  * "Upload font": pick a file, see it set in the face, confirm the license, upload.
  * `panel` gives the small soft button every brand studio section header uses; the page header keeps the solid one.
  */
-export function FontUploadButton({ panel = false }: { panel?: boolean } = {}) {
+export function FontUploadButton({ panel = false, capNote = null }: { panel?: boolean; /** The plan's font cap ("Your plan includes up to 2 custom fonts."), shown where fonts are uploaded. */ capNote?: string | null } = {}) {
   const { mutations, queries, invalidate, scope } = useBrandApi();
   const [pendingValidation, setPendingValidation] = useState<{ id: string; scope: string } | null>(null);
   const scopeKey = `${scope.userId}:${scope.workspaceId}`;
@@ -148,7 +158,10 @@ export function FontUploadButton({ panel = false }: { panel?: boolean } = {}) {
       if (status === "ready") {
         toaster.create({ type: "success", title: "Font is ready to use" });
         void invalidate();
-      } else toaster.create({ type: "error", title: "Font validation failed", description: "Choose a valid TTF, OTF or WOFF2 file and upload it again." });
+      } else {
+        const errorCode = validation.data?.errorCode;
+        toaster.create({ type: "error", title: errorCode === "brand_font_cap_reached" ? "Font limit reached" : "Font validation failed", description: fontValidationFailureMessage(errorCode) });
+      }
       setPendingValidation(null);
     });
     return () => { cancelled = true; };
@@ -221,7 +234,7 @@ export function FontUploadButton({ panel = false }: { panel?: boolean } = {}) {
       });
       if (!uploaded.ok) throw new Error("Upload failed. Please try again.");
       const result = await mutations.finalizeFontUpload({ ...metadata, key: presigned.key, fingerprint });
-      if (result.status === "failed") throw new Error("Font validation failed. Choose a valid file and upload it again.");
+      if (result.status === "failed") throw new Error(result.errorCode === "brand_font_cap_reached" ? fontValidationFailureMessage(result.errorCode) : "Font validation failed. Choose a valid file and upload it again.");
       if (result.status === "pending") setPendingValidation({ id: result.jobId, scope: scopeKey });
       toaster.create({
         type: result.status === "pending" ? "info" : "success",
@@ -321,6 +334,11 @@ export function FontUploadButton({ panel = false }: { panel?: boolean } = {}) {
                       </Stack>
                     )}
                   </chakra.label>
+                  {capNote ? (
+                    <Text fontSize="12.5px" color="fg.muted" mt="-2">
+                      {capNote}
+                    </Text>
+                  ) : null}
                   <Checkbox checked={licenseConfirmed} onCheckedChange={setLicenseConfirmed} size="sm">
                     I have permission to use and embed this font in videos.
                   </Checkbox>

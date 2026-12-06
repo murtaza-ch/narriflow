@@ -12,7 +12,8 @@ import { Button, IconButton } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { LookGallery } from "../../_shared/look-gallery";
 import { useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
-import { failureMessage, useBrandApi, useIntent } from "./brand-api";
+import { kitIsLocked } from "@/lib/brand-uploads";
+import { type BrandData, notifyBrandFailure, useBrandApi, useIntent } from "./brand-api";
 import { BrandMark, type BrandColors } from "./brand-kit-ui";
 import { draftFromCatalog, nameForNewLook } from "./look-draft";
 
@@ -25,6 +26,40 @@ export interface CatalogBrand {
   /** Its stored default look; a first look becomes the default. */
   defaultTemplateId: string | null;
   lookNames: string[];
+  /** Over the plan's editable kit count: a look can't be added to it (the server refuses with `brand_kit_locked`). */
+  locked?: boolean;
+}
+
+/**
+ * A refused "Use in a brand". A kit that was deleted elsewhere is its own message; a kit that became locked since the
+ * page loaded (another tab changed the default) says so in the lock's words; both read the kits again so the
+ * destination list is current. Anything else is the generic failure.
+ */
+export function reportCatalogCreateFailure(error: unknown, invalidate: () => void) {
+  if (isApiError(error) && error.code === "brand_profile_not_found") {
+    toaster.create({ type: "error", title: "That brand is gone", description: "It was deleted in another tab. Choose another brand." });
+    invalidate();
+    return;
+  }
+  notifyBrandFailure(error, "Could not add the look", invalidate);
+}
+
+/** The brands a look can be added to: each with the looks it holds and whether the plan has locked it for editing. */
+export function catalogBrandsOf(
+  profiles: BrandData<"kit">["profiles"],
+  looks: readonly { id: string; name: string }[],
+  planHasKits: boolean,
+): CatalogBrand[] {
+  const lookNames = new Map(looks.map((look) => [look.id, look.name]));
+  return profiles.map((profile) => ({
+    id: profile.id,
+    name: profile.name,
+    colors: profile.identity,
+    logoUrl: profile.logoUrl,
+    defaultTemplateId: profile.defaultTemplateId,
+    lookNames: profile.templates.flatMap((look) => lookNames.get(look.id) ?? []),
+    locked: kitIsLocked(profile, planHasKits),
+  }));
 }
 
 export interface CatalogLooksAccess {
@@ -33,6 +68,8 @@ export interface CatalogLooksAccess {
   createBlocked: { upgrade: UpgradePrompt | null } | null;
   /** Use in a brand: why a look can't be created into a brand (brands on the plan and room for one more style, together). */
   brandUseBlocked: { upgrade: UpgradePrompt | null } | null;
+  /** The line a locked brand's menu entry is explained with (`kitLockedMessage`); shown once when any brand is locked. */
+  lockedMessage?: string;
 }
 
 /** A create already sent and not yet confirmed: a retry sends this exact body under this key. */
@@ -141,12 +178,7 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
     },
     onError: (error, request) => {
       if (wasRefused(error)) forget(request.sent);
-      if (isApiError(error) && error.code === "brand_profile_not_found") {
-        toaster.create({ type: "error", title: "That brand is gone", description: "It was deleted in another tab. Choose another brand." });
-        void invalidate();
-        return;
-      }
-      toaster.create({ type: "error", title: "Could not add the look", description: failureMessage(error) });
+      reportCatalogCreateFailure(error, () => void invalidate());
     },
   });
   const busy = create.isPending || opening;
@@ -160,7 +192,7 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
   }
 
   function addToBrand(brand: CatalogBrand) {
-    if (!selected) return;
+    if (!selected || brand.locked) return;
     send(brand.id, () => lookForBrand(selected, brand), (id) => `/brand-kit/${brand.id}?section=looks&template=${id}`);
   }
 
@@ -206,7 +238,7 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
           ) : (
             <Menu.Root positioning={{ placement: "top-end", gutter: 6 }}>
               <Menu.Trigger asChild>
-                <Button size="sm" disabled={busy || actions.brandUse === "blocked" || brands.length === 0} loading={busy && create.variables?.sent.target !== "duplicate"}>
+                <Button size="sm" disabled={busy || actions.brandUse === "blocked" || brands.every((brand) => brand.locked)} loading={busy && create.variables?.sent.target !== "duplicate"}>
                   Use in a brand
                   <ChevronDown size={14} aria-hidden />
                 </Button>
@@ -215,11 +247,17 @@ export function CatalogLooks({ brands, myStyleNames, access }: { brands: Catalog
                 <Menu.Positioner>
                   <Menu.Content minW="56">
                     {brands.map((brand) => (
-                      <Menu.Item key={brand.id} value={brand.id} onClick={() => addToBrand(brand)}>
+                      <Menu.Item key={brand.id} value={brand.id} disabled={brand.locked} onClick={() => addToBrand(brand)}>
                         <BrandMark colors={brand.colors} logoUrl={brand.logoUrl} name={brand.name} size={20} />
                         <Text truncate>{brand.name}</Text>
+                        {brand.locked ? <Text ms="auto" fontSize="12px" color="fg.muted">Locked</Text> : null}
                       </Menu.Item>
                     ))}
+                    {brands.some((brand) => brand.locked) && access.lockedMessage ? (
+                      <Text px="3" py="2" fontSize="12px" color="fg.muted" maxW="64">
+                        {access.lockedMessage}
+                      </Text>
+                    ) : null}
                   </Menu.Content>
                 </Menu.Positioner>
               </Portal>

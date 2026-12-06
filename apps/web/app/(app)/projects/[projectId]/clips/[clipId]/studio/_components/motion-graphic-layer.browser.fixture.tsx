@@ -37,7 +37,7 @@ const studio = {
   ...identity,
   editedTimeMap: { editedDurationSec: 60 },
   clipInfo: { canUseMotionGraphics: true, renderFrameRate: { numerator: 30, denominator: 1 } },
-  upgradePrompts: { motionGraphics: null },
+  upgradePrompts: { motionGraphics: null, uploads: null },
   visualAssets: [],
   captionLayers: [],
   captionSceneCuts: [],

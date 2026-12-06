@@ -13,6 +13,7 @@ import { type GraphicFontRole, type StudioMotionGraphic, type TextLayerFontFamil
 import { platformSafeBand } from "@/lib/platform-safe-zones";
 import { useLoadedBrandFonts } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { type UpgradePrompt, useUpgrade } from "@/app/(app)/_components/upgrade";
+import { copyAddsUpload } from "@/lib/brand-uploads";
 import { useStudio } from "./studio-shell";
 import { textLayerSeekTarget } from "./text-layer-commands";
 import { createMotionGraphicSettle, motionGraphicHoldSeek } from "./motion-graphic-hold";
@@ -68,9 +69,10 @@ export function useMotionGraphicCommands() {
     captionSceneCuts,
     aspectRatio,
     isPlaying,
+    visualAssets,
   } = useStudio(
     "studioEdits", "setStudioEdits", "endCoalesce", "selectedMotionGraphicId", "selectMotionGraphic", "removeMotionGraphic", "playbackClock",
-    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio", "isPlaying",
+    "compositeToBaseEdited", "baseEditedRangeToComposite", "editedTimeMap", "clipInfo", "upgradePrompts", "seekTo", "captionLayers", "captionSceneCuts", "aspectRatio", "isPlaying", "visualAssets",
   );
   const graphics = studioEdits.motionGraphics;
   const clipDurationSec = editedTimeMap.editedDurationSec;
@@ -219,10 +221,16 @@ export function useMotionGraphicCommands() {
         fullToast();
         return { kind: "full" };
       }
+      // A graphic holding an uploaded image stays as it is, but a copy would be another use of it, which a plan without uploads refuses.
+      const uploadsLock = upgradePrompts.uploads;
+      if (copyAddsUpload({ assetIds: Object.values(graphic.images).map((image) => image.id) }, visualAssets, uploadsLock === null)) {
+        if (uploadsLock?.tier) openUpgrade(uploadsLock);
+        return { kind: "upgrade", prompt: uploadsLock };
+      }
       const copy = duplicateMotionGraphic(graphic, crypto.randomUUID(), clipDurationSec);
       return add(copy, copy.startSec !== graphic.startSec);
     },
-    [locked, refuseAdding, graphics, atCap, clipDurationSec, add],
+    [locked, refuseAdding, graphics, atCap, clipDurationSec, add, upgradePrompts.uploads, visualAssets, openUpgrade],
   );
 
   /** A timeline move or trim; a drag passes its gesture name to coalesce and ends it on release. */

@@ -11,7 +11,7 @@ mock.module("next/navigation", () => ({
   usePathname: () => "/brand-kit",
   notFound: () => {},
 }));
-const { catalogActions, catalogCreate, lookForBrand, wasRefused } = await import("./catalog-looks");
+const { catalogActions, catalogBrandsOf, catalogCreate, lookForBrand, wasRefused } = await import("./catalog-looks");
 
 const named = CAPTION_PRESETS[0]!;
 const brand = { id: "40000000-0000-4000-8000-000000000001", name: "Acme", colors: { primaryColor: "#102A43", secondaryColor: "#F0B429" }, logoUrl: null, defaultTemplateId: null, lookNames: [] as string[] };
@@ -73,5 +73,29 @@ describe("a catalog create that failed", () => {
     expect(catalogCreate([first, other], brand.id, named.id, () => lookForBrand(named, refreshed), () => "key-3")).toBe(first);
     const full = { canManage: true, createBlocked: { upgrade: null }, brandUseBlocked: { upgrade: null } };
     expect(catalogActions(full, [first, other], named.id).brandUse).toBe("menu");
+  });
+});
+
+describe("the brands a catalog look can be added to", () => {
+  const profile = (id: string, editable: boolean) => ({
+    id,
+    name: `Brand ${id}`,
+    identity: { primaryColor: "#102A43", secondaryColor: "#F0B429", accentColor: null },
+    logoUrl: null,
+    defaultTemplateId: null,
+    templates: [{ id: "look-1" }],
+    editable,
+  });
+  const profiles = [profile("a", true), profile("b", false)] as unknown as Parameters<typeof catalogBrandsOf>[0];
+  const looks = [{ id: "look-1", name: "Bold pop" }];
+
+  test("a brand the plan has locked is carried through as locked, so it can't be a destination", () => {
+    const brands = catalogBrandsOf(profiles, looks, true);
+    expect(brands.map(({ id, locked }) => [id, locked])).toEqual([["a", false], ["b", true]]);
+    expect(brands[0]!.lookNames).toEqual(["Bold pop"]);
+  });
+
+  test("on a plan without kits nothing is marked locked: the page already explains the plan", () => {
+    expect(catalogBrandsOf(profiles, looks, false).every((brand) => !brand.locked)).toBe(true);
   });
 });

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Box, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
+import { Box, Flex, Grid, Image, Stack, Text, chakra } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Lock } from "lucide-react";
 import { useParams, useSearchParams } from "next/navigation";
 import { brandTitleOrDefault, planUpgradeHighlight, sceneTemplateDefinitionSchema } from "@narriflow/validators";
+import { fontCapNote, kitLockedMessage } from "@/lib/brand-uploads";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { LockedButton, type UpgradePrompt } from "../../_components/upgrade";
 import { useWorkspaceBootstrap } from "../../_components/usage";
@@ -20,6 +21,7 @@ import { ProfileAudioPicker } from "../_components/profile-audio-picker";
 import { ProfileColorsPanel, ProfileEditorProvider, ProfilePublishingPanel, ProfileVoicePanel, useProfileEditor, type ProfileEditAccess } from "../_components/profile-editor";
 import { ProfileFontRoles } from "../_components/profile-font-roles";
 import { ProfileLogoPanel } from "../_components/profile-logo";
+import { uploadLockOf } from "../_components/upload-lock";
 import BrandProfileLoading from "./loading";
 import { StudioHeader } from "./studio-header";
 import { LayoutSection } from "./studio-layout";
@@ -80,11 +82,17 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
   const params = useSearchParams();
   const editor = useProfileEditor();
   const { profile, isDefault, access, plan, usage, replacements } = detail;
-  const { canManageBrand, canManageBilling, canAttach } = access;
+  const { canManageBrand, canManageBilling } = access;
+  // A kit over the plan's count: it can be applied, made the default or deleted, but not edited. Only a plan
+  // that has kits shows it (below that the whole page already explains the plan).
+  const kitLocked = access.canAttach && !profile.editable;
+  const canAttach = access.canAttach && !kitLocked;
+  // Everything that reads `access.canAttach` below sees a locked kit as read-only.
+  const editableDetail: Detail = kitLocked ? { ...detail, access: { ...access, canAttach: false } } : detail;
   const showRail = useMediaQuery(STUDIO_RAIL_QUERY);
   const showPreviewColumn = useMediaQuery(STUDIO_PREVIEW_QUERY);
   const current = useCurrentStudioSection();
-  const looks = useStudioLooks(detail, params.get("template") ?? undefined);
+  const looks = useStudioLooks(editableDetail, params.get("template") ?? undefined);
 
   // `?section=` (new or old names) scrolls there once the page is drawn.
   const requested = studioSectionFromParam(params.get("section"));
@@ -96,7 +104,9 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
   const attachUpgrade: UpgradePrompt | null = canManageBrand && plan.profiles?.requiredTier
     ? { tier: plan.profiles.requiredTier, headline: "Upgrade to build your brand kit", highlight: planUpgradeHighlight(plan.profiles.requiredTier, "brandProfiles"), canManageBilling }
     : null;
-  const editAccess: ProfileEditAccess = canAttach ? { mode: "edit" } : attachUpgrade ? { mode: "locked", upgrade: attachUpgrade } : { mode: "read" };
+  // A plan without the upload entitlement can keep its logo but not add a new one.
+  const uploadLock = uploadLockOf(detail.plan.customFonts, "Upgrade to upload your logo", canManageBilling);
+  const editAccess: ProfileEditAccess = canAttach ? { mode: "edit" } : attachUpgrade && !kitLocked ? { mode: "locked", upgrade: attachUpgrade } : { mode: "read" };
 
   const templates = detail.styles.templates;
   const defaultLook = [...templates.mine, ...templates.builtIns].find((template) => template.id === profile.defaultTemplateId) ?? null;
@@ -138,12 +148,14 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
           profile={profile}
           isDefault={isDefault}
           canRename={canAttach}
-          canMakeDefault={canAttach}
+          // Making a locked kit the default is how its owner chooses which kits stay editable.
+          canMakeDefault={access.canAttach}
           canDelete={canManageBrand}
           usage={usage ?? { isDefault, recipes: [] }}
           replacements={replacements}
         />
         <AccessNote access={workspace} capability="brand.manage" action="change this brand" mt="4" />
+        {kitLocked ? <KitLockedNotice tier={workspace.pricingTier} /> : null}
       </Box>
 
       {showRail ? null : <StudioChips done={done} current={current} />}
@@ -160,13 +172,13 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
         {showPreviewColumn ? null : <PreviewStrip look={looks.preview}>{preview}</PreviewStrip>}
         <Stack gap="5" minW="0">
           <StudioSection id="logo">
-            <ProfileLogoPanel access={editAccess} canClear={canManageBrand} />
+            <ProfileLogoPanel access={editAccess} canClear={canManageBrand} uploadLock={uploadLock} />
           </StudioSection>
           <StudioSection id="colors">
             <ProfileColorsPanel name={profile.name} access={editAccess} />
           </StudioSection>
           <StudioSection id="looks">
-            <LooksSection ctl={looks} detail={detail} attachUpgrade={attachUpgrade} />
+            <LooksSection ctl={looks} detail={editableDetail} attachUpgrade={attachUpgrade} />
           </StudioSection>
           <StudioSection id="title">
             <TitleSection ctl={looks} />
@@ -175,13 +187,13 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
             <LayoutSection layout={profile.layout} access={editAccess} />
           </StudioSection>
           <StudioSection id="intro-outro">
-            <IntroOutroSection detail={detail} />
+            <IntroOutroSection detail={detail} kitLocked={kitLocked} />
           </StudioSection>
           <StudioSection id="music">
             <MusicSection profile={profile} canRemove={canManageBrand} canAttach={canAttach} attachUpgrade={attachUpgrade} />
           </StudioSection>
           <StudioSection id="fonts">
-            <FontsSection detail={detail} />
+            <FontsSection detail={detail} tier={workspace.pricingTier} canManage={canManageBrand && !kitLocked} />
           </StudioSection>
           <StudioSection id="voice">
             <ProfileVoicePanel voice={profile.voice} access={editAccess} />
@@ -199,6 +211,21 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
       </Grid>
       {looks.dialogs}
     </Stack>
+  );
+}
+
+/** The quiet state of a kit the plan no longer lets be edited: one line, no error colour. */
+function KitLockedNotice({ tier }: { tier: string }) {
+  return (
+    <Flex align="center" gap="2.5" mt="4" px="4" py="3" borderRadius="l2" bg="bg.soft" color="fg.muted" fontSize="13px" role="status">
+      <Lock size={14} aria-hidden />
+      <Text as="span">
+        <Text as="span" fontWeight="500" color="fg">
+          Locked.{" "}
+        </Text>
+        {kitLockedMessage(tier)}
+      </Text>
+    </Flex>
   );
 }
 
@@ -249,7 +276,7 @@ function PreviewStrip({ look, children }: { look: PreviewLook; children: ReactNo
   );
 }
 
-function FontsSection({ detail }: { detail: Detail }) {
+function FontsSection({ detail, tier, canManage }: { detail: Detail; tier: string; canManage: boolean }) {
   const { profile, plan } = detail;
   const fontRequirement = plan.customFonts;
   return (
@@ -257,7 +284,8 @@ function FontsSection({ detail }: { detail: Detail }) {
       profileId={profile.id}
       memberships={profile.fonts}
       fonts={detail.fonts}
-      canManage={detail.access.canManageBrand}
+      canManage={canManage}
+      capNote={fontCapNote(tier)}
       requirement={fontRequirement?.message ?? null}
       upgrade={fontRequirement?.requiredTier ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", canManageBilling: detail.access.canManageBilling } : null}
     />

@@ -460,6 +460,8 @@ async function toAggregate(profile: ProfileAggregate, options: { signAccess?: bo
             height: asset.height,
             durationSec: asset.durationSec,
             fingerprint: asset.fingerprint,
+            /** "uploaded" media needs the upload entitlement to be newly picked; generated media does not. */
+            provenance: asset.provenance as "uploaded" | "generated" | "extracted_frame",
             accessUrl,
             missing: signAccess && accessUrl === null,
           };
