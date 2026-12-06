@@ -152,7 +152,117 @@ function makeDeterministicDependencies(
 }
 
 describe("StudioEditingSession preview eligibility seam", () => {
-  test("falls back to source immediately for a boundary edit and reuses the exact proxy on undo", async () => {
+  test("plays original source immediately when no proxy exists and upgrades when proxy arrives", async () => {
+    const cloud = makeDocument();
+    const runtime = new ManualRuntime();
+    let proxyStatus: {
+      previewUrl: string | null;
+      previewStartSec: number;
+      previewDurationSec: number | null;
+      waveformPeaksUrl: string | null;
+    } = { previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null };
+    const session = createStudioEditingSession(
+      {
+        userId: "user",
+        projectId: "project",
+        clipId: "clip",
+        cloudRevision: 3,
+        document: cloud,
+        segments: [],
+        preview: {
+          sourceUrl: "https://cdn.example.com/source.mp4",
+          sourcePurged: false,
+          proxy: null,
+          layoutEvidence: null,
+        },
+      },
+      makeDeterministicDependencies(cloud, {
+        runtime,
+        preview: {
+          fetchProxyStatus: async () => proxyStatus,
+        },
+      }),
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    expect(session.getSnapshot().preview.activeAsset).toEqual({
+      kind: "source",
+      url: "https://cdn.example.com/source.mp4",
+      offsetSec: 0,
+    });
+
+    proxyStatus = {
+      previewUrl: "https://cdn.example.com/proxy.mp4",
+      previewStartSec: 6,
+      previewDurationSec: 38,
+      waveformPeaksUrl: "/preview-peaks?v=new",
+    };
+    expect(session.dispatch({ type: "preview.refresh-proxy" })).toEqual({ accepted: true });
+    await waitForSnapshot(session, (snapshot) => snapshot.preview.activeAsset.kind === "proxy");
+    expect(session.getSnapshot().preview.activeAsset).toEqual({
+      kind: "proxy",
+      url: "https://cdn.example.com/proxy.mp4",
+      offsetSec: 6,
+    });
+  });
+
+  test("retains a covering proxy across trims inside its padded window without reloading or polling", async () => {
+    const cloud = makeDocument();
+    const runtime = new ManualRuntime();
+    let polls = 0;
+    const session = createStudioEditingSession(
+      {
+        userId: "user",
+        projectId: "project",
+        clipId: "clip",
+        cloudRevision: 3,
+        document: cloud,
+        segments: [],
+        preview: {
+          sourceUrl: "https://cdn.example.com/source.mp4",
+          sourcePurged: false,
+          proxy: {
+            url: "https://cdn.example.com/proxy.mp4",
+            startSec: 6,
+            durationSec: 38,
+            waveformPeaksUrl: "/preview-peaks?v=padded",
+          },
+          layoutEvidence: null,
+        },
+      },
+      makeDeterministicDependencies(cloud, {
+        runtime,
+        preview: {
+          fetchProxyStatus: async () => {
+            polls += 1;
+            return { previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null };
+          },
+        },
+      }),
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+
+    // 12..38 sits strictly inside the proxy's 6..44 padded window.
+    await session.perform({
+      type: "trim",
+      startSec: 12,
+      endSec: 38,
+      transcriptSlice: [],
+      segments: [],
+    });
+    expect(session.getSnapshot().preview.activeAsset).toEqual({
+      kind: "proxy",
+      url: "https://cdn.example.com/proxy.mp4",
+      offsetSec: 6,
+    });
+
+    await session.perform({ type: "checkpoint-cloud" });
+    runtime.advance(30_000);
+    expect(session.getSnapshot().preview.activeAsset.kind).toBe("proxy");
+    expect(session.getSnapshot().preview.waveformPeaksUrl).toBe("/preview-peaks?v=padded");
+    expect(polls).toBe(0);
+  });
+
+  test("falls back to source immediately for a boundary edit outside the proxy window and reuses the exact proxy on undo", async () => {
     const session = createStudioEditingSession({
       document: makeDocument(),
       segments: [],
@@ -173,11 +283,12 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(original.activeAsset.kind).toBe("proxy");
     expect(original.proxy?.windowFingerprint).toBe("10.000:40.000");
 
+    // 4..40 extends past the proxy's 6..44 padded window.
     expect(
       await session.perform({
         type: "trim",
-        startSec: 12,
-        endSec: 38,
+        startSec: 4,
+        endSec: 40,
         transcriptSlice: [],
         segments: [],
       }),
@@ -276,8 +387,8 @@ describe("StudioEditingSession preview eligibility seam", () => {
 
     await session.perform({
       type: "trim",
-      startSec: 12,
-      endSec: 38,
+      startSec: 4,
+      endSec: 40,
       transcriptSlice: [],
       segments: [],
     });
@@ -394,38 +505,38 @@ describe("StudioEditingSession preview eligibility seam", () => {
 
     await session.perform({
       type: "trim",
-      startSec: 12,
-      endSec: 38,
+      startSec: 4,
+      endSec: 40,
       transcriptSlice: [],
       segments: [],
     });
     await session.perform({ type: "checkpoint-cloud" });
-    runtime.advance(8_000);
+    runtime.advance(2_000);
     expect(polls).toHaveLength(1);
 
     await session.perform({
       type: "trim",
-      startSec: 14,
-      endSec: 36,
+      startSec: 2,
+      endSec: 48,
       transcriptSlice: [],
       segments: [],
     });
     await session.perform({ type: "checkpoint-cloud" });
     polls[0]!.resolve({
       previewUrl: "https://cdn.example.com/stale.mp4",
-      previewStartSec: 8,
-      previewDurationSec: 36,
+      previewStartSec: 0,
+      previewDurationSec: 44,
       waveformPeaksUrl: "/preview-peaks?v=stale",
     });
     await Promise.resolve();
     expect(session.getSnapshot().preview.proxy).toBeNull();
 
-    runtime.advance(8_000);
+    runtime.advance(2_000);
     expect(polls).toHaveLength(2);
     polls[1]!.resolve({
       previewUrl: "https://cdn.example.com/replacement.mp4",
-      previewStartSec: 10,
-      previewDurationSec: 30,
+      previewStartSec: 0,
+      previewDurationSec: 52,
       waveformPeaksUrl: "/preview-peaks?v=replacement",
     });
     await waitForSnapshot(
@@ -436,7 +547,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(session.getSnapshot().preview.proxy).toMatchObject({
       url: "https://cdn.example.com/replacement.mp4",
       waveformPeaksUrl: "/preview-peaks?v=replacement",
-      windowFingerprint: "14.000:36.000",
+      windowFingerprint: "2.000:48.000",
     });
     expect(session.getSnapshot().preview.activeAsset.kind).toBe("proxy");
   });
@@ -815,7 +926,7 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(session.getSnapshot().preview.proxy).toBeNull();
   });
 
-  test("lets a read-only session opt into source playback", async () => {
+  test("a read-only session plays original source immediately when no proxy exists", async () => {
     const cloud = makeDocument();
     const session = createStudioEditingSession(
       {
@@ -835,19 +946,16 @@ describe("StudioEditingSession preview eligibility seam", () => {
       makeDeterministicDependencies(cloud, { ownership: "reader" }),
     );
     await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
-
-    expect(
-      session.dispatch({
-        type: "preview.set-source-fallback",
-        enabled: true,
-      }),
-    ).toEqual({ accepted: true });
-    expect(session.getSnapshot().preview.activeAsset.kind).toBe("source");
+    expect(session.getSnapshot().preview.activeAsset).toEqual({
+      kind: "source",
+      url: "https://cdn.example.com/source.mp4",
+      offsetSec: 0,
+    });
   });
 
   test("never reuses assets invalidated before takeover refreshed the cloud head", async () => {
     const original = makeDocument();
-    const remote = makeDocument(12, 38);
+    const remote = makeDocument(4, 46);
     const session = createStudioEditingSession(
       {
         userId: "user",
@@ -881,8 +989,8 @@ describe("StudioEditingSession preview eligibility seam", () => {
       cloudRevision: 4,
     });
     expect(session.getSnapshot().document).toMatchObject({
-      clipStartSec: 12,
-      clipEndSec: 38,
+      clipStartSec: 4,
+      clipEndSec: 46,
     });
 
     await session.perform({
@@ -897,5 +1005,130 @@ describe("StudioEditingSession preview eligibility seam", () => {
     expect(session.getSnapshot().preview.waveformPeaksUrl).toBeNull();
     // The proxy window moved, but evidence is source-time and stays.
     expect(session.getSnapshot().preview.layoutEvidence).not.toBeNull();
+  });
+
+  test("rejects a proxy status whose playable window does not cover the current clip", async () => {
+    const cloud = makeDocument(10, 40);
+    const runtime = new ManualRuntime();
+    const session = createStudioEditingSession(
+      {
+        userId: "user",
+        projectId: "project",
+        clipId: "clip",
+        cloudRevision: 3,
+        document: cloud,
+        segments: [],
+        preview: {
+          sourceUrl: "https://cdn.example.com/source.mp4",
+          sourcePurged: false,
+          proxy: null,
+          layoutEvidence: null,
+        },
+      },
+      makeDeterministicDependencies(cloud, {
+        runtime,
+        preview: {
+          fetchProxyStatus: async () => ({
+            previewUrl: "https://cdn.example.com/narrow.mp4",
+            previewStartSec: 12,
+            previewDurationSec: 20,
+            waveformPeaksUrl: "/preview-peaks?v=narrow",
+          }),
+        },
+      }),
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    session.dispatch({ type: "preview.refresh-proxy" });
+    for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+    expect(session.getSnapshot().preview.proxy).toBeNull();
+    expect(session.getSnapshot().preview.activeAsset.kind).toBe("source");
+  });
+
+  test("slows proxy polling when nothing is preparing and wakes immediately on refresh-proxy", async () => {
+    const cloud = makeDocument();
+    const runtime = new ManualRuntime();
+    const proxyPolls: Array<ReturnType<typeof deferred<{
+      previewUrl: string | null;
+      previewStartSec: number;
+      previewDurationSec: number | null;
+      waveformPeaksUrl: string | null;
+    }>>> = [];
+    const session = createStudioEditingSession(
+      {
+        userId: "user",
+        projectId: "project",
+        clipId: "clip",
+        cloudRevision: 3,
+        document: cloud,
+        segments: [],
+        preview: {
+          sourceUrl: "https://cdn.example.com/source.mp4",
+          sourcePurged: false,
+          proxy: null,
+          layoutEvidence: null,
+        },
+      },
+      makeDeterministicDependencies(cloud, {
+        runtime,
+        preview: {
+          fetchProxyStatus: () => {
+            const poll = deferred<{
+              previewUrl: string | null;
+              previewStartSec: number;
+              previewDurationSec: number | null;
+              waveformPeaksUrl: string | null;
+            }>();
+            proxyPolls.push(poll);
+            return poll.promise;
+          },
+          fetchLayout: async () => ({ evidence: null, preparing: false }),
+        },
+      }),
+    );
+    await waitForSnapshot(session, (snapshot) => snapshot.status === "ready");
+    // At 2 s both initial reads fire; layout reports preparing: false.
+    runtime.advance(2_000);
+    for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+    expect(proxyPolls).toHaveLength(1);
+    proxyPolls[0]!.resolve({ previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null });
+    for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+
+    // Idle clip does not fire another proxy poll after 10 s (slow cadence is 30 s).
+    runtime.advance(10_000);
+    expect(proxyPolls).toHaveLength(1);
+
+    // Push wake checks immediately; a second wake while in flight queues one follow-up read.
+    session.dispatch({ type: "preview.refresh-proxy" });
+    session.dispatch({ type: "preview.refresh-proxy" });
+    expect(proxyPolls).toHaveLength(2);
+    proxyPolls[1]!.resolve({ previewUrl: null, previewStartSec: 0, previewDurationSec: null, waveformPeaksUrl: null });
+    for (let tick = 0; tick < 6; tick += 1) await Promise.resolve();
+    expect(proxyPolls).toHaveLength(3);
+    proxyPolls[2]!.resolve({
+      previewUrl: "https://cdn.example.com/ready.mp4",
+      previewStartSec: 6,
+      previewDurationSec: 38,
+      waveformPeaksUrl: "/preview-peaks?v=ready",
+    });
+    await waitForSnapshot(session, (snapshot) => snapshot.preview.activeAsset.kind === "proxy");
+    expect(session.getSnapshot().preview.proxy?.url).toBe("https://cdn.example.com/ready.mp4");
+  });
+
+  test("degrades to unavailable when neither proxy nor source URL exists", () => {
+    const session = createStudioEditingSession({
+      document: makeDocument(),
+      segments: [],
+      preview: {
+        sourceUrl: null,
+        sourcePurged: true,
+        proxy: null,
+        layoutEvidence: null,
+      },
+    });
+    expect(session.getSnapshot().preview.activeAsset).toEqual({
+      kind: "unavailable",
+      url: null,
+      offsetSec: 0,
+    });
   });
 });

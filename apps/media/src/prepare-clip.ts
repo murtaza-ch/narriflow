@@ -58,33 +58,38 @@ export async function prepareClip(options: {
     : buildAudiogramPreviewArgs({ ...shared, highlightColor: input.audiogramColor });
   const deadlineMs = renderEncodeDeadlineMs({ editedDurationSec: window.durationSec, sourceWidth: probe.width, sourceHeight: probe.height, hdr: hdrColorOf(probe) !== null }, config);
   await timed("preview", () => encodeAndValidateClipPreview({ workerProcess, signal, args, outputPath: previewPath, expected, deadlineMs }));
-  let peaksPath: string | null = null;
-  if (probe.hasAudio) {
+  const extractPeaks = async (): Promise<string | null> => {
+    if (!probe.hasAudio) return null;
     try {
       const peaks = await timed("peaks", () => generateClipPreviewPeaks({ workerProcess, signal, proxyFilePath: previewPath,
         windowStartSec: window.startSec, windowDurationSec: window.durationSec, settings: policy.peaks }));
-      peaksPath = join(options.work, "preview.peaks.json");
-      await writeFile(peaksPath, JSON.stringify(peaks));
+      const path = join(options.work, "preview.peaks.json");
+      await writeFile(path, JSON.stringify(peaks));
+      return path;
     } catch (error) {
       signal.throwIfAborted();
       if (executorProcessFailure(error)) throw error;
+      return null;
     }
-  }
+  };
   const sourceIdentity = compositionAssetRef("source", input.projectId);
   const detectors = options.detectors ?? createLayoutEvidenceDetectors({ workerProcess, config, signal });
-  const layout = !probe.hasVideo ? null : await analyzeLayoutEvidence({
-    source: { identity: sourceIdentity, width: geometry.width || 1, height: geometry.height || 1 },
-    // Speech shares cover the whole analysed range: the source transcript, not the clip's caption slice.
-    clip: { id: input.clipId, utterances: input.speech },
-    range: { startSec: window.startSec, endSec: window.endSec },
-    segment: { path: previewPath, durationSec: window.durationSec },
-    sceneSource: { path: options.sourcePath, ...(probe.videoClock?.constantRate ? { frameRate: probe.videoClock.constantRate } : {}) },
-    pipMotionThreshold: config.pipMotionThreshold, signal, now: Date.now,
-  }, {
-    detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),
-    detectPipPath: (request: LayoutDetectionInput) => timed("pip", () => detectors.detectPipPath(request)),
-    detectSceneCuts: (request: LayoutDetectionInput) => timed("sceneCuts", () => detectors.detectSceneCuts(request)),
-  });
+  const [peaksPath, layout] = await Promise.all([
+    extractPeaks(),
+    !probe.hasVideo ? Promise.resolve(null) : analyzeLayoutEvidence({
+      source: { identity: sourceIdentity, width: geometry.width || 1, height: geometry.height || 1 },
+      // Speech shares cover the whole analysed range: the source transcript, not the clip's caption slice.
+      clip: { id: input.clipId, utterances: input.speech },
+      range: { startSec: window.startSec, endSec: window.endSec },
+      segment: { path: previewPath, durationSec: window.durationSec },
+      sceneSource: { path: options.sourcePath, ...(probe.videoClock?.constantRate ? { frameRate: probe.videoClock.constantRate } : {}) },
+      pipMotionThreshold: config.pipMotionThreshold, signal, now: Date.now,
+    }, {
+      detectMultiFacePath: (request: LayoutDetectionInput) => timed("multiFaces", () => detectors.detectMultiFacePath(request)),
+      detectPipPath: (request: LayoutDetectionInput) => timed("pip", () => detectors.detectPipPath(request)),
+      detectSceneCuts: (request: LayoutDetectionInput) => timed("sceneCuts", () => detectors.detectSceneCuts(request)),
+    }),
+  ]);
   const result: ClipPreparationResult = {
     version: 1, preparationId: input.preparationId, bindingHash: input.bindingHash,
     preview: { artifactId: options.previewArtifactId, startSec: window.startSec, durationSec: window.durationSec },

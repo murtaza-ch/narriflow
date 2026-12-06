@@ -544,23 +544,13 @@ interface StudioFields extends StudioState {
   /** True when the project's source has been purged (`Project.sourceStorageKey`
    *  is null). Once true, a still-missing `previewVideoUrl` can never arrive
    *  — the worker that cuts proxies reads straight from source storage — so
-   *  video-preview.tsx shows a terminal message instead of polling or
-   *  spinning forever, and hides the "Use original source" escape hatch
-   *  (which needs that same now-gone source). */
+   *  video-preview.tsx shows a terminal unavailable message instead of polling
+   *  or spinning forever. */
   sourcePurged: boolean;
-  /** True while the session has selected the full source: either after the
-   *  user opts in for an initially missing proxy, or automatically while a
-   *  boundary-invalidated proxy is being replaced. */
-  useOriginalSourceFallback: boolean;
-  setUseOriginalSourceFallback: (v: boolean) => void;
   reloadPlayback: () => Promise<"refreshed" | "failed" | "superseded">;
-  /** Whichever URL the session selected for the `<video>` element: an
-   *  eligible proxy, the source during explicit/automatic fallback, or null.
-   *  Also what the timeline scrubs
-   *  thumbnails from (see timeline-preview-manager.ts) — thumbnails
-   *  deliberately mirror the player's source choice instead of eagerly
-   *  opening the full source on their own, which was the bug this same
-   *  proxy work fixed for playback. */
+  /** Whichever URL the session selected for the `<video>` element: a covering
+   *  preview proxy when ready, else the original source immediately, or null
+   *  when no playable media is available. */
   activeVideoUrl: string | null;
   /** Source time -> `activeVideoUrl`-local time offset: `previewStartSec`
    *  when `activeVideoUrl` is the proxy, 0 when it's the source (or null).
@@ -1063,10 +1053,11 @@ export function StudioShell({
     },
   );
 
-  // A render or export of the Project settling may have written or completed this clip's layout evidence.
-  useLayoutEvidenceRefresh(clipInfo.projectId, () =>
-    studioSession.dispatch({ type: "preview.refresh-layout-evidence" }),
-  );
+  // A render or export of the Project settling may have published this clip's preview proxy and layout evidence.
+  useLayoutEvidenceRefresh(clipInfo.projectId, () => {
+    studioSession.dispatch({ type: "preview.refresh-layout-evidence" });
+    studioSession.dispatch({ type: "preview.refresh-proxy" });
+  });
 
   const doc = useStudioSessionSelector(studioSession, selectStudioDocument);
   const segments = useStudioSessionSelector(studioSession, selectStudioSegments,
@@ -1103,17 +1094,6 @@ export function StudioShell({
   const layoutPreparing = preview.layoutPreparing;
   const activeVideoUrl = preview.activeAsset.url;
   const activeOffsetSec = preview.activeAsset.offsetSec;
-  const useOriginalSourceFallback =
-    preview.activeAsset.kind === "source";
-  const setUseOriginalSourceFallback = useCallback(
-    (enabled: boolean) => {
-      studioSession.dispatch({
-        type: "preview.set-source-fallback",
-        enabled,
-      });
-    },
-    [studioSession],
-  );
   const reloadPlayback = useCallback(async () => {
     const result = await studioSession.perform({ type: "reload-playback" });
     return result.kind === "playback-reloaded" ? result.outcome : "superseded";
@@ -1989,8 +1969,10 @@ export function StudioShell({
         throw new StudioExportRequestError("export_queue_failed");
       }
       setExportState("queued");
-      // The export is queued: the clip now has a render in flight, so its layout read changes from "chosen when exported".
+      // The export is queued: the clip now has a render in flight, so its layout read changes from "chosen when exported"
+      // and proxy polling wakes on the fast cadence.
       studioSession.dispatch({ type: "preview.refresh-layout-evidence" });
+      studioSession.dispatch({ type: "preview.refresh-proxy" });
       router.push(
         `/projects/${clipInfo.projectId}/clips/${clipInfo.id}/exports/${created.export.id}`,
       );
@@ -2569,7 +2551,7 @@ export function StudioShell({
     transcript: derivedTranscript, clipInfo, mediaRef, playbackClock, setSourceAudioEnvelope,
     sourceVideoUrl, sourcePreviewId,
     clipStartSec: effectiveClipStartSec, clipEndSec: effectiveClipEndSec, sourcePurged,
-    previewVideoUrl, previewStartSec, waveformPeaksUrl, useOriginalSourceFallback, setUseOriginalSourceFallback, reloadPlayback,
+    previewVideoUrl, previewStartSec, waveformPeaksUrl, reloadPlayback,
     activeVideoUrl, activeOffsetSec, activeVideoKind, playerClipStartSec, playerClipEndSec,
     editedTimeMap, deletedRanges: doc.deletedRanges, clipWindow,
     brandLogo, quietRanges, layoutEvidence, layoutPreparing, utterances,

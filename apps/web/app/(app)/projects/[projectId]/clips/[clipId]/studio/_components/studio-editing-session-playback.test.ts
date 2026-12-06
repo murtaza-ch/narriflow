@@ -187,7 +187,7 @@ describe("StudioEditingSession playback seam", () => {
       fetchProxyStatus: async () => { throw Error("Source retry must not switch to the stored proxy"); },
     });
     while (session.getSnapshot().status !== "ready") await Promise.resolve();
-    await session.perform({ type: "trim", startSec: 12, endSec: 38, transcriptSlice: [], segments: [] });
+    await session.perform({ type: "trim", startSec: 12, endSec: 46, transcriptSlice: [], segments: [] });
     session.dispatch({ type: "playback.seek", editedTimeSec: 4 });
     const before = session.getSnapshot();
     expect(before.preview.activeAsset.kind).toBe("source");
@@ -207,7 +207,7 @@ describe("StudioEditingSession playback seam", () => {
       const session = makeSession(media, "writer", new ManualRuntime(), makeDocument(), { fetchProxyStatus: () => pending });
       while (session.getSnapshot().status !== "ready") await Promise.resolve();
       const retry = session.perform({ type: "reload-playback" });
-      if (change === "trim" || change === "trim-undo") await session.perform({ type: "trim", startSec: 12, endSec: 38, transcriptSlice: [], segments: [] });
+      if (change === "trim" || change === "trim-undo") await session.perform({ type: "trim", startSec: 12, endSec: 46, transcriptSlice: [], segments: [] });
       if (change === "trim-undo") session.dispatch({ type: "history.undo" });
       if (change === "close") await session.perform({ type: "close", reason: "unmount" });
       const commands = media.commands.length;
@@ -224,7 +224,7 @@ describe("StudioEditingSession playback seam", () => {
     const pending = new Promise<Parameters<typeof resolve>[0]>(done => { resolve = done; });
     const session = makeSession(media, "writer", new ManualRuntime(), makeDocument(), { fetchSourceUrl: () => pending });
     while (session.getSnapshot().status !== "ready") await Promise.resolve();
-    await session.perform({ type: "trim", startSec: 12, endSec: 38, transcriptSlice: [], segments: [] });
+    await session.perform({ type: "trim", startSec: 12, endSec: 46, transcriptSlice: [], segments: [] });
     expect(session.getSnapshot().preview.activeAsset.kind).toBe("source");
     const retry = session.perform({ type: "reload-playback" });
     session.dispatch({ type: "history.undo" });
@@ -255,7 +255,7 @@ describe("StudioEditingSession playback seam", () => {
     const media = new InMemoryMediaAdapter();
     const session = makeSession(media, "writer", new ManualRuntime(), makeDocument(), { fetchSourceUrl: async () => ({ url: null }) });
     while (session.getSnapshot().status !== "ready") await Promise.resolve();
-    await session.perform({ type: "trim", startSec: 12, endSec: 38, transcriptSlice: [], segments: [] });
+    await session.perform({ type: "trim", startSec: 12, endSec: 46, transcriptSlice: [], segments: [] });
     const commands = media.commands.length;
     expect(await session.perform({ type: "reload-playback" })).toEqual({ kind: "playback-reloaded", outcome: "failed" });
     expect(media.commands).toHaveLength(commands);
@@ -413,7 +413,7 @@ describe("StudioEditingSession playback seam", () => {
     session.perform({
       type: "trim",
       startSec: 12,
-      endSec: 38,
+      endSec: 46,
       transcriptSlice: [],
       segments: [],
     });
@@ -776,7 +776,7 @@ describe("StudioEditingSession playback seam", () => {
     await session.perform({
       type: "trim",
       startSec: 12,
-      endSec: 38,
+      endSec: 46,
       transcriptSlice: [],
       segments: [],
     });

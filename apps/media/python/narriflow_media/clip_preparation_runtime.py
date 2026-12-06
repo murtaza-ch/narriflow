@@ -118,10 +118,21 @@ async def run_prepare_clip(session,package,work:Path,*,transport=None,source_tra
                 or 'preview_peaks' in paths and manifest['peaks'].get('artifactId')!=outputs['preview_peaks']['artifactId']):
             raise NativeOperationFailure('native_result_invalid')
         artifacts=AssignedArtifacts(session,package);upload_started=time.monotonic()
-        for role in ('clip_preview','preview_peaks','layout_evidence'):
-            if role not in paths:continue
+        roles=[role for role in ('clip_preview','preview_peaks','layout_evidence') if role in paths]
+        async def upload_role(role):
             size,sha=await asyncio.to_thread(_file_facts,paths[role],session,outputs[role]['maxBytes'])
-            await artifacts.upload(outputs[role]['artifactId'],paths[role],content_type=outputs[role]['contentType'],byte_length=size,sha256=sha,transport=transport)
+            await artifacts.upload_only(outputs[role]['artifactId'],paths[role],content_type=outputs[role]['contentType'],byte_length=size,sha256=sha,transport=transport)
+        # Overlap independent multipart uploads across the three artifacts, then commit in fixed domain order.
+        tasks=[asyncio.create_task(upload_role(role)) for role in roles]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+            raise
+        for role in roles:
+            await artifacts.commit_uploaded(outputs[role]['artifactId'])
         print(json.dumps({'level':'info','message':'clip_preparation_metrics','phaseMs':{**preparation_phases(result.stderr),
             'upload':round((time.monotonic()-upload_started)*1000)},'sourceBytesTransferred':sources.bytes_transferred,'sourceRequests':sources.upstream_requests}),file=sys.stderr)
         return {'bytesTransferred':sources.bytes_transferred,'upstreamRequests':sources.upstream_requests,'sourceBytes':original[0]['byteLength']}

@@ -342,11 +342,7 @@ export function VideoPreview() {
     mediaRef,
     playbackClock,
     setSourceAudioEnvelope,
-    sourceVideoUrl,
-    previewVideoUrl,
     sourcePurged,
-    useOriginalSourceFallback,
-    setUseOriginalSourceFallback,
     reloadPlayback,
     activeVideoUrl,
     activeOffsetSec,
@@ -370,7 +366,7 @@ export function VideoPreview() {
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourceVideoUrl", "previewVideoUrl", "sourcePurged", "useOriginalSourceFallback", "setUseOriginalSourceFallback", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
     () => applyCompositionDocumentQaFixture(
@@ -608,9 +604,10 @@ export function VideoPreview() {
       ? eligibleLayoutEvidence
       : null;
   const compositionSourceDims = useMemo(() => {
+    if (clipInfo.sourceKind === "audio") return { width: 0, height: 0 };
     if (!sourceDims) return null;
     return plannedCompositionSourceDimensions(sourceDims, measuredLayoutEvidence);
-  }, [measuredLayoutEvidence, sourceDims]);
+  }, [clipInfo.sourceKind, measuredLayoutEvidence, sourceDims]);
   const musicBlockPlayback = useMemo(
     (): Record<
       string,
@@ -1261,17 +1258,6 @@ export function VideoPreview() {
   const videoW = arConfig.w;
   const videoH = arConfig.h;
 
-  // Distinguish "generating" (no proxy yet, but one can still arrive) from
-  // "unavailable" (no proxy, and none ever can — the source was purged)
-  // from "loading"/"errored"/"ready" once something is actually playing.
-  // "generating" is the honest default: it means we deliberately haven't
-  // started loading anything yet because the proxy isn't ready and the user
-  // hasn't opted into the full-source fallback — surfacing this honestly is
-  // the whole point of Problem A (silently falling back used to cost ~44s).
-  // Once past that gate, activeVideoUrl is always set — it's either the
-  // proxy, or the source the fallback button already required to be
-  // present before it could be clicked — so there's no reachable "nothing
-  // loaded" state left to model here (there used to be one; it was dead).
   // Split packet C (reused by screen packet C): file-local seconds (the same
   // unit `video.currentTime` reads on the main video) the secondary bottom
   // tile should be showing right now — runs the clock's edited time back
@@ -1329,11 +1315,9 @@ export function VideoPreview() {
     },
   );
 
-  const previewPhase: "generating" | "unavailable" | "loading" | "error" | "ready" =
-    !previewVideoUrl && !useOriginalSourceFallback
-      ? sourcePurged
-        ? "unavailable"
-        : "generating"
+  const previewPhase: "unavailable" | "loading" | "error" | "ready" =
+    !activeVideoUrl
+      ? "unavailable"
       : loadError
         ? "error"
         : videoLoaded
@@ -1570,33 +1554,6 @@ export function VideoPreview() {
                 p="4"
                 textAlign="center"
               >
-                {previewPhase === "generating" && (
-                  <>
-                    <Spinner size="sm" />
-                    <Text fontSize="12px" color="studio.fgMuted">
-                      Preview generating…
-                    </Text>
-                    <Text fontSize="11px" color="studio.fgSubtle">
-                      Usually ready in a minute or two.
-                    </Text>
-                    {sourceVideoUrl && (
-                      <>
-                        <Flex
-                          as="button"
-                          onClick={() => setUseOriginalSourceFallback(true)}
-                          {...PLACEHOLDER_ACTION_STYLE}
-                          mt="1"
-                        >
-                          Use original source
-                        </Flex>
-                        <Text fontSize="10px" color="studio.fgSubtle">
-                          Slower for long videos.
-                        </Text>
-                      </>
-                    )}
-                  </>
-                )}
-
                 {previewPhase === "unavailable" && (
                   <>
                     <Monitor size={28} strokeWidth={1.5} />
@@ -1604,10 +1561,9 @@ export function VideoPreview() {
                       Preview unavailable
                     </Text>
                     <Text fontSize="11px" color="studio.fgSubtle" textAlign="center">
-                      The original video for this project has been removed. We may
-                      remove the original from a project older than 90 days once
-                      its clips are finished. Your clips and finished exports are
-                      still here. To export again, import the video again.
+                      {sourcePurged
+                        ? "The original video for this project has been removed. We may remove the original from a project older than 90 days once its clips are finished. Your clips and finished exports are still here. To export again, import the video again."
+                        : "The original video couldn\u2019t be reached right now. Try reloading the page."}
                     </Text>
                   </>
                 )}

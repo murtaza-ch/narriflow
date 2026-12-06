@@ -2,6 +2,7 @@ import { compositionAssetRef } from "@narriflow/composition-plan";
 import {
   editedToSource,
   editorDocumentsEqual,
+  getEffectiveClipTiming,
   isClipLayoutEvidenceFailure,
   layoutEvidenceCoverage,
   sourceToEdited,
@@ -34,7 +35,10 @@ import { decidePendingEdits, NO_OTHER_WRITER, type OtherWriterProbe } from "./st
 import { stepRipple } from "./ripple-playback";
 
 type Listener = () => void;
-const PREVIEW_POLL_INTERVAL_MS = 8_000;
+const PREVIEW_POLL_INITIAL_MS = 2_000;
+const PREVIEW_POLL_MAX_MS = 5_000;
+/** While no render or export is preparing this clip, check slowly instead of hammering preview-source. */
+const PREVIEW_POLL_SLOW_MS = 30_000;
 const PREVIEW_POLL_MAX_ATTEMPTS = 45;
 const LAYOUT_EVIDENCE_POLL_INITIAL_MS = 2_000;
 const LAYOUT_EVIDENCE_POLL_TARGET = "layout-evidence";
@@ -188,7 +192,8 @@ export type StudioSessionIntent =
   /** `onlyStep` (from `latestHistoryStep`) undoes only while that step is still the newest, so a toast's Undo never reverts later work. */
   | { type: "history.undo"; onlyStep?: HistoryStep }
   | { type: "history.redo" }
-  | { type: "preview.set-source-fallback"; enabled: boolean }
+  /** A render or export of this clip settled: read its preview proxy once immediately. */
+  | { type: "preview.refresh-proxy" }
   /** A render or export of this clip settled: read its layout evidence once (a render writes it, and a covering export completes it). */
   | { type: "preview.refresh-layout-evidence" }
   | { type: "preview.set-source-audio-envelope"; gain: number }
@@ -674,6 +679,37 @@ function documentWindowFingerprint(
   return audioOnly && document.captionPreset ? `${window}:${document.captionPreset.highlightColor}` : window;
 }
 
+/**
+ * Mirrors server proxy retention (`previewEffect` in clip-editor-document-persistence.ts):
+ * a proxy covers every clip window strictly contained in its padded playable interval
+ * `[startSec, startSec + durationSec]` (and, for audio-only sources, matching its baked
+ * highlight colour). Small trims inside the ±4 s padding stay on the already-buffered proxy.
+ */
+function proxyCoversDocument(
+  proxy: DeepReadonly<StudioProxyDescriptor>,
+  document: Pick<EditorDocument, "clipStartSec" | "clipEndSec" | "transcriptSlice" | "captionPreset">,
+  audioOnly: boolean,
+): boolean {
+  if (audioOnly) {
+    const proxyColor = proxy.windowFingerprint.split(":")[2] ?? null;
+    if (proxyColor !== document.captionPreset.highlightColor) return false;
+  }
+  if (proxy.durationSec === null || !Number.isFinite(proxy.durationSec) || proxy.durationSec <= 0) {
+    return proxy.windowFingerprint === documentWindowFingerprint(document, audioOnly);
+  }
+  const effective = getEffectiveClipTiming({
+    utterances: document.transcriptSlice,
+    startSec: document.clipStartSec,
+    endSec: document.clipEndSec,
+    tailPadSec: 0,
+  });
+  const needStartMs = Math.round(Math.min(document.clipStartSec, effective.startSec) * 1000);
+  const needEndMs = Math.round(Math.max(document.clipEndSec, effective.endSec) * 1000);
+  const proxyStartMs = Math.round(proxy.startSec * 1000);
+  const proxyEndMs = Math.round((proxy.startSec + proxy.durationSec) * 1000);
+  return proxyStartMs <= needStartMs && proxyEndMs >= needEndMs;
+}
+
 function playbackInputFingerprint(
   document: Pick<
     EditorDocument,
@@ -770,14 +806,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
   private retainedLayoutEvidence: ClipLayoutEvidenceOutcome | null;
   /** Whether a render of the clip is queued or running. Unknown until the first read, which reads as true. */
   private layoutPreparing = true;
-  private replacementSourceFallback = false;
-  private manualSourceFallback = false;
   private proxyPollTimer: number | null = null;
   private readonly audioOnly: boolean;
   private proxyPollTarget: StudioDocumentWindowFingerprint | null = null;
   private proxyPollAttempts = 0;
+  private proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
   private proxyPollGeneration = 0;
   private proxyPollRunning = false;
+  private proxyRefetchQueued = false;
   private layoutEvidencePollTimer: number | null = null;
   private layoutEvidencePollTarget: string | null = null;
   /** From this time on the poll runs at the slow rate instead of stopping. */
@@ -936,19 +972,18 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       this.publish();
       return { accepted: true };
     }
+    if (intent.type === "preview.refresh-proxy") {
+      if (this.projection.status !== "ready") {
+        return { accepted: false, reason: this.projection.status === "closed" ? "closed" : "starting" };
+      }
+      this.requestProxyRead();
+      return { accepted: true };
+    }
     if (intent.type === "preview.refresh-layout-evidence") {
       if (this.projection.status !== "ready") {
         return { accepted: false, reason: this.projection.status === "closed" ? "closed" : "starting" };
       }
       this.requestLayoutEvidenceRead();
-      return { accepted: true };
-    }
-    if (intent.type === "preview.set-source-fallback") {
-      if (this.projection.status === "closed") {
-        return { accepted: false, reason: "closed" };
-      }
-      this.manualSourceFallback = intent.enabled;
-      this.publish();
       return { accepted: true };
     }
     if (intent.type === "preview.set-source-audio-envelope") {
@@ -2343,15 +2378,12 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     const document = this.unified.doc.present;
     const windowFingerprint = this.fingerprintOf(this.unified.doc.present);
     const proxy =
-      this.retainedProxy?.windowFingerprint === windowFingerprint
+      this.retainedProxy && proxyCoversDocument(this.retainedProxy, document, this.audioOnly)
         ? this.retainedProxy
         : null;
     const activeAsset: StudioPreviewSnapshot["activeAsset"] = proxy
       ? { kind: "proxy", url: proxy.url, offsetSec: proxy.startSec }
-      : (this.retainedProxy ||
-            this.replacementSourceFallback ||
-            this.manualSourceFallback) &&
-          this.sourceUrl
+      : this.sourceUrl
         ? { kind: "source", url: this.sourceUrl, offsetSec: 0 }
         : { kind: "unavailable", url: null, offsetSec: 0 };
     const retained = this.retainedLayoutEvidence;
@@ -2883,19 +2915,22 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     current: EditorDocument,
   ): void {
     if (
-      this.fingerprintOf(previous) !==
-      this.fingerprintOf(current)
+      this.fingerprintOf(previous) !== this.fingerprintOf(current) &&
+      this.retainedProxy &&
+      !proxyCoversDocument(this.retainedProxy, current, this.audioOnly)
     ) {
       this.retainedProxy = null;
-      this.replacementSourceFallback = true;
     }
   }
 
   private reconcileProxyPolling(): void {
     const dependencies = this.dependencies;
-    const target = this.fingerprintOf(this.unified.doc.present);
+    const document = this.unified.doc.present;
+    const target = this.fingerprintOf(document);
     const cloudTarget = this.fingerprintOf(this.cloudDocument);
-    const proxyIsEligible = this.retainedProxy?.windowFingerprint === target;
+    const proxyIsEligible = Boolean(
+      this.retainedProxy && proxyCoversDocument(this.retainedProxy, document, this.audioOnly),
+    );
     const shouldPoll =
       Boolean(dependencies?.preview?.fetchProxyStatus) &&
       !this.sourcePurged &&
@@ -2919,11 +2954,46 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     ) {
       return;
     }
+    const delayMs = this.layoutPreparing ? this.proxyPollDelayMs : PREVIEW_POLL_SLOW_MS;
+    if (this.layoutPreparing) {
+      this.proxyPollDelayMs = Math.min(
+        PREVIEW_POLL_MAX_MS,
+        Math.round(delayMs * 1.7),
+      );
+    }
     const pollGeneration = this.proxyPollGeneration;
     this.proxyPollTimer = dependencies.runtime.setTimeout(() => {
       this.proxyPollTimer = null;
       void this.pollProxy(target, pollGeneration);
-    }, PREVIEW_POLL_INTERVAL_MS);
+    }, delayMs);
+  }
+
+  /** One immediate read of proxy readiness when a render/export starts or settles. */
+  private requestProxyRead(): void {
+    const dependencies = this.dependencies;
+    if (!dependencies?.preview?.fetchProxyStatus || this.sourcePurged) return;
+    const document = this.unified.doc.present;
+    const target = this.fingerprintOf(document);
+    const cloudTarget = this.fingerprintOf(this.cloudDocument);
+    const proxyIsEligible = Boolean(
+      this.retainedProxy && proxyCoversDocument(this.retainedProxy, document, this.audioOnly),
+    );
+    if (proxyIsEligible || target !== cloudTarget) return;
+    this.proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
+    this.proxyPollAttempts = 0;
+    if (this.proxyPollRunning && this.proxyPollTarget === target) {
+      this.proxyRefetchQueued = true;
+      return;
+    }
+    if (this.proxyPollTimer !== null) {
+      dependencies.runtime.clearTimeout(this.proxyPollTimer);
+      this.proxyPollTimer = null;
+    }
+    if (this.proxyPollTarget !== target) {
+      this.clearProxyPolling();
+      this.proxyPollTarget = target;
+    }
+    void this.pollProxy(target, this.proxyPollGeneration);
   }
 
   private async pollProxy(
@@ -2949,20 +3019,29 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
       return;
     }
     this.proxyPollRunning = false;
+    const document = this.unified.doc.present;
     if (
       status?.previewUrl &&
-      this.fingerprintOf(this.unified.doc.present) === target &&
+      this.fingerprintOf(document) === target &&
       this.fingerprintOf(this.cloudDocument) === target
     ) {
-      this.retainedProxy = deepFreeze({
+      const candidate: StudioProxyDescriptor = deepFreeze({
         url: status.previewUrl,
         startSec: status.previewStartSec,
         durationSec: status.previewDurationSec,
         waveformPeaksUrl: status.waveformPeaksUrl,
         windowFingerprint: target,
       });
-      this.replacementSourceFallback = false;
-      this.publish();
+      if (proxyCoversDocument(candidate, document, this.audioOnly)) {
+        this.retainedProxy = candidate;
+        this.proxyRefetchQueued = false;
+        this.publish();
+        return;
+      }
+    }
+    if (this.proxyRefetchQueued) {
+      this.proxyRefetchQueued = false;
+      void this.pollProxy(target, pollGeneration);
       return;
     }
     this.reconcileProxyPolling();
@@ -2975,7 +3054,9 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.proxyPollTimer = null;
     this.proxyPollTarget = null;
     this.proxyPollAttempts = 0;
+    this.proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
     this.proxyPollRunning = false;
+    this.proxyRefetchQueued = false;
     this.proxyPollGeneration += 1;
   }
 
@@ -3055,8 +3136,14 @@ class StudioEditingSessionImplementation implements StudioEditingSession {
     this.layoutEvidenceFetching = false;
     let changed = this.adoptLayoutEvidence(outcome);
     if (preparing !== null && preparing !== this.layoutPreparing) {
+      const becamePreparing = preparing && !this.layoutPreparing;
       this.layoutPreparing = preparing;
       changed = true;
+      if (becamePreparing && this.proxyPollTimer !== null) {
+        dependencies.runtime.clearTimeout(this.proxyPollTimer);
+        this.proxyPollTimer = null;
+        this.proxyPollDelayMs = PREVIEW_POLL_INITIAL_MS;
+      }
     }
     if (this.layoutEvidenceRefetchQueued) {
       this.layoutEvidenceRefetchQueued = false;

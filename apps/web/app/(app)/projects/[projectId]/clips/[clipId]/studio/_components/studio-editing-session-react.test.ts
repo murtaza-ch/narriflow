@@ -153,11 +153,15 @@ describe("Studio Editing Session React selector adapter", () => {
     session.dispatch({ type: "playback.seek", editedTimeSec: 12 });
 
     expect(store.getSnapshot()).toBe(initial);
+    expect(store.getSnapshot().activeAsset.kind).toBe("source");
     expect(notifications).toBe(0);
 
-    session.dispatch({ type: "preview.set-source-fallback", enabled: true });
+    session.dispatch({
+      type: "preview.set-motion",
+      motion: { kind: "transition", transition: { type: "fade", durationSec: 0.5 } },
+    });
 
-    expect(store.getSnapshot().activeAsset.kind).toBe("source");
+    expect(store.getSnapshot().motion).not.toBeNull();
     expect(notifications).toBe(1);
     unsubscribe();
   });
