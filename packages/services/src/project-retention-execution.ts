@@ -6,7 +6,7 @@ import { appendExecutionDispatch, readExecutionDispatch } from "./execution-disp
 import { readExecutionAdmission } from "./execution-admission";
 import { executeExecutionPage, readExecutionPageReceipt } from "./execution-page-receipt";
 import { lockExecutionRecoveryParents } from "./execution-recovery-locks";
-import { admitMediaCleanupObligations } from "./media-cleanup-admission";
+import { admitMediaCleanupObligations, wakeParkedMediaCleanup } from "./media-cleanup-admission";
 import { queueMediaCleanupBatchWithinTransaction } from "./media-cleanup-control";
 import { queueExportsFinishedByRun, queueIngestJobFinished } from "./operation-finished";
 import { flushWorkspaceEvents } from "./workspace-event";
@@ -363,6 +363,8 @@ async function pageWork(tx: Tx, epoch: number, page: ReturnType<typeof parse>) {
     rows = await tx.$queryRaw<Position[]>(
       Prisma.sql`SELECT m.id,m."createdAt" AS at FROM "MediaCleanupObligation" m WHERE m."projectId"=${projectId}::uuid AND m."completedAt" IS NULL AND NOT EXISTS(SELECT 1 FROM "VisualAsset" v WHERE v."storageKey"=m."objectKey" AND v."deletedAt" IS NULL) ${after(page.after, "m")} ORDER BY m."createdAt",m.id LIMIT ${limit + 1}`,
     );
+    // A row parked behind the 30-day revisit is asked now: the purge waits for it.
+    await wakeParkedMediaCleanup(tx, rows.slice(0, limit).map((row) => ({ id: row.id })));
     dispatchIds = (
       await queueMediaCleanupBatchWithinTransaction(
         tx,

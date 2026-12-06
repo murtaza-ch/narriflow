@@ -14,6 +14,7 @@ const REPLACEMENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 function recorded() {
   const log: string[] = [];
   const locks: string[][] = [];
+  const clipQueries: string[] = [];
   const tx = {
     $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join("?");
@@ -23,6 +24,7 @@ function recorded() {
         return [];
       }
       log.push("read clips");
+      clipQueries.push(sql);
       return [];
     },
     visualAsset: {
@@ -40,7 +42,7 @@ function recorded() {
   };
   const service = new VisualAssetService();
   Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) }) });
-  return { service, log, locks };
+  return { service, log, locks, clipQueries };
 }
 
 describe("deleting a library asset", () => {
@@ -49,6 +51,14 @@ describe("deleting a library asset", () => {
     await service.softDelete(scope, ASSET, {});
     expect(log).toEqual(["lock assets", "read asset", "read clips", "remove memberships", "mark deleted"]);
     expect(locks).toEqual([[ASSET]]);
+  });
+
+  test("a Project holds the asset until its purge starts, expired or not", async () => {
+    const { service, clipQueries } = recorded();
+    await service.softDelete(scope, ASSET, {});
+    expect(clipQueries).toHaveLength(1);
+    expect(clipQueries[0]).toContain('p."purgeStartedAt" IS NULL');
+    expect(clipQueries[0]).not.toContain("expiresAt");
   });
 
   test("locks the replacement too, both in id order", async () => {

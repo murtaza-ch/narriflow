@@ -20,6 +20,12 @@ export const MEDIA_CLEANUP_ORIGINS = [
 ] as const;
 export type MediaCleanupOrigin = (typeof MEDIA_CLEANUP_ORIGINS)[number];
 
+/** A cleanup row held only because a live Project (or a Clip in it) still
+ * references the object is asked again this often. Releases that carry a
+ * deletion promise wake their own row (`wakeParkedMediaCleanup`); this check is
+ * the backstop, not the schedule. Other holds keep their own, shorter revisit. */
+export const PROJECT_HELD_REVISIT_MS = 30 * 24 * 60 * 60_000;
+
 export const MEDIA_CLEANUP_CLASSES = [
   "mutable_render",
   "preview_proxy",

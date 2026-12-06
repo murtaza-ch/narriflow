@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 /** Exact planned inputs and assigned instruction blobs survive uncertain
- * outcomes. Project expiry/purge or explicit resolution releases the hold. */
-export async function publicationObjectIsHeld(db: Pick<PrismaClient, "publicationClaim" | "executionArtifact" | "socialPost">, key: string, now = new Date()) {
+ * outcomes. A started Project purge or explicit resolution releases the hold. */
+export async function publicationObjectIsHeld(db: Pick<PrismaClient, "publicationClaim" | "executionArtifact" | "socialPost">, key: string) {
 	const planned =
 		/^execution-inputs\/\d+\/publication\/([a-f0-9-]{36})\/\d+\/([a-f0-9-]{36})\.json$/.exec(
 			key,
@@ -42,15 +42,10 @@ export async function publicationObjectIsHeld(db: Pick<PrismaClient, "publicatio
 		where: { id: postId },
 		select: {
 			status: true,
-			project: { select: { purgeStartedAt: true, expiresAt: true } },
+			project: { select: { purgeStartedAt: true } },
 		},
 	});
-	if (
-		!post ||
-		post.project.purgeStartedAt ||
-		(post.project.expiresAt && post.project.expiresAt <= now)
-	)
-		return false;
+	if (!post || post.project.purgeStartedAt) return false;
 	return ![
 		"cancelled",
 		"failed",

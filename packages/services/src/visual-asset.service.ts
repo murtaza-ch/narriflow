@@ -29,7 +29,6 @@ import {
 } from "./r2-storage";
 import { analyticsService } from "./analytics.service";
 import { getNativeValidationService } from "./native-validation-runtime";
-import { accessibleProjectSql } from "./project-access";
 import { withSerializableTransaction } from "./serializable-transaction";
 import {
   ExpectedDomainFailureError,
@@ -467,11 +466,12 @@ export class VisualAssetService {
       if (generatedOnly && asset.provenance !== "generated") {
         throw new VisualAssetIntegrityError("visual_asset_not_generated");
       }
-      // An expired Project can't be opened, rendered or restored (only a paid
-      // plan before the deadline clears it), so its clips don't hold the asset.
+      // A Project holds the asset until its purge starts. An expired Project is
+      // hidden but intact, and a paid plan can still bring it back before then,
+      // so its clips keep holding the asset.
       const clips = await tx.$queryRaw<Array<{ title: string | null }>>`
         SELECT c.title FROM "Clip" c JOIN "Project" p ON p.id = c."projectId"
-        WHERE p."workspaceId" = ${scope.workspaceId}::uuid AND ${accessibleProjectSql("p")} AND (
+        WHERE p."workspaceId" = ${scope.workspaceId}::uuid AND p."purgeStartedAt" IS NULL AND (
           c."studioEdits" @> jsonb_build_object('visualBroll', jsonb_build_array(jsonb_build_object('asset', jsonb_build_object('id', ${id}::text))))
           OR jsonb_path_exists(c."studioEdits", '$.motionGraphics[*].images.* ? (@.id == $id)', jsonb_build_object('id', ${id}::text))
           OR c."sceneBlocks" @> jsonb_build_array(jsonb_build_object('content', jsonb_build_object('asset', jsonb_build_object('id', ${id}::text)))))`;

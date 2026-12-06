@@ -1,5 +1,6 @@
 import { clipPreparationReadyObjectsSchema } from "@narriflow/validators/clip-preparation";
 import type { PrismaClient } from "@prisma/client";
+import { PROJECT_HELD_REVISIT_MS } from "./media-cleanup-contract";
 
 /** Only producer-planned keys can enter this class. A referenced capsule stays
  * retained while its live Project/Clip still publishes it. Historical execution
@@ -38,8 +39,8 @@ export async function executionInputRetainUntil(database: Pick<PrismaClient, "cl
   const [clock] = await database.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   if (!clock) throw new Error("Cleanup clock unavailable");
   const projectId=/^projects\/([a-f0-9-]{36})\//.exec(objectKey)?.[1];
-  const project=projectId?await database.project.findUnique({where:{id:projectId},select:{purgeStartedAt:true,expiresAt:true}}):null;
+  const project=projectId?await database.project.findUnique({where:{id:projectId},select:{purgeStartedAt:true}}):null;
   const clipExists = !clipId || Boolean(await database.clip.findFirst({ where: { id: clipId, projectId }, select: { id: true } }));
-  if(!clipExists || !project || project.purgeStartedAt || (project.expiresAt && project.expiresAt<=clock.now))return deadlineAt.getTime()+120000>clock.now.getTime()?new Date(deadlineAt.getTime()+120000):null;
-  return new Date(Math.max(clock.now.getTime() + 24 * 60 * 60_000, deadlineAt.getTime() + 120_000));
+  if(!clipExists || !project || project.purgeStartedAt)return deadlineAt.getTime()+120000>clock.now.getTime()?new Date(deadlineAt.getTime()+120000):null;
+  return new Date(Math.max(clock.now.getTime() + PROJECT_HELD_REVISIT_MS, deadlineAt.getTime() + 120_000));
 }

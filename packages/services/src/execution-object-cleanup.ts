@@ -1,7 +1,7 @@
 import { assertExecutionRestorePage,lockRestoreMetadataPlans,readRestoreMetadataBarrier } from "./execution-restore-pages";
 import type { ExecutionRestorePage } from "./execution-restore";
 import type { Prisma, PrismaClient } from "@prisma/client";
-import type { MediaCleanupOrigin, MediaCleanupClass } from "./media-cleanup-contract";
+import { PROJECT_HELD_REVISIT_MS, type MediaCleanupOrigin, type MediaCleanupClass } from "./media-cleanup-contract";
 import { WorkflowFailure } from "./workflow-attempt-contract";
 
 /** Adoption and a cleanup claim serialize on the planned exact-key row. A
@@ -34,9 +34,9 @@ export async function selectionExecutionObjectRetainUntil(database: Pick<PrismaC
   if (!row) return null;
   const [clock] = await database.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
   if (!clock) throw new Error("Cleanup clock unavailable");
-  const project=await database.project.findUnique({where:{id:row.projectId},select:{purgeStartedAt:true,expiresAt:true}});
-  if(!project || project.purgeStartedAt || (project.expiresAt && project.expiresAt<=clock.now))return row.operationDeadlineAt.getTime()+120000>clock.now.getTime()?new Date(row.operationDeadlineAt.getTime()+120000):null;
-  return new Date(Math.max(clock.now.getTime() + 86_400_000, row.operationDeadlineAt.getTime() + 120_000));
+  const project=await database.project.findUnique({where:{id:row.projectId},select:{purgeStartedAt:true}});
+  if(!project || project.purgeStartedAt)return row.operationDeadlineAt.getTime()+120000>clock.now.getTime()?new Date(row.operationDeadlineAt.getTime()+120000):null;
+  return new Date(Math.max(clock.now.getTime() + PROJECT_HELD_REVISIT_MS, row.operationDeadlineAt.getTime() + 120_000));
 }
 
 /** Each restore PUT gets a fresh bounded physical-write drain. Planning all
