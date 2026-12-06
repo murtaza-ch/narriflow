@@ -601,7 +601,8 @@ export class WorkspaceService {
         workspace: { select: { name: true, status: true } },
       },
     });
-    if (!invite || invite.acceptedAt || invite.revokedAt || invite.expiresAt <= new Date()) return null;
+    // A closed Workspace's invites are dead links: no preview, no invited email.
+    if (!invite || invite.acceptedAt || invite.revokedAt || invite.expiresAt <= new Date() || invite.workspace.status === "closed") return null;
     return invite;
   }
 

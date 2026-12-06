@@ -83,12 +83,14 @@ function wakeHarness(rows: CleanupRow[]) {
 	const queued: string[][] = [];
 	const tx = {
 		$queryRaw: async () => rows,
-		mediaCleanupObligation: {
-			update: async ({ where, data }: { where: { id: string }; data: { nextAttemptAt: Date } }) => {
-				const row = rows.find((candidate) => candidate.id === where.id)!;
-				row.nextAttemptAt = data.nextAttemptAt;
-				updates.push({ id: where.id, nextAttemptAt: data.nextAttemptAt });
-			},
+		// The one bulk update: ids and their new due times, in order.
+		$executeRaw: async (_strings: TemplateStringsArray, ids: string[], dues: string[]) => {
+			ids.forEach((id, index) => {
+				const nextAttemptAt = new Date(dues[index]!);
+				rows.find((candidate) => candidate.id === id)!.nextAttemptAt = nextAttemptAt;
+				updates.push({ id, nextAttemptAt });
+			});
+			return ids.length;
 		},
 	} as unknown as Prisma.TransactionClient;
 	const queue = async (_tx: unknown, ids: readonly string[]) => {

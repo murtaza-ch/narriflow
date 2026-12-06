@@ -743,13 +743,15 @@ export class OutboundDeliveryService
 	 */
 	async expireForClosure(tx: Tx, workspaceId: string, at: Date): Promise<string[]> {
 		const dispatchIds: string[] = [];
-		const bodies: Array<{ bodyStorageKey: string; expiresAt: Date }> = [];
-		const rows = await tx.outboundDelivery.findMany({
-			where: { workspaceId },
+		// In-flight rows first, each under the parent and row locks, so the policy transition cancels it. Only these
+		// need the state machine: closure holds the Workspace row, so no delivery is created meanwhile, and a
+		// terminal row never moves again. Their number is the in-flight count, not the Workspace's history.
+		const inFlight = await tx.outboundDelivery.findMany({
+			where: { workspaceId, status: { in: ["preparing", "queued", "processing"] } },
 			select: { id: true, targetKind: true, targetId: true, workspaceId: true },
 			orderBy: { id: "asc" },
 		});
-		for (const found of rows) {
+		for (const found of inFlight) {
 			await this.lockParent(tx, found);
 			await tx.$queryRaw`SELECT "id" FROM "OutboundDelivery" WHERE "id"=${found.id}::uuid FOR UPDATE`;
 			let row = await tx.outboundDelivery.findUniqueOrThrow({ where: { id: found.id } });
@@ -758,8 +760,10 @@ export class OutboundDeliveryService
 				const changed = await this.transitionPolicy(tx, row, at);
 				if (changed?.dispatchIds) dispatchIds.push(...changed.dispatchIds);
 			}
-			bodies.push({ bodyStorageKey: row.bodyStorageKey, expiresAt: row.expiresAt });
 		}
+		// Every other row is terminal: one statement moves its expiry, never later than it was.
+		await tx.outboundDelivery.updateMany({ where: { workspaceId, expiresAt: { gt: at } }, data: { expiresAt: at } });
+		const bodies = await tx.outboundDelivery.findMany({ where: { workspaceId }, select: { bodyStorageKey: true, expiresAt: true } });
 		// One locked pass at the end, in the cleanup batch's key order, never one lock per delivery.
 		dispatchIds.push(...(await wakeDeliveryBodyCleanups(tx, bodies)));
 		return dispatchIds;

@@ -50,12 +50,18 @@ export async function wakeDeliveryBodyCleanups(
     WHERE origin = 'outbound_delivery' AND "cleanupClass" = 'notification_body' AND "objectKey" = ANY(${[...dueByKey.keys()]}::text[])
     ORDER BY "objectKey" COLLATE "C", origin COLLATE "C", "cleanupClass" COLLATE "C", id FOR UPDATE`;
   const moved: string[] = [];
+  const dues: string[] = [];
   for (const row of rows) {
     const due = dueByKey.get(row.objectKey)!;
     if (!bodyCleanupMoves(row, due)) continue;
-    await tx.mediaCleanupObligation.update({ where: { id: row.id }, data: { nextAttemptAt: due } });
     moved.push(row.id);
+    dues.push(due.toISOString());
   }
+  // One statement for every moved row, already locked above: a Workspace with thousands of recent deliveries
+  // must not cost thousands of round trips inside the closure transaction. Times are stored as UTC wall time.
+  if (moved.length)
+    await tx.$executeRaw`UPDATE "MediaCleanupObligation" m SET "nextAttemptAt" = v.due
+      FROM unnest(${moved}::uuid[], ${dues}::timestamp[]) AS v(id, due) WHERE m.id = v.id`;
   const dispatchIds: string[] = [];
   for (let start = 0; start < moved.length; start += 100) {
     const references = await queue(tx, moved.slice(start, start + 100));

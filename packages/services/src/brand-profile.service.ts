@@ -993,6 +993,14 @@ export class BrandProfileService {
     await prisma.$transaction(async (tx) => {
       // The owner lock comes before any kit row, as in every kit writer, so a delete and an edit queue.
       await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
+      // Ownership first, with plain reads that lock no kit row: a foreign or missing profile, or a missing
+      // replacement, is refused before anything is written. The locked reads below confirm both again.
+      const owned = await tx.brandProfile.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
+      if (!owned) throw new BrandProfileNotFoundError();
+      if (replacementId) {
+        const candidate = await tx.brandProfile.findFirst({ where: { id: replacementId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
+        if (!candidate) throw new BrandProfileMembershipError();
+      }
       // The Workspace or user row that holds the default comes before the kit rows, as in a default switch.
       await tx.user.updateMany({ where: { defaultBrandProfileId: id }, data: { defaultBrandProfileId: replacementId } });
       await tx.workspace.updateMany({ where: { defaultBrandProfileId: id }, data: { defaultBrandProfileId: replacementId } });
