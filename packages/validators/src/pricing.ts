@@ -583,6 +583,26 @@ export function planHighlights(tier: PricingTier): string[] {
   }
 }
 
+/**
+ * What the pricing page says about keeping Projects. Display text only: the
+ * numbers come from the catalog, and the rules live in the retention services.
+ */
+export const PROJECT_RETENTION_COPY = {
+  /** Under the comparison table. */
+  sourceNote:
+    "We keep a project's original video until the project expires or is deleted. If a project is kept longer than 90 days, we may remove the original after day 90, once the project is idle and has finished clips. Your clips and exports stay for as long as the project does.",
+  faq: [
+    {
+      q: "What happens to my projects if I cancel?",
+      a: `Your plan stays active until the end of the period you paid for. After that your workspace moves to Free. Projects you made while subscribed stay for ${PAID_ACCESS_ENDED_GRACE_DAYS} more days, then expire. Subscribe again before that date to keep them. Projects you create on Free expire after ${PLAN_CATALOG.free.limits.projectRetentionHours! / 24} days.`,
+    },
+    {
+      q: "Can I pause my subscription?",
+      a: `No. If you cancel, the projects from your paid plan stay for ${PAID_ACCESS_ENDED_GRACE_DAYS} days after it ends, so you can come back within that time and carry on.`,
+    },
+  ],
+} as const;
+
 export interface PlanComparisonRow {
   label: string;
   /** `true`/`false` render as a check or a dash; strings render as-is. */

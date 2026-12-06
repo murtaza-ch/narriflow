@@ -65,13 +65,13 @@ describe("ProjectCard", () => {
   test("shows the project's own deletion deadline as an absolute UTC label before mount", () => {
     const markup = render(project("2026-08-22T03:00:00.000Z"));
     expect(markup).toContain("Expires Aug 22 at 03:00 UTC");
-    expect(markup).toContain("Permanently deleted Aug 22 at 03:00 UTC");
+    expect(markup).toContain("Expires Aug 22 at 03:00 UTC. Upgrade before then to keep it.");
   });
 
   test("omits the expiration for a retained project", () => {
     const markup = render(project(null));
     expect(markup).toContain("Founder interview");
     expect(markup).not.toContain("Expires");
-    expect(markup).not.toContain("Permanently deleted");
+    expect(markup).not.toContain("Upgrade before then");
   });
 });

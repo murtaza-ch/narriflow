@@ -32,6 +32,7 @@ import {
 import {
   billingStatusPresentation,
   canStartBillingCheckout,
+  cancelConsequences,
   shouldFocusBillingStatus,
 } from "@/lib/billing-view-model";
 import {
@@ -123,7 +124,7 @@ export function BillingPlans({
   });
   const status = billingStatusPresentation(view);
   const quotePresentation = quote
-    ? planChangeQuotePresentation(quote, view.planChange?.state === "scheduled" ? view.planChange : null)
+    ? planChangeQuotePresentation(quote, view.planChange?.state === "scheduled" ? view.planChange : null, view.plan)
     : null;
   const mayStartCheckout = canStartBillingCheckout({
     view,
@@ -447,6 +448,7 @@ export function BillingPlans({
   }
 
   const primaryAction = canManageBilling ? status.primaryAction : null;
+  const cancelNote = cancelConsequences(view);
 
   const pill = status.tone !== "neutral" ? STATUS_PILL[status.tone] : view.health === "current" ? { tone: "accent" as const, label: "Up to date" } : null;
 
@@ -479,6 +481,12 @@ export function BillingPlans({
                   <CalendarClock size={12} aria-hidden />
                   {status.dateLabel} · {status.dateValue}
                 </Flex>
+              ) : null}
+              {primaryAction === "open_portal" && cancelNote ? (
+                <Text fontSize="12px" color="fg.subtle" lineHeight="1.55" pt="1">
+                  <Text as="span" fontWeight="500" color="fg.muted">If you cancel in the billing portal. </Text>
+                  {cancelNote}
+                </Text>
               ) : null}
             </Stack>
           </Flex>

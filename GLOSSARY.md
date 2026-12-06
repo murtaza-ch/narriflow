@@ -329,6 +329,14 @@ _Avoid_: Auto-export, post-processing, publishing (Finishing proposes posts and 
 The durable execution module that owns exact-key removal of unreferenced private media after an approved producer commits its database state. It owns idempotent obligation admission, provisional copy-compensation holds, fenced claims, renewal, storage outcome classification, bounded retry, settlement, and identifier-safe diagnostics. Clip Editor Document Persistence, detected Clip replacement, and Clip duplication still own the decision and transaction that create or adopt cleanup intent.
 _Avoid_: Editor Media Cleanup, best-effort delete, cleanup callback
 
+**Project Retention**:
+How long a Project is kept, as one optional deadline (`Project.expiresAt`) set by one of two clocks. A Free Project expires 72 hours after creation. A Project made on a paid plan has no deadline until paid access ends, and then every Project without one expires 28 days after the provider's effective end time. A running deadline never restarts. Becoming paid before a deadline clears it, judged by when the customer paid and only while the Project's purge has not started. At the deadline the Project leaves every read at once; deleting its files follows as a Project Purge. Brand kits, fonts, audio and social accounts are never retired by a plan change.
+_Avoid_: Grace period (the 28 days are not a grace of the plan; the 7-day past-due grace is a separate billing window), auto-delete, Project expiry date
+
+**Project Purge**:
+The execution that deletes an expired or user-deleted Project: its files through Media Cleanup obligations, then its rows, then a content-free deletion receipt kept 90 days. It becomes eligible one hour after the deadline and the daily planner starts it (or at once for a person's own delete), and normally ends within a day. A social post or generated-media job still waiting on its provider can hold it; storage that does not confirm a delete is retried, never recorded as deleted.
+_Avoid_: Expiry (expiry only hides the Project), cleanup (that is Media Cleanup's per-object work)
+
 ## Brand and delivery
 
 **Workspace Billing Account**:

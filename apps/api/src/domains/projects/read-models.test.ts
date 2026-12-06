@@ -18,6 +18,9 @@ function actor(overrides: Partial<ReturnType<typeof workspaceContext>> = {}): Br
   } as unknown as BrowserActorScope;
 }
 
+const planEnded = { plan: "Pro", endedAt: "2026-11-08T10:00:00.000Z", deadline: "2026-12-06T10:00:00.000Z" };
+const explorerQuery = { q: "", status: "all", source: "all", sort: "newest", folder: undefined, limit: undefined, cursor: null } as const;
+
 const page = { items: [{ id: "p1" }], nextCursor: null, totalCount: 1, statusCounts: { all: 1 } };
 
 function fakes(overrides: Record<string, unknown> = {}) {
@@ -62,6 +65,7 @@ function fakes(overrides: Record<string, unknown> = {}) {
     getProjectFinishing: track("finishing", null),
     getProcessingUsage: () => ({ projectCreditUsage: track("creditUsage", null) }),
     presignDownloadUrl: track("presign", "https://storage.example/source.mp4"),
+    readRetentionPlanEnded: track("planEnded", planEnded),
     ...overrides,
   };
   return { deps: deps as unknown as ProjectReadDeps, calls };
@@ -280,5 +284,31 @@ describe("source grant", () => {
     const before = Date.now();
     const grant = await readSourceGrant(deps, "key");
     expect(Date.parse(grant?.expiresAt ?? "") - before).toBeGreaterThanOrEqual(3_599_000);
+  });
+});
+
+describe("retention banner", () => {
+  test("a Free Workspace's reads carry the plan that ended; a paid one never asks", async () => {
+    const free = fakes();
+    const freeActor = actor({ pricingTier: "free" });
+    expect(await readHome(free.deps, freeActor)).toMatchObject({ showRetentionBanner: true, retentionPlanEnded: planEnded });
+    expect((await readExplorer(free.deps, freeActor, explorerQuery)).access).toMatchObject({
+      showRetentionBanner: true,
+      retentionPlanEnded: planEnded,
+    });
+    expect(free.deps.readRetentionPlanEnded).toHaveBeenCalledWith("workspace-a", expect.any(Date));
+
+    const paid = fakes();
+    expect(await readHome(paid.deps, actor())).toMatchObject({ showRetentionBanner: false, retentionPlanEnded: null });
+    expect((await readExplorer(paid.deps, actor(), explorerQuery)).access).toMatchObject({ retentionPlanEnded: null });
+    expect(paid.calls).not.toContain("planEnded");
+  });
+
+  test("a Free Workspace that never paid has no plan ended", async () => {
+    const never = fakes({ readRetentionPlanEnded: mock(async () => null) });
+    expect(await readHome(never.deps, actor({ pricingTier: "free" }))).toMatchObject({
+      showRetentionBanner: true,
+      retentionPlanEnded: null,
+    });
   });
 });

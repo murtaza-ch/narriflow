@@ -1,12 +1,18 @@
 import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { Clock3 } from "lucide-react";
-import { lowestTier, planLimits } from "@narriflow/validators";
+import { lowestTier } from "@narriflow/validators";
 import { UpgradeButton } from "../../_components/upgrade";
+import { retentionBannerCopy, type RetentionPlanEnded } from "./retention-banner-copy";
 
-const RETENTION_DAYS = (planLimits("free").projectRetentionHours ?? 0) / 24;
-const DAYS_LABEL = `${RETENTION_DAYS} day${RETENTION_DAYS === 1 ? "" : "s"}`;
-
-export function RetentionBanner({ canManageBilling }: { canManageBilling: boolean }) {
+export function RetentionBanner({
+  canManageBilling,
+  planEnded = null,
+}: {
+  canManageBilling: boolean;
+  /** Set when a paid plan ended and its Projects still stay. */
+  planEnded?: RetentionPlanEnded | null;
+}) {
+  const { title, body } = retentionBannerCopy(planEnded);
   return (
     <Flex
       as="aside"
@@ -28,12 +34,10 @@ export function RetentionBanner({ canManageBilling }: { canManageBilling: boolea
         </Box>
         <Stack gap="1">
           <Text fontSize="14px" fontWeight="500" color="fg">
-            Projects on this plan are kept for {DAYS_LABEL}
+            {title}
           </Text>
           <Text fontSize="13px" color="fg.muted" lineHeight="1.55">
-            Each project shows its own deletion deadline. Projects from a plan
-            that ended get a short grace period instead. Upgrade before a
-            deadline to keep them.
+            {body}
           </Text>
         </Stack>
       </Flex>

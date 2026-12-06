@@ -155,8 +155,9 @@ export function ProjectHeader({
 							<Flex align="center" gap="2" color="fg.muted">
 								<Info size={13} aria-hidden />
 								<Text fontSize="xs">
-									The original source was cleared after retention to save storage. Existing clips and
-									renders are unaffected.
+									The original video for this project has been removed. We may remove the original from a
+									project older than 90 days once its clips are finished. Your clips and finished exports are
+									still here. To export again, import the video again.
 								</Text>
 							</Flex>
 						)}

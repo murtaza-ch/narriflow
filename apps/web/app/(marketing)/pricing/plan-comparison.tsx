@@ -1,6 +1,6 @@
 import { Box, Flex, Stack, Table, Text } from "@chakra-ui/react";
 import { Check, Minus } from "lucide-react";
-import { PLAN_CATALOG, PRICING_TIER_ORDER, planComparison } from "@narriflow/validators";
+import { PLAN_CATALOG, PRICING_TIER_ORDER, PROJECT_RETENTION_COPY, planComparison } from "@narriflow/validators";
 
 function Cell({ value }: { value: string | boolean }) {
   if (value === true) {
@@ -84,6 +84,9 @@ export function PlanComparison() {
           ))}
         </Table.Root>
       </Box>
+      <Text fontSize="13px" color="fg.muted" maxW="720px" lineHeight="1.6">
+        {PROJECT_RETENTION_COPY.sourceNote}
+      </Text>
     </Stack>
   );
 }

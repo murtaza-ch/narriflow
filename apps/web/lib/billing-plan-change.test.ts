@@ -30,6 +30,15 @@ describe("plan change review", () => {
     });
   });
 
+  test("a move to a lower paid plan says projects are kept and which accounts can publish", () => {
+    const lower = { ...quote, tier: "creator" as const, kind: "scheduled" as const, amountDue: 0 };
+    expect(planChangeQuotePresentation(lower, null, "pro").body).toBe(
+      "Your plan changes to Creator on Oct 27, 2026 UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. Only your 3 oldest connected accounts can publish. No payment is collected today.",
+    );
+    // The same tier on another interval is not a lower plan.
+    expect(planChangeQuotePresentation({ ...quote, kind: "scheduled", amountDue: 0 }, null, "pro").body).not.toContain("projects are kept");
+  });
+
   test("a change covered by unused time asks for nothing today", () => {
     expect(planChangeQuotePresentation({ ...quote, amountDue: 0 })).toMatchObject({
       due: "$0", action: "Upgrade now", body: expect.stringContaining("nothing is due today"),

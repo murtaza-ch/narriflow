@@ -124,6 +124,7 @@ async function fakeApi(input: string | URL | Request, init?: RequestInit): Promi
         canManageBilling: true,
         autopilot: { lockedTier: null, rules: 0, activeRules: 0 },
         showRetentionBanner: false,
+        retentionPlanEnded: null,
       },
       selected.id,
     );

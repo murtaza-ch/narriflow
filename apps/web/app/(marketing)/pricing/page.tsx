@@ -6,6 +6,7 @@ import { planLimits } from "@narriflow/validators";
 import { JsonLd } from "@/app/_components/json-ld";
 import { softwareApplicationJsonLd } from "@/lib/structured-data";
 import { PlanComparison } from "./plan-comparison";
+import { PricingFaq } from "./pricing-faq";
 import { PricingTable } from "./pricing-table";
 
 export const metadata: Metadata = {
@@ -41,6 +42,10 @@ export default function PricingPage() {
 
       <Box animation="fade-up" animationDelay="160ms" animationFillMode="backwards">
         <PlanComparison />
+      </Box>
+
+      <Box animation="fade-up" animationDelay="180ms" animationFillMode="backwards">
+        <PricingFaq />
       </Box>
 
       <Flex

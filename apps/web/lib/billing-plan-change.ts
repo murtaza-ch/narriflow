@@ -1,6 +1,7 @@
 import {
   formatUsdCents,
   PLAN_CATALOG,
+  PRICING_TIER_ORDER,
   type PlanChangeQuote,
   type WorkspaceBillingView,
 } from "@narriflow/validators";
@@ -29,11 +30,24 @@ export function formatBillingChangeDate(value: string): string {
 export function planChangeQuotePresentation(
   quote: PlanChangeQuote,
   scheduled?: { tier: WorkspaceBillingView["plan"]; effectiveAt: string | null } | null,
+  currentPlan?: WorkspaceBillingView["plan"],
 ) {
   const name = PLAN_CATALOG[quote.tier].name;
   const replaces = scheduled
     ? ` This replaces your scheduled switch to ${PLAN_CATALOG[scheduled.tier].name}${scheduled.effectiveAt ? ` on ${formatBillingChangeDate(scheduled.effectiveAt)}` : ""}.`
     : "";
+  const lowerPaidPlan =
+    currentPlan !== undefined &&
+    PRICING_TIER_ORDER.indexOf(quote.tier) < PRICING_TIER_ORDER.indexOf(currentPlan);
+  if (quote.kind === "scheduled" && lowerPaidPlan) {
+    const publishing = PLAN_CATALOG[quote.tier].limits.socialDestinations;
+    return {
+      title: `Switch to ${name}`,
+      body: `Your plan changes to ${name} on ${formatBillingChangeDate(quote.effectiveAt)} UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. ${publishing === 1 ? "Only your oldest connected account can publish." : `Only your ${publishing} oldest connected accounts can publish.`} No payment is collected today.${replaces}`,
+      action: "Schedule plan change",
+      due: formatUsdCents(0),
+    };
+  }
   if (quote.kind === "scheduled") {
     return {
       title: `Switch to ${name}`,

@@ -5,6 +5,7 @@ import { ArrowRight, Rss } from "lucide-react";
 import type { PricingTier } from "@narriflow/validators";
 import { HeroExperience, type ReadOnlyReason } from "./hero-experience";
 import { RetentionBanner } from "../projects/_components/retention-banner";
+import type { RetentionPlanEnded } from "../projects/_components/retention-banner-copy";
 import { PlanBadge } from "../_components/upgrade";
 import { CreationTools } from "./creation-tools";
 import { RecentProjects } from "./recent-projects";
@@ -18,17 +19,18 @@ export interface AutopilotSummary {
   activeRules: number;
 }
 
-export function DashboardView({ items, canCreate, readOnlyReason = null, showRetentionBanner, canManageBilling, autopilot }: {
+export function DashboardView({ items, canCreate, readOnlyReason = null, showRetentionBanner, retentionPlanEnded = null, canManageBilling, autopilot }: {
   items: ProjectListItem[];
   canCreate: boolean;
   /** Why this member can't import: their role, or a paused (unpaid) workspace. */
   readOnlyReason?: ReadOnlyReason;
   showRetentionBanner: boolean;
+  retentionPlanEnded?: RetentionPlanEnded | null;
   canManageBilling: boolean;
   autopilot: AutopilotSummary;
 }) {
   return <Stack gap={{ base: "8", md: "10" }}>
-    {showRetentionBanner && <RetentionBanner canManageBilling={canManageBilling} />}
+    {showRetentionBanner && <RetentionBanner canManageBilling={canManageBilling} planEnded={retentionPlanEnded} />}
     <HeroExperience canCreate={canCreate} readOnlyReason={readOnlyReason} />
     {canCreate && <CreationTools items={items} />}
     <RecentProjects items={items} canCreate={canCreate} />

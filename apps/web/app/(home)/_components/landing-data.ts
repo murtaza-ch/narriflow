@@ -4,6 +4,8 @@
  * only holds what is specific to the marketing story.
  */
 
+import { PROJECT_RETENTION_COPY } from "@narriflow/validators";
+
 export type DemoClip = {
   id: string;
   src: string;
@@ -302,4 +304,5 @@ export const FAQS = [
     q: "Can I automate it?",
     a: "Pro includes scoped API keys, webhooks and MCP integrations, plus Autopilot. Drive Narriflow from your own code, from n8n, or from Claude, ChatGPT and Codex through the connector.",
   },
+  ...PROJECT_RETENTION_COPY.faq,
 ] as const;

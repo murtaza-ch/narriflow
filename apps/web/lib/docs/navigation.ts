@@ -15,6 +15,7 @@ const TABS: Array<{ tab: string; icon: string; groups: GroupConfig[] }> = [
     groups: [
       { group: "Get started", pages: ["index", "quickstart"] },
       { group: "Features", pages: ["brand-kit", "recipes", "caption-styles", "studio-layouts", "search", "publishing-queue", "standing-grants", "editor-timelines"] },
+      { group: "Plans and data", pages: ["data-retention"] },
     ],
   },
   {

@@ -26,7 +26,7 @@ function HomeContent({ api }: { api: NonNullable<ReturnType<typeof useLibraryApi
     return <LoadFailure what="Your dashboard" error={home.error} onRetry={() => void home.refetch()} />;
   }
   if (!home.data) return <HomeLoading />;
-  const { items, canCreate, readOnlyReason, canManageBilling, autopilot, showRetentionBanner } = home.data;
+  const { items, canCreate, readOnlyReason, canManageBilling, autopilot, showRetentionBanner, retentionPlanEnded } = home.data;
   return (
     <DashboardView
       items={items}
@@ -35,6 +35,7 @@ function HomeContent({ api }: { api: NonNullable<ReturnType<typeof useLibraryApi
       canManageBilling={canManageBilling}
       autopilot={autopilot}
       showRetentionBanner={showRetentionBanner}
+      retentionPlanEnded={retentionPlanEnded}
     />
   );
 }

@@ -15,6 +15,8 @@ import {
   planFeatureSchema,
   planLimits,
   planUpgradeHighlight,
+  PAID_ACCESS_ENDED_GRACE_DAYS,
+  PROJECT_RETENTION_COPY,
   PRICING_TIER_ORDER,
   processingPeriodEnd,
   processingPeriodStart,
@@ -236,5 +238,16 @@ describe("audio uploads and the monthly content allowance", () => {
     expect(contentGenerationRequirement("creator", 29)).toBeNull();
     expect(contentGenerationRequirement("creator", 30)).toMatchObject({ requiredTier: "pro", max: 30 });
     expect(contentGenerationRequirement("business", 180)).toMatchObject({ requiredTier: null, max: 180 });
+  });
+});
+
+describe("project retention copy", () => {
+  test("states the catalog's numbers, not hand-typed ones", () => {
+    const [cancel, pause] = PROJECT_RETENTION_COPY.faq;
+    const freeDays = PLAN_CATALOG.free.limits.projectRetentionHours! / 24;
+    expect(cancel.a).toContain(`stay for ${PAID_ACCESS_ENDED_GRACE_DAYS} more days`);
+    expect(cancel.a).toContain(`Projects you create on Free expire after ${freeDays} days.`);
+    expect(pause.a).toContain(`stay for ${PAID_ACCESS_ENDED_GRACE_DAYS} days after it ends`);
+    expect(PROJECT_RETENTION_COPY.sourceNote).toContain("after day 90");
   });
 });

@@ -92,7 +92,7 @@ function ProjectsContent({ api }: { api: LibraryApi }) {
   const empty = explorer.data.page.items.length === 0 && !hasFilters;
   const folderViews = folders.map((folder) => ({ id: folder.id, name: folder.name, count: folder.projectCount }));
   const retentionBanner = access.showRetentionBanner ? (
-    <RetentionBanner canManageBilling={access.canManageBilling} />
+    <RetentionBanner canManageBilling={access.canManageBilling} planEnded={access.retentionPlanEnded} />
   ) : null;
 
   return (

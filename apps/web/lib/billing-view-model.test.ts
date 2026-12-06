@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { formatDateTime } from "./format";
 import {
   billingStatusPresentation,
   billingViewChangesEntitlements,
   canStartBillingCheckout,
+  cancelConsequences,
   shouldFocusBillingStatus,
   shouldShowSeatSyncStatus,
   upgradeBillingMode,
@@ -85,8 +87,32 @@ describe("billing status presentation", () => {
       }),
     ).toMatchObject({
       headline: "Payment action required",
+      body: "We couldn't charge your card. Update your payment method by Sep 4, 2026 UTC to keep your Pro plan. After that your workspace moves to Free and your projects expire on Oct 2, 2026 UTC.",
       dateLabel: "Recovery deadline",
       primaryAction: "open_portal",
+    });
+    // Reconciliation keeps this health after the grace ended and the Workspace moved to Free.
+    expect(
+      billingStatusPresentation({
+        ...base,
+        health: "payment_action_required",
+        status: "payment_past_due",
+        plan: "free",
+        graceDeadlineAt: "2026-09-04T10:00:00.000Z",
+      }),
+    ).toMatchObject({
+      headline: "Payment action required",
+      body: "We couldn't charge your card, so your workspace moved to Free on Sep 4, 2026 UTC. Projects from your paid plan expire on Oct 2, 2026 UTC. Subscribe again before then to keep them.",
+      dateLabel: "Projects expire",
+      dateValue: formatDateTime("2026-10-02T10:00:00.000Z"),
+    });
+    expect(
+      billingStatusPresentation({ ...base, cancelAtPeriodEnd: true }),
+    ).toMatchObject({
+      headline: "Cancellation scheduled",
+      body: expect.stringContaining(
+        "Your plan ends on Sep 28, 2026 UTC. Projects from this plan stay until Oct 26, 2026 UTC.",
+      ),
     });
     expect(
       billingStatusPresentation({
@@ -96,7 +122,7 @@ describe("billing status presentation", () => {
       }),
     ).toMatchObject({
       headline: "Workspace access is restricted",
-      body: expect.stringContaining("downloads and billing repair remain available"),
+      body: "This plan doesn't include team members. Remove them or upgrade to Business to keep working. You can still view and download everything.",
     });
     expect(
       billingStatusPresentation({ ...base, health: "attention_required" }),
@@ -176,5 +202,23 @@ describe("billingViewChangesEntitlements", () => {
     expect(billingViewChangesEntitlements(base, { ...base, workspaceAccessStatus: "restricted" })).toBe(true);
     expect(billingViewChangesEntitlements(base, { ...base, status: "payment_failed" })).toBe(true);
     expect(billingViewChangesEntitlements(base, { ...base, synchronizedAdditionalSeats: 2 })).toBe(true);
+  });
+});
+
+describe("cancel consequences", () => {
+  test("names the end date and the project deadline for a healthy paid plan", () => {
+    expect(cancelConsequences(base)).toBe(
+      "Your Pro plan stays active until Sep 28, 2026 UTC. After that your workspace moves to Free. Projects from this plan stay until Oct 26, 2026 UTC, then expire. Your brand kits, fonts, audio and connected accounts are kept, and features the Free plan doesn't include stop working until you subscribe again. Posts scheduled after Sep 28, 2026 UTC won't be sent. Subscribe again before Oct 26, 2026 UTC to keep these projects.",
+    );
+  });
+
+  test("says nothing when the plan is Free, already ending, in trial or unhealthy", () => {
+    for (const view of [
+      { ...base, plan: "free" as const },
+      { ...base, cancelAtPeriodEnd: true },
+      { ...base, status: "trial" as const },
+      { ...base, health: "retrying" as const },
+      { ...base, renewalOrEndAt: null },
+    ]) expect(cancelConsequences(view)).toBeNull();
   });
 });

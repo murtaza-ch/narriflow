@@ -235,7 +235,11 @@ export function MembersPanel({
   }
 
   function remove(memberId: string, name: string) {
-    if (!window.confirm(`Remove ${name} from this workspace?`)) return;
+    if (
+      !window.confirm(
+        `${name} loses access to this workspace. Their projects stay. Posts they scheduled won't be sent. Social accounts they connected stay connected.`,
+      )
+    ) return;
     setFeedback(null);
     removeMemberCommand.mutate(memberId, {
       onError: (error) => {

@@ -64,7 +64,7 @@ function UsageContent({ scope }: { scope: NonNullable<ReturnType<typeof useWorks
           {[
             "One credit is one started minute of source video, per video: 1 second uses 1 credit, 61 seconds uses 2.",
             "Credits are reserved when you import a video and settled before transcription.",
-            "They renew at 00:00 UTC on the 1st of each month. Unused credits don't roll over.",
+            "Credits renew on the 1st of each month (UTC) and don't roll over. Your monthly allowance follows your current plan. Credits you've used this month still count after a plan change.",
             "Retrying a project, regenerating clips, exporting, and dubbing are free. Importing the same video as a new project isn't.",
           ].map((line) => (
             <Flex as="li" key={line} gap="2.5" align="flex-start" fontSize="13px" color="fg.muted" lineHeight="1.55">

@@ -1604,8 +1604,10 @@ export function VideoPreview() {
                       Preview unavailable
                     </Text>
                     <Text fontSize="11px" color="studio.fgSubtle" textAlign="center">
-                      This project&rsquo;s source video has been removed, so a
-                      preview can no longer be generated for this clip.
+                      The original video for this project has been removed. We may
+                      remove the original from a project older than 90 days once
+                      its clips are finished. Your clips and finished exports are
+                      still here. To export again, import the video again.
                     </Text>
                   </>
                 )}

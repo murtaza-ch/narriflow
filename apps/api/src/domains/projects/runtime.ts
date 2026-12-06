@@ -11,6 +11,7 @@ import { getProcessingUsage } from "@narriflow/services/processing-usage-runtime
 import { getProjectFinishing } from "@narriflow/services/generation-finishing-runtime";
 import { getWorkflowRunLifecycle, WorkflowFailure } from "@narriflow/services/workflow-run-lifecycle";
 import { presignDownloadUrl } from "@narriflow/services/r2-storage";
+import { readRetentionPlanEnded } from "@narriflow/services/retention-plan-ended";
 import { projectService } from "@narriflow/services/project.service";
 import { reviewService } from "@narriflow/services/review.service";
 import { socialOAuthService } from "@narriflow/services/social-oauth.service";
@@ -39,6 +40,7 @@ export function createProjectsRouteDeps(_config: ApiConfig): ProjectsRouteDeps {
     getProjectFinishing,
     getProcessingUsage,
     presignDownloadUrl,
+    readRetentionPlanEnded,
   };
 }
 

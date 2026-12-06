@@ -1,4 +1,10 @@
-import type { WorkspaceBillingView } from "@narriflow/validators";
+import {
+  hasFeature,
+  PAID_ACCESS_ENDED_GRACE_DAYS,
+  planDefinition,
+  type WorkspaceBillingView,
+} from "@narriflow/validators";
+import { formatBillingChangeDate } from "./billing-plan-change";
 import { formatDate, formatDateTime } from "./format";
 
 export interface BillingStatusPresentation {
@@ -92,13 +98,46 @@ export function shouldShowSeatSyncStatus(
   );
 }
 
+/** The day Projects from a paid plan expire: 28 days after paid access ends. */
+function projectsExpireAt(paidAccessEndsAt: string): string {
+  const end = new Date(paidAccessEndsAt).getTime();
+  return new Date(end + PAID_ACCESS_ENDED_GRACE_DAYS * 86_400_000).toISOString();
+}
+
+function projectsExpireOn(paidAccessEndsAt: string): string {
+  return formatBillingChangeDate(projectsExpireAt(paidAccessEndsAt));
+}
+
+/**
+ * What cancelling in the billing portal does, shown beside the portal button of a
+ * healthy paid subscription that is not already ending. Null when there is no
+ * period end to name.
+ */
+export function cancelConsequences(view: WorkspaceBillingView): string | null {
+  if (
+    view.plan === "free" ||
+    view.status !== "active" ||
+    view.health !== "current" ||
+    view.cancelAtPeriodEnd ||
+    !view.renewalOrEndAt
+  ) {
+    return null;
+  }
+  const endDate = `${formatBillingChangeDate(view.renewalOrEndAt)} UTC`;
+  const deadline = `${projectsExpireOn(view.renewalOrEndAt)} UTC`;
+  return `Your ${planDefinition(view.plan).name} plan stays active until ${endDate}. After that your workspace moves to Free. Projects from this plan stay until ${deadline}, then expire. Your brand kits, fonts, audio and connected accounts are kept, and features the Free plan doesn't include stop working until you subscribe again. Posts scheduled after ${endDate} won't be sent. Subscribe again before ${deadline} to keep these projects.`;
+}
+
 export function billingStatusPresentation(
   view: WorkspaceBillingView,
 ): BillingStatusPresentation {
   if (view.workspaceAccessStatus === "restricted") {
     return {
       headline: "Workspace access is restricted",
-      body: "Processing, publishing, API, MCP, and new paid members are paused. Viewing, downloads and billing repair remain available to the owner.",
+      // The only way a Workspace is restricted is a plan without team members that still has some.
+      body: hasFeature(view.plan, "workspace.members")
+        ? "Processing, publishing, API, MCP, and new paid members are paused. Viewing, downloads and billing repair remain available to the owner."
+        : "This plan doesn't include team members. Remove them or upgrade to Business to keep working. You can still view and download everything.",
       dateLabel: view.graceDeadlineAt ? "Restriction began after" : null,
       dateValue: view.graceDeadlineAt ? formatDateTime(view.graceDeadlineAt) : null,
       primaryAction: view.actions.includes("open_portal") ? "open_portal" : null,
@@ -148,9 +187,17 @@ export function billingStatusPresentation(
   if (view.health === "payment_action_required") {
     return {
       headline: "Payment action required",
-      body: "Viewing, downloads and billing repair remain available during the recovery window. Update the payment method before the deadline to keep processing and publishing active.",
-      dateLabel: "Recovery deadline",
-      dateValue: view.graceDeadlineAt ? formatDateTime(view.graceDeadlineAt) : null,
+      body: view.graceDeadlineAt && view.plan === "free"
+        ? `We couldn't charge your card, so your workspace moved to Free on ${formatBillingChangeDate(view.graceDeadlineAt)} UTC. Projects from your paid plan expire on ${projectsExpireOn(view.graceDeadlineAt)} UTC. Subscribe again before then to keep them.`
+        : view.graceDeadlineAt
+        ? `We couldn't charge your card. Update your payment method by ${formatBillingChangeDate(view.graceDeadlineAt)} UTC to keep your ${planDefinition(view.plan).name} plan. After that your workspace moves to Free and your projects expire on ${projectsExpireOn(view.graceDeadlineAt)} UTC.`
+        : "Viewing, downloads and billing repair remain available during the recovery window. Update the payment method before the deadline to keep processing and publishing active.",
+      ...(view.graceDeadlineAt && view.plan === "free"
+        ? { dateLabel: "Projects expire", dateValue: formatDateTime(projectsExpireAt(view.graceDeadlineAt)) }
+        : {
+            dateLabel: "Recovery deadline",
+            dateValue: view.graceDeadlineAt ? formatDateTime(view.graceDeadlineAt) : null,
+          }),
       primaryAction: view.actions.includes("open_portal") ? "open_portal" : null,
       live: "polite",
       tone: "warning",
@@ -159,7 +206,9 @@ export function billingStatusPresentation(
   if (view.cancelAtPeriodEnd) {
     return {
       headline: "Cancellation scheduled",
-      body: "Paid access remains active through the current period. Open the billing portal to review or reverse the cancellation.",
+      body: view.renewalOrEndAt
+        ? `Your plan ends on ${formatBillingChangeDate(view.renewalOrEndAt)} UTC. Projects from this plan stay until ${projectsExpireOn(view.renewalOrEndAt)} UTC. Open the billing portal to review or reverse the cancellation.`
+        : "Paid access remains active through the current period. Open the billing portal to review or reverse the cancellation.",
       dateLabel: "Access ends",
       dateValue: view.renewalOrEndAt ? formatDate(view.renewalOrEndAt) : null,
       primaryAction: view.actions.includes("open_portal") ? "open_portal" : null,

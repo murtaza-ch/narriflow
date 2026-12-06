@@ -4,6 +4,8 @@ import {
   type NotificationEmailTemplate,
 } from "./shared";
 
+const DATE_FORMAT = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
+
 export function projectExpiring(input: {
   projectTitle: string;
   expiresAt: string;
@@ -11,14 +13,10 @@ export function projectExpiring(input: {
 }): NotificationEmailTemplate {
   const deadline = new Date(input.expiresAt);
   const deadlineText = Number.isFinite(deadline.getTime())
-    ? new Intl.DateTimeFormat("en", {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone: "UTC",
-      }).format(deadline) + " UTC"
+    ? `${DATE_FORMAT.format(deadline)}, ${String(deadline.getUTCHours()).padStart(2, "0")}:${String(deadline.getUTCMinutes()).padStart(2, "0")} UTC`
     : input.expiresAt;
-  const subject = `Project expires in about 24 hours — ${input.projectTitle}`;
-  const body = `<strong>${escapeHtml(input.projectTitle)}</strong> is scheduled for permanent deletion on ${escapeHtml(deadlineText)}. Upgrade before that deadline to keep all active projects. After the deadline, this project cannot be recovered.`;
+  const subject = `${input.projectTitle} expires in about 24 hours`;
+  const body = `Projects on the Free plan are kept for 3 days. <strong>${escapeHtml(input.projectTitle)}</strong> expires on ${escapeHtml(deadlineText)}. Upgrade before then to keep it. After that it can't be recovered.`;
 
   return {
     subject,
@@ -29,6 +27,6 @@ export function projectExpiring(input: {
       actionLabel: "Upgrade to keep projects",
       actionUrl: input.upgradeLink,
     }),
-    text: `${subject}\n\n${input.projectTitle} is scheduled for permanent deletion on ${deadlineText}. Upgrade before the deadline to keep all active projects. After the deadline, this project cannot be recovered.\n\nUpgrade: ${input.upgradeLink}`,
+    text: `${subject}\n\nProjects on the Free plan are kept for 3 days. ${input.projectTitle} expires on ${deadlineText}. Upgrade before then to keep it. After that it can't be recovered.\n\nUpgrade: ${input.upgradeLink}`,
   };
 }

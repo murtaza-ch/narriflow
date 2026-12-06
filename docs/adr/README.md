@@ -33,3 +33,4 @@ Add an ADR when a decision is costly to reverse, would surprise a reader without
 - [0025: Motion Graphics are Caption Scene programs, stored as a template id with resolved-at-use content](0025-motion-graphics.md)
 - [0026: A Scene Look is a program stage and a paint stage over every Scene Style, declared per template](0026-scene-look.md)
 - [0027: Each scene's layout is a pure function of Layout Evidence, Layout Preferences and sparse scene edits](0027-scene-layouts.md)
+- [0028: Project Retention gives every Project at most one deadline, set by one of two clocks](0028-project-retention.md)

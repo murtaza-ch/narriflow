@@ -47,12 +47,14 @@ export function ProjectExpiration({ expiresAt }: { expiresAt: string }) {
       ? `Expires ${exact}`
       : formatProjectExpiryCountdown(expiresAt, nowMs);
 
+  const tooltip = `Expires ${exact}. Upgrade before then to keep it.`;
+
   return (
     <HStack
       gap="1.5"
       color="danger.fg"
-      title={`Permanently deleted ${exact}`}
-      aria-label={`${label}. Permanently deleted ${exact}.`}
+      title={tooltip}
+      aria-label={`${label}. ${tooltip}`}
     >
       <Clock3 size={14} strokeWidth={1.75} aria-hidden="true" />
       <Text fontSize="12px" fontWeight="500" fontVariantNumeric="tabular-nums">

@@ -978,8 +978,10 @@ export function EditClipLengthDialog(props: {
                     </MediaWell>
                   ) : (
                     <Text fontSize="13px" color="fg.subtle" textAlign="center" maxW="280px">
-                      The source video is gone, so there is nothing to play. You can
-                      still set the clip from its transcript.
+                      The original video for this project has been removed, so there
+                      is nothing to play. We may remove the original from a project
+                      older than 90 days once its clips are finished. You can still
+                      set the clip from its transcript.
                     </Text>
                   )}
                 </Flex>

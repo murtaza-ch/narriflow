@@ -182,6 +182,7 @@ Diagnosis guide:
 - Customer or subscription conflict: stop automation and escalate. Never merge or delete automatically.
 - Seat mismatch: compare committed Admin/Editor count to provider seat quantity, ensure interval-specific seat price, then reconcile. Viewer changes are free. Look for `workspace_billing_seat_convergence_failed` diagnostics; access is already settled while seats retry.
 - `checkout_in_progress`: an open or preparing Checkout holds the slot. The owner can resume the same plan and interval, or wait for the session to expire (at most about 31 minutes after it was created). Never expire or delete sessions manually as a fix without identifying the Workspace.
+- Never pause payment collection on a subscription in Stripe. The subscription stays `active` and nothing in Workspace Billing reads `pause_collection`, so the Workspace would keep its paid plan and its Projects without paying, and the 28-day retention clock would never start. There is no pause: the owner cancels, and the paid Projects stay 28 days after paid access ends.
 - Retention dispute: compare the verified provider effective time to the Project deadline. A verified upgrade whose provider effective time (when the customer paid) is before the deadline keeps the Project if its purge has not started, even when we verify it after the deadline. Once the purge has started, nothing is restored. A payment after the deadline never restores a Project.
 
 ## Reproducible verification

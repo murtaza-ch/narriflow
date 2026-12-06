@@ -17,6 +17,7 @@ import { type dubbingService } from "@narriflow/services/dubbing.service";
 import { type getProcessingUsage } from "@narriflow/services/processing-usage-runtime";
 import { type getProjectFinishing } from "@narriflow/services/generation-finishing-runtime";
 import { type presignDownloadUrl } from "@narriflow/services/r2-storage";
+import { type readRetentionPlanEnded } from "@narriflow/services/retention-plan-ended";
 import { type projectService } from "@narriflow/services/project.service";
 import { type reviewService } from "@narriflow/services/review.service";
 import { type socialOAuthService } from "@narriflow/services/social-oauth.service";
@@ -47,6 +48,8 @@ export interface ProjectReadDeps {
   getProjectFinishing: typeof getProjectFinishing;
   getProcessingUsage: () => Pick<ReturnType<typeof getProcessingUsage>, "projectCreditUsage">;
   presignDownloadUrl: typeof presignDownloadUrl;
+  /** Called only when the retention banner shows. */
+  readRetentionPlanEnded: (workspaceId: string, now: Date) => ReturnType<typeof readRetentionPlanEnded>;
 }
 
 const RECENT_PROJECTS_LIMIT = 8;
@@ -74,10 +77,12 @@ function showsRetentionBanner(pricingTier: string): boolean {
 /** `GET /api/home`: recent Projects plus the facts the dashboard's cards depend on. */
 export async function readHome(deps: ProjectReadDeps, actor: BrowserActorScope) {
   const canCreate = workspaceAllowsCapability(actor.workspace, "content.edit");
-  const [items, rules] = await Promise.all([
+  const showRetentionBanner = showsRetentionBanner(actor.workspace.pricingTier);
+  const [items, rules, retentionPlanEnded] = await Promise.all([
     deps.workspaceLibraryService.listRecentProjects(actor, RECENT_PROJECTS_LIMIT),
     // Only editors see the Autopilot card.
     canCreate ? deps.autopilotService.listRules(actor) : Promise.resolve([]),
+    showRetentionBanner ? deps.readRetentionPlanEnded(actor.workspaceId, new Date()) : Promise.resolve(null),
   ]);
   return {
     firstName: actor.firstName?.trim() || null,
@@ -96,13 +101,15 @@ export async function readHome(deps: ProjectReadDeps, actor: BrowserActorScope) 
       rules: rules.length,
       activeRules: rules.filter((rule) => rule.status === "active" || rule.status === "running").length,
     },
-    showRetentionBanner: showsRetentionBanner(actor.workspace.pricingTier),
+    showRetentionBanner,
+    retentionPlanEnded,
   };
 }
 
 /** `GET /api/projects/explorer`: the filtered page, the folders and the facts the page chrome needs, in one read. */
 export async function readExplorer(deps: ProjectReadDeps, actor: BrowserActorScope, query: ProjectListQuery) {
-  const [page, folders] = await Promise.all([
+  const showRetentionBanner = showsRetentionBanner(actor.workspace.pricingTier);
+  const [page, folders, retentionPlanEnded] = await Promise.all([
     deps.workspaceLibraryService.listProjects(actor, {
       folderId: query.folder,
       query: query.q,
@@ -113,6 +120,7 @@ export async function readExplorer(deps: ProjectReadDeps, actor: BrowserActorSco
       cursor: query.cursor,
     }),
     deps.workspaceLibraryService.listFolders(actor),
+    showRetentionBanner ? deps.readRetentionPlanEnded(actor.workspaceId, new Date()) : Promise.resolve(null),
   ]);
   const folderViews = folders.map(toFolderView);
   const activeFolder = query.folder ? folderViews.find((folder) => folder.id === query.folder) : undefined;
@@ -132,7 +140,9 @@ export async function readExplorer(deps: ProjectReadDeps, actor: BrowserActorSco
       canEdit: workspaceAllowsCapability(actor.workspace, "content.edit"),
       canCreate: workspaceAllowsCapability(actor.workspace, "processing.consume"),
       canManageBilling: actor.workspace.role === "owner",
-      showRetentionBanner: showsRetentionBanner(actor.workspace.pricingTier),
+      showRetentionBanner,
+      /** Set when a paid plan ended and its Projects still stay: the banner names the plan and the dates. */
+      retentionPlanEnded,
     },
   };
 }

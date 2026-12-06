@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import type {Prisma} from '@prisma/client';
-import {PAID_ACCESS_ENDED_GRACE_DAYS,PLAN_CATALOG} from '@narriflow/validators';
 import {isRetentionNoticeMilestone,retentionNoticeSuperseded} from './retention-notice';
+import {endedPlanName} from './retention-plan-ended';
 /** The Projects that make a cohort: one Workspace, one shared paid-access-ended
  * deadline, none purging and none expired. */
 export function retentionCohortWhere(workspaceId:string,deadline:Date,at:Date){
@@ -20,8 +20,8 @@ export async function readRetentionNoticeContext(tx:Prisma.TransactionClient,id:
  const recipient=row.workspace.owner;
  if(recipient.deletedAt||!recipient.primaryEmail||!recipient.emailVerifiedAt)return null;
  // The tier that ended is the Free transition that started this deadline's clock.
- const transition=await tx.workspaceBillingTransition.findFirst({where:{billingAccount:{workspaceId:row.workspaceId},nextTier:'free',previousTier:{not:'free'},effectiveAt:new Date(row.deadline.getTime()-PAID_ACCESS_ENDED_GRACE_DAYS*86_400_000)},orderBy:{createdAt:'desc'},select:{previousTier:true}});
+ const planName=await endedPlanName(tx,row.workspaceId,row.deadline);
  const postCount=row.milestone==='start'?await tx.socialPost.count({where:{status:{in:['scheduled','preparing_video']},project:cohort}}):0;
- return{workspaceId:row.workspaceId,deadline:row.deadline,milestone:row.milestone,workspaceName:row.workspace.name,planName:transition?PLAN_CATALOG[transition.previousTier].name:null,projectCount,postCount,to:recipient.primaryEmail,
+ return{workspaceId:row.workspaceId,deadline:row.deadline,milestone:row.milestone,workspaceName:row.workspace.name,planName,projectCount,postCount,to:recipient.primaryEmail,
   contextFingerprint:createHash('sha256').update(JSON.stringify(['retention-notice-recipient-v1',row.workspaceId,row.deadline.toISOString(),row.milestone,recipient.id,recipient.primaryEmail,recipient.emailVerifiedAt.toISOString()])).digest('hex')};
 }
