@@ -46,7 +46,8 @@ function fakePrisma() {
     /** One look by id (live or not); the plan-limit count of a create sees none. */
     async count({ where }: { where: { id?: string } }) { return where.id && rows.get(where.id) && !rows.get(where.id)!.deletedAt ? 1 : 0; },
   };
-  const tx = { brandTemplate, $queryRaw: async () => [] };
+  // A look in no kit: the update's kit lookup finds none.
+  const tx = { brandTemplate, brandProfileTemplate: { findUnique: async () => null }, $queryRaw: async () => [] };
   return { rows, writes, concurrent, client: { ...tx, $transaction: async (body: (client: typeof tx) => Promise<unknown>) => body(tx) } };
 }
 

@@ -9,7 +9,8 @@ import {
   type SceneTemplateDefinition,
   type SceneTemplateRole,
 } from "@narriflow/validators";
-import { assertBrandManageAllowed, assertBrandMutationAllowedWithAnalytics, brandOwnerWhere, type BrandActorScope } from "./brand-ownership";
+import { assertBrandManageAllowed, assertBrandMutationAllowedWithAnalytics, assertBrandUploadsAllowed, brandOwnerWhere, brandUploadsAllowed, lockBrandOwner, resolveBrandOwner, type BrandActorScope } from "./brand-ownership";
+import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
 import { requirePlanFeature } from "./plan-features";
 import { withSerializableTransaction } from "./serializable-transaction";
 import { createOperationReceiptExecutor, type IntegrationMutation } from "./operation-receipt";
@@ -86,6 +87,34 @@ export async function assertDefinitionAsset(
   }
 }
 
+/** The upload a definition selects: its image or video asset, or its text font. Null for built-in content. */
+function selectedUpload(definition: SceneTemplateDefinition): { id: string; fingerprint: string } | null {
+  if (definition.content.kind === "text") return definition.content.fontAsset ?? null;
+  return definition.content.kind === "image" || definition.content.kind === "video" ? definition.content.asset : null;
+}
+
+/**
+ * Throws the plan refusal when a definition newly selects an upload (an uploaded image or video, or
+ * a custom font) and the plan has no upload entitlement. Generated and extracted images are not
+ * uploads. Call it where a definition is created, changed or inserted, never where it is read,
+ * applied or rendered.
+ */
+export async function assertDefinitionUploadAllowed(
+  db: Pick<Prisma.TransactionClient, "visualAsset">,
+  scope: BrandActorScope,
+  definition: SceneTemplateDefinition,
+) {
+  if (brandUploadsAllowed(scope)) return;
+  if (definition.content.kind === "text") {
+    if (definition.content.fontAsset) assertBrandUploadsAllowed(scope);
+    return;
+  }
+  const assetId = sourceAssetId(definition);
+  if (!assetId) return;
+  const asset = await db.visualAsset.findFirst({ where: { id: assetId, ...brandOwnerWhere(scope) }, select: { provenance: true } });
+  if (asset?.provenance === "uploaded") assertBrandUploadsAllowed(scope);
+}
+
 function defaultField(role: SceneTemplateRole) {
   if (role === "intro") return "defaultIntroSceneTemplateId" as const;
   if (role === "outro") return "defaultOutroSceneTemplateId" as const;
@@ -114,12 +143,16 @@ export class SceneTemplateService {
     if (!mutation) await assertNewWorkAllowed();
     const prisma = requirePrisma();
     const createIn = async (tx: Prisma.TransactionClient) => {
+      // The owner lock and the kit check come before any kit row.
+      const kitIds = await assertKitsEditable(tx, scope, [profileId]);
       const profile = await tx.brandProfile.findFirst({ where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
       if (!profile) throw new SceneTemplateError("scene_template_profile_not_found", "Brand Profile was not found");
       await assertDefinitionAsset(tx, scope, profileId, input.definition);
+      await assertDefinitionUploadAllowed(tx, scope, input.definition);
       const created = await tx.sceneTemplate.create({ data: { profileId, sourceAssetId: sourceAssetId(input.definition), createdByUserId: scope.actorUserId, name: input.name, role: input.role, definition: input.definition as Prisma.InputJsonValue, fingerprint: definitionFingerprint(input.definition) } });
       const field = input.makeDefault ? defaultField(input.role) : null;
       if (field) await tx.brandProfile.update({ where: { id: profileId }, data: { [field]: created.id, revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
+      await markKitsEdited(tx, kitIds);
       return created;
     };
     if (!mutation) return withSerializableTransaction(prisma, createIn);
@@ -158,6 +191,9 @@ export class SceneTemplateService {
     if (input.makeDefault) requirePlanFeature(scope.pricingTier, "brand.defaultScenes");
     const prisma = requirePrisma();
     return withSerializableTransaction(prisma, async (tx) => {
+      // Clearing a default is cleanup and stays open on a locked kit. Any other edit passes the kit
+      // check first, under the owner lock, before any kit row.
+      const kitIds = clearsDefaultOnly ? [] : await assertKitsEditable(tx, scope, [profileId]);
       const current = await tx.sceneTemplate.findFirst({
         where: { id: templateId, profileId, profile: { ...brandOwnerWhere(scope), deletedAt: null }, deletedAt: null },
         include: { profile: { select: { defaultIntroSceneTemplateId: true, defaultOutroSceneTemplateId: true } } },
@@ -167,6 +203,10 @@ export class SceneTemplateService {
       const definition = input.definition ?? sceneTemplateDefinitionSchema.parse(current.definition);
       const role = (input.role ?? current.role) as SceneTemplateRole;
       await assertDefinitionAsset(tx, scope, profileId, definition);
+      // Only a changed selection is new: a scene that keeps its upload stays editable.
+      const before = selectedUpload(sceneTemplateDefinitionSchema.parse(current.definition));
+      const after = selectedUpload(definition);
+      if (after && (after.id !== before?.id || after.fingerprint !== before?.fingerprint)) await assertDefinitionUploadAllowed(tx, scope, definition);
       if (input.makeDefault && !defaultField(role)) throw new SceneTemplateError("scene_template_default_role_invalid", "Only intro and outro scenes can be defaults");
       const changed = await tx.sceneTemplate.updateMany({
         where: { id: current.id, revision: input.expectedRevision, deletedAt: null },
@@ -192,6 +232,7 @@ export class SceneTemplateService {
       }
       if (clearIntro && field !== "defaultIntroSceneTemplateId") await tx.brandProfile.updateMany({ where: { id: profileId, defaultIntroSceneTemplateId: current.id }, data: { defaultIntroSceneTemplateId: null, revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
       if (clearOutro && field !== "defaultOutroSceneTemplateId") await tx.brandProfile.updateMany({ where: { id: profileId, defaultOutroSceneTemplateId: current.id }, data: { defaultOutroSceneTemplateId: null, revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
+      await markKitsEdited(tx, kitIds);
       return updated;
     });
   }
@@ -207,6 +248,8 @@ export class SceneTemplateService {
     if (!current) throw new SceneTemplateError("scene_template_not_found", "Scene template was not found");
     if (current.revision !== input.expectedRevision) throw new SceneTemplateError("scene_template_revision_conflict", "Scene template changed before this update");
     return requirePrisma().$transaction(async (tx) => {
+      // The owner lock comes before any other lock, as in every kit writer. Cleanup never checks eligibility or writes `editedAt`.
+      await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
       const deleted = await tx.sceneTemplate.updateMany({
         where: { id: current.id, revision: input.expectedRevision, deletedAt: null },
         data: { deletedAt: new Date(), revision: { increment: 1 } },
@@ -224,6 +267,8 @@ export class SceneTemplateService {
     if (!template) throw new SceneTemplateError("scene_template_not_found", "Scene template was not found");
     const definition = sceneTemplateDefinitionSchema.parse(template.definition);
     await assertDefinitionAsset(prisma, scope, profileId, definition);
+    // Inserting selects the template's upload into a clip: a new selection, whatever the kit's state.
+    await assertDefinitionUploadAllowed(prisma, scope, definition);
     return freezeSceneTemplate(template, definition, input);
   }
 }

@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { BrandActorScope } from "./brand-ownership";
 import { BrandFontService } from "./brand-font.service";
+import * as nativeValidationRuntime from "./native-validation-runtime";
 
 const WORKSPACE = "3a7c1e2d-4b5f-4c6d-8e9f-0a1b2c3d4e5f";
 const OWNER = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -11,22 +12,70 @@ const FONT = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b";
 const REPLACEMENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const face = { name: "Acme", file: "", assName: "Acme", weight: 400, style: "normal", ascent: 1, descent: 0.25, capHeight: 0.75 };
 
+function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }> } = {}) {
+  const log: string[] = [];
+  const tx = {
+    $queryRaw: async () => { log.push("lock owner"); return []; },
+    brandFont: {
+      findFirst: async ({ where }: { where: { id: string } }) => where.id === FONT ? { id: FONT, profiles: [{ id: "m1", profileId: "p1" }] } : { id: REPLACEMENT, face },
+      update: async () => { log.push("mark deleted"); return {}; },
+    },
+    sceneTemplate: { findFirst: async () => null },
+    brandTemplate: { findFirst: async () => null },
+    // The kit check reads the owner's live kits and default.
+    workspace: { findUnique: async () => ({ defaultBrandProfileId: null }) },
+    user: { findUnique: async () => ({ defaultBrandProfileId: null }) },
+    brandProfile: {
+      findMany: async () => options.kits ?? [{ id: "p1", editedAt: new Date(0) }],
+      updateMany: async ({ data }: { data: Record<string, unknown> }) => { log.push("editedAt" in data ? "mark edited" : "lock profiles"); return { count: 1 }; },
+    },
+    brandProfileFont: { updateMany: async () => { log.push("move memberships"); return { count: 1 }; } },
+  };
+  const service = new BrandFontService();
+  Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) }) });
+  return { service, log };
+}
+
 describe("deleting a brand font with a replacement", () => {
-  test("locks the profiles that hold it before it moves their memberships", async () => {
-    const log: string[] = [];
-    const tx = {
-      brandFont: {
-        findFirst: async ({ where }: { where: { id: string } }) => where.id === FONT ? { id: FONT, profiles: [{ id: "m1" }] } : { id: REPLACEMENT, face },
-        update: async () => { log.push("mark deleted"); return {}; },
-      },
-      sceneTemplate: { findFirst: async () => null },
-      brandTemplate: { findFirst: async () => null },
-      brandProfile: { updateMany: async () => { log.push("lock profiles"); return { count: 1 }; } },
-      brandProfileFont: { updateMany: async () => { log.push("move memberships"); return { count: 1 }; } },
-    };
-    const service = new BrandFontService();
-    Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) }) });
+  test("takes the owner lock, then locks the profiles that hold it before it moves their memberships", async () => {
+    const { service, log } = recordedDelete();
     await service.softDelete(scope, FONT, { replacementId: REPLACEMENT });
-    expect(log).toEqual(["lock profiles", "move memberships", "mark deleted"]);
+    expect(log).toEqual(["lock owner", "lock owner", "lock profiles", "move memberships", "mark edited", "mark deleted"]);
+  });
+
+  test("is refused whole when a kit holding the font is locked, before any write", async () => {
+    // Pro-sized plan (2 kits): p1 is the oldest of three and not the default.
+    const { service, log } = recordedDelete({ kits: [
+      { id: "p1", editedAt: new Date(1) }, { id: "p2", editedAt: new Date(3) }, { id: "p3", editedAt: new Date(2) },
+    ] });
+    await expect(service.softDelete({ ...scope, pricingTier: "pro", isPersonalWorkspace: true }, FONT, { replacementId: REPLACEMENT }))
+      .rejects.toMatchObject({ code: "brand_kit_locked" });
+    expect(log).not.toContain("lock profiles");
+    expect(log).not.toContain("move memberships");
+    expect(log).not.toContain("mark deleted");
+  });
+
+  test("a plan without uploads cannot select the replacement font for a kit", async () => {
+    const { service, log } = recordedDelete();
+    await expect(service.softDelete({ ...scope, pricingTier: "creator", isPersonalWorkspace: true }, FONT, { replacementId: REPLACEMENT }))
+      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+    expect(log).not.toContain("move memberships");
+  });
+});
+
+describe("font finalize and replay", () => {
+  test("the finalize leaves the entitlement to native validation, which checks it after replay, so a retry survives a downgrade", async () => {
+    const admitted: string[] = [];
+    const runtime = spyOn(nativeValidationRuntime, "getNativeValidationService").mockReturnValue({ admit: async (_scope: unknown, input: { kind: string }) => { admitted.push(input.kind); return { replayed: true }; } } as never);
+    try {
+      const service = new BrandFontService();
+      const creator = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
+      const input = { key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf" as const, sizeBytes: 1000, fingerprint: "a".repeat(64), licenseConfirmed: true as const };
+      await expect(service.finalizeUpload(creator, input)).resolves.toEqual({ replayed: true });
+      expect(admitted).toEqual(["font"]);
+      await expect(service.finalizeUpload({ ...creator, role: "viewer" }, input)).rejects.toMatchObject({ code: "brand_forbidden" });
+    } finally {
+      runtime.mockRestore();
+    }
   });
 });

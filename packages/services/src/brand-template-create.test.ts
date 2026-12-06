@@ -33,7 +33,11 @@ function fakePrisma(profiles: Array<{ id: string; userId: string; members: numbe
         return { id: "00000000-0000-4000-8000-000000000100", builtInKey: null, deletedAt: null, createdAt: now, updatedAt: now, title: null, accentColor: null, ...data };
       },
     },
+    // The kit check reads the owner's live kits and the default; only the editedAt write is logged.
+    user: { findUnique: async () => ({ defaultBrandProfileId: null }) },
+    workspace: { findUnique: async () => ({ defaultBrandProfileId: null }) },
     brandProfile: {
+      findMany: async () => profiles.filter((profile) => profile.userId === OWNER && !profile.deletedAt).map((profile) => ({ id: profile.id, editedAt: new Date(0) })),
       // A read that ran before a concurrent delete committed: it still sees the profile live.
       findFirst: async ({ where }: { where: { id: string; userId?: string } }) =>
         profiles.find((profile) => profile.id === where.id && profile.userId === where.userId) ?? null,
@@ -43,6 +47,10 @@ function fakePrisma(profiles: Array<{ id: string; userId: string; members: numbe
       },
       // A row write re-checks its predicate on the committed row, as PostgreSQL does after waiting for the lock.
       updateMany: async ({ where, data }: { where: { id: string; userId?: string; deletedAt?: null }; data: Record<string, unknown> }) => {
+        if ("editedAt" in data) {
+          log.push("profile.edited");
+          return { count: 1 };
+        }
         const live = profiles.find((profile) => profile.id === where.id && profile.userId === where.userId && (where.deletedAt !== null || !profile.deletedAt));
         if (!live) return { count: 0 };
         log.push(`profile.update ${JSON.stringify(data)}`);
@@ -92,6 +100,7 @@ describe("creating a look into a Brand Profile", () => {
       "template.create",
       `profile.update ${JSON.stringify({ revision: { increment: 1 }, updatedByUserId: OWNER, defaultTemplateId: created.id })}`,
       `membership.create ${JSON.stringify({ profileId: PROFILE, templateId: created.id, position: 5 })}`,
+      "profile.edited",
     ]);
   });
 

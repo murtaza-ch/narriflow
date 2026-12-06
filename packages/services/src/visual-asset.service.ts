@@ -16,11 +16,16 @@ import {
 import {
   assertBrandManageAllowed,
   assertBrandMutationAllowedWithAnalytics,
+  assertBrandUploadsAllowed,
   BrandAccessError,
   brandOwnerStoragePrefix,
   brandOwnerWhere,
+  brandUploadsAllowed,
+  lockBrandOwner,
+  resolveBrandOwner,
   type BrandActorScope,
 } from "./brand-ownership";
+import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
 import {
   headObject,
   isR2Configured,
@@ -261,7 +266,7 @@ export class VisualAssetService {
   constructor(private readonly storage: VisualAssetStorage = productionStorage) {}
 
   async presignUpload(scope: BrandActorScope, input: VisualAssetUploadInput) {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
+    await assertBrandMutationAllowedWithAnalytics(scope, "brand.customFonts", "profile");
     const parsed = visualAssetUploadSchema.parse(input);
     if (!isR2Configured()) {
       throw new VisualAssetIntegrityError("visual_asset_storage_unavailable");
@@ -271,7 +276,9 @@ export class VisualAssetService {
   }
 
   async finalizeUpload(scope: BrandActorScope, input: VisualAssetFinalizeInput) {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
+    // The upload entitlement is checked by native validation after it resolves a replay, so a retry of an
+    // accepted upload answers with its job even after a downgrade.
+    assertBrandManageAllowed(scope);
     const parsed = visualAssetFinalizeSchema.parse(input);
     if (!parsed.key.startsWith(brandOwnerStoragePrefix(scope, "visual-assets"))) throw new VisualAssetIntegrityError("visual_asset_key_forbidden");
     return getNativeValidationService().admit(scope, { kind: "visual", ...parsed });
@@ -324,6 +331,23 @@ export class VisualAssetService {
 			return { ...toRow(row, accessUrl), missing: accessUrl === null, insertable: false as const };
 		}));
 	}
+
+  /**
+   * Refuses a selection of uploads the plan does not allow: a document change that newly selects an
+   * uploaded image or video (scene media, B-roll, a graphic image) or a custom font. Generated and
+   * extracted images are not uploads. Selection only: reading or rendering a reference that exists
+   * never calls this.
+   */
+  async assertUploadSelection(scope: BrandActorScope, selection: { assetIds: readonly string[]; fontCount: number }) {
+    if (brandUploadsAllowed(scope)) return;
+    if (selection.fontCount > 0) assertBrandUploadsAllowed(scope);
+    if (selection.assetIds.length === 0) return;
+    const uploaded = await this.requirePrisma().visualAsset.findFirst({
+      where: { id: { in: [...selection.assetIds] }, ...brandOwnerWhere(scope), provenance: "uploaded" },
+      select: { id: true },
+    });
+    if (uploaded) assertBrandUploadsAllowed(scope);
+  }
 
   async assertVisualBrollReferences(
     scope: BrandActorScope,
@@ -449,6 +473,8 @@ export class VisualAssetService {
     const parsed = reusableAssetSoftDeleteSchema.parse(input);
     const prisma = this.requirePrisma();
     await withSerializableTransaction(prisma, async (tx) => {
+      // A replacement writes kits: the owner lock comes first, before any asset or kit row, as in every kit writer.
+      if (parsed.replacementId) await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
       // Lock the asset and its replacement, in id order, before reading memberships. An
       // attach holds a share lock on its asset while it writes the membership, so it either
       // finishes first (and this serializable transaction retries if it missed the row) or
@@ -458,7 +484,7 @@ export class VisualAssetService {
       const asset = await tx.visualAsset.findFirst({
         where: { id, ...brandOwnerWhere(scope), deletedAt: null },
         include: {
-          profiles: { select: { id: true, profileId: true } },
+          profiles: { select: { id: true, profileId: true, profile: { select: { deletedAt: true } } } },
           sceneTemplates: { where: { deletedAt: null, profile: { deletedAt: null } }, select: { id: true, name: true } },
         },
       });
@@ -485,15 +511,24 @@ export class VisualAssetService {
         throw new VisualAssetReferenceError(usage);
       }
       const replacement = parsed.replacementId
-        ? await tx.visualAsset.findFirst({ where: { id: parsed.replacementId, ...brandOwnerWhere(scope), deletedAt: null, kind: asset.kind }, select: { id: true } })
+        ? await tx.visualAsset.findFirst({ where: { id: parsed.replacementId, ...brandOwnerWhere(scope), deletedAt: null, kind: asset.kind }, select: { id: true, provenance: true } })
         : null;
       if (parsed.replacementId && !replacement) throw new VisualAssetIntegrityError("visual_asset_replacement_invalid");
+      // The replacement edits every live kit holding the asset and selects the replacement for them: the
+      // whole replacement is refused when one of those kits is locked or it newly selects an upload the plan does not allow.
+      let kitIds: string[] = [];
+      const liveKitIds = asset.profiles.filter((membership) => !membership.profile.deletedAt).map((membership) => membership.profileId);
+      if (replacement && liveKitIds.length > 0) {
+        if (replacement.provenance === "uploaded" && !brandUploadsAllowed(scope)) assertBrandUploadsAllowed(scope);
+        kitIds = await assertKitsEditable(tx, scope, liveKitIds);
+      }
       if (replacement) {
         for (const membership of asset.profiles) {
           const existing = await tx.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: membership.profileId, assetId: replacement.id } }, select: { id: true } });
           if (existing) await tx.brandProfileAsset.delete({ where: { id: membership.id } });
           else await tx.brandProfileAsset.update({ where: { id: membership.id }, data: { assetId: replacement.id } });
         }
+        await markKitsEdited(tx, kitIds);
       } else if (asset.profiles.length > 0) {
         await tx.brandProfileAsset.deleteMany({ where: { assetId: asset.id } });
       }

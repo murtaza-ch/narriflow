@@ -15,10 +15,14 @@ import {
 import {
   assertBrandManageAllowed,
   assertBrandMutationAllowedWithAnalytics,
+  assertBrandUploadsAllowed,
   brandOwnerStoragePrefix,
   brandOwnerWhere,
+  lockBrandOwner,
+  resolveBrandOwner,
   type BrandActorScope,
 } from "./brand-ownership";
+import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
 import {
   headObject,
   isR2Configured,
@@ -97,7 +101,9 @@ export class BrandFontService {
   }
 
   async finalizeUpload(scope: BrandActorScope, input: BrandFontFinalizeInput) {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.customFonts", "font");
+    // The upload entitlement is checked by native validation after it resolves a replay, so a retry of an
+    // accepted upload answers with its job even after a downgrade.
+    assertBrandManageAllowed(scope);
     const parsed = brandFontFinalizeSchema.parse(input);
     if (!parsed.key.startsWith(brandOwnerStoragePrefix(scope, "brand-fonts"))) throw new BrandFontIntegrityError("brand_font_key_forbidden");
     return getNativeValidationService().admit(scope, { kind: "font", ...parsed });
@@ -171,8 +177,10 @@ export class BrandFontService {
     if (parsed.replacementId === id) throw new BrandFontIntegrityError("brand_font_replacement_invalid");
     const prisma = this.requirePrisma();
     await withSerializableTransaction(prisma, async (tx) => {
+      // A replacement writes kits: the owner lock comes before any kit row, as in every kit writer.
+      if (parsed.replacementId) await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
       // Only live profiles hold a font in use; a deleted profile never blocks cleanup.
-      const font = await tx.brandFont.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, include: { profiles: { where: { profile: { deletedAt: null } }, select: { id: true } } } });
+      const font = await tx.brandFont.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, include: { profiles: { where: { profile: { deletedAt: null } }, select: { id: true, profileId: true } } } });
       if (!font) throw new BrandFontIntegrityError("brand_font_not_found");
       const templateReference = await tx.sceneTemplate.findFirst({
         where: {
@@ -200,10 +208,18 @@ export class BrandFontService {
         ? await tx.brandFont.findFirst({ where: { id: parsed.replacementId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true, face: true } })
         : null;
       if (parsed.replacementId && (!replacement || !validatedFontFaceSchema.safeParse(replacement.face).success)) throw new BrandFontIntegrityError("brand_font_replacement_invalid");
+      // The replacement edits every live kit holding the font and selects an upload for them: the whole
+      // replacement is refused when one of those kits is locked or the plan has no uploads.
+      let kitIds: string[] = [];
+      if (replacement && font.profiles.length > 0) {
+        assertBrandUploadsAllowed(scope);
+        kitIds = await assertKitsEditable(tx, scope, font.profiles.map((membership) => membership.profileId));
+      }
       if (replacement) {
         // Profiles first, then their membership rows: the order every membership write takes.
         await tx.brandProfile.updateMany({ where: { fonts: { some: { fontId: id } } }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
         await tx.brandProfileFont.updateMany({ where: { fontId: id }, data: { fontId: replacement.id } });
+        await markKitsEdited(tx, kitIds);
       }
       await tx.brandFont.update({ where: { id }, data: { deletedAt: new Date() } });
     });

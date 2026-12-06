@@ -37,7 +37,8 @@ function templatePrisma() {
     },
     async count() { return 0; },
   };
-  const tx = { brandTemplate, $queryRaw: async () => [] };
+  // A look in no kit: the update's kit lookup finds none.
+  const tx = { brandTemplate, brandProfileTemplate: { findUnique: async () => null }, $queryRaw: async () => [] };
   return { ...tx, $transaction: async (body: (client: typeof tx) => Promise<unknown>) => body(tx) };
 }
 

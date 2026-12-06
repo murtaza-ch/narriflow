@@ -12,6 +12,7 @@ import {
   PLAN_CATALOG,
   PLAN_FEATURE_LABELS,
   planComparison,
+  planHighlights,
   planFeatureSchema,
   planLimits,
   planUpgradeHighlight,
@@ -88,6 +89,30 @@ describe("pricing tiers", () => {
           feature,
           count(plan.limits) > 0,
         ]);
+  });
+
+  test("the upload entitlement starts at Pro, with kits 1 / 2 / 10 and a font cap of 0 / 0 / 2 / unlimited", () => {
+    expect(PRICING_TIER_ORDER.map((tier) => [tier, hasFeature(tier, "brand.customFonts")])).toEqual([
+      ["free", false],
+      ["creator", false],
+      ["pro", true],
+      ["business", true],
+    ]);
+    expect(PRICING_TIER_ORDER.map((tier) => planLimits(tier).brandProfiles)).toEqual([0, 1, 2, 10]);
+    expect(PRICING_TIER_ORDER.map((tier) => planLimits(tier).brandFonts)).toEqual([0, 0, 2, null]);
+    // The cap and the entitlement agree: no tier caps fonts at zero while it may upload, or the reverse.
+    for (const plan of plans) expect(plan.features["brand.customFonts"]).toBe(plan.limits.brandFonts === null || plan.limits.brandFonts > 0);
+  });
+
+  test("upload copy names the Pro entitlement and the font cap, and no longer promises Creator fonts", () => {
+    expect(planHighlights("creator").join(" ")).not.toMatch(/font/i);
+    expect(planHighlights("pro")).toContain("2 custom fonts, logo, image and video uploads");
+    expect(planHighlights("business")).toContain("Unlimited custom fonts");
+    expect(planUpgradeHighlight("pro", "brand.customFonts")).toBe("2 custom fonts, logo, image and video uploads");
+    const brand = planComparison().find((group) => group.title === "Brand")!;
+    expect(brand.rows.find((row) => row.label === "Brand Profiles")!.values).toEqual({ free: false, creator: "1", pro: "2", business: "10" });
+    expect(brand.rows.find((row) => row.label === "Custom fonts")!.values).toEqual({ free: false, creator: false, pro: "2", business: "Unlimited" });
+    expect(brand.rows.find((row) => row.label === "Logo, image and video uploads")!.values).toEqual({ free: false, creator: false, pro: true, business: true });
   });
 
   test("dubs have a clip length whenever they are included", () => {
@@ -207,7 +232,7 @@ describe("billing", () => {
 describe("planUpgradeHighlight", () => {
   test("states the plan's count for a count limit, singular and plural", () => {
     expect(planUpgradeHighlight("creator", "brandProfiles")).toBe("Up to 1 Brand Profile");
-    expect(planUpgradeHighlight("pro", "brandProfiles")).toBe("Up to 4 Brand Profiles");
+    expect(planUpgradeHighlight("pro", "brandProfiles")).toBe("Up to 2 Brand Profiles");
     expect(planUpgradeHighlight("pro", "autopilotRules")).toBe("Up to 3 active Autopilot rules");
   });
 

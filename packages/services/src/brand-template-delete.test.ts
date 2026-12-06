@@ -16,6 +16,7 @@ function fakePrisma() {
     return { count: 1 };
   };
   const tx = {
+    $queryRaw: async () => { log.push("lock owner"); return []; },
     brandTemplate: { update: write("template.update") },
     brandProfile: { updateMany: write("profile.updateMany") },
     brandProfileTemplate: { deleteMany: write("membership.deleteMany") },
@@ -46,12 +47,15 @@ describe("deleting a look", () => {
 
     expect(prisma.transactions()).toBe(1);
     const writes = prisma.log.map((entry) => entry.slice(0, entry.indexOf(" ")));
-    // The template row, then the profile rows before their membership row, as a create writes them.
-    expect(writes).toEqual(["template.update", "profile.updateMany", "profile.updateMany", "membership.deleteMany", "workspace.updateMany"]);
-    expect(prisma.log[1]).toBe(
+    // The owner lock first, then the template row and the Workspace default, then the profile rows before
+    // their membership row: the one lock order every kit writer follows (the default switch takes the owner
+    // lock and the Workspace row before its kit).
+    expect(writes).toEqual(["lock", "template.update", "workspace.updateMany", "profile.updateMany", "profile.updateMany", "membership.deleteMany"]);
+    expect(prisma.log.filter((entry) => entry === "lock owner")).toHaveLength(1);
+    expect(prisma.log[3]).toBe(
       `profile.updateMany ${JSON.stringify({ where: { OR: [{ defaultTemplateId: LOOK }, { templates: { some: { templateId: LOOK } } }] }, data: { revision: { increment: 1 }, updatedByUserId: OWNER } })}`,
     );
-    expect(prisma.log[2]).toBe(`profile.updateMany ${JSON.stringify({ where: { defaultTemplateId: LOOK }, data: { defaultTemplateId: null } })}`);
-    expect(prisma.log[3]).toBe(`membership.deleteMany ${JSON.stringify({ where: { templateId: LOOK } })}`);
+    expect(prisma.log[4]).toBe(`profile.updateMany ${JSON.stringify({ where: { defaultTemplateId: LOOK }, data: { defaultTemplateId: null } })}`);
+    expect(prisma.log[5]).toBe(`membership.deleteMany ${JSON.stringify({ where: { templateId: LOOK } })}`);
   });
 });

@@ -2372,6 +2372,8 @@ model BrandProfile {
   revision                    Int       @default(1)
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
+  /// Recency for kit eligibility (`brand-kit-eligibility.ts`): written only by the edit that passed the kit check.
+  editedAt                    DateTime  @default(now())
   deletedAt                   DateTime?
 
   user                      User?                  @relation("UserBrandProfiles", fields: [userId], references: [id], onDelete: Cascade)

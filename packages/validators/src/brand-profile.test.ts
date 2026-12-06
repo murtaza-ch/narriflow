@@ -59,6 +59,14 @@ describe("Brand Profile contracts", () => {
     }).fingerprint).toBe(fingerprint);
   });
 
+  test("provenance is server-owned: a finalize defaults to uploaded, accepts the uploaded literal and refuses generated", () => {
+    const body = { key: "workspaces/w/visual-assets/a.png", contentType: "image/png", sizeBytes: 2048, fingerprint, title: "Hero" };
+    expect(visualAssetFinalizeSchema.parse(body).provenance).toBe("uploaded");
+    expect(visualAssetFinalizeSchema.parse({ ...body, provenance: "uploaded" }).provenance).toBe("uploaded");
+    expect(visualAssetFinalizeSchema.safeParse({ ...body, provenance: "generated" }).success).toBe(false);
+    expect(visualAssetFinalizeSchema.safeParse({ ...body, provenance: "extracted_frame" }).success).toBe(false);
+  });
+
   test("requires font licensing and supports bounded font formats", () => {
     expect(() => brandFontUploadSchema.parse({ contentType: "font/ttf", sizeBytes: 1024, licenseConfirmed: false })).toThrow();
     expect(brandFontFinalizeSchema.parse({

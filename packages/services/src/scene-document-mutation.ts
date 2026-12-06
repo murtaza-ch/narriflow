@@ -84,6 +84,51 @@ export function analyzeSceneDocumentMutation(
   };
 }
 
+/**
+ * Every visual-asset and custom-font reference a document holds, wherever it sits: Scene media and
+ * Scene fonts, B-roll, Motion Graphic image fields, the caption font, and Text Layer fonts (a title
+ * is a Text Layer). The one place that knows these locations, so asset and font counts cannot drift apart.
+ */
+function* documentUploadReferences(document: EditorDocument): Generator<{ kind: "asset" | "font"; id: string }> {
+  for (const scene of document.sceneBlocks) {
+    if (scene.content.kind === "image" || scene.content.kind === "video") yield { kind: "asset", id: scene.content.asset.id };
+    else if (scene.content.kind === "text" && scene.content.fontAsset) yield { kind: "font", id: scene.content.fontAsset.id };
+  }
+  for (const placement of document.studioEdits.visualBroll) yield { kind: "asset", id: placement.asset.id };
+  for (const graphic of document.studioEdits.motionGraphics) {
+    for (const image of Object.values(graphic.images)) yield { kind: "asset", id: image.id };
+  }
+  if (document.captionPreset.fontAsset) yield { kind: "font", id: document.captionPreset.fontAsset.id };
+  for (const layer of document.studioEdits.textLayers) {
+    if (layer.style.fontAsset) yield { kind: "font", id: layer.style.fontAsset.id };
+  }
+}
+
+/** How many times each asset and each font is referenced: a multiset, so no client-supplied id decides what is new. */
+function uploadReferenceCounts(document: EditorDocument) {
+  const counts = { asset: new Map<string, number>(), font: new Map<string, number>() };
+  for (const { kind, id } of documentUploadReferences(document)) counts[kind].set(id, (counts[kind].get(id) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * The uploads a document change newly selects, for the upload entitlement: every asset and font whose
+ * reference count went up. A new slot reusing a held upload, a duplicated Scene or Text Layer, a swap
+ * (A to B raises B) and forged or colliding ids all raise a count; a reference that is kept or moved
+ * leaves it unchanged. A reset only restores what the document had, so it selects nothing.
+ */
+export function introducedUploadSelection(
+  current: EditorDocument,
+  next: EditorDocument,
+  intentKind?: string,
+): { assetIds: string[]; fontCount: number } {
+  if (intentKind === "reset") return { assetIds: [], fontCount: 0 };
+  const before = uploadReferenceCounts(current);
+  const after = uploadReferenceCounts(next);
+  const raised = (kind: "asset" | "font") => [...after[kind]].filter(([id, count]) => count > (before[kind].get(id) ?? 0)).map(([id]) => id);
+  return { assetIds: raised("asset"), fontCount: raised("font").length };
+}
+
 function activeMotionChanged(current: EditorDocument, next: EditorDocument): boolean {
   if (
     JSON.stringify(current.studioEdits.transition) !==

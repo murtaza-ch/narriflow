@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readExecutionAdmission, assertExecutionAdmissionOpen } from "./execution-admission";
 import { Prisma, type NativeValidationJob, type PrismaClient } from "@prisma/client";
-import { nativeValidationEvidenceSchema, nativeValidationInputSchema, type NativeValidationEvidence, type NativeValidationInput } from "@narriflow/validators/native-validation";
+import { nativeValidationEvidenceSchema, nativeValidationInputSchema, validatedFontFaceSchema, type NativeValidationEvidence, type NativeValidationInput } from "@narriflow/validators/native-validation";
 import type { ExecutionDeadline, ExecutionDispatchReference } from "@narriflow/validators/execution";
 import { appendExecutionDispatch, readExecutionDispatch } from "./execution-dispatch";
-import { assertBrandMutationAllowed, brandOwnerStoragePrefix, resolveBrandOwner, type BrandActorScope } from "./brand-ownership";
+import { assertBrandManageAllowed, assertBrandMutationAllowed, assertBrandUploadsAllowed, brandOwnerStoragePrefix, resolveBrandOwner, type BrandActorScope } from "./brand-ownership";
+import { decideFontPublication } from "./brand-font-cap";
 import { ExpectedDomainFailureError } from "./expected-domain-failure";
+import { planLimits } from "./plan-features";
 import type { ExecutorArtifactCommit, ExecutorDomainControl, ExecutorMutationContext, ExecutorMutationResult, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 
 type Tx = Prisma.TransactionClient;
@@ -49,7 +51,9 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
   async admit(scope: BrandActorScope, raw: NativeValidationInput) {
     const validated = nativeValidationInputSchema.parse(raw);
     const input = { ...validated, fingerprint: validated.fingerprint.toLowerCase() };
-    assertBrandMutationAllowed(scope, input.kind === "font" ? "brand.customFonts" : "brand.profiles");
+    // Who may manage the brand is checked first. The upload entitlement is new work, so it comes after
+    // replay resolution: a retry of an accepted upload still answers with its job after a downgrade.
+    assertBrandManageAllowed(scope);
     const collection = input.kind === "font" ? "brand-fonts" : "visual-assets";
     if (!input.key.startsWith(brandOwnerStoragePrefix(scope, collection))) throw new NativeValidationError("native_validation_object_invalid");
     const requestFingerprint = digest(input);
@@ -60,6 +64,8 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
       await this.confirm(known.id, ids);
       return { ...publicJob(known), replayed: true };
     }
+    // Fonts and visual uploads share the upload entitlement.
+    assertBrandUploadsAllowed(scope);
     const object = await this.dependencies.head(input.key);
     if (object.contentType !== input.contentType || object.sizeBytes !== input.sizeBytes || !object.etag || object.etag.length > 160) throw new NativeValidationError("native_validation_object_invalid");
     const admitted = await this.database.$transaction(async tx => {
@@ -141,7 +147,7 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
       if(!actorUser || actorUser.deletedAt)throw new Error("deleted actor");
       if (!workspace || (job.ownerUserId ? workspace.personalOwnerUserId !== job.ownerUserId : workspace.personalOwnerUserId !== null || workspace.id !== job.ownerWorkspaceId) || (workspace.ownerUserId !== job.createdByUserId && !membership)) throw new Error("missing actor");
       const actor = { actorUserId: job.createdByUserId, workspaceId: workspace.id, workspaceOwnerUserId: workspace.ownerUserId, role: workspace.ownerUserId === job.createdByUserId ? "owner" as const : membership!.role, status: workspace.status, pricingTier: workspace.pricingTier, isPersonalWorkspace: workspace.personalOwnerUserId !== null };
-      assertBrandMutationAllowed(actor,job.kind === "brand_font" ? "brand.customFonts" : "brand.profiles");
+      assertBrandMutationAllowed(actor, "brand.customFonts");
     } catch {
       await tx.nativeValidationJob.update({ where: { id: job.id }, data: { status: "cancelled", completedAt: await now(tx), executorOwner: null, leaseExpiresAt: null } });
       return { kind: "terminal" as const, disposition: { disposition: "cancelled" as const } };
@@ -213,6 +219,19 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
     if (pending.evidence.kind === "font") {
       const evidence = pending.evidence;
       const existing = await tx.brandFont.findFirst({ where: { ...owner, fingerprint: evidence.sha256 } });
+      // The cap counts live validated fonts once per brand owner, under this owner's lock (`lockOwner`).
+      // A refusal publishes no font and settles the job as failed.
+      const workspace = await tx.workspace.findUnique({ where: { id: job.workspaceId }, select: { pricingTier: true } });
+      const liveFonts = await tx.brandFont.findMany({ where: { ...owner, deletedAt: null }, select: { face: true } });
+      const decision = decideFontPublication({
+        cap: planLimits(workspace?.pricingTier).brandFonts,
+        liveValidated: liveFonts.filter((font) => validatedFontFaceSchema.safeParse(font.face).success).length,
+        existing: existing ? { deleted: existing.deletedAt !== null, hasFace: Boolean(existing.face) } : null,
+      });
+      if (decision === "refused") {
+        await tx.nativeValidationJob.update({ where: { id: job.id }, data: { status: "failed", result: Prisma.DbNull, errorCode: "brand_font_cap_reached", completedAt: clock, executorOwner: null, leaseExpiresAt: null } });
+        return this.wake(tx, job, clock, "validation_failed");
+      }
       const data = { ...owner, licenseConfirmedByUserId: job.createdByUserId, family: evidence.family, style: evidence.style, weight: evidence.weight, format: evidence.format,
         storageKey: pending.binary.storageKey, sizeBytes: BigInt(evidence.byteLength), fingerprint: evidence.sha256, face: evidence.face as Prisma.InputJsonValue,
         licenseConfirmedAt: clock, deletedAt: null };
@@ -223,7 +242,7 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
       const existing = await tx.visualAsset.findFirst({ where: { ...owner, fingerprint: evidence.sha256 } });
       const data = { ...owner, createdByUserId: job.createdByUserId, title: input.kind === "visual" ? input.title : "Validated asset", kind: evidence.mediaKind,
         storageKey: pending.binary.storageKey, contentType: evidence.contentType, sizeBytes: BigInt(evidence.byteLength), width: evidence.width, height: evidence.height,
-        durationSec: evidence.durationSec, fingerprint: evidence.sha256, provenance: input.kind === "visual" ? input.provenance : "uploaded" as const, deletedAt: null };
+        durationSec: evidence.durationSec, fingerprint: evidence.sha256, provenance: "uploaded" as const, deletedAt: null };
       const asset = existing ? await tx.visualAsset.update({ where: { id: existing.id }, data: existing.deletedAt ? data : {} }) : await tx.visualAsset.create({ data });
       result = { assetId: asset.id, fingerprint: asset.fingerprint };
     }

@@ -185,6 +185,22 @@ function requireBrandPlan(scope: BrandActorScope, feature: PlanFeature): void {
   });
 }
 
+/**
+ * The upload entitlement (`brand.customFonts`): whether this scope may add a
+ * new logo, font, or uploaded image or video. Only admission and selection ask
+ * it. Reading or resolving a reference that already exists never does.
+ */
+export function brandUploadsAllowed(
+  scope: Pick<BrandActorScope, "pricingTier" | "isPersonalWorkspace">,
+): boolean {
+  return brandPlanRequirement(scope, "brand.customFonts") === null;
+}
+
+/** Throws the plan refusal when the scope has no upload entitlement. Role is not checked here. */
+export function assertBrandUploadsAllowed(scope: BrandActorScope): void {
+  requireBrandPlan(scope, "brand.customFonts");
+}
+
 export function assertBrandMutationAllowed(
   scope: BrandActorScope,
   feature: PlanFeature,

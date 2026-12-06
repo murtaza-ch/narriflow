@@ -415,6 +415,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"Your plan doesn't include this. See Billing for the plans that do.",
 	plan_limit_reached:
 		"This goes past your plan's limit. Remove one you no longer use, or see Billing for plans that include more.",
+	brand_kit_locked:
+		"This Brand Profile is locked on your plan. Make it the default, or delete another one, to edit it. You can still use it on new projects.",
 	publication_plan_required:
 		"This post wasn't sent: the workspace's plan no longer includes social publishing. Change the plan, then schedule it again.",
 	publication_thumbnail_plan_required:

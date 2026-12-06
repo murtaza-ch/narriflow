@@ -108,7 +108,7 @@ describe("Brand Profile layout", () => {
     const writes: Array<{ data: Record<string, unknown> }> = [];
     const service = new BrandProfileService();
     Object.assign(service as unknown as Record<string, unknown>, {
-      requirePrisma: () => ({
+      requirePrisma: () => withKitChecks({
         brandProfile: {
           findFirst: async () => ({ visualIdentity: {}, approvalRule: "none" }),
           updateMany: async (input: { data: Record<string, unknown> }) => {
@@ -145,6 +145,35 @@ const ownKey = `workspaces/${WORKSPACE}/brand-logos/0b6b1a2e-6a7f-4f0e-9d3c-5a1e
 const uploadKey = `pending-uploads/brand-logos/workspaces/${WORKSPACE}/7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f.svg`;
 const logo = { storageKey: ownKey, position: "top-left" as const, opacity: 60, scalePct: 20, center: null };
 const identityWith = (value: BrandLogo | null) => ({ primaryColor: "#102A43", secondaryColor: "#F0B429", accentColor: null, logo: value });
+
+/**
+ * What the kit check reads and writes around an edit: the owner's live kits (the profile under test,
+ * unless `kits` says otherwise), the default, and the one `editedAt` write, recorded in `edited`.
+ * `$transaction` runs on the same fake, so an edit and its check see one client.
+ */
+function withKitChecks(prisma: Record<string, any>, kits: Array<{ id: string; editedAt: Date }> = [{ id: profile.id, editedAt: new Date(0) }], defaultId: string | null = null, onEdited: () => void = () => {}) {
+  const edited: string[][] = [];
+  const db: Record<string, any> = {
+    ...prisma,
+    $queryRaw: prisma.$queryRaw ?? (async () => []),
+    brandProfile: {
+      findMany: async () => kits,
+      ...prisma.brandProfile,
+      updateMany: async (args: { where: { id: { in?: string[] } | string }; data: Record<string, unknown> }) => {
+        if (Object.keys(args.data).length === 1 && "editedAt" in args.data) {
+          edited.push((args.where.id as { in: string[] }).in);
+          onEdited();
+          return { count: 1 };
+        }
+        return prisma.brandProfile?.updateMany ? prisma.brandProfile.updateMany(args) : { count: 1 };
+      },
+    },
+    workspace: { findUnique: async () => ({ defaultBrandProfileId: defaultId }), ...prisma.workspace },
+    user: { findUnique: async () => ({ defaultBrandProfileId: defaultId }), ...prisma.user },
+  };
+  db.$transaction = prisma.$transaction ?? (async (run: (client: unknown) => Promise<unknown>) => run(db));
+  return Object.assign(db, { edited });
+}
 
 describe("the effective brand style", () => {
   test("a look with the profile's logo: captions from the look, logo from the profile", () => {
@@ -314,7 +343,7 @@ describe("Brand Profile logo attachment", () => {
     let stored = initial;
     return {
       writes,
-      prisma: {
+      prisma: withKitChecks({
         brandProfile: {
           findFirst: async () => ({ visualIdentity: stored, approvalRule: "none" }),
           updateMany: async (input: { data: { visualIdentity?: unknown } }) => {
@@ -323,7 +352,7 @@ describe("Brand Profile logo attachment", () => {
             return { count: 1 };
           },
         },
-      },
+      }),
     };
   }
 
@@ -473,10 +502,10 @@ describe("Brand Profile logo attachment", () => {
       })));
       spies.push(spyOn(workspaceService, "requireActor").mockResolvedValue({} as never));
       spies.push(spyOn(analyticsService, "recordBrandProgramEvent").mockResolvedValue(undefined as never));
-      spies.push(spyOn(prismaModule, "requirePrisma").mockReturnValue({
+      spies.push(spyOn(prismaModule, "requirePrisma").mockReturnValue(withKitChecks({
         visualAsset: { findMany: async () => [] },
         brandFont: { findMany: async () => [] },
-      } as never));
+      }) as never));
       spies.push(spyOn(storage, "headObject").mockRejectedValue(new Error("storage down")));
       return created;
     }
@@ -629,14 +658,14 @@ describe("making a music track the default", () => {
 
   function promotable(memberships: ReturnType<typeof track>[], locked = 1) {
     const moves: Array<{ id: string; position: number }> = [];
-    const tx = {
+    const tx = withKitChecks({
       brandProfile: { updateMany: async () => ({ count: locked }) },
       brandProfileAudio: {
         findMany: async () => memberships,
         update: async ({ where, data }: { where: { id: string }; data: { position: number } }) => moves.push({ id: where.id, position: data.position }),
       },
-    };
-    const { service } = serviceWith({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) });
+    });
+    const { service } = serviceWith(tx);
     (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
     return { service, moves };
   }
@@ -675,11 +704,12 @@ describe("membership writes take the profile lock first", () => {
   const ASSET = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   const FONT = "9a0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   const face = { name: "Brand Sans", file: "", assName: "Brand Sans", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 };
-  function recorded(options: { assetLive?: boolean; fontLive?: boolean; templateLive?: boolean } = {}) {
+  function recorded(options: { assetLive?: boolean; fontLive?: boolean; templateLive?: boolean; kits?: Array<{ id: string; editedAt: Date }>; defaultId?: string | null; assetProvenance?: string } = {}) {
     const log: string[] = [];
     const isolation: unknown[] = [];
-    const tx = {
+    const base = {
       brandProfile: {
+        findMany: async () => { log.push("read kits"); return options.kits ?? [{ id: profile.id, editedAt: new Date(0) }]; },
         updateMany: async () => { log.push("lock profile"); return { count: 1 }; },
         findFirst: async () => { log.push("read profile"); return { id: profile.id }; },
         update: async () => { log.push("lock profile"); return {}; },
@@ -695,6 +725,10 @@ describe("membership writes take the profile lock first", () => {
           log.push("share font");
           return options.fontLive === false ? [] : [{ id: FONT }];
         }
+        if (sql.includes("pg_advisory_xact_lock")) {
+          log.push("lock owner");
+          return [];
+        }
         log.push(sql.includes('"VisualAsset"') && sql.includes("FOR SHARE") ? "share asset" : `raw ${sql}`);
         return options.assetLive === false ? [] : [{ id: ASSET }];
       },
@@ -705,11 +739,12 @@ describe("membership writes take the profile lock first", () => {
       },
       brandFont: { findFirst: async () => { log.push("read font"); return { id: FONT, face }; } },
       brandProfileFont: { upsert: async () => { log.push("write membership"); return {}; } },
-      visualAsset: { findFirst: async () => { log.push("read asset"); return { id: ASSET }; } },
-      brandProfileAsset: { upsert: async () => { log.push("write membership"); return {}; } },
+      visualAsset: { findFirst: async () => { log.push("read asset"); return { id: ASSET, provenance: options.assetProvenance ?? "uploaded" }; } },
+      brandProfileAsset: { findUnique: async () => null, upsert: async () => { log.push("write membership"); return {}; } },
       brandProfileAudio: { deleteMany: async () => { log.push("write membership"); return { count: 1 }; } },
       generatedMediaJob: { updateMany: async () => ({ count: 0 }) },
     };
+    const tx = withKitChecks(base, options.kits, options.defaultId ?? null, () => log.push("mark edited"));
     const { service } = serviceWith({
       $transaction: async (run: (client: typeof tx) => Promise<unknown>, transactionOptions?: { isolationLevel?: string }) => {
         isolation.push(transactionOptions?.isolationLevel ?? "default");
@@ -729,13 +764,13 @@ describe("membership writes take the profile lock first", () => {
   test("attaching an image holds a share lock on the asset before it writes the membership", async () => {
     const { service, log } = recorded();
     await service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 });
-    expect(log).toEqual(["lock profile", "share asset", "read asset", "write membership"]);
+    expect(log).toEqual(["lock owner", "read kits", "lock profile", "share asset", "read asset", "write membership", "mark edited"]);
   });
 
   test("assigning a font holds a share lock on the live font before it writes the membership, at the font delete's isolation", async () => {
     const { service, log, isolation } = recorded();
     await service.setMembership(scope, profile.id, { kind: "font", resourceId: FONT, role: "display", position: 0 });
-    expect(log).toEqual(["lock profile", "share font", "read font", "write membership"]);
+    expect(log).toEqual(["lock owner", "read kits", "lock profile", "share font", "read font", "write membership", "mark edited"]);
     expect(isolation).toEqual(["Serializable"]);
   });
 
@@ -743,27 +778,27 @@ describe("membership writes take the profile lock first", () => {
     const { service, log } = recorded({ fontLive: false });
     await expect(service.setMembership(scope, profile.id, { kind: "font", resourceId: FONT, role: "display", position: 0 }))
       .rejects.toBeInstanceOf(BrandProfileMembershipError);
-    expect(log).toEqual(["lock profile", "share font"]);
+    expect(log).toEqual(["lock owner", "read kits", "lock profile", "share font"]);
   });
 
   test("attaching a look share-locks the live template before the profile, in the order its delete takes them", async () => {
     const { service, log } = recorded();
     await service.setMembership(scope, profile.id, { kind: "template", resourceId: template.id, position: 0 });
-    expect(log).toEqual(["share template", "lock profile", "read template", "write membership"]);
+    expect(log).toEqual(["lock owner", "read kits", "share template", "lock profile", "read template", "write membership", "mark edited"]);
   });
 
   test("a look deleted while the attach waited for its lock is refused before the profile is locked", async () => {
     const { service, log } = recorded({ templateLive: false });
     await expect(service.setMembership(scope, profile.id, { kind: "template", resourceId: template.id, position: 0 }))
       .rejects.toBeInstanceOf(BrandProfileMembershipError);
-    expect(log).toEqual(["share template"]);
+    expect(log).toEqual(["lock owner", "read kits", "share template"]);
   });
 
   test("an asset deleted while the attach waited for its lock is refused", async () => {
     const { service, log } = recorded({ assetLive: false });
     await expect(service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 }))
       .rejects.toBeInstanceOf(BrandProfileMembershipError);
-    expect(log).toEqual(["lock profile", "share asset"]);
+    expect(log).toEqual(["lock owner", "read kits", "lock profile", "share asset"]);
   });
 });
 
@@ -798,3 +833,179 @@ describe("Brand Profile choices", () => {
     }
   });
 });
+
+describe("kit eligibility on a Brand Profile", () => {
+  // A Pro-sized personal plan (2 kits) holding three: the profile under test is the oldest and not the default.
+  const pro: BrandActorScope = { ...scope, pricingTier: "pro", isPersonalWorkspace: true };
+  const creator: BrandActorScope = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
+  const three = [{ id: profile.id, editedAt: new Date(1) }, { id: "other-1", editedAt: new Date(3) }, { id: "other-2", editedAt: new Date(2) }];
+
+  function patchable(kits = three, defaultId: string | null = null) {
+    const writes: Array<Record<string, unknown>> = [];
+    const db = withKitChecks({
+      brandProfile: {
+        findFirst: async () => ({ visualIdentity: identityWith(logo), approvalRule: "none" }),
+        updateMany: async (input: { data: Record<string, unknown> }) => { writes.push(input.data); return { count: 1 }; },
+      },
+    }, kits, defaultId);
+    const { service } = serviceWith(db);
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    return { service, writes, db };
+  }
+
+  test("a PATCH of a locked kit is refused with a typed code and writes nothing", async () => {
+    const { service, writes, db } = patchable();
+    await expect(service.update(pro, profile.id, { revision: 3, name: "Renamed" })).rejects.toMatchObject({ code: "brand_kit_locked", kind: "payment_required" });
+    expect(writes).toEqual([]);
+    expect(db.edited).toEqual([]);
+  });
+
+  test("an allowed PATCH makes the kit the most recent in the same transaction, once the write succeeded", async () => {
+    const { service, writes, db } = patchable(three, profile.id);
+    await service.update(pro, profile.id, { revision: 3, name: "Renamed" });
+    expect(writes).toHaveLength(1);
+    expect(db.edited).toEqual([[profile.id]]);
+  });
+
+  test("a stale PATCH conflicts and its transaction, with the editedAt write, is abandoned", async () => {
+    const { service, db } = patchable(three, profile.id);
+    // The revision guard matches no row; the row still exists, so the answer is a conflict.
+    db.brandProfile.updateMany = async () => ({ count: 0 });
+    db.brandProfile.count = async () => 1;
+    await expect(service.update(pro, profile.id, { revision: 1, name: "Renamed" })).rejects.toMatchObject({ code: "brand_profile_conflict" });
+    expect(db.edited).toEqual([]);
+  });
+
+  test("clearing the logo is cleanup: a locked kit takes it and nothing is promoted", async () => {
+    const { service, writes, db } = patchable();
+    await service.update(pro, profile.id, { revision: 3, identity: identityWith(null) });
+    expect(writes).toHaveLength(1);
+    expect(db.edited).toEqual([]);
+  });
+
+  test("a new logo needs the upload entitlement, checked before storage is touched", async () => {
+    const { prisma } = (() => {
+      const db = withKitChecks({ brandProfile: { findFirst: async () => ({ visualIdentity: identityWith(null), approvalRule: "none" }) } }, [{ id: profile.id, editedAt: new Date(1) }]);
+      return { prisma: db };
+    })();
+    const { service, calls } = serviceWith(prisma);
+    await expect(service.update(creator, profile.id, { revision: 3, identity: identityWith({ ...logo, storageKey: uploadKey }) })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+    expect(calls).toEqual([]);
+    await expect(service.create(creator, { name: "Acme", identity: identityWith({ ...logo, storageKey: uploadKey }) })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+    expect(calls).toEqual([]);
+  });
+
+  test("a logo already on the kit keeps working on a plan without uploads", async () => {
+    const { prisma } = (() => ({ prisma: withKitChecks({ brandProfile: { findFirst: async () => ({ visualIdentity: identityWith(logo), approvalRule: "none" }), updateMany: async () => ({ count: 1 }) } }, [{ id: profile.id, editedAt: new Date(1) }]) }))();
+    const { service, calls } = serviceWith(prisma);
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    await expect(service.update(creator, profile.id, { revision: 3, identity: identityWith({ ...logo, opacity: 90 }) })).resolves.toEqual({ id: profile.id });
+    expect(calls).toEqual([]);
+  });
+
+  test("the logo presign is an upload: a Creator is refused, a Pro is not", async () => {
+    const configured = spyOn(storage, "isR2Configured").mockReturnValue(true);
+    const signed = spyOn(storage, "presignSingleUploadUrl").mockResolvedValue("https://upload.test/put");
+    try {
+      const service = new BrandProfileService();
+      await expect(service.presignLogoUpload(creator, { contentType: "image/png", sizeBytes: 2048 })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+      await expect(service.presignLogoUpload(pro, { contentType: "image/png", sizeBytes: 2048 })).resolves.toMatchObject({ contentType: "image/png" });
+    } finally {
+      configured.mockRestore();
+      signed.mockRestore();
+    }
+  });
+
+  test("a membership write on a locked kit is refused after the owner lock, before the profile row", async () => {
+    const { service, log } = membershipRecorder({ kits: three });
+    await expect(service.setMembership(pro, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 })).rejects.toMatchObject({ code: "brand_kit_locked" });
+    expect(log).toEqual(["lock owner", "read kits"]);
+  });
+
+  test("removing a member is cleanup: it checks nothing and promotes nothing", async () => {
+    const { service, log } = membershipRecorder({ kits: three });
+    await service.setMembership(pro, profile.id, { kind: "template", resourceId: template.id, position: 0, remove: true });
+    expect(log).not.toContain("lock owner");
+    expect(log).not.toContain("mark edited");
+  });
+
+  test("attaching an uploaded image needs the upload entitlement; a generated one does not; an attachment that exists is kept", async () => {
+    await expect(membershipRecorder().service.setMembership(creator, profile.id, { kind: "asset", resourceId: ASSET_ID, role: "image", position: 0 }))
+      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+    const generated = membershipRecorder({ assetProvenance: "generated" });
+    await generated.service.setMembership(creator, profile.id, { kind: "asset", resourceId: ASSET_ID, role: "image", position: 0 });
+    expect(generated.log).toContain("write membership");
+    const attached = membershipRecorder({ attached: true });
+    await attached.service.setMembership(creator, profile.id, { kind: "asset", resourceId: ASSET_ID, role: "thumbnail", position: 1 });
+    expect(attached.log).toContain("write membership");
+  });
+
+  test("music promotion on a locked kit is refused; on an editable one it makes the kit the most recent", async () => {
+    const locked = withKitChecks({ brandProfile: { updateMany: async () => ({ count: 1 }) }, brandProfileAudio: { findMany: async () => [], update: async () => ({}) } }, three);
+    await expect(serviceWith(locked).service.promoteMusic(pro, profile.id, "a")).rejects.toMatchObject({ code: "brand_kit_locked" });
+    const memberships = [{ id: "m-a", audioId: "a", position: 1, audio: { kind: "music", deletedAt: null } }];
+    const open = withKitChecks({ brandProfile: { updateMany: async () => ({ count: 1 }) }, brandProfileAudio: { findMany: async () => memberships, update: async () => ({}) } }, three, profile.id);
+    const { service } = serviceWith(open);
+    (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+    await service.promoteMusic(pro, profile.id, "a");
+    expect(open.edited).toEqual([[profile.id]]);
+  });
+
+  test("switching the default is allowed on a locked kit and promotes it, under the owner lock", async () => {
+    const log: string[] = [];
+    const db = withKitChecks({
+      $queryRaw: async () => { log.push("lock owner"); return []; },
+      brandProfile: { findFirst: async () => { log.push("read kit"); return { id: profile.id }; } },
+      user: { update: async () => { log.push("set default"); return {}; } },
+    }, three, null, () => log.push("mark edited"));
+    const { service } = serviceWith(db);
+    await service.setDefault(pro, profile.id);
+    expect(log).toEqual(["lock owner", "read kit", "set default", "mark edited"]);
+    expect(db.edited).toEqual([[profile.id]]);
+  });
+
+  test("deleting a kit takes the owner lock first and never writes editedAt", async () => {
+    const log: string[] = [];
+    const db = withKitChecks({
+      $queryRaw: async (strings: TemplateStringsArray) => { log.push(strings.join("?").includes("pg_advisory_xact_lock") ? "lock owner" : "lock kits"); return []; },
+      brandProfile: { findFirst: async () => ({ id: profile.id }), update: async () => { log.push("mark deleted"); return {}; } },
+      user: { updateMany: async () => ({ count: 0 }) },
+      workspace: { updateMany: async () => ({ count: 0 }) },
+      recipe: { findMany: async () => [] },
+    }, three, null, () => log.push("mark edited"));
+    db.user.updateMany = async () => { log.push("clear default"); return { count: 0 }; };
+    db.workspace.updateMany = async () => { log.push("clear default"); return { count: 0 }; };
+    await serviceWith(db).service.softDelete(pro, profile.id, { revision: 3 });
+    // Owner lock, then the Workspace/user default, then the kit rows: the same order as a default switch.
+    expect(log).toEqual(["lock owner", "clear default", "clear default", "lock kits", "mark deleted"]);
+  });
+});
+
+const ASSET_ID = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+
+/** A transaction for membership writes, logging the order of locks, checks and writes. */
+function membershipRecorder(options: { kits?: Array<{ id: string; editedAt: Date }>; assetProvenance?: string; attached?: boolean } = {}) {
+  const log: string[] = [];
+  const base = {
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join("?");
+      if (sql.includes("pg_advisory_xact_lock")) { log.push("lock owner"); return []; }
+      return [{ id: ASSET_ID }];
+    },
+    brandProfile: {
+      findMany: async () => { log.push("read kits"); return options.kits ?? [{ id: profile.id, editedAt: new Date(1) }]; },
+      updateMany: async () => { log.push("lock profile"); return { count: 1 }; },
+    },
+    brandProfileTemplate: { deleteMany: async () => { log.push("write membership"); return { count: 1 }; } },
+    visualAsset: { findFirst: async () => ({ id: ASSET_ID, provenance: options.assetProvenance ?? "uploaded" }) },
+    brandProfileAsset: {
+      findUnique: async () => (options.attached ? { id: "m1" } : null),
+      upsert: async () => { log.push("write membership"); return {}; },
+    },
+    generatedMediaJob: { updateMany: async () => ({ count: 0 }) },
+  };
+  const tx = withKitChecks(base, options.kits, null, () => log.push("mark edited"));
+  const { service } = serviceWith({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) });
+  (service as unknown as { get: () => Promise<unknown> }).get = async () => ({ id: profile.id });
+  return { service, log };
+}

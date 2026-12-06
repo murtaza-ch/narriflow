@@ -141,7 +141,9 @@ export const visualAssetFinalizeSchema = z
     sizeBytes: z.number().int().positive().max(2 * 1024 * 1024 * 1024),
     fingerprint: fingerprintSchema,
     title: z.string().trim().min(1).max(120),
-    provenance: z.enum(["uploaded", "generated"]).default("uploaded"),
+    // Provenance is server-owned: every direct upload is "uploaded". The literal stays accepted for
+    // callers that send it; only the generation commit writes "generated".
+    provenance: z.literal("uploaded").default("uploaded"),
   })
   .strict();
 

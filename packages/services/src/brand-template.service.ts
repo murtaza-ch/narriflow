@@ -22,7 +22,8 @@ import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
-import { assertBrandMutationAllowed, lockBrandOwner, lockProfileForMembershipWrite, type BrandActorScope } from "./brand-ownership";
+import { assertBrandMutationAllowed, lockBrandOwner, lockProfileForMembershipWrite, resolveBrandOwner, type BrandActorScope } from "./brand-ownership";
+import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
 import { requirePlanFeature, requireWithinPlanLimit } from "./plan-features";
 import { brandFontService } from "./brand-font.service";
 import type { IntegrationMutation } from "./operation-receipt";
@@ -175,6 +176,8 @@ async function joinProfile(
   join: ProfileJoin,
 ): Promise<void> {
   assertBrandMutationAllowed(actor, "brand.profiles");
+  // The owner lock and the kit check come before any kit row.
+  const kitIds = await assertKitsEditable(tx, actor, [join.profileId]);
   // The profile row first, then the membership row: the order every membership
   // write takes. A profile deleted meanwhile is not found.
   await lockProfileForMembershipWrite(tx, actor, join.profileId, join.makeDefault ? { defaultTemplateId: templateId } : {});
@@ -182,6 +185,7 @@ async function joinProfile(
   await tx.brandProfileTemplate.create({
     data: { profileId: join.profileId, templateId, position: (last._max.position ?? -1) + 1 },
   });
+  await markKitsEdited(tx, kitIds);
 }
 
 export class BrandTemplateService {
@@ -395,9 +399,19 @@ export class BrandTemplateService {
     // another tab) is refused instead of undoing the newer save. The answer is
     // the row this statement wrote (`UPDATE … RETURNING`), never a later read
     // that could carry another tab's revision with this editor's values.
-    const [written] = await prisma.brandTemplate.updateManyAndReturn({
-      where: { id, revision: parsed.expectedRevision, workspaceId: scope.workspaceId, deletedAt: null },
-      data,
+    // A look inside a kit is an edit of that kit: the owner lock and the kit check come first, and a
+    // committed edit makes the kit the most recently edited. Its content is not a parent setting, so
+    // the kit's revision stays.
+    const written = await prisma.$transaction(async (tx) => {
+      await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(actor));
+      const kit = await tx.brandProfileTemplate.findUnique({ where: { templateId: id }, select: { profileId: true } });
+      const kitIds = kit ? await assertKitsEditable(tx, actor, [kit.profileId]) : [];
+      const [row] = await tx.brandTemplate.updateManyAndReturn({
+        where: { id, revision: parsed.expectedRevision, workspaceId: scope.workspaceId, deletedAt: null },
+        data,
+      });
+      if (row) await markKitsEdited(tx, kitIds);
+      return row;
     });
     if (!written) {
       const live = await prisma.brandTemplate.count({ where: { id, workspaceId: scope.workspaceId, deletedAt: null } });
@@ -408,7 +422,7 @@ export class BrandTemplateService {
   }
 
   async softDelete(scope: ActorScope, id: string): Promise<void> {
-    await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "brand.manage");
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "brand.manage");
     const prisma = this.requirePrisma();
     const existing = await prisma.brandTemplate.findFirst({
       where: { id, deletedAt: null },
@@ -421,14 +435,21 @@ export class BrandTemplateService {
       throw new BrandTemplateForbiddenError();
     }
 
-    // Lock order: template, then profiles, then memberships. Attaching a look
-    // share-locks the live template before its profile in the same order, so an
-    // attach either waits for this delete and is refused, or commits first and
-    // this transaction's sweep below sees its membership and default.
+    // Lock order, as in every kit writer: the owner lock, then the template, then the Workspace row, then
+    // profiles, then memberships. The default switch takes the owner lock and the Workspace row before
+    // its kit, so the two queue instead of deadlocking. Attaching a look share-locks the live template
+    // before its profile in the same order, so an attach either waits for this delete and is refused, or
+    // commits first and this transaction's sweep below sees its membership and default. Cleanup never
+    // checks kit eligibility or writes `editedAt`.
     await prisma.$transaction(async (tx) => {
+      await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(actor));
       await tx.brandTemplate.update({
         where: { id },
         data: { deletedAt: new Date(), revision: { increment: 1 }, updatedByUserId: scope.actorUserId },
+      });
+      await tx.workspace.updateMany({
+        where: { id: scope.workspaceId, defaultBrandTemplateId: id },
+        data: { defaultBrandTemplateId: null },
       });
       // The Brand Profile holding the look loses it as a member and as its
       // default here, so no later import applies a deleted look. Profile rows
@@ -439,10 +460,6 @@ export class BrandTemplateService {
       });
       await tx.brandProfile.updateMany({ where: { defaultTemplateId: id }, data: { defaultTemplateId: null } });
       await tx.brandProfileTemplate.deleteMany({ where: { templateId: id } });
-      await tx.workspace.updateMany({
-        where: { id: scope.workspaceId, defaultBrandTemplateId: id },
-        data: { defaultBrandTemplateId: null },
-      });
     });
   }
 
@@ -480,6 +497,9 @@ export class BrandTemplateService {
         },
       });
       if (!source) throw new BrandTemplateNotFoundError();
+      // The copy selects the source's uploaded fonts again, so it gets the check a create gets.
+      await brandFontService.assertSelection(actor, captionPresetSchema.parse(source.captionPreset).fontAsset);
+      await brandFontService.assertSelection(actor, storedTitle(source.title)?.style.fontAsset);
       return {
         userId: actor.workspaceOwnerUserId,
         workspaceId: scope.workspaceId,

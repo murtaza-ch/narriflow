@@ -37,7 +37,7 @@ import {
 import { accessibleProjectWhere } from "./project-access";
 import type { ActorScope } from "./actor-scope";
 import { workspaceService } from "./workspace.service";
-import { assertEditorDocumentFeatureDelta, introducedMotionGraphicImages } from "./scene-document-mutation";
+import { assertEditorDocumentFeatureDelta, introducedMotionGraphicImages, introducedUploadSelection } from "./scene-document-mutation";
 import { visualAssetService } from "./visual-asset.service";
 import { applyTitlePatch, clipEditedDurationSec, clipTitleWords, type TitlePatchOutcome } from "./clip-title-text";
 
@@ -532,9 +532,10 @@ export function createClipEditorDocumentPersistence(input: {
   /**
    * Vouches for the asset references a change introduces (Motion Graphic image uploads must be live
    * images of the brand with the stored fingerprint). Every document write passes through here, so a
-   * whole-document replacement and a `set_studio_edits` patch are held to the same rule.
+   * whole-document replacement and a `set_studio_edits` patch are held to the same rule. `intentKind`
+   * lets a reset, which only restores what the document had, skip the upload entitlement.
    */
-  assertIntroducedReferences?(scope: ActorScope, current: EditorDocument, next: EditorDocument): Promise<void>;
+  assertIntroducedReferences?(scope: ActorScope, current: EditorDocument, next: EditorDocument, intentKind?: string): Promise<void>;
   diagnostics?: ClipEditorDocumentDiagnostics;
   now?: () => Date;
   fieldRetryLimit?: number;
@@ -637,7 +638,7 @@ export function createClipEditorDocumentPersistence(input: {
           ? planBoundaries(state, request.intent, await input.store.readSourceTranscript(request))
           : planNextDocument(state, request.intent);
         if (next !== null) assertEditorDocumentFeatureDelta(pricingTier, state.document, next);
-        if (next !== null && input.assertIntroducedReferences) await input.assertIntroducedReferences(request, state.document, next);
+        if (next !== null && input.assertIntroducedReferences) await input.assertIntroducedReferences(request, state.document, next, request.intent.kind);
       } catch (error) {
         record({
           attempt: attempt + 1,
@@ -808,34 +809,37 @@ export function createClipEditorDocumentPersistence(input: {
         const titleCounts = { restyled: 0, created: 0, skipped: 0 };
         // A title request always answers with counts, zeros included.
         const titlePatched = request.intent.kind === "patch_studio_edits" && request.intent.patches.some((patch) => patch.title !== undefined);
-        const documents = states.flatMap((state) => {
+        const documents: ClipEditorProjectSelectionCommit["documents"] = [];
+        for (const state of states) {
           const planned = planProjectSelectionDocument(state, request.intent);
           const nextDocument = planned.document;
           const changed = !editorDocumentsEqual(state.document, nextDocument);
           // A title that already matches is neither restyled nor created.
           if (planned.title !== null && planned.title !== "unchanged") titleCounts[planned.title] += 1;
-          if (!changed) return [];
+          if (!changed) continue;
           assertEditorDocumentFeatureDelta(pricingTier, state.document, nextDocument);
+          // A custom font or upload the change newly selects needs the upload entitlement, clip by clip, as a single edit does.
+          if (input.assertIntroducedReferences) {
+            await input.assertIntroducedReferences(request, state.document, nextDocument, request.intent.kind);
+          }
           // A project-wide caption colour retires an audio-only clip's proxy, which bakes it in, under the same guard.
           const effect = previewEffect(state, nextDocument);
-          return [
-            {
-              scope: {
-                actorUserId: request.actorUserId,
-                workspaceId: request.workspaceId,
-                projectId: request.projectId,
-                clipId: state.clipId,
-              },
-              expectedRevision: state.revision,
-              nextDocument,
-              captureOriginal: state.original ? null : state.document,
-              retirePreview: effect.retire,
-              expectedPreview: effect.expectedPreview,
-              scores: state.scores,
-              cleanupIntents: cleanupIntents(state, effect.retire),
+          documents.push({
+            scope: {
+              actorUserId: request.actorUserId,
+              workspaceId: request.workspaceId,
+              projectId: request.projectId,
+              clipId: state.clipId,
             },
-          ];
-        });
+            expectedRevision: state.revision,
+            nextDocument,
+            captureOriginal: state.original ? null : state.document,
+            retirePreview: effect.retire,
+            expectedPreview: effect.expectedPreview,
+            scores: state.scores,
+            cleanupIntents: cleanupIntents(state, effect.retire),
+          });
+        }
         const committed = await input.store.commitProjectSelection({
           scope: request,
           expectedRevisions: [...states, ...unreadable].map((entry) => ({
@@ -1500,12 +1504,15 @@ const structuredDiagnostics: ClipEditorDocumentDiagnostics = {
 export const clipEditorDocumentPersistence = createClipEditorDocumentPersistence({
   authorize: (scope, capability) => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
   store: prismaClipEditorDocumentStore,
-  async assertIntroducedReferences(scope, current, next) {
+  async assertIntroducedReferences(scope, current, next, intentKind) {
     const graphics = introducedMotionGraphicImages(current, next);
-    if (graphics.length === 0) return;
+    // Uploads the change newly selects (scene media and fonts, B-roll, graphic images) need the upload entitlement.
+    const selection = introducedUploadSelection(current, next, intentKind);
+    if (graphics.length === 0 && selection.fontCount === 0 && selection.assetIds.length === 0) return;
     // The brand that owns the uploads: the Workspace's, or the personal owner's.
     const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
-    await visualAssetService.assertMotionGraphicImageReferences(actor, graphics);
+    if (graphics.length > 0) await visualAssetService.assertMotionGraphicImageReferences(actor, graphics);
+    await visualAssetService.assertUploadSelection(actor, selection);
   },
   diagnostics: structuredDiagnostics,
 });

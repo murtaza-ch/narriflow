@@ -4,6 +4,7 @@ import {
   captionPresetSchema,
   editorDocumentSchema,
   studioEditsSchema,
+  studioTextLayerSchema,
   type EditorDocument,
   type SceneBlock,
 } from "@narriflow/validators";
@@ -12,6 +13,7 @@ import {
   analyzeSceneDocumentMutation,
   assertEditorDocumentFeatureDelta,
   introducedMotionGraphicImages,
+  introducedUploadSelection,
 } from "./scene-document-mutation";
 
 const SCENE_ID = "10000000-0000-4000-8000-000000000001";
@@ -506,5 +508,167 @@ describe("introducedMotionGraphicImages", () => {
     expect(introducedMotionGraphicImages(current, doc([{ id: "a", images: { avatar: upload(1), photo: upload(2) } }]))).toEqual([{ id: "a", images: { photo: upload(2) } }]);
     // A different fingerprint for the same asset is a new reference.
     expect(introducedMotionGraphicImages(current, doc([{ id: "a", images: { avatar: upload(1, "cd".repeat(32)) } }]))).toEqual([{ id: "a", images: { avatar: upload(1, "cd".repeat(32)) } }]);
+  });
+});
+
+describe("introducedUploadSelection", () => {
+  const withScenes = (document: EditorDocument, sceneBlocks: SceneBlock[]): EditorDocument => ({ ...document, sceneBlocks });
+  const fontScene = (id = SCENE_ID): SceneBlock => {
+    const scene = textScene(id);
+    return { ...scene, content: { ...scene.content, fontAsset: { kind: "brand_font", id: FONT_ID, fingerprint: "b".repeat(64) } } as SceneBlock["content"] };
+  };
+
+  test("a newly added uploaded image, and a newly named custom font, are selections", () => {
+    const current = baseDocument();
+    expect(introducedUploadSelection(current, withScenes(current, [imageScene()]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+    expect(introducedUploadSelection(current, withScenes(current, [fontScene()]))).toEqual({ assetIds: [], fontCount: 1 });
+  });
+
+  test("a scene that keeps its image or font is not a new selection", () => {
+    const current = withScenes(baseDocument(), [imageScene(SCENE_ID), fontScene(SECOND_SCENE_ID)]);
+    const moved = withScenes(current, [{ ...imageScene(SCENE_ID), anchorSec: 4 }, { ...fontScene(SECOND_SCENE_ID), anchorSec: 8 }]);
+    expect(introducedUploadSelection(current, moved)).toEqual({ assetIds: [], fontCount: 0 });
+    expect(introducedUploadSelection(current, baseDocument())).toEqual({ assetIds: [], fontCount: 0 });
+  });
+
+  test("swapping a scene's image for another is a new selection", () => {
+    const current = withScenes(baseDocument(), [imageScene(SCENE_ID, VISUAL_ASSET_ID)]);
+    expect(introducedUploadSelection(current, withScenes(current, [imageScene(SCENE_ID, SECOND_VISUAL_ASSET_ID)]))).toEqual({ assetIds: [SECOND_VISUAL_ASSET_ID], fontCount: 0 });
+  });
+
+  test("a reset only restores what the document had, so it selects nothing", () => {
+    const current = baseDocument();
+    expect(introducedUploadSelection(current, withScenes(current, [imageScene(), fontScene(SECOND_SCENE_ID)]), "reset")).toEqual({ assetIds: [], fontCount: 0 });
+  });
+
+  describe("an upload already on the clip is a new selection when a new slot uses it", () => {
+    const broll = (id: string, assetId: string, startSec = 4) => ({
+      id, asset: { kind: "visual_asset" as const, id: assetId, fingerprint: "a".repeat(64) }, startSec, endSec: startSec + 2, fit: "cover" as const,
+    });
+    const withBroll = (document: EditorDocument, visualBroll: ReturnType<typeof broll>[]): EditorDocument =>
+      ({ ...document, studioEdits: { ...document.studioEdits, visualBroll } });
+    const BROLL_TWO = "30000000-0000-4000-8000-000000000002";
+
+    test("a second image Scene using the same asset counts; the Scene that keeps it does not", () => {
+      const current = withScenes(baseDocument(), [imageScene(SCENE_ID)]);
+      expect(introducedUploadSelection(current, withScenes(current, [imageScene(SCENE_ID), imageScene(SECOND_SCENE_ID)]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+      expect(introducedUploadSelection(current, withScenes(current, [{ ...imageScene(SCENE_ID), anchorSec: 5 }]))).toEqual({ assetIds: [], fontCount: 0 });
+    });
+
+    test("new B-roll that reuses a Scene's asset counts, and so does B-roll that reuses B-roll", () => {
+      const current = withScenes(baseDocument(), [imageScene(SCENE_ID)]);
+      expect(introducedUploadSelection(current, withBroll(current, [broll(BROLL_ID, VISUAL_ASSET_ID)]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+      const held = withBroll(baseDocument(), [broll(BROLL_ID, VISUAL_ASSET_ID)]);
+      expect(introducedUploadSelection(held, withBroll(held, [broll(BROLL_ID, VISUAL_ASSET_ID), broll(BROLL_TWO, VISUAL_ASSET_ID, 8)]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+    });
+
+    test("a slot that keeps its asset is exempt, even when it moves; a slot swapped to another asset counts", () => {
+      const held = withBroll(withScenes(baseDocument(), [imageScene(SCENE_ID)]), [broll(BROLL_ID, VISUAL_ASSET_ID)]);
+      const moved = withBroll(withScenes(held, [{ ...imageScene(SCENE_ID), anchorSec: 6 }]), [broll(BROLL_ID, VISUAL_ASSET_ID, 9)]);
+      expect(introducedUploadSelection(held, moved)).toEqual({ assetIds: [], fontCount: 0 });
+      expect(introducedUploadSelection(held, withBroll(held, [broll(BROLL_ID, SECOND_VISUAL_ASSET_ID)]))).toEqual({ assetIds: [SECOND_VISUAL_ASSET_ID], fontCount: 0 });
+    });
+
+    test("a graphic's image slot is held by its graphic id and field", () => {
+      const graphic = (id: string, images: Record<string, string>) => ({
+        id, templateId: "reply-to-comment-classic", startSec: 1, endSec: 4, centerX: 50, centerY: 40, scale: 1, hideCaptions: false, fields: {}, fonts: {}, colours: {},
+        images: Object.fromEntries(Object.entries(images).map(([field, assetId]) => [field, { kind: "visual_asset" as const, id: assetId, fingerprint: "a".repeat(64) }])),
+      });
+      const withGraphics = (document: EditorDocument, graphics: ReturnType<typeof graphic>[]): EditorDocument =>
+        ({ ...document, studioEdits: { ...document.studioEdits, motionGraphics: graphics as never } });
+      const G1 = "11111111-1111-4111-8111-111111111111";
+      const G2 = "22222222-2222-4222-8222-222222222222";
+      const held = withGraphics(baseDocument(), [graphic(G1, { avatar: VISUAL_ASSET_ID })]);
+      expect(introducedUploadSelection(held, withGraphics(held, [graphic(G1, { avatar: VISUAL_ASSET_ID })]))).toEqual({ assetIds: [], fontCount: 0 });
+      expect(introducedUploadSelection(held, withGraphics(held, [graphic(G1, { avatar: VISUAL_ASSET_ID }), graphic(G2, { avatar: VISUAL_ASSET_ID })]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+      expect(introducedUploadSelection(held, withGraphics(held, [graphic(G1, { avatar: VISUAL_ASSET_ID, logo: VISUAL_ASSET_ID })]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+    });
+
+    test("colliding Motion Graphic keys cannot hide a second use of a held asset", () => {
+      const graphic = (id: string, images: Record<string, string>) => ({
+        id, templateId: "reply-to-comment-classic", startSec: 1, endSec: 4, centerX: 50, centerY: 40, scale: 1, hideCaptions: false, fields: {}, fonts: {}, colours: {},
+        images: Object.fromEntries(Object.entries(images).map(([field, assetId]) => [field, { kind: "visual_asset" as const, id: assetId, fingerprint: "a".repeat(64) }])),
+      });
+      const withGraphics = (document: EditorDocument, graphics: ReturnType<typeof graphic>[]): EditorDocument =>
+        ({ ...document, studioEdits: { ...document.studioEdits, motionGraphics: graphics as never } });
+      // `g` + field `x:y` and `g:x` + field `y` would join to the same key.
+      const held = withGraphics(baseDocument(), [graphic("g", { "x:y": VISUAL_ASSET_ID })]);
+      expect(introducedUploadSelection(held, withGraphics(held, [graphic("g", { "x:y": VISUAL_ASSET_ID }), graphic("g:x", { y: VISUAL_ASSET_ID })]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+      // The same asset in two fields of one graphic counts too, and a duplicate graphic id does not hide it.
+      expect(introducedUploadSelection(held, withGraphics(held, [graphic("g", { "x:y": VISUAL_ASSET_ID }), graphic("g", { "x:y": VISUAL_ASSET_ID })]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+    });
+
+    test("a duplicate Scene id or B-roll id cannot hide a second use of a held asset", () => {
+      const current = withScenes(baseDocument(), [imageScene(SCENE_ID)]);
+      expect(introducedUploadSelection(current, withScenes(current, [imageScene(SCENE_ID), imageScene(SCENE_ID)]))).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+      const broll = (assetId: string) => ({ id: BROLL_ID, asset: { kind: "visual_asset" as const, id: assetId, fingerprint: "a".repeat(64) }, startSec: 4, endSec: 6, fit: "cover" as const });
+      const held = { ...current, studioEdits: { ...current.studioEdits, visualBroll: [broll(VISUAL_ASSET_ID)] } };
+      expect(introducedUploadSelection(held, { ...held, studioEdits: { ...held.studioEdits, visualBroll: [broll(VISUAL_ASSET_ID), broll(VISUAL_ASSET_ID)] } })).toEqual({ assetIds: [VISUAL_ASSET_ID], fontCount: 0 });
+    });
+
+    test("moving an upload from one slot to another keeps every count, so it is not new", () => {
+      const current = withScenes(baseDocument(), [imageScene(SCENE_ID)]);
+      expect(introducedUploadSelection(current, withScenes(current, [imageScene(SECOND_SCENE_ID)]))).toEqual({ assetIds: [], fontCount: 0 });
+    });
+
+    test("a reset stays exempt", () => {
+      const current = withScenes(baseDocument(), [imageScene(SCENE_ID)]);
+      const duplicated = withBroll(withScenes(current, [imageScene(SCENE_ID), imageScene(SECOND_SCENE_ID)]), [broll(BROLL_ID, VISUAL_ASSET_ID)]);
+      expect(introducedUploadSelection(current, duplicated, "reset")).toEqual({ assetIds: [], fontCount: 0 });
+    });
+  });
+
+  describe("fonts named outside Scenes: the caption font and Text Layers (a title is one)", () => {
+    const FONT = { kind: "brand_font" as const, id: FONT_ID, fingerprint: "b".repeat(64) };
+    const OTHER = { kind: "brand_font" as const, id: "40000000-0000-4000-8000-000000000002", fingerprint: "c".repeat(64) };
+    const withCaptionFont = (document: EditorDocument, fontAsset: typeof FONT | null): EditorDocument =>
+      ({ ...document, captionPreset: { ...document.captionPreset, fontAsset } });
+    const layer = (id: string, fontAsset: typeof FONT | null, role: "body" | "title" = "body") =>
+      studioTextLayerSchema.parse({ id, role, text: "Hello", style: { fontAsset } });
+    const withLayers = (document: EditorDocument, textLayers: ReturnType<typeof layer>[]): EditorDocument =>
+      ({ ...document, studioEdits: { ...document.studioEdits, textLayers } });
+
+    test("a newly set caption font is a selection; keeping it, or clearing it, is not", () => {
+      const current = baseDocument();
+      expect(introducedUploadSelection(current, withCaptionFont(current, FONT))).toEqual({ assetIds: [], fontCount: 1 });
+      const held = withCaptionFont(current, FONT);
+      expect(introducedUploadSelection(held, withCaptionFont(held, FONT))).toEqual({ assetIds: [], fontCount: 0 });
+      expect(introducedUploadSelection(held, withCaptionFont(held, null))).toEqual({ assetIds: [], fontCount: 0 });
+      expect(introducedUploadSelection(held, withCaptionFont(held, OTHER))).toEqual({ assetIds: [], fontCount: 1 });
+    });
+
+    test("a new or restyled Text Layer, and a title, that names a font is a selection; an unchanged one is not", () => {
+      const current = baseDocument();
+      expect(introducedUploadSelection(current, withLayers(current, [layer("a", FONT), layer("t", FONT, "title"), layer("plain", null)]))).toEqual({ assetIds: [], fontCount: 1 });
+      const held = withLayers(current, [layer("a", FONT)]);
+      expect(introducedUploadSelection(held, withLayers(held, [{ ...layer("a", FONT), text: "Moved on" }]))).toEqual({ assetIds: [], fontCount: 0 });
+      // The same font on another layer is a new selection; so is another font on the same layer.
+      expect(introducedUploadSelection(held, withLayers(held, [layer("a", FONT), layer("b", FONT)]))).toEqual({ assetIds: [], fontCount: 1 });
+      expect(introducedUploadSelection(held, withLayers(held, [layer("a", OTHER)]))).toEqual({ assetIds: [], fontCount: 1 });
+    });
+
+    test("duplicate Text Layer ids cannot hide a second layer reusing a held font", () => {
+      const held = withLayers(baseDocument(), [layer("a", FONT)]);
+      expect(introducedUploadSelection(held, withLayers(held, [layer("a", FONT), layer("a", FONT)]))).toEqual({ assetIds: [], fontCount: 1 });
+      // Two duplicate-id layers that were already there are not new.
+      const duplicated = withLayers(baseDocument(), [layer("a", FONT), layer("a", FONT)]);
+      expect(introducedUploadSelection(duplicated, withLayers(duplicated, [layer("a", FONT), layer("a", FONT)]))).toEqual({ assetIds: [], fontCount: 0 });
+    });
+
+    test("a font reused by the caption and a layer counts for each use; moving it between them does not", () => {
+      const held = withCaptionFont(baseDocument(), FONT);
+      expect(introducedUploadSelection(held, withLayers(held, [layer("a", FONT)]))).toEqual({ assetIds: [], fontCount: 1 });
+      expect(introducedUploadSelection(held, withLayers(withCaptionFont(held, null), [layer("a", FONT)]))).toEqual({ assetIds: [], fontCount: 0 });
+    });
+
+    test("a Scene font counts with the caption and layer uses of the same font", () => {
+      const held = withCaptionFont(baseDocument(), FONT);
+      expect(introducedUploadSelection(held, withScenes(held, [fontScene()]))).toEqual({ assetIds: [], fontCount: 1 });
+    });
+
+    test("a reset selects nothing here either", () => {
+      const current = baseDocument();
+      expect(introducedUploadSelection(current, withCaptionFont(withLayers(current, [layer("a", FONT)]), FONT), "reset")).toEqual({ assetIds: [], fontCount: 0 });
+    });
   });
 });

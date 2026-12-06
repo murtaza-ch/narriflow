@@ -65,6 +65,8 @@ export interface PlanLimits {
   brandProfiles: number;
   /** Active custom (non built-in) Brand Templates in the owner scope. */
   brandTemplates: number;
+  /** Live uploaded fonts in the brand owner's library; `null` is unlimited. */
+  brandFonts: number | null;
   /** Live uploaded Music/SFX files in the Workspace. Curated library tracks are free. */
   audioAssets: number;
   /** Usable connected social destinations in the Workspace. */
@@ -102,7 +104,6 @@ const CREATOR_FEATURES: Record<PlanFeature, boolean> = {
   "export.noWatermark": true,
   "brand.profiles": true,
   "brand.customTemplates": true,
-  "brand.customFonts": true,
   "brand.scenes": true,
   "editor.censoring": true,
   "editor.motion": true,
@@ -115,6 +116,8 @@ const CREATOR_FEATURES: Record<PlanFeature, boolean> = {
 
 const PRO_FEATURES: Record<PlanFeature, boolean> = {
   ...CREATOR_FEATURES,
+  // The upload entitlement: custom fonts, logos, and uploaded images and video.
+  "brand.customFonts": true,
   "export.bundles": true,
   "export.timelines": true,
   "integrations.api": true,
@@ -152,6 +155,7 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: 72,
       brandProfiles: 0,
       brandTemplates: 0,
+      brandFonts: 0,
       audioAssets: 0,
       socialDestinations: 0,
       autopilotRules: 0,
@@ -174,6 +178,7 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: null,
       brandProfiles: 1,
       brandTemplates: 3,
+      brandFonts: 0,
       audioAssets: 10,
       socialDestinations: 3,
       autopilotRules: 0,
@@ -194,8 +199,9 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       processingCapacity: 10,
       renderQueueWeight: 3,
       projectRetentionHours: null,
-      brandProfiles: 4,
+      brandProfiles: 2,
       brandTemplates: 10,
+      brandFonts: 2,
       audioAssets: 30,
       socialDestinations: 6,
       autopilotRules: 3,
@@ -218,6 +224,7 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: null,
       brandProfiles: 10,
       brandTemplates: 30,
+      brandFonts: null,
       audioAssets: 100,
       socialDestinations: 20,
       autopilotRules: 10,
@@ -269,7 +276,7 @@ export const PLAN_FEATURE_LABELS: Readonly<Record<PlanFeature, string>> = {
   "integrations.mcp": "MCP integrations",
   "brand.profiles": "Brand Profiles",
   "brand.customTemplates": "Custom Brand Templates",
-  "brand.customFonts": "Custom fonts",
+  "brand.customFonts": "Custom fonts and uploads",
   "brand.scenes": "Scenes",
   "brand.defaultScenes": "Default intros and outros",
   "brand.governance": "Brand approval rules",
@@ -375,7 +382,7 @@ function significantWords(line: string): string[] {
 
 /**
  * The line an upgrade prompt leads with: what `tier` adds for the limit or
- * feature that stopped the user. Limits read "Up to 4 Brand Profiles";
+ * feature that stopped the user. Limits read "Up to 2 Brand Profiles";
  * features use the plan's own highlight line ("REST API and MCP").
  */
 export function planUpgradeHighlight(tier: PricingTier, gate: PlanFeature | PlanCountLimit): string {
@@ -552,7 +559,7 @@ export function planHighlights(tier: PricingTier): string[] {
         credits,
         sourceLength,
         "1080p exports, no watermark",
-        `${plural(limits.brandProfiles, "Brand Profile")}, ${plural(limits.brandTemplates, "custom template")}, custom fonts`,
+        `${plural(limits.brandProfiles, "Brand Profile")}, ${plural(limits.brandTemplates, "custom template")}`,
         "Motion, scenes, and auto censor",
         `Publish and schedule to ${plural(limits.socialDestinations, "social account")}`,
         "Blog, X, LinkedIn, and show-notes repurposing",
@@ -563,6 +570,7 @@ export function planHighlights(tier: PricingTier): string[] {
         credits,
         sourceLength,
         "Everything in Creator",
+        `${plural(limits.brandFonts ?? 0, "custom font")}, logo, image and video uploads`,
         "REST API and MCP",
         `Autopilot: ${plural(limits.autopilotRules, "active rule")}`,
         `${limits.dubs.perMonth} voice-over dubs / month`,
@@ -574,6 +582,7 @@ export function planHighlights(tier: PricingTier): string[] {
       return [
         credits,
         "Everything in Pro",
+        "Unlimited custom fonts",
         "Team members: Admins and Editors billed per seat, Viewers free",
         "Shared brand assets with approval rules and default intros/outros",
         "Client review rooms",
@@ -661,7 +670,8 @@ export function planComparison(): PlanComparisonGroup[] {
       rows: [
         { label: "Brand Profiles", values: perTier((plan) => countOrNo(plan.limits.brandProfiles)) },
         { label: "Custom Brand Templates", values: perTier((plan) => countOrNo(plan.limits.brandTemplates)) },
-        { label: "Custom fonts and uploaded assets", values: feature("brand.customFonts") },
+        { label: "Logo, image and video uploads", values: feature("brand.customFonts") },
+        { label: "Custom fonts", values: perTier((plan) => (plan.limits.brandFonts === null ? "Unlimited" : countOrNo(plan.limits.brandFonts))) },
         { label: "Uploaded audio files", values: perTier((plan) => countOrNo(plan.limits.audioAssets)) },
         { label: "Approval rules, default intros/outros", values: feature("brand.governance") },
       ],

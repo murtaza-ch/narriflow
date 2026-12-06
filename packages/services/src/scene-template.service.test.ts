@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createDatabaseScope, withDatabaseScope } from "@narriflow/db/client";
 import type { BrandActorScope } from "./brand-ownership";
-import { assertDefinitionAsset, sceneTemplateService } from "./scene-template.service";
+import { assertDefinitionAsset, assertDefinitionUploadAllowed, sceneTemplateService } from "./scene-template.service";
 
 const WORKSPACE = "00000000-0000-4000-8000-0000000000a1", PROFILE = "00000000-0000-4000-8000-0000000000b1";
 const TEMPLATE = "00000000-0000-4000-8000-0000000000c1", ASSET = "00000000-0000-4000-8000-0000000000d1";
@@ -20,14 +20,29 @@ function videoDefinition(sourceStartSec: number, sourceEndSec: number) {
   } as const;
 }
 
-function fakeDatabase(asset: { durationSec: number | null }) {
+function fakeDatabase(
+  asset: { durationSec: number | null },
+  options: { kits?: Array<{ id: string; editedAt: Date }>; provenance?: string; defaultId?: string | null } = {},
+) {
   const writes: string[] = [];
+  const kits = options.kits ?? [{ id: PROFILE, editedAt: new Date(0) }];
+  const provenance = options.provenance ?? "uploaded";
+  const defaultId = "defaultId" in options ? options.defaultId! : PROFILE;
   const template = { id: TEMPLATE, profileId: PROFILE, role: "intro", name: "Intro", revision: 1, fingerprint: "1".repeat(64),
     definition: videoDefinition(0, 1), deletedAt: null, profile: { defaultIntroSceneTemplateId: null, defaultOutroSceneTemplateId: null } };
   const client = {
     $transaction: async (operation: (tx: unknown) => Promise<unknown>) => operation(client),
-    brandProfile: { findFirst: async () => ({ id: PROFILE }), update: async () => { writes.push("profile"); } },
-    visualAsset: { findFirst: async () => ({ fingerprint: "e".repeat(64), kind: "video", durationSec: asset.durationSec }) },
+    // The kit check: the owner lock, the owner's live kits and default, and the one editedAt write.
+    $queryRaw: async () => [],
+    workspace: { findUnique: async () => ({ defaultBrandProfileId: defaultId }) },
+    user: { findUnique: async () => ({ defaultBrandProfileId: defaultId }) },
+    brandProfile: {
+      findFirst: async () => ({ id: PROFILE }),
+      findMany: async () => kits,
+      update: async () => { writes.push("profile"); },
+      updateMany: async () => { writes.push("edited"); return { count: 1 }; },
+    },
+    visualAsset: { findFirst: async () => ({ fingerprint: "e".repeat(64), kind: "video", durationSec: asset.durationSec, provenance }) },
     brandFont: { findFirst: async () => null },
     sceneTemplate: {
       findFirst: async () => template,
@@ -73,5 +88,92 @@ describe("a video Scene Template range must lie within its stored asset", () => 
     const { run } = fakeDatabase({ durationSec: 0.5 });
     const code = await run(() => refusal(sceneTemplateService.freezeForInsertion(scope, PROFILE, TEMPLATE, { id: crypto.randomUUID(), anchorSec: 0 })));
     expect(code).toBe("scene_template_asset_range_invalid");
+  });
+});
+
+const textDefinition = (fontAsset?: { kind: "brand_font"; id: string; fingerprint: string }) => ({
+  schemaVersion: 1, durationSec: 3,
+  content: { kind: "text", text: "Hello", fontFamily: "Acme", ...(fontAsset ? { fontAsset } : {}), color: "#ffffff", backgroundColor: "#000000", align: "center", sizePct: 8 },
+  motion: { entrance: "none", exit: "none" },
+}) as never;
+
+describe("uploads in a Scene Template need the upload entitlement", () => {
+  const creator: BrandActorScope = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
+  const pro: BrandActorScope = { ...scope, pricingTier: "pro", isPersonalWorkspace: true };
+
+  test("an uploaded image or video, or a custom font, is a new selection a Creator cannot make", async () => {
+    const uploaded = fakeDatabase({ durationSec: 2 }).client;
+    await expect(refusal(assertDefinitionUploadAllowed(uploaded as never, creator, videoDefinition(0, 1) as never))).resolves.toBe("plan_feature_required");
+    await expect(refusal(assertDefinitionUploadAllowed(uploaded as never, creator, textDefinition({ kind: "brand_font", id: ASSET, fingerprint: "f".repeat(64) })))).resolves.toBe("plan_feature_required");
+  });
+
+  test("built-in text, generated media, and a plan with uploads all pass", async () => {
+    const uploaded = fakeDatabase({ durationSec: 2 }).client;
+    const generated = fakeDatabase({ durationSec: 2 }, { provenance: "generated" }).client;
+    expect(await refusal(assertDefinitionUploadAllowed(uploaded as never, creator, textDefinition()))).toBeNull();
+    expect(await refusal(assertDefinitionUploadAllowed(generated as never, creator, videoDefinition(0, 1) as never))).toBeNull();
+    expect(await refusal(assertDefinitionUploadAllowed(uploaded as never, pro, videoDefinition(0, 1) as never))).toBeNull();
+  });
+
+  test("create refuses an uploaded asset on a Creator and writes nothing; a generated one is created", async () => {
+    const refused = fakeDatabase({ durationSec: 2 });
+    const code = await refused.run(() => refusal(sceneTemplateService.create(creator, PROFILE, { name: "Intro", role: "intro", definition: videoDefinition(0, 1) })));
+    expect(code).toBe("plan_feature_required");
+    expect(refused.writes).toEqual([]);
+    const generated = fakeDatabase({ durationSec: 2 }, { provenance: "generated" });
+    expect(await generated.run(() => refusal(sceneTemplateService.create(creator, PROFILE, { name: "Intro", role: "intro", definition: videoDefinition(0, 1) })))).toBeNull();
+    expect(generated.writes).toEqual(["create", "edited"]);
+  });
+
+  test("inserting a template whose asset is an upload is a new selection too", async () => {
+    const { run } = fakeDatabase({ durationSec: 2 });
+    expect(await run(() => refusal(sceneTemplateService.freezeForInsertion(creator, PROFILE, TEMPLATE, { id: crypto.randomUUID(), anchorSec: 0 })))).toBe("plan_feature_required");
+    expect(await run(() => refusal(sceneTemplateService.freezeForInsertion(pro, PROFILE, TEMPLATE, { id: crypto.randomUUID(), anchorSec: 0 })))).toBeNull();
+  });
+
+  test("an update that keeps its upload stays allowed; one that swaps it for another upload does not", async () => {
+    const keep = fakeDatabase({ durationSec: 2 });
+    expect(await keep.run(() => refusal(sceneTemplateService.update(creator, PROFILE, TEMPLATE, { expectedRevision: 1, name: "Renamed" })))).toBeNull();
+    expect(keep.writes).toEqual(["update", "edited"]);
+    const swap = fakeDatabase({ durationSec: 2 });
+    const other = { ...videoDefinition(0, 1), content: { ...videoDefinition(0, 1).content, asset: { kind: "visual_asset", id: ASSET, fingerprint: "a".repeat(64) } } };
+    swap.client.visualAsset.findFirst = async () => ({ fingerprint: "a".repeat(64), kind: "video", durationSec: 2, provenance: "uploaded" }) as never;
+    expect(await swap.run(() => refusal(sceneTemplateService.update(creator, PROFILE, TEMPLATE, { expectedRevision: 1, definition: other })))).toBe("plan_feature_required");
+    expect(swap.writes).toEqual([]);
+  });
+});
+
+describe("a scene in a locked kit", () => {
+  // A Pro-sized plan (2 kits) with three: PROFILE is the oldest and not the default.
+  const pro: BrandActorScope = { ...scope, pricingTier: "pro", isPersonalWorkspace: true };
+  const kits = [{ id: PROFILE, editedAt: new Date(1) }, { id: "other-1", editedAt: new Date(3) }, { id: "other-2", editedAt: new Date(2) }];
+  const generated = { kits, provenance: "generated", defaultId: null };
+
+  test("create and a non-cleanup update are refused before any write", async () => {
+    const created = fakeDatabase({ durationSec: 2 }, generated);
+    expect(await created.run(() => refusal(sceneTemplateService.create(pro, PROFILE, { name: "Intro", role: "intro", definition: videoDefinition(0, 1) })))).toBe("brand_kit_locked");
+    expect(created.writes).toEqual([]);
+    const updated = fakeDatabase({ durationSec: 2 }, generated);
+    expect(await updated.run(() => refusal(sceneTemplateService.update(pro, PROFILE, TEMPLATE, { expectedRevision: 1, name: "Renamed" })))).toBe("brand_kit_locked");
+    expect(updated.writes).toEqual([]);
+  });
+
+  test("clearing a default is cleanup and never writes editedAt; deleting stays open", async () => {
+    const cleared = fakeDatabase({ durationSec: 2 }, generated);
+    expect(await cleared.run(() => refusal(sceneTemplateService.update(pro, PROFILE, TEMPLATE, { expectedRevision: 1, makeDefault: false })))).toBeNull();
+    expect(cleared.writes).toEqual(["update"]);
+    const deleted = fakeDatabase({ durationSec: 2 }, generated);
+    deleted.client.sceneTemplate.updateMany = async () => { deleted.writes.push("delete"); return { count: 1 }; };
+    (deleted.client as unknown as { $transaction: unknown }).$transaction = async (operation: (tx: unknown) => Promise<unknown>) => operation(deleted.client);
+    deleted.client.$queryRaw = async () => { deleted.writes.push("lock owner"); return []; };
+    expect(await deleted.run(() => refusal(sceneTemplateService.softDelete(pro, PROFILE, TEMPLATE, { expectedRevision: 1 })))).toBeNull();
+    // The owner lock comes before any row, like every kit writer; cleanup writes no editedAt.
+    expect(deleted.writes).toEqual(["lock owner", "delete"]);
+  });
+
+  test("the kit that is the default takes the edit and becomes the most recent", async () => {
+    const asDefault = fakeDatabase({ durationSec: 2 }, { ...generated, defaultId: PROFILE });
+    expect(await asDefault.run(() => refusal(sceneTemplateService.update(pro, PROFILE, TEMPLATE, { expectedRevision: 1, name: "Renamed" })))).toBeNull();
+    expect(asDefault.writes).toEqual(["update", "edited"]);
   });
 });

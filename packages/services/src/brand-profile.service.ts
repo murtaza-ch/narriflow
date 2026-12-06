@@ -33,6 +33,8 @@ import {
   assertBrandManageAllowed,
   assertBrandMutationAllowed,
   assertBrandMutationAllowedWithAnalytics,
+  assertBrandUploadsAllowed,
+  brandUploadsAllowed,
   brandOwnerPendingPath,
   brandOwnerStoragePrefix,
   PENDING_UPLOADS_PREFIX,
@@ -44,6 +46,7 @@ import {
   type BrandActorScope,
 } from "./brand-ownership";
 import { requirePlanFeature, requireWithinPlanLimit } from "./plan-features";
+import { assertKitsEditable, markKitsEdited, readEditableKitIds } from "./brand-kit-eligibility";
 import type { IntegrationMutation } from "./operation-receipt";
 import { getOperationReceiptExecutor } from "./operation-receipt-runtime";
 import { workspaceService } from "./workspace.service";
@@ -340,6 +343,8 @@ async function attachBrandLogo(
   storage: BrandLogoStorage,
 ): Promise<BrandLogo | null> {
   if (!next || next.storageKey === current?.storageKey) return next;
+  // A new logo is an upload: it needs the upload entitlement. Keeping the one already on the kit never does.
+  assertBrandUploadsAllowed(scope);
   if (brandLogoKeyKind(scope, next.storageKey) !== "upload") throw new BrandProfileMembershipError();
   const object = await storage.head(next.storageKey);
   const type = brandLogoContentTypeSchema.safeParse(object?.contentType?.split(";")[0]?.trim().toLowerCase());
@@ -409,7 +414,7 @@ async function safeAccessUrl(key: string) {
 }
 
 /** `signAccess: false` leaves the access URLs null: a stored snapshot never keeps an expiring grant. */
-async function toAggregate(profile: ProfileAggregate, options: { signAccess?: boolean } = {}) {
+async function toAggregate(profile: ProfileAggregate, options: { signAccess?: boolean; editable: boolean }) {
   const signAccess = options.signAccess ?? true;
   const accessUrlOf = (key: string) => (signAccess ? safeAccessUrl(key) : Promise.resolve(null));
   const identity = brandVisualIdentitySchema.parse(profile.visualIdentity);
@@ -418,6 +423,8 @@ async function toAggregate(profile: ProfileAggregate, options: { signAccess?: bo
     name: profile.name,
     slug: profile.slug,
     revision: profile.revision,
+    /** Whether the plan lets this kit be edited now. A locked kit can still be applied, made the default or deleted. */
+    editable: options.editable,
     identity,
     /** A short-lived link to the profile's logo; null without one, or while its object is unreachable. */
     logoUrl: identity.logo ? await accessUrlOf(identity.logo.storageKey) : null,
@@ -536,7 +543,8 @@ export class BrandProfileService {
       take: parsed.limit,
       ...(parsed.cursor ? { cursor: { id: parsed.cursor }, skip: 1 } : {}),
     });
-    return Promise.all(rows.map((row) => toAggregate(row)));
+    const editable = await readEditableKitIds(prisma, scope);
+    return Promise.all(rows.map((row) => toAggregate(row, { editable: editable.has(row.id) })));
   }
 
   /**
@@ -635,7 +643,7 @@ export class BrandProfileService {
     const prisma = this.requirePrisma();
     const profile = await prisma.brandProfile.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, include: profileInclude });
     if (!profile) throw new BrandProfileNotFoundError();
-    return toAggregate(profile);
+    return toAggregate(profile, { editable: (await readEditableKitIds(prisma, scope)).has(profile.id) });
   }
 
   /**
@@ -724,13 +732,14 @@ export class BrandProfileService {
         mutate: async (tx) => {
           const profile = await createIn(tx);
           const created = await tx.brandProfile.findFirstOrThrow({ where: { id: profile.id }, include: profileInclude });
-          return { resourceType: "brand_profile", resourceId: profile.id, value: await toAggregate(created, { signAccess: false }) };
+          return { resourceType: "brand_profile", resourceId: profile.id, value: await toAggregate(created, { signAccess: false, editable: true }) };
         },
       });
       createdId = accepted.value.id;
       replayed = accepted.replayed;
       if (replayed) mutation.onReplay?.();
-      aggregate = await withFreshAccess(accepted.value);
+      // A stored creation snapshot was editable when made; the plan and the other kits may have moved since.
+      aggregate = { ...(await withFreshAccess(accepted.value)), editable: (await readEditableKitIds(requirePrisma(), scope)).has(createdId) };
     } else {
       createdId = (await prisma.$transaction(createIn)).id;
       aggregate = await this.get(scope, createdId);
@@ -765,7 +774,8 @@ export class BrandProfileService {
     });
     if (!current) throw new BrandProfileNotFoundError();
     const currentIdentity = brandVisualIdentitySchema.parse(current.visualIdentity);
-    if (mayOnlyClear && parsed.identity && !identityOnlyClearsLogo(currentIdentity, parsed.identity)) {
+    const clearsOnly = mayOnlyClear && (!parsed.identity || identityOnlyClearsLogo(currentIdentity, parsed.identity));
+    if (mayOnlyClear && !clearsOnly) {
       await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     }
     assertApprovalRuleAllowed(scope, parsed.approvalRule, current.approvalRule);
@@ -796,7 +806,14 @@ export class BrandProfileService {
     }
     // The revision guard makes this the one writer of the identity: a PATCH
     // built on a stale read (another logo, say) is refused, never merged.
-    const result = await prisma.brandProfile.updateMany({ where: { id, revision: parsed.revision, ...brandOwnerWhere(scope), deletedAt: null }, data });
+    // Cleanup stays open on a locked kit. Any other edit passes the kit check first, under the owner
+    // lock, and only a committed edit makes the kit the most recently edited.
+    const result = await prisma.$transaction(async (tx) => {
+      const kitIds = clearsOnly ? [] : await assertKitsEditable(tx, scope, [id]);
+      const written = await tx.brandProfile.updateMany({ where: { id, revision: parsed.revision, ...brandOwnerWhere(scope), deletedAt: null }, data });
+      if (written.count === 1) await markKitsEdited(tx, kitIds);
+      return written;
+    });
     if (result.count === 0) {
       const exists = await prisma.brandProfile.count({ where: { id, ...brandOwnerWhere(scope), deletedAt: null } });
       if (!exists) throw new BrandProfileNotFoundError();
@@ -815,7 +832,11 @@ export class BrandProfileService {
       input.kind === "font" ? "font" : "profile",
     );
     const prisma = this.requirePrisma();
+    // Removing a member is cleanup: it never checks the kit and never makes it the most recent.
+    const isEdit = parsed.kind === "asset" || !parsed.remove;
     const write = async (tx: Prisma.TransactionClient) => {
+      // The owner lock and the kit check come before any kit row.
+      const kitIds = isEdit ? await assertKitsEditable(tx, scope, [profileId]) : [];
       // A look is locked before the profile, in the order its delete takes them.
       if (parsed.kind === "template" && !parsed.remove) await shareLockLiveTemplate(tx, parsed.resourceId);
       await lockProfileForMembershipWrite(tx, scope, profileId);
@@ -843,9 +864,14 @@ export class BrandProfileService {
         // or makes the delete wait until this membership is committed.
         const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "VisualAsset" WHERE "id" = ${parsed.resourceId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
         const resource = live.length === 1
-          ? await tx.visualAsset.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true } })
+          ? await tx.visualAsset.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true, provenance: true } })
           : null;
         if (!resource) throw new BrandProfileMembershipError();
+        // Newly attaching an upload needs the upload entitlement; an attachment that exists keeps working.
+        if (resource.provenance === "uploaded" && !brandUploadsAllowed(scope)) {
+          const attached = await tx.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId, assetId: resource.id } }, select: { id: true } });
+          if (!attached) assertBrandUploadsAllowed(scope);
+        }
         await tx.brandProfileAsset.upsert({ where: { profileId_assetId: { profileId, assetId: resource.id } }, create: { profileId, assetId: resource.id, role: parsed.role, position: parsed.position }, update: { role: parsed.role, position: parsed.position } });
         await tx.generatedMediaJob.updateMany({
           where: { resultAssetId: resource.id, brandSavedAt: null },
@@ -874,6 +900,7 @@ export class BrandProfileService {
         const last = await tx.brandProfileAudio.aggregate({ where: { profileId }, _max: { position: true } });
         await tx.brandProfileAudio.upsert({ where: { profileId_audioId: { profileId, audioId: resource.id } }, create: { profileId, audioId: resource.id, position: (last._max.position ?? -1) + 1 }, update: {} });
       }
+      await markKitsEdited(tx, kitIds);
     };
     // An asset attach or font assignment runs at the library delete's isolation. If the
     // delete waited behind the share lock, its snapshot predates this membership;
@@ -894,6 +921,7 @@ export class BrandProfileService {
     await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     const prisma = this.requirePrisma();
     await prisma.$transaction(async (tx) => {
+      const kitIds = await assertKitsEditable(tx, scope, [profileId]);
       await lockProfileForMembershipWrite(tx, scope, profileId);
       const memberships = await tx.brandProfileAudio.findMany({
         where: { profileId },
@@ -906,6 +934,7 @@ export class BrandProfileService {
       for (const [position, membership] of order.entries()) {
         if (membership.position !== position) await tx.brandProfileAudio.update({ where: { id: membership.id }, data: { position } });
       }
+      await markKitsEdited(tx, kitIds);
     });
     return this.get(scope, profileId);
   }
@@ -913,11 +942,17 @@ export class BrandProfileService {
   async setDefault(scope: BrandActorScope, id: string) {
     await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
     const prisma = this.requirePrisma();
-    const profile = await prisma.brandProfile.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
-    if (!profile) throw new BrandProfileNotFoundError();
     const owner = resolveBrandOwner(scope);
-    if (owner.workspaceId) await prisma.workspace.update({ where: { id: owner.workspaceId }, data: { defaultBrandProfileId: id } });
-    else await prisma.user.update({ where: { id: owner.userId! }, data: { defaultBrandProfileId: id } });
+    // Any kit can become the default, locked or not, and the default is always editable: this is how
+    // an owner picks which kits stay editable. The owner lock keeps eligibility steady meanwhile.
+    await prisma.$transaction(async (tx) => {
+      await lockBrandOwner(tx, "brand-profiles", owner);
+      const profile = await tx.brandProfile.findFirst({ where: { id, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
+      if (!profile) throw new BrandProfileNotFoundError();
+      if (owner.workspaceId) await tx.workspace.update({ where: { id: owner.workspaceId }, data: { defaultBrandProfileId: id } });
+      else await tx.user.update({ where: { id: owner.userId! }, data: { defaultBrandProfileId: id } });
+      await markKitsEdited(tx, [id]);
+    });
   }
 
   /** What deleting these profiles would affect: the default for new projects
@@ -954,6 +989,11 @@ export class BrandProfileService {
     }
     const prisma = this.requirePrisma();
     await prisma.$transaction(async (tx) => {
+      // The owner lock comes before any kit row, as in every kit writer, so a delete and an edit queue.
+      await lockBrandOwner(tx, "brand-profiles", resolveBrandOwner(scope));
+      // The Workspace or user row that holds the default comes before the kit rows, as in a default switch.
+      await tx.user.updateMany({ where: { defaultBrandProfileId: id }, data: { defaultBrandProfileId: replacementId } });
+      await tx.workspace.updateMany({ where: { defaultBrandProfileId: id }, data: { defaultBrandProfileId: replacementId } });
       // Lock the profile and its replacement together, in id order. A delete of
       // the replacement running at the same time waits here, then sees this
       // move committed and carries it on; it can't strand a default or Recipe
@@ -966,8 +1006,6 @@ export class BrandProfileService {
         const replacement = await tx.brandProfile.findFirst({ where: { id: replacementId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
         if (!replacement) throw new BrandProfileMembershipError();
       }
-      await tx.user.updateMany({ where: { defaultBrandProfileId: id }, data: { defaultBrandProfileId: replacementId } });
-      await tx.workspace.updateMany({ where: { defaultBrandProfileId: id }, data: { defaultBrandProfileId: replacementId } });
       await tx.brandProfile.update({ where: { id }, data: { deletedAt: new Date(), revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
       // Moving a Recipe's profile is a content edit, as in RecipeService.update.
       const recipes = await tx.recipe.findMany({ where: { brandProfileId: id, deletedAt: null }, select: { id: true } });
@@ -1072,7 +1110,7 @@ export class BrandProfileService {
   /** An upload link for a new logo, signed for an upload key. Create or PATCH
    * verifies the upload and stores an attached copy, never this key. */
   async presignLogoUpload(scope: BrandActorScope, input: PresignBrandLogoInput) {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
+    await assertBrandMutationAllowedWithAnalytics(scope, "brand.customFonts", "profile");
     const parsed = presignBrandLogoSchema.parse(input);
     if (!isR2Configured()) throw new BrandProfileStorageError();
     const key = brandLogoUploadKey(scope, parsed.contentType);

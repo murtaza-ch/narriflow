@@ -1314,6 +1314,65 @@ describe("The source transcript is read only for a boundary edit", () => {
   });
 });
 
+describe("Apply to all clips: the upload-selection check runs per changed clip", () => {
+  const font = { kind: "brand_font" as const, id: "40000000-0000-4000-8000-000000000001", fingerprint: "b".repeat(64) };
+  const withFont = { ...DEFAULT_CAPTION_PRESET, fontAsset: font };
+
+  function setup(refuse: boolean, clips: ReturnType<typeof stored>[]) {
+    const store = createInMemoryClipEditorDocumentStore(clips);
+    const checks: Array<{ intentKind: string | undefined; hadFont: boolean; hasFont: boolean }> = [];
+    const persistence = createClipEditorDocumentPersistence({
+      authorize: async () => BUSINESS,
+      store,
+      async assertIntroducedReferences(_scope, current, next, intentKind) {
+        checks.push({ intentKind, hadFont: Boolean(current.captionPreset.fontAsset), hasFont: Boolean(next.captionPreset.fontAsset) });
+        if (refuse && next.captionPreset.fontAsset && !current.captionPreset.fontAsset) throw new Error("plan_feature_required");
+      },
+    });
+    return { store, persistence, checks, scope: { ...actorScope(clips[0]!), projectId: "project-1" } };
+  }
+
+  test("a font the plan does not allow is refused for the whole selection before anything is written", async () => {
+    const clips = [stored({ clipId: "a" }), stored({ clipId: "b" })];
+    const { store, persistence, checks, scope } = setup(true, clips);
+    await expect(persistence.mutateProjectSelection({ ...scope, intent: { kind: "set_caption_preset", captionPreset: withFont } })).rejects.toThrow("plan_feature_required");
+    expect(checks.length).toBeGreaterThan(0);
+    expect(checks.every((check) => check.intentKind === "set_caption_preset" && check.hasFont && !check.hadFont)).toBe(true);
+    expect(store.inspect("a")!.writeCount).toBe(0);
+    expect(store.inspect("b")!.writeCount).toBe(0);
+  });
+
+  test("an allowed selection is checked once per changed clip and written; an unchanged clip is not checked", async () => {
+    const unchanged = stored({ clipId: "b", document: document({ captionPreset: withFont }) });
+    const clips = [stored({ clipId: "a" }), unchanged, stored({ clipId: "c" })];
+    const { store, persistence, checks, scope } = setup(false, clips);
+    const result = await persistence.mutateProjectSelection({ ...scope, intent: { kind: "set_caption_preset", captionPreset: withFont } });
+    expect(result).toMatchObject({ updated: 2 });
+    expect(checks).toHaveLength(2);
+    expect(store.inspect("a")!.writeCount).toBe(1);
+    expect(store.inspect("b")!.writeCount).toBe(0);
+  });
+
+  test("a project-wide title that names an uploaded font is checked too", async () => {
+    const clips = [stored({ clipId: "a" })];
+    const store = createInMemoryClipEditorDocumentStore(clips);
+    const seen: number[] = [];
+    const persistence = createClipEditorDocumentPersistence({
+      authorize: async () => BUSINESS,
+      store,
+      async assertIntroducedReferences(_scope, current, next) {
+        seen.push(next.studioEdits.textLayers.filter((layer) => layer.style.fontAsset).length - current.studioEdits.textLayers.filter((layer) => layer.style.fontAsset).length);
+        throw new Error("plan_feature_required");
+      },
+    });
+    const style = { ...DEFAULT_TITLE_STYLE, fontAsset: font };
+    await expect(persistence.mutateProjectSelection({ ...actorScope(clips[0]!), projectId: "project-1",
+      intent: { kind: "patch_studio_edits", patches: [{ title: { style, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }] } })).rejects.toThrow("plan_feature_required");
+    expect(seen).toEqual([1]);
+    expect(store.inspect("a")!.writeCount).toBe(0);
+  });
+});
+
 describe("Apply to all clips: an unreadable clip", () => {
   // A window that ends before it starts fails canonicalization, as a corrupt stored row does.
   const corrupt = () => stored({ clipId: "b-corrupt", document: { ...document(), clipEndSec: 5 } });

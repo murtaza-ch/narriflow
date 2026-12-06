@@ -188,7 +188,7 @@ describe("upgradePromptFromFailure", () => {
           max: 1,
         },
       }),
-    ).toMatchObject({ tier: "pro", highlight: "Up to 4 Brand Profiles" });
+    ).toMatchObject({ tier: "pro", highlight: "Up to 2 Brand Profiles" });
   });
 
   test("offers the next tier for a full audio library and a spent monthly content allowance", () => {
