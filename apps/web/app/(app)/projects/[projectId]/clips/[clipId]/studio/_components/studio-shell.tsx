@@ -2357,11 +2357,18 @@ export function StudioShell({
       e.preventDefault();
       e.stopPropagation();
     }
+    // A Space held while the window lost focus never sends its key up here; forget it, or the next
+    // Space key up (on a dialog button, say) would be swallowed.
+    function onBlur() {
+      spaceTaken = false;
+    }
     window.addEventListener("keydown", onSpaceDown, { capture: true });
     window.addEventListener("keyup", onSpaceUp, { capture: true });
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onSpaceDown, { capture: true });
       window.removeEventListener("keyup", onSpaceUp, { capture: true });
+      window.removeEventListener("blur", onBlur);
     };
   }, [togglePlay]);
 

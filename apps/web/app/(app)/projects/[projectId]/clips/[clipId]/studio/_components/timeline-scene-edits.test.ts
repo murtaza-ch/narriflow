@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canWriteSceneBlock, nearestSceneDropSec, sceneDurationRange, sceneMoveAnchor } from "./timeline-scene-edits";
+import { canWriteSceneBlock, nearestSceneDropSec, sceneDropBoundaries, sceneDurationRange, sceneMoveAnchor } from "./timeline-scene-edits";
 
 const scene = { id: "a", anchorSec: 10, durationSec: 4 };
 
@@ -36,4 +36,17 @@ test("scene lengths and write rights follow the scene's kind", () => {
   expect(canWriteSceneBlock({ content: { kind: "image" }, templateSnapshot: null } as never, caps)).toBe(false);
   expect(sceneDurationRange({ kind: "video", sourceStartSec: 2, sourceEndSec: 9 } as never)).toEqual({ min: 0.1, max: 7 });
   expect(sceneDurationRange({ kind: "color" } as never)).toEqual({ min: 1, max: 30 });
+});
+
+test("a scene can land right after another whose edges are arbitrary floats", () => {
+  const a = { id: "a", anchorSec: 7.3334567, durationSec: 3 };
+  const b = { id: "b", anchorSec: 20, durationSec: 2 };
+  // A segment edge a hair from A's end is the same point; A's exact end is kept.
+  const boundaries = sceneDropBoundaries([a.anchorSec, a.anchorSec + a.durationSec, 20, 22], [0, 10.3333, 15, 30]);
+  expect(boundaries).toEqual([0, 7.3334567, 10.3334567, 15, 20, 22, 30]);
+  expect(nearestSceneDropSec(boundaries, [a, b], "b", 10.4)).toBe(10.3334567);
+  // Float sums: 1.1 + 2.2 is 3.3000000000000003, and 3.3 is still A's end, not inside it.
+  const c = { id: "c", anchorSec: 1.1, durationSec: 2.2 };
+  expect(nearestSceneDropSec([3.3], [c, b], "b", 3.3)).toBe(3.3);
+  expect(sceneMoveAnchor(c, 3.3)).toBeNull();
 });

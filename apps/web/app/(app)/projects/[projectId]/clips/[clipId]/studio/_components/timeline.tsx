@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useRef, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { memo, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { Box, Flex, Text, Slider, Popover, Portal, Stack, Tooltip } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
@@ -35,7 +35,7 @@ import {
   silenceLeadInSec,
 } from "@narriflow/validators";
 import type { EditedTimeMap, SceneBlock, SourceRange, TranscriptUtterance } from "@narriflow/validators";
-import { canWriteSceneBlock, nearestSceneDropSec, sceneDurationRange, sceneMoveAnchor } from "./timeline-scene-edits";
+import { canWriteSceneBlock, nearestSceneDropSec, sceneDropBoundaries as sceneDropBoundariesFrom, sceneDurationRange, sceneMoveAnchor } from "./timeline-scene-edits";
 import type { ClipPreviewPeaks } from "@narriflow/validators/clip-preview-peaks";
 import { useStudio } from "./studio-shell";
 import { REMOVE_SILENCE_DEFAULTS, silenceCuts } from "./cleanup-cuts";
@@ -1090,6 +1090,7 @@ interface ScrubHandlers {
   onPointerMove: (event: React.PointerEvent<HTMLElement>) => void;
   onPointerUp: (event: React.PointerEvent<HTMLElement>) => void;
   onPointerCancel: (event: React.PointerEvent<HTMLElement>) => void;
+  onLostPointerCapture: (event: React.PointerEvent<HTMLElement>) => void;
 }
 
 const TimelinePlayhead = memo(function TimelinePlayhead({
@@ -1164,8 +1165,8 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
         pointerEvents: "none",
         willChange: "transform",
       }}
-      // Above the trim handles, so the head is always the thing grabbed at the ruler.
-      zIndex={16}
+      // Above the trim frame and the dim layer, below the lane-icon rail (15) so it never crosses the icons.
+      zIndex={14}
     >
       {/* The head's hit area: grabbing it drags the playhead, as in OpusClip. */}
       <Box
@@ -1233,6 +1234,7 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
 // `commitTrim`.
 const TRIM_COMMIT_EPSILON_SEC = 0.05;
 const TRIM_GRIP_WIDTH = 14;
+const TRIM_DRAG_THRESHOLD_PX = 4;
 
 /** A ruler position as OpusClip writes it on a dragged edge: `01:04.0`; before 0:00 it is signed. */
 function formatEdgeTime(sec: number): string {
@@ -1250,7 +1252,8 @@ interface TrimDragState {
   grabEndSec: number;
   /** Live candidate for the side being dragged — the OTHER bound stays at
    *  its grab value. Updated on every pointermove, read once on pointerup. */
-  candidateSec: number;
+  candidateSec: number;  /** False until the pointer travels past the drag threshold: a click (or a wobble) on a grip trims nothing. */
+  moved: boolean;
 }
 
 /** Two short bars, the grip mark OpusClip draws inside a selected piece's ends. */
@@ -1272,6 +1275,8 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
   );
 
   const dragRef = useRef<TrimDragState | null>(null);
+  // Whether the last press on a grip became a drag, read by its click.
+  const gripDraggedRef = useRef(false);
   const transcriptRef = useRef<TrimTranscript | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const changeRef = useRef<HTMLDivElement>(null);
@@ -1336,16 +1341,20 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
         grabStartSec: clipStartSec,
         grabEndSec: clipEndSec,
         candidateSec: side === "start" ? clipStartSec : clipEndSec,
+        moved: false,
       };
-      paint(dragRef.current);
+      gripDraggedRef.current = false;
     },
-    [trimHandlesDisabled, clipInfo.projectId, clipStartSec, clipEndSec, reads, paint],
+    [trimHandlesDisabled, clipInfo.projectId, clipStartSec, clipEndSec, reads],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       const drag = dragRef.current;
       if (!drag) return;
+      if (!drag.moved && Math.abs(e.clientX - drag.startClientX) < TRIM_DRAG_THRESHOLD_PX) return;
+      drag.moved = true;
+      gripDraggedRef.current = true;
       const deltaSec = (e.clientX - drag.startClientX) / pxPerSec;
       const transcript = transcriptRef.current;
       const sourceCeilingSec = trimSourceCeilingSec(trimClip, transcript ? transcript.sourceDurationSec : Number.POSITIVE_INFINITY);
@@ -1364,7 +1373,7 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
     const drag = dragRef.current;
     dragRef.current = null;
     paint(null);
-    if (!drag) return;
+    if (!drag?.moved) return;
 
     const newStartSec = drag.side === "start" ? drag.candidateSec : drag.grabStartSec;
     const newEndSec = drag.side === "end" ? drag.candidateSec : drag.grabEndSec;
@@ -1460,15 +1469,19 @@ const ClipTrimFrame = memo(function ClipTrimFrame({ width, pxPerSec }: { width: 
           cursor: trimHandlesDisabled ? "default" : "ew-resize",
           opacity: trimHandlesDisabled ? 0.4 : 1,
         }}
-        _focusVisible={{ outline: "none" }}
+        borderRadius="6px"
+        _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "-2px" }}
         onKeyDown={handleKeyDown}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={cancelDrag}
         onLostPointerCapture={cancelDrag}
-        // The track's own click seeks; a grab of the grip is not a seek.
-        onClick={(event) => event.stopPropagation()}
+        // A drag of the grip is not a seek; a plain click on it seeks like the rest of the track.
+        onClick={(event) => {
+          if (gripDraggedRef.current) event.stopPropagation();
+          gripDraggedRef.current = false;
+        }}
       >
         <GripBars />
       </Flex>
@@ -1981,8 +1994,8 @@ export const TextLayerChip = memo(function TextLayerChip({
       outline="none"
       _focusVisible={{ boxShadow: "inset 0 0 0 1.5px var(--chakra-colors-studio-border-focus)" }}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        // The Studio's shortcuts listen on the window: Space here selects the layer, it does not play.
+        // Space plays from here like anywhere (the Studio takes it first); Enter selects the layer.
+        if (event.key !== "Enter") return;
         event.preventDefault();
         event.stopPropagation();
         chooseAndShow();
@@ -2235,14 +2248,12 @@ export function Timeline() {
     });
 	}, [baseEditedRangeToComposite, segments, clipStartSec, editedTimeMap, utterances]);
 
-  // Where a dragged scene may land: the clip's ends, segment edges and scene edges.
+  // Where a dragged scene may land: scene edges (exact), then the clip's ends and segment edges.
   const sceneDropBoundaries = useMemo(
-    () => [...new Set([
-      0,
-      safeDuration,
-      ...projectedSegments.flatMap((seg) => [seg.editedStartSec, seg.editedEndSec]),
-      ...sceneBlocks.flatMap((scene) => [scene.anchorSec, scene.anchorSec + scene.durationSec]),
-    ].map((sec) => Math.round(sec * 1000) / 1000))].sort((a, b) => a - b),
+    () => sceneDropBoundariesFrom(
+      sceneBlocks.flatMap((scene) => [scene.anchorSec, scene.anchorSec + scene.durationSec]),
+      [0, safeDuration, ...projectedSegments.flatMap((seg) => [seg.editedStartSec, seg.editedEndSec])],
+    ),
     [projectedSegments, safeDuration, sceneBlocks],
   );
 
@@ -2393,7 +2404,8 @@ export function Timeline() {
   );
 
   const zoomAnchorRef = useRef<{ time: number; viewportX: number } | null>(null);
-  useEffect(() => {
+  // Before paint, so a pinch step never shows a frame at the old scroll position.
+  useLayoutEffect(() => {
     const anchor = zoomAnchorRef.current;
     const strip = stripRef.current;
     if (anchor && strip) {
@@ -2406,9 +2418,11 @@ export function Timeline() {
     const strip = stripRef.current;
     if (!showTimeline || !strip) return;
     const wheel = (event: WheelEvent) => {
-      // Trackpad scrolling stays native. Browsers expose pinch as Ctrl-wheel.
-      if (!event.ctrlKey || (event.target instanceof Element && event.target.closest(".trimming, .dragging"))) return;
+      // Trackpad scrolling stays native. Browsers expose pinch as Ctrl-wheel; it never zooms the page.
+      if (!event.ctrlKey) return;
       event.preventDefault();
+      // Mid-drag the scale stays put, so the dragged edge keeps its place under the pointer.
+      if (event.target instanceof Element && event.target.closest(".trimming, .dragging")) return;
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientHeight : 1);
       const next = zoomForWheel(timelineZoom, delta);
       if (next === timelineZoom) return;
@@ -2480,11 +2494,17 @@ export function Timeline() {
       onPointerMove: (e) => {
         const scrub = scrubRef.current;
         if (!scrub || scrub.pointerId !== e.pointerId) return;
+        // The release was missed (the button let go in another app, or the strip was hidden mid-drag).
+        if (e.buttons === 0) {
+          cancelScrub(e);
+          return;
+        }
         scrub.clientX = e.clientX;
         if (scrub.frame === null) scrub.frame = requestAnimationFrame(flushScrub);
       },
       onPointerUp: endScrub,
       onPointerCancel: cancelScrub,
+      onLostPointerCapture: cancelScrub,
     }),
     [cancelScrub, endScrub, flushScrub, isPlaying, togglePlay],
   );
@@ -2492,6 +2512,7 @@ export function Timeline() {
   useEffect(() => () => {
     const frame = scrubRef.current?.frame;
     if (frame != null) cancelAnimationFrame(frame);
+    scrubRef.current = null;
   }, []);
 
   const cyclePlaybackRate = useCallback(() => {
