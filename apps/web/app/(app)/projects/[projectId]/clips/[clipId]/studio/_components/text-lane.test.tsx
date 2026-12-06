@@ -13,6 +13,9 @@ mock.module("./studio-shell", () => ({
     seekTo: noop,
     playbackClock: { getSnapshot: () => 0, subscribe: () => noop },
     baseEditedRangeToComposite: (startSec: number, endSec: number) => [{ baseStartSec: startSec, baseEndSec: endSec, startSec, endSec }],
+    timelineSnapping: true,
+    studioEdits: { textLayers: [] },
+    isInsertedSceneTime: () => false,
   }),
 }));
 

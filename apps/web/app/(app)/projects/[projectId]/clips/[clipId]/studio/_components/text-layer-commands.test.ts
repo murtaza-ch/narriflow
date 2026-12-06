@@ -9,7 +9,9 @@ import {
   newTitleLayer,
   presetStyleFor,
   presetTarget,
+  snapTextLayerMove,
   textChipRows,
+  textLayerSnapTargets,
   textLayerSeekTarget,
   titlePatchOf,
 } from "./text-layer-commands";
@@ -101,5 +103,29 @@ describe("Text Layer commands", () => {
     // Touching chips share a row; no layers still has one row.
     expect(textChipRows([at("a", 0, 2), at("b", 2, 4)], 10).count).toBe(1);
     expect(textChipRows([], 10).count).toBe(1);
+  });
+});
+
+describe("text layer snapping", () => {
+  const snap = { targetsSec: [0, 6, 10], thresholdSec: 0.1 };
+
+  test("targets are 0, the clip end, the playhead and other layers' edges", () => {
+    const layers = [
+      { id: "a", startSec: 1, endSec: 3 },
+      { id: "b", startSec: 4, endSec: null },
+    ];
+    expect(textLayerSnapTargets(layers, "a", 2.5, 12)).toEqual([0, 12, 2.5, 4, 12]);
+    expect(textLayerSnapTargets(layers, "a", null, 12)).toEqual([0, 12, 4, 12]);
+  });
+
+  test("a move snaps whichever edge is nearer a target", () => {
+    expect(snapTextLayerMove(5.95, 2, snap)).toBe(6);
+    expect(snapTextLayerMove(3.96, 2, snap)).toBe(4);
+    expect(snapTextLayerMove(5, 2, snap)).toBe(5);
+  });
+
+  test("an open-ended layer snaps only its start, and Snap off leaves it alone", () => {
+    expect(snapTextLayerMove(3.96, null, snap)).toBe(3.96);
+    expect(snapTextLayerMove(5.95, 2, null)).toBe(5.95);
   });
 });

@@ -67,7 +67,7 @@ import { manualBrollPreviewWindow } from "./broll-preview";
 import { studioSliderCss } from "./tool-panels/panel-ui";
 import { MUSIC_LANE_EMPTY_HEIGHT, MUSIC_LANE_HEIGHT, MusicLane } from "./music-lane";
 // The Text panel's timing fields use the same floor, so a chip retime cannot collapse a layer to a sliver.
-import { MIN_TEXT_LAYER_DURATION_SEC, textChipRows, textLayerSeekTarget } from "./text-layer-commands";
+import { MIN_TEXT_LAYER_DURATION_SEC, snapTextLayerMove, textChipRows, textLayerSeekTarget, textLayerSnapTargets } from "./text-layer-commands";
 import { showTextPanelTab } from "./text-panel-tab";
 import { GraphicsLane, graphicsLaneHeight } from "./graphics-lane";
 import { hasLayoutLane, LAYOUT_LANE_HEIGHT, LayoutLane } from "./layout/layout-lane";
@@ -1925,7 +1925,12 @@ interface TextLayerDragState {
   grabEndSec: number | null;
   mode: "move" | "resize-start" | "resize-end";
   moved: boolean;
+  /** Where the chip's edges snap, fixed at grab time; null while Snap is off. */
+  snap: { targetsSec: number[]; thresholdSec: number } | null;
 }
+
+/** How close (in screen pixels) a dragged text chip edge must come to a target to snap, as for music and graphics. */
+const TEXT_SNAP_THRESHOLD_PX = 8;
 
 export const TextLayerChip = memo(function TextLayerChip({
   id,
@@ -1953,7 +1958,7 @@ export const TextLayerChip = memo(function TextLayerChip({
   baseEditedToComposite: (timeSec: number) => number;
   compositeToBaseEdited: (timeSec: number) => number;
 }) {
-  const { setStudioEdits, endCoalesce, selectTextLayer, seekTo, playbackClock, baseEditedRangeToComposite } = useStudio("setStudioEdits", "endCoalesce", "selectTextLayer", "seekTo", "playbackClock", "baseEditedRangeToComposite");
+  const { setStudioEdits, endCoalesce, selectTextLayer, seekTo, playbackClock, baseEditedRangeToComposite, timelineSnapping, studioEdits, isInsertedSceneTime } = useStudio("setStudioEdits", "endCoalesce", "selectTextLayer", "seekTo", "playbackClock", "baseEditedRangeToComposite", "timelineSnapping", "studioEdits", "isInsertedSceneTime");
   const dragRef = useRef<TextLayerDragState | null>(null);
 
   /** Selects the layer, opens its Settings, and seeks to its first visible frame when the playhead does not show it. */
@@ -1987,17 +1992,25 @@ export const TextLayerChip = memo(function TextLayerChip({
       } catch {
         // non-capturable pointer; bubbling still delivers move/up
       }
+      const playhead = playbackClock.getSnapshot();
       dragRef.current = {
         startClientX: e.clientX,
         grabStartSec: startSec,
         grabEndSec: endSec,
         mode,
         moved: false,
+        snap: timelineSnapping
+          ? {
+              // A playhead inside an inserted scene shows no edited time, so it is no snap target.
+              targetsSec: textLayerSnapTargets(studioEdits.textLayers, id, isInsertedSceneTime(playhead) ? null : compositeToBaseEdited(playhead), duration),
+              thresholdSec: TEXT_SNAP_THRESHOLD_PX / pxPerSec,
+            }
+          : null,
       };
       selectTextLayer(id);
       showTextPanelTab("settings");
     },
-    [id, startSec, endSec, selectTextLayer],
+    [id, startSec, endSec, selectTextLayer, playbackClock, timelineSnapping, studioEdits.textLayers, isInsertedSceneTime, compositeToBaseEdited, duration, pxPerSec],
   );
 
   const handlePointerMove = useCallback(
@@ -2019,27 +2032,30 @@ export const TextLayerChip = memo(function TextLayerChip({
       const deltaSec = dxPx / pxPerSec;
       const grabEndOrDuration = drag.grabEndSec ?? duration;
 
+      // With Snap on, the dragged edge (or a moved chip's nearer edge) pulls onto a target within reach.
+      const snapEdge = (sec: number) => snapTextLayerMove(sec, null, drag.snap);
       if (drag.mode === "move") {
+        const rawStart = compositeToBaseEdited(baseEditedToComposite(drag.grabStartSec) + deltaSec);
         if (drag.grabEndSec == null) {
           // An open-ended layer dragged to the clip's end keeps the minimum visible length.
-          const newStart = Math.max(0, Math.min(compositeToBaseEdited(baseEditedToComposite(drag.grabStartSec) + deltaSec), duration - MIN_TEXT_LAYER_DURATION_SEC));
+          const newStart = Math.max(0, Math.min(snapEdge(rawStart), duration - MIN_TEXT_LAYER_DURATION_SEC));
           patch({ startSec: newStart });
         } else {
           const layerDur = drag.grabEndSec - drag.grabStartSec;
-          const newStart = Math.max(0, Math.min(compositeToBaseEdited(baseEditedToComposite(drag.grabStartSec) + deltaSec), duration - layerDur));
+          const newStart = Math.max(0, Math.min(snapTextLayerMove(rawStart, layerDur, drag.snap), duration - layerDur));
           patch({ startSec: newStart, endSec: newStart + layerDur });
         }
       } else if (drag.mode === "resize-start") {
         const newStart = Math.max(
           0,
-          Math.min(compositeToBaseEdited(baseEditedToComposite(drag.grabStartSec) + deltaSec), grabEndOrDuration - MIN_TEXT_LAYER_DURATION_SEC),
+          Math.min(snapEdge(compositeToBaseEdited(baseEditedToComposite(drag.grabStartSec) + deltaSec)), grabEndOrDuration - MIN_TEXT_LAYER_DURATION_SEC),
         );
         patch({ startSec: newStart });
       } else {
         // On a clip shorter than the minimum the footage wins: never past the clip's end.
         const newEnd = Math.max(
           Math.min(drag.grabStartSec + MIN_TEXT_LAYER_DURATION_SEC, duration),
-          Math.min(compositeToBaseEdited(baseEditedToComposite(grabEndOrDuration) + deltaSec), duration),
+          Math.min(snapEdge(compositeToBaseEdited(baseEditedToComposite(grabEndOrDuration) + deltaSec)), duration),
         );
         if (!(newEnd > drag.grabStartSec)) return;
         patch({ endSec: newEnd });

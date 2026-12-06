@@ -167,3 +167,51 @@ export function textChipRows(layers: readonly Pick<StudioTextLayer, "id" | "star
   }
   return { rows, count: Math.max(1, rowEnds.length) };
 }
+
+/**
+ * Times a dragged text chip edge snaps to: 0, the clip end, the playhead and every other text layer's
+ * edges (an open end is the clip end). `playheadSec` is null while the playhead sits inside an
+ * inserted scene, where no edited time shows.
+ */
+export function textLayerSnapTargets(
+  layers: readonly Pick<StudioTextLayer, "id" | "startSec" | "endSec">[],
+  excludeId: string,
+  playheadSec: number | null,
+  clipDurationSec: number,
+): number[] {
+  const targets = [0, clipDurationSec];
+  if (playheadSec !== null) targets.push(playheadSec);
+  for (const layer of layers) {
+    if (layer.id !== excludeId) targets.push(layer.startSec, layer.endSec ?? clipDurationSec);
+  }
+  return targets.filter((target) => Number.isFinite(target));
+}
+
+/**
+ * Where a moved chip starts once snapped: whichever of its edges lies nearer a target within the
+ * threshold pulls it there. An open-ended layer snaps only its start. Null `targetsSec` means Snap is off.
+ */
+export function snapTextLayerMove(
+  startSec: number,
+  lengthSec: number | null,
+  snap: { targetsSec: readonly number[]; thresholdSec: number } | null,
+): number {
+  if (!snap) return startSec;
+  let best = startSec;
+  let bestDistance = snap.thresholdSec;
+  for (const target of snap.targetsSec) {
+    const fromStart = Math.abs(target - startSec);
+    if (fromStart <= bestDistance) {
+      best = target;
+      bestDistance = fromStart;
+    }
+    if (lengthSec !== null) {
+      const fromEnd = Math.abs(target - (startSec + lengthSec));
+      if (fromEnd < bestDistance) {
+        best = target - lengthSec;
+        bestDistance = fromEnd;
+      }
+    }
+  }
+  return best;
+}
