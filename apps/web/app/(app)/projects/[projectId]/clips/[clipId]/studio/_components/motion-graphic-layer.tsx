@@ -250,8 +250,7 @@ export function MotionGraphicCanvas({ entries, insertedWindows, canvas, scale, t
               onPointerDown={(event) => startGesture(event, entry, "move")}
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  // The Studio's shortcuts listen on the window: Space here selects, it does not play.
+                if (event.key === "Enter") {
                   event.preventDefault();
                   event.stopPropagation();
                   setActiveId(graphic.id);

@@ -241,8 +241,7 @@ export function TextLayerCanvas({ entries, canvas, scale, timeSource, timeSec, s
                   event.stopPropagation();
                   return;
                 }
-                if (event.key === "Enter" || event.key === " ") {
-                  // The Studio's shortcuts listen on the window: Space here selects, it does not play.
+                if (event.key === "Enter") {
                   event.preventDefault();
                   event.stopPropagation();
                   if (isSelected) onEditText?.(layer.id);

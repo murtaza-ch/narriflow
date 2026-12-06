@@ -2,7 +2,7 @@
  * Whether a key press belongs to what it was pressed on rather than to the Studio's shortcuts. Only
  * elements that really use a key keep it:
  * - text entry (inputs, including range inputs, textareas, selects, editable content) keeps every key;
- * - a native button or link keeps Space and Enter, which press it;
+ * - a native button or link keeps Enter, which presses it (Space is the Studio's own, see `isPlaybackSpace`);
  * - a slider or spinbutton (the colour picker's channels, for example) keeps arrows, Home, End and Page keys;
  * - a key another handler already took (`defaultPrevented`) is not a shortcut.
  * Every other focusable element (a timeline chip, a transcript word, any `role="button"` that handles
@@ -42,6 +42,44 @@ export function keyBelongsToTarget(event: { key: string; defaultPrevented: boole
   if (ACTIVATION_KEYS.has(event.key)) return isNativeActivator(target);
   if (NAVIGATION_KEYS.has(event.key)) return isRangeControl(target);
   return false;
+}
+
+/** Inputs whose Space types a character. Checkboxes, radios, ranges and button inputs don't type, so Space plays. */
+const NON_TYPING_INPUT_TYPES = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "file", "color", "image"]);
+/** Open pickers, where Space chooses the highlighted item. A closed picker's trigger does not keep Space. */
+const OPEN_PICKER = '[role="menu"], [role="menubar"], [role="listbox"], [role="combobox"][aria-expanded="true"]';
+/** Dialogs and popovers (modal or not: the emoji and colour pickers, menus of choices), where Space presses the focused control. */
+const DIALOG = '[role="dialog"], [role="alertdialog"]';
+
+interface SpaceTargetLike extends TargetLike {
+  readonly type?: string;
+  closest?(selector: string): unknown;
+}
+
+/**
+ * Space plays and pauses from anywhere in the Studio, as in OpusClip: after a click on a panel button, a
+ * tab, a tile, a transcript word or a timeline chip, Space still plays instead of pressing that control
+ * again (Enter still presses it). Only typing, an open picker and a dialog or popover keep Space.
+ */
+export function spaceBelongsToTarget(target: EventTarget | null): boolean {
+  const element = target as SpaceTargetLike | null;
+  if (!element) return false;
+  if (element.closest?.(OPEN_PICKER) != null || element.closest?.(DIALOG) != null) return true;
+  if (element.tagName === "INPUT") return !NON_TYPING_INPUT_TYPES.has((element.type ?? "text").toLowerCase());
+  return isTextEntry(element);
+}
+
+/** The Studio's play/pause key: plain Space (Shift allowed), outside typing, open pickers, dialogs and popovers. */
+export function isPlaybackSpace(event: {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+  target: EventTarget | null;
+}): boolean {
+  if (event.key !== " " || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return false;
+  return !spaceBelongsToTarget(event.target);
 }
 
 /**

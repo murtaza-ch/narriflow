@@ -305,7 +305,7 @@ test("Enter on a focused graphic selects it without reaching the Studio's shortc
   const onWindow = mock(() => {});
   browser.addEventListener("keydown", onWindow);
   await act(async () => {
-    hit(container, "a")!.dispatchEvent(new browser.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    hit(container, "a")!.dispatchEvent(new browser.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   });
   browser.removeEventListener("keydown", onWindow);
   expect(studio.selectMotionGraphic).toHaveBeenCalledWith("a");

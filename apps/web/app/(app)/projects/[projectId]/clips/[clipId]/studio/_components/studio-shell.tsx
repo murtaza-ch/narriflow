@@ -94,7 +94,7 @@ import { checkpointBeforeLeaving, leaveNeedsConfirmation } from "./studio-leave"
 import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
-import { commitFocusedField, keyBelongsToTarget, takeSaveShortcut } from "./studio-shortcut-target";
+import { commitFocusedField, isPlaybackSpace, keyBelongsToTarget, takeSaveShortcut } from "./studio-shortcut-target";
 import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioLayoutRead, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
@@ -2336,6 +2336,33 @@ export function StudioShell({
     return () => window.removeEventListener("keydown", onSaveKey, { capture: true });
   }, [handleSave]);
 
+  // Space plays and pauses from anywhere but typing, an open picker or a modal (`isPlaybackSpace`). It
+  // listens in the capture phase, before any focused control can take Space: a clicked panel button,
+  // tab, tile, transcript word or timeline chip keeps focus, and Space would otherwise press it again.
+  // The key up is swallowed too, since buttons and checkboxes act on Space's key up.
+  useEffect(() => {
+    let spaceTaken = false;
+    function onSpaceDown(e: KeyboardEvent) {
+      if (!isPlaybackSpace(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      spaceTaken = true;
+      if (!e.repeat) togglePlay();
+    }
+    function onSpaceUp(e: KeyboardEvent) {
+      if (e.key !== " " || !spaceTaken) return;
+      spaceTaken = false;
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    window.addEventListener("keydown", onSpaceDown, { capture: true });
+    window.addEventListener("keyup", onSpaceUp, { capture: true });
+    return () => {
+      window.removeEventListener("keydown", onSpaceDown, { capture: true });
+      window.removeEventListener("keyup", onSpaceUp, { capture: true });
+    };
+  }, [togglePlay]);
+
   // Keyboard shortcuts
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -2370,10 +2397,6 @@ export function StudioShell({
       }
 
       switch (e.key) {
-        case " ":
-          e.preventDefault();
-          togglePlay();
-          break;
         case "ArrowRight":
           e.preventDefault();
           seekTo(playbackClock.getSnapshot() + (e.shiftKey ? 5 : 1 / 30));
@@ -2473,7 +2496,7 @@ export function StudioShell({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [togglePlay, seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
+  }, [seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
     selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic, getStudioDocument, setStudioEdits, nudgeBurst,
   ]);
 

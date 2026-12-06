@@ -1,7 +1,7 @@
 "use client";
 
-import { memo, useRef, useCallback, useEffect, useMemo, useState, type RefObject } from "react";
-import { Box, Flex, Text, Slider, Popover, Portal, Stack } from "@chakra-ui/react";
+import { memo, useRef, useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
+import { Box, Flex, Text, Slider, Popover, Portal, Stack, Tooltip } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
 import { toaster } from "@narriflow/ui/components/toaster";
 import {
@@ -20,7 +20,6 @@ import {
   Magnet,
   Film,
   Image as ImageIcon,
-  Captions,
   Clapperboard,
   Type,
   Heading,
@@ -55,18 +54,11 @@ import {
   type TrimTranscript,
 } from "./trim-transcript-cache";
 import {
-  averageWordDurationSec,
-  findActiveWordId,
-  projectWordsToEdited,
-  pxPerWordForZoom,
-  selectVisibleWordChips,
-  shouldRenderWordChips,
   TIMELINE_ZOOM_MAX,
   TIMELINE_ZOOM_MIN,
   zoomForFitToSentence,
   zoomForFitToWord,
-  type WordChipDatum,
-} from "./word-chips";
+} from "./timeline-zoom";
 import { labelForTimelineSegment } from "./subtitle-lines";
 import { manualBrollPreviewWindow } from "./broll-preview";
 import { studioSliderCss } from "./tool-panels/panel-ui";
@@ -489,183 +481,6 @@ const WaveformCanvas = memo(function WaveformCanvas({
   );
 });
 
-// ─── Word chips (Vizard-parity Phase B step 15) ───────────────────────────────
-//
-// One chip per timed word, drawn on a thin row of its own. Words already
-// come fully timed off the selected Studio `utterances` field (the transcript panel's own
-// data source) — nothing new to fetch, so this stays cheap by construction.
-// `words` here is the FULL projected list (word-chips.ts's
-// `projectWordsToEdited`, computed once per utterances/editedTimeMap
-// change); this component only ever renders the caller-windowed subset
-// (`selectVisibleWordChips`), and paints the active word by direct DOM
-// mutation (mirrors TrimHandle/TimelinePlayhead's imperative-paint contract
-// above) so a 60fps playback-clock tick never forces a React re-render of
-// every mounted chip.
-const WordChipsRow = memo(function WordChipsRow({
-  words,
-  pxPerSec,
-  height,
-  editedTimeMap,
-  compositeToBaseEdited,
-  onSeek,
-}: {
-  words: WordChipDatum[];
-  pxPerSec: number;
-  height: number;
-  editedTimeMap: EditedTimeMap;
-  compositeToBaseEdited: (timeSec: number) => number;
-  onSeek: (t: number) => void;
-}) {
-  const { playbackClock } = useStudio("playbackClock");
-  const elementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
-  const activeIdRef = useRef<string | null>(null);
-
-  const paintActive = useCallback((id: string | null, active: boolean) => {
-    if (!id) return;
-    const el = elementsRef.current.get(id);
-    if (!el) return;
-    el.style.color = active
-      ? "var(--chakra-colors-studio-canvas)"
-      : "var(--chakra-colors-studio-fg)";
-    el.style.background = active
-      ? "var(--chakra-colors-studio-accent)"
-      : "var(--chakra-colors-studio-raised)";
-  }, []);
-
-  const updateActive = useCallback(() => {
-    const editedTime = playbackClock.getSnapshot();
-    const sourceTime = editedToSource(editedTimeMap, compositeToBaseEdited(editedTime));
-    const nextId = findActiveWordId(words, sourceTime);
-    if (nextId === activeIdRef.current) return;
-    paintActive(activeIdRef.current, false);
-    paintActive(nextId, true);
-    activeIdRef.current = nextId;
-  }, [words, editedTimeMap, compositeToBaseEdited, playbackClock, paintActive]);
-
-  useEffect(() => {
-    return playbackClock.subscribe(updateActive);
-  }, [playbackClock, updateActive]);
-
-  // The mounted chip set just changed (scroll/zoom swapped which words are
-  // in the window) — re-run once so a freshly-mounted active chip gets its
-  // paint without waiting for the next clock tick.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: words intentionally repaints newly mounted word chips.
-  useEffect(() => {
-    activeIdRef.current = null;
-    updateActive();
-  }, [words, updateActive]);
-
-  return (
-    <>
-      {words.map((chip) => {
-        const left = chip.editedStartSec * pxPerSec;
-        const width = Math.max(chip.editedEndSec * pxPerSec - left - 2, 6);
-        return (
-          <Box
-            key={chip.id}
-            ref={(el: HTMLDivElement | null) => {
-              if (el) elementsRef.current.set(chip.id, el);
-              else elementsRef.current.delete(chip.id);
-            }}
-            as="button"
-            position="absolute"
-            top="1px"
-            style={{ left: `${left}px`, width: `${width}px`, height: `${height - 2}px` }}
-            display="flex"
-            alignItems="center"
-            justifyContent="center"
-            overflow="hidden"
-            px="4px"
-            borderRadius="6px"
-            borderWidth="0"
-            bg="studio.raised"
-            color="studio.fg"
-            fontSize="11px"
-            fontWeight="500"
-            whiteSpace="nowrap"
-            textOverflow="ellipsis"
-            cursor="pointer"
-            transition="background 100ms ease, color 100ms ease, filter 100ms ease"
-            // Hover can't set bg: paintActive writes it inline.
-            _hover={{ filter: "brightness(1.3)" }}
-            _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
-            title={chip.text}
-            aria-label={`Word "${chip.text}" at ${formatTimecode(chip.editedStartSec)}`}
-            onClick={(e: React.MouseEvent) => {
-              e.stopPropagation();
-              onSeek(chip.editedStartSec);
-            }}
-          >
-            {chip.text}
-          </Box>
-        );
-      })}
-    </>
-  );
-});
-
-type CaptionLaneChip = {
-  id: string;
-	renderId?: string;
-  text: string;
-  editedStartSec: number;
-  editedEndSec: number;
-};
-
-const CaptionChipsRow = memo(function CaptionChipsRow({
-  chips,
-  pxPerSec,
-  height,
-  onSeek,
-}: {
-  chips: CaptionLaneChip[];
-  pxPerSec: number;
-  height: number;
-  onSeek: (t: number) => void;
-}) {
-  return (
-    <>
-      {chips.map((chip) => {
-        const left = chip.editedStartSec * pxPerSec;
-        const width = Math.max((chip.editedEndSec - chip.editedStartSec) * pxPerSec - 2, 8);
-        return (
-          <Box
-						key={chip.renderId ?? chip.id}
-            as="button"
-            position="absolute"
-            top="1px"
-            style={{ left: `${left}px`, width: `${width}px`, height: `${height - 2}px` }}
-            display="flex"
-            alignItems="center"
-            overflow="hidden"
-            px="8px"
-            borderRadius="6px"
-            borderWidth="0"
-            bg="studio.surface"
-            color="studio.fgMuted"
-            fontSize="11px"
-            fontWeight="500"
-            whiteSpace="nowrap"
-            textOverflow="ellipsis"
-            cursor="pointer"
-            title={chip.text}
-            aria-label={`Caption "${chip.text}" at ${formatTimecode(chip.editedStartSec)}`}
-            onClick={(event: React.MouseEvent) => {
-              event.stopPropagation();
-              onSeek(chip.editedStartSec);
-            }}
-            transition="background 100ms ease, color 100ms ease"
-            _hover={{ bg: "studio.raised", color: "studio.fg" }}
-            _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
-          >
-            {chip.text}
-          </Box>
-        );
-      })}
-    </>
-  );
-});
-
 function SceneGapMasks({ scenes, pxPerSec }: { scenes: readonly { id: string; anchorSec: number; durationSec: number }[]; pxPerSec: number }) {
   return scenes.map((scene) => (
     <Box
@@ -927,7 +742,6 @@ function RemoveSilencePopover() {
 const TRACK_HEIGHT = 64;
 const SCENE_TRACK_HEIGHT = 28;
 const BROLL_TRACK_HEIGHT = 28;
-const WORD_CHIPS_HEIGHT = 24;
 const WAVEFORM_HEIGHT = 40;
 const RULER_HEIGHT = 24;
 // Lead-in before edited-time 0 — room for the start trim grip, no lane names.
@@ -1026,9 +840,9 @@ const TimelineSegmentBlock = memo(function TimelineSegmentBlock({
   const x = editedStartSec * pxPerSec;
   const w = (editedEndSec - editedStartSec) * pxPerSec;
 
+  // Selects the segment; the click still reaches the track, which moves the playhead to it.
   const handleClick = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
+    () => {
       setSelectedSegmentId(isSelected ? null : id);
     },
     [id, isSelected, setSelectedSegmentId],
@@ -1036,7 +850,7 @@ const TimelineSegmentBlock = memo(function TimelineSegmentBlock({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
+      if (e.key !== "Enter") return;
       e.preventDefault();
       e.stopPropagation();
       setSelectedSegmentId(isSelected ? null : id);
@@ -1060,7 +874,9 @@ const TimelineSegmentBlock = memo(function TimelineSegmentBlock({
       _hover={{
         borderColor: isSelected ? "studio.accent" : "studio.borderStrong",
       }}
-      _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
+      // One outline at a time: a selected segment's border already marks it, so its focus ring
+      // (which shows once a key such as Space is pressed after a click) would draw a second one.
+      _focusVisible={isSelected ? { outline: "none" } : { outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       role="button"
@@ -1232,21 +1048,67 @@ const TimelineTimecode = memo(function TimelineTimecode({
   );
 });
 
+/** A lane icon's name on hover, in the Studio's dark tooltip bubble, to the icon's right. */
+function LaneTooltip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip.Root openDelay={300} closeDelay={0} positioning={{ placement: "right" }}>
+      <Tooltip.Trigger asChild>
+        <Flex
+          align="center"
+          justify="center"
+          w="22px"
+          h="22px"
+          borderRadius="6px"
+          pointerEvents="auto"
+          cursor="default"
+          _hover={{ color: "studio.fg" }}
+          aria-label={label}
+          role="img"
+        >
+          {children}
+        </Flex>
+      </Tooltip.Trigger>
+      <Portal>
+        <Tooltip.Positioner className="dark" data-theme="dark">
+          <Tooltip.Content bg="studio.raised" color="studio.fg" px="2.5" py="1.5" borderRadius="8px" fontSize="12px" fontWeight="500" boxShadow="none" css={{ "--tooltip-bg": "var(--chakra-colors-studio-raised)" }}>
+            <Tooltip.Arrow>
+              <Tooltip.ArrowTip />
+            </Tooltip.Arrow>
+            {label}
+          </Tooltip.Content>
+        </Tooltip.Positioner>
+      </Portal>
+    </Tooltip.Root>
+  );
+}
+
+/** The scrub gesture's pointer handlers, shared by the ruler and the playhead's head. */
+interface ScrubHandlers {
+  onPointerDown: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerMove: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerUp: (event: React.PointerEvent<HTMLElement>) => void;
+  onPointerCancel: (event: React.PointerEvent<HTMLElement>) => void;
+}
+
 const TimelinePlayhead = memo(function TimelinePlayhead({
   duration,
   isPlaying,
   timeToX,
   scrollRootRef,
-  aheadLane,
+  scrub,
+  aheadRef,
 }: {
   duration: number;
   isPlaying: boolean;
   timeToX: (time: number) => number;
   scrollRootRef: RefObject<HTMLDivElement | null>;
-  /** The waveform lane: everything right of the playhead on it is dimmed, so
-   *  what has played reads brighter. A child of the playhead, it moves with
-   *  the playhead's own transform — no extra paint work per tick. */
-  aheadLane: { top: number; height: number; width: number };
+  /** Pointer handlers that drag the playhead (the Timeline's scrub gesture), bound to the head. */
+  scrub: ScrubHandlers;
+  /** The waveform lane's dimmed layer: everything right of the playhead is dimmed, so what has
+   *  played reads brighter. It lives inside the waveform lane, which clips it (as a child of the
+   *  playhead it stretched the strip's scroll width as the playhead moved right), and moves by
+   *  the same transform write as the playhead. */
+  aheadRef: RefObject<HTMLDivElement | null>;
 }) {
   const { playbackClock } = useStudio("playbackClock");
   const playheadRef = useRef<HTMLDivElement>(null);
@@ -1259,6 +1121,10 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
 
     if (el) {
       el.style.transform = `translate3d(${playheadX}px, 0, 0)`;
+    }
+    // The waveform lane starts at LEFT_GUTTER; the dim begins just right of the 2px line.
+    if (aheadRef.current) {
+      aheadRef.current.style.transform = `translate3d(${playheadX - LEFT_GUTTER + 2}px, 0, 0)`;
     }
 
     const scrollRoot = scrollRootRef.current;
@@ -1275,7 +1141,7 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       scrollRoot.scrollLeft = playheadX - clientWidth / 2;
       lastAutoScrollAtRef.current = now;
     }
-  }, [duration, isPlaying, playbackClock, scrollRootRef, timeToX]);
+  }, [aheadRef, duration, isPlaying, playbackClock, scrollRootRef, timeToX]);
 
   useEffect(() => {
     updatePlayhead();
@@ -1296,14 +1162,22 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
         pointerEvents: "none",
         willChange: "transform",
       }}
-      zIndex={10}
+      // Above the trim handles, so the head is always the thing grabbed at the ruler.
+      zIndex={16}
     >
+      {/* The head's hit area: grabbing it drags the playhead, as in OpusClip. */}
       <Box
         position="absolute"
-        left="2px"
-        bg="studio.canvas/55"
-        style={{ top: `${aheadLane.top}px`, height: `${aheadLane.height}px`, width: `${aheadLane.width}px` }}
+        top="0"
+        left="50%"
+        transform="translateX(-50%)"
+        w="20px"
+        style={{ height: `${RULER_HEIGHT}px`, pointerEvents: "auto", touchAction: "none" }}
+        cursor="grab"
+        _active={{ cursor: "grabbing" }}
+        data-playhead-head
         aria-hidden="true"
+        {...scrub}
       />
       {/* Grip at the ruler: a rounded head with a point */}
       <Box
@@ -1564,11 +1438,13 @@ const TrimHandle = memo(function TrimHandle({
       onKeyDown={handleKeyDown}
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.accent", outlineOffset: "2px" }}
       position="absolute"
-      top="0"
       style={{
+        // Below the ruler, which belongs to the playhead: at 0:00 the start handle sat under the
+        // playhead's head, so grabbing the playhead trimmed the clip.
+        top: `${RULER_HEIGHT}px`,
         left: `${anchorPx}px`,
         transform: "translateX(-50%)",
-        height: `${trackHeight}px`,
+        height: `${trackHeight - RULER_HEIGHT}px`,
         width: "10px",
         cursor: trimHandlesDisabled ? "default" : "col-resize",
         opacity: trimHandlesDisabled ? 0.4 : 1,
@@ -1928,6 +1804,10 @@ export function Timeline() {
   } = useStudio("isPlaying", "playbackRate", "setPlaybackRate", "togglePlay", "duration", "seekTo", "showTimeline", "setShowTimeline", "timelineSnapping", "setTimelineSnapping", "timelineZoom", "setTimelineZoom", "segments", "selectedSegmentId", "setSelectedSegmentId", "splitAtPlayhead", "deleteSelectedSegment", "activeVideoUrl", "activeOffsetSec", "activeVideoKind", "sourcePreviewId", "clipStartSec", "editedTimeMap", "deletedRanges", "revertDeletedRange", "utterances", "transcriptSelectionRange", "exportState", "waveformPeaksUrl", "studioEdits", "selectedTextLayerId", "clipInfo", "brollUrl", "brollPreviewAsset", "sceneBlocks", "baseEditedToComposite", "baseEditedRangeToComposite", "compositeToBaseEdited", "isInsertedSceneTime", "layoutTrack");
 
   const stripRef = useRef<HTMLDivElement>(null);
+  // The scrolled content: its left edge is time 0 minus LEFT_GUTTER, wherever the strip is scrolled.
+  const contentRef = useRef<HTMLDivElement>(null);
+  // The waveform lane's dimmed layer right of the playhead; TimelinePlayhead moves it.
+  const aheadRef = useRef<HTMLDivElement>(null);
   // The hover line follows the pointer by direct DOM writes, like the playhead.
   const hoverLineRef = useRef<HTMLDivElement>(null);
   const hoverLabelRef = useRef<HTMLDivElement>(null);
@@ -2136,62 +2016,6 @@ export function Timeline() {
     return markers;
 	}, [baseDuration, baseEditedRangeToComposite, editedTimeMap, utterances, visibleRange.endSec, visibleRange.startSec]);
 
-  // Vizard-parity Phase B step 15: word chips. `allWordChips` projects every
-  // timed word once per utterances/editedTimeMap change (cheap — the words
-  // are already loaded); `showWordChips` is the legibility gate (avg
-  // px-per-word >= WORD_CHIP_MIN_PX_PER_WORD); `visibleWordChips` re-windows
-  // on every scroll/zoom tick via a binary search, not a full re-derive.
-  const allWordChips = useMemo(
-		() => projectWordsToEdited(utterances, editedTimeMap).flatMap((chip) =>
-			baseEditedRangeToComposite(chip.editedStartSec, chip.editedEndSec).map((range, index) => ({
-				...chip,
-				id: `${chip.id}:${index}`,
-				editedStartSec: range.startSec,
-				editedEndSec: range.endSec,
-			}))),
-		[baseEditedRangeToComposite, utterances, editedTimeMap],
-  );
-
-  const avgWordDurationSec = useMemo(() => averageWordDurationSec(utterances), [utterances]);
-
-  const showWordChips = shouldRenderWordChips(
-    pxPerWordForZoom(timelineZoom, avgWordDurationSec),
-  );
-
-  const visibleWordChips = useMemo(
-    () => (showWordChips ? selectVisibleWordChips(allWordChips, visibleRange) : []),
-    [showWordChips, allWordChips, visibleRange],
-  );
-
-  const captionLaneChips = useMemo(
-    () =>
-      utterances.flatMap((utterance, index) => {
-        const edited = sourceRangeToEdited(editedTimeMap, {
-          startSec: utterance.startSec,
-          endSec: utterance.endSec,
-        });
-        if (!edited) return [];
-				return baseEditedRangeToComposite(edited.startSec, edited.endSec).map((range, rangeIndex) => ({
-          id: `caption-${index}-${utterance.startSec}`,
-					renderId: `caption-${index}-${utterance.startSec}:${rangeIndex}`,
-          text: utterance.text,
-					editedStartSec: range.startSec,
-					editedEndSec: range.endSec,
-				} satisfies CaptionLaneChip & { renderId: string }));
-      }),
-		[baseEditedRangeToComposite, editedTimeMap, utterances],
-  );
-
-  const visibleCaptionLaneChips = useMemo(
-    () =>
-      captionLaneChips.filter(
-        (chip) =>
-          chip.editedEndSec >= visibleRange.startSec &&
-          chip.editedStartSec <= visibleRange.endSec,
-      ),
-    [captionLaneChips, visibleRange.endSec, visibleRange.startSec],
-  );
-
   const handleFitToWord = useCallback(() => {
     setTimelineZoom(zoomForFitToWord(utterances));
   }, [setTimelineZoom, utterances]);
@@ -2244,27 +2068,86 @@ export function Timeline() {
     [TIMELINE_PX_PER_SEC],
   );
 
-  const handleStripClick = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      const rect = e.currentTarget.getBoundingClientRect();
-      const x = e.clientX - rect.left + (stripRef.current?.scrollLeft ?? 0);
-      const t = xToTime(x);
-      if (t >= 0 && t <= safeDuration) seekTo(t);
+  // The time under a pointer, measured from the scrolled content (which already moves with the
+  // scroll), so the scroll offset and the left gutter each count once.
+  const timeAtClientX = useCallback(
+    (clientX: number) => {
+      const left = contentRef.current?.getBoundingClientRect().left ?? 0;
+      return Math.min(safeDuration, Math.max(0, xToTime(clientX - left)));
     },
-    [seekTo, xToTime, safeDuration],
+    [safeDuration, xToTime],
   );
 
-  const handleWheel = useCallback(
-    (e: React.WheelEvent) => {
-      if (!isOwnDomEvent(e)) return;
-      e.preventDefault();
-      const delta = e.deltaY > 0 ? -0.15 : 0.15;
-      setTimelineZoom((prev: number) =>
-        Math.max(TIMELINE_ZOOM_MIN, Math.min(TIMELINE_ZOOM_MAX, prev + delta)),
-      );
+  const handleStripClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      seekTo(timeAtClientX(e.clientX));
     },
-    [setTimelineZoom],
+    [seekTo, timeAtClientX],
   );
+
+  // Scrubbing, as in OpusClip: press the ruler or the playhead's head and drag; the playhead and the
+  // preview follow the pointer, and the playhead stays where it is let go. Playback pauses for the
+  // drag. Seeks are written at most once a frame.
+  const scrubRef = useRef<{ pointerId: number; clientX: number; frame: number | null } | null>(null);
+  const flushScrub = useCallback(() => {
+    const scrub = scrubRef.current;
+    if (!scrub) return;
+    if (scrub.frame !== null) cancelAnimationFrame(scrub.frame);
+    scrub.frame = null;
+    seekTo(timeAtClientX(scrub.clientX));
+  }, [seekTo, timeAtClientX]);
+  const endScrub = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const scrub = scrubRef.current;
+      if (!scrub || scrub.pointerId !== e.pointerId) return;
+      scrub.clientX = e.clientX;
+      flushScrub();
+      scrubRef.current = null;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // already released
+      }
+    },
+    [flushScrub],
+  );
+  const cancelScrub = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    if (scrub.frame !== null) cancelAnimationFrame(scrub.frame);
+    scrubRef.current = null;
+  }, []);
+  const scrubHandlers = useMemo<ScrubHandlers>(
+    () => ({
+      onPointerDown: (e) => {
+        if (e.button !== 0 || scrubRef.current) return;
+        e.preventDefault();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // non-capturable pointer; bubbling still delivers move/up
+        }
+        if (hoverLineRef.current) hoverLineRef.current.style.opacity = "0";
+        if (isPlaying) togglePlay();
+        scrubRef.current = { pointerId: e.pointerId, clientX: e.clientX, frame: null };
+        flushScrub();
+      },
+      onPointerMove: (e) => {
+        const scrub = scrubRef.current;
+        if (!scrub || scrub.pointerId !== e.pointerId) return;
+        scrub.clientX = e.clientX;
+        if (scrub.frame === null) scrub.frame = requestAnimationFrame(flushScrub);
+      },
+      onPointerUp: endScrub,
+      onPointerCancel: cancelScrub,
+    }),
+    [cancelScrub, endScrub, flushScrub, isPlaying, togglePlay],
+  );
+  // A scrub still running when the timeline unmounts leaves no frame behind.
+  useEffect(() => () => {
+    const frame = scrubRef.current?.frame;
+    if (frame != null) cancelAnimationFrame(frame);
+  }, []);
 
   const cyclePlaybackRate = useCallback(() => {
     const rates: readonly number[] = [1, 1.25, 1.5, 2, 0.5, 0.75];
@@ -2287,11 +2170,10 @@ export function Timeline() {
   const graphicsLaneHeightPx = graphicsLaneHeight(graphicRows.count);
   const graphicsTrackTop = brollTrackTop + (hasBrollLane ? BROLL_TRACK_HEIGHT + 4 : 0);
   // ── end Graphics lane geometry
-  // The text lane sits right above the subtitle lane (title-text spec section 6), as in Vizard.
+  // The text lane sits right above the audio waveform; the timeline has no captions lane.
   const textTrackTop =
     graphicsTrackTop + (hasGraphics ? graphicsLaneHeightPx + 4 : 0);
-  const wordTrackTop = textTrackTop + (hasTextLayers ? textLaneHeight + 4 : 0);
-  const waveformTrackTop = wordTrackTop + WORD_CHIPS_HEIGHT + 4;
+  const waveformTrackTop = textTrackTop + (hasTextLayers ? textLaneHeight + 4 : 0);
   // The music lane is always there: a slim "Add music" slot until a block exists.
   const musicLaneHeight =
     studioEdits.music.blocks.length > 0 ? MUSIC_LANE_HEIGHT : MUSIC_LANE_EMPTY_HEIGHT;
@@ -2313,6 +2195,9 @@ export function Timeline() {
       transition="height 200ms ease"
       overflow="hidden"
       position="relative"
+      // Nothing on the timeline is text to select: a double-click or drag on a caption chip
+      // must not leave a browser selection on its words, as in OpusClip.
+      userSelect="none"
     >
       {/* Render-in-flight — 3px indeterminate meter along the top edge */}
       {exportState !== "idle" && (
@@ -2485,18 +2370,16 @@ export function Timeline() {
           bg="studio.canvas"
           zIndex={15}
           pointerEvents="none"
-          aria-hidden="true"
         >
           {[
-            ...(showLayoutLane ? [{ top: RULER_HEIGHT, height: LAYOUT_LANE_HEIGHT, icon: <LayoutPanelTop size={11} /> }] : []),
-            { top: videoTrackTop, height: TRACK_HEIGHT, icon: <Film size={13} /> },
-            ...(hasSceneBlocks ? [{ top: sceneTrackTop, height: SCENE_TRACK_HEIGHT, icon: <Clapperboard size={13} /> }] : []),
-            ...(hasBrollLane ? [{ top: brollTrackTop, height: BROLL_TRACK_HEIGHT, icon: <ImageIcon size={13} /> }] : []),
-            ...(hasGraphics ? [{ top: graphicsTrackTop, height: graphicsLaneHeightPx, icon: <Blend size={13} /> }] : []),
-            ...(hasTextLayers ? [{ top: textTrackTop, height: textLaneHeight, icon: <Type size={13} /> }] : []),
-            { top: wordTrackTop, height: WORD_CHIPS_HEIGHT, icon: <Captions size={13} /> },
-            { top: waveformTrackTop, height: WAVEFORM_HEIGHT, icon: <AudioLines size={13} /> },
-            { top: musicTrackTop, height: musicLaneHeight, icon: <Music size={13} /> },
+            ...(showLayoutLane ? [{ top: RULER_HEIGHT, height: LAYOUT_LANE_HEIGHT, label: "Layout", icon: <LayoutPanelTop size={11} /> }] : []),
+            { top: videoTrackTop, height: TRACK_HEIGHT, label: "Video", icon: <Film size={13} /> },
+            ...(hasSceneBlocks ? [{ top: sceneTrackTop, height: SCENE_TRACK_HEIGHT, label: "Scenes", icon: <Clapperboard size={13} /> }] : []),
+            ...(hasBrollLane ? [{ top: brollTrackTop, height: BROLL_TRACK_HEIGHT, label: "B-roll", icon: <ImageIcon size={13} /> }] : []),
+            ...(hasGraphics ? [{ top: graphicsTrackTop, height: graphicsLaneHeightPx, label: "Graphics", icon: <Blend size={13} /> }] : []),
+            ...(hasTextLayers ? [{ top: textTrackTop, height: textLaneHeight, label: "Text", icon: <Type size={13} /> }] : []),
+            { top: waveformTrackTop, height: WAVEFORM_HEIGHT, label: "Audio", icon: <AudioLines size={13} /> },
+            { top: musicTrackTop, height: musicLaneHeight, label: "Music", icon: <Music size={13} /> },
           ].map((lane) => (
             <Flex
               key={lane.top}
@@ -2508,7 +2391,7 @@ export function Timeline() {
               color="studio.fgSubtle"
               style={{ top: `${lane.top - RULER_HEIGHT}px`, height: `${lane.height}px` }}
             >
-              {lane.icon}
+              <LaneTooltip label={lane.label}>{lane.icon}</LaneTooltip>
             </Flex>
           ))}
         </Box>
@@ -2523,9 +2406,11 @@ export function Timeline() {
             overflowY="hidden"
             style={{ height: `${trackAreaHeight}px` }}
             position="relative"
-            onWheel={handleWheel}
             onScroll={onScroll}
             css={{
+              // A two-finger swipe scrolls the timeline; it never zooms (the slider does), and at
+              // either end it never turns into the browser's back/forward swipe.
+              overscrollBehaviorX: "contain",
               "&::-webkit-scrollbar": { height: "7px" },
               "&::-webkit-scrollbar-track": { background: "var(--chakra-colors-studio-canvas)" },
               "&::-webkit-scrollbar-thumb": {
@@ -2538,12 +2423,13 @@ export function Timeline() {
             }}
           >
             <Box
+              ref={contentRef}
               position="relative"
               style={{ width: `${totalWidth + LEFT_GUTTER + 60}px` }}
               h="100%"
               onPointerMove={(event) => {
                 const line = hoverLineRef.current;
-                if (!line || event.pointerType === "touch" || !isOwnDomEvent(event)) return;
+                if (!line || scrubRef.current || event.pointerType === "touch" || !isOwnDomEvent(event)) return;
                 const x = Math.min(LEFT_GUTTER + totalWidth, Math.max(LEFT_GUTTER, event.clientX - event.currentTarget.getBoundingClientRect().left));
                 line.style.opacity = "1";
                 line.style.transform = `translate3d(${x}px, 0, 0)`;
@@ -2589,8 +2475,8 @@ export function Timeline() {
               top="0"
               left="0"
               right="0"
-              style={{ height: `${RULER_HEIGHT}px` }}
-              onClick={handleStripClick}
+              style={{ height: `${RULER_HEIGHT}px`, touchAction: "none" }}
+              {...scrubHandlers}
               cursor="pointer"
             >
               {visibleTicks.map(({ time, major }) => (
@@ -2835,59 +2721,6 @@ export function Timeline() {
               </Box>
             ) : null}
 
-            {/* ── Word chips (Vizard-parity Phase B step 15) ────── */}
-            <Box
-              position="absolute"
-              top={`${wordTrackTop}px`}
-              left={`${LEFT_GUTTER}px`}
-              style={{
-                width: `${totalWidth}px`,
-                height: `${WORD_CHIPS_HEIGHT}px`,
-              }}
-            >
-              {showWordChips && (
-                <WordChipsRow
-                  words={visibleWordChips}
-                  pxPerSec={TIMELINE_PX_PER_SEC}
-                  height={WORD_CHIPS_HEIGHT}
-                  editedTimeMap={editedTimeMap}
-                  compositeToBaseEdited={compositeToBaseEdited}
-                  onSeek={seekTo}
-                />
-              )}
-              {!showWordChips && (
-                <CaptionChipsRow
-                  chips={visibleCaptionLaneChips}
-                  pxPerSec={TIMELINE_PX_PER_SEC}
-                  height={WORD_CHIPS_HEIGHT}
-                  onSeek={seekTo}
-                />
-              )}
-              <SceneGapMasks scenes={sceneBlocks} pxPerSec={TIMELINE_PX_PER_SEC} />
-							{transcriptSelectionCompositeRanges.map((selection, index) => (
-                <Box
-								key={`word-selection:${index}`}
-                  position="absolute"
-                  top="0"
-                  bottom="0"
-                  pointerEvents="none"
-                  zIndex={12}
-                  bg="studio.accent/18"
-                  borderWidth="1px"
-                  borderColor="studio.accent"
-                  style={{
-									left: `${selection.startSec * TIMELINE_PX_PER_SEC}px`,
-                    width: `${Math.max(
-                      2,
-										(selection.endSec - selection.startSec) *
-                        TIMELINE_PX_PER_SEC,
-                    )}px`,
-                  }}
-                  aria-hidden="true"
-                />
-							))}
-            </Box>
-
             {/* ── Waveform track ───────────────────────────────── */}
             <Box
               position="absolute"
@@ -2948,6 +2781,20 @@ export function Timeline() {
                   aria-hidden="true"
                 />
 							))}
+              {/* What is still to play reads dimmer; starts off-lane until the playhead places it. */}
+              <Box
+                ref={aheadRef}
+                position="absolute"
+                top="0"
+                bottom="0"
+                left="0"
+                w="100%"
+                bg="studio.canvas/55"
+                pointerEvents="none"
+                zIndex={13}
+                style={{ transform: "translate3d(100%, 0, 0)", willChange: "transform" }}
+                aria-hidden="true"
+              />
             </Box>
 
             {/* ── Music lane: Music Blocks (move, trim, split, fades) ── */}
@@ -3017,7 +2864,8 @@ export function Timeline() {
               isPlaying={isPlaying}
               timeToX={timeToX}
               scrollRootRef={stripRef}
-              aheadLane={{ top: waveformTrackTop, height: WAVEFORM_HEIGHT, width: totalWidth + 60 }}
+              scrub={scrubHandlers}
+              aheadRef={aheadRef}
             />
 
             {/* ── Trim handles (vizard-parity.md Phase B step 13) ─ */}

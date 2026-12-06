@@ -380,13 +380,9 @@ export const EditableUtterance = memo(function EditableUtterance({
                     e.preventDefault();
                     e.stopPropagation();
                     startEdit(wordIdx);
-                  } else if (e.key === " ") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    onSeek(sourceToEdited(editedTimeMap, token.word.startSec));
                   }
                 }}
-                aria-label={`${shownText}. ${censor ? `${censorTooltip(censor)}. ` : ""}Press Enter to correct; Space to seek.`}
+                aria-label={`${shownText}. ${censor ? `${censorTooltip(censor)}. ` : ""}Press Enter to correct.`}
               >
                 {shownText}
               </Box>
