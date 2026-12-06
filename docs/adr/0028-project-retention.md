@@ -21,6 +21,6 @@ Narriflow keeps a customer's Projects only as long as they pay for them. The mod
 
 ## Consequences
 
-- Deletion is not instant. Normally a Project's files are gone within about a day of the deadline. A social post or AI job still waiting on a provider can hold a purge, and storage that does not confirm a delete retries forever. Copy says "normally within 2 days" and never "at the deadline".
+- Deletion is not instant. Normally a Project's files are gone within about a day of the deadline. A social post or AI job still waiting on a provider can hold a purge for at most 14 days after it started (`PURGE_PROVIDER_BLOCK_LIMIT_MS`), and the daily planner logs `project_purge_overdue` once a purge is older than 7 days. A person's own delete still refuses while an outcome is unresolved. Storage that does not confirm a delete retries forever. Copy says "normally within 2 days" and never "at the deadline".
 - Copy follows the clocks. The public page is `apps/web/content/docs/data-retention.mdx`, and the pricing and billing text come from `PAID_ACCESS_ENDED_GRACE_DAYS` and the catalog.
-- Not covered yet: account deletion deletes no content, and a provider outcome can still block a purge without a limit. Both are tracked in the policy document.
+- Not covered yet: account deletion deletes no content. It is tracked in the policy document.

@@ -17,6 +17,7 @@ import { appendClipSelectionCapacityWake } from "./clip-selection-window";
 import { appendScribeCapacityWakesWithinTransaction } from "./transcription-admission";
 import type { MaintenancePhaseHandler } from "./execution-maintenance";
 import { hasUnresolvedProviderOutcome } from "./project-provider-outcome";
+import { databaseNow } from "./execution-clock";
 type Tx = Prisma.TransactionClient;
 type Position = { id: string; at: Date };
 const phases = [
@@ -152,6 +153,45 @@ export function purgeAdmissionDue(
   const delay = project.purgeStartedAt ? PURGE_REDRIVE_DELAY_MS : PURGE_ADMISSION_DELAY_MS;
   return project.expiresAt.getTime() <= cutoff.getTime() - delay;
 }
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long an unresolved provider outcome (a social post still in flight, a dub or
+ * generated-media job with an unknown result) may hold a purge. The user's own delete
+ * keeps refusing with no limit: `hasUnresolvedProviderOutcome` still detects the
+ * uncertainty, and only the purge stops waiting on it. */
+export const PURGE_PROVIDER_BLOCK_LIMIT_MS = 14 * DAY_MS;
+/** A purge older than this is logged by the daily planner so an operator can resolve
+ * the post or job, or the storage that will not confirm a delete, by hand. */
+export const PURGE_OVERDUE_WARNING_MS = 7 * DAY_MS;
+/** Whether a provider outcome still holds the purge. The limit is "more than 14 days
+ * after `purgeStartedAt`", so exactly 14 days still blocks. A purge without a start
+ * time cannot reach these phases and keeps blocking. */
+export function providerOutcomeBlocksPurge(project: { purgeStartedAt: Date | null }, now: Date): boolean {
+  if (!project.purgeStartedAt) return true;
+  return now.getTime() - project.purgeStartedAt.getTime() <= PURGE_PROVIDER_BLOCK_LIMIT_MS;
+}
+/** The purge goes ahead past an unresolved provider outcome: a post may be live with
+ * an unknown result, or a job charged and recorded as unknown. Operators see what was
+ * given up. */
+function logProviderLimitReached(projectId: string, purgeStartedAt: Date | null, phase: "artifacts" | "await") {
+  console.warn(JSON.stringify({ level: "warn", message: "project_purge_provider_limit_reached", projectId, purgeStartedAt: purgeStartedAt?.toISOString() ?? null, phase }));
+}
+/** A generated-media input is admitted for cleanup at prompt expiry plus a day, about
+ * 31 days out, so the purge would wait for it long after the provider limit. Once no
+ * generation job of the purging Project is inside its operation deadline or claim (plus
+ * the 120-second drain), nothing can still write it, so those never-attempted rows are due
+ * now. The caller already locked the rows in key order; a storage-retry backoff and a
+ * claimed row keep their own time. The hold evaluator still decides. */
+export async function wakeDrainedGeneratedInputs(tx: Tx, projectId: string, ids: readonly string[]): Promise<number> {
+  if (!ids.length) return 0;
+  return tx.$executeRaw`UPDATE "MediaCleanupObligation" m SET "nextAttemptAt"=clock_timestamp() AT TIME ZONE 'UTC',"updatedAt"=clock_timestamp() AT TIME ZONE 'UTC'
+    WHERE m.id=ANY(${[...ids]}::uuid[]) AND m."projectId"=${projectId}::uuid AND m.origin='generated_media_publication' AND m."completedAt" IS NULL AND m."claimId" IS NULL AND m."failureCode" IS NULL
+      AND m."nextAttemptAt">clock_timestamp() AT TIME ZONE 'UTC'
+      AND NOT EXISTS(SELECT 1 FROM "GeneratedMediaJob" j WHERE j."projectId"=${projectId}::uuid AND (j."operationDeadlineAt">(clock_timestamp() AT TIME ZONE 'UTC')-INTERVAL '120 seconds' OR j."claimExpiresAt">(clock_timestamp() AT TIME ZONE 'UTC')-INTERVAL '120 seconds'))`;
+}
+/** Whether a purge is old enough to warn about: strictly more than 7 days. */
+export function purgeOverdue(project: { purgeStartedAt: Date | null }, now: Date): boolean {
+  return !!project.purgeStartedAt && now.getTime() - project.purgeStartedAt.getTime() > PURGE_OVERDUE_WARNING_MS;
+}
 export const planProjectRetentionPage: MaintenancePhaseHandler = async (tx, page) => {
   const redriveBefore = new Date(page.cutoff.getTime() - PURGE_REDRIVE_DELAY_MS),
     admitBefore = new Date(page.cutoff.getTime() - PURGE_ADMISSION_DELAY_MS),
@@ -168,6 +208,18 @@ export const planProjectRetentionPage: MaintenancePhaseHandler = async (tx, page
   for (const row of selected) {
     const project = await tx.project.findUniqueOrThrow({ where: { id: row.id } });
     if (!purgeAdmissionDue(project, page.cutoff)) continue;
+    if (purgeOverdue(project, clock!.now))
+      console.warn(
+        JSON.stringify({
+          level: "warn",
+          message: "project_purge_overdue",
+          projectId: project.id,
+          workspaceId: project.workspaceId,
+          retentionPolicyKey: project.retentionPolicyKey,
+          purgeStartedAt: project.purgeStartedAt!.toISOString(),
+          ageDays: Math.floor((clock!.now.getTime() - project.purgeStartedAt!.getTime()) / DAY_MS),
+        }),
+      );
     const at = project.purgeStartedAt ?? clock!.now;
     if (!project.purgeStartedAt)
       await tx.project.update({
@@ -350,8 +402,11 @@ async function pageWork(tx: Tx, epoch: number, page: ReturnType<typeof parse>) {
         where: { projectId, status: { in: ["publishing", "processing", "reconciling", "needs_attention"] } },
         select: { id: true },
       }))
-    )
-      throw Error("project_retention_provider_outcome_unresolved");
+    ) {
+      if (providerOutcomeBlocksPurge({ purgeStartedAt: page.at }, await databaseNow(tx)))
+        throw Error("project_retention_provider_outcome_unresolved");
+      logProviderLimitReached(projectId, page.at, "artifacts");
+    }
 
     const artifacts = await tx.$queryRaw<
       Array<Position & { storageKey: string; drain: Date }>
@@ -380,6 +435,7 @@ async function pageWork(tx: Tx, epoch: number, page: ReturnType<typeof parse>) {
     );
     // A row parked behind the 30-day revisit is asked now: the purge waits for it.
     await wakeParkedMediaCleanup(tx, rows.slice(0, limit).map((row) => ({ id: row.id })));
+    await wakeDrainedGeneratedInputs(tx, projectId, rows.slice(0, limit).map((row) => row.id));
     dispatchIds = (
       await queueMediaCleanupBatchWithinTransaction(
         tx,
@@ -487,7 +543,11 @@ export function createProjectRetentionExecution(options: ProjectRetentionExecuti
           },
           select: { id: true },
         });
-        if (blocked) throw Error("project_retention_provider_outcome_unresolved");
+        if (blocked) {
+          if (providerOutcomeBlocksPurge(value.project, await databaseNow(tx)))
+            throw Error("project_retention_provider_outcome_unresolved");
+          logProviderLimitReached(value.project.id, value.project.purgeStartedAt, "await");
+        }
         const [rows] = await tx.$queryRaw<
           Array<{ count: number; bytes: bigint }>
         >`SELECT COUNT(*)::integer AS count,COALESCE(SUM(found."byteLength"),0)::bigint AS bytes

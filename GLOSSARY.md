@@ -334,7 +334,7 @@ How long a Project is kept, as one optional deadline (`Project.expiresAt`) set b
 _Avoid_: Grace period (the 28 days are not a grace of the plan; the 7-day past-due grace is a separate billing window), auto-delete, Project expiry date
 
 **Project Purge**:
-The execution that deletes an expired or user-deleted Project: its files through Media Cleanup obligations, then its rows, then a content-free deletion receipt kept 90 days. It becomes eligible one hour after the deadline and the daily planner starts it (or at once for a person's own delete), and normally ends within a day. A social post or generated-media job still waiting on its provider can hold it; storage that does not confirm a delete is retried, never recorded as deleted.
+The execution that deletes an expired or user-deleted Project: its files through Media Cleanup obligations, then its rows, then a content-free deletion receipt kept 90 days. It becomes eligible one hour after the deadline and the daily planner starts it (or at once for a person's own delete), and normally ends within a day. A social post, dub or generated-media job still waiting on its provider can hold it for at most 14 days after it started (a person's own delete still refuses while one is unresolved), and the daily planner logs `project_purge_overdue` for any purge older than 7 days; storage that does not confirm a delete is retried without limit, never recorded as deleted.
 _Avoid_: Expiry (expiry only hides the Project), cleanup (that is Media Cleanup's per-object work)
 
 ## Brand and delivery
