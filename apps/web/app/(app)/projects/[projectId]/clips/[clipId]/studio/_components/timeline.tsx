@@ -1171,10 +1171,10 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       // Above the trim frame and the dim layer, below the lane-icon rail (15) so it never crosses the icons.
       zIndex={14}
       css={{
-        "& [data-playhead-head]:hover + .playhead-thumb": {
+        "&:has([data-playhead-grab]:hover) .playhead-thumb": {
           boxShadow: "0 0 0 2px var(--chakra-colors-studio-canvas), 0 0 0 3px var(--chakra-colors-studio-accent)",
         },
-        "& [data-playhead-head]:active + .playhead-thumb": {
+        "&:has([data-playhead-grab]:active) .playhead-thumb": {
           width: "6px",
           boxShadow: "0 0 0 2px var(--chakra-colors-studio-canvas), 0 0 0 4px var(--chakra-colors-studio-accent)",
         },
@@ -1191,6 +1191,21 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
         cursor="grab"
         _active={{ cursor: "grabbing" }}
         data-playhead-head
+        data-playhead-grab
+        aria-hidden="true"
+        {...scrub}
+      />
+      {/* The line is draggable too, as in OpusClip: a narrow strip below the ruler, so clips beside it stay clickable. */}
+      <Box
+        position="absolute"
+        bottom="0"
+        left="50%"
+        transform="translateX(-50%)"
+        w="7px"
+        style={{ top: `${RULER_HEIGHT}px`, pointerEvents: "auto", touchAction: "none" }}
+        cursor="grab"
+        _active={{ cursor: "grabbing" }}
+        data-playhead-grab
         aria-hidden="true"
         {...scrub}
       />
@@ -1198,11 +1213,12 @@ const TimelinePlayhead = memo(function TimelinePlayhead({
       <Box
         className="playhead-thumb"
         position="absolute"
-        top="3px"
+        // Inset so its ring (3px, 4px while dragging) stays inside the strip's top edge.
+        top="5px"
         left="50%"
         transform="translateX(-50%)"
         w="5px"
-        h="18px"
+        h="16px"
         borderRadius="3px"
         bg="studio.fg"
         boxShadow="0 0 0 2px var(--chakra-colors-studio-canvas), 0 0 0 3px color-mix(in srgb, var(--chakra-colors-studio-accent) 50%, transparent)"
