@@ -38,10 +38,15 @@ describe("default intro and outro insertion", () => {
     expect(anchors(insertDefaultSceneBlocks(cut, { intro: null, outro }))).toEqual([[outro.id, sceneBoundaryAnchorSec(cut, "end")]]);
   });
 
-  test("a block that cannot fit the duration cap is skipped and the other is kept", () => {
-    const long = document(120); // 110 s of source; the cap is 120 s.
-    const seeded = insertDefaultSceneBlocks(long, { intro: scene(intro.id, 15), outro });
-    expect(anchors(seeded)).toEqual([[outro.id, 110]]);
-    expect(insertDefaultSceneBlocks(long, { intro: scene(intro.id, 15), outro: null })).toBe(long);
+  test("a block that cannot fit the added-scenes cap is skipped and the other is kept", () => {
+    // 30 s of source with 110 s of scenes already added; added scenes can total 120 s.
+    const existing = [30, 30, 30, 20].map((durationSec, index) => ({
+      ...scene(`5ce4e000-0000-4000-8000-00000000001${index}`, durationSec),
+      anchorSec: 30 + [0, 30, 60, 90][index]!,
+    }));
+    const full = editorDocumentSchema.parse({ ...document(40), sceneBlocks: existing });
+    const seeded = insertDefaultSceneBlocks(full, { intro: scene(intro.id, 15), outro });
+    expect(anchors(seeded)).toEqual([...anchors(full), [outro.id, 140]]);
+    expect(insertDefaultSceneBlocks(full, { intro: scene(intro.id, 15), outro: null })).toBe(full);
   });
 });

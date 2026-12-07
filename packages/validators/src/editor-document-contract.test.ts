@@ -140,9 +140,9 @@ describe("Clip Editor Document", () => {
 
     expect(() => editorDocumentSchema.parse({
       ...base,
-      sceneBlocks: [20, 50, 80, 110].map((anchorSec) =>
+      sceneBlocks: [20, 50, 80, 110, 140].map((anchorSec) =>
         colorScene(crypto.randomUUID(), anchorSec, 30)),
-    })).toThrow("total edited duration cannot exceed 120 seconds");
+    })).toThrow("Added scenes can total up to 2:00.");
   });
 
   test("bounds animated targets and simultaneous media-motion work", () => {

@@ -135,12 +135,12 @@ describe("default scenes on new clips", () => {
 
   test("a block that cannot fit the document is skipped and the clip is kept", async () => {
     const { outro } = await world().resolve();
-    // 20 s of source plus a 101 s intro exceeds the 120 s cap.
-    const longIntro: SceneBlock = { id: DEFAULT_INTRO_SCENE_BLOCK_ID, schemaVersion: 1, anchorSec: 0, durationSec: 101,
-      content: { kind: "video", asset: { kind: "visual_asset", id: ASSET, fingerprint: hex("e") }, sourceStartSec: 0, sourceEndSec: 101, fit: "cover", backgroundColor: "#000000", muted: true, volume: 100 },
+    // A 118 s intro and the 3 s outro add 121 s; added scenes can total 120 s.
+    const longIntro: SceneBlock = { id: DEFAULT_INTRO_SCENE_BLOCK_ID, schemaVersion: 1, anchorSec: 0, durationSec: 118,
+      content: { kind: "video", asset: { kind: "visual_asset", id: ASSET, fingerprint: hex("e") }, sourceStartSec: 0, sourceEndSec: 118, fit: "cover", backgroundColor: "#000000", muted: true, volume: 100 },
       motion: { entrance: "none", exit: "none" }, templateSnapshot: null };
-    expect(seeded({ intro: longIntro, outro }).blocks).toEqual([[DEFAULT_OUTRO_SCENE_BLOCK_ID, 20]]);
-    expect(seeded({ intro: longIntro, outro: null }).blocks).toEqual([]);
+    expect(seeded({ intro: longIntro, outro }).blocks).toEqual([[DEFAULT_INTRO_SCENE_BLOCK_ID, 0]]);
+    expect(seeded({ intro: null, outro }).blocks).toEqual([[DEFAULT_OUTRO_SCENE_BLOCK_ID, 20]]);
   });
 
   test("no defaults inserts nothing", () => {

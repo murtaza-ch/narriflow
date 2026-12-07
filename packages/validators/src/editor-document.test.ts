@@ -3,7 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { DEFAULT_CAPTION_PRESET } from "./caption-preset";
 import { clipDetectionLlmResponseSchema } from "./clip";
 import {
+  ADDED_SCENES_CAP_MESSAGE,
   EDITOR_HISTORY_LIMIT,
+  addedScenesRoomSec,
   applyEditorAction,
   applyWithHistory,
   canRedo,
@@ -18,6 +20,7 @@ import {
   type EditorDocument,
 } from "./editor-document";
 import {
+  MEDIA_OVERLAY_LIMITS,
   STUDIO_EDIT_LIMITS,
   studioEditsSchema,
   studioMusicBlockSchema,
@@ -1456,5 +1459,308 @@ describe("motion graphic ripple", () => {
     expect(history.present.studioEdits.motionGraphics).toBe(before.studioEdits.motionGraphics);
     history = redoEditor(history);
     expect(history.present.studioEdits.motionGraphics).toEqual([]);
+  });
+});
+
+describe("media overlay ripple", () => {
+  // window [10,40) uncut: edited 0 === source 10. Each overlay sits at [5,9) === source [15,19).
+  const kinds = [
+    { kind: "video", assetId: "21111111-1111-4111-8111-111111111111" },
+    { kind: "animated image", assetId: "22222222-2222-4222-8222-222222222222" },
+    { kind: "still image", assetId: "23333333-3333-4333-8333-333333333333" },
+  ] as const;
+  const overlayId = "30000000-0000-4000-8000-000000000001";
+  function withOverlay(assetId: string, startSec = 5, endSec = 9, sourceStartSec = 4): EditorDocument {
+    const doc = makeDocument();
+    return {
+      ...doc,
+      studioEdits: studioEditsSchema.parse({
+        mediaOverlays: [{
+          id: overlayId,
+          asset: { kind: "visual_asset", id: assetId, fingerprint: "c".repeat(32) },
+          startSec,
+          endSec,
+          sourceStartSec,
+          centerXPct: 30,
+          rotationDeg: 12,
+          crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 },
+        }],
+      }),
+    };
+  }
+  const timing = (doc: EditorDocument) =>
+    doc.studioEdits.mediaOverlays.map(({ startSec, endSec, sourceStartSec }) => ({ startSec, endSec, sourceStartSec }));
+  const expectSaveable = (doc: EditorDocument) => expect(editorDocumentSchema.safeParse(doc).success).toBe(true);
+
+  for (const { kind, assetId } of kinds) {
+    describe(`a ${kind}`, () => {
+      test("a cut entirely before it shifts it earlier by the cut and keeps sourceStartSec", () => {
+        const next = applyEditorAction(withOverlay(assetId), { type: "deleteRange", range: { startSec: 11, endSec: 13 } });
+        expect(timing(next)).toEqual([{ startSec: 3, endSec: 7, sourceStartSec: 4 }]);
+        expectSaveable(next);
+      });
+
+      test("a cut inside it shortens it and keeps sourceStartSec; reverting restores it", () => {
+        const deleted = applyEditorAction(withOverlay(assetId), { type: "deleteRange", range: { startSec: 16, endSec: 17 } });
+        expect(timing(deleted)).toEqual([{ startSec: 5, endSec: 8, sourceStartSec: 4 }]);
+        expectSaveable(deleted);
+        const reverted = applyEditorAction(deleted, { type: "revertRange", range: { startSec: 16, endSec: 17 } });
+        expect(timing(reverted)).toEqual([{ startSec: 5, endSec: 9, sourceStartSec: 4 }]);
+      });
+
+      test("a cut over its head moves its start to the cut and advances sourceStartSec by the covered amount", () => {
+        // Cut source [14,16): the overlay's first second (source [15,16)) goes.
+        const next = applyEditorAction(withOverlay(assetId), { type: "deleteRange", range: { startSec: 14, endSec: 16 } });
+        expect(timing(next)).toEqual([{ startSec: 4, endSec: 7, sourceStartSec: 5 }]);
+        expect(next.studioEdits.mediaOverlays[0]).toMatchObject({ id: overlayId, centerXPct: 30, rotationDeg: 12, crop: { x: 0.1, y: 0.2, width: 0.5, height: 0.6 } });
+        expectSaveable(next);
+      });
+
+      test("a cut over all of it drops it", () => {
+        const next = applyEditorAction(withOverlay(assetId), { type: "deleteRange", range: { startSec: 14, endSec: 20 } });
+        expect(next.studioEdits.mediaOverlays).toEqual([]);
+        expectSaveable(next);
+      });
+
+      test("a cut leaving less than 0.5 s drops it", () => {
+        const next = applyEditorAction(withOverlay(assetId), { type: "deleteRange", range: { startSec: 15.2, endSec: 19 } });
+        expect(next.studioEdits.mediaOverlays).toEqual([]);
+      });
+
+      test("a cut leaving exactly 0.5 s at a fractional boundary keeps it saveable", () => {
+        // Window [0,30), overlay [0.063,4): floating subtraction of the rebased range is just under 0.5.
+        const doc = editorDocumentSchema.parse({ ...withOverlay(assetId, 0.063, 4, 0), clipStartSec: 0, clipEndSec: 30 });
+        const next = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 0.563, endSec: 4 } });
+        expect(next.studioEdits.mediaOverlays).toHaveLength(1);
+        expect(next.studioEdits.mediaOverlays[0]!.startSec).toBeCloseTo(0.063, 9);
+        expect(next.studioEdits.mediaOverlays[0]!.endSec).toBeCloseTo(0.563, 9);
+        expectSaveable(next);
+      });
+
+      test("a cut leaving 0.5 s between off-grid source endpoints keeps it saveable", () => {
+        // Deleted ranges sit on the millisecond grid and the rebased overlay snaps to it too.
+        const doc = editorDocumentSchema.parse({ ...withOverlay(assetId, 0.0005, 4, 0), clipStartSec: 0, clipEndSec: 30 });
+        const next = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 0.501, endSec: 4 } });
+        expect(next.studioEdits.mediaOverlays).toHaveLength(1);
+        expect(next.studioEdits.mediaOverlays[0]!.startSec).toBeCloseTo(0.001, 9);
+        expect(next.studioEdits.mediaOverlays[0]!.endSec).toBeCloseTo(0.501, 9);
+        expectSaveable(next);
+        expect(() => editorDocumentSchema.parse(next)).not.toThrow();
+      });
+
+      test("a cut stored at 0.5 s leaves under 0.5 s of an off-grid overlay and drops it", () => {
+        // deleteRange [0.5005,4) is stored as [0.5,4): 0.4995 s of overlay remains, so the rebase drops it.
+        const doc = editorDocumentSchema.parse({ ...withOverlay(assetId, 0.0005, 4, 0), clipStartSec: 0, clipEndSec: 30 });
+        const next = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 0.5005, endSec: 4 } });
+        expect(next.deletedRanges).toEqual([{ startSec: 0.5, endSec: 4 }]);
+        expect(next.studioEdits.mediaOverlays).toEqual([]);
+        expect(() => editorDocumentSchema.parse(next)).not.toThrow();
+      });
+
+      test("a head cut or start trim that would push sourceStartSec past the ceiling drops it", () => {
+        const max = MEDIA_OVERLAY_LIMITS.maxSourceStartSec;
+        const headCut = applyEditorAction(withOverlay(assetId, 5, 9, max), { type: "deleteRange", range: { startSec: 14, endSec: 16 } });
+        expect(headCut.studioEdits.mediaOverlays).toEqual([]);
+        expectSaveable(headCut);
+        const startTrim = applyEditorAction(withOverlay(assetId, 5, 9, max), { type: "setClipBoundaries", startSec: 16, endSec: 40 });
+        expect(startTrim.studioEdits.mediaOverlays).toEqual([]);
+        expectSaveable(startTrim);
+        // Reaching the ceiling exactly is representable and kept.
+        const atCeiling = applyEditorAction(withOverlay(assetId, 5, 9, max - 1), { type: "deleteRange", range: { startSec: 14, endSec: 16 } });
+        expect(timing(atCeiling)).toEqual([{ startSec: 4, endSec: 7, sourceStartSec: max }]);
+        expectSaveable(atCeiling);
+        const trimAtCeiling = applyEditorAction(withOverlay(assetId, 5, 9, max - 1), { type: "setClipBoundaries", startSec: 16, endSec: 40 });
+        expect(timing(trimAtCeiling)).toEqual([{ startSec: 0, endSec: 3, sourceStartSec: max }]);
+        expectSaveable(trimAtCeiling);
+        // An overlay at the ceiling that only moves keeps it.
+        const moved = applyEditorAction(withOverlay(assetId, 5, 9, max), { type: "deleteRange", range: { startSec: 11, endSec: 13 } });
+        expect(timing(moved)).toEqual([{ startSec: 3, endSec: 7, sourceStartSec: max }]);
+      });
+
+      test("undo brings back the original overlay exactly", () => {
+        const original = withOverlay(assetId);
+        for (const range of [{ startSec: 11, endSec: 13 }, { startSec: 16, endSec: 17 }, { startSec: 14, endSec: 16 }, { startSec: 14, endSec: 20 }]) {
+          const history = applyWithHistory(createEditorHistory(original), { type: "deleteRange", range });
+          expect(history.present).not.toBe(original);
+          expect(undoEditor(history).present).toBe(original);
+          expect(redoEditor(undoEditor(history)).present).toBe(history.present);
+        }
+      });
+
+      test("trimming the clip start over its head advances sourceStartSec; before it, only shifts it", () => {
+        const over = applyEditorAction(withOverlay(assetId), { type: "setClipBoundaries", startSec: 16, endSec: 40 });
+        expect(timing(over)).toEqual([{ startSec: 0, endSec: 3, sourceStartSec: 5 }]);
+        expectSaveable(over);
+        const before = applyEditorAction(withOverlay(assetId), { type: "setClipBoundaries", startSec: 12, endSec: 40 });
+        expect(timing(before)).toEqual([{ startSec: 3, endSec: 7, sourceStartSec: 4 }]);
+        const past = applyEditorAction(withOverlay(assetId), { type: "setClipBoundaries", startSec: 20, endSec: 40 });
+        expect(past.studioEdits.mediaOverlays).toEqual([]);
+      });
+
+      test("trimming the clip end shortens or drops it and keeps sourceStartSec", () => {
+        const doc = withOverlay(assetId);
+        const shortened = applyEditorAction(doc, { type: "trimClip", startSec: 10, endSec: 18, transcriptSlice: doc.transcriptSlice });
+        expect(timing(shortened)).toEqual([{ startSec: 5, endSec: 8, sourceStartSec: 4 }]);
+        expectSaveable(shortened);
+        const sliver = applyEditorAction(doc, { type: "setClipBoundaries", startSec: 10, endSec: 15.3 });
+        expect(sliver.studioEdits.mediaOverlays).toEqual([]);
+        const gone = applyEditorAction(doc, { type: "setClipBoundaries", startSec: 10, endSec: 14 });
+        expect(gone.studioEdits.mediaOverlays).toEqual([]);
+        expectSaveable(gone);
+      });
+
+      test("a trim and its revert through history restore the overlay exactly", () => {
+        const original = withOverlay(assetId);
+        const history = applyWithHistory(createEditorHistory(original), { type: "setClipBoundaries", startSec: 16, endSec: 18 });
+        expect(timing(history.present)).toEqual([{ startSec: 0, endSec: 2, sourceStartSec: 5 }]);
+        expect(undoEditor(history).present).toBe(original);
+      });
+    });
+  }
+
+  test("a rebase never leaves more than four at one instant: the latest-added is dropped", () => {
+    // A document the schema would refuse (five over one range) still comes out of a rebase saveable.
+    const doc = makeDocument();
+    const five = Array.from({ length: 5 }, (_, index) => ({
+      id: `3000000${index}-0000-4000-8000-000000000001`,
+      asset: { kind: "visual_asset" as const, id: kinds[0].assetId, fingerprint: "c".repeat(32) },
+      startSec: 5, endSec: 9, sourceStartSec: 0, centerXPct: 50, centerYPct: 50, scale: 1, rotationDeg: 0,
+      crop: { x: 0, y: 0, width: 1, height: 1 },
+    }));
+    const crowded: EditorDocument = { ...doc, studioEdits: { ...doc.studioEdits, mediaOverlays: five } };
+    const next = applyEditorAction(crowded, { type: "deleteRange", range: { startSec: 11, endSec: 12 } });
+    expect(next.studioEdits.mediaOverlays.map((overlay) => overlay.id)).toEqual(five.slice(0, 4).map((overlay) => overlay.id));
+    expectSaveable(next);
+  });
+
+  test("a rebase of a document with no overlays keeps the same array", () => {
+    const doc = makeDocumentWithTextLayer(5, 9);
+    const next = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 11, endSec: 13 } });
+    expect(next).not.toBe(doc);
+    expect(next.studioEdits.mediaOverlays).toBe(doc.studioEdits.mediaOverlays);
+    const empty = applyEditorAction(makeDocument(), { type: "deleteRange", range: { startSec: 11, endSec: 13 } });
+    expect(empty.studioEdits.mediaOverlays).toEqual([]);
+  });
+
+  test("an overlay that only moves keeps its sourceStartSec through a later cut and revert", () => {
+    const doc = withOverlay(kinds[0].assetId);
+    const deleted = applyEditorAction(doc, { type: "deleteRange", range: { startSec: 30, endSec: 35 } });
+    expect(deleted.studioEdits.mediaOverlays).toBe(doc.studioEdits.mediaOverlays);
+  });
+});
+
+describe("media overlays on the document", () => {
+  const overlay = {
+    id: "31000000-0000-4000-8000-000000000001",
+    asset: { kind: "visual_asset" as const, id: "21111111-1111-4111-8111-111111111111", fingerprint: "d".repeat(32) },
+    startSec: 2,
+    endSec: 4,
+  };
+
+  test("setStudioEdits that sets only mediaOverlays is one undo step and survives undo then redo", () => {
+    const doc = makeDocument();
+    const studioEdits = studioEditsSchema.parse({ ...doc.studioEdits, mediaOverlays: [overlay] });
+    const history = applyWithHistory(createEditorHistory(doc), { type: "setStudioEdits", studioEdits });
+    expect(history.present).not.toBe(doc);
+    expect(history.past).toHaveLength(1);
+    expect(history.present.studioEdits.mediaOverlays).toHaveLength(1);
+    const undone = undoEditor(history);
+    expect(undone.present).toBe(doc);
+    expect(undone.present.studioEdits.mediaOverlays).toEqual([]);
+    const redone = redoEditor(undone);
+    expect(redone.present).toBe(history.present);
+    expect(redone.present.studioEdits.mediaOverlays[0]).toMatchObject({ ...overlay, sourceStartSec: 0, scale: 1 });
+    // Changing only one overlay field is a new step too.
+    const rotated = applyWithHistory(redone, {
+      type: "setStudioEdits",
+      studioEdits: { ...redone.present.studioEdits, mediaOverlays: [{ ...redone.present.studioEdits.mediaOverlays[0]!, rotationDeg: 45 }] },
+    });
+    expect(rotated.past).toHaveLength(2);
+    expect(rotated.present.studioEdits.mediaOverlays[0]!.rotationDeg).toBe(45);
+  });
+
+  test("setStudioEdits refuses overlays the save would refuse", () => {
+    const doc = makeDocument();
+    const five = Array.from({ length: 5 }, (_, index) => ({ ...overlay, id: `3100000${index}-0000-4000-8000-000000000001` }));
+    expect(applyEditorAction(doc, { type: "setStudioEdits", studioEdits: { ...doc.studioEdits, mediaOverlays: five as never } })).toBe(doc);
+  });
+
+  test("a stored document from before overlays loads with none; an overlay with an unknown key is refused", () => {
+    const doc = makeDocument();
+    const { mediaOverlays: _absent, ...stored } = doc.studioEdits;
+    expect(editorDocumentSchema.parse({ ...doc, studioEdits: stored }).studioEdits.mediaOverlays).toEqual([]);
+    expect(editorDocumentSchema.safeParse({ ...doc, studioEdits: { ...stored, mediaOverlays: [{ ...overlay, opacity: 1 }] } }).success).toBe(false);
+  });
+});
+
+describe("added scenes cap", () => {
+  const scene = (anchorSec: number, durationSec: number) => ({
+    schemaVersion: 1 as const,
+    id: crypto.randomUUID(),
+    anchorSec,
+    durationSec,
+    content: { kind: "color" as const, color: "#1D4ED8" },
+    motion: { entrance: "none" as const, exit: "none" as const, durationSec: 0.5 },
+    templateSnapshot: null,
+  });
+  /** Scenes of the given lengths appended one after another at the end of a clip of `clipSec`. */
+  const appended = (clipSec: number, durations: number[]) => {
+    let anchorSec = clipSec;
+    return durations.map((durationSec) => {
+      const block = scene(anchorSec, durationSec);
+      anchorSec += durationSec;
+      return block;
+    });
+  };
+  const clip = (clipSec: number, durations: number[]) => ({
+    ...makeDocument(),
+    clipStartSec: 0,
+    clipEndSec: clipSec,
+    transcriptSlice: [],
+    sceneBlocks: appended(clipSec, durations),
+  });
+  const issues = (value: unknown) => {
+    const parsed = editorDocumentSchema.safeParse(value);
+    return parsed.success ? [] : parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
+  };
+
+  test("a 300 s clip takes 120 s of scenes and refuses 121 s", () => {
+    expect(issues(clip(300, [30, 30, 30, 30]))).toEqual([]);
+    expect(issues(clip(300, [30, 30, 30, 30, 1]))).toEqual([{ path: "sceneBlocks", message: ADDED_SCENES_CAP_MESSAGE }]);
+    expect(ADDED_SCENES_CAP_MESSAGE).toBe("Added scenes can total up to 2:00.");
+  });
+
+  test("a 30 s clip takes 120 s of scenes (it took only 90 s before)", () => {
+    expect(issues(clip(30, [30, 30, 30, 30]))).toEqual([]);
+    expect(issues(clip(30, [30, 30, 30, 30, 1]))).toEqual([{ path: "sceneBlocks", message: ADDED_SCENES_CAP_MESSAGE }]);
+  });
+
+  test("the insert action refuses a scene past the cap and accepts one that fits", () => {
+    const full = editorDocumentSchema.parse(clip(300, [30, 30, 30, 29]));
+    expect(applyEditorAction(full, { type: "insertSceneBlock", scene: scene(419, 2) })).toBe(full);
+    expect(applyEditorAction(full, { type: "insertSceneBlock", scene: scene(419, 1) }).sceneBlocks).toHaveLength(5);
+  });
+
+  test("the motion range check still uses the true total edited duration", () => {
+    const motion = (endSec: number) => ({
+      schemaVersion: 1 as const,
+      id: crypto.randomUUID(),
+      target: { kind: "broll" as const },
+      startSec: 0,
+      endSec,
+      entrance: "fade" as const,
+      exit: "none" as const,
+      durationSec: 0.5,
+      enabled: true,
+    });
+    expect(issues({ ...clip(300, [30, 30, 30, 30]), mediaMotions: [motion(420)] })).toEqual([]);
+    expect(issues({ ...clip(300, [30, 30, 30, 30]), mediaMotions: [motion(421)] }).map((issue) => issue.message))
+      .toEqual(["media motion is outside the edited timeline"]);
+  });
+
+  test("room left is 120 s minus the scenes", () => {
+    expect(addedScenesRoomSec([])).toBe(120);
+    expect(addedScenesRoomSec(appended(300, [30, 45]))).toBe(45);
+    expect(addedScenesRoomSec(appended(300, [30, 30, 30, 30]))).toBe(0);
   });
 });

@@ -10,8 +10,17 @@ export const TIMED_EDIT_LIMITS = {
   animatedMedia: 64,
   simultaneousAnimatedLayers: 4,
   documentBytes: 512 * 1024,
-  totalEditedDurationSec: 120,
+  /** Scene Blocks of one clip add at most this much: the edited length is at most the clip plus two minutes. */
+  addedScenesDurationSec: 120,
 } as const;
+
+/**
+ * Whether a library file plays as an animated image. A still GIF is stored as PNG, so a stored GIF
+ * is always animated.
+ */
+export function isAnimatedImage(asset: { kind: string; contentType: string }): boolean {
+  return asset.kind === "image" && asset.contentType === "image/gif";
+}
 
 export const visualAssetReferenceSchema = z.strictObject({
   kind: z.literal("visual_asset"),

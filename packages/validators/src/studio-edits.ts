@@ -468,6 +468,94 @@ export const studioVisualBrollPlacementSchema = z.strictObject({
   path: ["endSec"],
 });
 
+/** Caps on Media Overlays (plan D4). The document schema enforces them and the Studio reads the same values. */
+export const MEDIA_OVERLAY_LIMITS = {
+  count: 20,
+  simultaneous: 4,
+  minDurationSec: 0.5,
+  imageDefaultDurationSec: 2,
+  scaleMin: 0.05,
+  scaleMax: 2,
+  cropMinFraction: 0.05,
+  maxSourceStartSec: 86400,
+} as const;
+
+/** Float slack for time comparisons: far below a millisecond, above double rounding error. */
+export const TIME_EPSILON_SEC = 1e-6;
+
+/**
+ * Whether `[startSec, endSec)` lasts at least `MEDIA_OVERLAY_LIMITS.minDurationSec`. One duration
+ * comparison with a float tolerance, so subtraction error never puts a half-second range on the wrong
+ * side and endpoints need no millisecond grid. The schema, every rebase and the plan use this one rule.
+ */
+export function mediaOverlayLastsLongEnough(startSec: number, endSec: number): boolean {
+  return endSec - startSec >= MEDIA_OVERLAY_LIMITS.minDurationSec - TIME_EPSILON_SEC;
+}
+
+/** Slack for float rounding when crop edges add up to the whole picture. */
+const CROP_EDGE_EPSILON = 1e-9;
+
+/**
+ * A Media Overlay: a library image, animated image or video floating over the clip. `startSec`/
+ * `endSec` are base edited seconds (the Text Layer convention: after cuts, without inserted Scene
+ * Blocks). `sourceStartSec` is the media time shown at `startSec`; at `u` seconds into the overlay
+ * the media time is `sourceStartSec + u` (a still ignores it). The centre is the visible (cropped)
+ * box's centre in percent of the frame; `scale` 1 fits the whole uncropped picture in the frame;
+ * `rotationDeg` turns it clockwise about its centre; `crop` is fractions of the displayed picture.
+ */
+export const studioMediaOverlaySchema = z
+  .strictObject({
+    id: z.string().uuid(),
+    asset: visualAssetReferenceSchema,
+    startSec: z.number().finite().min(0).max(60 * 60 * 12),
+    endSec: z.number().finite().min(0).max(60 * 60 * 12),
+    sourceStartSec: z.number().finite().min(0).max(MEDIA_OVERLAY_LIMITS.maxSourceStartSec).default(0),
+    centerXPct: z.number().finite().min(0).max(100).default(50),
+    centerYPct: z.number().finite().min(0).max(100).default(50),
+    scale: z.number().finite().min(MEDIA_OVERLAY_LIMITS.scaleMin).max(MEDIA_OVERLAY_LIMITS.scaleMax).default(1),
+    rotationDeg: z.number().finite().gt(-180).max(180).default(0),
+    crop: z
+      .strictObject({
+        x: z.number().finite().min(0).max(1 - MEDIA_OVERLAY_LIMITS.cropMinFraction),
+        y: z.number().finite().min(0).max(1 - MEDIA_OVERLAY_LIMITS.cropMinFraction),
+        width: z.number().finite().min(MEDIA_OVERLAY_LIMITS.cropMinFraction).max(1),
+        height: z.number().finite().min(MEDIA_OVERLAY_LIMITS.cropMinFraction).max(1),
+      })
+      .default({ x: 0, y: 0, width: 1, height: 1 }),
+  })
+  .superRefine((overlay, context) => {
+    if (overlay.endSec <= overlay.startSec) {
+      context.addIssue({ code: "custom", path: ["endSec"], message: "endSec must be greater than startSec" });
+    } else if (!mediaOverlayLastsLongEnough(overlay.startSec, overlay.endSec)) {
+      context.addIssue({
+        code: "custom",
+        path: ["endSec"],
+        message: `a media overlay must last at least ${MEDIA_OVERLAY_LIMITS.minDurationSec} seconds`,
+      });
+    }
+    if (overlay.crop.x + overlay.crop.width > 1 + CROP_EDGE_EPSILON) {
+      context.addIssue({ code: "custom", path: ["crop", "width"], message: "the crop cannot pass the right edge of the picture" });
+    }
+    if (overlay.crop.y + overlay.crop.height > 1 + CROP_EDGE_EPSILON) {
+      context.addIssue({ code: "custom", path: ["crop", "height"], message: "the crop cannot pass the bottom edge of the picture" });
+    }
+  });
+
+export type StudioMediaOverlay = z.infer<typeof studioMediaOverlaySchema>;
+
+/**
+ * Most Media Overlays showing at any one instant. Ranges are half-open, so an overlay that ends
+ * where another starts does not overlap it.
+ */
+export function mostSimultaneousMediaOverlays(overlays: readonly { startSec: number; endSec: number }[]): number {
+  let most = 0;
+  for (const candidate of overlays) {
+    const active = overlays.filter((overlay) => overlay.startSec <= candidate.startSec && overlay.endSec > candidate.startSec).length;
+    most = Math.max(most, active);
+  }
+  return most;
+}
+
 /**
  * Caption emphasis overrides by Word Key (a word's source start in whole
  * milliseconds). Overrides whose key matches no word are kept and ignored.
@@ -510,6 +598,8 @@ export const studioEditsSchema = z
     visualBroll: z.array(studioVisualBrollPlacementSchema).max(STUDIO_EDIT_LIMITS.visualBroll).default([]),
     /** Motion Graphics in document order (later ones draw on top). */
     motionGraphics: z.array(studioMotionGraphicSchema).max(STUDIO_EDIT_LIMITS.motionGraphics).default([]),
+    /** Media Overlays in document order (later ones draw on top). */
+    mediaOverlays: z.array(studioMediaOverlaySchema).max(MEDIA_OVERLAY_LIMITS.count).default([]),
     /** Hero overrides for Dynamic Style captions. Absent = none. */
     captionEmphasis: studioCaptionEmphasisSchema.optional(),
     /** Caption Emojis by Word Key, drawn when the preset's `emojis` is on. Absent = none. */
@@ -531,6 +621,16 @@ export const studioEditsSchema = z
     if (new Set(edits.motionGraphics.map((graphic) => graphic.id)).size !== edits.motionGraphics.length) {
       context.addIssue({ code: "custom", path: ["motionGraphics"], message: "motion graphic ids must be unique" });
     }
+    if (new Set(edits.mediaOverlays.map((overlay) => overlay.id)).size !== edits.mediaOverlays.length) {
+      context.addIssue({ code: "custom", path: ["mediaOverlays"], message: "media overlay ids must be unique" });
+    }
+    if (mostSimultaneousMediaOverlays(edits.mediaOverlays) > MEDIA_OVERLAY_LIMITS.simultaneous) {
+      context.addIssue({
+        code: "custom",
+        path: ["mediaOverlays"],
+        message: `no more than ${MEDIA_OVERLAY_LIMITS.simultaneous} media overlays may show at once`,
+      });
+    }
   })
   .default(() => ({
     textLayers: [],
@@ -543,6 +643,7 @@ export const studioEditsSchema = z
     sfx: [],
     visualBroll: [],
     motionGraphics: [],
+    mediaOverlays: [],
   }));
 
 export const updateClipStudioEditsSchema = z.object({
@@ -681,6 +782,33 @@ function studioMotionGraphicsEqual(
   });
 }
 
+function studioMediaOverlaysEqual(
+  left: readonly StudioMediaOverlay[],
+  right: readonly StudioMediaOverlay[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every((overlay, index) => {
+    const candidate = right[index]!;
+    return overlay === candidate || (
+      overlay.id === candidate.id &&
+      overlay.asset.id === candidate.asset.id &&
+      overlay.asset.fingerprint === candidate.asset.fingerprint &&
+      overlay.startSec === candidate.startSec &&
+      overlay.endSec === candidate.endSec &&
+      overlay.sourceStartSec === candidate.sourceStartSec &&
+      overlay.centerXPct === candidate.centerXPct &&
+      overlay.centerYPct === candidate.centerYPct &&
+      overlay.scale === candidate.scale &&
+      overlay.rotationDeg === candidate.rotationDeg &&
+      overlay.crop.x === candidate.crop.x &&
+      overlay.crop.y === candidate.crop.y &&
+      overlay.crop.width === candidate.crop.width &&
+      overlay.crop.height === candidate.crop.height
+    );
+  });
+}
+
 /**
  * `edits` with every key in `keys` set to `value`, or cleared when `value`
  * is null. The field is dropped once no override is left. Null when the
@@ -781,6 +909,7 @@ export function studioEditsEqual(
     studioSfxPlacementsEqual(left.sfx, right.sfx) &&
     studioVisualBrollEqual(left.visualBroll, right.visualBroll) &&
     studioMotionGraphicsEqual(left.motionGraphics, right.motionGraphics) &&
+    studioMediaOverlaysEqual(left.mediaOverlays, right.mediaOverlays) &&
     wordKeyRecordEqual(left.captionEmphasis, right.captionEmphasis) &&
     wordKeyRecordEqual(left.captionMerges, right.captionMerges) &&
     captionEmojisEqual(left.captionEmojis, right.captionEmojis)

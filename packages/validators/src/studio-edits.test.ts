@@ -9,12 +9,15 @@ import {
   duckingGainMultiplierAt,
   extractSpeechWordIntervals,
   MAX_DUCKING_WINDOWS,
+  MEDIA_OVERLAY_LIMITS,
+  mediaOverlayLastsLongEnough,
   MUSIC_BLOCK_MIN_DURATION_SEC,
   STUDIO_EDIT_LIMITS,
   resolveMusicFadeWindows,
   studioEditsEqual,
   studioEditsSchema,
   studioMusicBlockSchema,
+  studioMediaOverlaySchema,
   studioMusicSchema,
   studioTransitionSchema,
   studioSfxPlacementSchema,
@@ -928,5 +931,125 @@ describe("studioEdits.motionGraphics", () => {
       { images: { avatar: { kind: "visual_asset", id: "33333333-3333-4333-8333-333333333333", fingerprint: "a".repeat(64) } } },
     ]) expect([patch, studioEditsEqual(base, changed(patch))]).toEqual([patch, false]);
     expect(studioEditsEqual(base, { ...base, motionGraphics: [] })).toBe(false);
+  });
+});
+
+describe("studioEdits.mediaOverlays", () => {
+  const asset = { kind: "visual_asset" as const, id: "6f2a0d6e-3c1b-4f7a-9a51-2b8c4d0e9f10", fingerprint: "a".repeat(32) };
+  const overlay = (overrides: Record<string, unknown> = {}) => ({
+    id: crypto.randomUUID(),
+    asset,
+    startSec: 1,
+    endSec: 3,
+    ...overrides,
+  });
+  const issuesOf = (value: unknown) => {
+    const parsed = studioEditsSchema.safeParse(value);
+    return parsed.success ? [] : parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
+  };
+
+  test("exports the limits; a document without overlays parses to []; a bare overlay gets the defaults", () => {
+    expect(MEDIA_OVERLAY_LIMITS).toEqual({
+      count: 20, simultaneous: 4, minDurationSec: 0.5, imageDefaultDurationSec: 2, scaleMin: 0.05, scaleMax: 2, cropMinFraction: 0.05,
+      maxSourceStartSec: 86400,
+    });
+    expect(studioEditsSchema.parse(undefined).mediaOverlays).toEqual([]);
+    expect(studioEditsSchema.parse({}).mediaOverlays).toEqual([]);
+    const parsed = studioMediaOverlaySchema.parse(overlay());
+    expect(parsed).toMatchObject({
+      sourceStartSec: 0, centerXPct: 50, centerYPct: 50, scale: 1, rotationDeg: 0, crop: { x: 0, y: 0, width: 1, height: 1 },
+    });
+  });
+
+  test("refuses each bad overlay with a path and a message", () => {
+    const cases: Array<[string, unknown, string, string]> = [
+      ["end at start", { mediaOverlays: [overlay({ endSec: 1 })] }, "mediaOverlays.0.endSec", "endSec must be greater than startSec"],
+      ["end before start", { mediaOverlays: [overlay({ endSec: 0.5 })] }, "mediaOverlays.0.endSec", "endSec must be greater than startSec"],
+      ["shorter than 0.5 s", { mediaOverlays: [overlay({ endSec: 1.49 })] }, "mediaOverlays.0.endSec", "a media overlay must last at least 0.5 seconds"],
+      ["crop past the right edge", { mediaOverlays: [overlay({ crop: { x: 0.5, y: 0, width: 0.6, height: 1 } })] }, "mediaOverlays.0.crop.width", "the crop cannot pass the right edge of the picture"],
+      ["crop past the bottom edge", { mediaOverlays: [overlay({ crop: { x: 0, y: 0.3, width: 1, height: 0.75 } })] }, "mediaOverlays.0.crop.height", "the crop cannot pass the bottom edge of the picture"],
+      ["crop width under 0.05", { mediaOverlays: [overlay({ crop: { x: 0, y: 0, width: 0.04, height: 1 } })] }, "mediaOverlays.0.crop.width", ""],
+      ["crop height under 0.05", { mediaOverlays: [overlay({ crop: { x: 0, y: 0, width: 1, height: 0.049 } })] }, "mediaOverlays.0.crop.height", ""],
+      ["rotation -180", { mediaOverlays: [overlay({ rotationDeg: -180 })] }, "mediaOverlays.0.rotationDeg", ""],
+      ["rotation over 180", { mediaOverlays: [overlay({ rotationDeg: 180.5 })] }, "mediaOverlays.0.rotationDeg", ""],
+      ["scale under 0.05", { mediaOverlays: [overlay({ scale: 0.04 })] }, "mediaOverlays.0.scale", ""],
+      ["scale over 2", { mediaOverlays: [overlay({ scale: 2.01 })] }, "mediaOverlays.0.scale", ""],
+      ["an unknown key", { mediaOverlays: [overlay({ opacity: 1 })] }, "mediaOverlays.0", ""],
+      ["an unknown crop key", { mediaOverlays: [overlay({ crop: { x: 0, y: 0, width: 1, height: 1, z: 0 } })] }, "mediaOverlays.0.crop", ""],
+    ];
+    for (const [label, value, path, message] of cases) {
+      const issues = issuesOf(value);
+      expect({ label, issues: issues.length > 0 }).toEqual({ label, issues: true });
+      const issue = issues.find((candidate) => candidate.path === path);
+      expect({ label, path: issue?.path }).toEqual({ label, path });
+      expect(issue!.message.length).toBeGreaterThan(0);
+      if (message) expect({ label, message: issue!.message }).toEqual({ label, message });
+    }
+  });
+
+  test("measures the 0.5 s minimum in whole milliseconds and caps sourceStartSec", () => {
+    // 0.563 - 0.063 is 0.49999999999999994 in floating point; the rebase keeps this range, so the schema must too.
+    expect(issuesOf({ mediaOverlays: [overlay({ startSec: 0.063, endSec: 0.563 })] })).toEqual([]);
+    expect(mediaOverlayLastsLongEnough(0.063, 0.563)).toBe(true);
+    expect(mediaOverlayLastsLongEnough(1, 1.499)).toBe(false);
+    // The endpoints need no millisecond grid: one duration comparison with a float tolerance.
+    expect(issuesOf({ mediaOverlays: [overlay({ startSec: 0.0005, endSec: 0.5005 })] })).toEqual([]);
+    expect(mediaOverlayLastsLongEnough(0.0005, 0.5005)).toBe(true);
+    expect(mediaOverlayLastsLongEnough(0.00049, 0.4995)).toBe(false);
+    expect(issuesOf({ mediaOverlays: [overlay({ startSec: 0.00049, endSec: 0.4995 })] }).map((issue) => issue.path))
+      .toEqual(["mediaOverlays.0.endSec"]);
+    expect(issuesOf({ mediaOverlays: [overlay({ sourceStartSec: MEDIA_OVERLAY_LIMITS.maxSourceStartSec })] })).toEqual([]);
+    expect(issuesOf({ mediaOverlays: [overlay({ sourceStartSec: MEDIA_OVERLAY_LIMITS.maxSourceStartSec + 0.001 })] }).map((issue) => issue.path))
+      .toEqual(["mediaOverlays.0.sourceStartSec"]);
+  });
+
+  test("refuses duplicate ids, more than 20 overlays, and more than 4 at one instant", () => {
+    const one = overlay();
+    expect(issuesOf({ mediaOverlays: [one, { ...one }] })).toContainEqual({ path: "mediaOverlays", message: "media overlay ids must be unique" });
+
+    const twentyOne = Array.from({ length: 21 }, (_, index) => overlay({ startSec: index * 2, endSec: index * 2 + 1 }));
+    expect(issuesOf({ mediaOverlays: twentyOne.slice(0, 20) })).toEqual([]);
+    expect(issuesOf({ mediaOverlays: twentyOne }).map((issue) => issue.path)).toContain("mediaOverlays");
+
+    const stacked = (count: number) => Array.from({ length: count }, () => overlay({ startSec: 0, endSec: 5 }));
+    expect(issuesOf({ mediaOverlays: stacked(4) })).toEqual([]);
+    expect(issuesOf({ mediaOverlays: stacked(5) })).toContainEqual({ path: "mediaOverlays", message: "no more than 4 media overlays may show at once" });
+    // Touching ends do not overlap: four over [0, 5) and a fifth from 5.
+    expect(issuesOf({ mediaOverlays: [...stacked(4), overlay({ startSec: 5, endSec: 6 })] })).toEqual([]);
+    // A fifth that starts inside the others' range does overlap.
+    expect(issuesOf({ mediaOverlays: [...stacked(4), overlay({ startSec: 4.9, endSec: 6 })] }).map((issue) => issue.message))
+      .toContain("no more than 4 media overlays may show at once");
+  });
+
+  test("accepts crop edges that meet the picture edge within float slack", () => {
+    expect(issuesOf({ mediaOverlays: [overlay({ crop: { x: 0.7, y: 0.9, width: 0.3, height: 0.1 } })] })).toEqual([]);
+    expect(issuesOf({ mediaOverlays: [overlay({ crop: { x: 0.95, y: 0.95, width: 0.05, height: 0.05 } })] })).toEqual([]);
+    expect(issuesOf({ mediaOverlays: [overlay({ rotationDeg: 180, scale: 2 })] })).toEqual([]);
+    expect(issuesOf({ mediaOverlays: [overlay({ rotationDeg: -179.9, scale: 0.05 })] })).toEqual([]);
+  });
+
+  test("studioEditsEqual compares every overlay field, in order", () => {
+    const first = overlay();
+    const second = overlay({ startSec: 4, endSec: 6 });
+    const edits = (overlays: unknown[]) => studioEditsSchema.parse({ mediaOverlays: overlays });
+    const base = edits([first, second]);
+    expect(studioEditsEqual(base, edits([first, second]))).toBe(true);
+    expect(studioEditsEqual(base, edits([second, first]))).toBe(false);
+    expect(studioEditsEqual(base, edits([first]))).toBe(false);
+    const changes: Record<string, unknown>[] = [
+      { rotationDeg: 15 },
+      { crop: { x: 0.1, y: 0, width: 0.9, height: 1 } },
+      { scale: 0.5 },
+      { centerXPct: 40 },
+      { centerYPct: 60 },
+      { startSec: 1.5 },
+      { endSec: 2.5 },
+      { sourceStartSec: 3 },
+      { asset: { ...asset, id: crypto.randomUUID() } },
+      { asset: { ...asset, fingerprint: "b".repeat(32) } },
+    ];
+    for (const change of changes) {
+      expect({ change, equal: studioEditsEqual(base, edits([{ ...first, ...change }, second])) }).toEqual({ change, equal: false });
+    }
   });
 });

@@ -16,6 +16,7 @@ import {
   editedToSource,
   isSourceTimeDeleted,
   normalizeDeletedRanges,
+  roundMs,
   sourceRangeSchema,
   sourceRangeToEdited,
   sourceToEdited,
@@ -25,13 +26,17 @@ import {
   type SourceRange,
 } from "./edit-ranges";
 import {
+  MEDIA_OVERLAY_LIMITS,
   MUSIC_BLOCK_MIN_DURATION_SEC,
+  mediaOverlayLastsLongEnough,
+  mostSimultaneousMediaOverlays,
   studioEditsEqual,
   studioEditsSchema,
   replaceCaptionEmojis,
   withCaptionEmojis,
   withCaptionEmphasis,
   type StudioEdits,
+  type StudioMediaOverlay,
   type StudioMusicBlock,
   type StudioSfxPlacement,
 } from "./studio-edits";
@@ -67,6 +72,14 @@ import {
 // (Phase B step 13) becomes just another undoable mutation.
 
 export const EDITOR_DOCUMENT_VERSION = 1 as const;
+
+/** The refusal when a clip's Scene Blocks add more than `TIMED_EDIT_LIMITS.addedScenesDurationSec`. */
+export const ADDED_SCENES_CAP_MESSAGE = "Added scenes can total up to 2:00.";
+
+/** Seconds of Scene Blocks a clip can still take under the added-scenes cap (never below zero). */
+export function addedScenesRoomSec(sceneBlocks: readonly { durationSec: number }[]): number {
+  return Math.max(0, TIMED_EDIT_LIMITS.addedScenesDurationSec - sceneBlocks.reduce((sum, scene) => sum + scene.durationSec, 0));
+}
 
 export const editorDocumentSchema = z
   .strictObject({
@@ -182,11 +195,11 @@ export const editorDocumentSchema = z
         context.addIssue({ code: "custom", path: ["censorSegments", index], message: "censor segment is outside the clip source window" });
       }
     });
-    const totalEditedDurationSec = sourceDurationSec + doc.sceneBlocks.reduce((sum, scene) => sum + scene.durationSec, 0);
-    const maximumEditedDurationSec = Math.max(sourceDurationSec, TIMED_EDIT_LIMITS.totalEditedDurationSec);
-    if (totalEditedDurationSec > maximumEditedDurationSec + 0.001) {
-      context.addIssue({ code: "custom", path: ["sceneBlocks"], message: `total edited duration cannot exceed ${maximumEditedDurationSec} seconds` });
+    const addedScenesDurationSec = doc.sceneBlocks.reduce((sum, scene) => sum + scene.durationSec, 0);
+    if (addedScenesDurationSec > TIMED_EDIT_LIMITS.addedScenesDurationSec + 0.001) {
+      context.addIssue({ code: "custom", path: ["sceneBlocks"], message: ADDED_SCENES_CAP_MESSAGE });
     }
+    const totalEditedDurationSec = sourceDurationSec + addedScenesDurationSec;
     doc.mediaMotions.forEach((motion, index) => {
       if (motion.target.kind === "scene_block" && !sceneIds.has(motion.target.sceneBlockId)) {
         context.addIssue({ code: "custom", path: ["mediaMotions", index, "target"], message: "scene block target does not exist" });
@@ -651,6 +664,61 @@ function rebaseMusicBlocks(
   return changed ? rebased : blocks;
 }
 
+/**
+ * Rebases every Media Overlay through edited → absolute source → edited, like a Motion Graphic: the
+ * range is clamped to what remains and the overlay is dropped when less than
+ * `MEDIA_OVERLAY_LIMITS.minDurationSec` is left. One timing rule for every kind (plan D4): when the
+ * edit removes the overlay's head, `sourceStartSec` advances by the overlay time removed before the
+ * new start; a cut inside the overlay only shortens it, and an overlay that only moves keeps its
+ * `sourceStartSec`. An overlay whose advanced `sourceStartSec` would pass
+ * `MEDIA_OVERLAY_LIMITS.maxSourceStartSec` is dropped rather than clamped. The result never has more overlays at one instant than the schema allows: the
+ * later one in document order is dropped. Returns `overlays` itself when nothing changes.
+ */
+function rebaseMediaOverlays(
+  overlays: StudioMediaOverlay[],
+  oldMap: EditedTimeMap,
+  newMap: EditedTimeMap,
+): StudioMediaOverlay[] {
+  if (overlays.length === 0) return overlays;
+  const newDurationSec = newMap.editedDurationSec;
+
+  let changed = false;
+  const rebased: StudioMediaOverlay[] = [];
+  for (const overlay of overlays) {
+    const sourceStartSec = editedToSource(oldMap, overlay.startSec);
+    const sourceEndSec = editedEndToSource(oldMap, overlay.endSec);
+    const edited = sourceRangeToEdited(newMap, {
+      startSec: Math.max(newMap.clipStartSec, sourceStartSec),
+      endSec: Math.min(newMap.clipEndSec, sourceEndSec),
+    });
+    const nextStart = edited ? Math.min(newDurationSec, edited.startSec) : 0;
+    const nextEnd = edited ? Math.min(newDurationSec, edited.endSec) : 0;
+    if (!edited || !mediaOverlayLastsLongEnough(nextStart, nextEnd)) {
+      changed = true;
+      continue;
+    }
+    // Overlay time the edit removed before the new start: the footage the old timeline played
+    // between the old start and the footage now at the start.
+    const removedHeadSec = roundMs(keptSourceSec(oldMap, sourceStartSec, editedToSource(newMap, nextStart)));
+    const nextSourceStartSec = removedHeadSec > 0 ? roundMs(overlay.sourceStartSec + removedHeadSec) : overlay.sourceStartSec;
+    // Media time past the schema ceiling cannot be represented; clamping it would change what plays.
+    if (nextSourceStartSec > MEDIA_OVERLAY_LIMITS.maxSourceStartSec) {
+      changed = true;
+      continue;
+    }
+    const candidate = nextStart === overlay.startSec && nextEnd === overlay.endSec && nextSourceStartSec === overlay.sourceStartSec
+      ? overlay
+      : { ...overlay, startSec: nextStart, endSec: nextEnd, sourceStartSec: nextSourceStartSec };
+    if (mostSimultaneousMediaOverlays([...rebased, candidate]) > MEDIA_OVERLAY_LIMITS.simultaneous) {
+      changed = true;
+      continue;
+    }
+    if (candidate !== overlay) changed = true;
+    rebased.push(candidate);
+  }
+  return changed ? rebased : overlays;
+}
+
 /** Keeps scene layout edits and scene background looks (any record with a range in edited time) on the same
  * source footage when cuts or clip boundaries move the edited timeline. Records whose footage is fully removed
  * (or left shorter than `minDurationSec`, 0 for backgrounds, which are dropped only when empty) are dropped. */
@@ -694,7 +762,7 @@ function rebaseSceneRanges<T extends { startSec: number; endSec: number }>(
   return changed ? rebased : selections;
 }
 
-/** Applies the timed-overlay rebases (text, SFX, Motion Graphics, music, layouts, backgrounds) to `doc.studioEdits` and
+/** Applies the timed-overlay rebases (text, SFX, Motion Graphics, Media Overlays, music, layouts, backgrounds) to `doc.studioEdits` and
  *  folds the result back into a (possibly-unchanged-reference)
  *  `studioEdits`, so callers can spread it into the next document without an
  *  extra branch. */
@@ -709,7 +777,9 @@ function rebaseStudioEdits(
   const musicBlocks = rebaseMusicBlocks(doc.studioEdits.music.blocks, oldMap, newMap);
   const layoutScenes = rebaseSceneRanges(doc.studioEdits.layout.scenes, oldMap, newMap, SCENE_LAYOUT_EDIT_MIN_DURATION_SEC);
   const backgroundScenes = rebaseSceneRanges(doc.studioEdits.background.scenes, oldMap, newMap, 0);
+  const mediaOverlays = rebaseMediaOverlays(doc.studioEdits.mediaOverlays, oldMap, newMap);
   if (
+    mediaOverlays === doc.studioEdits.mediaOverlays &&
     textLayers === doc.studioEdits.textLayers &&
     sfx === doc.studioEdits.sfx &&
     motionGraphics === doc.studioEdits.motionGraphics &&
@@ -724,6 +794,7 @@ function rebaseStudioEdits(
     textLayers,
     sfx,
     motionGraphics,
+    mediaOverlays,
     music:
       musicBlocks === doc.studioEdits.music.blocks
         ? doc.studioEdits.music
