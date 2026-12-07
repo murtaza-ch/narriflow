@@ -155,6 +155,9 @@ describe("Asset Library object lifetime", () => {
     closed?: boolean;
     /** Committed artifacts by key: role, and the subject kind of the job that assigned it. */
     artifacts?: Record<string, { role: string; subjectKind: string }>;
+    /** The generation job that assigned a `generated_media` artifact; settled (completed, usage finalized) by default. */
+    generation?: { usageStatus: string; outcomeUnknown: boolean; status: string };
+    project?: ProjectRow | null;
   }
   const at = (ms: number) => new Date(now.getTime() + ms);
   const deletedAgo = (ms: number): Row => ({ deletedAt: at(-ms), workspaceId: WORKSPACE });
@@ -174,7 +177,12 @@ describe("Asset Library object lifetime", () => {
       } },
       executionAttempt: { findUniqueOrThrow: async ({ where }: { where: { attemptToken: string } }) => ({ dispatch: { subjectKind: where.attemptToken, subjectId: OTHER_ID } }) },
       nativeValidationJob: { findUnique: async () => ({ workspaceId: WORKSPACE }) },
-      project: projectTable(live),
+      generatedMediaJob: { findUnique: async ({ select }: { select: Record<string, true> }) => {
+        const row = { projectId: PROJECT, usageStatus: "finalized", outcomeUnknown: false, status: "completed", ...over.generation };
+        return Object.fromEntries(Object.keys(select).map((key) => [key, row[key as keyof typeof row]]));
+      } },
+      thumbnailFrameOperation: { findUnique: async () => ({ projectId: PROJECT }) },
+      project: projectTable(over.project === undefined ? live : over.project),
     } as never;
   }
   const retainUntil = (tx: never, objectKey: string, over: Partial<MediaCleanupObligation> = {}, when = now) =>
@@ -289,6 +297,76 @@ describe("Asset Library object lifetime", () => {
     expect(await retainUntil(tx, THUMB_KEY, assigned)).toBeNull();
     expect(await retainUntil(tx, LIVE_KEY, assigned)).toEqual(at(DAY));
     expect(await retainUntil(tx, `${LIVE_KEY}.thumb`, assigned)).toEqual(at(DAY));
+  });
+
+  describe("generated images and extracted frames are library files, not Project files", () => {
+    const GENERATED_KEY = "execution/1/generated/image.png";
+    const FRAME_KEY = "execution/1/thumbnail/frame.jpg";
+    const GENERATED_PROBE_KEY = "execution/1/generated/probe.json";
+    const FRAME_PROBE_KEY = "execution/1/thumbnail/probe.json";
+    const outputs = {
+      [GENERATED_KEY]: { role: "validated_asset", subjectKind: "generated_media" }, [GENERATED_PROBE_KEY]: { role: "probe", subjectKind: "generated_media" },
+      [FRAME_KEY]: { role: "thumbnail", subjectKind: "thumbnail_frame" }, [FRAME_PROBE_KEY]: { role: "probe", subjectKind: "thumbnail_frame" },
+    };
+    const deleteObligation = { cleanupClass: "owner_object", origin: "asset_library_delete" } as const;
+
+    test("a promoted generated image deleted while its Project is live: both obligations held for the grace, then released", async () => {
+      // Generated, then an upload of the same bytes promoted the row, then the library file was deleted an hour ago.
+      const tx = store({ visual: { [GENERATED_KEY]: deletedAgo(HOUR) }, artifacts: outputs });
+      for (const obligation of [assigned, deleteObligation]) {
+        expect(await retainUntil(tx, GENERATED_KEY, obligation)).toEqual(at(23 * HOUR));
+        expect(await retainUntil(tx, GENERATED_KEY, obligation, at(23 * HOUR + 1000))).toBeNull();
+      }
+    });
+
+    test("a deleted extracted frame goes at its deadline while its Project is live", async () => {
+      const tx = store({ visual: { [FRAME_KEY]: deletedAgo(HOUR) }, artifacts: outputs });
+      for (const obligation of [assigned, deleteObligation]) {
+        expect(await retainUntil(tx, FRAME_KEY, obligation)).toEqual(at(23 * HOUR));
+        expect(await retainUntil(tx, FRAME_KEY, obligation, at(23 * HOUR + 1000))).toBeNull();
+      }
+    });
+
+    test("a deduplicated generated or extracted binary (the publication reused another row) is released once due", async () => {
+      const tx = store({ visual: { [LIVE_KEY]: liveRow }, artifacts: outputs });
+      expect(await retainUntil(tx, GENERATED_KEY, assigned)).toBeNull();
+      expect(await retainUntil(tx, FRAME_KEY, assigned)).toBeNull();
+      expect(await retainUntil(tx, LIVE_KEY, assigned)).toEqual(at(DAY));
+    });
+
+    test("a live library row that names the key keeps it held, with the daily check, whatever the Project", async () => {
+      for (const project of [live, purging, null]) {
+        const tx = store({ visual: { [GENERATED_KEY]: liveRow, [FRAME_KEY]: liveRow }, artifacts: outputs, project });
+        expect(await retainUntil(tx, GENERATED_KEY, assigned)).toEqual(at(DAY));
+        expect(await retainUntil(tx, FRAME_KEY, assigned)).toEqual(at(DAY));
+      }
+    });
+
+    test("an unsettled generation holds its binary for reconciliation, with the daily check; settled, it does not", async () => {
+      for (const generation of [{ usageStatus: "reserved", outcomeUnknown: false, status: "completed" }, { usageStatus: "finalized", outcomeUnknown: true, status: "failed" }, { usageStatus: "finalized", outcomeUnknown: false, status: "waiting" }]) {
+        expect(await retainUntil(store({ artifacts: outputs, generation }), GENERATED_KEY, assigned)).toEqual(at(DAY));
+      }
+      expect(await retainUntil(store({ artifacts: outputs, generation: { usageStatus: "released", outcomeUnknown: false, status: "failed" } }), GENERATED_KEY, assigned)).toBeNull();
+      expect(await retainUntil(store({ artifacts: outputs, generation: { usageStatus: "reserved", outcomeUnknown: false, status: "running" }, project: purging }), GENERATED_KEY, assigned)).toBeNull();
+    });
+
+    test("the jobs' probes keep their Project hold", async () => {
+      const tx = store({ artifacts: outputs });
+      expect(await retainUntil(tx, GENERATED_PROBE_KEY, assigned)).toEqual(at(30 * DAY));
+      expect(await retainUntil(tx, FRAME_PROBE_KEY, assigned)).toEqual(at(30 * DAY));
+      const gone = store({ artifacts: outputs, project: purging });
+      expect(await retainUntil(gone, GENERATED_PROBE_KEY, assigned)).toBeNull();
+      expect(await retainUntil(gone, FRAME_PROBE_KEY, assigned)).toBeNull();
+    });
+
+    test("an output still inside its grant or operation drain is held to the drain's end", async () => {
+      const drain = at(HOUR);
+      const tx = store({ artifacts: outputs }) as unknown as { executionArtifact: { findUnique: (args: { where: { storageKey: string } }) => Promise<Record<string, unknown> | null> } };
+      const committed = tx.executionArtifact.findUnique;
+      tx.executionArtifact.findUnique = async (args) => ({ ...(await committed(args)), attempt: { operationDeadlineAt: drain } });
+      expect(await retainUntil(tx as never, GENERATED_KEY, assigned)).toEqual(new Date(drain.getTime() + 120_000));
+      expect(await retainUntil(tx as never, FRAME_KEY, assigned)).toEqual(new Date(drain.getTime() + 120_000));
+    });
   });
 
   test("an upload input obligation is released at its notBefore while the validation job row still exists", async () => {

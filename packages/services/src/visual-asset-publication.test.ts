@@ -13,7 +13,7 @@ const owner: VisualAssetOwner = { userId: OWNER_ID, workspaceId: null };
 
 type Row = Record<string, unknown> & { id: string };
 /** `VisualAsset` rows with the live partial unique index: a second live row for one owner and fingerprint throws. */
-function rows(initial: Row[] = []) {
+function rows(initial: Row[] = [], hooks: { beforeUpdate?: (all: Row[]) => void } = {}) {
   const all = initial;
   const filters: Array<Record<string, unknown>> = [];
   const writes: Array<{ op: "create" | "update"; data: Record<string, unknown> }> = [];
@@ -30,6 +30,13 @@ function rows(initial: Row[] = []) {
       const row = all.find((candidate) => candidate.id === where.id)!;
       Object.assign(row, data); writes.push({ op: "update", data });
       return row;
+    },
+    /** As Postgres at Read Committed: a delete that commits first is seen, and a row it ended no longer matches. */
+    updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      hooks.beforeUpdate?.(all);
+      const matched = all.filter((row) => Object.entries(where).every(([key, value]) => row[key] === value));
+      for (const row of matched) { Object.assign(row, data); writes.push({ op: "update", data }); }
+      return { count: matched.length };
     },
   };
   return { all, filters, writes, tx: { visualAsset } as never };
@@ -122,6 +129,34 @@ describe("publishVisualAssetRow", () => {
     expect(generation).toMatchObject({ id: "new-1", outcome: "reused" });
     expect(library.all).toHaveLength(1);
     expect(library.all[0]).toMatchObject({ provenance: "uploaded", storageKey: "upload/bin", title: "cat.png" });
+  });
+
+  test("a delete that commits between the read and the promotion: a new live row from the upload's own keys, as if the delete came first", async () => {
+    const deleted = new Date(9);
+    const library = rows([existing()], { beforeUpdate: (all) => { if (!all[0]!.deletedAt) all[0]!.deletedAt = deleted; } });
+    const result = await publishVisualAssetRow(library.tx, owner, facts({ title: "Mine" }));
+    expect(result).toEqual({ id: "new-1", fingerprint: FP, outcome: "created" });
+    // The deleted generated row keeps its deletion, keys, title and provenance: the promotion wrote nothing to it.
+    expect(library.all[0]).toEqual(existing({ deletedAt: deleted }));
+    expect(library.all[1]).toMatchObject({ id: "new-1", provenance: "uploaded", title: "Mine", storageKey: "keys/new", thumbnailStorageKey: "keys/new-tile", deletedAt: null });
+    expect(library.writes).toEqual([{ op: "create", data: { ...owner, ...facts({ title: "Mine" }), deletedAt: null } }]);
+    // The promotion was conditional on the row still being live, and the decision was made again.
+    expect(library.filters).toEqual([{ ...owner, fingerprint: FP, deletedAt: null }, { ...owner, fingerprint: FP, deletedAt: null }]);
+  });
+
+  test("the same outcome as the serial order delete-then-upload", async () => {
+    const serial = rows([existing({ deletedAt: new Date(9) })]);
+    const serialResult = await publishVisualAssetRow(serial.tx, owner, facts({ title: "Mine" }));
+    const raced = rows([existing()], { beforeUpdate: (all) => { if (!all[0]!.deletedAt) all[0]!.deletedAt = new Date(9); } });
+    expect(await publishVisualAssetRow(raced.tx, owner, facts({ title: "Mine" }))).toEqual(serialResult);
+    expect(raced.all).toEqual(serial.all);
+  });
+
+  test("a promotion that loses twice is not retried forever: it surfaces", async () => {
+    const library = rows([existing()]);
+    const stuck = { visualAsset: { ...(library.tx as never as { visualAsset: object }).visualAsset, updateMany: async () => ({ count: 0 }) } } as never;
+    await expect(publishVisualAssetRow(stuck, owner, facts())).rejects.toThrow("visual_asset_publication_lost");
+    expect(library.all).toEqual([existing()]);
   });
 
   test("a unique violation is not retried: it surfaces", async () => {

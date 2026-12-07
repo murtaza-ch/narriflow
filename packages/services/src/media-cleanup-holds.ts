@@ -1,6 +1,6 @@
 import type { ExecutionArtifact, MediaCleanupObligation, Prisma } from "@prisma/client";
 import { publicationObjectIsHeld } from "./publication-cleanup";
-import { generatedMediaObjectIsHeld } from "./generated-media-execution";
+import { generatedMediaJobUnsettled, generatedMediaObjectIsHeld } from "./generated-media-execution";
 import { executionInputRetainUntil } from "./execution-input-retention";
 import { isSelectionExecutionObjectKey, selectionExecutionObjectRetainUntil } from "./execution-object-cleanup";
 import { MediaCleanupControlError, type MediaCleanupHold } from "./media-cleanup-control";
@@ -100,11 +100,17 @@ async function assignedReferenceHeld(tx: Tx, artifact: ExecutionArtifact, now: D
       }
       return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
     }
+    // A generated image or an extracted frame is a library file (plan D7): the library row that names it holds it
+    // (`libraryRowHolds`), live, or until its delete grace ends. The Project does not, so a deleted file goes at its
+    // deadline and a binary the publication did not adopt (it reused another row) goes once its obligation is due.
+    // Until a generation settles, its reconciliation can still adopt a committed binary, so the job holds it.
     case "generated_media": {
-      const job = await tx.generatedMediaJob.findUnique({ where: { id }, select: { projectId: true } });
-      return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
+      const job = await tx.generatedMediaJob.findUnique({ where: { id }, select: { projectId: true, usageStatus: true, outcomeUnknown: true, status: true } });
+      if (!job || !await projectHeld(tx, job.projectId)) return null;
+      return artifact.role === "validated_asset" ? byOther(generatedMediaJobUnsettled(job)) : "project";
     }
     case "thumbnail_frame": {
+      if (artifact.role === "thumbnail") return null;
       const job = await tx.thumbnailFrameOperation.findUnique({ where: { id }, select: { projectId: true } });
       return byProject(Boolean(job && await projectHeld(tx, job.projectId)));
     }

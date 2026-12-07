@@ -1666,10 +1666,14 @@ export async function generatedMediaObjectIsHeld(
 		where: { id: subject },
 		select: { usageStatus: true, outcomeUnknown: true, status: true },
 	});
-	return Boolean(
-		row &&
-			(row.usageStatus === "reserved" ||
-				row.outcomeUnknown ||
-				["queued", "running", "waiting"].includes(row.status)),
+	return Boolean(row && generatedMediaJobUnsettled(row));
+}
+
+/** A generation job that may still read or adopt its objects: usage reserved, outcome unknown, or not yet terminal. */
+export function generatedMediaJobUnsettled(row: { usageStatus: string; outcomeUnknown: boolean; status: string }) {
+	return (
+		row.usageStatus === "reserved" ||
+		row.outcomeUnknown ||
+		["queued", "running", "waiting"].includes(row.status)
 	);
 }

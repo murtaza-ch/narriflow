@@ -15,7 +15,7 @@ afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
 
 type Row = Record<string, unknown> & { id: string };
 /** The rows the publishers see. Visual rows enforce the live partial unique index, as the database does. */
-function library(initial: { visual?: Row[]; audio?: Row[] } = {}) {
+function library(initial: { visual?: Row[]; audio?: Row[] } = {}, hooks: { beforeVisualUpdate?: (visual: Row[]) => void } = {}) {
   const visual = initial.visual ?? [], audio = initial.audio ?? [];
   const writes: Array<{ table: string; op: string; where?: unknown; data: Record<string, unknown> }> = [];
   let count = 0;
@@ -36,6 +36,13 @@ function library(initial: { visual?: Row[]; audio?: Row[] } = {}) {
         const row = visual.find((candidate) => candidate.id === where.id)!;
         Object.assign(row, data); writes.push({ table: "visual", op: "update", where, data });
         return row;
+      },
+      /** As Postgres at Read Committed: a delete that commits first is seen, and a row it ended no longer matches. */
+      updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        hooks.beforeVisualUpdate?.(visual);
+        const matched = visual.filter((row) => matches(row, where));
+        for (const row of matched) { Object.assign(row, data); writes.push({ table: "visual", op: "update", where, data }); }
+        return { count: matched.length };
       },
     },
     audioAsset: {
@@ -347,6 +354,22 @@ describe("a generated image and an upload of the same bytes", () => {
     expect(run.job.result).toEqual({ assetId: "gen", fingerprint: UPLOADED });
     const update = rows.writes.find((write) => write.op === "update")!;
     expect(Object.keys(update.data).sort()).toEqual(["provenance", "thumbnailStorageKey", "title"]);
+  });
+
+  test("the generated row is deleted between the read and the promotion: the upload creates a live row from its own binary", async () => {
+    const deletedAt = new Date(5);
+    // softDeleteGenerated commits while the publisher waits on the row: the promotion's statement then sees it deleted.
+    const rows = library({ visual: [generated()] }, { beforeVisualUpdate: (visual) => { if (!visual[0]!.deletedAt) visual[0]!.deletedAt = deletedAt; } });
+    const run = publication(visualInput("image/png", { title: "Cat photo" }), rows);
+    await run.commit(binary("image/png"));
+    await run.commit(tile());
+    await run.commit(probe(imageEvidence()));
+    expect(rows.visual).toHaveLength(2);
+    expect(rows.visual[0]).toEqual(generated({ deletedAt }));
+    expect(rows.visual[1]).toMatchObject({ id: "visual-1", provenance: "uploaded", title: "Cat photo", storageKey: "execution/bin", thumbnailStorageKey: "execution/tile", deletedAt: null });
+    expect(run.job.status).toBe("completed");
+    expect(run.job.result).toEqual({ assetId: "visual-1", fingerprint: UPLOADED });
+    expect(rows.writes.filter((write) => write.op === "update")).toEqual([]);
   });
 
   test("a live uploaded file is returned unchanged", async () => {
