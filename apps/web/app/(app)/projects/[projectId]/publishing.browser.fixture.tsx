@@ -15,7 +15,10 @@ const browser = new Window({
 });
 const router = { replace: mock(() => {}), refresh: mock(() => {}) };
 const params = new URLSearchParams();
+// Keep the real module's other exports: the composer's lazily loaded graph (the Asset Library upload) imports more of it.
+const realNavigation = await import("next/navigation");
 mock.module("next/navigation", () => ({
+	...realNavigation,
 	useRouter: () => router,
 	useSearchParams: () => params,
 }));
@@ -166,6 +169,9 @@ beforeAll(async () => {
 	({ ChakraProvider } = await import("@chakra-ui/react"));
 	({ system } = await import("@narriflow/ui/theme"));
 	({ UpgradeProvider } = await import("../../_components/upgrade"));
+	// The drawer loads the composer with next/dynamic; load its module graph once here so a test's first open renders
+	// it within the fixture's settle ticks instead of racing the chunk.
+	await import("./publishing-composer");
 });
 async function render(
 	options: {

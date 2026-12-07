@@ -163,12 +163,15 @@ describe("tool rail", () => {
     expect(new Set(ids).size).toBe(ids.length);
     // PANEL_MAP is a Record over every ToolId, so equal key sets mean every tool has a title and a panel.
     expect([...ids].sort()).toEqual(Object.keys(PANEL_MAP).sort());
-    expect(ids).toHaveLength(10);
+    // Ten tools plus "My library" (the Asset Library panel).
+    expect(ids).toContain("library");
+    expect(ids).toHaveLength(11);
   });
 
   test("Auto-censor has no rail button: it opens from AI tools, which stays selected", () => {
     expect(RAIL_TOOLS.map((tool) => tool.id)).not.toContain("censor");
-    expect(RAIL_TOOLS).toHaveLength(8);
+    expect(RAIL_TOOLS.map((tool) => tool.id)).toContain("library");
+    expect(RAIL_TOOLS).toHaveLength(9);
     expect(TOOLS.find((tool) => tool.id === "censor")?.parent).toBe("ai");
     // A tool without a rail button must be reachable from a tool that has one.
     for (const tool of TOOLS) if (tool.parent) expect(RAIL_TOOLS.some((rail) => rail.id === tool.parent)).toBe(true);
