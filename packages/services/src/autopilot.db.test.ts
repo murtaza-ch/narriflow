@@ -208,7 +208,7 @@ describeDb("Autopilot database concurrency and recovery", () => {
       () => dubbingService.requestClipDub(scope, projectId, randomUUID(), { clipId: randomUUID(), aspectRatio: "9:16", targetLanguageCode: "es", voice: "marin" }),
       () => clipExportService.create(scope, projectId, randomUUID(), { expectedRevision: 0, aspectRatios: ["9:16"], resolution: "720p" }, randomUUID()),
       () => brandTemplateService.update(scope, brand.id, { name: "Forbidden", expectedRevision: brand.revision + 1 }),
-      () => campaignOperationService.applyMotionSelected({ ...scope, projectId, pricingTier: "business", role: "owner", status: "active", idempotencyKey: randomUUID() }, {}),
+      () => campaignOperationService.applyStyleSelected({ ...scope, projectId, pricingTier: "business", role: "owner", status: "active", idempotencyKey: randomUUID() }, {}),
     ]) await expect(mutation()).rejects.toMatchObject({ code: "workspace_access_denied" });
     await prisma.workspaceMember.delete({ where: { workspaceId_userId: { workspaceId, userId: editorId } } });
     for (const read of [

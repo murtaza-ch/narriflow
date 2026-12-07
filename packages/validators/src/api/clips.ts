@@ -11,7 +11,6 @@ export {
   type RegenerateClipsRequest,
 } from "../clip";
 export {
-  applyMotionSelectedSchema,
   applyProjectBrandProfileSelectedSchema,
   applyStyleSelectedSchema,
   previewCampaignEditorActionSchema,

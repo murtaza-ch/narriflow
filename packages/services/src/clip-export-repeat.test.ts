@@ -49,7 +49,7 @@ const sourcelessProject = { ...liveProject, sourceStorageKey: null, sourceSizeBy
 const clipRow = {
   id: CLIP, projectId: PROJECT, index: 0, startSec: 0, endSec: 20, wholeSource: false, title: null, hookText: "Hook", category: "hook",
   transcriptSlice: [], captionPreset: null, brollUrl: null, brollCues: null, studioEdits: null, deletedRanges: null, emphasisWords: null,
-  layoutEvidence: null, previewStorageKey: null, editorRevision: 3, editorDocumentVersion: 1, sceneBlocks: [], censorSegments: [], mediaMotions: [],
+  layoutEvidence: null, previewStorageKey: null, editorRevision: 3, editorDocumentVersion: 1, sceneBlocks: [], censorSegments: [],
   llmModel: "model",
   project: { workspaceId: SCOPE.workspaceId, sourceDurationSeconds: 20, sourceProbe: probe, workspace: { personalOwnerUserId: SCOPE.actorUserId, pricingTier: "creator" } },
 };

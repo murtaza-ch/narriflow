@@ -237,11 +237,10 @@ describe("StudioEditingSession document and history seam", () => {
     expect(session.getSnapshot().segments).toEqual(split);
   });
 
-  test("keeps scene, censor, and media-motion edits in the unified history", () => {
+  test("keeps scene and censor edits in the unified history", () => {
     const session = makeSession();
     const sceneId = "8ab9d330-688f-4574-932c-27ac661245c1";
     const censorId = "dbb670b3-e28a-4514-bf2d-63e56608a4d0";
-    const motionId = "2adf79cc-35b2-4de5-85dc-c9ed197763e4";
 
     session.dispatch({
       type: "document.edit",
@@ -278,32 +277,14 @@ describe("StudioEditingSession document and history seam", () => {
         },
       },
     });
-    session.dispatch({
-      type: "document.edit",
-      action: {
-        type: "insertMediaMotion",
-        motion: {
-          schemaVersion: 1,
-          id: motionId,
-          target: { kind: "scene_block", sceneBlockId: sceneId },
-          startSec: 4,
-          endSec: 6,
-          entrance: "scale-in",
-          exit: "fade",
-          enabled: true,
-        },
-      },
-    });
-
     expect(session.getSnapshot().document).toMatchObject({
       sceneBlocks: [{ id: sceneId }],
       censorSegments: [{ id: censorId }],
-      mediaMotions: [{ id: motionId }],
     });
     session.dispatch({ type: "history.undo" });
-    expect(session.getSnapshot().document.mediaMotions).toEqual([]);
+    expect(session.getSnapshot().document.censorSegments).toEqual([]);
     session.dispatch({ type: "history.redo" });
-    expect(session.getSnapshot().document.mediaMotions[0]?.id).toBe(motionId);
+    expect(session.getSnapshot().document.censorSegments[0]?.id).toBe(censorId);
   });
 
   test("applies reviewed censor suggestions through one session history entry", () => {

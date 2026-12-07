@@ -210,6 +210,40 @@ export function assertEditorDocumentFeatureDelta(
   if (changedCensor.some((segment) => !currentCensor.has(segment.id) || segment.enabled)) {
     requirePlanFeature(pricingTier, "editor.censoring");
   }
+
+  assertPictureEffectDelta(pricingTier, current, next);
+}
+
+/**
+ * Picture effects: a new or changed non-`none` Seam transition, enabling Auto transitions or changing
+ * their style while they are on, and an Animation Block with a new id or a changed type need
+ * `editor.transitions`. Enabling Auto zoom, or adding or marking a block as placed by it, also needs
+ * `editor.autoZoom`. A style picked while its toggle is off applies nothing, and resetting to the
+ * defaults must stay free, so it is not gated: switching the toggle on is. Moving, resizing
+ * and removing blocks, removing records, setting `none` and switching a toggle off never need a
+ * feature, so a downgraded Workspace can still clean up.
+ */
+function assertPictureEffectDelta(pricingTier: string, current: EditorDocument, next: EditorDocument): void {
+  const before = current.studioEdits;
+  const after = next.studioEdits;
+
+  const currentSeams = new Map(before.transitions.seams.map((seam) => [seam.sourceMs, seam]));
+  const seamAdded = after.transitions.seams.some((seam) => {
+    if (seam.type === "none") return false;
+    const previous = currentSeams.get(seam.sourceMs);
+    return !previous || previous.type !== seam.type || previous.durationSec !== seam.durationSec;
+  });
+  const autoTransitionsRaised =
+    after.transitions.auto.enabled &&
+    (!before.transitions.auto.enabled || before.transitions.auto.type !== after.transitions.auto.type);
+  const currentBlocks = new Map(before.animations.blocks.map((block) => [block.id, block]));
+  const blockAddedOrRetyped = after.animations.blocks.some((block) => currentBlocks.get(block.id)?.type !== block.type);
+  if (seamAdded || autoTransitionsRaised || blockAddedOrRetyped) requirePlanFeature(pricingTier, "editor.transitions");
+
+  const autoZoomRaised =
+    (after.animations.autoZoom.enabled && !before.animations.autoZoom.enabled) ||
+    after.animations.blocks.some((block) => block.auto && !currentBlocks.get(block.id)?.auto);
+  if (autoZoomRaised) requirePlanFeature(pricingTier, "editor.autoZoom");
 }
 
 /**

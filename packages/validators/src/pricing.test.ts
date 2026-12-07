@@ -218,8 +218,33 @@ describe("pricing tiers", () => {
     expect(PLAN_FEATURE_LABELS["editor.motionGraphics"]).toBe("Motion graphics");
     const editing = planComparison().find((group) => group.title === "Editing and export")!;
     const labels = editing.rows.map((row) => row.label);
-    expect(labels.indexOf("Motion graphics")).toBe(labels.indexOf("Motion, scenes, auto censor") + 1);
+    expect(labels.indexOf("Motion graphics")).toBe(labels.indexOf("Auto zoom") + 1);
     expect(editing.rows.find((row) => row.label === "Motion graphics")!.values).toEqual({ free: false, creator: true, pro: true, business: true });
+  });
+
+  test("transitions come with every paid plan and Auto zoom with Pro and Business", () => {
+    expect(PRICING_TIER_ORDER.map((tier) => [tier, hasFeature(tier, "editor.transitions")])).toEqual([
+      ["free", false],
+      ["creator", true],
+      ["pro", true],
+      ["business", true],
+    ]);
+    expect(PRICING_TIER_ORDER.map((tier) => [tier, hasFeature(tier, "editor.autoZoom")])).toEqual([
+      ["free", false],
+      ["creator", false],
+      ["pro", true],
+      ["business", true],
+    ]);
+    expect(lowestTierWithFeature("editor.transitions")).toBe("creator");
+    expect(lowestTierWithFeature("editor.autoZoom")).toBe("pro");
+    expect(planFeatureRequirement("free", "editor.transitions")?.message).toBe("Transitions and animations need the Creator plan.");
+    expect(planFeatureRequirement("creator", "editor.autoZoom")?.message).toBe("Auto zoom needs the Pro plan.");
+    expect(planFeatureRequirement("pro", "editor.autoZoom")).toBeNull();
+    expect(planUpgradeHighlight("creator", "editor.transitions")).toBe("Scenes, auto censor, transitions, and animations");
+    expect(planUpgradeHighlight("pro", "editor.autoZoom")).toBe("Auto zoom");
+    const editing = planComparison().find((group) => group.title === "Editing and export")!;
+    expect(editing.rows.find((row) => row.label === "Transitions and animations")!.values).toEqual({ free: false, creator: true, pro: true, business: true });
+    expect(editing.rows.find((row) => row.label === "Auto zoom")!.values).toEqual({ free: false, creator: false, pro: true, business: true });
   });
 
   test("lowestTierWithFeature names the cheapest tier that includes it", () => {

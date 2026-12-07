@@ -31,7 +31,6 @@ function apply(overrides: Record<string, "hero" | "pair" | "plain">, changes: Re
     deletedRanges: [],
     sceneBlocks: [],
     censorSegments: [],
-    mediaMotions: [],
   });
   for (const change of changes) {
     doc = applyEditorAction(doc, { type: "setCaptionEmphasis", keys: [...change.keys], value: change.value });

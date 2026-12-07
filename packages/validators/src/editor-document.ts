@@ -25,6 +25,7 @@ import {
   type EditedTimeMap,
   type SourceRange,
 } from "./edit-ranges";
+import { PICTURE_EFFECT_LIMITS, type AnimationBlock } from "./picture-effect";
 import {
   MEDIA_OVERLAY_LIMITS,
   MUSIC_BLOCK_MIN_DURATION_SEC,
@@ -51,7 +52,6 @@ import {
 } from "./transcript";
 import {
   censorSegmentSchema,
-  mediaMotionSchema,
   sceneBlockSchema,
   sceneBlocksEqual,
   sceneContentSchema,
@@ -62,7 +62,6 @@ import {
   TIMED_EDIT_LIMITS,
   type SceneBlock,
   type CensorSegment,
-  type MediaMotion,
 } from "./timed-edits";
 
 // The single editor document (vizard-parity.md Phase A step 2): everything the
@@ -93,7 +92,6 @@ export const editorDocumentSchema = z
     deletedRanges: deletedRangesSchema,
 		sceneBlocks: z.array(sceneBlockSchema).max(TIMED_EDIT_LIMITS.sceneBlocks).default([]),
 		censorSegments: z.array(censorSegmentSchema).max(TIMED_EDIT_LIMITS.censorSegments).default([]),
-		mediaMotions: z.array(mediaMotionSchema).max(TIMED_EDIT_LIMITS.mediaMotions).default([]),
     /**
      * Clip Emphasis Words (`Clip.emphasisWords`): words or 2-word units the
      * clip selection call marked for emphasis, checked against the clip's
@@ -114,7 +112,6 @@ export const editorDocumentSchema = z
     };
     unique(doc.sceneBlocks, "sceneBlocks");
     unique(doc.censorSegments, "censorSegments");
-    unique(doc.mediaMotions, "mediaMotions");
 
     const blocks = sortSceneBlocks(doc.sceneBlocks);
     let insertedBeforeSec = 0;
@@ -144,52 +141,6 @@ export const editorDocumentSchema = z
       insertedBeforeSec += block.durationSec;
     }
 
-    const sceneIds = new Set(doc.sceneBlocks.map((scene) => scene.id));
-    const motionTargetKey = (motion: MediaMotion) =>
-      motion.target.kind === "broll"
-        ? "broll"
-        : `scene:${motion.target.sceneBlockId}`;
-    if (
-      new Set(doc.mediaMotions.map(motionTargetKey)).size !==
-      doc.mediaMotions.length
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["mediaMotions"],
-        message: "a media target can have only one motion",
-      });
-    }
-    const animatedMotions = doc.mediaMotions.filter(
-      (motion) =>
-        motion.enabled &&
-        (motion.entrance !== "none" || motion.exit !== "none"),
-    );
-    if (animatedMotions.length > TIMED_EDIT_LIMITS.animatedMedia) {
-      context.addIssue({
-        code: "custom",
-        path: ["mediaMotions"],
-        message: `no more than ${TIMED_EDIT_LIMITS.animatedMedia} media targets may be animated`,
-      });
-    }
-    const simultaneousMotionCount = animatedMotions.reduce(
-      (maximum, candidate) =>
-        Math.max(
-          maximum,
-          animatedMotions.filter(
-            (motion) =>
-              motion.startSec <= candidate.startSec &&
-              motion.endSec > candidate.startSec,
-          ).length,
-        ),
-      0,
-    );
-    if (simultaneousMotionCount > TIMED_EDIT_LIMITS.simultaneousAnimatedLayers) {
-      context.addIssue({
-        code: "custom",
-        path: ["mediaMotions"],
-        message: `no more than ${TIMED_EDIT_LIMITS.simultaneousAnimatedLayers} media motions may overlap`,
-      });
-    }
     doc.censorSegments.forEach((segment, index) => {
       if (segment.sourceStartSec < doc.clipStartSec || segment.sourceEndSec > doc.clipEndSec) {
         context.addIssue({ code: "custom", path: ["censorSegments", index], message: "censor segment is outside the clip source window" });
@@ -199,13 +150,13 @@ export const editorDocumentSchema = z
     if (addedScenesDurationSec > TIMED_EDIT_LIMITS.addedScenesDurationSec + 0.001) {
       context.addIssue({ code: "custom", path: ["sceneBlocks"], message: ADDED_SCENES_CAP_MESSAGE });
     }
-    const totalEditedDurationSec = sourceDurationSec + addedScenesDurationSec;
-    doc.mediaMotions.forEach((motion, index) => {
-      if (motion.target.kind === "scene_block" && !sceneIds.has(motion.target.sceneBlockId)) {
-        context.addIssue({ code: "custom", path: ["mediaMotions", index, "target"], message: "scene block target does not exist" });
-      }
-      if (motion.endSec > totalEditedDurationSec) {
-        context.addIssue({ code: "custom", path: ["mediaMotions", index], message: "media motion is outside the edited timeline" });
+    doc.studioEdits.animations.blocks.forEach((block, index) => {
+      if (block.endSec > sourceDurationSec + 0.001) {
+        context.addIssue({
+          code: "custom",
+          path: ["studioEdits", "animations", "blocks", index, "endSec"],
+          message: "animation block is outside the edited timeline",
+        });
       }
     });
     if (new TextEncoder().encode(JSON.stringify(doc)).byteLength > TIMED_EDIT_LIMITS.documentBytes) {
@@ -220,18 +171,13 @@ function validatedTimedMutation(current: EditorDocument, candidate: EditorDocume
 
 export type EditorDocument = z.infer<typeof editorDocumentSchema>;
 
-export function editorDocumentUsesMotion(document: EditorDocument): boolean {
+/** Whether the document carries a Seam transition, Auto transitions or an Animation Block (`editor.transitions`). */
+export function editorDocumentUsesTransitions(document: EditorDocument): boolean {
+  const { transitions, animations } = document.studioEdits;
   return (
-    document.studioEdits.transition.type !== "none" ||
-    document.sceneBlocks.some(
-      (scene) =>
-        scene.motion.entrance !== "none" || scene.motion.exit !== "none",
-    ) ||
-    document.mediaMotions.some(
-      (motion) =>
-        motion.enabled &&
-        (motion.entrance !== "none" || motion.exit !== "none"),
-    )
+    transitions.auto.enabled ||
+    transitions.seams.some((seam) => seam.type !== "none") ||
+    animations.blocks.length > 0
   );
 }
 
@@ -317,10 +263,6 @@ export const editorActionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("updateCensorSegment"), id: z.string().uuid(), segment: censorSegmentSchema }),
   z.strictObject({ type: z.literal("removeCensorSegment"), id: z.string().uuid() }),
   z.strictObject({ type: z.literal("setCensorSegmentEnabled"), id: z.string().uuid(), enabled: z.boolean() }),
-  z.strictObject({ type: z.literal("insertMediaMotion"), motion: mediaMotionSchema }),
-  z.strictObject({ type: z.literal("updateMediaMotion"), id: z.string().uuid(), motion: mediaMotionSchema }),
-  z.strictObject({ type: z.literal("removeMediaMotion"), id: z.string().uuid() }),
-  z.strictObject({ type: z.literal("setMediaMotionEnabled"), id: z.string().uuid(), enabled: z.boolean() }),
 ]);
 
 export type EditorAction = z.infer<typeof editorActionSchema>;
@@ -379,7 +321,6 @@ export function editorDocumentsEqual(
     transcriptSlicesEqual(left.transcriptSlice, right.transcriptSlice)
     && sceneBlocksEqual(left.sceneBlocks, right.sceneBlocks)
     && timedEditsEqual(left.censorSegments, right.censorSegments)
-    && timedEditsEqual(left.mediaMotions, right.mediaMotions)
   );
 }
 
@@ -719,6 +660,44 @@ function rebaseMediaOverlays(
   return changed ? rebased : overlays;
 }
 
+/**
+ * Rebases Animation Blocks (base edited seconds) through edited -> source -> edited, so a block stays on
+ * the footage it covers. A block that shrinks below `PICTURE_EFFECT_LIMITS.animationMinSec`, or whose
+ * footage is gone, is dropped. Times are rounded to the millisecond like the edit map, and a block never
+ * starts before the previous kept one ends, so the schema's no-overlap rule holds by construction.
+ * Seam transitions are keyed by source time and need no rebase. Returns `blocks` itself when nothing moves.
+ */
+function rebaseAnimationBlocks(
+  blocks: AnimationBlock[],
+  oldMap: EditedTimeMap,
+  newMap: EditedTimeMap,
+): AnimationBlock[] {
+  if (blocks.length === 0) return blocks;
+  let changed = false;
+  const rebased: AnimationBlock[] = [];
+  let previousEndSec = 0;
+  for (const block of blocks) {
+    const edited = sourceRangeToEdited(newMap, {
+      startSec: Math.max(newMap.clipStartSec, editedToSource(oldMap, block.startSec)),
+      endSec: Math.min(newMap.clipEndSec, editedEndToSource(oldMap, block.endSec)),
+    });
+    const startSec = edited ? Math.max(roundMs(edited.startSec), previousEndSec) : 0;
+    const endSec = edited ? Math.min(roundMs(edited.endSec), newMap.editedDurationSec) : 0;
+    if (!edited || endSec - startSec < PICTURE_EFFECT_LIMITS.animationMinSec - 1e-9) {
+      changed = true;
+      continue;
+    }
+    previousEndSec = endSec;
+    if (startSec === block.startSec && endSec === block.endSec) {
+      rebased.push(block);
+    } else {
+      changed = true;
+      rebased.push({ ...block, startSec, endSec });
+    }
+  }
+  return changed ? rebased : blocks;
+}
+
 /** Keeps scene layout edits and scene background looks (any record with a range in edited time) on the same
  * source footage when cuts or clip boundaries move the edited timeline. Records whose footage is fully removed
  * (or left shorter than `minDurationSec`, 0 for backgrounds, which are dropped only when empty) are dropped. */
@@ -778,8 +757,10 @@ function rebaseStudioEdits(
   const layoutScenes = rebaseSceneRanges(doc.studioEdits.layout.scenes, oldMap, newMap, SCENE_LAYOUT_EDIT_MIN_DURATION_SEC);
   const backgroundScenes = rebaseSceneRanges(doc.studioEdits.background.scenes, oldMap, newMap, 0);
   const mediaOverlays = rebaseMediaOverlays(doc.studioEdits.mediaOverlays, oldMap, newMap);
+  const animationBlocks = rebaseAnimationBlocks(doc.studioEdits.animations.blocks, oldMap, newMap);
   if (
     mediaOverlays === doc.studioEdits.mediaOverlays &&
+    animationBlocks === doc.studioEdits.animations.blocks &&
     textLayers === doc.studioEdits.textLayers &&
     sfx === doc.studioEdits.sfx &&
     motionGraphics === doc.studioEdits.motionGraphics &&
@@ -795,6 +776,10 @@ function rebaseStudioEdits(
     sfx,
     motionGraphics,
     mediaOverlays,
+    animations:
+      animationBlocks === doc.studioEdits.animations.blocks
+        ? doc.studioEdits.animations
+        : { ...doc.studioEdits.animations, blocks: animationBlocks },
     music:
       musicBlocks === doc.studioEdits.music.blocks
         ? doc.studioEdits.music
@@ -860,32 +845,6 @@ export function rebaseSceneBlocks(
   return changed ? rebased : blocks;
 }
 
-/** Shortens media motions to a timeline that shrank (cuts, removed or
- *  shortened Scenes) and drops those left with no window, so cleaning up
- *  never yields a document the save refuses. */
-function fitMediaMotions(
-  motions: MediaMotion[],
-  sourceDurationSec: number,
-  sceneBlocks: readonly SceneBlock[],
-): MediaMotion[] {
-  // Same total as the document schema's bound.
-  const totalSec = sourceDurationSec + sceneBlocks.reduce((sum, scene) => sum + scene.durationSec, 0);
-  if (motions.every((motion) => motion.endSec <= totalSec)) return motions;
-  return motions.flatMap((motion) => {
-    if (motion.endSec <= totalSec) return [motion];
-    return motion.startSec < totalSec ? [{ ...motion, endSec: totalSec }] : [];
-  });
-}
-
-function fitMediaMotionsToDocument(doc: EditorDocument): EditorDocument {
-  const mediaMotions = fitMediaMotions(
-    doc.mediaMotions,
-    buildClipCutPlan(doc.deletedRanges, documentWindow(doc)).map.editedDurationSec,
-    doc.sceneBlocks,
-  );
-  return mediaMotions === doc.mediaMotions ? doc : { ...doc, mediaMotions };
-}
-
 /** Everything timed on the edited timeline, moved with it when cuts or the
  *  clip window change. */
 function rebaseTimeline(
@@ -897,11 +856,9 @@ function rebaseTimeline(
 ) {
   const oldMap = buildClipCutPlan(oldDeletedRanges, oldWindow).map;
   const newMap = buildClipCutPlan(newDeletedRanges, newWindow).map;
-  const sceneBlocks = rebaseSceneBlocks(doc.sceneBlocks, oldMap, newMap);
   return {
     studioEdits: rebaseStudioEdits(doc, oldMap, newMap),
-    sceneBlocks,
-    mediaMotions: fitMediaMotions(doc.mediaMotions, newMap.editedDurationSec, sceneBlocks),
+    sceneBlocks: rebaseSceneBlocks(doc.sceneBlocks, oldMap, newMap),
   };
 }
 
@@ -1095,7 +1052,7 @@ export function applyEditorAction(
       const scene = doc.sceneBlocks.find((block) => block.id === action.id);
       if (!scene || scene.durationSec === action.durationSec || sceneDurationIssue(scene.content, action.durationSec)) return doc;
       const delta = action.durationSec - scene.durationSec;
-      return validatedTimedMutation(doc, fitMediaMotionsToDocument({
+      return validatedTimedMutation(doc, {
         ...doc,
         sceneBlocks: sortSceneBlocks(doc.sceneBlocks.map((block) => {
           if (block.id === action.id) return { ...block, durationSec: action.durationSec };
@@ -1103,7 +1060,7 @@ export function applyEditorAction(
             ? { ...block, anchorSec: block.anchorSec + delta }
             : block;
         })),
-      }));
+      });
     }
     case "duplicateSceneBlock": {
       const scene = doc.sceneBlocks.find((block) => block.id === action.id);
@@ -1122,13 +1079,13 @@ export function applyEditorAction(
 			const durationSec = Math.min(maximumDuration, Math.max(minimumDuration, action.durationSec ?? scene.durationSec));
 			if (JSON.stringify(scene.content) === JSON.stringify(action.content) && scene.durationSec === durationSec) return doc;
 			const delta = durationSec - scene.durationSec;
-			return validatedTimedMutation(doc, fitMediaMotionsToDocument({
+			return validatedTimedMutation(doc, {
 				...doc,
 				sceneBlocks: sortSceneBlocks(doc.sceneBlocks.map((block) => {
 					if (block.id === action.id) return { ...block, content: action.content, durationSec, templateSnapshot: null };
 					return block.anchorSec > scene.anchorSec ? { ...block, anchorSec: block.anchorSec + delta } : block;
 				})),
-			}));
+			});
 		}
 		case "updateSceneMotion": {
 			const scene = doc.sceneBlocks.find((block) => block.id === action.id);
@@ -1143,9 +1100,7 @@ export function applyEditorAction(
     case "deleteSceneBlock": {
       const removed = removeSceneBlock(doc.sceneBlocks, action.id);
       if (!removed) return doc;
-      const mediaMotions = doc.mediaMotions.filter((motion) =>
-        motion.target.kind !== "scene_block" || motion.target.sceneBlockId !== action.id);
-      return validatedTimedMutation(doc, fitMediaMotionsToDocument({ ...doc, sceneBlocks: removed.blocks, mediaMotions }));
+      return validatedTimedMutation(doc, { ...doc, sceneBlocks: removed.blocks });
     }
     case "insertCensorSegment":
       return doc.censorSegments.some((segment) => segment.id === action.segment.id)
@@ -1170,34 +1125,6 @@ export function applyEditorAction(
     case "setCensorSegmentEnabled":
       return doc.censorSegments.some((segment) => segment.id === action.id && segment.enabled !== action.enabled)
         ? validatedTimedMutation(doc, { ...doc, censorSegments: doc.censorSegments.map((segment) => segment.id === action.id ? { ...segment, enabled: action.enabled } : segment) })
-        : doc;
-    case "insertMediaMotion": {
-      const targetSceneId = action.motion.target.kind === "scene_block"
-        ? action.motion.target.sceneBlockId
-        : null;
-      return doc.mediaMotions.some((motion) => motion.id === action.motion.id) ||
-        (targetSceneId !== null && !doc.sceneBlocks.some((scene) => scene.id === targetSceneId))
-        ? doc
-        : validatedTimedMutation(doc, { ...doc, mediaMotions: [...doc.mediaMotions, action.motion] });
-    }
-    case "updateMediaMotion": {
-      const current = doc.mediaMotions.find((motion) => motion.id === action.id);
-      const targetSceneId = action.motion.target.kind === "scene_block"
-        ? action.motion.target.sceneBlockId
-        : null;
-      if (!current || (targetSceneId !== null && !doc.sceneBlocks.some((scene) => scene.id === targetSceneId))) return doc;
-      const next: MediaMotion = { ...action.motion, id: action.id };
-      return JSON.stringify(current) === JSON.stringify(next)
-        ? doc
-        : validatedTimedMutation(doc, { ...doc, mediaMotions: doc.mediaMotions.map((motion) => motion.id === action.id ? next : motion) });
-    }
-    case "removeMediaMotion":
-      return doc.mediaMotions.some((motion) => motion.id === action.id)
-        ? validatedTimedMutation(doc, { ...doc, mediaMotions: doc.mediaMotions.filter((motion) => motion.id !== action.id) })
-        : doc;
-    case "setMediaMotionEnabled":
-      return doc.mediaMotions.some((motion) => motion.id === action.id && motion.enabled !== action.enabled)
-        ? validatedTimedMutation(doc, { ...doc, mediaMotions: doc.mediaMotions.map((motion) => motion.id === action.id ? { ...motion, enabled: action.enabled } : motion) })
         : doc;
     case "reset":
       return action.original;

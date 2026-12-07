@@ -359,6 +359,8 @@ describe("Studio bootstrap", () => {
         sourceKind: "video",
         can1080pExport: true,
         canUseMotionGraphics: true,
+        canUseTransitions: true,
+        canUseAutoZoom: false,
         captionLanguage: "ur",
         renderFrameRate: { numerator: 30000, denominator: 1001 },
       },
@@ -508,7 +510,7 @@ describe("Studio bootstrap", () => {
     const body = (await (await request(`${clipPath}/studio`)).json()) as {
       sceneWriteCapabilities: Record<string, boolean>;
       plan: { scenesRequirement: { requiredTier: string | null } | null };
-      clipInfo: { can1080pExport: boolean; canUseMotionGraphics: boolean };
+      clipInfo: { can1080pExport: boolean; canUseMotionGraphics: boolean; canUseTransitions: boolean; canUseAutoZoom: boolean };
     };
 
     expect(body.sceneWriteCapabilities).toEqual({
@@ -519,6 +521,8 @@ describe("Studio bootstrap", () => {
     });
     expect(body.plan.scenesRequirement?.requiredTier).toBeTruthy();
     expect(body.clipInfo.canUseMotionGraphics).toBe(false);
+    expect(body.clipInfo.canUseTransitions).toBe(false);
+    expect(body.clipInfo.canUseAutoZoom).toBe(false);
     expect(calls.reads).not.toContain("activeAssets");
     expect(calls.reads).not.toContain("templates");
     expect(calls.reads).not.toContain("profile");

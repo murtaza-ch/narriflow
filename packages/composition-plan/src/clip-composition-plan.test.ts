@@ -139,7 +139,7 @@ describe("Clip Composition Plan", () => {
     expect(captions[0]!.words[0]!.startSec).toBe(0.1);
   });
 
-  test("no longer plans a clip transition from studioEdits.transition", () => {
+  test("plans no clip transition layer, whatever a stored document says", () => {
     const planWith = (transition: { type: "none" | "fade-black"; durationSec: number }) => {
       const result = planWithEvidence({
         document: editorDocumentSchema.parse({

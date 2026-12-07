@@ -20,6 +20,7 @@ import {
   type EditorDocument,
   type PricingTier,
   clipSourceEdgeSec,
+  editorDocumentUsesTransitions,
   isCensorSegmentStale,
   resolvePricingTier,
 } from "@narriflow/validators";
@@ -110,7 +111,8 @@ export function staleCensorSegmentCount(document: EditorDocument): number {
 /**
  * What a document must satisfy before a new export or an export retry is
  * accepted, on every surface (new export, retry, bulk render): Motion Graphics
- * need a plan with Motion Graphics, Scenes (with their entrance and exit motion)
+ * need a plan with Motion Graphics, transitions and animations (Auto zoom blocks
+ * included) need a plan with Transitions, Scenes (with their entrance and exit motion)
  * need a plan with Scenes, enabled Auto Censor segments
  * need a plan with Auto Censor, and they must still match the transcript. A
  * downgrade never edits the document: kept Scenes stay in it, and only a new
@@ -121,6 +123,7 @@ export function assertClipExportDocumentAllowed(
   document: EditorDocument,
 ): void {
   if (document.studioEdits.motionGraphics.length > 0) requirePlanFeature(pricingTier, "editor.motionGraphics");
+  if (editorDocumentUsesTransitions(document)) requirePlanFeature(pricingTier, "editor.transitions");
   if (document.sceneBlocks.length > 0) requirePlanFeature(pricingTier, "brand.scenes");
   // A frozen snapshot can outlive the plan that saved it: enabled censor edits
   // render only where the plan has Auto Censor. Disabled ones render nothing.

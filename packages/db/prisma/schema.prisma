@@ -1736,7 +1736,6 @@ model Clip {
   editorOriginal        Json?
   sceneBlocks           Json  @default("[]")
   censorSegments        Json  @default("[]")
-  mediaMotions          Json  @default("[]")
 
   // LLM-suggested B-roll cutaway moments produced by the clip-detection call:
   // [{ atSec, query, reason }], atSec relative to the clip's own start. Without

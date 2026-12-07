@@ -172,16 +172,6 @@ function makeTimedDocument(brollUrl: string | null = null): EditorDocument {
       policyVersion: "profanity-v1",
       enabled: true,
     }],
-    mediaMotions: [{
-      schemaVersion: 1,
-      id: "2adf79cc-35b2-4de5-85dc-c9ed197763e4",
-      target: { kind: "scene_block", sceneBlockId: sceneId },
-      startSec: 4,
-      endSec: 6,
-      entrance: "scale-in",
-      exit: "fade",
-      enabled: true,
-    }],
   });
 }
 
@@ -314,7 +304,6 @@ test("recovers a conflict-free Device Draft before accepting mutations", async (
   expect(snapshot.document).toEqual(recovered);
   expect(snapshot.document.sceneBlocks).toHaveLength(1);
   expect(snapshot.document.censorSegments).toHaveLength(1);
-  expect(snapshot.document.mediaMotions).toHaveLength(1);
   expect(snapshot.recovery).toEqual({ kind: "recovered", conflictPaths: [] });
   expect(snapshot.durability).toEqual({ device: "durable", protectsNavigation: false });
   expect(snapshot.ownership).toEqual({ kind: "writer", generation: 2 });

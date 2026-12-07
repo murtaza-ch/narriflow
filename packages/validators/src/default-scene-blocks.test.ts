@@ -6,7 +6,7 @@ import { studioEditsSchema } from "./studio-edits";
 
 const document = (clipEndSec: number, deletedRanges: { startSec: number; endSec: number }[] = []) => editorDocumentSchema.parse({
   version: EDITOR_DOCUMENT_VERSION, clipStartSec: 10, clipEndSec, captionPreset: DEFAULT_CAPTION_PRESET, transcriptSlice: [],
-  studioEdits: studioEditsSchema.parse(undefined), brollUrl: null, deletedRanges, sceneBlocks: [], censorSegments: [], mediaMotions: [],
+  studioEdits: studioEditsSchema.parse(undefined), brollUrl: null, deletedRanges, sceneBlocks: [], censorSegments: [],
 });
 const scene = (id: string, durationSec: number) => ({ id, schemaVersion: 1 as const, anchorSec: 0, durationSec, content: { kind: "color" as const, color: "#111827" },
   motion: { entrance: "none" as const, exit: "none" as const }, templateSnapshot: null });

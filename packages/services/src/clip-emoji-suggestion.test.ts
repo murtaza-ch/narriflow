@@ -10,7 +10,7 @@ const slice: TranscriptUtterance[] = [{ index: 3, speaker: 0, speakerLabel: "S1"
 
 function document(over: Partial<Pick<EditorDocument, "deletedRanges" | "censorSegments">> = {}): EditorDocument {
   return editorDocumentSchema.parse({ version: EDITOR_DOCUMENT_VERSION, clipStartSec: 10, clipEndSec: 15, captionPreset: DEFAULT_CAPTION_PRESET, transcriptSlice: slice,
-    studioEdits: {}, brollUrl: null, deletedRanges: over.deletedRanges ?? [], sceneBlocks: [], censorSegments: over.censorSegments ?? [], mediaMotions: [] });
+    studioEdits: {}, brollUrl: null, deletedRanges: over.deletedRanges ?? [], sceneBlocks: [], censorSegments: over.censorSegments ?? [] });
 }
 const mask = (wordIndex: number, enabled = true) => censorSegmentSchema.parse({ schemaVersion: 1, id: "00000000-0000-4000-8000-00000000000" + wordIndex,
   sourceWordIds: [autoCensorWordId({ utteranceIndex: 3, wordIndex, word: slice[0]!.words[wordIndex]! })], sourceStartSec: slice[0]!.words[wordIndex]!.startSec,

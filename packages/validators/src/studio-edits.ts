@@ -26,6 +26,14 @@ import {
 } from "./text-layer";
 import { studioMotionGraphicSchema, type StudioMotionGraphic } from "./motion-graphic";
 import {
+  defaultStudioAnimations,
+  defaultStudioTransitions,
+  studioAnimationsEqual,
+  studioAnimationsSchema,
+  studioTransitionsEqual,
+  studioTransitionsSchema,
+} from "./picture-effect";
+import {
   defaultStudioBackground,
   defaultStudioLayout,
   studioBackgroundEqual,
@@ -60,28 +68,6 @@ export const STUDIO_EDIT_LIMITS = {
   musicBlocks: 12,
   motionGraphics: 20,
 } as const;
-
-export const CLIP_TRANSITION_TYPES = [
-  "none",
-  "fade",
-  "fade-black",
-  "dip-white",
-  "wipe-left",
-  "wipe-right",
-  "wipe-up",
-  "wipe-down",
-  "slide-left",
-  "slide-right",
-  "slide-up",
-  "slide-down",
-  "zoom-in",
-  "zoom-out",
-] as const;
-
-export const studioTransitionSchema = z.object({
-  type: z.enum(CLIP_TRANSITION_TYPES).default("none"),
-  durationSec: z.number().min(0.1).max(2).default(0.4),
-});
 
 /** Shortest Music Block the Studio can make by trimming or splitting. */
 export const MUSIC_BLOCK_MIN_DURATION_SEC = 0.5;
@@ -583,10 +569,10 @@ export const studioCaptionMergesSchema = z
 export const studioEditsSchema = z
   .object({
     textLayers: z.array(studioTextLayerSchema).max(STUDIO_EDIT_LIMITS.textLayers).default([]),
-    transition: studioTransitionSchema.default({
-      type: "none",
-      durationSec: 0.4,
-    }),
+    /** Seam transitions by Seam Key plus Auto transitions (`picture-effect.ts`). */
+    transitions: studioTransitionsSchema.default(defaultStudioTransitions),
+    /** Animation Blocks on the edited timeline plus Auto zoom (`picture-effect.ts`). */
+    animations: studioAnimationsSchema.default(defaultStudioAnimations),
     music: studioMusicSchema.default(STUDIO_MUSIC_DEFAULT),
     sourceAudio: studioSourceAudioSchema.default({ volume: 100, muted: false }),
     logo: studioLogoSchema.default(STUDIO_LOGO_DEFAULT),
@@ -634,7 +620,8 @@ export const studioEditsSchema = z
   })
   .default(() => ({
     textLayers: [],
-    transition: { type: "none" as const, durationSec: 0.4 },
+    transitions: defaultStudioTransitions(),
+    animations: defaultStudioAnimations(),
     music: STUDIO_MUSIC_DEFAULT,
     sourceAudio: { volume: 100, muted: false },
     logo: STUDIO_LOGO_DEFAULT,
@@ -650,7 +637,6 @@ export const updateClipStudioEditsSchema = z.object({
   studioEdits: studioEditsSchema,
 });
 
-export type StudioTransition = z.infer<typeof studioTransitionSchema>;
 export type StudioMusic = z.infer<typeof studioMusicSchema>;
 export type StudioMusicBlock = z.infer<typeof studioMusicBlockSchema>;
 export type StudioSourceAudio = z.infer<typeof studioSourceAudioSchema>;
@@ -891,8 +877,8 @@ export function studioEditsEqual(
 ): boolean {
   if (left === right) return true;
   return (
-    left.transition.type === right.transition.type &&
-    left.transition.durationSec === right.transition.durationSec &&
+    studioTransitionsEqual(left.transitions, right.transitions) &&
+    studioAnimationsEqual(left.animations, right.animations) &&
     left.music.ducking === right.music.ducking &&
     studioMusicBlocksEqual(left.music.blocks, right.music.blocks) &&
     left.sourceAudio.volume === right.sourceAudio.volume &&
@@ -924,18 +910,10 @@ export function studioEditsEqual(
  * canonical document. Add a schema branch here and handle the field in that
  * module's project-selection intent when another sub-field earns Apply-to-all.
  */
-export const applyStudioEditsPatchSchema = z
-  .object({
-    transition: studioTransitionSchema.optional(),
-    /** Every clip's title gets this style, placement, width and timing (not a `studioEdits` key). */
-    title: textLayerTitlePatchSchema.optional(),
-  })
-  .strict()
-  .refine(
-    (patch) =>
-      [patch.transition, patch.title].filter((value) => value !== undefined).length === 1,
-    { message: "patch must contain exactly one of: transition, title" },
-  );
+export const applyStudioEditsPatchSchema = z.strictObject({
+  /** Every clip's title gets this style, placement, width and timing (not a `studioEdits` key). */
+  title: textLayerTitlePatchSchema,
+});
 
 export type ApplyStudioEditsPatch = z.infer<typeof applyStudioEditsPatchSchema>;
 

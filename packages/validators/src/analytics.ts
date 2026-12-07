@@ -3,7 +3,6 @@ import { socialPlatformSchema, socialPostMetricsSnapshotSchema } from "./social"
 
 export const analyticsEventTypeSchema = z.enum([
   "render_completed",
-  "motion_applied",
   "motion_render_outcome",
   "download_opened",
   "social_scheduled",

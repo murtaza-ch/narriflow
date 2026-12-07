@@ -401,10 +401,6 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"This clip has review or publishing history, so it can't be deleted on its own. Delete the project to remove it.",
 	clip_has_scheduled_posts:
 		"This clip has scheduled or publishing social posts. Cancel them in Publish, then delete the clip.",
-	campaign_motion_target_missing:
-		"This clip has no manual B-roll target. Add B-roll in Studio, then try again.",
-	campaign_motion_document_limit:
-		"This motion exceeds this clip's editing limits. Adjust the clip in Studio first.",
 	scene_template_document_limit:
 		"This scene exceeds this clip's editing limits. Adjust the clip in Studio first.",
 	campaign_clip_stale:

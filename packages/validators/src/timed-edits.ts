@@ -6,9 +6,6 @@ const boundedTimeSchema = z.number().finite().min(0).max(60 * 60 * 12);
 export const TIMED_EDIT_LIMITS = {
   sceneBlocks: 64,
   censorSegments: 256,
-  mediaMotions: 128,
-  animatedMedia: 64,
-  simultaneousAnimatedLayers: 4,
   documentBytes: 512 * 1024,
   /** Scene Blocks of one clip add at most this much: the edited length is at most the clip plus two minutes. */
   addedScenesDurationSec: 120,
@@ -35,7 +32,7 @@ export const brandFontReferenceSchema = z.strictObject({
 	fingerprint: z.string().regex(/^[a-f0-9]{32,128}$/i),
 });
 
-export const mediaMotionEntranceSchema = z.enum([
+export const sceneMotionEntranceSchema = z.enum([
   "none",
   "fade",
   "scale-in",
@@ -46,7 +43,7 @@ export const mediaMotionEntranceSchema = z.enum([
   "ken-burns-in",
 ]);
 
-export const mediaMotionExitSchema = z.enum([
+export const sceneMotionExitSchema = z.enum([
   "none",
   "fade",
   "scale-out",
@@ -58,8 +55,8 @@ export const mediaMotionExitSchema = z.enum([
 ]);
 
 export const sceneMotionSchema = z.strictObject({
-  entrance: mediaMotionEntranceSchema,
-  exit: mediaMotionExitSchema,
+  entrance: sceneMotionEntranceSchema,
+  exit: sceneMotionExitSchema,
   durationSec: z.number().finite().min(0.1).max(2).default(0.5),
 });
 
@@ -169,29 +166,11 @@ export const censorSegmentSchema = z.strictObject({
   }
 });
 
-export const mediaMotionSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  id: z.string().uuid(),
-  target: z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("broll") }),
-    z.strictObject({ kind: z.literal("scene_block"), sceneBlockId: z.string().uuid() }),
-  ]),
-  startSec: boundedTimeSchema,
-  endSec: boundedTimeSchema,
-  entrance: mediaMotionEntranceSchema,
-  exit: mediaMotionExitSchema,
-  durationSec: z.number().finite().min(0.1).max(2).default(0.5),
-  enabled: z.boolean().default(true),
-}).refine((motion) => motion.endSec > motion.startSec, {
-  message: "endSec must be greater than startSec",
-});
-
 export type VisualAssetReference = z.infer<typeof visualAssetReferenceSchema>;
 export type SceneBlock = z.infer<typeof sceneBlockSchema>;
 export type SceneContent = z.infer<typeof sceneContentSchema>;
 export type SceneMotion = z.infer<typeof sceneMotionSchema>;
 export type CensorSegment = z.infer<typeof censorSegmentSchema>;
-export type MediaMotion = z.infer<typeof mediaMotionSchema>;
 
 export function sortSceneBlocks(blocks: readonly SceneBlock[]): SceneBlock[] {
   return [...blocks].sort((left, right) =>

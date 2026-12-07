@@ -911,34 +911,38 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     });
   }));
 
-  test("the shared persistence refuses Free motion through every intent and lets cleanup through", scopedDatabase.bind(async () => {
+  test("the shared persistence refuses Free transitions through every intent and lets cleanup through", scopedDatabase.bind(async () => {
     const f = await fixture();
     const persistence = createClipEditorDocumentPersistence({
       authorize: (scope, capability) => workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability),
       store: prismaClipEditorDocumentStore,
     });
     const scope = { ...fixtureActorScope(f), projectId: f.project.id, clipId: f.clip.id };
-    const studioEdits = { ...editorDocument().studioEdits, transition: { type: "fade" as const, durationSec: 0.4 } };
+    const studioEdits = {
+      ...editorDocument().studioEdits,
+      transitions: { auto: { enabled: false, type: "flash-black" as const }, seams: [{ sourceMs: 12_000, type: "wink" as const, durationSec: 0.5 }] },
+    };
     await expect(persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits } }))
-      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.motion", currentTier: "free" } });
-    await expect(persistence.mutateProjectSelection({ ...fixtureActorScope(f), projectId: f.project.id, intent: { kind: "patch_studio_edits", patches: [{ transition: studioEdits.transition }] } }))
-      .rejects.toMatchObject({ code: "plan_feature_required" });
+      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.transitions", currentTier: "free" } });
     expect((await prisma.clip.findUniqueOrThrow({ where: { id: f.clip.id } })).editorRevision).toBe(f.clip.editorRevision);
 
-    // Downgraded with motion already saved: removing it is always allowed.
+    // Downgraded with a transition already saved: removing it is always allowed.
     await prisma.workspace.update({ where: { id: f.workspace.id }, data: { pricingTier: "creator" } });
     const animated = await persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits } });
     await prisma.workspace.update({ where: { id: f.workspace.id }, data: { pricingTier: "free" } });
     const cleaned = await persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits: editorDocument().studioEdits } });
     expect(cleaned.revision).toBe(animated.revision + 1);
-    expect(cleaned.document.studioEdits.transition.type).toBe("none");
+    expect(cleaned.document.studioEdits.transitions.seams).toEqual([]);
   }));
 
-  test("export admission refuses motion below Creator and stale Auto Censor before any receipt or export row", scopedDatabase.bind(async () => {
+  test("export admission refuses transitions below Creator and stale Auto Censor before any receipt or export row", scopedDatabase.bind(async () => {
     const { clipExportService } = await import("./clip-export.service");
     const f = await fixture();
     const animated = await addClip(f, 1, editorDocument({
-      studioEdits: { ...editorDocument().studioEdits, transition: { type: "fade", durationSec: 0.4 } },
+      studioEdits: {
+        ...editorDocument().studioEdits,
+        transitions: { auto: { enabled: true, type: "flash-black" }, seams: [] },
+      },
     }));
     const censored = await addClip(f, 2, editorDocument({
       censorSegments: [{
@@ -962,11 +966,11 @@ dbDescribe("Clip Editor Document Persistence PostgreSQL invariants", () => {
     const rendersBefore = await renderRows();
     // The browser route and REST/MCP (`createClipExport`) both admit through this service.
     await expect(clipExportService.create(scope, f.project.id, animated.id, input, randomUUID()))
-      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.motion", currentTier: "free", requiredTier: "creator" } });
+      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.transitions", currentTier: "free", requiredTier: "creator" } });
     // Project render (`POST /projects/:id/clips/render`) admits documents the same way.
     const { clipService } = await import("./clip.service");
     await expect(clipService.triggerClipRendering(scope, f.project.id, randomUUID(), [animated.id], ["9:16"], "720p"))
-      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.motion" } });
+      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.transitions" } });
     await prisma.workspace.update({ where: { id: f.workspace.id }, data: { pricingTier: "pro" } });
     await expect(clipExportService.create(scope, f.project.id, censored.id, input, randomUUID()))
       .rejects.toMatchObject({ code: "censor_segments_stale", details: { staleCount: 1 } });

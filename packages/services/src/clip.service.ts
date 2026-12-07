@@ -507,6 +507,8 @@ export function planStudioEditsForClipFromSelection(
     // Overlays are timed against the source clip's window, like the layers above.
     mediaOverlays: [],
     motionGraphics: [],
+    // Blocks are timed against the source window; seam records are keyed by source time and stay.
+    animations: { autoZoom: { ...parsed.animations.autoZoom, enabled: false }, blocks: [] },
     music: {
       ...parsed.music,
       blocks: firstBlock

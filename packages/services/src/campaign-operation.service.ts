@@ -69,7 +69,6 @@ const CAMPAIGN_OPERATION_FAILURES = {
   campaign_operation_no_retryable_items: "invalid",
   campaign_operation_not_found: "missing",
   campaign_operation_not_retryable: "invalid",
-  campaign_operation_unsupported_action: "invalid",
   campaign_project_brand_profile_invalid: "unprocessable",
   campaign_project_brand_profile_missing: "invalid",
   campaign_project_not_found: "missing",
@@ -1448,7 +1447,7 @@ export class CampaignOperationService {
       change = (document) =>
         applyCampaignStyleChange(document, resolved.style, false);
       clips = request.input.clips;
-    } else if (request.action === "apply_scene_template") {
+    } else {
       clips = request.input.clips;
       placement = request.input.placement;
       sceneTemplate = await sceneTemplateService.freezeForInsertion(
@@ -1467,12 +1466,6 @@ export class CampaignOperationService {
         );
       }
       change = (document) => document;
-    } else {
-      // Motion left the campaign actions; the schema drops the branch with the validators cutover.
-      throw new CampaignOperationError(
-        "campaign_operation_unsupported_action",
-        "Motion can no longer be applied to several clips",
-      );
     }
 
     const known = await requirePrisma().clip.findMany({

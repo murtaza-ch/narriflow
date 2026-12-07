@@ -426,6 +426,10 @@ export interface ClipInfo {
   /** The plan adds and exports Motion Graphics. Saves are not gated: a downgraded
    *  clip keeps and previews its graphics, and only the export is refused. */
   canUseMotionGraphics: boolean;
+  /** The plan adds and exports transitions, animations and Auto transitions. A downgrade can still remove them. */
+  canUseTransitions: boolean;
+  /** The plan turns Auto zoom on. Export needs only `canUseTransitions`. */
+  canUseAutoZoom: boolean;
 }
 
 export interface StudioExportOptions {

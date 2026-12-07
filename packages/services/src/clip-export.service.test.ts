@@ -98,6 +98,34 @@ describe("clip export motion entitlement", () => {
     expect(() => assertClipExportDocumentAllowed("free", without)).not.toThrow();
   }));
 
+  test("transitions, animations and Auto transitions export only with editor.transitions; Auto zoom needs nothing more", bindServiceTestEnvironment(() => {
+    const withEdits = (studioEdits: Record<string, unknown>) =>
+      editorDocumentSchema.parse({ ...motionDocument, studioEdits });
+    const seam = withEdits({ transitions: { auto: { enabled: false, type: "wink" }, seams: [{ sourceMs: 3000, type: "wink" }] } });
+    const auto = withEdits({ transitions: { auto: { enabled: true, type: "wink" }, seams: [] } });
+    const block = withEdits({
+      animations: {
+        autoZoom: { enabled: true, style: "slow-push" },
+        blocks: [{ id: "60000000-0000-4000-8000-000000000001", type: "slow-push", startSec: 1, endSec: 3, auto: true }],
+      },
+    });
+    for (const document of [seam, auto, block]) {
+      expect(() => assertClipExportDocumentAllowed("free", document)).toThrow(
+        expect.objectContaining({
+          code: "plan_feature_required",
+          kind: "payment_required",
+          details: expect.objectContaining({ feature: "editor.transitions", requiredTier: "creator" }),
+        }),
+      );
+      expect(() => assertClipExportDocumentAllowed("creator", document)).not.toThrow();
+    }
+    // Opted-out seams and Auto zoom with no blocks use nothing.
+    const optedOut = withEdits({ transitions: { auto: { enabled: false, type: "wink" }, seams: [{ sourceMs: 3000, type: "none" }] } });
+    const autoZoomOnly = withEdits({ animations: { autoZoom: { enabled: true, style: "slow-push" }, blocks: [] } });
+    expect(() => assertClipExportDocumentAllowed("free", optedOut)).not.toThrow();
+    expect(() => assertClipExportDocumentAllowed("free", autoZoomOnly)).not.toThrow();
+  }));
+
   test("refuses enabled Auto Censor segments that no longer match the transcript", bindServiceTestEnvironment(() => {
     const segment = {
       schemaVersion: 1,

@@ -1,10 +1,5 @@
 import { z } from "zod";
 import { clipAspectRatioSchema, clipRenderResolutionSchema } from "./clip";
-import { studioTransitionSchema } from "./studio-edits";
-import {
-  mediaMotionEntranceSchema,
-  mediaMotionExitSchema,
-} from "./timed-edits";
 import { applySceneTemplateSchema } from "./scene-template";
 
 // The aggregate source cap for an Export Bundle. Native archiving streams
@@ -20,7 +15,6 @@ export const campaignOperationActionSchema = z.enum([
   "apply_brand_profile",
   "apply_style",
   "apply_scene_template",
-  "apply_motion",
 ]);
 
 export const campaignOperationItemStatusSchema = z.enum([
@@ -73,24 +67,6 @@ export const applyStyleSelectedSchema = z.strictObject({
   clips: campaignSelectedClipsSchema,
 });
 
-export const applyMotionSelectedSchema = z.strictObject({
-  change: z.discriminatedUnion("scope", [
-    z.strictObject({
-      scope: z.literal("clip_transition"),
-      transition: studioTransitionSchema,
-    }),
-    z.strictObject({
-      scope: z.literal("manual_broll"),
-      motion: z.strictObject({
-        entrance: mediaMotionEntranceSchema,
-        exit: mediaMotionExitSchema,
-        durationSec: z.number().finite().min(0.1).max(2).default(0.5),
-      }),
-    }),
-  ]),
-  clips: campaignSelectedClipsSchema,
-});
-
 export const previewCampaignEditorActionSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("apply_brand_profile"),
@@ -105,10 +81,6 @@ export const previewCampaignEditorActionSchema = z.discriminatedUnion("action", 
     profileId: z.string().uuid(),
     templateId: z.string().uuid(),
     input: applySceneTemplateSchema,
-  }),
-  z.strictObject({
-    action: z.literal("apply_motion"),
-    input: applyMotionSelectedSchema,
   }),
 ]);
 
@@ -145,7 +117,6 @@ export const exportBundleManifestSchema = z.strictObject({
 
 export type ExportBundleManifest = z.infer<typeof exportBundleManifestSchema>;
 export type CreateExportBundleInput = z.infer<typeof createExportBundleSchema>;
-export type ApplyMotionSelectedInput = z.infer<typeof applyMotionSelectedSchema>;
 export type ApplyProjectBrandProfileSelectedInput = z.infer<
   typeof applyProjectBrandProfileSelectedSchema
 >;

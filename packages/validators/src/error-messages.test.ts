@@ -3,9 +3,6 @@ import { hasUserErrorMessage, userErrorMessage, USER_ERROR_MESSAGES } from ".";
 
 describe("userErrorMessage", () => {
   test("explains selection-scoped campaign attention states", () => {
-    expect(userErrorMessage("campaign_motion_target_missing")).toBe(
-      "This clip has no manual B-roll target. Add B-roll in Studio, then try again.",
-    );
     expect(userErrorMessage("campaign_clip_stale")).toContain("changed");
   });
 
@@ -194,7 +191,6 @@ describe("userErrorMessage", () => {
   test("keeps recovery copy free of internal editing and publishing terms", () => {
     for (const code of [
       "publication_capability_version_mismatch",
-      "campaign_motion_document_limit",
       "scene_template_document_limit",
     ]) {
       const message = userErrorMessage(code);

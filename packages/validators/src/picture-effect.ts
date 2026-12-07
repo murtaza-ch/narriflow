@@ -147,3 +147,35 @@ export const defaultStudioAnimations = (): StudioAnimations => ({
   autoZoom: { enabled: false, style: "slow-push" },
   blocks: [],
 });
+
+export function studioTransitionsEqual(left: StudioTransitions, right: StudioTransitions): boolean {
+  if (left === right) return true;
+  return (
+    left.auto.enabled === right.auto.enabled &&
+    left.auto.type === right.auto.type &&
+    left.seams.length === right.seams.length &&
+    left.seams.every((seam, index) => {
+      const other = right.seams[index]!;
+      return seam.sourceMs === other.sourceMs && seam.type === other.type && seam.durationSec === other.durationSec;
+    })
+  );
+}
+
+export function studioAnimationsEqual(left: StudioAnimations, right: StudioAnimations): boolean {
+  if (left === right) return true;
+  return (
+    left.autoZoom.enabled === right.autoZoom.enabled &&
+    left.autoZoom.style === right.autoZoom.style &&
+    left.blocks.length === right.blocks.length &&
+    left.blocks.every((block, index) => {
+      const other = right.blocks[index]!;
+      return (
+        block.id === other.id &&
+        block.type === other.type &&
+        block.startSec === other.startSec &&
+        block.endSec === other.endSec &&
+        block.auto === other.auto
+      );
+    })
+  );
+}

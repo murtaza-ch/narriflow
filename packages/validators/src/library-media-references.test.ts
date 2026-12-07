@@ -21,7 +21,6 @@ const ID = {
   colorScene: "c1000000-0000-4000-8000-000000000003",
   broll: "d1000000-0000-4000-8000-000000000001",
   overlay: "d1000000-0000-4000-8000-000000000002",
-  sceneMotion: "e1000000-0000-4000-8000-000000000001",
 } as const;
 
 /** A clip on source [10,40) that uses every layer type that can name a library file. */
@@ -51,10 +50,6 @@ function fixture(): EditorDocument {
         motion: { entrance: "none", exit: "none", durationSec: 0.5 },
       },
     ],
-    mediaMotions: [{
-      schemaVersion: 1, id: ID.sceneMotion, target: { kind: "scene_block", sceneBlockId: ID.videoScene },
-      startSec: 0, endSec: 3, entrance: "fade", exit: "none", durationSec: 0.5, enabled: true,
-    }],
     studioEdits: {
       textLayers: [{ id: "text-1", role: "body", text: "Hello", startSec: 1, endSec: 4 }],
       visualBroll: [{ id: ID.broll, asset: asset(ID.brollAsset), startSec: 6, endSec: 8, fit: "cover" }],
@@ -93,7 +88,7 @@ describe("libraryMediaReferences", () => {
 
   test("a document that names no library file returns []", () => {
     const doc = fixture();
-    const bare = editorDocumentSchema.parse({ ...doc, sceneBlocks: [], mediaMotions: [], studioEdits: {} });
+    const bare = editorDocumentSchema.parse({ ...doc, sceneBlocks: [], studioEdits: {} });
     expect(libraryMediaReferences(bare)).toEqual([]);
   });
 
@@ -123,9 +118,8 @@ describe("removeLibraryMedia", () => {
     expect(removed).toBe(6);
     expect(editorDocumentSchema.safeParse(next).success).toBe(true);
 
-    // The removed scene goes with its motion; later scenes close the gap.
+    // Later scenes close the gap the removed scene leaves.
     expect(next.sceneBlocks.map((scene) => [scene.id, scene.anchorSec])).toEqual([[ID.imageScene, 10], [ID.colorScene, 32]]);
-    expect(next.mediaMotions).toEqual([]);
     expect(next.studioEdits.visualBroll).toEqual([]);
     expect(next.studioEdits.mediaOverlays).toEqual([]);
     expect(next.studioEdits.sfx).toEqual([]);
@@ -137,8 +131,8 @@ describe("removeLibraryMedia", () => {
     const { visualBroll: _b, mediaOverlays: _o, sfx: _s, music: _m, motionGraphics: _g, ...otherEdits } = next.studioEdits;
     const { visualBroll: _b0, mediaOverlays: _o0, sfx: _s0, music: _m0, motionGraphics: _g0, ...originalOtherEdits } = doc.studioEdits;
     expect(otherEdits).toEqual(originalOtherEdits);
-    const { sceneBlocks: _sc, mediaMotions: _mm, studioEdits: _se, ...rest } = next;
-    const { sceneBlocks: _sc0, mediaMotions: _mm0, studioEdits: _se0, ...originalRest } = doc;
+    const { sceneBlocks: _sc, studioEdits: _se, ...rest } = next;
+    const { sceneBlocks: _sc0, studioEdits: _se0, ...originalRest } = doc;
     expect(rest).toEqual(originalRest);
     expect(libraryMediaReferences(next).map((reference) => reference.assetId)).toEqual([ID.imageSceneAsset, ID.graphicLogoAsset]);
   });
@@ -178,7 +172,6 @@ describe("removeLibraryMedia", () => {
     expect(removed).toBe(1);
     expect(next.sceneBlocks.map((scene) => [scene.id, scene.anchorSec])).toEqual([[ID.videoScene, 0], [ID.colorScene, 33]]);
     expect(next.studioEdits).toEqual(doc.studioEdits);
-    expect(next.mediaMotions).toEqual(doc.mediaMotions);
     expect(editorDocumentSchema.safeParse(next).success).toBe(true);
   });
 

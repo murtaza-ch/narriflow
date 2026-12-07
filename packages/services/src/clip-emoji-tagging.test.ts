@@ -261,5 +261,5 @@ describe("tagCaptionEmojis", () => {
 /** A clip whose transcript is `slice`, whole and uncut. */
 function documentOf(slice: TranscriptUtterance[]): EditorDocument {
   return editorDocumentSchema.parse({ version: EDITOR_DOCUMENT_VERSION, clipStartSec: 0, clipEndSec: slice.at(-1)!.endSec + 60, captionPreset: DEFAULT_CAPTION_PRESET,
-    transcriptSlice: slice, studioEdits: {}, brollUrl: null, deletedRanges: [], sceneBlocks: [], censorSegments: [], mediaMotions: [] });
+    transcriptSlice: slice, studioEdits: {}, brollUrl: null, deletedRanges: [], sceneBlocks: [], censorSegments: [] });
 }

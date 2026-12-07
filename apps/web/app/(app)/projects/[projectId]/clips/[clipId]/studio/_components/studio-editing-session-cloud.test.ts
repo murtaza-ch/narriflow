@@ -65,16 +65,6 @@ function makeTimedDocument(): EditorDocument {
       policyVersion: "profanity-v1",
       enabled: true,
     }],
-    mediaMotions: [{
-      schemaVersion: 1,
-      id: "2adf79cc-35b2-4de5-85dc-c9ed197763e4",
-      target: { kind: "scene_block", sceneBlockId: sceneId },
-      startSec: 4,
-      endSec: 6,
-      entrance: "scale-in",
-      exit: "fade",
-      enabled: true,
-    }],
   });
 }
 
@@ -334,10 +324,6 @@ test("checkpoints every timed-edit family without narrowing the document", async
   session.dispatch({ type: "document.edit", action: {
     type: "insertCensorSegment",
     segment: timed.censorSegments[0]!,
-  } });
-  session.dispatch({ type: "document.edit", action: {
-    type: "insertMediaMotion",
-    motion: timed.mediaMotions[0]!,
   } });
 
   const checkpoint = session.perform({ type: "checkpoint-cloud" });

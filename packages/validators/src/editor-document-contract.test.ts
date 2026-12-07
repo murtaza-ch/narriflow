@@ -13,7 +13,7 @@ import {
 import { DEFAULT_CAPTION_PRESET } from "./caption-preset";
 import { AUTO_CENSOR_POLICY_VERSION } from "./auto-censor";
 import { studioEditsSchema } from "./studio-edits";
-import { mediaMotionSchema, sceneMotionSchema } from "./timed-edits";
+import { sceneMotionSchema } from "./timed-edits";
 
 function currentDocument() {
   return {
@@ -27,7 +27,6 @@ function currentDocument() {
     deletedRanges: [],
 		sceneBlocks: [],
 		censorSegments: [],
-		mediaMotions: [],
   };
 }
 
@@ -78,19 +77,6 @@ describe("Clip Editor Document", () => {
         durationSec: 0.5,
       });
     }
-
-    expect(
-      mediaMotionSchema.parse({
-        schemaVersion: 1,
-        id: "2adf79cc-35b2-4de5-85dc-c9ed197763e4",
-        target: { kind: "broll" },
-        startSec: 0,
-        endSec: 1,
-        entrance: "fade",
-        exit: "ken-burns-out",
-        enabled: true,
-      }),
-    ).toMatchObject({ durationSec: 0.5 });
   });
 
   test("accepts only the current strict document version", () => {
@@ -126,50 +112,11 @@ describe("Clip Editor Document", () => {
         },
       }],
     })).toThrow();
-    const invalidMotion = {
-      schemaVersion: 1 as const,
-      id: crypto.randomUUID(),
-      target: { kind: "broll" as const },
-      startSec: 0,
-      endSec: 999,
-      entrance: "ken-burns-in" as const,
-      exit: "pan-down" as const,
-      enabled: true,
-    };
-    expect(applyEditorAction(base, { type: "insertMediaMotion", motion: invalidMotion })).toBe(base);
-
     expect(() => editorDocumentSchema.parse({
       ...base,
       sceneBlocks: [20, 50, 80, 110, 140].map((anchorSec) =>
         colorScene(crypto.randomUUID(), anchorSec, 30)),
     })).toThrow("Added scenes can total up to 2:00.");
-  });
-
-  test("bounds animated targets and simultaneous media-motion work", () => {
-    const scenes = Array.from({ length: 5 }, (_, index) =>
-      colorScene(crypto.randomUUID(), index * 2, 2),
-    );
-    const motions = scenes.map((scene) => ({
-      schemaVersion: 1 as const,
-      id: crypto.randomUUID(),
-      target: { kind: "scene_block" as const, sceneBlockId: scene.id },
-      startSec: 0,
-      endSec: 5,
-      entrance: "fade" as const,
-      exit: "fade" as const,
-      durationSec: 0.5,
-      enabled: true,
-    }));
-    expect(() =>
-      editorDocumentSchema.parse({ ...currentDocument(), sceneBlocks: scenes, mediaMotions: motions }),
-    ).toThrow("no more than 4 media motions may overlap");
-    expect(() =>
-      editorDocumentSchema.parse({
-        ...currentDocument(),
-        sceneBlocks: [scenes[0]],
-        mediaMotions: [motions[0], { ...motions[0], id: crypto.randomUUID() }],
-      }),
-    ).toThrow("a media target can have only one motion");
   });
 
   test("insert, move, trim, duplicate, replace, and delete remap anchors deterministically", () => {
@@ -236,7 +183,7 @@ describe("Clip Editor Document", () => {
     expect(deleted.sceneBlocks.find((scene) => scene.id === duplicateId)?.anchorSec).toBe(6);
   });
 
-  test("censor and media-motion edits are strict, toggleable, undoable, redoable, and no-op stable", () => {
+  test("censor edits are strict, toggleable, undoable, redoable, and no-op stable", () => {
     const scene = colorScene("8ab9d330-688f-4574-932c-27ac661245c1", 20, 2);
     const base = editorDocumentSchema.parse({
       ...editorDocumentSchema.parse(currentDocument()),
@@ -256,32 +203,18 @@ describe("Clip Editor Document", () => {
       policyVersion: "profanity-v1",
       enabled: true,
     };
-    const motion = {
-      schemaVersion: 1 as const,
-      id: "2adf79cc-35b2-4de5-85dc-c9ed197763e4",
-      target: { kind: "scene_block" as const, sceneBlockId: scene.id },
-      startSec: 20,
-      endSec: 22,
-      entrance: "scale-in" as const,
-      exit: "fade" as const,
-      enabled: true,
-    };
     let history = createEditorHistory(base);
     history = applyWithHistory(history, { type: "insertCensorSegment", segment: censor });
     history = applyWithHistory(history, { type: "setCensorSegmentEnabled", id: censor.id, enabled: false }, { coalesceKey: `censor:${censor.id}` });
-    history = applyWithHistory(history, { type: "insertMediaMotion", motion });
-    history = applyWithHistory(history, { type: "setMediaMotionEnabled", id: motion.id, enabled: false });
     expect(history.present.censorSegments[0]?.enabled).toBe(false);
-    expect(history.present.mediaMotions[0]?.enabled).toBe(false);
 
-    const noOp = applyWithHistory(history, { type: "setMediaMotionEnabled", id: motion.id, enabled: false });
+    const noOp = applyWithHistory(history, { type: "setCensorSegmentEnabled", id: censor.id, enabled: false });
     expect(noOp).toBe(history);
     const undone = undoEditor(history);
-    expect(undone.present.mediaMotions[0]?.enabled).toBe(true);
-    expect(redoEditor(undone).present.mediaMotions[0]?.enabled).toBe(false);
+    expect(undone.present.censorSegments[0]?.enabled).toBe(true);
+    expect(redoEditor(undone).present.censorSegments[0]?.enabled).toBe(false);
 
     const deletedScene = applyEditorAction(history.present, { type: "deleteSceneBlock", id: scene.id });
-    expect(deletedScene.mediaMotions).toEqual([]);
     expect(() => editorDocumentSchema.parse({
       ...deletedScene,
       censorSegments: [{ ...censor, sourceStartSec: 15, sourceEndSec: 16 }],

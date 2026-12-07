@@ -14,6 +14,7 @@ import {
   clipExportDurationSec,
   deletedRangesEqual,
   editorDocumentSchema,
+  editorDocumentUsesTransitions,
   editorDocumentsEqual,
   redoEditor,
   undoEditor,
@@ -1107,17 +1108,6 @@ describe("timed content follows the timeline", () => {
     motion: { entrance: "none" as const, exit: "none" as const, durationSec: 0.5 },
     templateSnapshot: null,
   });
-  const brollMotion = (endSec: number) => ({
-    schemaVersion: 1 as const,
-    id: "50000000-0000-4000-8000-000000000001",
-    target: { kind: "broll" as const },
-    startSec: 0,
-    endSec,
-    entrance: "fade" as const,
-    exit: "fade" as const,
-    durationSec: 0.5,
-    enabled: true,
-  });
   // Source window 10-40 (30s): intro card, a card after 10s of footage, end card.
   function withScenes(extra: Partial<EditorDocument> = {}): EditorDocument {
     return editorDocumentSchema.parse({
@@ -1147,16 +1137,68 @@ describe("timed content follows the timeline", () => {
     expect(editorDocumentSchema.safeParse(trimmed).success).toBe(true);
   });
 
-  test("a cut or a removed Scene shortens a whole-clip motion instead of being refused", () => {
-    const document = withScenes({ mediaMotions: [brollMotion(39)] });
-    const cut = applyEditorAction(document, { type: "deleteRange", range: { startSec: 30, endSec: 35 } });
-    expect(cut.mediaMotions[0]?.endSec).toBe(34);
-    expect(editorDocumentSchema.safeParse(cut).success).toBe(true);
+  const block = (n: number, startSec: number, endSec: number) => ({
+    id: `60000000-0000-4000-8000-00000000000${n}`,
+    type: "zoom-in" as const,
+    startSec,
+    endSec,
+    auto: false,
+  });
+  const withBlocks = (blocks: ReturnType<typeof block>[]): EditorDocument => {
+    const document = withScenes();
+    return editorDocumentSchema.parse({
+      ...document,
+      studioEdits: { ...document.studioEdits, animations: { autoZoom: { enabled: false, style: "slow-push" }, blocks } },
+    });
+  };
+  const spans = (document: EditorDocument) =>
+    document.studioEdits.animations.blocks.map((entry) => [entry.id.slice(-1), entry.startSec, entry.endSec]);
 
+  test("a cut shifts Animation Blocks with their footage and drops one left under 0.2 s", () => {
+    // The cut removes source 12-14 (edited 2-4); block 2 keeps only 0.1 s of footage.
+    const document = withBlocks([block(1, 0, 1), block(2, 1.9, 2.1), block(3, 5, 7)]);
+    const cut = applyEditorAction(document, { type: "deleteRange", range: { startSec: 12, endSec: 14 } });
+    expect(spans(cut)).toEqual([["1", 0, 1], ["3", 3, 5]]);
+    expect(editorDocumentSchema.safeParse(cut).success).toBe(true);
+  });
+
+  test("a cut inside an Animation Block shrinks it, and reverting the cut does not stretch it back", () => {
+    const document = withBlocks([block(1, 1, 3)]);
+    const cut = applyEditorAction(document, { type: "deleteRange", range: { startSec: 12, endSec: 14 } });
+    expect(spans(cut)).toEqual([["1", 1, 2]]);
+    expect(editorDocumentSchema.safeParse(cut).success).toBe(true);
+    expect(spans(applyEditorAction(cut, { type: "revertRange", range: { startSec: 12, endSec: 14 } }))).toEqual([["1", 1, 2]]);
+  });
+
+  test("a cut that leaves exactly 0.2 s keeps the block", () => {
+    const document = withBlocks([block(1, 1.8, 3)]);
+    const cut = applyEditorAction(document, { type: "deleteRange", range: { startSec: 12, endSec: 14 } });
+    expect(spans(cut)).toEqual([["1", 1.8, 2]]);
+  });
+
+  test("trimming the clip start moves blocks and drops the ones trimmed away", () => {
+    const document = withBlocks([block(1, 0, 1), block(2, 5, 7)]);
+    const trimmed = applyEditorAction(document, { type: "setClipBoundaries", startSec: 15, endSec: 40 });
+    expect(spans(trimmed)).toEqual([["2", 0, 2]]);
+    expect(editorDocumentSchema.safeParse(trimmed).success).toBe(true);
+  });
+
+  test("blocks never overlap after a rebase", () => {
+    const document = withBlocks([block(1, 1, 2), block(2, 2, 3), block(3, 3, 4)]);
+    const cut = applyEditorAction(document, { type: "deleteRange", range: { startSec: 11.5, endSec: 12.5 } });
+    const blocks = cut.studioEdits.animations.blocks;
+    blocks.forEach((entry, index) => {
+      if (index > 0) expect(entry.startSec).toBeGreaterThanOrEqual(blocks[index - 1]!.endSec);
+    });
+    expect(editorDocumentSchema.safeParse(cut).success).toBe(true);
+  });
+
+  test("a removed Scene moves Scenes but not Animation Blocks, which are in base edited time", () => {
+    const document = withBlocks([block(1, 5, 7)]);
     const removed = applyEditorAction(document, { type: "deleteSceneBlock", id: sceneId(1) });
     expect(removed).not.toBe(document);
     expect(anchors(removed)).toEqual([10, 33]);
-    expect(removed.mediaMotions[0]?.endSec).toBe(36);
+    expect(spans(removed)).toEqual([["1", 5, 7]]);
   });
 });
 
@@ -1741,26 +1783,47 @@ describe("added scenes cap", () => {
     expect(applyEditorAction(full, { type: "insertSceneBlock", scene: scene(419, 1) }).sceneBlocks).toHaveLength(5);
   });
 
-  test("the motion range check still uses the true total edited duration", () => {
-    const motion = (endSec: number) => ({
-      schemaVersion: 1 as const,
-      id: crypto.randomUUID(),
-      target: { kind: "broll" as const },
-      startSec: 0,
-      endSec,
-      entrance: "fade" as const,
-      exit: "none" as const,
-      durationSec: 0.5,
-      enabled: true,
+  test("an Animation Block is bounded by the base edited duration, not by added scenes", () => {
+    const block = (endSec: number) => ({
+      id: crypto.randomUUID(), type: "zoom-in" as const, startSec: 0, endSec, auto: false,
     });
-    expect(issues({ ...clip(300, [30, 30, 30, 30]), mediaMotions: [motion(420)] })).toEqual([]);
-    expect(issues({ ...clip(300, [30, 30, 30, 30]), mediaMotions: [motion(421)] }).map((issue) => issue.message))
-      .toEqual(["media motion is outside the edited timeline"]);
+    const withBlock = (endSec: number) => {
+      const document = clip(300, [30, 30, 30, 30]);
+      return { ...document, studioEdits: { ...document.studioEdits, animations: { autoZoom: { enabled: false, style: "slow-push" }, blocks: [block(endSec)] } } };
+    };
+    expect(issues(withBlock(300))).toEqual([]);
+    expect(issues(withBlock(301)).map((issue) => issue.message)).toEqual(["animation block is outside the edited timeline"]);
   });
 
   test("room left is 120 s minus the scenes", () => {
     expect(addedScenesRoomSec([])).toBe(120);
     expect(addedScenesRoomSec(appended(300, [30, 45]))).toBe(45);
     expect(addedScenesRoomSec(appended(300, [30, 30, 30, 30]))).toBe(0);
+  });
+});
+
+describe("editorDocumentUsesTransitions", () => {
+  const withEdits = (edits: Record<string, unknown>) => {
+    const document = makeDocument();
+    return editorDocumentSchema.parse({ ...document, studioEdits: studioEditsSchema.parse(edits) });
+  };
+  const noZoom = { autoZoom: { enabled: false, style: "slow-push" }, blocks: [] };
+
+  test("false for the default document, none records and Auto zoom with no blocks", () => {
+    expect(editorDocumentUsesTransitions(makeDocument())).toBe(false);
+    expect(editorDocumentUsesTransitions(withEdits({
+      transitions: { auto: { enabled: false, type: "wink" }, seams: [{ sourceMs: 12000, type: "none" }] },
+    }))).toBe(false);
+    expect(editorDocumentUsesTransitions(withEdits({ animations: { ...noZoom, autoZoom: { enabled: true, style: "punch-in" } } }))).toBe(false);
+  });
+
+  test("true for a non-none seam record, enabled Auto transitions or any Animation Block", () => {
+    expect(editorDocumentUsesTransitions(withEdits({
+      transitions: { auto: { enabled: false, type: "wink" }, seams: [{ sourceMs: 12000, type: "blur" }] },
+    }))).toBe(true);
+    expect(editorDocumentUsesTransitions(withEdits({ transitions: { auto: { enabled: true, type: "wink" }, seams: [] } }))).toBe(true);
+    expect(editorDocumentUsesTransitions(withEdits({
+      animations: { ...noZoom, blocks: [{ id: "60000000-0000-4000-8000-000000000001", type: "fade-out", startSec: 1, endSec: 2 }] },
+    }))).toBe(true);
   });
 });

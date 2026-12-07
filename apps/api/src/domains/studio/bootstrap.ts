@@ -376,6 +376,10 @@ export async function loadStudioBootstrap(
       exportHasWatermark: !hasFeature(actor.pricingTier, "export.noWatermark"),
       /** Adding Motion Graphics and exporting them; saves are never gated, so a downgrade keeps them. */
       canUseMotionGraphics: hasFeature(actor.pricingTier, "editor.motionGraphics"),
+      /** Adding transitions, animations and Auto transitions, and exporting them; a downgrade can still remove them. */
+      canUseTransitions: hasFeature(actor.pricingTier, "editor.transitions"),
+      /** Turning Auto zoom on; export needs only `editor.transitions`. */
+      canUseAutoZoom: hasFeature(actor.pricingTier, "editor.autoZoom"),
     },
     /** Effective transcript for the clip window; the web builds timeline segments from it. */
     utterances: effective.transcriptSlice,

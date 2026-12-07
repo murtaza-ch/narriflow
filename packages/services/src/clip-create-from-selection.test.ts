@@ -343,7 +343,11 @@ describe("planStudioEditsForClipFromSelection", () => {
           },
         ],
       },
-      transition: { type: "fade", durationSec: 0.6 },
+      transitions: { auto: { enabled: true, type: "wink" }, seams: [{ sourceMs: 12_000, type: "blur", durationSec: 0.6 }] },
+      animations: {
+        autoZoom: { enabled: true, style: "punch-in" },
+        blocks: [{ id: "44444444-4444-4444-8444-444444444444", type: "zoom-in", startSec: 1, endSec: 2, auto: true }],
+      },
       music: {
         blocks: [
           {
@@ -376,7 +380,9 @@ describe("planStudioEditsForClipFromSelection", () => {
     expect(result!.sfx).toEqual([]);
     expect(result!.layout.scenes).toEqual([]);
     expect(result!.motionGraphics).toEqual([]);
-    expect(result!.transition).toEqual(sourceStudioEdits.transition);
+    // Seam records are keyed by source time, so they carry over; blocks are timed against the source window.
+    expect(result!.transitions).toEqual({ auto: { enabled: true, type: "wink" }, seams: [{ sourceMs: 12_000, type: "blur", durationSec: 0.6 }] });
+    expect(result!.animations).toEqual({ autoZoom: { enabled: false, style: "punch-in" }, blocks: [] });
     // Music Blocks are timed against the source window too: the first
     // block's track survives as one full-length bed with a fresh id.
     expect(result!.music).toEqual({

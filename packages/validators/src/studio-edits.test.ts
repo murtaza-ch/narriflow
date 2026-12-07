@@ -19,7 +19,6 @@ import {
   studioMusicBlockSchema,
   studioMediaOverlaySchema,
   studioMusicSchema,
-  studioTransitionSchema,
   studioSfxPlacementSchema,
   withCaptionEmojis,
   type DuckingWindow,
@@ -48,35 +47,6 @@ function makeUtterance(
 }
 
 describe("studioEditsSchema (source audio + music fades)", () => {
-  test("accepts the complete canonical clip-transition vocabulary", () => {
-    const types = [
-      "none",
-      "fade",
-      "fade-black",
-      "dip-white",
-      "wipe-left",
-      "wipe-right",
-      "wipe-up",
-      "wipe-down",
-      "slide-left",
-      "slide-right",
-      "slide-up",
-      "slide-down",
-      "zoom-in",
-      "zoom-out",
-    ] as const;
-
-    for (const type of types) {
-      expect(studioTransitionSchema.parse({ type, durationSec: 0.4 })).toEqual({
-        type,
-        durationSec: 0.4,
-      });
-    }
-    expect(() =>
-      studioTransitionSchema.parse({ type: "spin", durationSec: 0.4 }),
-    ).toThrow();
-  });
-
   test("parse({}) defaults sourceAudio to unmuted 100 and an empty music lane", () => {
     const parsed = studioEditsSchema.parse({});
     expect(parsed.sourceAudio).toEqual({ volume: 100, muted: false });
@@ -259,23 +229,26 @@ describe("resolveMusicFadeWindows", () => {
 });
 
 describe("applyStudioEditsPatchSchema (vizard-parity Phase C — apply-to-all)", () => {
-  test("accepts a transition-only patch", () => {
-    const parsed = applyStudioEditsPatchSchema.parse({
-      transition: { type: "fade-black", durationSec: 0.5 },
-    });
-    expect(parsed.transition).toEqual({ type: "fade-black", durationSec: 0.5 });
+  test("accepts a title-only patch", () => {
+    const parsed = applyStudioEditsPatchSchema.parse({ title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } });
+    expect(parsed.title.positionY).toBe(12);
+  });
+
+  test("the removed whole-clip transition is no longer a patch field", () => {
+    expect(() => applyStudioEditsPatchSchema.parse({ transition: { type: "fade-black", durationSec: 0.5 } })).toThrow();
+    expect(() => applyStudioEditsPatchSchema.parse({ transitions: { auto: { enabled: true, type: "wink" }, seams: [] } })).toThrow();
   });
 
   test("rejects a background patch: scene ranges do not carry across clips", () => {
     expect(() => applyStudioEditsPatchSchema.parse({ background: { imageUrl: null, scenes: [] } })).toThrow();
   });
 
-  test("rejects a framing patch and a patch with two fields", () => {
+  test("rejects a framing patch and a patch with a second field", () => {
     expect(() => applyStudioEditsPatchSchema.parse({ framing: { mode: "center" } })).toThrow();
     expect(() =>
       applyStudioEditsPatchSchema.parse({
-        transition: { type: "fade", durationSec: 0.4 },
         title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 },
+        background: { imageUrl: null, scenes: [] },
       }),
     ).toThrow();
   });
@@ -772,44 +745,37 @@ describe("ducking pipeline parity (M1+M2 — extract -> compute -> cap shared by
 
 describe("applyStudioEditsToAllSchema (bulk apply request body)", () => {
   test("excludeClipId is optional", () => {
-    const patch = { transition: { type: "dip-white" as const, durationSec: 0.4 } };
+    const patch = { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } };
     const parsed = applyStudioEditsToAllSchema.parse({
       patch,
     });
     expect(parsed.excludeClipId).toBeUndefined();
-    expect(parsed.patches).toEqual([patch]);
+    expect(parsed.patches).toHaveLength(1);
+    expect(parsed.patches[0]!.title.positionY).toBe(12);
   });
 
-  test("accepts one coherent grouped layout request", () => {
-    const parsed = applyStudioEditsToAllSchema.parse({
-      patches: [
-        { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } },
-        { transition: { type: "fade", durationSec: 0.4 } },
-      ],
-    });
-    expect(parsed.patches).toHaveLength(2);
+  test("accepts one grouped title request", () => {
+    const parsed = applyStudioEditsToAllSchema.parse({ patches: [{ title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }] });
+    expect(parsed.patches).toHaveLength(1);
   });
 
   test("rejects duplicate fields and mixed single/grouped requests", () => {
     expect(() =>
       applyStudioEditsToAllSchema.parse({
-        patches: [
-          { transition: { type: "fade", durationSec: 0.4 } },
-          { transition: { type: "none", durationSec: 0.4 } },
-        ],
+        patches: [{ title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }, { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }],
       }),
     ).toThrow();
     expect(() =>
       applyStudioEditsToAllSchema.parse({
-        patch: { transition: { type: "fade", durationSec: 0.4 } },
-        patches: [{ transition: { type: "fade", durationSec: 0.4 } }],
+        patch: { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } },
+        patches: [{ title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }],
       }),
     ).toThrow();
   });
 
   test("accepts a well-formed excludeClipId", () => {
     const parsed = applyStudioEditsToAllSchema.parse({
-      patch: { transition: { type: "none", durationSec: 0.4 } },
+      patch: { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } },
       excludeClipId: "3f3e3d3c-3b3a-4939-8837-363534333231",
     });
     expect(parsed.excludeClipId).toBe("3f3e3d3c-3b3a-4939-8837-363534333231");
@@ -818,7 +784,7 @@ describe("applyStudioEditsToAllSchema (bulk apply request body)", () => {
   test("rejects a non-uuid excludeClipId", () => {
     expect(() =>
       applyStudioEditsToAllSchema.parse({
-        patch: { transition: { type: "none", durationSec: 0.4 } },
+        patch: { title: { style: {}, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } },
         excludeClipId: "not-a-uuid",
       }),
     ).toThrow();
@@ -1051,5 +1017,84 @@ describe("studioEdits.mediaOverlays", () => {
     for (const change of changes) {
       expect({ change, equal: studioEditsEqual(base, edits([{ ...first, ...change }, second])) }).toEqual({ change, equal: false });
     }
+  });
+});
+
+describe("studioEdits.transitions and studioEdits.animations", () => {
+  const blockId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const animationBlock = (n: number, startSec: number, endSec: number) => ({
+    id: blockId(n),
+    type: "zoom-in" as const,
+    startSec,
+    endSec,
+  });
+  const seam = (sourceMs: number, type = "wink") => ({ sourceMs, type });
+
+  test("default to Auto off, no seam records and no blocks", () => {
+    for (const parsed of [studioEditsSchema.parse(undefined), studioEditsSchema.parse({})]) {
+      expect(parsed.transitions).toEqual({ auto: { enabled: false, type: "flash-black" }, seams: [] });
+      expect(parsed.animations).toEqual({ autoZoom: { enabled: false, style: "slow-push" }, blocks: [] });
+    }
+  });
+
+  test("a stored whole-clip transition is ignored, not kept", () => {
+    const parsed = studioEditsSchema.parse({ transition: { type: "fade", durationSec: 0.4 } });
+    expect("transition" in parsed).toBe(false);
+  });
+
+  test("seam records fill the default duration and must be strictly increasing", () => {
+    const parsed = studioEditsSchema.parse({ transitions: { auto: { enabled: true, type: "wink" }, seams: [seam(1000), seam(2000, "none")] } });
+    expect(parsed.transitions.seams[0]!.durationSec).toBe(0.5);
+    expect(studioEditsSchema.safeParse({ transitions: { auto: { enabled: false, type: "wink" }, seams: [seam(2000), seam(1000)] } }).success).toBe(false);
+    expect(studioEditsSchema.safeParse({ transitions: { auto: { enabled: false, type: "wink" }, seams: [seam(1000), seam(1000)] } }).success).toBe(false);
+  });
+
+  test("seam records are capped at 128", () => {
+    const seams = (count: number) => Array.from({ length: count }, (_, index) => seam(index * 1000));
+    expect(studioEditsSchema.safeParse({ transitions: { auto: { enabled: false, type: "wink" }, seams: seams(128) } }).success).toBe(true);
+    expect(studioEditsSchema.safeParse({ transitions: { auto: { enabled: false, type: "wink" }, seams: seams(129) } }).success).toBe(false);
+  });
+
+  test("blocks are at least 0.2 s long, ordered, unique and never overlap", () => {
+    const parse = (blocks: unknown[]) =>
+      studioEditsSchema.safeParse({ animations: { autoZoom: { enabled: false, style: "slow-push" }, blocks } }).success;
+    expect(parse([animationBlock(1, 0, 0.2), animationBlock(2, 0.2, 1)])).toBe(true);
+    expect(parse([animationBlock(1, 0, 0.19)])).toBe(false);
+    expect(parse([animationBlock(1, 2, 3), animationBlock(2, 0, 1)])).toBe(false);
+    expect(parse([animationBlock(1, 0, 1), animationBlock(2, 0.9, 2)])).toBe(false);
+    expect(parse([animationBlock(1, 0, 1), animationBlock(1, 1, 2)])).toBe(false);
+  });
+
+  test("blocks are capped at 40", () => {
+    const blocks = (count: number) => Array.from({ length: count }, (_, index) => animationBlock(index + 1, index * 2, index * 2 + 1));
+    const parse = (count: number) =>
+      studioEditsSchema.safeParse({ animations: { autoZoom: { enabled: false, style: "slow-push" }, blocks: blocks(count) } }).success;
+    expect(parse(40)).toBe(true);
+    expect(parse(41)).toBe(false);
+  });
+
+  test("studioEditsEqual compares every seam and block field", () => {
+    const base = studioEditsSchema.parse({
+      transitions: { auto: { enabled: true, type: "wink" }, seams: [seam(1000)] },
+      animations: { autoZoom: { enabled: true, style: "punch-in" }, blocks: [animationBlock(1, 0, 1)] },
+    });
+    const same = studioEditsSchema.parse(structuredClone(base));
+    expect(studioEditsEqual(base, same)).toBe(true);
+    const changes = [
+      { transitions: { ...base.transitions, auto: { enabled: false, type: "wink" } } },
+      { transitions: { ...base.transitions, auto: { enabled: true, type: "blur" } } },
+      { transitions: { ...base.transitions, seams: [] } },
+      { transitions: { ...base.transitions, seams: [{ ...base.transitions.seams[0]!, sourceMs: 1001 }] } },
+      { transitions: { ...base.transitions, seams: [{ ...base.transitions.seams[0]!, type: "blur" }] } },
+      { transitions: { ...base.transitions, seams: [{ ...base.transitions.seams[0]!, durationSec: 0.6 }] } },
+      { animations: { ...base.animations, autoZoom: { enabled: false, style: "punch-in" } } },
+      { animations: { ...base.animations, autoZoom: { enabled: true, style: "slow-push" } } },
+      { animations: { ...base.animations, blocks: [] } },
+      { animations: { ...base.animations, blocks: [{ ...base.animations.blocks[0]!, id: blockId(2) }] } },
+      { animations: { ...base.animations, blocks: [{ ...base.animations.blocks[0]!, type: "fade-in" as const }] } },
+      { animations: { ...base.animations, blocks: [{ ...base.animations.blocks[0]!, endSec: 2 }] } },
+      { animations: { ...base.animations, blocks: [{ ...base.animations.blocks[0]!, auto: true }] } },
+    ];
+    for (const change of changes) expect(studioEditsEqual(base, { ...base, ...change })).toBe(false);
   });
 });
