@@ -324,7 +324,7 @@ export function AssetLibraryView({ api }: { api: LibraryApi }) {
 
   return (
     <Stack gap={{ base: "6", sm: "8" }} minW="0">
-      {header(storage.limitBytes > 0 ? <StorageMeter usedBytes={storage.usedBytes} limitBytes={storage.limitBytes} /> : null)}
+      {header(storage.limitBytes > 0 ? <StorageMeter usedBytes={storage.usedBytes} limitBytes={storage.limitBytes} fonts={summary.data.fonts} /> : null)}
       {locked ? <LockedBanner tier={requiredTier} /> : null}
       <FontsSection
         fonts={fontRows}
