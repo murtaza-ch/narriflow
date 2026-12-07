@@ -131,7 +131,7 @@ describe("validateAssetInWorker", () => {
     );
     expect(outcome.mode).toBe("validated");
     if (outcome.mode === "validated") {
-      expect(outcome.publishedKey).toBe("brand-fonts/owner/validated/up-1.ttf");
+      expect(outcome.publishedKey).toMatch(/^brand-fonts\/owner\/validated\/[0-9a-f-]{36}\.ttf$/);
       expect(outcome.thumbnailKey).toBeNull();
       expect(outcome.evidence.kind).toBe("font");
       expect(storage.written.has(outcome.publishedKey)).toBe(true);
@@ -166,11 +166,26 @@ describe("validateAssetInWorker", () => {
     );
     expect(outcome.mode).toBe("validated");
     if (outcome.mode === "validated") {
-      expect(outcome.publishedKey).toBe("visual-assets/owner/validated/up-3.png");
-      expect(outcome.thumbnailKey).toBe("visual-assets/owner/thumbnails/up-3.webp");
+      expect(outcome.publishedKey).toMatch(/^visual-assets\/owner\/validated\/[0-9a-f-]{36}\.png$/);
+      expect(outcome.thumbnailKey).toMatch(/^visual-assets\/owner\/thumbnails\/[0-9a-f-]{36}\.webp$/);
       expect(outcome.evidence).toMatchObject({ kind: "visual", mediaKind: "image", width: 800, height: 400, converted: false });
       expect(storage.written.has(outcome.publishedKey)).toBe(true);
       expect(storage.written.has(outcome.thumbnailKey!)).toBe(true);
+    }
+
+    // Two concurrent attempts for the same uploadId never collide on published/thumbnail keys.
+    const second = await validateAssetInWorker(
+      {
+        uploadId: "up-3",
+        etag: "\"e3\"",
+        input: { kind: "visual", key, contentType: "image/png", sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Logo", provenance: "uploaded" },
+      },
+      { storage, images: fakeImages },
+    );
+    expect(second.mode).toBe("validated");
+    if (outcome.mode === "validated" && second.mode === "validated") {
+      expect(second.publishedKey).not.toBe(outcome.publishedKey);
+      expect(second.thumbnailKey).not.toBe(outcome.thumbnailKey);
     }
   });
 
@@ -211,7 +226,7 @@ describe("validateAssetInWorker", () => {
     expect(outcome.mode).toBe("validated");
     if (outcome.mode === "validated") {
       expect(outcome.evidence).toMatchObject({ kind: "audio", contentType: "audio/wav", durationSec: 1 });
-      expect(outcome.publishedKey).toBe("workspaces/ws/audio-assets/validated/up-5.wav");
+      expect(outcome.publishedKey).toMatch(/^workspaces\/ws\/audio-assets\/validated\/[0-9a-f-]{36}\.wav$/);
     }
   });
 
@@ -232,8 +247,10 @@ describe("validateAssetInWorker", () => {
     expect(withPoster.mode).toBe("validated");
     if (withPoster.mode === "validated") {
       expect(withPoster.evidence).toMatchObject({ kind: "visual", mediaKind: "video", width: 1280, height: 720, durationSec: 5 });
-      expect(storage.copied).toEqual([{ sourceKey: key, destinationKey: "visual-assets/owner/validated/up-6.mp4", sourceIfMatch: "\"e6\"" }]);
-      expect(storage.written.has("visual-assets/owner/thumbnails/up-6.webp")).toBe(true);
+      expect(storage.copied).toEqual([{ sourceKey: key, destinationKey: withPoster.publishedKey, sourceIfMatch: "\"e6\"" }]);
+      expect(withPoster.publishedKey).toMatch(/^visual-assets\/owner\/validated\/[0-9a-f-]{36}\.mp4$/);
+      expect(withPoster.thumbnailKey).toMatch(/^visual-assets\/owner\/thumbnails\/[0-9a-f-]{36}\.webp$/);
+      expect(storage.written.has(withPoster.thumbnailKey!)).toBe(true);
     }
   });
 

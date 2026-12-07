@@ -316,5 +316,18 @@ describe("worker-media-inspector", () => {
     // Truncated sample table
     const truncated = makeMp4Video({ truncateMdatBy: 10 });
     await expect(inspectMp4Video(memoryByteSource(truncated), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+
+    // Indeterminate duration (0xFFFFFFFF) even when timescale is high (90000 Hz)
+    const indeterminate = makeMp4Video({ durationSec: 1 });
+    // Overwrite mdhd & mvhd durations (1000) with 0xFFFFFFFF and timescale with 90000
+    const indView = new DataView(indeterminate.buffer, indeterminate.byteOffset, indeterminate.byteLength);
+    for (let i = 0; i + 20 <= indeterminate.byteLength; i += 1) {
+      const tag = String.fromCharCode(indeterminate[i]!, indeterminate[i + 1]!, indeterminate[i + 2]!, indeterminate[i + 3]!);
+      if (tag === "mvhd" || tag === "mdhd") {
+        indView.setUint32(i + 4 + 12, 90_000, false);
+        indView.setUint32(i + 4 + 16, 0xffffffff, false);
+      }
+    }
+    await expect(inspectMp4Video(memoryByteSource(indeterminate), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
   });
 });

@@ -538,10 +538,14 @@ function readMdhdOrMvhdDuration(buf: Uint8Array, box: BoxRange): number | null {
     if (body + 20 > end) return null;
     timescale = view.getUint32(body + 12, false);
     duration = view.getUint32(body + 16, false);
+    if (duration === 0xffffffff) return null; // Indeterminate duration per ISO/IEC 14496-12
   } else if (version === 1) {
     if (body + 32 > end) return null;
     timescale = view.getUint32(body + 20, false);
-    duration = readUint64(view, body + 24);
+    const hi = view.getUint32(body + 24, false);
+    const lo = view.getUint32(body + 28, false);
+    if (hi === 0xffffffff && lo === 0xffffffff) return null;
+    duration = hi * 2 ** 32 + lo;
   } else {
     return null;
   }
@@ -594,20 +598,19 @@ function assertSampleTableWithinFile(buf: Uint8Array, stbl: BoxRange, fileSize: 
       }
     }
   }
-  if (maxOffset >= fileSize) throw new MediaInspectionError(failureCode);
-  if (maxOffset >= 0 && stsz) {
+  if (maxOffset < 0 || maxOffset >= fileSize) throw new MediaInspectionError(failureCode);
+  if (!stsz) throw new MediaInspectionError(failureCode);
+  {
     const b = stsz.start + stsz.headerSize;
-    if (b + 12 <= stsz.start + stsz.size) {
-      const uniformSize = view.getUint32(b + 4, false);
-      const count = view.getUint32(b + 8, false);
-      if (count > 0) {
-        let lastSampleBytes = uniformSize;
-        if (uniformSize === 0 && b + 12 + count * 4 <= stsz.start + stsz.size) {
-          lastSampleBytes = view.getUint32(b + 12 + (count - 1) * 4, false);
-        }
-        if (maxOffset + lastSampleBytes > fileSize) throw new MediaInspectionError(failureCode);
-      }
+    if (b + 12 > stsz.start + stsz.size) throw new MediaInspectionError(failureCode);
+    const uniformSize = view.getUint32(b + 4, false);
+    const count = view.getUint32(b + 8, false);
+    if (count === 0) throw new MediaInspectionError(failureCode);
+    let lastSampleBytes = uniformSize;
+    if (uniformSize === 0 && b + 12 + count * 4 <= stsz.start + stsz.size) {
+      lastSampleBytes = view.getUint32(b + 12 + (count - 1) * 4, false);
     }
+    if (maxOffset + lastSampleBytes > fileSize) throw new MediaInspectionError(failureCode);
   }
 }
 

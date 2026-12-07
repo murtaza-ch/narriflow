@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AnimatedImageError, assertAnimatedImageLimits, openAnimatedImage } from "@narriflow/composition-plan/animated-image";
 import {
   VALIDATION_THUMBNAIL_MAX_BYTES,
@@ -115,14 +115,21 @@ async function digestStreamSha256(stream: ReadableStream<Uint8Array>): Promise<{
   return { sha256: hash.digest("hex"), byteLength };
 }
 
-/** Derives immutable published and thumbnail keys under the upload's existing owner closure prefix. */
-export function publishedKeysFor(uploadKey: string, uploadId: string, storedExtension: string): { publishedKey: string; thumbnailKey: string } {
+/**
+ * Derives unique immutable published and thumbnail keys under the upload's existing owner closure prefix.
+ * Uses a fresh UUID per attempt so two concurrent `complete()` calls never write to — or clean up — each other's keys.
+ */
+export function publishedKeysFor(
+  uploadKey: string,
+  storedExtension: string,
+  attemptId: string = randomUUID(),
+): { publishedKey: string; thumbnailKey: string } {
   const marker = "/uploads/";
   const idx = uploadKey.lastIndexOf(marker);
   const prefix = idx >= 0 ? uploadKey.slice(0, idx + 1) : "";
   return {
-    publishedKey: `${prefix}validated/${uploadId}.${storedExtension}`,
-    thumbnailKey: `${prefix}thumbnails/${uploadId}.webp`,
+    publishedKey: `${prefix}validated/${attemptId}.${storedExtension}`,
+    thumbnailKey: `${prefix}thumbnails/${attemptId}.webp`,
   };
 }
 
@@ -190,8 +197,9 @@ export async function validateAssetInWorker(
   request: WorkerAssetValidationRequest,
   deps: { storage: WorkerAssetStorage; images?: WorkerImageProcessor | null },
 ): Promise<WorkerAssetValidationOutcome> {
-  const { uploadId, input, etag, poster } = request;
+  const { input, etag, poster } = request;
   const { storage, images } = deps;
+  const attemptId = randomUUID();
 
   try {
     if (input.kind === "font") {
@@ -217,7 +225,7 @@ export async function validateAssetInWorker(
         byteLength: bytes.byteLength,
         ...parsed,
       });
-      const { publishedKey } = publishedKeysFor(input.key, uploadId, parsed.format);
+      const { publishedKey } = publishedKeysFor(input.key, parsed.format, attemptId);
       await storage.putBytes(publishedKey, bytes, { contentType: input.contentType, sha256 });
       return { mode: "validated", evidence, publishedKey, thumbnailKey: null };
     }
@@ -267,7 +275,7 @@ export async function validateAssetInWorker(
         durationSec,
       });
       const ext = STORED_EXTENSIONS[input.contentType] ?? "bin";
-      const { publishedKey } = publishedKeysFor(input.key, uploadId, ext);
+      const { publishedKey } = publishedKeysFor(input.key, ext, attemptId);
       if (inlineBytes) {
         await storage.putBytes(publishedKey, inlineBytes, { contentType: input.contentType, sha256 });
       } else {
@@ -327,7 +335,7 @@ export async function validateAssetInWorker(
         },
       });
       const ext = STORED_EXTENSIONS[inspected.contentType] ?? "mp4";
-      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, uploadId, ext);
+      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, ext, attemptId);
       await Promise.all([
         storage.copyObject({ sourceKey: input.key, destinationKey: publishedKey, sourceIfMatch: etag }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
@@ -388,7 +396,7 @@ export async function validateAssetInWorker(
             height: thumbnail.height,
           },
         });
-        const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, uploadId, "gif");
+        const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, "gif", attemptId);
         await Promise.all([
           storage.putBytes(publishedKey, bytes, { contentType: "image/gif", sha256 }),
           storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
@@ -432,7 +440,7 @@ export async function validateAssetInWorker(
       if (evidence.kind !== "visual" || !storedContentTypesFor(input.contentType).includes(evidence.contentType)) {
         return { mode: "rejected", errorCode: "asset_validation_stored_type_invalid" };
       }
-      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, uploadId, "png");
+      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, "png", attemptId);
       await Promise.all([
         storage.putBytes(publishedKey, pngBytes, { contentType: "image/png", sha256: pngSha }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
@@ -470,7 +478,7 @@ export async function validateAssetInWorker(
         },
       });
       const ext = STORED_EXTENSIONS[header.contentType] ?? "png";
-      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, uploadId, ext);
+      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, ext, attemptId);
       await Promise.all([
         storage.putBytes(publishedKey, bytes, { contentType: header.contentType, sha256 }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),

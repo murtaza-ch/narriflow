@@ -231,8 +231,9 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
       ownerWorkspaceId: owner.workspaceId,
     }, input, clock, outcome.evidence, outcome.publishedKey, outcome.thumbnailKey);
 
-    if (published.unadoptedKeys.length > 0) {
-      await admitMediaCleanupObligations(tx, published.unadoptedKeys.map((objectKey) => ({
+    const cleanupKeys = [...published.unadoptedKeys, ...published.cleanupCheckKeys];
+    if (cleanupKeys.length > 0) {
+      await admitMediaCleanupObligations(tx, cleanupKeys.map((objectKey) => ({
         origin: "native_validation_input" as const, cleanupClass: "upload_source" as const, objectKey, notBefore: clock,
       })));
     }
@@ -441,8 +442,8 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
     binaryStorageKey: string,
     thumbnailStorageKey: string | null,
   ): Promise<
-    | { ok: true; result: { assetId: string; fingerprint: string }; unadoptedKeys: string[] }
-    | { ok: false; errorCode: string; unadoptedKeys: string[] }
+    | { ok: true; result: { assetId: string; fingerprint: string }; unadoptedKeys: string[]; cleanupCheckKeys: string[] }
+    | { ok: false; errorCode: string; unadoptedKeys: string[]; cleanupCheckKeys: string[] }
   > {
     const owner = { userId: job.ownerUserId, workspaceId: job.ownerWorkspaceId };
     const allNewKeys = [binaryStorageKey, ...(thumbnailStorageKey ? [thumbnailStorageKey] : [])];
@@ -457,7 +458,7 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
         liveValidated: liveFonts.filter((font) => validatedFontFaceSchema.safeParse(font.face).success).length,
         existing: existing ? { deleted: existing.deletedAt !== null, hasFace: Boolean(existing.face) } : null,
       });
-      if (decision === "refused") return { ok: false, errorCode: "brand_font_cap_reached", unadoptedKeys: allNewKeys };
+      if (decision === "refused") return { ok: false, errorCode: "brand_font_cap_reached", unadoptedKeys: allNewKeys, cleanupCheckKeys: [] };
       // The licenseConfirmed* columns record who added the font and when: the licence question is gone (owner,
       // 2026-12-08), and dropping or renaming them needs a migration.
       const { storageKey, ...revived } = { ...owner, licenseConfirmedByUserId: job.createdByUserId, family: evidence.family, style: evidence.style, weight: evidence.weight, format: evidence.format,
@@ -465,21 +466,21 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
         licenseConfirmedAt: clock, deletedAt: null };
       // A revived font keeps the key it has: font objects are held while any BrandFont row names them.
       const font = existing ? await tx.brandFont.update({ where: { id: existing.id }, data: existing.deletedAt || !existing.face ? revived : {} }) : await tx.brandFont.create({ data: { ...revived, storageKey } });
-      return { ok: true, result: { assetId: font.id, fingerprint: font.fingerprint }, unadoptedKeys: existing ? [binaryStorageKey] : [] };
+      return { ok: true, result: { assetId: font.id, fingerprint: font.fingerprint }, unadoptedKeys: existing ? [binaryStorageKey] : [], cleanupCheckKeys: [] };
     }
     if (evidence.kind === "audio" && input.kind === "audio") {
       // Under the owner lock: a live user file of this Workspace with these bytes is the answer; a deleted one is never revived.
       const existing = await tx.audioAsset.findFirst({ where: { workspaceId: job.workspaceId, userId: { not: null }, fingerprint: evidence.sha256, deletedAt: null }, select: { id: true } });
       const audio = existing ?? await tx.audioAsset.create({ data: { kind: input.audioKind, userId: job.createdByUserId, workspaceId: job.workspaceId, createdByUserId: job.createdByUserId,
         storageKey: binaryStorageKey, title: input.title, durationSec: evidence.durationSec, sizeBytes: BigInt(evidence.byteLength), fingerprint: evidence.sha256, contentType: evidence.contentType }, select: { id: true } });
-      return { ok: true, result: { assetId: audio.id, fingerprint: evidence.sha256 }, unadoptedKeys: existing ? [binaryStorageKey] : [] };
+      return { ok: true, result: { assetId: audio.id, fingerprint: evidence.sha256 }, unadoptedKeys: existing ? [binaryStorageKey] : [], cleanupCheckKeys: [] };
     }
     if (evidence.kind === "visual" && input.kind === "visual" && thumbnailStorageKey) {
       // An unconverted file is the upload itself; a converted one is a different file of a different type, and the
       // row describes it.
       const sameBytes = evidence.sha256 === input.fingerprint && evidence.byteLength === input.sizeBytes && evidence.contentType === input.contentType;
       if (evidence.converted ? evidence.contentType === input.contentType : !sameBytes) {
-        return { ok: false, errorCode: "asset_validation_fingerprint_mismatch", unadoptedKeys: allNewKeys };
+        return { ok: false, errorCode: "asset_validation_fingerprint_mismatch", unadoptedKeys: allNewKeys, cleanupCheckKeys: [] };
       }
       const published = await publishVisualAssetRow(tx, owner, { createdByUserId: job.createdByUserId,
         title: evidence.converted ? convertedTitle(input.title, input.contentType) : input.title, kind: evidence.mediaKind,
@@ -487,8 +488,11 @@ export class NativeValidationService implements ExecutorDomainControl<NativeVali
         width: evidence.width, height: evidence.height, durationSec: evidence.durationSec, fingerprint: evidence.sha256, provenance: "uploaded" });
       const unadoptedKeys = published.outcome === "created" ? []
         : published.outcome === "reused" ? allNewKeys
-        : [binaryStorageKey]; // promoted reuses existing storageKey, may adopt thumbnailStorageKey (if previously null); safe to leave thumbnailKey held if adopted
-      return { ok: true, result: { assetId: published.id, fingerprint: published.fingerprint }, unadoptedKeys };
+        : [binaryStorageKey];
+      // On promotion, thumbnailStorageKey is adopted only if the existing row had none; admitting a hold-checked
+      // cleanup obligation lets `libraryRowHolds` keep it if adopted and reap it if not, without eager deletion.
+      const cleanupCheckKeys = published.outcome === "promoted" ? [thumbnailStorageKey] : [];
+      return { ok: true, result: { assetId: published.id, fingerprint: published.fingerprint }, unadoptedKeys, cleanupCheckKeys };
     }
     throw new NativeValidationError("native_validation_object_invalid");
   }
