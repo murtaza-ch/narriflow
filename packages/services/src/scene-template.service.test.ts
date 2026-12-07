@@ -22,9 +22,12 @@ function videoDefinition(sourceStartSec: number, sourceEndSec: number) {
 
 function fakeDatabase(
   asset: { durationSec: number | null },
-  options: { kits?: Array<{ id: string; editedAt: Date }>; provenance?: string; defaultId?: string | null } = {},
+  options: { kits?: Array<{ id: string; editedAt: Date }>; provenance?: string; defaultId?: string | null; assetLive?: boolean; assetKind?: string; assetContentType?: string; failShareTimes?: number } = {},
 ) {
   const writes: string[] = [];
+  /** Statement order of the library guard and the owner lock, apart from the row writes. */
+  const log: string[] = [];
+  let shareFailures = options.failShareTimes ?? 0;
   const kits = options.kits ?? [{ id: PROFILE, editedAt: new Date(0) }];
   const provenance = options.provenance ?? "uploaded";
   const defaultId = "defaultId" in options ? options.defaultId! : PROFILE;
@@ -33,7 +36,17 @@ function fakeDatabase(
   const client = {
     $transaction: async (operation: (tx: unknown) => Promise<unknown>) => operation(client),
     // The kit check: the owner lock, the owner's live kits and default, and the one editedAt write.
-    $queryRaw: async () => [],
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join("?");
+      if (sql.includes("pg_advisory_xact_lock_shared")) { log.push("library lock"); return [{ locked: false }]; }
+      if (sql.includes('FROM "VisualAsset"')) {
+        log.push("share asset");
+        if (shareFailures > 0) { shareFailures -= 1; throw Object.assign(new Error("could not serialize access"), { code: "40001" }); }
+        return options.assetLive === false ? [] : [{ id: ASSET }];
+      }
+      if (sql.includes("pg_advisory_xact_lock")) log.push("lock owner");
+      return [];
+    },
     workspace: { findUnique: async () => ({ defaultBrandProfileId: defaultId }) },
     user: { findUnique: async () => ({ defaultBrandProfileId: defaultId }) },
     brandProfile: {
@@ -42,7 +55,7 @@ function fakeDatabase(
       update: async () => { writes.push("profile"); },
       updateMany: async () => { writes.push("edited"); return { count: 1 }; },
     },
-    visualAsset: { findFirst: async () => ({ fingerprint: "e".repeat(64), kind: "video", durationSec: asset.durationSec, provenance }) },
+    visualAsset: { findFirst: async () => ({ fingerprint: "e".repeat(64), kind: options.assetKind ?? "video", contentType: options.assetContentType, durationSec: asset.durationSec, provenance }) },
     brandFont: { findFirst: async () => null },
     sceneTemplate: {
       findFirst: async () => template,
@@ -53,7 +66,7 @@ function fakeDatabase(
   };
   const run = <T>(operation: () => Promise<T>) =>
     withDatabaseScope(createDatabaseScope({ createClient: () => ({ client: client as never, dispose: async () => {} }) }), operation);
-  return { client, writes, run };
+  return { client, writes, log, run };
 }
 
 const refusal = (promise: Promise<unknown>) => promise.then(() => null, (error: { code?: string }) => error.code ?? String(error));
@@ -175,5 +188,73 @@ describe("a scene in a locked kit", () => {
     const asDefault = fakeDatabase({ durationSec: 2 }, { ...generated, defaultId: PROFILE });
     expect(await asDefault.run(() => refusal(sceneTemplateService.update(pro, PROFILE, TEMPLATE, { expectedRevision: 1, name: "Renamed" })))).toBeNull();
     expect(asDefault.writes).toEqual(["update", "edited"]);
+  });
+});
+
+describe("Scene Template writers take the library lock first", () => {
+  const imageDefinition = (id = ASSET) => ({
+    schemaVersion: 1, durationSec: 3,
+    content: { kind: "image", asset: { kind: "visual_asset", id, fingerprint: "e".repeat(64) }, fit: "contain", backgroundColor: "#000000" },
+    motion: { entrance: "none", exit: "none" },
+  }) as never;
+
+  test("create: the library lock and the file's row lock come before the owner lock and every write", async () => {
+    const { run, log, writes } = fakeDatabase({ durationSec: 2 });
+    expect(await run(() => refusal(sceneTemplateService.create(scope, PROFILE, { name: "Intro", role: "intro", definition: videoDefinition(0, 1) })))).toBeNull();
+    expect(log).toEqual(["library lock", "share asset", "lock owner"]);
+    expect(writes).toEqual(["create", "edited"]);
+  });
+
+  test("update with a new definition: the same order; without one, no library statement", async () => {
+    const changed = fakeDatabase({ durationSec: 2 });
+    expect(await changed.run(() => refusal(sceneTemplateService.update(scope, PROFILE, TEMPLATE, { expectedRevision: 1, definition: videoDefinition(0, 1) })))).toBeNull();
+    expect(changed.log).toEqual(["library lock", "share asset", "lock owner"]);
+    const renamed = fakeDatabase({ durationSec: 2 });
+    expect(await renamed.run(() => refusal(sceneTemplateService.update(scope, PROFILE, TEMPLATE, { expectedRevision: 1, name: "Renamed" })))).toBeNull();
+    expect(renamed.log).toEqual(["lock owner"]);
+  });
+
+  test("a definition with no library file takes no library lock", async () => {
+    const { run, log } = fakeDatabase({ durationSec: 2 });
+    const color = { schemaVersion: 1, durationSec: 2, content: { kind: "color", color: "#111827" }, motion: { entrance: "none", exit: "none" } } as never;
+    expect(await run(() => refusal(sceneTemplateService.create(scope, PROFILE, { name: "Plain", role: "intro", definition: color })))).toBeNull();
+    expect(log).toEqual(["lock owner"]);
+  });
+
+  test("a file deleted a moment ago is refused with the asset refusal, before the owner lock or any write", async () => {
+    const created = fakeDatabase({ durationSec: 2 }, { assetLive: false });
+    expect(await created.run(() => refusal(sceneTemplateService.create(scope, PROFILE, { name: "Intro", role: "intro", definition: videoDefinition(0, 1) })))).toBe("scene_template_asset_invalid");
+    expect(created.log).toEqual(["library lock", "share asset"]);
+    expect(created.writes).toEqual([]);
+    const updated = fakeDatabase({ durationSec: 2 }, { assetLive: false });
+    expect(await updated.run(() => refusal(sceneTemplateService.update(scope, PROFILE, TEMPLATE, { expectedRevision: 1, definition: videoDefinition(0, 1) })))).toBe("scene_template_asset_invalid");
+    expect(updated.log).toEqual(["library lock", "share asset"]);
+    expect(updated.writes).toEqual([]);
+  });
+
+  test("SQLSTATE 40001 on the guard's row lock once: the wrapper retries and the second attempt refuses cleanly", async () => {
+    const fixture = fakeDatabase({ durationSec: 2 }, { assetLive: false, failShareTimes: 1 });
+    const code = await fixture.run(() => refusal(sceneTemplateService.update(scope, PROFILE, TEMPLATE, { expectedRevision: 1, definition: videoDefinition(0, 1) })));
+    expect(code).toBe("scene_template_asset_invalid");
+    expect(fixture.log).toEqual(["library lock", "share asset", "library lock", "share asset"]);
+    expect(fixture.writes).toEqual([]);
+  });
+
+  test("the transaction stays Serializable inside the retry wrapper", async () => {
+    const fixture = fakeDatabase({ durationSec: 2 });
+    const options: unknown[] = [];
+    (fixture.client as unknown as { $transaction: unknown }).$transaction = async (operation: (tx: unknown) => Promise<unknown>, transactionOptions?: { isolationLevel?: string }) => {
+      options.push(transactionOptions?.isolationLevel);
+      return operation(fixture.client);
+    };
+    await fixture.run(() => sceneTemplateService.create(scope, PROFILE, { name: "Intro", role: "intro", definition: videoDefinition(0, 1) }));
+    expect(options).toEqual(["Serializable"]);
+  });
+
+  test("an animated image is allowed as a scene's image media", async () => {
+    const { run, writes, log } = fakeDatabase({ durationSec: 2 }, { assetKind: "image", assetContentType: "image/gif" });
+    expect(await run(() => refusal(sceneTemplateService.create(scope, PROFILE, { name: "Outro", role: "outro", definition: imageDefinition() })))).toBeNull();
+    expect(writes).toEqual(["create", "edited"]);
+    expect(log[0]).toBe("library lock");
   });
 });

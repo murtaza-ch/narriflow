@@ -41,6 +41,8 @@ import { clipExportSubtitleFiles, effectiveCaptionLanguage } from "./clip-export
 import { workspaceService } from "./workspace.service";
 import { WorkflowRunLifecycle, type WorkflowAttemptRef } from "./workflow-run-lifecycle";
 import { projectHasLiveSource } from "./clip-preparation";
+import { acquireLibraryLockShared } from "./library-reference-guard";
+import { libraryIdsOfDocuments } from "./library-document-writers";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -721,6 +723,8 @@ export class ClipExportService {
     let aspectRatios: ClipAspectRatio[];
     let fingerprint: string;
     let output: ClipExportOutput;
+    // Whether the prepared document names library files; decides the library lock (see `firstInTransaction`).
+    let namesLibraryFiles = false;
     const loadClip = () =>
       prisma.clip.findFirst({
         where: {
@@ -757,6 +761,8 @@ export class ClipExportService {
         durationSec: clipSourceEdgeSec(clip.project),
         wholeSource: clip.wholeSource,
       });
+      const libraryIds = libraryIdsOfDocuments([document]);
+      namesLibraryFiles = libraryIds.visualIds.length + libraryIds.audioIds.length > 0;
       // `mutate` fences this revision under the Clip lock before accepting.
       try {
         assertClipExportDocumentAllowed(tier, document);
@@ -816,10 +822,22 @@ export class ClipExportService {
       beforeAccept: mutation?.beforeAccept,
       beforeMutation: mutation?.beforeMutation,
       prepare,
+      // library lock before any asset or kit lock; see library-reference-guard.ts. A request that lands on its
+      // own failed export reactivates that snapshot (`requeueFailedExport` checks its files are live), and
+      // an identical fingerprint means the same revision, so the same files the prepared document names.
+      firstInTransaction: async (tx) => {
+        if (namesLibraryFiles) await acquireLibraryLockShared(tx, scope.workspaceId);
+      },
       mutate: async (tx) => {
         await requireExecutionAdmissionOpen(tx);
         await new WorkflowRunLifecycle().lockRenderAdmissionWithinTransaction(tx, projectId, scope.workspaceId);
-        // Fence the prepared document against an edit that races admission.
+        // Fence the prepared document against an edit that races admission. This fence is the whole
+        // reference check for NEW admission: under the Clip row lock the revision must still equal the
+        // prepared one, so the snapshot frozen below is the clip's current document byte for byte, and
+        // every save of that document ran its own library guard (a file it introduced was live then).
+        // A delete refuses while the live document names the file, so no second liveness check is
+        // needed here; a save that changes the document bumps the revision and gets the conflict below.
+        // Only reusing a terminal failed snapshot is reactivation, and that path checks (above).
         await tx.$queryRaw`SELECT "id" FROM "Clip" WHERE "id" = ${clipId}::uuid FOR UPDATE`;
         const current = await tx.clip.findFirst({
           where: {
@@ -1147,16 +1165,29 @@ export class ClipExportService {
       resolvePricingTier(owned.project.workspace?.pricingTier),
       frozenDocument,
     );
-    await assertSceneExportAvailability(
-      frozenDocument,
-      brandOwnerWhereFor(brandOwnerForWorkspace({
-        id: owned.project.workspaceId,
-        personalOwnerUserId: owned.project.workspace.personalOwnerUserId,
-      })),
-    );
+    // The remote HEAD preflight stays outside the transaction, but its refusal is held, not raised: a deleted
+    // library file is the more specific answer (`asset_library_asset_deleted`) and the object of a deleted,
+    // cleaned file is exactly what this preflight would report missing.
+    let sceneUnavailable: ClipExportError | undefined;
+    try {
+      await assertSceneExportAvailability(
+        frozenDocument,
+        brandOwnerWhereFor(brandOwnerForWorkspace({
+          id: owned.project.workspaceId,
+          personalOwnerUserId: owned.project.workspace.personalOwnerUserId,
+        })),
+      );
+    } catch (error) {
+      if (!(error instanceof ClipExportError)) throw error;
+      sceneUnavailable = error;
+    }
 
+    // Ordinary and dub retries both end here. The lifecycle's transaction takes the library lock first and
+    // refuses (`asset_library_asset_deleted`) when a file the frozen snapshot names is no longer live; only then
+    // is the held preflight refusal raised, before any reset.
     await new WorkflowRunLifecycle({ prisma }).retryFailedClipExport({
       beforeMutation, projectId, exportId, expectedRetryCount: owned.retryCount, variantIds: failed.map((variant) => variant.id),
+      refuseWhenFilesLive: sceneUnavailable,
     });
   }
 

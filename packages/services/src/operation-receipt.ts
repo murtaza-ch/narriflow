@@ -136,6 +136,9 @@ export function createOperationReceiptExecutor<Tx>(
 			beforeAccept?: () => Promise<void>;
 			beforeMutation?: (tx: Tx) => Promise<void>;
 			prepare?: () => Promise<void>;
+			/** Runs first in the transaction, before the receipt lock and before any row lock. A command whose
+			 * mutation writes a library file reference takes the library lock here (library-reference-guard.ts). */
+			firstInTransaction?: (tx: Tx) => Promise<void>;
 			callback?: ReceiptCallback<Tx, NoInfer<T>>;
 			/** A mutation may commit a durable refusal, such as a released usage
 			 * reservation, without a receipt. Its error reaches the caller after
@@ -181,6 +184,7 @@ export function createOperationReceiptExecutor<Tx>(
 			try {
 				await input.prepare?.();
 				const outcome = await persistence.transaction(async (tx) => {
+					await input.firstInTransaction?.(tx);
 					await persistence.lock(tx, input.identity);
 					const accepted = await persistence.readInTransaction(
 						tx,

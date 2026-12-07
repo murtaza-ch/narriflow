@@ -23,6 +23,7 @@ const PROJECT = "project-1";
 function harness() {
 	let receipts = new Map<string, OperationReceipt>();
 	let clipRows: string[] = [];
+	const log: string[] = [];
 	let tail = Promise.resolve();
 	const key = (identity: OperationReceiptIdentity) =>
 		JSON.stringify([identity.workspaceId, identity.actorUserId, identity.command, identity.clientIdempotencyKey]);
@@ -38,7 +39,16 @@ function harness() {
 			const savedReceipts = new Map(receipts);
 			const savedRows = [...clipRows];
 			try {
-				return await run({ insertClip: (id: string) => void clipRows.push(id) } as never);
+				return await run({
+					insertClip: (id: string) => {
+						log.push(`insert ${id}`);
+						clipRows.push(id);
+					},
+					$queryRaw: async (first: TemplateStringsArray) => {
+						log.push(first.join("?").includes("pg_advisory_xact_lock_shared") ? "library lock shared" : "other statement");
+						return [{ locked: false }];
+					},
+				} as never);
 			} catch (error) {
 				receipts = savedReceipts;
 				clipRows = savedRows;
@@ -47,13 +57,15 @@ function harness() {
 				unlock();
 			}
 		},
-		lock: async () => {},
+		lock: async () => {
+			log.push("receipt lock");
+		},
 		readInTransaction: async (_tx, identity) => receipts.get(key(identity)) ?? null,
 		create: async (_tx, receipt) => {
 			receipts.set(key(receipt), receipt);
 		},
 	};
-	return { persistence, clipRows: () => clipRows, receipts: () => receipts.size };
+	return { persistence, clipRows: () => clipRows, receipts: () => receipts.size, log };
 }
 
 function snapshot(id: string): ClipSnapshot {
@@ -118,6 +130,27 @@ describe("clip creation receipts", () => {
 		expect(receipts.clipRows()).toEqual(["clip-1"]);
 		expect(receipts.receipts()).toBe(1);
 		expect(fake.state.prepared).toBe(1);
+	});
+
+	test("every creation takes the library lock first, before the receipt lock and the insert", async () => {
+		for (const create of [
+			(commands: ReturnType<typeof build>["commands"]) => commands.duplicateClip(actor, PROJECT, "clip-0", { clientIdempotencyKey: "k" }),
+			(commands: ReturnType<typeof build>["commands"]) => commands.createClipFromRange(actor, PROJECT, { startSec: 1, endSec: 9 }, { clientIdempotencyKey: "k" }),
+			(commands: ReturnType<typeof build>["commands"]) =>
+				commands.createClipFromSelection(actor, PROJECT, "clip-0", { startSec: 1, endSec: 9 }, { clientIdempotencyKey: "k" }),
+		]) {
+			const { commands, receipts } = build();
+			await create(commands);
+			expect(receipts.log).toEqual(["library lock shared", "receipt lock", "insert clip-1"]);
+		}
+	});
+
+	test("a replay answered before the transaction takes no library lock", async () => {
+		const { commands, receipts } = build();
+		await commands.duplicateClip(actor, PROJECT, "clip-0", { clientIdempotencyKey: "k1" });
+		receipts.log.length = 0;
+		await commands.duplicateClip(actor, PROJECT, "clip-0", { clientIdempotencyKey: "k1" });
+		expect(receipts.log).toEqual([]);
 	});
 
 	test("a retry returns the accepted clip without copying media or consulting the limiter", async () => {

@@ -1,0 +1,281 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { Prisma } from "@prisma/client";
+import {
+  DEFAULT_CAPTION_PRESET,
+  buildGenerationContentPack,
+  editorDocumentSchema,
+  type EditorDocument,
+  type TranscriptUtterance,
+} from "@narriflow/validators";
+import { buildDetectedClipRows, prepareDetectedClipSeed, type DetectedClip } from "./clip-detection-persistence";
+import { decodeClipEditorDocumentFromStorage, encodeClipEditorDocumentForStorage } from "./clip-editor-document-persistence";
+import * as clipSelectionWindow from "./clip-selection-window";
+import { detectedClipLibraryPlan } from "./library-document-writers";
+import { WorkflowRunLifecycle } from "./workflow-run-lifecycle";
+
+const RUN = "00000000-0000-4000-8000-0000000000d1";
+const PROJECT = "00000000-0000-4000-8000-0000000000b1";
+const WORKSPACE = "00000000-0000-4000-8000-0000000000a1";
+const ID = {
+  overlayAsset: "a1000000-0000-4000-8000-000000000001",
+  music: "b1000000-0000-4000-8000-000000000001",
+  overlay: "d1000000-0000-4000-8000-000000000001",
+} as const;
+const fingerprint = "e".repeat(64);
+
+const warnings: string[] = [];
+const restores: Array<{ mockRestore(): void }> = [];
+afterEach(() => {
+  for (const spy of restores.splice(0)) spy.mockRestore();
+  warnings.length = 0;
+});
+function captureWarnings() {
+  restores.push(spyOn(console, "warn").mockImplementation(((line: string) => { warnings.push(line); }) as never));
+}
+
+type Live = { visual?: string[]; audio?: string[]; curated?: string[] };
+/** Statement order of a fake transaction: the library lock and the guard's reads, the locks around them and the writes. */
+function fakeTx(options: { live?: Live; snapshots?: unknown[]; failedVariants?: string[] } = {}) {
+  const log: string[] = [];
+  class StopAtReset extends Error {}
+  const tx = {
+    $queryRaw: async (first: TemplateStringsArray | Prisma.Sql) => {
+      const sql = Array.isArray(first) ? (first as unknown as string[]).join("?") : (first as Prisma.Sql).text;
+      if (sql.includes("pg_advisory_xact_lock_shared")) { log.push("library lock shared"); return [{ locked: false }]; }
+      if (sql.includes('FROM "VisualAsset"')) { log.push("visual rows FOR SHARE"); return (options.live?.visual ?? []).map((id) => ({ id })); }
+      if (sql.includes('"userId" IS NOT NULL')) { log.push("user audio rows FOR SHARE"); return (options.live?.audio ?? []).map((id) => ({ id })); }
+      if (sql.includes('"userId" IS NULL')) { log.push("curated audio check"); return (options.live?.curated ?? []).map((id) => ({ id })); }
+      if (sql.includes('"ExecutionEpoch"')) { log.push("epoch share"); return [{ epoch: 1, admissionOpen: true }]; }
+      if (sql.includes("pg_advisory_xact_lock")) { log.push("project lock"); return [{ locked: false }]; }
+      log.push(`other ${sql}`);
+      return [];
+    },
+    workflowRun: { findUnique: async () => { log.push("read run workspace"); return { project: { workspaceId: WORKSPACE, workspace: { personalOwnerUserId: null } } }; } },
+    clipExport: { findFirst: async () => { log.push("history check"); return null; } },
+    clip: {
+      findMany: async () => { log.push("retired media read"); return []; },
+      deleteMany: async () => { log.push("clip deleteMany"); return { count: 0 }; },
+      createMany: async ({ data }: { data: unknown[] }) => { log.push("clip createMany"); created.push(...data); return { count: data.length }; },
+    },
+    clipExportVariant: { findMany: async () => { log.push("failed variants read"); return (options.failedVariants ?? ["variant-1"]).map((id) => ({ id })); } },
+    clipRender: {
+      findMany: async () => (options.snapshots ?? []).map((clipSnapshot) => ({ clipSnapshot })),
+      updateMany: async () => { log.push("render reset"); throw new StopAtReset("reached the reset"); },
+    },
+    project: { findUnique: async () => ({ workspaceId: WORKSPACE, sourceDurationSeconds: 300, sourceProbe: null, workspace: { personalOwnerUserId: null } }) },
+  };
+  const created: unknown[] = [];
+  const prisma = { $transaction: async (run: (client: unknown) => Promise<unknown>) => run(tx) };
+  return { tx, log, created, StopAtReset, lifecycle: new WorkflowRunLifecycle({ prisma: prisma as never }) };
+}
+
+/* --------------------------------- generation --------------------------------- */
+
+const slice: TranscriptUtterance[] = [{
+  index: 0, speaker: 0, speakerLabel: "Speaker 1", startSec: 10, endSec: 30, text: "So we go", confidence: null,
+  words: [{ word: "So", startSec: 10, endSec: 11, confidence: null }, { word: "we", startSec: 11, endSec: 12, confidence: null }, { word: "go", startSec: 12, endSec: 30, confidence: null }],
+}];
+const detected: DetectedClip = {
+  startSec: 10, endSec: 30, title: "private title", hookText: "h", payoffText: null, reasoning: "r", category: "story", platformFit: ["tiktok"],
+  hookStrengthScore: 50, emotionalIntensityScore: 50, storyCompletenessScore: 50, pacingScore: 50, durationOptimalityScore: 50,
+  viralityScore: 50, tiktokScore: 50, youtubeScore: 50, instagramScore: 50, transcriptSlice: slice,
+};
+const kit = {
+  version: 1, profileId: "4d119c8d-acde-4d95-82a4-0e61210e61db", profileRevision: 3, name: "Kit", identity: {}, voice: {}, approvalRule: "none", style: null,
+  audio: { music: [{ assetId: ID.music, title: "Kit track", durationSec: 120 }], sfx: [] },
+};
+function rows(clips = 3) {
+  const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: kit, sourceDurationSeconds: 60 }, buildGenerationContentPack({}),
+    { quietRanges: null, languageCode: "en" });
+  return buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: Array.from({ length: clips }, () => detected), seed, utterances: slice,
+    llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
+}
+const replace = (lifecycle: WorkflowRunLifecycle, tx: unknown, prepared: ReturnType<typeof rows>, library: unknown) =>
+  (lifecycle as unknown as { replaceDetectedClipsWithinTransaction(...args: unknown[]): Promise<number> })
+    .replaceDetectedClipsWithinTransaction(tx, { projectId: PROJECT, workflowRunId: RUN }, prepared, library);
+const libraryOf = (prepared: ReturnType<typeof rows>) => ({
+  scope: { workspaceId: WORKSPACE, owner: { userId: null, workspaceId: WORKSPACE } }, plan: detectedClipLibraryPlan(prepared)!,
+});
+
+describe("generation commit", () => {
+  test("a kit whose music was deleted: clips are created without it, before any clip is deleted, and the count is returned", async () => {
+    captureWarnings();
+    const prepared = rows(3);
+    const { tx, log, created, lifecycle } = fakeTx({ live: {} });
+    const dropped = await replace(lifecycle, tx, prepared, libraryOf(prepared));
+    // The library lock is already held by the outer position, so only the live-row reads run, first.
+    expect(log).toEqual(["user audio rows FOR SHARE", "curated audio check", "history check", "retired media read", "clip deleteMany", "clip createMany"]);
+    expect(created).toHaveLength(3);
+    for (const row of created as Array<Record<string, unknown>>) {
+      expect(decodeClipEditorDocumentFromStorage(row, { durationSec: null, wholeSource: false }).studioEdits.music.blocks).toEqual([]);
+    }
+    // The count goes back to the caller; the log line is written after commit (see "generation log" below).
+    expect(dropped).toBe(3);
+    expect(warnings.some((line) => line.includes("generation_library_media_dropped"))).toBe(false);
+  });
+
+  test("a kit whose files are all live: the rows are inserted unchanged and nothing is logged", async () => {
+    captureWarnings();
+    const prepared = rows(2);
+    const { tx, created, lifecycle } = fakeTx({ live: { curated: [ID.music] } });
+    expect(await replace(lifecycle, tx, prepared, libraryOf(prepared))).toBe(0);
+    expect(created).toHaveLength(2);
+    expect(created.map((row) => ({ ...(row as object), brollCues: undefined }))).toEqual(prepared.map((row) => ({ ...row, projectId: PROJECT, workflowRunId: RUN, brollCues: undefined })));
+    expect(warnings.some((line) => line.includes("generation_library_media_dropped"))).toBe(false);
+  });
+
+  test("rows that name no library file cause no guard statement", async () => {
+    const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+    const plain = buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: [detected], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
+    expect(detectedClipLibraryPlan(plain)).toBeNull();
+    const { tx, log, lifecycle } = fakeTx();
+    await replace(lifecycle, tx, plain, null);
+    expect(log).toEqual(["history check", "retired media read", "clip deleteMany", "clip createMany"]);
+  });
+
+  test("finalization takes the library lock before the transaction's first lock, only when the rows name a library file", async () => {
+    const reference = { kind: "operation_driver", subject: { kind: "workflow_run", id: RUN }, dispatchId: "dispatch-1" } as never;
+    const named = fakeTx();
+    // An unreadable reference supersedes at lockClipSelectionParent's first line, so the log is the outer position alone.
+    const outcome = await named.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "clips", contentPack: {}, clips: rows(1) } } as never);
+    expect(outcome).toMatchObject({ kind: "superseded" });
+    expect(named.log).toEqual(["read run workspace", "library lock shared"]);
+    const seed = prepareDetectedClipSeed({ brandSnapshot: null, brandProfileSnapshot: null, sourceDurationSeconds: 60 }, buildGenerationContentPack({}), { quietRanges: null, languageCode: "en" });
+    const plain = buildDetectedClipRows({ projectId: PROJECT, workflowRunId: RUN, clips: [detected], seed, utterances: slice, llmMeta: { provider: "openai", model: "m", totalTokensUsed: 1 } });
+    const unnamed = fakeTx();
+    await unnamed.lifecycle.finalizeClipSelection(reference, { proof: {}, outcome: { kind: "clips", contentPack: {}, clips: plain } } as never);
+    expect(unnamed.log).toEqual([]);
+    const waiting = fakeTx();
+    await waiting.lifecycle.finalizeClipSelection(reference, null);
+    expect(waiting.log).toEqual([]);
+  });
+});
+
+/* The log is a commit fact: drive finalizeClipSelection to its end with the parent lock and the render handoff stubbed. */
+
+const finalizeReference = { kind: "operation_driver", subject: { kind: "workflow_run", id: RUN }, dispatchId: "dispatch-1" } as never;
+const windowRow = {
+  id: "w-1", windowIndex: 0, windowCount: 1, selectionHash: "sel", transcriptId: "t-1", transcriptGeneration: 1, transcriptAttemptId: "a-1", sourceRevision: 1,
+  sourceAudioId: null, sourceAudioBindingHash: null, transcriptContentHash: "tc", status: "completed", generation: 1, deploymentEpoch: 1,
+  inputStorageKey: "in", inputEtag: "e", inputChecksumSha256: "s", inputByteLength: 1n, resultStorageKey: "out", resultEtag: "e2", resultHash: "h2", resultByteLength: 2n,
+  tokensUsed: 1, providerRequestId: "p",
+};
+const proof = {
+  selectionHash: "sel", input: { storageKey: "in", etag: "e", sha256: "s", byteLength: 1 },
+  windows: [{ id: "w-1", generation: 1, windowIndex: 0, tokensUsed: 1, providerRequestId: "p", result: { storageKey: "out", etag: "e2", sha256: "h2", byteLength: 2 } }],
+};
+function finalizeFixture(options: { history?: boolean; failFirstAttempts?: number } = {}) {
+  const base = fakeTx({ live: {} });
+  const tx = Object.assign(base.tx, {
+    clipExport: { findFirst: async () => (options.history ? { id: "export-1" } : null) },
+    clipSelectionWindow: { findMany: async () => [windowRow] },
+    workspace: { findUniqueOrThrow: async () => ({ pricingTier: "pro" }) },
+    workflowRun: {
+      findUnique: async () => ({ project: { workspaceId: WORKSPACE, workspace: { personalOwnerUserId: null } } }),
+      update: async () => ({}),
+    },
+  });
+  tx.clip.findMany = async () => [];
+  restores.push(spyOn(clipSelectionWindow, "lockClipSelectionParent").mockImplementation((async () => ({
+    run: { id: RUN, generation: 1, deploymentEpoch: 1, status: "waiting" }, project: { id: PROJECT, workspaceId: WORKSPACE }, now: new Date(),
+    transcript: { id: "t-1", selectionGeneration: 1, workflowAttemptId: "a-1", sourceRevision: 1, sourceAudioId: null, sourceAudio: null },
+  })) as never));
+  restores.push(spyOn(clipSelectionWindow, "clipSelectionTranscriptHash").mockImplementation((async () => "tc") as never));
+  const lifecycle = base.lifecycle as unknown as Record<string, unknown>;
+  for (const name of ["admitAutoRenderWorkWithinTransaction", "appendEvent", "emitFinishedOperations"]) {
+    restores.push(spyOn(lifecycle as never, name as never).mockImplementation((async () => ({ id: "render-1" })) as never));
+  }
+  restores.push(spyOn(lifecycle as never, "dispatchRunWithinTransaction" as never).mockImplementation((async () => ({ reference: { dispatchId: "d-2" } })) as never));
+  // The retry wrapper: a retryable failure after the body reruns the whole attempt, as the real wrapper does.
+  let attempts = 0;
+  restores.push(spyOn(lifecycle as never, "transaction" as never).mockImplementation((async (operation: (client: unknown) => Promise<unknown>) => {
+    for (;;) {
+      attempts += 1;
+      const result = await operation(tx);
+      if (attempts <= (options.failFirstAttempts ?? 0)) continue;
+      return result;
+    }
+  }) as never));
+  const prepared = rows(2);
+  const input = { proof, outcome: { kind: "clips", contentPack: { mode: "clips", defaultAspectRatio: "9:16" }, clips: prepared } };
+  return { ...base, finalize: () => base.lifecycle.finalizeClipSelection(finalizeReference, input as never), attempts: () => attempts };
+}
+const dropLines = () => warnings.map((line) => JSON.parse(line)).filter((line) => line.message === "generation_library_media_dropped");
+
+describe("generation log is written after commit", () => {
+  test("a history conflict refuses the commit and logs nothing", async () => {
+    captureWarnings();
+    const fixture = finalizeFixture({ history: true });
+    await expect(fixture.finalize()).rejects.toThrow("detected_clip_replacement_history_conflict");
+    expect(fixture.created).toHaveLength(0);
+    expect(dropLines()).toEqual([]);
+  });
+
+  test("a retryable failure then a successful retry logs exactly one line, with the committed attempt's count", async () => {
+    captureWarnings();
+    const fixture = finalizeFixture({ failFirstAttempts: 1 });
+    expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
+    expect(fixture.attempts()).toBe(2);
+    expect(dropLines()).toEqual([{ level: "info", message: "generation_library_media_dropped", count: 2, projectId: PROJECT }]);
+  });
+
+  test("a clean commit with every file live logs nothing", async () => {
+    captureWarnings();
+    const fixture = finalizeFixture();
+    // Live curated music: the same rows, no drop.
+    const live = fixture as unknown as { tx: { $queryRaw: (...a: unknown[]) => Promise<unknown> } };
+    const original = live.tx.$queryRaw;
+    live.tx.$queryRaw = async (first: unknown, ...rest: unknown[]) => {
+      const sql = Array.isArray(first) ? (first as string[]).join("?") : (first as { text: string }).text;
+      if (sql.includes('"userId" IS NULL')) return [{ id: ID.music }];
+      return original(first, ...rest);
+    };
+    expect(await fixture.finalize()).toMatchObject({ kind: "completed" });
+    expect(dropLines()).toEqual([]);
+  });
+});
+
+/* ---------------------------------- retry ---------------------------------- */
+
+function snapshotOf(document: EditorDocument) {
+  return encodeClipEditorDocumentForStorage(document, { durationSec: 300, wholeSource: false });
+}
+function documentNaming(...overlayAssets: string[]) {
+  return editorDocumentSchema.parse({
+    version: 1, clipStartSec: 10, clipEndSec: 30, captionPreset: DEFAULT_CAPTION_PRESET, transcriptSlice: [], brollUrl: null, deletedRanges: [],
+    studioEdits: { mediaOverlays: overlayAssets.map((assetId, index) => ({
+      id: `d1000000-0000-4000-8000-00000000010${index}`, asset: { kind: "visual_asset", id: assetId, fingerprint }, startSec: 1, endSec: 3 })) },
+  });
+}
+const retryInput = { projectId: PROJECT, exportId: "export-1", expectedRetryCount: 0, variantIds: ["variant-1"] };
+
+describe("export retry is a reference writer", () => {
+  test("a failed snapshot whose overlay file was deleted is refused after the lock order, before the pending reset", async () => {
+    const { lifecycle, log } = fakeTx({ snapshots: [snapshotOf(documentNaming(ID.overlayAsset))], live: {} });
+    await expect(lifecycle.retryFailedClipExport(retryInput)).rejects.toMatchObject({
+      code: "asset_library_asset_deleted",
+      message: "A file this clip uses was deleted from your library. Remove it in the editor, then export again.",
+    });
+    expect(log).toEqual(["library lock shared", "epoch share", "project lock", "failed variants read", "visual rows FOR SHARE"]);
+    expect(log).not.toContain("render reset");
+  });
+
+  test("with every file live the retry goes on to reset the render", async () => {
+    const fixture = fakeTx({ snapshots: [snapshotOf(documentNaming(ID.overlayAsset))], live: { visual: [ID.overlayAsset] } });
+    await expect(fixture.lifecycle.retryFailedClipExport(retryInput)).rejects.toBeInstanceOf(fixture.StopAtReset);
+    expect(fixture.log).toEqual(["library lock shared", "epoch share", "project lock", "failed variants read", "visual rows FOR SHARE", "render reset"]);
+  });
+
+  test("a snapshot that names no library file takes no library lock and checks nothing", async () => {
+    const fixture = fakeTx({ snapshots: [snapshotOf(documentNaming())] });
+    await expect(fixture.lifecycle.retryFailedClipExport(retryInput)).rejects.toBeInstanceOf(fixture.StopAtReset);
+    expect(fixture.log).toEqual(["epoch share", "project lock", "failed variants read", "render reset"]);
+  });
+
+  test("a retry with no failed variant to reset (a replay) takes no library lock", async () => {
+    const fixture = fakeTx({ snapshots: [snapshotOf(documentNaming(ID.overlayAsset))] });
+    expect((fixture.tx.clipRender as { findMany: unknown }).findMany).toBeDefined();
+    await fixture.lifecycle.retryFailedClipExport({ ...retryInput, variantIds: [] }).catch(() => undefined);
+    expect(fixture.log).not.toContain("library lock shared");
+  });
+});

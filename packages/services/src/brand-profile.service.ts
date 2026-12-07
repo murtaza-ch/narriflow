@@ -10,6 +10,7 @@ import {
   brandProfileListSchema,
   brandProfileMembershipSchema,
   brandProfileSoftDeleteSchema,
+  isAnimatedImage,
   brandProfileUpdateSchema,
   brandVisualIdentitySchema,
   brandVoiceGuidanceSchema,
@@ -47,6 +48,7 @@ import {
 } from "./brand-ownership";
 import { requirePlanFeature, requireWithinPlanLimit } from "./plan-features";
 import { assertKitsEditable, markKitsEdited, readEditableKitIds } from "./brand-kit-eligibility";
+import { guardLibraryReferences } from "./library-reference-guard";
 import type { IntegrationMutation } from "./operation-receipt";
 import { getOperationReceiptExecutor } from "./operation-receipt-runtime";
 import { workspaceService } from "./workspace.service";
@@ -61,6 +63,7 @@ import {
   BrandProfileLogoError,
   BrandProfileMembershipError,
   BrandProfileNotFoundError,
+  BrandProfileStillImageError,
   BrandProfileStorageError,
 } from "./brand-profile-failures";
 import { brandTemplateSnapshot, type BrandTemplateSnapshotSource } from "./brand-template.service";
@@ -836,7 +839,20 @@ export class BrandProfileService {
     const prisma = this.requirePrisma();
     // Removing a member is cleanup: it never checks the kit and never makes it the most recent.
     const isEdit = parsed.kind === "asset" || !parsed.remove;
+    // An asset or audio attach writes a library file reference; the font and template branches do not.
+    const attachesLibraryFile = parsed.kind === "asset" || (parsed.kind === "audio" && !parsed.remove);
     const write = async (tx: Prisma.TransactionClient) => {
+      // library lock before any asset or kit lock; see library-reference-guard.ts. The guard locks the file's
+      // row FOR SHARE (a delete locks it FOR UPDATE) and runs before `assertKitsEditable` takes the owner lock.
+      const live = attachesLibraryFile
+        ? await guardLibraryReferences(
+            tx,
+            { workspaceId: scope.workspaceId, owner: resolveBrandOwner(scope) },
+            parsed.kind === "asset" ? { visualIds: [parsed.resourceId], audioIds: [] } : { visualIds: [], audioIds: [parsed.resourceId] },
+          )
+        : null;
+      // A file that is not live (deleted, or another owner's) is refused here, holding no kit lock.
+      if (live && live.liveVisualIds.size + live.liveAudioIds.size === 0) throw new BrandProfileMembershipError();
       // The owner lock and the kit check come before any kit row.
       const kitIds = isEdit ? await assertKitsEditable(tx, scope, [profileId]) : [];
       // A look is locked before the profile, in the order its delete takes them.
@@ -861,14 +877,13 @@ export class BrandProfileService {
         }
         await tx.brandProfileTemplate.upsert({ where: { templateId: resource.id }, create: { profileId, templateId: resource.id, position: parsed.position }, update: { profileId, position: parsed.position } });
       } else if (parsed.kind === "asset") {
-        // A library delete locks the asset FOR UPDATE before it moves memberships. The
-        // share lock makes this attach wait for that delete (and then find it deleted),
-        // or makes the delete wait until this membership is committed.
-        const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "VisualAsset" WHERE "id" = ${parsed.resourceId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
-        const resource = live.length === 1
-          ? await tx.visualAsset.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true, provenance: true } })
+        // The guard above found the file live and holds its row FOR SHARE until commit; a file that is not
+        // live, or another owner's, is not found.
+        const resource = live?.liveVisualIds.has(parsed.resourceId.toLowerCase())
+          ? await tx.visualAsset.findFirst({ where: { id: parsed.resourceId, ...owner, deletedAt: null }, select: { id: true, provenance: true, kind: true, contentType: true } })
           : null;
         if (!resource) throw new BrandProfileMembershipError();
+        if (parsed.role === "thumbnail" && isAnimatedImage(resource)) throw new BrandProfileStillImageError();
         // Newly attaching an upload needs the upload entitlement; an attachment that exists keeps working.
         if (resource.provenance === "uploaded" && !brandUploadsAllowed(scope)) {
           const attached = await tx.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId, assetId: resource.id } }, select: { id: true } });
@@ -895,8 +910,16 @@ export class BrandProfileService {
       } else if (parsed.remove) {
         await tx.brandProfileAudio.deleteMany({ where: { profileId, audioId: parsed.resourceId } });
       } else {
-        const resource = await tx.audioAsset.findFirst({ where: { id: parsed.resourceId, deletedAt: null, ...audioMembershipOwnerWhere(scope) }, select: { id: true } });
+        const resource = live?.liveAudioIds.has(parsed.resourceId.toLowerCase())
+          ? await tx.audioAsset.findFirst({ where: { id: parsed.resourceId, deletedAt: null, ...audioMembershipOwnerWhere(scope) }, select: { id: true, userId: true } })
+          : null;
         if (!resource) throw new BrandProfileMembershipError();
+        // Newly attaching the Workspace's own upload needs the upload entitlement, as for an image or video
+        // (curated music is free on every plan); a track that is attached keeps working.
+        if (resource.userId !== null && !brandUploadsAllowed(scope)) {
+          const attached = await tx.brandProfileAudio.findUnique({ where: { profileId_audioId: { profileId, audioId: resource.id } }, select: { id: true } });
+          if (!attached) assertBrandUploadsAllowed(scope);
+        }
         // New tracks go last; the client's position is a render-time guess. A
         // track already attached keeps its place.
         const last = await tx.brandProfileAudio.aggregate({ where: { profileId }, _max: { position: true } });
@@ -904,11 +927,12 @@ export class BrandProfileService {
       }
       await markKitsEdited(tx, kitIds);
     };
-    // An asset attach or font assignment runs at the library delete's isolation. If the
-    // delete waited behind the share lock, its snapshot predates this membership;
-    // serializable checking aborts and retries it instead of letting it miss the row and
-    // leave a deleted asset or font attached.
-    if (parsed.kind === "asset" || (parsed.kind === "font" && !parsed.remove)) await withSerializableTransaction(prisma, write);
+    // An image, video or audio attach runs at Read Committed: it takes the library lock shared first and
+    // the file's row FOR SHARE, and the library delete (also Read Committed) takes the lock exclusive, so
+    // the delete's usage scan, a later statement, sees this membership once the attach has committed. A font
+    // delete takes no library lock: a font assignment stays at its isolation, so a delete that waited behind
+    // the font's share lock aborts and retries instead of missing the membership.
+    if (parsed.kind === "font" && !parsed.remove) await withSerializableTransaction(prisma, write);
     else await prisma.$transaction(write);
     return this.get(scope, profileId);
   }

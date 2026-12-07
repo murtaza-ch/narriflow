@@ -15,6 +15,7 @@ import {
   type OperationReceiptPersistence,
 } from "./operation-receipt";
 import { CLIPS_RECEIPT_COMMANDS } from "./clips-receipt-commands";
+import { acquireLibraryLockShared } from "./library-reference-guard";
 
 /** Dependencies of the clips receipt-backed commands. */
 export interface ClipsCommandDependencies {
@@ -95,6 +96,9 @@ export function createClipsCommands(dependencies: ClipsCommandDependencies) {
             input,
             authorize,
             beforeAccept: mutation.beforeAccept,
+            // library lock before any asset or kit lock; see library-reference-guard.ts. Taken before the receipt
+            // lock and the Project and Clip rows the insert touches; the insert's guard then only reads live rows.
+            firstInTransaction: (tx) => acquireLibraryLockShared(tx, actor.workspaceId),
             mutate: async (tx) => {
               const created = await write(tx);
               return { resourceType: "clip", resourceId: created.id, value: created };

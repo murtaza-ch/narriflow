@@ -1962,7 +1962,20 @@ export class ProjectService {
 			select: { brandProfileSnapshot: true },
 		});
 		const snapshot = brandProfileSnapshotSchema.safeParse(row?.brandProfileSnapshot);
-		return snapshot.success ? snapshot.data.audio : { music: [], sfx: [] };
+		if (!snapshot.success) return { music: [], sfx: [] };
+		const { music, sfx } = snapshot.data.audio;
+		const assetIds = [...new Set([...music, ...sfx].map((track) => track.assetId))];
+		if (assetIds.length === 0) return { music, sfx };
+		// The frozen snapshot outlives a library delete: list only tracks whose row is live (curated or this Workspace's).
+		const live = await prisma.audioAsset.findMany({
+			where: { id: { in: assetIds }, deletedAt: null, OR: [{ userId: null }, { workspaceId: scope.workspaceId }] },
+			select: { id: true },
+		});
+		const liveIds = new Set(live.map((row) => row.id));
+		return {
+			music: music.filter((track) => liveIds.has(track.assetId)),
+			sfx: sfx.filter((track) => liveIds.has(track.assetId)),
+		};
 	}
 
 	/**

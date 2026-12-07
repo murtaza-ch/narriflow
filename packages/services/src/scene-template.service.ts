@@ -13,6 +13,7 @@ import { assertBrandManageAllowed, assertBrandMutationAllowedWithAnalytics, asse
 import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
 import { requirePlanFeature } from "./plan-features";
 import { withSerializableTransaction } from "./serializable-transaction";
+import { acquireLibraryLockShared, guardLibraryReferences } from "./library-reference-guard";
 import { createOperationReceiptExecutor, type IntegrationMutation } from "./operation-receipt";
 import { prismaOperationReceiptPersistence } from "./operation-receipt-runtime";
 import { workspaceService } from "./workspace.service";
@@ -87,6 +88,24 @@ export async function assertDefinitionAsset(
   }
 }
 
+/**
+ * Writers: the library lock, then the definition's file locked live, as the transaction's first statements. A
+ * file that is not live (deleted, or another owner's) gets the refusal `assertDefinitionAsset` gives a missing
+ * asset. A definition with no library image or video takes no lock and runs no statement.
+ */
+async function guardDefinitionFile(
+  tx: Prisma.TransactionClient,
+  scope: Pick<BrandActorScope, "workspaceId" | "workspaceOwnerUserId" | "isPersonalWorkspace">,
+  definition: SceneTemplateDefinition,
+) {
+  const assetId = sourceAssetId(definition);
+  if (!assetId) return;
+  const live = await guardLibraryReferences(tx, { workspaceId: scope.workspaceId, owner: resolveBrandOwner(scope) }, { visualIds: [assetId], audioIds: [] });
+  if (!live.liveVisualIds.has(assetId.toLowerCase())) {
+    throw new SceneTemplateError("scene_template_asset_invalid", "Scene template asset is missing or changed");
+  }
+}
+
 /** The upload a definition selects: its image or video asset, or its text font. Null for built-in content. */
 function selectedUpload(definition: SceneTemplateDefinition): { id: string; fingerprint: string } | null {
   if (definition.content.kind === "text") return definition.content.fontAsset ?? null;
@@ -143,6 +162,8 @@ export class SceneTemplateService {
     if (!mutation) await assertNewWorkAllowed();
     const prisma = requirePrisma();
     const createIn = async (tx: Prisma.TransactionClient) => {
+      // library lock before any asset or kit lock; see library-reference-guard.ts
+      await guardDefinitionFile(tx, scope, input.definition);
       // The owner lock and the kit check come before any kit row.
       const kitIds = await assertKitsEditable(tx, scope, [profileId]);
       const profile = await tx.brandProfile.findFirst({ where: { id: profileId, ...brandOwnerWhere(scope), deletedAt: null }, select: { id: true } });
@@ -172,6 +193,8 @@ export class SceneTemplateService {
         await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "brand.manage");
       },
       beforeAccept: mutation.beforeAccept,
+      // library lock before any asset or kit lock; see library-reference-guard.ts. Ahead of the receipt lock.
+      firstInTransaction: sourceAssetId(input.definition) ? (tx) => acquireLibraryLockShared(tx, scope.workspaceId) : undefined,
       mutate: async (tx) => {
         await assertNewWorkAllowed();
         const created = await createIn(tx);
@@ -191,6 +214,9 @@ export class SceneTemplateService {
     if (input.makeDefault) requirePlanFeature(scope.pricingTier, "brand.defaultScenes");
     const prisma = requirePrisma();
     return withSerializableTransaction(prisma, async (tx) => {
+      // library lock before any asset or kit lock; see library-reference-guard.ts. Only a definition this update
+      // supplies writes a file reference; one it keeps is already named by the template.
+      if (input.definition) await guardDefinitionFile(tx, scope, input.definition);
       // Clearing a default is cleanup and stays open on a locked kit. Any other edit passes the kit
       // check first, under the owner lock, before any kit row.
       const kitIds = clearsDefaultOnly ? [] : await assertKitsEditable(tx, scope, [profileId]);

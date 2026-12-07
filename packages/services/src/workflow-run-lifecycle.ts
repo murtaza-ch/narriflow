@@ -49,6 +49,9 @@ import { appendExportBundleExpiry } from "./export-bundle-expiry";
 import type { ExecutorDomainLock, ExecutorMutationContext, ExecutorMutationResult, ExecutorFailureInput, ExecutorReleaseInput, ExecutorProgressInput, ExecutorArtifactCommit, ExecutorExpiryObservation, ExecutorExpiryResult } from "./executor-domain-control";
 import { appendScribeCapacityWakesWithinTransaction } from "./transcription-admission";
 import { lockClipSelectionParent, clipSelectionTranscriptHash, cancelClipSelectionWindowsWithinTransaction } from "./clip-selection-window";
+import { brandOwnerForWorkspace } from "./brand-ownership";
+import { acquireLibraryLockShared } from "./library-reference-guard";
+import { assertExportSnapshotFilesLive, detectedClipLibraryPlan, readExportSnapshotLibrary, stripDetectedClipRows, type LibraryWriteScope } from "./library-document-writers";
 import { admitCaptionedExportWithinTransaction, resolveClipExportOutput } from "./clip-export.service";
 import { clearProjectWatermarksWithinTransaction, type WatermarkClearanceResult } from "./watermark-clearance";
 import type { ClipSelectionFinalizationResult, PreparedClipSelectionFinalization } from "./clip-selection-finalization";
@@ -220,6 +223,9 @@ export interface RetryFailedClipExportInput {
   expectedRetryCount: number;
   variantIds: string[];
   beforeMutation?: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** A refusal the caller found before the transaction (a storage preflight). It is raised only after every library
+   * file the failed snapshots name proved live, and before any reset, so `asset_library_asset_deleted` takes precedence. */
+  refuseWhenFilesLive?: Error;
 }
 
 export interface AdmitWorkflowRunInput {
@@ -884,7 +890,13 @@ export class WorkflowRunLifecycle {
    * Only settled failed children may leave their old lineage. Unassigned work
    * joins an unfrozen run or its normal drain follow-up. */
   async retryFailedClipExport(input: RetryFailedClipExportInput): Promise<boolean> {
-    return this.transaction((tx) => this.retryFailedClipExportWithinTransaction(tx, input));
+    return this.transaction(async (tx) => {
+      // library lock before any asset or kit lock; see library-reference-guard.ts. A retry makes failed
+      // snapshots executable again, so it is a reference writer; the lock is the first of this transaction.
+      const library = await readExportSnapshotLibrary(tx, input.projectId, input.variantIds);
+      if (library) await acquireLibraryLockShared(tx, library.scope.workspaceId);
+      return this.retryFailedClipExportWithinTransaction(tx, input);
+    });
   }
 
   /** The one reset, admit and dispatch implementation behind a manual retry and
@@ -892,7 +904,12 @@ export class WorkflowRunLifecycle {
    * inside `lockRenderAdmissionWithinTransaction` may call it: the epoch read
    * is a shared lock and the project advisory lock is held by this same
    * session, so both are re-entrant and no lock is taken in a new order. It
-   * dispatches the run itself, so the caller must not hand the export off again. */
+   * dispatches the run itself, so the caller must not hand the export off again.
+   *
+   * Reference writer: a snapshot that names a library file is checked live before it is reset. The caller
+   * holds the library lock shared, taken before every other lock (`retryFailedClipExport` above, or
+   * `ClipExportService.create` when its document names library files: a reused export freezes the same
+   * revision, so its snapshot names the same files). */
   async retryFailedClipExportWithinTransaction(tx: TransactionClient, input: RetryFailedClipExportInput): Promise<boolean> {
     const admission = await readExecutionAdmission(tx);
     await input.beforeMutation?.(tx);
@@ -919,6 +936,9 @@ export class WorkflowRunLifecycle {
     }
     assertExecutionAdmissionOpen(admission);
     const ids = failed.map((variant) => variant.id);
+    const snapshotLibrary = await readExportSnapshotLibrary(tx, input.projectId, ids);
+    if (snapshotLibrary) await assertExportSnapshotFilesLive(tx, snapshotLibrary);
+    if (input.refuseWhenFilesLive) throw input.refuseWhenFilesLive;
     const reset = { status: "pending" as const, errorCode: null, startedAt: null,
       completedAt: null, storageKey: null, sizeBytes: null, durationSec: null };
     await tx.clipRender.updateMany({
@@ -1504,7 +1524,28 @@ export class WorkflowRunLifecycle {
     }
   }
 
-  private async replaceDetectedClipsWithinTransaction(tx: TransactionClient, origin: { projectId: string; workflowRunId: string }, clips: DetectedClipArtifactInput[]) {
+  /** The library scope of the Workspace a clip-selection run belongs to: a plain read, no lock. */
+  private async libraryScopeOfRun(tx: TransactionClient, reference: ExecutionDispatchReference): Promise<LibraryWriteScope | null> {
+    if (reference.subject.kind !== "workflow_run") return null;
+    const run = await tx.workflowRun.findUnique({ where: { id: reference.subject.id }, select: { project: { select: { workspaceId: true, workspace: { select: { personalOwnerUserId: true } } } } } });
+    if (!run) return null;
+    return { workspaceId: run.project.workspaceId, owner: brandOwnerForWorkspace({ id: run.project.workspaceId, personalOwnerUserId: run.project.workspace.personalOwnerUserId }) };
+  }
+
+  /**
+   * The library lock is already held (`finalizeClipSelection` takes it before any Project or run lock) when
+   * `library` is set. The prepared rows then drop the layers whose file is not live (kit music, frozen intro and
+   * outro scenes), before any clip is deleted or written. Application, not selection: no entitlement is checked.
+   */
+  private async replaceDetectedClipsWithinTransaction(tx: TransactionClient, origin: { projectId: string; workflowRunId: string }, preparedClips: DetectedClipArtifactInput[],
+    library: { scope: LibraryWriteScope; plan: NonNullable<ReturnType<typeof detectedClipLibraryPlan>> } | null = null): Promise<number> {
+      let clips = preparedClips;
+      let dropped = 0;
+      if (library) {
+        const stripped = await stripDetectedClipRows(tx, library.scope, preparedClips, library.plan, { lockHeld: true });
+        clips = stripped.rows;
+        dropped = stripped.dropped;
+      }
       if (await tx.clipExport.findFirst({ where: { projectId: origin.projectId, ...exportWithHistoryWhere }, select: { id: true } })) throw new Error("detected_clip_replacement_history_conflict");
       await admitRetiredClipMediaCleanup(
         tx,
@@ -1525,6 +1566,7 @@ export class WorkflowRunLifecycle {
           })),
         });
       }
+      return dropped;
   }
 
   private async admitAutoRenderWorkWithinTransaction(tx: TransactionClient, origin: { projectId: string; workflowRunId: string; eventId: string }, input: { idempotencyKey: string; renders: RenderArtifactInput[] }) {
@@ -2350,10 +2392,20 @@ export class WorkflowRunLifecycle {
 
   /** Verified private results become Clips, render obligations and one terminal event together. */
   async finalizeClipSelection(reference: ExecutionDispatchReference, prepared: PreparedClipSelectionFinalization | null): Promise<ClipSelectionFinalizationResult> {
-    return this.transaction(async tx => {
+    // Rows that name no library file take no library lock and run no guard statement.
+    const libraryPlan = prepared?.outcome.kind === "clips" ? detectedClipLibraryPlan(prepared.outcome.clips) : null;
+    // Set by the attempt that commits; every attempt starts from zero, so a failed or retried attempt leaves nothing behind.
+    let droppedLibraryMedia: { count: number; projectId: string } | null = null;
+    const result: ClipSelectionFinalizationResult = await this.transaction(async tx => {
+      droppedLibraryMedia = null;
+      // library lock before any asset or kit lock; see library-reference-guard.ts. It is the first lock of
+      // the transaction, ahead of the epoch, Workspace usage, Project and run rows `lockClipSelectionParent` takes.
+      const libraryScope = libraryPlan ? await this.libraryScopeOfRun(tx, reference) : null;
+      if (libraryScope) await acquireLibraryLockShared(tx, libraryScope.workspaceId);
       const state = await lockClipSelectionParent(tx, reference);
       if (!state) return { kind: "superseded", dispatchIds: [] };
       const { run, project, now, transcript } = state;
+      if (libraryScope && libraryScope.workspaceId !== project.workspaceId) throw new Error("clip_selection_library_scope_mismatch");
       queueProjectProgressCatchup(tx, project.id);
       await tx.$queryRaw`SELECT id FROM "ClipSelectionWindow" WHERE "workflowRunId" = ${run.id}::uuid AND "workflowGeneration" = ${run.generation} ORDER BY id FOR UPDATE`;
       const windows = await tx.clipSelectionWindow.findMany({ where: { workflowRunId: run.id, workflowGeneration: run.generation, deploymentEpoch: run.deploymentEpoch }, orderBy: { windowIndex: "asc" } });
@@ -2398,7 +2450,8 @@ export class WorkflowRunLifecycle {
           errorCode: failureCode ?? "selection_window_failed", now, cause: origin.eventId }));
       } else {
         if (!prepared || prepared.outcome.kind !== "clips" || !prepared.outcome.clips.length) throw new Error("selection_finalization_clips_missing");
-        await this.replaceDetectedClipsWithinTransaction(tx, origin, prepared.outcome.clips);
+        const dropped = await this.replaceDetectedClipsWithinTransaction(tx, origin, prepared.outcome.clips, libraryScope && libraryPlan ? { scope: libraryScope, plan: libraryPlan } : null);
+        if (dropped > 0) droppedLibraryMedia = { count: dropped, projectId: project.id };
         const pack = prepared.outcome.contentPack;
         let renders: RenderArtifactInput[] = [];
         if (pack.mode === "caption_only" && pack.captionedVideo) generationExport = await admitCaptionedExportWithinTransaction(tx, origin, pack.captionedVideo);
@@ -2420,6 +2473,10 @@ export class WorkflowRunLifecycle {
       await this.emitFinishedOperations(tx, { workflowRunId: run.id, projectId: project.id, stage: "moment_detection" });
       return { kind: status, dispatchIds };
     });
+    // After commit only: one line per generated run, never for a refused or retried attempt.
+    const dropped = droppedLibraryMedia as { count: number; projectId: string } | null;
+    if (dropped) console.warn(JSON.stringify({ level: "info", message: "generation_library_media_dropped", count: dropped.count, projectId: dropped.projectId }));
+    return result;
   }
 
   private async lockRenderRun(tx: TransactionClient, reference: ExecutionDispatchReference): Promise<

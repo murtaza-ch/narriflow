@@ -10,6 +10,7 @@ const brandProfileFailureCatalog = {
   brand_profile_conflict: "conflict",
   brand_profile_membership_invalid: "unprocessable",
   brand_profile_logo_invalid: "unprocessable",
+  brand_profile_still_image_required: "invalid",
   brand_profile_storage_unavailable: "unavailable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
@@ -36,6 +37,15 @@ export class BrandProfileMembershipError extends ExpectedDomainFailureError<"bra
     const code = "brand_profile_membership_invalid" satisfies BrandProfileFailureCode;
     super({ code, kind: brandProfileFailureCatalog[code], message: "The selected resource does not belong to this Brand Profile owner" });
     this.name = "BrandProfileMembershipError";
+  }
+}
+
+/** A kit's thumbnail is drawn as a picture, so an animated image (a stored GIF) cannot be one. */
+export class BrandProfileStillImageError extends ExpectedDomainFailureError<"brand_profile_still_image_required"> {
+  constructor() {
+    const code = "brand_profile_still_image_required" satisfies BrandProfileFailureCode;
+    super({ code, kind: brandProfileFailureCatalog[code], message: "Choose a still image." });
+    this.name = "BrandProfileStillImageError";
   }
 }
 

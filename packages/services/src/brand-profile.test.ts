@@ -704,7 +704,7 @@ describe("membership writes take the profile lock first", () => {
   const ASSET = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   const FONT = "9a0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   const face = { name: "Brand Sans", file: "", assName: "Brand Sans", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 };
-  function recorded(options: { assetLive?: boolean; fontLive?: boolean; templateLive?: boolean; kits?: Array<{ id: string; editedAt: Date }>; defaultId?: string | null; assetProvenance?: string } = {}) {
+  function recorded(options: { assetLive?: boolean; fontLive?: boolean; templateLive?: boolean; kits?: Array<{ id: string; editedAt: Date }>; defaultId?: string | null; assetProvenance?: string; assetContentType?: string } = {}) {
     const log: string[] = [];
     const isolation: unknown[] = [];
     const base = {
@@ -725,6 +725,10 @@ describe("membership writes take the profile lock first", () => {
           log.push("share font");
           return options.fontLive === false ? [] : [{ id: FONT }];
         }
+        if (sql.includes("pg_advisory_xact_lock_shared")) {
+          log.push("library lock");
+          return [];
+        }
         if (sql.includes("pg_advisory_xact_lock")) {
           log.push("lock owner");
           return [];
@@ -739,7 +743,7 @@ describe("membership writes take the profile lock first", () => {
       },
       brandFont: { findFirst: async () => { log.push("read font"); return { id: FONT, face }; } },
       brandProfileFont: { upsert: async () => { log.push("write membership"); return {}; } },
-      visualAsset: { findFirst: async () => { log.push("read asset"); return { id: ASSET, provenance: options.assetProvenance ?? "uploaded" }; } },
+      visualAsset: { findFirst: async () => { log.push("read asset"); return { id: ASSET, provenance: options.assetProvenance ?? "uploaded", kind: "image", contentType: options.assetContentType ?? "image/png" }; } },
       brandProfileAsset: { findUnique: async () => null, upsert: async () => { log.push("write membership"); return {}; } },
       brandProfileAudio: { deleteMany: async () => { log.push("write membership"); return { count: 1 }; } },
       generatedMediaJob: { updateMany: async () => ({ count: 0 }) },
@@ -764,7 +768,8 @@ describe("membership writes take the profile lock first", () => {
   test("attaching an image holds a share lock on the asset before it writes the membership", async () => {
     const { service, log } = recorded();
     await service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 });
-    expect(log).toEqual(["lock owner", "read kits", "lock profile", "share asset", "read asset", "write membership", "mark edited"]);
+    // The library lock and the file's row lock come first, ahead of the owner lock and every kit row.
+    expect(log).toEqual(["library lock", "share asset", "lock owner", "read kits", "lock profile", "read asset", "write membership", "mark edited"]);
   });
 
   test("assigning a font holds a share lock on the live font before it writes the membership, at the font delete's isolation", async () => {
@@ -798,7 +803,30 @@ describe("membership writes take the profile lock first", () => {
     const { service, log } = recorded({ assetLive: false });
     await expect(service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 }))
       .rejects.toBeInstanceOf(BrandProfileMembershipError);
-    expect(log).toEqual(["lock owner", "read kits", "lock profile", "share asset"]);
+    // Refused at the guard: no owner lock, no kit row was touched.
+    expect(log).toEqual(["library lock", "share asset"]);
+  });
+
+  test("an image attach and an audio attach run at Read Committed; only the font assignment is Serializable", async () => {
+    const image = recorded();
+    await image.service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "image", position: 0 });
+    expect(image.isolation).toEqual(["default"]);
+    const template = recorded();
+    await template.service.setMembership(scope, profile.id, { kind: "template", resourceId: ASSET, position: 0 });
+    expect(template.isolation).toEqual(["default"]);
+  });
+
+  test("an animated image is refused as the kit thumbnail with a typed validation failure; a still one is attached", async () => {
+    const animated = recorded({ assetContentType: "image/gif" });
+    await expect(animated.service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "thumbnail", position: 0 }))
+      .rejects.toMatchObject({ code: "brand_profile_still_image_required", kind: "invalid", message: "Choose a still image." });
+    expect(animated.log).not.toContain("write membership");
+    // The same animated image is a fine intro source, and a still image a fine thumbnail.
+    await animated.service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "intro_source", position: 0 });
+    expect(animated.log).toContain("write membership");
+    const still = recorded({ assetContentType: "image/png" });
+    await still.service.setMembership(scope, profile.id, { kind: "asset", resourceId: ASSET, role: "thumbnail", position: 0 });
+    expect(still.log).toContain("write membership");
   });
 });
 
@@ -919,7 +947,37 @@ describe("kit eligibility on a Brand Profile", () => {
   test("a membership write on a locked kit is refused after the owner lock, before the profile row", async () => {
     const { service, log } = membershipRecorder({ kits: three });
     await expect(service.setMembership(pro, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 })).rejects.toMatchObject({ code: "brand_kit_locked" });
-    expect(log).toEqual(["lock owner", "read kits"]);
+    // The guard's library lock is the transaction's first statement, ahead of the owner lock.
+    expect(log).toEqual(["library lock", "lock owner", "read kits"]);
+  });
+
+  test("attaching audio takes the library lock before the owner lock; a deleted or foreign track is refused there", async () => {
+    const live = membershipRecorder({ audio: "curated" });
+    await live.service.setMembership(pro, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 });
+    expect(live.log).toEqual(["library lock", "lock owner", "read kits", "lock profile", "write membership", "mark edited"]);
+    const gone = membershipRecorder({ audioLive: false });
+    await expect(gone.service.setMembership(pro, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 })).rejects.toBeInstanceOf(BrandProfileMembershipError);
+    expect(gone.log).toContain("library lock");
+    expect(gone.log).not.toContain("write membership");
+  });
+
+  test("attaching the Workspace's own audio upload needs the upload entitlement; curated audio does not; detaching never does", async () => {
+    await expect(membershipRecorder({ audio: "user" }).service.setMembership(creator, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 }))
+      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+    const curated = membershipRecorder({ audio: "curated" });
+    await curated.service.setMembership(creator, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 });
+    expect(curated.log).toContain("write membership");
+    // A track that is already attached keeps working.
+    const kept = membershipRecorder({ audio: "user", attached: true });
+    await kept.service.setMembership(creator, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 });
+    expect(kept.log).toContain("write membership");
+    const detach = membershipRecorder({ audio: "user" });
+    await detach.service.setMembership(creator, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0, remove: true });
+    expect(detach.log).toEqual(["lock profile", "write membership"]);
+    // A Pro (upload entitlement) attaches it.
+    const pro_ = membershipRecorder({ audio: "user" });
+    await pro_.service.setMembership(pro, profile.id, { kind: "audio", resourceId: ASSET_ID, position: 0 });
+    expect(pro_.log).toContain("write membership");
   });
 
   test("removing a member is cleanup: it checks nothing and promotes nothing", async () => {
@@ -984,20 +1042,34 @@ describe("kit eligibility on a Brand Profile", () => {
 const ASSET_ID = "8f0d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
 
 /** A transaction for membership writes, logging the order of locks, checks and writes. */
-function membershipRecorder(options: { kits?: Array<{ id: string; editedAt: Date }>; assetProvenance?: string; attached?: boolean } = {}) {
+function membershipRecorder(options: { kits?: Array<{ id: string; editedAt: Date }>; assetProvenance?: string; attached?: boolean; audio?: "user" | "curated"; audioLive?: boolean } = {}) {
   const log: string[] = [];
   const base = {
     $queryRaw: async (strings: TemplateStringsArray) => {
       const sql = strings.join("?");
+      if (sql.includes("pg_advisory_xact_lock_shared")) { log.push("library lock"); return []; }
       if (sql.includes("pg_advisory_xact_lock")) { log.push("lock owner"); return []; }
+      // The guard's audio reads: the Workspace's own upload, then curated music.
+      if (sql.includes('"AudioAsset"')) {
+        if (options.audioLive === false) return [];
+        const own = sql.includes('"userId" IS NOT NULL');
+        return (options.audio === "curated") === own ? [] : [{ id: ASSET_ID }];
+      }
       return [{ id: ASSET_ID }];
+    },
+    audioAsset: { findFirst: async () => ({ id: ASSET_ID, userId: options.audio === "curated" ? null : "00000000-0000-4000-8000-0000000000e1" }) },
+    brandProfileAudio: {
+      findUnique: async () => (options.attached ? { id: "m1" } : null),
+      aggregate: async () => ({ _max: { position: 2 } }),
+      upsert: async () => { log.push("write membership"); return {}; },
+      deleteMany: async () => { log.push("write membership"); return { count: 1 }; },
     },
     brandProfile: {
       findMany: async () => { log.push("read kits"); return options.kits ?? [{ id: profile.id, editedAt: new Date(1) }]; },
       updateMany: async () => { log.push("lock profile"); return { count: 1 }; },
     },
     brandProfileTemplate: { deleteMany: async () => { log.push("write membership"); return { count: 1 }; } },
-    visualAsset: { findFirst: async () => ({ id: ASSET_ID, provenance: options.assetProvenance ?? "uploaded" }) },
+    visualAsset: { findFirst: async () => ({ id: ASSET_ID, provenance: options.assetProvenance ?? "uploaded", kind: "image", contentType: "image/png" }) },
     brandProfileAsset: {
       findUnique: async () => (options.attached ? { id: "m1" } : null),
       upsert: async () => { log.push("write membership"); return {}; },

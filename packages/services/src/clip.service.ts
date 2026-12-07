@@ -114,6 +114,9 @@ import { OPENAI_TEXT_MODEL, OPENAI_TEXT_REASONING } from "./openai-models";
 import { tagCaptionEmojis } from "./clip-emoji-tagging";
 import { clipEmojiSuggestionFailure, clipEmojiTranscriptFailure, suggestClipEmojis, type ClipEmojiTagger } from "./clip-emoji-suggestion";
 import { applyCaptionPresetToProject, type CaptionPresetApplyResult } from "./clip-caption-preset-apply";
+import { canonicalizeDocument } from "./clip-editor-document-codec";
+import { resolveBrandOwner, type BrandOwner } from "./brand-ownership";
+import { libraryIdsOfDocuments, stripMissingLibraryMedia, type LibraryWriteScope } from "./library-document-writers";
 
 export {
   computeDurationOptimality,
@@ -501,6 +504,8 @@ export function planStudioEditsForClipFromSelection(
     layout: brandClipLayout(brandProfileSnapshot),
     sfx: [],
     visualBroll: [],
+    // Overlays are timed against the source clip's window, like the layers above.
+    mediaOverlays: [],
     motionGraphics: [],
     music: {
       ...parsed.music,
@@ -934,6 +939,23 @@ export function clipDuplicatePreviewStorageKey(
   return `projects/${projectId}/previews/${newClipId}/${attemptId}.mp4`;
 }
 
+/**
+ * Which copied objects a duplicate adopts. A render shows the document it was made from, and every edit of a clip
+ * retires its renders, so a copy whose document lost layers (a library file was deleted) keeps none of the
+ * source's renders: they are not adopted, and their keys are released for Media Cleanup. The preview proxy covers
+ * the window only, which stripping does not change, so it is kept.
+ */
+export function planDuplicateCopyAdoption<T extends { objectKey: string; value: { kind: string } }>(
+  copied: readonly T[],
+  documentStripped: boolean,
+): { kept: T[]; droppedRenderKeys: string[] } {
+  if (!documentStripped) return { kept: [...copied], droppedRenderKeys: [] };
+  return {
+    kept: copied.filter((plan) => plan.value.kind !== "render"),
+    droppedRenderKeys: copied.filter((plan) => plan.value.kind === "render").map((plan) => plan.objectKey),
+  };
+}
+
 export interface ClipDuplicationStorageAdapter {
   copy(input: { sourceKey: string; destinationKey: string }): Promise<void>;
 }
@@ -985,6 +1007,8 @@ export class ClipService {
   constructor(
     private readonly options: {
       authorizeActor?: (scope: ActorScope, capability: WorkspaceCapability) => Promise<void>;
+      /** Whose library a new clip's files must come from. Defaults to the acting Workspace's brand owner. */
+      libraryOwner?: (scope: ActorScope) => Promise<BrandOwner>;
       clipDeletionAdapter?: ClipDeletionAdapter;
       clipDuplicationStorageAdapter?: ClipDuplicationStorageAdapter;
     } = {},
@@ -993,6 +1017,13 @@ export class ClipService {
   private async authorizeActor(scope: ActorScope, capability: WorkspaceCapability) {
     if (this.options.authorizeActor) return this.options.authorizeActor(scope, capability);
     await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, capability);
+  }
+
+  /** The guard's scope for a write that names library files. Looked up only when a document names one. */
+  private async libraryScope(scope: ActorScope): Promise<LibraryWriteScope> {
+    if (this.options.libraryOwner) return { workspaceId: scope.workspaceId, owner: await this.options.libraryOwner(scope) };
+    const actor = await workspaceService.requireActor(scope.actorUserId, scope.workspaceId, "content.edit");
+    return { workspaceId: scope.workspaceId, owner: resolveBrandOwner(actor) };
   }
 
   async getClipSnapshot(
@@ -1369,6 +1400,9 @@ export class ClipService {
     const sourceWindow = { durationSec: clipSourceEdgeSec(source.project), wholeSource: source.wholeSource };
     const sourceDocument = decodeClipEditorDocumentFromStorage(source, sourceWindow);
     const duplicateDocument = encodeClipEditorDocumentForStorage(sourceDocument, sourceWindow);
+    // The guard runs inside the insert; only a document that names a library file needs the owner for it.
+    const libraryIds = libraryIdsOfDocuments([sourceDocument]);
+    const libraryScope = libraryIds.visualIds.length + libraryIds.audioIds.length > 0 ? await this.libraryScope(scope) : null;
 
     const newClipId = randomUUID();
 
@@ -1436,6 +1470,23 @@ export class ClipService {
     ];
 
     const commit = (insert: ClipInsert) => this.commitNewClip(acceptance, insert);
+    const releaseObligations = async (objectKeys: readonly string[], claimId: string) => {
+      const released = await prisma.mediaCleanupObligation.updateMany({
+        where: {
+          origin: "clip_duplicate_compensation",
+          objectKey: { in: [...objectKeys] },
+          claimId,
+          completedAt: null,
+        },
+        data: {
+          claimId: null,
+          claimExpiresAt: null,
+          nextAttemptAt: new Date(),
+          failureCode: "duplicate_compensation_released",
+        },
+      });
+      return released.count;
+    };
 
     try {
       return await runDurableMediaCopies({
@@ -1522,36 +1573,31 @@ export class ClipService {
             }),
           );
         },
-        async release(objectKeys, claimId) {
-          const released = await prisma.mediaCleanupObligation.updateMany({
-            where: {
-              origin: "clip_duplicate_compensation",
-              objectKey: { in: [...objectKeys] },
-              claimId,
-              completedAt: null,
-            },
-            data: {
-              claimId: null,
-              claimExpiresAt: null,
-              nextAttemptAt: new Date(),
-              failureCode: "duplicate_compensation_released",
-            },
-          });
-          return released.count;
-        },
+        release: releaseObligations,
         async adopt(copied, claimId, fencedAt) {
-          const copiedRenders = copied.flatMap((plan) =>
-            plan.value.kind === "render"
-              ? [{ render: plan.value.render, destinationKey: plan.objectKey }]
-              : [],
-          );
           const previewStorageKey =
             copied.find((plan) => plan.value.kind === "preview")?.objectKey ??
             null;
-          return commit(async (tx) => {
+          // Copies of renders the new clip does not keep (see below), released after the commit.
+          let droppedRenderKeys: string[] = [];
+          const created = await commit(async (tx) => {
+            // library lock before any asset or kit lock; see library-reference-guard.ts
+            const library = libraryScope ? await stripMissingLibraryMedia(tx, libraryScope, [sourceDocument]) : null;
+            const stripped = library !== null && library.dropped > 0;
+            const row = stripped ? encodeClipEditorDocumentForStorage(library.documents[0]!, sourceWindow) : duplicateDocument;
+            // A render shows the document it was made from. Every edit of a clip retires its renders, so a copy
+            // whose document lost layers keeps none of the source's; the preview proxy covers the window only.
+            const adoption = planDuplicateCopyAdoption(copied, stripped);
+            const kept = adoption.kept;
+            droppedRenderKeys = adoption.droppedRenderKeys;
+            const copiedRenders = kept.flatMap((plan) =>
+              plan.value.kind === "render"
+                ? [{ render: plan.value.render, destinationKey: plan.objectKey }]
+                : [],
+            );
             await adoptDurableMediaCopies(
               tx.mediaCleanupObligation,
-              copied,
+              kept,
               claimId,
               fencedAt,
             );
@@ -1567,7 +1613,7 @@ export class ClipService {
                 workflowRunId: source.workflowRunId,
                 index: (highest._max.index ?? source.index) + 1,
                 status: "detected",
-                ...duplicateDocument,
+                ...row,
                 title: source.title,
                 hookText: source.hookText,
                 payoffText: source.payoffText,
@@ -1620,6 +1666,11 @@ export class ClipService {
 
             return clip;
           });
+          if (droppedRenderKeys.length > 0) {
+            // Best effort: the held claim expires and Media Cleanup takes them if this fails.
+            await releaseObligations(droppedRenderKeys, claimId).catch(() => undefined);
+          }
+          return created;
         },
       });
 
@@ -1732,6 +1783,7 @@ export class ClipService {
       },
       origin: { reasoning: "Created from a transcript selection in the studio.", llmModel: "transcript-selection" },
       acceptance,
+      scope,
     });
   }
 
@@ -1785,6 +1837,7 @@ export class ClipService {
       },
       origin: { reasoning: "Created from a library search result.", llmModel: "library-search" },
       acceptance,
+      scope,
     });
   }
 
@@ -1801,6 +1854,7 @@ export class ClipService {
     look: NewClipLook;
     origin: { reasoning: string; llmModel: string };
     acceptance?: ClipCreationAcceptance;
+    scope: ActorScope;
   }): Promise<ClipSnapshot> {
     const { projectId, workflowRunId, look } = input;
 
@@ -1811,7 +1865,10 @@ export class ClipService {
       endSec: input.range.endSec,
     });
 
-    const selectionDocument = encodeClipEditorDocumentForStorage(
+    // A clip made from a selection is an ordinary clip, even in a project
+    // whose first clip is its whole source.
+    const documentWindow = { durationSec: input.sourceDurationSeconds, wholeSource: false };
+    const editorDocument = canonicalizeDocument(
       {
         version: EDITOR_DOCUMENT_VERSION,
         clipStartSec: plan.startSec,
@@ -1827,15 +1884,21 @@ export class ClipService {
         sceneBlocks: [],
         censorSegments: [],
       },
-      // A clip made from a selection is an ordinary clip, even in a project
-      // whose first clip is its whole source.
-      { durationSec: input.sourceDurationSeconds, wholeSource: false },
+      documentWindow,
     );
+    const selectionDocument = encodeClipEditorDocumentForStorage(editorDocument, documentWindow);
+    // New clips name library files only through kit music (a range) or the source clip's first music block
+    // (a selection); the guard runs inside the insert, and only then is the owner looked up.
+    const libraryIds = libraryIdsOfDocuments([editorDocument]);
+    const libraryScope = libraryIds.visualIds.length + libraryIds.audioIds.length > 0 ? await this.libraryScope(input.scope) : null;
 
     const newClipId = randomUUID();
 
     try {
       return await this.commitNewClip(input.acceptance, async (tx) => {
+        // library lock before any asset or kit lock; see library-reference-guard.ts
+        const library = libraryScope ? await stripMissingLibraryMedia(tx, libraryScope, [editorDocument]) : null;
+        const document = library && library.dropped > 0 ? encodeClipEditorDocumentForStorage(library.documents[0]!, documentWindow) : selectionDocument;
         const highest = await tx.clip.aggregate({
           where: { projectId, workflowRunId },
           _max: { index: true },
@@ -1848,7 +1911,7 @@ export class ClipService {
             workflowRunId,
             index: (highest._max.index ?? input.afterIndex) + 1,
             status: "edited",
-            ...selectionDocument,
+            ...document,
             title: plan.title,
             hookText: plan.hookText,
             payoffText: null,
