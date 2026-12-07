@@ -25,12 +25,14 @@ import { databaseNow } from "./execution-clock";
 import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog, type ExpectedDomainFailureDetails } from "./expected-domain-failure";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import type { NativeValidationJobView, NativeValidationObject } from "./native-validation";
-import type { UploadPosterInput, WorkerAssetValidationOutcome, WorkerAssetValidationRequest } from "./worker-asset-validation";
+import { plannedOutputKeys, type UploadPosterInput, type WorkerAssetValidationOutcome, type WorkerAssetValidationRequest } from "./worker-asset-validation";
 
 /** How long an offer's signed PUT, and so its reservation without a job, lasts. */
 export const ASSET_UPLOAD_TTL_SECONDS = 60 * 60;
 /** The uploaded input is deleted this long after the offer's expiry: past the PUT and the 10-minute validation. */
 export const ASSET_UPLOAD_INPUT_GRACE_MS = 15 * 60_000;
+/** When a fast-path attempt's unadopted outputs become reapable: well past any Worker request that wrote them. */
+export const FAST_PATH_OUTPUT_GRACE_MS = 30 * 60_000;
 
 const assetUploadFailures = {
   asset_library_storage_full: "conflict",
@@ -103,6 +105,9 @@ export interface AssetUploadTransaction {
   fontSlotsTaken(): Promise<number>;
   insert(row: AssetUploadRow): Promise<void>;
   admitInputCleanup(objectKey: string, notBefore: Date): Promise<void>;
+  /** Cleanup for the objects a fast-path attempt may write, due at `notBefore`. The cleaner keeps any key a library
+   * row names and deletes the rest, so the attempt needs no delete of its own on any path. */
+  admitOutputCleanup(objectKeys: readonly string[], notBefore: Date): Promise<void>;
   /** The row `FOR UPDATE`, or null when it is not this Workspace's or is gone. */
   lockUpload(id: string): Promise<AssetUploadRow | null>;
   bindJob(id: string, jobId: string): Promise<void>;
@@ -273,7 +278,12 @@ export class AssetUploadService {
     const log = { uploadId: found.id, kind: found.kind, sizeBytes: found.declaredBytes };
     // Outside any transaction: no storage call happens while a lock is held.
     const object = await this.deps.storage.head(found.storageKey);
-    if (!object) throw refuse("asset_upload_object_missing", scope, log);
+    if (!object) {
+      // A concurrent `complete` may have published this upload and removed its object since the read above.
+      const again = await this.store.find(scope.workspaceId, found.id);
+      if (again?.jobId) return this.deps.validation.resume(scope, again.jobId);
+      throw refuse("asset_upload_object_missing", scope, log);
+    }
     if (object.sizeBytes !== found.declaredBytes || object.contentType !== found.contentType) {
       // Lock order: the storage lock, then the row.
       await this.store.transaction(scope, async (tx) => {
@@ -285,44 +295,36 @@ export class AssetUploadService {
     }
 
     // Fast path: validate synchronously inside the Worker (outside any DB lock) when supported.
+    // Its outputs' cleanup is admitted before anything is written and falls due after the attempt can have ended, so
+    // an output is reaped unless the publication adopted it, whether the attempt failed, stopped mid-write, fell back
+    // to the media worker, or its commit's answer was lost. Nothing here deletes an output on an error path.
     if (this.deps.validateDirect && this.deps.validation.publishDirectWithin && object.etag) {
-      const outcome = await this.deps.validateDirect({
-        uploadId: found.id,
-        input: validationInput(found),
-        etag: object.etag,
-        poster: options?.poster ?? null,
+      const input = validationInput(found);
+      const attemptId = randomUUID();
+      await this.store.transaction(scope, async (tx) => {
+        const clock = await tx.clock();
+        await tx.admitOutputCleanup(plannedOutputKeys(input, attemptId).all, new Date(clock.getTime() + FAST_PATH_OUTPUT_GRACE_MS));
       });
+      const outcome = await this.deps.validateDirect({ uploadId: found.id, input, etag: object.etag, poster: options?.poster ?? null, attemptId });
       if (outcome.mode !== "fallback") {
-        const writtenKeys = outcome.mode === "validated"
-          ? [outcome.publishedKey, ...(outcome.thumbnailKey ? [outcome.thumbnailKey] : [])]
-          : [];
-        const cleanup = (keys: readonly string[]) => Promise.all(
-          keys.map((key) => this.deps.storage.deleteObject?.(key).catch(() => undefined)),
-        );
         type DirectAdmitted = { boundJobId: string } | { job: NativeValidationJobView; unadoptedKeys: string[] };
-        let direct: DirectAdmitted;
-        try {
-          direct = await this.store.transaction<DirectAdmitted>(scope, async (tx) => {
-            await tx.lockStorage();
-            const row = await tx.lockUpload(found.id);
-            if (!row) throw refuse("asset_upload_not_found", scope, log);
-            if (row.jobId) return { boundJobId: row.jobId };
-            const clock = await tx.clock();
-            if (clock.getTime() >= row.expiresAt.getTime()) throw refuse("asset_upload_expired", scope, log);
-            const published = await this.deps.validation.publishDirectWithin!(tx.client, scope, validationInput(row), object, outcome);
-            await tx.bindJob(row.id, published.job.jobId);
-            return published;
-          });
-        } catch (error) {
-          await cleanup(writtenKeys);
-          throw error;
-        }
-        if ("boundJobId" in direct) {
-          await cleanup(writtenKeys);
-          return this.deps.validation.resume(scope, direct.boundJobId);
-        }
-        // Best-effort remove the temporary upload object and any unadopted outputs immediately.
-        await cleanup([found.storageKey, ...direct.unadoptedKeys]);
+        const direct = await this.store.transaction<DirectAdmitted>(scope, async (tx) => {
+          await tx.lockStorage();
+          const row = await tx.lockUpload(found.id);
+          if (!row) throw refuse("asset_upload_not_found", scope, log);
+          if (row.jobId) return { boundJobId: row.jobId };
+          const clock = await tx.clock();
+          if (clock.getTime() >= row.expiresAt.getTime()) throw refuse("asset_upload_expired", scope, log);
+          const published = await this.deps.validation.publishDirectWithin!(tx.client, scope, validationInput(row), object, outcome);
+          await tx.bindJob(row.id, published.job.jobId);
+          return published;
+        });
+        if ("boundJobId" in direct) return this.deps.validation.resume(scope, direct.boundJobId);
+        // Committed: the upload object and the outputs no row adopted are garbage now; removing them early is only
+        // tidiness (their cleanup is already admitted).
+        await Promise.all(
+          [found.storageKey, ...direct.unadoptedKeys].map((key) => this.deps.storage.deleteObject?.(key).catch(() => undefined)),
+        );
         return direct.job;
       }
     }
@@ -465,6 +467,9 @@ function prismaAssetUploadTransaction(client: Prisma.TransactionClient, scope: B
     },
     async admitInputCleanup(objectKey, notBefore) {
       await admitMediaCleanupObligations(client, [{ origin: "asset_upload_input", cleanupClass: "upload_source", objectKey, notBefore }]);
+    },
+    async admitOutputCleanup(objectKeys, notBefore) {
+      await admitMediaCleanupObligations(client, objectKeys.map((objectKey) => ({ origin: "native_validation_input" as const, cleanupClass: "upload_source" as const, objectKey, notBefore })));
     },
     async lockUpload(id) {
       const locked = await client.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "AssetUpload" WHERE "id" = ${id}::uuid AND "workspaceId" = ${workspaceId}::uuid FOR UPDATE`;

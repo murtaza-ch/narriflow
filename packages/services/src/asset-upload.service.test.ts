@@ -4,8 +4,10 @@ import { analyticsService } from "./analytics.service";
 import { libraryStorageUsage } from "./asset-library-storage";
 import * as cleanup from "./media-cleanup-admission";
 import type { BrandActorScope } from "./brand-ownership";
+import { plannedOutputKeys } from "./worker-asset-validation";
 import {
   AssetUploadService,
+  FAST_PATH_OUTPUT_GRACE_MS,
   prismaAssetUploadStore,
   type AssetUploadRow,
   type AssetUploadStore,
@@ -50,6 +52,7 @@ function world(options: { usedBytes?: number; fontSlots?: number } = {}) {
     jobs: new Map<string, FakeJob>(),
     files: [{ bytes: options.usedBytes ?? 0 }] as LiveFile[],
     cleanup: [] as Array<{ objectKey: string; notBefore: Date }>,
+    outputCleanup: [] as Array<{ objectKeys: readonly string[]; notBefore: Date }>,
   };
   const objects = new Map<string, { sizeBytes: number; contentType: string }>();
   const log: string[] = [];
@@ -96,6 +99,7 @@ function world(options: { usedBytes?: number; fontSlots?: number } = {}) {
         fontSlotsTaken: async () => (options.fontSlots ?? 0) + [...state.uploads.values()].filter((row) => row.kind === "font" && open(row)).length,
         async insert(row) { log.push("insert"); state.uploads.set(row.id, { ...row }); },
         async admitInputCleanup(objectKey, notBefore) { state.cleanup.push({ objectKey, notBefore }); },
+        async admitOutputCleanup(objectKeys, notBefore) { log.push("output-cleanup"); state.outputCleanup.push({ objectKeys, notBefore }); },
         async lockUpload(id) { const row = state.uploads.get(id); return row && row.workspaceId === scope.workspaceId ? { ...row } : null; },
         async bindJob(id, jobId) { log.push("bind"); state.uploads.get(id)!.jobId = jobId; },
         async deleteUnbound(id) { if (state.uploads.get(id)?.jobId === null) { log.push("delete"); state.uploads.delete(id); } },
@@ -671,9 +675,9 @@ describe("the Prisma store", () => {
             };
           },
         },
-        validateDirect: async () => ({
+        validateDirect: async (request) => ({
           mode: "validated",
-          publishedKey: "brand-fonts/owner/validated/up.ttf",
+          publishedKey: plannedOutputKeys(request.input, request.attemptId).publishedKey,
           thumbnailKey: null,
           evidence: {
             kind: "font", sha256: FP(1), byteLength: 1024, format: "ttf", family: "Inter", style: "Regular", weight: 400,
@@ -694,6 +698,51 @@ describe("the Prisma store", () => {
       expect(w.admittedInputs).toHaveLength(0);
       expect(w.registrations).toHaveLength(0);
       expect(deleted).toEqual([uploadRow.storageKey]);
+    });
+
+    test("admits the outputs' cleanup before validating, and deletes nothing when the publication's commit fails", async () => {
+      const w = world();
+      const deleted: string[] = [];
+      const seen: Array<{ attemptId: string; keys: readonly string[] }> = [];
+      const service = new AssetUploadService(w.store, {
+        storage: { ...w.storage, deleteObject: async (key) => { deleted.push(key); } },
+        validation: { ...w.validation, publishDirectWithin: async () => { throw new Error("connection lost at commit"); } },
+        validateDirect: async (request) => {
+          // The obligation is already committed when the attempt starts writing.
+          seen.push({ attemptId: request.attemptId, keys: w.state.outputCleanup.at(-1)?.objectKeys ?? [] });
+          const keys = plannedOutputKeys(request.input, request.attemptId);
+          return { mode: "validated", publishedKey: keys.publishedKey, thumbnailKey: keys.thumbnailKey, evidence: {} as never };
+        },
+        now: () => w.state.now,
+      });
+      const offered = await service.offer(scopeOn(), png(2048));
+      if (offered.status !== "upload") throw new Error("expected upload");
+      w.put(offered.uploadId);
+
+      await expect(service.complete(scopeOn(), offered.uploadId)).rejects.toThrow("connection lost at commit");
+      expect(seen).toHaveLength(1);
+      const planned = plannedOutputKeys({ kind: "visual", key: w.state.uploads.get(offered.uploadId)!.storageKey, contentType: "image/png" }, seen[0]!.attemptId);
+      expect(seen[0]!.keys).toEqual(planned.all);
+      expect(planned.all).toHaveLength(2);
+      expect(w.state.outputCleanup[0]!.notBefore.getTime()).toBe(T0 + FAST_PATH_OUTPUT_GRACE_MS);
+      expect(deleted).toEqual([]);
+    });
+
+    test("a complete whose object a concurrent complete already published answers that job", async () => {
+      const w = world();
+      const offered = await w.service.offer(scopeOn(), png(2048));
+      if (offered.status !== "upload") throw new Error("expected upload");
+      // The other request bound the row and removed the object between this request's read and its HEAD.
+      w.state.jobs.set("job-other", { id: "job-other", key: "k", status: "completed" });
+      const original = w.store.find;
+      let reads = 0;
+      w.store.find = async (workspaceId, id) => {
+        reads += 1;
+        const row = await original(workspaceId, id);
+        if (reads === 1 && row) return { ...row, jobId: null };
+        return row ? { ...row, jobId: "job-other" } : null;
+      };
+      expect(await w.service.complete(scopeOn(), offered.uploadId)).toMatchObject({ jobId: "job-other", status: "ready" });
     });
 
     test("falls back to Modal admitWithin when validateDirect returns fallback", async () => {

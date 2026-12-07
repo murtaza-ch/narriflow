@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   inspectMp3Audio,
@@ -129,6 +131,13 @@ function box(type: string, body: Uint8Array): Uint8Array {
   return concat(u32be(8 + body.byteLength), str(type), body);
 }
 
+/** `stts` timing one sample for `ticks`, and `stsc` putting that sample in the one chunk. */
+function timing(ticks: number): Uint8Array {
+  const stts = box("stts", concat(new Uint8Array(4), u32be(1), u32be(1), u32be(ticks)));
+  const stsc = box("stsc", concat(new Uint8Array(4), u32be(1), u32be(1), u32be(1), u32be(1)));
+  return concat(stts, stsc);
+}
+
 function makeMp4Video(options: {
   majorBrand?: string;
   codec?: string;
@@ -184,7 +193,8 @@ function makeMp4Video(options: {
   entryView.setUint16(24, width, false);
   entryView.setUint16(26, height, false);
   const paspBox = pasp ? box("pasp", concat(u32be(pasp[0]), u32be(pasp[1]))) : new Uint8Array(0);
-  const sampleEntry = box(codec, concat(visualEntryHeader, paspBox));
+  const configBox = box(codec.startsWith("avc") ? "avcC" : "hvcC", new Uint8Array(8));
+  const sampleEntry = box(codec, concat(visualEntryHeader, configBox, paspBox));
   const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), sampleEntry));
 
   const mdatPayload = new Uint8Array(256);
@@ -194,7 +204,7 @@ function makeMp4Video(options: {
   const buildMoov = (chunkOffset: number) => {
     const stco = box("stco", concat(new Uint8Array(4), u32be(1), u32be(chunkOffset)));
     const stsz = box("stsz", concat(new Uint8Array(4), u32be(16), u32be(1)));
-    const stbl = box("stbl", concat(stsd, stco, stsz));
+    const stbl = box("stbl", concat(stsd, timing(dur), stco, stsz));
     const minf = box("minf", stbl);
     const mdia = box("mdia", concat(mdhd, hdlr, minf));
     const trak = box("trak", concat(tkhd, mdia));
@@ -223,12 +233,13 @@ function makeM4aAudio(options: { codec?: string; durationSec?: number; invalidOf
   new DataView(mdhdBody.buffer).setUint32(16, dur, false);
   const mdhd = box("mdhd", mdhdBody);
   const hdlr = box("hdlr", concat(new Uint8Array(8), str("soun"), new Uint8Array(12)));
-  const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), box(codec, new Uint8Array(28))));
+  const config = codec === "alac" ? box("alac", new Uint8Array(28)) : box("esds", new Uint8Array(24));
+  const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), box(codec, concat(new Uint8Array(28), config))));
   const mdat = box("mdat", new Uint8Array(128));
   const chunkOffset = invalidOffset ? 999_999 : ftyp.byteLength + 8;
   const stco = box("stco", concat(new Uint8Array(4), u32be(1), u32be(chunkOffset)));
   const stsz = box("stsz", concat(new Uint8Array(4), u32be(16), u32be(1)));
-  const moov = box("moov", box("trak", box("mdia", concat(mdhd, hdlr, box("minf", box("stbl", concat(stsd, stco, stsz)))))));
+  const moov = box("moov", box("trak", box("mdia", concat(mdhd, hdlr, box("minf", box("stbl", concat(stsd, timing(dur), stco, stsz)))))));
   return concat(ftyp, mdat, moov);
 }
 
@@ -317,7 +328,7 @@ describe("worker-media-inspector", () => {
     const truncated = makeMp4Video({ truncateMdatBy: 10 });
     await expect(inspectMp4Video(memoryByteSource(truncated), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
 
-    // Indeterminate duration (0xFFFFFFFF) even when timescale is high (90000 Hz)
+    // Indeterminate duration (0xFFFFFFFF): the length comes from the samples (1000 ticks at 90000 Hz).
     const indeterminate = makeMp4Video({ durationSec: 1 });
     // Overwrite mdhd & mvhd durations (1000) with 0xFFFFFFFF and timescale with 90000
     const indView = new DataView(indeterminate.buffer, indeterminate.byteOffset, indeterminate.byteLength);
@@ -328,6 +339,49 @@ describe("worker-media-inspector", () => {
         indView.setUint32(i + 4 + 16, 0xffffffff, false);
       }
     }
-    await expect(inspectMp4Video(memoryByteSource(indeterminate), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+    expect((await inspectMp4Video(memoryByteSource(indeterminate), "video/mp4")).durationSec).toBeCloseTo(1000 / 90_000, 6);
+  });
+
+  // Files written by ffmpeg (test-fixtures/media); the expected values are ffprobe's.
+  const fixture = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dir, "test-fixtures/media", name)));
+  const swapTag = (bytes: Uint8Array, from: string, to: string) => {
+    const at = Buffer.from(bytes).toString("latin1").indexOf(from);
+    const copy = bytes.slice();
+    copy.set(Buffer.from(to, "latin1"), at);
+    return copy;
+  };
+
+  test("reads real encoder output the way ffprobe does", async () => {
+    expect(await inspectMp4Video(memoryByteSource(fixture("h264-faststart.mp4")), "video/mp4")).toEqual({ contentType: "video/mp4", width: 64, height: 36, durationSec: 2 });
+    expect(await inspectMp4Video(memoryByteSource(fixture("h264-moov-end.mp4")), "video/mp4")).toEqual({ contentType: "video/mp4", width: 64, height: 36, durationSec: 2 });
+    expect(await inspectMp4Video(memoryByteSource(fixture("hevc-rotated.mov")), "video/quicktime")).toEqual({ contentType: "video/quicktime", width: 36, height: 64, durationSec: 1.5 });
+    // AAC priming runs the samples ~23 ms past the edit list's 2.5 s; the edit list wins, as in ffprobe.
+    expect(await inspectMp4Audio(memoryByteSource(fixture("aac.m4a")))).toEqual({ durationSec: 2.5 });
+    expect(await inspectMp4Audio(memoryByteSource(fixture("alac.m4a")))).toEqual({ durationSec: 1 });
+  });
+
+  test("refuses real files with missing or cut media, and never stretches a length", async () => {
+    const mp4 = fixture("h264-faststart.mp4");
+    const cut = mp4.subarray(0, mp4.byteLength - 200);
+    await expect(inspectMp4Video(memoryByteSource(cut), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+    await expect(inspectMp4Video(memoryByteSource(swapTag(mp4, "avcC", "free")), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+    await expect(inspectMp4Video(memoryByteSource(swapTag(mp4, "stts", "free")), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+    await expect(inspectMp4Video(memoryByteSource(swapTag(mp4, "stsc", "free")), "video/mp4")).rejects.toMatchObject({ code: "visual_asset_probe_failed" });
+
+    const m4a = fixture("aac.m4a");
+    await expect(inspectMp4Audio(memoryByteSource(swapTag(m4a, "esds", "free")))).rejects.toMatchObject({ code: "audio_asset_probe_failed" });
+    // Every declared length (mvhd, mdhd, elst) claims an hour: the samples still say 2.52 s, so the answer stays put.
+    const stretched = m4a.slice();
+    const view = new DataView(stretched.buffer);
+    const text = Buffer.from(m4a).toString("latin1");
+    for (const tag of ["mvhd", "mdhd"]) {
+      const at = text.indexOf(tag) + 4 + 16;
+      view.setUint32(at, view.getUint32(at, false) * 1440, false);
+    }
+    const elst = text.indexOf("elst") + 4 + 8;
+    view.setUint32(elst, view.getUint32(elst, false) * 1440, false);
+    const answer = await inspectMp4Audio(memoryByteSource(stretched));
+    expect(answer.durationSec).toBeGreaterThan(2.5);
+    expect(answer.durationSec).toBeLessThan(2.53);
   });
 });

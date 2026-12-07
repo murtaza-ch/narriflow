@@ -58,11 +58,6 @@ function createWorkerImageProcessor(images: ImagesBinding): WorkerImageProcessor
           .output({ format: "image/webp", quality, ...(anim !== undefined ? { anim } : {}) });
         return new Uint8Array(await result.response().arrayBuffer());
       }),
-    gifToPng: (bytes) =>
-      wrap(async () => {
-        const result = await images.input(bytesStream(bytes)).output({ format: "image/png", anim: false });
-        return new Uint8Array(await result.response().arrayBuffer());
-      }),
   };
 }
 

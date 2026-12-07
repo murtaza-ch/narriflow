@@ -526,34 +526,6 @@ function findBox(buf: Uint8Array, start: number, end: number, type: string): Box
   return null;
 }
 
-function readMdhdOrMvhdDuration(buf: Uint8Array, box: BoxRange): number | null {
-  const body = box.start + box.headerSize;
-  const end = box.start + box.size;
-  if (body + 4 > end) return null;
-  const version = buf[body]!;
-  const view = viewOf(buf);
-  let timescale: number;
-  let duration: number;
-  if (version === 0) {
-    if (body + 20 > end) return null;
-    timescale = view.getUint32(body + 12, false);
-    duration = view.getUint32(body + 16, false);
-    if (duration === 0xffffffff) return null; // Indeterminate duration per ISO/IEC 14496-12
-  } else if (version === 1) {
-    if (body + 32 > end) return null;
-    timescale = view.getUint32(body + 20, false);
-    const hi = view.getUint32(body + 24, false);
-    const lo = view.getUint32(body + 28, false);
-    if (hi === 0xffffffff && lo === 0xffffffff) return null;
-    duration = hi * 2 ** 32 + lo;
-  } else {
-    return null;
-  }
-  if (!timescale || !Number.isFinite(duration) || duration <= 0) return null;
-  const sec = duration / timescale;
-  return Number.isFinite(sec) && sec > 0 && sec <= MAX_DURATION_SEC ? sec : null;
-}
-
 function readTkhdRotationDegrees(buf: Uint8Array, tkhd: BoxRange): number {
   const body = tkhd.start + tkhd.headerSize;
   const end = tkhd.start + tkhd.size;
@@ -569,49 +541,163 @@ function readTkhdRotationDegrees(buf: Uint8Array, tkhd: BoxRange): number {
   return ((deg % 360) + 360) % 360;
 }
 
-function assertSampleTableWithinFile(buf: Uint8Array, stbl: BoxRange, fileSize: number, failureCode: string): void {
+/** The one child box of `parent` named `type`; a second copy makes the table ambiguous, so it is refused. */
+function onlyBox(buf: Uint8Array, start: number, end: number, type: string, failureCode: string): BoxRange | null {
+  const found = walkBoxesInMemory(buf, start, end).filter((box) => box.type === type);
+  if (found.length > 1) throw new MediaInspectionError(failureCode);
+  return found[0] ?? null;
+}
+
+/** A full box's payload after its version and flags, with its declared entry count, or a refusal when the count's
+ * entries of `entryBytes` each do not fit inside the box. */
+function fullBoxEntries(buf: Uint8Array, box: BoxRange, entryBytes: number, failureCode: string, extraHeader = 0) {
+  const body = box.start + box.headerSize + 4 + extraHeader;
+  const end = box.start + box.size;
+  if (body + 4 > end) throw new MediaInspectionError(failureCode);
+  const count = viewOf(buf).getUint32(body, false);
+  if (body + 4 + count * entryBytes > end) throw new MediaInspectionError(failureCode);
+  return { first: body + 4, count };
+}
+
+/**
+ * Proves one track's sample table describes media that is really in the file, and measures it.
+ * Requires `stts`, `stsc`, `stsz` and exactly one of `stco`/`co64`, and checks that:
+ * - every chunk's samples, laid end to end from its offset, end inside the file;
+ * - the chunks hold exactly the samples `stsz` lists, and `stts` times exactly that many.
+ * Answers the media's length in `mdhd` ticks, summed from `stts`, so a duration header that was edited on its own
+ * cannot change the answer.
+ */
+function sampleTableTicks(buf: Uint8Array, stbl: BoxRange, fileSize: number, failureCode: string): number {
   const body = stbl.start + stbl.headerSize;
   const end = stbl.start + stbl.size;
   const view = viewOf(buf);
-  const stco = findBox(buf, body, end, "stco");
-  const co64 = findBox(buf, body, end, "co64");
-  const stsz = findBox(buf, body, end, "stsz");
-  let maxOffset = -1;
-  if (stco) {
-    const b = stco.start + stco.headerSize;
-    if (b + 8 <= stco.start + stco.size) {
-      const count = view.getUint32(b + 4, false);
-      if (b + 8 + count * 4 > stco.start + stco.size) throw new MediaInspectionError(failureCode);
-      for (let i = 0; i < count; i += 1) {
-        const off = view.getUint32(b + 8 + i * 4, false);
-        if (off > maxOffset) maxOffset = off;
-      }
-    }
-  } else if (co64) {
-    const b = co64.start + co64.headerSize;
-    if (b + 8 <= co64.start + co64.size) {
-      const count = view.getUint32(b + 4, false);
-      if (b + 8 + count * 8 > co64.start + co64.size) throw new MediaInspectionError(failureCode);
-      for (let i = 0; i < count; i += 1) {
-        const off = readUint64(view, b + 8 + i * 8);
-        if (off > maxOffset) maxOffset = off;
-      }
+  const stts = onlyBox(buf, body, end, "stts", failureCode);
+  const stsc = onlyBox(buf, body, end, "stsc", failureCode);
+  const stsz = onlyBox(buf, body, end, "stsz", failureCode);
+  const stco = onlyBox(buf, body, end, "stco", failureCode);
+  const co64 = onlyBox(buf, body, end, "co64", failureCode);
+  if (!stts || !stsc || !stsz || (stco === null) === (co64 === null)) throw new MediaInspectionError(failureCode);
+
+  // stsz: a uniform size, or one size per sample.
+  const sizeBody = stsz.start + stsz.headerSize + 4;
+  if (sizeBody + 8 > stsz.start + stsz.size) throw new MediaInspectionError(failureCode);
+  const uniformSize = view.getUint32(sizeBody, false);
+  const sampleCount = view.getUint32(sizeBody + 4, false);
+  if (sampleCount === 0) throw new MediaInspectionError(failureCode);
+  if (uniformSize === 0 && sizeBody + 8 + sampleCount * 4 > stsz.start + stsz.size) throw new MediaInspectionError(failureCode);
+  const sampleSize = (index: number) => (uniformSize !== 0 ? uniformSize : view.getUint32(sizeBody + 8 + index * 4, false));
+
+  // stco / co64: one offset per chunk.
+  const offsets = stco ? fullBoxEntries(buf, stco, 4, failureCode) : fullBoxEntries(buf, co64!, 8, failureCode);
+  const chunkOffset = (index: number) =>
+    stco ? view.getUint32(offsets.first + index * 4, false) : readUint64(view, offsets.first + index * 8);
+  if (offsets.count === 0) throw new MediaInspectionError(failureCode);
+
+  // stsc: runs of chunks sharing a samples-per-chunk count; first chunks are 1-based and strictly increasing.
+  const runs = fullBoxEntries(buf, stsc, 12, failureCode);
+  if (runs.count === 0 || view.getUint32(runs.first, false) !== 1) throw new MediaInspectionError(failureCode);
+  let sample = 0;
+  for (let run = 0; run < runs.count; run += 1) {
+    const at = runs.first + run * 12;
+    const firstChunk = view.getUint32(at, false);
+    const perChunk = view.getUint32(at + 4, false);
+    const nextFirst = run + 1 < runs.count ? view.getUint32(at + 12, false) : offsets.count + 1;
+    if (perChunk === 0 || nextFirst <= firstChunk || nextFirst > offsets.count + 1) throw new MediaInspectionError(failureCode);
+    for (let chunk = firstChunk; chunk < nextFirst; chunk += 1) {
+      let cursor = chunkOffset(chunk - 1);
+      if (sample + perChunk > sampleCount) throw new MediaInspectionError(failureCode);
+      for (let i = 0; i < perChunk; i += 1) cursor += sampleSize(sample + i);
+      if (cursor > fileSize) throw new MediaInspectionError(failureCode);
+      sample += perChunk;
     }
   }
-  if (maxOffset < 0 || maxOffset >= fileSize) throw new MediaInspectionError(failureCode);
-  if (!stsz) throw new MediaInspectionError(failureCode);
-  {
-    const b = stsz.start + stsz.headerSize;
-    if (b + 12 > stsz.start + stsz.size) throw new MediaInspectionError(failureCode);
-    const uniformSize = view.getUint32(b + 4, false);
-    const count = view.getUint32(b + 8, false);
-    if (count === 0) throw new MediaInspectionError(failureCode);
-    let lastSampleBytes = uniformSize;
-    if (uniformSize === 0 && b + 12 + count * 4 <= stsz.start + stsz.size) {
-      lastSampleBytes = view.getUint32(b + 12 + (count - 1) * 4, false);
-    }
-    if (maxOffset + lastSampleBytes > fileSize) throw new MediaInspectionError(failureCode);
+  if (sample !== sampleCount) throw new MediaInspectionError(failureCode);
+
+  // stts: runs of (count, delta) covering every sample exactly once.
+  const times = fullBoxEntries(buf, stts, 8, failureCode);
+  let timed = 0;
+  let ticks = 0;
+  for (let run = 0; run < times.count; run += 1) {
+    const count = view.getUint32(times.first + run * 8, false);
+    const delta = view.getUint32(times.first + run * 8 + 4, false);
+    timed += count;
+    ticks += count * delta;
   }
+  if (timed !== sampleCount || ticks <= 0 || !Number.isFinite(ticks)) throw new MediaInspectionError(failureCode);
+  return ticks;
+}
+
+/** The movie timescale from `mvhd`, or null. */
+function movieTimescale(buf: Uint8Array, moovStart: number, moovEnd: number): number | null {
+  const mvhd = findBox(buf, moovStart, moovEnd, "mvhd");
+  if (!mvhd) return null;
+  const body = mvhd.start + mvhd.headerSize;
+  const at = body + (buf[body] === 1 ? 20 : 12);
+  if (at + 4 > mvhd.start + mvhd.size) return null;
+  const timescale = viewOf(buf).getUint32(at, false);
+  return timescale > 0 ? timescale : null;
+}
+
+/** The presented length from the track's edit list (`edts/elst`) in movie ticks, or null when there is none. Empty
+ * edits (media time -1) only delay the start and are left out, as ffprobe does. */
+function editListTicks(buf: Uint8Array, trak: BoxRange): number | null {
+  const edts = findBox(buf, trak.start + trak.headerSize, trak.start + trak.size, "edts");
+  const elst = edts ? findBox(buf, edts.start + edts.headerSize, edts.start + edts.size, "elst") : null;
+  if (!elst) return null;
+  const body = elst.start + elst.headerSize;
+  if (body + 8 > elst.start + elst.size) return null;
+  const version = buf[body];
+  const entryBytes = version === 1 ? 20 : 12;
+  const view = viewOf(buf);
+  const count = view.getUint32(body + 4, false);
+  if (count === 0 || body + 8 + count * entryBytes > elst.start + elst.size) return null;
+  let total = 0;
+  for (let i = 0; i < count; i += 1) {
+    const at = body + 8 + i * entryBytes;
+    const duration = version === 1 ? readUint64(view, at) : view.getUint32(at, false);
+    const mediaTime = version === 1 ? view.getInt32(at + 8, false) : view.getInt32(at + 4, false);
+    if (mediaTime !== -1) total += duration;
+  }
+  return total > 0 ? total : null;
+}
+
+/**
+ * The track's length in seconds. `stts` ticks are what the file really holds. Players present less: the edit list
+ * (or, without one, `mdhd`) leaves out encoder priming, so an AAC track's samples run about 23 ms past its length.
+ * A declared length is used only while it is no longer than the samples, so a header edited on its own can shorten
+ * a file's length but never stretch it.
+ */
+function trackSeconds(
+  buf: Uint8Array,
+  where: { trak: BoxRange; mdhd: BoxRange | null; moovStart: number; moovEnd: number },
+  ticks: number,
+  failureCode: string,
+): number {
+  const { mdhd } = where;
+  if (!mdhd) throw new MediaInspectionError(failureCode);
+  const body = mdhd.start + mdhd.headerSize;
+  const version = buf[body];
+  const at = body + (version === 1 ? 20 : 12);
+  if ((version !== 0 && version !== 1) || at + (version === 1 ? 12 : 8) > mdhd.start + mdhd.size) {
+    throw new MediaInspectionError(failureCode);
+  }
+  const view = viewOf(buf);
+  const timescale = view.getUint32(at, false);
+  if (timescale === 0) throw new MediaInspectionError(failureCode);
+  const sampleSec = tickSeconds(ticks, timescale, failureCode);
+  const edited = editListTicks(buf, where.trak);
+  const movieScale = edited === null ? null : movieTimescale(buf, where.moovStart, where.moovEnd);
+  const declared = edited !== null && movieScale !== null
+    ? edited / movieScale
+    : (version === 1 ? readUint64(view, at + 4) : view.getUint32(at + 4, false)) / timescale;
+  return Number.isFinite(declared) && declared > 0 && declared <= sampleSec ? declared : sampleSec;
+}
+
+/** Seconds from `stts` ticks, inside the shared duration bound. */
+function tickSeconds(ticks: number, timescale: number, failureCode: string): number {
+  const sec = ticks / timescale;
+  if (!Number.isFinite(sec) || sec <= 0 || sec > MAX_DURATION_SEC) throw new MediaInspectionError(failureCode);
+  return sec;
 }
 
 interface TopLevelIsoBoxes {
@@ -665,6 +751,19 @@ async function readIsoTopLevel(source: ByteRangeSource, failureCode: string): Pr
   return { ftyp, moov, fragmented };
 }
 
+/** True when an `mp4a` entry carries its `esds` (directly, or in QuickTime's `wave`) or an `alac` entry its `alac`
+ * cookie. The child boxes start after a sound description whose length depends on its version (0, 1 or 2). */
+function audioDecoderConfigPresent(buf: Uint8Array, entryStart: number, entryEnd: number, codec: "mp4a" | "alac"): boolean {
+  if (entryStart + 18 > entryEnd) return false;
+  const version = viewOf(buf).getUint16(entryStart + 16, false);
+  const childrenAt = entryStart + (version === 0 ? 36 : version === 1 ? 52 : version === 2 ? 72 : Number.NaN);
+  if (!Number.isFinite(childrenAt) || childrenAt > entryEnd) return false;
+  const want = codec === "mp4a" ? "esds" : "alac";
+  if (findBox(buf, childrenAt, entryEnd, want)) return true;
+  const wave = findBox(buf, childrenAt, entryEnd, "wave");
+  return Boolean(wave && findBox(buf, wave.start + wave.headerSize, wave.start + wave.size, want));
+}
+
 /** Validates an M4A/MP4 audio file (AAC or ALAC) via range reads. Returns `"fallback"` only if `moov` > 16 MiB or fragmented. */
 export async function inspectMp4Audio(source: ByteRangeSource): Promise<{ durationSec: number } | "fallback"> {
   const top = await readIsoTopLevel(source, "audio_asset_probe_failed");
@@ -675,8 +774,6 @@ export async function inspectMp4Audio(source: ByteRangeSource): Promise<{ durati
   const moovBox = walkBoxesInMemory(moov, 0, moov.byteLength)[0]!;
   const moovStart = moovBox.headerSize;
   const moovEnd = moovBox.size;
-  const mvhd = findBox(moov, moovStart, moovEnd, "mvhd");
-  const movieDuration = mvhd ? readMdhdOrMvhdDuration(moov, mvhd) : null;
 
   for (const trak of walkBoxesInMemory(moov, moovStart, moovEnd)) {
     if (trak.type !== "trak") continue;
@@ -693,14 +790,14 @@ export async function inspectMp4Audio(source: ByteRangeSource): Promise<{ durati
     if (!stbl || !stsd || stsd.start + stsd.headerSize + 16 > stsd.start + stsd.size) {
       throw new MediaInspectionError("audio_asset_probe_failed");
     }
-    const codec = ascii(moov, stsd.start + stsd.headerSize + 12, 4);
+    const entryStart = stsd.start + stsd.headerSize + 8;
+    const entryEnd = Math.min(entryStart + viewOf(moov).getUint32(entryStart, false), stsd.start + stsd.size);
+    const codec = ascii(moov, entryStart + 4, 4);
     if (codec !== "mp4a" && codec !== "alac") throw new MediaInspectionError("audio_asset_probe_failed");
-    assertSampleTableWithinFile(moov, stbl, source.size, "audio_asset_probe_failed");
-
+    if (!audioDecoderConfigPresent(moov, entryStart, entryEnd, codec)) throw new MediaInspectionError("audio_asset_probe_failed");
+    const ticks = sampleTableTicks(moov, stbl, source.size, "audio_asset_probe_failed");
     const mdhd = findBox(moov, mdia.start + mdia.headerSize, mdia.start + mdia.size, "mdhd");
-    const durationSec = (mdhd ? readMdhdOrMvhdDuration(moov, mdhd) : null) ?? movieDuration;
-    if (durationSec === null) throw new MediaInspectionError("audio_asset_probe_failed");
-    return { durationSec };
+    return { durationSec: trackSeconds(moov, { trak, mdhd, moovStart, moovEnd }, ticks, "audio_asset_probe_failed") };
   }
   throw new MediaInspectionError("audio_asset_probe_failed");
 }
@@ -735,8 +832,6 @@ export async function inspectMp4Video(
   const moovBox = walkBoxesInMemory(moov, 0, moov.byteLength)[0]!;
   const moovStart = moovBox.headerSize;
   const moovEnd = moovBox.size;
-  const mvhd = findBox(moov, moovStart, moovEnd, "mvhd");
-  const movieDuration = mvhd ? readMdhdOrMvhdDuration(moov, mvhd) : null;
   const view = viewOf(moov);
 
   for (const trak of walkBoxesInMemory(moov, moovStart, moovEnd)) {
@@ -785,10 +880,13 @@ export async function inspectMp4Video(
     const height = rotation === 90 || rotation === 270 ? scaledWidth : codedHeight;
     assertValidImageDimensions(width, height);
 
-    assertSampleTableWithinFile(moov, stbl, source.size, "visual_asset_probe_failed");
+    const config = codec.startsWith("avc") ? "avcC" : "hvcC";
+    if (entryStart + 86 > entryEnd || !findBox(moov, entryStart + 86, entryEnd, config)) {
+      throw new MediaInspectionError("visual_asset_probe_failed");
+    }
+    const ticks = sampleTableTicks(moov, stbl, source.size, "visual_asset_probe_failed");
     const mdhd = findBox(moov, mdia.start + mdia.headerSize, mdia.start + mdia.size, "mdhd");
-    const durationSec = (mdhd ? readMdhdOrMvhdDuration(moov, mdhd) : null) ?? movieDuration;
-    if (durationSec === null) throw new MediaInspectionError("visual_asset_probe_failed");
+    const durationSec = trackSeconds(moov, { trak, mdhd, moovStart, moovEnd }, ticks, "visual_asset_probe_failed");
     return { contentType, width, height, durationSec };
   }
   throw new MediaInspectionError("visual_asset_probe_failed");

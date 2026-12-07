@@ -1,10 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { AnimatedImageError, assertAnimatedImageLimits, openAnimatedImage } from "@narriflow/composition-plan/animated-image";
 import {
   VALIDATION_THUMBNAIL_MAX_BYTES,
   VALIDATION_THUMBNAIL_MAX_SIDE,
   nativeValidationEvidenceSchema,
-  storedContentTypesFor,
   type NativeValidationEvidence,
   type NativeValidationInput,
 } from "@narriflow/validators/native-validation";
@@ -36,11 +35,14 @@ import {
  */
 
 const MIB = 1024 * 1024;
-const MAX_WORKER_IMAGE_BYTES = 32 * MIB;
-const MAX_WORKER_GIF_BYTES = 24 * MIB;
+/** The Images binding's `.input()` takes at most 20 MB; larger images go to the media worker. */
+const MAX_WORKER_IMAGE_BYTES = 20_000_000;
+const MAX_WORKER_GIF_BYTES = 20_000_000;
+/** An animated GIF's canvas, its disposal copy and each returned frame are width × height × 4 bytes; past this many
+ * pixels a decode would crowd the Worker's 128 MB, so the media worker takes it. */
+const MAX_WORKER_GIF_PIXELS = 2_000_000;
 const MAX_WORKER_INLINE_AUDIO_BYTES = 32 * MIB;
 const MAX_WORKER_STREAM_BYTES = 256 * MIB;
-const MAX_CONVERTED_PNG_BYTES = 32 * MIB;
 const MAX_FONT_BYTES = 20 * MIB;
 const MAX_POSTER_INPUT_BYTES = 512 * 1024;
 const THUMBNAIL_QUALITY_STEPS = [80, 65, 50, 35, 20, 5] as const;
@@ -69,7 +71,6 @@ export class WorkerImageInvalidError extends Error {
 
 export interface WorkerImageProcessor {
   toWebpThumbnail(bytes: Uint8Array, options: { maxSide: number; quality: number; anim?: boolean }): Promise<Uint8Array>;
-  gifToPng(bytes: Uint8Array): Promise<Uint8Array>;
 }
 
 export type WorkerAssetValidationOutcome =
@@ -92,6 +93,9 @@ export interface WorkerAssetValidationRequest {
   readonly input: NativeValidationInput;
   readonly etag: string;
   readonly poster?: UploadPosterInput | null;
+  /** Names this attempt's outputs (`plannedOutputKeys`). The caller admits their cleanup before the call, so an
+   * output written by an attempt that then fails, stops or loses its publication is still found and reaped. */
+  readonly attemptId: string;
 }
 
 function sha256Hex(bytes: Uint8Array): string {
@@ -115,24 +119,6 @@ async function digestStreamSha256(stream: ReadableStream<Uint8Array>): Promise<{
   return { sha256: hash.digest("hex"), byteLength };
 }
 
-/**
- * Derives unique immutable published and thumbnail keys under the upload's existing owner closure prefix.
- * Uses a fresh UUID per attempt so two concurrent `complete()` calls never write to — or clean up — each other's keys.
- */
-export function publishedKeysFor(
-  uploadKey: string,
-  storedExtension: string,
-  attemptId: string = randomUUID(),
-): { publishedKey: string; thumbnailKey: string } {
-  const marker = "/uploads/";
-  const idx = uploadKey.lastIndexOf(marker);
-  const prefix = idx >= 0 ? uploadKey.slice(0, idx + 1) : "";
-  return {
-    publishedKey: `${prefix}validated/${attemptId}.${storedExtension}`,
-    thumbnailKey: `${prefix}thumbnails/${attemptId}.webp`,
-  };
-}
-
 const STORED_EXTENSIONS: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -150,6 +136,21 @@ const STORED_EXTENSIONS: Record<string, string> = {
   "font/woff2": "woff2",
   "application/font-sfnt": "ttf",
 };
+
+/**
+ * The keys one attempt may write: its published file and, for a visual file, its thumbnail. They sit under the
+ * upload's owner prefix, named by the attempt id, so two attempts never share a key. The extension follows the
+ * declared type: every file the fast path publishes has the type it was declared as (anything else is refused or
+ * handed to the media worker).
+ */
+export function plannedOutputKeys(input: Pick<NativeValidationInput, "key" | "contentType" | "kind">, attemptId: string) {
+  const marker = "/uploads/";
+  const idx = input.key.lastIndexOf(marker);
+  const prefix = idx >= 0 ? input.key.slice(0, idx + 1) : "";
+  const publishedKey = `${prefix}validated/${attemptId}.${STORED_EXTENSIONS[input.contentType] ?? "bin"}`;
+  const thumbnailKey = input.kind === "visual" ? `${prefix}thumbnails/${attemptId}.webp` : null;
+  return { publishedKey, thumbnailKey, all: thumbnailKey ? [publishedKey, thumbnailKey] : [publishedKey] };
+}
 
 interface BuiltThumbnail {
   bytes: Uint8Array;
@@ -223,7 +224,7 @@ async function inspectInWorker(
 ): Promise<WorkerAssetValidationOutcome> {
   const { input, etag, poster } = request;
   const { storage, images } = deps;
-  const attemptId = randomUUID();
+  const { publishedKey, thumbnailKey: visualThumbnailKey } = plannedOutputKeys(input, request.attemptId);
 
   try {
     if (input.kind === "font") {
@@ -249,7 +250,6 @@ async function inspectInWorker(
         byteLength: bytes.byteLength,
         ...parsed,
       });
-      const { publishedKey } = publishedKeysFor(input.key, parsed.format, attemptId);
       await storage.putBytes(publishedKey, bytes, { contentType: input.contentType, sha256 });
       return { mode: "validated", evidence, publishedKey, thumbnailKey: null };
     }
@@ -298,8 +298,6 @@ async function inspectInWorker(
         contentType: input.contentType,
         durationSec,
       });
-      const ext = STORED_EXTENSIONS[input.contentType] ?? "bin";
-      const { publishedKey } = publishedKeysFor(input.key, ext, attemptId);
       if (inlineBytes) {
         await storage.putBytes(publishedKey, inlineBytes, { contentType: input.contentType, sha256 });
       } else {
@@ -309,7 +307,8 @@ async function inspectInWorker(
     }
 
     // Visual: SVG stays on Modal for librsvg + SVG policy rendering.
-    if (input.contentType === "image/svg+xml") return { mode: "fallback" };
+    const thumbnailKey = visualThumbnailKey;
+    if (thumbnailKey === null || input.contentType === "image/svg+xml") return { mode: "fallback" };
 
     // Visual: Video (MP4 / MOV) — requires Cloudflare Images for poster verification & client poster.
     if (input.contentType === "video/mp4" || input.contentType === "video/quicktime") {
@@ -358,8 +357,6 @@ async function inspectInWorker(
           height: thumbnail.height,
         },
       });
-      const ext = STORED_EXTENSIONS[inspected.contentType] ?? "mp4";
-      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, ext, attemptId);
       await Promise.all([
         storage.copyObject({ sourceKey: input.key, destinationKey: publishedKey, sourceIfMatch: etag }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
@@ -367,7 +364,7 @@ async function inspectInWorker(
       return { mode: "validated", evidence, publishedKey, thumbnailKey };
     }
 
-    // Visual: GIF (animated or still)
+    // Visual: animated GIF. A still GIF is converted to PNG, which the media worker does.
     if (input.contentType === "image/gif") {
       if (!images || input.sizeBytes > MAX_WORKER_GIF_BYTES) return { mode: "fallback" };
       const bytes = await storage.getBytes(input.key, { etag });
@@ -375,85 +372,40 @@ async function inspectInWorker(
       if (bytes.byteLength !== input.sizeBytes) return { mode: "rejected", errorCode: "asset_validation_size_mismatch" };
       const sha256 = sha256Hex(bytes);
       if (sha256 !== input.fingerprint) return { mode: "rejected", errorCode: "asset_validation_fingerprint_mismatch" };
-      const sniffed = sniffImageType(bytes);
-      if (sniffed === null) return { mode: "rejected", errorCode: "visual_asset_probe_failed" };
-      if (sniffed !== "image/gif") return { mode: "rejected", errorCode: "visual_asset_mime_mismatch" };
+      if (sniffImageType(bytes) !== "image/gif") return { mode: "fallback" };
 
       let gif: ReturnType<typeof openAnimatedImage>;
       try {
         gif = openAnimatedImage(bytes);
+      } catch {
+        return { mode: "fallback" };
+      }
+      if (gif.info.frameCount < 2 || gif.info.width * gif.info.height > MAX_WORKER_GIF_PIXELS) return { mode: "fallback" };
+      if (gif.info.width < 2 || gif.info.height < 2) return { mode: "fallback" };
+      try {
+        assertAnimatedImageLimits(gif.info);
       } catch (error) {
-        if (error instanceof AnimatedImageError) return { mode: "rejected", errorCode: "visual_asset_probe_failed" };
+        if (error instanceof AnimatedImageError) return { mode: "rejected", errorCode: "visual_asset_gif_unsupported" };
         throw error;
       }
-      if (gif.info.width < 2 || gif.info.height < 2) return { mode: "rejected", errorCode: "visual_asset_probe_failed" };
-
-      if (gif.info.frameCount > 1) {
-        try {
-          assertAnimatedImageLimits(gif.info);
-        } catch (error) {
-          if (error instanceof AnimatedImageError) return { mode: "rejected", errorCode: "visual_asset_gif_unsupported" };
-          throw error;
-        }
-        // Decode every frame to prove structural/pixel decodability (exact parity with Modal).
-        try {
-          for (let i = 0; i < gif.info.frameCount; i += 1) gif.frame(i);
-        } catch {
-          return { mode: "rejected", errorCode: "visual_asset_probe_failed" };
-        }
-        const thumbnail = await buildWebpThumbnail(images, bytes, false);
-        const evidence = nativeValidationEvidenceSchema.parse({
-          kind: "visual",
-          sha256,
-          byteLength: bytes.byteLength,
-          contentType: "image/gif",
-          mediaKind: "image",
-          width: gif.info.width,
-          height: gif.info.height,
-          durationSec: gif.info.durationMs / 1000,
-          frameCount: gif.info.frameCount,
-          converted: false,
-          thumbnail: {
-            sha256: thumbnail.sha256,
-            byteLength: thumbnail.byteLength,
-            width: thumbnail.width,
-            height: thumbnail.height,
-          },
-        });
-        const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, "gif", attemptId);
-        await Promise.all([
-          storage.putBytes(publishedKey, bytes, { contentType: "image/gif", sha256 }),
-          storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
-        ]);
-        return { mode: "validated", evidence, publishedKey, thumbnailKey };
-      }
-
-      // 1-frame still GIF -> convert to PNG and create WebP thumbnail.
-      if (gif.info.width * gif.info.height > 40_000_000 || gif.info.width > 16_384 || gif.info.height > 16_384) {
-        return { mode: "rejected", errorCode: "visual_asset_gif_unsupported" };
-      }
+      // Decode every frame to prove it decodes, as the media worker does.
       try {
-        gif.frame(0);
+        for (let i = 0; i < gif.info.frameCount; i += 1) gif.frame(i);
       } catch {
-        return { mode: "rejected", errorCode: "visual_asset_probe_failed" };
+        return { mode: "fallback" };
       }
-      const pngBytes = await images.gifToPng(bytes);
-      if (pngBytes.byteLength === 0 || pngBytes.byteLength > MAX_CONVERTED_PNG_BYTES) {
-        return { mode: "rejected", errorCode: "visual_asset_gif_unsupported" };
-      }
-      const pngInfo = inspectStillImageHeader(pngBytes, "image/png");
-      const pngSha = sha256Hex(pngBytes);
-      const thumbnail = await buildWebpThumbnail(images, pngBytes);
+      const thumbnail = await buildWebpThumbnail(images, bytes, false);
       const evidence = nativeValidationEvidenceSchema.parse({
         kind: "visual",
-        sha256: pngSha,
-        byteLength: pngBytes.byteLength,
-        contentType: "image/png",
+        sha256,
+        byteLength: bytes.byteLength,
+        contentType: "image/gif",
         mediaKind: "image",
-        width: pngInfo.width,
-        height: pngInfo.height,
-        durationSec: null,
-        converted: true,
+        width: gif.info.width,
+        height: gif.info.height,
+        durationSec: gif.info.durationMs / 1000,
+        frameCount: gif.info.frameCount,
+        converted: false,
         thumbnail: {
           sha256: thumbnail.sha256,
           byteLength: thumbnail.byteLength,
@@ -461,12 +413,8 @@ async function inspectInWorker(
           height: thumbnail.height,
         },
       });
-      if (evidence.kind !== "visual" || !storedContentTypesFor(input.contentType).includes(evidence.contentType)) {
-        return { mode: "rejected", errorCode: "asset_validation_stored_type_invalid" };
-      }
-      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, "png", attemptId);
       await Promise.all([
-        storage.putBytes(publishedKey, pngBytes, { contentType: "image/png", sha256: pngSha }),
+        storage.putBytes(publishedKey, bytes, { contentType: "image/gif", sha256 }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),
       ]);
       return { mode: "validated", evidence, publishedKey, thumbnailKey };
@@ -501,8 +449,6 @@ async function inspectInWorker(
           height: thumbnail.height,
         },
       });
-      const ext = STORED_EXTENSIONS[header.contentType] ?? "png";
-      const { publishedKey, thumbnailKey } = publishedKeysFor(input.key, ext, attemptId);
       await Promise.all([
         storage.putBytes(publishedKey, bytes, { contentType: header.contentType, sha256 }),
         storage.putBytes(thumbnailKey, thumbnail.bytes, { contentType: "image/webp", sha256: thumbnail.sha256 }),

@@ -10,6 +10,7 @@ import {
 } from "./worker-asset-validation";
 import { memoryByteSource } from "./worker-media-inspector";
 
+const ATTEMPT = "6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d";
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 function u32be(n: number) {
@@ -58,23 +59,8 @@ function makeWav(): Uint8Array {
   return concat(str("RIFF"), u32le(riffSize), str("WAVE"), str("fmt "), u32le(16), fmt, str("data"), u32le(data.byteLength), data);
 }
 
-function makeMinimalMp4(): Uint8Array {
-  const box = (t: string, body: Uint8Array) => concat(u32be(8 + body.byteLength), str(t), body);
-  const ftyp = box("ftyp", concat(str("isom"), u32be(0), str("isom")));
-  const mdhd = new Uint8Array(24);
-  new DataView(mdhd.buffer).setUint32(12, 1000, false);
-  new DataView(mdhd.buffer).setUint32(16, 5000, false);
-  const hdlr = box("hdlr", concat(new Uint8Array(8), str("vide"), new Uint8Array(12)));
-  const entry = new Uint8Array(78);
-  new DataView(entry.buffer).setUint16(24, 1280, false);
-  new DataView(entry.buffer).setUint16(26, 720, false);
-  const stsd = box("stsd", concat(new Uint8Array(4), u32be(1), box("avc1", entry)));
-  const mdat = box("mdat", new Uint8Array(64));
-  const stco = box("stco", concat(new Uint8Array(4), u32be(1), u32be(ftyp.byteLength + 8)));
-  const stsz = box("stsz", concat(new Uint8Array(4), u32be(16), u32be(1)));
-  const moov = box("moov", box("trak", box("mdia", concat(box("mdhd", mdhd), hdlr, box("minf", box("stbl", concat(stsd, stco, stsz)))))));
-  return concat(ftyp, mdat, moov);
-}
+/** A 2 s 64×36 H.264 MP4 written by ffmpeg. */
+const realMp4 = () => new Uint8Array(readFileSync(resolve(import.meta.dir, "test-fixtures/media/h264-faststart.mp4")));
 
 function fakeStorage(objects: Record<string, Uint8Array>): WorkerAssetStorage & {
   written: Map<string, { bytes: Uint8Array; contentType: string }>;
@@ -111,9 +97,6 @@ const fakeImages: WorkerImageProcessor = {
   async toWebpThumbnail() {
     return makeValidWebp(200, 100);
   },
-  async gifToPng() {
-    return makeValidPng(200, 100);
-  },
 };
 
 describe("validateAssetInWorker", () => {
@@ -123,7 +106,7 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: fontBytes });
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-1",
+        uploadId: "up-1", attemptId: ATTEMPT,
         etag: "\"e1\"",
         input: { kind: "font", key, contentType: "font/ttf", sizeBytes: fontBytes.byteLength, fingerprint: sha256(fontBytes) },
       },
@@ -143,7 +126,7 @@ describe("validateAssetInWorker", () => {
     const key = "brand-fonts/owner/uploads/up-2.otf";
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-2",
+        uploadId: "up-2", attemptId: ATTEMPT,
         etag: "\"e2\"",
         input: { kind: "font", key, contentType: "font/otf", sizeBytes: fontBytes.byteLength, fingerprint: sha256(fontBytes) },
       },
@@ -158,7 +141,7 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: png });
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-3",
+        uploadId: "up-3", attemptId: ATTEMPT,
         etag: "\"e3\"",
         input: { kind: "visual", key, contentType: "image/png", sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Logo", provenance: "uploaded" },
       },
@@ -173,10 +156,10 @@ describe("validateAssetInWorker", () => {
       expect(storage.written.has(outcome.thumbnailKey!)).toBe(true);
     }
 
-    // Two concurrent attempts for the same uploadId never collide on published/thumbnail keys.
+    // Two attempts for the same upload (each with its own attempt id) never collide on published/thumbnail keys.
     const second = await validateAssetInWorker(
       {
-        uploadId: "up-3",
+        uploadId: "up-3", attemptId: "0d9e8f7a-6b5c-4d3e-9f2a-1b0c9d8e7f6a",
         etag: "\"e3\"",
         input: { kind: "visual", key, contentType: "image/png", sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Logo", provenance: "uploaded" },
       },
@@ -193,7 +176,7 @@ describe("validateAssetInWorker", () => {
     const png = makeValidPng(100, 100);
     const key = "visual-assets/owner/uploads/up-4.png";
     const req = {
-      uploadId: "up-4",
+      uploadId: "up-4", attemptId: ATTEMPT,
       etag: "\"e4\"",
       input: { kind: "visual" as const, key, contentType: "image/png" as const, sizeBytes: png.byteLength, fingerprint: sha256(png), title: "Bad", provenance: "uploaded" as const },
     };
@@ -217,7 +200,7 @@ describe("validateAssetInWorker", () => {
     const storage = fakeStorage({ [key]: wav });
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-5",
+        uploadId: "up-5", attemptId: ATTEMPT,
         etag: "\"e5\"",
         input: { kind: "audio", key, contentType: "audio/wav", sizeBytes: wav.byteLength, fingerprint: sha256(wav), title: "Beat", audioKind: "music" },
       },
@@ -231,22 +214,22 @@ describe("validateAssetInWorker", () => {
   });
 
   test("validates MP4 video with browser poster via server-side R2 copy, or falls back without poster", async () => {
-    const mp4 = makeMinimalMp4();
+    const mp4 = realMp4();
     const poster = makeValidPng(320, 180);
     const key = "visual-assets/owner/uploads/up-6.mp4";
     const storage = fakeStorage({ [key]: mp4 });
     const input = { kind: "visual" as const, key, contentType: "video/mp4" as const, sizeBytes: mp4.byteLength, fingerprint: sha256(mp4), title: "Intro", provenance: "uploaded" as const };
 
-    const withoutPoster = await validateAssetInWorker({ uploadId: "up-6", etag: "\"e6\"", input }, { storage, images: fakeImages });
+    const withoutPoster = await validateAssetInWorker({ uploadId: "up-6", attemptId: ATTEMPT, etag: "\"e6\"", input }, { storage, images: fakeImages });
     expect(withoutPoster).toEqual({ mode: "fallback" });
 
     const withPoster = await validateAssetInWorker(
-      { uploadId: "up-6", etag: "\"e6\"", input, poster: { contentType: "image/png", bytes: poster } },
+      { uploadId: "up-6", attemptId: ATTEMPT, etag: "\"e6\"", input, poster: { contentType: "image/png", bytes: poster } },
       { storage, images: fakeImages },
     );
     expect(withPoster.mode).toBe("validated");
     if (withPoster.mode === "validated") {
-      expect(withPoster.evidence).toMatchObject({ kind: "visual", mediaKind: "video", width: 1280, height: 720, durationSec: 5 });
+      expect(withPoster.evidence).toMatchObject({ kind: "visual", mediaKind: "video", width: 64, height: 36, durationSec: 2 });
       expect(storage.copied).toEqual([{ sourceKey: key, destinationKey: withPoster.publishedKey, sourceIfMatch: "\"e6\"" }]);
       expect(withPoster.publishedKey).toMatch(/^visual-assets\/owner\/validated\/[0-9a-f-]{36}\.mp4$/);
       expect(withPoster.thumbnailKey).toMatch(/^visual-assets\/owner\/thumbnails\/[0-9a-f-]{36}\.webp$/);
@@ -254,12 +237,39 @@ describe("validateAssetInWorker", () => {
     }
   });
 
+  test("validates a small animated GIF, and hands still and oversized-canvas GIFs to the media worker", async () => {
+    const gifFixture = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dir, "test-fixtures/media", name)));
+    const run = (bytes: Uint8Array, upload: string) => {
+      const key = `visual-assets/owner/uploads/${upload}.gif`;
+      return validateAssetInWorker(
+        {
+          uploadId: upload, attemptId: ATTEMPT, etag: "\"g\"",
+          input: { kind: "visual", key, contentType: "image/gif", sizeBytes: bytes.byteLength, fingerprint: sha256(bytes), title: "Loop", provenance: "uploaded" },
+        },
+        { storage: fakeStorage({ [key]: bytes }), images: fakeImages },
+      );
+    };
+    const animated = gifFixture("animated.gif");
+    const ok = await run(animated, "g1");
+    expect(ok.mode).toBe("validated");
+    if (ok.mode === "validated") expect(ok.evidence).toMatchObject({ kind: "visual", contentType: "image/gif", width: 16, height: 16, frameCount: 4 });
+
+    // A still GIF becomes a PNG, which only the media worker makes.
+    expect(await run(gifFixture("still.gif"), "g2")).toEqual({ mode: "fallback" });
+
+    // The same file declaring a 1500 × 1500 canvas would decode past the Worker's memory: handed on before any decode.
+    const wide = animated.slice();
+    new DataView(wide.buffer).setUint16(6, 1500, true);
+    new DataView(wide.buffer).setUint16(8, 1500, true);
+    expect(await run(wide, "g3")).toEqual({ mode: "fallback" });
+  });
+
   test("falls back to Modal for SVG uploads", async () => {
     const svg = str("<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'></svg>");
     const key = "visual-assets/owner/uploads/up-7.svg";
     const outcome = await validateAssetInWorker(
       {
-        uploadId: "up-7",
+        uploadId: "up-7", attemptId: ATTEMPT,
         etag: "\"e7\"",
         input: { kind: "visual", key, contentType: "image/svg+xml", sizeBytes: svg.byteLength, fingerprint: sha256(svg), title: "Icon", provenance: "uploaded" },
       },
