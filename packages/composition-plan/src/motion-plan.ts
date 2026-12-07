@@ -1,4 +1,4 @@
-import type { MediaMotion, SceneMotion, StudioEdits } from "@narriflow/validators";
+import type { SceneMotion } from "@narriflow/validators";
 
 export const COMPOSITION_MOTION_VERSION = 1 as const;
 
@@ -44,9 +44,8 @@ export interface SampledCompositionMotion extends CompositionMotionState {
 }
 
 type Canvas = Readonly<{ width: number; height: number }>;
-type TransitionType = StudioEdits["transition"]["type"];
-type MediaEntrance = MediaMotion["entrance"] | SceneMotion["entrance"];
-type MediaExit = MediaMotion["exit"] | SceneMotion["exit"];
+type MediaEntrance = SceneMotion["entrance"];
+type MediaExit = SceneMotion["exit"];
 
 function rect(canvas: Canvas): CompositionMotionRect {
   return { x: 0, y: 0, width: canvas.width, height: canvas.height };
@@ -116,83 +115,6 @@ function directionVector(
   if (direction === "right") return { x: canvas.width, y: 0 };
   if (direction === "up") return { x: 0, y: -canvas.height };
   return { x: 0, y: canvas.height };
-}
-
-function transitionStates(
-  type: TransitionType,
-  canvas: Canvas,
-): {
-  entrance: readonly [CompositionMotionState, CompositionMotionState] | null;
-  exit: readonly [CompositionMotionState, CompositionMotionState] | null;
-} {
-  const resting = state(canvas);
-  if (type === "none") return { entrance: null, exit: null };
-  if (type === "fade" || type === "fade-black" || type === "dip-white") {
-    const solid = state(canvas);
-    const clear = state(canvas, { opacity: 0 });
-    return { entrance: [solid, clear], exit: [clear, solid] };
-  }
-  if (type.startsWith("slide-")) {
-    const direction = type.slice("slide-".length) as "left" | "right" | "up" | "down";
-    const vector = directionVector(direction, canvas);
-    const before = state(canvas, {
-      transform: {
-        translateX: -vector.x,
-        translateY: -vector.y,
-        scale: 1,
-      },
-    });
-    const after = state(canvas, {
-      transform: {
-        translateX: vector.x,
-        translateY: vector.y,
-        scale: 1,
-      },
-    });
-    return { entrance: [before, resting], exit: [resting, after] };
-  }
-  if (type.startsWith("wipe-")) {
-    const direction = type.slice("wipe-".length);
-    const hiddenClip =
-      direction === "left"
-        ? { x: canvas.width, y: 0, width: 0, height: canvas.height }
-        : direction === "right"
-          ? { x: 0, y: 0, width: 0, height: canvas.height }
-          : direction === "up"
-            ? { x: 0, y: canvas.height, width: canvas.width, height: 0 }
-            : { x: 0, y: 0, width: canvas.width, height: 0 };
-    const hidden = state(canvas, { clip: hiddenClip });
-    return { entrance: [hidden, resting], exit: [resting, hidden] };
-  }
-  const scale = type === "zoom-in" ? 0.86 : 1.14;
-  const edge = state(canvas, {
-    transform: { translateX: 0, translateY: 0, scale },
-  });
-  return { entrance: [edge, resting], exit: [resting, edge] };
-}
-
-export function planTransitionMotion(input: {
-  readonly type: TransitionType;
-  readonly durationSec: number;
-  readonly activeRange: CompositionMotionRange;
-  readonly canvas: Canvas;
-}): CompositionMotionPlan {
-  const restingState =
-    input.type === "fade" || input.type === "fade-black" || input.type === "dip-white"
-      ? state(input.canvas, { opacity: 0 })
-      : state(input.canvas);
-  const plannedStates = transitionStates(input.type, input.canvas);
-  return {
-    version: COMPOSITION_MOTION_VERSION,
-    activeRange: input.activeRange,
-    restingState,
-    ...windows(
-      input.activeRange,
-      input.durationSec,
-      plannedStates.entrance,
-      plannedStates.exit,
-    ),
-  };
 }
 
 function mediaMotionStates(

@@ -6,10 +6,8 @@ import {
 	compositionBackgroundBlurSigmaPx,
 	interpolateCompositionCropTrack,
 	compositionAssetRef,
-	MOTION_ADAPTER_FIXTURES,
 	SCENE_TEXT_ADAPTER_FIXTURES,
 	planClipComposition,
-	planMediaMotion,
 	sampleCompositionMotion,
 } from "@narriflow/composition-plan";
 import {
@@ -286,7 +284,6 @@ function planInsertedScenes(
 			brollUrl: null,
 			deletedRanges: [],
 			censorSegments: [],
-			mediaMotions: [],
 			sceneBlocks: [
 				{
 					id: "8ab9d330-688f-4574-932c-27ac661245c1",
@@ -676,19 +673,6 @@ function planBrollWithInsertions(anchors = [2.5]) {
 				motion: { entrance: "none", exit: "none" },
 				templateSnapshot: null,
 			})),
-			mediaMotions: [
-				{
-					schemaVersion: 1,
-					id: "a3196d76-b71d-4b93-8812-7435b9e17faf",
-					target: { kind: "broll" },
-					startSec: 0,
-					endSec: 5 + anchors.length,
-					entrance: "fade",
-					exit: "fade",
-					durationSec: 0.5,
-					enabled: true,
-				},
-			],
 		}),
 		source: { identity: "source:key", kind: "video", width: 160, height: 90 },
 		evidence: { layout: null },
@@ -714,7 +698,6 @@ function planVisualStack(
 		captions?: boolean;
 		/** Leave the hook Text Layer out. */
 		noText?: boolean;
-		transitionType?: (typeof MOTION_ADAPTER_FIXTURES.transitions)[number]["type"];
 		/** A free logo placement instead of the grid cell. */
 		logoCenter?: { xPct: number; yPct: number };
 	} = {},
@@ -746,10 +729,6 @@ function planVisualStack(
 				: [],
 			studioEdits: studioEditsSchema.parse({
 				textLayers: input.noText ? [] : [{ id: "hook", text: "It's 50%", startSec: 1, endSec: 4 }],
-				transition: {
-					type: input.transitionType ?? "dip-white",
-					durationSec: 0.5,
-				},
 			}),
 			brollUrl: null,
 			deletedRanges: [],
@@ -789,159 +768,7 @@ function planVisualStack(
 	return result.plan;
 }
 
-function planTransitionOnly(
-	type: (typeof MOTION_ADAPTER_FIXTURES.transitions)[number]["type"],
-) {
-	const result = planClipComposition({
-		document: editorDocumentSchema.parse({
-			version: 1,
-			clipStartSec: 0,
-			clipEndSec: 1,
-			captionPreset: captionPresetSchema.parse({ visible: false }),
-			transcriptSlice: [],
-			studioEdits: studioEditsSchema.parse({
-				transition: { type, durationSec: 0.3 },
-			}),
-			brollUrl: null,
-			deletedRanges: [],
-		}),
-		source: { identity: "source:key", kind: "video", width: 320, height: 180 },
-		evidence: { layout: null },
-		assets: { backgroundImage: { state: "missing" } },
-		targets: [{ id: "smoke", aspectRatio: "16:9", width: 320, height: 180 }],
-	});
-	if (result.status === "invalid") throw new Error(result.error.code);
-	return result.plan;
-}
-
 describe("composition FFmpeg adapter", () => {
-	test("compiles every shared transition fixture from canonical motion", () => {
-		for (const fixture of MOTION_ADAPTER_FIXTURES.transitions) {
-			const compiled = compileCompositionPlanVisualLayers({
-				plan: planVisualStack({ transitionType: fixture.type }),
-				targetId: "variant-1",
-				inputLabel: "[composition_base]",
-				outputLabel: "[outv]",
-				textAssPath: "/work/text.ass",
-				logoInputIndex: 1,
-			});
-			expect(compiled.filterParts.length).toBeGreaterThan(0);
-			expect(compiled.filterParts.join(";").length).toBeLessThan(64_000);
-		}
-	});
-
-	test("executes every shared transition fixture in real FFmpeg", async () => {
-		for (const fixture of MOTION_ADAPTER_FIXTURES.transitions) {
-			const compiled = compileCompositionPlanVisualLayers({
-				plan: planTransitionOnly(fixture.type),
-				targetId: "smoke",
-				inputLabel: "[0:v]",
-				outputLabel: "[outv]",
-			});
-			const process = Bun.spawn(
-				[
-					"ffmpeg",
-					"-v",
-					"error",
-					"-f",
-					"lavfi",
-					"-i",
-					"testsrc2=size=320x180:rate=24:duration=1",
-					"-filter_complex",
-					compiled.filterParts.join(";"),
-					"-map",
-					"[outv]",
-					"-f",
-					"null",
-					"-",
-				],
-				{ stdout: "ignore", stderr: "pipe" },
-			);
-			const stderr = await new Response(process.stderr).text();
-			expect(await process.exited, `${fixture.id}: ${stderr}`).toBe(0);
-		}
-	}, 30_000);
-
-	test("keeps a concurrent four-target motion encode within time, branch, and RSS budgets", async () => {
-		const planned = planClipComposition({
-			document: editorDocumentSchema.parse({
-				version: 1,
-				clipStartSec: 0,
-				clipEndSec: 0.6,
-				captionPreset: captionPresetSchema.parse({ visible: false }),
-				transcriptSlice: [],
-				studioEdits: studioEditsSchema.parse({
-					transition: { type: "wipe-left", durationSec: 0.25 },
-				}),
-				brollUrl: null,
-				deletedRanges: [],
-			}),
-			source: {
-				identity: "source:four-target-motion",
-				kind: "video",
-				width: 320,
-				height: 180,
-			},
-			evidence: { layout: null },
-			assets: { backgroundImage: { state: "missing" } },
-			targets: [
-				{ id: "vertical", aspectRatio: "9:16", width: 90, height: 160 },
-				{ id: "square", aspectRatio: "1:1", width: 120, height: 120 },
-				{ id: "landscape", aspectRatio: "16:9", width: 160, height: 90 },
-				{ id: "portrait", aspectRatio: "4:5", width: 128, height: 160 },
-			],
-		});
-		if (planned.status === "invalid") throw new Error(planned.error.code);
-
-		const startedAt = performance.now();
-		const processes = planned.plan.targets.map((target) => {
-			const compiled = compileCompositionPlanVisualLayers({
-				plan: planned.plan,
-				targetId: target.id,
-				inputLabel: "[0:v]",
-				outputLabel: "[outv]",
-			});
-			expect(compiled.filterParts.length).toBeLessThanOrEqual(4);
-			expect(compiled.filterParts.join(";").length).toBeLessThan(64_000);
-			return Bun.spawn(
-				[
-					"ffmpeg",
-					"-v",
-					"error",
-					"-f",
-					"lavfi",
-					"-i",
-					`testsrc2=size=${target.canvas.width}x${target.canvas.height}:rate=24:duration=0.6`,
-					"-filter_complex",
-					compiled.filterParts.join(";"),
-					"-map",
-					"[outv]",
-					"-f",
-					"null",
-					"-",
-				],
-				{ stdout: "ignore", stderr: "pipe" },
-			);
-		});
-		const stderrs = await Promise.all(
-			processes.map((process) => new Response(process.stderr).text()),
-		);
-		const exitCodes = await Promise.all(
-			processes.map((process) => process.exited),
-		);
-		exitCodes.forEach((code, index) => {
-			expect(code, stderrs[index]).toBe(0);
-		});
-		const totalPeakRss = processes.reduce(
-			(total, process) => total + (process.resourceUsage()?.maxRSS ?? 0),
-			0,
-		);
-
-		expect(performance.now() - startedAt).toBeLessThan(10_000);
-		expect(totalPeakRss).toBeGreaterThan(0);
-		expect(totalPeakRss).toBeLessThan(1_000_000_000);
-	}, 15_000);
-
 	test("translates the planned audio-only audiogram without choosing its visual policy", () => {
 		const result = planClipComposition({
 			document: editorDocumentSchema.parse({
@@ -984,8 +811,7 @@ describe("composition FFmpeg adapter", () => {
 				brollUrl: null,
 				deletedRanges: [],
 				censorSegments: [],
-				mediaMotions: [],
-				sceneBlocks: [
+					sceneBlocks: [
 					{
 						id: "2fc72899-b6f5-4a8e-a708-8c8c6ffc4bba",
 						schemaVersion: 1,
@@ -1402,10 +1228,9 @@ describe("composition FFmpeg adapter", () => {
 				"[composition_base]ass='/work/clip-text.ass':fontsdir='/fonts'[composition_visual_0]",
 				"[1:v]scale=130:-1,format=rgba,colorchannelmixer=aa=0.800[composition_logo_1]",
 				"[composition_visual_0][composition_logo_1]overlay=W-w-112:64[composition_visual_1]",
-				"[composition_visual_1]fade=t=in:st=0.000:d=0.500:color=white,fade=t=out:st=4.500:d=0.500:color=white[composition_visual_2]",
-				`movie=filename=${escapeFilterOptionValue(verifiedWatermarkArtPath())},scale=188:90:flags=lanczos,format=rgba[composition_watermark_3]`,
-				"[composition_visual_2]scale=trunc(iw*2/3/2)*2:trunc(ih*2/3/2)*2[composition_output_3]",
-				"[composition_output_3][composition_watermark_3]overlay=x=50:y=300:eof_action=repeat[outv]",
+				`movie=filename=${escapeFilterOptionValue(verifiedWatermarkArtPath())},scale=188:90:flags=lanczos,format=rgba[composition_watermark_2]`,
+				"[composition_visual_1]scale=trunc(iw*2/3/2)*2:trunc(ih*2/3/2)*2[composition_output_2]",
+				"[composition_output_2][composition_watermark_2]overlay=x=50:y=300:eof_action=repeat[outv]",
 			],
 			logoInput: { sourceRef: "logo:brand", inputIndex: 1 },
 		});
@@ -1572,36 +1397,60 @@ describe("composition FFmpeg adapter", () => {
 	});
 
 	test("rejects unknown canonical motion versions at the adapter boundary", () => {
-		const plan = planVisualStack();
-		const target = plan.targets[0]!;
-		const transition = target.visualLayers.find(
-			(layer) => layer.kind === "transition",
-		)!;
+		const planned = planClipComposition({
+			document: editorDocumentSchema.parse({
+				version: 1,
+				clipStartSec: 0,
+				clipEndSec: 3,
+				captionPreset: captionPresetSchema.parse({ visible: false }),
+				transcriptSlice: [],
+				studioEdits: studioEditsSchema.parse({}),
+				brollUrl: null,
+				deletedRanges: [],
+				sceneBlocks: [
+					{
+						id: "8ab9d330-688f-4574-932c-27ac661245c1",
+						schemaVersion: 1,
+						anchorSec: 1,
+						durationSec: 1,
+						content: { kind: "color", color: "#FF0000" },
+						motion: { entrance: "fade", exit: "fade", durationSec: 0.25 },
+						templateSnapshot: null,
+					},
+				],
+			}),
+			source: { identity: "source:key", kind: "video", width: 160, height: 90 },
+			evidence: { layout: null },
+			assets: { backgroundImage: { state: "missing" } },
+			targets: [{ id: "variant-1", aspectRatio: "16:9", width: 160, height: 90 }],
+		});
+		if (planned.status === "invalid") throw new Error(planned.error.code);
+		const plan = planned.plan;
+		const compile = (candidate: typeof plan) =>
+			compileCompositionPlanVideo({
+				plan: candidate,
+				targetId: "variant-1",
+				videoInputLabel: "[0:v]",
+				outputLabel: "[outv]",
+			});
+		expect(() => compile(plan)).not.toThrow();
 		const invalid = {
 			...plan,
-			targets: [
-				{
-					...target,
-					visualLayers: target.visualLayers.map((layer) =>
-						layer.id === transition.id
-							? {
-									...transition,
-									motion: { ...transition.motion, version: 99 },
-								}
+			targets: plan.targets.map((target) => ({
+				...target,
+				scenes: target.scenes.map((scene) => ({
+					...scene,
+					layers: scene.layers.map((layer) =>
+						layer.kind === "inserted-scene" && layer.motion
+							? { ...layer, motion: { ...layer.motion, version: 99 } }
 							: layer,
 					),
-				},
-			],
+				})),
+			})),
 		};
-		expect(() =>
-			compileCompositionPlanVisualLayers({
-				plan: invalid,
-				targetId: "variant-1",
-				inputLabel: "[composition_base]",
-				outputLabel: "[outv]",
-				logoInputIndex: 1,
-			}),
-		).toThrow("unsupported_composition_motion_version");
+		expect(() => compile(invalid as typeof plan)).toThrow(
+			"unsupported_composition_motion_version",
+		);
 	});
 	test("compiles an unanalysed clip's Fill crop without choosing geometry", () => {
 		expect(
@@ -2114,7 +1963,6 @@ describe("composition FFmpeg adapter", () => {
 				sourceRef: "broll:cutaway",
 				path: "/tmp/cutaway.mp4",
 				kind: "video",
-				motion: null,
 				inputIndex: 1,
 				startSec: 1.5,
 				endSec: 4,
@@ -2222,55 +2070,13 @@ describe("composition FFmpeg adapter", () => {
 		expect(graph).not.toContain("[4:v]");
 	});
 
-	test("compiles every shared media-motion fixture on the FFmpeg B-roll path", () => {
-		for (const fixture of MOTION_ADAPTER_FIXTURES.media) {
-			const base = planBroll();
-			const target = base.targets[0]!;
-			const motion = planMediaMotion({
-				entrance: fixture.entrance,
-				exit: fixture.exit,
-				durationSec: fixture.durationSec,
-				activeRange: { startSec: 1.5, endSec: 4 },
-				canvas: target.canvas,
-			});
-			const plan = {
-				...base,
-				targets: base.targets.map((candidate) => ({
-					...candidate,
-					scenes: candidate.scenes.map((scene) => ({
-						...scene,
-						layers: scene.layers.map((layer) =>
-							layer.kind === "broll-video" || layer.kind === "broll-image"
-								? { ...layer, motion }
-								: layer,
-						),
-					})),
-				})),
-			};
-			const compiled = compileCompositionPlanVideo({
-				plan,
-				targetId: "variant-1",
-				videoInputLabel: "[0:v]",
-				outputLabel: "[outv]",
-				resolvedBrollAssets: { "broll:cutaway": "/tmp/cutaway.mp4" },
-				brollInputStartIndex: 1,
-			});
-
-			expect(compiled.brollInputs[0]?.motion, fixture.id).toEqual(motion);
-			expect(compiled.filterParts.join(";"), fixture.id).toContain("[outv]");
-			expect(compiled.filterParts.join(";").length, fixture.id).toBeLessThan(
-				64_000,
-			);
-		}
-	});
-
 	test.each([
 		{ anchors: [2.5] },
 		{ anchors: [0] },
 		{ anchors: [0, 3.5] },
 		{ anchors: [1.75] },
 		{ anchors: [3.75] },
-	])("preserves final B-roll motion across inserted scenes at %j", ({
+	])("keeps the B-roll window on the final clock across inserted scenes at %j", ({
 		anchors,
 	}) => {
 		const plan = planBrollWithInsertions(anchors);
@@ -2296,7 +2102,6 @@ describe("composition FFmpeg adapter", () => {
 				startSec: planned.activeRange.startSec,
 				endSec: planned.activeRange.endSec,
 				kind: "video",
-				motion: planned.motion,
 			},
 		]);
 		expect(compiled.filterParts.join(";")).toContain(
@@ -2304,7 +2109,7 @@ describe("composition FFmpeg adapter", () => {
 		);
 	});
 
-	test("renders middle insertion visibility, final-time B-roll fades and video playback", async () => {
+	test("renders middle insertion visibility and final-time video playback", async () => {
 		const directory = await mkdtemp(
 			join(tmpdir(), "narriflow-inserted-broll-"),
 		);
@@ -2348,10 +2153,6 @@ describe("composition FFmpeg adapter", () => {
 		]);
 		const plan = planBrollWithInsertions();
 		const target = plan.targets[0]!;
-		const motion = target.scenes
-			.flatMap((scene) => scene.layers)
-			.find((layer) => layer.kind === "broll-video")?.motion;
-		if (!motion) throw new Error("expected planned motion");
 		const compiled = compileCompositionPlanVideo({
 			plan,
 			targetId: target.id,
@@ -2421,11 +2222,11 @@ describe("composition FFmpeg adapter", () => {
 		const after = await rgbAt(4);
 		expect(after[2]).toBeGreaterThan(230);
 		expect(after[0]).toBeLessThan(20);
+		// B-roll has no motion: it stays fully opaque until it ends.
 		for (const time of [4.6, 4.85]) {
-			const exiting = await rgbAt(time);
-			const expected =
-				sampleCompositionMotion(motion, time).opacity * after[2]!;
-			expect(Math.abs(exiting[2]! - expected)).toBeLessThan(20);
+			const late = await rgbAt(time);
+			expect(late[2]).toBeGreaterThan(230);
+			expect(late[0]).toBeLessThan(20);
 		}
 		// After the cutaway, final 5.2s must expose source 4.2s, whose frames
 		// turned yellow. Trimming source fragments at final time would miss it.
@@ -2435,7 +2236,7 @@ describe("composition FFmpeg adapter", () => {
 		expect(resumed[2]).toBeLessThan(20);
 	}, 30_000);
 
-	test("renders delayed inserted Scene motion overrides at their final-time windows", async () => {
+	test("renders a delayed inserted Scene Block's own motion at its final-time windows", async () => {
 		const planned = planClipComposition({
 			document: editorDocumentSchema.parse({
 				version: 1,
@@ -2453,24 +2254,8 @@ describe("composition FFmpeg adapter", () => {
 						anchorSec: 2,
 						durationSec: 3,
 						content: { kind: "color", color: "#FF0000" },
-						motion: { entrance: "none", exit: "none" },
+						motion: { entrance: "fade", exit: "fade", durationSec: 0.5 },
 						templateSnapshot: null,
-					},
-				],
-				mediaMotions: [
-					{
-						schemaVersion: 1,
-						id: "a3196d76-b71d-4b93-8812-7435b9e17faf",
-						target: {
-							kind: "scene_block",
-							sceneBlockId: "8ab9d330-688f-4574-932c-27ac661245c1",
-						},
-						startSec: 3,
-						endSec: 5,
-						entrance: "fade",
-						exit: "fade",
-						durationSec: 0.5,
-						enabled: true,
 					},
 				],
 			}),
@@ -2495,7 +2280,8 @@ describe("composition FFmpeg adapter", () => {
 			(layer) => layer.kind === "inserted-scene",
 		)!.motion!;
 		expect(scene.startSec).toBe(2);
-		expect(motion.entrance!.range).toEqual({ startSec: 3, endSec: 3.5 });
+		expect(motion.entrance!.range).toEqual({ startSec: 2, endSec: 2.5 });
+		expect(motion.exit!.range).toEqual({ startSec: 4.5, endSec: 5 });
 		const compiled = compileCompositionPlanVideo({
 			plan,
 			targetId: "delayed-scene",
@@ -2570,7 +2356,7 @@ describe("composition FFmpeg adapter", () => {
 			expect(Math.abs((await redAt(timeSec)) - expected)).toBeLessThan(20);
 		}
 		expect(compiled.filterParts.join(";")).toContain(
-			"fade=t=in:st=1.000:d=0.500",
+			"fade=t=in:st=0.000:d=0.500",
 		);
 		expect(compiled.filterParts.join(";")).toContain(
 			"fade=t=out:st=2.500:d=0.500",
@@ -2610,7 +2396,6 @@ describe("composition FFmpeg adapter", () => {
 					templateSnapshot: null,
 				},
 			],
-			mediaMotions: [],
 		});
 		const planned = planClipComposition({
 			document,
@@ -2652,7 +2437,6 @@ describe("composition FFmpeg adapter", () => {
 			expect(compiled.brollInputs[0]).toMatchObject({
 				startSec: 0,
 				endSec: 65,
-				motion: null,
 			});
 		}
 	});

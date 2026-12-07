@@ -67,7 +67,7 @@ async function main(): Promise<void> {
         'startSec', c."startSec", 'endSec', c."endSec", 'captionPreset', c."captionPreset", 'transcriptSlice', c."transcriptSlice",
         'studioEdits', c."studioEdits", 'brollUrl', c."brollUrl", 'deletedRanges', c."deletedRanges",
         'editorDocumentVersion', c."editorDocumentVersion", 'sceneBlocks', c."sceneBlocks", 'censorSegments', c."censorSegments",
-        'mediaMotions', c."mediaMotions", 'emphasisWords', c."emphasisWords", 'wholeSource', c."wholeSource"),
+        'emphasisWords', c."emphasisWords", 'wholeSource', c."wholeSource"),
       'evidence', json_build_object('layout', c."layoutEvidence"),
       'project', json_build_object('sourceStorageKey', p."sourceStorageKey", 'sourceMimeType', p."sourceMimeType", 'sourceSizeBytes', p."sourceSizeBytes",
         'sourceDurationSeconds', p."sourceDurationSeconds", 'languageCode', p."languageCode", 'sourceType', p."sourceType")
@@ -78,7 +78,6 @@ async function main(): Promise<void> {
     version: EDITOR_DOCUMENT_VERSION,
     sceneBlocks: clip.sceneBlocks,
     censorSegments: clip.censorSegments,
-    mediaMotions: clip.mediaMotions,
     clipStartSec: clip.startSec,
     clipEndSec: clip.endSec,
     captionPreset: clip.captionPreset ?? DEFAULT_CAPTION_PRESET,

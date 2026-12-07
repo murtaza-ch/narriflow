@@ -278,10 +278,6 @@ const COMPOSITION_NOTICE_COPY: Readonly<Record<string, string>> = {
 	scene_asset_unavailable: "An inserted Scene asset is unavailable. Replace or remove this Scene before exporting.",
 	scene_font_pending: "Checking the inserted Scene font… Export is paused until it is available.",
 	scene_font_unavailable: "An inserted Scene font is unavailable. Replace the font or remove this Scene before exporting.",
-  scene_motion_entrance_suppressed_by_transition:
-    "The clip transition owns this opening. The Scene entrance is paused.",
-  scene_motion_exit_suppressed_by_transition:
-    "The clip transition owns this ending. The Scene exit is paused.",
   motion_graphic_unknown_template:
     "A motion graphic's template is no longer in the library. It isn't shown in the preview or the export.",
   motion_graphic_image_pending: "Loading a motion graphic's image… Its placeholder shows until then.",

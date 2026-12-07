@@ -49,7 +49,7 @@ export function planScenario(scenario: DubScenario) {
 			}),
 			brollUrl: null,
 			deletedRanges: scenario.cut ? deletedRanges : [],
-			censorSegments: [], mediaMotions: [],
+			censorSegments: [],
 			sceneBlocks: scenario.scenes ? [{
 				schemaVersion: 1, id: "8ab9d330-688f-4574-932c-27ac661245c1", anchorSec: 1, durationSec: 1,
 				content: { kind: "color", color: "#112233" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null,

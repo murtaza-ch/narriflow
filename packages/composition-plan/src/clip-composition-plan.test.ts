@@ -5,7 +5,6 @@ import {
   buildClipCutPlan,
   autoCensorWordId,
   captionPresetSchema,
-  CLIP_TRANSITION_TYPES,
   editorDocumentSchema,
   getCaptionPresetById,
   insertDefaultSceneBlocks,
@@ -140,56 +139,30 @@ describe("Clip Composition Plan", () => {
     expect(captions[0]!.words[0]!.startSec).toBe(0.1);
   });
 
-  test("resolves every clip transition into canonical target motion", () => {
-    for (const type of CLIP_TRANSITION_TYPES) {
-      const document = editorDocumentSchema.parse({
-        ...centerDocument(),
-        deletedRanges: [],
-        studioEdits: studioEditsSchema.parse({
-          transition: { type, durationSec: 0.4 },
-        }),
-      });
+  test("no longer plans a clip transition from studioEdits.transition", () => {
+    const planWith = (transition: { type: "none" | "fade-black"; durationSec: number }) => {
       const result = planWithEvidence({
-        document,
-        source: {
-          identity: `source:${type}`,
-          kind: "video",
-          width: 1920,
-          height: 1080,
-        },
+        document: editorDocumentSchema.parse({
+          ...centerDocument(),
+          deletedRanges: [],
+          studioEdits: studioEditsSchema.parse({ transition }),
+        }),
+        source: { identity: "source:no-transition", kind: "video", width: 1920, height: 1080 },
         evidence: { layout: null },
         assets: { backgroundImage: { state: "missing" } },
-        targets: [
-          {
-            id: "vertical",
-            aspectRatio: "9:16",
-            width: 1080,
-            height: 1920,
-          },
-        ],
+        targets: [{ id: "vertical", aspectRatio: "9:16", width: 1080, height: 1920 }],
       });
       if (result.status === "invalid") throw new Error(result.error.code);
-      const transition = result.plan.targets[0]?.visualLayers.find(
-        (layer) => layer.kind === "transition",
-      );
-      if (type === "none") {
-        expect(transition).toBeUndefined();
-        continue;
-      }
-      expect(transition).toMatchObject({
-        kind: "transition",
-        transition: type,
-        motion: {
-          version: 1,
-          activeRange: { startSec: 0, endSec: 10 },
-          entrance: { range: { startSec: 0, endSec: 0.4 } },
-          exit: { range: { startSec: 9.6, endSec: 10 } },
-        },
-      });
-    }
+      return result.plan;
+    };
+    const none = planWith({ type: "none", durationSec: 0.4 });
+    const fade = planWith({ type: "fade-black", durationSec: 0.4 });
+    expect(fade.targets[0]?.visualLayers.map((layer) => layer.kind)).not.toContain("transition");
+    expect(fade.inputFingerprint).toBe(none.inputFingerprint);
+    expect(fade).toEqual(none);
   });
 
-  test("plans Scene Block and B-roll motion with transition precedence", () => {
+  test("plans Scene Block motion from the block and leaves B-roll static", () => {
     const sceneId = "10000000-0000-4000-8000-000000000001";
     const document = editorDocumentSchema.parse({
       version: 1,
@@ -197,9 +170,7 @@ describe("Clip Composition Plan", () => {
       clipEndSec: 4,
       captionPreset: captionPresetSchema.parse({ visible: false }),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({
-        transition: { type: "fade-black", durationSec: 0.4 },
-      }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: "https://example.com/manual.mp4",
       deletedRanges: [],
       sceneBlocks: [
@@ -217,24 +188,11 @@ describe("Clip Composition Plan", () => {
           templateSnapshot: null,
         },
       ],
-      mediaMotions: [
-        {
-          schemaVersion: 1,
-          id: "10000000-0000-4000-8000-000000000002",
-          target: { kind: "broll" },
-          startSec: 2.5,
-          endSec: 3.5,
-          entrance: "pan-left",
-          exit: "ken-burns-out",
-          durationSec: 0.5,
-          enabled: true,
-        },
-      ],
     });
     const result = planWithEvidence({
       document,
       source: {
-        identity: "source:motion-precedence",
+        identity: "source:scene-block-motion",
         kind: "video",
         width: 1920,
         height: 1080,
@@ -273,7 +231,7 @@ describe("Clip Composition Plan", () => {
       kind: "inserted-scene",
       motion: {
         activeRange: { startSec: 0, endSec: 1 },
-        entrance: null,
+        entrance: { range: { startSec: 0, endSec: 0.5 } },
         exit: { range: { startSec: 0.5, endSec: 1 } },
       },
     });
@@ -283,19 +241,9 @@ describe("Clip Composition Plan", () => {
     expect(broll).toMatchObject({
       kind: "broll-video",
       activeRange: { startSec: 2, endSec: 4 },
-      motion: {
-        activeRange: { startSec: 2.5, endSec: 3.5 },
-        entrance: { range: { startSec: 2.5, endSec: 3 } },
-        exit: { range: { startSec: 3, endSec: 3.5 } },
-      },
     });
-    expect(result.plan.notices).toContainEqual({
-      code: "scene_motion_entrance_suppressed_by_transition",
-      fidelity: "degraded",
-      targetId: "vertical",
-      sceneId,
-      userActionPossible: true,
-    });
+    expect(broll).not.toHaveProperty("motion");
+    expect(JSON.stringify(result.plan)).not.toContain("suppressed_by_transition");
   });
 
   test("chunks caption cues by the preset's words per cue", () => {
@@ -1893,7 +1841,6 @@ describe("Clip Composition Plan", () => {
       opacity: 1,
       zIndex: 20,
       audio: "source",
-      motion: null,
     });
   });
 
@@ -2015,7 +1962,6 @@ describe("Clip Composition Plan", () => {
             style: { font: "Montserrat", fontSize: 44, italic: true, background: { color: "#111111", opacity: 0.8, corners: "square", display: "block" } },
           },
         ],
-        transition: { type: "dip-white", durationSec: 0.5 },
       }),
       brollUrl: null,
       deletedRanges: [{ startSec: 12, endSec: 14 }],
@@ -2076,7 +2022,6 @@ describe("Clip Composition Plan", () => {
       ["layer:text:hook:vertical", "text", 30, { startSec: 1, endSec: 7 }],
       ["layer:caption:0:0:vertical", "caption", 40, { startSec: 0.5, endSec: 4 }],
       ["layer:logo:vertical", "logo", 50, { startSec: 0, endSec: 8 }],
-      ["layer:transition:vertical", "transition", 60, { startSec: 0, endSec: 8 }],
       ["layer:output-treatment:vertical", "output-treatment", 70, { startSec: 0, endSec: 8 }],
     ]);
     expect(available.plan.targets[0]?.visualLayers[0]).toMatchObject({
@@ -2132,17 +2077,8 @@ describe("Clip Composition Plan", () => {
       ["layer:text:hook:horizontal", "text", { x: 0, y: 0, width: 1920, height: 1080 }],
       ["layer:caption:0:0:horizontal", "caption", { x: 0, y: 0, width: 1920, height: 1080 }],
       ["layer:logo:horizontal", "logo", { x: 0, y: 0, width: 1920, height: 1080 }],
-      ["layer:transition:horizontal", "transition", { x: 0, y: 0, width: 1920, height: 1080 }],
       ["layer:output-treatment:horizontal", "output-treatment", { x: 0, y: 0, width: 1920, height: 1080 }],
     ]);
-    expect(available.plan.targets[1]?.visualLayers.at(-2)).toMatchObject({
-      kind: "transition",
-      application: "overlay",
-      motion: {
-        entrance: { range: { startSec: 0, endSec: 0.5 } },
-        exit: { range: { startSec: 7.5, endSec: 8 } },
-      },
-    });
     expect(available.plan.targets[1]?.visualLayers.at(-1)).toMatchObject({
       kind: "output-treatment",
       resolution: "1080p",

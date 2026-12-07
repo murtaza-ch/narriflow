@@ -70,7 +70,6 @@ import {
 } from "./layout-evidence-projection";
 import {
   planMediaMotion,
-  planTransitionMotion,
   type CompositionMotionPlan,
 } from "./motion-plan";
 import {
@@ -300,7 +299,6 @@ export interface CompositionBrollVideoLayer {
   readonly rotationDeg: 0;
   readonly opacity: 1;
   readonly zIndex: number;
-  readonly motion: CompositionMotionPlan | null;
   /** Existing Narriflow behavior keeps dialogue from the source and discards
    * B-roll audio. The plan states that choice so neither adapter decides it. */
   readonly audio: "source";
@@ -319,7 +317,6 @@ export interface CompositionBrollImageLayer {
   readonly rotationDeg: 0;
   readonly opacity: 1;
   readonly zIndex: number;
-  readonly motion: CompositionMotionPlan | null;
 }
 
 export interface CompositionAudiogramLayer {
@@ -513,20 +510,6 @@ export interface CompositionLogoVisualLayer {
   readonly zIndex: 50;
 }
 
-export interface CompositionTransitionVisualLayer {
-  readonly id: string;
-  readonly kind: "transition";
-  readonly activeRange: CompositionActiveRange;
-  readonly destination: CompositionRect;
-  readonly transition: EditorDocument["studioEdits"]["transition"]["type"];
-  readonly application: "overlay" | "source";
-  readonly color: "black" | "white";
-  readonly motion: CompositionMotionPlan;
-  readonly rotationDeg: 0;
-  readonly opacity: 1;
-  readonly zIndex: 60;
-}
-
 /** The one committed Free-plan badge (`assets/watermark-badge.png`). The
  * index never imports the image itself, so this stays safe for the browser
  * and the Worker; each adapter loads the file and checks it against these. */
@@ -594,7 +577,6 @@ export type CompositionVisualLayer =
   | CompositionMotionGraphicVisualLayer
   | CompositionCaptionVisualLayer
   | CompositionLogoVisualLayer
-  | CompositionTransitionVisualLayer
   | CompositionOutputTreatmentVisualLayer;
 
 export interface CompositionScene {
@@ -1203,7 +1185,6 @@ function addBrollLayers(
               rotationDeg: 0,
               opacity: 1,
               zIndex: 20,
-              motion: null,
             }
           : {
               id: `layer:broll:${active.id}:${target.id}`,
@@ -1215,7 +1196,6 @@ function addBrollLayers(
               rotationDeg: 0,
               opacity: 1,
               zIndex: 20,
-              motion: null,
               audio: "source",
             };
       scenes.push({
@@ -1469,43 +1449,14 @@ function addInsertedSceneBlocks(
   };
 }
 
-type MotionProperty = "opacity" | "transform" | "crop" | "clip";
-const MOTION_BOUNDARY_EPSILON_SEC = 0.000_001;
-
-function transitionMotionProperty(
-  type: EditorDocument["studioEdits"]["transition"]["type"],
-): MotionProperty | null {
-  if (type === "none") return null;
-  if (
-    type === "fade" ||
-    type === "fade-black" ||
-    type === "dip-white"
-  ) {
-    return "opacity";
-  }
-  if (type.startsWith("wipe-")) return "clip";
-  return "transform";
-}
-
-function mediaMotionProperty(family: string): MotionProperty | null {
-  if (family === "none") return null;
-  if (family === "fade") return "opacity";
-  if (family.startsWith("ken-burns-")) return "crop";
-  return "transform";
-}
-
-function applyTargetMediaMotion(input: {
-  readonly target: CompositionTargetPlan;
-  readonly document: EditorDocument;
-}): {
-  readonly target: CompositionTargetPlan;
-  readonly notices: readonly CompositionNotice[];
-} {
-  const transitionProperty = transitionMotionProperty(
-    input.document.studioEdits.transition.type,
-  );
+/** Gives every inserted Scene Block layer the entrance and exit its block chose, and makes each B-roll
+ * layer one span across the slices a Scene Block cut it into. */
+function applyTargetSceneMotion(
+  target: CompositionTargetPlan,
+  sceneBlocks: readonly SceneBlock[],
+): CompositionTargetPlan {
   const brollRanges = new Map<string, CompositionActiveRange>();
-  for (const scene of input.target.scenes) {
+  for (const scene of target.scenes) {
     for (const layer of scene.layers) {
       if (layer.kind !== "broll-video" && layer.kind !== "broll-image") continue;
       const current = brollRanges.get(layer.id);
@@ -1515,117 +1466,29 @@ function applyTargetMediaMotion(input: {
       });
     }
   }
-  const notices: CompositionNotice[] = [];
-  const noticeKeys = new Set<string>();
-  const scenes = input.target.scenes.map((scene) => ({
-    ...scene,
-    layers: scene.layers.map((layer): CompositionLayer => {
-      if (layer.kind === "inserted-scene") {
-        const block = input.document.sceneBlocks.find(
-          (candidate) => candidate.id === layer.sceneBlockId,
-        );
-        if (!block) return layer;
-        const override = input.document.mediaMotions.find(
-          (candidate) =>
-            candidate.enabled &&
-            candidate.target.kind === "scene_block" &&
-            candidate.target.sceneBlockId === block.id,
-        );
-        const settings = override ?? block.motion;
-        const activeRange = override
-          ? {
-              startSec: Math.max(scene.startSec, override.startSec),
-              endSec: Math.min(scene.endSec, override.endSec),
-            }
-          : { startSec: scene.startSec, endSec: scene.endSec };
-        if (activeRange.endSec <= activeRange.startSec) {
-          return { ...layer, motion: null };
+  return {
+    ...target,
+    scenes: target.scenes.map((scene) => ({
+      ...scene,
+      layers: scene.layers.map((layer): CompositionLayer => {
+        if (layer.kind === "inserted-scene") {
+          const block = sceneBlocks.find((candidate) => candidate.id === layer.sceneBlockId);
+          if (!block) return layer;
+          const { entrance, exit, durationSec } = block.motion;
+          const activeRange = { startSec: scene.startSec, endSec: scene.endSec };
+          return {
+            ...layer,
+            motion:
+              entrance === "none" && exit === "none"
+                ? null
+                : planMediaMotion({ entrance, exit, durationSec, activeRange, canvas: target.canvas }),
+          };
         }
-        let entrance = settings.entrance;
-        let exit = settings.exit;
-        if (
-          transitionProperty &&
-          Math.abs(activeRange.startSec) <= MOTION_BOUNDARY_EPSILON_SEC &&
-          mediaMotionProperty(entrance) === transitionProperty
-        ) {
-          entrance = "none";
-          const key = `entrance:${input.target.id}:${block.id}`;
-          if (!noticeKeys.has(key)) {
-            noticeKeys.add(key);
-            notices.push({
-              code: "scene_motion_entrance_suppressed_by_transition",
-              fidelity: "degraded",
-              targetId: input.target.id,
-              sceneId: block.id,
-              userActionPossible: true,
-            });
-          }
-        }
-        if (
-          transitionProperty &&
-          Math.abs(activeRange.endSec - input.target.scenes.at(-1)!.endSec) <=
-            MOTION_BOUNDARY_EPSILON_SEC &&
-          mediaMotionProperty(exit) === transitionProperty
-        ) {
-          exit = "none";
-          const key = `exit:${input.target.id}:${block.id}`;
-          if (!noticeKeys.has(key)) {
-            noticeKeys.add(key);
-            notices.push({
-              code: "scene_motion_exit_suppressed_by_transition",
-              fidelity: "degraded",
-              targetId: input.target.id,
-              sceneId: block.id,
-              userActionPossible: true,
-            });
-          }
-        }
-        const motion =
-          entrance === "none" && exit === "none"
-            ? null
-            : planMediaMotion({
-                entrance,
-                exit,
-                durationSec: settings.durationSec,
-                activeRange,
-                canvas: input.target.canvas,
-              });
-        return { ...layer, motion };
-      }
-      if (layer.kind !== "broll-video" && layer.kind !== "broll-image") {
-        return layer;
-      }
-      const settings = input.document.mediaMotions.find(
-        (candidate) => candidate.enabled && candidate.target.kind === "broll",
-      );
-      const plannedRange = brollRanges.get(layer.id);
-      if (!settings || !plannedRange) {
-        return { ...layer, activeRange: plannedRange ?? layer.activeRange, motion: null };
-      }
-      const activeRange = {
-        startSec: Math.max(plannedRange.startSec, settings.startSec),
-        endSec: Math.min(plannedRange.endSec, settings.endSec),
-      };
-      if (activeRange.endSec <= activeRange.startSec) {
-        return { ...layer, activeRange: plannedRange, motion: null };
-      }
-      return {
-        ...layer,
-        activeRange: plannedRange,
-        motion:
-          settings.entrance === "none" && settings.exit === "none"
-            ? null
-            : planMediaMotion({
-                entrance: settings.entrance,
-                exit: settings.exit,
-                durationSec: settings.durationSec,
-                activeRange,
-                canvas: input.target.canvas,
-              }),
-      };
-    }),
-  }));
-  return { target: { ...input.target, scenes }, notices };
+        if (layer.kind !== "broll-video" && layer.kind !== "broll-image") return layer;
+        return { ...layer, activeRange: brollRanges.get(layer.id) ?? layer.activeRange };
+      }),
+    })),
+  };
 }
 
 function insertedBaseAnchors(blocks: readonly SceneBlock[]) {
@@ -1697,26 +1560,6 @@ function retimeVisualLayersForInsertedScenes(
   const retimed = layers.flatMap((layer): CompositionVisualLayer[] => {
     if (layer.kind === "logo" || layer.kind === "output-treatment") {
       return [{ ...layer, activeRange: { startSec: 0, endSec: totalDurationSec } }];
-    }
-    if (layer.kind === "transition") {
-      const durationSec = layer.motion.entrance
-        ? layer.motion.entrance.range.endSec - layer.motion.entrance.range.startSec
-        : layer.motion.exit
-          ? layer.motion.exit.range.endSec - layer.motion.exit.range.startSec
-          : 0;
-      return [{
-        ...layer,
-        activeRange: { startSec: 0, endSec: totalDurationSec },
-        motion: planTransitionMotion({
-          type: layer.transition,
-          durationSec,
-          activeRange: { startSec: 0, endSec: totalDurationSec },
-          canvas: {
-            width: layer.destination.width,
-            height: layer.destination.height,
-          },
-        }),
-      }];
     }
     if (layer.kind === "motion_graphic") {
       // One span from its first output slice to its last: a graphic is built once and cut at the scenes it spans.
@@ -3398,36 +3241,6 @@ function visualLayersForTarget(input: {
     });
   }
 
-  const transition = document.studioEdits.transition;
-  if (transition.type !== "none") {
-    const transitionDuration = Math.min(transition.durationSec, duration / 2);
-    if (transitionDuration > 0) {
-      visualLayers.push({
-        id: `layer:transition:${target.id}`,
-        kind: "transition",
-        activeRange: { startSec: 0, endSec: duration },
-        destination,
-        transition: transition.type,
-        application:
-          transition.type === "fade" ||
-          transition.type === "fade-black" ||
-          transition.type === "dip-white"
-            ? "overlay"
-            : "source",
-        color: transition.type === "dip-white" ? "white" : "black",
-        motion: planTransitionMotion({
-          type: transition.type,
-          durationSec: transitionDuration,
-          activeRange: { startSec: 0, endSec: duration },
-          canvas: { width: target.width, height: target.height },
-        }),
-        rotationDeg: 0,
-        opacity: 1,
-        zIndex: 60,
-      });
-    }
-  }
-
   if (target.outputTreatment) {
     const outputPx = compositionOutputSize(
       { width: target.width, height: target.height },
@@ -3578,7 +3391,6 @@ export function planClipComposition(
         captionPreset: input.document.captionPreset,
         transcriptSlice: input.document.transcriptSlice,
         textLayers: input.document.studioEdits.textLayers,
-        transition: input.document.studioEdits.transition,
         ...(input.document.studioEdits.motionGraphics.length > 0
           ? { motionGraphics: input.document.studioEdits.motionGraphics }
           : {}),
@@ -3730,7 +3542,6 @@ export function planClipComposition(
 
   const totalEditedDurationSec = editedTimeMap.editedDurationSec +
     input.document.sceneBlocks.reduce((total, block) => total + block.durationSec, 0);
-  const mediaMotionNotices: CompositionNotice[] = [];
   const targets = baseTargets.map((baseTarget) => {
     const targetInput = input.targets.find(
       (candidate) => candidate.id === baseTarget.id,
@@ -3760,14 +3571,8 @@ export function planClipComposition(
       visualLayers,
       captionHiddenRanges,
     } satisfies CompositionTargetPlan;
-    const planned = applyTargetMediaMotion({
-      target,
-      document: input.document,
-    });
-    mediaMotionNotices.push(...planned.notices);
-    return planned.target;
+    return applyTargetSceneMotion(target, input.document.sceneBlocks);
   });
-  notices.push(...mediaMotionNotices);
 
   for (const scene of input.document.sceneBlocks) {
     if (scene.content.kind === "image" || scene.content.kind === "video") {

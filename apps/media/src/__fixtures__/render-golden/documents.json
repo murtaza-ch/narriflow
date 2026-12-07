@@ -145,8 +145,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "solo"
     },
@@ -294,8 +293,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "two-speakers"
     },
@@ -443,8 +441,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "three-speakers"
     },
@@ -592,8 +589,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "four-speakers"
     },
@@ -741,8 +737,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "screen-facecam"
     },
@@ -890,8 +885,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "gameplay-facecam"
     },
@@ -1033,8 +1027,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "solo"
     },
@@ -1168,8 +1161,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "cjk-dense-captions": {
@@ -1908,8 +1900,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "logo-broll-music-sfx-censor": {
@@ -2082,8 +2073,7 @@
             },
             "captionMaskPolicy": null
           }
-        ],
-        "mediaMotions": []
+        ]
       },
       "assets": {
         "logo": {
@@ -2343,8 +2333,7 @@
             "templateSnapshot": null
           }
         ],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "assets": {
         "visualAssets": {
@@ -2460,8 +2449,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "treatments-720p-watermark-1080p": {
@@ -2619,8 +2607,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "image-background-fit": {
@@ -2774,8 +2761,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "assets": {
         "background": {
@@ -2919,8 +2905,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "mono-44k": {
@@ -3058,8 +3043,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "silent-video": {
@@ -3197,8 +3181,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "ntsc-24000-1001": {
@@ -3336,8 +3319,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "ntsc-30000-1001": {
@@ -3475,11 +3457,10 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
-    "text-layers-transition": {
+    "text-layers": {
       "class": "normal",
       "targets": [
         {
@@ -3487,7 +3468,7 @@
           "aspectRatio": "9:16"
         }
       ],
-      "description": "Studio text layers and a fade transition over a centered crop",
+      "description": "Studio text layers over a centered crop",
       "source": "talk-720p",
       "document": {
         "version": 1,
@@ -3582,10 +3563,6 @@
           }
         ],
         "studioEdits": {
-          "transition": {
-            "type": "fade",
-            "durationSec": 0.4
-          },
           "textLayers": [
             {
               "id": "title",
@@ -3646,8 +3623,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "speed-playback-rate-ui-only": {
@@ -3794,8 +3770,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "evidence": "solo",
       "viewState": {
@@ -3938,8 +3913,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "quadrants"
@@ -4083,8 +4057,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "quadrants"
@@ -4228,8 +4201,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "quadrants"
@@ -4373,8 +4345,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "quadrants"
@@ -4518,8 +4489,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "quadrants"
@@ -4663,8 +4633,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "circle"
@@ -4805,8 +4774,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "audio-late-start": {
@@ -4944,8 +4912,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "sync"
@@ -5086,8 +5053,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "probes": [
         "sync"
@@ -5269,8 +5235,7 @@
             "templateSnapshot": null
           }
         ],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "assets": {
         "music": {
@@ -5430,8 +5395,7 @@
             "templateSnapshot": null
           }
         ],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "hdr-pq": {
@@ -5533,8 +5497,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "assets": {
         "logo": {
@@ -5644,8 +5607,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "assets": {
         "logo": {
@@ -5817,8 +5779,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "assets": {
         "music": {
@@ -5980,8 +5941,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "missing-glyph": {
@@ -6066,8 +6026,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "seek-past-source-end": {
@@ -6169,8 +6128,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       }
     },
     "http-interrupted-read": {
@@ -6308,8 +6266,7 @@
         "brollUrl": null,
         "deletedRanges": [],
         "sceneBlocks": [],
-        "censorSegments": [],
-        "mediaMotions": []
+        "censorSegments": []
       },
       "transport": {
         "kind": "http",

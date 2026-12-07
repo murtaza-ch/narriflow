@@ -1,5 +1,4 @@
-import { CLIP_TRANSITION_TYPES } from "@narriflow/validators";
-import type { MediaMotion, SceneMotion } from "@narriflow/validators";
+import type { SceneMotion } from "@narriflow/validators";
 
 export const MOTION_TARGET_FIXTURES = [
   { id: "vertical", width: 1080, height: 1920 },
@@ -29,17 +28,8 @@ const exits: readonly SceneMotion["exit"][] = [
   "ken-burns-out",
 ];
 
-/** Shared deterministic cases consumed by planner, browser, and FFmpeg tests. */
+/** Shared deterministic Scene Block motion cases consumed by planner, browser, and FFmpeg tests. */
 export const MOTION_ADAPTER_FIXTURES = {
-  transitions: CLIP_TRANSITION_TYPES.map((type, index) => ({
-    id: `transition:${type}`,
-    type,
-    durationSec: 0.4,
-    activeRange: index % 2 === 0
-      ? { startSec: 0, endSec: 0.3 }
-      : { startSec: 0, endSec: 3 },
-    target: MOTION_TARGET_FIXTURES[index % MOTION_TARGET_FIXTURES.length]!,
-  })),
   media: [
     ...entrances.map((entrance, index) => ({
       id: `entrance:${entrance}`,
@@ -47,7 +37,6 @@ export const MOTION_ADAPTER_FIXTURES = {
       exit: "none" as const,
       durationSec: 0.5,
       activeRange: index === 0 ? { startSec: 1, endSec: 1.2 } : { startSec: 1, endSec: 4 },
-      targetKind: index % 2 === 0 ? "broll" as const : "scene_block" as const,
       target: MOTION_TARGET_FIXTURES[index % MOTION_TARGET_FIXTURES.length]!,
     })),
     ...exits.map((exit, index) => ({
@@ -56,16 +45,14 @@ export const MOTION_ADAPTER_FIXTURES = {
       exit,
       durationSec: 0.5,
       activeRange: index === 0 ? { startSec: 2, endSec: 2.2 } : { startSec: 2, endSec: 5 },
-      targetKind: index % 2 === 0 ? "scene_block" as const : "broll" as const,
       target: MOTION_TARGET_FIXTURES[index % MOTION_TARGET_FIXTURES.length]!,
     })),
   ] satisfies ReadonlyArray<{
     id: string;
-    entrance: MediaMotion["entrance"];
-    exit: MediaMotion["exit"];
+    entrance: SceneMotion["entrance"];
+    exit: SceneMotion["exit"];
     durationSec: number;
     activeRange: { startSec: number; endSec: number };
-    targetKind: "broll" | "scene_block";
     target: { id: string; width: number; height: number };
   }>,
 } as const;

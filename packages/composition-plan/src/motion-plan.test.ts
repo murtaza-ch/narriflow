@@ -1,18 +1,15 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  planMediaMotion,
-  planTransitionMotion,
-  sampleCompositionMotion,
-} from "./motion-plan";
+import { planMediaMotion, sampleCompositionMotion } from "./motion-plan";
 import { MOTION_ADAPTER_FIXTURES } from "./motion-plan.fixtures";
 
 const canvas = { width: 1080, height: 1920 };
 
 describe("canonical composition motion", () => {
-  test("clamps transition windows and samples exact boundary geometry", () => {
-    const motion = planTransitionMotion({
-      type: "slide-left",
+  test("clamps a Scene Block motion window and samples exact boundary geometry", () => {
+    const motion = planMediaMotion({
+      entrance: "pan-left",
+      exit: "pan-right",
       durationSec: 0.4,
       activeRange: { startSec: 2, endSec: 2.3 },
       canvas,
@@ -21,13 +18,10 @@ describe("canonical composition motion", () => {
     expect(motion.entrance?.range).toEqual({ startSec: 2, endSec: 2.15 });
     expect(motion.exit?.range).toEqual({ startSec: 2.15, endSec: 2.3 });
     expect(sampleCompositionMotion(motion, 2)).toMatchObject({
-      transform: { translateX: 1080, translateY: 0, scale: 1 },
+      transform: { translateX: 86, translateY: 0, scale: 1.08 },
     });
     expect(sampleCompositionMotion(motion, 2.15)).toMatchObject({
       transform: { translateX: 0, translateY: 0, scale: 1 },
-    });
-    expect(sampleCompositionMotion(motion, 2.3)).toMatchObject({
-      transform: { translateX: -1080, translateY: 0, scale: 1 },
     });
   });
 

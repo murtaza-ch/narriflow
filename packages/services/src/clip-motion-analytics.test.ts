@@ -14,34 +14,29 @@ describe("motion render analytics", () => {
       clipEndSec: 3,
       captionPreset: captionPresetSchema.parse({}),
       transcriptSlice: [],
-      studioEdits: studioEditsSchema.parse({
-        transition: { type: "wipe-left", durationSec: 0.3 },
-      }),
+      studioEdits: studioEditsSchema.parse({}),
       brollUrl: null,
       deletedRanges: [],
-      mediaMotions: [{
+      sceneBlocks: [{
         schemaVersion: 1,
         id: "50000000-0000-4000-8000-000000000001",
-        target: { kind: "broll" },
-        startSec: 0,
-        endSec: 3,
-        entrance: "pan-left",
-        exit: "ken-burns-out",
-        durationSec: 0.8,
-        enabled: true,
+        anchorSec: 1,
+        durationSec: 1,
+        content: { kind: "color", color: "#112233" },
+        motion: { entrance: "pan-left", exit: "ken-burns-out", durationSec: 0.8 },
+        templateSnapshot: null,
       }],
     });
 
     expect(motionRenderAnalyticsMetadata(document, {
       applyScope: "selected",
-      fallbackCodes: ["scene_motion_entrance_suppressed_by_transition"],
       renderOutcome: "failed",
     })).toEqual({
-      motionFamily: ["media:ken-burns-out", "media:pan-left", "transition:wipe-left"],
+      motionFamily: ["scene:ken-burns-out", "scene:pan-left"],
       durationBucket: "long",
-      targetCount: 2,
+      targetCount: 1,
       applyScope: "selected",
-      fallbackCode: ["scene_motion_entrance_suppressed_by_transition"],
+      fallbackCode: ["none"],
       renderOutcome: "failed",
     });
   });

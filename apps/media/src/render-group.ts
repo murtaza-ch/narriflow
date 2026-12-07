@@ -44,7 +44,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     wholeSource: input.edit.wholeSource, previewStorageKey: null,
     editorDocumentVersion: doc.version, startSec: doc.clipStartSec, endSec: doc.clipEndSec, captionPreset: doc.captionPreset,
     transcriptSlice: doc.transcriptSlice, studioEdits: doc.studioEdits, brollUrl: doc.brollUrl, deletedRanges: doc.deletedRanges,
-    sceneBlocks: doc.sceneBlocks, censorSegments: doc.censorSegments, mediaMotions: doc.mediaMotions,
+    sceneBlocks: doc.sceneBlocks, censorSegments: doc.censorSegments,
     ...(doc.emphasisWords ? { emphasisWords: doc.emphasisWords } : {}),
     layoutEvidence: input.prepared.layout };
   const frozen = { sourceStorageKey: source.storageKey, sourceSizeBytes: source.byteLength, sourceDurationSeconds: input.preparation.sourceProbe.durationSec,
@@ -74,7 +74,7 @@ export async function renderGroup(options: { input: RenderExecutionInput; attemp
     } },
     assets: { loadSceneSources: async query => {
       if (query.workspaceId !== input.workspace.id) return lost();
-      return { visuals: input.assets.visuals.filter(asset => query.visualIds.includes(asset.id)).map(asset => ({ id: asset.id, kind: asset.kind, fingerprint: asset.fingerprint, storageKey: asset.object.storageKey })),
+      return { visuals: input.assets.visuals.filter(asset => query.visualIds.includes(asset.id)).map(asset => ({ id: asset.id, kind: asset.kind, fingerprint: asset.fingerprint, storageKey: asset.object.storageKey, width: asset.width, height: asset.height, durationSec: asset.durationSec, contentType: asset.contentType })),
         fonts: input.assets.fonts.filter(asset => query.fontIds.includes(asset.id)).map(asset => ({ id: asset.id, family: asset.family, fingerprint: asset.fingerprint, storageKey: asset.object.storageKey, format: asset.format })) };
     } },
     storage: { deleteObject: async () => { throw new Error("render_cleanup_owned_by_api"); },

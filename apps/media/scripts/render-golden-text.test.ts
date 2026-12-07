@@ -10,12 +10,12 @@ import { loadInputs, writeGoldenTextScript } from "./render-golden";
 
 /**
  * The golden runner writes a target's Text Layer script as the render attempt does. Fast: it plans the
- * committed `text-layers-transition` document on a synthetic 720p source and compiles its visual layers;
+ * committed `text-layers` document on a synthetic 720p source and compiles its visual layers;
  * nothing is rendered (the golden suite itself renders and is not run here).
  */
 describe("golden runner Text Layers", () => {
-  test("text-layers-transition gets its text script, and its visual layers compile with it", async () => {
-    const definition = loadInputs().cases["text-layers-transition"]!;
+  test("text-layers gets its text script, and its visual layers compile with it", async () => {
+    const definition = loadInputs().cases["text-layers"]!;
     const planned = planClipComposition({
       document: editorDocumentSchema.parse(structuredClone(definition.document)),
       source: { identity: "golden:talk-720p", kind: "video", width: 1280, height: 720, hasAudio: true },

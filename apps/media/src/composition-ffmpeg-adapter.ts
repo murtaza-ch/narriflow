@@ -467,7 +467,6 @@ function compositionMotionFilters(input: {
 	height: number;
 	backgroundColor: string;
 	timeOffsetSec?: number;
-	alpha?: boolean;
 }) {
 	if (!input.motion) return "";
 	assertCompositionMotion(input.motion, {
@@ -493,7 +492,6 @@ function compositionMotionFilters(input: {
 			read,
 		});
 	const filters: string[] = [];
-	const alpha = input.alpha ? ":alpha=1" : "";
 	const backgroundColor = input.backgroundColor.startsWith("#")
 		? `0x${input.backgroundColor.slice(1)}`
 		: input.backgroundColor;
@@ -501,7 +499,7 @@ function compositionMotionFilters(input: {
 		if (!window || window.from.opacity === window.to.opacity) continue;
 		const type = window.from.opacity < window.to.opacity ? "in" : "out";
 		filters.push(
-			`fade=t=${type}:st=${(window.range.startSec - offset).toFixed(3)}:d=${(window.range.endSec - window.range.startSec).toFixed(3)}${alpha}`,
+			`fade=t=${type}:st=${(window.range.startSec - offset).toFixed(3)}:d=${(window.range.endSec - window.range.startSec).toFixed(3)}`,
 		);
 	}
 	const cropChanged = states.some(
@@ -530,23 +528,11 @@ function compositionMotionFilters(input: {
 		const scale = expr(transform.scale, (state) => state.transform.scale);
 		const x = expr(transform.translateX, (state) => state.transform.translateX);
 		const y = expr(transform.translateY, (state) => state.transform.translateY);
-		const largeTranslation = states.some(
-			(state) =>
-				Math.abs(state.transform.translateX) >= input.width / 2 ||
-				Math.abs(state.transform.translateY) >= input.height / 2,
+		filters.push(
+			`scale=w='max(2,round(iw*(${scale})/2)*2)':h='max(2,round(ih*(${scale})/2)*2)':eval=frame`,
+			`crop=w='min(iw,${input.width})':h='min(ih,${input.height})':x='max(0,(iw-${input.width})/2-(${x}))':y='max(0,(ih-${input.height})/2-(${y}))'`,
+			`pad=${input.width}:${input.height}:(ow-iw)/2:(oh-ih)/2:color=${backgroundColor}`,
 		);
-		if (largeTranslation) {
-			filters.push(
-				`pad=${input.width * 3}:${input.height * 3}:${input.width}:${input.height}:color=${input.alpha ? "black@0" : backgroundColor}`,
-				`crop=${input.width}:${input.height}:x='${input.width}-(${x})':y='${input.height}-(${y})'`,
-			);
-		} else {
-			filters.push(
-				`scale=w='max(2,round(iw*(${scale})/2)*2)':h='max(2,round(ih*(${scale})/2)*2)':eval=frame`,
-				`crop=w='min(iw,${input.width})':h='min(ih,${input.height})':x='max(0,(iw-${input.width})/2-(${x}))':y='max(0,(ih-${input.height})/2-(${y}))'`,
-				`pad=${input.width}:${input.height}:(ow-iw)/2:(oh-ih)/2:color=${input.alpha ? "black@0" : backgroundColor}`,
-			);
-		}
 	}
 	const clipChanged = states.some(
 		(state) =>
@@ -559,7 +545,7 @@ function compositionMotionFilters(input: {
 		const clipY = expr(clip.y, (state) => state.clip.y);
 		const clipWidth = expr(clip.width, (state) => state.clip.width);
 		const clipHeight = expr(clip.height, (state) => state.clip.height);
-		const color = input.alpha ? "black@0" : backgroundColor;
+		const color = backgroundColor;
 		filters.push(
 			`drawbox=x=0:y=0:w='max(0,${clipX})':h=${input.height}:color=${color}:t=fill`,
 			`drawbox=x='min(${input.width},(${clipX})+(${clipWidth}))':y=0:w='max(0,${input.width}-((${clipX})+(${clipWidth})))':h=${input.height}:color=${color}:t=fill`,
@@ -708,9 +694,6 @@ export function compileCompositionPlanVisualLayers(input: {
 		) {
 			throw new Error("invalid_clip_composition_visual_layers");
 		}
-		if (layer.kind === "transition") {
-			assertCompositionMotion(layer.motion, target.canvas);
-		}
 		previousZIndex = layer.zIndex;
 	}
 
@@ -778,32 +761,6 @@ export function compileCompositionPlanVisualLayers(input: {
 						sourceRef: layer.sourceRef,
 						inputIndex: input.logoInputIndex,
 					},
-				};
-			});
-		} else if (layer.kind === "transition") {
-			stages.push((source, output) => {
-				if (layer.application === "overlay") {
-					const fadeIn = layer.motion.entrance;
-					const fadeOut = layer.motion.exit;
-					if (!fadeIn || !fadeOut) {
-						throw new Error("invalid_composition_motion_plan");
-					}
-					return {
-						parts: [
-							`${source}fade=t=in:st=${fadeIn.range.startSec.toFixed(3)}:d=${(fadeIn.range.endSec - fadeIn.range.startSec).toFixed(3)}:color=${layer.color},` +
-								`fade=t=out:st=${fadeOut.range.startSec.toFixed(3)}:d=${(fadeOut.range.endSec - fadeOut.range.startSec).toFixed(3)}:color=${layer.color}${output}`,
-						],
-					};
-				}
-				const motion = compositionMotionFilters({
-					motion: layer.motion,
-					width: target.canvas.width,
-					height: target.canvas.height,
-					backgroundColor: layer.color,
-				});
-				const motionChain = motion.startsWith(",") ? motion.slice(1) : motion;
-				return {
-					parts: [`${source}${motionChain || "null"}${output}`],
 				};
 			});
 		} else if (layer.kind === "output-treatment") {
@@ -908,7 +865,6 @@ function plannedCompositionBrollPlacements(
 	endSec: number;
 	audio: "source";
 	kind: "image" | "video";
-	motion: CompositionMotionPlan | null;
 	visibleRanges: Array<{ startSec: number; endSec: number }>;
 }> {
 	if (plan.version !== CLIP_COMPOSITION_PLAN_VERSION) {
@@ -1028,7 +984,6 @@ function plannedCompositionBrollPlacements(
 					layer.kind === "broll-image"
 						? ("image" as const)
 						: ("video" as const),
-				motion: layer.motion,
 				visibleRanges,
 			};
 		})
@@ -1653,7 +1608,6 @@ export function compileCompositionPlanVideo(input: {
 		startSec: number;
 		endSec: number;
 		kind: "image" | "video";
-		motion: CompositionMotionPlan | null;
 	}>;
 	sceneInputs: Array<{
 		sourceRef: string;
@@ -1732,7 +1686,6 @@ export function compileCompositionPlanVideo(input: {
 			startSec: placement.startSec,
 			endSec: placement.endSec,
 			kind: placement.kind,
-			motion: placement.motion,
 		};
 	});
 	const baseOutputLabel =
@@ -1761,14 +1714,6 @@ export function compileCompositionPlanVideo(input: {
 				`[${asset.inputIndex}:v]${hdr ? `${hdrToSdrChain(hdr)},` : ""}scale=${plannedTarget.canvas.width}:${plannedTarget.canvas.height}:` +
 					`force_original_aspect_ratio=increase,crop=${plannedTarget.canvas.width}:` +
 					`${plannedTarget.canvas.height},format=rgba` +
-					compositionMotionFilters({
-						motion: asset.motion,
-						width: plannedTarget.canvas.width,
-						height: plannedTarget.canvas.height,
-						backgroundColor: "#000000",
-						timeOffsetSec: asset.startSec,
-						alpha: true,
-					}) +
 					`,setpts=PTS-STARTPTS+${asset.startSec}/TB${layer}`,
 				`${current}${layer}overlay=0:0:enable='${visible}'` +
 					`${index === brollInputs.length - 1 ? trailingSuffix : ""}${next}`,

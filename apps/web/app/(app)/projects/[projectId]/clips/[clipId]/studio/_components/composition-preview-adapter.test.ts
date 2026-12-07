@@ -1007,7 +1007,6 @@ describe("composition preview adapter", () => {
             { id: "early", text: "Early", startSec: 0, endSec: 2 },
             { id: "late", text: "Late", startSec: 2, endSec: 6 },
           ],
-          transition: { type: "fade-black", durationSec: 0.5 },
         }),
         brollUrl: null,
         deletedRanges: [],
@@ -1043,7 +1042,6 @@ describe("composition preview adapter", () => {
       "source-video",
       "text",
       "logo",
-      "transition",
       "output-treatment",
     ]);
     expect(adoptCompositionPreview(result.plan, "9:16", 2).layers.filter(

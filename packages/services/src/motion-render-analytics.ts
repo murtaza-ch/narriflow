@@ -1,7 +1,7 @@
 import type { EditorDocument } from "@narriflow/validators";
 
 export function motionRenderAnalyticsMetadata(
-  document: Pick<EditorDocument, "studioEdits" | "sceneBlocks" | "mediaMotions">,
+  document: Pick<EditorDocument, "sceneBlocks">,
   options: {
     applyScope: "clip" | "selected";
     fallbackCodes?: readonly string[];
@@ -11,32 +11,15 @@ export function motionRenderAnalyticsMetadata(
   const families = new Set<string>();
   const durations: number[] = [];
   let targetCount = 0;
-  if (document.studioEdits.transition.type !== "none") {
-    families.add(`transition:${document.studioEdits.transition.type}`);
-    durations.push(document.studioEdits.transition.durationSec);
-    targetCount += 1;
-  }
   for (const scene of document.sceneBlocks) {
     const active = [scene.motion.entrance, scene.motion.exit].filter(
       (family) => family !== "none",
     );
     if (active.length === 0) continue;
     active.forEach((family) => {
-      families.add(`media:${family}`);
+      families.add(`scene:${family}`);
     });
     durations.push(scene.motion.durationSec);
-    targetCount += 1;
-  }
-  for (const motion of document.mediaMotions) {
-    if (!motion.enabled) continue;
-    const active = [motion.entrance, motion.exit].filter(
-      (family) => family !== "none",
-    );
-    if (active.length === 0) continue;
-    active.forEach((family) => {
-      families.add(`media:${family}`);
-    });
-    durations.push(motion.durationSec);
     targetCount += 1;
   }
   const longestDuration = Math.max(0, ...durations);

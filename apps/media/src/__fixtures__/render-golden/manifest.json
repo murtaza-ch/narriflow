@@ -1242,7 +1242,7 @@
       "silent-video",
       "ntsc-24000-1001",
       "ntsc-30000-1001",
-      "text-layers-transition",
+      "text-layers",
       "speed-playback-rate-ui-only"
     ],
     "known-defects": [
