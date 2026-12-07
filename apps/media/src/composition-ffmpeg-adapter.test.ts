@@ -2472,12 +2472,10 @@ describe("composition FFmpeg adapter", () => {
 			expect(graph).toContain("force_original_aspect_ratio=increase,crop=");
 			expect(graph).toContain("scale=w='max(2,round(iw*");
 			expect(graph).toContain("1.080000+-0.080000");
-			expect(graph).toContain(
-				`pad=${target.canvas.width}:${target.canvas.height}:(ow-iw)/2:(oh-ih)/2`,
-			);
-			expect(graph).toContain(
-				`crop=w='min(iw,${target.canvas.width})':h='min(ih,${target.canvas.height})'`,
-			);
+			// The motion transform spells every size out: `crop` and `pad` fix `iw` at configure time, `scale eval=frame` does not.
+			expect(graph).toMatch(/,pad=\d+:\d+:\d+:\d+:color=0x[0-9a-fA-F]{6},scale=w='max\(2,round\(\d+\*/);
+			expect(graph).toContain(`,crop=${target.canvas.width}:${target.canvas.height}:x='(max(2,round(`);
+			expect(graph).not.toContain("crop=w='min(iw,");
 			expect(graph).toContain("concat=n=5:v=1:a=0");
 
 			const audio = compileCompositionPlanSceneAudio({

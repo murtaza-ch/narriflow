@@ -52,6 +52,7 @@ import {
 	type MediaOverlayFile,
 	type ReportedMediaOverlayInput,
 } from "./media-overlay-stage";
+import { assertPictureEffectLayer, pictureEffectStageParts } from "./picture-effect-stage";
 import { verifiedWatermarkArtPath } from "./watermark-art";
 
 export function compileOptionalMediaValidationCommand(
@@ -471,7 +472,7 @@ function motionValueExpression(input: {
 	return expression;
 }
 
-function compositionMotionFilters(input: {
+export function compositionMotionFilters(input: {
 	motion: CompositionMotionPlan | null;
 	width: number;
 	height: number;
@@ -538,10 +539,23 @@ function compositionMotionFilters(input: {
 		const scale = expr(transform.scale, (state) => state.transform.scale);
 		const x = expr(transform.translateX, (state) => state.transform.translateX);
 		const y = expr(transform.translateY, (state) => state.transform.translateY);
+		// `crop` and `pad` fix their input size when the graph is configured, and `scale eval=frame` changes it
+		// every frame, so a crop that reads `iw` or a pad that centres on `iw` is wrong from the second frame on.
+		// Every size here is spelled out: the picture is first padded (shrinking scales only) to the size that
+		// holds the smallest scale, scaled by the frame's scale, and a canvas-sized window is cropped from the middle.
+		const smallest = Math.min(1, ...states.map((state) => state.transform.scale));
+		const padWidth = Math.max(input.width, Math.ceil(input.width / smallest / 2) * 2);
+		const padHeight = Math.max(input.height, Math.ceil(input.height / smallest / 2) * 2);
+		const scaledWidth = `max(2,round(${padWidth}*(${scale})/2)*2)`;
+		const scaledHeight = `max(2,round(${padHeight}*(${scale})/2)*2)`;
+		if (padWidth > input.width || padHeight > input.height) {
+			filters.push(
+				`pad=${padWidth}:${padHeight}:${(padWidth - input.width) / 2}:${(padHeight - input.height) / 2}:color=${backgroundColor}`,
+			);
+		}
 		filters.push(
-			`scale=w='max(2,round(iw*(${scale})/2)*2)':h='max(2,round(ih*(${scale})/2)*2)':eval=frame`,
-			`crop=w='min(iw,${input.width})':h='min(ih,${input.height})':x='max(0,(iw-${input.width})/2-(${x}))':y='max(0,(ih-${input.height})/2-(${y}))'`,
-			`pad=${input.width}:${input.height}:(ow-iw)/2:(oh-ih)/2:color=${backgroundColor}`,
+			`scale=w='${scaledWidth}':h='${scaledHeight}':eval=frame`,
+			`crop=${input.width}:${input.height}:x='(${scaledWidth}-${input.width})/2-(${x})':y='(${scaledHeight}-${input.height})/2-(${y})'`,
 		);
 	}
 	const clipChanged = states.some(
@@ -678,6 +692,9 @@ export function compileCompositionPlanVisualLayers(input: {
 	mediaOverlayInputs?: readonly BoundMediaOverlayInput[];
 	/** HDR optional video by asset ref; an HDR overlay video is tone-mapped first. */
 	hdrAssets?: Readonly<Record<string, HdrColor>>;
+	/** The render's output frame rate, the rate the final `-r` uses. The picture-effects stage runs on it (D10);
+	 * required only when the target has a picture layer. */
+	fps?: FrameRate;
 	/** Tests only: another copy of the badge to verify and draw. */
 	watermarkArtPath?: string;
 }): {
@@ -710,6 +727,9 @@ export function compileCompositionPlanVisualLayers(input: {
 			throw new Error("invalid_clip_composition_visual_layers");
 		}
 		previousZIndex = layer.zIndex;
+		if (layer.kind === "picture_effects" || layer.kind === "picture_covers") {
+			assertPictureEffectLayer(layer, target.canvas);
+		}
 	}
 
 	type Stage = (
@@ -725,8 +745,29 @@ export function compileCompositionPlanVisualLayers(input: {
 	let captionsAdded = false;
 	let textAdded = false;
 	let motionAdded = false;
+	// `fps=F` opens the first picture stage; the frame clock survives every stage after it.
+	let pictureClockSet = false;
 	for (const layer of target.visualLayers) {
-		if (layer.kind === "text" && !textAdded) {
+		if (layer.kind === "picture_effects" || layer.kind === "picture_covers") {
+			// Above the composed picture and below Media Overlays, text, graphics, captions and logo (effects, z 26);
+			// above all of them and below the watermark (covers, z 60). D4.
+			const fps = input.fps;
+			if (!fps) throw new Error("clip_composition_picture_effects_fps_missing");
+			const stageClock = !pictureClockSet;
+			pictureClockSet = true;
+			stages.push((source, output, stageIndex) => ({
+				parts: pictureEffectStageParts({
+					layer,
+					canvas: target.canvas,
+					fps,
+					clipEndSec: input.plan.editedDurationSec,
+					source,
+					output,
+					prefix: `composition_picture_${stageIndex}`,
+					stageClock,
+				}),
+			}));
+		} else if (layer.kind === "text" && !textAdded) {
 			// Every Text Layer of the target is in one script, burned at the first one's place (under the captions).
 			textAdded = true;
 			stages.push((source, output) => {
@@ -3231,6 +3272,7 @@ function buildSingleVideoArgs(params: {
 		logoInputIndex,
 		mediaOverlayInputs: mediaOverlays,
 		hdrAssets: params.hdrAssets,
+		fps: renderOutputFrameRate(params.probe),
 	});
 	filterParts.push(...visual.filterParts);
 	if (
@@ -3571,6 +3613,7 @@ function buildBrollVideoArgs(params: {
 		logoInputIndex,
 		mediaOverlayInputs: mediaOverlays,
 		hdrAssets: params.hdrAssets,
+		fps: renderOutputFrameRate(params.probe),
 	});
 	parts.push(...visual.filterParts);
 	if (
@@ -3962,6 +4005,7 @@ function buildAudiogramArgs(params: {
 		logoInputIndex,
 		mediaOverlayInputs: mediaOverlays,
 		hdrAssets: params.hdrAssets,
+		fps: { numerator: AUDIOGRAM_FPS, denominator: 1 },
 	});
 	chain.push(...visual.filterParts);
 	if (

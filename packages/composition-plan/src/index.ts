@@ -13,3 +13,4 @@ export * from "./picture-effects";
 export * from "./seams";
 export * from "./picture-effect-plan";
 export * from "./auto-zoom";
+export * from "./picture-effect-timing";
