@@ -882,12 +882,15 @@ export function MenuAction({
   label,
   hint,
   danger,
+  pressed,
   onClick,
 }: {
   icon: React.ReactNode;
   label: string;
   hint?: string;
   danger?: boolean;
+  /** A choice among several (a style): the chosen one takes the accent's tint. */
+  pressed?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -899,8 +902,9 @@ export function MenuAction({
       justify="center"
       gap="1.5"
       borderRadius="8px"
-      bg="studio.subtle"
-      color={danger ? "studio.danger" : "studio.fg"}
+      bg={pressed ? "studio.accentSubtle" : "studio.subtle"}
+      color={danger ? "studio.danger" : pressed ? "studio.accentFg" : "studio.fg"}
+      aria-pressed={pressed}
       fontSize="13px"
       fontWeight="500"
       cursor="pointer"

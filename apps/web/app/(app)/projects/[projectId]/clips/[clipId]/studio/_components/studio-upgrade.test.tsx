@@ -23,13 +23,14 @@ describe("Studio upgrade prompts", () => {
     }
   });
 
-  test("Creator and above have nothing locked", () => {
-    const prompts = studioUpgradePrompts("creator", null);
+  test("Pro and above have nothing locked", () => {
+    const prompts = studioUpgradePrompts("pro", null);
     expect(prompts).toEqual({
       export1080p: null,
       watermark: null,
       motionGraphics: null,
       transitions: null,
+      autoZoom: null,
       scenes: null,
       censoring: null,
       uploads: null,
@@ -55,6 +56,12 @@ describe("Studio upgrade prompts", () => {
     expect(studioUpgradePrompts("free", null).transitions?.headline).toBe("Upgrade to add transitions");
     expect(studioUpgradePrompts("free", null).transitions?.tier).toBe("creator");
     expect(studioUpgradePrompts("creator", null).transitions).toBeNull();
+  });
+
+  test("Creator is asked to upgrade to Pro for Auto zoom, and Pro already has it", () => {
+    expect(studioUpgradePrompts("creator", null).autoZoom).toMatchObject({ tier: "pro", headline: "Upgrade to use Auto zoom" });
+    expect(studioUpgradePrompts("free", null).autoZoom?.tier).toBe("pro");
+    expect(studioUpgradePrompts("pro", null).autoZoom).toBeNull();
   });
 
   test("scenes follow the brand scope requirement, and none means no lock", () => {

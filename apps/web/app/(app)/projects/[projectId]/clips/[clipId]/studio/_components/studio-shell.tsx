@@ -21,7 +21,9 @@ import { useAuth } from "@clerk/nextjs";
 import type { StudioBootstrap } from "@narriflow/api-client/studio";
 import { type CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { layoutTrackEqual, type LayoutTrack } from "./layout/layout-menu-model";
+import { removeAnimationBlock } from "./animation-commands";
 import { removeSelectedTransition, selectionAfterPlanChange } from "./transition-commands";
+import { showTransitionsPanelTab } from "./transitions-panel-tab";
 import { plainDataEqual, useReportedState } from "./reported-state";
 import {
   getEffectiveClipTiming,
@@ -478,6 +480,8 @@ interface StudioState {
   selectedMediaOverlayId: string | null;
   /** The seam (cut) selected on the layout lane, by its Seam Key, or null. Joins the same single-selection rule. */
   selectedSeamSourceMs: number | null;
+  /** The Animation Block selected on the timeline, or null. Joins the same single-selection rule. */
+  selectedAnimationBlockId: string | null;
   segments: readonly TimelineSegment[];
   studioEdits: StudioEdits;
   /** Current B-roll cutaway URL — lives in the editor document (undoable,
@@ -704,6 +708,10 @@ interface StudioFields extends StudioState {
   selectMediaOverlay: (id: string | null) => void;
   /** Selects the seam keyed `sourceMs` (null clears), deselecting everything else. It opens no tool. */
   selectSeam: (sourceMs: number | null) => void;
+  /** Selects one Animation Block (clearing every other selection) and shows the Transitions tool's Animation tab; null clears it. */
+  selectAnimationBlock: (id: string | null) => void;
+  /** Removes the selected Animation Block (Delete, Backspace, the lane's menu). */
+  deleteSelectedAnimationBlock: () => void;
   /** This tab may change the document: it holds the write lease and no draft conflict is open. */
   documentWritable: boolean;
   /** The session's document now (fresher than `editorDocument` between renders). */
@@ -1281,6 +1289,7 @@ export function StudioShell({
   const [selectedMotionGraphicId, setSelectedMotionGraphicId] = useState<string | null>(null);
   const [selectedMediaOverlayId, setSelectedMediaOverlayId] = useState<string | null>(null);
   const [selectedSeamSourceMs, setSelectedSeamSourceMs] = useState<number | null>(null);
+  const [selectedAnimationBlockId, setSelectedAnimationBlockId] = useState<string | null>(null);
   // Choosing a segment is part of the single-selection rule too: a stale Music
   // Block selection would otherwise take the next Delete or split.
   const chooseSegment = useCallback((id: string | null) => {
@@ -1290,6 +1299,7 @@ export function StudioShell({
       setSelectedMotionGraphicId(null);
       setSelectedMediaOverlayId(null);
       setSelectedSeamSourceMs(null);
+      setSelectedAnimationBlockId(null);
     }
   }, []);
   const [exportState, setExportState] = useState<StudioExportState>("idle");
@@ -2195,6 +2205,7 @@ export function StudioShell({
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
     setSelectedSeamSourceMs(null);
+    setSelectedAnimationBlockId(null);
     // `selectedSegmentId` sits outside the caption<->text-layer
     // single-selection invariant these two setters otherwise enforce — left
     // set here, a stale segment selection survives selecting the caption
@@ -2215,6 +2226,7 @@ export function StudioShell({
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
     setSelectedSeamSourceMs(null);
+    setSelectedAnimationBlockId(null);
     setCaptionSelected(false);
     // See selectCaption's comment above — same gap, same fix.
     setSelectedSegmentId(null);
@@ -2248,6 +2260,7 @@ export function StudioShell({
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
     setSelectedSeamSourceMs(null);
+    setSelectedAnimationBlockId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("music");
@@ -2284,6 +2297,7 @@ export function StudioShell({
     setSelectedMusicBlockId(null);
     setSelectedMediaOverlayId(null);
     setSelectedSeamSourceMs(null);
+    setSelectedAnimationBlockId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
     setActiveTool("graphics");
@@ -2325,6 +2339,7 @@ export function StudioShell({
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
     setSelectedSeamSourceMs(null);
+    setSelectedAnimationBlockId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
   }, []);
@@ -2350,6 +2365,7 @@ export function StudioShell({
     setSelectedMusicBlockId(null);
     setSelectedMotionGraphicId(null);
     setSelectedMediaOverlayId(null);
+    setSelectedAnimationBlockId(null);
     setCaptionSelected(false);
     setSelectedSegmentId(null);
   }, []);
@@ -2370,6 +2386,39 @@ export function StudioShell({
     if (edit.ok && edit.transitions !== current) setStudioEdits((prev) => ({ ...prev, transitions: edit.transitions }));
   }, [selectedSeamSourceMs, layoutTrack, getStudioDocument, setStudioEdits]);
   // ─── end Seam selection ───
+
+  // ─── Animation Block selection (transitions T12) ───
+  // Selecting a block clears every other selection (the seam's too) and shows the Transitions tool's Animation tab.
+  const selectAnimationBlock = useCallback((id: string | null) => {
+    setSelectedAnimationBlockId(id);
+    if (!id) return;
+    setSelectedTextLayerId(null);
+    setSelectedMusicBlockId(null);
+    setSelectedMotionGraphicId(null);
+    setSelectedMediaOverlayId(null);
+    setSelectedSeamSourceMs(null);
+    setCaptionSelected(false);
+    setSelectedSegmentId(null);
+    showTransitionsPanelTab("animation");
+    setActiveTool("transitions");
+  }, []);
+  // Undo, a cut that rebases the block away or its removal can take the selected block; a stale id would swallow the next Delete.
+  const animationBlocks = studioEdits.animations.blocks;
+  useEffect(() => {
+    if (selectedAnimationBlockId && !animationBlocks.some((block) => block.id === selectedAnimationBlockId)) {
+      setSelectedAnimationBlockId(null);
+    }
+  }, [animationBlocks, selectedAnimationBlockId]);
+  const deleteSelectedAnimationBlock = useCallback(() => {
+    if (!selectedAnimationBlockId) return;
+    const id = selectedAnimationBlockId;
+    setStudioEdits((prev) => {
+      const blocks = removeAnimationBlock(prev.animations.blocks, id);
+      return blocks === prev.animations.blocks ? prev : { ...prev, animations: { ...prev.animations, blocks } };
+    });
+    setSelectedAnimationBlockId(null);
+  }, [selectedAnimationBlockId, setStudioEdits]);
+  // ─── end Animation Block selection ───
 
   // D / S / Ctrl+B with a Music Block selected cut the block when the playhead
   // sits inside it; anywhere else the shortcut keeps splitting the segment.
@@ -2560,6 +2609,8 @@ export function StudioShell({
           if (!canMutate) break;
           if (selectedSeamSourceMs !== null) {
             deleteSelectedSeam();
+          } else if (selectedAnimationBlockId) {
+            deleteSelectedAnimationBlock();
           } else if (selectedTextLayerId) {
             deleteSelectedTextLayer();
           } else if (selectedMusicBlockId) {
@@ -2610,6 +2661,7 @@ export function StudioShell({
           if (selectedTextLayerId) { deselectTextLayer(); break; }
           if (selectedMusicBlockId) { deselectMusicBlock(); break; }
           if (selectedSeamSourceMs !== null) { setSelectedSeamSourceMs(null); break; }
+          if (selectedAnimationBlockId) { setSelectedAnimationBlockId(null); break; }
           setShowShortcuts(false);
           break;
       }
@@ -2625,7 +2677,7 @@ export function StudioShell({
     };
   }, [seekTo, playbackClock, duration, splitAtPlayhead, splitSelectedMusicBlock, deleteSelectedMusicBlock, selectedMusicBlockId, deselectMusicBlock, deleteSelectedSegment, deleteSelectedTextLayer, handleUndo, handleRedo, captionSelected, deselectCaption, selectedTextLayerId, deselectTextLayer, hasWriteOwnership, sessionDraftConflict,
     selectedMotionGraphicId, deselectMotionGraphic, removeMotionGraphic, getStudioDocument, setStudioEdits, nudgeBurst,
-    selectedMediaOverlayId, selectMediaOverlay, selectedSeamSourceMs, deleteSelectedSeam,
+    selectedMediaOverlayId, selectMediaOverlay, selectedSeamSourceMs, deleteSelectedSeam, selectedAnimationBlockId, deleteSelectedAnimationBlock,
   ]);
 
   // The timeline's thumbnail cache and hidden scrub <video> elements
@@ -2668,7 +2720,7 @@ export function StudioShell({
   const fields: StudioFields = {
     isPlaying, playbackRate, duration, activeTool, showTimeline, timelineSnapping, aspectRatio,
     layoutTrack, showShortcuts, timelineZoom, selectedSegmentId, transcriptSelectionRange,
-    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, selectedMediaOverlayId, selectedSeamSourceMs, segments, studioEdits, brollUrl,
+    captionPreset, captionSelected, selectedTextLayerId, selectedMusicBlockId, selectedMotionGraphicId, selectedMediaOverlayId, selectedSeamSourceMs, selectedAnimationBlockId, segments, studioEdits, brollUrl,
     brollPreviewAsset,
     sceneBlocks: doc.sceneBlocks, visualAssets: studioVisualAssets, brandProfileId, brandAudio, registerVisualAsset, unregisterVisualAsset, sceneFonts, sceneTemplates, sceneWriteCapabilities, generatedImagesCapability, autoCensorPolicy, upgradePrompts,
     saveState: shownSaveState, isDocDirty, exportState, compositionPlanStatus, captionLayers, captionSceneCuts,
@@ -2697,7 +2749,7 @@ export function StudioShell({
     setSelectedSegmentId: chooseSegment, setTranscriptSelectionRange, setCaptionPreset, selectCaption, deselectCaption,
     selectTextLayer, deselectTextLayer, selectMusicBlock, deselectMusicBlock, splitSelectedMusicBlock, deleteSelectedMusicBlock,
     selectMotionGraphic, deselectMotionGraphic, removeMotionGraphic,
-    selectMediaOverlay, selectSeam, documentWritable: hasWriteOwnership && !sessionDraftConflict, getEditorDocument: getStudioDocument, retryMediaAccess,
+    selectMediaOverlay, selectSeam, selectAnimationBlock, deleteSelectedAnimationBlock, documentWritable: hasWriteOwnership && !sessionDraftConflict, getEditorDocument: getStudioDocument, retryMediaAccess,
     setSegments, setStudioEdits, setCaptionEmphasis, setCaptionEmojis, replaceCaptionEmojis, checkpointCloud, deviceDraftDegraded, setBrollUrl, setBrollPreviewAsset, endCoalesce,
     revertDeletedRange,
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,

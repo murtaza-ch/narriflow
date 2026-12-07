@@ -3,8 +3,9 @@ import {
   PICTURE_EFFECT_CONSTANTS,
   PICTURE_EFFECTS_Z_INDEX,
   type PictureEffectFrameRate,
+  planPictureEffectLayers,
 } from "@narriflow/composition-plan";
-import type { TransitionType } from "@narriflow/validators";
+import { ANIMATION_TYPES, type AnimationType, type TransitionType } from "@narriflow/validators";
 import { type CompiledPictureEffects, compilePictureEffects } from "./picture-effects-preview";
 
 /**
@@ -24,12 +25,39 @@ export const TILE_REST_SEC = TILE_WINDOW_SEC * TILE_REST_PROGRESS;
 /** From this time the incoming still shows. */
 export const TILE_CUT_SEC = TILE_WINDOW_SEC * PICTURE_EFFECT_CONSTANTS.cutAt;
 
-const cache = new Map<TransitionType, CompiledPictureEffects>();
+/** What a tile can demo: a Transition, or an Animation (which shows one still, with no cut). */
+export type TileEffect = TransitionType | AnimationType;
 
-/** The compiled demo window of a type, built once. The clip end sits well past the window so it is not a terminal one (D13). */
-export function compiledTilePreview(type: TransitionType): CompiledPictureEffects {
+export const isAnimationEffect = (effect: TileEffect): effect is AnimationType => (ANIMATION_TYPES as readonly string[]).includes(effect);
+
+const cache = new Map<TileEffect, CompiledPictureEffects>();
+
+/** An Animation's demo: the plan's own layer split (pose animations on the footage, cover animations over the frame) over one block. */
+function compiledAnimationPreview(type: AnimationType): CompiledPictureEffects | null {
+  const layers = planPictureEffectLayers({
+    targetId: `tile-${type}`,
+    canvas: { width: 1, height: 1 },
+    seams: [],
+    animations: {
+      autoZoom: { enabled: false, style: "slow-push" },
+      blocks: [{ id: `tile-${type}`, type, startSec: 0, endSec: TILE_WINDOW_SEC, auto: false }],
+    },
+    editedDurationSec: TILE_WINDOW_SEC * 2,
+    sliceForInsertions: (range) => [{ ...range, outputRange: range }],
+  });
+  return compilePictureEffects(layers, TILE_FPS, TILE_WINDOW_SEC * 2);
+}
+
+/** The compiled demo window of an effect, built once. The clip end sits well past the window so it is not a terminal one (D13). */
+export function compiledTilePreview(type: TileEffect): CompiledPictureEffects {
   const cached = cache.get(type);
   if (cached) return cached;
+  if (isAnimationEffect(type)) {
+    const animation = compiledAnimationPreview(type);
+    if (!animation) throw new Error(`No tile preview for ${type}`);
+    cache.set(type, animation);
+    return animation;
+  }
   const layer: CompositionPictureEffectsVisualLayer = {
     id: `tile-${type}`,
     kind: "picture_effects",

@@ -21,6 +21,8 @@ export interface StudioUpgradePrompts {
   motionGraphics: UpgradePrompt | null;
   /** Transitions, animations and Auto transitions (`editor.transitions`). */
   transitions: UpgradePrompt | null;
+  /** Turning Auto zoom on (`editor.autoZoom`). Retyping and removing its blocks need only `transitions`, and off is free. */
+  autoZoom: UpgradePrompt | null;
   scenes: UpgradePrompt | null;
   censoring: UpgradePrompt | null;
   /**
@@ -35,6 +37,7 @@ export const NO_STUDIO_UPGRADE_PROMPTS: StudioUpgradePrompts = {
   watermark: null,
   motionGraphics: null,
   transitions: null,
+  autoZoom: null,
   scenes: null,
   censoring: null,
   uploads: null,
@@ -95,6 +98,7 @@ export function studioUpgradePrompts(
       "editor.transitions",
       "Upgrade to add transitions",
     ),
+    autoZoom: featurePrompt(planFeatureRequirement(tier, "editor.autoZoom"), "editor.autoZoom", "Upgrade to use Auto zoom"),
     scenes: featurePrompt(scenesRequirement, "brand.scenes", "Upgrade to add scenes"),
     censoring: featurePrompt(planFeatureRequirement(tier, "editor.censoring"), "editor.censoring", "Upgrade to apply Auto Censor"),
     uploads: featurePrompt(uploadsRequirement, "brand.customFonts", "Upgrade to add your own uploads"),

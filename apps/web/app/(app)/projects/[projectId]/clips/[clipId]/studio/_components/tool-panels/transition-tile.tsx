@@ -3,10 +3,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Box, chakra, Flex, Text } from "@chakra-ui/react";
 import { Ban } from "lucide-react";
-import type { PricingTier } from "@narriflow/validators";
+import type { AnimationType, PricingTier } from "@narriflow/validators";
 import { PictureEffectCovers, PictureEffectStage, usePictureEffectPainter } from "../picture-effect-painter";
+import { ANIMATION_LABELS } from "../animation-commands";
 import { TRANSITION_LABELS, type TransitionChoice } from "../transition-commands";
-import { compiledTilePreview, TILE_REST_SEC, tileShowsIncoming, tileTimeAt } from "../transition-tile-preview";
+import { compiledTilePreview, isAnimationEffect, TILE_REST_SEC, tileShowsIncoming, tileTimeAt } from "../transition-tile-preview";
 import { StudioLockGem } from "../studio-lock-gem";
 import { SelectedCheck, tileProps } from "./panel-ui";
 
@@ -58,19 +59,27 @@ function useReducedMotion(): boolean {
   return useSyncExternalStore(subscribeReducedMotion, () => window.matchMedia(REDUCED_MOTION).matches, () => false);
 }
 
-export function TransitionTile({
+/** A tile is a Transition (or None), or an Animation: the same demo over one still, with no cut. */
+export type TileChoice = TransitionChoice | AnimationType;
+
+export function TransitionTile<Choice extends TileChoice>({
   choice,
   selected,
   lockTier,
   onPick,
+  ratio = "1 / 1",
 }: {
-  choice: TransitionChoice;
-  selected: boolean;
+  choice: Choice;
+  /** Omitted on a tile that acts instead of choosing (a custom animation): no check, and no pressed state. */
+  selected?: boolean;
   /** The plan that unlocks the tile, when the current plan lacks transitions: the tile shows a gold gem. */
   lockTier: PricingTier | null;
-  onPick: (choice: TransitionChoice) => void;
+  onPick: (choice: Choice) => void;
+  /** The demo box's CSS aspect ratio. */
+  ratio?: string;
 }) {
-  const label = choice === "none" ? "None" : TRANSITION_LABELS[choice];
+  const animation = choice !== "none" && isAnimationEffect(choice);
+  const label = choice === "none" ? "None" : animation ? ANIMATION_LABELS[choice] : TRANSITION_LABELS[choice as Exclude<TransitionChoice, "none">];
   const reducedMotion = useReducedMotion();
   const clock = useMemo(() => createTileClock(TILE_REST_SEC), []);
   const compiled = useMemo(() => (choice === "none" ? null : compiledTilePreview(choice)), [choice]);
@@ -80,11 +89,11 @@ export function TransitionTile({
 
   useLayoutEffect(() => {
     const sync = () => {
-      if (incoming.current) incoming.current.style.visibility = tileShowsIncoming(clock.getSnapshot()) ? "visible" : "hidden";
+      if (incoming.current) incoming.current.style.visibility = !animation && tileShowsIncoming(clock.getSnapshot()) ? "visible" : "hidden";
     };
     sync();
     return clock.subscribe(sync);
-  }, [clock]);
+  }, [clock, animation]);
 
   const stop = () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -113,13 +122,13 @@ export function TransitionTile({
       aria-label={label}
       aria-pressed={selected}
       aria-haspopup={lockTier && choice !== "none" ? "dialog" : undefined}
-      data-transition-tile={choice}
+      {...(animation ? { "data-animation-tile": choice } : { "data-transition-tile": choice })}
       display="block"
       w="full"
       minW="0"
       p="1.5"
       textAlign="center"
-      {...tileProps(selected)}
+      {...tileProps(selected ?? false)}
       _focusVisible={{ outline: "2px solid", outlineColor: "studio.ring", outlineOffset: "1px" }}
       onPointerEnter={play}
       onPointerLeave={stop}
@@ -127,12 +136,12 @@ export function TransitionTile({
       onBlur={stop}
       onClick={() => onPick(choice)}
     >
-      <Box position="relative" w="full" borderRadius="8px" overflow="hidden" style={{ aspectRatio: "1 / 1", isolation: "isolate" }}>
+      <Box position="relative" w="full" borderRadius="8px" overflow="hidden" style={{ aspectRatio: ratio, isolation: "isolate" }}>
         <PictureEffectStage painter={painter}>
           <div style={{ ...FILL, ...STILL_A }} />
           <div ref={incoming} style={{ ...FILL, ...STILL_B, visibility: "hidden" }} />
         </PictureEffectStage>
-        <PictureEffectCovers painter={painter} footage top={false} />
+        <PictureEffectCovers painter={painter} footage top={animation} />
         {choice === "none" ? (
           <Flex position="absolute" inset="0" align="center" justify="center" color="whiteAlpha.800" zIndex="30" aria-hidden>
             <Ban size={22} strokeWidth={1.5} />
@@ -142,7 +151,7 @@ export function TransitionTile({
       <Text mt="1.5" fontSize="12px" fontWeight="500" lineHeight="1.2" truncate>
         {label}
       </Text>
-      <SelectedCheck show={selected} side="start" />
+      <SelectedCheck show={selected === true} side="start" />
       {lockTier && choice !== "none" ? (
         <Flex position="absolute" top="2.5" insetEnd="2.5" zIndex="1" pointerEvents="none">
           <StudioLockGem tier={lockTier} size={12} />
