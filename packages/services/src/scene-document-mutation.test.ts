@@ -325,18 +325,6 @@ describe("assertEditorDocumentFeatureDelta after a downgrade", () => {
       ...extra,
     });
   }
-  const wholeClipMotion = {
-    schemaVersion: 1 as const,
-    id: "50000000-0000-4000-8000-000000000001",
-    target: { kind: "broll" as const },
-    startSec: 0,
-    endSec: 29,
-    entrance: "pan-left" as const,
-    exit: "ken-burns-out" as const,
-    durationSec: 0.5,
-    enabled: true,
-  };
-
   test("deleting any Scene is cleanup, though it shifts the Scenes after it", () => {
     const current = documentWithScenes();
     for (const id of [SCENE_ID, SECOND_SCENE_ID, THIRD_SCENE_ID]) {
@@ -352,10 +340,9 @@ describe("assertEditorDocumentFeatureDelta after a downgrade", () => {
   });
 
   test("cutting footage moves Scenes with it and is not a Scene edit", () => {
-    const current = documentWithScenes({ mediaMotions: [wholeClipMotion] });
+    const current = documentWithScenes();
     const cut = applyEditorAction(current, { type: "deleteRange", range: { startSec: 2, endSec: 4 } });
     expect(cut.sceneBlocks.map((scene) => scene.anchorSec)).toEqual([0, 11, 24]);
-    expect(cut.mediaMotions[0]?.endSec).toBe(27);
     expect(() => assertEditorDocumentFeatureDelta("free", current, cut)).not.toThrow();
 
     // One autosave can carry several such edits.
@@ -378,10 +365,6 @@ describe("assertEditorDocumentFeatureDelta after a downgrade", () => {
     );
     expect(() => assertEditorDocumentFeatureDelta("free", current, cutThenMoved)).toThrow(PlanRequirementError);
 
-    const motionChanged = { ...current, mediaMotions: [{ ...wholeClipMotion, endSec: 20 }] };
-    expect(() =>
-      assertEditorDocumentFeatureDelta("free", motionChanged, { ...motionChanged, mediaMotions: [{ ...wholeClipMotion, startSec: 1, endSec: 20 }] }),
-    ).toThrow(PlanRequirementError);
   });
 
   test("turning off a template Scene's motion is cleanup; changing it is not", () => {
@@ -412,42 +395,16 @@ describe("assertEditorDocumentFeatureDelta after a downgrade", () => {
   });
 });
 
-describe("assertEditorDocumentFeatureDelta motion", () => {
-  const transitioned = (document: EditorDocument, type: "fade" | "wipe-left" = "fade") => ({
-    ...document,
-    studioEdits: { ...document.studioEdits, transition: { type, durationSec: 0.4 } },
-  });
-
-  test("gates enabling or changing active motion on Free", () => {
+describe("assertEditorDocumentFeatureDelta Scene Block motion", () => {
+  test("is gated by Scenes, not by a separate motion plan feature", () => {
     const current = baseDocument();
-    expect(() => assertEditorDocumentFeatureDelta("free", current, transitioned(current))).toThrow(
-      expect.objectContaining({ code: "plan_feature_required", details: expect.objectContaining({ feature: "editor.motion" }) }),
+    const animated = { ...current, sceneBlocks: [colorScene(SCENE_ID, { motion: { entrance: "fade", exit: "fade", durationSec: 0.5 } })] };
+    expect(() => assertEditorDocumentFeatureDelta("free", current, animated)).toThrow(
+      expect.objectContaining({ code: "plan_feature_required", details: expect.objectContaining({ feature: "brand.scenes" }) }),
     );
-    expect(() => assertEditorDocumentFeatureDelta("creator", current, transitioned(current))).not.toThrow();
-    expect(() =>
-      assertEditorDocumentFeatureDelta("free", transitioned(current), transitioned(current, "wipe-left")),
-    ).toThrow(PlanRequirementError);
-  });
-
-  test("lets a downgraded workspace remove or disable active motion", () => {
-    const none = baseDocument();
-    expect(() => assertEditorDocumentFeatureDelta("free", transitioned(none), none)).not.toThrow();
-    const motion = {
-      schemaVersion: 1 as const,
-      id: "50000000-0000-4000-8000-000000000001",
-      target: { kind: "broll" as const },
-      startSec: 0,
-      endSec: 2,
-      entrance: "pan-left" as const,
-      exit: "ken-burns-out" as const,
-      durationSec: 0.5,
-      enabled: true,
-    };
-    const animated = { ...none, mediaMotions: [motion] };
-    expect(() => assertEditorDocumentFeatureDelta("free", none, animated)).toThrow(PlanRequirementError);
-    expect(() =>
-      assertEditorDocumentFeatureDelta("free", animated, { ...animated, mediaMotions: [{ ...motion, enabled: false }] }),
-    ).not.toThrow();
+    expect(() => assertEditorDocumentFeatureDelta("creator", current, animated)).not.toThrow();
+    const retimed = { ...animated, sceneBlocks: [{ ...animated.sceneBlocks[0], motion: { entrance: "scale-in" as const, exit: "none" as const, durationSec: 0.5 } }] };
+    expect(() => assertEditorDocumentFeatureDelta("free", animated, retimed)).toThrow(PlanRequirementError);
   });
 });
 

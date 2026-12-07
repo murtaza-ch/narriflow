@@ -28,7 +28,6 @@ const PRESERVED_LIMITS: ReadonlyArray<readonly [string, "actor" | "workspace", s
   ["POST /projects/:id/campaign-operations/preview-editor-action", "actor", "preview-campaign-editor-action", 60, 60, "content.view"],
   ["POST /projects/:id/campaign-operations/apply-brand-profile", "actor", "apply-brand-profile-selected", 20, 3600, "content.edit"],
   ["POST /projects/:id/campaign-operations/apply-style", "actor", "apply-style-selected", 20, 3600, "content.edit"],
-  ["POST /projects/:id/campaign-operations/apply-motion", "actor", "apply-motion-selected", 20, 3600, "content.edit"],
   ["POST /projects/:id/export-bundles/:bundleId/retry", "actor", "export-bundle-retry", 10, 3600, "content.download"],
   ["POST /projects/:id/campaign-operations/:operationId/retry-export-bundle", "actor", "export-operation-retry", 10, 3600, "content.download"],
   ["POST /projects/:id/brand-profiles/:profileId/scene-templates/:templateId/apply", "actor", "apply-scene-template", 20, 3600, "content.edit"],

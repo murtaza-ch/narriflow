@@ -214,7 +214,6 @@ export function buildDetectedClipRows(input: { projectId: string; workflowRunId:
 				deletedRanges,
 				sceneBlocks: [],
 				censorSegments: [],
-				mediaMotions: [],
 				...(emphasisWords.length > 0 ? { emphasisWords } : {}),
 			},
         source,

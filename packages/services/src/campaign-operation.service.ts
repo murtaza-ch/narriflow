@@ -11,11 +11,9 @@ import {
   applyStyleSelectedSchema,
   applyCaptionTemplate,
   applyEditorAction,
-  applyMotionSelectedSchema,
   applySceneTemplateSchema,
   brandProfileSnapshotSchema,
   brandTemplateSnapshotSchema,
-  buildEditedTimeMap,
   CAMPAIGN_OPERATION_ITEM_CONCURRENCY,
   createExportBundleSchema,
   exportBundleManifestSchema,
@@ -25,7 +23,6 @@ import {
   type ClipAspectRatio,
   type ClipRenderResolution,
   type CreateExportBundleInput,
-  type ApplyMotionSelectedInput,
   type ApplyProjectBrandProfileSelectedInput,
   type ApplyStyleSelectedInput,
   type BrandTemplateSnapshot,
@@ -52,7 +49,6 @@ import { presignDownloadUrl } from "./r2-storage";
 import { sceneTemplateService, SceneTemplateError } from "./scene-template.service";
 import { getWorkflowRunLifecycle } from "./workflow-run-lifecycle";
 import { collectExistingWorkflowRunDispatch } from "./workflow-dispatch";
-import { analyticsService } from "./analytics.service";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -73,6 +69,7 @@ const CAMPAIGN_OPERATION_FAILURES = {
   campaign_operation_no_retryable_items: "invalid",
   campaign_operation_not_found: "missing",
   campaign_operation_not_retryable: "invalid",
+  campaign_operation_unsupported_action: "invalid",
   campaign_project_brand_profile_invalid: "unprocessable",
   campaign_project_brand_profile_missing: "invalid",
   campaign_project_not_found: "missing",
@@ -188,18 +185,7 @@ type CampaignOperationSnapshot = {
   failedCount: number;
 };
 type ApplySceneTemplateResult = ReturnType<typeof campaignOperationSnapshot> & { replayed: boolean };
-type ApplyMotionSelectedResult = ReturnType<typeof campaignOperationSnapshot> & { replayed: boolean };
 type ApplyCampaignStyleResult = ReturnType<typeof campaignOperationSnapshot> & { replayed: boolean };
-type CampaignMotionActorScope = {
-  actorUserId: string;
-  workspaceId: string;
-  projectId: string;
-  pricingTier: PricingTier;
-  role: WorkspaceAccessRole;
-  status: WorkspaceAccessStatus;
-  idempotencyKey: string;
-  retryOfId?: string;
-};
 type CampaignBundleActorScope = {
   actorUserId: string;
   workspaceId: string;
@@ -225,12 +211,6 @@ type SelectedEditorItem = {
   clipId: string;
   expectedEditorRevision: number;
 };
-
-type CampaignMotionMutation =
-  | { status: "unchanged"; document: EditorDocument }
-  | { status: "ineligible"; code: "campaign_motion_target_missing" }
-  | { status: "failed"; code: "campaign_motion_document_limit" }
-  | { status: "changed"; document: EditorDocument };
 
 function* boundedCampaignOperationItems<T>(items: T[]): Generator<T> {
   for (
@@ -353,7 +333,7 @@ async function resolveExportBundleSelection(
 async function assertCampaignEditorRetry(input: {
   workspaceId: string;
   projectId: string;
-  action: "apply_brand_profile" | "apply_style" | "apply_scene_template" | "apply_motion";
+  action: "apply_brand_profile" | "apply_style" | "apply_scene_template";
   retryOfId?: string;
   clips: SelectedEditorItem[];
 }): Promise<void> {
@@ -419,84 +399,6 @@ async function throwIfCampaignRetryAlreadyExists(retryOfId?: string) {
       "This campaign operation already has a retry",
     );
   }
-}
-
-/**
- * Plans one selected motion mutation through the same Editor Document reducer
- * used by Studio. Keeping this pure makes equivalence, target eligibility,
- * and document-limit rejection independently testable; persistence remains a
- * single revision-guarded replace in the Campaign Operation service.
- */
-export function applyCampaignMotionChange(
-  document: EditorDocument,
-  change: ApplyMotionSelectedInput["change"],
-  createId: () => string = randomUUID,
-): CampaignMotionMutation {
-  if (change.scope === "clip_transition") {
-    if (JSON.stringify(document.studioEdits.transition) === JSON.stringify(change.transition)) {
-      return { status: "unchanged", document };
-    }
-    const next = applyEditorAction(document, {
-      type: "setStudioEdits",
-      studioEdits: { ...document.studioEdits, transition: change.transition },
-    });
-    return next === document
-      ? { status: "failed", code: "campaign_motion_document_limit" }
-      : { status: "changed", document: next };
-  }
-
-  if (!document.brollUrl) {
-    return { status: "ineligible", code: "campaign_motion_target_missing" };
-  }
-  const brollMotions = document.mediaMotions.filter(
-    (motion) => motion.target.kind === "broll",
-  );
-  const removeMotion = change.motion.entrance === "none" && change.motion.exit === "none";
-  const totalDurationSec =
-    buildEditedTimeMap(document.deletedRanges, {
-      startSec: document.clipStartSec,
-      endSec: document.clipEndSec,
-    }).editedDurationSec +
-    document.sceneBlocks.reduce((total, scene) => total + scene.durationSec, 0);
-  const existing = brollMotions[0];
-  const equivalent = removeMotion
-    ? brollMotions.length === 0
-    : brollMotions.length === 1 &&
-      existing?.enabled === true &&
-      Math.abs(existing.startSec) <= 0.001 &&
-      Math.abs(existing.endSec - totalDurationSec) <= 0.001 &&
-      existing.entrance === change.motion.entrance &&
-      existing.exit === change.motion.exit &&
-      existing.durationSec === change.motion.durationSec;
-  if (equivalent) return { status: "unchanged", document };
-
-  let next = document;
-  for (const motion of brollMotions) {
-    next = applyEditorAction(next, { type: "removeMediaMotion", id: motion.id });
-  }
-  if (removeMotion) {
-    return next === document
-      ? { status: "unchanged", document }
-      : { status: "changed", document: next };
-  }
-
-  const inserted = applyEditorAction(next, {
-    type: "insertMediaMotion",
-    motion: {
-      schemaVersion: 1,
-      id: existing?.id ?? createId(),
-      target: { kind: "broll" },
-      startSec: 0,
-      endSec: totalDurationSec,
-      entrance: change.motion.entrance,
-      exit: change.motion.exit,
-      durationSec: change.motion.durationSec,
-      enabled: true,
-    },
-  });
-  return inserted === next
-    ? { status: "failed", code: "campaign_motion_document_limit" }
-    : { status: "changed", document: inserted };
 }
 
 const INHERITED_STUDIO_LOGO = {
@@ -1532,7 +1434,6 @@ export class CampaignOperationService {
     > | null = null;
     let clips: SelectedEditorItem[];
     let placement: "start" | "end" | null = null;
-    let motionChange: ApplyMotionSelectedInput["change"] | null = null;
 
     if (request.action === "apply_brand_profile") {
       const resolved = await resolveProjectBrandProfileSelection(
@@ -1567,9 +1468,11 @@ export class CampaignOperationService {
       }
       change = (document) => document;
     } else {
-      clips = request.input.clips;
-      motionChange = request.input.change;
-      change = (document) => document;
+      // Motion left the campaign actions; the schema drops the branch with the validators cutover.
+      throw new CampaignOperationError(
+        "campaign_operation_unsupported_action",
+        "Motion can no longer be applied to several clips",
+      );
     }
 
     const known = await requirePrisma().clip.findMany({
@@ -1619,7 +1522,6 @@ export class CampaignOperationService {
         }
         let next: EditorDocument;
         let equivalent = false;
-        let ineligibleCode: string | null = null;
         if (sceneTemplate && placement) {
           const totalDurationSec = sceneBoundaryAnchorSec(current.document, "end");
           equivalent = current.document.sceneBlocks.some((scene) =>
@@ -1640,20 +1542,6 @@ export class CampaignOperationService {
                   anchorSec: placement === "start" ? 0 : totalDurationSec,
                 },
               });
-        } else if (motionChange) {
-          const planned = applyCampaignMotionChange(
-            current.document,
-            motionChange,
-          );
-          equivalent = planned.status === "unchanged";
-          if (planned.status === "changed") {
-            next = planned.document;
-          } else {
-            next = current.document;
-            if (planned.status === "ineligible" || planned.status === "failed") {
-              ineligibleCode = planned.code;
-            }
-          }
         } else {
           next = change(current.document);
           equivalent = next === current.document;
@@ -1667,13 +1555,13 @@ export class CampaignOperationService {
             status: "unchanged",
             code: null,
           });
-        } else if (ineligibleCode || next === current.document) {
+        } else if (next === current.document) {
           items.push({
             clipId: selected.clipId,
             expectedEditorRevision: selected.expectedEditorRevision,
             currentEditorRevision: current.revision,
             status: "ineligible",
-            code: ineligibleCode ?? "scene_template_document_limit",
+            code: "scene_template_document_limit",
           });
         } else {
           items.push({
@@ -2002,313 +1890,6 @@ export class CampaignOperationService {
         completedAt: new Date(),
       },
     });
-    return { ...campaignOperationSnapshot(settled), replayed: false };
-  }
-
-  async applyMotionSelected(
-    scope: CampaignMotionActorScope,
-    value: unknown,
-  ): Promise<ApplyMotionSelectedResult> {
-    scope = await authorizeCampaignProject(scope, "content.edit");
-
-    if (
-      !workspaceAllowsCapability(
-        { role: scope.role, status: scope.status },
-        "content.edit",
-      )
-    ) {
-      throw new CampaignOperationError(
-        "campaign_operation_forbidden",
-        "Motion cannot be applied with this Workspace role",
-      );
-    }
-    requirePlanFeature(scope.pricingTier, "campaign.operations");
-
-    const input = applyMotionSelectedSchema.parse(value);
-    const orderedClips = [...input.clips].sort((left, right) =>
-      left.clipId.localeCompare(right.clipId),
-    );
-    const requestFingerprint = fingerprint({
-      action: "apply_motion",
-      change: input.change,
-      clips: orderedClips,
-      retryOfId: scope.retryOfId ?? null,
-    });
-    const prisma = requirePrisma();
-    const replay = await prisma.campaignOperation.findUnique({
-      where: {
-        workspaceId_projectId_action_idempotencyKey: {
-          workspaceId: scope.workspaceId,
-          projectId: scope.projectId,
-          action: "apply_motion",
-          idempotencyKey: scope.idempotencyKey,
-        },
-      },
-    });
-    if (replay) {
-      if (replay.requestFingerprint !== requestFingerprint) {
-        throw new CampaignOperationError(
-          "campaign_operation_idempotency_conflict",
-          "Idempotency key was reused with different input",
-        );
-      }
-      if (replay.status !== "running") {
-        return { ...campaignOperationSnapshot(replay), replayed: true };
-      }
-    }
-    if (!replay) {
-      await assertCampaignEditorRetry({
-        workspaceId: scope.workspaceId,
-        projectId: scope.projectId,
-        action: "apply_motion",
-        retryOfId: scope.retryOfId,
-        clips: orderedClips,
-      });
-    }
-
-    const clips = await prisma.clip.findMany({
-      where: {
-        id: { in: orderedClips.map((clip) => clip.clipId) },
-        projectId: scope.projectId,
-        project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() },
-      },
-      select: { id: true },
-    });
-    const knownIds = new Set(clips.map((clip) => clip.id));
-    let operation: CampaignOperationSnapshot | undefined = replay ?? undefined;
-    if (!operation) {
-      try {
-        operation = await prisma.campaignOperation.create({
-          data: {
-            workspaceId: scope.workspaceId,
-            projectId: scope.projectId,
-            actorUserId: scope.actorUserId,
-            action: "apply_motion",
-            idempotencyKey: scope.idempotencyKey,
-            requestFingerprint,
-            // This durable audit payload contains only the validated motion
-            // vocabulary. It never captures clip text, titles, or asset URLs.
-            validatedOptions: { change: input.change },
-            pricingTier: scope.pricingTier,
-            requestedCount: orderedClips.length,
-            retryOfId: scope.retryOfId ?? null,
-            items: {
-              create: orderedClips.map((clip) => ({
-                requestedClipId: clip.clipId,
-                clipId: knownIds.has(clip.clipId) ? clip.clipId : null,
-                expectedEditorRevision: clip.expectedEditorRevision,
-                status: knownIds.has(clip.clipId) ? "pending" : "ineligible",
-                errorCode: knownIds.has(clip.clipId)
-                  ? null
-                  : "campaign_clip_not_found",
-                settledAt: knownIds.has(clip.clipId) ? null : new Date(),
-              })),
-            },
-          },
-        });
-      } catch (error) {
-        if (
-          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-          error.code !== "P2002"
-        ) {
-          throw error;
-        }
-        await throwIfCampaignRetryAlreadyExists(scope.retryOfId);
-        const raced = await prisma.campaignOperation.findUnique({
-          where: {
-            workspaceId_projectId_action_idempotencyKey: {
-              workspaceId: scope.workspaceId,
-              projectId: scope.projectId,
-              action: "apply_motion",
-              idempotencyKey: scope.idempotencyKey,
-            },
-          },
-        });
-        if (!raced || raced.requestFingerprint !== requestFingerprint) {
-          throw new CampaignOperationError(
-            "campaign_operation_idempotency_conflict",
-            "Idempotency key was reused with different input",
-          );
-        }
-        return this.applyMotionSelected(scope, value);
-      }
-    }
-    if (!operation) {
-      throw new CampaignOperationError(
-        "campaign_operation_admission_failed",
-        "Campaign operation could not be admitted",
-      );
-    }
-
-    await prisma.campaignOperationItem.updateMany({
-      where: {
-        operationId: operation.id,
-        status: "processing",
-        leaseExpiresAt: { lte: new Date() },
-      },
-      data: { status: "pending", claimToken: null, leaseExpiresAt: null },
-    });
-    for (const requested of boundedCampaignOperationItems(
-      orderedClips.filter((clip) => knownIds.has(clip.clipId)),
-    )) {
-      const claimToken = randomUUID();
-      const claimed = await prisma.campaignOperationItem.updateMany({
-        where: {
-          operationId: operation.id,
-          requestedClipId: requested.clipId,
-          status: "pending",
-        },
-        data: {
-          status: "processing",
-          claimToken,
-          leaseExpiresAt: new Date(Date.now() + CAMPAIGN_OPERATION_LEASE_MS),
-        },
-      });
-      if (claimed.count !== 1) continue;
-
-      let status = "failed";
-      let errorCode: string | null = "campaign_motion_apply_failed";
-      let result: Prisma.InputJsonValue | typeof Prisma.JsonNull = Prisma.JsonNull;
-      try {
-        const current = await clipEditorDocumentPersistence.readDocument({
-          actorUserId: scope.actorUserId,
-          workspaceId: scope.workspaceId,
-
-          projectId: scope.projectId,
-          clipId: requested.clipId,
-        });
-        const planned = applyCampaignMotionChange(current.document, input.change);
-        if (current.revision !== requested.expectedEditorRevision) {
-          status = "stale";
-          errorCode = "campaign_clip_stale";
-        } else if (planned.status === "unchanged") {
-          status = "unchanged";
-          errorCode = null;
-          result = { editorRevision: current.revision };
-        } else if (planned.status === "ineligible" || planned.status === "failed") {
-          status = planned.status;
-          errorCode = planned.code;
-        } else {
-          const mutation = await clipEditorDocumentPersistence.mutateDocument({
-            actorUserId: scope.actorUserId,
-            workspaceId: scope.workspaceId,
-
-            projectId: scope.projectId,
-            clipId: requested.clipId,
-            intent: {
-              kind: "replace",
-              baseRevision: current.revision,
-              document: planned.document,
-            },
-          });
-          status = mutation.noop ? "unchanged" : "succeeded";
-          errorCode = null;
-          result = { editorRevision: mutation.revision };
-        }
-      } catch (error) {
-        if (error instanceof ClipEditorRevisionConflictError) {
-          status = "stale";
-          errorCode = "campaign_clip_stale";
-        }
-      }
-      const settled = await prisma.campaignOperationItem.updateMany({
-        where: {
-          operationId: operation.id,
-          requestedClipId: requested.clipId,
-          status: "processing",
-          claimToken,
-          leaseExpiresAt: { gt: new Date() },
-        },
-        data: {
-          status,
-          errorCode,
-          result,
-          settledAt: new Date(),
-          claimToken: null,
-          leaseExpiresAt: null,
-        },
-      });
-      assertCampaignClaim(settled.count, operation.id, requested.clipId);
-    }
-
-    const grouped = await prisma.campaignOperationItem.groupBy({
-      by: ["status"],
-      where: { operationId: operation.id },
-      _count: { _all: true },
-    });
-    const count = (status: string) =>
-      grouped.find((entry) => entry.status === status)?._count._all ?? 0;
-    if (count("pending") + count("processing") > 0) {
-      const running = await prisma.campaignOperation.findUniqueOrThrow({
-        where: { id: operation.id },
-      });
-      return { ...campaignOperationSnapshot(running), replayed: replay !== null };
-    }
-    const counts = {
-      succeeded: count("succeeded"),
-      unchanged: count("unchanged"),
-      stale: count("stale"),
-      ineligible: count("ineligible"),
-      failed: count("failed"),
-    };
-    const affected = counts.succeeded + counts.unchanged;
-    const settled = await prisma.campaignOperation.update({
-      where: { id: operation.id },
-      data: {
-        status:
-          counts.stale + counts.ineligible + counts.failed === 0
-            ? "completed"
-            : affected === 0 && counts.failed > 0
-              ? "failed"
-              : "partial",
-        succeededCount: counts.succeeded,
-        unchangedCount: counts.unchanged,
-        staleCount: counts.stale,
-        ineligibleCount: counts.ineligible,
-        failedCount: counts.failed,
-        completedAt: new Date(),
-      },
-    });
-    if (affected > 0) {
-      const families =
-        input.change.scope === "clip_transition"
-          ? [`transition:${input.change.transition.type}`]
-          : [input.change.motion.entrance, input.change.motion.exit]
-              .filter((family) => family !== "none")
-              .map((family) => `media:${family}`);
-      const durationSec =
-        input.change.scope === "clip_transition"
-          ? input.change.transition.durationSec
-          : input.change.motion.durationSec;
-      await analyticsService
-        .recordProjectEvent({
-          projectId: scope.projectId,
-          type: "motion_applied",
-          metadata: {
-            motionFamily: [...new Set(families)].sort(),
-            durationBucket:
-              durationSec <= 0.35
-                ? "short"
-                : durationSec <= 0.75
-                  ? "standard"
-                  : "long",
-            targetCount: affected,
-            applyScope: "selected",
-            fallbackCode: ["none"],
-          },
-        })
-        .catch((error) => {
-          console.warn(
-            JSON.stringify({
-              level: "warn",
-              message: "motion_apply_analytics_record_failed",
-              projectId: scope.projectId,
-              campaignOperationId: settled.id,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        });
-    }
     return { ...campaignOperationSnapshot(settled), replayed: false };
   }
 }

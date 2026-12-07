@@ -134,7 +134,7 @@ const clipSnapshotSelect = {
   startSec: true, endSec: true, wholeSource: true, title: true, hookText: true, payoffText: true,
   reasoning: true, category: true, platformFit: true, transcriptSlice: true, captionPreset: true,
   brollUrl: true, brollCues: true, studioEdits: true, deletedRanges: true, sceneBlocks: true,
-  censorSegments: true, mediaMotions: true, emphasisWords: true, viralityScore: true, hookStrengthScore: true,
+  censorSegments: true, emphasisWords: true, viralityScore: true, hookStrengthScore: true,
   emotionalIntensityScore: true, storyCompletenessScore: true, pacingScore: true,
   durationOptimalityScore: true, tiktokScore: true, youtubeScore: true, instagramScore: true,
   previewStorageKey: true, createdAt: true,
@@ -1093,7 +1093,6 @@ export class ClipService {
         editorDocumentVersion: true,
         sceneBlocks: true,
         censorSegments: true,
-        mediaMotions: true,
         wholeSource: true,
         // The transcript's detected language, stated verbatim in the prompt.
         // Without it the model infers a language from a ~400-character slice and
@@ -1259,7 +1258,7 @@ export class ClipService {
       where: { id: clipId, projectId, project: { workspaceId: scope.workspaceId, ...accessibleProjectWhere() } },
       select: {
         title: true, startSec: true, endSec: true, transcriptSlice: true, captionPreset: true, studioEdits: true, brollUrl: true, deletedRanges: true,
-        editorDocumentVersion: true, sceneBlocks: true, censorSegments: true, mediaMotions: true, wholeSource: true,
+        editorDocumentVersion: true, sceneBlocks: true, censorSegments: true, wholeSource: true,
         project: { select: { sourceDurationSeconds: true, sourceProbe: true, transcript: { select: { languageCode: true, status: true } } } },
       },
     });
@@ -1690,7 +1689,6 @@ export class ClipService {
           editorDocumentVersion: true,
           sceneBlocks: true,
           censorSegments: true,
-          mediaMotions: true,
           wholeSource: true,
           platformFit: true,
         },
@@ -1828,7 +1826,6 @@ export class ClipService {
         deletedRanges: [],
         sceneBlocks: [],
         censorSegments: [],
-        mediaMotions: [],
       },
       // A clip made from a selection is an ordinary clip, even in a project
       // whose first clip is its whole source.

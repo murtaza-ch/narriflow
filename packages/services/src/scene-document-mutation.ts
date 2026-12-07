@@ -129,49 +129,6 @@ export function introducedUploadSelection(
   return { assetIds: raised("asset"), fontCount: raised("font").length };
 }
 
-function activeMotionChanged(current: EditorDocument, next: EditorDocument): boolean {
-  if (
-    JSON.stringify(current.studioEdits.transition) !==
-      JSON.stringify(next.studioEdits.transition) &&
-    next.studioEdits.transition.type !== "none"
-  ) {
-    return true;
-  }
-
-  const currentScenes = new Map(current.sceneBlocks.map((scene) => [scene.id, scene]));
-  if (
-    next.sceneBlocks.some((scene) => {
-      const previous = currentScenes.get(scene.id);
-      return (
-        JSON.stringify(previous?.motion) !== JSON.stringify(scene.motion) &&
-        (scene.motion.entrance !== "none" || scene.motion.exit !== "none")
-      );
-    })
-  ) {
-    return true;
-  }
-
-  const targetKey = (motion: EditorDocument["mediaMotions"][number]) =>
-    motion.target.kind === "broll"
-      ? "broll"
-      : `scene:${motion.target.sceneBlockId}`;
-  const currentMedia = new Map(current.mediaMotions.map((motion) => [targetKey(motion), motion]));
-  return next.mediaMotions.some((motion) => {
-    const previous = currentMedia.get(targetKey(motion));
-    // A window cut short by a shrinking timeline removes motion; it adds none.
-    const shortened =
-      previous !== undefined &&
-      motion.endSec <= previous.endSec &&
-      JSON.stringify({ ...previous, endSec: motion.endSec }) === JSON.stringify(motion);
-    return (
-      JSON.stringify(previous) !== JSON.stringify(motion) &&
-      !shortened &&
-      motion.enabled &&
-      (motion.entrance !== "none" || motion.exit !== "none")
-    );
-  });
-}
-
 /** Reducer arithmetic and per-edit rounding can leave a shifted anchor a few
  *  milliseconds from a single-step rebase; no user move is that small. */
 const SCENE_SHIFT_TOLERANCE_SEC = 0.01;
@@ -218,7 +175,7 @@ function isSceneCleanup(
 /**
  * The plan rules for one Clip Editor Document change, enforced by
  * document persistence for every replace, field patch, reset, and bulk edit.
- * Adding, activating, or changing paid content (Scenes, motion, Auto Censor)
+ * Adding, activating, or changing paid content (Scenes with their motion, Auto Censor)
  * needs the plan feature. Removing or disabling it never does, so a downgraded
  * Workspace can always clean a document up.
  */
@@ -237,10 +194,6 @@ export function assertEditorDocumentFeatureDelta(
       !isSceneCleanup(currentById.get(scene.id), scene, cleanupAnchors.get(scene.id)))) {
       requirePlanFeature(pricingTier, "brand.scenes");
     }
-  }
-
-  if (activeMotionChanged(current, next)) {
-    requirePlanFeature(pricingTier, "editor.motion");
   }
 
   const currentCensor = new Map(current.censorSegments.map((segment) => [segment.id, segment]));

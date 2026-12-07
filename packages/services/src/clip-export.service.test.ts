@@ -23,27 +23,32 @@ describe("clip export motion entitlement", () => {
     clipEndSec: 10,
     captionPreset: {},
     transcriptSlice: [],
-    studioEdits: {
-      transition: { type: "slide-left", durationSec: 0.35 },
-    },
+    studioEdits: {},
     brollUrl: null,
     deletedRanges: [],
   });
 
-  test("blocks a frozen motion snapshot after a workspace downgrades", bindServiceTestEnvironment(() => {
-    expect(() => assertClipExportDocumentAllowed("free", motionDocument)).toThrow(
+  test("a Scene Block's motion is gated by Scenes, so a downgrade cannot export it", bindServiceTestEnvironment(() => {
+    const animated = editorDocumentSchema.parse({
+      ...motionDocument,
+      sceneBlocks: [{
+        id: "8ab9d330-688f-4574-932c-27ac661245c1",
+        schemaVersion: 1,
+        anchorSec: 1,
+        durationSec: 2,
+        content: { kind: "color", color: "#111827" },
+        motion: { entrance: "fade", exit: "scale-out", durationSec: 0.5 },
+        templateSnapshot: null,
+      }],
+    });
+    expect(() => assertClipExportDocumentAllowed("free", animated)).toThrow(
       expect.objectContaining({
         code: "plan_feature_required",
         kind: "payment_required",
-        details: expect.objectContaining({ feature: "editor.motion", requiredTier: "creator" }),
+        details: expect.objectContaining({ feature: "brand.scenes", requiredTier: "creator" }),
       }),
     );
-  }));
-
-  test("allows the same frozen snapshot on an entitled tier", bindServiceTestEnvironment(() => {
-    expect(() =>
-      assertClipExportDocumentAllowed("creator", motionDocument),
-    ).not.toThrow();
+    expect(() => assertClipExportDocumentAllowed("creator", animated)).not.toThrow();
   }));
 
   test("a downgraded Workspace keeps Scenes in the document but cannot export them", bindServiceTestEnvironment(() => {

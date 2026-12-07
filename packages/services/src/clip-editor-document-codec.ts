@@ -136,7 +136,6 @@ function decodeStoredDocument(row: unknown): EditorDocument {
   const editorDocumentVersion = Reflect.get(row, "editorDocumentVersion");
   const sceneBlocks = Reflect.get(row, "sceneBlocks");
   const censorSegments = Reflect.get(row, "censorSegments");
-  const mediaMotions = Reflect.get(row, "mediaMotions");
   // Null or absent (a select that leaves the column out): no Clip Emphasis Words.
   const emphasisWords = Reflect.get(row, "emphasisWords") ?? undefined;
   if (editorDocumentVersion !== EDITOR_DOCUMENT_VERSION) {
@@ -171,7 +170,6 @@ function decodeStoredDocument(row: unknown): EditorDocument {
     version: EDITOR_DOCUMENT_VERSION,
     sceneBlocks,
     censorSegments,
-    mediaMotions,
     clipStartSec: startSec,
     clipEndSec: endSec,
     captionPreset: caption.data,

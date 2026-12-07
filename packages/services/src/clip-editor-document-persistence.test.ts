@@ -459,7 +459,6 @@ describe("Clip Editor Document Persistence", () => {
   test("Studio edits replace only that document field and deep-equivalent retries are no-ops", async () => {
     const { persistence, scope, store } = setup();
     const studioEdits = studioEditsSchema.parse({
-      transition: { type: "fade", durationSec: 0.8 },
       sourceAudio: { volume: 72, muted: false },
     });
 
@@ -486,18 +485,16 @@ describe("Clip Editor Document Persistence", () => {
   });
 
   test("project selection applies one grouped layout intent atomically and excludes the open clip", async () => {
-    const targetStudioEdits = studioEditsSchema.parse({
-      transition: { type: "fade", durationSec: 0.4 },
-    });
+    const titlePatch = { style: { ...DEFAULT_TITLE_STYLE, color: "#123456" }, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 };
+    const matchingLayer = studioTextLayerSchema.parse({ id: "title", role: "title", text: "Mine", ...titlePatch });
     const open = stored({ clipId: "clip-open" });
     const matching = stored({
       clipId: "clip-matching",
-      document: document({ studioEdits: targetStudioEdits }),
+      document: document({ studioEdits: studioEditsSchema.parse({ textLayers: [matchingLayer] }) }),
     });
     const changedDocument = document({
       brollUrl: "https://cdn.example.com/keep.mp4",
       studioEdits: studioEditsSchema.parse({
-        transition: { type: "fade-black", durationSec: 0.5 },
         sourceAudio: { volume: 61, muted: false },
       }),
     });
@@ -511,13 +508,11 @@ describe("Clip Editor Document Persistence", () => {
       excludeClipId: open.clipId,
       intent: {
         kind: "patch_studio_edits",
-        patches: [
-          { transition: targetStudioEdits.transition },
-        ],
+        patches: [{ title: titlePatch }],
       },
     });
 
-    expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0 });
+    expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 1, skipped: 0 } });
     expect(store.inspect(open.clipId)).toMatchObject({ writeCount: 0 });
     expect(store.inspect(matching.clipId)).toMatchObject({
       writeCount: 0,
@@ -533,7 +528,7 @@ describe("Clip Editor Document Persistence", () => {
           captionPreset: changedDocument.captionPreset,
           transcriptSlice: changedDocument.transcriptSlice,
           studioEdits: {
-            transition: targetStudioEdits.transition,
+            textLayers: [expect.objectContaining({ role: "title", ...titlePatch })],
             sourceAudio: changedDocument.studioEdits.sourceAudio,
           },
         },
@@ -1081,7 +1076,6 @@ describe("Clip Editor Document plan deltas", () => {
     motion: { entrance: "none" as const, exit: "none" as const, durationSec: 0.5 },
     templateSnapshot: null,
   };
-  const fade = { type: "fade" as const, durationSec: 0.4 };
 
   function freeSetup(state = stored()) {
     const store = createInMemoryClipEditorDocumentStore([state]);
@@ -1089,32 +1083,8 @@ describe("Clip Editor Document plan deltas", () => {
     return { store, persistence, scope: { ...actorScope(state), projectId: state.projectId, clipId: state.clipId } };
   }
 
-  test("refuses motion on Free through a field patch, not only a full replace", async () => {
-    const { persistence, scope, store } = freeSetup();
-    const studioEdits = { ...document().studioEdits, transition: fade };
-    await expect(persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits } }))
-      .rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "editor.motion", requiredTier: "creator" } });
-    await expect(persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: document({ studioEdits }) } }))
-      .rejects.toMatchObject({ code: "plan_feature_required" });
-    expect(store.inspect(scope.clipId)).toMatchObject({ writeCount: 0 });
-  });
-
-  test("refuses a bulk transition patch on Free before writing any clip", async () => {
-    const first = stored({ clipId: "clip-a" });
-    const second = stored({ clipId: "clip-b" });
-    const store = createInMemoryClipEditorDocumentStore([first, second]);
-    const persistence = createClipEditorDocumentPersistence({ authorize: async () => FREE, store });
-    await expect(persistence.mutateProjectSelection({
-      ...actorScope(first),
-      projectId: first.projectId,
-      intent: { kind: "patch_studio_edits", patches: [{ transition: fade }] },
-    })).rejects.toMatchObject({ code: "plan_feature_required" });
-    expect(store.inspect("clip-a")).toMatchObject({ writeCount: 0 });
-    expect(store.inspect("clip-b")).toMatchObject({ writeCount: 0 });
-  });
-
-  test("lets a downgraded Free workspace remove existing Scenes and motion, and refuses adding them back", async () => {
-    const paid = document({ sceneBlocks: [scene], studioEdits: { ...document().studioEdits, transition: fade } });
+  test("lets a downgraded Free workspace remove existing Scenes, and refuses adding them back", async () => {
+    const paid = document({ sceneBlocks: [scene] });
     const { persistence, scope } = freeSetup(stored({ document: paid }));
     const cleaned = await persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: document() } });
     expect(cleaned).toMatchObject({ revision: 4, noop: false });
@@ -1124,11 +1094,11 @@ describe("Clip Editor Document plan deltas", () => {
   });
 
   test("keeps unchanged paid content editable around on Free", async () => {
-    const paid = document({ studioEdits: { ...document().studioEdits, transition: fade } });
+    const paid = document({ sceneBlocks: [scene] });
     const { persistence, scope } = freeSetup(stored({ document: paid }));
     const result = await persistence.mutateDocument({ ...scope, intent: { kind: "set_broll_url", brollUrl: "https://example.test/broll.mp4" } });
     expect(result.noop).toBe(false);
-    expect(result.document.studioEdits.transition).toEqual(fade);
+    expect(result.document.sceneBlocks).toEqual([scene]);
   });
 });
 
@@ -1223,12 +1193,12 @@ describe("Apply to all clips: title", () => {
     expect(layersOf("a").map((layer) => [layer.id, layer.role])).toEqual([["title", "body"], ["title-2", "title"]]);
   });
 
-  test("other patch kinds keep their response without title counts", async () => {
+  test("a patch that is not a title is refused before any clip is written", async () => {
     const store = createInMemoryClipEditorDocumentStore([stored()]);
     const persistence = createClipEditorDocumentPersistence({ authorize: async () => BUSINESS, store });
-    const result = await persistence.mutateProjectSelection({ ...actorScope(stored()), projectId: "project-1",
-      intent: { kind: "patch_studio_edits", patches: [{ transition: { type: "fade", durationSec: 0.4 } }] } });
-    expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0 });
+    await expect(persistence.mutateProjectSelection({ ...actorScope(stored()), projectId: "project-1",
+      intent: { kind: "patch_studio_edits", patches: [{} as never] } })).rejects.toMatchObject({ code: "editor_document_invalid" });
+    expect(store.inspect("clip-1")?.writeCount ?? 0).toBe(0);
   });
 });
 
@@ -1265,7 +1235,7 @@ describe("The source transcript is read only for a boundary edit", () => {
     await persistence.mutateDocument({ ...scope, intent: { kind: "set_broll_url", brollUrl: null } });
     await persistence.mutateDocument({ ...scope, intent: { kind: "set_studio_edits", studioEdits: studioEditsSchema.parse(undefined) } });
     await persistence.readProjectSelection(scope);
-    await persistence.mutateProjectSelection({ ...scope, intent: { kind: "patch_studio_edits", patches: [{ transition: { type: "fade", durationSec: 0.4 } }] } });
+    await persistence.mutateProjectSelection({ ...scope, intent: { kind: "patch_studio_edits", patches: [{ title: { style: DEFAULT_TITLE_STYLE, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }] } });
     expect(reads.count).toBe(0);
   });
 
@@ -1382,15 +1352,11 @@ describe("Apply to all clips: an unreadable clip", () => {
     const store = createInMemoryClipEditorDocumentStore(clips);
     const persistence = createClipEditorDocumentPersistence({ authorize: async () => BUSINESS, store });
     const scope = { ...actorScope(clips[0]!), projectId: "project-1" };
-    const transition = await persistence.mutateProjectSelection({ ...scope,
-      intent: { kind: "patch_studio_edits", patches: [{ transition: { type: "fade", durationSec: 0.4 } }] } });
-    expect(transition).toEqual({ updated: 2, unreadable: 1, captionEmojisAdded: 0, captionEmojisStale: 0 });
-    expect(store.inspect("b-corrupt")!.writeCount).toBe(0);
-    expect((await persistence.readProjectSelection(scope)).map((clip) => clip.clipId)).toEqual(["a-good", "c-good"]);
-
     const title = await persistence.mutateProjectSelection({ ...scope,
       intent: { kind: "patch_studio_edits", patches: [{ title: { style: DEFAULT_TITLE_STYLE, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 } }] } });
     expect(title).toMatchObject({ updated: 2, unreadable: 1, title: { restyled: 0, created: 2, skipped: 1 } });
+    expect(store.inspect("b-corrupt")!.writeCount).toBe(0);
+    expect((await persistence.readProjectSelection(scope)).map((clip) => clip.clipId)).toEqual(["a-good", "c-good"]);
   });
 
   test("the Prisma bulk read returns a row that does not decode as unreadable, with its revision", async () => {
@@ -1437,11 +1403,11 @@ describe("Apply to all clips: title timing and counts", () => {
     expect(result).toEqual({ updated: 0, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
   });
 
-  test("a transition change beside an unchanged title is not counted as restyled", async () => {
+  test("a title that already matches is not counted as restyled", async () => {
     const matching = studioTextLayerSchema.parse({ id: "title", role: "title", text: "Mine", style, positionX: 50, positionY: 12, widthPct: 86, startSec: 0, endSec: 5 });
     const clip = stored({ clipId: "a", document: document({ studioEdits: studioEditsSchema.parse({ textLayers: [matching] }) }) });
-    const { result } = await run([clip], { kind: "patch_studio_edits", patches: [{ title: patch(0, 5) }, { transition: { type: "fade", durationSec: 0.4 } }] });
-    expect(result).toEqual({ updated: 1, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
+    const { result } = await run([clip], { kind: "patch_studio_edits", patches: [{ title: patch(0, 5) }] });
+    expect(result).toEqual({ updated: 0, captionEmojisAdded: 0, captionEmojisStale: 0, title: { restyled: 0, created: 0, skipped: 0 } });
   });
 });
 

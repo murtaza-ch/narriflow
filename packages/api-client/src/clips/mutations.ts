@@ -131,18 +131,6 @@ export const clipCommands = {
       .$post({ param: { id: projectId }, json: input }, withKey(idempotencyKey, retryOfId))
       .then((response) => response.json());
   },
-
-  applyMotion(
-    client: ClipsClient,
-    projectId: string,
-    input: JsonBody<Campaign["apply-motion"]["$post"]>,
-    idempotencyKey: string,
-    retryOfId?: string,
-  ) {
-    return client.projects[":id"]["campaign-operations"]["apply-motion"]
-      .$post({ param: { id: projectId }, json: input }, withKey(idempotencyKey, retryOfId))
-      .then((response) => response.json());
-  },
 };
 
 /** Mutations never retry on their own; spread into `useMutation` options. */

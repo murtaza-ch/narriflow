@@ -418,34 +418,26 @@ function planProjectSelectionDocument(
       title: null,
     };
   }
-  if (intent.patches.length === 0) {
-    persistenceError("editor_document_invalid", "Studio edit patches cannot be empty");
-  }
   let studioEdits = state.document.studioEdits;
   let title: TitlePatchOutcome | null = null;
   for (const patch of intent.patches) {
     const parsed = applyStudioEditsPatchSchema.safeParse(patch);
-    if (!parsed.success) {
+    if (!parsed.success || !parsed.data.title) {
       persistenceError("editor_document_invalid", "Studio edit patch is malformed");
     }
-    const { title: titlePatch, ...edits } = parsed.data;
-    if (titlePatch) {
-      // Not a `studioEdits` key, so it has its own merge (the generic one would drop it).
-      const merged = applyTitlePatch(studioEdits, titlePatch, {
-        words: clipTitleWords(state.title, state.hookText),
-        editedDurationSec: clipEditedDurationSec(
-          { startSec: state.document.clipStartSec, endSec: state.document.clipEndSec },
-          state.document.deletedRanges,
-        ),
-      });
-      studioEdits = merged.studioEdits;
-      title = merged.outcome;
-      continue;
-    }
-    studioEdits = { ...studioEdits, ...edits };
+    // Not a `studioEdits` key, so it has its own merge (the generic one would drop it).
+    const merged = applyTitlePatch(studioEdits, parsed.data.title, {
+      words: clipTitleWords(state.title, state.hookText),
+      editedDurationSec: clipEditedDurationSec(
+        { startSec: state.document.clipStartSec, endSec: state.document.clipEndSec },
+        state.document.deletedRanges,
+      ),
+    });
+    studioEdits = merged.studioEdits;
+    title = merged.outcome;
   }
+  if (title === null) persistenceError("editor_document_invalid", "Studio edit patches cannot be empty");
   const next = { ...state.document, studioEdits };
-  if (title === null) return { document: canonicalizeDocument(next, sourceOf(state)), title };
   // A title that does not canonicalize on this clip skips the clip; it never fails the others.
   let document: EditorDocument;
   try {
@@ -808,7 +800,7 @@ export function createClipEditorDocumentPersistence(input: {
         lastStates = states;
         const titleCounts = { restyled: 0, created: 0, skipped: 0 };
         // A title request always answers with counts, zeros included.
-        const titlePatched = request.intent.kind === "patch_studio_edits" && request.intent.patches.some((patch) => patch.title !== undefined);
+        const titlePatched = request.intent.kind === "patch_studio_edits";
         const documents: ClipEditorProjectSelectionCommit["documents"] = [];
         for (const state of states) {
           const planned = planProjectSelectionDocument(state, request.intent);
@@ -1138,7 +1130,8 @@ function toPrismaJson(value: unknown): Prisma.InputJsonValue {
 }
 
 export function encodeClipEditorDocumentForStorage(
-	value: EditorDocument,
+	/** Parsed through the document schema, so a caller may omit fields it defaults. */
+	value: unknown,
 	source: ClipSourceWindow,
 ): {
   startSec: number;
@@ -1152,7 +1145,6 @@ export function encodeClipEditorDocumentForStorage(
   editorDocumentVersion: number;
   sceneBlocks: Prisma.InputJsonValue;
   censorSegments: Prisma.InputJsonValue;
-  mediaMotions: Prisma.InputJsonValue;
   /** Absent when the clip has none, so its column stays NULL. */
   emphasisWords?: Prisma.InputJsonValue;
 } {
@@ -1169,7 +1161,6 @@ export function encodeClipEditorDocumentForStorage(
     editorDocumentVersion: document.version,
     sceneBlocks: toPrismaJson(document.sceneBlocks),
     censorSegments: toPrismaJson(document.censorSegments),
-    mediaMotions: toPrismaJson(document.mediaMotions),
     ...(document.emphasisWords ? { emphasisWords: toPrismaJson(document.emphasisWords) } : {}),
   };
 }
@@ -1264,7 +1255,6 @@ function prismaDocumentUpdateData(
     editorDocumentVersion: input.nextDocument.version,
     sceneBlocks: toPrismaJson(input.nextDocument.sceneBlocks),
     censorSegments: toPrismaJson(input.nextDocument.censorSegments),
-    mediaMotions: toPrismaJson(input.nextDocument.mediaMotions),
     editorRevision: { increment: 1 },
     status: "edited",
     durationOptimalityScore: input.scores.durationOptimality,

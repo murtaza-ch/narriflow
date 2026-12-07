@@ -5,7 +5,6 @@ import { clipsCommands } from "@narriflow/services/clips-commands-runtime";
 import { thumbnailFramePreparationService } from "@narriflow/services/thumbnail-frame-preparation-runtime";
 import {
   applyCaptionPresetToAllSchema,
-  applyMotionSelectedSchema,
   applyProjectBrandProfileSelectedSchema,
   applyStudioEditsToAllSchema,
   applyStyleSelectedSchema,
@@ -415,34 +414,6 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
     )
 
     .post(
-      "/projects/:id/campaign-operations/apply-motion",
-      bodyClass("editor"),
-      uuidParams("id"),
-      requireIdempotencyKey(),
-      readCampaignRetryOf(),
-      validate("json", applyMotionSelectedSchema),
-      async (c) => {
-        const appUser = getActor(c);
-        return c.json(
-          await campaignOperationService.applyMotionSelected(
-            {
-              actorUserId: appUser.actorUserId,
-              workspaceId: appUser.workspaceId,
-              projectId: c.req.valid("param").id,
-              pricingTier: resolvePricingTier(appUser.pricingTier),
-              role: appUser.role,
-              status: appUser.status,
-              idempotencyKey: getIdempotencyKey(c),
-              retryOfId: c.get("campaignRetryOf"),
-            },
-            c.req.valid("json"),
-          ),
-          200,
-        );
-      },
-    )
-
-    .post(
       "/projects/:id/clips/apply-caption-preset",
       validate("json", applyCaptionPresetToAllSchema),
       // With the preset's emojis on, clips without emojis are tagged first
@@ -472,12 +443,8 @@ export function createClipsRoutes(deps: ClipsRouteDeps) {
           excludeClipId: input.excludeClipId,
           intent: { kind: "patch_studio_edits", patches: input.patches },
         });
-        // A title request reports what it did to each clip's title layer, zeros included.
-        if (input.patches.some((patch) => patch.title !== undefined)) {
-          return c.json({ updated: result.updated, field: "title" as const, title: result.title ?? { restyled: 0, created: 0, skipped: 0 } }, 200);
-        }
-        // Clips whose stored document cannot be read are left as they are and counted, never silently.
-        return c.json({ updated: result.updated, field: "transition" as const, ...(result.unreadable ? { unreadable: result.unreadable } : {}) }, 200);
+        // What it did to each clip's title layer, zeros included; unreadable clips count as skipped.
+        return c.json({ updated: result.updated, field: "title" as const, title: result.title ?? { restyled: 0, created: 0, skipped: 0 } }, 200);
       },
     )
 

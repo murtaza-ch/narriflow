@@ -20,7 +20,6 @@ export const clipsAdmission = {
   "POST /projects/:id/campaign-operations/preview-editor-action": { kind: "project", capability: "content.view", projectParam: "id", rate: { scope: "actor", prefix: "preview-campaign-editor-action", limit: 60 } },
   "POST /projects/:id/campaign-operations/apply-brand-profile": { kind: "project", capability: "content.edit", projectParam: "id", rate: { scope: "actor", prefix: "apply-brand-profile-selected", limit: 20, windowSeconds: 3600 } },
   "POST /projects/:id/campaign-operations/apply-style": { kind: "project", capability: "content.edit", projectParam: "id", rate: { scope: "actor", prefix: "apply-style-selected", limit: 20, windowSeconds: 3600 } },
-  "POST /projects/:id/campaign-operations/apply-motion": { kind: "project", capability: "content.edit", projectParam: "id", rate: { scope: "actor", prefix: "apply-motion-selected", limit: 20, windowSeconds: 3600 } },
   // Recorded, not refused at admission: only an apply that tags emojis spends model calls (see the route).
   "POST /projects/:id/clips/apply-caption-preset": { kind: "project", capability: "content.edit", projectParam: "id", rate: { scope: "actor", prefix: "clip-caption-preset-apply", limit: 30 }, deferRateRefusal: true },
   "POST /projects/:id/clips/apply-studio-edits": { kind: "project", capability: "content.edit", projectParam: "id" },
