@@ -15,6 +15,7 @@ import {
   type CompositionSceneTextRender,
   type CompositionVisualLayer,
   type CompositionMotionPlan,
+  type CompositionMotionState,
 } from "@narriflow/composition-plan";
 import { duckingGainMultiplierAt } from "@narriflow/validators";
 import { LAYOUT_STATE_COPY } from "./layout/layout-menu-model";
@@ -57,6 +58,29 @@ export function adoptCompositionMotion(
     throw new Error("unsupported_composition_motion_version");
   }
   return sampleCompositionMotion(motion, editedTimeSec, { reducedMotion });
+}
+
+/** The CSS for one sampled Scene Block motion state: opacity, translate/scale including crop, and an inset clip. */
+export function previewMotionStyle(
+  motion: CompositionMotionState | null,
+  canvas: { readonly width: number; readonly height: number } | null,
+) {
+  if (!motion || !canvas) return undefined;
+  const cropScale = canvas.width / Math.max(1, motion.crop.width);
+  const cropCenterX = motion.crop.x + motion.crop.width / 2;
+  const cropCenterY = motion.crop.y + motion.crop.height / 2;
+  const translateX = (motion.transform.translateX + canvas.width / 2 - cropCenterX) / canvas.width;
+  const translateY = (motion.transform.translateY + canvas.height / 2 - cropCenterY) / canvas.height;
+  const clipTop = (motion.clip.y / canvas.height) * 100;
+  const clipRight = ((canvas.width - motion.clip.x - motion.clip.width) / canvas.width) * 100;
+  const clipBottom = ((canvas.height - motion.clip.y - motion.clip.height) / canvas.height) * 100;
+  const clipLeft = (motion.clip.x / canvas.width) * 100;
+  return {
+    opacity: motion.opacity,
+    transform: `translate(${(translateX * 100).toFixed(3)}%, ${(translateY * 100).toFixed(3)}%) scale(${(motion.transform.scale * cropScale).toFixed(6)})`,
+    transformOrigin: "center",
+    clipPath: `inset(${clipTop.toFixed(3)}% ${clipRight.toFixed(3)}% ${clipBottom.toFixed(3)}% ${clipLeft.toFixed(3)}%)`,
+  };
 }
 
 function rangeContains(

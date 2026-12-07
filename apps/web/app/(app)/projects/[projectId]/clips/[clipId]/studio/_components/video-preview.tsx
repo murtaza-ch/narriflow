@@ -18,7 +18,6 @@ import {
   type CompositionOutputTreatmentVisualLayer,
   type CompositionTextVisualLayer,
   type CompositionMotionGraphicVisualLayer,
-  type CompositionTransitionVisualLayer,
   type CompositionInsertedSceneLayer,
   type CompositionAssetAvailability,
   type CompositionActiveRange,
@@ -75,6 +74,7 @@ import {
 import {
   adoptCompositionPreviewResult,
   adoptCompositionMotion,
+  previewMotionStyle,
   BACKGROUND_BLUR_VIDEO_FIT,
   compositionInvalidText,
   compositionNoticeEntries,
@@ -97,8 +97,6 @@ import {
   applyCompositionDocumentQaFixture,
   applyCompositionPlanQaFixture,
 } from "./composition-plan-qa-fixture";
-import { applyStudioMotionPreview } from "./studio-editing-session";
-import { createClipTransitionPreview, previewMotionStyle } from "./composition-motion-preview";
 
 /** After this long with no metadata yet, hint that the source is just large. */
 const SLOW_LOAD_HINT_MS = 10_000;
@@ -206,7 +204,6 @@ function BrollPreviewLayer({
   isPlaying,
   onDuration,
   onAvailabilityChange,
-  motionStyle,
 }: {
   src: string;
   poster: string | null;
@@ -215,7 +212,6 @@ function BrollPreviewLayer({
   isPlaying: boolean;
   onDuration: (durationSec: number) => void;
   onAvailabilityChange: (state: "available" | "failed") => void;
-  motionStyle?: ReturnType<typeof previewMotionStyle>;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const localTime = brollPreviewLocalTime(currentTime, window);
@@ -249,7 +245,6 @@ function BrollPreviewLayer({
       bg="black"
       pointerEvents="none"
       aria-label="B-roll preview"
-      style={motionStyle}
     >
       {/* Decorative cutaway: spoken captions remain in the interactive
           overlay above this layer, so this video intentionally has no track. */}
@@ -334,7 +329,6 @@ export function VideoPreview() {
   const prefersReducedMotion = usePrefersReducedMotion();
   const {
     editorDocument,
-    motionPreview,
     clipInfo,
     aspectRatio, setAspectRatio,
     reportLayoutTrack,
@@ -358,7 +352,6 @@ export function VideoPreview() {
     selectedMotionGraphicId,
     deselectMotionGraphic,
     isPlaying,
-    playbackRate,
     duration,
     brandLogo,
     layoutEvidence,
@@ -366,14 +359,11 @@ export function VideoPreview() {
     reportCompositionPlanStatus,
     reportCaptionLayers,
     compositionPlanQaFixture,
-  } = useStudio("editorDocument", "motionPreview", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "playbackRate", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
+  } = useStudio("editorDocument", "clipInfo", "aspectRatio", "setAspectRatio", "reportLayoutTrack", "studioEdits", "mediaRef", "playbackClock", "setSourceAudioEnvelope", "sourcePurged", "reloadPlayback", "activeVideoUrl", "activeOffsetSec", "brollUrl", "brollPreviewAsset", "visualAssets", "sceneFonts", "setBrollPreviewAsset", "editedTimeMap", "compositeToBaseEdited", "deselectCaption", "deselectTextLayer", "selectedMotionGraphicId", "deselectMotionGraphic", "isPlaying", "duration", "brandLogo", "layoutEvidence", "layoutPreparing", "reportCompositionPlanStatus", "reportCaptionLayers", "compositionPlanQaFixture");
   const audioApi = useAudioApi();
   const previewEditorDocument = useMemo(
-    () => applyCompositionDocumentQaFixture(
-      applyStudioMotionPreview(editorDocument, motionPreview),
-      compositionPlanQaFixture,
-    ),
-    [compositionPlanQaFixture, editorDocument, motionPreview],
+    () => applyCompositionDocumentQaFixture(editorDocument, compositionPlanQaFixture),
+    [compositionPlanQaFixture, editorDocument],
   );
 
   // Effective logo settings for THIS clip — studioEdits.logo overrides
@@ -395,7 +385,6 @@ export function VideoPreview() {
   const [videoLoaded, setVideoLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [isStalled, setIsStalled] = useState(false);
-  const [isBuffering, setIsBuffering] = useState(false);
   const [bufferedFraction, setBufferedFraction] = useState(0);
   const [slowLoadHint, setSlowLoadHint] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -440,7 +429,6 @@ export function VideoPreview() {
   /** Whether the current press began on the empty preview background (see the area's onClick). */
   const backgroundPressRef = useRef(false);
   const videoContainerRef = useRef<HTMLDivElement>(null);
-  const transitionOverlayRef = useRef<HTMLDivElement>(null);
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
   const attachMainVideo = useCallback(
     (element: HTMLVideoElement | null) => {
@@ -1014,12 +1002,6 @@ export function VideoPreview() {
   }, [compositionPreview, currentTime, isPlaying, plannedInsertedScene]);
   const activeBrollWindow = plannedBrollLayer?.activeRange ?? null;
   const brollActive = Boolean(plannedBrollLayer);
-  const brollMotionStyle = previewMotionStyle(
-    plannedBrollLayer?.motion
-      ? adoptCompositionMotion(plannedBrollLayer.motion, currentTime, prefersReducedMotion)
-      : null,
-    compositionPreview?.canvas ?? null,
-  );
   // The classic line: the one cue of a classic or Dynamic preset, or a Scene Style's untimed utterance (the scene draws the rest).
   const plannedCaptionLayer = compositionPreview ? classicCaptionLayerOf(compositionPreview.layers) : undefined;
   // The cue after it: the one cue's held emoji gives way to its text and its emoji, as in the export.
@@ -1030,32 +1012,10 @@ export function VideoPreview() {
   const plannedLogoLayer = compositionPreview?.layers.find(
     (layer): layer is CompositionLogoVisualLayer => layer.kind === "logo",
   );
-  const plannedTransitionLayer = compositionPreview?.layers.find(
-    (layer): layer is CompositionTransitionVisualLayer =>
-      layer.kind === "transition",
-  );
   const plannedOutputTreatment = compositionPreview?.layers.find(
     (layer): layer is CompositionOutputTreatmentVisualLayer =>
       layer.kind === "output-treatment",
   );
-  const transitionCanvas = compositionPreview?.canvas;
-  useLayoutEffect(() => {
-    if (!plannedTransitionLayer || !transitionCanvas || prefersReducedMotion) return;
-    const element = plannedTransitionLayer.application === "overlay"
-      ? transitionOverlayRef.current
-      : videoContainerRef.current;
-    if (!element) return;
-    const preview = createClipTransitionPreview({
-      element,
-      motion: plannedTransitionLayer.motion,
-      canvas: transitionCanvas,
-      application: plannedTransitionLayer.application,
-      clock: playbackClock,
-      playing: isPlaying && !isBuffering,
-      rate: playbackRate,
-    });
-    return () => preview.dispose();
-  }, [plannedTransitionLayer, transitionCanvas, playbackClock, isPlaying, isBuffering, playbackRate, prefersReducedMotion]);
   const plannedSourceDims = compositionPlanResult?.status === "invalid"
     ? null
     : compositionPlanResult?.plan.source ?? null;
@@ -1070,8 +1030,7 @@ export function VideoPreview() {
     ? [{ key: "invalid-composition", text: compositionInvalidTextValue }]
     : compositionNoticeItems).concat(
       prefersReducedMotion &&
-        [plannedInsertedScene?.motion, plannedBrollLayer?.motion, plannedTransitionLayer?.motion]
-          .some((motion) => motion?.entrance || motion?.exit)
+        (plannedInsertedScene?.motion?.entrance || plannedInsertedScene?.motion?.exit)
         ? [{ key: "reduced-motion", text: "Motion preview paused by reduced-motion preference." }]
         : [],
     );
@@ -1104,7 +1063,6 @@ export function VideoPreview() {
     setVideoLoaded(false);
     setLoadError(false);
     setIsStalled(false);
-    setIsBuffering(false);
     setBufferedFraction(0);
     setSlowLoadHint(false);
   }, []);
@@ -1657,10 +1615,6 @@ export function VideoPreview() {
                 onLoadedMetadata={handleLoadedMetadata}
                 onError={handleVideoError}
                 onStalled={handleVideoStalled}
-                onSeeking={() => setIsBuffering(true)}
-                onSeeked={() => setIsBuffering(false)}
-                onWaiting={() => setIsBuffering(true)}
-                onPlaying={() => setIsBuffering(false)}
                 onProgress={handleVideoProgress}
               />
             </Box>
@@ -1747,12 +1701,11 @@ export function VideoPreview() {
               isPlaying={isPlaying}
               onDuration={handleBrollDuration}
               onAvailabilityChange={handleBrollAvailability}
-              motionStyle={brollMotionStyle}
             />
           ) : null}
 
 			{plannedBrollLayer?.kind === "broll-image" && plannedVisualBrollAsset?.accessUrl ? (
-				<Box position="absolute" inset="0" zIndex={PREVIEW_Z.imageBroll} overflow="hidden" bg="studio.canvas" style={brollMotionStyle}>
+				<Box position="absolute" inset="0" zIndex={PREVIEW_Z.imageBroll} overflow="hidden" bg="studio.canvas">
 					<img
 						src={plannedVisualBrollAsset.accessUrl}
 						alt=""
@@ -1932,19 +1885,6 @@ export function VideoPreview() {
                 zIndex: PREVIEW_Z.logo,
                 pointerEvents: "none",
               }}
-            />
-          ) : null}
-
-          {plannedTransitionLayer?.application === "overlay" ? (
-            <Box
-              position="absolute"
-              inset="0"
-              ref={transitionOverlayRef}
-              bg={plannedTransitionLayer.color}
-              style={{ opacity: 0 }}
-              pointerEvents="none"
-              zIndex={PREVIEW_Z.transition}
-              aria-hidden="true"
             />
           ) : null}
 

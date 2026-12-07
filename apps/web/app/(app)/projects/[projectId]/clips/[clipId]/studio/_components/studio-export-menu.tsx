@@ -23,7 +23,6 @@ import {
   studioEditsWithoutMotionGraphics,
   studioExportBlockReason,
   studioExportMotionGraphicsLocked,
-  studioExportMotionLocked,
 } from "./studio-export-policy";
 import { SectionLabel, chipProps, tileProps } from "./tool-panels/panel-ui";
 import { useAudioAttributions } from "./tool-panels/audio-library";
@@ -88,8 +87,8 @@ export function ResolutionChoices({
 }
 
 /**
- * A clip whose saved motion or Motion Graphics the plan no longer includes
- * can't export until they are removed or the plan is upgraded.
+ * A clip whose saved Motion Graphics the plan no longer includes can't export
+ * until they are removed or the plan is upgraded.
  */
 export function ExportLockNotice({
   feature,
@@ -99,7 +98,7 @@ export function ExportLockNotice({
   onUpgrade,
   refusal,
 }: {
-  /** What the clip uses, in a sentence: "motion", "motion graphics". */
+  /** What the clip uses, in a sentence: "motion graphics". */
   feature: string;
   planName: string | null;
   removeLabel: string;
@@ -148,16 +147,13 @@ export function StudioExportMenu() {
     handleExport,
     upgradePrompts,
     editorDocument,
-    setActiveTool,
     setStudioEdits,
     studioEdits,
-  } = useStudio("clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setActiveTool", "setStudioEdits", "studioEdits");
+  } = useStudio("clipInfo", "aspectRatio", "exportState", "compositionPlanStatus", "handleExport", "upgradePrompts", "editorDocument", "setStudioEdits", "studioEdits");
   const creditAssetIds = useMemo(() => audioCreditAssetIds(studioEdits), [studioEdits]);
   const attributions = useAudioAttributions(creditAssetIds);
   const creditLines = useMemo(() => audioCreditLines(studioEdits, attributions), [studioEdits, attributions]);
   const { openUpgrade } = useUpgrade();
-  const motionLocked = studioExportMotionLocked(editorDocument, clipInfo.canPersistMotion);
-  const motionPrompt = upgradePrompts.motion;
   const motionGraphicsLocked = studioExportMotionGraphicsLocked(editorDocument, clipInfo.canUseMotionGraphics);
   const motionGraphicsPrompt = upgradePrompts.motionGraphics;
   const [open, setOpen] = useState(false);
@@ -176,7 +172,6 @@ export function StudioExportMenu() {
     compositionPlanStatus,
     exportState,
     selectedVariantCount: selected.length,
-    motionLocked,
     motionGraphicsLocked,
   });
   // What the export would be once the graphics are gone: the remove action
@@ -185,7 +180,6 @@ export function StudioExportMenu() {
     compositionPlanStatus,
     exportState,
     selectedVariantCount: selected.length,
-    motionLocked,
   });
 
   async function submit() {
@@ -236,7 +230,7 @@ export function StudioExportMenu() {
               ? "Preparing…"
               : exportState === "queued"
                 ? "Queued"
-                : blockReason || motionLocked || motionGraphicsLocked
+                : blockReason || motionGraphicsLocked
                   ? "Export blocked"
                   : "Export"}
           </Text>
@@ -310,25 +304,6 @@ export function StudioExportMenu() {
               <Text role="alert" mt="3" fontSize="13px" color="studio.danger">
                 {blockReason}
               </Text>
-            ) : null}
-            {motionLocked ? (
-              <ExportLockNotice
-                feature="motion"
-                planName={motionPrompt?.tier ? PLAN_CATALOG[motionPrompt.tier].name : null}
-                removeLabel="Turn off motion"
-                onRemove={() => {
-                  setOpen(false);
-                  setActiveTool("transitions");
-                }}
-                onUpgrade={
-                  motionPrompt?.tier
-                    ? () => {
-                        setOpen(false);
-                        openUpgrade(motionPrompt);
-                      }
-                    : null
-                }
-              />
             ) : null}
             {motionGraphicsLocked ? (
               <ExportLockNotice

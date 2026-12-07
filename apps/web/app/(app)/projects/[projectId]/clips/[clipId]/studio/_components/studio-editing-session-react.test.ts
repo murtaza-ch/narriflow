@@ -157,11 +157,11 @@ describe("Studio Editing Session React selector adapter", () => {
     expect(notifications).toBe(0);
 
     session.dispatch({
-      type: "preview.set-motion",
-      motion: { kind: "transition", transition: { type: "fade", durationSec: 0.5 } },
+      type: "document.edit",
+      action: { type: "setClipBoundaries", startSec: 11, endSec: 40 },
     });
 
-    expect(store.getSnapshot().motion).not.toBeNull();
+    expect(store.getSnapshot().windowFingerprint).not.toBe(initial.windowFingerprint);
     expect(notifications).toBe(1);
     unsubscribe();
   });

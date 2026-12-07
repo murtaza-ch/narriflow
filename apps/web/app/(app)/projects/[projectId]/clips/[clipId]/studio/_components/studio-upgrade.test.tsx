@@ -17,7 +17,7 @@ const {
 describe("Studio upgrade prompts", () => {
   test("Free sees Creator locks for every plan-gated tool", () => {
     const prompts = studioUpgradePrompts("free", { requiredTier: "creator" });
-    for (const key of ["export1080p", "watermark", "motion", "motionGraphics", "scenes", "censoring"] as const) {
+    for (const key of ["export1080p", "watermark", "motionGraphics", "scenes", "censoring"] as const) {
       expect(prompts[key]?.tier).toBe("creator");
       expect(prompts[key]?.highlight).toBeTruthy();
     }
@@ -28,7 +28,6 @@ describe("Studio upgrade prompts", () => {
     expect(prompts).toEqual({
       export1080p: null,
       watermark: null,
-      motion: null,
       motionGraphics: null,
       scenes: null,
       censoring: null,

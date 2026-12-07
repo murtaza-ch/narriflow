@@ -5,7 +5,6 @@ import type { BrandMutations } from "@narriflow/api-client/brand";
 import { hasFeature, planFeatureRequirement, type PricingTier } from "@narriflow/validators";
 
 import {
-  buildApplyMotionSelectedInput,
   buildApplyProjectBrandProfileSelectedInput,
   buildApplySceneTemplateSelectedInput,
   buildApplyStyleSelectedInput,
@@ -13,7 +12,6 @@ import {
   campaignActionAccess,
   deriveCampaignActionPlan,
   deriveCampaignCommandState,
-  deriveCampaignMotionDialogState,
   serializeCampaignEditorActionPreflightRequest,
   submitCampaignEditorAction,
 } from "./campaign-command-state";
@@ -35,14 +33,12 @@ function brandPlanRequirement(
 const ALL_ENABLED = {
   exports: "enabled",
   creative: "enabled",
-  motion: "enabled",
 } as const;
 
 function clip(id: string, ready: boolean, revision: number) {
   return {
     id,
     editorRevision: revision,
-    brollUrl: null,
     brollPlacements: [],
     renderVariants: ready
       ? [
@@ -103,7 +99,6 @@ describe("campaign command state", () => {
       actionAvailability: {
         exports: "plan_locked",
         creative: "plan_locked",
-        motion: "plan_locked",
       },
     });
 
@@ -113,23 +108,11 @@ describe("campaign command state", () => {
       "apply_brand_profile",
       "apply_style",
       "apply_scene_template",
-      "apply_motion",
     ]);
     expect(state.primary).toBe("render_selected");
   });
 
-  test("locks motion alone when only the motion entitlement is missing", () => {
-    const state = deriveCampaignCommandState({
-      clips: [clip("ready", true, 1)],
-      selectedIds: new Set(["ready"]),
-      defaultAspectRatio: "9:16",
-      actionAvailability: { ...ALL_ENABLED, motion: "plan_locked" },
-    });
-    expect(state.availableActions).not.toContain("apply_motion");
-    expect(state.lockedActions).toEqual(["apply_motion"]);
-  });
-
-  test("brand application offers Business in a shared Creator workspace while motion keeps its own tier", () => {
+  test("brand application offers Business in a shared Creator workspace while export bundles keep their own tier", () => {
     const plan = deriveCampaignActionPlan({
       pricingTier: "creator",
       brandRequirement: brandPlanRequirement(
@@ -140,14 +123,12 @@ describe("campaign command state", () => {
     expect(plan.availability).toEqual({
       exports: "plan_locked",
       creative: "plan_locked",
-      motion: "plan_locked",
     });
     expect(plan.upgradePrompts.creative?.tier).toBe("business");
-    expect(plan.upgradePrompts.motion?.tier).toBe("pro");
     expect(plan.upgradePrompts.exports?.tier).toBe("pro");
   });
 
-  test("a Business brand requirement does not lock motion that the plan covers", () => {
+  test("a Business brand requirement does not lock export bundles that the plan covers", () => {
     const plan = deriveCampaignActionPlan({
       pricingTier: "pro",
       brandRequirement: brandPlanRequirement(
@@ -158,10 +139,9 @@ describe("campaign command state", () => {
     expect(plan.availability).toMatchObject({
       exports: "enabled",
       creative: "plan_locked",
-      motion: "enabled",
     });
     expect(plan.upgradePrompts.creative?.tier).toBe("business");
-    expect(plan.upgradePrompts.motion).toBeNull();
+    expect(plan.upgradePrompts.exports).toBeNull();
 
     const state = deriveCampaignCommandState({
       clips: [clip("ready", true, 1)],
@@ -169,7 +149,7 @@ describe("campaign command state", () => {
       defaultAspectRatio: "9:16",
       actionAvailability: plan.availability,
     });
-    expect(state.availableActions).toContain("apply_motion");
+    expect(state.availableActions).toContain("export_bundle");
     expect(state.lockedActions).toEqual([
       "apply_brand_profile",
       "apply_style",
@@ -212,8 +192,8 @@ describe("campaign command state", () => {
 
   test("builds every creative action from the same revision fences", () => {
     const selectedItems = [
-      { clipId: "a", expectedEditorRevision: 4, hasManualBroll: true },
-      { clipId: "b", expectedEditorRevision: 7, hasManualBroll: false },
+      { clipId: "a", expectedEditorRevision: 4 },
+      { clipId: "b", expectedEditorRevision: 7 },
     ];
     const clips = [
       { clipId: "a", expectedEditorRevision: 4 },
@@ -235,47 +215,6 @@ describe("campaign command state", () => {
     expect(
       buildApplySceneTemplateSelectedInput(fingerprint, "end", selectedItems),
     ).toEqual({ templateFingerprint: fingerprint, placement: "end", clips });
-    expect(
-      buildApplyMotionSelectedInput(
-        {
-          scope: "manual_broll",
-          motion: { entrance: "ken-burns-in", exit: "fade" },
-        },
-        selectedItems,
-      ),
-    ).toEqual({
-      change: {
-        scope: "manual_broll",
-        motion: { entrance: "ken-burns-in", exit: "fade" },
-      },
-      clips,
-    });
-  });
-
-  test("previews exact mixed manual B-roll eligibility", () => {
-    const withBroll = { ...clip("eligible", true, 3), brollUrl: "https://media.test/broll.mp4" };
-    const state = deriveCampaignCommandState({
-      clips: [withBroll, clip("missing", true, 5)],
-      selectedIds: new Set(["eligible", "missing"]),
-      defaultAspectRatio: "9:16",
-      actionAvailability: ALL_ENABLED,
-    });
-    expect(deriveCampaignMotionDialogState(state, "manual_broll")).toEqual({
-      eligibleCount: 1,
-      attentionCount: 1,
-      canSubmit: true,
-    });
-    expect(
-      deriveCampaignMotionDialogState(
-        deriveCampaignCommandState({
-          clips: [clip("missing", true, 5)],
-          selectedIds: new Set(["missing"]),
-          defaultAspectRatio: "9:16",
-          actionAvailability: ALL_ENABLED,
-        }),
-        "manual_broll",
-      ),
-    ).toMatchObject({ eligibleCount: 0, canSubmit: false });
   });
 
   test("retries only failed and refreshed stale items", () => {
@@ -302,11 +241,11 @@ describe("campaign command state", () => {
           templateFingerprint: fingerprint,
         },
         selectedItems: [
-          { clipId: "success", expectedEditorRevision: 4, hasManualBroll: false },
-          { clipId: "same", expectedEditorRevision: 4, hasManualBroll: false },
-          { clipId: "blocked", expectedEditorRevision: 4, hasManualBroll: false },
-          { clipId: "stale", expectedEditorRevision: 8, hasManualBroll: false },
-          { clipId: "failed", expectedEditorRevision: 9, hasManualBroll: false },
+          { clipId: "success", expectedEditorRevision: 4 },
+          { clipId: "same", expectedEditorRevision: 4 },
+          { clipId: "blocked", expectedEditorRevision: 4 },
+          { clipId: "stale", expectedEditorRevision: 8 },
+          { clipId: "failed", expectedEditorRevision: 9 },
         ],
       }),
     ).toEqual({
@@ -388,13 +327,6 @@ describe("submitCampaignEditorAction", () => {
       input: { templateId: TEMPLATE, templateFingerprint: FINGERPRINT, clips },
     }, options);
     await submitCampaignEditorAction(api, PROJECT, {
-      action: "apply_motion",
-      input: {
-        change: { scope: "clip_transition", transition: { type: "fade", durationSec: 0.4 } },
-        clips,
-      },
-    }, options);
-    await submitCampaignEditorAction(api, PROJECT, {
       action: "apply_scene_template",
       profileId: PROFILE,
       templateId: TEMPLATE,
@@ -404,7 +336,6 @@ describe("submitCampaignEditorAction", () => {
     expect(calls.map((call) => call.url.replace("https://api.example.test", ""))).toEqual([
       `/api/projects/${PROJECT}/campaign-operations/apply-brand-profile`,
       `/api/projects/${PROJECT}/campaign-operations/apply-style`,
-      `/api/projects/${PROJECT}/campaign-operations/apply-motion`,
       `scene:${PROFILE}:${TEMPLATE}`,
     ]);
     for (const call of calls) {

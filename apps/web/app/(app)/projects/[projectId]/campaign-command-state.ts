@@ -3,7 +3,6 @@ import {
   planFeatureRequirement,
   planUpgradeHighlight,
   PRICING_TIER_ORDER,
-  type ApplyMotionSelectedInput,
   type ApplyProjectBrandProfileSelectedInput,
   type ApplySceneTemplateInput,
   type ApplyStyleSelectedInput,
@@ -26,8 +25,7 @@ export type CampaignAvailableAction =
   | "export_bundle"
   | "apply_brand_profile"
   | "apply_style"
-  | "apply_scene_template"
-  | "apply_motion";
+  | "apply_scene_template";
 
 /**
  * Plan-locked campaign commands stay visible and open the upgrade dialog.
@@ -37,7 +35,6 @@ export type CampaignActionAccess = "enabled" | "plan_locked";
 export type CampaignActionAvailability = Readonly<{
   exports: CampaignActionAccess;
   creative: CampaignActionAccess;
-  motion: CampaignActionAccess;
 }>;
 
 export function campaignActionAccess(
@@ -51,7 +48,7 @@ export function campaignActionAccess(
  * commands (brand profile, style, scene template) also pass the shared-
  * Workspace branding policy the service enforces, so `brandRequirement`
  * (`brandPlanRequirement(scope, "brand.profiles")`) joins the campaign plan
- * requirement there. Motion and export bundles keep their own requirements.
+ * requirement there. Export bundles keep their own requirement.
  * A prompt offers the highest tier any unmet requirement needs, and none when
  * a requirement has no qualifying plan.
  */
@@ -102,9 +99,6 @@ export function deriveCampaignActionPlan(input: {
       creative: campaignActionAccess(
         campaignOperations && brandRequirement === null,
       ),
-      motion: campaignActionAccess(
-        campaignOperations && hasFeature(pricingTier, "editor.motion"),
-      ),
     },
     upgradePrompts: {
       exports: featureUpgradePrompt(
@@ -113,18 +107,13 @@ export function deriveCampaignActionPlan(input: {
         "Upgrade to build export bundles",
       ),
       creative: creativePrompt,
-      motion: featureUpgradePrompt(
-        pricingTier,
-        ["campaign.operations", "editor.motion"],
-        "Upgrade to apply motion across clips",
-      ),
     },
   };
 }
 
 type CampaignClip = Pick<
   ProjectPageClip,
-  "id" | "editorRevision" | "brollUrl"
+  "id" | "editorRevision"
 > & {
   renderVariants: Array<
     Pick<
@@ -140,7 +129,6 @@ export interface CampaignCommandState {
   selectedItems: Array<{
     clipId: string;
     expectedEditorRevision: number;
-    hasManualBroll: boolean;
   }>;
   primary: CampaignPrimaryAction | null;
   /** Commands that run. */
@@ -172,10 +160,6 @@ export type CampaignEditorRetryIntent =
       templateId: string;
       templateFingerprint: string;
       placement: ApplySceneTemplateInput["placement"];
-    }
-  | {
-      action: "apply_motion";
-      change: ApplyMotionSelectedInput["change"];
     };
 
 export type CampaignEditorRetryRequest =
@@ -186,8 +170,7 @@ export type CampaignEditorRetryRequest =
       profileId: string;
       templateId: string;
       input: ApplySceneTemplateInput;
-    }
-  | { action: "apply_motion"; input: ApplyMotionSelectedInput };
+    };
 
 /** What the API answers once it accepted a campaign command; the operation list holds the item rows. */
 export type CampaignOperationAcceptance = {
@@ -220,8 +203,6 @@ export function submitCampaignEditorAction(
       return clipCommands.applyBrandProfile(api.clips, projectId, request.input, idempotencyKey, retryOfId);
     case "apply_style":
       return clipCommands.applyStyle(api.clips, projectId, request.input, idempotencyKey, retryOfId);
-    case "apply_motion":
-      return clipCommands.applyMotion(api.clips, projectId, request.input, idempotencyKey, retryOfId);
     case "apply_scene_template":
       return api.brand.applySceneTemplate(
         { projectId, profileId: request.profileId, templateId: request.templateId },
@@ -274,39 +255,10 @@ export function buildApplySceneTemplateSelectedInput(
   };
 }
 
-export function buildApplyMotionSelectedInput(
-  change: ApplyMotionSelectedInput["change"],
-  selectedItems: CampaignCommandState["selectedItems"],
-): ApplyMotionSelectedInput {
-  return { change, clips: revisionFences(selectedItems) };
-}
-
 export function serializeCampaignEditorActionPreflightRequest(
   request: unknown | null,
 ): string | null {
   return request === null ? null : JSON.stringify(request);
-}
-
-export function campaignMotionMissingTargets(
-  state: CampaignCommandState,
-  scope: ApplyMotionSelectedInput["change"]["scope"],
-) {
-  return scope === "manual_broll"
-    ? state.selectedItems.filter((item) => !item.hasManualBroll)
-    : [];
-}
-
-export function deriveCampaignMotionDialogState(
-  state: CampaignCommandState,
-  scope: ApplyMotionSelectedInput["change"]["scope"],
-) {
-  const missingTargets = campaignMotionMissingTargets(state, scope);
-  const eligibleCount = state.selectedItems.length - missingTargets.length;
-  return {
-    eligibleCount,
-    attentionCount: missingTargets.length,
-    canSubmit: eligibleCount > 0,
-  };
 }
 
 export function buildCampaignEditorRetryRequest(input: {
@@ -356,21 +308,15 @@ export function buildCampaignEditorRetryRequest(input: {
       ),
     };
   }
-  if (input.intent.action === "apply_scene_template") {
-    return {
-      action: input.intent.action,
-      profileId: input.intent.profileId,
-      templateId: input.intent.templateId,
-      input: buildApplySceneTemplateSelectedInput(
-        input.intent.templateFingerprint,
-        input.intent.placement,
-        retryItems,
-      ),
-    };
-  }
   return {
     action: input.intent.action,
-    input: buildApplyMotionSelectedInput(input.intent.change, retryItems),
+    profileId: input.intent.profileId,
+    templateId: input.intent.templateId,
+    input: buildApplySceneTemplateSelectedInput(
+      input.intent.templateFingerprint,
+      input.intent.placement,
+      retryItems,
+    ),
   };
 }
 
@@ -394,7 +340,7 @@ export function deriveCampaignCommandState(input: {
     if (ready) readyItems.push(item);
     else attentionItems.push({ ...item, code: "export_required" });
   }
-  const { exports, creative, motion } = input.actionAvailability;
+  const { exports, creative } = input.actionAvailability;
   const availableActions: CampaignAvailableAction[] = [
     "render_selected",
     ...(exports === "enabled" ? (["export_bundle"] as const) : []),
@@ -405,7 +351,6 @@ export function deriveCampaignCommandState(input: {
           "apply_scene_template",
         ] as const)
       : []),
-    ...(motion === "enabled" ? (["apply_motion"] as const) : []),
   ];
   const lockedActions: CampaignAvailableAction[] = [
     ...(exports === "plan_locked" ? (["export_bundle"] as const) : []),
@@ -416,7 +361,6 @@ export function deriveCampaignCommandState(input: {
           "apply_scene_template",
         ] as const)
       : []),
-    ...(motion === "plan_locked" ? (["apply_motion"] as const) : []),
   ];
   return {
     selectedCount: selected.length,
@@ -424,7 +368,6 @@ export function deriveCampaignCommandState(input: {
     selectedItems: selected.map((clip) => ({
       clipId: clip.id,
       expectedEditorRevision: clip.editorRevision,
-      hasManualBroll: Boolean(clip.brollUrl),
     })),
     primary:
       selected.length === 0

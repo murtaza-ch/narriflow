@@ -7,7 +7,6 @@ import { Button } from "@narriflow/ui/components/button";
 /** What each editor-document area is called on screen; the most specific prefix wins. */
 const AREA_LABELS: readonly [prefix: string, label: string][] = [
   ["studioEdits.textLayers", "Titles and text"],
-  ["studioEdits.transition", "Transition"],
   ["studioEdits.music", "Music"],
   ["studioEdits.sourceAudio", "Original audio"],
   ["studioEdits.logo", "Logo"],
@@ -21,7 +20,6 @@ const AREA_LABELS: readonly [prefix: string, label: string][] = [
   ["deletedRanges", "Cuts"],
   ["sceneBlocks", "Scenes"],
   ["censorSegments", "Censored words"],
-  ["mediaMotions", "Motion"],
   ["brollUrl", "B-roll"],
   ["clipStartSec", "Trim"],
   ["clipEndSec", "Trim"],

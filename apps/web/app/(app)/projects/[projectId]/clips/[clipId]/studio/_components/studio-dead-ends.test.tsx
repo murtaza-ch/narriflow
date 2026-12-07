@@ -10,7 +10,6 @@ mock.module("./project-brand-title", () => ({ useProjectBrandTitle: () => DEFAUL
 
 const { ReadOnlyPanelNotice } = await import("./tool-sidebar");
 const { ExportLockNotice } = await import("./studio-export-menu");
-const { canSubmitStudioExport, studioExportMotionLocked } = await import("./studio-export-policy");
 const { ScenesPanel } = await import("./tool-panels/scenes-panel");
 const { TextPanel, MAX_TEXT_LAYERS } = await import("./tool-panels/text-panel");
 const { showTextPanelTab } = await import("./text-panel-tab");
@@ -75,25 +74,11 @@ describe("Studio read-only tab", () => {
   });
 });
 
-describe("Studio export with motion the plan lost", () => {
-  const withTransition = {
-    studioEdits: { transition: { type: "fade", durationSec: 0.4 } },
-    sceneBlocks: [],
-    mediaMotions: [],
-  } as unknown as Parameters<typeof studioExportMotionLocked>[0];
-
-  test("mirrors the export admission: motion exports only on a plan with motion", () => {
-    expect(studioExportMotionLocked(withTransition, false)).toBe(true);
-    expect(studioExportMotionLocked(withTransition, true)).toBe(false);
-    const cut = { ...withTransition, studioEdits: { transition: { type: "none", durationSec: 0.4 } } } as typeof withTransition;
-    expect(studioExportMotionLocked(cut, false)).toBe(false);
-    expect(canSubmitStudioExport({ compositionPlanStatus: "ready", exportState: "idle", selectedVariantCount: 1, motionLocked: true })).toBe(false);
-  });
-
+describe("Studio export with motion graphics the plan lost", () => {
   test("names the plan and offers both ways out", () => {
-    const markup = render(<ExportLockNotice feature="motion" planName="Creator" removeLabel="Turn off motion" onRemove={noop} onUpgrade={noop} />);
+    const markup = render(<ExportLockNotice feature="motion graphics" planName="Creator" removeLabel="Remove motion graphics" onRemove={noop} onUpgrade={noop} />);
     expect(markup).toContain("needs Creator to export");
-    expect(markup).toContain("Turn off motion");
+    expect(markup).toContain("Remove motion graphics");
     expect(markup).toContain("Upgrade");
   });
 });

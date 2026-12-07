@@ -47,7 +47,6 @@ import {
   type SceneBlock,
   type SceneContent,
 	type SceneMotion,
-  type MediaMotion,
   type SceneTemplateDefinition,
   type CensorSegment,
   type WorkspaceCensorWords,
@@ -95,7 +94,7 @@ import { splitBlock as splitMusicBlock } from "./music-blocks";
 import { createNudgeBurst, motionGraphicKeyAction, motionGraphicNudgeStep, motionGraphicOnScreen, nudgeMotionGraphic, removeMotionGraphic as removeMotionGraphicFrom, selectionAfterRemove } from "./motion-graphic-commands";
 import { showGraphicsPanelView } from "./graphics-panel-view";
 import { commitFocusedField, isPlaybackSpace, keyBelongsToTarget, takeSaveShortcut } from "./studio-shortcut-target";
-import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioLayoutRead, type StudioMotionPreview, type StudioSessionSnapshot } from "./studio-editing-session";
+import { baseEditedRangeToCompositeRanges, baseEditedToComposite, compositeToBaseEdited, insertedSceneAtCompositeTime, type HistoryStep, type IntentReceipt, type StudioLayoutRead, type StudioSessionSnapshot } from "./studio-editing-session";
 import { refusedEditToast } from "./edit-refusal";
 import { resolveToolOpening, type ToolOpening, type ToolTarget } from "./tool-target";
 import { DraftRecoveryDialog } from "./draft-recovery-dialog";
@@ -282,7 +281,6 @@ export type ToolId =
   | "captions"
   | "brand"
   | "broll"
-  | "transitions"
   | "text"
   | "graphics"
   | "music"
@@ -409,7 +407,6 @@ export interface ClipInfo {
   brollCues: BrollCue[];
   can1080pExport: boolean;
   exportHasWatermark: boolean;
-  canPersistMotion: boolean;
   /** The plan adds and exports Motion Graphics. Saves are not gated: a downgraded
    *  clip keeps and previews its graphics, and only the export is refused. */
   canUseMotionGraphics: boolean;
@@ -515,8 +512,6 @@ interface StudioFields extends StudioState {
   saveIssueActions: SaveIssueSessionActions;
   /** Current immutable Clip Editor Document projection owned by the session. */
   editorDocument: EditorDocument;
-  motionPreview: StudioSessionSnapshot["preview"]["motion"];
-  setMotionPreview: (motion: StudioMotionPreview | null) => void;
   editorRevision: number;
   baseEditedToComposite: (timeSec: number) => number;
 	baseEditedRangeToComposite: (startSec: number, endSec: number) => ReturnType<typeof baseEditedRangeToCompositeRanges>;
@@ -747,7 +742,6 @@ interface StudioFields extends StudioState {
   duplicateSceneBlock: (id: string) => void;
 	replaceSceneBlock: (id: string, content: SceneContent, durationSec?: number) => void;
 	updateSceneMotion: (id: string, motion: SceneMotion) => void;
-  upsertMediaMotion: (motion: MediaMotion) => void;
   deleteSceneBlock: (id: string) => void;
   setCensorSegments: (segments: CensorSegment[]) => boolean;
   censorWords: StudioCensorWords;
@@ -1103,9 +1097,6 @@ export function StudioShell({
   const captionPreset = doc.captionPreset;
   const studioEdits = doc.studioEdits;
   const brollUrl = doc.brollUrl;
-  const setMotionPreview = useCallback((motion: StudioMotionPreview | null) => {
-    studioSession.dispatch({ type: "preview.set-motion", motion });
-  }, [studioSession]);
 
   // Derived from `doc.transcriptSlice`/`doc.clipStartSec`/`doc.clipEndSec`
   // via the exact same pure effective-timing computation studio/page.tsx
@@ -1424,17 +1415,6 @@ export function StudioShell({
 	const updateSceneMotion = useCallback((id: string, motion: SceneMotion) => {
 		studioSession.dispatch({ type: "document.edit", action: { type: "updateSceneMotion", id, motion } });
 	}, [studioSession]);
-  const upsertMediaMotion = useCallback((motion: MediaMotion) => {
-    const current = studioSession.getSnapshot().document.mediaMotions.find(
-      (candidate) => candidate.id === motion.id,
-    );
-    studioSession.dispatch({
-      type: "document.edit",
-      action: current
-        ? { type: "updateMediaMotion", id: motion.id, motion }
-        : { type: "insertMediaMotion", motion },
-    });
-  }, [studioSession]);
   const deleteSceneBlock = useCallback((id: string) => {
     studioSession.dispatch({ type: "document.edit", action: { type: "deleteSceneBlock", id } });
   }, [studioSession]);
@@ -2541,8 +2521,6 @@ export function StudioShell({
     saveIssue,
     saveIssueActions,
     editorDocument: doc,
-    motionPreview: preview.motion,
-    setMotionPreview,
     editorRevision: cloud.revision,
     baseEditedToComposite: mapBaseEditedToComposite,
     baseEditedRangeToComposite: mapBaseEditedRangeToComposite,
@@ -2567,7 +2545,7 @@ export function StudioShell({
     togglePlay, seekTo, splitAtPlayhead, deleteSelectedSegment, handleSave, leaveStudio, leavingStudio, handleExport,
     reportCompositionPlanStatus, reportCaptionLayers, compositionPlanQaFixture,
     handleUndo, latestHistoryStep, undoHistoryStep, handleRedo, handleReset, commitTrim, trimHandlesDisabled,
-    insertSceneBlock, moveSceneBlock, trimSceneBlock, duplicateSceneBlock, replaceSceneBlock, updateSceneMotion, upsertMediaMotion, deleteSceneBlock,
+    insertSceneBlock, moveSceneBlock, trimSceneBlock, duplicateSceneBlock, replaceSceneBlock, updateSceneMotion, deleteSceneBlock,
     setCensorSegments, censorWords, setCensorWords, updateProjectCensorTerms, replaceWorkspaceCensorWords, resetWorkspaceCensorWords, recordAutoCensorEvent,
     reads: transport.reads,
   };

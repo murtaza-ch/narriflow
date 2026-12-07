@@ -6,7 +6,6 @@ import { type QueryClient, skipToken, useMutation, useQuery } from "@tanstack/re
 import { type Intent, invalidateScoped, type WorkspaceScope } from "@narriflow/api-client";
 import {
   CLIP_RESOURCES,
-  clipCommands,
   clipMutationOptions,
   clipQueries,
   invalidateAfterClipChange,
@@ -18,16 +17,13 @@ import {
   Box,
   Drawer,
   Flex,
-  NativeSelect,
   Portal,
-  Slider,
   Spinner,
   Stack,
   Text,
 } from "@chakra-ui/react";
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { ActionMenu, type ActionMenuItem } from "@narriflow/ui/components/menu";
-import { SegmentedControl } from "@narriflow/ui/components/segmented-control";
 import {
   Archive,
   Download,
@@ -40,22 +36,11 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
-import type {
-  ApplyMotionSelectedInput,
-  ClipAspectRatio,
-  ClipRenderResolution,
-  StudioTransition,
-} from "@narriflow/validators";
+import type { ClipAspectRatio, ClipRenderResolution } from "@narriflow/validators";
 import { userErrorMessage } from "@narriflow/validators";
-import {
-  MOTION_ENTRANCE_OPTIONS as ENTRANCE_OPTIONS,
-  MOTION_EXIT_OPTIONS as EXIT_OPTIONS,
-  TRANSITION_OPTIONS,
-} from "@/lib/motion-options";
 import { UpgradeGem, useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
 import { RenderClipsButton } from "./render-clips-button";
 import {
-  buildApplyMotionSelectedInput,
   buildCampaignEditorRetryRequest,
   submitCampaignEditorAction,
   type CampaignActionAvailability,
@@ -66,7 +51,6 @@ import {
 import {
   CampaignEditorActionPreview,
   CampaignNotice,
-  CampaignSectionHead,
   CampaignStatTiles,
   ClipOutcomeRow,
   OutcomeMark,
@@ -74,11 +58,6 @@ import {
   type CampaignEditorOperationResult,
   type OutcomeTone,
 } from "./campaign-editor-action-preview";
-
-type ManualBrollMotion = Extract<
-  ApplyMotionSelectedInput["change"],
-  { scope: "manual_broll" }
->["motion"];
 
 type OperationItem = {
   id: string;
@@ -107,23 +86,6 @@ type CampaignOperation = {
   } | null;
 };
 
-type MotionPreflight = {
-  requestedCount: number;
-  counts: {
-    eligible: number;
-    unchanged: number;
-    stale: number;
-    ineligible: number;
-  };
-  items: Array<{
-    clipId: string;
-    expectedEditorRevision: number;
-    currentEditorRevision: number | null;
-    status: "eligible" | "unchanged" | "stale" | "ineligible";
-    code: string | null;
-  }>;
-};
-
 type BundlePreflight = {
   requestedCount: number;
   counts: { eligible: number; stale: number; ineligible: number };
@@ -139,18 +101,6 @@ type BundlePreflight = {
     estimatedSizeBytes: number;
   }>;
 };
-
-function transitionLabel(type: StudioTransition["type"]) {
-  return TRANSITION_OPTIONS.find((option) => option.value === type)?.label ?? type;
-}
-
-function motionLabel(
-  value: ManualBrollMotion["entrance"] | ManualBrollMotion["exit"],
-) {
-  return [...ENTRANCE_OPTIONS, ...EXIT_OPTIONS].find(
-    (option) => option.value === value,
-  )?.label ?? value;
-}
 
 /** How an item or operation status reads: done, needs a look, stopped, or still running. */
 function outcomeTone(status: string): OutcomeTone {
@@ -179,8 +129,6 @@ function operationTitle(action: string | undefined) {
       return "Style results";
     case "apply_scene_template":
       return "Scene results";
-    case "apply_motion":
-      return "Motion results";
     default:
       return "Export bundle";
   }
@@ -208,75 +156,6 @@ function bundleAttentionMessage(item: BundlePreflight["items"][number]) {
     return `Ready export is revision ${item.exportEditorRevision}; render revision ${item.expectedEditorRevision}`;
   }
   return "The requested export is not ready";
-}
-
-function MotionSelectionPreview({
-  change,
-}: {
-  change: ApplyMotionSelectedInput["change"];
-}) {
-  return (
-    <Flex
-      minH="116px"
-      position="relative"
-      overflow="hidden"
-      align="center"
-      justify="center"
-      borderRadius="l2"
-      bg="bg.soft"
-    >
-      <Box
-        key={
-          change.scope === "clip_transition"
-            ? change.transition.type
-            : `${change.motion.entrance}:${change.motion.exit}`
-        }
-        w="58%"
-        h="66px"
-        position="relative"
-        borderRadius="l2"
-        bg="bg.panel"
-        opacity={
-          change.scope === "clip_transition" &&
-          ["fade", "fade-black", "dip-white"].includes(
-            change.transition.type,
-          )
-            ? 0.74
-            : 1
-        }
-        animation="fade-up"
-      >
-        <Box
-          position="absolute"
-          insetInlineStart="0"
-          top="0"
-          bottom="0"
-          w={change.scope === "manual_broll" ? "3px" : "1px"}
-          bg={change.scope === "manual_broll" ? "accent.solid" : "bg.softHover"}
-        />
-        <Flex h="full" direction="column" align="center" justify="center" gap="1">
-          <WandSparkles size={16} />
-          <Text textStyle="eyebrow" color="fg.muted">
-          {change.scope === "clip_transition"
-              ? transitionLabel(change.transition.type)
-              : `${motionLabel(change.motion.entrance)} · ${motionLabel(change.motion.exit)}`}
-          </Text>
-        </Flex>
-      </Box>
-      <Text
-        position="absolute"
-        insetInlineStart="10px"
-        bottom="7px"
-        fontSize="12px"
-        fontVariantNumeric="tabular-nums"
-        color="fg.muted"
-      >
-        {change.scope === "clip_transition"
-          ? `${change.transition.durationSec.toFixed(2)}s · clip boundary`
-          : "0.50s phases · manual B-roll"}
-      </Text>
-    </Flex>
-  );
 }
 
 /** The upgrade prompt for each campaign action group; `null` when the plan already covers it. */
@@ -308,7 +187,6 @@ export function CampaignCommandBar({
   // the accepted command; changed input, or a confirmed acceptance, is a new intent.
   const bundleIntent = useRef<Intent<unknown> | null>(null);
   const retryBundleIntent = useRef<Intent<unknown> | null>(null);
-  const motionIntent = useRef<Intent<unknown> | null>(null);
   const retryActionIntent = useRef<Intent<unknown> | null>(null);
   const resolution: ClipRenderResolution = can1080pExport ? "1080p" : "720p";
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -319,25 +197,8 @@ export function CampaignCommandBar({
     useState<CampaignEditorRetryIntent | null>(null);
   const [previewingBundle, setPreviewingBundle] = useState(false);
   const [previewingRender, setPreviewingRender] = useState(false);
-  const [previewingMotion, setPreviewingMotion] = useState(false);
   const [editorActionKind, setEditorActionKind] =
     useState<CampaignEditorActionKind | null>(null);
-  const [motionScope, setMotionScope] = useState<
-    ApplyMotionSelectedInput["change"]["scope"]
-  >("clip_transition");
-  const [transitionType, setTransitionType] = useState<
-    StudioTransition["type"]
-  >("fade");
-  const [transitionDurationSec, setTransitionDurationSec] = useState(0.4);
-  const [motionEntrance, setMotionEntrance] = useState<ManualBrollMotion["entrance"]>(
-    "fade",
-  );
-  const [motionExit, setMotionExit] = useState<ManualBrollMotion["exit"]>("fade");
-  const [motionDurationSec, setMotionDurationSec] = useState(0.5);
-  const [motionPreflight, setMotionPreflight] = useState<MotionPreflight | null>(null);
-  const [motionPreflightState, setMotionPreflightState] = useState<
-    "idle" | "loading" | "ready" | "error"
-  >("idle");
   const [bundlePreflight, setBundlePreflight] = useState<BundlePreflight | null>(null);
   const [bundlePreflightState, setBundlePreflightState] = useState<
     "idle" | "loading" | "ready" | "error"
@@ -349,37 +210,6 @@ export function CampaignCommandBar({
         state.selectedItems.map((item, index) => [item.clipId, index + 1]),
       ),
     [state.selectedItems],
-  );
-  const motionChange = useMemo<ApplyMotionSelectedInput["change"]>(
-    () =>
-      motionScope === "clip_transition"
-        ? {
-            scope: "clip_transition",
-            transition: {
-              type: transitionType,
-              durationSec: transitionDurationSec,
-            },
-          }
-        : {
-            scope: "manual_broll",
-            motion: { entrance: motionEntrance, exit: motionExit, durationSec: motionDurationSec },
-          },
-    [
-      motionEntrance,
-      motionExit,
-      motionDurationSec,
-      motionScope,
-      transitionDurationSec,
-      transitionType,
-    ],
-  );
-  const motionPreflightInput = useMemo(
-    () => buildApplyMotionSelectedInput(motionChange, state.selectedItems),
-    [motionChange, state.selectedItems],
-  );
-  const motionPreflightKey = useMemo(
-    () => JSON.stringify(motionPreflightInput),
-    [motionPreflightInput],
   );
   const bundlePreflightInput = useMemo(
     () => ({
@@ -398,12 +228,6 @@ export function CampaignCommandBar({
     () => JSON.stringify(bundlePreflightInput),
     [bundlePreflightInput],
   );
-  const motionAttentionCount = motionPreflight
-    ? motionPreflight.counts.stale + motionPreflight.counts.ineligible
-    : 0;
-  const canSubmitMotion =
-    motionPreflightState === "ready" &&
-    (motionPreflight?.counts.eligible ?? 0) > 0;
   const editorRetryRequest = useMemo(
     () =>
       operation
@@ -433,39 +257,6 @@ export function CampaignCommandBar({
   useEffect(() => {
     if (polledOperation) setOperation(polledOperation);
   }, [polledOperation]);
-
-  useEffect(() => {
-    if (!api || !drawerOpen || !previewingMotion) {
-      setMotionPreflightState("idle");
-      setMotionPreflight(null);
-      return;
-    }
-    const controller = new AbortController();
-    setMotionPreflightState("loading");
-    setMotionPreflight(null);
-    setError(null);
-    void api.clips.projects[":id"]["campaign-operations"]["preview-editor-action"].$post(
-        {
-          param: { id: projectId },
-          json: { action: "apply_motion", input: JSON.parse(motionPreflightKey) },
-        },
-        { init: { signal: controller.signal } },
-      )
-      .then((response) => response.json())
-      .then((payload) => {
-        if (!payload.counts || !payload.items) {
-          throw new Error("Motion preflight could not be completed.");
-        }
-        setMotionPreflight(payload as MotionPreflight);
-        setMotionPreflightState("ready");
-      })
-      .catch((preflightError: unknown) => {
-        if (controller.signal.aborted) return;
-        setMotionPreflightState("error");
-        setError(clipActionErrorCopy(preflightError, "Motion preflight could not be completed."));
-      });
-    return () => controller.abort();
-  }, [drawerOpen, motionPreflightKey, previewingMotion, projectId, api]);
 
   useEffect(() => {
     if (!api || !drawerOpen || !previewingBundle) {
@@ -540,7 +331,6 @@ export function CampaignCommandBar({
       const payload = await createBundleMutation.mutateAsync();
       setPreviewingBundle(false);
       setPreviewingRender(false);
-      setPreviewingMotion(false);
       setEditorActionKind(null);
       setRetryIntent(null);
       setOperation({
@@ -641,7 +431,6 @@ export function CampaignCommandBar({
     setRetryIntent(null);
     setPreviewingBundle(true);
     setPreviewingRender(false);
-    setPreviewingMotion(false);
     setEditorActionKind(null);
     setDrawerOpen(true);
   }
@@ -652,18 +441,6 @@ export function CampaignCommandBar({
     setRetryIntent(null);
     setPreviewingBundle(false);
     setPreviewingRender(true);
-    setPreviewingMotion(false);
-    setEditorActionKind(null);
-    setDrawerOpen(true);
-  }
-
-  function openMotionPreview() {
-    setError(null);
-    setOperation(null);
-    setRetryIntent(null);
-    setPreviewingBundle(false);
-    setPreviewingRender(false);
-    setPreviewingMotion(true);
     setEditorActionKind(null);
     setDrawerOpen(true);
   }
@@ -674,7 +451,6 @@ export function CampaignCommandBar({
     setRetryIntent(null);
     setPreviewingBundle(false);
     setPreviewingRender(false);
-    setPreviewingMotion(false);
     setEditorActionKind(kind);
     setDrawerOpen(true);
   }
@@ -733,61 +509,6 @@ export function CampaignCommandBar({
       },
     );
     await invalidateAfterCampaignApply();
-  }
-
-  const motionMutation = useMutation({
-    ...clipMutationOptions,
-    mutationFn: async () => {
-      const { runtime, clips } = requireClipApi(api);
-      const intent = intentIn(motionIntent, runtime);
-      const accepted = await clipCommands.applyMotion(
-        clips,
-        projectId,
-        motionPreflightInput,
-        intent.keyFor(motionPreflightInput),
-      );
-      intent.complete();
-      return accepted;
-    },
-    onError: refetchWhenUncertain,
-  });
-
-  async function applySelectedMotion() {
-    if (
-      submitting ||
-      !state.availableActions.includes("apply_motion") ||
-      !canSubmitMotion
-    ) {
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const payload = await motionMutation.mutateAsync();
-      const hydrated = await hydrateOperation(payload.operationId);
-      setPreviewingMotion(false);
-      setRetryIntent({ action: "apply_motion", change: motionChange });
-      setOperation(
-        hydrated ?? {
-          id: payload.operationId,
-          action: "apply_motion",
-          status: payload.status ?? "completed",
-          requestedCount: payload.requestedCount ?? state.selectedItems.length,
-          succeededCount: payload.counts.succeeded,
-          unchangedCount: payload.counts.unchanged,
-          staleCount: payload.counts.stale,
-          ineligibleCount: payload.counts.ineligible,
-          failedCount: payload.counts.failed,
-          items: [],
-          bundle: null,
-        },
-      );
-      await invalidateAfterCampaignApply();
-    } catch (failure) {
-      setError(clipActionErrorCopy(failure, "Motion could not be applied to the selected clips."));
-    } finally {
-      setSubmitting(false);
-    }
   }
 
   const retryEditorActionMutation = useMutation({
@@ -888,12 +609,6 @@ export function CampaignCommandBar({
       label: "Add intro or outro",
       icon: <LayoutTemplate size={14} />,
       onSelect: () => openEditorActionPreview("scene"),
-    }),
-    ...commandItem("apply_motion", "motion", {
-      value: "motion",
-      label: "Apply motion to selected",
-      icon: <WandSparkles size={14} />,
-      onSelect: openMotionPreview,
     }),
   ];
   const zipMenuItems =
@@ -1068,9 +783,7 @@ export function CampaignCommandBar({
                             ? "Style preset"
                             : editorActionKind === "scene"
                               ? "Intro or outro"
-                              : previewingMotion
-                                ? "Apply motion"
-                                : operationTitle(operation?.action)}
+                              : operationTitle(operation?.action)}
                   </Drawer.Title>
                   <Text fontSize="13px" color="fg.muted">
                     {state.selectedCount} selected clip{state.selectedCount === 1 ? "" : "s"}
@@ -1164,190 +877,6 @@ export function CampaignCommandBar({
                       ))}
                     </Stack>
                   </Stack>
-                ) : previewingMotion ? (
-                  <Stack gap="5">
-                    <Box>
-                      <Text fontSize="14px" fontWeight="500" color="fg">
-                        Apply one motion preset to {state.selectedCount} selected
-                        {state.selectedCount === 1 ? " clip" : " clips"}
-                      </Text>
-                      <Text fontSize="13px" color="fg.muted" mt="1">
-                        Each clip keeps its own revision fence. Equivalent edits are recorded as unchanged.
-                      </Text>
-                    </Box>
-
-                    <SegmentedControl
-                      aria-label="Motion scope"
-                      w="full"
-                      css={{ "& [data-part=item]": { flex: 1, justifyContent: "center" } }}
-                      items={[
-                        { label: "Clip transition", value: "clip_transition" },
-                        { label: "Manual B-roll", value: "manual_broll" },
-                      ]}
-                      value={motionScope}
-                      onValueChange={(value) => setMotionScope(value as typeof motionScope)}
-                    />
-
-                    <MotionSelectionPreview change={motionChange} />
-
-                    {motionScope === "clip_transition" ? (
-                      <Stack gap="4">
-                        <Box>
-                          <Text textStyle="eyebrow" color="fg.muted" mb="1.5">
-                            Transition
-                          </Text>
-                          <NativeSelect.Root size="sm">
-                            <NativeSelect.Field
-                              value={transitionType}
-                              onChange={(event) =>
-                                setTransitionType(
-                                  event.currentTarget.value as StudioTransition["type"],
-                                )
-                              }
-                            >
-                              {TRANSITION_OPTIONS.map((option) => (
-                                <option key={option.value} value={option.value}>
-                                  {option.label}
-                                </option>
-                              ))}
-                            </NativeSelect.Field>
-                            <NativeSelect.Indicator />
-                          </NativeSelect.Root>
-                        </Box>
-                        <Box>
-                          <Flex align="center" justify="space-between" mb="2">
-                            <Text textStyle="eyebrow" color="fg.muted">
-                              Duration
-                            </Text>
-                            <Text fontSize="12px" fontVariantNumeric="tabular-nums" color="fg.muted">
-                              {transitionDurationSec.toFixed(2)}s
-                            </Text>
-                          </Flex>
-                          <Slider.Root
-                            value={[transitionDurationSec]}
-                            min={0.1}
-                            max={1.5}
-                            step={0.05}
-                            size="sm"
-                            colorPalette="accent"
-                            onValueChange={(details) =>
-                              setTransitionDurationSec(details.value[0] ?? 0.4)
-                            }
-                          >
-                            <Slider.Control>
-                              <Slider.Track>
-                                <Slider.Range />
-                              </Slider.Track>
-                              <Slider.Thumbs />
-                            </Slider.Control>
-                          </Slider.Root>
-                        </Box>
-                      </Stack>
-                    ) : (
-                      <Stack gap="4">
-                        <Flex gap="3" direction={{ base: "column", sm: "row" }}>
-                          <Box flex="1">
-                            <Text textStyle="eyebrow" color="fg.muted" mb="1.5">
-                              Entrance
-                            </Text>
-                            <NativeSelect.Root size="sm">
-                              <NativeSelect.Field
-                                value={motionEntrance}
-                                onChange={(event) =>
-                                  setMotionEntrance(
-                                    event.currentTarget.value as ManualBrollMotion["entrance"],
-                                  )
-                                }
-                              >
-                                {ENTRANCE_OPTIONS.map((option) => (
-                                  <option key={option.value} value={option.value}>
-                                    {option.label}
-                                  </option>
-                                ))}
-                              </NativeSelect.Field>
-                              <NativeSelect.Indicator />
-                            </NativeSelect.Root>
-                          </Box>
-                          <Box flex="1">
-                            <Text textStyle="eyebrow" color="fg.muted" mb="1.5">
-                              Exit
-                            </Text>
-                            <NativeSelect.Root size="sm">
-                              <NativeSelect.Field
-                                value={motionExit}
-                                onChange={(event) =>
-                                  setMotionExit(
-                                    event.currentTarget.value as ManualBrollMotion["exit"],
-                                  )
-                                }
-                              >
-                                {EXIT_OPTIONS.map((option) => (
-                                  <option key={option.value} value={option.value}>
-                                    {option.label}
-                                  </option>
-                                ))}
-                              </NativeSelect.Field>
-                              <NativeSelect.Indicator />
-                            </NativeSelect.Root>
-                          </Box>
-                        </Flex>
-                        <Box>
-                          <Flex align="center" justify="space-between" mb="2">
-                            <Text textStyle="eyebrow" color="fg.muted">Duration</Text>
-                            <Text fontSize="12px" fontVariantNumeric="tabular-nums" color="fg.muted">{motionDurationSec.toFixed(2)}s</Text>
-                          </Flex>
-                          <Slider.Root value={[motionDurationSec]} min={0.1} max={2} step={0.05} size="sm" colorPalette="accent" onValueChange={(details) => setMotionDurationSec(details.value[0] ?? 0.5)}>
-                            <Slider.Control><Slider.Track><Slider.Range /></Slider.Track><Slider.Thumbs /></Slider.Control>
-                          </Slider.Root>
-                        </Box>
-                      </Stack>
-                    )}
-
-                    <Box>
-                      <CampaignSectionHead
-                        label="Revision check"
-                        summary={
-                          motionPreflightState === "loading"
-                            ? "Checking current revisions…"
-                            : `${motionPreflight?.counts.eligible ?? 0} eligible · ${motionAttentionCount} attention`
-                        }
-                      />
-                      <Stack gap="1.5">
-                        {motionPreflightState === "loading" ? (
-                          <Flex align="center" gap="2" py="3">
-                            <Spinner size="xs" />
-                            <Text fontSize="13px" color="fg.muted">
-                              Reading the latest clip edits…
-                            </Text>
-                          </Flex>
-                        ) : null}
-                        {motionPreflight?.items.map((item, index) => {
-                          const attention = item.status === "stale" || item.status === "ineligible";
-                          return (
-                            <ClipOutcomeRow
-                              key={item.clipId}
-                              tone={attention ? "attention" : "ok"}
-                              title={`Clip ${index + 1}`}
-                              detail={item.code ? userErrorMessage(item.code) : null}
-                              trailing={
-                                <Text fontSize="12px" fontVariantNumeric="tabular-nums" color="fg.muted">
-                                  {item.status} · revision {item.currentEditorRevision ?? "—"}
-                                </Text>
-                              }
-                            />
-                          );
-                        })}
-                      </Stack>
-                    </Box>
-
-                    {motionAttentionCount > 0 ? (
-                      <CampaignNotice>
-                        {(motionPreflight?.counts.eligible ?? 0) === 0
-                          ? "Resolve the stale or ineligible clips before applying this motion."
-                          : "Stale and ineligible clips will be recorded exactly as shown; eligible clips still apply."}
-                      </CampaignNotice>
-                    ) : null}
-                  </Stack>
                 ) : operation ? (
                   <Stack gap="5">
                     <Flex align="center" gap="3">
@@ -1390,7 +919,6 @@ export function CampaignCommandBar({
                         Retry creates a new operation for only the failed or refreshed stale clips. Completed and ineligible items stay untouched.
                       </Text>
                     ) : [
-                        "apply_motion",
                         "apply_brand_profile",
                         "apply_style",
                         "apply_scene_template",
@@ -1401,7 +929,6 @@ export function CampaignCommandBar({
                       </Text>
                     ) : null}
                     {[
-                      "apply_motion",
                       "apply_brand_profile",
                       "apply_style",
                       "apply_scene_template",
@@ -1461,15 +988,6 @@ export function CampaignCommandBar({
                   >
                     {submitting ? <Spinner size="xs" /> : <Archive size={14} />}
                     <Text ms="1">{submitting ? "Queueing…" : "Build ZIP"}</Text>
-                  </Button>
-                ) : previewingMotion ? (
-                  <Button
-                    size="sm"
-                    disabled={submitting || !canSubmitMotion}
-                    onClick={applySelectedMotion}
-                  >
-                    {submitting ? <Spinner size="xs" /> : <WandSparkles size={14} />}
-                    <Text ms="1">{submitting ? "Applying…" : "Apply to selected"}</Text>
                   </Button>
                 ) : operation?.action === "export_bundle" &&
                   ["partial", "failed"].includes(operation.status) ? (

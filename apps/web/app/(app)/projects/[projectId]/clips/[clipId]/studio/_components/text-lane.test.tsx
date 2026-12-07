@@ -67,8 +67,8 @@ describe("Text lane", () => {
 
 describe("Preview stacking", () => {
   test("canvas objects stack in the composition plan's order; the selected text frame is above everything drawn", () => {
-    // The plan: B-roll 20 < inserted scene 25 < text 30 < captions 40 < logo 50 < transition 60 < output treatment 70.
-    const order = [PREVIEW_Z.imageBroll, PREVIEW_Z.insertedScene, PREVIEW_Z.text, PREVIEW_Z.caption, PREVIEW_Z.logo, PREVIEW_Z.transition, PREVIEW_Z.watermark];
+    // The plan: B-roll 20 < inserted scene 25 < text 30 < captions 40 < logo 50 < output treatment 70.
+    const order = [PREVIEW_Z.imageBroll, PREVIEW_Z.insertedScene, PREVIEW_Z.text, PREVIEW_Z.caption, PREVIEW_Z.logo, PREVIEW_Z.watermark];
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(PREVIEW_Z.videoBroll).toBeLessThan(PREVIEW_Z.text);
     expect(PREVIEW_Z.textFrame).toBeGreaterThan(PREVIEW_Z.captionFrame);

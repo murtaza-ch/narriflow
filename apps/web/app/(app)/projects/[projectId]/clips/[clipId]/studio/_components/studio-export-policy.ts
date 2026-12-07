@@ -1,4 +1,4 @@
-import { editorDocumentUsesMotion, type EditorDocument, type StudioEdits } from "@narriflow/validators";
+import type { StudioEdits } from "@narriflow/validators";
 
 export type StudioCompositionPlanStatus =
   | "unresolved"
@@ -15,18 +15,6 @@ export function studioExportBlockReason(
   if (compositionPlanStatus === "invalid") return "Fix the invalid composition before exporting.";
   if (compositionPlanStatus === "blocked") return "Replace or remove the unavailable Scene asset or Brand font before exporting.";
   return null;
-}
-
-/**
- * Mirrors the export admission check (`assertClipExportDocumentAllowed`): a
- * document with active motion exports only on a plan with motion. Reachable
- * after a downgrade, since a locked plan never saves new motion.
- */
-export function studioExportMotionLocked(
-  document: Pick<EditorDocument, "studioEdits" | "sceneBlocks" | "mediaMotions">,
-  canPersistMotion: boolean,
-): boolean {
-  return !canPersistMotion && editorDocumentUsesMotion(document as EditorDocument);
 }
 
 /**
@@ -80,11 +68,9 @@ export function canSubmitStudioExport(input: {
   compositionPlanStatus: StudioCompositionPlanStatus;
   exportState: StudioExportState;
   selectedVariantCount: number;
-  motionLocked?: boolean;
   motionGraphicsLocked?: boolean;
 }): boolean {
   return (
-    !input.motionLocked &&
     !input.motionGraphicsLocked &&
     input.compositionPlanStatus !== "invalid" &&
     input.compositionPlanStatus !== "blocked" &&

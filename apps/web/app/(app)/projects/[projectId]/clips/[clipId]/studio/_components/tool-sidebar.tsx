@@ -10,7 +10,6 @@ import {
   Subtitles,
   LayoutGrid,
   Clapperboard,
-  Shuffle,
   Type,
   Music,
   X,
@@ -41,7 +40,6 @@ const TextPanel = dynamic(() => import("./tool-panels/text-panel").then((m) => m
 const GraphicsPanel = dynamic(() => import("./tool-panels/graphics-panel").then((m) => m.GraphicsPanel), { loading: PanelPending });
 const MusicPanel = dynamic(() => import("./tool-panels/music-panel").then((m) => m.MusicPanel), { loading: PanelPending });
 const BrandTemplatePanel = dynamic(() => import("./tool-panels/brand-template-panel").then((m) => m.BrandTemplatePanel), { loading: PanelPending });
-const TransitionsPanel = dynamic(() => import("./tool-panels/transitions-panel").then((m) => m.TransitionsPanel), { loading: PanelPending });
 const ScenesPanel = dynamic(() => import("./tool-panels/scenes-panel").then((m) => m.ScenesPanel), { loading: PanelPending });
 const CensorPanel = dynamic(() => import("./tool-panels/censor-panel").then((m) => m.CensorPanel), { loading: PanelPending });
 const EmojisPanel = dynamic(() => import("./tool-panels/emojis-panel").then((m) => m.EmojisPanel), { loading: PanelPending });
@@ -55,7 +53,6 @@ export const TOOLS: { id: ToolId; label: string; railLabel?: string; icon: React
   { id: "captions",    label: "Captions", icon: <Subtitles size={22} strokeWidth={1.75} /> },
   { id: "brand",       label: "Brand template", railLabel: "Brand", icon: <LayoutGrid size={22} strokeWidth={1.75} /> },
   { id: "broll",       label: "B-Roll",   icon: <Clapperboard size={22} strokeWidth={1.75} /> },
-  { id: "transitions", label: "Motion",   icon: <Shuffle size={22} strokeWidth={1.75} /> },
   { id: "text",        label: "Text",     icon: <Type size={22} strokeWidth={1.75} /> },
   { id: "graphics",    label: "Motion graphics", railLabel: "Graphics", icon: <Blend size={22} strokeWidth={1.75} /> },
   { id: "music",       label: "Music",    icon: <Music size={22} strokeWidth={1.75} /> },
@@ -72,7 +69,6 @@ export const PANEL_MAP: Record<ToolId, React.ReactNode> = {
   "captions":    <CaptionsPanel />,
   "brand":       <BrandTemplatePanel />,
   "broll":       <BRollPanel />,
-  "transitions": <TransitionsPanel />,
   "text":        <TextPanel />,
   "graphics":    <GraphicsPanel />,
   "music":       <MusicPanel />,
