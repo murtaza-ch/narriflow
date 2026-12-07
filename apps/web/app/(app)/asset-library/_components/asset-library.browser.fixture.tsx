@@ -1084,7 +1084,8 @@ describe("delete dialog", () => {
     await mount();
     const open = await openDelete("file-1.png");
     expect(text(open!)).toContain("Delete this file?");
-    expect(text(open!)).toContain("“file-1.png” will be removed from your Asset library. This frees 340 MB.");
+    expect(text(open!)).toContain("Image · 340 MB");
+    expect(text(open!)).toContain("Not used anywhere. Frees 340 MB.");
     await click(button("Delete"));
     expect(server.calls).toContain(`DELETE /asset-library/media/${uuid(1)}?kind=visual`);
     expect(toasts.at(-1)).toMatchObject({ title: "File deleted" });
@@ -1098,7 +1099,8 @@ describe("delete dialog", () => {
     server.mediaUsage[uuid(1)] = { clips: [], moreClips: 0, sceneTemplates: [], brandKits: [{ id: uuid(300), name: "Acme" }, { id: uuid(301), name: "Beta" }], exporting: false };
     await mount();
     const open = await openDelete("file-1.png");
-    expect(text(open!)).toContain("It will also be removed from 2 brand kits: Acme and Beta.");
+    expect(text(open!)).toContain("Also removed from 2 brand kits. Frees 3 MB.");
+    expect(text(open!)).toContain("AcmeBrand kit · the file leaves this kit");
     expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/brand-kit/${uuid(300)}`, `/brand-kit/${uuid(301)}`]);
     expect(button("Delete")?.disabled).toBe(false);
   });
@@ -1111,11 +1113,12 @@ describe("delete dialog", () => {
     await mount();
     const open = await openDelete("file-1.png");
     expect(text(open!)).toContain("This file is in use");
-    expect(text(open!)).toContain("“file-1.png” is used in 7 clips. Remove it from them first, then delete it.");
+    expect(text(open!)).toContain("Remove it here first, then delete it.");
+    expect(text(open!)).toContain("and 2 more clips");
     const links = [...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"));
     expect(links).toEqual([...clips.map((clip) => `/projects/${uuid(200)}/clips/${clip.clipId}/studio`), `/brand-kit/${uuid(300)}?section=intro-outro`]);
     expect(text(open!)).toContain("and 2 more");
-    expect(text(open!)).toContain("Scene Templates: Intro");
+    expect(text(open!)).toContain("IntroScene Template · Intro & outro");
     expect(button("Delete")).toBeUndefined();
     await click(button("Close"));
     expect(dialog()).toBeNull();
@@ -1127,8 +1130,8 @@ describe("delete dialog", () => {
     server.mediaUsage[uuid(1)] = { clips: [], moreClips: 0, sceneTemplates: [{ id: uuid(400), name: "Intro", brandKitId: uuid(300) }], brandKits: [], exporting: false };
     await mount();
     const open = await openDelete("file-1.png");
-    expect(text(open!)).toContain("“file-1.png” is used in 1 Scene Template. Remove it from them first, then delete it.");
-    const link = [...open!.querySelectorAll("a")].find((anchor) => anchor.textContent === "Intro");
+    expect(text(open!)).toContain("IntroScene Template · Intro & outro");
+    const link = [...open!.querySelectorAll("a")].find((anchor) => anchor.getAttribute("aria-label") === "Open Intro");
     expect(link?.getAttribute("href")).toBe(`/brand-kit/${uuid(300)}?section=intro-outro`);
     // Stand in for the navigation: the link's own default action is not followed here.
     link!.addEventListener("click", (event) => event.preventDefault());
@@ -1159,7 +1162,7 @@ describe("delete dialog", () => {
     expect(text(open!)).toContain("Delete this file?");
     await click(button("Delete"));
     expect(text(dialog()!)).toContain("This file is in use");
-    expect(text(dialog()!)).toContain("“file-1.png” is used in 1 clip.");
+    expect(text(dialog()!)).toContain("LaunchClip");
     expect(text(dialog()!)).toContain("Launch");
     expect(text(section("Media"))).toContain("file-1.png");
     expect(toasts.filter((toast) => toast.title === "File deleted")).toEqual([]);
@@ -1200,7 +1203,8 @@ describe("delete dialog", () => {
     };
     await mount();
     const open = await openDelete("Family 1 Regular");
-    expect(text(open!)).toContain("It will also be removed from 1 brand kit: Acme. That kit uses the default font instead.");
+    expect(text(open!)).toContain("Also removed from 1 brand kit.");
+    expect(text(open!)).toContain("AcmeBrand kit · switches to the default font");
     expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/brand-kit/${uuid(300)}?section=fonts`]);
     expect(open!.querySelector("select")).toBeNull();
     expect(button("Delete")?.disabled).toBe(false);
@@ -1233,7 +1237,8 @@ describe("delete dialog", () => {
     await mount();
     const open = await openDelete("Family 1 Regular");
     expect(text(open!)).toContain("This font is in use");
-    expect(text(open!)).toContain("It is used by Intro card, Bold captions and Loose look. Change the font there first, then delete it.");
+    expect(text(open!)).toContain("Change the font here first, then delete it.");
+    expect(text(open!)).toContain("Intro cardScene Template · Intro & outro");
     expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
       `/brand-kit/${uuid(300)}?section=intro-outro`,
       `/brand-kit/${uuid(300)}?section=looks&template=${uuid(401)}`,
@@ -1251,7 +1256,7 @@ describe("delete dialog", () => {
     await openDelete("Family 1 Regular");
     await click(button("Delete"));
     expect(text(dialog()!)).toContain("This font is in use");
-    expect(text(dialog()!)).toContain("It is used by Outro.");
+    expect(text(dialog()!)).toContain("OutroScene Template · Intro & outro");
   });
 
   test("closing returns focus to the tile's menu button", async () => {

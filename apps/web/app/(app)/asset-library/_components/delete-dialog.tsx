@@ -4,7 +4,7 @@
  * The delete dialog (plan 5.1): it opens, reads where the file is used, then shows one of six variants. A delete
  * that races a new use switches to the in-use variant with the server's fresh usage.
  */
-import { Box, Flex, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
+import { Box, Flex, Stack, Text } from "@chakra-ui/react";
 import { isApiError } from "@narriflow/api-client";
 import { Button } from "@narriflow/ui/components/button";
 import { Dialog, Portal } from "@narriflow/ui/components/dialog";
@@ -12,9 +12,12 @@ import { Bone } from "@narriflow/ui/components/page-loading";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { type QueryFunction, useQuery } from "@tanstack/react-query";
+import { ArrowRight, Clapperboard, FileImage, FileVideo, Film, type LucideIcon, Music, Package, Palette } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
-import { truncateFileName } from "@/lib/asset-library/format";
+import { formatDuration, truncateFileName } from "@/lib/asset-library/format";
+import { MEDIA_KIND_LABEL } from "@/lib/asset-library/media-tile";
+import { brandFontStyle } from "../../brand-kit/_components/brand-fonts";
 import { formatBytes } from "@/lib/asset-upload/upload-messages";
 import type { FontRow, FontUsageView, LibraryCalls, MediaRow, MediaUsageView } from "./library-api";
 
@@ -29,6 +32,9 @@ export interface UsageLink {
   key: string;
   label: string;
   href: string;
+  /** What the place is, under its name ("Scene Template · Intro & outro"). */
+  detail: string;
+  icon: LucideIcon;
 }
 
 const kitHref = (kitId: string, query = "") => `/brand-kit/${kitId}${query}`;
@@ -36,27 +42,126 @@ export const sceneTemplateLink = (template: { id: string; name: string; brandKit
   key: `scene-${template.id}`,
   label: template.name,
   href: kitHref(template.brandKitId, "?section=intro-outro"),
+  detail: "Scene Template · Intro & outro",
+  icon: Film,
 });
 /** A look opens in its kit's Looks section; one in no kit opens on its own page. */
 export const lookLink = (template: { id: string; name: string; brandKitId: string | null }): UsageLink => ({
   key: `look-${template.id}`,
   label: template.name,
   href: template.brandKitId ? kitHref(template.brandKitId, `?section=looks&template=${template.id}`) : `/brand-kit/styles/${template.id}`,
+  detail: "Look",
+  icon: Palette,
 });
-const kitLink = (kit: { id: string; name: string }, query = ""): UsageLink => ({ key: `kit-${kit.id}`, label: kit.name, href: kitHref(kit.id, query) });
+const kitLink = (kit: { id: string; name: string }, font: boolean): UsageLink => ({
+  key: `kit-${kit.id}`,
+  label: kit.name,
+  href: kitHref(kit.id, font ? "?section=fonts" : ""),
+  detail: font ? "Brand kit · switches to the default font" : "Brand kit · the file leaves this kit",
+  icon: Package,
+});
+const clipLink = (clip: { clipId: string; projectId: string; title: string }): UsageLink => ({
+  key: `clip-${clip.clipId}`,
+  label: clip.title,
+  href: `/projects/${clip.projectId}/clips/${clip.clipId}/studio`,
+  detail: "Clip",
+  icon: Clapperboard,
+});
 
-/** Names as links, read like a sentence: "A, B and C". A link closes the dialog and still navigates. */
-function LinkList({ items, onNavigate }: { items: readonly UsageLink[]; onNavigate: () => void }) {
-  return items.map((item, index) => (
-    <span key={item.key}>
-      {index === 0 ? "" : index === items.length - 1 ? " and " : ", "}
-      <ChakraLink asChild color="accent.fg" textUnderlineOffset="3px">
-        <Link href={item.href} onClick={onNavigate}>
-          {item.label}
-        </Link>
-      </ChakraLink>
-    </span>
-  ));
+/** Each place on its own soft row; the whole row opens it. Following one closes the dialog and still navigates. */
+function PlaceRows({ items, onNavigate }: { items: readonly UsageLink[]; onNavigate: () => void }) {
+  return (
+    <Stack as="ul" listStyleType="none" m="0" p="0" gap="1.5">
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <Box as="li" key={item.key} minW="0">
+            <Flex
+              asChild
+              align="center"
+              gap="3"
+              px="2.5"
+              py="2"
+              borderRadius="8px"
+              bg="bg.soft"
+              color="fg"
+              textDecoration="none"
+              transition="background 120ms"
+              _hover={{ bg: "bg.muted" }}
+              _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "2px" }}
+            >
+              <Link href={item.href} onClick={onNavigate} aria-label={`Open ${item.label}`}>
+                <Flex boxSize="7" flexShrink={0} align="center" justify="center" borderRadius="6px" bg="bg.muted" color="fg.muted" aria-hidden="true">
+                  <Icon size={15} strokeWidth={1.8} />
+                </Flex>
+                <Box minW="0" flex="1">
+                  <Text fontSize="13px" fontWeight="500" truncate>
+                    {item.label}
+                  </Text>
+                  <Text fontSize="12px" color="fg.subtle" truncate>
+                    {item.detail}
+                  </Text>
+                </Box>
+                <Flex align="center" gap="1" flexShrink={0} fontSize="12px" color="accent.fg" aria-hidden="true">
+                  Open <ArrowRight size={13} />
+                </Flex>
+              </Link>
+            </Flex>
+          </Box>
+        );
+      })}
+    </Stack>
+  );
+}
+
+const KIND_ICON = { image: FileImage, video: FileVideo, audio: Music } as const;
+
+/** The file being deleted: its picture (or a sample of the font), then its name, kind, length and size, each once. */
+function FileCard({ target, name }: { target: DeleteTarget; name: string }) {
+  const [broken, setBroken] = useState(false);
+  const meta =
+    target.kind === "font"
+      ? ["Font", formatBytes(target.font.sizeBytes)]
+      : [
+          target.row.kind === "image" && target.row.animated ? "GIF" : MEDIA_KIND_LABEL[target.row.kind],
+          target.row.kind !== "image" && target.row.durationSec !== null ? formatDuration(target.row.durationSec) : null,
+          formatBytes(target.row.sizeBytes),
+        ];
+  const picture = target.kind === "media" && target.row.kind !== "audio" && target.row.thumbnailUrl && !broken ? target.row.thumbnailUrl : null;
+  const Icon = target.kind === "media" ? KIND_ICON[target.row.kind] : null;
+  return (
+    <Flex align="center" gap="3" minW="0" data-file-card="">
+      <Flex position="relative" boxSize="12" flexShrink={0} align="center" justify="center" borderRadius="8px" bg="bg.soft" overflow="hidden" color="fg.subtle" aria-hidden="true">
+        {target.kind === "font" ? (
+          <Text fontSize="20px" color="fg" style={brandFontStyle(target.font)}>
+            Aa
+          </Text>
+        ) : picture ? (
+          // A signed, short-lived URL from storage: next/image cannot optimise it.
+          <img src={picture} alt="" draggable={false} onError={() => setBroken(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        ) : Icon ? (
+          <Icon size={20} strokeWidth={1.6} />
+        ) : null}
+      </Flex>
+      <Box minW="0">
+        <Text fontSize="14px" fontWeight="500" color="fg" truncate>
+          {name}
+        </Text>
+        <Text fontSize="12px" color="fg.subtle" fontVariantNumeric="tabular-nums">
+          {meta.filter(Boolean).join(" · ")}
+        </Text>
+      </Box>
+    </Flex>
+  );
+}
+
+/** The line above the places: what happens, or what to do first. */
+function Lead({ children, id, role }: { children: ReactNode; id?: string; role?: "status" }) {
+  return (
+    <Text id={id} role={role} fontSize="12.5px" color="fg.muted">
+      {children}
+    </Text>
+  );
 }
 
 const records = (list: unknown): Record<string, unknown>[] =>
@@ -125,14 +230,6 @@ export function fontVariant(usage: FontUsageView): DeleteVariant {
   if (links.length > 0) return { kind: "font-template", links };
   // A kit use never blocks a font delete: the font leaves the kit, which uses the default font instead.
   return { kind: "free", brandKits: usage.brandKits, font: true };
-}
-
-function Body({ children }: { children: ReactNode }) {
-  return (
-    <Text fontSize="13.5px" lineHeight="1.55" color="fg.muted">
-      {children}
-    </Text>
-  );
 }
 
 export function DeleteDialog({
@@ -254,57 +351,60 @@ export function DeleteDialog({
                 {title}
               </Dialog.Title>
             </Dialog.Header>
-            <Dialog.Body pt="2" pb="4" px="5">
-              <Stack gap="3">
+            <Dialog.Body pt="3" pb="4" px="5">
+              <Stack gap="4">
+                <FileCard target={target} name={name} />
                 {variant.kind === "loading" ? (
-                  <Stack gap="2" aria-hidden="true" data-usage-skeleton="">
-                    <Bone h="3.5" w="90%" />
-                    <Bone h="3.5" w="65%" />
+                  <Stack gap="2">
+                    <Lead id={reasonId} role="status">
+                      Checking where it&apos;s used…
+                    </Lead>
+                    <Flex align="center" gap="3" px="2.5" py="2" borderRadius="8px" bg="bg.soft" aria-hidden="true" data-usage-skeleton="">
+                      <Bone boxSize="7" borderRadius="6px" />
+                      <Stack gap="1.5" flex="1">
+                        <Bone h="2.5" w="40%" />
+                        <Bone h="2" w="65%" />
+                      </Stack>
+                    </Flex>
                   </Stack>
                 ) : null}
                 {variant.kind === "unreadable" ? (
                   <Flex align="center" justify="space-between" gap="3" wrap="wrap">
-                    <Body>We couldn&apos;t check where this file is used.</Body>
+                    <Lead id={reasonId} role="status">
+                      Couldn&apos;t check where it&apos;s used.
+                    </Lead>
                     <Button size="xs" variant="subtle" onClick={() => void usage.refetch()}>
                       Try again
                     </Button>
                   </Flex>
                 ) : null}
                 {variant.kind === "free" ? (
-                  <Dialog.Description asChild>
-                    <Body>
-                      “{name}” will be removed from your Asset library. This frees {formatBytes(sizeBytes)}.
-                      {variant.brandKits.length > 0 ? (
-                        <>
-                          {` It will also be removed from ${plural(variant.brandKits.length, "brand kit")}: `}
-                          <LinkList items={variant.brandKits.map((kit) => kitLink(kit, variant.font ? "?section=fonts" : ""))} onNavigate={close} />.
-                        </>
-                      ) : null}
-                      {variant.font && variant.brandKits.length > 0
-                        ? variant.brandKits.length === 1
-                          ? " That kit uses the default font instead."
-                          : " Those kits use the default font instead."
-                        : null}
-                    </Body>
-                  </Dialog.Description>
+                  <Stack gap="2">
+                    <Dialog.Description asChild>
+                      <Lead>
+                        {variant.brandKits.length > 0
+                          ? `Also removed from ${plural(variant.brandKits.length, "brand kit")}. Frees ${formatBytes(sizeBytes)}.`
+                          : `Not used anywhere. Frees ${formatBytes(sizeBytes)}.`}
+                      </Lead>
+                    </Dialog.Description>
+                    {variant.brandKits.length > 0 ? (
+                      <PlaceRows items={variant.brandKits.map((kit) => kitLink(kit, variant.font === true))} onNavigate={close} />
+                    ) : null}
+                  </Stack>
                 ) : null}
-                {variant.kind === "in-use" ? <InUse name={name} usage={variant.usage} onNavigate={close} /> : null}
+                {variant.kind === "in-use" ? <InUse usage={variant.usage} onNavigate={close} /> : null}
                 {variant.kind === "exporting" ? (
                   <Dialog.Description asChild>
-                    <Body>Try again when the export finishes.</Body>
+                    <Lead>An export is using it. Try again when the export finishes.</Lead>
                   </Dialog.Description>
                 ) : null}
                 {variant.kind === "font-template" ? (
-                  <Dialog.Description asChild>
-                    <Body>
-                      It is used by <LinkList items={variant.links} onNavigate={close} />. Change the font there first, then delete it.
-                    </Body>
-                  </Dialog.Description>
-                ) : null}
-                {deleteReason && !blocking ? (
-                  <Text id={reasonId} fontSize="12px" color="fg.subtle" role="status">
-                    {deleteReason}
-                  </Text>
+                  <Stack gap="2">
+                    <Dialog.Description asChild>
+                      <Lead>Change the font here first, then delete it.</Lead>
+                    </Dialog.Description>
+                    <PlaceRows items={variant.links} onNavigate={close} />
+                  </Stack>
                 ) : null}
               </Stack>
             </Dialog.Body>
@@ -333,45 +433,19 @@ export function DeleteDialog({
   );
 }
 
-function InUse({ name, usage, onNavigate }: { name: string; usage: MediaUsageView; onNavigate: () => void }) {
-  const clipCount = usage.clips.length + usage.moreClips;
+function InUse({ usage, onNavigate }: { usage: MediaUsageView; onNavigate: () => void }) {
   const shown = usage.clips.slice(0, CLIPS_SHOWN);
-  const more = clipCount - shown.length;
+  const more = usage.clips.length + usage.moreClips - shown.length;
+  const items = [...shown.map(clipLink), ...usage.sceneTemplates.map(sceneTemplateLink)];
   return (
-    <Stack gap="3">
+    <Stack gap="2">
       <Dialog.Description asChild>
-        <Body>
-          {clipCount > 0
-            ? `“${name}” is used in ${plural(clipCount, "clip")}. Remove it from them first, then delete it.`
-            : `“${name}” is used in ${plural(usage.sceneTemplates.length, "Scene Template")}. Remove it from them first, then delete it.`}
-        </Body>
+        <Lead>Remove it here first, then delete it.</Lead>
       </Dialog.Description>
-      {shown.length > 0 ? (
-        <Stack as="ul" listStyleType="none" m="0" p="0" gap="1">
-          {shown.map((clip) => (
-            <Flex as="li" key={clip.clipId} align="center" justify="space-between" gap="3" px="3" py="2" borderRadius="l2" bg="bg.soft" minW="0">
-              <Text fontSize="13px" color="fg" truncate minW="0">
-                {clip.title}
-              </Text>
-              <Box flexShrink={0}>
-                <Button asChild size="xs" variant="ghost">
-                  <Link href={`/projects/${clip.projectId}/clips/${clip.clipId}/studio`} aria-label={`Open clip ${clip.title}`} onClick={onNavigate}>
-                    Open clip
-                  </Link>
-                </Button>
-              </Box>
-            </Flex>
-          ))}
-        </Stack>
-      ) : null}
+      <PlaceRows items={items} onNavigate={onNavigate} />
       {more > 0 ? (
-        <Text fontSize="12.5px" color="fg.muted">
-          and {more} more
-        </Text>
-      ) : null}
-      {usage.sceneTemplates.length > 0 ? (
-        <Text fontSize="12.5px" color="fg.muted">
-          Scene Templates: <LinkList items={usage.sceneTemplates.map(sceneTemplateLink)} onNavigate={onNavigate} />
+        <Text fontSize="12.5px" color="fg.subtle">
+          and {plural(more, "more clip")}
         </Text>
       ) : null}
     </Stack>
