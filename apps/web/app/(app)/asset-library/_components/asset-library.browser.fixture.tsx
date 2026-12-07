@@ -1093,15 +1093,15 @@ describe("delete dialog", () => {
     expect(dialog()).toBeNull();
   });
 
-  test("in brand kits only", async () => {
+  test("a track in brand kits only: each kit opens at Music", async () => {
     server = freshServer();
-    server.pages.all = [[mediaRow(1)]];
+    server.pages.all = [[mediaRow(1, { kind: "audio", title: "song.mp3", contentType: "audio/mpeg", durationSec: 42, thumbnailUrl: null, width: null, height: null })]];
     server.mediaUsage[uuid(1)] = { clips: [], moreClips: 0, sceneTemplates: [], brandKits: [{ id: uuid(300), name: "Acme" }, { id: uuid(301), name: "Beta" }], exporting: false };
     await mount();
-    const open = await openDelete("file-1.png");
+    const open = await openDelete("song.mp3");
     expect(text(open!)).toContain("Also removed from 2 brand kits. Frees 3 MB.");
-    expect(text(open!)).toContain("AcmeBrand kit · the file leaves this kit");
-    expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/brand-kit/${uuid(300)}`, `/brand-kit/${uuid(301)}`]);
+    expect(text(open!)).toContain("AcmeBrand kit · leaves its Music");
+    expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/brand-kit/${uuid(300)}?section=music`, `/brand-kit/${uuid(301)}?section=music`]);
     expect(button("Delete")?.disabled).toBe(false);
   });
 

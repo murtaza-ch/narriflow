@@ -160,7 +160,7 @@ describe("mediaUsage", () => {
     expect((await env.service.mediaUsage(scope, { id: ID.image, kind: "visual" })).clips.map((clip) => clip.title)).toEqual(["Shouty"]);
   });
 
-  test("clips of live Projects only, plus Scene Templates, kit names and exporting", async () => {
+  test("clips of live Projects only, plus Scene Templates and exporting; an image kit shelf is no place", async () => {
     const env = setup((world) => {
       addClip(world, LAYERS.broll(ID.image), { title: "Live" });
       addClip(world, LAYERS.broll(ID.image), { title: "Purging", projectId: ID.purgedProject });
@@ -179,7 +179,7 @@ describe("mediaUsage", () => {
       clips: [{ clipId: expect.any(String), projectId: ID.project, title: "Live" }],
       moreClips: 0,
       sceneTemplates: [{ id: "t1", name: "Hero", brandKitId: ID.kit }],
-      brandKits: [{ id: ID.kit, name: "Launch kit" }],
+      brandKits: [],
       exporting: true,
     });
   });
@@ -194,14 +194,14 @@ describe("mediaUsage", () => {
     expect(usage.sceneTemplates).toEqual([]);
   });
 
-  test("takes no lock and opens no transaction; audio runs no Scene Template statement", async () => {
+  test("takes no lock and opens no transaction; audio runs no Scene Template statement, visual no kit statement", async () => {
     const env = setup((world) => { addClip(world, LAYERS.musicBlock(ID.music)); });
     await env.service.mediaUsage(scope, { id: ID.image, kind: "visual" });
     await env.service.mediaUsage(scope, { id: ID.music, kind: "audio" });
     expect(env.transactions).toEqual([]);
     expect(env.labels().filter((label) => label.includes("lock"))).toEqual([]);
     for (const call of env.calls) expect(call.sql).not.toMatch(/FOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)|pg_advisory/);
-    expect(env.labels()).toEqual(["scan clips", "scan templates", "scan exports", "scan kits", "scan clips", "scan exports", "scan kits"]);
+    expect(env.labels()).toEqual(["scan clips", "scan templates", "scan exports", "scan clips", "scan exports", "scan kits"]);
   });
 
   test("another Workspace's file reads as unused; a malformed id runs nothing", async () => {
@@ -219,7 +219,7 @@ describe("deleteMedia: one Read Committed transaction in the ticket's order", ()
     const env = setup((world) => { world.assetMemberships.push({ id: "m1", profileId: ID.kit, assetId: ID.image }); });
     await env.service.deleteMedia(scope, visual([ID.image]));
     expect(env.transactions).toEqual([{ options: undefined }]);
-    expect(env.labels()).toEqual(["BEGIN", "library lock", "lock rows", "scan clips", "scan templates", "scan exports", "scan kits", "remove memberships", "mark deleted", "admit cleanup", "COMMIT"]);
+    expect(env.labels()).toEqual(["BEGIN", "library lock", "lock rows", "scan clips", "scan templates", "scan exports", "remove memberships", "mark deleted", "admit cleanup", "COMMIT"]);
     for (const call of env.calls) {
       if (call.sql?.includes('"BrandProfile"')) expect(call.sql).not.toMatch(/FOR (UPDATE|SHARE|NO KEY UPDATE|KEY SHARE)/);
     }
@@ -377,7 +377,8 @@ describe("deleteMedia: negative cases", () => {
       world.assetMemberships.push({ id: "m1", profileId: ID.kit, assetId: ID.image });
       world.audioMemberships.push({ id: "a1", profileId: ID.kit, audioId: ID.music });
     });
-    expect((await env.service.mediaUsage(scope, { id: kind === "visual" ? ID.image : ID.music, kind })).brandKits).toEqual([{ id: ID.kit, name: "Launch kit" }]);
+    // An image or video kit membership is only the Intro & outro picker's shelf: not reported as a place.
+    expect((await env.service.mediaUsage(scope, { id: kind === "visual" ? ID.image : ID.music, kind })).brandKits).toEqual(kind === "visual" ? [] : [{ id: ID.kit, name: "Launch kit" }]);
     env.reset();
     await env.service.deleteMedia(scope, kind === "visual" ? visual([ID.image]) : audio([ID.music]));
     if (kind === "visual") expect(env.world.assetMemberships).toEqual([]);

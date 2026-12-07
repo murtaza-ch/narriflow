@@ -53,11 +53,12 @@ export const lookLink = (template: { id: string; name: string; brandKitId: strin
   detail: "Look",
   icon: Palette,
 });
+/** A font's kit opens at Fonts; a track's kit (the only media a kit lists) opens at Music. */
 const kitLink = (kit: { id: string; name: string }, font: boolean): UsageLink => ({
   key: `kit-${kit.id}`,
   label: kit.name,
-  href: kitHref(kit.id, font ? "?section=fonts" : ""),
-  detail: font ? "Brand kit · switches to the default font" : "Brand kit · the file leaves this kit",
+  href: kitHref(kit.id, font ? "?section=fonts" : "?section=music"),
+  detail: font ? "Brand kit · switches to the default font" : "Brand kit · leaves its Music",
   icon: Package,
 });
 const clipLink = (clip: { clipId: string; projectId: string; title: string }): UsageLink => ({

@@ -172,16 +172,16 @@ function usageStatements(scope: BrandActorScope, kind: LibraryMediaKind, ids: re
          WHERE p."workspaceId" = ${workspaceId}::uuid AND r."exportVariantId" IS NOT NULL AND r."status" IN ('pending', 'rendering')
            AND ${namesAny(kind, Prisma.sql`r."clipSnapshot"->'sceneBlocks'`, Prisma.sql`r."clipSnapshot"->'studioEdits'`, ids)}
       ) AS "exporting"`),
-    // BrandProfileAsset / BrandProfileAudio: live kits of the owner with a membership. Reported, never blocking.
-    brandKits: (db: Db) => db.$queryRaw<Array<{ id: string; name: string }>>(kind === "visual"
-      ? Prisma.sql`
-      SELECT DISTINCT b."id"::text AS "id", b."name" FROM "BrandProfileAsset" m JOIN "BrandProfile" b ON b."id" = m."profileId"
-       WHERE m."assetId" = ANY(${[...ids]}::uuid[]) AND b."deletedAt" IS NULL AND ${ownerOf(scope, "b")}
-       ORDER BY b."name", "id"`
-      : Prisma.sql`
+    // BrandProfileAudio: live kits of the owner whose Music lists the track. Reported, never blocking. An image or
+    // video membership (BrandProfileAsset) is only the kit's shelf in the Intro & outro picker, shown nowhere else, so
+    // it is no place the file is used: after its Scene Template was deleted the dialog still sent the person to a kit
+    // that showed nothing (owner, 2026-12-08). The delete still removes those memberships (step 7).
+    brandKits: kind === "audio"
+      ? (db: Db) => db.$queryRaw<Array<{ id: string; name: string }>>(Prisma.sql`
       SELECT DISTINCT b."id"::text AS "id", b."name" FROM "BrandProfileAudio" m JOIN "BrandProfile" b ON b."id" = m."profileId"
        WHERE m."audioId" = ANY(${[...ids]}::uuid[]) AND b."deletedAt" IS NULL AND ${ownerOf(scope, "b")}
-       ORDER BY b."name", "id"`),
+       ORDER BY b."name", "id"`)
+      : null,
   };
 }
 
@@ -230,7 +230,7 @@ export class AssetLibraryDeleteService {
       statements.clips(db),
       statements.sceneTemplates?.(db) ?? [],
       statements.exporting(db),
-      statements.brandKits(db),
+      statements.brandKits?.(db) ?? [],
     ]);
     return toUsage({ clips, sceneTemplates, exporting, brandKits });
   }
@@ -271,7 +271,7 @@ export class AssetLibraryDeleteService {
         clips: await statements.clips(tx),
         sceneTemplates: statements.sceneTemplates ? await statements.sceneTemplates(tx) : [],
         exporting: await statements.exporting(tx),
-        brandKits: await statements.brandKits(tx),
+        brandKits: statements.brandKits ? await statements.brandKits(tx) : [],
       });
       // 6. In use: refuse, naming where.
       if (blocksDelete(usage)) throw new AssetLibraryAssetInUseError(usage);
