@@ -123,6 +123,14 @@ _Avoid_: Preset, graphic style, theme
 One parametric program (`metric-card`, `comment-card`) and the data its templates share: content fields, title and body font slots, colour slots and a default duration. The data lives in `@narriflow/validators`, the program in `@narriflow/motion-graphics`.
 _Avoid_: Graphic type, template group
 
+**Media Overlay**:
+An Asset Library image, animated image or video floating over a stretch of a clip's edited timeline (`studioEdits.mediaOverlays`), placed by centre, scale, rotation and crop. Its geometry is computed once in the Clip Composition Plan (`mediaOverlayGeometry`), so the Studio and the export draw the same box. One timing rule covers every kind: at overlay time `u` after `startSec` the media time is `sourceStartSec + u`; a still ignores it, an animated image shows the frame at that time modulo its loop. Overlay video is silent. Overlays may overlap; they draw above B-roll and inserted scenes and below Text Layers (ADR 0031).
+_Avoid_: Sticker, picture-in-picture, B-roll, Visual B-roll (that is a full-frame cutaway)
+
+**Animated image**:
+An animated GIF in the Asset Library: an image with a loop duration, drawn in step with the playhead in Media Overlays and image Scene Blocks by one decoder shared by validation, preview and export (`@narriflow/composition-plan/animated-image`). FFmpeg never reads the GIF; the export gets a frame sequence built from the same schedule the preview reads.
+_Avoid_: Video, sticker
+
 **Title**:
 The Text Layer with `role: "title"` (the first one, where code needs one): the clip's own on-video title, seeded from the AI title on new clips in the brand template's title style. It is its own text (editing it does not rename the clip) and it stays pinned to the clip's edited time when the clip is trimmed or cut.
 _Avoid_: Headline (a Dynamic caption style), clip name, hook
@@ -156,7 +164,7 @@ The three colours `{ a, b, c }` (body, rim, detail) that a design's role layers 
 _Avoid_: Emoji theme, emoji colours
 
 **Scene Block**:
-A bounded visual insertion that occupies edited time in one Clip Editor Document and may contain video, an image, a color card, or a text card. The clip's own speech stops while one plays, so no caption draws over it: the plan splits caption cues at it, and a Caption Scene's pieces are cut at it (`insertedSceneRanges`).
+A bounded visual insertion that occupies edited time in one Clip Editor Document and may contain video, an image (still or animated), a color card, or a text card. The clip's own speech stops while one plays, so no caption draws over it: the plan splits caption cues at it, and a Caption Scene's pieces are cut at it (`insertedSceneRanges`). A clip's Scene Blocks total at most 120 s, so its edited length is at most the clip plus two minutes; the rule is the same for the Scenes panel, brand kit scenes and "Add to main track", which appends an Asset Library file as a Scene Block at the clip end (a tile dropped on the main track does the same).
 _Avoid_: Timeline clip, composition scene, intro file
 
 **Music Block**:
@@ -409,19 +417,31 @@ An audited editor or operator choice to recheck the existing provider operation,
 _Avoid_: Retry flag, status edit, fabricated Provider Receipt
 
 **Brand Profile**:
-A workspace or personal collection of reusable identity, media, writing guidance, and style presets for one brand; the UI calls it a brand, and a Recipe decides what runs while the Brand Profile decides how it looks. Its identity holds the brand's one logo (an immutable storage key with position, opacity and size). A new Project freezes the profile (identity, logo, voice, approval rule, audio) and its default Brand Template, with the logo, into its two snapshots; later profile edits reach only new Projects, or a Project whose brand is chosen again. New clips are seeded from the frozen snapshots: the default look, its title on AI clips, the first music track as one full-length bed, and the Layout Preferences. The default intro and outro Scene Templates are the exception: selection preparation reads them from the live profile, only on a plan with `brand.defaultScenes`, and freezes them into the selection seed for new AI clips (not caption-only or library-search clips); one that cannot fit or whose media is gone is skipped. A Brand Template is a style preset inside this broader identity (a "look" in the brand studio) and carries no logo. A plan lets an owner edit only `brandProfiles` kits; a kit past that count is locked for editing, never deleted. The lock is computed on every read, never stored (`editable` on the first-party responses): the live default kit is always editable, and the remaining places go to the kits with the latest `editedAt`, ties by id. `editedAt` is written only by an edit that passed the eligibility check, so no other write can promote a locked kit. A locked kit can still be applied, made the default (which promotes it) or deleted. The upload entitlement `brand.customFonts` gates new uploaded logos, fonts and media; references that already exist keep resolving and rendering (ADR 0029).
+A workspace or personal collection of reusable identity, media, writing guidance, and style presets for one brand; the UI calls it a brand, and a Recipe decides what runs while the Brand Profile decides how it looks. Its identity holds the brand's one logo (an immutable storage key with position, opacity and size). A new Project freezes the profile (identity, logo, voice, approval rule, audio) and its default Brand Template, with the logo, into its two snapshots; later profile edits reach only new Projects, or a Project whose brand is chosen again. New clips are seeded from the frozen snapshots: the default look, its title on AI clips, the first music track as one full-length bed, and the Layout Preferences. The default intro and outro Scene Templates are the exception: selection preparation reads them from the live profile, only on a plan with `brand.defaultScenes`, and freezes them into the selection seed for new AI clips (not caption-only or library-search clips); one that cannot fit or whose media is gone is skipped. A Brand Template is a style preset inside this broader identity (a "look" in the brand studio) and carries no logo. A plan lets an owner edit only `brandProfiles` kits; a kit past that count is locked for editing, never deleted. The lock is computed on every read, never stored (`editable` on the first-party responses): the live default kit is always editable, and the remaining places go to the kits with the latest `editedAt`, ties by id. `editedAt` is written only by an edit that passed the eligibility check, so no other write can promote a locked kit. A locked kit can still be applied, made the default (which promotes it) or deleted. The upload entitlement `brand.customFonts` gates new uploaded logos, fonts, media and audio (attaching uploaded audio to a kit included; curated audio stays free); references that already exist keep resolving and rendering (ADR 0029).
 _Avoid_: Brand Template, client folder, workspace brand
 
 **Visual Asset**:
-A workspace or personal image or video that may be uploaded or generated, reused in Brand Profiles, and inserted into Clip Editor Documents.
+A workspace or personal image, animated image or video that may be uploaded, generated or extracted from a frame, reused in Brand Profiles, and inserted into Clip Editor Documents. Validation writes its thumbnail and, for an SVG or a still GIF, the PNG that is stored instead of the original. A row keeps its storage and thumbnail keys for life. Deleting one is refused while a clip's current document, a Scene Template or an unfinished export uses it; otherwise it is soft-deleted at once and its file goes 24 hours later. A deleted Visual Asset is never revived: uploading the same bytes again makes a new row.
 _Avoid_: B-roll URL, upload file, generated output
+
+**Asset Library**:
+A Workspace's uploaded fonts and media (images, animated images, videos and audio), listed together on `/asset-library` and in the Studio's "My library" panel. It is shared by everyone in the Workspace and gated by the upload entitlement (`brand.customFonts`, Pro and Business). Behind it stay three tables: Visual Asset, Brand Font and user Audio Asset (ADR 0030). New code names it `asset-library`, never "library" alone, which already means Workspace search and folders.
+_Avoid_: Library (alone), media library, uploads, brand assets
+
+**Asset Upload**:
+The one intake for every Asset Library file (`AssetUpload`): an offer that reserves the file's bytes under the Workspace storage lock and returns a presigned PUT, then `complete`, which binds the reservation to one validation job. The validation job publishes the library row. A file already in the library resolves to that file without an upload.
+_Avoid_: Upload Session (that is a Project's source intake), presign, finalize
+
+**Library Storage**:
+The bytes a Workspace's Asset Library holds: live uploaded Visual Assets, live Brand Fonts and live user audio, plus open Asset Upload reservations, read by one statement under one lock and checked against `planLimits(tier).libraryStorageBytes` (Pro 100 GB, Business 250 GB). Project files, generated and extracted images, logos, thumbnails, curated audio and deleted files do not count.
+_Avoid_: Quota (alone), disk usage, project storage
 
 **Scene Template**:
 A reusable Brand Profile definition that creates a Scene Block, usually an intro, outro, or branded card.
 _Avoid_: Brand Template, saved clip, preset video
 
 **Brand Font**:
-A licensed, uploaded font style owned by a personal or shared Workspace, reusable in Brand Profiles, caption styles, and clip text. Removing it from the Brand Kit retires it from new selections while existing clips retain their chosen style.
+A licensed, uploaded font style in the Asset Library of a personal or shared Workspace, reusable in Brand Profiles, caption styles, and clip text. Uploading a font from a brand kit slot adds it to the library. Plans cap live fonts (`planLimits(tier).brandFonts`: Pro 3, Business 20); fonts over the cap after a downgrade stay usable and deletable, and only a new one is refused. A font a brand kit uses can be deleted by choosing a replacement; one a Scene Template or Brand Template uses cannot until that template changes. Existing clips keep their chosen style.
 _Avoid_: System font, caption preset, font family
 
 **Campaign Operation**:

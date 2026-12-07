@@ -5,8 +5,8 @@ import { decideFontPublication } from "./brand-font-cap";
 const live = { deleted: false, hasFace: true };
 
 describe("the font cap decision", () => {
-  test("plans carry the cap: Free and Creator none, Pro 2, Business unlimited", () => {
-    expect(["free", "creator", "pro", "business"].map((tier) => planLimits(tier).brandFonts)).toEqual([0, 0, 2, null]);
+  test("plans carry the cap: Free and Creator none, Pro 3, Business 20", () => {
+    expect(["free", "creator", "pro", "business"].map((tier) => planLimits(tier).brandFonts)).toEqual([0, 0, 3, 20]);
   });
 
   test("a new font takes a slot while the owner is under the cap, and is refused at it", () => {

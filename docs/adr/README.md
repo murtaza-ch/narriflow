@@ -35,3 +35,5 @@ Add an ADR when a decision is costly to reverse, would surprise a reader without
 - [0027: Each scene's layout is a pure function of Layout Evidence, Layout Preferences and sparse scene edits](0027-scene-layouts.md)
 - [0028: Project Retention gives every Project at most one deadline, set by one of two clocks](0028-project-retention.md)
 - [0029: Brand kits over a plan's count lock for editing; the lock is computed, and uploads gate only new selections](0029-brand-kit-lock.md)
+- [0030: The Asset Library is three tables behind one intake; storage is a sum with reservations bound to the validation job](0030-asset-library.md)
+- [0031: Media Overlays share one geometry and one timing rule; animated images have one decoder; library deletes meet writers on one lock](0031-media-overlays.md)

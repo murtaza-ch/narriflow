@@ -65,7 +65,9 @@ export interface PlanLimits {
   brandProfiles: number;
   /** Active custom (non built-in) Brand Templates in the owner scope. */
   brandTemplates: number;
-  /** Live uploaded fonts in the brand owner's library; `null` is unlimited. */
+  /** Bytes of live Asset Library files plus open upload reservations in the Workspace. */
+  libraryStorageBytes: number;
+  /** Live uploaded fonts in the brand owner's Asset Library. Every plan sets a number; `null` would mean no cap. */
   brandFonts: number | null;
   /** Live uploaded Music/SFX files in the Workspace. Curated library tracks are free. */
   audioAssets: number;
@@ -93,6 +95,19 @@ export interface PlanDefinition {
 }
 
 const MINUTE = 60;
+const MIB = 1024 ** 2;
+const GIB = 1024 ** 3;
+
+/** Largest Asset Library video, audio file or still image. */
+export const ASSET_LIBRARY_MEDIA_MAX_BYTES = 2 * GIB;
+/** Largest Asset Library font file. */
+export const ASSET_LIBRARY_FONT_MAX_BYTES = 20 * MIB;
+/** Largest Asset Library GIF, animated or still. */
+export const ASSET_LIBRARY_GIF_MAX_BYTES = 50 * MIB;
+/** Largest Asset Library SVG. */
+export const ASSET_LIBRARY_SVG_MAX_BYTES = 10 * MIB;
+/** Largest PNG that validation stores for an SVG or a still GIF; also the least an SVG or GIF upload reserves. */
+export const ASSET_LIBRARY_CONVERTED_MAX_BYTES = 32 * MIB;
 
 const NO_FEATURES: Record<PlanFeature, boolean> = Object.fromEntries(
   planFeatureSchema.options.map((feature) => [feature, false]),
@@ -155,6 +170,7 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: 72,
       brandProfiles: 0,
       brandTemplates: 0,
+      libraryStorageBytes: 0,
       brandFonts: 0,
       audioAssets: 0,
       socialDestinations: 0,
@@ -178,6 +194,7 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: null,
       brandProfiles: 1,
       brandTemplates: 3,
+      libraryStorageBytes: 0,
       brandFonts: 0,
       audioAssets: 10,
       socialDestinations: 3,
@@ -201,7 +218,8 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: null,
       brandProfiles: 2,
       brandTemplates: 10,
-      brandFonts: 2,
+      libraryStorageBytes: 100 * GIB,
+      brandFonts: 3,
       audioAssets: 30,
       socialDestinations: 6,
       autopilotRules: 3,
@@ -224,7 +242,8 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       projectRetentionHours: null,
       brandProfiles: 10,
       brandTemplates: 30,
-      brandFonts: null,
+      libraryStorageBytes: 250 * GIB,
+      brandFonts: 20,
       audioAssets: 100,
       socialDestinations: 20,
       autopilotRules: 10,
@@ -276,7 +295,7 @@ export const PLAN_FEATURE_LABELS: Readonly<Record<PlanFeature, string>> = {
   "integrations.mcp": "MCP integrations",
   "brand.profiles": "Brand Profiles",
   "brand.customTemplates": "Custom Brand Templates",
-  "brand.customFonts": "Custom fonts and uploads",
+  "brand.customFonts": "The Asset library",
   "brand.scenes": "Scenes",
   "brand.defaultScenes": "Default intros and outros",
   "brand.governance": "Brand approval rules",
@@ -298,6 +317,7 @@ export const PLAN_FEATURE_LABELS: Readonly<Record<PlanFeature, string>> = {
 /** Features whose label is a singular noun phrase ("Autopilot needs…"); the rest are plural. */
 const SINGULAR_FEATURE_LABELS: ReadonlySet<PlanFeature> = new Set<PlanFeature>([
   "integrations.api",
+  "brand.customFonts",
   "editor.censoring",
   "editor.motion",
   "content.repurposing",
@@ -434,6 +454,50 @@ export function planCountRequirement(
   };
 }
 
+/** Asset Library storage as the pricing copy shows it: binary gigabytes, labelled "GB". */
+function formatLibraryStorage(bytes: number): string {
+  return `${(bytes / GIB).toLocaleString("en-US")} GB`;
+}
+
+/**
+ * Why `tier`'s Asset Library can't take `addingBytes` more, or `null` when it
+ * can. `usedBytes` is what the caller counts: live files plus open reservations.
+ * The offered tier is the cheapest whose limit holds the total.
+ */
+export function libraryStorageRequirement(
+  tier: string | null | undefined,
+  usedBytes: number,
+  addingBytes: number,
+): { requiredTier: PricingTier | null; limitBytes: number; message: string } | null {
+  const limitBytes = planDefinition(tier).limits.libraryStorageBytes;
+  const neededBytes = usedBytes + addingBytes;
+  if (neededBytes <= limitBytes) return null;
+  const requiredTier = lowestTier((plan) => plan.limits.libraryStorageBytes >= neededBytes);
+  return {
+    requiredTier,
+    limitBytes,
+    message: `Your library is full.${requiredTier ? ` ${PLAN_CATALOG[requiredTier].name} includes more storage.` : ""}`,
+  };
+}
+
+/**
+ * Why `tier` can't add one more font when `used` are live, or `null` when it
+ * can. The offered tier is the cheapest with room for one more.
+ */
+export function libraryFontRequirement(
+  tier: string | null | undefined,
+  used: number,
+): { requiredTier: PricingTier | null; limit: number | null; message: string } | null {
+  const limit = planDefinition(tier).limits.brandFonts;
+  if (limit === null || used < limit) return null;
+  const requiredTier = lowestTier((plan) => plan.limits.brandFonts === null || plan.limits.brandFonts > used);
+  return {
+    requiredTier,
+    limit,
+    message: `This plan includes ${plural(limit, "font")}.${requiredTier ? ` ${PLAN_CATALOG[requiredTier].name} includes more.` : ""}`,
+  };
+}
+
 /**
  * Why `tier` has no content-suite call left this UTC month after `used`, or
  * `null` while it does. The offered tier is the cheapest with room for one more.
@@ -535,6 +599,12 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** "Asset library: 100 GB and 3 custom fonts". */
+function assetLibraryHighlight(limits: Readonly<PlanLimits>): string {
+  const fonts = limits.brandFonts === null ? "unlimited custom fonts" : plural(limits.brandFonts, "custom font");
+  return `Asset library: ${formatLibraryStorage(limits.libraryStorageBytes)} and ${fonts}`;
+}
+
 /**
  * Pricing bullets per tier, derived from the catalog so copy can never drift
  * from enforcement. Each tier lists only what it adds over the tier below.
@@ -570,7 +640,7 @@ export function planHighlights(tier: PricingTier): string[] {
         credits,
         sourceLength,
         "Everything in Creator",
-        `${plural(limits.brandFonts ?? 0, "custom font")}, logo, image and video uploads`,
+        assetLibraryHighlight(limits),
         "REST API and MCP",
         `Autopilot: ${plural(limits.autopilotRules, "active rule")}`,
         `${limits.dubs.perMonth} voice-over dubs / month`,
@@ -582,7 +652,7 @@ export function planHighlights(tier: PricingTier): string[] {
       return [
         credits,
         "Everything in Pro",
-        "Unlimited custom fonts",
+        assetLibraryHighlight(limits),
         "Team members: Admins and Editors billed per seat, Viewers free",
         "Shared brand assets with approval rules and default intros/outros",
         "Client review rooms",
@@ -670,7 +740,10 @@ export function planComparison(): PlanComparisonGroup[] {
       rows: [
         { label: "Brand Profiles", values: perTier((plan) => countOrNo(plan.limits.brandProfiles)) },
         { label: "Custom Brand Templates", values: perTier((plan) => countOrNo(plan.limits.brandTemplates)) },
-        { label: "Logo, image and video uploads", values: feature("brand.customFonts") },
+        {
+          label: "Asset library storage",
+          values: perTier((plan) => (plan.limits.libraryStorageBytes > 0 ? formatLibraryStorage(plan.limits.libraryStorageBytes) : false)),
+        },
         { label: "Custom fonts", values: perTier((plan) => (plan.limits.brandFonts === null ? "Unlimited" : countOrNo(plan.limits.brandFonts))) },
         { label: "Uploaded audio files", values: perTier((plan) => countOrNo(plan.limits.audioAssets)) },
         { label: "Approval rules, default intros/outros", values: feature("brand.governance") },

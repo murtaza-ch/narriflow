@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ASSET_LIBRARY_CONVERTED_MAX_BYTES,
+  ASSET_LIBRARY_FONT_MAX_BYTES,
+  ASSET_LIBRARY_GIF_MAX_BYTES,
+  ASSET_LIBRARY_MEDIA_MAX_BYTES,
+  ASSET_LIBRARY_SVG_MAX_BYTES,
   checkoutRequestSchema,
   contentGenerationRequirement,
   planCountRequirement,
@@ -7,11 +12,14 @@ import {
   creditsForSourceSeconds,
   sourceExceedsLimit,
   hasFeature,
+  libraryFontRequirement,
+  libraryStorageRequirement,
   lowestTierWithFeature,
   paidPricingTierSchema,
   PLAN_CATALOG,
   PLAN_FEATURE_LABELS,
   planComparison,
+  planFeatureRequirement,
   planHighlights,
   planFeatureSchema,
   planLimits,
@@ -27,6 +35,8 @@ import {
 } from ".";
 
 const plans = PRICING_TIER_ORDER.map((tier) => PLAN_CATALOG[tier]);
+const MIB = 1024 ** 2;
+const GIB = 1024 ** 3;
 
 describe("pricing tiers", () => {
   test("resolvePricingTier falls back to free for unknown/empty values", () => {
@@ -50,6 +60,8 @@ describe("pricing tiers", () => {
       limits.renderQueueWeight,
       limits.brandProfiles,
       limits.brandTemplates,
+      limits.libraryStorageBytes,
+      limits.brandFonts ?? Number.POSITIVE_INFINITY,
       limits.socialDestinations,
       limits.autopilotRules,
       limits.dubs.perMonth,
@@ -81,6 +93,7 @@ describe("pricing tiers", () => {
       ["automation.autopilot", (limits) => limits.autopilotRules],
       ["brand.profiles", (limits) => limits.brandProfiles],
       ["brand.customTemplates", (limits) => limits.brandTemplates],
+      ["brand.customFonts", (limits) => limits.libraryStorageBytes],
     ];
     for (const plan of plans)
       for (const [feature, count] of counted)
@@ -91,7 +104,7 @@ describe("pricing tiers", () => {
         ]);
   });
 
-  test("the upload entitlement starts at Pro, with kits 1 / 2 / 10 and a font cap of 0 / 0 / 2 / unlimited", () => {
+  test("the upload entitlement starts at Pro, with kits 1 / 2 / 10 and a font cap of 0 / 0 / 3 / 20", () => {
     expect(PRICING_TIER_ORDER.map((tier) => [tier, hasFeature(tier, "brand.customFonts")])).toEqual([
       ["free", false],
       ["creator", false],
@@ -99,20 +112,91 @@ describe("pricing tiers", () => {
       ["business", true],
     ]);
     expect(PRICING_TIER_ORDER.map((tier) => planLimits(tier).brandProfiles)).toEqual([0, 1, 2, 10]);
-    expect(PRICING_TIER_ORDER.map((tier) => planLimits(tier).brandFonts)).toEqual([0, 0, 2, null]);
+    expect(PRICING_TIER_ORDER.map((tier) => planLimits(tier).brandFonts)).toEqual([0, 0, 3, 20]);
     // The cap and the entitlement agree: no tier caps fonts at zero while it may upload, or the reverse.
     for (const plan of plans) expect(plan.features["brand.customFonts"]).toBe(plan.limits.brandFonts === null || plan.limits.brandFonts > 0);
   });
 
-  test("upload copy names the Pro entitlement and the font cap, and no longer promises Creator fonts", () => {
-    expect(planHighlights("creator").join(" ")).not.toMatch(/font/i);
-    expect(planHighlights("pro")).toContain("2 custom fonts, logo, image and video uploads");
-    expect(planHighlights("business")).toContain("Unlimited custom fonts");
-    expect(planUpgradeHighlight("pro", "brand.customFonts")).toBe("2 custom fonts, logo, image and video uploads");
+  test("Asset Library storage is 0 / 0 / 100 GiB / 250 GiB, and the per-file caps are fixed", () => {
+    expect(PRICING_TIER_ORDER.map((tier) => planLimits(tier).libraryStorageBytes)).toEqual([0, 0, 100 * GIB, 250 * GIB]);
+    expect(ASSET_LIBRARY_MEDIA_MAX_BYTES).toBe(2 * GIB);
+    expect(ASSET_LIBRARY_FONT_MAX_BYTES).toBe(20 * MIB);
+    expect(ASSET_LIBRARY_GIF_MAX_BYTES).toBe(50 * MIB);
+    expect(ASSET_LIBRARY_SVG_MAX_BYTES).toBe(10 * MIB);
+    expect(ASSET_LIBRARY_CONVERTED_MAX_BYTES).toBe(32 * MIB);
+  });
+
+  test("the upload refusal names the Asset library as one thing", () => {
+    expect(PLAN_FEATURE_LABELS["brand.customFonts"]).toBe("The Asset library");
+    expect(planFeatureRequirement("creator", "brand.customFonts")).toEqual({
+      requiredTier: "pro",
+      message: "The Asset library needs the Pro plan.",
+    });
+    expect(planFeatureRequirement("pro", "brand.customFonts")).toBeNull();
+  });
+
+  test("upload copy names the Asset library's storage and font cap, and promises Creator nothing", () => {
+    expect(planHighlights("creator").join(" ")).not.toMatch(/font|library/i);
+    expect(planHighlights("pro")).toContain("Asset library: 100 GB and 3 custom fonts");
+    expect(planHighlights("business")).toContain("Asset library: 250 GB and 20 custom fonts");
+    expect(planHighlights("business").join(" ")).not.toMatch(/unlimited/i);
+    expect(planUpgradeHighlight("pro", "brand.customFonts")).toBe("Asset library: 100 GB and 3 custom fonts");
+    expect(planUpgradeHighlight("business", "brand.customFonts")).toBe("Asset library: 250 GB and 20 custom fonts");
     const brand = planComparison().find((group) => group.title === "Brand")!;
     expect(brand.rows.find((row) => row.label === "Brand Profiles")!.values).toEqual({ free: false, creator: "1", pro: "2", business: "10" });
-    expect(brand.rows.find((row) => row.label === "Custom fonts")!.values).toEqual({ free: false, creator: false, pro: "2", business: "Unlimited" });
-    expect(brand.rows.find((row) => row.label === "Logo, image and video uploads")!.values).toEqual({ free: false, creator: false, pro: true, business: true });
+    expect(brand.rows.find((row) => row.label === "Custom fonts")!.values).toEqual({ free: false, creator: false, pro: "3", business: "20" });
+    expect(brand.rows.find((row) => row.label === "Asset library storage")!.values).toEqual({ free: false, creator: false, pro: "100 GB", business: "250 GB" });
+    expect(brand.rows.some((row) => row.label === "Logo, image and video uploads")).toBe(false);
+  });
+
+  test("library storage refuses past the limit and offers the cheapest tier that holds the total", () => {
+    // Under and at each limit: fits.
+    expect(libraryStorageRequirement("pro", 0, 1)).toBeNull();
+    expect(libraryStorageRequirement("pro", 100 * GIB - 1, 1)).toBeNull();
+    expect(libraryStorageRequirement("business", 250 * GIB - 10, 10)).toBeNull();
+    expect(libraryStorageRequirement("free", 0, 0)).toBeNull();
+    // Over: the cheapest tier with room, or none.
+    expect(libraryStorageRequirement("free", 0, 1)).toEqual({
+      requiredTier: "pro",
+      limitBytes: 0,
+      message: "Your library is full. Pro includes more storage.",
+    });
+    expect(libraryStorageRequirement("creator", 0, 1)?.requiredTier).toBe("pro");
+    expect(libraryStorageRequirement("pro", 100 * GIB, 1)).toEqual({
+      requiredTier: "business",
+      limitBytes: 100 * GIB,
+      message: "Your library is full. Business includes more storage.",
+    });
+    // Used bytes are whatever the caller counts (live plus reserved): over Business's limit offers nothing.
+    expect(libraryStorageRequirement("free", 200 * GIB, 1)?.requiredTier).toBe("business");
+    expect(libraryStorageRequirement("business", 250 * GIB, 1)).toEqual({
+      requiredTier: null,
+      limitBytes: 250 * GIB,
+      message: "Your library is full.",
+    });
+    expect(libraryStorageRequirement("enterprise", 0, 1)?.limitBytes).toBe(0);
+  });
+
+  test("library fonts refuse one more at the cap and offer the cheapest tier with room", () => {
+    expect(libraryFontRequirement("pro", 2)).toBeNull();
+    expect(libraryFontRequirement("business", 19)).toBeNull();
+    expect(libraryFontRequirement("pro", 3)).toEqual({
+      requiredTier: "business",
+      limit: 3,
+      message: "This plan includes 3 fonts. Business includes more.",
+    });
+    // Over the cap after a downgrade: still refused, still offered Business.
+    expect(libraryFontRequirement("pro", 7)?.requiredTier).toBe("business");
+    expect(libraryFontRequirement("business", 20)).toEqual({
+      requiredTier: null,
+      limit: 20,
+      message: "This plan includes 20 fonts.",
+    });
+    expect(libraryFontRequirement("free", 0)).toEqual({
+      requiredTier: "pro",
+      limit: 0,
+      message: "This plan includes 0 fonts. Pro includes more.",
+    });
   });
 
   test("dubs have a clip length whenever they are included", () => {

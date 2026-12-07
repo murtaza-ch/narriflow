@@ -78,9 +78,9 @@ describe("the locked kit message", () => {
 });
 
 describe("the font cap note", () => {
-  test("states Pro's cap and stays quiet where there is none to state", () => {
-    expect(fontCapNote("pro")).toBe("Your plan includes up to 2 custom fonts.");
-    expect(fontCapNote("business")).toBeNull();
+  test("states the paid plans' caps and stays quiet where there is none to state", () => {
+    expect(fontCapNote("pro")).toBe("Your plan includes up to 3 custom fonts.");
+    expect(fontCapNote("business")).toBe("Your plan includes up to 20 custom fonts.");
     expect(fontCapNote("creator")).toBeNull();
     expect(fontCapNote("free")).toBeNull();
   });

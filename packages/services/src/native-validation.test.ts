@@ -106,7 +106,7 @@ describe("publishing a validated upload", () => {
 
   test("a font over the plan's cap settles as failed with its own code and publishes nothing", async () => {
     stubDispatch();
-    const { run, log, writes } = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(2) });
+    const { run, log, writes } = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(3) });
     await run();
     expect(log).toEqual(["job.failed"]);
     expect(writes[0]!.data).toMatchObject({ status: "failed", errorCode: "brand_font_cap_reached", executorOwner: null, leaseExpiresAt: null });
@@ -129,20 +129,24 @@ describe("publishing a validated upload", () => {
 
   test("the same bytes keep their slot at the cap; a deleted font coming back needs one", async () => {
     stubDispatch();
-    const kept = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(2), existing: { id: "font", deletedAt: null, face } });
+    const kept = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(3), existing: { id: "font", deletedAt: null, face } });
     await kept.run();
     expect(kept.log).toEqual(["font.update", "job.completed"]);
     expect(kept.writes[0]!.data).toEqual({});
-    const resurrected = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(2), existing: { id: "font", deletedAt: new Date(0), face } });
+    const resurrected = publishing({ kind: "font", tier: "pro", liveFaces: validFaces(3), existing: { id: "font", deletedAt: new Date(0), face } });
     await resurrected.run();
     expect(resurrected.log).toEqual(["job.failed"]);
   });
 
-  test("Business has no cap", async () => {
+  test("Business publishes up to its cap of 20 and refuses the 21st", async () => {
     stubDispatch();
-    const { run, log } = publishing({ kind: "font", tier: "business", liveFaces: validFaces(50) });
-    await run();
-    expect(log).toEqual(["font.create", "job.completed"]);
+    const under = publishing({ kind: "font", tier: "business", liveFaces: validFaces(19) });
+    await under.run();
+    expect(under.log).toEqual(["font.create", "job.completed"]);
+    stubDispatch();
+    const over = publishing({ kind: "font", tier: "business", liveFaces: validFaces(20) });
+    await over.run();
+    expect(over.writes[0]!.data).toMatchObject({ status: "failed", errorCode: "brand_font_cap_reached" });
   });
 
   test("an uploaded image is always recorded as uploaded, and no font cap applies to it", async () => {
