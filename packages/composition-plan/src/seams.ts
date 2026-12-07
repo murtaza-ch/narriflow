@@ -28,6 +28,13 @@ export interface CompositionSeamTransition {
   readonly source: "manual" | "auto";
 }
 
+/** The stored record matched to a seam (`StudioTransitions.seams[n]`), whatever its type. */
+export interface CompositionSeamRecord {
+  readonly sourceMs: number;
+  readonly type: TransitionType | "none";
+  readonly durationSec: number;
+}
+
 export interface CompositionSeam {
   /** The Seam Key: integer source ms of the first kept frame after the seam. */
   readonly sourceMs: number;
@@ -41,10 +48,18 @@ export interface CompositionSeam {
   readonly rightSec: number;
   /** Both sides last at least `seamSideMinSec`. */
   readonly eligible: boolean;
-  /** Why the seam cannot carry a transition: a Scene Block is anchored at it, or B-roll covers it. */
+  /** Why the seam cannot carry a transition: a Scene Block is anchored within `sceneBlockBlockMs` of it, or B-roll covers it. */
   readonly blockedBy: CompositionSeamBlock | null;
-  /** The longest window the seam takes; see `maxSeamDurationSec`. */
+  /**
+   * The longest window the seam takes: `maxSeamDurationSec`, and twice the edited distance to the nearest Scene Block
+   * anchor, so the centred window never crosses an inserted Scene Block.
+   */
   readonly maxDurationSec: number;
+  /**
+   * The stored record matched to this seam, null when none. It is set whatever the seam's eligibility, and `none`
+   * records are included. Edit it through `upsertSeamTransition`, which never re-keys it.
+   */
+  readonly record: CompositionSeamRecord | null;
   /** The resolved transition, or null: none stored or auto-filled, `none`, ineligible or blocked. */
   readonly transition: CompositionSeamTransition | null;
 }
@@ -72,6 +87,9 @@ export interface PlanSeamsInput {
 
 /** Slack for the second comparisons below, far under a frame. */
 const EPSILON_SEC = 1e-6;
+
+/** A seam this close to a Scene Block anchor (either side) is blocked: the block's entrance and exit sit on it. */
+export const SCENE_BLOCK_BLOCK_MS = 100;
 
 const toMs = (sec: number): number => Math.round(Math.round(sec * 1e6) / 1e3);
 
@@ -135,9 +153,13 @@ export function planSeams(input: PlanSeamsInput): CompositionSeam[] {
     const eligible =
       leftSec >= PICTURE_EFFECT_LIMITS.seamSideMinSec - EPSILON_SEC &&
       rightSec >= PICTURE_EFFECT_LIMITS.seamSideMinSec - EPSILON_SEC;
-    const blockedBy: CompositionSeamBlock | null = input.sceneBlockAnchorsSec.some(
-      (anchor) => Math.abs(anchor - seam.editedSec) <= tolerance + EPSILON_SEC,
-    )
+    // Edited time is base edited time on both sides: `sceneBlockAnchorsSec` is already before inserted Scene Blocks.
+    const anchorDistanceSec = input.sceneBlockAnchorsSec.reduce(
+      (nearest, anchor) => Math.min(nearest, Math.abs(anchor - seam.editedSec)),
+      Number.POSITIVE_INFINITY,
+    );
+    const blockedBy: CompositionSeamBlock | null =
+      anchorDistanceSec <= SCENE_BLOCK_BLOCK_MS / 1000 + EPSILON_SEC
       ? "scene_block"
       : input.brollRanges.some(
             // Covers means the seam is inside the B-roll; B-roll that starts or ends at the seam leaves a
@@ -146,7 +168,12 @@ export function planSeams(input: PlanSeamsInput): CompositionSeam[] {
           )
         ? "broll"
         : null;
-    const maxDurationSec = maxSeamDurationSec(leftSec, rightSec);
+    // Whole milliseconds, rounded down so the centred window never reaches past the anchor; the seam may sit off the
+    // ms grid. The epsilon only absorbs float noise in an exact distance.
+    const maxDurationSec = Math.min(
+      maxSeamDurationSec(leftSec, rightSec),
+      Math.floor(2 * anchorDistanceSec * 1000 + 1e-6) / 1000,
+    );
     const record = records.get(index);
     let transition: CompositionSeamTransition | null = null;
     if (eligible && blockedBy === null) {
@@ -180,6 +207,7 @@ export function planSeams(input: PlanSeamsInput): CompositionSeam[] {
       eligible,
       blockedBy,
       maxDurationSec,
+      record: record ? { sourceMs: record.sourceMs, type: record.type, durationSec: record.durationSec } : null,
       transition,
     };
   });
@@ -211,4 +239,78 @@ function matchRecords(
     usedRecords.add(pair.record);
   }
   return bySeam;
+}
+
+export type SeamTransitionValue = { readonly type: TransitionType | "none"; readonly durationSec: number };
+
+/**
+ * `upsertSeamTransition`'s outcome: the new transitions, or `{ ok: false, reason: "limit" }` when the seam needs a
+ * new record, `PICTURE_EFFECT_LIMITS.seamTransitions` are stored and none is dormant to prune.
+ */
+export type UpsertSeamTransitionResult =
+  | { readonly ok: true; readonly transitions: StudioTransitions }
+  | { readonly ok: false; readonly reason: "limit" };
+
+/**
+ * The one way a seam's transition is edited (decisions.md D14.3). `value` null removes the seam's record.
+ *
+ * - A seam with a matched record (`seam.record`) updates that record in place and keeps its `sourceMs`: the save gate
+ *   keys on exact `sourceMs`, so re-keying a record that matched within the tolerance would read as remove + add.
+ * - Otherwise a record keyed `seam.sourceMs` is inserted in sorted order.
+ * - A full list prunes every dormant record (one no `seams[n].record` references) before inserting.
+ *
+ * Pure; the input is untouched. The result passes `studioTransitionsSchema` (the duration is clamped into its range).
+ */
+export function upsertSeamTransition(
+  transitions: StudioTransitions,
+  seams: readonly Pick<CompositionSeam, "sourceMs" | "record">[],
+  seam: Pick<CompositionSeam, "sourceMs" | "record">,
+  value: SeamTransitionValue | null,
+): UpsertSeamTransitionResult {
+  // A record already stored at the seam's own key is its record, even when matching gave it to nobody.
+  const keyed = seam.record?.sourceMs ?? seam.sourceMs;
+  const existing = transitions.seams.some((record) => record.sourceMs === keyed);
+  if (value === null) {
+    if (!existing) return { ok: true, transitions };
+    return { ok: true, transitions: { ...transitions, seams: transitions.seams.filter((record) => record.sourceMs !== keyed) } };
+  }
+  const next = {
+    type: value.type,
+    durationSec: Math.min(
+      PICTURE_EFFECT_LIMITS.transitionMaxSec,
+      Math.max(PICTURE_EFFECT_LIMITS.transitionMinSec, value.durationSec),
+    ),
+  };
+  if (existing) {
+    return {
+      ok: true,
+      transitions: {
+        ...transitions,
+        seams: transitions.seams.map((record) => (record.sourceMs === keyed ? { sourceMs: keyed, ...next } : record)),
+      },
+    };
+  }
+  let records = transitions.seams;
+  if (records.length >= PICTURE_EFFECT_LIMITS.seamTransitions) {
+    const live = new Set(seams.flatMap((entry) => (entry.record ? [entry.record.sourceMs] : [])));
+    records = records.filter((record) => live.has(record.sourceMs));
+    if (records.length >= PICTURE_EFFECT_LIMITS.seamTransitions) return { ok: false, reason: "limit" };
+  }
+  const at = records.findIndex((record) => record.sourceMs > seam.sourceMs);
+  const inserted = { sourceMs: seam.sourceMs, ...next };
+  return {
+    ok: true,
+    transitions: {
+      ...transitions,
+      seams: at === -1 ? [...records, inserted] : [...records.slice(0, at), inserted, ...records.slice(at)],
+    },
+  };
+}
+
+/**
+ * Clears every stored record, dormant ones included (they gate export, so the Studio offers this as "Remove all
+ * transitions"), and leaves `auto` alone.
+ */
+export function removeAllSeamTransitions(transitions: StudioTransitions): StudioTransitions {
+  return { ...transitions, seams: [] };
 }

@@ -3,11 +3,14 @@ import {
   captionPresetSchema,
   editorDocumentSchema,
   type SourceRange,
+  PICTURE_EFFECT_LIMITS,
   studioEditsSchema,
+  studioTransitionsSchema,
+  type StudioTransitions,
 } from "@narriflow/validators";
 import { planClipComposition } from "./clip-composition-plan";
 import { layoutEvidenceFixture } from "./layout-evidence.fixtures";
-import { maxSeamDurationSec, planSeams } from "./seams";
+import { maxSeamDurationSec, planSeams, removeAllSeamTransitions, upsertSeamTransition } from "./seams";
 
 const SOURCE = { identity: "source:seams", kind: "video" as const, width: 1920, height: 1080 };
 const VERTICAL = { id: "vertical", aspectRatio: "9:16" as const, width: 1080, height: 1920 };
@@ -254,6 +257,76 @@ describe("seams", () => {
     expect(away.map((seam) => seam.blockedBy)).toEqual([null, null]);
   });
 
+  test("a seam within 100 ms of a Scene Block anchor is blocked, further away it is capped", () => {
+    const at = (anchorSec: number, durationSec = 1) =>
+      seamsOf({
+        sceneBlocks: [colorScene("a1000000-0000-4000-8000-000000000001", anchorSec)],
+        studioEdits: { transitions: { auto: { enabled: false, type: "flash-black" }, seams: [record(20000, "wink", durationSec)] } },
+      })[0]!;
+    // 80 ms either side, and exactly 100 ms, block the seam; a record is stored but draws nothing.
+    for (const anchorSec of [10.08, 9.92, 10.1, 9.9]) {
+      expect(at(anchorSec)).toMatchObject({ blockedBy: "scene_block", eligible: true, transition: null });
+    }
+    // 300 ms away: twice the distance, so a centred 1 s window is cut to 0.6 s.
+    expect(at(10.3)).toMatchObject({ blockedBy: null, maxDurationSec: 0.6, transition: { durationSec: 0.6 } });
+    expect(at(9.7)).toMatchObject({ blockedBy: null, maxDurationSec: 0.6, transition: { durationSec: 0.6 } });
+    // A shorter record fits and is kept; a far anchor leaves the side-based cap alone.
+    expect(at(10.3, 0.5).transition!.durationSec).toBe(0.5);
+    expect(at(14).maxDurationSec).toBe(5);
+    expect(at(12)).toMatchObject({ maxDurationSec: 4, transition: { durationSec: 1 } });
+  });
+
+  test("the nearest of several Scene Block anchors sets the cap", () => {
+    const [seam] = planSeams({
+      segments: [{ sourceStartSec: 0, sourceEndSec: 40, editedStartSec: 0 }],
+      editedDurationSec: 40,
+      layoutBoundaries: [{ editedSec: 20, sourceSec: 20 }],
+      transitions: { auto: { enabled: true, type: "flash-black" }, seams: [] },
+      sceneBlockAnchorsSec: [5, 20.4, 30],
+      brollRanges: [],
+      toCompositionSec: (sec) => sec,
+    });
+    expect(seam).toMatchObject({ maxDurationSec: 0.8, transition: { source: "auto", durationSec: 0.5 } });
+  });
+
+  test("the anchor cap rounds down, so a seam off the ms grid never crosses the anchor", () => {
+    const capped = (seamSec: number, anchorSec: number) =>
+      planSeams({
+        segments: [{ sourceStartSec: 0, sourceEndSec: 40, editedStartSec: 0 }],
+        editedDurationSec: 40,
+        layoutBoundaries: [{ editedSec: seamSec, sourceSec: seamSec }],
+        transitions: { auto: { enabled: false, type: "flash-black" }, seams: [record(Math.round(seamSec * 1000), "wink", 1)] },
+        sceneBlockAnchorsSec: [anchorSec],
+        brollRanges: [],
+        toCompositionSec: (sec) => sec,
+      })[0]!;
+    for (const [seamSec, anchorSec] of [[10.0002, 10.3], [10.0008, 10.3], [10.0002, 9.7], [9.9998, 9.7]] as const) {
+      const seam = capped(seamSec, anchorSec);
+      const half = seam.transition!.durationSec / 2;
+      if (anchorSec < seamSec) expect(seam.editedSec - half).toBeGreaterThanOrEqual(anchorSec - 1e-9);
+      else expect(seam.editedSec + half).toBeLessThanOrEqual(anchorSec + 1e-9);
+    }
+    // An exact distance keeps its exact cap.
+    expect(capped(10, 10.3).maxDurationSec).toBe(0.6);
+  });
+
+  test("record is the stored record matched to the seam, whatever its type", () => {
+    const withRecords = (...records: ReturnType<typeof record>[]) =>
+      seamsOf({ studioEdits: { transitions: { auto: { enabled: false, type: "flash-black" }, seams: records } } });
+    expect(withRecords().map((seam) => seam.record)).toEqual([null, null]);
+    expect(withRecords(record(20000, "wink", 0.8)).map((seam) => seam.record)).toEqual([
+      { sourceMs: 20000, type: "wink", durationSec: 0.8 },
+      null,
+    ]);
+    // A none record is matched too, and the seam reports it.
+    const [muted] = withRecords(record(20000, "none"));
+    expect(muted).toMatchObject({ record: { sourceMs: 20000, type: "none" }, transition: null });
+    // Within 50 ms the record matches and keeps its own key; just outside, it is dormant and the seam has none.
+    expect(withRecords(record(20040, "wink"))[0]!.record).toEqual({ sourceMs: 20040, type: "wink", durationSec: 0.5 });
+    expect(withRecords(record(20060, "wink"))[0]!.record).toBeNull();
+    // Two records for one seam: the nearer is matched, the other is dormant.
+    expect(withRecords(record(19970, "wink"), record(20020, "stretch"))[0]!.record).toMatchObject({ sourceMs: 20020 });
+  });
   test("B-roll covering the seam blocks it", () => {
     const [covered, free] = seamsOf({ broll: [{ startSec: 9, endSec: 11 }], studioEdits: auto() });
     expect(covered).toMatchObject({ blockedBy: "broll", transition: null });
@@ -302,6 +375,119 @@ describe("seams", () => {
       toCompositionSec: (sec) => sec + 2,
     });
     expect(seams[0]).toMatchObject({ sourceMs: 10000, editedSec: 10, compositionSec: 12, blockedBy: null });
+  });
+});
+
+describe("upsertSeamTransition", () => {
+  const base = (...seams: ReturnType<typeof record>[]): StudioTransitions =>
+    studioTransitionsSchema.parse({ auto: { enabled: false, type: "flash-black" }, seams });
+  const seamsFor = (transitions: StudioTransitions) =>
+    planSeams({
+      segments: [{ sourceStartSec: 0, sourceEndSec: 100, editedStartSec: 0 }],
+      editedDurationSec: 100,
+      layoutBoundaries: [20, 35, 60].map((sec) => ({ editedSec: sec, sourceSec: sec })),
+      transitions,
+      sceneBlockAnchorsSec: [],
+      brollRanges: [],
+      toCompositionSec: (sec) => sec,
+    });
+  const ok = (result: ReturnType<typeof upsertSeamTransition>) => {
+    if (!result.ok) throw new Error(result.reason);
+    expect(studioTransitionsSchema.safeParse(result.transitions).success).toBe(true);
+    return result.transitions;
+  };
+
+  test("updates a matched record in place without re-keying it", () => {
+    // The record sits 10 ms off the seam at 20000 ms: it matches, and stays at 20010.
+    const transitions = base(record(20010, "wink", 0.5));
+    const seams = seamsFor(transitions);
+    expect(seams[0]!.record!.sourceMs).toBe(20010);
+    const next = ok(upsertSeamTransition(transitions, seams, seams[0]!, { type: "stretch", durationSec: 1.5 }));
+    expect(next.seams).toEqual([{ sourceMs: 20010, type: "stretch", durationSec: 1.5 }]);
+    expect(transitions.seams).toEqual([{ sourceMs: 20010, type: "wink", durationSec: 0.5 }]);
+    // A none record is edited the same way.
+    const muted = base(record(20010, "none"));
+    const mutedSeams = seamsFor(muted);
+    expect(ok(upsertSeamTransition(muted, mutedSeams, mutedSeams[0]!, { type: "wink", durationSec: 0.5 })).seams[0]!.sourceMs).toBe(20010);
+  });
+
+  test("inserts a new record in sorted order, keyed on the seam", () => {
+    const transitions = base(record(10, "wink"), record(35000, "wink"), record(90000, "wink"));
+    const seams = seamsFor(transitions);
+    const next = ok(upsertSeamTransition(transitions, seams, seams[0]!, { type: "flash-white", durationSec: 0.4 }));
+    expect(next.seams.map((entry) => entry.sourceMs)).toEqual([10, 20000, 35000, 90000]);
+    expect(next.seams[1]).toEqual({ sourceMs: 20000, type: "flash-white", durationSec: 0.4 });
+    // At the ends, and with no records.
+    const empty = base();
+    const emptySeams = seamsFor(empty);
+    expect(ok(upsertSeamTransition(empty, emptySeams, emptySeams[2]!, { type: "none", durationSec: 0.5 })).seams).toEqual([
+      { sourceMs: 60000, type: "none", durationSec: 0.5 },
+    ]);
+    const after = ok(upsertSeamTransition(next, seamsFor(next), seamsFor(next)[2]!, { type: "wink", durationSec: 0.5 }));
+    expect(after.seams.map((entry) => entry.sourceMs)).toEqual([10, 20000, 35000, 60000, 90000]);
+  });
+
+  test("clamps the duration into the stored range and leaves auto alone", () => {
+    const transitions: StudioTransitions = { auto: { enabled: true, type: "wink" }, seams: [] };
+    const seams = seamsFor(transitions);
+    const next = ok(upsertSeamTransition(transitions, seams, seams[0]!, { type: "wink", durationSec: 99 }));
+    expect(next.seams[0]!.durationSec).toBe(PICTURE_EFFECT_LIMITS.transitionMaxSec);
+    expect(next.auto).toEqual({ enabled: true, type: "wink" });
+    expect(ok(upsertSeamTransition(transitions, seams, seams[0]!, { type: "wink", durationSec: 0 })).seams[0]!.durationSec).toBe(
+      PICTURE_EFFECT_LIMITS.transitionMinSec,
+    );
+  });
+
+  test("null removes the seam's record, and does nothing without one", () => {
+    const transitions = base(record(10, "wink"), record(20010, "wink"), record(35000, "stretch"));
+    const seams = seamsFor(transitions);
+    const next = ok(upsertSeamTransition(transitions, seams, seams[0]!, null));
+    // The matched record goes whatever its key; the dormant one stays.
+    expect(next.seams.map((entry) => entry.sourceMs)).toEqual([10, 35000]);
+    expect(ok(upsertSeamTransition(transitions, seams, seams[2]!, null)).seams).toEqual(transitions.seams);
+  });
+
+  test("prunes dormant records at the cap, and keeps the live ones", () => {
+    const dormant = Array.from({ length: PICTURE_EFFECT_LIMITS.seamTransitions - 1 }, (_, index) =>
+      record(100_000 + index * 1000, "wink"),
+    );
+    const transitions = base(record(20000, "stretch"), ...dormant);
+    expect(transitions.seams).toHaveLength(PICTURE_EFFECT_LIMITS.seamTransitions);
+    const seams = seamsFor(transitions);
+    expect(seams[0]!.record).not.toBeNull();
+    const next = ok(upsertSeamTransition(transitions, seams, seams[1]!, { type: "wink", durationSec: 0.5 }));
+    expect(next.seams.map((entry) => entry.sourceMs)).toEqual([20000, 35000]);
+    // Editing a matched record at the cap needs no room, so it prunes nothing.
+    expect(ok(upsertSeamTransition(transitions, seams, seams[0]!, { type: "wink", durationSec: 0.5 })).seams).toHaveLength(
+      PICTURE_EFFECT_LIMITS.seamTransitions,
+    );
+  });
+
+  test("returns a limit failure at the cap when nothing is dormant", () => {
+    const records = Array.from({ length: PICTURE_EFFECT_LIMITS.seamTransitions }, (_, index) => record(1000 + index * 1000, "wink"));
+    const transitions = base(...records);
+    const seams = [
+      ...records.map((entry) => ({ sourceMs: entry.sourceMs, record: entry })),
+      { sourceMs: 500_000, record: null },
+    ];
+    expect(upsertSeamTransition(transitions, seams, seams.at(-1)!, { type: "wink", durationSec: 0.5 })).toEqual({
+      ok: false,
+      reason: "limit",
+    });
+    // Updating and removing still work when full.
+    expect(upsertSeamTransition(transitions, seams, seams[0]!, null).ok).toBe(true);
+    expect(upsertSeamTransition(transitions, seams, seams[0]!, { type: "stretch", durationSec: 1 }).ok).toBe(true);
+  });
+
+  test("removeAllSeamTransitions clears dormant records too and keeps auto", () => {
+    const transitions: StudioTransitions = {
+      auto: { enabled: true, type: "slide-left" },
+      seams: [record(20000, "wink"), record(77000, "none")] as StudioTransitions["seams"],
+    };
+    const cleared = removeAllSeamTransitions(transitions);
+    expect(cleared).toEqual({ auto: { enabled: true, type: "slide-left" }, seams: [] });
+    expect(studioTransitionsSchema.safeParse(cleared).success).toBe(true);
+    expect(transitions.seams).toHaveLength(2);
   });
 });
 

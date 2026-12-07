@@ -101,6 +101,7 @@ const seam = (editedSec: number, transitionSec?: number, compositionSec = edited
   eligible: true,
   blockedBy: null,
   maxDurationSec: 5,
+  record: null,
   transition: transitionSec ? { type: "flash-black", durationSec: transitionSec, source: "auto" } : null,
 });
 
@@ -115,6 +116,7 @@ function plan(
     plan: { seams: seams ?? [] },
     style,
     newId: counterId(),
+    brollRanges: [],
     ...rest,
   });
 }
@@ -391,42 +393,18 @@ describe("planAutoZoomBlocks", () => {
     expect(plan(document, "punch-in")[0]).toMatchObject({ startSec: 0, endSec: 1.3 });
   });
 
-  test("a transition window is projected onto footage around an inserted Scene Block", () => {
-    // Seam at 10 s with a 0.5 s window (9.75..10.25 on the composition clock). A 2 s Scene Block anchored inside the
-    // window at 10.2 s (or 10.1 s) shows no footage over its part of the window, so the hook that starts at the anchor
-    // is clear of it, although the unprojected window 9.75..10.25 would push the hook's start 0.05 s late.
-    for (const anchorSec of [10.2, 10.1]) {
-      const document = documentOf({
-        lines: [{ text: "go now friend" }],
-        leadSec: anchorSec,
-        durationSec: Math.round((anchorSec + 1) * 10) / 10,
-        sceneBlocks: [colorSceneBlock("22222222-2222-4222-8222-222222222222", anchorSec)],
-      });
-      const blocks = plan(document, "punch-in", { seams: [seam(10, 0.5)] });
-      expect(blocks.map((block) => [block.startSec, block.endSec])).toEqual([[anchorSec, Math.round((anchorSec + 1) * 10) / 10]]);
-    }
-  });
-
-  test("a Scene Block inserted before a seam moves the seam's window on the composition clock, not on footage", () => {
-    // Scene Block over 9.8..11.8 s on the composition clock; the seam at edited 10 s sits at composition 12 s, window
-    // 11.75..12.25. Footage in the window is composition 11.8..12.25, edited 9.8..10.25. A hook at edited 11.8 s is
-    // nowhere near the footage window (a window read as edited time would span 11.75..12.25 and cover it).
-    const document = documentOf({
-      lines: [{ text: "go now friend" }],
-      leadSec: 11.8,
-      durationSec: 13,
-      sceneBlocks: [colorSceneBlock("22222222-2222-4222-8222-222222222222", 9.8)],
-    });
-    const blocks = plan(document, "punch-in", { seams: [seam(10, 0.5, 12)] });
-    expect(blocks.map((block) => [block.startSec, block.endSec])).toEqual([[11.8, 12.8]]);
-    // The footage part of the window, edited 9.8..10.25, is still off limits: a hook at 10 s starts at its end.
-    const near = documentOf({
-      lines: [{ text: "go now friend" }],
-      leadSec: 10,
-      durationSec: 12,
-      sceneBlocks: [colorSceneBlock("22222222-2222-4222-8222-222222222222", 9.8)],
-    });
-    expect(plan(near, "punch-in", { seams: [seam(10, 0.5, 12)] }).map((block) => [block.startSec, block.endSec])).toEqual([[10.25, 11.25]]);
+  test("a transition window is read as edited time, Scene Blocks inserted before the seam or not", () => {
+    // The planner caps a window so it never crosses an inserted Scene Block, so the window is edited time around the
+    // seam: 9.8..10.2 for the planner's 0.4 s window at edited 10 s, wherever the composition clock puts the seam.
+    // A Scene Block over 9.8..11.8 s on the composition clock puts the seam at composition 12 s. The anchor is 0.2 s
+    // from the seam, so the planner caps the window at 0.4 s (seams.ts; "the anchor cap" tests): 9.8..10.2 edited.
+    const scene = [colorSceneBlock("22222222-2222-4222-8222-222222222222", 9.8)];
+    // A hook at edited 11.8 s is nowhere near the window.
+    const clear = documentOf({ lines: [{ text: "go now friend" }], leadSec: 11.8, durationSec: 13, sceneBlocks: scene });
+    expect(plan(clear, "punch-in", { seams: [seam(10, 0.4, 12)] }).map((block) => [block.startSec, block.endSec])).toEqual([[11.8, 12.8]]);
+    // A hook at 10 s starts where the window ends.
+    const near = documentOf({ lines: [{ text: "go now friend" }], leadSec: 10, durationSec: 12, sceneBlocks: scene });
+    expect(plan(near, "punch-in", { seams: [seam(10, 0.4, 12)] }).map((block) => [block.startSec, block.endSec])).toEqual([[10.2, 11.2]]);
   });
 
   test("manual blocks count against the stored cap of 40 animation blocks", () => {

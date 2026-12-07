@@ -80,10 +80,10 @@ export interface PlanAutoZoomInput {
   /** UUID source, injected so tests stay deterministic. Called once per block, in time order. */
   readonly newId: () => string;
   /**
-   * B-roll placements drawn, in base edited seconds (the plan input's `assets.broll.placements`). The plan only
-   * exposes them on the composition clock, so the caller passes them.
+   * B-roll placements drawn, in base edited seconds (the plan input's `assets.broll.placements`). Required: the plan
+   * only exposes them on the composition clock, and leaving them out would zoom over B-roll.
    */
-  readonly brollRanges?: readonly { readonly startSec: number; readonly endSec: number }[];
+  readonly brollRanges: readonly { readonly startSec: number; readonly endSec: number }[];
   /** Transcript language, for number words ("million"). Without it only digits, currency and % count as figures. */
   readonly language?: string | null;
 }
@@ -216,44 +216,6 @@ function sceneBlockAnchors(document: EditorDocument): number[] {
     });
 }
 
-interface Insertion {
-  /** Composition clock. */
-  readonly startSec: number;
-  readonly endSec: number;
-}
-
-/** Inserted Scene Blocks on the composition clock (`anchorSec` is already on it), in time order. */
-function sceneBlockInsertions(document: EditorDocument): Insertion[] {
-  return [...document.sceneBlocks]
-    .sort((left, right) => left.anchorSec - right.anchorSec || left.id.localeCompare(right.id))
-    .map((block) => ({ startSec: block.anchorSec, endSec: block.anchorSec + block.durationSec }));
-}
-
-/**
- * The footage parts of a composition-clock range, as base edited ranges: the range minus the inserted Scene Blocks
- * (which show no footage), each remaining part shifted back by the inserted time before it.
- */
-function footageEditedRanges(startSec: number, endSec: number, insertions: readonly Insertion[]): Interval[] {
-  const ranges: Interval[] = [];
-  const push = (from: number, to: number) => {
-    if (to - from <= EPSILON_SEC) return;
-    const inserted = insertions.reduce(
-      (total, insertion) => (insertion.endSec <= from + EPSILON_SEC ? total + (insertion.endSec - insertion.startSec) : total),
-      0,
-    );
-    ranges.push({ startSec: from - inserted, endSec: to - inserted });
-  };
-  let cursor = startSec;
-  for (const insertion of insertions) {
-    if (insertion.endSec <= cursor) continue;
-    if (insertion.startSec >= endSec) break;
-    if (insertion.startSec > cursor) push(cursor, insertion.startSec);
-    cursor = Math.max(cursor, insertion.endSec);
-  }
-  if (cursor < endSec) push(cursor, endSec);
-  return ranges;
-}
-
 /** `[0, duration]` minus the blocked intervals, split at every cut point. Boundaries move inward to whole ms. */
 function freeSegments(durationSec: number, blocked: readonly Interval[], cuts: readonly number[]): Interval[] {
   const edges = [...blocked].sort((a, b) => a.startSec - b.startSec);
@@ -325,16 +287,15 @@ export function planAutoZoomBlocks(input: PlanAutoZoomInput): AnimationBlock[] {
   );
 
   const blocked: Interval[] = [];
-  const insertions = sceneBlockInsertions(document);
   for (const seam of plan.seams) {
     if (seam.transition) {
-      // The window lives on the composition clock, centred on the seam's `compositionSec`; only the part outside an
-      // inserted Scene Block is over footage, so only that part, mapped back to edited time, is off limits.
+      // The window is centred on the seam. `maxDurationSec` keeps it clear of every inserted Scene Block, so it is
+      // all footage and maps to edited time as `editedSec ± durationSec / 2`.
       const half = seam.transition.durationSec / 2;
-      blocked.push(...footageEditedRanges(seam.compositionSec - half, seam.compositionSec + half, insertions));
+      blocked.push({ startSec: seam.editedSec - half, endSec: seam.editedSec + half });
     }
   }
-  for (const range of input.brollRanges ?? []) blocked.push(range);
+  for (const range of input.brollRanges) blocked.push(range);
   for (const block of manualBlocks) blocked.push({ startSec: block.startSec, endSec: block.endSec });
   const cuts = [...plan.seams.map((seam) => seam.editedSec), ...sceneBlockAnchors(document)];
 
