@@ -92,3 +92,4 @@ export * from "./native-validation";
 export * from "./outbound-probe";
 
 export * from "./autopilot-finishing-authority";
+export * from "./picture-effect";

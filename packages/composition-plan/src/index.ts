@@ -7,3 +7,4 @@ export * from "./motion-plan.fixtures";
 export * from "./scene-text-plan.fixtures";
 export * from "./scene-layout-plan";
 export * from "./subtitles";
+export * from "./picture-effects";
