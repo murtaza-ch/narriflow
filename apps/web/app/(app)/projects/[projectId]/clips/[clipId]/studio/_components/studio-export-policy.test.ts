@@ -148,9 +148,9 @@ describe("transitions and the export", () => {
       animations: { autoZoom: { enabled: true, style: "punch-in" }, blocks: [animationBlock] },
     });
     const removed = studioEditsWithoutTransitions(edits);
-    // The opt-out gates nothing and stays; Auto zoom's switch is not an export gate and stays on.
+    // The opt-out gates nothing and stays; Auto zoom goes off with its blocks.
     expect(removed.transitions).toEqual({ auto: { enabled: false, type: "wink" }, seams: [{ ...seamRecord, sourceMs: 20_000, type: "none" }] });
-    expect(removed.animations).toEqual({ autoZoom: { enabled: true, style: "punch-in" }, blocks: [] });
+    expect(removed.animations).toEqual({ autoZoom: { enabled: false, style: "punch-in" }, blocks: [] });
     expect(studioExportTransitionsLocked({ studioEdits: removed } as unknown as EditorDocument, false)).toBe(false);
     const empty = studioEditsSchema.parse({});
     expect(studioEditsWithoutTransitions(empty)).toBe(empty);

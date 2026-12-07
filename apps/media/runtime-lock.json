@@ -333,7 +333,17 @@
           "aresample",
           "pad",
           "geq",
-          "xfade"
+          "xfade",
+          "perspective",
+          "gblur",
+          "sendcmd",
+          "hstack",
+          "vstack",
+          "hflip",
+          "vflip",
+          "split",
+          "trim",
+          "setpts"
         ],
         "requiredEncoders": [
           "libx264",
@@ -553,7 +563,17 @@
           "aresample",
           "pad",
           "geq",
-          "xfade"
+          "xfade",
+          "perspective",
+          "gblur",
+          "sendcmd",
+          "hstack",
+          "vstack",
+          "hflip",
+          "vflip",
+          "split",
+          "trim",
+          "setpts"
         ],
         "requiredEncoders": [
           "libx264",

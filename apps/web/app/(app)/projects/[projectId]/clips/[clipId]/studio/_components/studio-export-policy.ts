@@ -73,17 +73,18 @@ export function transitionsRemovalLabel(use: TransitionsUse, thenExport: boolean
 
 /**
  * The edits with only what the export gate needs gone: Auto transitions off, every non-opt-out seam record (dormant
- * ones too) and every Animation Block. `none` records gate nothing and keep the user's opt-outs; Auto zoom's switch
- * is not gated at export, so it stays as it is. The "Remove transitions and export" write.
+ * ones too) and every Animation Block. `none` records gate nothing and keep the user's opt-outs. Auto zoom goes off
+ * with its blocks, so its switch never shows on over an empty lane (as clip-from-selection does). The "Remove
+ * transitions and export" write.
  */
 export function studioEditsWithoutTransitions(edits: StudioEdits): StudioEdits {
   const { transitions, animations } = edits;
   const seams = transitions.seams.filter((seam) => seam.type === "none");
-  if (!transitions.auto.enabled && seams.length === transitions.seams.length && animations.blocks.length === 0) return edits;
+  if (!transitions.auto.enabled && seams.length === transitions.seams.length && animations.blocks.length === 0 && !animations.autoZoom.enabled) return edits;
   return {
     ...edits,
     transitions: { auto: { ...transitions.auto, enabled: false }, seams },
-    animations: { ...animations, blocks: [] },
+    animations: { autoZoom: { ...animations.autoZoom, enabled: false }, blocks: [] },
   };
 }
 
