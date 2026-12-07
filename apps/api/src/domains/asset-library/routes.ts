@@ -4,6 +4,7 @@ import type { AssetUploadService } from "@narriflow/services/asset-upload.servic
 import type { BrandFontService } from "@narriflow/services/brand-font.service";
 import type { BrandActorScope } from "@narriflow/services/brand-ownership";
 import { isExpectedDomainFailure } from "@narriflow/services/expected-domain-failure";
+import type { UploadPosterInput } from "@narriflow/services/worker-asset-validation";
 import {
   type AssetLibraryMediaKind,
   type AssetLibraryMediaRow,
@@ -12,18 +13,33 @@ import {
   assetLibraryMediaAccessQuerySchema,
   assetLibraryMediaKindQuerySchema,
   assetLibraryMediaListQuerySchema,
+  assetUploadCompleteSchema,
   assetUploadOfferSchema,
 } from "@narriflow/validators";
 import type { Context, MiddlewareHandler } from "hono";
 import { createRouteApp, getActor } from "../../http/admission";
 import type { ApiEnv } from "../../http/env";
-import { validate } from "../../http/route";
+import { failureResponse, markEnvelope, requestIdOf } from "../../http/errors";
+import { validate, validationFailureHook } from "../../http/route";
 import { uuidParams } from "../platform/params";
 import { assetLibraryAdmission as access } from "./admission";
 
+export interface AssetUploadCompleteOptions {
+  readonly poster?: UploadPosterInput | null;
+  readonly bindings?: { readonly bucket?: unknown; readonly images?: unknown };
+}
+
 /** Services the Asset Library routes call. `runtime.ts` supplies the production instances. */
 export interface AssetLibraryRouteDeps {
-  uploads: Pick<AssetUploadService, "offer" | "complete" | "cancel">;
+  uploads: {
+    offer: AssetUploadService["offer"];
+    complete: (
+      scope: BrandActorScope,
+      uploadId: string,
+      options?: AssetUploadCompleteOptions,
+    ) => ReturnType<AssetUploadService["complete"]>;
+    cancel: AssetUploadService["cancel"];
+  };
   library: Pick<AssetLibraryService, "summary" | "listMedia" | "getMedia" | "mediaAccess" | "fontAccess">;
   deletes: Pick<AssetLibraryDeleteService, "mediaUsage" | "deleteMedia">;
   fonts: Pick<BrandFontService, "list" | "fontUsage">;
@@ -100,6 +116,59 @@ const quiet: MiddlewareHandler<ApiEnv> = async (c, next) => {
   await next();
 };
 
+const MAX_POSTER_DECODED_BYTES = 512 * 1024;
+const parsedPoster = new WeakMap<Request, UploadPosterInput | null>();
+
+/** Parses and validates the optional `{ poster }` JSON body on `POST /asset-library/uploads/:id/complete`. */
+const parseOptionalCompletePoster: MiddlewareHandler<ApiEnv> = async (c, next) => {
+  let poster: UploadPosterInput | null = null;
+  if (c.req.raw.body !== null) {
+    const text = await c.req.text();
+    if (text.trim().length > 0) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        return markEnvelope(
+          c,
+          failureResponse({
+            code: "invalid_input",
+            category: "validation",
+            status: 400,
+            message: "Check the highlighted fields and try again.",
+            requestId: requestIdOf(c),
+          }),
+        );
+      }
+      const parsed = assetUploadCompleteSchema.safeParse(raw);
+      if (!parsed.success) {
+        return validationFailureHook({ success: false, error: parsed.error }, c)!;
+      }
+      if (parsed.data.poster) {
+        const bytes = Buffer.from(parsed.data.poster.data, "base64");
+        if (bytes.byteLength < 1 || bytes.byteLength > MAX_POSTER_DECODED_BYTES) {
+          return markEnvelope(
+            c,
+            failureResponse({
+              code: "invalid_input",
+              category: "validation",
+              status: 400,
+              message: "Check the highlighted fields and try again.",
+              requestId: requestIdOf(c),
+            }),
+          );
+        }
+        poster = {
+          contentType: parsed.data.poster.contentType,
+          bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        };
+      }
+    }
+  }
+  parsedPoster.set(c.req.raw, poster);
+  await next();
+};
+
 export function createAssetLibraryRoutes(deps: AssetLibraryRouteDeps) {
   return (
     createRouteApp(access)
@@ -139,10 +208,21 @@ export function createAssetLibraryRoutes(deps: AssetLibraryRouteDeps) {
       .post("/asset-library/uploads", quiet, validate("json", assetUploadOfferSchema), async (c) =>
         c.json(await answerOffer(deps, libraryScope(c), c.req.valid("json")), 200),
       )
-      // The job is polled at `GET /asset-validations/:id`.
-      .post("/asset-library/uploads/:id/complete", quiet, uuidParams("id"), async (c) =>
-        c.json(await deps.uploads.complete(libraryScope(c), c.req.valid("param").id), 202),
-      )
+      // Validates synchronously in the Worker when supported (`status: "ready"` or `"failed"`),
+      // or falls back to an async job (`status: "pending"`, polled at `GET /asset-validations/:id`).
+      .post("/asset-library/uploads/:id/complete", quiet, uuidParams("id"), parseOptionalCompletePoster, async (c) => {
+        const poster = parsedPoster.get(c.req.raw) ?? null;
+        const bucket = c.env?.MEDIA_BUCKET;
+        const images = c.env?.IMAGES;
+        const options: AssetUploadCompleteOptions | undefined =
+          poster || bucket || images
+            ? { ...(poster ? { poster } : {}), ...(bucket || images ? { bindings: { bucket, images } } : {}) }
+            : undefined;
+        const result = options
+          ? await deps.uploads.complete(libraryScope(c), c.req.valid("param").id, options)
+          : await deps.uploads.complete(libraryScope(c), c.req.valid("param").id);
+        return c.json(result, 202);
+      })
       // 204 always (plan section 4): the service treats a malformed or unknown id as nothing to cancel.
       .delete("/asset-library/uploads/:id", quiet, async (c) => {
         await deps.uploads.cancel(libraryScope(c), c.req.param("id"));

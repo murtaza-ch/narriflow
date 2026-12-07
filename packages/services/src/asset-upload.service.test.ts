@@ -158,7 +158,7 @@ function world(options: { usedBytes?: number; fontSlots?: number } = {}) {
 
   const service = new AssetUploadService(store, { storage, validation, now: () => state.now });
   return {
-    service, state, log, registrations, admittedInputs, storageCalls, objects, pauses, store, usage,
+    service, state, log, registrations, admittedInputs, storageCalls, objects, pauses, store, storage, validation, usage,
     failNextRegistration: () => { failNextRegistration = true; },
     put(uploadId: string, override: Partial<{ sizeBytes: number; contentType: string }> = {}) {
       const row = state.uploads.get(uploadId)!;
@@ -536,13 +536,17 @@ describe("interleavings", () => {
 
 describe("the Prisma store", () => {
   /** A client that records each statement in order. */
-  function recording(options: { fontFaces?: unknown[]; upload?: Record<string, unknown> | null } = {}) {
+  function recording(options: { fontFaces?: unknown[]; upload?: Record<string, unknown> | null; hasStaleUploads?: boolean } = {}) {
     const statements: string[] = [];
     const sql = (strings: TemplateStringsArray, ...values: unknown[]) => Prisma.sql(strings, ...(values as Prisma.Sql[])).sql.replace(/\s+/g, " ");
     const client = {
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const text = sql(strings, ...values);
         if (text.includes("pg_advisory_xact_lock")) { statements.push("storage lock"); return [{ locked: false }]; }
+        if (text.includes("AS \"hasStaleUploads\"")) {
+          statements.push("offer snapshot");
+          return [{ clock: new Date(T0), usedBytes: 0n, reservedBytes: 0n, openFonts: 0, hasStaleUploads: options.hasStaleUploads ?? false }];
+        }
         if (text.includes("AS \"now\"")) { statements.push("clock"); return [{ now: new Date(T0) }]; }
         if (text.includes("\"usedBytes\"")) { statements.push("usage"); return [{ usedBytes: 0n, reservedBytes: 0n }]; }
         if (text.includes("COUNT(*)")) { statements.push("open font uploads"); return [{ count: 0 }]; }
@@ -565,12 +569,17 @@ describe("the Prisma store", () => {
   }
   const storage = { head: async () => ({ etag: "\"e\"", sizeBytes: 1000, contentType: "font/ttf" }), presignPut: async () => "https://r2.test/put" };
 
-  test("offer: storage lock, clock, sweep, usage, the font slots, insert, cleanup, in that order", async () => {
-    const { database, statements } = recording();
-    const service = new AssetUploadService(prismaAssetUploadStore(database), { storage, validation: {} as AssetUploadValidation, now: () => T0 });
-    await service.offer(scopeOn(), font());
-    // The duplicate check reads the live fonts before the transaction.
-    expect(statements).toEqual(["live fonts", "storage lock", "clock", "sweep", "usage", "open font uploads", "live fonts", "insert", "admit cleanup"]);
+  test("offer: storage lock, single snapshot query, lazy sweep only when stale, insert, cleanup", async () => {
+    const clean = recording({ hasStaleUploads: false });
+    const cleanService = new AssetUploadService(prismaAssetUploadStore(clean.database), { storage, validation: {} as AssetUploadValidation, now: () => T0 });
+    await cleanService.offer(scopeOn(), font());
+    // The duplicate check reads the live fonts before the transaction; sweep is skipped when no stale rows exist.
+    expect(clean.statements).toEqual(["live fonts", "storage lock", "offer snapshot", "live fonts", "insert", "admit cleanup"]);
+
+    const stale = recording({ hasStaleUploads: true });
+    const staleService = new AssetUploadService(prismaAssetUploadStore(stale.database), { storage, validation: {} as AssetUploadValidation, now: () => T0 });
+    await staleService.offer(scopeOn(), font());
+    expect(stale.statements).toEqual(["live fonts", "storage lock", "offer snapshot", "live fonts", "sweep", "insert", "admit cleanup"]);
   });
 
   test("complete: storage lock, the row for update, clock, admission, bind", async () => {
@@ -643,6 +652,71 @@ describe("the Prisma store", () => {
       const fonts = (found: Array<{ id: string; face: unknown }>) => prismaAssetUploadStore({ brandFont: { findMany: async () => found } } as never);
       expect(await fonts([{ id: "f1", face }]).findDuplicate(scopeOn(), "font", FP(9))).toEqual({ kind: "font", assetId: "f1" });
       expect(await fonts([{ id: "f1", face: null }]).findDuplicate(scopeOn(), "font", FP(9))).toBeNull();
+    });
+  });
+
+  describe("synchronous Worker validation fast path", () => {
+    test("publishes directly when validateDirect succeeds, skips Modal dispatch, and cleans up the temp upload", async () => {
+      const w = world();
+      const deleted: string[] = [];
+      const directService = new AssetUploadService(w.store, {
+        storage: { ...w.storage, deleteObject: async (key) => { deleted.push(key); } },
+        validation: {
+          ...w.validation,
+          async publishDirectWithin(_tx, _scope, _input, _object, outcome) {
+            expect(outcome.mode).toBe("validated");
+            return {
+              job: { jobId: "direct-job-1", kind: "font", status: "ready", result: { assetId: "font-1", fingerprint: FP(1) }, errorCode: null, replayed: false },
+              unadoptedKeys: [],
+            };
+          },
+        },
+        validateDirect: async () => ({
+          mode: "validated",
+          publishedKey: "brand-fonts/owner/validated/up.ttf",
+          thumbnailKey: null,
+          evidence: {
+            kind: "font", sha256: FP(1), byteLength: 1024, format: "ttf", family: "Inter", style: "Regular", weight: 400,
+            face: { name: "Inter", file: "", assName: "Inter Regular", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 },
+          },
+        }),
+        now: () => w.state.now,
+      });
+
+      const offered = await directService.offer(scopeOn(), { filename: "Inter.ttf", contentType: "font/ttf", sizeBytes: 1024, fingerprint: FP(1) });
+      expect(offered.status).toBe("upload");
+      if (offered.status !== "upload") throw new Error("expected upload");
+      const uploadRow = w.state.uploads.get(offered.uploadId)!;
+      w.objects.set(uploadRow.storageKey, { sizeBytes: 1024, contentType: "font/ttf" });
+
+      const completed = await directService.complete(scopeOn(), offered.uploadId);
+      expect(completed).toMatchObject({ jobId: "direct-job-1", status: "ready", kind: "font" });
+      expect(w.admittedInputs).toHaveLength(0);
+      expect(w.registrations).toHaveLength(0);
+      expect(deleted).toEqual([uploadRow.storageKey]);
+    });
+
+    test("falls back to Modal admitWithin when validateDirect returns fallback", async () => {
+      const w = world();
+      const fallbackService = new AssetUploadService(w.store, {
+        storage: w.storage,
+        validation: {
+          ...w.validation,
+          publishDirectWithin: async () => { throw new Error("should not be called on fallback"); },
+        },
+        validateDirect: async () => ({ mode: "fallback" }),
+        now: () => w.state.now,
+      });
+
+      const offered = await fallbackService.offer(scopeOn(), { filename: "logo.svg", contentType: "image/svg+xml", sizeBytes: 512, fingerprint: FP(2) });
+      if (offered.status !== "upload") throw new Error("expected upload");
+      const uploadRow = w.state.uploads.get(offered.uploadId)!;
+      w.objects.set(uploadRow.storageKey, { sizeBytes: 512, contentType: "image/svg+xml" });
+
+      const completed = await fallbackService.complete(scopeOn(), offered.uploadId);
+      expect(completed.status).toBe("pending");
+      expect(w.admittedInputs).toHaveLength(1);
+      expect(w.registrations).toHaveLength(1);
     });
   });
 });

@@ -13,9 +13,10 @@
 import type { WorkspaceScope } from "@narriflow/api-client";
 import { CLIENT_ERROR_CODES, isApiError } from "@narriflow/api-client";
 import type { AssetLibraryMutations, AssetUploadOfferInput } from "@narriflow/api-client/asset-library";
-import type { AssetUploadContentType, AssetUploadKind, AudioAssetKindInput as AudioAssetKind, PricingTier } from "@narriflow/validators";
+import type { AssetUploadContentType, AssetUploadKind, AssetUploadPoster, AudioAssetKindInput as AudioAssetKind, PricingTier } from "@narriflow/validators";
 import { checkFile } from "./file-check";
 import { fingerprintFile } from "./fingerprint";
+import { extractVideoPoster } from "./video-poster";
 import {
   type FailedFile,
   jobFailureMessage,
@@ -68,12 +69,14 @@ export type ReadyListener = (event: ReadyEvent) => void;
 /** The API calls of one Workspace. Calls bound to a scope that is no longer current reject (`scope_changed`). */
 export interface UploadApi {
   offer(input: AssetUploadOfferInput): Promise<OfferAnswer>;
-  complete(uploadId: string): Promise<ValidationJobView>;
+  complete(uploadId: string, options?: { poster?: AssetUploadPoster }): Promise<ValidationJobView>;
   job(jobId: string): Promise<ValidationJobView>;
   media(ref: { id: string; kind: "visual" | "audio" }): Promise<LibraryMediaRow>;
   font(id: string): Promise<LibraryFontRow>;
   invalidate(options: { fonts: boolean }): Promise<void>;
 }
+
+export type ExtractPoster = (file: Blob, options: { signal: AbortSignal }) => Promise<AssetUploadPoster | null>;
 
 export type PutFile = (
   url: string,
@@ -113,6 +116,7 @@ export interface UploadEngineOptions {
   currentScope(): CurrentScope;
   put?: PutFile;
   fingerprint?: Fingerprint;
+  extractPoster?: ExtractPoster;
   timers?: Timers;
   notify?: (toast: Toast) => void;
   /** A plan refusal: open the upgrade prompt for `tier`. */
@@ -231,6 +235,7 @@ export class UploadEngine {
   readonly #options: UploadEngineOptions;
   readonly #put: PutFile;
   readonly #fingerprint: Fingerprint;
+  readonly #extractPoster: ExtractPoster;
   readonly #timers: Timers;
   #tasks: Task[] = [];
   #snapshot: readonly UploadItem[] = [];
@@ -244,6 +249,7 @@ export class UploadEngine {
     this.#options = options;
     this.#put = options.put ?? xhrPut;
     this.#fingerprint = options.fingerprint ?? ((file, opts) => fingerprintFile(file, opts));
+    this.#extractPoster = options.extractPoster ?? ((file, opts) => extractVideoPoster(file, opts));
     this.#timers = options.timers ?? systemTimers;
   }
 
@@ -478,6 +484,13 @@ export class UploadEngine {
         step = "put";
       }
 
+      // For videos, extract a 480 px poster frame in parallel with the PUT so the Worker
+      // can validate and publish synchronously without waiting on Modal.
+      const posterPromise: Promise<AssetUploadPoster | null> =
+        task.kind === "video" && (step === "put" || step === "complete")
+          ? this.#extractPoster(task.file, { signal }).catch(() => null)
+          : Promise.resolve(null);
+
       if (step === "put") {
         if (!(await this.#upload(task, signal, alive))) return;
         step = "complete";
@@ -488,11 +501,13 @@ export class UploadEngine {
       this.#setProgress(task, 1);
       const offer = task.offer;
       if (!offer) throw new Error("No upload to complete");
+      const poster = await posterPromise;
+      if (!alive()) return;
       let job: ValidationJobView | null = null;
       for (let attempt = 0; job === null; attempt += 1) {
         task.completeSent = true;
         try {
-          job = await api.complete(offer.uploadId);
+          job = poster ? await api.complete(offer.uploadId, { poster }) : await api.complete(offer.uploadId);
         } catch (error) {
           if (!alive()) return;
           if (!isTransient(error)) throw error;

@@ -869,3 +869,38 @@ describe("xhrPut", () => {
     await expect(stopped).rejects.toThrow("Stopped");
   });
 });
+
+describe("video poster extraction and synchronous complete", () => {
+  test("extracts a video poster in parallel with the PUT and sends it to complete", async () => {
+    const completedWith: unknown[] = [];
+    let posterCalled = 0;
+    const samplePoster = { contentType: "image/webp" as const, data: "UklGRhIAAABXRUJQVlA4TAYAAAAvAAAAAAfQ//73v/+BiOh/AAA=" };
+    const clock = new FakeClock();
+    const api: UploadApi = {
+      offer: async () => ({ status: "upload", uploadId: "up-vid", uploadUrl: "https://r2.test/v.mp4", contentType: "video/mp4", expiresAt: "2030-01-01T00:00:00Z" }),
+      complete: async (uploadId, options) => {
+        completedWith.push({ uploadId, options });
+        return { jobId: "job-vid", kind: "visual", status: "ready", result: { assetId: "vid-1", fingerprint: "f".repeat(64) }, errorCode: null, replayed: false };
+      },
+      job: async () => { throw new Error("should not poll when complete returns ready"); },
+      media: async () => ({ id: "vid-1", kind: "video", animated: false, title: "clip", contentType: "video/mp4", sizeBytes: 12, width: 1280, height: 720, durationSec: 5, fingerprint: "f".repeat(64), thumbnailUrl: "https://r2.test/t.webp", createdAt: "2026-12-08T00:00:00Z" }),
+      font: async () => { throw new Error("unexpected"); },
+      invalidate: async () => {},
+    };
+    const engine = new UploadEngine({
+      api: () => api,
+      cancelUpload: () => {},
+      currentScope: () => W1,
+      fingerprint: async () => "f".repeat(64),
+      put: async (_url, _file, _ct, opts) => { opts.onProgress(12); return 200; },
+      extractPoster: async () => { posterCalled += 1; return samplePoster; },
+      timers: clock,
+    });
+    engine.start();
+    const [id] = engine.addFiles([new File([new Uint8Array(12)], "clip.mp4", { type: "video/mp4" })], { section: "media" }, W1);
+    await clock.advance(0);
+    expect(posterCalled).toBe(1);
+    expect(completedWith).toEqual([{ uploadId: "up-vid", options: { poster: samplePoster } }]);
+    expect(engine.getSnapshot().find((t) => t.id === id)?.phase).toBe("ready");
+  });
+});

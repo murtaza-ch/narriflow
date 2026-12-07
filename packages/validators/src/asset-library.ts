@@ -135,6 +135,19 @@ export type AssetUploadOffer = z.input<typeof assetUploadOfferSchema>;
 
 export const assetUploadIdSchema = z.string().uuid();
 
+/** Optional browser-extracted poster frame sent on video upload `complete` (max ~512 KiB decoded). */
+export const assetUploadPosterSchema = z.strictObject({
+  contentType: z.enum(["image/jpeg", "image/webp", "image/png"]),
+  data: z.string().min(16).max(700_000).regex(/^[A-Za-z0-9+/=]+$/),
+});
+export type AssetUploadPoster = z.infer<typeof assetUploadPosterSchema>;
+
+/** Optional JSON body of `POST /asset-library/uploads/:id/complete`. */
+export const assetUploadCompleteSchema = z.strictObject({
+  poster: assetUploadPosterSchema.optional(),
+});
+export type AssetUploadCompleteInput = z.input<typeof assetUploadCompleteSchema>;
+
 export type AssetUploadOfferResult =
   | { status: "upload"; uploadId: string; uploadUrl: string; contentType: AssetUploadContentType; expiresAt: Date }
   | { status: "duplicate"; kind: AssetUploadKind; assetId: string };

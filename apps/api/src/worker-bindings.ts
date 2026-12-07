@@ -9,6 +9,7 @@ export interface ApiWorkerBindings {
   DEV_CLOUD?: DevelopmentCloudPort;
   HYPERDRIVE: { readonly connectionString: string };
   MEDIA_BUCKET: R2Bucket;
+  IMAGES?: ImagesBinding;
   IMPORT_PIPELINE: Workflow;
   RENDER_RUN: Workflow;
   OPERATION_DRIVER: Workflow;

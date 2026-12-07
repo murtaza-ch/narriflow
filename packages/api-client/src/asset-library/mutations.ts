@@ -1,3 +1,4 @@
+import type { AssetUploadPoster } from "@narriflow/validators";
 import type { QueryClient } from "@tanstack/query-core";
 import { parseResponse, type InferRequestType } from "hono/client";
 import { invalidateScoped, type WorkspaceScope } from "../core";
@@ -45,8 +46,16 @@ export function assetLibraryMutations(api: AssetLibraryApi & { queryClient: Quer
     },
 
     /** Starts validation once the PUT finished; idempotent. Answers the validation job. */
-    completeUpload: async (uploadId: string) => {
-      const job = await parseResponse(client().uploads[":id"].complete.$post({ param: { id: uploadId } }));
+    completeUpload: async (uploadId: string, options?: { poster?: AssetUploadPoster }) => {
+      const init = options?.poster
+        ? {
+            body: JSON.stringify({ poster: options.poster }),
+            headers: { "content-type": "application/json" },
+          }
+        : undefined;
+      const job = await parseResponse(
+        client().uploads[":id"].complete.$post({ param: { id: uploadId } }, init ? { init } : undefined),
+      );
       if (job.status === "ready") await invalidateAssetLibrary(queryClient, scope, { fonts: job.kind === "font" });
       return job;
     },

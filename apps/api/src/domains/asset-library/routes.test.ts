@@ -426,6 +426,24 @@ describe("uploads", () => {
     expect(completed.status).toBe(202);
     expect(await completed.json()).toEqual(job);
     expect(services.uploads.complete).toHaveBeenCalledWith(expect.anything(), UPLOAD_ID);
+    const posterBase64 = Buffer.from("0123456789abcdef0123456789").toString("base64");
+    const withPoster = await request(`/uploads/${UPLOAD_ID}/complete`, {
+      method: "POST",
+      json: { poster: { contentType: "image/webp", data: posterBase64 } },
+    });
+    expect(withPoster.status).toBe(202);
+    expect(services.uploads.complete).toHaveBeenLastCalledWith(
+      expect.anything(),
+      UPLOAD_ID,
+      expect.objectContaining({
+        poster: expect.objectContaining({ contentType: "image/webp", bytes: expect.any(Uint8Array) }),
+      }),
+    );
+    const badPoster = await request(`/uploads/${UPLOAD_ID}/complete`, {
+      method: "POST",
+      json: { poster: { contentType: "image/gif", data: posterBase64 } },
+    });
+    expect(badPoster.status).toBe(400);
     const cancelled = await request(`/uploads/${UPLOAD_ID}`, { method: "DELETE" });
     expect(cancelled.status).toBe(204);
     expect(services.uploads.cancel).toHaveBeenCalledWith(expect.anything(), UPLOAD_ID);

@@ -559,6 +559,18 @@
       "types": "./src/asset-upload.service.ts",
       "default": "./src/asset-upload.service.ts"
     },
+    "./worker-font-parser": {
+      "types": "./src/worker-font-parser.ts",
+      "default": "./src/worker-font-parser.ts"
+    },
+    "./worker-media-inspector": {
+      "types": "./src/worker-media-inspector.ts",
+      "default": "./src/worker-media-inspector.ts"
+    },
+    "./worker-asset-validation": {
+      "types": "./src/worker-asset-validation.ts",
+      "default": "./src/worker-asset-validation.ts"
+    },
     "./asset-library.service": {
       "types": "./src/asset-library.service.ts",
       "default": "./src/asset-library.service.ts"

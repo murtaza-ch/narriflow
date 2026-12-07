@@ -13,7 +13,7 @@ import {
   type AssetUploadOfferResult,
 } from "@narriflow/validators";
 import { validatedFontFaceSchema, type NativeValidationInput } from "@narriflow/validators/native-validation";
-import { acquireLibraryStorageLock, libraryStorageUsage, OPEN_ASSET_UPLOAD, type LibraryStorageUsage } from "./asset-library-storage";
+import { acquireLibraryStorageLock, brandOwnerSql, libraryStorageUsage, OPEN_ASSET_UPLOAD, type LibraryStorageUsage } from "./asset-library-storage";
 import {
   assertBrandManageAllowed,
   assertBrandMutationAllowedWithAnalytics,
@@ -25,6 +25,7 @@ import { databaseNow } from "./execution-clock";
 import { ExpectedDomainFailureError, type ExpectedDomainFailureCatalog, type ExpectedDomainFailureDetails } from "./expected-domain-failure";
 import { admitMediaCleanupObligations } from "./media-cleanup-admission";
 import type { NativeValidationJobView, NativeValidationObject } from "./native-validation";
+import type { UploadPosterInput, WorkerAssetValidationOutcome, WorkerAssetValidationRequest } from "./worker-asset-validation";
 
 /** How long an offer's signed PUT, and so its reservation without a job, lasts. */
 export const ASSET_UPLOAD_TTL_SECONDS = 60 * 60;
@@ -92,6 +93,8 @@ export interface AssetUploadTransaction {
   readonly client: Prisma.TransactionClient;
   lockStorage(): Promise<void>;
   clock(): Promise<Date>;
+  /** Optional single-query snapshot for `offer`: reads clock, storage usage, open font uploads and staleness together. */
+  offerSnapshot?(isFont: boolean): Promise<{ clock: Date; usage: LibraryStorageUsage; fontSlotsTaken: number; hasStaleUploads: boolean }>;
   /** Deletes this Workspace's rows that reserve nothing and that no `complete` replay needs: no job and expired
    * over a day ago, or a job terminal (or gone) for over a day. */
   sweepFinished(): Promise<void>;
@@ -118,16 +121,27 @@ export interface AssetUploadStorage {
   /** The stored object, or null when there is none. */
   head(key: string): Promise<NativeValidationObject | null>;
   presignPut(input: { key: string; contentType: string; expiresInSeconds: number }): Promise<string>;
+  /** Optional best-effort removal of a temporary upload or unadopted validated object. */
+  deleteObject?(key: string): Promise<void>;
 }
 
 export interface AssetUploadValidation {
   admitWithin(tx: Prisma.TransactionClient, scope: BrandActorScope, input: NativeValidationInput, object: NativeValidationObject): Promise<{ job: NativeValidationJobView; registerDispatch: () => Promise<void> }>;
+  publishDirectWithin?(
+    tx: Prisma.TransactionClient,
+    scope: BrandActorScope,
+    input: NativeValidationInput,
+    object: NativeValidationObject,
+    outcome: Exclude<WorkerAssetValidationOutcome, { mode: "fallback" }>,
+  ): Promise<{ job: NativeValidationJobView; unadoptedKeys: string[] }>;
   resume(scope: BrandActorScope, jobId: string): Promise<NativeValidationJobView>;
 }
 
 export interface AssetUploadDependencies {
   storage: AssetUploadStorage;
   validation: AssetUploadValidation;
+  /** Optional synchronous Worker validator; returns `{ mode: "fallback" }` to defer to Modal. */
+  validateDirect?: (request: WorkerAssetValidationRequest) => Promise<WorkerAssetValidationOutcome>;
   /** Wall clock for the PUT's lifetime; the reservation itself uses the database clock. */
   now?: () => number;
 }
@@ -196,9 +210,20 @@ export class AssetUploadService {
     // see the same free bytes: the second sees the first's reservation.
     const row = await this.store.transaction(scope, async (tx) => {
       await tx.lockStorage();
-      const clock = await tx.clock();
-      await tx.sweepFinished();
-      const usage = await tx.usage();
+      let clock: Date;
+      let usage: LibraryStorageUsage;
+      let fontSlots: number | null = null;
+      if (tx.offerSnapshot) {
+        const snap = await tx.offerSnapshot(type.kind === "font");
+        clock = snap.clock;
+        usage = snap.usage;
+        fontSlots = snap.fontSlotsTaken;
+        if (snap.hasStaleUploads) await tx.sweepFinished();
+      } else {
+        clock = await tx.clock();
+        await tx.sweepFinished();
+        usage = await tx.usage();
+      }
       const full = libraryStorageRequirement(scope.pricingTier, usage.usedBytes + usage.reservedBytes, reservedBytes);
       if (full) {
         throw refuse("asset_library_storage_full", scope, log, {
@@ -207,7 +232,7 @@ export class AssetUploadService {
         });
       }
       if (type.kind === "font") {
-        const fonts = libraryFontRequirement(scope.pricingTier, await tx.fontSlotsTaken());
+        const fonts = libraryFontRequirement(scope.pricingTier, fontSlots ?? (await tx.fontSlotsTaken()));
         if (fonts) throw refuse("asset_library_font_limit_reached", scope, log, { limit: fonts.limit, requiredTier: fonts.requiredTier });
       }
       const created: AssetUploadRow = {
@@ -232,7 +257,11 @@ export class AssetUploadService {
     return { status: "upload", uploadId: row.id, uploadUrl, contentType: type.contentType, expiresAt: row.expiresAt };
   }
 
-  async complete(scope: BrandActorScope, uploadId: string): Promise<NativeValidationJobView> {
+  async complete(
+    scope: BrandActorScope,
+    uploadId: string,
+    options?: { poster?: UploadPosterInput | null },
+  ): Promise<NativeValidationJobView> {
     assertBrandManageAllowed(scope);
     const id = assetUploadIdSchema.safeParse(uploadId);
     if (!id.success) throw refuse("asset_upload_not_found", scope, {});
@@ -254,6 +283,51 @@ export class AssetUploadService {
       });
       throw refuse("asset_upload_size_mismatch", scope, log);
     }
+
+    // Fast path: validate synchronously inside the Worker (outside any DB lock) when supported.
+    if (this.deps.validateDirect && this.deps.validation.publishDirectWithin && object.etag) {
+      const outcome = await this.deps.validateDirect({
+        uploadId: found.id,
+        input: validationInput(found),
+        etag: object.etag,
+        poster: options?.poster ?? null,
+      });
+      if (outcome.mode !== "fallback") {
+        const writtenKeys = outcome.mode === "validated"
+          ? [outcome.publishedKey, ...(outcome.thumbnailKey ? [outcome.thumbnailKey] : [])]
+          : [];
+        const cleanup = (keys: readonly string[]) => Promise.all(
+          keys.map((key) => this.deps.storage.deleteObject?.(key).catch(() => undefined)),
+        );
+        type DirectAdmitted = { boundJobId: string } | { job: NativeValidationJobView; unadoptedKeys: string[] };
+        let direct: DirectAdmitted;
+        try {
+          direct = await this.store.transaction<DirectAdmitted>(scope, async (tx) => {
+            await tx.lockStorage();
+            const row = await tx.lockUpload(found.id);
+            if (!row) throw refuse("asset_upload_not_found", scope, log);
+            if (row.jobId) return { boundJobId: row.jobId };
+            const clock = await tx.clock();
+            if (clock.getTime() >= row.expiresAt.getTime()) throw refuse("asset_upload_expired", scope, log);
+            const published = await this.deps.validation.publishDirectWithin!(tx.client, scope, validationInput(row), object, outcome);
+            await tx.bindJob(row.id, published.job.jobId);
+            return published;
+          });
+        } catch (error) {
+          await cleanup(writtenKeys);
+          throw error;
+        }
+        if ("boundJobId" in direct) {
+          await cleanup(writtenKeys);
+          return this.deps.validation.resume(scope, direct.boundJobId);
+        }
+        // Best-effort remove the temporary upload object and any unadopted outputs immediately.
+        await cleanup([found.storageKey, ...direct.unadoptedKeys]);
+        return direct.job;
+      }
+    }
+
+    // Fallback path: hand off to the async Modal validation job.
     // Lock order: the storage lock, then the AssetUpload row (`FOR UPDATE`), then, inside `admitWithin`, the
     // execution epoch (shared), the validation request lock and the Workspace row. Nothing else takes the row
     // without the storage lock, so the row lock before the request lock cannot form a cycle.
@@ -328,6 +402,46 @@ function prismaAssetUploadTransaction(client: Prisma.TransactionClient, scope: B
     client,
     lockStorage: () => acquireLibraryStorageLock(client, workspaceId),
     clock: () => databaseNow(client),
+    async offerSnapshot(isFont) {
+      const owner = brandOwnerSql(scope);
+      const [row] = await client.$queryRaw<Array<{
+        clock: Date;
+        usedBytes: bigint;
+        reservedBytes: bigint;
+        openFonts: number;
+        hasStaleUploads: boolean;
+      }>>`SELECT
+        (clock_timestamp() AT TIME ZONE 'UTC') AS "clock",
+        ((SELECT COALESCE(SUM("sizeBytes"), 0) FROM "VisualAsset" WHERE ${owner} AND "provenance" = 'uploaded' AND "deletedAt" IS NULL)
+       + (SELECT COALESCE(SUM("sizeBytes"), 0) FROM "BrandFont" WHERE ${owner} AND "deletedAt" IS NULL)
+       + (SELECT COALESCE(SUM("sizeBytes"), 0) FROM "AudioAsset" WHERE "workspaceId" = ${workspaceId}::uuid AND "userId" IS NOT NULL AND "deletedAt" IS NULL))::bigint AS "usedBytes",
+        (SELECT COALESCE(SUM(u."reservedBytes"), 0)
+           FROM "AssetUpload" u LEFT JOIN "NativeValidationJob" j ON j."id" = u."jobId"
+          WHERE u."workspaceId" = ${workspaceId}::uuid AND ${OPEN_ASSET_UPLOAD})::bigint AS "reservedBytes",
+        (SELECT COUNT(*)::int
+           FROM "AssetUpload" u LEFT JOIN "NativeValidationJob" j ON j."id" = u."jobId"
+          WHERE u."workspaceId" = ${workspaceId}::uuid AND u."kind" = 'font' AND ${OPEN_ASSET_UPLOAD}) AS "openFonts",
+        EXISTS (
+          SELECT 1 FROM "AssetUpload" u
+           WHERE u."workspaceId" = ${workspaceId}::uuid
+             AND ((u."jobId" IS NULL AND u."expiresAt" < (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 day')
+               OR (u."jobId" IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM "NativeValidationJob" j WHERE j."id" = u."jobId"
+                   AND (j."status" NOT IN ('completed','failed','cancelled') OR j."completedAt" >= (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 day'))))
+        ) AS "hasStaleUploads"`;
+      if (!row) throw new Error("Library storage unavailable");
+      let liveFonts = 0;
+      if (isFont) {
+        const fonts = await client.brandFont.findMany({ where: { ...brandOwnerWhere(scope), deletedAt: null }, select: { face: true } });
+        liveFonts = fonts.filter((font) => validatedFontFaceSchema.safeParse(font.face).success).length;
+      }
+      return {
+        clock: row.clock,
+        usage: { usedBytes: Number(row.usedBytes), reservedBytes: Number(row.reservedBytes) },
+        fontSlotsTaken: row.openFonts + liveFonts,
+        hasStaleUploads: row.hasStaleUploads,
+      };
+    },
     async sweepFinished() {
       await client.$executeRaw`DELETE FROM "AssetUpload" u
  WHERE u."workspaceId" = ${workspaceId}::uuid
