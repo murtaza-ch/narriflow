@@ -6,7 +6,7 @@ import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { Progress } from "@narriflow/ui/components/progress";
 import { AlertCircle, FileAudio, FileImage, FileVideo, Gem, Plus, Type, X } from "lucide-react";
-import { type CSSProperties, type ReactNode, useRef } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { FileNameLine, TileFrame } from "@/lib/asset-library/media-tile";
 import { useAssetUploads } from "@/lib/asset-upload/asset-upload-provider";
 import type { UploadItem, UploadPhase } from "@/lib/asset-upload/upload-engine";
@@ -74,9 +74,22 @@ export function UploadTile({
   onFiles: (files: File[]) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  // The help shows only while the pointer rests on the card. Left to itself the tooltip also opens on focus, so after
+  // the file picker closes (focus comes back to the card) it reopened with the pointer elsewhere. Keyboard and screen
+  // reader users get the same text from the card's label.
+  const [hint, setHint] = useState(false);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideHint = () => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+    hintTimer.current = null;
+    setHint(false);
+  };
+  useEffect(() => () => {
+    if (hintTimer.current) clearTimeout(hintTimer.current);
+  }, []);
   return (
     <Box minW="0" position="relative">
-      <Tooltip.Root openDelay={150} closeDelay={0} positioning={{ placement: "bottom" }}>
+      <Tooltip.Root open={hint} positioning={{ placement: "bottom" }}>
         <Tooltip.Trigger asChild>
           <chakra.button
             type="button"
@@ -86,7 +99,16 @@ export function UploadTile({
             borderRadius="l3"
             cursor="pointer"
             aria-label={`${label}. ${help}`}
-            onClick={() => input.current?.click()}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "mouse") return;
+              if (hintTimer.current) clearTimeout(hintTimer.current);
+              hintTimer.current = setTimeout(() => setHint(true), 150);
+            }}
+            onPointerLeave={hideHint}
+            onClick={() => {
+              hideHint();
+              input.current?.click();
+            }}
             _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "2px" }}
             css={{ "&:hover [data-upload-frame]": { background: "var(--chakra-colors-bg-soft-hover)" } }}
           >
@@ -103,7 +125,7 @@ export function UploadTile({
           </chakra.button>
         </Tooltip.Trigger>
         <Tooltip.Positioner>
-          <Tooltip.Content maxW="260px" bg="bg.muted" color="fg" borderRadius="l2" boxShadow="none" px="3" py="2" fontSize="12px" lineHeight="1.5">
+          <Tooltip.Content maxW="260px" bg="bg.muted" color="fg" borderRadius="8px" boxShadow="none" px="3" py="2" fontSize="12px" lineHeight="1.5">
             {help}
           </Tooltip.Content>
         </Tooltip.Positioner>
