@@ -22,6 +22,9 @@ import {
   type CompositionAssetAvailability,
   type CompositionActiveRange,
   type CompositionMediaOverlayVisualLayer,
+  type CompositionPictureCoversVisualLayer,
+  type CompositionPictureEffectsVisualLayer,
+  type CompositionSeam,
   visualMediaKind,
 } from "@narriflow/composition-plan";
 import { animatedMediaUs, compositionUsFromSeconds } from "@narriflow/composition-plan/animated-image";
@@ -67,6 +70,8 @@ import { StudioMotionGraphics } from "./motion-graphic-layer";
 import { type MediaOverlayFile, StudioMediaOverlays } from "./media-overlay-layer";
 import { StudioMediaOverlayCanvas, useUnreachableOverlaySlices } from "./media-overlay-canvas";
 import { PREVIEW_Z } from "./preview-stacking";
+import { PictureEffectCovers, PictureEffectStage, usePictureEffectPainter } from "./picture-effect-painter";
+import { compilePictureEffects } from "./picture-effects-preview";
 import { MusicPreviewTrack } from "./music-preview-track";
 import { SfxPreviewTrack } from "./sfx-preview-track";
 import { CensorBeepPreviewTrack } from "./censor-beep-preview-track";
@@ -333,6 +338,7 @@ const PLACEHOLDER_ACTION_STYLE = {
 
 const NO_CAPTION_LAYERS: readonly CompositionCaptionVisualLayer[] = [];
 const NO_INSERTED_SCENES: readonly CompositionActiveRange[] = [];
+const NO_SEAMS: readonly CompositionSeam[] = [];
 
 export function VideoPreview() {
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -930,6 +936,18 @@ export function VideoPreview() {
     if (layers.length === 0 && placeholders.length === 0) return null;
     return { layers, placeholders, canvas: target.canvas, editedDurationSec: plan.editedDurationSec };
   }, [aspectRatio, compositionPlanResult]);
+  // Picture effects (transitions and animations): the target's windows on the output frame grid, painted from the clock.
+  const { numerator: fpsNumerator, denominator: fpsDenominator } = clipInfo.renderFrameRate;
+  const plannedPictureEffects = useMemo(() => {
+    if (!compositionPlanResult || compositionPlanResult.status === "invalid") return null;
+    const { plan } = compositionPlanResult;
+    const target = plan.targets.find((candidate) => candidate.id === aspectRatio);
+    if (!target) return null;
+    const effects = target.visualLayers.find((layer): layer is CompositionPictureEffectsVisualLayer => layer.kind === "picture_effects") ?? null;
+    const covers = target.visualLayers.find((layer): layer is CompositionPictureCoversVisualLayer => layer.kind === "picture_covers") ?? null;
+    return compilePictureEffects({ effects, covers }, { numerator: fpsNumerator, denominator: fpsDenominator }, plan.editedDurationSec);
+  }, [aspectRatio, compositionPlanResult, fpsNumerator, fpsDenominator]);
+  const pictureEffects = usePictureEffectPainter({ clock: playbackClock, compiled: plannedPictureEffects, reducedMotion: prefersReducedMotion });
   const compositionPreview = useMemo(() => {
     if (compositionPlanResult?.status === "invalid") return null;
     return adoptCompositionPreviewResult(
@@ -985,10 +1003,11 @@ export function VideoPreview() {
     const target = compositionPlanResult.plan.targets.find((candidate) => candidate.id === aspectRatio);
     return target ? layoutTrackScenes(target.scenes) : null;
   }, [aspectRatio, compositionPlanResult]);
+  const planSeams = compositionPlanResult && compositionPlanResult.status !== "invalid" ? compositionPlanResult.plan.seams : NO_SEAMS;
   const layoutTrack = useMemo(
     (): LayoutTrack | null =>
-      layoutSceneTrack ? { aspect: aspectRatio, evidenceStatus: layoutEvidenceState, scenes: layoutSceneTrack } : null,
-    [aspectRatio, layoutEvidenceState, layoutSceneTrack],
+      layoutSceneTrack ? { aspect: aspectRatio, evidenceStatus: layoutEvidenceState, scenes: layoutSceneTrack, seams: planSeams } : null,
+    [aspectRatio, layoutEvidenceState, layoutSceneTrack, planSeams],
   );
   useLayoutEffect(() => {
     reportLayoutTrack(layoutTrack);
@@ -1084,7 +1103,7 @@ export function VideoPreview() {
     ? [{ key: "invalid-composition", text: compositionInvalidTextValue }]
     : compositionNoticeItems).concat(
       prefersReducedMotion &&
-        (plannedInsertedScene?.motion?.entrance || plannedInsertedScene?.motion?.exit)
+        (plannedInsertedScene?.motion?.entrance || plannedInsertedScene?.motion?.exit || plannedPictureEffects?.hasPose)
         ? [{ key: "reduced-motion", text: "Motion preview paused by reduced-motion preference." }]
         : [],
     );
@@ -1493,28 +1512,6 @@ export function VideoPreview() {
           overflow="hidden"
           borderRadius="2px"
         >
-          {/* Clip background sits behind letterboxed source layers. */}
-          {backgroundActive && (
-            <Box position="absolute" inset="0" overflow="hidden" style={backgroundStageStyle}>
-              {backgroundBlurStyle && activeVideoUrl ? (
-                <>
-                  <Box position="absolute" inset="0">
-                    <SplitSecondaryTile
-                      src={activeVideoUrl}
-                      isPlaying={isPlaying}
-                      targetTimeSec={secondaryTileTargetTimeSec}
-                      objectFit={BACKGROUND_BLUR_VIDEO_FIT.objectFit}
-                      objectPosition={BACKGROUND_BLUR_VIDEO_FIT.objectPosition}
-                      visible={previewPhase === "ready"}
-                      mainVideoRef={mainVideoRef}
-                    />
-                  </Box>
-                  <Box style={backgroundBlurStyle} />
-                </>
-              ) : null}
-            </Box>
-          )}
-
           {compositionStatusItems.length > 0 ? (
             <Flex
               position="absolute"
@@ -1627,6 +1624,31 @@ export function VideoPreview() {
             </Flex>
           )}
 
+          {/* The footage (background, tiles, B-roll, the inserted scene) is the stage the picture effects move; tile
+              selection, overlays, text, captions and the logo stay outside it. */}
+          <PictureEffectStage painter={pictureEffects}>
+          {/* Clip background sits behind letterboxed source layers. */}
+          {backgroundActive && (
+            <Box position="absolute" inset="0" overflow="hidden" style={backgroundStageStyle}>
+              {backgroundBlurStyle && activeVideoUrl ? (
+                <>
+                  <Box position="absolute" inset="0">
+                    <SplitSecondaryTile
+                      src={activeVideoUrl}
+                      isPlaying={isPlaying}
+                      targetTimeSec={secondaryTileTargetTimeSec}
+                      objectFit={BACKGROUND_BLUR_VIDEO_FIT.objectFit}
+                      objectPosition={BACKGROUND_BLUR_VIDEO_FIT.objectPosition}
+                      visible={previewPhase === "ready"}
+                      mainVideoRef={mainVideoRef}
+                    />
+                  </Box>
+                  <Box style={backgroundBlurStyle} />
+                </>
+              ) : null}
+            </Box>
+          )}
+
           {/* The first planned source layer keeps the existing media element
               mounted so it remains the playback clock and audio source.
               Every additional planned source layer gets a muted companion
@@ -1713,19 +1735,6 @@ export function VideoPreview() {
               })
             : null}
 
-          {compositionPreview ? (
-            <TileSelection
-              layers={plannedSourceLayers}
-              canvas={compositionPreview.canvas}
-              track={layoutTrack}
-              timeSec={currentTime}
-              sourceDims={plannedSourceDims}
-              sourceTimeSec={tileCropSourceTimeSec}
-              videoUrl={activeVideoUrl}
-              enabled={previewPhase === "ready" && layoutEvidenceState === "available" && !brollActive && !plannedInsertedScene}
-            />
-          ) : null}
-
           {brollUrl ? (
             <video
               key={`broll-probe:${brollUrl}`}
@@ -1792,6 +1801,21 @@ export function VideoPreview() {
                 </Box>
               ) : null}
             </Flex>
+          ) : null}
+
+          </PictureEffectStage>
+          <PictureEffectCovers painter={pictureEffects} footage={Boolean(plannedPictureEffects?.footage.length)} top={Boolean(plannedPictureEffects?.top.length)} />
+          {compositionPreview ? (
+            <TileSelection
+              layers={plannedSourceLayers}
+              canvas={compositionPreview.canvas}
+              track={layoutTrack}
+              timeSec={currentTime}
+              sourceDims={plannedSourceDims}
+              sourceTimeSec={tileCropSourceTimeSec}
+              videoUrl={activeVideoUrl}
+              enabled={previewPhase === "ready" && layoutEvidenceState === "available" && !brollActive && !plannedInsertedScene && pictureEffects.atRest}
+            />
           ) : null}
 
           {plannedMediaOverlayTarget && previewWidth > 0 ? (

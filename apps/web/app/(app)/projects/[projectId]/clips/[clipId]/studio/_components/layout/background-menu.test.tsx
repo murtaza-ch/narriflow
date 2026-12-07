@@ -19,6 +19,7 @@ const { BackgroundMenu, BackgroundPanel } = await import("./background-menu");
 const track: LayoutTrack = {
   aspect: "9:16",
   evidenceStatus: "available",
+  seams: [],
   scenes: [{ id: "a", startSec: 0, endSec: 4, layout: { kind: "split", source: "ai", editId: null, range: { startSec: 0, endSec: 4 } }, editRange: { startSec: 0, endSec: 4 } }],
 };
 /** The markup without the emotion style tags, so a text assertion reads the DOM only. */

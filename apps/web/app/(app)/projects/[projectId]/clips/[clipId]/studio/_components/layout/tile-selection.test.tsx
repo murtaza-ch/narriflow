@@ -34,6 +34,7 @@ const tile = (index: number, y: number): SourceLayer =>
 const track: LayoutTrack = {
   aspect: "9:16",
   evidenceStatus: "available",
+  seams: [],
   scenes: [{ id: "a", startSec: 0, endSec: 9, layout: { kind: "split", source: "ai", editId: null }, editRange: { startSec: 0, endSec: 9 } }],
 };
 

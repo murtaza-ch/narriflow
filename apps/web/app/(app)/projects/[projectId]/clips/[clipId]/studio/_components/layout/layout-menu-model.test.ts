@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type CompositionScene, layoutEvidenceFixture, planClipComposition } from "@narriflow/composition-plan";
+import { type CompositionScene, type CompositionSeam, layoutEvidenceFixture, planClipComposition } from "@narriflow/composition-plan";
 import {
   captionPresetSchema,
   defaultStudioLayout,
@@ -369,7 +369,7 @@ describe("setFitCrop", () => {
 });
 
 describe("layoutTrackEqual", () => {
-  const track = { aspect: "9:16" as const, evidenceStatus: "available" as const, scenes: [trackScene(0, 4)] };
+  const track = { aspect: "9:16" as const, evidenceStatus: "available" as const, scenes: [trackScene(0, 4)], seams: [] };
 
   test("equal by value, unequal on layout or status changes", () => {
     expect(layoutTrackEqual(track, { ...track, scenes: [trackScene(0, 4)] })).toBe(true);
@@ -578,5 +578,36 @@ describe("evidence status from the plan's notices", () => {
     expect(LAYOUT_STATE_COPY.unprepared).toBe("Layouts are chosen when this clip is exported.");
     expect(layoutTriggerLabel(scene, "pending")).toBe("Layout: Analyzing…");
     expect(layoutTriggerLabel(scene, "unprepared")).toMatch(/^Layout: (Fill|Fit)$/);
+  });
+});
+
+describe("layoutTrackEqual seams", () => {
+  const seam = (over: Partial<CompositionSeam> = {}): CompositionSeam => ({
+    sourceMs: 12_000,
+    editedSec: 2,
+    compositionSec: 2,
+    kind: "layout",
+    leftSec: 2,
+    rightSec: 6,
+    eligible: true,
+    blockedBy: null,
+    maxDurationSec: 1,
+    record: null,
+    transition: { type: "flash-white", durationSec: 0.5, source: "manual" },
+    ...over,
+  });
+  const withSeams = (seams: CompositionSeam[]) => ({ aspect: "9:16" as const, evidenceStatus: "available" as const, scenes: [trackScene(0, 4)], seams });
+
+  test("identical seams are equal, even as new objects", () => {
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([seam()]))).toBe(true);
+  });
+
+  test("a changed field, a changed record or a different count is not equal", () => {
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([seam({ compositionSec: 2.5 })]))).toBe(false);
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([seam({ transition: { type: "flash-black", durationSec: 0.5, source: "manual" } })]))).toBe(false);
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([seam({ transition: null })]))).toBe(false);
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([seam({ record: { sourceMs: 12_000, type: "none", durationSec: 0.5 } })]))).toBe(false);
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([seam(), seam({ sourceMs: 20_000 })]))).toBe(false);
+    expect(layoutTrackEqual(withSeams([seam()]), withSeams([]))).toBe(false);
   });
 });

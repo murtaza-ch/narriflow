@@ -1,4 +1,4 @@
-import type { CompositionScene, CompositionSceneLayout } from "@narriflow/composition-plan";
+import type { CompositionScene, CompositionSceneLayout, CompositionSeam } from "@narriflow/composition-plan";
 import {
   type ClipAspectRatio,
   type FitCropRatio,
@@ -47,6 +47,8 @@ export interface LayoutTrack {
   readonly aspect: ClipAspectRatio;
   readonly evidenceStatus: LayoutEvidenceStatus;
   readonly scenes: readonly LayoutTrackScene[];
+  /** The plan's seams (clip-wide, on the composition clock) for the lane's transition markers. */
+  readonly seams: readonly CompositionSeam[];
 }
 
 /**
@@ -87,6 +89,26 @@ export function layoutSceneAt(scenes: readonly LayoutTrackScene[], timeSec: numb
   return scenes[layoutSceneIndexAt(scenes, timeSec)] ?? null;
 }
 
+function seamEqual(left: CompositionSeam, right: CompositionSeam): boolean {
+  return (
+    left.sourceMs === right.sourceMs &&
+    left.editedSec === right.editedSec &&
+    left.compositionSec === right.compositionSec &&
+    left.kind === right.kind &&
+    left.leftSec === right.leftSec &&
+    left.rightSec === right.rightSec &&
+    left.eligible === right.eligible &&
+    left.blockedBy === right.blockedBy &&
+    left.maxDurationSec === right.maxDurationSec &&
+    left.record?.type === right.record?.type &&
+    left.record?.durationSec === right.record?.durationSec &&
+    left.record?.sourceMs === right.record?.sourceMs &&
+    left.transition?.type === right.transition?.type &&
+    left.transition?.durationSec === right.transition?.durationSec &&
+    left.transition?.source === right.transition?.source
+  );
+}
+
 /** Equal tracks draw the same lane and menu, so the Studio need not re-render. */
 export function layoutTrackEqual(left: LayoutTrack | null, right: LayoutTrack | null): boolean {
   if (left === right) return true;
@@ -94,6 +116,8 @@ export function layoutTrackEqual(left: LayoutTrack | null, right: LayoutTrack | 
   return (
     left.aspect === right.aspect &&
     left.evidenceStatus === right.evidenceStatus &&
+    left.seams.length === right.seams.length &&
+    left.seams.every((seam, index) => seamEqual(seam, right.seams[index]!)) &&
     left.scenes.length === right.scenes.length &&
     left.scenes.every((scene, index) => {
       const other = right.scenes[index]!;

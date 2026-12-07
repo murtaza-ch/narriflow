@@ -26,6 +26,7 @@ const { LayoutLane, hasLayoutLane } = await import("./layout-lane");
 const portrait = (evidenceStatus: LayoutTrack["evidenceStatus"]): LayoutTrack => ({
   aspect: "9:16",
   evidenceStatus,
+  seams: [],
   scenes: [
     { id: "a", startSec: 0, endSec: 4, layout: { kind: "fill", source: "ai", editId: null, range: { startSec: 0, endSec: 4 } }, editRange: { startSec: 0, endSec: 4 } },
     { id: "ins", startSec: 4, endSec: 4.5, layout: null, editRange: null },
@@ -67,7 +68,7 @@ describe("LayoutLane", () => {
   test("shows Analyzing labels while pending and hides without layout scenes", () => {
     track = portrait("pending");
     expect(render(<LayoutLane left={40} top={24} width={900} pxPerSec={100} />)).toContain("Analyzing…");
-    expect(hasLayoutLane({ aspect: "9:16", evidenceStatus: "available", scenes: [{ id: "x", startSec: 0, endSec: 2, layout: null, editRange: null }] })).toBe(false);
+    expect(hasLayoutLane({ aspect: "9:16", evidenceStatus: "available", seams: [], scenes: [{ id: "x", startSec: 0, endSec: 2, layout: null, editRange: null }] })).toBe(false);
     expect(hasLayoutLane(null)).toBe(false);
   });
 });
