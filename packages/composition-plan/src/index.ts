@@ -12,3 +12,4 @@ export * from "./subtitles";
 export * from "./picture-effects";
 export * from "./seams";
 export * from "./picture-effect-plan";
+export * from "./auto-zoom";

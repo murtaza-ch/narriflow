@@ -136,7 +136,7 @@ const SENTENCE_END_RE = /[.!?…۔؟।॥。！？]["'”’)\]»]*$/u;
  * Decomposes first so a precomposed letter and its letter + mark spelling (Urdu آ, Hindi क़) normalise
  * alike; the model and the transcript provider do not agree on which they write.
  */
-function normaliseWord(raw: string): string {
+export function normaliseWord(raw: string): string {
   return raw
     .normalize("NFD")
     .toLowerCase()
