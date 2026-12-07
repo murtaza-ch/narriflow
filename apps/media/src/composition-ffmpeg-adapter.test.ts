@@ -1233,6 +1233,7 @@ describe("composition FFmpeg adapter", () => {
 				"[composition_output_2][composition_watermark_2]overlay=x=50:y=300:eof_action=repeat[outv]",
 			],
 			logoInput: { sourceRef: "logo:brand", inputIndex: 1 },
+			mediaOverlayInputs: [],
 		});
 	});
 

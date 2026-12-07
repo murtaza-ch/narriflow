@@ -51,7 +51,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       if (!stored) throw new Error("render_input_invalid");
       const doc = edit.document, workspace = project.workspace;
       const owner = workspace.personalOwnerUserId ? { userId: workspace.personalOwnerUserId, workspaceId: null } : { workspaceId: workspace.id };
-      const visualIds = [...new Set([...doc.sceneBlocks.flatMap(block => block.content.kind === "image" || block.content.kind === "video" ? [block.content.asset.id] : []), ...doc.studioEdits.visualBroll.map(item => item.asset.id), ...doc.studioEdits.motionGraphics.flatMap(graphic => Object.values(graphic.images).map(image => image.id))])];
+      const visualIds = [...new Set([...doc.sceneBlocks.flatMap(block => block.content.kind === "image" || block.content.kind === "video" ? [block.content.asset.id] : []), ...doc.studioEdits.visualBroll.map(item => item.asset.id), ...doc.studioEdits.motionGraphics.flatMap(graphic => Object.values(graphic.images).map(image => image.id)), ...doc.studioEdits.mediaOverlays.map(overlay => overlay.asset.id)])];
       const fontIds = [...new Set([...documentFontReferences(doc).map(font => font.id), ...doc.sceneBlocks.flatMap(block => block.content.kind === "text" && block.content.fontAsset ? [block.content.fontAsset.id] : [])])];
       const audioIds = [...new Set([...doc.studioEdits.music.blocks.map(block => block.assetId), ...doc.studioEdits.sfx.map(item => item.assetId)].filter((id): id is string => id !== null))];
       // The frozen document names these exact library rows. Deleting an asset or font
@@ -60,7 +60,8 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       const [visuals, fonts, audio] = await Promise.all([
         visualIds.length ? tx.visualAsset.findMany({ where: { id: { in: visualIds }, ...owner } }) : [],
         fontIds.length ? tx.brandFont.findMany({ where: { id: { in: fontIds }, ...owner } }) : [],
-        audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, deletedAt: null, OR: [{ userId: null, workspaceId: null }, { workspaceId: workspace.id }] } }) : [],
+        // A Workspace's own audio is read deleted or not, like its visuals and fonts; curated audio is read only while live.
+        audioIds.length ? tx.audioAsset.findMany({ where: { id: { in: audioIds }, OR: [{ userId: null, workspaceId: null, deletedAt: null }, { workspaceId: workspace.id }] } }) : [],
       ]);
       const broll = brollCuesArraySchema.safeParse(stored.brollCues);
       return { group, project, variants, visuals, fonts, audio, dub, layoutEvidence: stored.layoutEvidence, clip: { index: stored.index, title: stored.title, hookText: stored.hookText, category: stored.category, brollCues: broll.success ? broll.data : null } };
@@ -80,7 +81,7 @@ export function createRenderInputSnapshot(database: PrismaClient, dependencies: 
       for (let offset = 0; offset < values.length; offset += 4) result.push(...await Promise.all(values.slice(offset, offset+4).map(operation)));
       return result;
     }
-    const visuals = (await boundedMap(metadata.visuals, async asset => { const object = await freeze(asset.storageKey, asset.fingerprint, Number(asset.sizeBytes)); return object ? { name: `visual_${asset.id.replaceAll("-", "")}`, id: asset.id, kind: asset.kind, fingerprint: asset.fingerprint, object } : null; })).filter(value => value !== null);
+    const visuals = (await boundedMap(metadata.visuals, async asset => { const object = await freeze(asset.storageKey, asset.fingerprint, Number(asset.sizeBytes)); return object ? { name: `visual_${asset.id.replaceAll("-", "")}`, id: asset.id, kind: asset.kind, fingerprint: asset.fingerprint, width: asset.width, height: asset.height, durationSec: asset.durationSec, contentType: asset.contentType, object } : null; })).filter(value => value !== null);
     const fonts = (await boundedMap(metadata.fonts, async font => { const object = await freeze(font.storageKey, font.fingerprint, Number(font.sizeBytes)); return object ? { name: `font_${font.id.replaceAll("-", "")}`, id: font.id, family: font.family, format: font.format, fingerprint: font.fingerprint, object } : null; })).filter(value => value !== null);
     const audio = (await boundedMap(metadata.audio, async asset => { const object = await freeze(asset.storageKey); return object ? { name: `audio_${asset.id.replaceAll("-", "")}`, id: asset.id, title: asset.title, durationSec: asset.durationSec, object } : null; })).filter(value => value !== null);
     // The committed narration is a required source: unlike an optional asset, it is never skipped.

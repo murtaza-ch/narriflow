@@ -71,7 +71,10 @@ export const renderExecutionInputSchema = z.strictObject({
   variants: z.array(z.strictObject({ renderId: id, aspectRatio: clipAspectRatioDbSchema, resolution: clipRenderResolutionSchema,
     exportVariantId: id.nullable(), export: z.strictObject({ id, watermark: z.boolean() }).nullable() })).min(1).max(4),
   assets: z.strictObject({
-    visuals: z.array(z.strictObject({ ...source, id, kind: z.enum(["image", "video"]), fingerprint })).max(1024),
+    /** `width`, `height`, `durationSec` and `contentType` are the row's own facts: the displayed picture size a Media Overlay's geometry is planned from, and what tells a GIF from a still. */
+    visuals: z.array(z.strictObject({ ...source, id, kind: z.enum(["image", "video"]), fingerprint,
+      width: z.number().int().positive().max(16_384), height: z.number().int().positive().max(16_384),
+      durationSec: z.number().finite().nonnegative().nullable(), contentType: z.string().min(1).max(255) })).max(1024),
     fonts: z.array(z.strictObject({ ...source, id, family: z.string().max(160), format: z.string().max(16), fingerprint })).max(1024),
     audio: z.array(z.strictObject({ ...source, id, title: z.string().max(1000), durationSec: z.number().finite().nonnegative() })).max(1024),
     logo: z.strictObject(source).nullable(),

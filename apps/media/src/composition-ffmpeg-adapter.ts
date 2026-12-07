@@ -42,6 +42,14 @@ import {
 } from "@narriflow/composition-plan";
 import { drawtextLiteralText, escapeFilterOptionValue } from "./ffmpeg-text";
 import { imageOverlayFilters, type MotionGraphicImageOverlay } from "./motion-graphic-images";
+import {
+	assertMediaOverlayInputsBound,
+	bindMediaOverlayInputs,
+	mediaOverlayFilterParts,
+	type BoundMediaOverlayInput,
+	type MediaOverlayFile,
+	type ReportedMediaOverlayInput,
+} from "./media-overlay-stage";
 import { verifiedWatermarkArtPath } from "./watermark-art";
 
 export function compileOptionalMediaValidationCommand(
@@ -664,11 +672,16 @@ export function compileCompositionPlanVisualLayers(input: {
 	/** The target's Motion Graphic stage (`compileCompositionPlanMotionGraphics`, scripts written to files); it draws the vendored faces. */
 	motionStage?: MotionGraphicStage | null;
 	logoInputIndex?: number | null;
+	/** One bound input per Media Overlay layer slice, in layer order (`bindMediaOverlayInputs`). */
+	mediaOverlayInputs?: readonly BoundMediaOverlayInput[];
+	/** HDR optional video by asset ref; an HDR overlay video is tone-mapped first. */
+	hdrAssets?: Readonly<Record<string, HdrColor>>;
 	/** Tests only: another copy of the badge to verify and draw. */
 	watermarkArtPath?: string;
 }): {
 	filterParts: string[];
 	logoInput: { sourceRef: string; inputIndex: number } | null;
+	mediaOverlayInputs: ReportedMediaOverlayInput[];
 } {
 	if (input.plan.version !== CLIP_COMPOSITION_PLAN_VERSION) {
 		throw new Error("unsupported_clip_composition_plan_version");
@@ -704,6 +717,7 @@ export function compileCompositionPlanVisualLayers(input: {
 	) => {
 		parts: string[];
 		logoInput?: { sourceRef: string; inputIndex: number };
+		mediaOverlayInput?: ReportedMediaOverlayInput;
 	};
 	const stages: Stage[] = [];
 	let captionsAdded = false;
@@ -740,6 +754,25 @@ export function compileCompositionPlanVisualLayers(input: {
 					? `ass='${escapeSubtitlePath(input.subtitlePath)}':fontsdir='${escapeSubtitlePath(input.captionFontsDirectory ?? CAPTION_FONTS_DIRECTORY)}'`
 					: `subtitles='${escapeSubtitlePath(input.subtitlePath)}'`;
 				return { parts: [`${source}${filter}${output}`] };
+			});
+		} else if (layer.kind === "media-overlay") {
+			// Over the picture, B-roll and inserted scenes; under the text, graphics, captions and logo.
+			stages.push((source, output, stageIndex) => {
+				const bound = input.mediaOverlayInputs?.find((candidate) => candidate.layer.id === layer.id);
+				if (!bound) throw new Error("clip_composition_media_overlay_input_missing");
+				const hdr = input.hdrAssets?.[layer.sourceRef];
+				return {
+					parts: mediaOverlayFilterParts({
+						layer,
+						inputIndex: bound.inputIndex,
+						orientation: bound.file.orientation,
+						hdrChain: layer.mediaKind === "video" && hdr ? hdrToSdrChain(hdr) : null,
+						source,
+						output,
+						label: `[composition_media_overlay_${stageIndex}]`,
+					}),
+					mediaOverlayInput: { layerId: layer.id, sourceRef: layer.sourceRef, inputIndex: bound.inputIndex },
+				};
 			});
 		} else if (layer.kind === "logo") {
 			stages.push((source, output, stageIndex) => {
@@ -803,11 +836,13 @@ export function compileCompositionPlanVisualLayers(input: {
 					? []
 					: [`${input.inputLabel}null${input.outputLabel}`],
 			logoInput: null,
+			mediaOverlayInputs: [],
 		};
 	}
 	const filterParts: string[] = [];
 	let source = input.inputLabel;
 	let logoInput: { sourceRef: string; inputIndex: number } | null = null;
+	const mediaOverlayInputs: ReportedMediaOverlayInput[] = [];
 	stages.forEach((stage, index) => {
 		const output =
 			index === stages.length - 1
@@ -816,9 +851,10 @@ export function compileCompositionPlanVisualLayers(input: {
 		const compiled = stage(source, output, index);
 		filterParts.push(...compiled.parts);
 		if (compiled.logoInput) logoInput = compiled.logoInput;
+		if (compiled.mediaOverlayInput) mediaOverlayInputs.push(compiled.mediaOverlayInput);
 		source = output;
 	});
-	return { filterParts, logoInput };
+	return { filterParts, logoInput, mediaOverlayInputs };
 }
 
 function baseOnlyTarget(target: CompositionTargetPlan): CompositionTargetPlan {
@@ -2162,6 +2198,8 @@ export interface ClipCompositionCommandInput {
 		/** The target's Motion Graphic script; absent or null when it has none. */
 		motionStage?: MotionGraphicStage | null;
 		logo?: LogoOverlay | null;
+		/** Downloaded Media Overlay files by the plan's `sourceRef`: exactly the files this target's layers read. */
+		mediaOverlays?: Readonly<Record<string, MediaOverlayFile>>;
 		background?: BackgroundPlan | null;
 		broll?: Readonly<Record<string, string>>;
 		/** HDR optional video assets by asset ref (`hdrColorOf` of each one's
@@ -2205,6 +2243,7 @@ export function compileClipCompositionCommand(
 		textAssPath: input.assets.textAssPath ?? null,
 		motionStage: input.assets.motionStage ?? null,
 		logo: input.assets.logo,
+		mediaOverlayFiles: input.assets.mediaOverlays,
 		background: input.assets.background,
 		resolvedSceneAssets: input.assets.scenes,
 		hdrAssets: input.assets.hdr,
@@ -2989,6 +3028,8 @@ function buildSingleVideoArgs(params: {
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
 	logo?: LogoOverlay | null;
+	/** Media Overlay files by `sourceRef`, one input per planned layer slice (`bindMediaOverlayInputs`). */
+	mediaOverlayFiles?: Readonly<Record<string, MediaOverlayFile>>;
 	/** The sole versioned composition policy for every video render. */
 	composition: {
 		plan: ClipCompositionPlan;
@@ -3064,6 +3105,12 @@ function buildSingleVideoArgs(params: {
 		sceneAssetRefs.length > 0 ? nextInputIndex : null;
 	nextInputIndex += sceneAssetRefs.length;
 	const logoInputIndex = plannedLogo ? nextInputIndex++ : null;
+	const mediaOverlays = bindMediaOverlayInputs({
+		layers: plannedTarget.visualLayers.filter((layer) => layer.kind === "media-overlay"),
+		files: params.mediaOverlayFiles,
+		firstInputIndex: nextInputIndex,
+	});
+	nextInputIndex += mediaOverlays.length;
 	const musicInputIndexes = params.audio.music.map(() => nextInputIndex++);
 	const sfxInputIndexes = params.audio.soundEffects.map(() => nextInputIndex++);
 	const dubInputIndex = dub ? nextInputIndex++ : null;
@@ -3156,6 +3203,8 @@ function buildSingleVideoArgs(params: {
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
+		mediaOverlayInputs: mediaOverlays,
+		hdrAssets: params.hdrAssets,
 	});
 	filterParts.push(...visual.filterParts);
 	if (
@@ -3164,6 +3213,7 @@ function buildSingleVideoArgs(params: {
 	) {
 		throw new Error("clip_composition_logo_asset_mismatch");
 	}
+	assertMediaOverlayInputsBound(mediaOverlays, visual.mediaOverlayInputs);
 	const sdrTag = sdrTagStage(params.probe, params.hdrAssets, "[outv]");
 	filterParts.push(...sdrTag.filterParts);
 	const finalLabel = sdrTag.label;
@@ -3194,6 +3244,8 @@ function buildSingleVideoArgs(params: {
 	if (plannedLogo && params.logo) {
 		args.push("-i", params.logo.filePath);
 	}
+
+	for (const overlay of mediaOverlays) args.push(...overlay.args);
 
 	for (const music of params.audio.music) {
 		args.push("-stream_loop", "-1", "-i", music.path);
@@ -3295,6 +3347,8 @@ function buildBrollVideoArgs(params: {
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
 	logo?: LogoOverlay | null;
+	/** Media Overlay files by `sourceRef`, one input per planned layer slice (`bindMediaOverlayInputs`). */
+	mediaOverlayFiles?: Readonly<Record<string, MediaOverlayFile>>;
 	composition: {
 		plan: ClipCompositionPlan;
 		targetId: string;
@@ -3385,6 +3439,7 @@ function buildBrollVideoArgs(params: {
 			cutawayCount +
 			sceneAssetRefs.length +
 			(plannedTargetForScenes.visualLayers.some((layer) => layer.kind === "logo") ? 1 : 0) +
+			plannedTargetForScenes.visualLayers.filter((layer) => layer.kind === "media-overlay").length +
 			params.audio.music.length +
 			params.audio.soundEffects.length +
 			(dub ? 1 : 0),
@@ -3457,6 +3512,11 @@ function buildBrollVideoArgs(params: {
 	const logoInputIndex = plannedLogo
 		? 1 + bgOffset + cutawayCount + sceneAssetRefs.length
 		: null;
+	const mediaOverlays = bindMediaOverlayInputs({
+		layers: plannedTarget.visualLayers.filter((layer) => layer.kind === "media-overlay"),
+		files: params.mediaOverlayFiles,
+		firstInputIndex: 1 + bgOffset + cutawayCount + sceneAssetRefs.length + (plannedLogo ? 1 : 0),
+	});
 	parts.push(...compiledComposition.filterParts);
 	const sceneAudio = compileCompositionPlanSceneAudio({
 		plan: params.composition.plan,
@@ -3482,6 +3542,8 @@ function buildBrollVideoArgs(params: {
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
+		mediaOverlayInputs: mediaOverlays,
+		hdrAssets: params.hdrAssets,
 	});
 	parts.push(...visual.filterParts);
 	if (
@@ -3490,6 +3552,7 @@ function buildBrollVideoArgs(params: {
 	) {
 		throw new Error("clip_composition_logo_asset_mismatch");
 	}
+	assertMediaOverlayInputsBound(mediaOverlays, visual.mediaOverlayInputs);
 	const sdrTag = sdrTagStage(params.probe, params.hdrAssets, "[outv]");
 	parts.push(...sdrTag.filterParts);
 	const finalLabel = sdrTag.label;
@@ -3532,13 +3595,15 @@ function buildBrollVideoArgs(params: {
 
 	if (plannedLogo && params.logo) args.push("-i", params.logo.filePath);
 
+	for (const overlay of mediaOverlays) args.push(...overlay.args);
+
 	// Music, then SFX, each consume the next input slot — same order as
 	// buildSingleVideoArgs. musicInputIndex is the first music slot, computed
 	// unconditionally (even when music is absent) so the later indexes can be
 	// derived from it without duplicating the bgOffset/cutawayCount/logo
 	// arithmetic.
 	const musicInputIndex =
-		1 + bgOffset + cutawayCount + sceneAssetRefs.length + (plannedLogo ? 1 : 0);
+		1 + bgOffset + cutawayCount + sceneAssetRefs.length + (plannedLogo ? 1 : 0) + mediaOverlays.length;
 	const musicInputIndexes = params.audio.music.map((_, i) => musicInputIndex + i);
 	const sfxInputIndexes = params.audio.soundEffects.map(
 		(_, i) => musicInputIndex + params.audio.music.length + i,
@@ -3635,6 +3700,7 @@ function buildAudiogramArgs(params: {
 	startSec: number;
 	endSec: number;
 	aspectRatio: ClipAspectRatio;
+	probe: WorkerMediaInspection;
 	composition: {
 		plan: ClipCompositionPlan;
 		targetId: string;
@@ -3647,10 +3713,14 @@ function buildAudiogramArgs(params: {
 	/** libass fonts for the Text Layer script: the vendored faces and the uploads it draws (default: the vendored faces). */
 	textFontsDirectory?: string;
 	logo?: LogoOverlay | null;
+	/** Media Overlay files by `sourceRef`, one input per planned layer slice (`bindMediaOverlayInputs`). */
+	mediaOverlayFiles?: Readonly<Record<string, MediaOverlayFile>>;
 	audio: BoundCompositionAudioRenderRequest;
 	resolvedSceneAssets?: Readonly<
 		Record<string, { path: string; kind: "image" | "video"; hasAudio: boolean }>
 	>;
+	/** HDR Media Overlay videos, tone-mapped to SDR like the other builders. */
+	hdrAssets?: Readonly<Record<string, HdrColor>>;
 	resolvedSceneFonts?: Readonly<Record<string, string>>;
 	/** See `buildSingleVideoArgs` — same cut-concat contract, applied to the
 	 *  audio stream only (audiogram sources have no video track). Callers must
@@ -3758,7 +3828,12 @@ function buildAudiogramArgs(params: {
 
 	const sceneInputStartIndex = sceneAssetRefs.length > 0 ? 1 : null;
 	const logoInputIndex = plannedLogo ? 1 + sceneAssetRefs.length : null;
-	const musicInputIndex = 1 + sceneAssetRefs.length + (plannedLogo ? 1 : 0);
+	const mediaOverlays = bindMediaOverlayInputs({
+		layers: plannedTarget.visualLayers.filter((layer) => layer.kind === "media-overlay"),
+		files: params.mediaOverlayFiles,
+		firstInputIndex: 1 + sceneAssetRefs.length + (plannedLogo ? 1 : 0),
+	});
+	const musicInputIndex = 1 + sceneAssetRefs.length + (plannedLogo ? 1 : 0) + mediaOverlays.length;
 	const musicInputIndexes = params.audio.music.map(
 		(_, index) => musicInputIndex + index,
 	);
@@ -3857,6 +3932,8 @@ function buildAudiogramArgs(params: {
  captionFontsDirectory: params.captionFontsDirectory,
 		...(params.textFontsDirectory ? { textFontsDirectory: params.textFontsDirectory } : {}),
 		logoInputIndex,
+		mediaOverlayInputs: mediaOverlays,
+		hdrAssets: params.hdrAssets,
 	});
 	chain.push(...visual.filterParts);
 	if (
@@ -3865,8 +3942,11 @@ function buildAudiogramArgs(params: {
 	) {
 		throw new Error("clip_composition_logo_asset_mismatch");
 	}
+	assertMediaOverlayInputsBound(mediaOverlays, visual.mediaOverlayInputs);
 	chain.push("[composition_visual]format=yuv420p[outv]");
-	const videoOutputLabel = "[outv]";
+	const sdrTag = sdrTagStage(params.probe, params.hdrAssets, "[outv]");
+	chain.push(...sdrTag.filterParts);
+	const videoOutputLabel = sdrTag.label;
 
 	const args = [
 		"-y",
@@ -3889,6 +3969,7 @@ function buildAudiogramArgs(params: {
 	if (plannedLogo && params.logo) {
 		args.push("-i", params.logo.filePath);
 	}
+	for (const overlay of mediaOverlays) args.push(...overlay.args);
 	for (const music of params.audio.music) {
 		args.push("-stream_loop", "-1", "-i", music.path);
 	}

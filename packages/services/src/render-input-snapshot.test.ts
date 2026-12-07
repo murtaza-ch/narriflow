@@ -16,13 +16,29 @@ const object = { storageKey: "execution/source", etag: '"frozen"', byteLength: 1
 const requestHash = "d".repeat(64);
 
 /** The rows a render group of one export reads, as plain data behind the transaction. */
-async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null }; layout?: { frozen: unknown; live: unknown; prepared: unknown }; projectId?: string; documentOver?: Record<string, unknown> }) {
-  const ids = { project: options.projectId ?? id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id(), image: id() };
+async function harness(options: { dub: boolean; dubOverrides?: Record<string, unknown>; sceneImage?: { deletedAt: Date | null }; layout?: { frozen: unknown; live: unknown; prepared: unknown }; projectId?: string; documentOver?: Record<string, unknown>;
+  /** A Media Overlay on one library picture (`purged`: its stored object is gone). */
+  overlay?: { deletedAt?: Date | null };
+  /** Stored objects that no longer exist. */
+  purged?: string[];
+  /** Music Blocks on library audio rows: a Workspace's own and a curated one, each possibly soft-deleted. */
+  music?: { own?: { deletedAt: Date | null }; curated?: { deletedAt: Date | null } } }) {
+  const ids = { project: options.projectId ?? id(), workspace: id(), clip: id(), run: id(), group: id(), render: id(), exported: id(), variant: id(), dub: id(), audio: id(), timing: id(), image: id(), overlay: id(), ownMusic: id(), curatedMusic: id() };
   const parsed = editorDocumentSchema.parse({ ...documents.cases["solo-auto-vertical"].document, ...options.documentOver });
-  const image = { id: ids.image, kind: "image", fingerprint: "b".repeat(64), storageKey: "assets/scene.png", sizeBytes: 90_000n, deletedAt: options.sceneImage?.deletedAt ?? null };
-  const document = options.sceneImage ? editorDocumentSchema.parse({ ...parsed, sceneBlocks: [{ id: id(), schemaVersion: 1, anchorSec: 0, durationSec: 1,
+  const picture = { kind: "image", contentType: "image/png", width: 640, height: 480, durationSec: null };
+  const image = { id: ids.image, ...picture, fingerprint: "b".repeat(64), storageKey: "assets/scene.png", sizeBytes: 90_000n, deletedAt: options.sceneImage?.deletedAt ?? null };
+  const overlayImage = { id: ids.overlay, ...picture, contentType: "image/jpeg", width: 1600, height: 1200, fingerprint: "b".repeat(64), storageKey: "assets/overlay.jpg", sizeBytes: 120_000n, deletedAt: options.overlay?.deletedAt ?? null };
+  const musicRows = [
+    ...(options.music?.own ? [{ id: ids.ownMusic, userId: id(), workspaceId: ids.workspace, storageKey: "assets/own.mp3", title: "Own", durationSec: 30, deletedAt: options.music.own.deletedAt }] : []),
+    ...(options.music?.curated ? [{ id: ids.curatedMusic, userId: null, workspaceId: null, storageKey: "assets/curated.mp3", title: "Curated", durationSec: 30, deletedAt: options.music.curated.deletedAt }] : []),
+  ];
+  const withScene = options.sceneImage ? { sceneBlocks: [{ id: id(), schemaVersion: 1, anchorSec: 0, durationSec: 1,
     content: { kind: "image", asset: { kind: "visual_asset", id: image.id, fingerprint: image.fingerprint }, fit: "cover", backgroundColor: "#000000" },
-    motion: { entrance: "none", exit: "none" }, templateSnapshot: null }] }) : parsed;
+    motion: { entrance: "none", exit: "none" }, templateSnapshot: null }] } : {};
+  const edits = { ...parsed.studioEdits,
+    ...(options.overlay ? { mediaOverlays: [{ id: id(), asset: { kind: "visual_asset", id: overlayImage.id, fingerprint: overlayImage.fingerprint }, startSec: 1, endSec: 3 }] } : {}),
+    ...(musicRows.length ? { music: { ...parsed.studioEdits.music, blocks: musicRows.map((row, index) => ({ id: `bed${index}`, assetId: row.id, startSec: index * 5, endSec: index * 5 + 4 })) } } : {}) };
+  const document = options.sceneImage || options.overlay || musicRows.length ? editorDocumentSchema.parse({ ...parsed, ...withScene, studioEdits: edits }) : parsed;
   const raw = { version: 2 as const, kind: "prepare_clip" as const, preparationId: id(), projectId: ids.project, clipId: ids.clip, sourceRevision: 1,
     toolchainFingerprint: "b".repeat(64), engineHash: await clipPreparationEngineHash("b".repeat(64)), source: object,
     sourceProbe: { durationSec: 20, video: null, audio: null, facts: { format: { name: "fixture", startTimeSec: 0, durationSec: 20, sizeBytes: 100, bitRate: null }, attachedPictureCount: 0, videos: [], audios: [] } },
@@ -56,14 +72,18 @@ async function harness(options: { dub: boolean; dubOverrides?: Record<string, un
     clip: { findFirst: async () => ({ index: 0, title: null, hookText: "live", category: "hook", brollCues: null, layoutEvidence: options.layout?.live ?? null }) },
     // Behaves like the query: a `deletedAt: null` filter hides a soft-deleted row.
     visualAsset: { findMany: async ({ where }: { where: { id: { in: string[] }; deletedAt?: null } }) =>
-      [image].filter(row => where.id.in.includes(row.id) && (where.deletedAt !== null || row.deletedAt === null)) },
+      [image, overlayImage].filter(row => where.id.in.includes(row.id) && (where.deletedAt !== null || row.deletedAt === null)) },
+    // Behaves like the query's `OR`: a clause with `deletedAt: null` hides a soft-deleted row, one without it reads the row either way.
+    audioAsset: { findMany: async ({ where }: { where: { id: { in: string[] }; deletedAt?: null; OR: Array<{ userId?: null; workspaceId: string | null; deletedAt?: null }> } }) =>
+      musicRows.filter(row => where.id.in.includes(row.id) && (where.deletedAt !== null || row.deletedAt === null) && where.OR.some(clause =>
+        (clause.userId !== null || row.userId === null) && row.workspaceId === clause.workspaceId && (clause.deletedAt !== null || row.deletedAt === null))) },
   };
   const database = { $transaction: async (work: (value: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
   const timing = { version: 1, kind: "dubbing_checkpoint", dubId: ids.dub, requestHash, stage: "timing", segments: [
     { startSec: 0.2, endSec: 1, tempo: 1, words: [{ text: "ہیلو", spaceBefore: false, startSec: 0.2, endSec: 0.6 }, { text: "دنیا", spaceBefore: true, startSec: 0.6, endSec: 1 }] }] };
   const headed: string[] = [], jsonRead: Array<{ artifactId: string; role: string; byteLength: bigint }> = [];
   const snapshot = createRenderInputSnapshot(database, {
-    object: async key => { headed.push(key); return { storageKey: key, etag: '"audio"', byteLength: 90_000, sha256: "b".repeat(64) }; },
+    object: async key => { headed.push(key); if (options.purged?.includes(key)) return null; return { storageKey: key, etag: '"audio"', byteLength: key === overlayImage.storageKey ? 120_000 : 90_000, sha256: "b".repeat(64) }; },
     readArtifactJson: async artifact => { jsonRead.push({ artifactId: artifact.artifactId, role: artifact.role, byteLength: artifact.byteLength }); return timing; },
     pexelsConfigured: false, searchStock: async () => { throw Error("no stock"); },
   });
@@ -100,6 +120,37 @@ describe("a render group's frozen input", () => {
     const input = await run();
     expect(input.assets.visuals.map(visual => visual.id)).toEqual([ids.image]);
     expect(headed).toEqual(["assets/scene.png"]);
+  });
+
+  test("a Media Overlay's picture is frozen with its size and type, deleted from the library or not", async () => {
+    for (const deletedAt of [null, new Date()]) {
+      const { ids, headed, run } = await harness({ dub: false, overlay: { deletedAt } });
+      const input = await run();
+      expect(input.assets.visuals).toEqual([{ name: `visual_${ids.overlay.replaceAll("-", "")}`, id: ids.overlay, kind: "image", fingerprint: "b".repeat(64), width: 1600, height: 1200, durationSec: null,
+        contentType: "image/jpeg", object: { storageKey: "assets/overlay.jpg", etag: '"audio"', byteLength: 120_000, sha256: "b".repeat(64) } }]);
+      expect(headed).toEqual(["assets/overlay.jpg"]);
+    }
+  });
+
+  test("a Media Overlay whose stored object was purged is dropped, not a failure", async () => {
+    const { headed, run } = await harness({ dub: false, overlay: { deletedAt: new Date() }, purged: ["assets/overlay.jpg"] });
+    const input = await run();
+    expect(headed).toEqual(["assets/overlay.jpg"]);
+    expect(input.assets.visuals).toEqual([]);
+  });
+
+  test("a Music Block on a Workspace's soft-deleted audio still renders, curated audio only while live", async () => {
+    const gone = new Date();
+    const deleted = await (await harness({ dub: false, music: { own: { deletedAt: gone }, curated: { deletedAt: gone } } })).run();
+    expect(deleted.assets.audio.map(asset => asset.title)).toEqual(["Own"]);
+    const live = await (await harness({ dub: false, music: { own: { deletedAt: null }, curated: { deletedAt: null } } })).run();
+    expect(live.assets.audio.map(asset => asset.title)).toEqual(["Own", "Curated"]);
+  });
+
+  test("a Music Block whose stored object is gone is dropped with the rest of the render intact", async () => {
+    const { run } = await harness({ dub: false, music: { own: { deletedAt: new Date() }, curated: { deletedAt: null } }, purged: ["assets/own.mp3"] });
+    const input = await run();
+    expect(input.assets.audio.map(asset => asset.title)).toEqual(["Curated"]);
   });
 
   test.each([

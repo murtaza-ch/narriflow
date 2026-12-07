@@ -10,6 +10,7 @@ import { basename, extname, join } from "node:path";
 import {
 	compositionAssetRef,
 	planClipComposition,
+	visualMediaKind,
 	type ClipCompositionPlan,
 	type ClipCompositionPlanInput,
 } from "@narriflow/composition-plan";
@@ -72,6 +73,7 @@ import {
 } from "../worker-process";
 import { compileCompositionPlanMotionGraphics, type MotionGraphicTrack } from "../motion-graphic-ass";
 import { readExifOrientation } from "../motion-graphic-images";
+import type { MediaOverlayFile } from "../media-overlay-stage";
 import { compileCompositionPlanTextLayers, type TextLayerTrack } from "../text-layer-ass";
 import {
 	compileClipCompositionCommand,
@@ -303,6 +305,11 @@ export interface ClipRenderAttemptAdapters {
 				kind: "image" | "video";
 				fingerprint: string;
 				storageKey: string;
+				/** The row's displayed size and facts: what a Media Overlay's geometry is planned from. */
+				width: number;
+				height: number;
+				durationSec: number | null;
+				contentType: string;
 			}>;
 			fonts: Array<{
 				id: string;
@@ -432,6 +439,8 @@ export function deriveRenderCompositionAssets(input: {
 	sfxPlans: ResolvedSfxAsset[];
 	/** Motion Graphic image uploads this attempt resolved, keyed `id:fingerprint`. */
 	motionGraphicImages?: NonNullable<ClipCompositionPlanInput["assets"]>["motionGraphicImages"];
+	/** Media Overlay files this attempt resolved, keyed `id:fingerprint`. */
+	mediaOverlays?: NonNullable<ClipCompositionPlanInput["assets"]>["mediaOverlays"];
 }): NonNullable<ClipCompositionPlanInput["assets"]> {
 	const {
 		document,
@@ -466,6 +475,7 @@ export function deriveRenderCompositionAssets(input: {
 		sceneVisuals: sceneVisualAvailability,
 		sceneFonts: sceneFontAvailability,
 		...(input.motionGraphicImages ? { motionGraphicImages: input.motionGraphicImages } : {}),
+		...(input.mediaOverlays ? { mediaOverlays: input.mediaOverlays } : {}),
 		music: Object.fromEntries(
 			studioEdits.music.blocks.map((block) => {
 				const resolved = musicPlans.find(
@@ -3202,11 +3212,15 @@ async function renderClipGroup(input: {
 			),
 		).values(),
 	];
+	// Media Overlay files, once each: optional media (an unavailable one is left out and noticed).
+	const mediaOverlayReferences = [
+		...new Map(studioEdits.mediaOverlays.map((overlay) => [`${overlay.asset.id}:${overlay.asset.fingerprint}`, overlay.asset] as const)).values(),
+	];
 	const sceneSources =
-		sceneAssetReferences.length > 0 || sceneFontReferences.length > 0 || customFontReferences.length > 0 || motionGraphicImageReferences.length > 0
+		sceneAssetReferences.length > 0 || sceneFontReferences.length > 0 || customFontReferences.length > 0 || motionGraphicImageReferences.length > 0 || mediaOverlayReferences.length > 0
 			? await currentRenderAdapters().assets.loadSceneSources({
 					workspaceId: frozenState.workspaceId,
-					visualIds: [...new Set([...sceneAssetReferences.map((asset) => asset.id), ...motionGraphicImageReferences.map((reference) => reference.id)])],
+					visualIds: [...new Set([...sceneAssetReferences.map((asset) => asset.id), ...motionGraphicImageReferences.map((reference) => reference.id), ...mediaOverlayReferences.map((reference) => reference.id)])],
 					fontIds: [...new Set([...sceneFontReferences.map((font) => font.id), ...customFontReferences.map((font) => font.id)])],
 				})
 			: { visuals: [], fonts: [] };
@@ -3300,6 +3314,43 @@ async function renderClipGroup(input: {
 		} else {
 			log("error", "motion_graphic_image_unavailable", { workflowRunId: run.id, clipId: clip.id, assetId: reference.id, phase: "motion_graphic_images", disposition: "degraded" });
 			motionGraphicImageAvailability[key] = { state: "failed" };
+		}
+	}
+	/** Local files of the Media Overlay uploads that resolved by the plan's `sourceRef`, and every upload's availability by `id:fingerprint`. */
+	const mediaOverlayFiles = new Map<string, MediaOverlayFile>();
+	const mediaOverlayAvailability: Record<string, NonNullable<NonNullable<ClipCompositionPlanInput["assets"]>["mediaOverlays"]>[string]> = {};
+	for (const reference of mediaOverlayReferences) {
+		const key = `${reference.id}:${reference.fingerprint}`;
+		const ref = compositionAssetRef("visual_asset", key);
+		const asset = sceneSources.visuals.find((candidate) => candidate.id === reference.id);
+		if (!asset || asset.fingerprint !== reference.fingerprint) {
+			// The snapshot dropped it: the stored object is gone. The plan notices it and draws nothing.
+			log("error", "media_overlay_unavailable", { workflowRunId: run.id, clipId: clip.id, assetId: reference.id, phase: "media_overlays", disposition: "degraded" });
+			mediaOverlayAvailability[key] = { state: "missing" };
+			continue;
+		}
+		const mediaKind = visualMediaKind(asset);
+		const path = join(tempDir, `overlay-${asset.id}${extname(asset.storageKey) || (asset.kind === "image" ? ".png" : ".mp4")}`);
+		try {
+			await currentRenderAdapters().storage.downloadObjectToFile({ key: asset.storageKey, filePath: path });
+			// An animated image is not read by FFmpeg (a later ticket draws it); everything else must decode where it plays.
+			if (mediaKind !== "animated-image") {
+				const windows = studioEdits.mediaOverlays.flatMap((overlay) =>
+					overlay.asset.id === asset.id ? [{ startSec: overlay.sourceStartSec, durationSec: overlay.endSec - overlay.startSec }] : []);
+				for (const window of mediaKind === "video" ? windows : [undefined]) {
+					if (!(await currentRenderAdapters().optionalAssets.validateOptionalMedia(path, asset.kind, window))) throw new Error("media_overlay_not_decodable");
+				}
+			}
+			// Browsers draw a still upright by its EXIF orientation; FFmpeg's image decoders ignore it. A video's own rotation is FFmpeg's autorotate.
+			mediaOverlayFiles.set(ref, { path, ...(mediaKind === "image" ? { orientation: await readExifOrientation(path) } : {}) });
+			if (mediaKind === "video") {
+				const hdr = hdrColorOf(await probeSource(path));
+				if (hdr) hdrAssets[ref] = hdr;
+			}
+			mediaOverlayAvailability[key] = { state: "available", ref, kind: mediaKind, width: asset.width, height: asset.height, durationSec: asset.durationSec };
+		} catch (error) {
+			log("error", "media_overlay_unavailable", { workflowRunId: run.id, clipId: clip.id, assetId: reference.id, phase: "media_overlays", disposition: "degraded", error: error instanceof Error ? error.message : String(error) });
+			mediaOverlayAvailability[key] = { state: "failed", width: asset.width, height: asset.height };
 		}
 	}
 	if (sceneFontReferences.length > 0) {
@@ -3552,6 +3603,7 @@ async function renderClipGroup(input: {
 				backgroundImage: backgroundImageAvailability, brollPlan, userBrollUrl, brandLogo,
 				brandLogoWasRequested, plannedLogoSettings, musicPlans, sfxPlans,
 				...(motionGraphicImageReferences.length > 0 ? { motionGraphicImages: motionGraphicImageAvailability } : {}),
+				...(mediaOverlayReferences.length > 0 ? { mediaOverlays: mediaOverlayAvailability } : {}),
 			}),
 			targets: outputs.map((output) => {
 				const target = aspectRatioConfig.get(output.aspectRatio)!;
@@ -3746,6 +3798,18 @@ async function renderClipGroup(input: {
 		}
 	}
 
+	/** The overlay files this output's planned layers read, by `sourceRef`: the adapter binds one input per layer slice and refuses a file no layer reads. */
+	const mediaOverlayFilesFor = (output: PendingRenderOutput): Record<string, MediaOverlayFile> => {
+		const target = compositionPlan?.targets.find((candidate) => candidate.id === output.clipRenderId);
+		const files: Record<string, MediaOverlayFile> = {};
+		for (const layer of target?.visualLayers ?? []) {
+			if (layer.kind !== "media-overlay") continue;
+			const file = mediaOverlayFiles.get(layer.sourceRef);
+			if (file) files[layer.sourceRef] = file;
+		}
+		return files;
+	};
+
   const validateOutput = (output: PendingRenderOutput, plan: ClipCompositionPlan, audio: BoundCompositionAudioRenderRequest, mixPeak: MixPeakResult | null) => requireExecutionContext().telemetry.measure("validate", "output", () => validateRenderOutput({
     path: output.outputPath,
     expected: compositionOutputExpectation({ plan, targetId: output.clipRenderId, source: probe, audio, hdrAssets: Object.keys(hdrAssets).length > 0 }),
@@ -3793,6 +3857,7 @@ async function renderClipGroup(input: {
 							...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
 							motionStage: output.motionStage ?? null,
 							logo: logo,
+							mediaOverlays: mediaOverlayFilesFor(output),
 							scenes: resolvedSceneAssets,
 							fonts: resolvedSceneFonts,
  captionFontsDirectory,
@@ -3936,6 +4001,7 @@ async function renderClipGroup(input: {
 							...(output.textFontsDirectory ? { textFontsDirectory: output.textFontsDirectory } : {}),
 							motionStage: output.motionStage ?? null,
 							logo,
+							mediaOverlays: mediaOverlayFilesFor(output),
 							background: backgroundPlan,
 							scenes: resolvedSceneAssets,
 							fonts: resolvedSceneFonts,
