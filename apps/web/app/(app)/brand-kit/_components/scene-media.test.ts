@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { ApiError } from "@narriflow/api-client";
 import { sceneTemplateDefinitionSchema } from "@narriflow/validators";
 import {
-  awaitValidatedAsset,
   draftOfScene,
   mediaContent,
   sceneDefinition,
@@ -12,7 +11,6 @@ import {
   sceneDefaultUpdate,
   sceneFailureMessage,
   sceneUpdate,
-  sceneUploadProblem,
   textContent,
   type SceneAsset,
   type SceneDraft,
@@ -26,38 +24,6 @@ const video: SceneAsset = { id: "22222222-2222-4222-8222-222222222222", title: "
 function draft(overrides: Partial<SceneDraft> = {}): SceneDraft {
   return { name: "Intro", role: "intro", durationSec: 3, makeDefault: true, kind: "text", text: textContent(colors, null), media: null, ...overrides };
 }
-
-describe("scene uploads", () => {
-  test("only the validator's image and video types, by kind, up to the size limit", () => {
-    expect(sceneUploadProblem({ type: "image/png", size: 1000 }, "image")).toBeNull();
-    expect(sceneUploadProblem({ type: "video/quicktime", size: 1000 }, "video")).toBeNull();
-    expect(sceneUploadProblem({ type: "image/svg+xml", size: 1000 }, "image")).toBe("Choose a PNG, JPEG or WebP image.");
-    expect(sceneUploadProblem({ type: "image/png", size: 1000 }, "video")).toBe("Choose an MP4 or MOV video.");
-    expect(sceneUploadProblem({ type: "video/mp4", size: 3 * 1024 ** 3 }, "video")).toBe("This file is over 2 GB.");
-  });
-
-  test("an upload is used only once its validation passes, with the validated id and fingerprint", async () => {
-    const reads: string[] = [];
-    const states = [{ jobId: "j", status: "pending" }, { jobId: "j", status: "ready", result: { assetId: image.id, fingerprint: FINGERPRINT } }];
-    const validated = await awaitValidatedAsset({ jobId: "j", status: "pending", result: null } as never, async (id) => {
-      reads.push(id);
-      return states.shift() as never;
-    }, { sleep: async () => undefined });
-    expect(validated).toEqual({ assetId: image.id, fingerprint: FINGERPRINT });
-    expect(reads).toEqual(["j", "j"]);
-  });
-
-  test("a failed validation is a plain refusal, and a slow one says it is still being checked", async () => {
-    await expect(awaitValidatedAsset({ jobId: "j", status: "failed", result: null } as never, async () => ({}) as never)).rejects.toThrow("couldn't be read as an image or video");
-    let clock = 0;
-    await expect(
-      awaitValidatedAsset({ jobId: "j", status: "pending", result: null } as never, async () => ({ jobId: "j", status: "pending" }) as never, {
-        sleep: async () => undefined,
-        now: () => (clock += 60_000),
-      }),
-    ).rejects.toThrow("still being checked");
-  });
-});
 
 describe("scene definitions", () => {
   test("a text card saves its trimmed words in the brand's colours", () => {

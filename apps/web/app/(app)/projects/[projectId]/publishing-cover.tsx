@@ -27,6 +27,7 @@ import {
 	type SocialThumbnailSelection,
 } from "@narriflow/validators";
 import { createIntent } from "@narriflow/api-client";
+import { LibraryUploadStatus, useLibraryUpload } from "../../brand-kit/_components/library-upload";
 import type { ProjectPublishingApi } from "./publishing-api";
 
 type Asset = {
@@ -139,7 +140,7 @@ export function PublishingCover({
 	onChoose,
 	onClose,
 }: {
-	api: Pick<ProjectPublishingApi, "visualAssets" | "requestThumbnailFrame" | "thumbnailFrame" | "presignCoverUpload" | "createCoverAsset" | "coverValidation">;
+	api: Pick<ProjectPublishingApi, "visualAssets" | "requestThumbnailFrame" | "thumbnailFrame">;
 	projectId: string;
 	clipId: string;
 	platform: SocialPlatform;
@@ -154,7 +155,6 @@ export function PublishingCover({
 	const [seconds, setSeconds] = useState("0");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
-	const [validationNotice, setValidationNotice] = useState("");
 	const video = useRef<HTMLVideoElement>(null);
 	const frameCanvases = useRef<Array<HTMLCanvasElement | null>>([]);
 	const mounted = useRef(true);
@@ -198,7 +198,6 @@ export function PublishingCover({
 	async function frame() {
 		setBusy(true);
 		setError("");
-		setValidationNotice("");
 		try {
 			const ms = Math.round(Number(seconds) * 1000);
 			let op: { id: string; status: string; asset?: { id: string; fingerprint: string } | null } = await api.requestThumbnailFrame(projectId, {
@@ -232,74 +231,36 @@ export function PublishingCover({
 			if (mounted.current) setBusy(false);
 		}
 	}
-	async function upload(file: File | undefined) {
-		if (!file) return;
-		setValidationNotice("");
-		setBusy(true);
-		setError("");
+	// The cover goes into the Asset Library like any other upload (the engine fingerprints, uploads, checks and
+	// reports it in the tray); once ready it is chosen here, only while this dialog is still open for this platform.
+	const libraryUpload = useLibraryUpload(platform, async (uploaded, _event, isCurrent) => {
 		try {
-			if (
-				!compatible({
-					kind: "image",
-					contentType: file.type,
-					sizeBytes: file.size,
-					provenance: "uploaded",
-				} as Asset) ||
-				!["image/jpeg", "image/png", "image/webp"].includes(file.type)
-			)
-				throw new Error(
-					"Choose a compatible image. YouTube covers must be JPEG or PNG, up to 2 MB.",
-				);
-			const digest = await crypto.subtle.digest(
-				"SHA-256",
-				await file.arrayBuffer(),
-			);
-			const fingerprint = [...new Uint8Array(digest)]
-				.map((v) => v.toString(16).padStart(2, "0"))
-				.join("");
-			const prepared = await api.presignCoverUpload({
+			const refreshed = await api.visualAssets();
+			if (!isCurrent()) return;
+			setAssets(refreshed.assets as Asset[]);
+			const asset = (refreshed.assets as Asset[]).find((item) => item.id === uploaded.row.id);
+			if (asset && compatible(asset)) choose(asset);
+			else setError("The uploaded image can't be used as this cover. Choose another image.");
+		} catch (e) {
+			if (isCurrent()) setError(e instanceof Error ? e.message : "Could not load your images.");
+		}
+	});
+	function upload(file: File | undefined) {
+		if (!file) return;
+		setError("");
+		if (
+			!compatible({
+				kind: "image",
 				contentType: file.type,
 				sizeBytes: file.size,
-			});
-			const result = await fetch(prepared.uploadUrl, {
-				method: "PUT",
-				headers: { "Content-Type": file.type },
-				body: file,
-			});
-			if (!result.ok) throw new Error("The image could not be uploaded.");
-			let validation = await api.createCoverAsset({
-				key: prepared.key,
-				// Checked against the accepted types above.
-				contentType: file.type as "image/jpeg" | "image/png" | "image/webp",
-				sizeBytes: file.size,
-				fingerprint,
-				title: file.name.slice(0, 120),
 				provenance: "uploaded",
-			});
-			if (!mounted.current) return;
-			if (validation.status === "pending") setValidationNotice("Your image is uploaded and validating. It becomes selectable after validation.");
-			for (let i = 0; i < 30 && validation.status === "pending" && mounted.current; i++) {
-				await new Promise(resolve => setTimeout(resolve, 1000));
-				if (!mounted.current) return;
-				validation = await api.coverValidation(validation.jobId);
-			}
-			if (!mounted.current) return;
-			if (validation.status === "failed") throw new Error("This image could not be validated. Choose another image.");
-			if (validation.status === "pending") {
-				setValidationNotice("Your image is still validating. Close and reopen the library shortly to choose it when ready.");
-				return;
-			}
-			const refreshed = await api.visualAssets();
-			const assetId = validation.result && typeof validation.result === "object" && !Array.isArray(validation.result) ? validation.result.assetId : null;
-			const asset = refreshed.assets.find(item => item.id === assetId);
-			if (!asset) throw new Error("The validated image is unavailable. Refresh the library.");
-			if (mounted.current) { setAssets(refreshed.assets as Asset[]); setValidationNotice(""); choose(asset as Asset); }
-		} catch (e) {
-			if (mounted.current)
-				setError(e instanceof Error ? e.message : "Could not upload cover.");
-		} finally {
-			if (mounted.current) setBusy(false);
+			} as Asset) ||
+			!["image/jpeg", "image/png", "image/webp"].includes(file.type)
+		) {
+			setError("Choose a compatible image. YouTube covers must be JPEG or PNG, up to 2 MB.");
+			return;
 		}
+		libraryUpload.start([file], { section: "image" });
 	}
 	const durationSec = variant.durationSec ?? 0;
 	const secondsValue = Number(seconds);
@@ -529,10 +490,10 @@ export function PublishingCover({
 												py="3.5"
 												borderRadius="l2"
 												bg="bg.soft"
-												cursor={busy ? "not-allowed" : "pointer"}
-												opacity={busy ? 0.6 : 1}
+												cursor={busy || libraryUpload.busy ? "not-allowed" : "pointer"}
+												opacity={busy || libraryUpload.busy ? 0.6 : 1}
 												transition="background-color 120ms ease"
-												_hover={busy ? undefined : { bg: "bg.softHover" }}
+												_hover={busy || libraryUpload.busy ? undefined : { bg: "bg.softHover" }}
 												_focusWithin={{
 													outline: "2px solid",
 													outlineColor: "accent.solid",
@@ -548,7 +509,7 @@ export function PublishingCover({
 													color="fg.muted"
 													aria-hidden="true"
 												>
-													{busy ? <Spinner size="xs" /> : <Upload size={16} />}
+													{busy || libraryUpload.busy ? <Spinner size="xs" /> : <Upload size={16} />}
 												</Flex>
 												<Box flex="1" minW="0">
 													<Text fontSize="14px" fontWeight="500">
@@ -568,8 +529,11 @@ export function PublishingCover({
 															? "image/jpeg,image/png"
 															: "image/jpeg,image/png,image/webp"
 													}
-													disabled={busy}
-													onChange={(e) => void upload(e.target.files?.[0])}
+													disabled={busy || libraryUpload.busy}
+													onChange={(e) => {
+														upload(e.target.files?.[0]);
+														e.target.value = "";
+													}}
 												/>
 											</chakra.label>
 										)}
@@ -641,7 +605,7 @@ export function PublishingCover({
 									</Stack>
 								)}
 
-								{validationNotice && <Text role="status" fontSize="13px" color="fg.muted">{validationNotice}</Text>}
+								{showImages && <LibraryUploadStatus upload={libraryUpload} />}
 								{error && (
 									<Text
 										role="alert"

@@ -127,13 +127,7 @@ export const visualAssetContentTypeSchema = z.enum([
   "video/quicktime",
 ]);
 
-export const visualAssetUploadSchema = z
-  .object({
-    contentType: visualAssetContentTypeSchema,
-    sizeBytes: z.number().int().positive().max(2 * 1024 * 1024 * 1024),
-  })
-  .strict();
-
+/** The visual half of a native validation request (`nativeValidationInputSchema`): what an Asset Upload hands it. */
 export const visualAssetFinalizeSchema = z
   .object({
     key: z.string().min(1).max(1024),
@@ -141,8 +135,7 @@ export const visualAssetFinalizeSchema = z
     sizeBytes: z.number().int().positive().max(2 * 1024 * 1024 * 1024),
     fingerprint: fingerprintSchema,
     title: z.string().trim().min(1).max(120),
-    // Provenance is server-owned: every direct upload is "uploaded". The literal stays accepted for
-    // callers that send it; only the generation commit writes "generated".
+    // Provenance is server-owned: every upload is "uploaded"; only the generation commit writes "generated".
     provenance: z.literal("uploaded").default("uploaded"),
   })
   .strict();
@@ -161,16 +154,12 @@ export const brandFontContentTypeSchema = z.enum([
   "application/font-sfnt",
 ]);
 
-export const brandFontUploadSchema = z
+/** The font half of a native validation request (`nativeValidationInputSchema`): what an Asset Upload hands it. */
+export const brandFontFinalizeSchema = z
   .object({
     contentType: brandFontContentTypeSchema,
     sizeBytes: z.number().int().positive().max(20 * 1024 * 1024),
     licenseConfirmed: z.literal(true),
-  })
-  .strict();
-
-export const brandFontFinalizeSchema = brandFontUploadSchema
-  .extend({
     key: z.string().min(1).max(1024),
     fingerprint: fingerprintSchema,
     // Font metadata comes from the verified file, never browser form fields.
@@ -227,10 +216,6 @@ export type PresignBrandLogoInput = z.infer<typeof presignBrandLogoSchema>;
 export type BrandProfileCreateInput = z.infer<typeof brandProfileCreateSchema>;
 export type BrandProfileUpdateInput = z.infer<typeof brandProfileUpdateSchema>;
 export type BrandProfileListInput = z.infer<typeof brandProfileListSchema>;
-export type VisualAssetUploadInput = z.infer<typeof visualAssetUploadSchema>;
-export type VisualAssetFinalizeInput = z.infer<typeof visualAssetFinalizeSchema>;
-export type BrandFontUploadInput = z.infer<typeof brandFontUploadSchema>;
-export type BrandFontFinalizeInput = z.infer<typeof brandFontFinalizeSchema>;
 export type BrandProfileMembershipInput = z.infer<typeof brandProfileMembershipSchema>;
 export type BrandProfileSoftDeleteInput = z.infer<typeof brandProfileSoftDeleteSchema>;
 export type BrandProfileProjectApplicationInput = z.infer<

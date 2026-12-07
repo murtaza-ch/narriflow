@@ -17,8 +17,6 @@ import {
 import {
   applySceneTemplateSchema,
   audioAssetIdParamSchema,
-  brandFontFinalizeSchema,
-  brandFontUploadSchema,
   brandProfileCreateSchema,
   brandProfileMembershipSchema,
   brandProfileSoftDeleteSchema,
@@ -27,16 +25,12 @@ import {
   brandTemplateUpdateSchema,
   createGeneratedImageSchema,
   duplicateBrandTemplateSchema,
-  finalizeAudioUploadSchema,
   listAudioAssetsQuerySchema,
-  presignAudioUploadSchema,
   presignBrandLogoSchema,
   reusableAssetSoftDeleteSchema,
   sceneTemplateCreateSchema,
   sceneTemplateDeleteSchema,
   sceneTemplateUpdateSchema,
-  visualAssetFinalizeSchema,
-  visualAssetUploadSchema,
 } from "@narriflow/validators";
 import type { Context } from "hono";
 import { createRouteApp, getActor, getRecordedRateLimit } from "../../http/admission";
@@ -111,7 +105,7 @@ function audioScope(c: Context<ApiEnv>) {
   const actor = getActor(c);
   return {
     ownerUserId: actor.workspaceOwnerUserId,
-    // The whole brand scope: uploads are gated by its plan, role and status.
+    // The whole brand scope: favourites are gated by its role and status.
     actor: brandScope(c),
   };
 }
@@ -357,44 +351,13 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
           ),
       )
 
-      // --- Visual assets (direct-to-storage uploads) ------------------------
+      // --- Visual assets: read here; uploads and deletes go through the Asset Library.
       .get("/visual-assets", async (c) =>
         c.json({ assets: await deps.visualAssets.list(brandScope(c)) }, 200),
       )
 
-      .post(
-        "/visual-assets/presign-upload",
-        validate("json", visualAssetUploadSchema),
-        async (c) =>
-          c.json(await deps.visualAssets.presignUpload(brandScope(c), c.req.valid("json")), 200),
-      )
-
-      .post("/visual-assets", validate("json", visualAssetFinalizeSchema), async (c) => {
-        const job = await deps.visualAssets.finalizeUpload(brandScope(c), c.req.valid("json"));
-        return c.json(job, job.status === "pending" ? 202 : 200);
-      })
-
-      .delete(
-        "/visual-assets/:id",
-        uuidParams("id"),
-        validate("json", reusableAssetSoftDeleteSchema),
-        async (c) => {
-          await deps.visualAssets.softDelete(brandScope(c), c.req.valid("param").id, c.req.valid("json"));
-          return c.json({ ok: true }, 200);
-        },
-      )
-
       // --- Fonts ------------------------------------------------------------
       .get("/brand-fonts", async (c) => c.json({ fonts: await deps.fonts.list(brandScope(c)) }, 200))
-
-      .post("/brand-fonts/presign-upload", validate("json", brandFontUploadSchema), async (c) =>
-        c.json(await deps.fonts.presignUpload(brandScope(c), c.req.valid("json")), 200),
-      )
-
-      .post("/brand-fonts", validate("json", brandFontFinalizeSchema), async (c) => {
-        const job = await deps.fonts.finalizeUpload(brandScope(c), c.req.valid("json"));
-        return c.json(job, job.status === "pending" ? 202 : 200);
-      })
 
       .delete(
         "/brand-fonts/:id",
@@ -406,20 +369,11 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
         },
       )
 
-      // --- Music/SFX library: paginated metadata; uploads are verified before
-      // finalizing and playback is signed on demand. ------------------------
+      // --- Music/SFX library: paginated metadata and playback signed on demand.
+      // Uploads and deletes go through the Asset Library. --------------------
       .get("/audio-assets", validate("query", listAudioAssetsQuerySchema), async (c) => {
         const { ownerUserId, actor } = audioScope(c);
         return c.json(await deps.audioAssets.listAssets(ownerUserId, c.req.valid("query"), actor), 200);
-      })
-
-      .post("/audio-assets/presign-upload", validate("json", presignAudioUploadSchema), async (c) => {
-        return c.json(await deps.audioAssets.presignUpload(c.req.valid("json"), audioScope(c).actor), 200);
-      })
-
-      .post("/audio-assets", validate("json", finalizeAudioUploadSchema), async (c) => {
-        const { ownerUserId, actor } = audioScope(c);
-        return c.json(await deps.audioAssets.finalizeUpload(ownerUserId, c.req.valid("json"), actor), 201);
       })
 
       .get("/audio-assets/:id/playback-url", async (c) => {
@@ -445,14 +399,6 @@ export function createBrandRoutes(deps: BrandRouteDeps) {
         if (!id.success) return c.json(INVALID_AUDIO_ASSET_ID, 400);
         const { ownerUserId, actor } = audioScope(c);
         return c.json(await deps.audioAssets.setFavorite(ownerUserId, id.data, false, actor), 200);
-      })
-
-      .delete("/audio-assets/:id", async (c) => {
-        const id = audioAssetIdParamSchema.safeParse(c.req.param("id"));
-        if (!id.success) return c.json(INVALID_AUDIO_ASSET_ID, 400);
-        const { ownerUserId, actor } = audioScope(c);
-        await deps.audioAssets.deleteUserAsset(ownerUserId, id.data, actor);
-        return c.json({ ok: true }, 200);
       })
 
       // --- Generated media: acceptance is the service's own idempotent job

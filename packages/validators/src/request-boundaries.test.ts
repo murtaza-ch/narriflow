@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { finalizeAudioUploadSchema, presignAudioUploadSchema } from "./audio-asset";
+import { assetUploadOfferSchema } from "./asset-library";
 import { autopilotRuleInputSchema } from "./autopilot";
 import { rssPreviewSchema } from "./ingest";
 import { linkIngestSchema } from "./link-providers";
@@ -8,12 +8,8 @@ import { scheduleSocialPostSchema } from "./social";
 const forged = { workspaceId: "forged", ownerUserId: "forged", storageKey: "forged" };
 const linkInput = { url: "https://youtube.com/watch?v=abc" };
 const rssInput = { rssUrl: "https://feeds.example/show.xml" };
-const audioPresignInput = { contentType: "audio/mpeg", sizeBytes: 1024 } as const;
-const audioFinalizeInput = {
-  key: "audio/owned-key",
-  kind: "music",
-  title: "Intro",
-} as const;
+// Every upload, audio included, is an Asset Upload offer.
+const audioOfferInput = { filename: "intro.mp3", contentType: "audio/mpeg", sizeBytes: 1024, fingerprint: "a".repeat(64), audioKind: "music" } as const;
 const autopilotInput = {
   name: "Show",
   rssUrl: "https://feeds.example/show.xml",
@@ -35,8 +31,7 @@ describe("browser request schemas", () => {
   test("reject infrastructure and ownership fields at ingest and audio boundaries", () => {
     expect(linkIngestSchema.safeParse(linkInput).success).toBe(true);
     expect(rssPreviewSchema.safeParse(rssInput).success).toBe(true);
-    expect(presignAudioUploadSchema.safeParse(audioPresignInput).success).toBe(true);
-    expect(finalizeAudioUploadSchema.safeParse(audioFinalizeInput).success).toBe(true);
+    expect(assetUploadOfferSchema.safeParse(audioOfferInput).success).toBe(true);
     expect(
       linkIngestSchema.safeParse({ ...linkInput, ...forged })
         .success,
@@ -46,10 +41,7 @@ describe("browser request schemas", () => {
         .success,
     ).toBe(false);
     expect(
-      presignAudioUploadSchema.safeParse({ ...audioPresignInput, ...forged }).success,
-    ).toBe(false);
-    expect(
-      finalizeAudioUploadSchema.safeParse({ ...audioFinalizeInput, ...forged }).success,
+      assetUploadOfferSchema.safeParse({ ...audioOfferInput, ...forged }).success,
     ).toBe(false);
   });
 

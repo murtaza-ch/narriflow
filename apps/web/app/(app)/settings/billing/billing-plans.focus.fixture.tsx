@@ -82,6 +82,7 @@ async function loadApi() {
     return {
       ...createBillingActions(runtime.transport, scope),
       readState: () => readBillingState(runtime.transport, scope),
+      readLibraryHoldings: async () => ({ usedBytes: 0, fonts: 0 }),
     };
   };
 }

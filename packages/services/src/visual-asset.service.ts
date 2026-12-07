@@ -1,36 +1,22 @@
-import { randomUUID } from "node:crypto";
 import type { VisualAsset } from "@prisma/client";
 import {
   isAnimatedImage,
   reusableAssetSoftDeleteSchema,
   resolvePricingTier,
-  visualAssetFinalizeSchema,
-  visualAssetUploadSchema,
   type SceneBlock,
   type StudioMotionGraphic,
   type StudioVisualBrollPlacement,
   type ReusableAssetSoftDeleteInput,
-  type VisualAssetFinalizeInput,
-  type VisualAssetUploadInput,
 } from "@narriflow/validators";
 import {
-  assertBrandManageAllowed,
-  assertBrandMutationAllowedWithAnalytics,
   assertBrandUploadsAllowed,
-  brandOwnerStoragePrefix,
   brandOwnerWhere,
   brandUploadsAllowed,
   type BrandActorScope,
 } from "./brand-ownership";
 import { assetLibraryDeleteService } from "./asset-library-delete";
-import {
-  headObject,
-  isR2Configured,
-  presignDownloadUrl,
-  presignSingleUploadUrl,
-} from "./r2-storage";
+import { headObject, presignDownloadUrl } from "./r2-storage";
 import { analyticsService } from "./analytics.service";
-import { getNativeValidationService } from "./native-validation-runtime";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
@@ -53,7 +39,6 @@ export interface VisualMediaProbe {
 }
 
 export interface VisualAssetStorage {
-  presign(input: { key: string; contentType: string }): Promise<string>;
   head(key: string): Promise<{ contentType: string | null; sizeBytes: number | null } | null>;
   accessUrl(key: string): Promise<string>;
 }
@@ -62,7 +47,6 @@ const visualAssetIntegrityFailureCatalog = {
   scene_visual_asset_invalid: "unprocessable",
   scene_visual_asset_range_invalid: "unprocessable",
   visual_asset_fingerprint_mismatch: "unprocessable",
-  visual_asset_key_forbidden: "forbidden",
   visual_asset_kind_mismatch: "unprocessable",
   visual_asset_mime_mismatch: "unprocessable",
   visual_asset_not_found: "missing",
@@ -71,7 +55,6 @@ const visualAssetIntegrityFailureCatalog = {
   visual_asset_probe_failed: "unavailable",
   visual_asset_replacement_invalid: "unprocessable",
   visual_asset_size_mismatch: "unprocessable",
-	visual_asset_storage_unavailable: "unavailable",
   visual_broll_asset_invalid: "unprocessable",
   motion_graphic_image_invalid: "unprocessable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
@@ -180,20 +163,7 @@ export function assertFinalizedVisualObject(
   if (probe.kind !== visualAssetKindForContentType(declared.contentType)) throw new VisualAssetIntegrityError("visual_asset_kind_mismatch");
 }
 
-function extensionForVisual(contentType: string) {
-  return ({
-    "image/png": "png",
-    "image/jpeg": "jpg",
-    "image/webp": "webp",
-    "video/mp4": "mp4",
-    "video/quicktime": "mov",
-  } as Record<string, string>)[contentType] ?? "bin";
-}
-
 const productionStorage: VisualAssetStorage = {
-  async presign({ key, contentType }) {
-    return presignSingleUploadUrl({ key, contentType });
-  },
   async head(key) {
     try {
       return await headObject(key);
@@ -230,25 +200,6 @@ function toRow(asset: VisualAsset, accessUrl: string | null, replayed = false) {
 export class VisualAssetService {
   private requirePrisma = requirePrisma;
   constructor(private readonly storage: VisualAssetStorage = productionStorage) {}
-
-  async presignUpload(scope: BrandActorScope, input: VisualAssetUploadInput) {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.customFonts", "profile");
-    const parsed = visualAssetUploadSchema.parse(input);
-    if (!isR2Configured()) {
-      throw new VisualAssetIntegrityError("visual_asset_storage_unavailable");
-    }
-    const key = `${brandOwnerStoragePrefix(scope, "visual-assets")}${randomUUID()}.${extensionForVisual(parsed.contentType)}`;
-    return { key, contentType: parsed.contentType, uploadUrl: await this.storage.presign({ key, contentType: parsed.contentType }) };
-  }
-
-  async finalizeUpload(scope: BrandActorScope, input: VisualAssetFinalizeInput) {
-    // The upload entitlement is checked by native validation after it resolves a replay, so a retry of an
-    // accepted upload answers with its job even after a downgrade.
-    assertBrandManageAllowed(scope);
-    const parsed = visualAssetFinalizeSchema.parse(input);
-    if (!parsed.key.startsWith(brandOwnerStoragePrefix(scope, "visual-assets"))) throw new VisualAssetIntegrityError("visual_asset_key_forbidden");
-    return getNativeValidationService().admit(scope, { kind: "visual", ...parsed });
-  }
 
   /**
    * The owner's live files, each with a signed URL. `provenance` narrows the query itself, so the Studio can list its
@@ -438,15 +389,6 @@ export class VisualAssetService {
         projectId,
       }));
     }
-  }
-
-  /**
-   * The brand kit's image delete (plan D7): refused while in use, otherwise deleted with its kit memberships. It
-   * deletes every provenance the kit lists (uploads, generated images, extracted frames), as it always has.
-   */
-  async softDelete(scope: BrandActorScope, id: string, input: ReusableAssetSoftDeleteInput) {
-    const parsed = reusableAssetSoftDeleteSchema.parse(input);
-    await assetLibraryDeleteService.deleteMedia(scope, { kind: "visual", ids: [id], replacementId: parsed.replacementId ?? null, provenances: ["uploaded", "generated", "extracted_frame"] });
   }
 
   /** Discarding a generation result: the same rule, the same lock, scan and grace, for a `generated` row only. */

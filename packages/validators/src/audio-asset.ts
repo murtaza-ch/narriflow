@@ -1,10 +1,9 @@
 import { z } from "zod";
 
 /**
- * Music/SFX library (docs/plans/vizard-parity.md "Music/SFX library").
- * Upload + list/finalize contracts for `AudioAsset` — mirrors the shape of
- * `presignBrandLogoSchema`/`presignUploadSchema` (packages/validators/src)
- * but scoped to audio (MP3/WAV/M4A) and capped at 50MB per the plan.
+ * Music/SFX library (docs/plans/vizard-parity.md "Music/SFX library"): the
+ * list and favourite contracts for `AudioAsset`, and the audio types an
+ * upload may carry. Uploads themselves are Asset Uploads (`asset-library.ts`).
  */
 
 export const AUDIO_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
@@ -21,31 +20,12 @@ export type AudioUploadContentType = z.infer<
   typeof audioUploadContentTypeSchema
 >;
 
-export const presignAudioUploadSchema = z.object({
-  contentType: audioUploadContentTypeSchema,
-  sizeBytes: z.number().int().positive().max(AUDIO_UPLOAD_MAX_BYTES),
-}).strict();
-
-export type PresignAudioUploadInput = z.infer<typeof presignAudioUploadSchema>;
-
 export const audioAssetKindSchema = z.enum(["music", "sfx"]);
 export type AudioAssetKindInput = z.infer<typeof audioAssetKindSchema>;
 
 /** Licence of a curated library row (user uploads have none). */
 export const audioAssetLicenseSchema = z.enum(["cc0", "cc_by_4"]);
 export type AudioAssetLicenseInput = z.infer<typeof audioAssetLicenseSchema>;
-
-export const finalizeAudioUploadSchema = z.object({
-  key: z.string().min(1).max(512),
-  kind: audioAssetKindSchema,
-  title: z.string().trim().min(1).max(120),
-  durationSec: z.number().min(0).max(60 * 60).default(0),
-  sizeBytes: z.number().int().positive().max(AUDIO_UPLOAD_MAX_BYTES).optional(),
-}).strict();
-
-export type FinalizeAudioUploadInput = z.infer<
-  typeof finalizeAudioUploadSchema
->;
 
 export const listAudioAssetsQuerySchema = z.object({
   kind: audioAssetKindSchema,

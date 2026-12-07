@@ -38,6 +38,8 @@ import {
 import {
   canChangePaidPlan,
   formatBillingChangeDate,
+  type LibraryHoldings,
+  planChangeNeedsLibraryFigures,
   planChangeQuotePresentation,
   stripeInvoicePaymentUrl,
 } from "@/lib/billing-plan-change";
@@ -47,6 +49,8 @@ import { IconTile, SettingRow, SettingsCard, StatusPill } from "../_components/s
 export interface BillingPlansApi extends BillingActions {
   /** A fresh provider-verified read (always bypasses the cache), with the API's pacing hint. */
   readState(): Promise<{ view: WorkspaceBillingView; retryAfterSeconds?: number }>;
+  /** A fresh read of what the Asset Library holds, for a plan change that lowers its caps. */
+  readLibraryHoldings(): Promise<LibraryHoldings>;
 }
 
 const STATUS_PILL: Record<"accent" | "warning" | "danger", { tone: "accent" | "warning" | "danger"; label: string }> = {
@@ -109,6 +113,8 @@ export function BillingPlans({
   const leadTier = focusTier && availableTiers.includes(focusTier) ? focusTier : "pro";
   const [busy, setBusy] = useState<string | null>(null);
   const [quote, setQuote] = useState<PlanChangeQuote | null>(null);
+  // What the Asset Library holds, read with a quote that lowers its caps; null when not read or when the read failed.
+  const [libraryHoldings, setLibraryHoldings] = useState<LibraryHoldings | null>(null);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(
     checkoutCancelled
@@ -124,7 +130,7 @@ export function BillingPlans({
   });
   const status = billingStatusPresentation(view);
   const quotePresentation = quote
-    ? planChangeQuotePresentation(quote, view.planChange?.state === "scheduled" ? view.planChange : null, view.plan)
+    ? planChangeQuotePresentation(quote, view.planChange?.state === "scheduled" ? view.planChange : null, view.plan, libraryHoldings)
     : null;
   const mayStartCheckout = canStartBillingCheckout({
     view,
@@ -335,11 +341,13 @@ export function BillingPlans({
     setInlineError(null);
     setInlineNotice(null);
     try {
-      setQuote(
-        await planChange(() =>
-          api.previewPlanChange({ clientIdempotencyKey: crypto.randomUUID(), tier, interval }),
-        ),
-      );
+      // A failed library read is not a failed review: the warning then states the caps without figures.
+      const [next, holdings] = await Promise.all([
+        planChange(() => api.previewPlanChange({ clientIdempotencyKey: crypto.randomUUID(), tier, interval })),
+        planChangeNeedsLibraryFigures(view.plan, tier) ? api.readLibraryHoldings().catch(() => null) : Promise.resolve(null),
+      ]);
+      setLibraryHoldings(holdings);
+      setQuote(next);
     } catch (error) {
       setInlineError(error instanceof Error ? error.message : "The plan could not be reviewed.");
       restoreActionOriginAfterError();

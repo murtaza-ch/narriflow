@@ -133,7 +133,6 @@ const COUNT_LIMITS: readonly PlanCountLimit[] = [
   "brandTemplates",
   "socialDestinations",
   "autopilotRules",
-  "audioAssets",
 ];
 
 function failureDetails(failure: BrowserRequestFailure) {

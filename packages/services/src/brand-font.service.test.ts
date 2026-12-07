@@ -1,7 +1,6 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { BrandActorScope } from "./brand-ownership";
 import { BrandFontService } from "./brand-font.service";
-import * as nativeValidationRuntime from "./native-validation-runtime";
 
 const WORKSPACE = "3a7c1e2d-4b5f-4c6d-8e9f-0a1b2c3d4e5f";
 const OWNER = "9b8a7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -109,20 +108,12 @@ describe("font usage and the template refusal", () => {
   });
 });
 
-describe("font finalize and replay", () => {
-  test("the finalize leaves the entitlement to native validation, which checks it after replay, so a retry survives a downgrade", async () => {
-    const admitted: string[] = [];
-    const runtime = spyOn(nativeValidationRuntime, "getNativeValidationService").mockReturnValue({ admit: async (_scope: unknown, input: { kind: string }) => { admitted.push(input.kind); return { replayed: true }; } } as never);
-    try {
-      const service = new BrandFontService();
-      const creator = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
-      const input = { key: `brand-fonts/${OWNER}/a.ttf`, contentType: "font/ttf" as const, sizeBytes: 1000, fingerprint: "a".repeat(64), licenseConfirmed: true as const };
-      await expect(service.finalizeUpload(creator, input)).resolves.toEqual({ replayed: true });
-      expect(admitted).toEqual(["font"]);
-      await expect(service.finalizeUpload({ ...creator, role: "viewer" }, input)).rejects.toMatchObject({ code: "brand_forbidden" });
-    } finally {
-      runtime.mockRestore();
-    }
+describe("font uploads go through the Asset Library", () => {
+  test("the font service has no presign or finalize, and its storage only reads and signs", () => {
+    const service = new BrandFontService() as unknown as Record<string, unknown> & { storage: Record<string, unknown> };
+    expect(service.presignUpload).toBeUndefined();
+    expect(service.finalizeUpload).toBeUndefined();
+    expect(Object.keys(service.storage).sort()).toEqual(["headObject", "presignDownloadUrl"]);
   });
 });
 
@@ -134,8 +125,6 @@ describe("the font list", () => {
     const service = new BrandFontService({
       headObject: (async (key: string) => { heads.push(key); return { contentType: null, sizeBytes: 1 }; }) as never,
       presignDownloadUrl: (async ({ key }: { key: string }) => { signed.push(key); return `https://r2.test/${key}`; }) as never,
-      presignSingleUploadUrl: (async () => "") as never,
-      isR2Configured: () => true,
     });
     Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ brandFont: { findMany: async () => rows } }) });
     return { service, heads, signed };

@@ -3,57 +3,31 @@
  *
  * `AudioAsset` rows are either curated (userId null, managed by content
  * operations using packages/db/audio-library/manifest.json as the catalog) or
- * user-owned uploads (userId set, soft-deletable). Mirrors the shape of
- * `brand-template.service.ts`'s logo upload flow: presign against R2, verify
- * the finalized key is owned by the caller, and serve playback through a
- * short-lived presigned download URL rather than a public bucket.
+ * user-owned uploads (userId set, soft-deletable). Uploads and deletes go
+ * through the Asset Library (`asset-upload.service.ts`,
+ * `asset-library-delete.ts`); this module lists, favourites and serves
+ * playback through a short-lived presigned download URL rather than a public
+ * bucket.
  */
-import { randomUUID } from "node:crypto";
 import { Prisma, type AudioAsset } from "@prisma/client";
 import { parseOrigin } from "@narriflow/validators/api/origins";
 import {
-  AUDIO_UPLOAD_MAX_BYTES,
-  audioUploadContentTypeSchema,
-  finalizeAudioUploadSchema,
   listAudioAssetsQuerySchema,
-  presignAudioUploadSchema,
   type AudioAssetKindInput,
   type AudioAssetLicenseInput,
-  type FinalizeAudioUploadInput,
   type ListAudioAssetsQuery,
-  type PresignAudioUploadInput,
 } from "@narriflow/validators";
-import {
-  headObject,
-  isR2Configured,
-  presignDownloadUrl,
-  presignSingleUploadUrl,
-} from "./r2-storage";
+import { presignDownloadUrl } from "./r2-storage";
 import {
   ExpectedDomainFailureError,
   type ExpectedDomainFailureCatalog,
 } from "./expected-domain-failure";
-import { isUniqueConstraintError } from "./generation-sequencing";
 import { requirePrisma } from "./require-prisma";
-import {
-  assertBrandMutationAllowedWithAnalytics,
-  lockBrandOwner,
-  type BrandActorScope,
-} from "./brand-ownership";
-import { requireWithinPlanLimit } from "./plan-features";
-import { assetLibraryDeleteService } from "./asset-library-delete";
 import { readServiceEnvironment } from "./runtime-environment";
 
 const audioAssetFailureCatalog = {
-	audio_asset_object_missing: "missing",
-  audio_asset_size_invalid: "unprocessable",
-  audio_asset_size_mismatch: "unprocessable",
-  audio_asset_mime_invalid: "unprocessable",
-	audio_asset_key_forbidden: "forbidden",
   audio_asset_not_found: "missing",
   audio_asset_presign_failed: "unavailable",
-  audio_asset_duplicate: "conflict",
-	audio_asset_storage_unavailable: "unavailable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;
 
 export type AudioAssetFailureCode = keyof typeof audioAssetFailureCatalog;
@@ -84,14 +58,6 @@ export class AudioAssetAccessError extends ExpectedDomainFailureError<"audio_ass
     const code = "audio_asset_presign_failed" satisfies AudioAssetFailureCode;
     super({ code, kind: audioAssetFailureCatalog[code], message: "Audio asset access is temporarily unavailable" });
     this.name = "AudioAssetAccessError";
-  }
-}
-
-export class AudioAssetDuplicateError extends ExpectedDomainFailureError<"audio_asset_duplicate"> {
-  constructor() {
-    const code = "audio_asset_duplicate" satisfies AudioAssetFailureCode;
-    super({ code, kind: audioAssetFailureCatalog[code], message: "This upload has already been added to your library" });
-    this.name = "AudioAssetDuplicateError";
   }
 }
 
@@ -134,10 +100,6 @@ function publicLibraryUrl(origin: string, storageKey: string): string {
   return `${origin}/${storageKey.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-function workspaceAudioAssetUploadPrefix(workspaceId: string): string {
-  return `workspaces/${workspaceId}/audio-assets/`;
-}
-
 type AudioWorkspaceContext = { workspaceId: string; actorUserId: string };
 
 const CONTENT_TYPE_EXT: Record<string, string> = {
@@ -172,7 +134,7 @@ export class AudioAssetService {
   private requirePrisma = requirePrisma;
 
   constructor(
-    private readonly storage = { headObject, presignDownloadUrl, presignSingleUploadUrl, isR2Configured },
+    private readonly storage = { presignDownloadUrl },
     private readonly libraryOrigin: () => string | undefined = libraryPublicOriginFromEnvironment,
   ) {}
 
@@ -236,104 +198,6 @@ export class AudioAssetService {
       moodTags: tags.map(({ tag }) => tag),
       nextOffset: rows.length > parsed.limit ? parsed.offset + assets.length : null,
     };
-  }
-
-  /**
-   * Uploading is a brand mutation, like a visual asset: Free has none, and a
-   * paid plan holds a bounded number of files. Presign refuses a full library
-   * up front so nobody uploads 50MB the finalize would turn away; finalize
-   * counts again under the lock.
-   */
-  async presignUpload(
-    input: PresignAudioUploadInput,
-    scope: BrandActorScope,
-  ): Promise<{ key: string; uploadUrl: string; contentType: string }> {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
-    const parsed = presignAudioUploadSchema.parse(input);
-    if (!this.storage.isR2Configured()) {
-      throw new AudioAssetError(
-        "audio_asset_storage_unavailable",
-        "Audio asset storage is temporarily unavailable",
-      );
-    }
-    const used = await this.requirePrisma().audioAsset.count({ where: { workspaceId: scope.workspaceId, deletedAt: null } });
-    requireWithinPlanLimit(scope.pricingTier, "audioAssets", used);
-
-    const ext = extensionForAudioContentType(parsed.contentType);
-    const key = `${workspaceAudioAssetUploadPrefix(scope.workspaceId)}${randomUUID()}.${ext}`;
-    const uploadUrl = await this.storage.presignSingleUploadUrl({
-      key,
-      contentType: parsed.contentType,
-    });
-    return { key, uploadUrl, contentType: parsed.contentType };
-  }
-
-  async finalizeUpload(
-    userId: string,
-    input: FinalizeAudioUploadInput,
-    scope: BrandActorScope,
-  ): Promise<AudioAssetListRow> {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.profiles", "profile");
-    const parsed = finalizeAudioUploadSchema.parse(input);
-    if (!parsed.key.startsWith(workspaceAudioAssetUploadPrefix(scope.workspaceId))) {
-      throw new AudioAssetError(
-        "audio_asset_key_forbidden",
-        "The audio upload does not belong to this Workspace",
-      );
-    }
-
-    const prisma = this.requirePrisma();
-    const replayWhere = { storageKey: parsed.key, deletedAt: null, workspaceId: scope.workspaceId };
-    const existing = await prisma.audioAsset.findFirst({ where: replayWhere });
-    if (existing) return toListRow(existing);
-    let object;
-    try {
-      object = await this.storage.headObject(parsed.key);
-    } catch (error) {
-      const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } } | null;
-      if (failure?.name === "NotFound" || failure?.name === "NoSuchKey" || failure?.$metadata?.httpStatusCode === 404) {
-        throw new AudioAssetError("audio_asset_object_missing", "The uploaded audio object was not found");
-      }
-      throw new AudioAssetError("audio_asset_storage_unavailable", "Audio asset storage is temporarily unavailable");
-    }
-    if (object.sizeBytes === null || !Number.isSafeInteger(object.sizeBytes) || object.sizeBytes <= 0 || object.sizeBytes > AUDIO_UPLOAD_MAX_BYTES) {
-      throw new AudioAssetError("audio_asset_size_invalid", "The uploaded audio must be between 1 byte and 50MB");
-    }
-    if (parsed.sizeBytes !== undefined && object.sizeBytes !== parsed.sizeBytes) {
-      throw new AudioAssetError("audio_asset_size_mismatch", "The uploaded audio size does not match the declared size");
-    }
-    if (!audioUploadContentTypeSchema.safeParse(object.contentType).success) {
-      throw new AudioAssetError("audio_asset_mime_invalid", "The uploaded object must be MP3, WAV, or M4A audio");
-    }
-    const created = await prisma.$transaction(async (tx) => {
-      // The count and the insert are one decision per Workspace. A replay that
-      // lost the race returns the winner's row before it is counted as new.
-      await lockBrandOwner(tx, "audio-assets", { userId: null, workspaceId: scope.workspaceId });
-      const replay = await tx.audioAsset.findFirst({ where: replayWhere });
-      if (replay) return replay;
-      const used = await tx.audioAsset.count({ where: { workspaceId: scope.workspaceId, deletedAt: null } });
-      requireWithinPlanLimit(scope.pricingTier, "audioAssets", used);
-      return tx.audioAsset.create({
-        data: {
-          kind: parsed.kind,
-          userId,
-          workspaceId: scope.workspaceId,
-          createdByUserId: scope.actorUserId,
-          storageKey: parsed.key,
-          title: parsed.title,
-          durationSec: parsed.durationSec,
-        },
-      });
-    }).catch(async (error) => {
-      if (isUniqueConstraintError(error)) {
-        // A soft-deleted row still owns the key: a replay cannot revive it.
-        const replay = await prisma.audioAsset.findFirst({ where: replayWhere });
-        if (replay) return replay;
-        throw new AudioAssetDuplicateError();
-      }
-      throw error;
-    });
-    return toListRow(created);
   }
 
   /** Persist the Saved/star state for a curated or caller-owned live asset. */
@@ -405,16 +269,6 @@ export class AudioAssetService {
       durationSec: row.durationSec,
       attribution,
     };
-  }
-
-  /**
-   * The library delete for user audio (plan D7): refused while a clip's Music Block or sound effect, or an
-   * unfinished export, names the file; otherwise the row is soft-deleted, its kit memberships go, and the object is
-   * deleted by cleanup 24 hours later. Curated rows are never deleted here. An id that is not a live file of the
-   * Workspace changes nothing. `_ownerUserId` is unused: ownership is the Workspace's.
-   */
-  async deleteUserAsset(_ownerUserId: string, assetId: string, scope: BrandActorScope): Promise<void> {
-    await assetLibraryDeleteService.deleteMedia(scope, { kind: "audio", ids: [assetId] });
   }
 
   /**

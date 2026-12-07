@@ -3,6 +3,7 @@ import {
   hasFeature,
   planCountRequirement,
   planFeatureRequirement,
+  planLimits,
   type PricingTier,
 } from "@narriflow/validators";
 import {
@@ -95,3 +96,18 @@ for (const [state, blocked] of [["reserved", true], ["released", true], ["settle
     expect(view.lengthUpgrade?.tier ?? null).toBe(blocked ? "creator" : null);
   });
 }
+
+// Asset library uploads (fonts, images, video and audio) share one entitlement. What a Free or Creator page offers
+// for them must unlock it, and no page can promise an audio file count: storage is the only media cap.
+for (const tier of ["free", "creator"] as const) {
+  test(`an Asset library upload on ${tier} offers a plan with the upload entitlement`, () => {
+    const requirement = planFeatureRequirement(tier, "brand.customFonts");
+    expect(requirement?.requiredTier).toBe("pro");
+    expect(hasFeature("pro", "brand.customFonts")).toBe(true);
+    expect(planLimits("pro").libraryStorageBytes).toBeGreaterThan(0);
+  });
+}
+
+test("no plan carries an audio file count", () => {
+  for (const tier of ["free", "creator", "pro", "business"] as const) expect(Object.keys(planLimits(tier))).not.toContain("audioAssets");
+});

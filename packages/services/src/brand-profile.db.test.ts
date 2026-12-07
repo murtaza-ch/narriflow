@@ -26,9 +26,12 @@ import { BrandFontService, brandFontService } from "./brand-font.service";
 import { projectService } from "./project.service";
 import { createProductionReviewApprovalGate } from "./review-approval-gate.prisma";
 import { sceneTemplateService } from "./scene-template.service";
-import {
-  visualAssetService,
-} from "./visual-asset.service";
+import { assetLibraryDeleteService } from "./asset-library-delete";
+import type { BrandActorScope } from "./brand-ownership";
+
+/** The brand kit's old visual delete, now the Asset Library's one delete rule over every provenance a kit lists. */
+const deleteVisual = (scope: BrandActorScope, id: string, input: { replacementId?: string } = {}) =>
+  assetLibraryDeleteService.deleteMedia(scope, { kind: "visual", ids: [id], replacementId: input.replacementId ?? null, provenances: ["uploaded", "generated", "extracted_frame"] });
 
 const databaseUrl = process.env.BRAND_PROFILE_TEST_DATABASE_URL;
 const databaseSchema = process.env.BRAND_PROFILE_TEST_DATABASE_SCHEMA;
@@ -514,22 +517,22 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
       },
     });
     await expect(
-      visualAssetService.softDelete(first.scope, original.id, { replacementId: replacement.id }),
-    ).rejects.toMatchObject({ details: { usedIn: "scene template Referenced visual" } });
+      deleteVisual(first.scope, original.id, { replacementId: replacement.id }),
+    ).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { clips: [], sceneTemplates: ["Referenced visual"], exporting: false } });
     await prisma.sceneTemplate.update({
       where: { id: sceneTemplate.id },
       data: { deletedAt: new Date() },
     });
-    await visualAssetService.softDelete(first.scope, original.id, { replacementId: replacement.id });
+    await deleteVisual(first.scope, original.id, { replacementId: replacement.id });
     expect(await prisma.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: profile.id, assetId: replacement.id } } })).not.toBeNull();
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: original.id } })).deletedAt).not.toBeNull();
     // A brand's library only lists an asset: deleting it without a replacement removes it from the library too.
-    await visualAssetService.softDelete(first.scope, replacement.id, {});
+    await deleteVisual(first.scope, replacement.id, {});
     expect(await prisma.brandProfileAsset.findUnique({ where: { profileId_assetId: { profileId: profile.id, assetId: replacement.id } } })).toBeNull();
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: replacement.id } })).deletedAt).not.toBeNull();
   })));
 
-  test("a clip in an expired Project no longer holds a visual asset; one in a live Project still does", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
+  test("a clip holds a visual asset until its Project's purge starts, expired or not", bindServiceTestEnvironment(prismaGlobal.bind(async () => {
     const f = await workspaceFixture("asset-expired-clip");
     const asset = await prisma.visualAsset.create({ data: {
       workspaceId: f.workspace.id, createdByUserId: f.user.id, title: "B-roll", kind: "image",
@@ -545,14 +548,23 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
         viralityScore: 50, hookStrengthScore: 50, emotionalIntensityScore: 50, pacingScore: 50, durationOptimalityScore: 50, tiktokScore: 50, youtubeScore: 50, instagramScore: 50, llmProvider: "test", llmModel: "test",
       } });
     };
-    await clipIn("Expired clip", new Date(Date.now() - 60_000));
+    const titles = async () => {
+      const failure = await deleteVisual(f.scope, asset.id, {}).then(() => null, (error: { code?: string; details?: { clips?: Array<{ title: string }> } }) => error);
+      expect(failure?.code).toBe("asset_library_asset_in_use");
+      return (failure?.details?.clips ?? []).map((clip) => clip.title).sort();
+    };
+    // An expired Project is hidden but intact and can come back: its clip still holds the file.
+    const expired = await clipIn("Expired clip", new Date(Date.now() - 60_000));
     const live = await clipIn("Live clip", null);
-    await expect(visualAssetService.softDelete(f.scope, asset.id, {})).rejects.toMatchObject({ details: { usedIn: "clip Live clip" } });
+    expect(await titles()).toEqual(["Expired clip", "Live clip"]);
     await prisma.clip.delete({ where: { id: live.id } });
+    expect(await titles()).toEqual(["Expired clip"]);
+    // Once its purge has started, the expired Project no longer holds anything.
+    await prisma.project.update({ where: { id: expired.projectId }, data: { purgeStartedAt: new Date() } });
     const scene = await clipIn("Scene clip", null, { sceneBlocks: [{ id: randomUUID(), schemaVersion: 1, anchorSec: 0, durationSec: 2, content: { kind: "image", asset: { kind: "visual_asset", id: asset.id, fingerprint: asset.fingerprint }, fit: "cover", backgroundColor: "#000000" }, motion: { entrance: "none", exit: "none" }, templateSnapshot: null }] });
-    await expect(visualAssetService.softDelete(f.scope, asset.id, {})).rejects.toMatchObject({ details: { usedIn: "clip Scene clip" } });
+    expect(await titles()).toEqual(["Scene clip"]);
     await prisma.clip.delete({ where: { id: scene.id } });
-    await visualAssetService.softDelete(f.scope, asset.id, {});
+    await deleteVisual(f.scope, asset.id, {});
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: asset.id } })).deletedAt).not.toBeNull();
   })));
 
@@ -646,7 +658,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
           },
           motion: { entrance: "fade", exit: "fade" },
         },
-        () => visualAssetService.softDelete(fixture.scope, visual.id, {}),
+        () => deleteVisual(fixture.scope, visual.id, {}),
         "scene_template_asset_invalid",
       );
       expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: visual.id } })).deletedAt).not.toBeNull();
@@ -842,7 +854,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     await expect(brandFontService.softDelete(f.scope, font.id, {})).rejects.toMatchObject({ code: "brand_font_in_use" });
     await brandProfileService.softDelete(f.scope, profile.id, { revision: profile.revision });
     await brandFontService.softDelete(f.scope, font.id, {});
-    await visualAssetService.softDelete(f.scope, asset.id, {});
+    await deleteVisual(f.scope, asset.id, {});
     expect((await prisma.brandFont.findUniqueOrThrow({ where: { id: font.id } })).deletedAt).not.toBeNull();
     expect((await prisma.visualAsset.findUniqueOrThrow({ where: { id: asset.id } })).deletedAt).not.toBeNull();
   })));
@@ -1129,21 +1141,12 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     const bytes = readFileSync(new URL("../../caption-fonts/fonts/Anton-Regular.ttf", import.meta.url));
     const fingerprint = createHash("sha256").update(bytes).digest("hex");
     let unavailable = false;
-    let uploads = 0;
     const service = new BrandFontService({
-      isR2Configured: () => true,
       headObject: async () => { if (unavailable) throw new Error("missing"); return { contentType: "font/ttf", sizeBytes: bytes.length, etag: null, metadata: {} }; },
       presignDownloadUrl: async () => "https://storage.example.test/font.ttf",
-      presignSingleUploadUrl: async () => { uploads++; return "https://storage.example.test/upload"; },
     });
-    const metadata = { contentType: "font/ttf" as const, sizeBytes: bytes.length, licenseConfirmed: true as const };
-    await expect(service.presignUpload({ ...f.scope, pricingTier: "free" }, metadata)).rejects.toMatchObject({ code: "plan_feature_required" });
-    await expect(service.presignUpload({ ...f.scope, role: "viewer" }, metadata)).rejects.toMatchObject({ code: "brand_forbidden" });
-    expect(uploads).toBe(0);
-    const presigned = await service.presignUpload(f.scope, metadata);
-    expect(presigned.key).toStartWith(`brand-fonts/${f.user.id}/`);
-    const input = { ...metadata, key: presigned.key, fingerprint };
-    await expect(service.finalizeUpload(other.scope, input)).rejects.toMatchObject({ code: "brand_font_key_forbidden" });
+    // Uploading is the Asset Library's (an Asset Upload); this contract starts from a published font row.
+    const presigned = { key: `brand-fonts/${f.user.id}/${randomUUID()}.ttf` };
     const font = await prisma.brandFont.create({ data: { ...resolveBrandOwner(f.scope), licenseConfirmedByUserId: f.user.id,
       family: "Anton", style: "Regular", weight: 400, format: "ttf", storageKey: presigned.key, sizeBytes: BigInt(bytes.length), fingerprint,
       licenseConfirmedAt: new Date(), face: { name: "Anton", file: "", assName: "Anton Regular", weight: 400, style: "normal", ascent: 1.404296875, descent: 0.3291015625, capHeight: 0.859375 } } });

@@ -5,7 +5,6 @@ const brandFontIntegrityFailureCatalog = {
   brand_font_collection_unsupported: "unprocessable",
   brand_font_fingerprint_mismatch: "unprocessable",
   brand_font_format_mismatch: "unprocessable",
-  brand_font_key_forbidden: "forbidden",
 	brand_font_in_use: "conflict",
   brand_font_malformed: "unprocessable",
   brand_font_mime_mismatch: "unprocessable",
@@ -14,7 +13,6 @@ const brandFontIntegrityFailureCatalog = {
   brand_font_object_missing: "missing",
   brand_font_replacement_invalid: "unprocessable",
   brand_font_size_mismatch: "unprocessable",
-	brand_font_storage_unavailable: "unavailable",
   scene_brand_font_invalid: "unprocessable",
   scene_brand_font_profile_invalid: "unprocessable",
 } as const satisfies ExpectedDomainFailureCatalog<string>;

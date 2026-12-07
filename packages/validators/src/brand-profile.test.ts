@@ -7,13 +7,11 @@ import {
   brandProfileSnapshotSchema,
   brandVisualIdentitySchema,
   presignBrandLogoSchema,
-  brandFontUploadSchema,
   brandProfileCreateSchema,
   brandProfileMembershipSchema,
   brandProfileProjectApplicationSchema,
   brandProfileUpdateSchema,
   visualAssetFinalizeSchema,
-  visualAssetUploadSchema,
 } from "./brand-profile";
 import { DEFAULT_LAYOUT_PREFERENCES } from "./scene-layout";
 
@@ -47,9 +45,8 @@ describe("Brand Profile contracts", () => {
     expect(brandProfileUpdateSchema.parse({ revision: 4, approvalRule: "approval_required" }).approvalRule).toBe("approval_required");
   });
 
-  test("accepts supported visual uploads and rejects SVG", () => {
-    expect(visualAssetUploadSchema.parse({ contentType: "video/quicktime", sizeBytes: 2048 }).contentType).toBe("video/quicktime");
-    expect(() => visualAssetUploadSchema.parse({ contentType: "image/svg+xml", sizeBytes: 2048 })).toThrow();
+  test("a visual validation request carries a supported type and the fingerprint", () => {
+    expect(() => visualAssetFinalizeSchema.parse({ key: "k", contentType: "image/svg+xml", sizeBytes: 2048, fingerprint, title: "Logo" })).toThrow();
     expect(visualAssetFinalizeSchema.parse({
       key: "workspaces/4d119c8d-acde-4d95-82a4-0e61210e61db/visual-assets/logo.webp",
       contentType: "image/webp",
@@ -68,7 +65,7 @@ describe("Brand Profile contracts", () => {
   });
 
   test("requires font licensing and supports bounded font formats", () => {
-    expect(() => brandFontUploadSchema.parse({ contentType: "font/ttf", sizeBytes: 1024, licenseConfirmed: false })).toThrow();
+    expect(() => brandFontFinalizeSchema.parse({ key: "k", contentType: "font/ttf", sizeBytes: 1024, fingerprint, licenseConfirmed: false })).toThrow();
     expect(brandFontFinalizeSchema.parse({
       key: "workspaces/4d119c8d-acde-4d95-82a4-0e61210e61db/brand-fonts/display.woff2",
       contentType: "font/woff2",

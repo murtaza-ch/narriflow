@@ -7,7 +7,6 @@ import {
   ASSET_LIBRARY_SVG_MAX_BYTES,
   checkoutRequestSchema,
   contentGenerationRequirement,
-  planCountRequirement,
   creditDebitSeconds,
   creditsForSourceSeconds,
   sourceExceedsLimit,
@@ -147,6 +146,10 @@ describe("pricing tiers", () => {
     expect(brand.rows.find((row) => row.label === "Custom fonts")!.values).toEqual({ free: false, creator: false, pro: "3", business: "20" });
     expect(brand.rows.find((row) => row.label === "Asset library storage")!.values).toEqual({ free: false, creator: false, pro: "100 GB", business: "250 GB" });
     expect(brand.rows.some((row) => row.label === "Logo, image and video uploads")).toBe(false);
+    // Storage is the only media cap: no row counts audio files.
+    const labels = planComparison().flatMap((group) => group.rows.map((row) => row.label));
+    expect(labels.filter((label) => /audio/i.test(label))).toEqual([]);
+    expect(labels.filter((label) => label === "Asset library storage" || label === "Custom fonts")).toEqual(["Asset library storage", "Custom fonts"]);
   });
 
   test("library storage refuses past the limit and offers the cheapest tier that holds the total", () => {
@@ -330,17 +333,15 @@ describe("planUpgradeHighlight", () => {
 });
 
 describe("audio uploads and the monthly content allowance", () => {
-  test("Free has neither, and every paid limit grows with the plan", () => {
-    expect(planLimits("free")).toMatchObject({ audioAssets: 0, contentGenerationsPerMonth: 0 });
+  test("Free has no content allowance, and every paid allowance grows with the plan", () => {
+    expect(planLimits("free")).toMatchObject({ contentGenerationsPerMonth: 0 });
     const tiers = ["creator", "pro", "business"] as const;
-    expect(tiers.map((tier) => planLimits(tier).audioAssets)).toEqual([10, 30, 100]);
     expect(tiers.map((tier) => planLimits(tier).contentGenerationsPerMonth)).toEqual([30, 90, 180]);
   });
 
-  test("a full audio library offers the cheapest plan with more room", () => {
-    expect(planCountRequirement("creator", "audioAssets", 10)).toMatchObject({ code: "plan_limit_reached", requiredTier: "pro", max: 10 });
-    expect(planCountRequirement("free", "audioAssets", 0)).toMatchObject({ code: "plan_feature_required", requiredTier: "creator" });
-    expect(planCountRequirement("creator", "audioAssets", 9)).toBeNull();
+  test("uploaded audio has no count limit of its own: it is the Asset Library's, behind the upload entitlement", () => {
+    for (const tier of PRICING_TIER_ORDER) expect(planLimits(tier)).not.toHaveProperty("audioAssets");
+    expect(PRICING_TIER_ORDER.map((tier) => hasFeature(tier, "brand.customFonts"))).toEqual([false, false, true, true]);
   });
 
   test("the content allowance refuses only once every call is used", () => {

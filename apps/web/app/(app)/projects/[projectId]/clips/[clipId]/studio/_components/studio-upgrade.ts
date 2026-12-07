@@ -21,7 +21,10 @@ export interface StudioUpgradePrompts {
   motionGraphics: UpgradePrompt | null;
   scenes: UpgradePrompt | null;
   censoring: UpgradePrompt | null;
-  /** Adding your own uploads (images, video, fonts); what is already in a clip keeps showing and exporting. */
+  /**
+   * Adding Asset library files (images, video, audio, fonts). The highlight is the catalog's Asset library line. What a
+   * clip already uses keeps showing and exporting as far as the plan's other gates allow (Scenes need `brand.scenes`).
+   */
   uploads: UpgradePrompt | null;
 }
 

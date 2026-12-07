@@ -1,13 +1,8 @@
 import { BrandFontIntegrityError, BrandFontReferenceError, assertSceneBrandFontReferences, } from "./brand-font-contract";
 export { BrandFontIntegrityError, BrandFontReferenceError, assertSceneBrandFontReferences, type ParsedBrandFont } from "./brand-font-contract";
-import { randomUUID } from "node:crypto";
 import type { BrandFont, Prisma } from "@prisma/client";
 import {
-  brandFontFinalizeSchema,
-  brandFontUploadSchema,
   reusableAssetSoftDeleteSchema,
-  type BrandFontFinalizeInput,
-  type BrandFontUploadInput,
   type ReusableAssetSoftDeleteInput,
   type CaptionFontFace,
   type SceneBlock,
@@ -16,30 +11,17 @@ import {
   assertBrandManageAllowed,
   assertBrandMutationAllowedWithAnalytics,
   assertBrandUploadsAllowed,
-  brandOwnerStoragePrefix,
   brandOwnerWhere,
   lockBrandOwner,
   resolveBrandOwner,
   type BrandActorScope,
 } from "./brand-ownership";
 import { assertKitsEditable, markKitsEdited } from "./brand-kit-eligibility";
-import {
-  headObject,
-  isR2Configured,
-  presignDownloadUrl,
-  presignSingleUploadUrl,
-} from "./r2-storage";
+import { headObject, presignDownloadUrl } from "./r2-storage";
 import { validatedFontFaceSchema } from "@narriflow/validators/native-validation";
-import { getNativeValidationService } from "./native-validation-runtime";
 import { withSerializableTransaction } from "./serializable-transaction";
 import { requirePrisma } from "./require-prisma";
 import { ExpectedDomainFailureError } from "./expected-domain-failure";
-
-function formatForContentType(contentType: string): "ttf" | "otf" | "woff2" {
-  if (contentType === "font/woff2") return "woff2";
-  if (contentType === "font/otf") return "otf";
-  return "ttf";
-}
 
 function toRow(font: BrandFont, accessUrl: string | null, replayed = false, face: CaptionFontFace | null = null) {
   return {
@@ -112,7 +94,7 @@ async function templateFontUsage(
 
 export class BrandFontService {
   private requirePrisma = requirePrisma;
-  constructor(private readonly storage = { headObject, presignDownloadUrl, presignSingleUploadUrl, isR2Configured }) {}
+  constructor(private readonly storage = { headObject, presignDownloadUrl }) {}
 
   /**
    * A font as pickers and documents read it. `verifyObject` adds a `HEAD` before signing: retained references, bounded
@@ -146,26 +128,6 @@ export class BrandFontService {
       ...brandOwnerWhere(scope), id: reference.id, fingerprint: reference.fingerprint, deletedAt: null,
     }, select: { id: true, face: true } });
     if (!font || !validatedFontFaceSchema.safeParse(font.face).success) throw new BrandFontIntegrityError("brand_font_not_found");
-  }
-
-  async presignUpload(scope: BrandActorScope, input: BrandFontUploadInput) {
-    await assertBrandMutationAllowedWithAnalytics(scope, "brand.customFonts", "font");
-    const parsed = brandFontUploadSchema.parse(input);
-    if (!this.storage.isR2Configured()) {
-      throw new BrandFontIntegrityError("brand_font_storage_unavailable");
-    }
-    const format = formatForContentType(parsed.contentType);
-    const key = `${brandOwnerStoragePrefix(scope, "brand-fonts")}${randomUUID()}.${format}`;
-    return { key, contentType: parsed.contentType, uploadUrl: await this.storage.presignSingleUploadUrl({ key, contentType: parsed.contentType }) };
-  }
-
-  async finalizeUpload(scope: BrandActorScope, input: BrandFontFinalizeInput) {
-    // The upload entitlement is checked by native validation after it resolves a replay, so a retry of an
-    // accepted upload answers with its job even after a downgrade.
-    assertBrandManageAllowed(scope);
-    const parsed = brandFontFinalizeSchema.parse(input);
-    if (!parsed.key.startsWith(brandOwnerStoragePrefix(scope, "brand-fonts"))) throw new BrandFontIntegrityError("brand_font_key_forbidden");
-    return getNativeValidationService().admit(scope, { kind: "font", ...parsed });
   }
 
   async list(scope: BrandActorScope) {

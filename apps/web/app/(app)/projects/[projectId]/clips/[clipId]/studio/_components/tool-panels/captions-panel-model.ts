@@ -27,7 +27,6 @@ import {
 import type { CompositionCaptionVisualLayer } from "@narriflow/composition-plan";
 import { captionSceneCapabilities, sceneLocked } from "@narriflow/caption-scene";
 import type { UpgradePrompt } from "@/app/(app)/_components/upgrade";
-import type { BrandFontChoice } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { type BrowserRequestFailure, upgradePromptFromFailure } from "@/lib/authenticated-request-browser";
 import type { CaptionEmphasisChange } from "../studio-shell";
 
@@ -424,15 +423,6 @@ export function captionFontRowValue(preset: CaptionPreset, row: CaptionFontRow):
 export type CaptionFontChoice =
   | { readonly kind: "face"; readonly face: CaptionFontName }
   | { readonly kind: "upload"; readonly upload: NonNullable<CaptionPreset["fontAsset"]> };
-
-/**
- * The brand uploads a font row offers: none when the row takes no uploads or the plan has no custom fonts (`requirement` is the
- * upgrade notice), and only fonts that can start a new selection (not deleted, with a file and a measured face).
- */
-export function captionFontUploads(library: { readonly fonts: readonly BrandFontChoice[]; readonly requirement: string | null }, brand: boolean): BrandFontChoice[] {
-  if (!brand || library.requirement) return [];
-  return library.fonts.filter((font) => font.insertable !== false && font.accessUrl !== null && font.face !== null);
-}
 
 /** The preset patch for a font choice: the style's own face is stored as unset; an upload replaces a Scene Style's chosen face. */
 export function captionFontPatch(preset: Pick<CaptionPreset, "scene">, row: CaptionFontRow, choice: CaptionFontChoice): Partial<CaptionPreset> {

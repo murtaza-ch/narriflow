@@ -18,7 +18,7 @@ import { toaster } from "@narriflow/ui/components/toaster";
 import { useOpenAfterMount } from "@narriflow/ui/components/use-open-after-mount";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { useUpgrade, type UpgradePrompt } from "../../_components/upgrade";
-import { pickableAssets } from "@/lib/brand-uploads";
+import { isUploadedAsset, pickableAssets } from "@/lib/brand-uploads";
 import type { UploadLock } from "../_components/upload-lock";
 import { isKitLockedFailure, useBrandApi, useIntent } from "../_components/brand-api";
 import { SWATCH_RING, type BrandColors } from "../_components/brand-kit-ui";
@@ -397,7 +397,7 @@ export class SceneChoiceClock {
  * Deleting refuses while a clip or a scene uses the file, and says where.
  */
 function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: SceneMediaKind; context: SceneDialogContext; selectedId: string | null; onPick: (asset: SceneAsset) => void; onRemoved: (id: string) => void }) {
-  const { mutations, invalidate } = useBrandApi();
+  const { mutations, libraryMutations, invalidate } = useBrandApi();
   const { confirm, dialog } = useConfirm();
   const [problem, setProblem] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -482,7 +482,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
     setProblem(null);
     setDeleting(asset.id);
     try {
-      await mutations.deleteVisualAsset(asset.id);
+      await libraryMutations.deleteMedia({ id: asset.id, kind: "visual" });
       onRemoved(asset.id);
       await invalidate();
     } catch (error) {
@@ -596,23 +596,26 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
                   </Flex>
                 ) : null}
               </chakra.button>
-              <IconButton
-                size="2xs"
-                variant="subtle"
-                aria-label={`Delete ${asset.title}`}
-                position="absolute"
-                top="1"
-                right="1"
-                loading={deleting === asset.id}
-                disabled={deleting !== null}
-                opacity={{ base: 1, md: 0 }}
-                _groupHover={{ opacity: 1 }}
-                _focusVisible={{ opacity: 1 }}
-                transition="opacity 120ms ease"
-                onClick={() => void remove(asset)}
-              >
-                <Trash2 size={12} />
-              </IconButton>
+              {/* Deleting is the Asset Library's delete, which deletes uploads; a generated image is discarded with its generation. */}
+              {isUploadedAsset(asset) ? (
+                <IconButton
+                  size="2xs"
+                  variant="subtle"
+                  aria-label={`Delete ${asset.title}`}
+                  position="absolute"
+                  top="1"
+                  right="1"
+                  loading={deleting === asset.id}
+                  disabled={deleting !== null}
+                  opacity={{ base: 1, md: 0 }}
+                  _groupHover={{ opacity: 1 }}
+                  _focusVisible={{ opacity: 1 }}
+                  transition="opacity 120ms ease"
+                  onClick={() => void remove(asset)}
+                >
+                  <Trash2 size={12} />
+                </IconButton>
+              ) : null}
             </Box>
           );
         })}

@@ -19,7 +19,7 @@ const { mediaContent, textContent } = await import("../_components/scene-media")
 type EditorProps = Parameters<typeof SceneEditor>[0];
 
 const colors = { primaryColor: "#FFFFFF", secondaryColor: "#111522", accentColor: "#2438E8" };
-const image = { id: "11111111-1111-4111-8111-111111111111", title: "Sting", kind: "image", fingerprint: "a".repeat(64), accessUrl: "https://assets.test/sting.png", durationSec: null, missing: false };
+const image = { id: "11111111-1111-4111-8111-111111111111", title: "Sting", kind: "image", fingerprint: "a".repeat(64), accessUrl: "https://assets.test/sting.png", durationSec: null, missing: false, provenance: "uploaded" };
 const video = { id: "22222222-2222-4222-8222-222222222222", title: "Reel", kind: "video", fingerprint: "b".repeat(64), accessUrl: "https://assets.test/reel.mp4", durationSec: 8, missing: false };
 
 function context(overrides: Partial<EditorProps["context"]> = {}): EditorProps["context"] {
@@ -66,6 +66,17 @@ describe("the scene editor", () => {
     expect(html).not.toContain('aria-label="Use Reel"');
     expect(html).not.toContain("Card text");
     expect(html).toContain('src="https://assets.test/sting.png"');
+  });
+
+  test("only an upload offers Delete (the Asset Library's delete); a generated image is discarded with its generation", () => {
+    const generated = { ...image, id: "44444444-4444-4444-8444-444444444444", title: "AI frame", provenance: "generated" };
+    const html = render({
+      draft: { name: "Intro", role: "intro", durationSec: 3, makeDefault: true, kind: "image", text: textContent(colors, null), media: null },
+      context: context({ assets: [image, generated] }),
+    });
+    expect(html).toContain('aria-label="Use AI frame"');
+    expect(html).toContain('aria-label="Delete Sting"');
+    expect(html).not.toContain('aria-label="Delete AI frame"');
   });
 
   describe("on a plan without the upload entitlement", () => {

@@ -102,23 +102,15 @@ function stubs(): Stubs {
     fonts: {
       list: mock(async () => []),
       resolveReferences: mock(async () => []),
-      presignUpload: mock(async () => ({ key: "k", uploadUrl: "https://upload.test/k" })),
-      finalizeUpload: mock(async () => ({ id: "font" })),
       softDelete: mock(async () => undefined),
     },
     visualAssets: {
       list: mock(async () => []),
-      presignUpload: mock(async () => ({ key: "k", uploadUrl: "https://upload.test/k" })),
-      finalizeUpload: mock(async () => ({ id: "asset" })),
-      softDelete: mock(async () => undefined),
     },
     audioAssets: {
       listAssets: mock(async () => ({ assets: [], moodTags: [], nextOffset: null })),
-      presignUpload: mock(async () => ({ key: "k", uploadUrl: "https://upload.test/k", contentType: "audio/mpeg" })),
-      finalizeUpload: mock(async () => ({ id: "audio" })),
       getPlaybackSource: mock(async () => null),
       setFavorite: mock(async () => ({ id: "audio", favorited: true })),
-      deleteUserAsset: mock(async () => undefined),
     },
     generatedMedia: {
       list: mock(async () => []),
@@ -214,8 +206,6 @@ describe("brand route registration", () => {
     expect(entries["POST /brand-templates"]?.capability).toBe("brand.manage");
     expect(entries["POST /brand-templates/:id/set-default"]?.capability).toBe("workspace.manage");
     expect(entries["GET /brand-fonts"]?.capability).toBe("content.view");
-    expect(entries["POST /brand-fonts/presign-upload"]?.rate).toMatchObject({ prefix: "brand-font-presign", limit: 30 });
-    expect(entries["POST /visual-assets/presign-upload"]?.rate).toMatchObject({ prefix: "visual-asset-presign", limit: 30 });
     expect(entries["POST /projects/:projectId/generated-media/jobs"]).toMatchObject({
       capability: "content.edit",
       rate: { prefix: "generated-image-create", limit: 10 },
@@ -223,13 +213,53 @@ describe("brand route registration", () => {
   });
 });
 
-test("font and visual uploads return pending acceptance and status reads remain workspace scoped", async () => {
+/** The upload and delete paths the Asset Library replaced (plan section 4, "Removed"). */
+const REMOVED_ROUTES = [
+  ["POST", "/visual-assets/presign-upload"],
+  ["POST", "/visual-assets"],
+  ["DELETE", `/visual-assets/${TEMPLATE_ID}`],
+  ["POST", "/brand-fonts/presign-upload"],
+  ["POST", "/brand-fonts"],
+  ["POST", "/audio-assets/presign-upload"],
+  ["POST", "/audio-assets"],
+  ["DELETE", `/audio-assets/${AUDIO_ID}`],
+] as const;
+
+describe("the old upload paths are gone", () => {
+  test("no admission entry remains for them", () => {
+    const declared = Object.keys(brandAdmission);
+    for (const route of ["POST /visual-assets/presign-upload", "POST /visual-assets", "DELETE /visual-assets/:id", "POST /brand-fonts/presign-upload", "POST /brand-fonts", "POST /audio-assets/presign-upload", "POST /audio-assets", "DELETE /audio-assets/:id"]) {
+      expect(declared).not.toContain(route);
+    }
+  });
+
+  test("each answers 404 from the router, never a redirect or a server error", async () => {
+    const { services, request } = harness();
+    for (const [method, path] of REMOVED_ROUTES) {
+      const response = await request(path, { method, json: method === "POST" ? { contentType: "image/png", sizeBytes: 1 } : undefined, redirect: "manual" });
+      expect([method, path, response.status]).toEqual([method, path, 404]);
+      expect(response.headers.get("location")).toBeNull();
+    }
+    for (const group of Object.values(services)) {
+      for (const method of Object.values(group)) expect(method).not.toHaveBeenCalled();
+    }
+  });
+
+  test("the routes that stay still answer", async () => {
+    const { services, request } = harness();
+    expect((await request("/visual-assets")).status).toBe(200);
+    expect((await request("/brand-fonts")).status).toBe(200);
+    expect((await request(`/brand-fonts/${TEMPLATE_ID}`, { method: "DELETE", json: {} })).status).toBe(200);
+    expect(services.fonts!.softDelete).toHaveBeenCalledWith(expect.anything(), TEMPLATE_ID, {});
+    expect((await request("/audio-assets?kind=sfx")).status).toBe(200);
+    expect((await request(`/audio-assets/${AUDIO_ID}/favorite`, { method: "PUT" })).status).toBe(200);
+    expect((await request(`/audio-assets/${AUDIO_ID}/favorite`, { method: "DELETE" })).status).toBe(200);
+  });
+});
+
+test("validation status reads remain workspace scoped", async () => {
   const validationStatus = mock(async () => ({ jobId: JOB_ID, kind: "font" as const, status: "pending" as const, result: null, errorCode: null, replayed: false }));
-  const { services, request } = harness({ validationStatus });
-  const pending = { jobId: JOB_ID, kind: "font", status: "pending", result: null, errorCode: null, replayed: false };
-  services.fonts!.finalizeUpload!.mockResolvedValue(pending);
-  const accepted = await request("/brand-fonts", { method: "POST", json: { key: "brand-fonts/owner/input.ttf", contentType: "font/ttf", sizeBytes: 100, fingerprint: "a".repeat(64), licenseConfirmed: true } });
-  expect(accepted.status).toBe(202); expect(await accepted.json()).toMatchObject({ status: "pending", jobId: JOB_ID });
+  const { request } = harness({ validationStatus });
   const read = await request(`/asset-validations/${JOB_ID}`);
   expect(read.status).toBe(200); expect(read.headers.get("Cache-Control")).toBe("no-store");
   expect(validationStatus).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE_ID, actorUserId: "actor-user" }), JOB_ID);
@@ -341,13 +371,6 @@ describe("literal paths and input", () => {
       "workspaceId",
       "workspaceOwnerUserId",
     ]);
-  });
-
-  test("an asset delete without a body replaces nothing", async () => {
-    const { services, request } = harness();
-    const response = await request(`/visual-assets/${TEMPLATE_ID}`, { method: "DELETE" });
-    expect(response.status).toBe(200);
-    expect(services.visualAssets!.softDelete).toHaveBeenCalledWith(expect.anything(), TEMPLATE_ID, {});
   });
 
   test("making a music track the default is one call for managers, returning the profile", async () => {

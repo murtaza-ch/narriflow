@@ -69,8 +69,6 @@ export interface PlanLimits {
   libraryStorageBytes: number;
   /** Live uploaded fonts in the brand owner's Asset Library. Every plan sets a number; `null` would mean no cap. */
   brandFonts: number | null;
-  /** Live uploaded Music/SFX files in the Workspace. Curated library tracks are free. */
-  audioAssets: number;
   /** Usable connected social destinations in the Workspace. */
   socialDestinations: number;
   /** Active Autopilot rules (RSS and Zoom combined). */
@@ -172,7 +170,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       brandTemplates: 0,
       libraryStorageBytes: 0,
       brandFonts: 0,
-      audioAssets: 0,
       socialDestinations: 0,
       autopilotRules: 0,
       generatedImages: { period: "lifetime", count: 1, concurrency: 1 },
@@ -196,7 +193,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       brandTemplates: 3,
       libraryStorageBytes: 0,
       brandFonts: 0,
-      audioAssets: 10,
       socialDestinations: 3,
       autopilotRules: 0,
       generatedImages: { period: "month", count: 10, concurrency: 2 },
@@ -220,7 +216,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       brandTemplates: 10,
       libraryStorageBytes: 100 * GIB,
       brandFonts: 3,
-      audioAssets: 30,
       socialDestinations: 6,
       autopilotRules: 3,
       generatedImages: { period: "month", count: 30, concurrency: 4 },
@@ -244,7 +239,6 @@ export const PLAN_CATALOG: Readonly<Record<PricingTier, PlanDefinition>> = {
       brandTemplates: 30,
       libraryStorageBytes: 250 * GIB,
       brandFonts: 20,
-      audioAssets: 100,
       socialDestinations: 20,
       autopilotRules: 10,
       generatedImages: { period: "month", count: 60, concurrency: 4 },
@@ -376,15 +370,13 @@ export type PlanCountLimit =
   | "brandProfiles"
   | "brandTemplates"
   | "socialDestinations"
-  | "autopilotRules"
-  | "audioAssets";
+  | "autopilotRules";
 
 const PLAN_COUNT_LIMIT_LABELS: Readonly<Record<PlanCountLimit, string>> = {
   brandProfiles: "Brand Profiles",
   brandTemplates: "custom Brand Templates",
   socialDestinations: "connected social accounts",
   autopilotRules: "active Autopilot rules",
-  audioAssets: "uploaded audio files",
 };
 
 const PLAN_COUNT_LIMIT_NOUNS: Readonly<Record<PlanCountLimit, string>> = {
@@ -392,7 +384,6 @@ const PLAN_COUNT_LIMIT_NOUNS: Readonly<Record<PlanCountLimit, string>> = {
   brandTemplates: "custom Brand Template",
   socialDestinations: "connected social account",
   autopilotRules: "active Autopilot rule",
-  audioAssets: "uploaded audio file",
 };
 
 /** Lowercase words of four or more letters, for matching a feature to its catalog line. */
@@ -745,7 +736,6 @@ export function planComparison(): PlanComparisonGroup[] {
           values: perTier((plan) => (plan.limits.libraryStorageBytes > 0 ? formatLibraryStorage(plan.limits.libraryStorageBytes) : false)),
         },
         { label: "Custom fonts", values: perTier((plan) => (plan.limits.brandFonts === null ? "Unlimited" : countOrNo(plan.limits.brandFonts))) },
-        { label: "Uploaded audio files", values: perTier((plan) => countOrNo(plan.limits.audioAssets)) },
         { label: "Approval rules, default intros/outros", values: feature("brand.governance") },
       ],
     },

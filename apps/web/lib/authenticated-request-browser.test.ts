@@ -203,13 +203,13 @@ describe("upgradePromptFromFailure", () => {
     expect(upgradePromptFromFailure({ ...failure, details: { ...failure.details, currentTier: "business", requiredTier: null } })).toBeNull();
   });
 
-  test("offers the next tier for a full audio library and a spent monthly content allowance", () => {
+  test("offers the next tier for a spent monthly content allowance; a limit the catalog no longer has offers nothing", () => {
     expect(
       upgradePromptFromFailure({
         error: "plan_limit_reached",
         details: { currentTier: "creator", requiredTier: "pro", limit: "audioAssets", used: 10, max: 10 },
       }),
-    ).toMatchObject({ tier: "pro", highlight: "Up to 30 uploaded audio files" });
+    ).toBeNull();
     expect(
       upgradePromptFromFailure({
         error: "plan_limit_reached",

@@ -39,7 +39,9 @@ describe("Studio upgrade prompts", () => {
     const locked = studioUpgradePrompts("creator", null, { requiredTier: "pro" }).uploads;
     expect(locked?.tier).toBe("pro");
     expect(locked?.headline).toBe("Upgrade to add your own uploads");
-    expect(locked?.highlight).toBeTruthy();
+    // The catalog's Asset library line, so the prompt names storage and fonts, never an audio file count.
+    expect(locked?.highlight).toBe("Asset library: 100 GB and 3 custom fonts");
+    expect(studioUpgradePrompts("pro", null, { requiredTier: "business" }).uploads?.highlight).toBe("Asset library: 250 GB and 20 custom fonts");
     expect(studioUpgradePrompts("pro", null, null).uploads).toBeNull();
     expect(studioUpgradePrompts("creator", null).uploads).toBeNull();
   });

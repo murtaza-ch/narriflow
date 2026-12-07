@@ -149,6 +149,45 @@ describe("brand mutations", () => {
     expect(calls[0]!.headers["idempotency-key"]).toBe("k");
   });
 
+  test("a confirmed font delete reads the Asset Library and every font list again; a refused one changes nothing", async () => {
+    const queryClient = new QueryClient();
+    const other: WorkspaceScope = { userId: "user-1", workspaceId: "workspace-2" };
+    const seed = (target: WorkspaceScope, domain: Parameters<typeof scopedKey>[1], resource: string) =>
+      queryClient.setQueryData(scopedKey(target, domain, resource) as unknown[], { seeded: true });
+    const stale = (target: WorkspaceScope, domain: Parameters<typeof scopedKey>[1], resource: string) =>
+      queryClient.getQueryState(scopedKey(target, domain, resource) as unknown[])?.isInvalidated;
+    const seedAll = () => {
+      seed(scope, "asset-library", "summary");
+      seed(scope, "brand", "fonts");
+      seed(scope, "brand", "kit");
+      seed(other, "asset-library", "summary");
+    };
+    seedAll();
+    const refused = recording(() => {
+      throw new Error("in use");
+    });
+    await expect(brandMutations(refused.api).deleteFont(ID, {}, queryClient)).rejects.toThrow();
+    expect(stale(scope, "asset-library", "summary")).toBe(false);
+    expect(stale(scope, "brand", "fonts")).toBe(false);
+
+    const { api, calls } = recording();
+    await brandMutations(api).deleteFont(ID, { replacementId: ID }, queryClient);
+    expect(calls.map((call) => `${call.method} ${new URL(call.url).pathname}`)).toEqual([`DELETE /api/brand-fonts/${ID}`]);
+    expect(calls[0]!.body).toEqual({ replacementId: ID });
+    expect(stale(scope, "asset-library", "summary")).toBe(true);
+    expect(stale(scope, "brand", "fonts")).toBe(true);
+    expect(stale(scope, "brand", "kit")).toBe(true);
+    expect(stale(other, "asset-library", "summary")).toBe(false);
+  });
+
+  test("the old upload and delete commands are gone", () => {
+    const { api } = recording();
+    const names = Object.keys(brandMutations(api));
+    for (const removed of ["presignVisualUpload", "finalizeVisualUpload", "deleteVisualAsset", "presignFontUpload", "finalizeFontUpload", "presignAudioUpload", "finalizeAudioUpload", "deleteAudio"]) {
+      expect(names).not.toContain(removed);
+    }
+  });
+
   test("a revision-guarded edit carries no idempotency key", async () => {
     const { api, calls } = recording();
     await brandMutations(api).updateProfile(ID, { revision: 2, name: "New" });

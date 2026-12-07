@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { PlanChangeQuote, WorkspaceBillingView } from "@narriflow/validators";
-import { canChangePaidPlan, planChangeQuotePresentation, stripeInvoicePaymentUrl } from "./billing-plan-change";
+import { canChangePaidPlan, planChangeNeedsLibraryFigures, planChangeQuotePresentation, stripeInvoicePaymentUrl } from "./billing-plan-change";
+
+const GIB = 1024 ** 3;
 
 const quote: PlanChangeQuote = {
   id: "018f5f6a-4c31-7c75-9a4f-8f74f977bc12",
@@ -33,7 +35,7 @@ describe("plan change review", () => {
   test("a move to a lower paid plan says projects are kept and which accounts can publish", () => {
     const lower = { ...quote, tier: "creator" as const, kind: "scheduled" as const, amountDue: 0 };
     expect(planChangeQuotePresentation(lower, null, "pro").body).toBe(
-      "Your plan changes to Creator on Oct 27, 2026 UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. Brand kits over the new plan's count are locked for editing; you can still use or delete them. Uploaded fonts, logos and media stay in clips that use them but can't be added to new ones. Only your 3 oldest connected accounts can publish. No payment is collected today.",
+      "Your plan changes to Creator on Oct 27, 2026 UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit. Brand kits over the new plan's count are locked for editing; you can still use or delete them. Your Asset library becomes read-only. Your files are kept and clips that already use them keep working. Only your 3 oldest connected accounts can publish. No payment is collected today.",
     );
     // The same tier on another interval is not a lower plan.
     expect(planChangeQuotePresentation({ ...quote, kind: "scheduled", amountDue: 0 }, null, "pro").body).not.toContain("projects are kept");
@@ -42,11 +44,64 @@ describe("plan change review", () => {
   test("the brand sentences appear only for what the move takes away", () => {
     const scheduled = { ...quote, kind: "scheduled" as const, amountDue: 0 };
     // Business to Pro: 10 kits become 2 (locked), but Pro keeps uploads.
-    const toPro = planChangeQuotePresentation({ ...scheduled, tier: "pro" }, null, "business").body;
+    const toPro = planChangeQuotePresentation({ ...scheduled, tier: "pro" }, null, "business", { usedBytes: 0, fonts: 0 }).body;
     expect(toPro).toContain("Brand kits over the new plan's count are locked for editing");
-    expect(toPro).not.toContain("Uploaded fonts");
-    // Pro to Creator drops uploads as well as a kit.
-    expect(planChangeQuotePresentation({ ...scheduled, tier: "creator" }, null, "pro").body).toContain("Uploaded fonts, logos and media stay in clips");
+    expect(toPro).not.toContain("read-only");
+    // Pro to Creator drops uploads as well as a kit; Business to Creator too.
+    expect(planChangeQuotePresentation({ ...scheduled, tier: "creator" }, null, "pro").body).toContain("Your Asset library becomes read-only. Your files are kept and clips that already use them keep working.");
+    expect(planChangeQuotePresentation({ ...scheduled, tier: "creator" }, null, "business").body).toContain("Your Asset library becomes read-only.");
+    // Nothing anywhere promises every clip an export.
+    for (const tier of ["creator", "pro"] as const) {
+      expect(planChangeQuotePresentation({ ...scheduled, tier }, null, "business").body).not.toMatch(/still export/i);
+    }
+  });
+
+  describe("Business to Pro names what the Asset library holds over Pro's caps", () => {
+    const toPro = (library: { usedBytes: number; fonts: number } | null) =>
+      planChangeQuotePresentation({ ...quote, kind: "scheduled", amountDue: 0 }, null, "business", library).body;
+
+    test("only Business to Pro needs the library's figures", () => {
+      expect(planChangeNeedsLibraryFigures("business", "pro")).toBe(true);
+      expect(planChangeNeedsLibraryFigures("business", "creator")).toBe(false);
+      expect(planChangeNeedsLibraryFigures("pro", "creator")).toBe(false);
+      expect(planChangeNeedsLibraryFigures("pro", "business")).toBe(false);
+      expect(planChangeNeedsLibraryFigures("creator", "pro")).toBe(false);
+    });
+
+    test("over the storage cap: the figure and the cap", () => {
+      const body = toPro({ usedBytes: 180 * GIB, fonts: 2 });
+      expect(body).toContain("Your Asset library holds 180 GB. Pro includes 100 GB, so you can't add files until you are under it.");
+      expect(body).not.toContain("fonts. Pro includes");
+    });
+
+    test("over the font cap: the count and the cap", () => {
+      const body = toPro({ usedBytes: 12 * GIB, fonts: 7 });
+      expect(body).toContain("You have 7 fonts. Pro includes 3, so you can't add fonts until you are under it.");
+      expect(body).not.toContain("Your Asset library holds");
+    });
+
+    test("over both: both lines, storage first", () => {
+      const body = toPro({ usedBytes: 101 * GIB, fonts: 4 });
+      expect(body.indexOf("Your Asset library holds 101 GB.")).toBeGreaterThan(-1);
+      expect(body.indexOf("You have 4 fonts.")).toBeGreaterThan(body.indexOf("Your Asset library holds"));
+    });
+
+    test("within both caps, exactly at them: no library line", () => {
+      const body = toPro({ usedBytes: 100 * GIB, fonts: 3 });
+      expect(body).not.toContain("Asset library");
+      expect(body).not.toContain("fonts");
+    });
+
+    test("when the summary could not be read: the generic line, without figures", () => {
+      const body = toPro(null);
+      expect(body).toContain(
+        "Pro includes 100 GB of Asset library storage and 3 fonts. Your files are kept. With more than 100 GB in your library, you can't add files until you are under it. With more than 3 fonts, you can't add fonts until you are under it.",
+      );
+      // Over the font cap blocks fonts only: the fallback never says extra fonts stop file uploads.
+      expect(body).not.toContain("If your library holds more");
+      expect(body).not.toContain("Your Asset library holds");
+      expect(body).not.toContain("You have");
+    });
   });
 
   test("a change covered by unused time asks for nothing today", () => {

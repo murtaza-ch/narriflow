@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CAPTION_PRESETS, CAPTION_SCENE_NAMES, DEFAULT_CAPTION_PRESET, applyCaptionPresetLook, captionFontFace, getCaptionPresetById, type CaptionPreset } from "@narriflow/validators";
-import type { BrandFontChoice } from "@/app/(app)/brand-kit/_components/brand-fonts";
+import { CAPTION_PRESETS, CAPTION_SCENE_NAMES, DEFAULT_CAPTION_PRESET, applyCaptionPresetLook, getCaptionPresetById, type CaptionPreset } from "@narriflow/validators";
 import { captionSceneCapabilities } from "@narriflow/caption-scene";
 import {
   captionColourValue,
@@ -11,7 +10,6 @@ import {
   captionElementPatch,
   captionElementShown,
   captionFontPatch,
-  captionFontUploads,
   captionFontRowValue,
   captionLookName,
   captionLookReset,
@@ -326,36 +324,5 @@ describe("Effects: off and on again is no look change (no Reset)", () => {
   test("the classic outline colour sits in Colors, so its effect row has no swatch; a Dynamic Style's has one", () => {
     expect(captionEffectSwatch(captionCustomizeLayout(picked("bold-pop")), "outlineColor")).toBe(false);
     expect(captionEffectSwatch(captionCustomizeLayout(picked("headline")), "outlineColor")).toBe(true);
-  });
-});
-
-describe("Brand fonts in the font menu (plan gating)", () => {
-  const font: BrandFontChoice = {
-    id: "10000000-0000-4000-8000-000000000003",
-    family: "My uploaded font",
-    style: "Regular",
-    weight: 400,
-    fingerprint: "a".repeat(64),
-    accessUrl: "https://storage.example.test/font.ttf",
-    face: captionFontFace("Anton"),
-  };
-
-  test("paid users can pick an available uploaded face", () => {
-    expect(captionFontUploads({ fonts: [font], requirement: null }, true)).toEqual([font]);
-  });
-
-  test("Free users get no selectable upload (the menu shows the upgrade notice instead)", () => {
-    expect(captionFontUploads({ fonts: [font], requirement: "Custom fonts need the Creator plan." }, true)).toEqual([]);
-  });
-
-  test("deleted and missing fonts stay out of new selections", () => {
-    const deleted = { ...font, insertable: false };
-    const fileGone = { ...font, id: "10000000-0000-4000-8000-000000000004", accessUrl: null };
-    const unmeasured = { ...font, id: "10000000-0000-4000-8000-000000000005", face: null };
-    expect(captionFontUploads({ fonts: [deleted, fileGone, unmeasured, font], requirement: null }, true)).toEqual([font]);
-  });
-
-  test("a row that takes no uploads (a hero face) offers none", () => {
-    expect(captionFontUploads({ fonts: [font], requirement: null }, false)).toEqual([]);
   });
 });

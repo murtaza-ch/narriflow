@@ -4,8 +4,60 @@ import {
   PLAN_CATALOG,
   PRICING_TIER_ORDER,
   type PlanChangeQuote,
+  type PricingTier,
   type WorkspaceBillingView,
 } from "@narriflow/validators";
+import { formatStorage, formatStorageLimit } from "./asset-library/format";
+
+/** Leaving Pro or Business for Creator or Free (plan 5.6). Other gates (Scenes) still apply, so no clip is promised an export. */
+export const ASSET_LIBRARY_READ_ONLY = "Your Asset library becomes read-only. Your files are kept and clips that already use them keep working.";
+
+/** What the Workspace's Asset Library holds now, from its summary: live bytes and live fonts. */
+export interface LibraryHoldings {
+  usedBytes: number;
+  fonts: number;
+}
+
+/**
+ * True when a move from `current` to `target` keeps the Asset Library but lowers its storage or font cap (Business to
+ * Pro), so the warning names the library's own figures. The caller reads the summary only then.
+ */
+export function planChangeNeedsLibraryFigures(current: PricingTier, target: PricingTier): boolean {
+  if (!hasFeature(target, "brand.customFonts")) return false;
+  const from = PLAN_CATALOG[current].limits;
+  const to = PLAN_CATALOG[target].limits;
+  const fewerFonts = to.brandFonts !== null && (from.brandFonts === null || to.brandFonts < from.brandFonts);
+  return to.libraryStorageBytes < from.libraryStorageBytes || fewerFonts;
+}
+
+/**
+ * What a lower plan does to the Asset Library (plan 5.6). Losing the upload entitlement makes it read-only; a smaller
+ * cap names what is over it, from `library`. When the summary could not be read (`null`), the cap is stated without
+ * figures. A plan change never deletes a file.
+ */
+function libraryConsequences(current: PricingTier, target: PricingTier, library: LibraryHoldings | null): string {
+  if (hasFeature(current, "brand.customFonts") && !hasFeature(target, "brand.customFonts")) {
+    return ` ${ASSET_LIBRARY_READ_ONLY}`;
+  }
+  if (!planChangeNeedsLibraryFigures(current, target)) return "";
+  const { name, limits } = PLAN_CATALOG[target];
+  const storage = formatStorageLimit(limits.libraryStorageBytes);
+  const fontCap = limits.brandFonts;
+  if (!library) {
+    // Storage and fonts are separate caps: over the font cap still lets media in, so each is stated on its own.
+    const fontCapText = fontCap === null ? "" : `${fontCap} ${fontCap === 1 ? "font" : "fonts"}`;
+    const fonts = fontCap === null ? "" : ` and ${fontCapText}`;
+    const fontLine = fontCap === null ? "" : ` With more than ${fontCapText}, you can't add fonts until you are under it.`;
+    return ` ${name} includes ${storage} of Asset library storage${fonts}. Your files are kept. With more than ${storage} in your library, you can't add files until you are under it.${fontLine}`;
+  }
+  const overStorage = library.usedBytes > limits.libraryStorageBytes
+    ? ` Your Asset library holds ${formatStorage(library.usedBytes)}. ${name} includes ${storage}, so you can't add files until you are under it.`
+    : "";
+  const overFonts = fontCap !== null && library.fonts > fontCap
+    ? ` You have ${library.fonts} fonts. ${name} includes ${fontCap}, so you can't add fonts until you are under it.`
+    : "";
+  return `${overStorage}${overFonts}`;
+}
 
 export function canChangePaidPlan(input: {
   view: WorkspaceBillingView;
@@ -32,6 +84,8 @@ export function planChangeQuotePresentation(
   quote: PlanChangeQuote,
   scheduled?: { tier: WorkspaceBillingView["plan"]; effectiveAt: string | null } | null,
   currentPlan?: WorkspaceBillingView["plan"],
+  /** The Asset Library's holdings when `planChangeNeedsLibraryFigures`; `null` when that read failed. */
+  library: LibraryHoldings | null = null,
 ) {
   const name = PLAN_CATALOG[quote.tier].name;
   const replaces = scheduled
@@ -42,16 +96,15 @@ export function planChangeQuotePresentation(
     PRICING_TIER_ORDER.indexOf(quote.tier) < PRICING_TIER_ORDER.indexOf(currentPlan);
   if (quote.kind === "scheduled" && lowerPaidPlan) {
     const publishing = PLAN_CATALOG[quote.tier].limits.socialDestinations;
-    // Only what the move actually takes away: kits over the new count lock for editing, and uploads stop being addable.
+    // Only what the move actually takes away: kits over the new count lock for editing, and the Asset Library becomes
+    // read-only or holds more than the new cap.
     const kitsLocked = PLAN_CATALOG[quote.tier].limits.brandProfiles < PLAN_CATALOG[currentPlan].limits.brandProfiles
       ? " Brand kits over the new plan's count are locked for editing; you can still use or delete them."
       : "";
-    const uploadsStopped = hasFeature(currentPlan, "brand.customFonts") && !hasFeature(quote.tier, "brand.customFonts")
-      ? " Uploaded fonts, logos and media stay in clips that use them but can't be added to new ones."
-      : "";
+    const libraryLines = libraryConsequences(currentPlan, quote.tier, library);
     return {
       title: `Switch to ${name}`,
-      body: `Your plan changes to ${name} on ${formatBillingChangeDate(quote.effectiveAt)} UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit.${kitsLocked}${uploadsStopped} ${publishing === 1 ? "Only your oldest connected account can publish." : `Only your ${publishing} oldest connected accounts can publish.`} No payment is collected today.${replaces}`,
+      body: `Your plan changes to ${name} on ${formatBillingChangeDate(quote.effectiveAt)} UTC. Your projects are kept. Anything over the new plan's limits stays, but you can't add more until you're under the limit.${kitsLocked}${libraryLines} ${publishing === 1 ? "Only your oldest connected account can publish." : `Only your ${publishing} oldest connected accounts can publish.`} No payment is collected today.${replaces}`,
       action: "Schedule plan change",
       due: formatUsdCents(0),
     };

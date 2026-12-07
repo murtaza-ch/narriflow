@@ -1,6 +1,7 @@
 "use client";
 
 import { CONNECTION_FAILURE_MESSAGE, describeApiFailure, type WorkspaceScope } from "@narriflow/api-client";
+import { assetLibraryQueries } from "@narriflow/api-client/asset-library";
 import {
   type BillingStateData,
   billingKeys,
@@ -23,6 +24,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useApiRuntime, useWorkspaceScope } from "@/app/_components/api-provider";
 import { billingViewChangesEntitlements } from "@/lib/billing-view-model";
+import { readLibraryHoldings } from "@/lib/library-holdings";
 import { useWorkspaceBootstrap } from "../../_components/usage";
 import { StatTile } from "../_components/settings-ui";
 import { BillingPlans, type BillingPlansApi } from "./billing-plans";
@@ -68,6 +70,7 @@ function BillingContent({ scope }: { scope: WorkspaceScope }) {
             : { retryAfterSeconds: state.retryAfterSeconds }),
         };
       },
+      readLibraryHoldings: () => readLibraryHoldings(queryClient, assetLibraryQueries({ transport: runtime.transport, scope }).summary()),
     }),
     [runtime.transport, scope, queryClient],
   );

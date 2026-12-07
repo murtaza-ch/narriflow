@@ -208,8 +208,19 @@ describe("billingViewChangesEntitlements", () => {
 describe("cancel consequences", () => {
   test("names the end date and the project deadline for a healthy paid plan", () => {
     expect(cancelConsequences(base)).toBe(
-      "Your Pro plan stays active until Sep 28, 2026 UTC. After that your workspace moves to Free. Projects from this plan stay until Oct 26, 2026 UTC, then expire. Your brand kits, fonts, audio and connected accounts are kept. The Free plan can't edit or apply brand kits, so they stay locked, and features it doesn't include stop working, until you subscribe again. Posts scheduled after Sep 28, 2026 UTC won't be sent. Subscribe again before Oct 26, 2026 UTC to keep these projects.",
+      "Your Pro plan stays active until Sep 28, 2026 UTC. After that your workspace moves to Free. Projects from this plan stay until Oct 26, 2026 UTC, then expire. Your brand kits and connected accounts are kept. Your Asset library becomes read-only. Your files are kept and clips that already use them keep working. The Free plan can't edit or apply brand kits, so they stay locked, and features it doesn't include stop working, until you subscribe again. Posts scheduled after Sep 28, 2026 UTC won't be sent. Subscribe again before Oct 26, 2026 UTC to keep these projects.",
     );
+  });
+
+  test("a plan without the Asset Library keeps its files and gets no read-only line; nothing promises every clip exports", () => {
+    const creator = cancelConsequences({ ...base, plan: "creator" })!;
+    expect(creator).toContain("Your brand kits, Asset library files and connected accounts are kept.");
+    expect(creator).not.toContain("read-only");
+    for (const note of [creator, cancelConsequences(base)!, cancelConsequences({ ...base, plan: "business" })!]) {
+      expect(note).not.toMatch(/still export/i);
+      // The Free plan's lost features (Scenes among them) follow the library line, so they qualify it.
+      expect(note.indexOf("features it doesn't include stop working")).toBeGreaterThan(note.indexOf("are kept"));
+    }
   });
 
   test("says nothing when the plan is Free, already ending, in trial or unhealthy", () => {

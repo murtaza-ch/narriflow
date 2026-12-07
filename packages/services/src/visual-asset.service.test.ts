@@ -2,7 +2,6 @@ import { describe, expect, spyOn, test } from "bun:test";
 import type { BrandActorScope } from "./brand-ownership";
 import { assetLibraryDeleteService } from "./asset-library-delete";
 import { emptyWorld, fakeDatabase, visualRow, type FakeWorld } from "./asset-library-delete-test-support";
-import * as nativeValidationRuntime from "./native-validation-runtime";
 import {
   assertMotionGraphicImageAssetReferences,
   assertVisualBrollAssetReferences,
@@ -34,7 +33,7 @@ function routed(build: (world: FakeWorld) => void = () => {}) {
     inputs.push(input);
     return env.service.deleteMedia(actor, input);
   });
-  return { ...env, inputs, restore: () => spy.mockRestore(), service: new VisualAssetService() };
+  return { ...env, deletes: env.service, inputs, restore: () => spy.mockRestore(), service: new VisualAssetService() };
 }
 
 const GENERATED = "5c4d3e2f-1a0b-4978-8a6b-f1e2d3c4b5a6";
@@ -43,20 +42,9 @@ const fingerprint = "a".repeat(64);
 const graphicUsing = (id: string) => ({ motionGraphics: [{ id: "g1", templateId: "big-number-classic", startSec: 0, endSec: 2, images: { logo: { kind: "visual_asset", id, fingerprint } } }] });
 
 describe("deleting a library asset runs the one library rule", () => {
-  test("softDelete deletes any provenance the kit lists, with the library lock, scan and 24-hour grace", async () => {
-    const env = routed();
-    try {
-      await env.service.softDelete(scope, ASSET, {});
-      expect(env.inputs).toEqual([{ kind: "visual", ids: [ASSET], replacementId: null, provenances: ["uploaded", "generated", "extracted_frame"] }]);
-      expect(env.labels()).toEqual(["BEGIN", "library lock", "lock rows", "scan clips", "scan templates", "scan exports", "scan kits", "remove memberships", "mark deleted", "admit cleanup", "COMMIT"]);
-      expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).not.toBeNull();
-      expect(env.obligations).toHaveLength(2);
-      // The kit lists generated images too, and its delete has always removed them.
-      await env.service.softDelete(scope, GENERATED, {});
-      expect(env.world.visual.find((row) => row.id === GENERATED)!.deletedAt).not.toBeNull();
-    } finally {
-      env.restore();
-    }
+  test("the visual service has no upload or delete path of its own: uploads and deletes are the Asset Library's", () => {
+    const service = new VisualAssetService() as unknown as Record<string, unknown>;
+    for (const removed of ["presignUpload", "finalizeUpload", "softDelete"]) expect(service[removed]).toBeUndefined();
   });
 
   test("softDeleteGenerated gets the same rule: a generated image used by a Motion Graphic slot is refused", async () => {
@@ -83,10 +71,9 @@ describe("deleting a library asset runs the one library rule", () => {
     }
   });
 
-  test("a viewer is refused by both, before any transaction", async () => {
+  test("a viewer is refused before any transaction", async () => {
     const env = routed();
     try {
-      await expect(env.service.softDelete({ ...scope, role: "viewer" }, ASSET, {})).rejects.toMatchObject({ code: "brand_forbidden" });
       await expect(env.service.softDeleteGenerated({ ...scope, role: "viewer" }, GENERATED, {})).rejects.toMatchObject({ code: "brand_forbidden" });
       expect(env.transactions).toEqual([]);
     } finally {
@@ -97,7 +84,7 @@ describe("deleting a library asset runs the one library rule", () => {
   test("a replacement moves the memberships after the library lock and the owner lock", async () => {
     const env = routed();
     try {
-      await env.service.softDelete(scope, ASSET, { replacementId: REPLACEMENT });
+      await env.deletes.deleteMedia(scope, { kind: "visual", ids: [ASSET], replacementId: REPLACEMENT });
       expect(env.labels().slice(0, 4)).toEqual(["BEGIN", "library lock", "owner lock", "lock rows"]);
       expect(env.labels()).toContain("mark edited");
       expect(env.world.assetMemberships).toEqual([{ id: "m1", profileId: "p1", assetId: REPLACEMENT }]);
@@ -116,7 +103,7 @@ describe("deleting a library asset runs the one library rule", () => {
       );
     });
     try {
-      await expect(env.service.softDelete({ ...scope, pricingTier: "pro", isPersonalWorkspace: true }, ASSET, { replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "brand_kit_locked" });
+      await expect(env.deletes.deleteMedia({ ...scope, pricingTier: "pro", isPersonalWorkspace: true }, { kind: "visual", ids: [ASSET], replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "brand_kit_locked" });
       expect(env.labels()).not.toContain("move membership");
       expect(env.labels()).not.toContain("mark deleted");
       expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).toBeNull();
@@ -129,9 +116,9 @@ describe("deleting a library asset runs the one library rule", () => {
     const env = routed();
     try {
       const creator = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
-      await expect(env.service.softDelete(creator, ASSET, { replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
+      await expect(env.deletes.deleteMedia(creator, { kind: "visual", ids: [ASSET], replacementId: REPLACEMENT })).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
       expect(env.labels()).not.toContain("move membership");
-      await env.service.softDelete(creator, ASSET, {});
+      await env.deletes.deleteMedia(creator, { kind: "visual", ids: [ASSET] });
       expect(env.world.visual.find((row) => row.id === ASSET)!.deletedAt).not.toBeNull();
       expect(env.labels()).not.toContain("mark edited");
     } finally {
@@ -143,7 +130,6 @@ describe("deleting a library asset runs the one library rule", () => {
 describe("uploaded images and video need the upload entitlement", () => {
   const creator: BrandActorScope = { ...scope, pricingTier: "creator", isPersonalWorkspace: true };
   const pro: BrandActorScope = { ...scope, pricingTier: "pro", isPersonalWorkspace: true };
-  const upload = { contentType: "image/png" as const, sizeBytes: 1024 };
 
   function withAssets(rows: Array<{ id: string; provenance: string }>) {
     const queries: unknown[] = [];
@@ -154,27 +140,6 @@ describe("uploaded images and video need the upload entitlement", () => {
     } } }) });
     return { service, queries };
   }
-
-  // The finalize does not gate itself: native validation checks the entitlement after it resolves a replay (native-validation.test.ts).
-  test("the presign is refused on a plan without uploads, before storage", async () => {
-    const service = new VisualAssetService({ presign: async () => "https://upload.test", head: async () => null, accessUrl: async () => "" });
-    await expect(service.presignUpload(creator, upload)).rejects.toMatchObject({ code: "plan_feature_required", details: { feature: "brand.customFonts" } });
-    await expect(service.presignUpload({ ...creator, pricingTier: "free" }, upload)).rejects.toMatchObject({ code: "plan_feature_required" });
-  });
-
-  test("the finalize leaves the entitlement to native validation, which checks it after replay, so a retry survives a downgrade", async () => {
-    const admitted: string[] = [];
-    const runtime = spyOn(nativeValidationRuntime, "getNativeValidationService").mockReturnValue({ admit: async (_scope: unknown, input: { kind: string }) => { admitted.push(input.kind); return { replayed: true }; } } as never);
-    try {
-      const service = new VisualAssetService({ presign: async () => "https://upload.test", head: async () => null, accessUrl: async () => "" });
-      const key = `visual-assets/${scope.workspaceOwnerUserId}/a.png`;
-      await expect(service.finalizeUpload(creator, { key, ...upload, fingerprint: "a".repeat(64), title: "Hero", provenance: "uploaded" })).resolves.toEqual({ replayed: true });
-      expect(admitted).toEqual(["visual"]);
-      await expect(service.finalizeUpload({ ...creator, role: "viewer" }, { key, ...upload, fingerprint: "a".repeat(64), title: "Hero", provenance: "uploaded" })).rejects.toMatchObject({ code: "brand_forbidden" });
-    } finally {
-      runtime.mockRestore();
-    }
-  });
 
   test("selecting an uploaded asset is refused on a plan without uploads; a generated one, and a plan with uploads, pass", async () => {
     const { service, queries } = withAssets([{ id: ASSET, provenance: "uploaded" }, { id: REPLACEMENT, provenance: "generated" }]);
@@ -308,7 +273,6 @@ describe("Studio reads: the active list and the retained references", () => {
     const signed: string[] = [];
     const heads: string[] = [];
     const visual = new VisualAssetService({
-      presign: async () => "",
       head: async (key) => { heads.push(key); return { contentType: null, sizeBytes: 1 }; },
       accessUrl: async (key) => { signed.push(key); return `https://r2.test/${key}`; },
     });
@@ -341,7 +305,7 @@ describe("Studio reads: the active list and the retained references", () => {
   });
 
   test("a retained file whose object is gone is missing, with no thumbnail", async () => {
-    const gone = new VisualAssetService({ presign: async () => "", head: async () => null, accessUrl: async (key) => `https://r2.test/${key}` });
+    const gone = new VisualAssetService({ head: async () => null, accessUrl: async (key) => `https://r2.test/${key}` });
     Object.assign(gone as unknown as Record<string, unknown>, { requirePrisma: () => ({ visualAsset: { findMany: async () => [record(UPLOAD)] } }) });
     const [row] = await gone.resolveMotionGraphicImageReferences(scope, [{ images: { logo: { kind: "visual_asset", id: UPLOAD, fingerprint } } }]);
     expect(row).toMatchObject({ accessUrl: null, thumbnailUrl: null, missing: true, insertable: true });

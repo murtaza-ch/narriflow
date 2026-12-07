@@ -1,9 +1,6 @@
 import { isApiError } from "@narriflow/api-client";
-import type { BrandMutations } from "@narriflow/api-client/brand";
 import {
   SYSTEM_SCENE_FONT_FAMILIES,
-  visualAssetContentTypeSchema,
-  visualAssetUploadSchema,
   type SceneTemplateDefinition,
   type SceneTemplateRole,
 } from "@narriflow/validators";
@@ -16,29 +13,10 @@ type SceneContent = SceneTemplateDefinition["content"];
 
 export const SCENE_ROLE_LABEL: Record<SceneTemplateRole, string> = { intro: "Intro", inline: "Inline", outro: "Outro" };
 
-/** What a scene of each kind may upload: the visual asset types the validator admits, split by kind. */
-export const SCENE_MEDIA_TYPES: Record<SceneMediaKind, readonly string[]> = {
-  image: ["image/png", "image/jpeg", "image/webp"],
-  video: ["video/mp4", "video/quicktime"],
-};
-export const SCENE_MEDIA_ACCEPT: Record<SceneMediaKind, string> = {
-  image: ".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp",
-  video: ".mp4,.mov,video/mp4,video/quicktime",
-};
-const MAX_UPLOAD_BYTES = visualAssetUploadSchema.shape.sizeBytes.maxValue ?? 2 * 1024 ** 3;
-const MAX_UPLOAD_GB = Math.round(MAX_UPLOAD_BYTES / 1024 ** 3);
-
 /** Text, image and colour scenes last 1–30 s; a video plays at most its selected range. */
 export const SCENE_DURATION = { min: 1, max: 30 } as const;
 /** The longest part of a video a scene plays, so a long upload still makes a short intro. */
 export const VIDEO_SCENE_MAX_SEC = 30;
-
-/** Why this file can't become an image or video scene; null when it can. */
-export function sceneUploadProblem(file: { type: string; size: number }, kind: SceneMediaKind): string | null {
-  if (!SCENE_MEDIA_TYPES[kind].includes(file.type)) return kind === "image" ? "Choose a PNG, JPEG or WebP image." : "Choose an MP4 or MOV video.";
-  if (!visualAssetUploadSchema.safeParse({ contentType: file.type, sizeBytes: file.size }).success) return `This file is over ${MAX_UPLOAD_GB} GB.`;
-  return null;
-}
 
 /** The shortest video a scene can play: the definition's minimum length. */
 const VIDEO_SCENE_MIN_SEC = 0.1;
@@ -281,52 +259,4 @@ export function sceneFailureMessage(error: unknown, fallback = "Please try again
 export function reportSceneFailure(error: unknown, title: string, onLocked: () => void, fallback?: string) {
   if (isKitLockedFailure(error)) notifyBrandFailure(error, title, onLocked);
   else toaster.create({ type: "error", title, description: sceneFailureMessage(error, fallback) });
-}
-
-async function sha256(file: Blob): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-type ValidationJob = Awaited<ReturnType<BrandMutations["finalizeVisualUpload"]>>;
-
-/** Uploads a file straight to storage and opens its validation job. Errors carry user-facing copy. */
-export async function uploadSceneMedia(file: File, kind: SceneMediaKind, mutations: Pick<BrandMutations, "presignVisualUpload" | "finalizeVisualUpload">): Promise<ValidationJob> {
-  const problem = sceneUploadProblem(file, kind);
-  if (problem) throw new Error(problem);
-  const contentType = visualAssetContentTypeSchema.parse(file.type);
-  const fingerprint = await sha256(file);
-  const presigned = await mutations.presignVisualUpload({ contentType, sizeBytes: file.size });
-  const uploaded = await fetch(presigned.uploadUrl, { method: "PUT", headers: { "Content-Type": presigned.contentType }, body: file });
-  if (!uploaded.ok) throw new Error("The file could not be uploaded. Try again.");
-  const title = (file.name.replace(/\.[^.]+$/, "").trim() || (kind === "image" ? "Image" : "Video")).slice(0, 120);
-  return mutations.finalizeVisualUpload({ key: presigned.key, contentType, sizeBytes: file.size, fingerprint, title, provenance: "uploaded" });
-}
-
-/** How long the picker waits for a validation before saying it's still running. */
-const VALIDATION_WAIT_MS = 5 * 60_000;
-const VALIDATION_POLL_MS = 1_500;
-
-/**
- * Waits for an upload's validation and returns the validated asset (its id
- * and fingerprint). Only a validated asset can join a scene.
- */
-export async function awaitValidatedAsset(
-  job: ValidationJob,
-  read: (jobId: string) => Promise<ValidationJob>,
-  { signal, sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now }: { signal?: AbortSignal; sleep?: (ms: number) => Promise<unknown>; now?: () => number } = {},
-): Promise<{ assetId: string; fingerprint: string }> {
-  const until = now() + VALIDATION_WAIT_MS;
-  let current = job;
-  while (current.status === "pending") {
-    if (now() >= until) throw new Error("The file is still being checked. Reopen this in a few minutes to use it.");
-    await sleep(VALIDATION_POLL_MS);
-    if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
-    current = await read(current.jobId);
-  }
-  const result = current.result as { assetId?: unknown; fingerprint?: unknown } | null;
-  if (current.status !== "ready" || typeof result?.assetId !== "string" || typeof result.fingerprint !== "string") {
-    throw new Error("This file couldn't be read as an image or video. Choose another file.");
-  }
-  return { assetId: result.assetId, fingerprint: result.fingerprint };
 }

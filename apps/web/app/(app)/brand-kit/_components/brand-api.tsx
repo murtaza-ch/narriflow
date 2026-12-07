@@ -1,7 +1,7 @@
 "use client";
 
 import { describeApiFailure, isApiErrorCode, type Intent, type WorkspaceScope } from "@narriflow/api-client";
-import type { AssetLibraryQueries } from "@narriflow/api-client/asset-library";
+import type { AssetLibraryMutations, AssetLibraryQueries } from "@narriflow/api-client/asset-library";
 import type { BrandLookView, BrandMutations, BrandProfileView, BrandQueries } from "@narriflow/api-client/brand";
 import { Stack, Text } from "@chakra-ui/react";
 import { Button } from "@narriflow/ui/components/button";
@@ -22,6 +22,8 @@ export interface BrandApiValue {
   mutations: BrandMutations;
   /** The Asset Library's reads, for the pickers that list the Workspace's own files. */
   library: AssetLibraryQueries;
+  /** The Asset Library's commands: deleting an uploaded file from a picker is the library's delete. */
+  libraryMutations: AssetLibraryMutations;
   queryClient: QueryClient;
   /** Marks every Brand Kit read (and the aggregates that show brand data) stale after a confirmed change. */
   invalidate: () => Promise<void>;

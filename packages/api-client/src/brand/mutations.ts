@@ -1,4 +1,6 @@
+import type { QueryClient } from "@tanstack/query-core";
 import { parseResponse, type InferRequestType } from "hono/client";
+import { invalidateAssetLibrary } from "../asset-library/mutations";
 import { type BrandApi, brandClientFor } from "./queries";
 import type { BrandClient } from "./client";
 
@@ -134,40 +136,23 @@ export function brandMutations(api: BrandApi) {
         ),
       ),
 
-    // --- Visual assets and fonts (direct-to-storage uploads) -----------
-    presignVisualUpload: (input: JsonOf<BrandClient["visual-assets"]["presign-upload"]["$post"]>) =>
-      parseResponse(client()["visual-assets"]["presign-upload"].$post({ json: input })),
-
-    finalizeVisualUpload: (input: JsonOf<BrandClient["visual-assets"]["$post"]>) =>
-      parseResponse(client()["visual-assets"].$post({ json: input })),
-
-    deleteVisualAsset: (assetId: string, input: JsonOf<BrandClient["visual-assets"][":id"]["$delete"]> = {}) =>
-      parseResponse(client()["visual-assets"][":id"].$delete({ param: { id: assetId }, json: input })),
-
-    presignFontUpload: (input: JsonOf<BrandClient["brand-fonts"]["presign-upload"]["$post"]>) =>
-      parseResponse(client()["brand-fonts"]["presign-upload"].$post({ json: input })),
-
-    finalizeFontUpload: (input: JsonOf<BrandClient["brand-fonts"]["$post"]>) =>
-      parseResponse(client()["brand-fonts"].$post({ json: input })),
-
-    deleteFont: (fontId: string, input: JsonOf<BrandClient["brand-fonts"][":id"]["$delete"]> = {}) =>
-      parseResponse(client()["brand-fonts"][":id"].$delete({ param: { id: fontId }, json: input })),
+    // --- Fonts: uploads, and media uploads and deletes, go through the Asset Library ---
+    /**
+     * Deletes a library font, moving its kit uses to `replacementId` when given. Once confirmed, the Asset Library
+     * summary and every font list of the Workspace are read again.
+     */
+    deleteFont: async (fontId: string, input: JsonOf<BrandClient["brand-fonts"][":id"]["$delete"]>, queryClient: QueryClient) => {
+      const deleted = await parseResponse(client()["brand-fonts"][":id"].$delete({ param: { id: fontId }, json: input }));
+      await invalidateAssetLibrary(queryClient, api.scope, { fonts: true });
+      return deleted;
+    },
 
     // --- Music/SFX -----------------------------------------------------
-    presignAudioUpload: (input: JsonOf<BrandClient["audio-assets"]["presign-upload"]["$post"]>) =>
-      parseResponse(client()["audio-assets"]["presign-upload"].$post({ json: input })),
-
-    finalizeAudioUpload: (input: JsonOf<BrandClient["audio-assets"]["$post"]>) =>
-      parseResponse(client()["audio-assets"].$post({ json: input })),
-
     favoriteAudio: (assetId: string) =>
       parseResponse(client()["audio-assets"][":id"].favorite.$put({ param: { id: assetId } })),
 
     unfavoriteAudio: (assetId: string) =>
       parseResponse(client()["audio-assets"][":id"].favorite.$delete({ param: { id: assetId } })),
-
-    deleteAudio: (assetId: string) =>
-      parseResponse(client()["audio-assets"][":id"].$delete({ param: { id: assetId } })),
 
     // --- Generated media -----------------------------------------------
     /** Acceptance is the job's own `idempotencyKey` in the body; the same key replays the same job. */
