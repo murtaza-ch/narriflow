@@ -546,6 +546,34 @@ describe("starting", () => {
     expect(openMenu()).toBeNull();
     expect(upgrades).toEqual([pro]);
   });
+
+  test("a release outside the window after the press was refused leaves no listener to swallow the next click", async () => {
+    studio.upgradePrompts = { uploads: pro, scenes: null };
+    await mount([mediaRow(1, "image")]);
+    await act(async () => {
+      tile("photo-1.png")!.dispatchEvent(pointer("pointerdown", 10, 10));
+      browser.dispatchEvent(pointer("pointermove", 30, 30));
+    });
+    expect(upgrades).toEqual([pro]);
+    // The button was released out of sight; the next press and click (anywhere) must go through.
+    await act(async () => browser.dispatchEvent(pointer("pointermove", 40, 40, { buttons: 0 })));
+    const click = new browser.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as MouseEvent;
+    await act(async () => {
+      browser.dispatchEvent(pointer("pointerup", 40, 40));
+      browser.document.body.dispatchEvent(click as unknown as Event);
+    });
+    expect(click.defaultPrevented).toBe(false);
+  });
+
+  test("a move with no button while the press is still waiting starts no drag", async () => {
+    await mount([mediaRow(1, "image")]);
+    await act(async () => {
+      tile("photo-1.png")!.dispatchEvent(pointer("pointerdown", 10, 10));
+      browser.dispatchEvent(pointer("pointermove", 12, 12, { buttons: 0 }));
+      browser.dispatchEvent(pointer("pointermove", 80, 80, { buttons: 0 }));
+    });
+    expectClean();
+  });
 });
 
 describe("dropping a visual tile", () => {

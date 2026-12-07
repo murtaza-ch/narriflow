@@ -41,12 +41,14 @@ test("typing a search asks the library once, after typing pauses", async () => {
   type BrandApiValue = import("./brand-api").BrandApiValue;
 
   const requested: Array<string | null> = [];
+  const scopes: Array<string | undefined> = [];
   const api = {
     queries: {
-      audioAssets: (filters: { kind: string; search?: string; offset?: number }) => ({
+      audioAssets: (filters: { kind: string; search?: string; offset?: number; scope?: string }) => ({
         queryKey: ["brand", "audio-assets", filters],
         queryFn: async () => {
           requested.push(filters.search ?? null);
+          scopes.push(filters.scope);
           return { assets: [], nextOffset: null };
         },
       }),
@@ -78,6 +80,8 @@ test("typing a search asks the library once, after typing pauses", async () => {
   expect(shown).toBe("");
   await act(async () => Bun.sleep(AUDIO_SEARCH_DEBOUNCE_MS + 50));
   expect(requested).toEqual([null, "rock"]);
+  // The picker lists the curated library only, so Load more never pages through the Workspace's uploads.
+  expect(scopes).toEqual(["curated", "curated"]);
   expect(shown).toBe("rock");
   await act(async () => root.unmount());
   queryClient.clear();

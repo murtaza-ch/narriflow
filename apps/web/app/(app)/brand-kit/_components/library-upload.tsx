@@ -46,7 +46,8 @@ export function useLibraryUpload(
   onReady: (asset: UploadedAsset, event: ReadyEvent, isCurrent: () => boolean) => void,
 ): LibraryUpload {
   const uploads = useAssetUploads();
-  const [taskId, setTaskId] = useState<string | null>(null);
+  // The task is tied to the target generation it started in, so a slot that moved to another target shows no file.
+  const [task, setTask] = useState<{ id: string; generation: number } | null>(null);
   const live = useRef({ mounted: false, target, generation: 0, onReady, pending: new Map<string, number>() });
   // Every change of target starts a new generation, so a round trip back to an earlier target is not the same one.
   if (live.current.target !== target) {
@@ -75,13 +76,14 @@ export function useLibraryUpload(
     };
   }, [subscribe]);
 
+  const taskId = task && task.generation === live.current.generation ? task.id : null;
   const item = taskId ? (uploads.uploads.find((entry) => entry.id === taskId) ?? null) : null;
   const { addFiles, retry, dismiss } = uploads;
   const start = useCallback<LibraryUpload["start"]>(
     (files, options) => {
       const ids = addFiles(files, options);
       for (const id of ids) live.current.pending.set(id, live.current.generation);
-      setTaskId(ids[0] ?? null);
+      setTask(ids[0] ? { id: ids[0], generation: live.current.generation } : null);
       return ids;
     },
     [addFiles],
@@ -91,11 +93,13 @@ export function useLibraryUpload(
     busy: item !== null && ACTIVE.has(item.phase),
     start,
     retry: () => {
-      if (item) retry(item.id);
+      if (!item) return;
+      live.current.pending.set(item.id, live.current.generation);
+      retry(item.id);
     },
     dismiss: () => {
       if (item) dismiss(item.id);
-      setTaskId(null);
+      setTask(null);
     },
   };
 }

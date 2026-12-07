@@ -198,7 +198,8 @@ function brandApi(QueryClient: typeof import("@tanstack/react-query").QueryClien
   return {
     scope: { userId: "user_1", workspaceId: "w1" },
     queries: {
-      audioAssets: (filters: unknown) => ({ queryKey: ["brand", "audio", filters], queryFn: async () => ({ assets: curatedAudio, nextOffset: null }) }),
+      // Like the server: a curated-only request carries no user rows.
+      audioAssets: (filters: { scope?: string }) => ({ queryKey: ["brand", "audio", filters], queryFn: async () => ({ assets: filters.scope === "curated" ? curatedAudio.filter((row) => row.scope !== "user") : curatedAudio, nextOffset: null }) }),
       validationJob: (id: string) => ({ queryKey: ["brand", "job", id], queryFn: async () => null }),
     },
     library: {
@@ -398,6 +399,15 @@ describe("a kit's font slot", () => {
     expect(memberships).toEqual([]);
   });
 
+  test("a file that is not a font is refused at once, without the licence question", async () => {
+    await mount(fontRoles());
+    await click(button("Upload a Display font"));
+    await pick(browser.document.querySelector('input[type="file"][accept*=".woff2"]'), "notes.txt");
+    expect(text()).not.toContain("I have permission");
+    // Handed to the engine unconfirmed: it shows the refusal.
+    expect(engine.added).toEqual([{ files: ["notes.txt"], options: { section: "font" } }]);
+  });
+
   test("a slot unmounted while its font is checked applies nothing: its isCurrent() turns false", async () => {
     await mount(fontRoles());
     await uploadDisplayFont();
@@ -576,6 +586,18 @@ describe("the scene dialog's upload", () => {
     expect(scenePicks).toEqual([]);
   });
 
+  test("a file uploading for Image is not shown on the Video picker, and Video's Upload stays usable", async () => {
+    sceneAssets = [];
+    await mount(statefulSceneEditor());
+    await pick(browser.document.querySelector('input[type="file"]'), "Banner.png");
+    await engine.setUploads([item({ id: "task-1", name: "Banner.png", kind: "image", section: "image", phase: "uploading", progress: 0.4 })]);
+    expect(text()).toContain("Banner.png");
+    await act(async () => setSceneKind("video"));
+    await settle();
+    expect(text()).not.toContain("Banner.png");
+    expect(button("Upload")?.hasAttribute("disabled") ?? false).toBe(false);
+  });
+
   test("a picker that leaves the kind while its file is being added picks nothing when it comes back", async () => {
     scenePicks.length = 0;
     sceneAssets = [];
@@ -615,7 +637,7 @@ describe("the kit music picker", () => {
     ownAudio = [{ id: AUDIO_ID, kind: "audio", title: "My jingle", durationSec: 12, animated: false, contentType: "audio/mpeg", sizeBytes: 1, width: null, height: null, fingerprint: "f", thumbnailUrl: null, createdAt: "2026-12-07T00:00:00.000Z" }];
     curatedAudio = [
       { id: "70000000-0000-4000-8000-000000000001", title: "Curated beat", durationSec: 30, moodTags: ["calm"], scope: "curated" },
-      // The audio list still carries the Workspace's own rows: they are listed once, from the Asset library.
+      // An unfiltered audio list would carry the Workspace's own rows: the picker asks for curated ones, and lists its own once, from the Asset library.
       { id: AUDIO_ID, title: "My jingle", durationSec: 12, moodTags: [], scope: "user" },
     ];
     await mount(() => <ProfileAudioPicker profileId={PROFILE} attachedIds={[]} nextPosition={2} />);

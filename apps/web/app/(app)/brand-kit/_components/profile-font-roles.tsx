@@ -7,6 +7,7 @@ import Link from "next/link";
 import { IconButton } from "@narriflow/ui/components/button";
 import { Select } from "@narriflow/ui/components/select";
 import { ADD_FONTS_HREF, fontLimitNotice, pickableFonts } from "@/lib/brand-uploads";
+import { checkFile } from "@/lib/asset-upload/file-check";
 import type { UploadMessage } from "@/lib/asset-upload/upload-messages";
 import { FontLicenseDialog } from "../../asset-library/_components/font-license-dialog";
 import {
@@ -232,7 +233,10 @@ function FontRoleRow({
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = "";
-                  if (file) setLicence(file);
+                  if (!file) return;
+                  // A file the engine would refuse is refused now (with its message), not after a licence question.
+                  if (checkFile(file, { section: "font" }).ok) setLicence(file);
+                  else upload.start([file], { section: "font" });
                 }}
               />
             </>

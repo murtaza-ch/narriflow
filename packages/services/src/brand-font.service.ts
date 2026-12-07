@@ -229,15 +229,17 @@ export class BrandFontService {
         // those kits is locked or the plan has no uploads. Without one, the font leaves its kits and that role falls
         // back to the default font. That is cleanup, not a kit edit: allowed on a locked kit, as deleting the kit is,
         // and it does not mark kits edited (which would change what a smaller plan keeps editable).
+        const liveProfileIds = font.profiles.map((membership) => membership.profileId);
         let kitIds: string[] = [];
         if (replacement) {
           assertBrandUploadsAllowed(scope);
-          kitIds = await assertKitsEditable(tx, scope, font.profiles.map((membership) => membership.profileId));
+          kitIds = await assertKitsEditable(tx, scope, liveProfileIds);
         }
-        // Profiles first, then their membership rows: the order every membership write takes.
-        await tx.brandProfile.updateMany({ where: { fonts: { some: { fontId: id } } }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
-        if (replacement) await tx.brandProfileFont.updateMany({ where: { fontId: id }, data: { fontId: replacement.id } });
-        else await tx.brandProfileFont.deleteMany({ where: { fontId: id } });
+        // Profiles first, then their membership rows: the order every membership write takes. Only the live kits read
+        // above: a deleted kit keeps its history as it was.
+        await tx.brandProfile.updateMany({ where: { id: { in: liveProfileIds } }, data: { revision: { increment: 1 }, updatedByUserId: scope.actorUserId } });
+        if (replacement) await tx.brandProfileFont.updateMany({ where: { fontId: id, profileId: { in: liveProfileIds } }, data: { fontId: replacement.id } });
+        else await tx.brandProfileFont.deleteMany({ where: { fontId: id, profileId: { in: liveProfileIds } } });
         await markKitsEdited(tx, kitIds);
       }
       await tx.brandFont.update({ where: { id }, data: { deletedAt: new Date() } });

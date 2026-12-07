@@ -466,7 +466,7 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
       await invalidate();
     } catch (error) {
       if (isKitLockedFailure(error)) reportSceneFailure(error, "The file could not be added.", () => void invalidate());
-      else setProblem(sceneFailureMessage(error, "It is in your Asset library, but could not be added to this brand."));
+      else if (isCurrent()) setProblem(sceneFailureMessage(error, "It is in your Asset library, but could not be added to this brand."));
     }
   }
 

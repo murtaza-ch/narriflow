@@ -196,3 +196,52 @@ test("a font learned by a later read keeps drawing after the library deletes it"
   await act(async () => root.unmount());
   await act(async () => Bun.sleep(5));
 });
+
+test("a read renews signed links; a disabled menu never reads", async () => {
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { BrandFontsProvider, useBrandFontLibrary, useFontLibraryRefresh } = await import("./brand-fonts");
+  let reads = 0;
+  let library: BrandFontChoice[] = [font("f1", "https://r2.test/f1?sig=1")];
+  let refresh: () => void = () => {};
+  let disabledRefresh: () => void = () => {};
+  let seen: readonly BrandFontChoice[] = [];
+  function Probe() {
+    refresh = useFontLibraryRefresh();
+    disabledRefresh = useFontLibraryRefresh(false);
+    seen = useBrandFontLibrary().fonts;
+    return null;
+  }
+  const given = [font("f1", "https://r2.test/f1?sig=1")];
+  const root = createRoot(win.document.createElement("div") as unknown as HTMLElement);
+  await act(async () =>
+    root.render(
+      <BrandFontsProvider
+        fonts={given}
+        refresh={async () => {
+          reads += 1;
+          return library;
+        }}
+      >
+        <Probe />
+      </BrandFontsProvider>,
+    ),
+  );
+  // Every read is applied: a signed link expires, so a rotated link must reach the menus.
+  await act(async () => refresh());
+  await act(async () => Bun.sleep(5));
+  expect(reads).toBe(1);
+  library = [font("f1", "https://r2.test/f1?sig=2")];
+  await act(async () => refresh());
+  await act(async () => Bun.sleep(5));
+  expect(reads).toBe(2);
+  expect(seen.map((item) => item.accessUrl)).toEqual(["https://r2.test/f1?sig=2"]);
+
+  // A menu that never lists custom fonts asks for nothing, on open or on window focus.
+  const before = reads;
+  disabledRefresh();
+  await act(async () => Bun.sleep(5));
+  expect(reads).toBe(before);
+  await act(async () => root.unmount());
+  await act(async () => Bun.sleep(5));
+});

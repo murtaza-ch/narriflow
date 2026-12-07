@@ -232,8 +232,9 @@ export function PublishingCover({
 		}
 	}
 	// The cover goes into the Asset Library like any other upload (the engine fingerprints, uploads, checks and
-	// reports it in the tray); once ready it is chosen here, only while this dialog is still open for this platform.
-	const libraryUpload = useLibraryUpload(platform, async (uploaded, _event, isCurrent) => {
+	// reports it in the tray); once ready it is chosen here, only while this dialog is still open for this platform
+	// and still on Image (a file that finishes while the person scrubs a Video frame is never applied).
+	const libraryUpload = useLibraryUpload(`${platform}:${mode}`, async (uploaded, _event, isCurrent) => {
 		try {
 			const refreshed = await api.visualAssets();
 			if (!isCurrent()) return;

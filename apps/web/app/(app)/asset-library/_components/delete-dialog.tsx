@@ -130,6 +130,8 @@ export function DeleteDialog({
   };
 
   async function remove() {
+    // One delete per dialog: not while one is in flight, nor once it has gone through and the dialog is fading out.
+    if (pending || !open || deletedId.current) return;
     setPending(true);
     try {
       if (target.kind === "media") await calls.deleteMedia(target.row);
@@ -168,7 +170,8 @@ export function DeleteDialog({
           ? "This font is in use"
           : "Delete this file?";
 
-  const deleteDisabled = variant.kind === "loading" || variant.kind === "unreadable";
+  const closing = !open;
+  const deleteDisabled = closing || variant.kind === "loading" || variant.kind === "unreadable";
   const deleteReason =
     variant.kind === "loading"
       ? "Checking where this file is used…"
@@ -247,26 +250,21 @@ export function DeleteDialog({
               </Stack>
             </Dialog.Body>
             <Dialog.Footer px="5" pb="4" pt="0" gap="2">
-              {blocking ? (
-                <Button ref={dismissRef} size="sm" variant="subtle" onClick={close}>
-                  Close
+              {/* One dismiss button in one slot, so the focus it holds survives the usage answer turning this blocking. */}
+              <Button ref={dismissRef} size="sm" variant="subtle" disabled={pending || closing} onClick={close}>
+                {blocking ? "Close" : "Cancel"}
+              </Button>
+              {blocking ? null : (
+                <Button
+                  size="sm"
+                  colorPalette="danger"
+                  loading={pending}
+                  disabled={deleteDisabled}
+                  aria-describedby={deleteDisabled && deleteReason ? reasonId : undefined}
+                  onClick={() => void remove()}
+                >
+                  Delete
                 </Button>
-              ) : (
-                <>
-                  <Button ref={dismissRef} size="sm" variant="subtle" disabled={pending} onClick={close}>
-                    Cancel
-                  </Button>
-                  <Button
-                    size="sm"
-                    colorPalette="danger"
-                    loading={pending}
-                    disabled={deleteDisabled}
-                    aria-describedby={deleteDisabled && deleteReason ? reasonId : undefined}
-                    onClick={() => void remove()}
-                  >
-                    Delete
-                  </Button>
-                </>
               )}
             </Dialog.Footer>
           </Dialog.Content>

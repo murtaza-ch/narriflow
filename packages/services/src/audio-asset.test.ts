@@ -142,6 +142,18 @@ describe("curated library rows", () => {
     expect(sql).toContain("concat_ws(' ', asset.title, asset.artist,");
   });
 
+  test("a curated-only list leaves out every user row, and later pages skip the mood facet query", async () => {
+    const { service, queries } = setup(ORIGIN, []);
+    await service.listAssets("user", { kind: "music", scope: "curated" }, { workspaceId: "ws", actorUserId: "user" });
+    expect(queries).toHaveLength(2);
+    const sql = queries[0]!.sql.replace(/\s+/g, " ");
+    expect(sql).toContain('AND asset."userId" IS NULL ORDER BY');
+    expect(sql).not.toContain('asset."workspaceId"');
+    queries.length = 0;
+    await service.listAssets("user", { kind: "music", scope: "curated", offset: 30 });
+    expect(queries).toHaveLength(1);
+  });
+
   test("a curated playback URL is public and never presigned", async () => {
     const { service, presigned } = setup(ORIGIN, [curated]);
     expect(await service.getPlaybackSource("user", curated.id)).toEqual({

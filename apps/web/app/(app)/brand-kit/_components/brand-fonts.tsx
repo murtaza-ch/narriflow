@@ -173,16 +173,18 @@ export function useBrandFontLibrary() {
 
 /**
  * For a font menu: reads the font library again whenever the window regains focus while the menu is mounted, and
- * answers the call to make when the menu opens. Without a `refresh` on the provider both do nothing.
+ * answers the call to make when the menu opens. Without a `refresh` on the provider, or with `enabled` false (a menu
+ * that never lists custom fonts), both do nothing.
  */
-export function useFontLibraryRefresh(): () => void {
+export function useFontLibraryRefresh(enabled = true): () => void {
   const { refresh } = useContext(FontContext);
+  const active = enabled ? refresh : null;
   useEffect(() => {
-    if (!refresh) return;
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [refresh]);
-  return refresh ?? noRefresh;
+    if (!active) return;
+    window.addEventListener("focus", active);
+    return () => window.removeEventListener("focus", active);
+  }, [active]);
+  return active ?? noRefresh;
 }
 const noRefresh = () => {};
 

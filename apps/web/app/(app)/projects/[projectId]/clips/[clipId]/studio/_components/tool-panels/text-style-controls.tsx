@@ -125,7 +125,8 @@ const ADD_FONTS_ITEM = "add-fonts";
  */
 export function TextFontMenu({ value, onChange, compact = false, familiesOnly = false, label: ariaName = "Font" }: { value: Pick<TextLayerStyle, "font" | "fontAsset">; onChange: TextStyleChange; compact?: boolean; familiesOnly?: boolean; label?: string }) {
   const library = useBrandFontLibrary();
-  const refresh = useFontLibraryRefresh();
+  // Only a menu that lists custom fonts, on a plan that has a font library, reads it again.
+  const refresh = useFontLibraryRefresh(!familiesOnly && library.requirement === null);
   const { openUpgrade } = useUpgrade();
   const group = familiesOnly ? null : customFontGroup(library.fonts, library.requirement === null, value.fontAsset ? [value.fontAsset.id] : []);
   const uploads = group?.fonts ?? [];
@@ -144,7 +145,7 @@ export function TextFontMenu({ value, onChange, compact = false, familiesOnly = 
     <Menu.Root
       onSelect={({ value: next }) => select(next)}
       onOpenChange={({ open }) => {
-        if (open && !familiesOnly) refresh();
+        if (open) refresh();
       }}
       positioning={{ placement: "bottom-start" }}
       lazyMount

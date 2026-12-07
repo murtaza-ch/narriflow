@@ -15,7 +15,7 @@ export type AudioLibraryRow = BrandData<"audioAssets">["assets"][number];
 /**
  * The curated Music/SFX library one page at a time (`nextOffset` continues it).
  * The Workspace's own audio lives in the Asset Library and is read with
- * `useOwnAudio`, so its rows are left out here. The pages are ordinary cached
+ * `useOwnAudio`, so the query asks for curated rows only (a Load more never pages through uploads). The pages are ordinary cached
  * reads, so reopening the picker shows the last results while it refreshes.
  * `search` is read once typing pauses; `query` is the search the results are for.
  */
@@ -29,13 +29,13 @@ export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
 
   const results = useQueries({
     queries: Array.from({ length: pages }, (_, index) =>
-      queries.audioAssets({ kind, limit: PAGE_SIZE, offset: index * PAGE_SIZE, ...(trimmed ? { search: trimmed } : {}) }),
+      queries.audioAssets({ kind, limit: PAGE_SIZE, offset: index * PAGE_SIZE, scope: "curated", ...(trimmed ? { search: trimmed } : {}) }),
     ),
   });
   const last = results[results.length - 1];
   const first = results[0];
   const nextOffset = last?.data?.nextOffset ?? null;
-  const assets = results.flatMap((result) => result.data?.assets ?? []).filter((asset) => asset.scope !== "user");
+  const assets = results.flatMap((result) => result.data?.assets ?? []);
   return {
     query: trimmed,
     assets,

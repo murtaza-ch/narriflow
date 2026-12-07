@@ -318,7 +318,8 @@ export function AssetLibraryView({ api }: { api: LibraryApi }) {
   // Newest first, at the front of their grid.
   const inFlight = uploads.filter((item) => IN_FLIGHT_PHASES.has(item.phase)).reverse();
   const fontsInFlight = inFlight.filter((item) => item.kind === "font");
-  const mediaInFlight = inFlight.filter((item) => item.kind !== "font" && (tab === "all" || item.kind === tab));
+  // This page has no upload tray: progress and failures show on the cards, so an upload stays visible whatever tab is open.
+  const mediaInFlight = inFlight.filter((item) => item.kind !== "font");
   const firstPageFailed = media.isError && !media.data;
 
   return (

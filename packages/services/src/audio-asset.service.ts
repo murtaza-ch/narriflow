@@ -158,7 +158,9 @@ export class AudioAssetService {
     )`;
     const scope = parsed.scope === "user"
       ? owner
-      : Prisma.sql`(asset."userId" IS NULL OR ${owner})`;
+      : parsed.scope === "curated"
+        ? Prisma.sql`asset."userId" IS NULL`
+        : Prisma.sql`(asset."userId" IS NULL OR ${owner})`;
     const mood = parsed.mood
       ? Prisma.sql`AND (asset."userId" IS NOT NULL OR EXISTS (
           SELECT 1 FROM unnest(asset."moodTags") tag
@@ -184,12 +186,14 @@ export class AudioAssetService {
           asset.id ASC
         LIMIT ${parsed.limit + 1} OFFSET ${parsed.offset}
       `),
-      // Aggregate facets in PostgreSQL rather than reading every catalog row.
-      prisma.$queryRaw<{ tag: string }[]>(Prisma.sql`
-        SELECT DISTINCT unnest("moodTags") AS tag FROM "AudioAsset"
-        WHERE kind = ${parsed.kind}::"AudioAssetKind" AND "userId" IS NULL AND "deletedAt" IS NULL
-        ORDER BY tag
-      `),
+      // Aggregate facets in PostgreSQL rather than reading every catalog row. Only the first page's facets are read.
+      parsed.offset > 0
+        ? Promise.resolve<{ tag: string }[]>([])
+        : prisma.$queryRaw<{ tag: string }[]>(Prisma.sql`
+            SELECT DISTINCT unnest("moodTags") AS tag FROM "AudioAsset"
+            WHERE kind = ${parsed.kind}::"AudioAssetKind" AND "userId" IS NULL AND "deletedAt" IS NULL
+            ORDER BY tag
+          `),
     ]);
     const origin = this.libraryOrigin();
     const assets = rows.slice(0, parsed.limit).map((row) => toListRow(row, row.favorited, origin));

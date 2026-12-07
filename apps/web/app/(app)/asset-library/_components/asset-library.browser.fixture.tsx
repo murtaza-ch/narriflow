@@ -806,6 +806,22 @@ describe("uploads", () => {
     expect(page.actions).toEqual(["cancel:put", "check:slow", "retry:net", "dismiss:net", "upgrade:business"]);
   });
 
+  test("an upload shows on its card whatever Media tab is open (this page has no tray)", async () => {
+    server = freshServer();
+    const scope = { userId: USER, workspaceId: WS_A };
+    const video: UploadItem = { id: "clip", name: "clip.mp4", sizeBytes: 10, kind: "video", section: "media", scope, phase: "uploading", progress: 0.3, message: null, canCancel: true, canRetry: false, canCheckAgain: false, asset: null };
+    const bad: UploadItem = { ...video, id: "bad", name: "bad.mp4", phase: "failed", canCancel: false, canRetry: true, message: { title: "Upload interrupted", description: "Check your connection and try again." } };
+    await mount({ uploads: [video, bad] });
+    const tab = (label: string) => buttons().find((entry) => entry.getAttribute("role") === "tab" && clean(entry) === label);
+    await click(tab("Images"));
+    await settle();
+    expect(text(section("Media"))).toContain("clip.mp4");
+    expect(text(section("Media"))).toContain("Upload interrupted");
+    await click(tab("Audio"));
+    await settle();
+    expect(text(section("Media"))).toContain("clip.mp4");
+  });
+
   test("a finished file and a duplicate are pinned at the front, highlighted, and never shown twice", async () => {
     server = freshServer();
     server.pages.all = [[mediaRow(1), mediaRow(2)], [mediaRow(3)]];
@@ -1119,6 +1135,30 @@ describe("delete dialog", () => {
     expect(text(dialog()!)).toContain("Launch");
     expect(text(section("Media"))).toContain("file-1.png");
     expect(toasts.filter((toast) => toast.title === "File deleted")).toEqual([]);
+  });
+
+  test("a second click on Delete while the dialog fades out sends no second request and no second toast", async () => {
+    server = freshServer();
+    server.pages.all = [[mediaRow(1)]];
+    let requests = 0;
+    server.routes[`DELETE /asset-library/media/${uuid(1)}`] = () => {
+      requests += 1;
+      return null;
+    };
+    await mount();
+    await openDelete("file-1.png");
+    const delete_ = button("Delete")!;
+    await act(async () => {
+      delete_.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      delete_.click();
+      delete_.click();
+    });
+    await settle(4);
+    expect(requests).toBe(1);
+    expect(toasts.filter((toast) => toast.title === "File deleted")).toHaveLength(1);
   });
 
   test("font used by a brand kit: a plain Delete that names the kit; the kit falls back to the default font", async () => {

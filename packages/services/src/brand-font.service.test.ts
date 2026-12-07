@@ -13,6 +13,8 @@ const face = { name: "Acme", file: "", assName: "Acme", weight: 400, style: "nor
 
 function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }>; sceneTemplates?: string[]; brandTemplates?: string[] } = {}) {
   const log: string[] = [];
+  /** The `where` of each membership-touching write, by step. */
+  const wheres: Record<string, unknown> = {};
   const tx = {
     $queryRaw: async () => { log.push("lock owner"); return []; },
     brandFont: {
@@ -26,16 +28,21 @@ function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }>;
     user: { findUnique: async () => ({ defaultBrandProfileId: null }) },
     brandProfile: {
       findMany: async () => options.kits ?? [{ id: "p1", editedAt: new Date(0) }],
-      updateMany: async ({ data }: { data: Record<string, unknown> }) => { log.push("editedAt" in data ? "mark edited" : "lock profiles"); return { count: 1 }; },
+      updateMany: async ({ where, data }: { where: unknown; data: Record<string, unknown> }) => {
+        const step = "editedAt" in data ? "mark edited" : "lock profiles";
+        log.push(step);
+        wheres[step] = where;
+        return { count: 1 };
+      },
     },
     brandProfileFont: {
-      updateMany: async () => { log.push("move memberships"); return { count: 1 }; },
-      deleteMany: async () => { log.push("remove memberships"); return { count: 1 }; },
+      updateMany: async ({ where }: { where: unknown }) => { log.push("move memberships"); wheres["move memberships"] = where; return { count: 1 }; },
+      deleteMany: async ({ where }: { where: unknown }) => { log.push("remove memberships"); wheres["remove memberships"] = where; return { count: 1 }; },
     },
   };
   const service = new BrandFontService();
   Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => ({ $transaction: async (run: (client: typeof tx) => Promise<unknown>) => run(tx) }) });
-  return { service, log };
+  return { service, log, wheres };
 }
 
 describe("deleting a brand font with a replacement", () => {
@@ -90,6 +97,18 @@ describe("font usage and the template refusal", () => {
     const replaced = recordedDelete();
     await replaced.service.softDelete(scope, FONT, { replacementId: REPLACEMENT });
     expect(replaced.log).toEqual(["lock owner", "lock owner", "lock profiles", "move memberships", "mark edited", "mark deleted"]);
+  });
+
+  test("only the live kits are written: a deleted kit that also held the font keeps its revision and its membership", async () => {
+    // The font read lists live memberships only (here p1); a soft-deleted kit's membership is not among them.
+    const plain = recordedDelete();
+    await plain.service.softDelete(scope, FONT, {});
+    expect(plain.wheres["lock profiles"]).toEqual({ id: { in: ["p1"] } });
+    expect(plain.wheres["remove memberships"]).toEqual({ fontId: FONT, profileId: { in: ["p1"] } });
+    const replaced = recordedDelete();
+    await replaced.service.softDelete(scope, FONT, { replacementId: REPLACEMENT });
+    expect(replaced.wheres["lock profiles"]).toEqual({ id: { in: ["p1"] } });
+    expect(replaced.wheres["move memberships"]).toEqual({ fontId: FONT, profileId: { in: ["p1"] } });
   });
 
   test("removing the font is allowed from a locked kit (cleanup), and marks no kit edited", async () => {

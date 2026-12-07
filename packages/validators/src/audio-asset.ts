@@ -31,7 +31,7 @@ export const listAudioAssetsQuerySchema = z.object({
   kind: audioAssetKindSchema,
   mood: z.string().trim().max(40).optional(),
   search: z.string().trim().max(120).optional(),
-  scope: z.enum(["all", "user"]).default("all"),
+  scope: z.enum(["all", "user", "curated"]).default("all"),
   favorited: z.preprocess(
     (value) => value === "true" ? true : value === "false" ? false : value,
     z.boolean().optional(),

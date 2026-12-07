@@ -37,7 +37,8 @@ export function CaptionFontMenu({
   onChange: (choice: CaptionFontChoice) => void;
 }) {
   const library = useBrandFontLibrary();
-  const refresh = useFontLibraryRefresh();
+  // Only a menu that lists custom fonts, on a plan that has a font library, reads it again.
+  const refresh = useFontLibraryRefresh(brand && library.requirement === null);
   const { openUpgrade } = useUpgrade();
   const upload = value.upload;
   const group = brand ? customFontGroup(library.fonts, library.requirement === null, upload ? [upload.id] : []) : null;

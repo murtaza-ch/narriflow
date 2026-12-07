@@ -10,5 +10,6 @@ describe("audio library validators", () => {
   test("list queries stay strict and keep the 30-row default page", () => {
     expect(listAudioAssetsQuerySchema.parse({ kind: "sfx" })).toMatchObject({ kind: "sfx", scope: "all", limit: 30, offset: 0 });
     expect(listAudioAssetsQuerySchema.safeParse({ kind: "sfx", license: "cc0" }).success).toBe(false);
+    expect(listAudioAssetsQuerySchema.parse({ kind: "sfx", scope: "curated" }).scope).toBe("curated");
   });
 });

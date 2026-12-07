@@ -360,6 +360,7 @@ export function registerLibraryDropSurface(next: LibraryDropSurface): () => void
     if (surface !== next) return;
     cancelLibraryDrag();
     surface = null;
+    lastDryRun = null;
   };
 }
 
@@ -408,7 +409,9 @@ function setCursor(cursor: string | null) {
     return;
   }
   const style = existing ?? Object.assign(document.createElement("style"), { id: CURSOR_STYLE_ID });
-  style.textContent = `*{cursor:${cursor} !important}`;
+  // A universal selector restyles every element, so a move that keeps the cursor writes nothing.
+  const rule = `*{cursor:${cursor} !important}`;
+  if (style.textContent !== rule) style.textContent = rule;
   if (!existing) document.head.append(style);
 }
 
@@ -545,9 +548,11 @@ export function pressLibraryTile(event: PointerEvent, element: HTMLElement, opti
 
   function onMove(move: PointerEvent) {
     if (move.pointerId !== event.pointerId) return;
-    // No button held: the release happened where we could not see it (outside the window).
-    if (phase.kind === "dragging" && move.buttons === 0) {
-      finish("cancel");
+    // No button held: the release happened where we could not see it (outside the window). Whether the press was
+    // still waiting, dragging or refused, it ends here, so no listener is left to swallow the next click.
+    if (move.buttons === 0) {
+      refused = false;
+      onCancel();
       return;
     }
     const step = stepDrag(phase, { type: "move", pointerId: move.pointerId, x: move.clientX, y: move.clientY });

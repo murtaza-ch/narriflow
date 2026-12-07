@@ -37,7 +37,7 @@ export interface AudioAssetsFilters {
   kind: "music" | "sfx";
   mood?: string;
   search?: string;
-  scope?: "all" | "user";
+  scope?: "all" | "user" | "curated";
   favorited?: boolean;
   limit?: number;
   offset?: number;

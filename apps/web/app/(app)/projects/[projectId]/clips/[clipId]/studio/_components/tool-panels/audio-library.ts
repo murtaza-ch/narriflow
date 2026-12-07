@@ -41,7 +41,7 @@ export interface AudioListFilters {
   kind: AudioAssetKindInput;
   mood?: string | null;
   search?: string;
-  scope?: "all" | "user";
+  scope?: "all" | "user" | "curated";
   favorited?: boolean;
 }
 
