@@ -1,4 +1,5 @@
-import { planLimits, type PricingTier } from "@narriflow/validators";
+import { libraryFontRequirement, planLimits, type PricingTier } from "@narriflow/validators";
+import { fontLimitMessage, type UploadMessage } from "@/lib/asset-upload/upload-messages";
 
 /**
  * Two rules the Brand Kit and the Studio share, so no screen restates them. The catalog decides both:
@@ -80,3 +81,47 @@ export function fontCapNote(tier: PricingTier | string | null | undefined): stri
   if (cap === null || cap === 0) return null;
   return `Your plan includes up to ${cap} custom ${cap === 1 ? "font" : "fonts"}.`;
 }
+
+/**
+ * The limit message a font slot shows instead of starting an upload, when the Workspace already holds as many fonts
+ * as its plan includes (plan 5.2): Pro "You've used all 3 fonts" / "Business includes 20 fonts." with Upgrade, Business
+ * "You've reached 20 fonts" / "Delete a font to add another.". Null while there is room. The server checks again.
+ */
+export function fontLimitNotice(tier: PricingTier | string | null | undefined, used: number): UploadMessage | null {
+  const requirement = libraryFontRequirement(tier, used);
+  return requirement ? fontLimitMessage(requirement.limit, requirement.requiredTier) : null;
+}
+
+/** A font the menus can list: an upload with a file and a measured face. */
+interface MenuFont {
+  id: string;
+  family: string;
+  accessUrl: string | null;
+  face: unknown;
+  insertable?: boolean;
+}
+
+/** A library font's family as the menus name it: never with a file extension. */
+export function fontMenuName(family: string): string {
+  return family.replace(/\.(ttf|otf|woff2?)$/i, "").trim() || family;
+}
+
+/**
+ * The "Custom fonts" group of the caption and text font menus (plan 5.5). With the upload entitlement it lists every
+ * library font that can start a new selection (live, with a file and a face), by family name; with none, `empty` asks
+ * for the "No custom fonts yet" line. Without the entitlement it lists only the fonts already in use (`inUse`), which
+ * stay selectable, and never the empty line.
+ */
+export function customFontGroup<T extends MenuFont>(
+  fonts: readonly T[],
+  uploadsAllowed: boolean,
+  inUse: readonly string[] = [],
+): { fonts: T[]; empty: boolean } {
+  const drawable = fonts.filter((font) => font.accessUrl !== null && font.face !== null);
+  const listed = uploadsAllowed ? drawable.filter((font) => font.insertable !== false) : drawable.filter((font) => inUse.includes(font.id));
+  const sorted = [...listed].sort((a, b) => fontMenuName(a.family).localeCompare(fontMenuName(b.family)));
+  return { fonts: sorted, empty: uploadsAllowed && sorted.length === 0 };
+}
+
+/** Where the menus' last row, "Add fonts", sends the person: the Asset library in a new tab. */
+export const ADD_FONTS_HREF = "/asset-library";

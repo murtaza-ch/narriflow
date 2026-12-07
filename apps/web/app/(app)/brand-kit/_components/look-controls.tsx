@@ -16,6 +16,7 @@ import {
   type CaptionPreset,
   type CaptionShadow,
 } from "@narriflow/validators";
+import { ADD_FONTS_HREF } from "@/lib/brand-uploads";
 import { PlanLimitNotice } from "../../_components/plan-limit-notice";
 import { brandFontReference, useBrandFontLibrary } from "./brand-fonts";
 import { withCaptionPosition, withLookColors, type LookInput } from "./look-draft";
@@ -171,7 +172,7 @@ function FontField({ preset, preferredFontIds, onChange }: { preset: CaptionPres
         <Text fontSize="12px" color="fg.muted">Font file unavailable. The built-in font is used in preview and export.</Text>
       ) : choices.length === 0 ? (
         <Text fontSize="12px" color="fg.muted">
-          <Link href="/brand-kit?tab=fonts"><Text as="span" color="fg" fontWeight="500" textDecoration="underline" textUnderlineOffset="3px">Upload a font</Text></Link> to use your own.
+          <Link href={ADD_FONTS_HREF}><Text as="span" color="fg" fontWeight="500" textDecoration="underline" textUnderlineOffset="3px">Upload a font</Text></Link> to use your own.
         </Text>
       ) : null}
     </Stack>

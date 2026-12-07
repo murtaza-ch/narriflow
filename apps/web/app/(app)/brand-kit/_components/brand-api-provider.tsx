@@ -1,6 +1,7 @@
 "use client";
 
 import type { WorkspaceScope } from "@narriflow/api-client";
+import { assetLibraryQueries } from "@narriflow/api-client/asset-library";
 import { applyBrandLook, applyBrandProfile, brandMutations, brandQueries, invalidateBrand } from "@narriflow/api-client/brand";
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo } from "react";
@@ -21,6 +22,7 @@ export function BrandApiProvider({ scope, children }: { scope: WorkspaceScope; c
       scope,
       queries: brandQueries(api),
       mutations: brandMutations(api),
+      library: assetLibraryQueries(api),
       queryClient,
       invalidate: () => invalidateBrand(queryClient, scope),
       applyProfile: (profile) => applyBrandProfile(queryClient, scope, profile),

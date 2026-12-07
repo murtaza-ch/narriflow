@@ -23,9 +23,7 @@ import type { UploadLock } from "../_components/upload-lock";
 import { isKitLockedFailure, useBrandApi, useIntent } from "../_components/brand-api";
 import { SWATCH_RING, type BrandColors } from "../_components/brand-kit-ui";
 import {
-  SCENE_MEDIA_ACCEPT,
   SCENE_ROLE_LABEL,
-  awaitValidatedAsset,
   draftContent,
   draftOfScene,
   formatSeconds,
@@ -41,12 +39,12 @@ import {
   sceneSummary,
   sceneUpdate,
   textContent,
-  uploadSceneMedia,
   type SceneAsset,
   type SceneDraft,
   type SceneMediaKind,
 } from "../_components/scene-media";
 import { SceneThumb } from "../_components/scene-thumb";
+import { LIBRARY_ACCEPT, LibraryUploadStatus, useLibraryUpload } from "../_components/library-upload";
 
 /** A brand scene as the studio lists it. */
 export interface StudioScene {
@@ -371,7 +369,6 @@ function Field({ id, label, children }: { id: string; label: string; children: R
   );
 }
 
-type UploadState = { phase: "uploading" | "checking"; name: string } | null;
 type PendingUpload = { id: string; choice: number };
 
 /**
@@ -393,19 +390,28 @@ export class SceneChoiceClock {
 
 /**
  * The brand's images or videos as small tiles, an Upload tile, and delete per
- * tile. An upload is used once its validation passes; it then joins the
- * brand's assets and is picked. Deleting refuses while a clip or a scene uses
- * the file, and says where.
+ * tile. An upload goes through the Asset Library engine, so the file lands in
+ * the library and its progress shows here and in the tray. Once it is ready
+ * it joins the brand's assets and is picked, but only while this picker is
+ * still open for the same kit: closed meanwhile, nothing is selected anywhere.
+ * Deleting refuses while a clip or a scene uses the file, and says where.
  */
 function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: SceneMediaKind; context: SceneDialogContext; selectedId: string | null; onPick: (asset: SceneAsset) => void; onRemoved: (id: string) => void }) {
-  const { mutations, queries, queryClient, invalidate } = useBrandApi();
+  const { mutations, invalidate } = useBrandApi();
   const { confirm, dialog } = useConfirm();
-  const [upload, setUpload] = useState<UploadState>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<PendingUpload | null>(null);
-  const stop = useRef<AbortController | null>(null);
   const [choices] = useState(() => new SceneChoiceClock());
+  // The choice each upload was started at, by task: it picks itself only if no choice came after its own.
+  const startedAt = useRef(new Map<string, number>());
+  const upload = useLibraryUpload(`${context.profileId}:${kind}`, (asset, event, isCurrent) => {
+    const choice = startedAt.current.get(event.taskId);
+    startedAt.current.delete(event.taskId);
+    if (asset.kind !== "media" || choice === undefined) return;
+    void attach(asset.row.id, choice, isCurrent);
+  });
+  const uploading = upload.busy;
   // Switching between Image and Video is a choice too.
   const shownKind = useRef(kind);
   if (shownKind.current !== kind) {
@@ -418,7 +424,6 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
   const assets = pickableAssets(context.assets.filter((asset) => asset.kind === kind && !asset.missing), lock === null, selectedId ? [selectedId] : []);
   const word = kind === "image" ? "image" : "video";
 
-  useEffect(() => () => stop.current?.abort(), []);
   // A validated upload is picked once the refreshed brand lists it, unless the
   // person made another choice meanwhile: the latest choice wins.
   useEffect(() => {
@@ -443,24 +448,25 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
     if (!refused) onPick(asset);
   }
 
-  async function send(file: File) {
+  function send(file: File) {
     setProblem(null);
     const choice = choices.choose();
-    const controller = new AbortController();
-    stop.current = controller;
-    setUpload({ phase: "uploading", name: file.name });
+    for (const id of upload.start([file], { section: kind })) startedAt.current.set(id, choice);
+  }
+
+  /**
+   * The ready file joins the brand's assets; the refreshed brand then lists it and it is picked. A picker that closed
+   * or left this kind (even to come back) while the file was being added picks nothing.
+   */
+  async function attach(assetId: string, choice: number, isCurrent: () => boolean) {
     try {
-      const job = await uploadSceneMedia(file, kind, mutations);
-      setUpload({ phase: "checking", name: file.name });
-      const validated = await awaitValidatedAsset(job, (id) => queryClient.fetchQuery({ ...queries.validationJob(id), staleTime: 0 }), { signal: controller.signal });
-      await mutations.setProfileMembership(context.profileId, { kind: "asset", resourceId: validated.assetId, role: kind, position: context.assets.length });
-      setAwaiting({ id: validated.assetId, choice });
+      await mutations.setProfileMembership(context.profileId, { kind: "asset", resourceId: assetId, role: kind, position: context.assets.length });
+      // An older upload still joins the brand, but never replaces a newer pending pick.
+      if (isCurrent() && choices.isLatest(choice)) setAwaiting({ id: assetId, choice });
       await invalidate();
     } catch (error) {
       if (isKitLockedFailure(error)) reportSceneFailure(error, "The file could not be added.", () => void invalidate());
-      else if (!controller.signal.aborted) setProblem(sceneFailureMessage(error, "The file could not be added."));
-    } finally {
-      if (!controller.signal.aborted) setUpload(null);
+      else setProblem(sceneFailureMessage(error, "It is in your Asset library, but could not be added to this brand."));
     }
   }
 
@@ -533,24 +539,24 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
           color="fg.muted"
           fontSize="12px"
           fontWeight="500"
-          cursor={upload ? "progress" : "pointer"}
+          cursor={uploading ? "progress" : "pointer"}
           transition="background 120ms ease"
           _hover={{ bg: "bg.softHover" }}
           _focusWithin={{ outline: "2px solid", outlineColor: "border.focus", outlineOffset: "2px" }}
         >
-          {upload ? <Spinner size="sm" /> : <Plus size={16} />}
+          {uploading ? <Spinner size="sm" /> : <Plus size={16} />}
           <Text as="span" px="1" textAlign="center" lineClamp={2}>
-            {upload ? (upload.phase === "uploading" ? "Uploading" : "Checking") : "Upload"}
+            {uploading ? (upload.item?.phase === "checking" ? "Checking" : "Uploading") : "Upload"}
           </Text>
           <chakra.input
             type="file"
-            accept={SCENE_MEDIA_ACCEPT[kind]}
-            disabled={upload !== null}
+            accept={LIBRARY_ACCEPT[kind]}
+            disabled={uploading}
             srOnly
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
-              if (file) void send(file);
+              if (file) send(file);
             }}
           />
         </chakra.label>
@@ -615,11 +621,13 @@ function MediaPicker({ kind, context, selectedId, onPick, onRemoved }: { kind: S
         <Text fontSize="13px" color="danger.fg" role="alert">
           {problem}
         </Text>
+      ) : upload.item ? (
+        <LibraryUploadStatus upload={upload} />
       ) : lock && assets.length === 0 ? (
         <PlanLimitNotice message={lock.message} upgrade={lock.upgrade} />
-      ) : assets.length === 0 && !upload ? (
+      ) : assets.length === 0 ? (
         <Text fontSize="12.5px" color="fg.muted">
-          {kind === "image" ? "PNG, JPEG or WebP." : "MP4 or MOV. A scene plays up to its first 30 s."} The {word} is checked before it can be used.
+          {kind === "image" ? "PNG, JPG, WebP, SVG or GIF." : "MP4 or MOV. A scene plays up to its first 30 s."} The {word} is checked and added to your Asset library.
         </Text>
       ) : null}
       {dialog}

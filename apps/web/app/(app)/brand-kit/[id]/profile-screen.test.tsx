@@ -407,12 +407,59 @@ describe("the Music section", () => {
 });
 
 describe("the Fonts section", () => {
-  test("says what roles do today and offers the upload in place", () => {
-    const html = render("editor");
-    const fonts = html.slice(html.indexOf('id="brand-fonts"'), html.indexOf('id="brand-voice"'));
+  const fontsOf = (html: string) => html.slice(html.indexOf('id="brand-fonts"'), html.indexOf('id="brand-voice"'));
+
+  test("says what roles do today, offers each slot its own upload and links to the Asset library", () => {
+    const fonts = fontsOf(render("editor"));
     expect(fonts).toContain("come first in the look editor");
-    expect(fonts).toContain("Upload font");
+    for (const role of ["Display", "Body", "Caption", "Fallback"]) expect(fonts).toContain(`aria-label="Upload a ${role} font"`);
+    expect(fonts).toContain('accept=".ttf,.otf,.woff2,font/ttf,font/otf,font/woff2"');
+    expect(fonts).toContain("Manage fonts");
+    expect(fonts).toContain('href="/asset-library"');
     expect(fonts).not.toContain("System typography");
+  });
+
+  test("a viewer sees the slots read-only, with no upload control", () => {
+    const fonts = fontsOf(render("viewer"));
+    expect(fonts).toContain("System font");
+    expect(fonts).not.toContain("Upload a Display font");
+    expect(fonts).not.toContain('type="file"');
+  });
+
+  test("on a narrow screen each slot puts its picker and upload on a second line, one row from md up", async () => {
+    // Role label, sample, picker and upload need ~332 px in one row; a 360 px phone has ~318 px inside the panel.
+    const { Window } = await import("happy-dom");
+    const page = new Window();
+    page.document.body.innerHTML = render("editor");
+    const css = [...page.document.querySelectorAll("style")].map((style) => style.textContent).join("\n");
+    const rules = (element: { className: string }) =>
+      element.className
+        .split(/\s+/)
+        .filter((name) => name.startsWith("css-"))
+        .flatMap((name) => css.match(new RegExp(`(@media[^{]*\\{)?\\.${name}\\{[^}]*\\}`, "g")) ?? [])
+        .join("");
+    for (const role of ["Display", "Body", "Caption", "Fallback"]) {
+      const upload = page.document.querySelector(`[aria-label="Upload a ${role} font"]`);
+      const controls = upload?.parentElement;
+      const row = controls?.parentElement;
+      if (!upload || !controls || !row) throw new Error(`No ${role} slot`);
+      // The upload sits with the picker, apart from the role and its sample.
+      expect(controls.textContent).not.toContain(role);
+      const first = [...row.children].find((child) => child.tagName !== "STYLE");
+      expect(first?.textContent).toContain(role);
+      expect(first?.contains(upload)).toBe(false);
+      const rowRules = rules(row);
+      expect(rowRules).toMatch(/^\.css-[^{]+\{[^}]*flex-wrap:wrap/);
+      expect(rowRules).toMatch(/@media[^{]*48rem[^{]*\{\.css-[^{]+\{[^}]*flex-wrap:nowrap/);
+      expect(rules(controls)).toMatch(/^\.css-[^{]+\{[^}]*width:(100%|var\(--chakra-sizes-full\))/);
+    }
+    await page.happyDOM.close();
+  });
+
+  test("without the upload entitlement the slots keep no upload", () => {
+    const fonts = fontsOf(render("editor", { customFonts: { message: "Uploads are on Pro.", requiredTier: "pro" } }));
+    expect(fonts).toContain("Uploads are on Pro.");
+    expect(fonts).not.toContain("Upload a Display font");
   });
 });
 
@@ -497,7 +544,7 @@ describe("a locked kit", () => {
     expect(html).not.toContain("Add outro");
     expect(html).not.toContain("New scene");
     expect(html).not.toContain('aria-label="Edit Opener"');
-    expect(html).not.toContain("Upload font");
+    expect(html).not.toContain("Upload a Display font");
     expect(html).not.toContain('type="file"');
   });
 

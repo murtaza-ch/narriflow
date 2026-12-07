@@ -1,9 +1,8 @@
 "use client";
 
-import { useQueries } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { useState } from "react";
-import type { AudioAssetKindInput } from "@narriflow/validators";
-import { uploadAudioFile, type AudioUploadProgress } from "@/lib/audio-upload";
+import type { AssetLibraryMediaRow, AudioAssetKindInput } from "@narriflow/validators";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { type BrandData, useBrandApi } from "./brand-api";
 
@@ -14,10 +13,11 @@ export const AUDIO_SEARCH_DEBOUNCE_MS = 250;
 export type AudioLibraryRow = BrandData<"audioAssets">["assets"][number];
 
 /**
- * The Music/SFX library one page at a time (`nextOffset` continues it). The
- * pages are ordinary cached reads, so reopening the picker shows the last
- * results while it refreshes. `search` is read once typing pauses; `query` is
- * the search the results are for.
+ * The curated Music/SFX library one page at a time (`nextOffset` continues it).
+ * The Workspace's own audio lives in the Asset Library and is read with
+ * `useOwnAudio`, so its rows are left out here. The pages are ordinary cached
+ * reads, so reopening the picker shows the last results while it refreshes.
+ * `search` is read once typing pauses; `query` is the search the results are for.
  */
 export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
   const { queries } = useBrandApi();
@@ -35,7 +35,7 @@ export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
   const last = results[results.length - 1];
   const first = results[0];
   const nextOffset = last?.data?.nextOffset ?? null;
-  const assets = results.flatMap((result) => result.data?.assets ?? []);
+  const assets = results.flatMap((result) => result.data?.assets ?? []).filter((asset) => asset.scope !== "user");
   return {
     query: trimmed,
     assets,
@@ -50,9 +50,28 @@ export function useAudioLibrary(kind: AudioAssetKindInput, search: string) {
   };
 }
 
-/** Uploads one file into the Workspace's audio library straight to storage and returns the new asset. Errors carry user-facing copy. */
-export function useAudioUpload() {
-  const { mutations } = useBrandApi();
-  return (file: File, kind: AudioAssetKindInput, onProgress?: (progress: AudioUploadProgress) => void): Promise<{ id: string }> =>
-    uploadAudioFile(file, kind, mutations, onProgress);
+/** One page of the Workspace's own audio. */
+const OWN_AUDIO_PAGE = 48;
+
+/**
+ * The Workspace's own audio from the Asset Library (`kind=audio`), newest first, one page at a time. `query` (the
+ * debounced search) narrows the loaded rows by title only, so a match may sit on a page not loaded yet: `hasMore`
+ * holds whatever the search finds. A Workspace whose plan lost uploads still lists what it kept.
+ */
+export function useOwnAudio(query: string) {
+  const { library } = useBrandApi();
+  const list = useInfiniteQuery(library.media({ kind: "audio", limit: OWN_AUDIO_PAGE }));
+  const rows: AssetLibraryMediaRow[] = list.data?.pages.flatMap((page) => page.items) ?? [];
+  const needle = query.toLowerCase();
+  return {
+    assets: needle ? rows.filter((row) => row.title.toLowerCase().includes(needle)) : rows,
+    loading: list.isPending,
+    error: list.isError && !list.data ? "Couldn't load your audio." : null,
+    retry: () => void list.refetch(),
+    hasMore: list.hasNextPage,
+    loadingMore: list.isFetchingNextPage,
+    /** A failed later page; Load more tries it again. */
+    loadMoreError: list.isFetchNextPageError ? "Couldn't load more of your audio." : null,
+    loadMore: () => void list.fetchNextPage(),
+  };
 }

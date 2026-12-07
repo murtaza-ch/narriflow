@@ -61,7 +61,8 @@ describe("the scene editor", () => {
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-label="Delete Sting"');
     expect(html).toContain('aria-label="Upload an image"');
-    expect(html).toContain('accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"');
+    // The Asset Library's image types, animated GIF and SVG included.
+    expect(html).toContain('accept=".png,.jpg,.jpeg,.webp,.svg,.gif,image/png,image/jpeg,image/webp,image/svg+xml,image/gif"');
     expect(html).not.toContain('aria-label="Use Reel"');
     expect(html).not.toContain("Card text");
     expect(html).toContain('src="https://assets.test/sting.png"');

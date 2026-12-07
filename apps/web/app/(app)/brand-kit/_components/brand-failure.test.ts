@@ -13,7 +13,6 @@ mock.module("next/navigation", () => ({
   notFound: () => {},
 }));
 const { isKitLockedFailure, notifyBrandFailure } = await import("./brand-api");
-const { fontValidationFailureMessage } = await import("./font-manager");
 const { reportCatalogCreateFailure } = await import("./catalog-looks");
 const { reportSceneFailure } = await import("./scene-media");
 
@@ -81,18 +80,5 @@ describe("a kit that became locked since the page loaded", () => {
     reportSceneFailure(new ApiError({ code: "scene_template_revision_conflict", status: 409, message: "x" }), "Scene not saved", reread);
     expect(created.mock.calls[0]?.[0]).toMatchObject({ type: "error", title: "Scene not saved", description: "This scene changed in another tab. Reopen it and try again." });
     expect(reread).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("a font the validation refused", () => {
-  test("the font cap says what happened and what to do", () => {
-    const message = fontValidationFailureMessage("brand_font_cap_reached");
-    expect(message).toContain("font limit");
-    expect(message).toContain("Delete a font");
-  });
-
-  test("any other failure keeps the generic file advice", () => {
-    expect(fontValidationFailureMessage(null)).toContain("valid TTF, OTF or WOFF2");
-    expect(fontValidationFailureMessage("native_validation_object_invalid")).toContain("valid TTF, OTF or WOFF2");
   });
 });

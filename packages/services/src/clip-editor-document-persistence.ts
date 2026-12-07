@@ -44,6 +44,8 @@ import { resolveBrandOwner, type BrandOwner } from "./brand-ownership";
 import {
   guardLibraryReferences,
   libraryDocumentCheck,
+  libraryFontKey,
+  namesLibraryReferences,
   settleLibraryChecks,
   unionLibraryIds,
   type LibraryDocumentCheck,
@@ -1009,10 +1011,13 @@ export function createInMemoryClipEditorDocumentStore(
   interleaveBeforeNextCommit(effect: () => void): void;
   /** A writer that is not the planner: a preparation publishing a proxy (no revision change), or another editor's save. */
   mutateStored(clipId: string, mutate: (state: ClipEditorDocumentStoredState) => void): void;
-  /** The library files that are live (lower-case ids). Null, the default, makes every named file live. */
-  setLiveLibraryFiles(live: { visualIds: Iterable<string>; audioIds: Iterable<string> } | null): void;
-  /** What each commit's library guard was asked about, in order: one entry per guarded transaction. */
-  libraryGuardCalls(): Array<{ visualIds: string[]; audioIds: string[] }>;
+  /**
+   * The library files and brand fonts that are live (lower-case ids; a font is live with its exact fingerprint, and
+   * none is when `fonts` is left out). Null, the default, makes every named file and font live.
+   */
+  setLiveLibraryFiles(live: { visualIds: Iterable<string>; audioIds: Iterable<string>; fonts?: Iterable<{ id: string; fingerprint: string }> } | null): void;
+  /** What each commit's library guard was asked about, in order: one entry per guarded transaction (`fontKeys` only when asked). */
+  libraryGuardCalls(): Array<{ visualIds: string[]; audioIds: string[]; fontKeys?: string[] }>;
 } {
   const sourceTranscripts = new Map<string, TranscriptUtterance[]>();
   for (const { projectId, sourceTranscript } of seeds) {
@@ -1038,11 +1043,11 @@ export function createInMemoryClipEditorDocumentStore(
   );
   let forcedContention = 0;
   let liveLibrary: LiveLibraryReferences | null = null;
-  const libraryGuards: Array<{ visualIds: string[]; audioIds: string[] }> = [];
-  /** The guard's answer: the configured live set, or every named file when none is configured. */
-  const guardLibrary = (ids: { visualIds: string[]; audioIds: string[] }): LiveLibraryReferences => {
-    libraryGuards.push({ visualIds: [...ids.visualIds], audioIds: [...ids.audioIds] });
-    return liveLibrary ?? { liveVisualIds: new Set(ids.visualIds), liveAudioIds: new Set(ids.audioIds) };
+  const libraryGuards: Array<{ visualIds: string[]; audioIds: string[]; fontKeys?: string[] }> = [];
+  /** The guard's answer: the configured live set, or every named file and font when none is configured. */
+  const guardLibrary = (ids: LibraryDocumentCheck["ids"]): LiveLibraryReferences => {
+    libraryGuards.push({ visualIds: [...ids.visualIds], audioIds: [...ids.audioIds], ...(ids.fontKeys.length > 0 ? { fontKeys: [...ids.fontKeys] } : {}) });
+    return liveLibrary ?? { liveVisualIds: new Set(ids.visualIds), liveAudioIds: new Set(ids.audioIds), liveFontKeys: new Set(ids.fontKeys) };
   };
   let interleaved: (() => void) | null = null;
   const runInterleaved = () => { const effect = interleaved; interleaved = null; effect?.(); };
@@ -1171,7 +1176,7 @@ export function createInMemoryClipEditorDocumentStore(
       }
       const checks = input.documents.map((documentCommit) => ({ clipId: documentCommit.scope.clipId, check: documentCommit.library?.check ?? null }));
       const ids = unionLibraryIds(checks);
-      const settled = ids.visualIds.length + ids.audioIds.length > 0
+      const settled = namesLibraryReferences(ids)
         ? settleLibraryChecks(checks, guardLibrary(ids), { clipIds: true })
         : null;
       if (settled?.refusal) throw settled.refusal;
@@ -1196,11 +1201,15 @@ export function createInMemoryClipEditorDocumentStore(
     },
     setLiveLibraryFiles(live) {
       liveLibrary = live
-        ? { liveVisualIds: new Set([...live.visualIds].map((id) => id.toLowerCase())), liveAudioIds: new Set([...live.audioIds].map((id) => id.toLowerCase())) }
+        ? {
+            liveVisualIds: new Set([...live.visualIds].map((id) => id.toLowerCase())),
+            liveAudioIds: new Set([...live.audioIds].map((id) => id.toLowerCase())),
+            liveFontKeys: new Set([...(live.fonts ?? [])].map(libraryFontKey)),
+          }
         : null;
     },
     libraryGuardCalls() {
-      return libraryGuards.map((call) => ({ visualIds: [...call.visualIds], audioIds: [...call.audioIds] }));
+      return libraryGuards.map((call) => ({ ...call, visualIds: [...call.visualIds], audioIds: [...call.audioIds] }));
     },
   };
 }
@@ -1543,7 +1552,7 @@ export const prismaClipEditorDocumentStore: ClipEditorDocumentStore = {
           const libraryIds = unionLibraryIds(checks);
           const libraryGuard = input.documents.find((document) => document.library)?.library;
           let settled: ReturnType<typeof settleLibraryChecks> | null = null;
-          if (libraryGuard && libraryIds.visualIds.length + libraryIds.audioIds.length > 0) {
+          if (libraryGuard && namesLibraryReferences(libraryIds)) {
             const live = await guardLibraryReferences(tx, libraryScope(input.scope.workspaceId, libraryGuard), libraryIds);
             settled = settleLibraryChecks(checks, live, { clipIds: true });
           }
@@ -1647,8 +1656,9 @@ const structuredDiagnostics: ClipEditorDocumentDiagnostics = {
 
 /**
  * What a document change must prove before it commits: the shape of the references it introduces, and the plan
- * gate for uploads. Whether a file is still live is not decided here but inside the commit (the library guard), so
- * a file deleted in between is still caught. A reset only restores what the document had: it skips both, and the
+ * gate for uploads. Whether a file or a newly chosen caption or Text Layer font is still live (the owner's, of the
+ * same fingerprint) is not decided here but inside the commit (the library guard), so one deleted in between is
+ * still caught. A reset only restores what the document had: it skips both, and the
  * commit drops the layers whose file is gone instead of refusing.
  */
 export function introducedReferenceCheck(deps: {

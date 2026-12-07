@@ -13,6 +13,7 @@ import {
   guardLibraryReferences,
   libraryDocumentCheck,
   libraryLockKey,
+  libraryFontKey,
   liveLibraryReferences,
   lockLibraryForDelete,
   settleLibraryChecks,
@@ -64,7 +65,7 @@ const sceneBlock = (assetId: string) => ({
 });
 
 /** A transaction that records each statement's text and answers by what it asks for. */
-function fakeTx(live: { visual?: string[]; audio?: string[]; curated?: string[] } = {}) {
+function fakeTx(live: { visual?: string[]; audio?: string[]; curated?: string[]; fonts?: Array<{ id: string; fingerprint: string; face: unknown }> } = {}) {
   const log: Array<{ text: string; values: unknown[] }> = [];
   const tx = {
     $queryRaw: async (first: TemplateStringsArray | Prisma.Sql, ...rest: unknown[]) => {
@@ -72,6 +73,7 @@ function fakeTx(live: { visual?: string[]; audio?: string[]; curated?: string[] 
       log.push({ text: sql.text, values: sql.values });
       if (sql.text.includes("pg_advisory")) return [{ locked: false }];
       if (sql.text.includes('FROM "VisualAsset"')) return (live.visual ?? []).map((id) => ({ id }));
+      if (sql.text.includes('FROM "BrandFont"')) return live.fonts ?? [];
       if (sql.text.includes('"userId" IS NOT NULL')) return (live.audio ?? []).map((id) => ({ id }));
       if (sql.text.includes('"userId" IS NULL')) return (live.curated ?? []).map((id) => ({ id }));
       return [];
@@ -214,6 +216,7 @@ describe("libraryDocumentCheck", () => {
     expect(libraryDocumentCheck(doc(), next, "replace")!.ids).toEqual({
       visualIds: [ID.overlayAsset, ID.brollAsset].sort(),
       audioIds: [ID.musicAsset, ID.sfxAsset].sort(),
+      fontKeys: [],
     });
   });
 
@@ -298,7 +301,7 @@ describe("settleLibraryChecks", () => {
 
   test("the union of ids has each file once", () => {
     const entries = [clip("a", ID.overlayAsset), clip("b", ID.overlayAsset), clip("c", ID.otherAsset), { clipId: "d", check: null }];
-    expect(unionLibraryIds(entries)).toEqual({ visualIds: [ID.overlayAsset, ID.otherAsset].sort(), audioIds: [] });
+    expect(unionLibraryIds(entries)).toEqual({ visualIds: [ID.overlayAsset, ID.otherAsset].sort(), audioIds: [], fontKeys: [] });
   });
 
   test("one refusal names every clip that introduces a dead file, and none of the others", () => {
@@ -324,5 +327,103 @@ describe("settleLibraryChecks", () => {
     });
     const { refusal } = settleLibraryChecks([graphicClip("a"), graphicClip("b")], { liveVisualIds: new Set(), liveAudioIds: new Set() }, { clipIds: true });
     expect(refusal?.details).toMatchObject({ clipIds: ["a", "b"], graphicIds: ["g1"], graphicSlots: [{ graphicId: "g1", slot: "photo" }] });
+  });
+});
+
+describe("brand fonts a save introduces (Sol wave 6 finding 4)", () => {
+  const FONT = {
+    caption: "f1000000-0000-4000-8000-000000000001",
+    title: "f1000000-0000-4000-8000-000000000002",
+    other: "f1000000-0000-4000-8000-000000000003",
+  } as const;
+  const print = "a".repeat(64);
+  const face = { name: "Brand Sans", file: "", assName: "Brand Sans", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 };
+  const font = (id: string, fp = print) => ({ kind: "brand_font" as const, id, fingerprint: fp });
+  const fontDoc = (input: { caption?: string | null; layers?: Array<{ id: string; font?: string | null; fingerprint?: string; color?: string }> } = {}) => editorDocumentSchema.parse({
+    version: 1, clipStartSec: 10, clipEndSec: 40, transcriptSlice: [], brollUrl: null, deletedRanges: [], sceneBlocks: [],
+    captionPreset: { ...DEFAULT_CAPTION_PRESET, fontAsset: input.caption ? font(input.caption) : null },
+    studioEdits: {
+      textLayers: (input.layers ?? []).map((layer) => ({
+        id: layer.id, text: "Hello",
+        style: { ...(layer.color ? { color: layer.color } : {}), fontAsset: layer.font ? font(layer.font, layer.fingerprint ?? print) : null },
+      })),
+    },
+  });
+  const liveFonts = (...fonts: Array<{ id: string; fingerprint: string }>) =>
+    ({ liveVisualIds: new Set<string>(), liveAudioIds: new Set<string>(), liveFontKeys: new Set(fonts.map(libraryFontKey)) });
+  const settle = (current: EditorDocument, next: EditorDocument, live: ReturnType<typeof liveFonts>, intent = "replace") =>
+    settleLibraryChecks([{ clipId: "clip-1", check: libraryDocumentCheck(current, next, intent) }], live, { clipIds: false });
+
+  test("the guard locks the owner's live font rows in id order, after the shared lock, and keys each by id and fingerprint", async () => {
+    const { tx, log } = fakeTx({ fonts: [{ id: FONT.caption, fingerprint: print, face }, { id: FONT.title, fingerprint: "b".repeat(64), face }] });
+    const live = await guardLibraryReferences(tx, { workspaceId: WORKSPACE, owner: workspaceOwner }, {
+      visualIds: [], audioIds: [], fontKeys: [libraryFontKey(font(FONT.title)), libraryFontKey(font(FONT.caption.toUpperCase()))],
+    });
+    expect(log.map((entry) => entry.text)).toEqual([
+      expect.stringContaining("pg_advisory_xact_lock_shared"),
+      'SELECT "id", "fingerprint", "face" FROM "BrandFont" WHERE "id" = ANY($1::uuid[]) AND "workspaceId" = $2::uuid AND "deletedAt" IS NULL ORDER BY "id" FOR SHARE',
+    ]);
+    expect(log[1]!.values).toEqual([[FONT.caption, FONT.title], WORKSPACE]);
+    // The title row is live but has another fingerprint: only the caption font is live.
+    expect([...live.liveFontKeys!]).toEqual([libraryFontKey(font(FONT.caption))]);
+  });
+
+  test("a personal Workspace's fonts are its owner's; a row whose face never validated is not live", async () => {
+    const { tx, log } = fakeTx({ fonts: [{ id: FONT.caption, fingerprint: print, face: null }] });
+    const live = await guardLibraryReferences(tx, { workspaceId: WORKSPACE, owner: personalOwner }, { visualIds: [], audioIds: [], fontKeys: [libraryFontKey(font(FONT.caption))] });
+    expect(log[1]!.text).toContain('"userId" = $2::uuid');
+    expect(log[1]!.values).toEqual([[FONT.caption], USER]);
+    expect(live.liveFontKeys!.size).toBe(0);
+  });
+
+  test("a newly chosen caption font that was deleted is refused with library_font_missing", () => {
+    const { refusal } = settle(fontDoc(), fontDoc({ caption: FONT.caption }), liveFonts());
+    expect(refusal).toMatchObject({ code: "library_font_missing", kind: "unprocessable", details: { captionFont: true, textLayerIds: [] } });
+  });
+
+  test("another owner's font on a Text Layer is refused naming the layer (the owner filter returns no row)", () => {
+    const { refusal } = settle(fontDoc(), fontDoc({ layers: [{ id: "t1", font: FONT.other }] }), liveFonts());
+    expect(refusal).toMatchObject({ code: "library_font_missing", details: { captionFont: false, textLayerIds: ["t1"] } });
+  });
+
+  test("a live font with a different fingerprint is refused; the same font with its fingerprint saves", () => {
+    const forged = fontDoc({ layers: [{ id: "t1", font: FONT.title, fingerprint: "c".repeat(64) }] });
+    expect(settle(fontDoc(), forged, liveFonts(font(FONT.title))).refusal).toMatchObject({ code: "library_font_missing", details: { textLayerIds: ["t1"] } });
+    expect(settle(fontDoc(), fontDoc({ layers: [{ id: "t1", font: FONT.title }] }), liveFonts(font(FONT.title))).refusal).toBeNull();
+  });
+
+  test("a font the clip already holds, deleted since, is kept: no check, so no guard statement", () => {
+    const current = fontDoc({ caption: FONT.caption, layers: [{ id: "t1", font: FONT.title }] });
+    const edited = fontDoc({ caption: FONT.caption, layers: [{ id: "t1", font: FONT.title, color: "#FF0000" }] });
+    expect(libraryDocumentCheck(current, edited, "replace")).toBeNull();
+  });
+
+  test("a downgrade edit (the font cleared or moved to another layer of the clip) and reusing a held font are kept", () => {
+    const current = fontDoc({ caption: FONT.caption, layers: [{ id: "t1", font: FONT.title }] });
+    expect(libraryDocumentCheck(current, fontDoc({ caption: null, layers: [{ id: "t1", font: null }] }), "replace")).toBeNull();
+    // A duplicated layer and a new layer in the caption's font name only fonts the clip holds.
+    const reused = fontDoc({ caption: FONT.caption, layers: [{ id: "t1", font: FONT.title }, { id: "t2", font: FONT.title }, { id: "t3", font: FONT.caption }] });
+    expect(libraryDocumentCheck(current, reused, "replace")).toBeNull();
+  });
+
+  test("a reset introduces no font", () => {
+    expect(libraryDocumentCheck(fontDoc(), fontDoc({ caption: FONT.caption }), "reset")).toBeNull();
+  });
+
+  test("only the introduced font is asked about, beside the files; a missing file is reported before a missing font", () => {
+    const current = fontDoc({ caption: FONT.caption });
+    const next = editorDocumentSchema.parse({ ...fontDoc({ caption: FONT.caption, layers: [{ id: "t1", font: FONT.title }] }), studioEdits: { ...fontDoc({ layers: [{ id: "t1", font: FONT.title }] }).studioEdits, mediaOverlays: [overlay(ID.overlay, ID.overlayAsset)] } });
+    const check = libraryDocumentCheck(current, next, "replace")!;
+    expect(check.ids).toEqual({ visualIds: [ID.overlayAsset], audioIds: [], fontKeys: [libraryFontKey(font(FONT.title))] });
+    const entries = [{ clipId: "clip-1", check }];
+    expect(settleLibraryChecks(entries, liveFonts(), { clipIds: false }).refusal).toMatchObject({ code: "library_media_missing" });
+    expect(settleLibraryChecks(entries, { ...liveFonts(), liveVisualIds: new Set([ID.overlayAsset]) }, { clipIds: false }).refusal).toMatchObject({ code: "library_font_missing", details: { textLayerIds: ["t1"] } });
+  });
+
+  test("Apply to all: one font refusal names every clip that introduces a dead font; the union asks each font once", () => {
+    const entries = ["a", "b"].map((clipId) => ({ clipId, check: libraryDocumentCheck(fontDoc(), fontDoc({ caption: FONT.caption }), "patch_caption_preset") }));
+    expect(unionLibraryIds(entries).fontKeys).toEqual([libraryFontKey(font(FONT.caption))]);
+    expect(settleLibraryChecks(entries, liveFonts(), { clipIds: true }).refusal).toMatchObject({ code: "library_font_missing", details: { captionFont: true, clipIds: ["a", "b"] } });
+    expect(settleLibraryChecks(entries, liveFonts(font(FONT.caption)), { clipIds: true }).refusal).toBeNull();
   });
 });

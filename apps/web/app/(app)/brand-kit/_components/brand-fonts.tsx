@@ -40,19 +40,87 @@ const FontContext = createContext<{
   loaded: ReadonlySet<string>;
   requirement: string | null;
   upgrade: UpgradePrompt | null;
-}>({ fonts: [], loaded: new Set(), requirement: null, upgrade: null });
+  refresh: (() => void) | null;
+}>({ fonts: [], loaded: new Set(), requirement: null, upgrade: null, refresh: null });
+
+/**
+ * The provider's fonts after a fresh read of the font library: fonts the read lists are live and pickable (with their
+ * new links), fonts it adds join, and fonts it no longer lists stay for drawing what already uses them but leave the
+ * pickers (`insertable: false`). `base` is every font the provider knows: the ones it was given and every font an
+ * earlier read brought, so a font learned after the page loaded keeps drawing once the library deletes it.
+ */
+export function mergeFontLibrary(base: readonly BrandFontChoice[], fresh: readonly BrandFontChoice[]): BrandFontChoice[] {
+  const live = new Map(fresh.map((font) => [font.id, font]));
+  const merged = base.map((font) => {
+    const read = live.get(font.id);
+    if (read) return { ...read, insertable: true };
+    return font.insertable === false ? font : { ...font, insertable: false };
+  });
+  const known = new Set(base.map((font) => font.id));
+  return [...merged, ...fresh.filter((font) => !known.has(font.id)).map((font) => ({ ...font, insertable: true }))];
+}
+
+/** Every font the reads so far brought, each as its latest read lists it, in the order they were first seen. */
+function learnFonts(learned: readonly BrandFontChoice[], read: readonly BrandFontChoice[]): BrandFontChoice[] {
+  const latest = new Map(read.map((font) => [font.id, font]));
+  const known = new Set(learned.map((font) => font.id));
+  return [...learned.map((font) => latest.get(font.id) ?? font), ...read.filter((font) => !known.has(font.id))];
+}
+
+/** The given fonts (authoritative for what they list) plus the fonts reads taught the provider that `given` lacks. */
+function knownFonts(given: readonly BrandFontChoice[], learned: readonly BrandFontChoice[]): readonly BrandFontChoice[] {
+  const ids = new Set(given.map((font) => font.id));
+  const extra = learned.filter((font) => !ids.has(font.id));
+  return extra.length === 0 ? given : [...given, ...extra];
+}
 
 export function BrandFontsProvider({
-  fonts,
+  fonts: given,
   requirement = null,
   upgrade = null,
+  refresh: read,
   children,
 }: {
   fonts: readonly BrandFontChoice[];
   requirement?: string | null;
   upgrade?: UpgradePrompt | null;
+  /**
+   * Reads the Workspace's font library again. Given, the font menus call it when they open and when the window
+   * regains focus, so a font added on the Asset library page in another tab shows up without a reload.
+   */
+  refresh?: () => Promise<readonly BrandFontChoice[]>;
   children: ReactNode;
 }) {
+  // The latest read, and every font any read brought (a remount for another Workspace starts both over).
+  const [reads, setReads] = useState<{ latest: readonly BrandFontChoice[]; learned: readonly BrandFontChoice[] } | null>(null);
+  const fonts = useMemo(
+    () => (reads ? mergeFontLibrary(knownFonts(given, reads.learned), reads.latest) : given),
+    [given, reads],
+  );
+  const reader = useRef(read);
+  reader.current = read;
+  const inFlight = useRef(false);
+  const hasRefresh = read !== undefined;
+  const refresh = useMemo(
+    () =>
+      hasRefresh
+        ? () => {
+            const next = reader.current;
+            if (!next || inFlight.current) return;
+            inFlight.current = true;
+            // A failed read keeps the list it had; the next open or focus tries again.
+            void next()
+              .then(
+                (list) => setReads((prior) => ({ latest: list, learned: learnFonts(prior?.learned ?? [], list) })),
+                () => undefined,
+              )
+              .finally(() => {
+                inFlight.current = false;
+              });
+          }
+        : null,
+    [hasRefresh],
+  );
   const [loaded, setLoaded] = useState<ReadonlySet<string>>(new Set());
   // The fonts this screen can draw, by id and content: a refetch with new signed links (or a new array) is the same set.
   const sources = fonts.flatMap((font) =>
@@ -91,8 +159,8 @@ export function BrandFontsProvider({
     };
   }, [families, retryLinks]);
   const value = useMemo(
-    () => ({ fonts, loaded, requirement, upgrade }),
-    [fonts, loaded, requirement, upgrade],
+    () => ({ fonts, loaded, requirement, upgrade, refresh }),
+    [fonts, loaded, requirement, upgrade, refresh],
   );
   return <FontContext.Provider value={value}>{children}</FontContext.Provider>;
 }
@@ -102,6 +170,21 @@ export function useBrandFontLibrary() {
   const { fonts, requirement, upgrade } = useContext(FontContext);
   return { fonts, requirement, upgrade };
 }
+
+/**
+ * For a font menu: reads the font library again whenever the window regains focus while the menu is mounted, and
+ * answers the call to make when the menu opens. Without a `refresh` on the provider both do nothing.
+ */
+export function useFontLibraryRefresh(): () => void {
+  const { refresh } = useContext(FontContext);
+  useEffect(() => {
+    if (!refresh) return;
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [refresh]);
+  return refresh ?? noRefresh;
+}
+const noRefresh = () => {};
 
 /** The provider's fonts whose files have loaded in this document (an upload draws only once it has). */
 export function useLoadedBrandFonts(): readonly BrandFontChoice[] {

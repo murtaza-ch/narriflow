@@ -17,7 +17,7 @@ import {
   type ClipEditorDocumentStoredState,
 } from "./clip-editor-document-persistence";
 import type { BrandActorScope } from "./brand-ownership";
-import { libraryDocumentCheck } from "./library-reference-guard";
+import { libraryDocumentCheck, libraryFontKey } from "./library-reference-guard";
 import { createMediaOverlayReferences } from "./media-overlay-references";
 import { VisualAssetService } from "./visual-asset.service";
 
@@ -256,7 +256,7 @@ describe("the bulk save (Apply to all) and the library", () => {
 });
 
 /** The Prisma store over a fake transaction that logs each statement and write in order. */
-function prismaFixture(options: { live?: { visual?: string[]; audio?: string[] }; clipRows?: Array<{ id: string; editorRevision: number }>; failShareWith?: string } = {}) {
+function prismaFixture(options: { live?: { visual?: string[]; audio?: string[]; fonts?: Array<{ id: string; fingerprint: string; face: unknown }> }; clipRows?: Array<{ id: string; editorRevision: number }>; failShareWith?: string } = {}) {
   const log: string[] = [];
   const text = (first: TemplateStringsArray | Prisma.Sql, rest: unknown[]) =>
     (Array.isArray(first) ? Prisma.sql(first as unknown as TemplateStringsArray, ...rest) : (first as Prisma.Sql)).text;
@@ -277,6 +277,7 @@ function prismaFixture(options: { live?: { visual?: string[]; audio?: string[] }
         if (options.failShareWith) throw Object.assign(new Error("could not serialize access"), { code: options.failShareWith });
         return (options.live?.visual ?? []).map((id) => ({ id }));
       }
+      if (sql.includes('FROM "BrandFont"')) { log.push("font rows FOR SHARE"); return options.live?.fonts ?? []; }
       if (sql.includes('"userId" IS NOT NULL')) { log.push("user audio rows FOR SHARE"); return (options.live?.audio ?? []).map((id) => ({ id })); }
       if (sql.includes('"userId" IS NULL')) { log.push("curated audio check"); return []; }
       if (sql.includes('FROM "Clip"')) {
@@ -573,5 +574,109 @@ describe("the reference check before the commit: shape and plan, not liveness", 
     const { check, calls } = checkFor("free");
     await check({ actorUserId: OWNER_ID, workspaceId: "workspace-1" }, doc(), doc({ mediaOverlays: [overlay(ID.overlay, ID.otherAsset)], music: music(USER_TRACK) }), "reset");
     expect(calls).toEqual([]);
+  });
+});
+
+describe("brand fonts a save introduces (Sol wave 6 finding 4)", () => {
+  const FONT = "f1000000-0000-4000-8000-000000000001";
+  const OTHER_FONT = "f1000000-0000-4000-8000-000000000002";
+  const print = "a".repeat(64);
+  const face = { name: "Brand Sans", file: "", assName: "Brand Sans", weight: 400, style: "normal", ascent: 0.9, descent: 0.2, capHeight: 0.7 };
+  const fontRef = (id: string) => ({ kind: "brand_font" as const, id, fingerprint: print });
+  const withCaptionFont = (id: string | null) => doc({}, { captionPreset: { ...DEFAULT_CAPTION_PRESET, fontAsset: id ? fontRef(id) : null } });
+  const withTitleFont = (id: string, caption: string | null = null) =>
+    doc({ textLayers: [{ id: "t1", role: "title", text: "Hello", style: { fontAsset: fontRef(id) } }] }, { captionPreset: { ...DEFAULT_CAPTION_PRESET, fontAsset: caption ? fontRef(caption) : null } });
+  const PRO = { pricingTier: "pro", libraryOwner: OWNER };
+  const proActor: BrandActorScope = {
+    actorUserId: "editor-1", workspaceId: "workspace-1", workspaceOwnerUserId: "editor-1", role: "owner", status: "active", pricingTier: "pro", isPersonalWorkspace: true,
+  };
+
+  /** The real reference check (plan gate) and the in-memory store's commit guard, as the Studio's save runs them. */
+  function wired(current: EditorDocument) {
+    const state = stored("clip-1", current);
+    const store = createInMemoryClipEditorDocumentStore([state]);
+    const persistence = createClipEditorDocumentPersistence({
+      authorize: async () => PRO,
+      store,
+      assertIntroducedReferences: introducedReferenceCheck({
+        requireActor: async () => proActor,
+        visualAssets: new VisualAssetService(),
+        overlays: createMediaOverlayReferences({ prisma: () => ({}) as never, storage: { head: async () => null, accessUrl: async () => "" } }),
+      }),
+    });
+    return { store, persistence, scope: scopeOf(state) };
+  }
+
+  test("a caption font deleted while its menu was open (after the plan read, before the commit) is refused, and nothing is written", async () => {
+    const { store, persistence, scope } = wired(doc());
+    store.interleaveBeforeNextCommit(() => store.setLiveLibraryFiles({ visualIds: [], audioIds: [], fonts: [] }));
+    await expect(persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: withCaptionFont(FONT) } }))
+      .rejects.toMatchObject({ code: "library_font_missing", kind: "unprocessable", details: { captionFont: true, textLayerIds: [] } });
+    expect(store.libraryGuardCalls()).toEqual([{ visualIds: [], audioIds: [], fontKeys: [libraryFontKey(fontRef(FONT))] }]);
+    expect(store.inspect("clip-1")!.writeCount).toBe(0);
+  });
+
+  test("on Pro, a live font of the owner with its fingerprint saves after one guard", async () => {
+    const { store, persistence, scope } = wired(doc());
+    store.setLiveLibraryFiles({ visualIds: [], audioIds: [], fonts: [fontRef(FONT)] });
+    await persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: withTitleFont(FONT) } });
+    expect(store.inspect("clip-1")!.state.document.studioEdits.textLayers[0]!.style.fontAsset?.id).toBe(FONT);
+    expect(store.libraryGuardCalls()).toHaveLength(1);
+  });
+
+  test("a Text Layer font of another owner (not among the live rows) is refused naming the layer", async () => {
+    const { store, persistence, scope } = wired(doc());
+    store.setLiveLibraryFiles({ visualIds: [], audioIds: [], fonts: [fontRef(FONT)] });
+    await expect(persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: withTitleFont(OTHER_FONT) } }))
+      .rejects.toMatchObject({ code: "library_font_missing", details: { captionFont: false, textLayerIds: ["t1"] } });
+    expect(store.inspect("clip-1")!.writeCount).toBe(0);
+  });
+
+  test("a clip that already holds a deleted font keeps saving other edits, and the font stays", async () => {
+    const { store, persistence, scope } = wired(withTitleFont(FONT, FONT));
+    store.setLiveLibraryFiles({ visualIds: [], audioIds: [], fonts: [] });
+    const edited = doc(
+      { textLayers: [{ id: "t1", role: "title", text: "Hello again", style: { fontAsset: fontRef(FONT) } }] },
+      { captionPreset: { ...DEFAULT_CAPTION_PRESET, fontAsset: fontRef(FONT) }, brollUrl: "https://example.test/f.mp4" },
+    );
+    await persistence.mutateDocument({ ...scope, intent: { kind: "replace", baseRevision: 3, document: edited } });
+    const written = store.inspect("clip-1")!.state.document;
+    expect(written.captionPreset.fontAsset?.id).toBe(FONT);
+    expect(written.studioEdits.textLayers[0]!.text).toBe("Hello again");
+    expect(store.libraryGuardCalls()).toEqual([]);
+  });
+
+  test("the Prisma store asks for the introduced font after the shared lock and before the guarded update", async () => {
+    const next = withCaptionFont(FONT);
+    const input = {
+      scope: { actorUserId: "editor-1", workspaceId: "workspace-1", projectId: "project-1", clipId: "clip-1" },
+      expectedRevision: 3, nextDocument: next, captureOriginal: null, retirePreview: false, expectedPreview: null,
+      scores: { durationOptimality: 80, tiktok: 80, youtube: 70, instagram: 75 }, cleanupIntents: [],
+      library: { owner: OWNER, check: libraryDocumentCheck(doc(), next, "replace")! },
+    };
+    const refused = prismaFixture({ live: { fonts: [] } });
+    await expect(refused.run(() => prismaClipEditorDocumentStore.commit(input))).rejects.toMatchObject({ code: "library_font_missing" });
+    expect(refused.log).toEqual(["library lock shared", "font rows FOR SHARE", "clip updateMany"]);
+    const saved = prismaFixture({ live: { fonts: [{ id: FONT, fingerprint: print, face }] } });
+    expect(await saved.run(() => prismaClipEditorDocumentStore.commit(input))).not.toBeNull();
+    expect(saved.log).toEqual(["library lock shared", "font rows FOR SHARE", "clip updateMany", "clipRender deleteMany"]);
+  });
+
+  test("Apply to all with a deleted caption font: one refusal names every clip, before any write", async () => {
+    const bulkIds = ["clip-a", "clip-b"];
+    const next = withCaptionFont(FONT);
+    const fixture = prismaFixture({ live: { fonts: [] }, clipRows: bulkIds.map((id) => ({ id, editorRevision: 3 })) });
+    const documents = bulkIds.map((clipId) => ({
+      scope: { actorUserId: "editor-1", workspaceId: "workspace-1", projectId: "project-1", clipId },
+      expectedRevision: 3, nextDocument: next, captureOriginal: null, retirePreview: false, expectedPreview: null,
+      scores: { durationOptimality: 80, tiktok: 80, youtube: 70, instagram: 75 }, cleanupIntents: [],
+      library: { owner: OWNER, check: libraryDocumentCheck(doc(), next, "patch_caption_preset")! },
+    }));
+    await expect(fixture.run(() => prismaClipEditorDocumentStore.commitProjectSelection({
+      scope: { actorUserId: "editor-1", workspaceId: "workspace-1", projectId: "project-1" },
+      expectedRevisions: bulkIds.map((clipId) => ({ clipId, revision: 3 })),
+      documents,
+    }))).rejects.toMatchObject({ code: "library_font_missing", details: { captionFont: true, clipIds: bulkIds } });
+    expect(fixture.log).toEqual(["library lock shared", "font rows FOR SHARE", "project count", "clip rows FOR UPDATE"]);
   });
 });

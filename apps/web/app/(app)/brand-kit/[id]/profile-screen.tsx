@@ -21,7 +21,7 @@ import { ProfileAudioPicker } from "../_components/profile-audio-picker";
 import { ProfileColorsPanel, ProfileEditorProvider, ProfilePublishingPanel, ProfileVoicePanel, useProfileEditor, type ProfileEditAccess } from "../_components/profile-editor";
 import { ProfileFontRoles } from "../_components/profile-font-roles";
 import { ProfileLogoPanel } from "../_components/profile-logo";
-import { uploadLockOf } from "../_components/upload-lock";
+import { type UploadLock, uploadLockOf } from "../_components/upload-lock";
 import BrandProfileLoading from "./loading";
 import { StudioHeader } from "./studio-header";
 import { LayoutSection } from "./studio-layout";
@@ -190,7 +190,13 @@ export function BrandStudio({ detail, workspace }: { detail: Detail; workspace: 
             <IntroOutroSection detail={detail} kitLocked={kitLocked} />
           </StudioSection>
           <StudioSection id="music">
-            <MusicSection profile={profile} canRemove={canManageBrand} canAttach={canAttach} attachUpgrade={attachUpgrade} />
+            <MusicSection
+              profile={profile}
+              canRemove={canManageBrand}
+              canAttach={canAttach}
+              attachUpgrade={attachUpgrade}
+              uploadLock={uploadLockOf(detail.plan.customFonts, "Upgrade to upload your own audio", canManageBilling)}
+            />
           </StudioSection>
           <StudioSection id="fonts">
             <FontsSection detail={detail} tier={workspace.pricingTier} canManage={canManageBrand && !kitLocked} />
@@ -286,6 +292,7 @@ function FontsSection({ detail, tier, canManage }: { detail: Detail; tier: strin
       fonts={detail.fonts}
       canManage={canManage}
       capNote={fontCapNote(tier)}
+      tier={tier}
       requirement={fontRequirement?.message ?? null}
       upgrade={fontRequirement?.requiredTier ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", canManageBilling: detail.access.canManageBilling } : null}
     />
@@ -306,9 +313,9 @@ function PublishingSection({ detail, access }: { detail: Detail; access: Profile
   return <ProfilePublishingPanel approvalRule={detail.profile.approvalRule} access={access} governance={governance} />;
 }
 
-function MusicSection({ profile, canRemove, canAttach, attachUpgrade }: { profile: Profile; canRemove: boolean; canAttach: boolean; attachUpgrade: UpgradePrompt | null }) {
+function MusicSection({ profile, canRemove, canAttach, attachUpgrade, uploadLock }: { profile: Profile; canRemove: boolean; canAttach: boolean; attachUpgrade: UpgradePrompt | null; uploadLock: UploadLock | null }) {
   const picker = canAttach
-    ? <ProfileAudioPicker profileId={profile.id} attachedIds={profile.audio.map((audio) => audio.id)} nextPosition={profile.audio.reduce((max, audio) => Math.max(max, audio.position + 1), 0)} />
+    ? <ProfileAudioPicker profileId={profile.id} attachedIds={profile.audio.map((audio) => audio.id)} nextPosition={profile.audio.reduce((max, audio) => Math.max(max, audio.position + 1), 0)} uploadLock={uploadLock} />
     : attachUpgrade
       ? <LockedButton size="sm" variant="subtle" prompt={attachUpgrade}>Add audio</LockedButton>
       : null;

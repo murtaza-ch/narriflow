@@ -1,11 +1,12 @@
 "use client";
 
+import { brandQueries } from "@narriflow/api-client/brand";
 import { replaceCensorWordsMutation, resetCensorWordsMutation } from "@narriflow/api-client/workspace";
 import { toaster } from "@narriflow/ui/components/toaster";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { notFound, useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BrandFontsProvider } from "@/app/(app)/brand-kit/_components/brand-fonts";
+import { type BrandFontChoice, BrandFontsProvider } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { buildSegmentsFromUtterances } from "./_components/edited-timeline";
 import { resolveCompositionPlanQaFixture } from "./_components/composition-plan-qa-fixture";
 import { StudioShell } from "./_components/studio-shell";
@@ -91,6 +92,18 @@ function StudioData({
       });
   }, [api, queries, target]);
 
+  // The font menus read the font library again when they open, so a font added in another tab shows up here.
+  const refreshFonts = useCallback(
+    async (): Promise<readonly BrandFontChoice[]> =>
+      (
+        await api.runtime.queryClient.fetchQuery({
+          ...brandQueries({ transport: api.runtime.transport, scope: api.scope }).fonts(),
+          staleTime: 0,
+        })
+      ).fonts,
+    [api],
+  );
+
   const error = bootstrap.error;
   const failure = error ? studioBootstrapFailure(error, projectId) : null;
   const redirectTo = failure?.kind === "redirect" ? failure.to : null;
@@ -119,6 +132,7 @@ function StudioData({
   return (
     <BrandFontsProvider
       fonts={seed.fonts}
+      refresh={refreshFonts}
       requirement={fontRequirement?.message ?? null}
       upgrade={
         fontRequirement?.requiredTier

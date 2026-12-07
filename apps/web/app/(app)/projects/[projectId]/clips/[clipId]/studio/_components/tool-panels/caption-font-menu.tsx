@@ -2,20 +2,26 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Box, Flex, Menu, Portal, Text } from "@chakra-ui/react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, ExternalLink, Gem } from "lucide-react";
 import { CAPTION_PICKER_FONT_NAMES, type CaptionFontName, type CaptionPreset } from "@narriflow/validators";
-import { brandFontReference, brandFontStyle, useBrandFontLibrary } from "@/app/(app)/brand-kit/_components/brand-fonts";
+import { brandFontReference, brandFontStyle, useBrandFontLibrary, useFontLibraryRefresh } from "@/app/(app)/brand-kit/_components/brand-fonts";
 import { PlanLimitNotice } from "@/app/(app)/_components/plan-limit-notice";
+import { useUpgrade } from "@/app/(app)/_components/upgrade";
+import { ADD_FONTS_HREF, customFontGroup, fontMenuName } from "@/lib/brand-uploads";
 import { captionFontStyle } from "../caption-style-engine";
-import { type CaptionFontChoice, captionFontUploads } from "./captions-panel-model";
+import type { CaptionFontChoice } from "./captions-panel-model";
 import { menuItemProps } from "./caption-controls";
 
 const BRAND_ITEM = "brand:";
+const ADD_FONTS_ITEM = "add-fonts";
 
 /**
- * A caption font dropdown: the style's own face first (tagged "Default") when it has one, the brand's uploads when the row takes
- * them, then the picker faces. Every name is drawn in its own face, but a face is only applied once its row scrolls into the
- * open menu (`LazyFace`), so opening the menu loads the dozen faces in view, never the whole catalogue.
+ * A caption font dropdown (plan 5.5): when the row takes uploads, a "Custom fonts" group of the Asset Library's fonts first
+ * ("No custom fonts yet" when there are none; without the upload entitlement only the font already in use), then the
+ * built-in faces with the style's own face first (tagged "Default"), then "Add fonts", which opens the Asset library in a
+ * new tab (or the upgrade prompt without the entitlement). Opening the menu reads the font library again. Every name is
+ * drawn in its own face, but a face is only applied once its row scrolls into the open menu (`LazyFace`), so opening the
+ * menu loads the dozen faces in view, never the whole catalogue.
  */
 export function CaptionFontMenu({
   label,
@@ -31,10 +37,13 @@ export function CaptionFontMenu({
   onChange: (choice: CaptionFontChoice) => void;
 }) {
   const library = useBrandFontLibrary();
-  const uploads = captionFontUploads(library, brand);
+  const refresh = useFontLibraryRefresh();
+  const { openUpgrade } = useUpgrade();
   const upload = value.upload;
+  const group = brand ? customFontGroup(library.fonts, library.requirement === null, upload ? [upload.id] : []) : null;
+  const uploads = group?.fonts ?? [];
   const selectedUpload = upload ? library.fonts.find((font) => font.id === upload.id && font.fingerprint === upload.fingerprint) : undefined;
-  const current = upload ? (selectedUpload?.family ?? "Saved font") : (value.face ?? "Font");
+  const current = upload ? (selectedUpload ? fontMenuName(selectedUpload.family) : "Saved font") : (value.face ?? "Font");
   const currentStyle = selectedUpload?.face ? brandFontStyle(selectedUpload) : value.face ? captionFontStyle(value.face) : undefined;
   const faces = templateFace ? CAPTION_PICKER_FONT_NAMES.filter((face) => face !== templateFace) : CAPTION_PICKER_FONT_NAMES;
   // One radio value across the groups: the chosen upload, else the chosen face ("" for an upload whose file is gone).
@@ -48,7 +57,14 @@ export function CaptionFontMenu({
 
   return (
     <Box>
-      <Menu.Root positioning={{ placement: "bottom-start", sameWidth: true }} lazyMount unmountOnExit>
+      <Menu.Root
+        positioning={{ placement: "bottom-start", sameWidth: true }}
+        lazyMount
+        unmountOnExit
+        onOpenChange={({ open }) => {
+          if (open) refresh();
+        }}
+      >
         <Menu.Trigger asChild>
           <Flex
             as="button"
@@ -81,31 +97,53 @@ export function CaptionFontMenu({
           <Menu.Positioner>
             {/* Portaled — mode-invariant studio tokens only */}
             <Menu.Content p="1" minW="220px" maxH="min(420px, 60vh)" overflowY="auto" bg="studio.raised" borderWidth="0" borderRadius="12px" boxShadow="none" color="studio.fg">
-              {templateFace ? (
+              {group ? (
                 <Menu.RadioItemGroup value={selected} onValueChange={({ value: next }) => select(next)}>
-                  <FontItem value={templateFace} label={`${templateFace}, default font`} tag="Default">
-                    <LazyFace style={captionFontStyle(templateFace)}>{templateFace}</LazyFace>
-                  </FontItem>
-                </Menu.RadioItemGroup>
-              ) : null}
-              {uploads.length > 0 ? (
-                <Menu.RadioItemGroup value={selected} onValueChange={({ value: next }) => select(next)}>
-                  <GroupLabel>Brand fonts</GroupLabel>
+                  <GroupLabel>Custom fonts</GroupLabel>
                   {uploads.map((font) => (
-                    <FontItem key={font.id} value={`${BRAND_ITEM}${font.id}`} label={`${font.family} ${font.style}`}>
-                      <LazyFace style={brandFontStyle(font)}>{font.family}</LazyFace>
+                    <FontItem key={font.id} value={`${BRAND_ITEM}${font.id}`} label={`${fontMenuName(font.family)} ${font.style}`}>
+                      <LazyFace style={brandFontStyle(font)}>{fontMenuName(font.family)}</LazyFace>
                     </FontItem>
                   ))}
+                  {group.empty ? (
+                    <Text px="2.5" py="1.5" fontSize="13px" color="studio.fgMuted">
+                      No custom fonts yet
+                    </Text>
+                  ) : null}
                 </Menu.RadioItemGroup>
               ) : null}
               <Menu.RadioItemGroup value={selected} onValueChange={({ value: next }) => select(next)}>
-                {uploads.length > 0 || templateFace ? <GroupLabel>Fonts</GroupLabel> : null}
+                {group ? <GroupLabel>Built-in fonts</GroupLabel> : null}
+                {templateFace ? (
+                  <FontItem value={templateFace} label={`${templateFace}, default font`} tag="Default">
+                    <LazyFace style={captionFontStyle(templateFace)}>{templateFace}</LazyFace>
+                  </FontItem>
+                ) : null}
                 {faces.map((face) => (
                   <FontItem key={face} value={face} label={face}>
                     <LazyFace style={captionFontStyle(face)}>{face}</LazyFace>
                   </FontItem>
                 ))}
               </Menu.RadioItemGroup>
+              {group ? (
+                library.requirement === null ? (
+                  <Menu.Item value={ADD_FONTS_ITEM} asChild {...menuItemProps}>
+                    <a href={ADD_FONTS_HREF} target="_blank" rel="noopener noreferrer">
+                      Add fonts
+                      <Box ms="auto" color="studio.fgMuted">
+                        <ExternalLink size={14} aria-hidden />
+                      </Box>
+                    </a>
+                  </Menu.Item>
+                ) : library.upgrade?.tier ? (
+                  <Menu.Item value={ADD_FONTS_ITEM} aria-haspopup="dialog" onClick={() => library.upgrade && openUpgrade(library.upgrade)} {...menuItemProps}>
+                    Add fonts
+                    <Box ms="auto" color="upgrade.fg">
+                      <Gem size={14} aria-hidden />
+                    </Box>
+                  </Menu.Item>
+                ) : null
+              ) : null}
             </Menu.Content>
           </Menu.Positioner>
         </Portal>

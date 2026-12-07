@@ -10,6 +10,7 @@ export function StubBrandApi({ children }: { children: ReactNode }) {
     // Reads a component sets up at render (disabled until something is pending).
     queries: { validationJob: (id: string) => ({ queryKey: ["brand", "validation", id], queryFn: async () => null }) },
     mutations: {},
+    library: {},
     queryClient,
     invalidate: async () => {},
     applyProfile: async () => {},

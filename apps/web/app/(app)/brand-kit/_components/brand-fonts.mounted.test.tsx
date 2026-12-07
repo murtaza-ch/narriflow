@@ -144,3 +144,55 @@ test("a missing file is tried again only with a new link", async () => {
   expect(view.loaded()).toEqual(["f2"]);
   await view.unmount();
 });
+
+test("a font learned by a later read keeps drawing after the library deletes it", async () => {
+  // The Studio's bootstrap list stays frozen; a font added in another tab arrives only through a read. Once a document
+  // uses it and it is deleted, the server keeps it resolvable for that document, so the preview must too.
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { BrandFontsProvider, useBrandFont, useBrandFontLibrary, useFontLibraryRefresh } = await import("./brand-fonts");
+  const boot = font("f1", "https://r2.test/f1?sig=1");
+  const added = font("f9", "https://r2.test/f9?sig=1");
+  let library: BrandFontChoice[] = [boot, added];
+  let refresh: () => void = () => {};
+  let resolved: string | null = null;
+  let pickable: string[] = [];
+  function Probe() {
+    refresh = useFontLibraryRefresh();
+    resolved = useBrandFont({ kind: "brand_font", id: added.id, fingerprint: added.fingerprint })?.id ?? null;
+    pickable = useBrandFontLibrary()
+      .fonts.filter((item) => item.insertable !== false)
+      .map((item) => item.id);
+    return null;
+  }
+  const given = [boot];
+  const root = createRoot(win.document.createElement("div") as unknown as HTMLElement);
+  await act(async () =>
+    root.render(
+      <BrandFontsProvider fonts={given} refresh={async () => library}>
+        <Probe />
+      </BrandFontsProvider>,
+    ),
+  );
+  // The menu opens: the read discovers the new font, and the document uses it once it has loaded.
+  await act(async () => refresh());
+  await act(async () => Bun.sleep(5));
+  for (const entry of built) await act(async () => entry.settle("ok"));
+  expect(resolved).toBe("f9");
+  expect(pickable).toEqual(["f1", "f9"]);
+
+  // Deleted in the library, then the window regains focus: the read no longer lists it.
+  library = [boot];
+  await act(async () => refresh());
+  await act(async () => Bun.sleep(5));
+  expect(resolved).toBe("f9");
+  expect(pickable).toEqual(["f1"]);
+
+  // A third read still keeps it (the provider remembers every font it learned, not only the last read).
+  await act(async () => refresh());
+  await act(async () => Bun.sleep(5));
+  expect(resolved).toBe("f9");
+  expect(pickable).toEqual(["f1"]);
+  await act(async () => root.unmount());
+  await act(async () => Bun.sleep(5));
+});

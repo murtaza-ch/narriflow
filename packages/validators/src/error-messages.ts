@@ -435,6 +435,8 @@ export const USER_ERROR_MESSAGES: Record<string, string> = {
 		"An overlay's file was deleted, changed or is too short for its place on the timeline. Remove it from the clip.",
 	library_media_missing:
 		"A file in this clip was deleted from your library. Remove it from the clip to keep saving.",
+	library_font_missing:
+		"A font in this clip was deleted from your library. Choose another font to keep saving.",
 	// Extend as new codes appear.
 };
 

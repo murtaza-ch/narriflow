@@ -13,7 +13,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, ColorPicker, Flex, HStack, Input, Menu, Portal, Slider, Stack, Text, parseColor } from "@chakra-ui/react";
-import { AlignCenter, AlignLeft, AlignRight, Bold, Check, ChevronDown, Italic, Minus, Plus, Underline, UnfoldVertical } from "lucide-react";
+import { AlignCenter, AlignLeft, AlignRight, Bold, Check, ChevronDown, ExternalLink, Gem, Italic, Minus, Plus, Underline, UnfoldVertical } from "lucide-react";
 import {
   DEFAULT_TEXT_BACKGROUND,
   DEFAULT_TEXT_SHADOW,
@@ -23,7 +23,9 @@ import {
   type TextLayerStyle,
   resolveTextLayerFace,
 } from "@narriflow/validators";
-import { brandFontReference, brandFontStyle, useBrandFontLibrary } from "@/app/(app)/brand-kit/_components/brand-fonts";
+import { brandFontReference, brandFontStyle, useBrandFontLibrary, useFontLibraryRefresh } from "@/app/(app)/brand-kit/_components/brand-fonts";
+import { useUpgrade } from "@/app/(app)/_components/upgrade";
+import { ADD_FONTS_HREF, customFontGroup, fontMenuName } from "@/lib/brand-uploads";
 import { captionFontStyle } from "../caption-style-engine";
 import { TEXT_LAYER_FONT_SIZE } from "../text-layer-gestures";
 import { softFieldProps, studioSliderCss } from "./panel-ui";
@@ -111,20 +113,27 @@ export function textFamilyFaceStyle(family: TextLayerFontFamily) {
 }
 
 const BRAND_ITEM = "brand:";
+const ADD_FONTS_ITEM = "add-fonts";
 
 /**
- * The font menu: the brand's uploaded fonts (when the plan allows them), then every family, each
- * written in its own face. Choosing an upload sets `fontAsset` and keeps `font` as the family it falls
- * back to; choosing a family clears the upload. `familiesOnly` offers the families alone (a slot that
- * stores a family name, such as a Motion Graphic's fonts).
+ * The font menu (plan 5.5): a "Custom fonts" group of the Asset Library's fonts ("No custom fonts yet" when there are
+ * none; without the upload entitlement only the font already in use), then every built-in family, each written in its
+ * own face, then "Add fonts", which opens the Asset library in a new tab (or the upgrade prompt without the
+ * entitlement). Opening the menu reads the font library again. Choosing an upload sets `fontAsset` and keeps `font` as
+ * the family it falls back to; choosing a family clears the upload. `familiesOnly` offers the families alone (a slot
+ * that stores a family name, such as a Motion Graphic's fonts).
  */
 export function TextFontMenu({ value, onChange, compact = false, familiesOnly = false, label: ariaName = "Font" }: { value: Pick<TextLayerStyle, "font" | "fontAsset">; onChange: TextStyleChange; compact?: boolean; familiesOnly?: boolean; label?: string }) {
   const library = useBrandFontLibrary();
-  const uploads = familiesOnly || library.requirement ? [] : library.fonts.filter((font) => font.insertable !== false && font.accessUrl && font.face);
+  const refresh = useFontLibraryRefresh();
+  const { openUpgrade } = useUpgrade();
+  const group = familiesOnly ? null : customFontGroup(library.fonts, library.requirement === null, value.fontAsset ? [value.fontAsset.id] : []);
+  const uploads = group?.fonts ?? [];
   const selected = value.fontAsset ? library.fonts.find((font) => font.id === value.fontAsset?.id && font.fingerprint === value.fontAsset.fingerprint) : undefined;
-  const label = value.fontAsset ? (selected?.family ?? "Saved font") : value.font;
+  const label = value.fontAsset ? (selected ? fontMenuName(selected.family) : "Saved font") : value.font;
   const labelStyle = selected?.face ? brandFontStyle(selected) : textFamilyFaceStyle(value.font);
   const select = (next: string) => {
+    if (next === ADD_FONTS_ITEM) return;
     if (!next.startsWith(BRAND_ITEM)) return onChange({ font: next as TextLayerFontFamily, fontAsset: null });
     const font = uploads.find((candidate) => candidate.id === next.slice(BRAND_ITEM.length));
     if (font) onChange({ fontAsset: brandFontReference(font) });
@@ -132,7 +141,14 @@ export function TextFontMenu({ value, onChange, compact = false, familiesOnly = 
   const current = (family: TextLayerFontFamily) => !value.fontAsset && family === value.font;
   const t = useTone();
   return (
-    <Menu.Root onSelect={({ value: next }) => select(next)} positioning={{ placement: "bottom-start" }} lazyMount>
+    <Menu.Root
+      onSelect={({ value: next }) => select(next)}
+      onOpenChange={({ open }) => {
+        if (open && !familiesOnly) refresh();
+      }}
+      positioning={{ placement: "bottom-start" }}
+      lazyMount
+    >
       <Menu.Trigger asChild>
         <Flex
           as="button"
@@ -157,15 +173,20 @@ export function TextFontMenu({ value, onChange, compact = false, familiesOnly = 
       <Portal>
         <Menu.Positioner>
           <Menu.Content {...t.menuContent} minW="240px" maxH="min(420px, 60vh)" overflowY="auto">
-            {uploads.length > 0 ? (
+            {group ? (
               <Menu.ItemGroup>
                 <Menu.ItemGroupLabel px="2.5" py="1.5" fontSize="12px" fontWeight="500" color={t.fgMuted}>
-                  Brand fonts
+                  Custom fonts
                 </Menu.ItemGroupLabel>
+                {group.empty ? (
+                  <Text px="2.5" py="1.5" fontSize="13px" color={t.fgMuted}>
+                    No custom fonts yet
+                  </Text>
+                ) : null}
                 {uploads.map((font) => (
-                  <Menu.Item key={font.id} value={`${BRAND_ITEM}${font.id}`} {...t.menuItem} aria-label={`${font.family} ${font.style}`}>
+                  <Menu.Item key={font.id} value={`${BRAND_ITEM}${font.id}`} {...t.menuItem} aria-label={`${fontMenuName(font.family)} ${font.style}`}>
                     <Text as="span" fontSize="16px" style={brandFontStyle(font)}>
-                      {font.family}
+                      {fontMenuName(font.family)}
                     </Text>
                     <Box ms="auto" w="16px" color={t.accentFg}>
                       {value.fontAsset?.id === font.id && value.fontAsset.fingerprint === font.fingerprint ? <Check size={16} /> : null}
@@ -175,9 +196,9 @@ export function TextFontMenu({ value, onChange, compact = false, familiesOnly = 
               </Menu.ItemGroup>
             ) : null}
             <Menu.ItemGroup>
-              {uploads.length > 0 ? (
+              {group ? (
                 <Menu.ItemGroupLabel px="2.5" py="1.5" fontSize="12px" fontWeight="500" color={t.fgMuted}>
-                  Fonts
+                  Built-in fonts
                 </Menu.ItemGroupLabel>
               ) : null}
               {TEXT_LAYER_FONT_FAMILIES.map((family) => (
@@ -191,6 +212,25 @@ export function TextFontMenu({ value, onChange, compact = false, familiesOnly = 
                 </Menu.Item>
               ))}
             </Menu.ItemGroup>
+            {group ? (
+              library.requirement === null ? (
+                <Menu.Item value={ADD_FONTS_ITEM} asChild {...t.menuItem} fontSize="14px">
+                  <a href={ADD_FONTS_HREF} target="_blank" rel="noopener noreferrer">
+                    Add fonts
+                    <Box ms="auto" color={t.fgMuted}>
+                      <ExternalLink size={14} aria-hidden />
+                    </Box>
+                  </a>
+                </Menu.Item>
+              ) : library.upgrade?.tier ? (
+                <Menu.Item value={ADD_FONTS_ITEM} aria-haspopup="dialog" onClick={() => library.upgrade && openUpgrade(library.upgrade)} {...t.menuItem} fontSize="14px">
+                  Add fonts
+                  <Box ms="auto" color="upgrade.fg">
+                    <Gem size={14} aria-hidden />
+                  </Box>
+                </Menu.Item>
+              ) : null
+            ) : null}
           </Menu.Content>
         </Menu.Positioner>
       </Portal>

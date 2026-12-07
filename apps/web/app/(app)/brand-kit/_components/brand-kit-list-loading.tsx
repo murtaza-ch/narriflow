@@ -9,7 +9,7 @@ export function BrandKitListLoading() {
     <LoadingScreen label="Loading Brand kit">
       <PageHeader title="Brand kit" />
       <Stack gap="6">
-        <BrandTabsLoading labels={["Brands", "Caption styles", "Fonts"]} counted={["Brands", "Caption styles", "Fonts"]} />
+        <BrandTabsLoading labels={["Brand profiles", "Styles"]} counted={["Brand profiles", "Styles"]} />
         <Grid templateColumns={{ base: "1fr", md: "repeat(2, minmax(0, 1fr))", xl: "repeat(3, minmax(0, 1fr))" }} gap="4">
           {[0, 1, 2].map((index) => (
             <BrandCardLoading key={index} />

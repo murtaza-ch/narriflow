@@ -1,13 +1,14 @@
 "use client";
 
-import { Box, Stack, Text } from "@chakra-ui/react";
+import { Box, Stack } from "@chakra-ui/react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 import { planUpgradeHighlight } from "@narriflow/validators";
 import { Button } from "@narriflow/ui/components/button";
 import { PageHeader } from "@narriflow/ui/components/page-header";
-import { fontCapNote, kitLockedMessage } from "@/lib/brand-uploads";
+import { ADD_FONTS_HREF, kitLockedMessage } from "@/lib/brand-uploads";
 import { featureUpgradePrompt } from "@/lib/feature-upgrade-prompt";
 import { PlanLimitNotice } from "../_components/plan-limit-notice";
 import { LockedButton, type UpgradePrompt } from "../_components/upgrade";
@@ -18,17 +19,24 @@ import { BrandApiProvider, useBrandScope } from "./_components/brand-api-provide
 import { BrandTabs } from "./_components/brand-kit-ui";
 import { BrandsGallery, type NewBrandState } from "./_components/brands-gallery";
 import { catalogBrandsOf } from "./_components/catalog-looks";
-import { FontLibrary, FontUploadButton } from "./_components/font-manager";
 import { TemplateGallery } from "./_components/template-gallery";
 import { BrandKitListLoading } from "./_components/brand-kit-list-loading";
 
-const TABS = ["profiles", "styles", "fonts"] as const;
+const TABS = ["profiles", "styles"] as const;
 type Tab = (typeof TABS)[number];
 
-/** Brand kit: brands, caption styles and fonts of the selected Workspace, read as one aggregate. */
+/**
+ * Brand kit: brands and caption styles of the selected Workspace, read as one aggregate. Fonts live in the Asset
+ * library, so the old `?tab=fonts` link goes there.
+ */
 export function BrandKitScreen() {
   const scope = useBrandScope();
-  if (!scope) return <BrandKitListLoading />;
+  const router = useRouter();
+  const fontsTab = useSearchParams().get("tab") === "fonts";
+  useEffect(() => {
+    if (fontsTab) router.replace(ADD_FONTS_HREF);
+  }, [fontsTab, router]);
+  if (!scope || fontsTab) return <BrandKitListLoading />;
   return (
     <BrandApiProvider key={scope.workspaceId} scope={scope}>
       <BrandKitContent />
@@ -57,7 +65,7 @@ function BrandKitContent() {
     );
   }
   if (!kitQuery.data || !bootstrap.data) return <BrandKitListLoading />;
-  const { profiles, defaultProfileId, templates, fonts, access, plan } = kitQuery.data;
+  const { profiles, defaultProfileId, templates, access, plan } = kitQuery.data;
   const { workspace, capabilities } = bootstrap.data;
 
   const mayManageBrand = access.canManageBrand;
@@ -114,16 +122,11 @@ function BrandKitContent() {
   const fontUpgrade = fontRequirement?.requiredTier
     ? { tier: fontRequirement.requiredTier, headline: "Upgrade to use custom fonts", highlight: planUpgradeHighlight(fontRequirement.requiredTier, "brand.customFonts"), canManageBilling }
     : null;
-  const uploadFontAction = !mayManageBrand ? null : fontRequirement === null ? (
-    <FontUploadButton capNote={fontCapNote(workspace.pricingTier)} />
-  ) : fontUpgrade ? (
-    <LockedButton prompt={fontUpgrade}>Upload font</LockedButton>
-  ) : null;
 
   const profileByStyle = Object.fromEntries(profiles.flatMap((profile) => profile.templates.map((style) => [style.id, profile.name] as const)));
   const catalogBrands = catalogBrandsOf(profiles, templates.mine, !brandsRequirement);
   // The Brands tab ends with its own "New brand" card; the other tabs keep their one action in the header.
-  const actions = { profiles: undefined, styles: newStyleAction ?? undefined, fonts: uploadFontAction ?? undefined }[tab];
+  const actions = { profiles: undefined, styles: newStyleAction ?? undefined }[tab];
 
   return (
     <Stack gap="8">
@@ -136,9 +139,8 @@ function BrandKitContent() {
         <BrandTabs
           label="Brand kit"
           tabs={[
-            { label: "Brands", href: "/brand-kit", active: tab === "profiles", count: profiles.length },
-            { label: "Caption styles", href: "/brand-kit?tab=styles", active: tab === "styles", count: templates.mine.length },
-            { label: "Fonts", href: "/brand-kit?tab=fonts", active: tab === "fonts", count: fonts.length },
+            { label: "Brand profiles", href: "/brand-kit", active: tab === "profiles", count: profiles.length },
+            { label: "Styles", href: "/brand-kit?tab=styles", active: tab === "styles", count: templates.mine.length },
           ]}
         />
 
@@ -169,17 +171,6 @@ function BrandKitContent() {
           </Stack>
         ) : null}
 
-        {tab === "fonts" ? (
-          <Stack gap="5">
-            {fontRequirement ? <PlanLimitNotice message={fontRequirement.message} upgrade={fontUpgrade} /> : null}
-            {!fontRequirement && mayManageBrand && fontCapNote(workspace.pricingTier) ? (
-              <Text fontSize="13px" color="fg.muted">
-                {fontCapNote(workspace.pricingTier)}
-              </Text>
-            ) : null}
-            <FontLibrary fonts={fonts} canManage={mayManageBrand} />
-          </Stack>
-        ) : null}
       </Stack>
     </Stack>
   );
