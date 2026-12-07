@@ -3,6 +3,7 @@
 import { Box, chakra, Flex, Text, Tooltip } from "@chakra-ui/react";
 import { Info } from "lucide-react";
 import { formatStorage, formatStorageLimit } from "@/lib/asset-library/format";
+import { HINT_POSITIONER } from "./hint-positioner";
 
 export const STORAGE_HELP = "Fonts and media you upload count toward storage. Deleting a file frees its space right away.";
 
@@ -66,7 +67,7 @@ export function StorageMeter({ usedBytes, limitBytes }: { usedBytes: number; lim
             <Info size={14} aria-hidden />
           </chakra.button>
         </Tooltip.Trigger>
-        <Tooltip.Positioner>
+        <Tooltip.Positioner {...HINT_POSITIONER}>
           <Tooltip.Content maxW="260px" bg="bg.muted" color="fg" borderRadius="l2" boxShadow="none" px="3" py="2" fontSize="12px" lineHeight="1.5">
             {STORAGE_HELP}
           </Tooltip.Content>

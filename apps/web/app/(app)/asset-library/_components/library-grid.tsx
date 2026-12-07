@@ -11,6 +11,7 @@ import { FileNameLine, TileFrame } from "@/lib/asset-library/media-tile";
 import { useAssetUploads } from "@/lib/asset-upload/asset-upload-provider";
 import type { UploadItem, UploadPhase } from "@/lib/asset-upload/upload-engine";
 import { uploadStateText } from "@/lib/asset-upload/upload-tray";
+import { HINT_POSITIONER } from "./hint-positioner";
 
 /**
  * Two equal columns with a 12 px gap below 480 px; from 480 px, 212 px tiles with a 24 px gap (plan 5.1, Sol 20).
@@ -181,7 +182,7 @@ export function UploadTile({
             </TileFrame>
           </chakra.button>
         </Tooltip.Trigger>
-        <Tooltip.Positioner>
+        <Tooltip.Positioner {...HINT_POSITIONER}>
           <Tooltip.Content maxW="300px" bg="bg.muted" color="fg" borderRadius="8px" boxShadow="none" px="3" py="2.5" aria-hidden="true">
             <UploadHelpCard help={details} />
           </Tooltip.Content>
