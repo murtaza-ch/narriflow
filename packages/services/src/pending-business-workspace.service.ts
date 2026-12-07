@@ -8,7 +8,7 @@ const ATTEMPT_LIMIT = 100;
 
 // Count soft-deleted content too. Deleting a pending purchase must never discard work.
 const contentCounts = {
-  projects: true, uploadSessions: true, folders: true, brandTemplates: true,
+  projects: true, uploadSessions: true, assetUploads: true, folders: true, brandTemplates: true,
   brandProfiles: true, brandFonts: true, visualAssets: true, audioAssets: true,
   clipExports: true, generatedMediaJobs: true, recipes: true, autopilotRules: true,
   socialAccounts: true, socialPosts: true, zoomConnections: true, apiKeys: true,
