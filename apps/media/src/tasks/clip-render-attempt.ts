@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { RenderAttemptTelemetry, renderReplicaResources } from "../render-diagnostic-adapter";
 import { executorProcessFailure } from "../worker-process";
 import { statfs } from "node:fs/promises";
+import { AnimatedImageError } from "@narriflow/composition-plan/animated-image";
+import { type AnimatedFrameSequence, type AnimatedSequenceRequest, prepareAnimatedSequences } from "../animated-image-frames";
 import { transportRenderCommand } from "../render-command-transport";
 import { RenderFactCache, sourceProbeIdentity } from "../render-fact-cache";
 import { documentFontReferences, resolveRenderBrandFonts, prepareCaptionFontsDirectory, prepareTextFontsDirectory, brandFontKey, type RenderBrandFonts } from "../brand-font-resolution";
@@ -87,6 +89,7 @@ import {
 	type BoundCompositionAudioRenderRequest,
 	type HdrColor,
 	type MotionGraphicStage,
+	type ResolvedSceneAsset,
 } from "../composition-ffmpeg-adapter";
 import { resolveSourceFrameGridSeek } from "../source-frame-grid";
 import type { CaptionGeometryUnavailable, CaptionTrack } from "../caption-ass";
@@ -3197,10 +3200,9 @@ async function renderClipGroup(input: {
 			),
 		).values(),
 	];
-	const resolvedSceneAssets: Record<
-		string,
-		{ path: string; kind: "image" | "video"; hasAudio: boolean }
-	> = {};
+	const resolvedSceneAssets: Record<string, ResolvedSceneAsset> = {};
+	/** Scene images that are animated GIFs, by asset ref: FFmpeg reads their frame sequence, never the GIF. */
+	const animatedSceneRefs = new Set<string>();
 	const resolvedSceneFonts: Record<string, string> = {};
 	/** HDR optional video layers (inserted scenes, B-roll) by asset ref. */
 	const hdrAssets: Record<string, HdrColor> = {};
@@ -3251,7 +3253,8 @@ async function renderClipGroup(input: {
    const windows = compositionDocument.sceneBlocks.flatMap((block) =>
     block.content.kind === "video" && block.content.asset.id === asset.id
      ? [{ startSec: block.content.sourceStartSec, durationSec: block.content.sourceEndSec - block.content.sourceStartSec }] : []);
-   for (const window of windows.length ? windows : [undefined]) {
+   // An animated image is read by the shared decoder when its frames are written, not by FFmpeg.
+   for (const window of visualMediaKind(asset) === "animated-image" ? [] : windows.length ? windows : [undefined]) {
     const decodable = await currentRenderAdapters().optionalAssets.validateOptionalMedia(path, asset.kind, window);
     if (!decodable) throw new WorkflowWorkerError("scene_asset_invalid", "An inserted scene asset is not decodable", "permanent");
    }
@@ -3281,6 +3284,7 @@ async function renderClipGroup(input: {
 				"visual_asset",
 				`${asset.id}:${asset.fingerprint}`,
 			);
+			if (visualMediaKind(asset) === "animated-image") animatedSceneRefs.add(sceneRef);
 			resolvedSceneAssets[sceneRef] = {
 				path,
 				kind: asset.kind,
@@ -3318,6 +3322,8 @@ async function renderClipGroup(input: {
 	}
 	/** Local files of the Media Overlay uploads that resolved by the plan's `sourceRef`, and every upload's availability by `id:fingerprint`. */
 	const mediaOverlayFiles = new Map<string, MediaOverlayFile>();
+	/** Each animated overlay's frame sequence by plan layer id, set once the plan is known. */
+	const mediaOverlaySequences = new Map<string, AnimatedFrameSequence>();
 	const mediaOverlayAvailability: Record<string, NonNullable<NonNullable<ClipCompositionPlanInput["assets"]>["mediaOverlays"]>[string]> = {};
 	for (const reference of mediaOverlayReferences) {
 		const key = `${reference.id}:${reference.fingerprint}`;
@@ -3333,7 +3339,7 @@ async function renderClipGroup(input: {
 		const path = join(tempDir, `overlay-${asset.id}${extname(asset.storageKey) || (asset.kind === "image" ? ".png" : ".mp4")}`);
 		try {
 			await currentRenderAdapters().storage.downloadObjectToFile({ key: asset.storageKey, filePath: path });
-			// An animated image is not read by FFmpeg (a later ticket draws it); everything else must decode where it plays.
+			// An animated image is never read by FFmpeg (its frames are written below); everything else must decode where it plays.
 			if (mediaKind !== "animated-image") {
 				const windows = studioEdits.mediaOverlays.flatMap((overlay) =>
 					overlay.asset.id === asset.id ? [{ startSec: overlay.sourceStartSec, durationSec: overlay.endSec - overlay.startSec }] : []);
@@ -3693,6 +3699,7 @@ async function renderClipGroup(input: {
 			).length,
 		});
 		compositionPlan = planned.plan;
+		await prepareAnimatedImages(planned.plan);
 		motionAnalytics = motionRenderAnalyticsMetadata(compositionDocument, {
 			applyScope: "clip",
 			fallbackCodes: planned.plan.notices
@@ -3798,6 +3805,61 @@ async function renderClipGroup(input: {
 		}
 	}
 
+	/**
+	 * FFmpeg never reads a GIF. Each distinct animated asset is opened once and only the frames the plan's slices and
+	 * scenes show are written; every slice and scene then gets its own directory of links, one per output frame.
+	 */
+	async function prepareAnimatedImages(plan: ClipCompositionPlan): Promise<void> {
+		const gifs = new Map<string, string>();
+		const requests: AnimatedSequenceRequest[] = [];
+		const sceneLengths = new Map<string, number>();
+		for (const target of plan.targets) {
+			for (const layer of target.visualLayers) {
+				const file = layer.kind === "media-overlay" && layer.mediaKind === "animated-image" ? mediaOverlayFiles.get(layer.sourceRef) : undefined;
+				if (layer.kind !== "media-overlay" || !file) continue;
+				gifs.set(layer.sourceRef, file.path);
+				requests.push({ id: layer.id, sourceRef: layer.sourceRef, activeStartSec: layer.activeRange.startSec, activeEndSec: layer.activeRange.endSec, sourceStartSec: layer.sourceStartSec });
+			}
+			for (const scene of target.scenes) {
+				for (const layer of scene.layers) {
+					if (layer.kind !== "inserted-scene" || !layer.sourceRef || !animatedSceneRefs.has(layer.sourceRef)) continue;
+					gifs.set(layer.sourceRef, resolvedSceneAssets[layer.sourceRef]!.path);
+					// One sequence serves every scene of the asset: each starts at media time 0, so the longest one decides its length.
+					sceneLengths.set(layer.sourceRef, Math.max(sceneLengths.get(layer.sourceRef) ?? 0, scene.endSec - scene.startSec));
+				}
+			}
+		}
+		for (const [sourceRef, lengthSec] of sceneLengths) requests.push({ id: `scene:${sourceRef}`, sourceRef, activeStartSec: 0, activeEndSec: lengthSec, sourceStartSec: 0 });
+		if (requests.length === 0) return;
+		let sequences: Map<string, AnimatedFrameSequence>;
+		try {
+			sequences = await prepareAnimatedSequences({ workDir: tempDir, gifs, requests, frameRate: compositionFrameRate(probe) });
+		} catch (error) {
+			if (!(error instanceof AnimatedImageError)) throw error;
+			// It passed validation, so this is a damaged download: fail the attempt rather than leave the animation out.
+			log("error", "animated_image_unreadable", { workflowRunId: run.id, clipId: clip.id, code: error.code, error: error.message });
+			throw new WorkflowWorkerError("clip_composition_animated_image_unreadable", `An animated image could not be read: ${error.message}`, "retryable");
+		}
+		for (const [id, sequence] of sequences) {
+			if (!id.startsWith("scene:")) mediaOverlaySequences.set(id, sequence);
+			else {
+				const sourceRef = id.slice("scene:".length);
+				resolvedSceneAssets[sourceRef] = { ...resolvedSceneAssets[sourceRef]!, sequence };
+			}
+		}
+	}
+
+	/** The animated slices' frame sequences this output's planned layers read, by layer id. */
+	const mediaOverlaySequencesFor = (output: PendingRenderOutput): Record<string, AnimatedFrameSequence> => {
+		const target = compositionPlan?.targets.find((candidate) => candidate.id === output.clipRenderId);
+		const sequences: Record<string, AnimatedFrameSequence> = {};
+		for (const layer of target?.visualLayers ?? []) {
+			const sequence = layer.kind === "media-overlay" ? mediaOverlaySequences.get(layer.id) : undefined;
+			if (sequence) sequences[layer.id] = sequence;
+		}
+		return sequences;
+	};
+
 	/** The overlay files this output's planned layers read, by `sourceRef`: the adapter binds one input per layer slice and refuses a file no layer reads. */
 	const mediaOverlayFilesFor = (output: PendingRenderOutput): Record<string, MediaOverlayFile> => {
 		const target = compositionPlan?.targets.find((candidate) => candidate.id === output.clipRenderId);
@@ -3858,6 +3920,7 @@ async function renderClipGroup(input: {
 							motionStage: output.motionStage ?? null,
 							logo: logo,
 							mediaOverlays: mediaOverlayFilesFor(output),
+							mediaOverlaySequences: mediaOverlaySequencesFor(output),
 							scenes: resolvedSceneAssets,
 							fonts: resolvedSceneFonts,
  captionFontsDirectory,
@@ -4002,6 +4065,7 @@ async function renderClipGroup(input: {
 							motionStage: output.motionStage ?? null,
 							logo,
 							mediaOverlays: mediaOverlayFilesFor(output),
+							mediaOverlaySequences: mediaOverlaySequencesFor(output),
 							background: backgroundPlan,
 							scenes: resolvedSceneAssets,
 							fonts: resolvedSceneFonts,

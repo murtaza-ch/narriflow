@@ -15,7 +15,7 @@ const VIDEO = "visual_asset:parity-video";
 const files = { [IMAGE]: { path: "/tmp/overlay.png", orientation: 6 }, [VIDEO]: { path: "/tmp/overlay.mp4" } };
 const videoSource: WorkerMediaInspection = { hasVideo: true, hasAudio: true, hasVisualStream: true, width: 1920, height: 1080, durationSec: 30, fps: 30 };
 
-/** The shared fixture without its animated image, which a later ticket draws. */
+/** The shared fixture without its animated image (`composition-animated-image.test.ts` draws that). */
 function planFor(
 	targetId: string,
 	options: { withoutGif?: boolean; extra?: Record<string, unknown>; assets?: Record<string, unknown>; mediaOverlays?: readonly unknown[]; source?: "video" | "audio" } = {},
@@ -225,9 +225,9 @@ describe("refusals and degradation", () => {
 		expect(() => compile(planFor("vertical", { mediaOverlays: [] }), "vertical", { assets: { subtitlePath: null, mediaOverlays: files } })).toThrow("clip_composition_media_overlay_asset_mismatch");
 	});
 
-	test("an animated image is refused until the export draws it", () => {
+	test("an animated slice with no frame sequence is refused: FFmpeg never reads the GIF itself", () => {
 		const withGif = planFor("vertical", { withoutGif: false });
-		expect(() => compile(withGif, "vertical", { assets: { subtitlePath: null, mediaOverlays: { ...files, "visual_asset:parity-gif": { path: "/tmp/overlay.gif" } } } })).toThrow("clip_composition_media_overlay_kind_unsupported");
+		expect(() => compile(withGif, "vertical", { assets: { subtitlePath: null, mediaOverlays: { ...files, "visual_asset:parity-gif": { path: "/tmp/overlay.gif" } } } })).toThrow("clip_composition_media_overlay_input_missing");
 	});
 
 	test("an overlay whose asset is missing makes no input and no stage, and the plan says so", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { mediaOverlayGeometry, type CompositionMediaOverlayVisualLayer } from "@narriflow/composition-plan";
+import type { AnimatedFrameSequence } from "./animated-image-frames";
 import {
 	assertMediaOverlayInputsBound,
 	bindMediaOverlayInputs,
@@ -10,6 +11,10 @@ import {
 } from "./media-overlay-stage";
 
 const canvas = { width: 1080, height: 1920 };
+
+function sequence(firstOutputFrame: number, frameCount: number, frameRate = { numerator: 30, denominator: 1 }): AnimatedFrameSequence {
+	return { pattern: "/tmp/seq/s_%06d.png", frameRate, firstOutputFrame, frameCount };
+}
 
 function layer(over: {
 	kind?: CompositionMediaOverlayVisualLayer["mediaKind"];
@@ -183,9 +188,21 @@ describe("binding files to layer slices", () => {
 		expect(() => bindMediaOverlayInputs({ layers: [], files, firstInputIndex: 1 })).toThrow("clip_composition_media_overlay_asset_mismatch");
 	});
 
-	test("an animated image is not drawn by this stage", () => {
-		const gif = layer({ kind: "animated-image", sourceRef: "visual_asset:g" });
-		expect(() => bindMediaOverlayInputs({ layers: [gif], files: { "visual_asset:g": { path: "/tmp/g.gif" } }, firstInputIndex: 1 })).toThrow("clip_composition_media_overlay_kind_unsupported");
+	test("an animated slice binds its frame sequence, not the GIF, and a frameless one is left out", () => {
+		const gif = layer({ id: "layer:g", kind: "animated-image", sourceRef: "visual_asset:g", range: [1.09, 3] });
+		const tiny = layer({ id: "layer:tiny", kind: "animated-image", sourceRef: "visual_asset:g", range: [5, 5.01] });
+		const gifFiles = { "visual_asset:g": { path: "/tmp/g.gif" } };
+		const sequences = { "layer:g": sequence(33, 58), "layer:tiny": { pattern: "", frameRate: { numerator: 30, denominator: 1 }, firstOutputFrame: 151, frameCount: 0 } };
+		const bound = bindMediaOverlayInputs({ layers: [a, gif, tiny], files: { "visual_asset:a": files["visual_asset:a"], ...gifFiles }, sequences, firstInputIndex: 2 }).map((input) => [input.layer.id, input.inputIndex, input.args]);
+		expect(bound).toEqual([
+			["layer:a", 2, ["-noautorotate", "-i", "/tmp/a.png"]],
+			["layer:g", 3, ["-framerate", "30/1", "-i", "/tmp/seq/s_%06d.png"]],
+		]);
+	});
+
+	test("an animated slice with no sequence is a defect in the caller", () => {
+		const gif = layer({ id: "layer:g", kind: "animated-image", sourceRef: "visual_asset:g" });
+		expect(() => bindMediaOverlayInputs({ layers: [gif], files: { "visual_asset:g": { path: "/tmp/g.gif" } }, firstInputIndex: 1 })).toThrow("clip_composition_media_overlay_input_missing");
 	});
 
 	test("the compiled graph must read each file at the index it was given", () => {
@@ -195,5 +212,44 @@ describe("binding files to layer slices", () => {
 		expect(() => assertMediaOverlayInputsBound(bound, [{ ...read[0]!, inputIndex: 9 }, read[1]!])).toThrow("clip_composition_media_overlay_asset_mismatch");
 		expect(() => assertMediaOverlayInputsBound(bound, [{ ...read[0]!, sourceRef: "visual_asset:b" }, read[1]!])).toThrow("clip_composition_media_overlay_asset_mismatch");
 		expect(() => assertMediaOverlayInputsBound(bound, read.slice(1))).toThrow("clip_composition_media_overlay_asset_mismatch");
+	});
+});
+
+describe("an animated image", () => {
+	const gif = layer({ kind: "animated-image", sourceRef: "visual_asset:g", range: [1.09, 3.5] });
+
+	test("reads a constant-rate PNG sequence at the output rate: no loop, no stream loop, no GIF option", () => {
+		expect(mediaOverlayInputArgs(gif, { path: "/tmp/g.gif" }, sequence(33, 73))).toEqual(["-framerate", "30/1", "-i", "/tmp/seq/s_%06d.png"]);
+		expect(mediaOverlayInputArgs(gif, { path: "/tmp/g.gif" }, sequence(33, 73, { numerator: 30000, denominator: 1001 }))).toEqual(["-framerate", "30000/1001", "-i", "/tmp/seq/s_%06d.png"]);
+		const args = mediaOverlayInputArgs(gif, { path: "/tmp/g.gif" }, sequence(33, 73)).join(" ");
+		expect(args).not.toMatch(/-loop|-stream_loop|gif|-ignore_loop|-ss|-t /);
+	});
+
+	test.each([
+		[{ numerator: 30, denominator: 1 }, "setpts=(N+33-0.5)*1/30/TB"],
+		[{ numerator: 30000, denominator: 1001 }, "setpts=(N+33-0.5)*1001/30000/TB"],
+	])("the chain at %p puts link j half a frame before output frame m0 + j, in AVTB", (frameRate, setpts) => {
+		expect(mediaOverlayChain(gif, { sequence: sequence(33, 73, frameRate) })).toEqual(["format=rgba", "settb=AVTB", setpts, "scale=864:648:flags=lanczos"]);
+	});
+
+	test("crop, scale and rotation are the still's own, after the sequence's timing", () => {
+		const cropped = layer({ kind: "animated-image", crop: { x: 0.1, y: 0.2, width: 0.6, height: 0.5 }, rotationDeg: 30 });
+		const chain = mediaOverlayChain(cropped, { sequence: sequence(0, 10) });
+		expect(chain.slice(0, 3)).toEqual(["format=rgba", "settb=AVTB", "setpts=(N+0-0.5)*1/30/TB"]);
+		expect(chain.slice(3)).toEqual(mediaOverlayChain({ ...cropped, mediaKind: "image" }, {}).slice(1));
+	});
+
+	test("the overlay repeats the last link so the last output frame keeps its picture", () => {
+		const parts = mediaOverlayFilterParts({ layer: gif, inputIndex: 3, sequence: sequence(33, 73), source: "[base]", output: "[out]", label: "[ov]" });
+		expect(parts).toEqual([
+			"[3:v]format=rgba,settb=AVTB,setpts=(N+33-0.5)*1/30/TB,scale=864:648:flags=lanczos[ov]",
+			`[base][ov]overlay=108:636:enable='gte(t,1.09)*lt(t,3.5)':eof_action=repeat[out]`,
+		]);
+	});
+
+	test("a sequence with no frame or none at all draws nothing and is refused as input", () => {
+		expect(() => mediaOverlayChain(gif, {})).toThrow("clip_composition_media_overlay_input_missing");
+		expect(() => mediaOverlayChain(gif, { sequence: sequence(33, 0) })).toThrow("clip_composition_media_overlay_input_missing");
+		expect(() => mediaOverlayInputArgs(gif, { path: "/tmp/g.gif" })).toThrow("clip_composition_media_overlay_input_missing");
 	});
 });

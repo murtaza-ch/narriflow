@@ -1,3 +1,4 @@
+import type { AnimatedFrameSequence } from "./animated-image-frames";
 import type { RenderBrandFonts } from "./brand-font-resolution";
 import { CAPTION_FONTS_DIRECTORY } from "@narriflow/caption-fonts";
 import { WorkflowFailure } from "@narriflow/services/workflow-attempt-contract";
@@ -43,6 +44,7 @@ import {
 import { drawtextLiteralText, escapeFilterOptionValue } from "./ffmpeg-text";
 import { imageOverlayFilters, type MotionGraphicImageOverlay } from "./motion-graphic-images";
 import {
+	animatedSequenceInputArgs,
 	assertMediaOverlayInputsBound,
 	bindMediaOverlayInputs,
 	mediaOverlayFilterParts,
@@ -756,6 +758,8 @@ export function compileCompositionPlanVisualLayers(input: {
 				return { parts: [`${source}${filter}${output}`] };
 			});
 		} else if (layer.kind === "media-overlay") {
+			// An animated slice with no frame in its range was left out when the inputs were bound: no input, no stage.
+			if (layer.mediaKind === "animated-image" && !input.mediaOverlayInputs?.some((candidate) => candidate.layer.id === layer.id)) continue;
 			// Over the picture, B-roll and inserted scenes; under the text, graphics, captions and logo.
 			stages.push((source, output, stageIndex) => {
 				const bound = input.mediaOverlayInputs?.find((candidate) => candidate.layer.id === layer.id);
@@ -767,6 +771,7 @@ export function compileCompositionPlanVisualLayers(input: {
 						inputIndex: bound.inputIndex,
 						orientation: bound.file.orientation,
 						hdrChain: layer.mediaKind === "video" && hdr ? hdrToSdrChain(hdr) : null,
+						sequence: bound.sequence,
 						source,
 						output,
 						label: `[composition_media_overlay_${stageIndex}]`,
@@ -1317,6 +1322,20 @@ function compileInsertedSceneSequence(input: {
  *  exact rational text of a normalized variable-rate source. */
 export type GeneratedFrameRate = number | string;
 
+/** An inserted scene's downloaded file. An animated image carries the frame sequence FFmpeg reads in place of the GIF. */
+export interface ResolvedSceneAsset {
+	path: string;
+	kind: "image" | "video";
+	hasAudio: boolean;
+	sequence?: AnimatedFrameSequence;
+}
+
+/** The scene input's options and file: a looped still, a looped video, or an animated image's sequence at the output rate. */
+function sceneInputArgs(asset: ResolvedSceneAsset): string[] {
+	if (asset.sequence) return animatedSequenceInputArgs(asset.sequence);
+	return [...(asset.kind === "image" ? ["-loop", "1"] : ["-stream_loop", "-1"]), "-i", asset.path];
+}
+
 function generatedFrameRate(fps: GeneratedFrameRate | undefined): GeneratedFrameRate {
 	if (typeof fps === "string") return fps;
 	return fps && fps > 0 ? fps : 30;
@@ -1341,7 +1360,8 @@ export const AUDIOGRAM_FPS = 25;
 
 /**
  * The rate of the frames a target's `ass` stages see: the delivered rate for video, the audiogram's for an
- * audio-only source. Text Layer events are timed on these frames.
+ * audio-only source. Text Layer events are timed on these frames, and animated-image sequences are scheduled
+ * and read at it: a rounded rate (29970/1000 for 30000/1001) drifts across a GIF frame boundary.
  */
 export function compositionFrameRate(probe: WorkerMediaInspection): FrameRate {
 	return probe.hasVideo ? renderOutputFrameRate(probe) : { numerator: AUDIOGRAM_FPS, denominator: 1 };
@@ -2200,6 +2220,8 @@ export interface ClipCompositionCommandInput {
 		logo?: LogoOverlay | null;
 		/** Downloaded Media Overlay files by the plan's `sourceRef`: exactly the files this target's layers read. */
 		mediaOverlays?: Readonly<Record<string, MediaOverlayFile>>;
+		/** An animated image's frame sequence for each of this target's animated slices, by layer id (`prepareAnimatedSequences`). */
+		mediaOverlaySequences?: Readonly<Record<string, AnimatedFrameSequence>>;
 		background?: BackgroundPlan | null;
 		broll?: Readonly<Record<string, string>>;
 		/** HDR optional video assets by asset ref (`hdrColorOf` of each one's
@@ -2208,7 +2230,7 @@ export interface ClipCompositionCommandInput {
 		scenes?: Readonly<
 			Record<
 				string,
-				{ path: string; kind: "image" | "video"; hasAudio: boolean }
+				ResolvedSceneAsset
 			>
 		>;
 		fonts?: Readonly<Record<string, string>>;
@@ -2244,6 +2266,7 @@ export function compileClipCompositionCommand(
 		motionStage: input.assets.motionStage ?? null,
 		logo: input.assets.logo,
 		mediaOverlayFiles: input.assets.mediaOverlays,
+		mediaOverlaySequences: input.assets.mediaOverlaySequences,
 		background: input.assets.background,
 		resolvedSceneAssets: input.assets.scenes,
 		hdrAssets: input.assets.hdr,
@@ -2826,7 +2849,7 @@ function mixPeakLimiterFilter(ceiling: number): string {
 function buildAudioMixFilter(params: {
 	audio: BoundCompositionAudioRenderRequest;
 	resolvedSceneAssets?: Readonly<
-		Record<string, { path: string; kind: "image" | "video"; hasAudio: boolean }>
+		Record<string, ResolvedSceneAsset>
 	>;
 	clipDurationSec: number;
 	/** Label to read the dialogue/source audio from — defaults to `[0:a]`
@@ -3030,6 +3053,8 @@ function buildSingleVideoArgs(params: {
 	logo?: LogoOverlay | null;
 	/** Media Overlay files by `sourceRef`, one input per planned layer slice (`bindMediaOverlayInputs`). */
 	mediaOverlayFiles?: Readonly<Record<string, MediaOverlayFile>>;
+	/** The animated slices' frame sequences by layer id. */
+	mediaOverlaySequences?: Readonly<Record<string, AnimatedFrameSequence>>;
 	/** The sole versioned composition policy for every video render. */
 	composition: {
 		plan: ClipCompositionPlan;
@@ -3044,7 +3069,7 @@ function buildSingleVideoArgs(params: {
 	 *  Omitted/uncut: byte-identical to the pre-cut-concat filter graph. */
 	cutPlan?: ClipCutPlan | null;
 	resolvedSceneAssets?: Readonly<
-		Record<string, { path: string; kind: "image" | "video"; hasAudio: boolean }>
+		Record<string, ResolvedSceneAsset>
 	>;
 	hdrAssets?: Readonly<Record<string, HdrColor>>;
 	resolvedSceneFonts?: Readonly<Record<string, string>>;
@@ -3108,6 +3133,7 @@ function buildSingleVideoArgs(params: {
 	const mediaOverlays = bindMediaOverlayInputs({
 		layers: plannedTarget.visualLayers.filter((layer) => layer.kind === "media-overlay"),
 		files: params.mediaOverlayFiles,
+		sequences: params.mediaOverlaySequences,
 		firstInputIndex: nextInputIndex,
 	});
 	nextInputIndex += mediaOverlays.length;
@@ -3236,9 +3262,7 @@ function buildSingleVideoArgs(params: {
 	for (const sourceRef of sceneAssetRefs) {
 		const asset = params.resolvedSceneAssets?.[sourceRef];
 		if (!asset) throw new Error("clip_composition_scene_input_missing");
-		if (asset.kind === "image") args.push("-loop", "1");
-		else args.push("-stream_loop", "-1");
-		args.push("-i", asset.path);
+		args.push(...sceneInputArgs(asset));
 	}
 
 	if (plannedLogo && params.logo) {
@@ -3349,6 +3373,8 @@ function buildBrollVideoArgs(params: {
 	logo?: LogoOverlay | null;
 	/** Media Overlay files by `sourceRef`, one input per planned layer slice (`bindMediaOverlayInputs`). */
 	mediaOverlayFiles?: Readonly<Record<string, MediaOverlayFile>>;
+	/** The animated slices' frame sequences by layer id. */
+	mediaOverlaySequences?: Readonly<Record<string, AnimatedFrameSequence>>;
 	composition: {
 		plan: ClipCompositionPlan;
 		targetId: string;
@@ -3360,7 +3386,7 @@ function buildBrollVideoArgs(params: {
 	/** See `buildSingleVideoArgs` — same cut-concat contract. */
 	cutPlan?: ClipCutPlan | null;
 	resolvedSceneAssets?: Readonly<
-		Record<string, { path: string; kind: "image" | "video"; hasAudio: boolean }>
+		Record<string, ResolvedSceneAsset>
 	>;
 	hdrAssets?: Readonly<Record<string, HdrColor>>;
 	resolvedSceneFonts?: Readonly<Record<string, string>>;
@@ -3515,6 +3541,7 @@ function buildBrollVideoArgs(params: {
 	const mediaOverlays = bindMediaOverlayInputs({
 		layers: plannedTarget.visualLayers.filter((layer) => layer.kind === "media-overlay"),
 		files: params.mediaOverlayFiles,
+		sequences: params.mediaOverlaySequences,
 		firstInputIndex: 1 + bgOffset + cutawayCount + sceneAssetRefs.length + (plannedLogo ? 1 : 0),
 	});
 	parts.push(...compiledComposition.filterParts);
@@ -3588,9 +3615,7 @@ function buildBrollVideoArgs(params: {
 	for (const sourceRef of sceneAssetRefs) {
 		const asset = params.resolvedSceneAssets?.[sourceRef];
 		if (!asset) throw new Error("clip_composition_scene_input_missing");
-		if (asset.kind === "image") args.push("-loop", "1");
-		else args.push("-stream_loop", "-1");
-		args.push("-i", asset.path);
+		args.push(...sceneInputArgs(asset));
 	}
 
 	if (plannedLogo && params.logo) args.push("-i", params.logo.filePath);
@@ -3715,9 +3740,11 @@ function buildAudiogramArgs(params: {
 	logo?: LogoOverlay | null;
 	/** Media Overlay files by `sourceRef`, one input per planned layer slice (`bindMediaOverlayInputs`). */
 	mediaOverlayFiles?: Readonly<Record<string, MediaOverlayFile>>;
+	/** The animated slices' frame sequences by layer id. */
+	mediaOverlaySequences?: Readonly<Record<string, AnimatedFrameSequence>>;
 	audio: BoundCompositionAudioRenderRequest;
 	resolvedSceneAssets?: Readonly<
-		Record<string, { path: string; kind: "image" | "video"; hasAudio: boolean }>
+		Record<string, ResolvedSceneAsset>
 	>;
 	/** HDR Media Overlay videos, tone-mapped to SDR like the other builders. */
 	hdrAssets?: Readonly<Record<string, HdrColor>>;
@@ -3831,6 +3858,7 @@ function buildAudiogramArgs(params: {
 	const mediaOverlays = bindMediaOverlayInputs({
 		layers: plannedTarget.visualLayers.filter((layer) => layer.kind === "media-overlay"),
 		files: params.mediaOverlayFiles,
+		sequences: params.mediaOverlaySequences,
 		firstInputIndex: 1 + sceneAssetRefs.length + (plannedLogo ? 1 : 0),
 	});
 	const musicInputIndex = 1 + sceneAssetRefs.length + (plannedLogo ? 1 : 0) + mediaOverlays.length;
@@ -3962,9 +3990,7 @@ function buildAudiogramArgs(params: {
 	for (const sourceRef of sceneAssetRefs) {
 		const asset = params.resolvedSceneAssets?.[sourceRef];
 		if (!asset) throw new Error("clip_composition_scene_input_missing");
-		if (asset.kind === "image") args.push("-loop", "1");
-		else args.push("-stream_loop", "-1");
-		args.push("-i", asset.path);
+		args.push(...sceneInputArgs(asset));
 	}
 	if (plannedLogo && params.logo) {
 		args.push("-i", params.logo.filePath);
