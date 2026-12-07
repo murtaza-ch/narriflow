@@ -56,16 +56,17 @@ export function mediaRef(row: Pick<MediaRow, "id" | "kind">): AssetLibraryMediaR
 export interface MediaUsageView {
   clips: { clipId: string; projectId: string; title: string }[];
   moreClips: number;
-  sceneTemplates: string[];
-  brandKits: string[];
+  sceneTemplates: { id: string; name: string; brandKitId: string }[];
+  brandKits: { id: string; name: string }[];
   exporting: boolean;
 }
 
 /** Where a font is used (`GET …/fonts/:id/usage`). */
 export interface FontUsageView {
-  brandKits: string[];
-  sceneTemplates: string[];
-  brandTemplates: string[];
+  brandKits: { id: string; name: string }[];
+  sceneTemplates: { id: string; name: string; brandKitId: string }[];
+  /** `brandKitId` is null for a look that belongs to no kit. */
+  brandTemplates: { id: string; name: string; brandKitId: string | null }[];
 }
 
 export const PAGE_SIZE = 48;

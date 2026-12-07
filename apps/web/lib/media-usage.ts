@@ -1,6 +1,6 @@
 /**
  * Where a library file is still used, from the `details` of an `asset_library_asset_in_use` refusal
- * (`{ clips: { title }[], moreClips, sceneTemplates, exporting }`), as a phrase: "clips Launch and Teaser",
+ * (`{ clips: { title }[], moreClips, sceneTemplates: { name }[], exporting }`), as a phrase: "clips Launch and Teaser",
  * "the scene Intro", "an export in progress". Null when the details name nothing.
  */
 export function mediaUsagePhrase(details: unknown): string | null {
@@ -10,7 +10,11 @@ export function mediaUsagePhrase(details: unknown): string | null {
     ? usage.clips.map((clip) => (clip && typeof clip === "object" ? (clip as { title?: unknown }).title : null)).filter((title): title is string => typeof title === "string" && title.length > 0)
     : [];
   const moreClips = typeof usage.moreClips === "number" && usage.moreClips > 0 ? usage.moreClips : 0;
-  const scenes = Array.isArray(usage.sceneTemplates) ? usage.sceneTemplates.filter((name): name is string => typeof name === "string" && name.length > 0) : [];
+  const scenes = Array.isArray(usage.sceneTemplates)
+    ? usage.sceneTemplates
+        .map((template) => (template && typeof template === "object" ? (template as { name?: unknown }).name : null))
+        .filter((name): name is string => typeof name === "string" && name.length > 0)
+    : [];
   const parts: string[] = [];
   if (clipTitles.length > 0) parts.push(`${clipTitles.length + moreClips === 1 ? "the clip" : "clips"} ${list(clipTitles, moreClips)}`);
   else if (moreClips > 0) parts.push(`${moreClips} ${moreClips === 1 ? "clip" : "clips"}`);

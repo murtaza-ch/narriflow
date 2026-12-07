@@ -71,11 +71,17 @@ const fontRow = {
   createdAt: "2026-12-07T10:00:00.000Z",
 };
 
+const fontUsage = {
+  brandKits: [{ id: "k1", name: "Acme" }],
+  sceneTemplates: [{ id: "s1", name: "Intro", brandKitId: "k1" }],
+  brandTemplates: [],
+};
+
 const usage = {
   clips: [{ clipId: "c1", projectId: "p1", title: "Intro" }],
   moreClips: 0,
   sceneTemplates: [],
-  brandKits: ["Acme"],
+  brandKits: [{ id: "k1", name: "Acme" }],
   exporting: false,
 };
 
@@ -111,7 +117,7 @@ function stubs(): Stubs {
     },
     fonts: {
       list: mock(async () => [fontRow]),
-      fontUsage: mock(async () => ({ brandKits: ["Acme"], sceneTemplates: ["Intro"], brandTemplates: [] })),
+      fontUsage: mock(async () => fontUsage),
     },
   };
 }
@@ -241,7 +247,7 @@ describe("reads", () => {
     const fontAccess = await request(`/fonts/${FONT_ID}/access`);
     expect(fontAccess.headers.get("Cache-Control")).toBe("no-store");
     expect(services.library.fontAccess).toHaveBeenLastCalledWith(expect.anything(), FONT_ID);
-    expect(await (await request(`/fonts/${FONT_ID}/usage`)).json()).toEqual({ brandKits: ["Acme"], sceneTemplates: ["Intro"], brandTemplates: [] });
+    expect(await (await request(`/fonts/${FONT_ID}/usage`)).json()).toEqual(fontUsage);
     expect(services.fonts.fontUsage).toHaveBeenLastCalledWith(expect.anything(), FONT_ID);
   });
 

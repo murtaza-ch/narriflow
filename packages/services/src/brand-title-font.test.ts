@@ -95,7 +95,7 @@ describe("deleting a font a brand template title uses", () => {
       brandTemplate: {
         findMany: async ({ where }: { where: unknown }) => {
           wheres.push(where);
-          return [{ name: "Launch title" }];
+          return [{ id: "b1", name: "Launch title", profileMembership: null }];
         },
       },
     };
@@ -105,7 +105,7 @@ describe("deleting a font a brand template title uses", () => {
     await expect(service.softDelete(scope, FONT.id, {})).rejects.toMatchObject({
       code: "brand_font_in_use",
       message: "This font is used by a template. Change the font there first.",
-      details: { sceneTemplates: [], brandTemplates: ["Launch title"] },
+      details: { sceneTemplates: [], brandTemplates: [{ id: "b1", name: "Launch title", brandKitId: null }] },
     });
     expect(wheres).toEqual([
       {

@@ -11,7 +11,7 @@ const FONT = "f1e2d3c4-b5a6-4978-8a6b-5c4d3e2f1a0b";
 const REPLACEMENT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const face = { name: "Acme", file: "", assName: "Acme", weight: 400, style: "normal", ascent: 1, descent: 0.25, capHeight: 0.75 };
 
-function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }>; sceneTemplates?: string[]; brandTemplates?: string[] } = {}) {
+function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }>; sceneTemplates?: Array<{ id: string; name: string; profileId: string }>; brandTemplates?: Array<{ id: string; name: string; profileId: string | null }> } = {}) {
   const log: string[] = [];
   /** The `where` of each membership-touching write, by step. */
   const wheres: Record<string, unknown> = {};
@@ -21,8 +21,8 @@ function recordedDelete(options: { kits?: Array<{ id: string; editedAt: Date }>;
       findFirst: async ({ where }: { where: { id: string } }) => where.id === FONT ? { id: FONT, profiles: [{ id: "m1", profileId: "p1" }] } : { id: REPLACEMENT, face },
       update: async () => { log.push("mark deleted"); return {}; },
     },
-    sceneTemplate: { findMany: async () => (options.sceneTemplates ?? []).map((name) => ({ name })) },
-    brandTemplate: { findMany: async () => (options.brandTemplates ?? []).map((name) => ({ name })) },
+    sceneTemplate: { findMany: async () => options.sceneTemplates ?? [] },
+    brandTemplate: { findMany: async () => (options.brandTemplates ?? []).map((template) => ({ id: template.id, name: template.name, profileMembership: template.profileId ? { profileId: template.profileId } : null })) },
     // The kit check reads the owner's live kits and default.
     workspace: { findUnique: async () => ({ defaultBrandProfileId: null }) },
     user: { findUnique: async () => ({ defaultBrandProfileId: null }) },
@@ -75,19 +75,25 @@ describe("deleting a brand font with a replacement", () => {
 describe("font usage and the template refusal", () => {
   test("a Scene Template or Brand Template use refuses the delete, naming the templates, with or without a replacement", async () => {
     for (const input of [{}, { replacementId: REPLACEMENT }]) {
-      const { service, log } = recordedDelete({ sceneTemplates: ["Hero intro"], brandTemplates: ["Launch captions", "Title card"] });
+      const { service, log } = recordedDelete({
+        sceneTemplates: [{ id: "s1", name: "Hero intro", profileId: "p1" }],
+        brandTemplates: [{ id: "b1", name: "Launch captions", profileId: "p1" }, { id: "b2", name: "Title card", profileId: null }],
+      });
       const error = await service.softDelete(scope, FONT, input).catch((caught: unknown) => caught);
       expect(error).toMatchObject({
         code: "brand_font_in_use",
         kind: "conflict",
         message: "This font is used by a template. Change the font there first.",
-        details: { sceneTemplates: ["Hero intro"], brandTemplates: ["Launch captions", "Title card"] },
+        details: {
+          sceneTemplates: [{ id: "s1", name: "Hero intro", brandKitId: "p1" }],
+          brandTemplates: [{ id: "b1", name: "Launch captions", brandKitId: "p1" }, { id: "b2", name: "Title card", brandKitId: null }],
+        },
       });
       expect(log).not.toContain("move memberships");
       expect(log).not.toContain("mark deleted");
     }
-    const brandOnly = recordedDelete({ brandTemplates: ["Launch captions"] });
-    await expect(brandOnly.service.softDelete(scope, FONT, {})).rejects.toMatchObject({ details: { sceneTemplates: [], brandTemplates: ["Launch captions"] } });
+    const brandOnly = recordedDelete({ brandTemplates: [{ id: "b1", name: "Launch captions", profileId: "p1" }] });
+    await expect(brandOnly.service.softDelete(scope, FONT, {})).rejects.toMatchObject({ details: { sceneTemplates: [], brandTemplates: [{ id: "b1", name: "Launch captions", brandKitId: "p1" }] } });
   });
 
   test("a kit use without a replacement removes the font from the kit (it falls back to the default font); with one, the memberships move", async () => {
@@ -123,13 +129,17 @@ describe("font usage and the template refusal", () => {
   test("fontUsage names the kits, Scene Templates and Brand Templates that use the font", async () => {
     const wheres: Record<string, unknown> = {};
     const prisma = {
-      brandProfile: { findMany: async (args: { where: unknown }) => { wheres.brandProfile = args.where; return [{ name: "Launch kit" }]; } },
-      sceneTemplate: { findMany: async (args: { where: unknown }) => { wheres.sceneTemplate = args.where; return [{ name: "Hero intro" }]; } },
-      brandTemplate: { findMany: async (args: { where: unknown }) => { wheres.brandTemplate = args.where; return [{ name: "Launch captions" }]; } },
+      brandProfile: { findMany: async (args: { where: unknown }) => { wheres.brandProfile = args.where; return [{ id: "k1", name: "Launch kit" }]; } },
+      sceneTemplate: { findMany: async (args: { where: unknown }) => { wheres.sceneTemplate = args.where; return [{ id: "s1", name: "Hero intro", profileId: "k1" }]; } },
+      brandTemplate: { findMany: async (args: { where: unknown }) => { wheres.brandTemplate = args.where; return [{ id: "b1", name: "Launch captions", profileMembership: { profileId: "k1" } }]; } },
     };
     const service = new BrandFontService();
     Object.assign(service as unknown as Record<string, unknown>, { requirePrisma: () => prisma });
-    expect(await service.fontUsage(scope, FONT)).toEqual({ brandKits: ["Launch kit"], sceneTemplates: ["Hero intro"], brandTemplates: ["Launch captions"] });
+    expect(await service.fontUsage(scope, FONT)).toEqual({
+      brandKits: [{ id: "k1", name: "Launch kit" }],
+      sceneTemplates: [{ id: "s1", name: "Hero intro", brandKitId: "k1" }],
+      brandTemplates: [{ id: "b1", name: "Launch captions", brandKitId: "k1" }],
+    });
     expect(wheres.brandProfile).toEqual({ workspaceId: WORKSPACE, deletedAt: null, fonts: { some: { fontId: FONT } } });
     expect(wheres.sceneTemplate).toEqual({ deletedAt: null, profile: { workspaceId: WORKSPACE, deletedAt: null }, definition: { path: ["content", "fontAsset", "id"], equals: FONT } });
     expect(wheres.brandTemplate).toEqual({

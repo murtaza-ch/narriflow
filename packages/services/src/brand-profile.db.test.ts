@@ -518,7 +518,7 @@ dbDescribe("Brand Profile PostgreSQL contracts", () => {
     });
     await expect(
       deleteVisual(first.scope, original.id, { replacementId: replacement.id }),
-    ).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { clips: [], sceneTemplates: ["Referenced visual"], exporting: false } });
+    ).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { clips: [], sceneTemplates: [{ id: sceneTemplate.id, name: "Referenced visual" }], exporting: false } });
     await prisma.sceneTemplate.update({
       where: { id: sceneTemplate.id },
       data: { deletedAt: new Date() },

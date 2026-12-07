@@ -153,8 +153,8 @@ describe("refusals in plain words", () => {
   });
 
   test("an asset in use names where", () => {
-    expect(sceneFailureMessage(refusal("asset_library_asset_in_use", { clips: [{ clipId: "c1", projectId: "p1", title: "Launch" }], moreClips: 0, sceneTemplates: ["Intro"], brandKits: [], exporting: false }))).toBe("It's used in the clip Launch and the scene Intro. Remove it there first, then delete it.");
-    expect(sceneFailureMessage(refusal("asset_library_asset_in_use", { clips: [], moreClips: 0, sceneTemplates: [], brandKits: ["Main"], exporting: true }))).toBe("It's used in an export in progress. Remove it there first, then delete it.");
+    expect(sceneFailureMessage(refusal("asset_library_asset_in_use", { clips: [{ clipId: "c1", projectId: "p1", title: "Launch" }], moreClips: 0, sceneTemplates: [{ id: "t1", name: "Intro", brandKitId: "k1" }], brandKits: [], exporting: false }))).toBe("It's used in the clip Launch and the scene Intro. Remove it there first, then delete it.");
+    expect(sceneFailureMessage(refusal("asset_library_asset_in_use", { clips: [], moreClips: 0, sceneTemplates: [], brandKits: [{ id: "k1", name: "Main" }], exporting: true }))).toBe("It's used in an export in progress. Remove it there first, then delete it.");
     expect(sceneFailureMessage(refusal("asset_library_asset_in_use"))).toContain("clip or a scene");
   });
 

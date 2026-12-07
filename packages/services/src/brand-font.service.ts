@@ -39,10 +39,16 @@ function toRow(font: BrandFont, accessUrl: string | null, replayed = false, face
   };
 }
 
+/** A Scene Template of a kit: the kit id is where it is edited. */
+export type FontSceneTemplateUse = { id: string; name: string; brandKitId: string };
+
+/** A Brand Template (a look). Its kit is null when it belongs to none; the look's own page opens it then. */
+export type FontBrandTemplateUse = { id: string; name: string; brandKitId: string | null };
+
 export interface FontUsage {
-  brandKits: string[];
-  sceneTemplates: string[];
-  brandTemplates: string[];
+  brandKits: Array<{ id: string; name: string }>;
+  sceneTemplates: FontSceneTemplateUse[];
+  brandTemplates: FontBrandTemplateUse[];
 }
 
 /** A Scene Template or Brand Template uses the font: the delete is refused until the template is changed (plan D7). */
@@ -59,7 +65,7 @@ export class BrandFontTemplateReferenceError extends ExpectedDomainFailureError<
 }
 
 /**
- * The templates that use a font, by name: live Scene Templates of the owner's live kits
+ * The templates that use a font, by id, name and kit: live Scene Templates of the owner's live kits
  * (`definition.content.fontAsset.id`) and live Brand Templates of the Workspace (`captionPreset.fontAsset.id`,
  * `title.style.fontAsset.id`).
  */
@@ -74,7 +80,7 @@ async function templateFontUsage(
       profile: { ...brandOwnerWhere(scope), deletedAt: null },
       definition: { path: ["content", "fontAsset", "id"], equals: fontId },
     },
-    select: { name: true },
+    select: { id: true, name: true, profileId: true },
     orderBy: { name: "asc" },
   });
   const brandTemplates = await db.brandTemplate.findMany({
@@ -86,10 +92,13 @@ async function templateFontUsage(
         { title: { path: ["style", "fontAsset", "id"], equals: fontId } },
       ],
     },
-    select: { name: true },
+    select: { id: true, name: true, profileMembership: { select: { profileId: true } } },
     orderBy: { name: "asc" },
   });
-  return { sceneTemplates: sceneTemplates.map((template) => template.name), brandTemplates: brandTemplates.map((template) => template.name) };
+  return {
+    sceneTemplates: sceneTemplates.map((template) => ({ id: template.id, name: template.name, brandKitId: template.profileId })),
+    brandTemplates: brandTemplates.map((template) => ({ id: template.id, name: template.name, brandKitId: template.profileMembership?.profileId ?? null })),
+  };
 }
 
 export class BrandFontService {
@@ -192,18 +201,18 @@ export class BrandFontService {
 		assertSceneBrandFontReferences(scenes, fonts.filter(font => validatedFontFaceSchema.safeParse(font.face).success));
 	}
 
-  /** Where a font is used, by name, for the delete dialog. Reads only. */
+  /** Where a font is used, by id and name, for the delete dialog. Reads only. */
   async fontUsage(scope: BrandActorScope, fontId: string): Promise<FontUsage> {
     const prisma = this.requirePrisma();
     const [brandKits, templates] = await Promise.all([
       prisma.brandProfile.findMany({
         where: { ...brandOwnerWhere(scope), deletedAt: null, fonts: { some: { fontId } } },
-        select: { name: true },
+        select: { id: true, name: true },
         orderBy: { name: "asc" },
       }),
       templateFontUsage(prisma, scope, fontId),
     ]);
-    return { brandKits: brandKits.map((kit) => kit.name), ...templates };
+    return { brandKits, ...templates };
   }
 
   async softDelete(scope: BrandActorScope, id: string, input: ReusableAssetSoftDeleteInput) {

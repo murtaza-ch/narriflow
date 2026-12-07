@@ -430,6 +430,16 @@ function dialog() {
   return browser.document.querySelector('[role="alertdialog"], [role="dialog"]') as unknown as HTMLElement | null;
 }
 
+/** Nothing a closed dialog leaves behind: no body pointer-events or scroll lock, no aria-hidden or inert page. */
+function expectPageNotInert() {
+  const body = browser.document.body;
+  expect(body.style.pointerEvents).not.toBe("none");
+  expect(body.style.overflow).not.toBe("hidden");
+  expect(body.hasAttribute("data-inert")).toBe(false);
+  expect(body.querySelector("[inert]")).toBeNull();
+  for (const child of [...body.children]) expect(child.getAttribute("aria-hidden")).not.toBe("true");
+}
+
 /** Every disabled control on the page names its reason in visible text (no greyed dead ends). */
 function expectNoSilentDisabled() {
   for (const control of buttons().filter((entry) => entry.disabled || entry.getAttribute("aria-disabled") === "true")) {
@@ -1085,10 +1095,11 @@ describe("delete dialog", () => {
   test("in brand kits only", async () => {
     server = freshServer();
     server.pages.all = [[mediaRow(1)]];
-    server.mediaUsage[uuid(1)] = { clips: [], moreClips: 0, sceneTemplates: [], brandKits: ["Acme", "Beta"], exporting: false };
+    server.mediaUsage[uuid(1)] = { clips: [], moreClips: 0, sceneTemplates: [], brandKits: [{ id: uuid(300), name: "Acme" }, { id: uuid(301), name: "Beta" }], exporting: false };
     await mount();
     const open = await openDelete("file-1.png");
     expect(text(open!)).toContain("It will also be removed from 2 brand kits: Acme and Beta.");
+    expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/brand-kit/${uuid(300)}`, `/brand-kit/${uuid(301)}`]);
     expect(button("Delete")?.disabled).toBe(false);
   });
 
@@ -1096,18 +1107,35 @@ describe("delete dialog", () => {
     server = freshServer();
     server.pages.all = [[mediaRow(1)]];
     const clips = Array.from({ length: 5 }, (_, index) => ({ clipId: uuid(100 + index), projectId: uuid(200), title: `Clip ${index + 1}` }));
-    server.mediaUsage[uuid(1)] = { clips, moreClips: 2, sceneTemplates: ["Intro"], brandKits: [], exporting: false };
+    server.mediaUsage[uuid(1)] = { clips, moreClips: 2, sceneTemplates: [{ id: uuid(400), name: "Intro", brandKitId: uuid(300) }], brandKits: [], exporting: false };
     await mount();
     const open = await openDelete("file-1.png");
     expect(text(open!)).toContain("This file is in use");
     expect(text(open!)).toContain("“file-1.png” is used in 7 clips. Remove it from them first, then delete it.");
     const links = [...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"));
-    expect(links).toEqual(clips.map((clip) => `/projects/${uuid(200)}/clips/${clip.clipId}/studio`));
+    expect(links).toEqual([...clips.map((clip) => `/projects/${uuid(200)}/clips/${clip.clipId}/studio`), `/brand-kit/${uuid(300)}?section=intro-outro`]);
     expect(text(open!)).toContain("and 2 more");
     expect(text(open!)).toContain("Scene Templates: Intro");
     expect(button("Delete")).toBeUndefined();
     await click(button("Close"));
     expect(dialog()).toBeNull();
+  });
+
+  test("a Scene Template link goes to its kit's Intro & outro and closes the dialog without freezing the page", async () => {
+    server = freshServer();
+    server.pages.all = [[mediaRow(1)]];
+    server.mediaUsage[uuid(1)] = { clips: [], moreClips: 0, sceneTemplates: [{ id: uuid(400), name: "Intro", brandKitId: uuid(300) }], brandKits: [], exporting: false };
+    await mount();
+    const open = await openDelete("file-1.png");
+    expect(text(open!)).toContain("“file-1.png” is used in 1 Scene Template. Remove it from them first, then delete it.");
+    const link = [...open!.querySelectorAll("a")].find((anchor) => anchor.textContent === "Intro");
+    expect(link?.getAttribute("href")).toBe(`/brand-kit/${uuid(300)}?section=intro-outro`);
+    // Stand in for the navigation: the link's own default action is not followed here.
+    link!.addEventListener("click", (event) => event.preventDefault());
+    await click(link);
+    await settle(4);
+    expect(dialog()).toBeNull();
+    expectPageNotInert();
   });
 
   test("being exported", async () => {
@@ -1164,7 +1192,7 @@ describe("delete dialog", () => {
   test("font used by a brand kit: a plain Delete that names the kit; the kit falls back to the default font", async () => {
     server = freshServer();
     server.fonts = [fontRow(1)];
-    server.fontUsage[uuid(1)] = { brandKits: ["Acme"], sceneTemplates: [], brandTemplates: [] };
+    server.fontUsage[uuid(1)] = { brandKits: [{ id: uuid(300), name: "Acme" }], sceneTemplates: [], brandTemplates: [] };
     let body: unknown = null;
     server.routes[`DELETE /brand-fonts/${uuid(1)}`] = ({ body: sent }) => {
       body = sent;
@@ -1173,6 +1201,7 @@ describe("delete dialog", () => {
     await mount();
     const open = await openDelete("Family 1 Regular");
     expect(text(open!)).toContain("It will also be removed from 1 brand kit: Acme. That kit uses the default font instead.");
+    expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([`/brand-kit/${uuid(300)}?section=fonts`]);
     expect(open!.querySelector("select")).toBeNull();
     expect(button("Delete")?.disabled).toBe(false);
     await click(button("Delete"));
@@ -1184,7 +1213,7 @@ describe("delete dialog", () => {
   test("cancelling a font delete closes the dialog and keeps the page (the alert dialog focuses Cancel, not a missing close trigger)", async () => {
     server = freshServer();
     server.fonts = [fontRow(1)];
-    server.fontUsage[uuid(1)] = { brandKits: ["Acme"], sceneTemplates: [], brandTemplates: [] };
+    server.fontUsage[uuid(1)] = { brandKits: [{ id: uuid(300), name: "Acme" }], sceneTemplates: [], brandTemplates: [] };
     await mount();
     await openDelete("Family 1 Regular");
     await click(button("Cancel"));
@@ -1196,11 +1225,20 @@ describe("delete dialog", () => {
   test("font used by a template: names, Close only", async () => {
     server = freshServer();
     server.fonts = [fontRow(1)];
-    server.fontUsage[uuid(1)] = { brandKits: [], sceneTemplates: ["Intro card"], brandTemplates: ["Bold captions"] };
+    server.fontUsage[uuid(1)] = {
+      brandKits: [],
+      sceneTemplates: [{ id: uuid(400), name: "Intro card", brandKitId: uuid(300) }],
+      brandTemplates: [{ id: uuid(401), name: "Bold captions", brandKitId: uuid(300) }, { id: uuid(402), name: "Loose look", brandKitId: null }],
+    };
     await mount();
     const open = await openDelete("Family 1 Regular");
     expect(text(open!)).toContain("This font is in use");
-    expect(text(open!)).toContain("It is used by Intro card and Bold captions. Change the font there first, then delete it.");
+    expect(text(open!)).toContain("It is used by Intro card, Bold captions and Loose look. Change the font there first, then delete it.");
+    expect([...open!.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toEqual([
+      `/brand-kit/${uuid(300)}?section=intro-outro`,
+      `/brand-kit/${uuid(300)}?section=looks&template=${uuid(401)}`,
+      `/brand-kit/styles/${uuid(402)}`,
+    ]);
     expect(button("Delete")).toBeUndefined();
     expect(button("Close")).toBeDefined();
   });
@@ -1208,7 +1246,7 @@ describe("delete dialog", () => {
   test("a font delete refused for a template switches to the template variant", async () => {
     server = freshServer();
     server.fonts = [fontRow(1)];
-    server.routes[`DELETE /brand-fonts/${uuid(1)}`] = () => conflict("brand_font_in_use", { sceneTemplates: ["Outro"], brandTemplates: [] });
+    server.routes[`DELETE /brand-fonts/${uuid(1)}`] = () => conflict("brand_font_in_use", { sceneTemplates: [{ id: uuid(400), name: "Outro", brandKitId: uuid(300) }], brandTemplates: [] });
     await mount();
     await openDelete("Family 1 Regular");
     await click(button("Delete"));

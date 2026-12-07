@@ -240,8 +240,8 @@ export function fakeDatabase(world: FakeWorld, options: { now?: Date } = {}) {
       const owner = values.find((value) => typeof value === "string") as string;
       return world.sceneTemplates
         .filter((template) => template.sourceAssetId !== null && ids.includes(template.sourceAssetId) && template.deletedAt === null && liveProfile(sql, template.profileId, owner))
-        .map((template) => ({ name: template.name }))
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .map((template) => ({ id: template.id, name: template.name, brandKitId: template.profileId }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     }
     if (sql.includes('"BrandProfileAsset"') || sql.includes('"BrandProfileAudio"')) {
       log("scan kits", sql);
@@ -250,8 +250,10 @@ export function fakeDatabase(world: FakeWorld, options: { now?: Date } = {}) {
       const profileIds = sql.includes('"BrandProfileAsset"')
         ? world.assetMemberships.filter((membership) => ids.includes(membership.assetId)).map((membership) => membership.profileId)
         : world.audioMemberships.filter((membership) => ids.includes(membership.audioId)).map((membership) => membership.profileId);
-      const names = world.profiles.filter((profile) => profileIds.includes(profile.id) && liveProfile(sql, profile.id, owner)).map((profile) => profile.name);
-      return [...new Set(names)].sort().map((name) => ({ name }));
+      const kits = world.profiles
+        .filter((profile) => profileIds.includes(profile.id) && liveProfile(sql, profile.id, owner))
+        .map((profile) => ({ id: profile.id, name: profile.name }));
+      return kits.filter((kit, index) => kits.findIndex((other) => other.id === kit.id) === index).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     }
     throw new Error(`fake: unexpected statement ${sql}`);
   };

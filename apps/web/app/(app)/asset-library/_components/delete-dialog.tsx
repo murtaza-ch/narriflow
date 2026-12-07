@@ -4,7 +4,7 @@
  * The delete dialog (plan 5.1): it opens, reads where the file is used, then shows one of six variants. A delete
  * that races a new use switches to the in-use variant with the server's fresh usage.
  */
-import { Box, Flex, Stack, Text } from "@chakra-ui/react";
+import { Box, Flex, Link as ChakraLink, Stack, Text } from "@chakra-ui/react";
 import { isApiError } from "@narriflow/api-client";
 import { Button } from "@narriflow/ui/components/button";
 import { Dialog, Portal } from "@narriflow/ui/components/dialog";
@@ -24,15 +24,70 @@ export const CLIPS_SHOWN = 5;
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-function names(items: readonly string[]): string {
-  if (items.length <= 1) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+/** One named place and where it is edited. */
+export interface UsageLink {
+  key: string;
+  label: string;
+  href: string;
+}
+
+const kitHref = (kitId: string, query = "") => `/brand-kit/${kitId}${query}`;
+export const sceneTemplateLink = (template: { id: string; name: string; brandKitId: string }): UsageLink => ({
+  key: `scene-${template.id}`,
+  label: template.name,
+  href: kitHref(template.brandKitId, "?section=intro-outro"),
+});
+/** A look opens in its kit's Looks section; one in no kit opens on its own page. */
+export const lookLink = (template: { id: string; name: string; brandKitId: string | null }): UsageLink => ({
+  key: `look-${template.id}`,
+  label: template.name,
+  href: template.brandKitId ? kitHref(template.brandKitId, `?section=looks&template=${template.id}`) : `/brand-kit/styles/${template.id}`,
+});
+const kitLink = (kit: { id: string; name: string }, query = ""): UsageLink => ({ key: `kit-${kit.id}`, label: kit.name, href: kitHref(kit.id, query) });
+
+/** Names as links, read like a sentence: "A, B and C". A link closes the dialog and still navigates. */
+function LinkList({ items, onNavigate }: { items: readonly UsageLink[]; onNavigate: () => void }) {
+  return items.map((item, index) => (
+    <span key={item.key}>
+      {index === 0 ? "" : index === items.length - 1 ? " and " : ", "}
+      <ChakraLink asChild color="accent.fg" textUnderlineOffset="3px">
+        <Link href={item.href} onClick={onNavigate}>
+          {item.label}
+        </Link>
+      </ChakraLink>
+    </span>
+  ));
+}
+
+const records = (list: unknown): Record<string, unknown>[] =>
+  Array.isArray(list) ? list.filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === "object") : [];
+const str = (value: unknown) => (typeof value === "string" && value.length > 0 ? value : null);
+
+function sceneTemplatesFrom(list: unknown): MediaUsageView["sceneTemplates"] {
+  return records(list).flatMap((entry) => {
+    const id = str(entry.id);
+    const brandKitId = str(entry.brandKitId);
+    return id && brandKitId ? [{ id, name: str(entry.name) ?? "Scene Template", brandKitId }] : [];
+  });
+}
+
+function brandKitsFrom(list: unknown): MediaUsageView["brandKits"] {
+  return records(list).flatMap((entry) => {
+    const id = str(entry.id);
+    return id ? [{ id, name: str(entry.name) ?? "Brand kit" }] : [];
+  });
+}
+
+function looksFrom(list: unknown): FontUsageView["brandTemplates"] {
+  return records(list).flatMap((entry) => {
+    const id = str(entry.id);
+    return id ? [{ id, name: str(entry.name) ?? "Look", brandKitId: str(entry.brandKitId) }] : [];
+  });
 }
 
 /** The usage a 409 `asset_library_asset_in_use` carries, read defensively. */
 export function usageFromDetails(details: unknown): MediaUsageView {
   const value = (details && typeof details === "object" ? details : {}) as Record<string, unknown>;
-  const strings = (list: unknown) => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === "string") : []);
   const clips = Array.isArray(value.clips)
     ? value.clips.flatMap((clip) => {
         if (!clip || typeof clip !== "object") return [];
@@ -45,8 +100,8 @@ export function usageFromDetails(details: unknown): MediaUsageView {
   return {
     clips,
     moreClips: typeof value.moreClips === "number" && value.moreClips > 0 ? value.moreClips : 0,
-    sceneTemplates: strings(value.sceneTemplates),
-    brandKits: strings(value.brandKits),
+    sceneTemplates: sceneTemplatesFrom(value.sceneTemplates),
+    brandKits: brandKitsFrom(value.brandKits),
     exporting: value.exporting === true,
   };
 }
@@ -54,10 +109,10 @@ export function usageFromDetails(details: unknown): MediaUsageView {
 export type DeleteVariant =
   | { kind: "loading" }
   | { kind: "unreadable" }
-  | { kind: "free"; brandKits: string[]; font?: boolean }
+  | { kind: "free"; brandKits: MediaUsageView["brandKits"]; font?: boolean }
   | { kind: "in-use"; usage: MediaUsageView }
   | { kind: "exporting" }
-  | { kind: "font-template"; names: string[] };
+  | { kind: "font-template"; links: UsageLink[] };
 
 export function mediaVariant(usage: MediaUsageView): DeleteVariant {
   if (usage.clips.length > 0 || usage.moreClips > 0 || usage.sceneTemplates.length > 0) return { kind: "in-use", usage };
@@ -66,8 +121,8 @@ export function mediaVariant(usage: MediaUsageView): DeleteVariant {
 }
 
 export function fontVariant(usage: FontUsageView): DeleteVariant {
-  const templates = [...usage.sceneTemplates, ...usage.brandTemplates];
-  if (templates.length > 0) return { kind: "font-template", names: templates };
+  const links = [...usage.sceneTemplates.map(sceneTemplateLink), ...usage.brandTemplates.map(lookLink)];
+  if (links.length > 0) return { kind: "font-template", links };
   // A kit use never blocks a font delete: the font leaves the kit, which uses the default font instead.
   return { kind: "free", brandKits: usage.brandKits, font: true };
 }
@@ -144,9 +199,8 @@ export function DeleteDialog({
         setOverride(mediaVariant(usageFromDetails(error.details)));
       } else if (isApiError(error) && error.code === "brand_font_in_use") {
         const details = (error.details ?? {}) as Record<string, unknown>;
-        const list = (value: unknown) => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : []);
         // Only a template blocks a font delete; a kit use never does.
-        setOverride({ kind: "font-template", names: [...list(details.sceneTemplates), ...list(details.brandTemplates)] });
+        setOverride({ kind: "font-template", links: [...sceneTemplatesFrom(details.sceneTemplates).map(sceneTemplateLink), ...looksFrom(details.brandTemplates).map(lookLink)] });
       } else if (isApiError(error) && (error.code === "brand_font_not_found" || error.code === "asset_library_asset_not_found")) {
         // Gone already (another tab): the outcome the person asked for.
         toaster.create({ type: "success", title: "File deleted" });
@@ -220,9 +274,12 @@ export function DeleteDialog({
                   <Dialog.Description asChild>
                     <Body>
                       “{name}” will be removed from your Asset library. This frees {formatBytes(sizeBytes)}.
-                      {variant.brandKits.length > 0
-                        ? ` It will also be removed from ${plural(variant.brandKits.length, "brand kit")}: ${names(variant.brandKits)}.`
-                        : null}
+                      {variant.brandKits.length > 0 ? (
+                        <>
+                          {` It will also be removed from ${plural(variant.brandKits.length, "brand kit")}: `}
+                          <LinkList items={variant.brandKits.map((kit) => kitLink(kit, variant.font ? "?section=fonts" : ""))} onNavigate={close} />.
+                        </>
+                      ) : null}
                       {variant.font && variant.brandKits.length > 0
                         ? variant.brandKits.length === 1
                           ? " That kit uses the default font instead."
@@ -231,7 +288,7 @@ export function DeleteDialog({
                     </Body>
                   </Dialog.Description>
                 ) : null}
-                {variant.kind === "in-use" ? <InUse name={name} usage={variant.usage} /> : null}
+                {variant.kind === "in-use" ? <InUse name={name} usage={variant.usage} onNavigate={close} /> : null}
                 {variant.kind === "exporting" ? (
                   <Dialog.Description asChild>
                     <Body>Try again when the export finishes.</Body>
@@ -239,7 +296,9 @@ export function DeleteDialog({
                 ) : null}
                 {variant.kind === "font-template" ? (
                   <Dialog.Description asChild>
-                    <Body>It is used by {names(variant.names)}. Change the font there first, then delete it.</Body>
+                    <Body>
+                      It is used by <LinkList items={variant.links} onNavigate={close} />. Change the font there first, then delete it.
+                    </Body>
                   </Dialog.Description>
                 ) : null}
                 {deleteReason && !blocking ? (
@@ -274,7 +333,7 @@ export function DeleteDialog({
   );
 }
 
-function InUse({ name, usage }: { name: string; usage: MediaUsageView }) {
+function InUse({ name, usage, onNavigate }: { name: string; usage: MediaUsageView; onNavigate: () => void }) {
   const clipCount = usage.clips.length + usage.moreClips;
   const shown = usage.clips.slice(0, CLIPS_SHOWN);
   const more = clipCount - shown.length;
@@ -296,7 +355,7 @@ function InUse({ name, usage }: { name: string; usage: MediaUsageView }) {
               </Text>
               <Box flexShrink={0}>
                 <Button asChild size="xs" variant="ghost">
-                  <Link href={`/projects/${clip.projectId}/clips/${clip.clipId}/studio`} aria-label={`Open clip ${clip.title}`}>
+                  <Link href={`/projects/${clip.projectId}/clips/${clip.clipId}/studio`} aria-label={`Open clip ${clip.title}`} onClick={onNavigate}>
                     Open clip
                   </Link>
                 </Button>
@@ -312,7 +371,7 @@ function InUse({ name, usage }: { name: string; usage: MediaUsageView }) {
       ) : null}
       {usage.sceneTemplates.length > 0 ? (
         <Text fontSize="12.5px" color="fg.muted">
-          Scene Templates: {names(usage.sceneTemplates)}
+          Scene Templates: <LinkList items={usage.sceneTemplates.map(sceneTemplateLink)} onNavigate={onNavigate} />
         </Text>
       ) : null}
     </Stack>

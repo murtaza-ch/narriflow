@@ -94,7 +94,7 @@ function LibraryDeleteHost() {
 	const [open, setOpen] = useState(false);
 	const font = { id: "f1", family: "Acme", style: "Regular", sizeBytes: 1000 } as never;
 	const calls = {
-		fontUsage: (id: string) => ({ queryKey: ["usage", id], queryFn: async () => ({ brandKits: ["Kit"], sceneTemplates: [], brandTemplates: [] }) }),
+		fontUsage: (id: string) => ({ queryKey: ["usage", id], queryFn: async () => ({ brandKits: [{ id: "k1", name: "Kit" }], sceneTemplates: [], brandTemplates: [] }) }),
 		deleteFont: async () => {},
 	} as never;
 	return (

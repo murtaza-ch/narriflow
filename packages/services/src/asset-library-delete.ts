@@ -33,15 +33,27 @@ export interface MediaUsageClip {
   title: string;
 }
 
+export interface MediaUsageSceneTemplate {
+  id: string;
+  name: string;
+  /** The kit the template lives in: where it is edited. */
+  brandKitId: string;
+}
+
+export interface MediaUsageBrandKit {
+  id: string;
+  name: string;
+}
+
 export interface MediaUsage {
   /** The most recently edited clips that use the file, at most `MEDIA_USAGE_CLIPS_SHOWN`. */
   clips: MediaUsageClip[];
   /** Further clips that use it. */
   moreClips: number;
-  /** Names of live Scene Templates in live kits. Always empty for audio: a Scene Template holds no audio. */
-  sceneTemplates: string[];
-  /** Names of live kits with a membership. Never blocks the delete. */
-  brandKits: string[];
+  /** Live Scene Templates in live kits. Always empty for audio: a Scene Template holds no audio. */
+  sceneTemplates: MediaUsageSceneTemplate[];
+  /** Live kits with a membership. Never blocks the delete. */
+  brandKits: MediaUsageBrandKit[];
   /** An export bound to a frozen snapshot that names the file is `pending` or `rendering`. */
   exporting: boolean;
 }
@@ -146,10 +158,10 @@ function usageStatements(scope: BrandActorScope, kind: LibraryMediaKind, ids: re
     // SceneTemplate: `definition.content.asset.id`, which every create and update mirrors into `sourceAssetId`
     // (scene-template.service.ts). Live templates of the owner's live kits. A Scene Template holds no audio.
     sceneTemplates: kind === "visual"
-      ? (db: Db) => db.$queryRaw<Array<{ name: string }>>(Prisma.sql`
-      SELECT t."name" FROM "SceneTemplate" t JOIN "BrandProfile" b ON b."id" = t."profileId"
+      ? (db: Db) => db.$queryRaw<Array<{ id: string; name: string; brandKitId: string }>>(Prisma.sql`
+      SELECT t."id"::text AS "id", t."name", t."profileId"::text AS "brandKitId" FROM "SceneTemplate" t JOIN "BrandProfile" b ON b."id" = t."profileId"
        WHERE t."sourceAssetId" = ANY(${[...ids]}::uuid[]) AND t."deletedAt" IS NULL AND b."deletedAt" IS NULL AND ${ownerOf(scope, "b")}
-       ORDER BY t."name"`)
+       ORDER BY t."name", t."id"`)
       : null,
     // ClipRender: an export-bound row (`exportVariantId` set) that can still run, whose frozen `clipSnapshot` names
     // the file. Paths: `clipSnapshot.sceneBlocks` and `clipSnapshot.studioEdits`, as in `documentReferences`. No
@@ -160,24 +172,24 @@ function usageStatements(scope: BrandActorScope, kind: LibraryMediaKind, ids: re
          WHERE p."workspaceId" = ${workspaceId}::uuid AND r."exportVariantId" IS NOT NULL AND r."status" IN ('pending', 'rendering')
            AND ${namesAny(kind, Prisma.sql`r."clipSnapshot"->'sceneBlocks'`, Prisma.sql`r."clipSnapshot"->'studioEdits'`, ids)}
       ) AS "exporting"`),
-    // BrandProfileAsset / BrandProfileAudio: names of live kits of the owner with a membership. Reported, never blocking.
-    brandKits: (db: Db) => db.$queryRaw<Array<{ name: string }>>(kind === "visual"
+    // BrandProfileAsset / BrandProfileAudio: live kits of the owner with a membership. Reported, never blocking.
+    brandKits: (db: Db) => db.$queryRaw<Array<{ id: string; name: string }>>(kind === "visual"
       ? Prisma.sql`
-      SELECT DISTINCT b."name" FROM "BrandProfileAsset" m JOIN "BrandProfile" b ON b."id" = m."profileId"
+      SELECT DISTINCT b."id"::text AS "id", b."name" FROM "BrandProfileAsset" m JOIN "BrandProfile" b ON b."id" = m."profileId"
        WHERE m."assetId" = ANY(${[...ids]}::uuid[]) AND b."deletedAt" IS NULL AND ${ownerOf(scope, "b")}
-       ORDER BY b."name"`
+       ORDER BY b."name", "id"`
       : Prisma.sql`
-      SELECT DISTINCT b."name" FROM "BrandProfileAudio" m JOIN "BrandProfile" b ON b."id" = m."profileId"
+      SELECT DISTINCT b."id"::text AS "id", b."name" FROM "BrandProfileAudio" m JOIN "BrandProfile" b ON b."id" = m."profileId"
        WHERE m."audioId" = ANY(${[...ids]}::uuid[]) AND b."deletedAt" IS NULL AND ${ownerOf(scope, "b")}
-       ORDER BY b."name"`),
+       ORDER BY b."name", "id"`),
   };
 }
 
 type UsageRows = {
   clips: Array<{ clipId: string; projectId: string; title: string | null; total: number }>;
-  sceneTemplates: Array<{ name: string }>;
+  sceneTemplates: MediaUsageSceneTemplate[];
   exporting: Array<{ exporting: boolean }>;
-  brandKits: Array<{ name: string }>;
+  brandKits: MediaUsageBrandKit[];
 };
 
 function toUsage(rows: UsageRows): MediaUsage {
@@ -185,8 +197,8 @@ function toUsage(rows: UsageRows): MediaUsage {
   return {
     clips: rows.clips.map((clip) => ({ clipId: clip.clipId, projectId: clip.projectId, title: clip.title?.trim() || "Untitled clip" })),
     moreClips: Math.max(0, total - rows.clips.length),
-    sceneTemplates: rows.sceneTemplates.map((template) => template.name),
-    brandKits: rows.brandKits.map((kit) => kit.name),
+    sceneTemplates: rows.sceneTemplates.map((template) => ({ id: template.id, name: template.name, brandKitId: template.brandKitId })),
+    brandKits: rows.brandKits.map((kit) => ({ id: kit.id, name: kit.name })),
     exporting: rows.exporting[0]?.exporting === true,
   };
 }

@@ -178,8 +178,8 @@ describe("mediaUsage", () => {
     expect(usage).toEqual({
       clips: [{ clipId: expect.any(String), projectId: ID.project, title: "Live" }],
       moreClips: 0,
-      sceneTemplates: ["Hero"],
-      brandKits: ["Launch kit"],
+      sceneTemplates: [{ id: "t1", name: "Hero", brandKitId: ID.kit }],
+      brandKits: [{ id: ID.kit, name: "Launch kit" }],
       exporting: true,
     });
   });
@@ -369,7 +369,7 @@ describe("deleteMedia: negative cases", () => {
 
   test("used by a live Scene Template: refused naming it", async () => {
     const env = setup((world) => { world.sceneTemplates.push({ id: "t1", profileId: ID.kit, name: "Hero intro", sourceAssetId: ID.image, deletedAt: null }); });
-    await expect(env.service.deleteMedia(scope, visual([ID.image]))).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { sceneTemplates: ["Hero intro"] } });
+    await expect(env.service.deleteMedia(scope, visual([ID.image]))).rejects.toMatchObject({ code: "asset_library_asset_in_use", details: { sceneTemplates: [{ id: "t1", name: "Hero intro", brandKitId: ID.kit }] } });
   });
 
   test.each(["visual", "audio"] as const)("used only by a brand kit (%s): allowed, membership removed, no kit row locked or updated", async (kind) => {
@@ -377,7 +377,7 @@ describe("deleteMedia: negative cases", () => {
       world.assetMemberships.push({ id: "m1", profileId: ID.kit, assetId: ID.image });
       world.audioMemberships.push({ id: "a1", profileId: ID.kit, audioId: ID.music });
     });
-    expect((await env.service.mediaUsage(scope, { id: kind === "visual" ? ID.image : ID.music, kind })).brandKits).toEqual(["Launch kit"]);
+    expect((await env.service.mediaUsage(scope, { id: kind === "visual" ? ID.image : ID.music, kind })).brandKits).toEqual([{ id: ID.kit, name: "Launch kit" }]);
     env.reset();
     await env.service.deleteMedia(scope, kind === "visual" ? visual([ID.image]) : audio([ID.music]));
     if (kind === "visual") expect(env.world.assetMemberships).toEqual([]);
