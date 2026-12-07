@@ -149,7 +149,11 @@ function UploadRow({ item }: { item: UploadItem }) {
   );
 }
 
-export function UploadTray({ lingerMs = FINISHED_LINGER_MS }: { lingerMs?: number }) {
+/**
+ * `hidden`: the page already shows every file in flight on its own tiles (the Asset library), so the tray draws
+ * nothing there but still clears finished files, and does not reappear with stale ones on the next page.
+ */
+export function UploadTray({ lingerMs = FINISHED_LINGER_MS, hidden = false }: { lingerMs?: number; hidden?: boolean }) {
   const { uploads, dismiss } = useAssetUploads();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
@@ -167,7 +171,7 @@ export function UploadTray({ lingerMs = FINISHED_LINGER_MS }: { lingerMs?: numbe
     return () => clearTimeout(timer);
   }, [anyActive, finishedKey, dismiss, lingerMs]);
 
-  if (uploads.length === 0) return null;
+  if (hidden || uploads.length === 0) return null;
 
   const headline = trayHeadline(uploads);
   const failedOnly = !anyActive && uploads.some((item) => item.phase === "failed");

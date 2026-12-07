@@ -467,6 +467,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 function ShellView({ children }: { children: ReactNode }) {
   const gate = useWorkspaceGate();
+  const pathname = usePathname();
   const ready = gate.status === "ready" ? gate : null;
   const { transport } = useApiRuntime();
   const billing = useQuery({
@@ -498,7 +499,8 @@ function ShellView({ children }: { children: ReactNode }) {
             <Fragment key={pageKey}>{children}</Fragment>
           )}
         </AppChrome>
-        <UploadTray />
+        {/* The Asset library shows each file's progress on its tile; the tray would only repeat it. */}
+        <UploadTray hidden={pathname === "/asset-library"} />
       </AssetUploadProvider>
     </UpgradeProvider>
   );

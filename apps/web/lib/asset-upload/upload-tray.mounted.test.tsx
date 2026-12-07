@@ -73,12 +73,12 @@ async function mount() {
   const container = win.document.createElement("div") as unknown as HTMLElement;
   win.document.body.appendChild(container as unknown as never);
   const root = createRoot(container);
-  const render = (uploads: readonly UploadItem[], lingerMs?: number) =>
+  const render = (uploads: readonly UploadItem[], lingerMs?: number, hidden = false) =>
     act(async () =>
       root.render(
         <ChakraProvider value={system}>
           <AssetUploadContext.Provider value={{ ...base, uploads }}>
-            <UploadTray {...(lingerMs === undefined ? {} : { lingerMs })} />
+            <UploadTray {...(lingerMs === undefined ? {} : { lingerMs })} hidden={hidden} />
           </AssetUploadContext.Provider>
         </ChakraProvider>,
       ),
@@ -180,6 +180,17 @@ describe("UploadTray", () => {
     expect(tray.actions).toEqual([]);
     await tray.act(async () => Bun.sleep(100));
     expect(tray.actions).toEqual(["dismiss:a", "dismiss:b"]);
+    await tray.unmount();
+  });
+
+  test("hidden (the Asset library shows progress on its tiles): draws nothing, still clears finished files", async () => {
+    const tray = await mount();
+    await tray.render([item({ id: "a", phase: "uploading", progress: 0.3 })], 100, true);
+    expect(tray.container.querySelector("section")).toBeNull();
+    await tray.render([item({ id: "a", phase: "ready" })], 100, true);
+    expect(tray.container.querySelector("section")).toBeNull();
+    await tray.act(async () => Bun.sleep(150));
+    expect(tray.actions).toEqual(["dismiss:a"]);
     await tray.unmount();
   });
 

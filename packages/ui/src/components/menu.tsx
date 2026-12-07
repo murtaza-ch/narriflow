@@ -27,6 +27,10 @@ export interface ActionMenuProps {
   /** Accessible name for the menu itself, e.g. "Clip actions". */
   ariaLabel?: string
   positioning?: ChakraMenu.RootProps["positioning"]
+  /** A fixed DOM id for the trigger, e.g. to return focus to it later. Never
+   *  set `id` on the trigger element itself: the menu finds its trigger by the
+   *  id it assigns, so an overridden id leaves the menu unable to open. */
+  triggerId?: string
 }
 
 /**
@@ -41,6 +45,7 @@ export function ActionMenu({
   items,
   ariaLabel,
   positioning = { placement: "bottom-end" },
+  triggerId,
 }: ActionMenuProps) {
   const ordinary = items.filter((item) => !item.destructive)
   const destructive = items.filter((item) => item.destructive)
@@ -101,7 +106,7 @@ export function ActionMenu({
   }
 
   return (
-    <ChakraMenu.Root positioning={positioning}>
+    <ChakraMenu.Root positioning={positioning} ids={triggerId ? { trigger: triggerId } : undefined}>
       <ChakraMenu.Trigger asChild>{trigger}</ChakraMenu.Trigger>
       <Portal>
         <ChakraMenu.Positioner>

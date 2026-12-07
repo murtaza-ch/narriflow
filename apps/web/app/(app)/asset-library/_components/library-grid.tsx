@@ -5,7 +5,7 @@ import { Box, chakra, Flex, Grid, type GridProps, Stack, Text, Tooltip } from "@
 import { Button, IconButton } from "@narriflow/ui/components/button";
 import { Bone } from "@narriflow/ui/components/page-loading";
 import { Progress } from "@narriflow/ui/components/progress";
-import { AlertCircle, FileAudio, FileImage, FileVideo, Gem, HelpCircle, Plus, Type, X } from "lucide-react";
+import { AlertCircle, FileAudio, FileImage, FileVideo, Gem, Plus, Type, X } from "lucide-react";
 import { type CSSProperties, type ReactNode, useRef } from "react";
 import { FileNameLine, TileFrame } from "@/lib/asset-library/media-tile";
 import { useAssetUploads } from "@/lib/asset-upload/asset-upload-provider";
@@ -58,7 +58,8 @@ const VISUALLY_HIDDEN: CSSProperties = {
 export const IN_FLIGHT_PHASES: ReadonlySet<UploadPhase> = new Set(["preparing", "uploading", "checking", "stalled", "failed"]);
 
 /**
- * The first tile of a grid: "Add or drag files", the section's label, and a help tooltip with the formats.
+ * The first tile of a grid: "Add or drag files", with the formats in a tooltip on hover or focus. `label` names it for
+ * screen readers.
  * Clicking opens the file picker with `multiple` and the section's `accept`.
  */
 export function UploadTile({
@@ -75,29 +76,38 @@ export function UploadTile({
   const input = useRef<HTMLInputElement>(null);
   return (
     <Box minW="0" position="relative">
-      <chakra.button
-        type="button"
-        display="block"
-        w="full"
-        p="0"
-        borderRadius="l3"
-        cursor="pointer"
-        aria-label={`${label}. ${help}`}
-        onClick={() => input.current?.click()}
-        _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "2px" }}
-        css={{ "&:hover [data-upload-frame]": { background: "var(--chakra-colors-bg-soft-hover)" } }}
-      >
-        <TileFrame data-upload-frame="">
-          <Stack position="absolute" inset="0" align="center" justify="center" gap="1.5" color="fg.muted" px="2" textAlign="center">
-            <Flex boxSize="8" borderRadius="full" bg="bg.panel" color="fg" align="center" justify="center">
-              <Plus size={16} aria-hidden />
-            </Flex>
-            <Text fontSize="12.5px" fontWeight="500" lineHeight="1.3">
-              Add or drag files
-            </Text>
-          </Stack>
-        </TileFrame>
-      </chakra.button>
+      <Tooltip.Root openDelay={150} closeDelay={0} positioning={{ placement: "bottom" }}>
+        <Tooltip.Trigger asChild>
+          <chakra.button
+            type="button"
+            display="block"
+            w="full"
+            p="0"
+            borderRadius="l3"
+            cursor="pointer"
+            aria-label={`${label}. ${help}`}
+            onClick={() => input.current?.click()}
+            _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "2px" }}
+            css={{ "&:hover [data-upload-frame]": { background: "var(--chakra-colors-bg-soft-hover)" } }}
+          >
+            <TileFrame data-upload-frame="">
+              <Stack position="absolute" inset="0" align="center" justify="center" gap="1.5" color="fg.muted" px="2" textAlign="center">
+                <Flex boxSize="8" borderRadius="full" bg="bg.panel" color="fg" align="center" justify="center">
+                  <Plus size={16} aria-hidden />
+                </Flex>
+                <Text fontSize="12.5px" fontWeight="500" lineHeight="1.3">
+                  Add or drag files
+                </Text>
+              </Stack>
+            </TileFrame>
+          </chakra.button>
+        </Tooltip.Trigger>
+        <Tooltip.Positioner>
+          <Tooltip.Content maxW="260px" bg="bg.muted" color="fg" borderRadius="l2" boxShadow="none" px="3" py="2" fontSize="12px" lineHeight="1.5">
+            {help}
+          </Tooltip.Content>
+        </Tooltip.Positioner>
+      </Tooltip.Root>
       {/* A plain input: the picker is opened through this ref. */}
       <input
         ref={input}
@@ -113,36 +123,6 @@ export function UploadTile({
           if (files.length > 0) onFiles(files);
         }}
       />
-      <Flex align="center" gap="1" mt="2" minH="7">
-        <Text fontSize="13px" fontWeight="500" color="fg" truncate>
-          {label}
-        </Text>
-        <Tooltip.Root openDelay={150} closeDelay={0} positioning={{ placement: "bottom-start" }}>
-          <Tooltip.Trigger asChild>
-            <chakra.button
-              type="button"
-              aria-label={`Supported files: ${help}`}
-              display="inline-flex"
-              alignItems="center"
-              justifyContent="center"
-              boxSize="6"
-              borderRadius="full"
-              color="fg.subtle"
-              flexShrink={0}
-              cursor="help"
-              _hover={{ color: "fg", bg: "bg.soft" }}
-              _focusVisible={{ outline: "2px solid", outlineColor: "accent.focusRing", outlineOffset: "1px" }}
-            >
-              <HelpCircle size={13} aria-hidden />
-            </chakra.button>
-          </Tooltip.Trigger>
-          <Tooltip.Positioner>
-            <Tooltip.Content maxW="260px" bg="bg.muted" color="fg" borderRadius="l2" boxShadow="none" px="3" py="2" fontSize="12px" lineHeight="1.5">
-              {help}
-            </Tooltip.Content>
-          </Tooltip.Positioner>
-        </Tooltip.Root>
-      </Flex>
     </Box>
   );
 }

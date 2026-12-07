@@ -24,8 +24,9 @@ export function TileMenu({
   return (
     <ActionMenu
       ariaLabel={`Actions for ${name}`}
+      triggerId={tileMenuId(id)}
       trigger={
-        <IconButton id={tileMenuId(id)} size="xs" variant="ghost" aria-label={`More actions for ${name}`}>
+        <IconButton size="xs" variant="ghost" aria-label={`More actions for ${name}`}>
           <MoreHorizontal size={16} />
         </IconButton>
       }

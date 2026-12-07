@@ -451,8 +451,11 @@ describe("layout and empty states", () => {
     expect(text()).toContain("Upload a font to use it in captions, text and brand kits.");
     expect(text()).toContain("No media yet");
     expect(text()).toContain("Upload images, videos and audio to use in any clip.");
-    expect(text()).toContain("Upload font");
-    expect(text()).toContain("Upload media");
+    // The upload tiles carry their name and formats in the label; the formats show as a tooltip, not text below.
+    expect(button("Upload font. TTF, OTF or WOFF2, up to 20 MB.")).toBeDefined();
+    expect(buttons().some((entry) => entry.getAttribute("aria-label")?.startsWith("Upload media. PNG, JPG"))).toBe(true);
+    expect(text()).not.toContain("Upload font");
+    expect(text()).not.toContain("Upload media");
     expect(text(section("Fonts"))).toContain("1/3");
 
     const tab = (label: string) => buttons().find((entry) => entry.getAttribute("role") === "tab" && clean(entry) === label);
@@ -462,7 +465,7 @@ describe("layout and empty states", () => {
     expect(tab("Images")?.getAttribute("aria-selected")).toBe("true");
     expect(text()).toContain("No images yet");
     expect(text()).toContain("Upload a PNG, JPG, WebP, SVG or GIF.");
-    expect(text()).toContain("Upload image");
+    expect(buttons().some((entry) => entry.getAttribute("aria-label")?.startsWith("Upload image. "))).toBe(true);
     const accept = (section("Media").querySelector('input[type="file"]') as HTMLInputElement).getAttribute("accept") ?? "";
     expect(accept).toContain(".svg");
     expect(accept).toContain(".gif");
@@ -576,6 +579,29 @@ describe("storage meter", () => {
     await chooseMenuItem("file-1.png", "Delete");
     await click(button("Delete"));
     expect(server.calls.filter((call) => call.startsWith("GET /asset-library/summary")).length).toBeGreaterThan(before);
+  });
+});
+
+describe("tile menu", () => {
+  test("a mouse click opens a tile's menu, and its trigger keeps the id focus returns to", async () => {
+    server = freshServer();
+    server.pages.all = [[mediaRow(1)]];
+    await mount();
+    const trigger = button("More actions for file-1.png")!;
+    // A mouse press, not a key: the menu must find its own trigger to tell a press on it from one outside.
+    await act(async () => {
+      for (const type of ["pointerdown", "pointerup"]) {
+        trigger.dispatchEvent(new browser.PointerEvent(type, { bubbles: true, button: 0, pointerType: "mouse", clientX: 1, clientY: 1 }) as unknown as Event);
+      }
+      trigger.click();
+    });
+    await settle(3);
+    expect(browser.document.querySelector('[role="menu"][data-state="open"]')).not.toBeNull();
+    expect(trigger.id).toBe(`asset-menu-${mediaRow(1).id}`);
+    expect(browser.document.getElementById(trigger.getAttribute("aria-controls") ?? "")?.getAttribute("role")).toBe("menu");
+    // Placed next to its trigger: a menu that cannot find its trigger never gets a position and opens out of sight.
+    const positioner = browser.document.querySelector('[role="menu"][data-state="open"]')!.parentElement as unknown as HTMLElement;
+    expect(positioner.getAttribute("style")).toContain("--x:");
   });
 });
 
