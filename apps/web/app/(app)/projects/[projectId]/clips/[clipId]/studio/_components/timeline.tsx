@@ -25,6 +25,7 @@ import {
   Heading,
   Music,
   Blend,
+  Images,
   LayoutPanelTop,
 } from "lucide-react";
 import {
@@ -72,6 +73,8 @@ import { showTextPanelTab } from "./text-panel-tab";
 import { GraphicsLane, graphicsLaneHeight } from "./graphics-lane";
 import { hasLayoutLane, LAYOUT_LANE_HEIGHT, LayoutLane } from "./layout/layout-lane";
 import { motionGraphicRows } from "./graphics-lane-model";
+import { MediaLane, mediaLaneHeight } from "./media-lane";
+import { mediaOverlayRows } from "./media-lane-model";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -2649,11 +2652,17 @@ export function Timeline() {
   const videoTrackTop = RULER_HEIGHT + (showLayoutLane ? LAYOUT_LANE_HEIGHT + 3 : 0);
   const sceneTrackTop = videoTrackTop + TRACK_HEIGHT + 4;
   const brollTrackTop = sceneTrackTop + (hasSceneBlocks ? SCENE_TRACK_HEIGHT + 4 : 0);
+  // ── Media lane (Asset Library plan §5.4): between B-roll and Graphics, shown while overlays exist.
+  // `showMediaLane`, `mediaLaneTop` and `mediaLaneHeightPx` are the lane's layout; a tile drag (ticket 23) shows it as a drop row.
+  const showMediaLane = studioEdits.mediaOverlays.length > 0;
+  const mediaRows = useMemo(() => mediaOverlayRows(studioEdits.mediaOverlays, baseDuration), [studioEdits.mediaOverlays, baseDuration]);
+  const mediaLaneHeightPx = mediaLaneHeight(mediaRows.count);
+  const mediaLaneTop = brollTrackTop + (hasBrollLane ? BROLL_TRACK_HEIGHT + 4 : 0);
   // ── Graphics lane (motion-graphics spec 2.9): above the text lane, as graphics paint above text.
   const hasGraphics = studioEdits.motionGraphics.length > 0;
   const graphicRows = useMemo(() => motionGraphicRows(studioEdits.motionGraphics, baseDuration), [studioEdits.motionGraphics, baseDuration]);
   const graphicsLaneHeightPx = graphicsLaneHeight(graphicRows.count);
-  const graphicsTrackTop = brollTrackTop + (hasBrollLane ? BROLL_TRACK_HEIGHT + 4 : 0);
+  const graphicsTrackTop = mediaLaneTop + (showMediaLane ? mediaLaneHeightPx + 4 : 0);
   // ── end Graphics lane geometry
   // The text lane sits right above the audio waveform; the timeline has no captions lane.
   const textTrackTop =
@@ -2861,6 +2870,7 @@ export function Timeline() {
             { top: videoTrackTop, height: TRACK_HEIGHT, label: "Video", icon: <Film size={13} /> },
             ...(hasSceneBlocks ? [{ top: sceneTrackTop, height: SCENE_TRACK_HEIGHT, label: "Scenes", icon: <Clapperboard size={13} /> }] : []),
             ...(hasBrollLane ? [{ top: brollTrackTop, height: BROLL_TRACK_HEIGHT, label: "B-roll", icon: <ImageIcon size={13} /> }] : []),
+            ...(showMediaLane ? [{ top: mediaLaneTop, height: mediaLaneHeightPx, label: "Media", icon: <Images size={13} /> }] : []),
             ...(hasGraphics ? [{ top: graphicsTrackTop, height: graphicsLaneHeightPx, label: "Graphics", icon: <Blend size={13} /> }] : []),
             ...(hasTextLayers ? [{ top: textTrackTop, height: textLaneHeight, label: "Text", icon: <Type size={13} /> }] : []),
             { top: waveformTrackTop, height: WAVEFORM_HEIGHT, label: "Audio", icon: <AudioLines size={13} /> },
@@ -3271,6 +3281,22 @@ export function Timeline() {
               guideTop={RULER_HEIGHT - musicTrackTop}
               guideHeight={trackAreaHeight - RULER_HEIGHT}
             />
+
+            {/* ── Media lane: Media Overlays (move, trim, select, delete) ── */}
+            {showMediaLane && (
+              <MediaLane
+                left={LEFT_GUTTER}
+                top={mediaLaneTop}
+                width={totalWidth}
+                height={mediaLaneHeightPx}
+                rows={mediaRows.rows}
+                pxPerSec={TIMELINE_PX_PER_SEC}
+                guideTop={RULER_HEIGHT - mediaLaneTop}
+                guideHeight={trackAreaHeight - RULER_HEIGHT}
+              >
+                <SceneGapMasks scenes={sceneBlocks} pxPerSec={TIMELINE_PX_PER_SEC} />
+              </MediaLane>
+            )}
 
             {/* ── Graphics lane: Motion Graphics (move, trim, duplicate, delete) ── */}
             {hasGraphics && (
